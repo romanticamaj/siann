@@ -16,7 +16,10 @@ const PLAIN_TAB = '**/plain-tab.spec.ts';
 // when SIANN_PACKAGED_EXE names a packaged SIANN.exe (the package step of
 // scripts/check-all.js and the package CI job run `--project packaged`).
 const PACKAGED = '**/packaged.spec.ts';
-const packaged = process.env.SIANN_PACKAGED_EXE ? [{ name: 'packaged', testMatch: PACKAGED }] : [];
+// The Cubase walkthrough (m5b-cubase-walkthrough) runs in both: against the
+// dev build in the electron project, against the packaged app in this one.
+const WALKTHROUGH = '**/cubase-walkthrough.spec.ts';
+const packaged = process.env.SIANN_PACKAGED_EXE ? [{ name: 'packaged', testMatch: [PACKAGED, WALKTHROUGH] }] : [];
 // The mockup fidelity gate runs only when asked for (SIANN_FIDELITY=1), as its
 // own project: it opens the mockup in Chromium and the app in Electron.
 const FIDELITY = '**/mockup-fidelity.spec.ts';

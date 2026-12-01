@@ -8,9 +8,13 @@ const os = require('node:os');
 const path = require('node:path');
 
 const DEFAULT_SAMPLE_RATE = 48000;
+const DEFAULT_AMPLITUDE = 12000;
 
-function writeWav(file, frequency, seconds = 0.5, sampleRate = DEFAULT_SAMPLE_RATE) {
+// `amplitude` is the sine's crest in 16-bit units (12000 by default; 32767 is
+// full scale, the walkthrough's hot signal, m5b-cubase-walkthrough).
+function writeWav(file, frequency, seconds = 0.5, sampleRate = DEFAULT_SAMPLE_RATE, amplitude = DEFAULT_AMPLITUDE) {
   if (!Number.isInteger(sampleRate) || sampleRate <= 0) throw new Error(`not a sample rate: ${sampleRate}`);
+  if (!Number.isInteger(amplitude) || amplitude <= 0 || amplitude > 32767) throw new Error(`not an amplitude of 16-bit PCM: ${amplitude}`);
   const frames = Math.floor(sampleRate * seconds);
   const dataSize = frames * 2;
   const buffer = Buffer.alloc(44 + dataSize);
@@ -31,7 +35,7 @@ function writeWav(file, frequency, seconds = 0.5, sampleRate = DEFAULT_SAMPLE_RA
   const fadeFrames = Math.max(1, Math.round((1200 * sampleRate) / DEFAULT_SAMPLE_RATE));
   for (let i = 0; i < frames; i += 1) {
     const fade = Math.min(1, i / fadeFrames, (frames - i) / fadeFrames);
-    const sample = Math.round(Math.sin((2 * Math.PI * frequency * i) / sampleRate) * 12000 * fade);
+    const sample = Math.round(Math.sin((2 * Math.PI * frequency * i) / sampleRate) * amplitude * fade);
     buffer.writeInt16LE(sample, 44 + i * 2);
   }
 

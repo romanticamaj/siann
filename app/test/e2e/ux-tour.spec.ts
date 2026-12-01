@@ -34,6 +34,7 @@ import { snappedMoveDelta, snapperFor } from '../../src/renderer/timeline/snap';
 import { engineClient, type EngineClient } from './support/engine-client';
 import { launchElectron } from './support/launch';
 import { selectPlan } from './support/seed';
+import { Walkthrough, type Criterion } from './support/walkthrough';
 
 const APP_DIR = path.resolve(__dirname, '..', '..');
 const MAIN = path.join(APP_DIR, 'dist', 'src', 'main', 'main.js');
@@ -205,6 +206,9 @@ interface Shot {
   readonly file: string | null;
   readonly state: string;
   readonly notes: string;
+  // The usable-release criterion (B to G) a walkthrough state shows: states 46
+  // onward (m5b-cubase-walkthrough; scripts/check-tour-output.js).
+  readonly criterion?: Criterion;
 }
 
 // The locale of the run and the system languages that select it.
@@ -238,13 +242,18 @@ const EDITOR_CHANNEL_NOTE =
 // A state is numbered by its order, or by `number` when a later ticket's
 // state goes after numbers left free for another (UI redesign spec, section 7:
 // new states are appended, never renumbered; 23 and 24 are m5-ui-loop-click's).
-async function shoot(page: Page, state: string, notes: string, options: { fullPage?: boolean; number?: number } = {}): Promise<void> {
+async function shoot(page: Page, state: string, notes: string, options: { fullPage?: boolean; number?: number; criterion?: Criterion } = {}): Promise<void> {
   await painted(page);
   const size = await page.evaluate(() => `${window.innerWidth}x${window.innerHeight}`);
   const number = options.number ?? shots.filter((s) => s.file !== null).length + 1;
   const file = `${String(number).padStart(2, '0')}-${slug(state)}.png`;
   await page.screenshot({ path: path.join(OUT, file), fullPage: options.fullPage === true });
-  shots.push({ file, state, notes: `${notes} ${EDITOR_CHANNEL_NOTE} [viewport ${size}${options.fullPage ? ', full page' : ''}]` });
+  shots.push({
+    file,
+    state,
+    notes: `${notes} ${EDITOR_CHANNEL_NOTE} [viewport ${size}${options.fullPage ? ', full page' : ''}]`,
+    ...(options.criterion ? { criterion: options.criterion } : {}),
+  });
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
 }
 
@@ -1333,4 +1342,46 @@ test('UX screenshot tour', async () => {
   await page.getByTestId('setup-close').click();
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: ${shots.filter((s) => s.file !== null).length} screenshots in ${OUT}`);
+});
+
+// The Cubase user's walkthrough (m5b-cubase-walkthrough): the steps of
+// cubase-walkthrough.spec.ts, driven by the same helper in this tour's locale,
+// shot from 46 on, each state with the criterion (B to G) it shows. The
+// states 01 to 45 above are not touched; this test appends to their index.
+test('Cubase walkthrough tour', async () => {
+  test.setTimeout(600_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  for (const old of fs.readdirSync(OUT).filter((f) => /^(4[6-9]|[5-9]\d)-.*\.png$/.test(f))) fs.rmSync(path.join(OUT, old));
+  // Run on its own (a new worker), it keeps the earlier states of the index it finds.
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) {
+    for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) {
+      if (shot.file === null || Number(shot.file.slice(0, 2)) < 46) shots.push(shot);
+    }
+  }
+  for (let i = shots.length - 1; i >= 0; i -= 1) if (shots[i]!.file !== null && Number(shots[i]!.file!.slice(0, 2)) >= 46) shots.splice(i, 1);
+  const walkScratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-walk-'));
+  let number = 46;
+  const walk = new Walkthrough({
+    scratch: walkScratch,
+    languages: LANGUAGES,
+    onState: async (p, state) => {
+      await shoot(p, state.name, state.notes, { number, criterion: state.criterion });
+      number += 1;
+    },
+  });
+  try {
+    await walk.launch();
+    await walk.b();
+    await walk.c();
+    await walk.d();
+    await walk.e();
+    await walk.f();
+    await walk.g();
+  } finally {
+    await walk.quit();
+    fs.rmSync(walkScratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: walkthrough states 46 to ${number - 1} in ${OUT}`);
 });

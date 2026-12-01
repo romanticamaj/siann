@@ -70,6 +70,7 @@ import { PlanStore } from './model/plan-store';
 import { ReviewStore } from './model/review-store';
 import type { Ghost } from './plans/ghosts';
 import { RealtimeClient, type RealtimeSocket } from './model/realtime-client';
+import { HeardLatch, type HeardLatchReading } from './model/heard-latch';
 import { UndoHistory } from './model/undo-history';
 import { SessionClient, type AnsweredRequest, type EngineEndpoint, type SentRequest, type SocketLike, type TestEnvironment } from './model/session-client';
 import { LoopClickController, TransportStateStore, clientCapabilities } from './model/loop-click';
@@ -138,8 +139,16 @@ declare global {
     // The toast store, for the fit test to raise a toast per locale.
     __siannToasts?: ToastStore;
     // The position display's write count (m5-ui-transport display-rate e2e)
-    // and the newest realtime frame's playhead, unextrapolated (null without one).
-    __siannTransport?: { displayWrites(): number; playhead(): string | null };
+    // and the newest realtime frame's playhead, unextrapolated (null without one);
+    // latch() arms a HeardLatch over the realtime frames (a meter heard while
+    // the playhead stands at a position: the walkthrough's count-in) and
+    // latched() reads it.
+    __siannTransport?: {
+      displayWrites(): number;
+      playhead(): string | null;
+      latch(ref: string, at: string, level: number): void;
+      latched(): HeardLatchReading | null;
+    };
     __siannClient?: {
       refused(): ReadonlyArray<{ readonly method: string }>;
       sent(): ReadonlyArray<SentRequest>;
@@ -240,7 +249,15 @@ const connection = new ConnectionPhaseStore(client, { schedule });
 const toasts = new ToastStore({ schedule });
 if (testHooks) window.__siannToasts = toasts;
 announceReconnects(connection, toasts, (revision) => reconnectedMessage(locales.getSnapshot(), { revision }));
-if (testHooks) window.__siannTransport = { displayWrites, playhead: () => realtime.playhead()?.playheadSamples ?? null };
+if (testHooks) {
+  const heard = new HeardLatch(realtime);
+  window.__siannTransport = {
+    displayWrites,
+    playhead: () => realtime.playhead()?.playheadSamples ?? null,
+    latch: (ref, at, level) => heard.arm(ref, at, level),
+    latched: () => heard.read(),
+  };
+}
 // What undo and redo can do now (the top bar dims what cannot).
 const history = new UndoHistory(client);
 const transport = new TransportController({

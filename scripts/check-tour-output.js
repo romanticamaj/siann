@@ -6,7 +6,9 @@
 // locale folder <root>/<locale>/ has an index.json listing the states, every
 // captured state's PNG is there and not empty, and every locale captured the
 // same states. A state with `file: null` is one the window has no surface for
-// (noted, not captured) and needs no PNG.
+// (noted, not captured) and needs no PNG. States 01 to 45 keep their committed
+// file names, and every state from 46 on carries the walkthrough criterion
+// (B to G) it shows (m5b-cubase-walkthrough).
 //
 //   node scripts/check-tour-output.js <root> [--locales en,zh-Hant,zh-Hans]
 //
@@ -16,6 +18,43 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const DEFAULT_LOCALES = ['en', 'zh-Hant', 'zh-Hans'];
+
+// m5b-cubase-walkthrough: states 01 to 45 keep the file names committed in
+// test/fixtures/tour-states-01-45.json (new states are appended, never
+// renumbered: UI redesign spec, section 7), and every state from 46 on is the
+// walkthrough's and names the criterion (B to G) it shows, each at least once.
+const EARLIER_FILE = path.join(__dirname, '..', 'test', 'fixtures', 'tour-states-01-45.json');
+const FIRST_WALKTHROUGH_STATE = 46;
+const CRITERIA = ['B', 'C', 'D', 'E', 'F', 'G'];
+
+function earlierStates() {
+  return JSON.parse(fs.readFileSync(EARLIER_FILE, 'utf8')).files;
+}
+
+function checkStates(locale, shots, earlier, errors) {
+  const files = new Set(shots.map((s) => s.file).filter((f) => f !== null));
+  for (const file of earlier) {
+    if (!files.has(file)) errors.push(`${locale}: ${file} is missing or renamed (states 01 to 45 never change)`);
+  }
+  const shown = new Set();
+  for (const shot of shots) {
+    if (shot.file === null) continue;
+    const number = Number(/^(\d+)-/.exec(shot.file)?.[1] ?? Number.NaN);
+    if (Number.isNaN(number)) {
+      errors.push(`${locale}: ${shot.file} ("${shot.state}") has no state number`);
+    } else if (number < FIRST_WALKTHROUGH_STATE) {
+      if (!earlier.includes(shot.file)) errors.push(`${locale}: ${shot.file} ("${shot.state}") is not one of the states 01 to 45, which never change`);
+      if (shot.criterion !== undefined) errors.push(`${locale}: ${shot.file} ("${shot.state}") is before ${FIRST_WALKTHROUGH_STATE} and carries a criterion`);
+    } else if (!CRITERIA.includes(shot.criterion)) {
+      errors.push(`${locale}: ${shot.file} ("${shot.state}") needs a criterion of ${CRITERIA.join(', ')}, not ${JSON.stringify(shot.criterion ?? null)}`);
+    } else {
+      shown.add(shot.criterion);
+    }
+  }
+  for (const criterion of CRITERIA) {
+    if (!shown.has(criterion)) errors.push(`${locale}: no state from ${FIRST_WALKTHROUGH_STATE} on shows criterion ${criterion}`);
+  }
+}
 
 function readIndex(dir, locale, errors) {
   const file = path.join(dir, 'index.json');
@@ -46,6 +85,7 @@ function readIndex(dir, locale, errors) {
 function checkTourOutput(root, locales = DEFAULT_LOCALES) {
   const errors = [];
   const states = new Map();
+  const earlier = earlierStates();
   let captured = null;
   for (const locale of locales) {
     const dir = path.join(root, locale);
@@ -61,6 +101,7 @@ function checkTourOutput(root, locales = DEFAULT_LOCALES) {
       if (!fs.existsSync(png)) errors.push(`${locale}: ${shot.file} ("${shot.state}") is missing`);
       else if (fs.statSync(png).size === 0) errors.push(`${locale}: ${shot.file} ("${shot.state}") is empty`);
     }
+    checkStates(locale, shots, earlier, errors);
     states.set(locale, shots.map((s) => s.state));
     const count = shots.filter((s) => s.file !== null).length;
     if (captured === null) captured = count;

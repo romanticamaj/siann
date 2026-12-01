@@ -18,7 +18,8 @@
 //                                             skipped elsewhere): the desktop-release engine
 //                                             and its crash tests,
 //                                             npm run dist in app/, the package tests and the
-//                                             packaged e2e against app/release/win-unpacked
+//                                             packaged e2e and the Cubase walkthrough against
+//                                             app/release/win-unpacked
 //   node scripts/check-all.js --only bridge   the engine-gated bridge tests (SIANN_RUN_ENGINE_TESTS=1) against
 //                                             the dev build's core-only siann-engine (built when the native
 //                                             step is not in the same run)
@@ -111,6 +112,11 @@ const PACKAGE_APP_PATHS = [
   /^app\/scripts\/collect-licenses\.js$/,
   /^app\/src\/main\//,
   /^app\/test\/e2e\/packaged\.spec\.ts$/,
+  // The walkthrough runs against the packaged app, and the tour replays it
+  // (m5b-cubase-walkthrough).
+  /^app\/test\/e2e\/cubase-walkthrough\.spec\.ts$/,
+  /^app\/test\/e2e\/support\/walkthrough\.ts$/,
+  /^app\/test\/e2e\/ux-tour\.spec\.ts$/,
 ];
 const PACKAGE_OTHER_PATHS = [
   /^scripts\/run-app\.js$/,
@@ -621,8 +627,10 @@ function appDepsFresh(appDir) {
 // dialog (spec, "Process model", Crash).
 const PACKAGE_NATIVE = [
   ['cmake', ['--preset', 'desktop-release']],
+  // siann-cli and the test plugin are test tools of the walkthrough and the
+  // tour (m5b-cubase-walkthrough), not shipped.
   ['cmake', ['--build', '--preset', 'desktop-release', '--target', 'siann-engine', 'siann_engine_host_tests',
-    'siann_engine_launch_tests', 'siann_host_clap_tests']],
+    'siann_engine_launch_tests', 'siann_host_clap_tests', 'siann-cli', 'siann_test_plugin_CLAP']],
   ['ctest', ['--preset', 'desktop-release', '-R', 'crash']],
 ];
 
@@ -667,10 +675,18 @@ async function packageStep(options = {}) {
 
   const head = git(['rev-parse', 'HEAD']);
   if (!head) return { ok: false, output: 'git rev-parse HEAD failed' };
+  // The packaged project: the smoke run (packaged.spec.ts) and the Cubase
+  // walkthrough in three locales (cubase-walkthrough.spec.ts), which inserts
+  // the desktop-release build's test plugin.
+  const clapDir = path.join(NATIVE, 'build', 'desktop-release', 'libs', 'host_clap', 'test_plugin');
+  const clap = [path.join(clapDir, 'siann_test_plugin.clap'), path.join(clapDir, 'Release', 'siann_test_plugin.clap')]
+    .find((candidate) => fs.existsSync(candidate));
+  if (!clap) return { ok: false, output: `siann_test_plugin.clap is missing in ${clapDir} after the build` };
   const e2e = run('cmd.exe', ['/d', '/c', 'npx', 'playwright', 'test', '--project', 'packaged'], APP, {
     ...env,
     SIANN_PACKAGED_EXE: path.join(unpacked, 'SIANN.exe'),
     SIANN_EXPECT_COMMIT: head.trim(),
+    SIANN_TEST_PLUGIN_CLAP: clap,
   });
   if (!e2e.ok) return { ...e2e, failedAt: 'playwright test --project packaged' };
   const installer = fs.readdirSync(path.join(APP, 'release')).find((f) => /^SIANN-Setup-.*-x64\.exe$/.test(f));

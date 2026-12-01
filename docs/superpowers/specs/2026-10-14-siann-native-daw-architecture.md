@@ -4244,13 +4244,22 @@ Not used: Taskflow (allocates at runtime).
   whose paths `stepsForPath` maps to the `package` step: `app/package.json`,
   `app/package-lock.json`, the electron-builder configuration and `app/build/`,
   `app/src/main/`, `native/apps/engine/`, `native/libs/host_*`, `native/cmake/`,
-  CMake files, `scripts/run-app.js` and the package tests) builds the
+  CMake files, `scripts/run-app.js`, the package tests, and the walkthrough:
+  `app/test/e2e/packaged.spec.ts`, `app/test/e2e/cubase-walkthrough.spec.ts`,
+  `app/test/e2e/support/walkthrough.ts` and `app/test/e2e/ux-tour.spec.ts`) builds the
   `desktop-release` engine with its crash tests and the NSIS installer with
-  electron-builder, runs the package tests, installs silently, repeats the smoke run, uninstalls, and
-  uploads the installer with its SHA-256. It reads no secret and signs nothing.
+  electron-builder, runs the package tests, installs silently, repeats the smoke run,
+  runs `cubase-walkthrough.spec.ts` against the installed `SIANN.exe` in en, zh-Hant
+  and zh-Hans (`m5b-cubase-walkthrough`), runs `ux-tour.spec.ts` once per locale
+  against the `desktop-release` engine and uploads the three sets (`tour-package-en`,
+  `-zh-Hant`, `-zh-Hans`), uninstalls, and
+  uploads the installer with its SHA-256. For the walkthrough and the tour it also
+  builds `siann-cli` and `siann_test_plugin_CLAP` of the `desktop-release` preset:
+  test tools, not shipped, so the package still holds no executable but `SIANN.exe`
+  and `siann-engine.exe`. It reads no secret and signs nothing.
   Locally `node scripts/check-all.js --only package` does the same up to the
-  installer (the step reports skipped off Windows); the steps run in the order
-  node, native, desktop, app, package, gcc.
+  installer, with the walkthrough against `win-unpacked` (the step reports skipped
+  off Windows); the steps run in the order node, native, desktop, app, package, gcc.
 - The installer carries the licence text of everything third-party it ships, in
   `resources/licenses` (gathered by `app/scripts/collect-licenses.js`): AGPL-3.0
   for the package as a whole (also the installer's licence page) and GPL-2.0 for

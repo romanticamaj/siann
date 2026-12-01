@@ -50,6 +50,26 @@ test('the package step builds the desktop-release engine and runs its crash test
   assert.ok(commands.indexOf('ctest --preset desktop-release -R crash') > commands.indexOf(build), commands.join('\n'));
 });
 
+// m5b-cubase-walkthrough: the walkthrough runs against the packaged app, so its
+// spec, its helper and the tour that replays it run the package step.
+test('the walkthrough, its helper and the tour run node, app and package', () => {
+  for (const file of ['app/test/e2e/cubase-walkthrough.spec.ts', 'app/test/e2e/support/walkthrough.ts',
+    'app/test/e2e/ux-tour.spec.ts']) {
+    assert.deepEqual(stepsForPath(file), ['node', 'app', 'package'], file);
+    assert.deepEqual(stepsForPath(file.replace(/\//g, '\\')), ['node', 'app', 'package'], file);
+  }
+  // Other e2e helpers and specs stay with the app step.
+  for (const file of ['app/test/e2e/support/seed.ts', 'app/test/e2e/support/walkthrough.ts.bak', 'app/test/e2e/recording.spec.ts']) {
+    assert.deepEqual(stepsForPath(file), ['node', 'app'], file);
+  }
+});
+
+test('the package step builds siann-cli and the test plugin of the desktop-release preset for the walkthrough', () => {
+  const build = PACKAGE_NATIVE.map(([tool, args]) => [tool, ...args].join(' '))
+    .find((c) => c.startsWith('cmake --build --preset desktop-release --target '));
+  for (const target of ['siann-cli', 'siann_test_plugin_CLAP']) assert.ok(build.split(' ').includes(target), target);
+});
+
 test('the package step reports skipped off Windows and runs nothing there', async () => {
   for (const platform of ['darwin', 'linux']) {
     // eslint-disable-next-line no-await-in-loop
