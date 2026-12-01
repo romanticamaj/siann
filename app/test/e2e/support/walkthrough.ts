@@ -461,9 +461,23 @@ export class Walkthrough {
 
   async capCentre(control: Locator): Promise<{ x: number; y: number }> {
     await control.scrollIntoViewIfNeeded();
-    const box = await control.locator('[data-part-of="cap"], .cap').first().boundingBox();
-    if (!box) throw new Error('the fader cap has no box');
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    // The cap at rest: the same box in two reads a frame apart (a zone just
+    // opened by F3 is still being laid out).
+    const cap = control.locator('[data-part-of="cap"], .cap').first();
+    let last = '';
+    const seen: { box: { x: number; y: number; width: number; height: number } | null } = { box: null };
+    await expect
+      .poll(async () => {
+        await this.painted();
+        seen.box = await cap.boundingBox();
+        const now = seen.box ? JSON.stringify(seen.box) : '';
+        const settled = now !== '' && now === last;
+        last = now;
+        return settled;
+      }, { message: 'the fader cap at rest' })
+      .toBe(true);
+    const at = seen.box!;
+    return { x: at.x + at.width / 2, y: at.y + at.height / 2 };
   }
 
   async gestureIdle(): Promise<void> {
@@ -610,14 +624,17 @@ export class Walkthrough {
     expect(labels.every((l) => /^\d+(\.\d+)*$/.test(l))).toBe(true);
     await expect(page.getByTestId('position-primary')).toHaveText(/^\d+\.\d+\.\d+/);
 
-    // J toggles snap.
+    // J toggles snap, both ways; the edits below run with it on.
     const snap = page.getByTestId('snap-toggle');
     await this.focusProject();
-    await expect(snap).toHaveAttribute('aria-pressed', 'true');
+    const on = (await snap.getAttribute('aria-pressed')) === 'true';
     await page.keyboard.press('KeyJ');
-    await expect(snap).toHaveAttribute('aria-pressed', 'false');
+    await expect(snap).toHaveAttribute('aria-pressed', String(!on));
     await page.keyboard.press('KeyJ');
+    await expect(snap).toHaveAttribute('aria-pressed', String(on));
+    if (!on) await page.keyboard.press('KeyJ');
     await expect(snap).toHaveAttribute('aria-pressed', 'true');
+    expect((await this.hook<{ on: boolean }>('snap')).on).toBe(true);
 
     // H and G zoom, Ctrl+wheel zooms at the pointer, Shift+wheel scrolls.
     for (const [key, closer] of [['KeyH', true], ['KeyG', false]] as const) {
@@ -639,9 +656,7 @@ export class Walkthrough {
     await page.keyboard.up('Shift');
     await expect.poll(async () => (await this.view()).scrollFrames).not.toBe(before.scrollFrames);
     // Shift+F: the whole project in the width, the view every gesture below reads.
-    await page.keyboard.press('Shift+KeyF');
-    await expect.poll(async () => (await this.view()).scrollFrames).toBe('0');
-    await this.painted();
+    await this.fitView();
 
     // The edits, one revision each.
     const hashes = [await this.hash()];
@@ -851,7 +866,17 @@ export class Walkthrough {
     await this.focusProjectKeepingSelection();
     await this.page.keyboard.press('Shift+KeyF');
     await expect.poll(async () => (await this.view()).scrollFrames).toBe('0');
-    await this.painted();
+    // At rest: the same zoom in two reads a frame apart.
+    let last = -1;
+    await expect
+      .poll(async () => {
+        await this.painted();
+        const fpp = (await this.view()).framesPerPixel;
+        const settled = fpp === last;
+        last = fpp;
+        return settled;
+      })
+      .toBe(true);
   }
 
   // The project zone focused without changing the track selection: a click on
@@ -881,8 +906,12 @@ export class Walkthrough {
       const cap = await this.capCentre(fader);
       await page.mouse.move(cap.x, cap.y);
       await page.mouse.down();
+      await page.mouse.move(cap.x, cap.y - 20, { steps: 4 });
+      // Held: the cap follows the pointer before it goes on to the top.
+      await expect.poll(async () => Number(await fader.getAttribute('aria-valuenow')), { message: 'the fader follows the drag' }).toBeGreaterThan(0);
       await page.mouse.move(cap.x, cap.y - 200, { steps: 6 });
       await page.mouse.move(cap.x, cap.y - 400, { steps: 6 });
+      await expect(fader).toHaveAttribute('aria-valuenow', '6000');
       await page.mouse.up();
     });
     await this.gestureIdle();
