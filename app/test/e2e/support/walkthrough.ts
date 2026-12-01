@@ -884,9 +884,10 @@ export class Walkthrough {
     await page.keyboard.press('NumpadDecimal');
     const before = (await this.clipsOn(this.trackC)).length;
     await this.inputQuiet(this.trackC);
+    await this.armCountIn(this.trackC, 0);
     await page.keyboard.press('NumpadMultiply');
     await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'true');
-    await this.countInHeard(this.trackC, 0);
+    await this.countInHeard();
     await this.#state('D', 'walkthrough D count-in running', 'Criterion D: Record pressed with Num * after the transport keys (Space, Num Enter and Num 0, Shift+Enter and Shift+0), cycle on / (the playhead wrapped from the right locator to the left) and off on Num /, the metronome on C (its click heard on the loopback) and off again; the two-bar count-in set in the record options panel is running, its clicks heard while the playhead holds at the start, the third track armed with R on Mono In 1.');
     await expect.poll(async () => (await this.hook<unknown[]>('recordingClips')).length, { timeout: 15_000 }).toBe(1);
     await expect.poll(() => this.playhead(), { timeout: 15_000 }).toBeGreaterThan(BAR + BEAT);
@@ -1005,21 +1006,35 @@ export class Walkthrough {
     await expect(page.getByTestId('transport-play')).toHaveAttribute('aria-pressed', 'false');
   }
 
-  // A count-in running after Record from `from`: its clicks come back on the
-  // armed track's input meter (quiet before Record) while the playhead holds
-  // at the record position and no take has begun (a take's red clip is drawn
-  // from its first captured frame).
-  async countInHeard(trackId: string, from: number): Promise<void> {
+  // A count-in after Record from `from`: its clicks come back on the armed
+  // track's input meter (quiet before Record) while the playhead holds at the
+  // record position, before the take begins (it begins as the playhead leaves
+  // the record position). Armed before Record, the page's latch reads every
+  // realtime frame as it arrives (window.__siannTransport.latch), so the
+  // count-in (two seconds at 240 BPM) is not missed on a slow runner, as a
+  // poll of the meter canvas, which takes the newest frame per animation
+  // frame, could; countInHeard waits for it to have heard the clicks.
+  async armCountIn(trackId: string, from: number): Promise<void> {
+    const level = 10 ** (HEARD_DB / 20);
+    await this.page.evaluate(
+      ({ ref, at, min }) => {
+        const transport = (window as unknown as { __siannTransport?: { latch(ref: string, at: string, level: number): void } }).__siannTransport;
+        if (!transport) throw new Error('window.__siannTransport is missing (SIANN_SHELL_TEST=1)');
+        transport.latch(ref, at, min);
+      },
+      { ref: `input:${trackId}`, at: String(from), min: level },
+    );
+  }
+
+  // The latch only turns on, so a poll of it cannot miss the count-in.
+  async countInHeard(): Promise<void> {
+    const read = () =>
+      this.page.evaluate(
+        () => (window as unknown as { __siannTransport?: { latched(): { heard: boolean; frames: number; framesAt: number; loudestAt: number } | null } }).__siannTransport?.latched() ?? null,
+      );
+    expect(await read(), 'the count-in latch is armed').not.toBeNull();
     await expect
-      .poll(
-        async () => {
-          const hold = await this.inputHold(trackId);
-          const takes = (await this.hook<unknown[]>('recordingClips')).length;
-          const at = await this.playhead();
-          return hold > HEARD_DB && takes === 0 && at === from;
-        },
-        { message: 'the count-in heard while the playhead holds at the record position', intervals: [25], timeout: 10_000 },
-      )
+      .poll(async () => (await read())?.heard ?? false, { message: 'the count-in heard on the loopback while the playhead held at the record position', timeout: 15_000 })
       .toBe(true);
   }
 
@@ -1190,12 +1205,13 @@ export class Walkthrough {
     await page.keyboard.press('Numpad1');
     await expect.poll(async () => Math.abs(((await this.hook<number | null>('cursorX')) ?? -1000) - (await this.xOf(left)))).toBeLessThanOrEqual(2);
     await this.inputQuiet(this.trackD);
+    await this.armCountIn(this.trackD, left);
     await page.keyboard.press('NumpadMultiply');
     await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'true');
-    // The two-bar count-in runs first, its clicks on the loopback while the playhead holds at the left locator.
-    await this.countInHeard(this.trackD, left);
     await expect.poll(() => this.playhead(), { timeout: 20_000 }).toBeGreaterThan(left + 2 * BAR);
     await expect.poll(async () => (await this.hook<Array<{ trackId: string }>>('recordingClips')).map((c) => c.trackId)).toEqual([this.trackD]);
+    // The two-bar count-in ran first, its clicks on the loopback while the playhead held at the left locator.
+    await this.countInHeard();
     await this.#state('F', 'walkthrough F recording', 'Criterion F: a fourth track (T) on Mono In 1, its fader at -20 dB, armed with R and monitored; recording from the left locator (Num 1, Num *) after the two-bar count-in (its clicks heard on the loopback while the playhead held at the locator), the red clip growing with the loopback of the clips playing.');
     await expect.poll(() => this.playhead(), { timeout: 20_000 }).toBeGreaterThan(left + 4 * BAR + BEAT);
     await page.keyboard.press('Numpad0');
