@@ -61,6 +61,20 @@ To try the installer by hand: `app\release\SIANN-Setup-<version>-x64.exe /S /D=<
 
 `npm run app` at the root starts the app from the checkout instead, on the Debug `desktop` engine (`scripts/run-app.js`; `npm run app -- --plan` prints its steps).
 
+### The Cubase walkthrough
+
+`app/test/e2e/cubase-walkthrough.spec.ts` (`m5b-cubase-walkthrough`) drives criteria B to G in en, zh-Hant and zh-Hans on one session per locale. It needs `SIANN_TEST_PLUGIN_CLAP` (siann_test_plugin's CLAP) and, in dev mode, `SIANN_ENGINE_EXE`; `node scripts/check-all.js --only app` sets both and runs it with the other e2e specs. Alone, after `npm run build` in `app/`:
+
+```sh
+cd app && SIANN_ENGINE_EXE=<siann-engine> SIANN_TEST_PLUGIN_CLAP=<siann_test_plugin.clap> npx playwright test cubase-walkthrough
+# against a packaged or installed SIANN.exe (the package step does this on win-unpacked)
+cd app && SIANN_PACKAGED_EXE=<dir>/SIANN.exe SIANN_TEST_PLUGIN_CLAP=<siann_test_plugin.clap> npx playwright test --project packaged cubase-walkthrough
+# its tour states (46 onward) with the rest of the tour, once per locale
+cd app && SIANN_UX_TOUR=1 SIANN_UX_LOCALE=en SIANN_UX_OUT=/tmp/tour npx playwright test ux-tour
+```
+
+On the Mac it runs in the `siann-macos` lane below as part of `node scripts/check-all.js --changed` (the app step), or alone with the first command in the logged-in Aqua session; the core build's test plugin is `native/build/dev/libs/host_clap/test_plugin/siann_test_plugin.clap` there (a bundle directory).
+
 ### Mac lane (`siann-macos`)
 
 macOS problems show up before CI when the Mac checks the branch while Windows does. On the Mac, in parallel with the Windows `check-all`:
