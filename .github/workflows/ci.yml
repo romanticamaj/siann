@@ -573,7 +573,7 @@ jobs:
         working-directory: app
         run: |
           $env:SIANN_PACKAGED_EXE = "$PWD\release\win-unpacked\SIANN.exe"; $env:SIANN_EXPECT_COMMIT = (git rev-parse HEAD)
-          npx playwright test --project packaged packaged.spec
+          npx playwright test packaged.spec --project packaged
       - name: Install silently
         run: |
           $installer = Get-ChildItem app/release/SIANN-Setup-*-x64.exe | Select-Object -First 1
@@ -586,14 +586,14 @@ jobs:
         working-directory: app
         run: |
           $env:SIANN_PACKAGED_EXE = "$env:SIANN_INSTALL_DIR\SIANN.exe"; $env:SIANN_EXPECT_COMMIT = (git rev-parse HEAD)
-          npx playwright test --project packaged packaged.spec
+          npx playwright test packaged.spec --project packaged
       # The Cubase user's walkthrough (criteria B to G) on the installed app, in
       # en, zh-Hant and zh-Hans (m5b-cubase-walkthrough).
       - name: Cubase walkthrough on the installed app
         working-directory: app
         run: |
           $env:SIANN_PACKAGED_EXE = "$env:SIANN_INSTALL_DIR\SIANN.exe"
-          npx playwright test --project packaged cubase-walkthrough
+          npx playwright test cubase-walkthrough --project packaged
       # The screenshot tour once per locale against the desktop-release engine,
       # states 46 onward included; the three sets are artifacts, not compared.
       - name: UX tour (en)
