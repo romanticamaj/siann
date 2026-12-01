@@ -138,6 +138,47 @@ test('an entity missing from the newest frame reads as silence', () => {
 // transport stops (protocol-events-v1.md, "Realtime channel"), and nothing
 // is metered while stopped (no input monitoring before M6b): a frame whose
 // playing flag is 0 reads as silence, so the bars fall after a stop.
+// Arming a track adds its input meter to the legend in the same epoch
+// (protocol-events-v1, meters.legend: the graph's entries keep their
+// indexes), so the store follows a legend whose entities changed without a
+// new epoch, keeping what the graph's entries had (m5b-cubase-walkthrough,
+// fix round 1: the armed track's meter read nothing until the next graph).
+test('a legend re-published in the same epoch with an armed track\'s input is followed, the graph\'s entries kept', () => {
+  const source = new FakeSource();
+  source.legendValue = { epoch: '1', entities: ['master', 'track:a'] };
+  const store = new MeterStore(source);
+  source.push([[0, [0.5]], [1, [0.4]]]);
+  store.sync();
+  store.advance(0.01);
+  const masterHold = store.hold[0]!;
+  assert.ok(masterHold > FLOOR_DB);
+  assert.equal(store.read('input:a'), null);
+
+  source.legendValue = { epoch: '1', entities: ['master', 'track:a', 'input:a'] };
+  store.sync();
+  assert.equal(store.indexOf('input:a'), 2);
+  assert.equal(store.peak.length, 3);
+  assert.equal(store.hold[0], masterHold);
+  // Stopped, the input meter of an armed track is still metered.
+  source.push([[0, [0]], [1, [0]], [2, [0.3]]], false);
+  store.sync();
+  assert.ok(Math.abs(store.read('input:a')!.peak - 0.3) < 1e-6);
+
+  // The same entities again (a sync chunk repeats the legend): nothing is reset.
+  store.advance(0.01);
+  const inputHold = store.hold[2]!;
+  source.legendValue = { epoch: '1', entities: ['master', 'track:a', 'input:a'] };
+  store.sync();
+  assert.equal(store.hold[2], inputHold);
+  assert.ok(Math.abs(store.peak[2]! - 0.3) < 1e-6);
+
+  // Disarmed: the input leaves the legend.
+  source.legendValue = { epoch: '1', entities: ['master', 'track:a'] };
+  store.sync();
+  assert.equal(store.read('input:a'), null);
+  assert.equal(store.hold[0], masterHold);
+});
+
 test('a frame of a stopped transport reads as silence', () => {
   const source = new FakeSource();
   source.legendValue = { epoch: '1', entities: ['master', 'track:a'] };
