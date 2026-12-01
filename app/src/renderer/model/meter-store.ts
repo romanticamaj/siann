@@ -55,6 +55,13 @@ function channelPeak(peaks: readonly number[], channel: 0 | 1): number {
   return peak;
 }
 
+function sameEntities(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 export interface MeterStoreOptions {
   // The ids of the tracks that monitor their input (record.ts monitoredTracks):
   // their track meters stay live while the transport is stopped.
@@ -116,7 +123,10 @@ export class MeterStore {
   sync(): boolean {
     const legend = this.#source.legend();
     const epoch = legend?.epoch ?? null;
-    if (epoch !== this.#epoch) {
+    // A new epoch, or the same epoch re-published with other entities (an
+    // armed track's input added or removed: the graph's entries keep their
+    // indexes, protocol-events-v1 meters.legend).
+    if (epoch !== this.#epoch || !sameEntities(legend?.entities ?? [], this.#entities)) {
       this.#epoch = epoch;
       const before = this.#entities;
       this.#entities = legend?.entities ?? [];
