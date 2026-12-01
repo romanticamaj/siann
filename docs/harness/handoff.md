@@ -6,7 +6,7 @@ The state of the work at the end of a session, so the next session can pick it u
 
 ## 2026-12-01: M5b feature work merged; the walkthrough is the last feature (main `8b781f83`)
 
-Every M5b feature except `m5b-cubase-walkthrough` has merged. The walkthrough was started with the workflow (run `wf_efa230e8-cd9`) and may still be open: check `gh pr list` and the `ms/M5b/m5b-cubase-walkthrough` branch.
+Every M5b feature has merged, the walkthrough last (#178, main `81b29448`). The full three-locale tour from it is in `D:/siann-ui-proposal/m5b/walkthrough/` (52 states per locale; the walkthrough is 46 to 52).
 
 Merged since the 2026-11-19 entry:
 
@@ -26,7 +26,7 @@ Merged since the 2026-11-19 entry:
 
 ### How to resume
 
-1. If the walkthrough PR is open, land it: CI green, then merge as described below.
+1. Nothing is open. Start from the M5b exit check.
 2. Run `node scripts/check-all.js --all` once on main, with nothing else running, then the M5b exit check.
 3. The rest is the maintainer's: the human gates listed under "Waiting on the maintainer" below (tour reviews, Chinese terms, hardware, installer on a clean machine, Mac run).
 
