@@ -38,6 +38,28 @@ export async function dragMediaRow(page: Page, mediaId: string, at: { x: number;
   );
 }
 
+// The same drag as a person makes it: the mouse pressed on the row, moved
+// onto the event display and released there. Chromium starts the HTML5 drag
+// from the row's own dragstart (its draggable and the data it writes), and
+// Playwright carries it to the point as the window's drag events, so a row
+// that does not start a drag fails here. The Cubase walkthrough uses this one
+// (UI redesign 10.11, 27: pointer gestures only).
+export async function pointerDragMediaRow(page: Page, mediaId: string, at: { x: number; y: number }): Promise<void> {
+  await openMedia(page);
+  const row = page.getByTestId(`media-row-${mediaId}`);
+  await expect(row).toHaveAttribute('draggable', 'true');
+  await row.scrollIntoViewIfNeeded();
+  const box = await row.boundingBox();
+  if (!box) throw new Error(`media row ${mediaId} is not laid out`);
+  const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  // Past the drag threshold first, then on to the point.
+  await page.mouse.move(from.x - 12, from.y, { steps: 3 });
+  await page.mouse.move(at.x, at.y, { steps: 10 });
+  await page.mouse.up();
+}
+
 // Places one media at a canvas point (canvas pixels of the event display) by
 // dragging its Media tab row there.
 export async function placeMedia(page: Page, mediaId: string, canvasX: number, canvasY: number): Promise<void> {

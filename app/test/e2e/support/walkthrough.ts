@@ -10,8 +10,12 @@
 // process through Electron's Menu; the save dialog of New Project and the open
 // dialog of the Media tab's Import are answered in the main process; the drop
 // of files from the OS is the window's drag events through CDP; quit and
-// relaunch are the driver's close and launch. The plans of G come from an MCP
-// client, which is the agent.
+// relaunch are the driver's close and launch; the three native <select>s
+// (Studio Setup's output and input, the Inspector's input) are set with
+// selectOption, since the list a <select> opens is not the page's. The plans
+// of G come from an MCP client, which is the agent. Everything else is a key
+// or a pointer gesture: the focus moves by F6 and clicks, text is typed, the
+// Media tab row is dragged with the mouse (test/walkthrough-guard.test.js).
 //
 // State is read, never written, through a second engine client that refuses
 // every method outside READ_METHODS before it is sent, and through the read
@@ -26,7 +30,7 @@ import * as path from 'node:path';
 import { engineClient, type EngineClient } from './engine-client';
 import { launchElectron } from './launch';
 import { agentFor, APP_DIR, exeFromEnv, hash8, MAIN, selectPlan, type Agent } from './seed';
-import { dragMediaRow, openMedia } from './toolbar';
+import { pointerDragMediaRow } from './toolbar';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { writeWav } = require('../../../../scripts/create-demo-audio.js') as {
@@ -41,6 +45,11 @@ export const BEAT = RATE / 4;
 const MOD = 'ControlOrMeta';
 // Full scale for the hot signal of E (16-bit PCM).
 const FULL_SCALE = 32767;
+// An input meter's hold line (dB): silence below QUIET_DB, a click (at the
+// click's -12 dB gain) or a clip heard on the loopback above HEARD_DB.
+const FLOOR_DB = -120;
+const QUIET_DB = -60;
+const HEARD_DB = -40;
 // The reason G types when it rejects the second plan (the user's words, not a catalog string).
 const REJECT_NOTE = 'Keep the snare in';
 
@@ -516,9 +525,8 @@ export class Walkthrough {
     await this.oneRevision('tempo', async () => {
       await page.keyboard.press('Shift+KeyT');
       const field = page.getByTestId('tempo-field');
-      await expect(field).toBeFocused();
-      await field.fill(TEMPO);
-      await field.press('Enter');
+      await this.typeInFocused(field, TEMPO);
+      await page.keyboard.press('Enter');
       await expect(field).toHaveCount(0);
     });
     await expect(page.getByTestId('transport-tempo')).toHaveText(/^240\.00$/);
@@ -544,7 +552,7 @@ export class Walkthrough {
     this.snare = doc.clips.find((c) => c.trackId === this.trackB)!.id;
     expect(this.kick && this.snare).toBeTruthy();
 
-    // The third from the Media tab: Import (the open dialog answered), then its row dragged to a lane.
+    // The third from the Media tab: Import (the open dialog answered), then its row dragged to a lane with the mouse.
     await this.dialogsAnswer({ open: [hot] });
     await page.keyboard.press(`${MOD}+KeyP`);
     await expect(page.getByTestId('media-tab')).toBeVisible();
@@ -554,9 +562,16 @@ export class Walkthrough {
     const rows = await page.locator('[data-testid^="media-row-"]').evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')!.slice('media-row-'.length)));
     const hotMedia = rows.find((id) => !used.has(id))!;
     expect(hotMedia).toBeTruthy();
+    // Bar 5 in view for the mouse: G zooms out until it is.
+    await this.focusProject();
+    while ((await this.xOf(5 * BAR)) > (await this.view()).width - 8) {
+      const before = (await this.view()).framesPerPixel;
+      await page.keyboard.press('KeyG');
+      await expect.poll(async () => (await this.view()).framesPerPixel, { message: 'G zooms out' }).toBeGreaterThan(before);
+    }
     const canvas = await this.canvas();
     await this.oneRevision('media row to a lane', async () => {
-      await dragMediaRow(page, hotMedia, { x: canvas.x + (await this.xOf(4 * BAR)) + 4, y: canvas.y + (await this.laneY(this.trackA)) });
+      await pointerDragMediaRow(page, hotMedia, { x: canvas.x + (await this.xOf(4 * BAR)) + 4, y: canvas.y + (await this.laneY(this.trackA)) });
     });
     doc = await this.doc();
     expect(doc.clips).toHaveLength(3);
@@ -605,6 +620,14 @@ export class Walkthrough {
     const before = await saves();
     await this.page.keyboard.press(`${MOD}+KeyS`);
     await expect.poll(saves).toBe(before + 1);
+  }
+
+  // Text typed into the field that has the keyboard focus: its text selected
+  // with Mod+A and replaced by the typed keys.
+  async typeInFocused(field: Locator, text: string): Promise<void> {
+    await expect(field).toBeFocused();
+    await this.page.keyboard.press(`${MOD}+KeyA`);
+    await this.page.keyboard.type(text);
   }
 
   // The input open, after a relaunch too.
@@ -806,31 +829,9 @@ export class Walkthrough {
       await page.keyboard.press(stop);
       await playing(false);
     }
-    // Cycle on / and Num /, the metronome on C.
-    const cycle = page.getByTestId('transport-cycle');
-    await page.keyboard.press('Slash');
-    await expect(cycle).toHaveAttribute('aria-pressed', 'true');
-    await page.keyboard.press('NumpadDivide');
-    await expect(cycle).toHaveAttribute('aria-pressed', 'false');
-    const metronome = page.getByTestId('transport-metronome');
-    await page.keyboard.press('KeyC');
-    await expect(metronome).toHaveAttribute('aria-pressed', 'true');
-    await page.keyboard.press('KeyC');
-    await expect(metronome).toHaveAttribute('aria-pressed', 'false');
-
-    // Count-in of two bars in the record options panel (Record's right-click).
-    await page.getByTestId('transport-record').click({ button: 'right', force: true });
-    const panel = page.getByTestId('record-options');
-    await expect(panel).toBeVisible();
-    await panel.getByTestId('record-option-count-in').click();
-    await expect(panel.getByTestId('record-option-count-in')).toBeChecked();
-    await panel.getByTestId('record-option-count-in-bars').fill('2');
-    await panel.getByTestId('record-option-count-in-bars').press('Enter');
-    await expect.poll(async () => (await this.status()).countIn).toEqual({ enabled: true, bars: 2 });
-    await page.keyboard.press('Escape');
-    await expect(panel).toBeHidden();
-
-    // The third track records the loopback of the clips playing: its input, R, Num *.
+    // The third track will record the loopback of the clips playing: its
+    // input, armed with R. Its input meter is what the loopback carries,
+    // which is how the click and the count-in are heard below.
     await this.selectTrack(this.trackC);
     await this.oneRevision('input', () => page.getByTestId('inspector-input').selectOption('m0'));
     expect((await this.track(this.trackC)).input).toEqual({ port: 0, channels: 1 });
@@ -840,11 +841,53 @@ export class Walkthrough {
     await page.keyboard.press('KeyR');
     await expect(page.getByTestId(`track-record-${this.trackC}`)).toHaveAttribute('aria-pressed', 'true');
     await expect.poll(async () => (await this.status()).armed).toEqual([this.trackC]);
+
+    // Cycle on / : the engine's cycle flag, and played from the left locator
+    // the playhead wraps from the right locator back to the left one. Num / turns it off.
+    const cycle = page.getByTestId('transport-cycle');
+    await page.keyboard.press('Slash');
+    await expect(cycle).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(async () => (await this.status()).cycle).toBe(true);
+    await this.cycleWraps();
+    await page.keyboard.press('NumpadDivide');
+    await expect(cycle).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(async () => (await this.status()).cycle).toBe(false);
+
+    // The metronome on C: the engine's click, heard on the loopback past the
+    // last clip, where nothing else sounds. C again turns it off.
+    const metronome = page.getByTestId('transport-metronome');
+    await page.keyboard.press('KeyC');
+    await expect(metronome).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(async () => ((await this.status()).click as { enabled: boolean }).enabled).toBe(true);
+    await this.clickHeard();
+    await page.keyboard.press('KeyC');
+    await expect(metronome).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(async () => ((await this.status()).click as { enabled: boolean }).enabled).toBe(false);
+
+    // Count-in of two bars in the record options panel (Record's right-click).
+    await page.getByTestId('transport-record').click({ button: 'right', force: true });
+    const panel = page.getByTestId('record-options');
+    await expect(panel).toBeVisible();
+    await panel.getByTestId('record-option-count-in').click();
+    await expect(panel.getByTestId('record-option-count-in')).toBeChecked();
+    const bars = panel.getByTestId('record-option-count-in-bars');
+    await bars.click();
+    await this.typeInFocused(bars, '2');
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await this.status()).countIn).toEqual({ enabled: true, bars: 2 });
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+
+    // Record with Num * from the project start: the count-in's clicks are
+    // heard while the playhead holds at the start and no take has begun.
+    await this.focusProjectKeepingSelection();
     await page.keyboard.press('NumpadDecimal');
     const before = (await this.clipsOn(this.trackC)).length;
+    await this.inputQuiet(this.trackC);
     await page.keyboard.press('NumpadMultiply');
     await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'true');
-    await this.#state('D', 'walkthrough D count-in running', 'Criterion D: Record pressed with Num * after the transport keys (Space, Num Enter and Num 0, Shift+Enter and Shift+0, / and Num / for cycle, C for the metronome); the two-bar count-in set in the record options panel is running, the third track armed with R on Mono In 1.');
+    await this.countInHeard(this.trackC, 0);
+    await this.#state('D', 'walkthrough D count-in running', 'Criterion D: Record pressed with Num * after the transport keys (Space, Num Enter and Num 0, Shift+Enter and Shift+0), cycle on / (the playhead wrapped from the right locator to the left) and off on Num /, the metronome on C (its click heard on the loopback) and off again; the two-bar count-in set in the record options panel is running, its clicks heard while the playhead holds at the start, the third track armed with R on Mono In 1.');
     await expect.poll(async () => (await this.hook<unknown[]>('recordingClips')).length, { timeout: 15_000 }).toBe(1);
     await expect.poll(() => this.playhead(), { timeout: 15_000 }).toBeGreaterThan(BAR + BEAT);
     await page.keyboard.press('Numpad0');
@@ -879,12 +922,105 @@ export class Walkthrough {
       .toBe(true);
   }
 
-  // The project zone focused without changing the track selection: a click on
-  // the ruler's lower half right of the view's end would locate, so the zone
-  // takes the focus from its own element.
+  // The project zone focused without changing the track selection: F6 cycles
+  // the zones (UI redesign 2.1, 3.6) until the project zone's frame has the
+  // focus; a click would select or locate.
   async focusProjectKeepingSelection(): Promise<void> {
-    await this.page.getByTestId('zone-project').focus();
-    await expect(this.page.getByTestId('zone-project')).toHaveAttribute('data-focused', 'true');
+    const zone = this.page.getByTestId('zone-project');
+    // Five zones at most: the channel, left, project, right and lower zones.
+    for (let i = 0; i < 6 && !(await zone.evaluate((el) => el === document.activeElement)); i += 1) {
+      await this.page.keyboard.press('F6');
+    }
+    await expect(zone).toBeFocused();
+    await expect(zone).toHaveAttribute('data-focused', 'true');
+  }
+
+  // The hold line of an armed track's input meter (what the loopback
+  // carries), in dB, from the read hooks; the floor while the legend does not
+  // have it. A walkthrough step that reads it first sees the meter in the legend.
+  async inputHold(trackId: string): Promise<number> {
+    return (await this.meter(`input:${trackId}`))?.hold ?? FLOOR_DB;
+  }
+
+  // The armed track's input meter is in the legend and has fallen back to silence.
+  async inputQuiet(trackId: string): Promise<void> {
+    await expect.poll(async () => (await this.meter(`input:${trackId}`)) !== null, { message: `input:${trackId} metered` }).toBe(true);
+    await expect.poll(() => this.inputHold(trackId), { message: `input:${trackId} quiet`, timeout: 15_000 }).toBeLessThan(QUIET_DB);
+  }
+
+  // Cycle on: played from the left locator, the playhead reaches the second
+  // half of the cycle and comes back into the first half, never past the
+  // right locator (a quarter beat of tolerance for the frame read). Stopped with Space.
+  async cycleWraps(): Promise<void> {
+    const { page } = this;
+    const left = Number(this.locators!.left);
+    const right = Number(this.locators!.right);
+    const middle = (left + right) / 2;
+    await this.fitView();
+    await page.keyboard.press('Numpad1');
+    await expect.poll(async () => Math.abs(((await this.hook<number | null>('cursorX')) ?? -1000) - (await this.xOf(left)))).toBeLessThanOrEqual(2);
+    await page.keyboard.press('Space');
+    await expect(page.getByTestId('transport-play')).toHaveAttribute('aria-pressed', 'true');
+    let late = false;
+    let wrapped = false;
+    let furthest = 0;
+    await expect
+      .poll(
+        async () => {
+          const at = await this.playhead();
+          furthest = Math.max(furthest, at);
+          if (at >= middle + BEAT) late = true;
+          else if (late && at >= left && at < middle) wrapped = true;
+          return wrapped;
+        },
+        { message: 'the playhead wraps from the right locator to the left', intervals: [50], timeout: 20_000 },
+      )
+      .toBe(true);
+    expect(furthest, 'never past the right locator').toBeLessThan(right + BEAT / 4);
+    await page.keyboard.press('Space');
+    await expect(page.getByTestId('transport-play')).toHaveAttribute('aria-pressed', 'false');
+  }
+
+  // The metronome on: located two bars past the last clip's end (Shift+P,
+  // the bar typed) and played, the click comes back on the armed third
+  // track's input meter, where nothing else sounds. Stopped with Space.
+  async clickHeard(): Promise<void> {
+    const { page } = this;
+    const end = Math.max(...(await this.doc()).clips.map((c) => Number(c.position.value) + Number(c.length)));
+    const bar = Math.ceil(end / BAR) + 2;
+    await this.inputQuiet(this.trackC);
+    await page.keyboard.press('Shift+KeyP');
+    const field = page.getByTestId('position-field');
+    await this.typeInFocused(field, `${bar}.1.000`);
+    await page.keyboard.press('Enter');
+    await expect(field).toBeHidden();
+    await expect(page.getByTestId('position-primary')).toHaveText(new RegExp(`^${bar}\\.1\\.`));
+    await this.focusProjectKeepingSelection();
+    await page.keyboard.press('Space');
+    await expect(page.getByTestId('transport-play')).toHaveAttribute('aria-pressed', 'true');
+    await expect
+      .poll(async () => (await this.playhead()) > end && (await this.inputHold(this.trackC)) > HEARD_DB, { message: 'the click on the loopback past the last clip', timeout: 15_000 })
+      .toBe(true);
+    await page.keyboard.press('Space');
+    await expect(page.getByTestId('transport-play')).toHaveAttribute('aria-pressed', 'false');
+  }
+
+  // A count-in running after Record from `from`: its clicks come back on the
+  // armed track's input meter (quiet before Record) while the playhead holds
+  // at the record position and no take has begun (a take's red clip is drawn
+  // from its first captured frame).
+  async countInHeard(trackId: string, from: number): Promise<void> {
+    await expect
+      .poll(
+        async () => {
+          const hold = await this.inputHold(trackId);
+          const takes = (await this.hook<unknown[]>('recordingClips')).length;
+          const at = await this.playhead();
+          return hold > HEARD_DB && takes === 0 && at === from;
+        },
+        { message: 'the count-in heard while the playhead holds at the record position', intervals: [25], timeout: 10_000 },
+      )
+      .toBe(true);
   }
 
   // ------------------------------------------------------------ E
@@ -1027,10 +1163,8 @@ export class Walkthrough {
     await this.oneRevision('input', () => page.getByTestId('inspector-input').selectOption('m0'));
     await this.oneRevision('fader -20 dB', async () => {
       await page.getByTestId(`fader-value-${this.trackD}`).dblclick();
-      const input = page.getByTestId(`gain-input-${this.trackD}`);
-      await expect(input).toBeFocused();
-      await input.fill('-20');
-      await input.press('Enter');
+      await this.typeInFocused(page.getByTestId(`gain-input-${this.trackD}`), '-20');
+      await page.keyboard.press('Enter');
     });
     await this.focusProjectKeepingSelection();
     await page.keyboard.press('KeyR');
@@ -1055,11 +1189,14 @@ export class Walkthrough {
     await this.focusProjectKeepingSelection();
     await page.keyboard.press('Numpad1');
     await expect.poll(async () => Math.abs(((await this.hook<number | null>('cursorX')) ?? -1000) - (await this.xOf(left)))).toBeLessThanOrEqual(2);
+    await this.inputQuiet(this.trackD);
     await page.keyboard.press('NumpadMultiply');
     await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'true');
+    // The two-bar count-in runs first, its clicks on the loopback while the playhead holds at the left locator.
+    await this.countInHeard(this.trackD, left);
     await expect.poll(() => this.playhead(), { timeout: 20_000 }).toBeGreaterThan(left + 2 * BAR);
     await expect.poll(async () => (await this.hook<Array<{ trackId: string }>>('recordingClips')).map((c) => c.trackId)).toEqual([this.trackD]);
-    await this.#state('F', 'walkthrough F recording', 'Criterion F: a fourth track (T) on Mono In 1, its fader at -20 dB, armed with R and monitored; recording from the left locator (Num 1, Num *) after the two-bar count-in, the red clip growing with the loopback of the clips playing.');
+    await this.#state('F', 'walkthrough F recording', 'Criterion F: a fourth track (T) on Mono In 1, its fader at -20 dB, armed with R and monitored; recording from the left locator (Num 1, Num *) after the two-bar count-in (its clicks heard on the loopback while the playhead held at the locator), the red clip growing with the loopback of the clips playing.');
     await expect.poll(() => this.playhead(), { timeout: 20_000 }).toBeGreaterThan(left + 4 * BAR + BEAT);
     await page.keyboard.press('Numpad0');
     await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'false');
@@ -1138,8 +1275,7 @@ export class Walkthrough {
     const second = await this.submit([{ op: 'track.set_mute', trackId: this.trackB, mute: true }]);
     await page.getByTestId('plan-reject').click();
     const note = page.getByTestId('plan-note');
-    await expect(note).toBeFocused();
-    await note.fill(REJECT_NOTE);
+    await this.typeInFocused(note, REJECT_NOTE);
     await page.keyboard.press('Enter');
     await expect(page.getByTestId(`plan-state-${hash8(second)}`)).toHaveAttribute('data-state', 'rejected');
     // The user's own words, shown in every locale.
