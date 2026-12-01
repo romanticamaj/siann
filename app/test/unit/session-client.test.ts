@@ -861,3 +861,27 @@ test('(21) the session epoch counts session.opened and an adopted sessionId, nev
   assert.equal(r.client.getState().sessionId, 'ses_00000000000000aa');
   assert.equal(r.client.getState().epoch, 2, 'an engine restart keeps the epoch: the selection stays');
 });
+
+// The race of project.spec (a) on macOS CI: a gap sync the engine accepted
+// for the old session just before it ran session.open is answered with the
+// opened session's snapshot, past session.opened's seq. The event then still
+// names a session the client does not, and must count as the epoch (the
+// saved mark, the selection and the view reset on it), not be dropped as old.
+test('(22) session.opened after a sync that already answered with the opened session still makes the epoch and adopts its id', async () => {
+  const r = rig();
+  const socket = await synced(r);
+  const before = r.client.getState();
+  const NEW = 'ses_0000000000000bee';
+  // The gap sync is accepted for the old session; the engine answers it after the open (seq 11), at seq 12.
+  r.script.sync = chunksOf(seq.base.document, 'r3', '12', seq.base.documentHash);
+  socket.deliver({ ...event(1), seq: '10' });
+  await until(() => r.client.getState().lastSeq === '12', 'the sync answered past the open');
+  assert.equal(r.client.getState().epoch, before.epoch, 'nothing told the client yet');
+  // Now the engine serves NEW, and session.opened (seq 11) arrives.
+  r.script.sessionId = NEW;
+  socket.deliver({ schema: 'siann.event.v1', seq: '11', sessionId: NEW, revision: 'r3', type: 'session.opened', documentHash: seq.base.documentHash });
+  await until(() => r.client.getState().sessionId === NEW && r.client.getState().syncCount === before.syncCount + 2, 'the opened session adopted and synced');
+  assert.equal(r.client.getState().epoch, before.epoch + 1, 'one epoch');
+  assert.ok(socket.requests('session.sync').at(-1)!.sessionId === NEW, 'the sync names the opened session');
+  assert.equal(r.client.getState().error, null);
+});
