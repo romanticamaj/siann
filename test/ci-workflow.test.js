@@ -410,10 +410,10 @@ test('the package job runs the smoke e2e on win-unpacked and on the silently ins
   const index = (re) => all.findIndex((s) => re.test(s));
   const unpacked = index(/SIANN_PACKAGED_EXE[^\n]*win-unpacked/);
   const install = index(/\/S[^\n]*\/D=/);
-  const installed = all.findIndex((s, i) => i > install && /SIANN_PACKAGED_EXE/.test(s) && /playwright test --project packaged/.test(s));
+  const installed = all.findIndex((s, i) => i > install && /SIANN_PACKAGED_EXE/.test(s) && /playwright test packaged\.spec --project packaged/.test(s));
   const uninstall = index(/Uninstall SIANN\.exe[^\n]*\/S/);
   assert.ok(unpacked >= 0, 'the smoke run on win-unpacked');
-  assert.match(all[unpacked], /playwright test --project packaged/);
+  assert.match(all[unpacked], /playwright test packaged\.spec --project packaged/);
   assert.match(all[unpacked], /SIANN_EXPECT_COMMIT/);
   assert.ok(install > unpacked, 'a silent install into a directory of its own');
   assert.ok(installed > install, 'the smoke run on the installed app');
@@ -445,12 +445,12 @@ test('the package job runs the walkthrough on the installed app and the tour per
   assert.match(pkg.text, /SIANN_TEST_PLUGIN_CLAP/);
   assert.match(pkg.text, /SIANN_CLI_EXE/);
   const smoke = index(/name: Smoke run on the installed app/);
-  const walk = index(/playwright test --project packaged cubase-walkthrough/);
+  const walk = index(/playwright test cubase-walkthrough --project packaged/);
   assert.ok(smoke >= 0 && walk > smoke, 'the walkthrough after the smoke run on the installed app');
   assert.match(all[walk], /SIANN_INSTALL_DIR/);
   assert.match(all[walk], /SIANN_PACKAGED_EXE/);
   // The smoke runs select packaged.spec.ts alone.
-  for (const s of all.filter((x) => /name: Smoke run/.test(x))) assert.match(s, /playwright test --project packaged packaged\.spec/);
+  for (const s of all.filter((x) => /name: Smoke run/.test(x))) assert.match(s, /playwright test packaged\.spec --project packaged/);
   const tours = all.filter((s) => /SIANN_UX_TOUR/.test(s) && /playwright test ux-tour/.test(s));
   assert.deepEqual(tours.map((s) => /SIANN_UX_LOCALE\W+([\w-]+)/.exec(s)?.[1]), ['en', 'zh-Hant', 'zh-Hans']);
   for (const tour of tours) assert.match(tour, /desktop-release/);
@@ -742,4 +742,23 @@ test('the app job prints the unit test coverage in its job summary, with no thre
 test('long-tests.yml runs on ubuntu, windows and macos', () => {
   const text = fs.readFileSync(LONG_TESTS, 'utf8');
   assert.deepEqual(matrixOf(text, 'os'), ['macos-latest', 'ubuntu-latest', 'windows-latest']);
+});
+
+// Playwright's --project is variadic: in `playwright test --project packaged
+// packaged.spec` the file filter is read as a second project name and the run
+// fails ("Project(s) \"packaged.spec\" not found"). A file filter goes before
+// --project, never after it.
+test('no workflow passes a file filter after playwright\'s variadic --project', () => {
+  for (const file of [WORKFLOW, NIGHTLY, LONG_TESTS]) {
+    for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const run = /playwright test\b(.*)$/.exec(line);
+      if (!run) continue;
+      // One command: stop at the shell's ;, && and ||.
+      const words = run[1].split(/[;&|]/)[0].trim().split(/\s+/).filter(Boolean);
+      const at = words.findIndex((w) => w === '--project');
+      if (at < 0) continue;
+      const after = words.slice(at + 2).find((w) => !w.startsWith('-'));
+      assert.equal(after, undefined, `${path.basename(file)}: "${line.trim()}" puts a filter after --project`);
+    }
+  }
 });
