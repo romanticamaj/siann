@@ -140,6 +140,7 @@ interface Rect {
 
 interface FadeDrawn {
   readonly clipId: string;
+  readonly length: string;
   readonly handles: { readonly fadeIn: Rect; readonly fadeOut: Rect } | null;
 }
 
@@ -213,6 +214,9 @@ export class Walkthrough {
     this.#cdp = null;
     this.#agent = null;
     await expect(this.page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    // The window runs in the locale the reported language detects (zh-TW, zh-CN or en).
+    const lang = this.#options.languages[0] ?? 'en-US';
+    await expect(this.page.locator('html')).toHaveAttribute('lang', lang.startsWith('zh') ? lang : 'en');
     // Until engine.capabilities answers, New, Open and Save decline their keys;
     // the File menu lists New once the renderer has the answer.
     await expect.poll(() => this.app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('project.new') !== undefined && Menu.getApplicationMenu()?.getMenuItemById('project.new') !== null)).toBe(true);
@@ -486,6 +490,9 @@ export class Walkthrough {
     await expect(page.getByTestId('session-name')).toHaveAttribute('title', 'Walk');
     await expect(page.getByTestId('start-view')).toHaveCount(0);
     expect(fs.existsSync(path.join(this.#bundle, 'session.json'))).toBe(true);
+    // The engine serves the new session: the read client connects to it.
+    this.read.close();
+    this.read = readOnly(await engineClient(page));
 
     // Studio Setup from a click on Record, disabled while no input is open.
     await this.openStudioSetupFromRecord();
@@ -510,7 +517,8 @@ export class Walkthrough {
     writeWav(snare, 220, 2);
     writeWav(hot, 440, 2, RATE, FULL_SCALE);
     const box = await this.canvas();
-    await this.dropFiles([kick, snare], { x: box.x + 12, y: box.y + (await this.laneY('below')) });
+    // At bar 2, clear of the track list's divider over the display's left edge.
+    await this.dropFiles([kick, snare], { x: box.x + (await this.xOf(BAR)) + 4, y: box.y + (await this.laneY('below')) });
     await expect.poll(async () => (await this.doc()).clips.length, { timeout: 30_000 }).toBe(2);
     await expect(page.getByTestId('clip-count')).toHaveText('2');
     let doc = await this.doc();
@@ -555,7 +563,7 @@ export class Walkthrough {
     this.savedHash = await this.hash();
     await this.#state('B', 'walkthrough B new project with imported clips', 'Criterion B: a new project (Ctrl+N), Studio Setup opened from a click on the disabled Record (output and input fake), two files dropped from the OS on the event display (two tracks, two clips titled with their names), a third imported in the Media tab (Ctrl+P, Import) and dragged to the first track at bar 5, a track added with T, saved with Ctrl+S, and the app relaunched on the same bundle: the document hash is unchanged.');
     await this.relaunch();
-    await expect(page.getByTestId('clip-count')).toHaveText('3');
+    await expect.poll(async () => (await this.hook<Rect[]>('clips')).length).toBe(3);
     expect(await this.hash()).toBe(this.savedHash);
   }
 
@@ -679,9 +687,9 @@ export class Walkthrough {
     hashes.push(await this.oneRevision('lower-right corner', async () => this.drag(await this.at(r.x + r.width - 2, r.y + r.height - 6), -(await this.pxOf(BAR / 2)), 0)));
     expect(Number((await this.clip(this.kick)).length)).toBeLessThan(kickLength);
     await this.painted();
-    hashes.push(await this.oneRevision('fade in', async () => this.drag(await this.fadeHandle(this.kick, 'fadeIn'), await this.pxOf(BEAT), 0)));
+    hashes.push(await this.oneRevision('fade in', async () => this.drag(await this.fadeHandle(this.kick, 'fadeIn'), await this.pxOf(BEAT), 0, [MOD])));
     expect(Number((await this.clip(this.kick)).fadeIn?.length ?? 0)).toBeGreaterThan(0);
-    hashes.push(await this.oneRevision('fade out', async () => this.drag(await this.fadeHandle(this.kick, 'fadeOut'), -(await this.pxOf(BEAT)), 0)));
+    hashes.push(await this.oneRevision('fade out', async () => this.drag(await this.fadeHandle(this.kick, 'fadeOut'), -(await this.pxOf(BEAT)), 0, [MOD])));
     expect(Number((await this.clip(this.kick)).fadeOut?.length ?? 0)).toBeGreaterThan(0);
     r = await this.rect(this.kick);
     hashes.push(await this.oneRevision('clip volume', async () => this.drag(await this.at(r.x + 20, r.y + r.height - 10), 0, -20)));
@@ -741,7 +749,15 @@ export class Walkthrough {
   // The grab point of a selected clip's fade handle (fades.spec.ts): its tip
   // column, a pixel below the triangle's top edge.
   async fadeHandle(clipId: string, side: 'fadeIn' | 'fadeOut'): Promise<{ x: number; y: number }> {
-    await expect.poll(async () => (await this.hook<FadeDrawn[]>('fades')).find((f) => f.clipId === clipId)?.handles != null).toBe(true);
+    // The handles of the clip as the engine has it (a handle read before the
+    // frame that draws the last edit is the old one).
+    const stored = await this.clip(clipId);
+    await expect
+      .poll(async () => {
+        const drawn = (await this.hook<FadeDrawn[]>('fades')).find((f) => f.clipId === clipId);
+        return drawn?.handles != null && drawn.length === stored.length;
+      })
+      .toBe(true);
     const drawn = (await this.hook<FadeDrawn[]>('fades')).find((f) => f.clipId === clipId)!;
     const box = drawn.handles![side];
     return this.at(box.x + box.width / 2 - (side === 'fadeOut' ? 1 : 0), box.y + 1);
@@ -830,6 +846,14 @@ export class Walkthrough {
     await expect.poll(async () => (await this.status()).armed).toEqual([]);
   }
 
+  // Shift+F: the whole project in the event display's width.
+  async fitView(): Promise<void> {
+    await this.focusProjectKeepingSelection();
+    await this.page.keyboard.press('Shift+KeyF');
+    await expect.poll(async () => (await this.view()).scrollFrames).toBe('0');
+    await this.painted();
+  }
+
   // The project zone focused without changing the track selection: a click on
   // the ruler's lower half right of the view's end would locate, so the zone
   // takes the focus from its own element.
@@ -842,8 +866,11 @@ export class Walkthrough {
 
   async e(): Promise<void> {
     const { page } = this;
-    // F3: the MixConsole in the lower zone.
+    // F3 toggles the MixConsole in the lower zone: shown from the start, it closes and opens again.
     await this.focusProject();
+    await expect(page.getByTestId('mixer')).toBeVisible();
+    await page.keyboard.press('F3');
+    await expect(page.getByTestId('mixer')).toBeHidden();
     await page.keyboard.press('F3');
     await expect(page.getByTestId('mixer')).toBeVisible();
     const fader = page.getByTestId(`fader-${this.trackA}`);
@@ -887,6 +914,7 @@ export class Walkthrough {
     // The full-scale file at +6 dB: the meter clips; after stop the peak hold
     // stays above the level and the clip stays latched until its value is clicked.
     const hotAt = Number((await this.clip(this.hot)).position.value);
+    await this.fitView();
     await this.locateBy(hotAt);
     await this.focusProjectKeepingSelection();
     await page.keyboard.press('Space');
@@ -994,6 +1022,8 @@ export class Walkthrough {
 
     // Record from the left locator (Num 1), stop once the playhead has passed four bars.
     const left = Number(this.locators!.left);
+    await this.fitView();
+    await this.focusProjectKeepingSelection();
     await page.keyboard.press('Numpad1');
     await expect.poll(async () => Math.abs(((await this.hook<number | null>('cursorX')) ?? -1000) - (await this.xOf(left)))).toBeLessThanOrEqual(2);
     await page.keyboard.press('NumpadMultiply');
@@ -1031,6 +1061,9 @@ export class Walkthrough {
 
   async g(): Promise<void> {
     const { page } = this;
+    // The right zone shows the Media tab since B: its Plans tab, where the agent's plans arrive.
+    await page.getByTestId('tab-right-plans').click();
+    await expect(page.getByTestId('tab-right-plans')).toHaveAttribute('aria-selected', 'true');
     const track = await this.track(this.trackB);
     const snareAt = Number((await this.clip(this.snare)).position.value);
     const plan = await this.submit([
@@ -1058,8 +1091,11 @@ export class Walkthrough {
     await this.focusProjectKeepingSelection();
     await page.keyboard.press('Shift+KeyA');
     await expect.poll(() => this.heard()).toBe('main');
+    // The window has the flip (audition.changed) before the next key reads it.
+    await expect(page.getByTestId('hear-main')).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('Shift+KeyA');
     await expect.poll(() => this.heard()).toBe(branch);
+    await expect(page.getByTestId('hear-proposal')).toHaveAttribute('aria-pressed', 'true');
 
     // Merge: two steps applied, the third not.
     await page.getByTestId('banner-merge').click();
