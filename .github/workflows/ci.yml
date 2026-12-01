@@ -534,7 +534,17 @@ jobs:
         run: |
           cmake --preset desktop-release "-DSIANN_JUCE_ARCHIVE=${{ env.JUCE_ARCHIVE }}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build --preset desktop-release --target siann-engine siann_engine_host_tests siann_engine_launch_tests siann_host_clap_tests
+          cmake --build --preset desktop-release --target siann-engine siann_engine_host_tests siann_engine_launch_tests siann_host_clap_tests siann-cli siann_test_plugin_CLAP
+      # Test tools of the walkthrough and the tour (m5b-cubase-walkthrough), not shipped:
+      # siann-cli prepares the tour's bundles, and criterion E inserts the test plugin.
+      - name: Locate siann-cli and the test plugin
+        shell: bash
+        run: |
+          cli=$(find native/build/desktop-release -type f -name siann-cli.exe | head -n 1)
+          clap=$(find native/build/desktop-release/libs/host_clap -name siann_test_plugin.clap | head -n 1)
+          test -n "$cli" && test -n "$clap"
+          echo "SIANN_CLI_EXE=$GITHUB_WORKSPACE/$cli" >> "$GITHUB_ENV"
+          echo "SIANN_TEST_PLUGIN_CLAP=$GITHUB_WORKSPACE/$clap" >> "$GITHUB_ENV"
       # The shipped engine links the CRT statically: a plugin's abort() still ends it with
       # exit code 3 and no dialog (spec, "Process model", Crash).
       - name: Crash tests of the desktop-release engine
@@ -563,7 +573,7 @@ jobs:
         working-directory: app
         run: |
           $env:SIANN_PACKAGED_EXE = "$PWD\release\win-unpacked\SIANN.exe"; $env:SIANN_EXPECT_COMMIT = (git rev-parse HEAD)
-          npx playwright test --project packaged
+          npx playwright test --project packaged packaged.spec
       - name: Install silently
         run: |
           $installer = Get-ChildItem app/release/SIANN-Setup-*-x64.exe | Select-Object -First 1
@@ -576,7 +586,66 @@ jobs:
         working-directory: app
         run: |
           $env:SIANN_PACKAGED_EXE = "$env:SIANN_INSTALL_DIR\SIANN.exe"; $env:SIANN_EXPECT_COMMIT = (git rev-parse HEAD)
-          npx playwright test --project packaged
+          npx playwright test --project packaged packaged.spec
+      # The Cubase user's walkthrough (criteria B to G) on the installed app, in
+      # en, zh-Hant and zh-Hans (m5b-cubase-walkthrough).
+      - name: Cubase walkthrough on the installed app
+        working-directory: app
+        run: |
+          $env:SIANN_PACKAGED_EXE = "$env:SIANN_INSTALL_DIR\SIANN.exe"
+          npx playwright test --project packaged cubase-walkthrough
+      # The screenshot tour once per locale against the desktop-release engine,
+      # states 46 onward included; the three sets are artifacts, not compared.
+      - name: UX tour (en)
+        working-directory: app
+        env:
+          SIANN_UX_TOUR: '1'
+          SIANN_UX_LOCALE: en
+          SIANN_UX_OUT: ${{ runner.temp }}\ux-tour
+        run: |
+          $env:SIANN_ENGINE_EXE = "$env:GITHUB_WORKSPACE\native\build\desktop-release\apps\engine\siann-engine.exe"
+          npx playwright test ux-tour
+      - name: UX tour (zh-Hant)
+        working-directory: app
+        env:
+          SIANN_UX_TOUR: '1'
+          SIANN_UX_LOCALE: zh-Hant
+          SIANN_UX_OUT: ${{ runner.temp }}\ux-tour
+        run: |
+          $env:SIANN_ENGINE_EXE = "$env:GITHUB_WORKSPACE\native\build\desktop-release\apps\engine\siann-engine.exe"
+          npx playwright test ux-tour
+      - name: UX tour (zh-Hans)
+        working-directory: app
+        env:
+          SIANN_UX_TOUR: '1'
+          SIANN_UX_LOCALE: zh-Hans
+          SIANN_UX_OUT: ${{ runner.temp }}\ux-tour
+        run: |
+          $env:SIANN_ENGINE_EXE = "$env:GITHUB_WORKSPACE\native\build\desktop-release\apps\engine\siann-engine.exe"
+          npx playwright test ux-tour
+      - name: Check the tour output
+        run: node scripts/check-tour-output.js "$env:RUNNER_TEMP\ux-tour"
+      - name: Upload the tour (en)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: tour-package-en
+          path: ${{ runner.temp }}/ux-tour/en
+          if-no-files-found: error
+      - name: Upload the tour (zh-Hant)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: tour-package-zh-Hant
+          path: ${{ runner.temp }}/ux-tour/zh-Hant
+          if-no-files-found: error
+      - name: Upload the tour (zh-Hans)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: tour-package-zh-Hans
+          path: ${{ runner.temp }}/ux-tour/zh-Hans
+          if-no-files-found: error
       - name: Uninstall silently
         run: |
           Start-Process -FilePath (Join-Path $env:SIANN_INSTALL_DIR 'Uninstall SIANN.exe') -ArgumentList '/S' -Wait
