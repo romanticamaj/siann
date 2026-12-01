@@ -86,7 +86,7 @@ The engine is the trust boundary. Agents and the UI never edit the session direc
 | Agent access | Agents work only through reviewed plans (MCP adapter): approve, partially approve, reject, audition, roll back | Done |
 | Plugins | CLAP, VST3 and AU hosting, with latency compensation and crash survival | Done (Mac compatibility pass pending) |
 | Desktop UI v1 | The studio window: event display, MixConsole, Inspector, Plans tab | Done (design review pending) |
-| **Usable release** | Open with one installer and work as a Cubase user would | **In progress**: key command audit and end-to-end walkthrough remain |
+| **Usable release** | Open with one installer and work as a Cubase user would | **In progress**: the end-to-end walkthrough remains |
 | Automation | Automation lanes with Write, Touch, Latch and Trim; the remaining edit tools | Planned |
 | Recording production | Loop recording with takes, MIDI recording, long sessions | Planned |
 | Mixing structure | Groups, VCAs, sidechain, bounce and stems, a full master channel | Planned |
@@ -124,9 +124,17 @@ The engine is the trust boundary. Agents and the UI never edit the session direc
 
 </details>
 
+<details open>
+<summary><b>Key commands and menus</b></summary>
+
+- Cubase's default key commands, audited against Cubase's own list; differences are documented.
+- An application menu built from the same key commands, and a Key Commands list in three languages.
+
+</details>
+
 ### Still open before the usable release
 
-- [ ] Audit of Cubase's default key commands and the Key Commands list
+- [x] Audit of Cubase's default key commands, the application menu and the Key Commands list
 - [ ] An end-to-end "Cubase user" walkthrough test and the screenshot tour in three languages
 - [ ] Hands-on checks on a real audio interface, a clean Windows machine and macOS
 

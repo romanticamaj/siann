@@ -4,6 +4,40 @@ The state of the work at the end of a session, so the next session can pick it u
 
 ---
 
+## 2026-12-01: M5b feature work merged; the walkthrough is the last feature (main `8b781f83`)
+
+Every M5b feature except `m5b-cubase-walkthrough` has merged. The walkthrough was started with the workflow (run `wf_efa230e8-cd9`) and may still be open: check `gh pr list` and the `ms/M5b/m5b-cubase-walkthrough` branch.
+
+Merged since the 2026-11-19 entry:
+
+- Features:
+  - #164 markers engine and #168 markers UI
+  - #165 fades
+  - #166 Notepad
+  - #169 sends and buses
+  - #170 Editor tab and Channel zone
+  - #173 key commands, application menu and Key Commands list
+- Fixes:
+  - #167 three e2e budget flakes, two of them real app bugs: auto-scroll paging back, and status-bar commits while recording
+  - #171 plan staleness gate covers cascades (security review)
+  - #172 confirm dialogs recheck before sending (security review)
+  - #173 also fixed a session-client race: a `session.opened` for another session is no longer dropped as stale
+- Docs: #174 to #176, the README with the project status, screenshots and the name's origin, in a plain style with no emoji.
+
+### How to resume
+
+1. If the walkthrough PR is open, land it: CI green, then merge as described below.
+2. Run `node scripts/check-all.js --all` once on main, with nothing else running, then the M5b exit check.
+3. The rest is the maintainer's: the human gates listed under "Waiting on the maintainer" below (tour reviews, Chinese terms, hardware, installer on a clean machine, Mac run).
+
+### Open issues added
+
+- `app/test/e2e/sends-buses.spec.ts:231` (c) failed once on macOS: the confirm dialog named only Keys, not Pad. It passed on rerun.
+- Local runs of more than one `check-all` at a time run this PC out of memory. Claude Code also stops idle background watchers when memory is low; restart them only when asked.
+- Leftover files the agents could not delete: `D:/wt-keymap-menu.ts.bak`, `D:/wt-keymap-spec.bak`, `D:/wt-keymap-scratch`.
+
+---
+
 ## 2026-11-19: M5b paused after wave 4 (main `543ad1c2`)
 
 ### The goal being worked on
