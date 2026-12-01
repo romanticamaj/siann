@@ -52,6 +52,28 @@ test('writeWav writes 48000 when no rate is given', () => {
   assert.equal(h.frames, 12000);
 });
 
+// m5b-cubase-walkthrough: the hot signal of criterion E is a file at full
+// scale; the default stays 12000 (the earlier demo files are unchanged).
+function peak(file) {
+  const bytes = fs.readFileSync(file);
+  let max = 0;
+  for (let i = 44; i < bytes.length; i += 2) max = Math.max(max, Math.abs(bytes.readInt16LE(i)));
+  return max;
+}
+
+test('writeWav takes the amplitude, full scale included; 12000 when none is given', () => {
+  const dir = scratch();
+  const full = path.join(dir, 'full.wav');
+  writeWav(full, 440, 0.5, 48000, 32767);
+  // A 440 Hz sine at 48 kHz reaches its crest within a sample of it.
+  assert.ok(peak(full) >= 32700 && peak(full) <= 32767, String(peak(full)));
+  const plain = path.join(dir, 'plain.wav');
+  writeWav(plain, 440, 0.5);
+  assert.ok(peak(plain) >= 11990 && peak(plain) <= 12000, String(peak(plain)));
+  assert.throws(() => writeWav(path.join(dir, 'x.wav'), 440, 0.5, 48000, 40000), /amplitude/);
+  assert.throws(() => writeWav(path.join(dir, 'y.wav'), 440, 0.5, 48000, 0), /amplitude/);
+});
+
 test('the CLI writes both demo files at the rate --sample-rate names', () => {
   const dir = scratch();
   const result = spawnSync(process.execPath, [SCRIPT, dir, '--sample-rate', '44100'], { encoding: 'utf8' });

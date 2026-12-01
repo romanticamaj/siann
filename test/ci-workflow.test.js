@@ -433,6 +433,36 @@ test('the package job uploads the installer with its SHA-256', () => {
   assert.match(upload, /\.sha256/);
 });
 
+// m5b-cubase-walkthrough (acceptance 2 and 4): the walkthrough against the
+// installed app in three locales, then the tour once per locale against the
+// desktop-release engine, its three sets uploaded, all before the uninstall.
+test('the package job runs the walkthrough on the installed app and the tour per locale, then uninstalls', () => {
+  const pkg = job('package');
+  const all = steps(pkg);
+  const index = (re) => all.findIndex((s) => re.test(s));
+  const build = all.find((s) => /cmake --build --preset desktop-release --target siann-engine/.test(s));
+  for (const target of ['siann-cli', 'siann_test_plugin_CLAP']) assert.ok(build.split(/\s+/).includes(target), target);
+  assert.match(pkg.text, /SIANN_TEST_PLUGIN_CLAP/);
+  assert.match(pkg.text, /SIANN_CLI_EXE/);
+  const smoke = index(/name: Smoke run on the installed app/);
+  const walk = index(/playwright test --project packaged cubase-walkthrough/);
+  assert.ok(smoke >= 0 && walk > smoke, 'the walkthrough after the smoke run on the installed app');
+  assert.match(all[walk], /SIANN_INSTALL_DIR/);
+  assert.match(all[walk], /SIANN_PACKAGED_EXE/);
+  // The smoke runs select packaged.spec.ts alone.
+  for (const s of all.filter((x) => /name: Smoke run/.test(x))) assert.match(s, /playwright test --project packaged packaged\.spec/);
+  const tours = all.filter((s) => /SIANN_UX_TOUR/.test(s) && /playwright test ux-tour/.test(s));
+  assert.deepEqual(tours.map((s) => /SIANN_UX_LOCALE\W+([\w-]+)/.exec(s)?.[1]), ['en', 'zh-Hant', 'zh-Hans']);
+  for (const tour of tours) assert.match(tour, /desktop-release/);
+  const check = index(/node scripts\/check-tour-output\.js/);
+  assert.ok(check > all.indexOf(tours[2]), 'the tour output is checked after the three runs');
+  const uploads = all.filter((s) => /actions\/upload-artifact@v4/.test(s) && /name: tour-package-/.test(s));
+  assert.deepEqual(uploads.map((s) => /name: (tour-package-[\w-]+)/.exec(s)[1]), ['tour-package-en', 'tour-package-zh-Hant', 'tour-package-zh-Hans']);
+  for (const upload of uploads) assert.match(upload, /if-no-files-found: error/);
+  const uninstall = index(/Uninstall SIANN\.exe[^\n]*\/S/);
+  assert.ok(uninstall > walk, 'the uninstall after the walkthrough');
+});
+
 test('ci-ok waits for the package job', () => {
   const { text } = job('ci-ok');
   assert.match(text, /needs: \[[^\]]*\bpackage\b[^\]]*\]/);
@@ -559,9 +589,11 @@ test('nightly tour: ux-tour.spec.ts in en, zh-Hant and zh-Hans on windows and ub
   assert.doesNotMatch(configureLine(text), /SIANN_WITH_JUCE/, 'core-only: no JUCE');
   const build = text.split('\n').find((l) => /cmake\s+--build\s/.test(l));
   assert.ok(build, 'the job builds');
-  assert.deepEqual(/--target\s+(.*)$/.exec(build)[1].trim().split(/\s+/), ['siann-engine', 'siann-cli']);
+  // The tour inserts siann_test_plugin (state 34) and the walkthrough's E does too.
+  assert.deepEqual(/--target\s+(.*)$/.exec(build)[1].trim().split(/\s+/), ['siann-engine', 'siann-cli', 'siann_test_plugin_CLAP']);
   assert.match(text, /SIANN_ENGINE_EXE=/);
   assert.match(text, /SIANN_CLI_EXE=/);
+  assert.match(text, /SIANN_TEST_PLUGIN_CLAP=/);
   const runs = steps(tour).filter((s) => /SIANN_UX_TOUR:\s*'1'/.test(s));
   assert.equal(runs.length, 3, 'one tour run per locale');
   assert.deepEqual(runs.map((s) => /SIANN_UX_LOCALE:\s*(\S+)/.exec(s)?.[1]), LOCALES);
