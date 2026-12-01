@@ -545,7 +545,13 @@ export class SessionClient {
   async #event(connection: Connection, event: EventMessage): Promise<void> {
     const at = seqOf(event.seq);
     if (at === null) return;
-    if (this.#lastSeq !== null && at <= this.#lastSeq) return;
+    // session.opened naming another session is never old: a sync the engine
+    // accepted for the old session just before it opened the new one is
+    // answered with the new session past this seq, and dropping the event
+    // would leave the client naming the old id with no epoch (the saved mark,
+    // the selection and the view would carry over into the opened session).
+    const opensAnother = event.type === 'session.opened' && typeof event.sessionId === 'string' && event.sessionId !== connection.sessionId;
+    if (this.#lastSeq !== null && at <= this.#lastSeq && !opensAnother) return;
     let adopted = false;
     if (typeof event.sessionId === 'string' && event.sessionId !== connection.sessionId) {
       // Every envelope names the current session: a session.opened lost in a
