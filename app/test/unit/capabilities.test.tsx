@@ -72,7 +72,10 @@ test('has(method) and feature(name) over the full and the reduced capabilities',
   const noPlugins = read('capabilities-no-plugins.json');
   assert.equal(capabilitySelector(noPlugins).feature('plugins'), false);
   assert.equal(capabilitySelector({ ...noPlugins, features: { ...noPlugins.features, plugins: false } }).feature('plugins'), false, 'false is absent');
-  assert.deepEqual({ ...noPlugins, features: { ...noPlugins.features, plugins: FULL.features?.plugins } }, FULL, 'the no-plugins fixture is the full one less features.plugins');
+  // m6a-precision: features.automation.precision lists builtin and each hosted format.
+  assert.deepEqual(FULL.features?.automation, { precision: { builtin: 'sample', clap: 'sample' } });
+  assert.deepEqual(noPlugins.features?.automation, { precision: { builtin: 'sample' } }, 'no host, no format row');
+  assert.deepEqual({ ...noPlugins, features: { ...noPlugins.features, plugins: FULL.features?.plugins, automation: FULL.features?.automation } }, FULL, 'the no-plugins fixture is the full one less features.plugins and its precision rows');
   const noMaster = read('capabilities-no-master.json');
   assert.equal(capabilitySelector(noMaster).feature('masterGain'), false);
   assert.equal(capabilitySelector(noMaster).command('master.set_gain'), true, 'only the feature is left out');
