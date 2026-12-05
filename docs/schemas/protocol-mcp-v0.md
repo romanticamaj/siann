@@ -216,7 +216,9 @@ run through `execute` (trusted) or a plan step (`submit_plan`, propose), and
 (m6a-lanes) too: `automation.add_lane`, `automation.remove_lane`,
 `automation.set_points` and `automation.set_read` run through `execute` or a
 plan step, and `list_commands` lists them with their cascades; no protocol
-method or tool is added for them.
+method or tool is added for them. `automation.write_pass` (m6a-write-passes),
+the command a write pass commits, is the same: an agent writes automation with it
+through `execute` or a plan step; the arm methods are no tools (below).
 A clip's mute (m6a-engine-clip-mute) is the same: `clip.set_mute` runs
 through `execute` or a plan step, and `list_commands` lists it.
 
@@ -324,6 +326,8 @@ one of them is `-32602` (unknown tool).
 | `agent.request` | the user's side of an agent request (Protocol v0 item 32); the agent takes it with `next_request` |
 | `agent.cancel_request` | the user's side of an agent request (Protocol v0 item 32); the agent takes it with `next_request` |
 | `agent.requests` | the user's side of an agent request (Protocol v0 item 32); the agent takes it with `next_request` |
+| `automation.arm` | arming is session state of the person at the console, like a gesture (Protocol v0 item 37); an agent writes automation through the lane commands, `automation.write_pass` included, in a reviewed plan |
+| `automation.arm_state` | arming is session state of the person at the console, like a gesture (Protocol v0 item 37); an agent writes automation through the lane commands, `automation.write_pass` included, in a reviewed plan |
 
 Maintainer note: `propose_plan` and `audition` under `propose` let an agent
 change what the user hears without changing main. If that is unwanted, flip
