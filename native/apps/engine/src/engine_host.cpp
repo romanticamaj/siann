@@ -1494,16 +1494,16 @@ protocol::RecoverResult EngineHost::recoverTake(const std::string& takeId, bool 
     return {revision, false};
 }
 
-std::optional<graph::MeterReading> EngineHost::inputMeter(const std::string& trackId) const {
+std::optional<graph::MeterReading> EngineHost::inputMeter(const std::string& trackId) {
     const auto found = armed_.find(trackId);
     if (found == armed_.end() || !engine_) {
         return std::nullopt;
     }
-    const realtime::CaptureBank* bank = engine_->driver().captureBank();
+    realtime::CaptureBank* bank = engine_->driver().captureBank();
     if (bank == nullptr) {
         return std::nullopt;
     }
-    const realtime::InputMeterReading reading = bank->meter(found->second);
+    const realtime::InputMeterReading reading = bank->takeMeter(found->second);
     if (reading.blocks == 0) {
         return std::nullopt;
     }

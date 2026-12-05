@@ -27,6 +27,7 @@ import { expect, type CDPSession, type ElectronApplication, type Locator, type P
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import type { HeardLatchReading } from '../../../src/renderer/model/heard-latch';
 import { engineClient, type EngineClient } from './engine-client';
 import { launchElectron } from './launch';
 import { agentFor, APP_DIR, exeFromEnv, hash8, MAIN, selectPlan, type Agent } from './seed';
@@ -1013,7 +1014,11 @@ export class Walkthrough {
   // realtime frame as it arrives (window.__siannTransport.latch), so the
   // count-in (two seconds at 240 BPM) is not missed on a slow runner, as a
   // poll of the meter canvas, which takes the newest frame per animation
-  // frame, could; countInHeard waits for it to have heard the clicks.
+  // frame, could; countInHeard waits for it to have heard the clicks. Each
+  // click lasts 10 ms: a frame carries it because the engine's input meter
+  // holds the loudest peak since the previous frame (CaptureBank::takeMeter),
+  // however slowly a loaded engine ticks, and the latch reads a frame that
+  // came before its epoch's legend once that legend has come.
   async armCountIn(trackId: string, from: number): Promise<void> {
     const level = 10 ** (HEARD_DB / 20);
     await this.page.evaluate(
@@ -1026,16 +1031,16 @@ export class Walkthrough {
     );
   }
 
-  // The latch only turns on, so a poll of it cannot miss the count-in.
+  // The latch only turns on, so a poll of it cannot miss the count-in. The
+  // whole reading is polled, so a miss names what the latch saw: no frames,
+  // none at the position, frames waiting for their epoch's legend, frames
+  // without the meter, or the loudest peak at the position.
   async countInHeard(): Promise<void> {
-    const read = () =>
-      this.page.evaluate(
-        () => (window as unknown as { __siannTransport?: { latched(): { heard: boolean; frames: number; framesAt: number; loudestAt: number } | null } }).__siannTransport?.latched() ?? null,
-      );
+    const read = () => this.page.evaluate(() => (window as unknown as { __siannTransport?: { latched(): HeardLatchReading | null } }).__siannTransport?.latched() ?? null);
     expect(await read(), 'the count-in latch is armed').not.toBeNull();
     await expect
-      .poll(async () => (await read())?.heard ?? false, { message: 'the count-in heard on the loopback while the playhead held at the record position', timeout: 15_000 })
-      .toBe(true);
+      .poll(read, { message: 'the count-in heard on the loopback while the playhead held at the record position', timeout: 15_000 })
+      .toMatchObject({ heard: true });
   }
 
   // ------------------------------------------------------------ E

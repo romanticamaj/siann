@@ -165,7 +165,10 @@ frames of the new epoch).
 
 With m5b-engine-record the entities after the graph's are `input:<trackId>`, one
 per armed track: the input meter of that track's device channels, measured whether
-the transport plays or not. When the armed set changes the legend is published
+the transport plays or not. Its peak in a frame is the loudest of every block since
+the previous frame and its RMS the newest block's: the device delivers several
+blocks per publisher tick, and a transient shorter than a tick (a count-in click
+lasts 10 ms) would otherwise fall between two frames. When the armed set changes the legend is published
 again with the same `epoch` and the graph's entities at the same indexes, so a
 frame decoded with the previous legend reads the same values.
 
@@ -481,7 +484,9 @@ they have their own send buffer and never queue behind commands or events.
   it closes the socket with 1008. The server sends only binary frames on this
   socket and never sends binary frames on the command socket.
 - The engine's publisher ticks at a fixed rate and sends one frame per tick with
-  the newest reading of every metered entity (latest wins; nothing is queued).
+  the newest reading of every metered entity (latest wins; nothing is queued;
+  an armed track's input meter carries the loudest peak since the previous frame,
+  see `meters.legend`).
   When the socket's buffered amount is above `realtime.congestionBytes` (default
   64 KiB), the frame is dropped for that connection and counted; the next tick
   sends newer values, never an old frame.

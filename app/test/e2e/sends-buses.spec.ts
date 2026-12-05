@@ -232,7 +232,14 @@ test('(c) removing a bus with a send asks, naming the track; one revision; one u
   await launch();
   const bus = await addBusFromMenu();
   const sendId = await addSend(KEYS, 'Bus 1');
+  await expect(page.getByTestId(`send-${sendId}`)).toBeVisible();
   await client!.call('command.execute', { commands: [{ op: 'track.set_output', trackId: PAD, output: { busId: bus } }] });
+  // The confirmation reads its summary from the window's snapshot when it
+  // opens (a later change is caught by the recheck on Remove, #172): the
+  // window shows Pad routed to the bus before the menu item is clicked, or the
+  // dialog names Keys alone.
+  await rackSwitch('routing').click();
+  await expect(page.getByTestId(`mixer-strip-${PAD}`).locator('.ins .slot-name')).toHaveText('Bus 1');
   // Remove Bus acts on the selected bus: disabled until a bus strip is pressed.
   expect(await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('mixer.bus.remove')?.enabled ?? null)).toBe(false);
   await busStrip(bus).locator('.scale').click();

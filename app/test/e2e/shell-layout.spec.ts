@@ -652,6 +652,15 @@ test('the licence line stays visible at 1440x900 and 1024x700 in every locale, a
 test('the top bar gives way at 1300 and 1100 px as spec 2.4 says', async () => {
   const sessionDir = seedBundle(scratch, TRACKS);
   await launch(sessionDir);
+  // Connected is not laid out yet: until engine.capabilities answers, the
+  // transport is an empty placeholder (no data-testid) and the DSP load a
+  // hold, and until the first sync there is no branch chip. measure() reads
+  // them all, so the bar has them before the first resize.
+  await expect(page.locator('.topbar .tb-left')).toBeVisible();
+  await expect(page.getByTestId('transport')).toBeVisible();
+  // Attached, not visible: under 1300 px the bar hides both.
+  await expect(page.getByTestId('branch-chip')).toBeAttached();
+  await expect(page.getByTestId('dsp-load')).toBeAttached();
   const HOLDS = ['[data-part=branch-chip]', '[data-part=dsp-load]'];
   const measure = () =>
     page.evaluate((holds) => {
