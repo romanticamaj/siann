@@ -1206,8 +1206,9 @@ TEST_CASE("Bus gain and send level gestures move the sound with no recompile and
     const std::size_t compiles = p.engine.compileCount();
     const std::uint64_t epoch = p.engine.driver().liveEpoch();
 
-    SECTION("pan and mute are not gesture parameters of a bus or a send") {
-        CHECK_THROWS_AS(p.engine.beginGesture(bus, TrackFaderNode::kPan), std::invalid_argument);
+    // A bus's pan is a gesture parameter from m6a-write-passes (bus.set_pan,
+    // write_pass_test); its mute is none.
+    SECTION("mute is not a gesture parameter of a bus, nor enabled of a send") {
         CHECK_THROWS_AS(p.engine.beginGesture(bus, TrackFaderNode::kMute), std::invalid_argument);
         CHECK_THROWS_AS(p.engine.beginGesture(send, SendNode::kEnabled), std::invalid_argument);
     }
