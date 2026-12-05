@@ -132,3 +132,16 @@ test('a marker ref is accepted in the entity sets with any entity id, sorted by 
   const badId = { ...base, writeSet: [{ type: 'marker', id: 'mrk 1', hash: null }] };
   assert.throws(() => planHash(badId), (error) => error.code === 'invalid_entity_set');
 });
+
+// m6a-lanes: automation_lane is an entity type (any entity id) that sorts first
+// by type name, before bus.
+test('an automation_lane ref is accepted in the entity sets and sorts before bus', () => {
+  const c = byName.automation_lane_write_set;
+  assert.deepEqual(c.plan.writeSet.map((e) => `${e.type}:${e.id}`), ['automation_lane:aut-2', 'automation_lane:aut_1']);
+  assert.equal(planHash(c.plan), c.planHash);
+  const base = { ...c.plan, readSet: [], writeSet: [] };
+  const sorted = { ...base, writeSet: [{ type: 'automation_lane', id: 'aut_1', hash: null }, { type: 'bus', id: 'b', hash: null }] };
+  assert.match(planHash(sorted), /^sha256:[0-9a-f]{64}$/);
+  const outOfOrder = { ...base, writeSet: [...sorted.writeSet].reverse() };
+  assert.throws(() => planHash(outOfOrder), (error) => error.code === 'invalid_entity_set');
+});

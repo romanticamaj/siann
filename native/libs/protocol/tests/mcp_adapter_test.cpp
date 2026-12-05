@@ -1130,6 +1130,35 @@ TEST_CASE("execute runs marker.add, submit_plan carries a marker step; list_comm
     }
 }
 
+// m6a-lanes: lanes need no tool and no protocol method of their own; execute
+// (trusted) runs automation.add_lane, list_commands names the four commands.
+TEST_CASE("execute runs automation.add_lane; list_commands names the automation commands",
+          "[protocol][mcp][automation]") {
+    Fixture f(trusted());
+    Mcp mcp(f);
+    mcp.initialize();
+    f.commit(f.authed(), Array{trackAdd("trk_1")});
+    const Value add = Value(Object{
+        {"op", Value("automation.add_lane")},
+        {"laneId", Value("aut_1")},
+        {"target", Value(Object{{"ref", Value("track:trk_1")}, {"param", Value("gain")}})},
+        {"points", Value(Array{Value(Object{{"position", Value("0")}, {"value", Value(-6000)}})})}});
+    const Value executed = mcp.ok("execute", Value(Object{{"commands", Value(Array{add})}}));
+    CHECK(at(at(executed, "revision"), "diff").asArray().at(0).asString() == "automation_lane:aut_1");
+    REQUIRE(f.head().document.automationLane("aut_1") != nullptr);
+    CHECK(f.head().document.automationLane("aut_1")->points.at(0).value == -6'000);
+
+    std::vector<std::string> names;
+    const Value commands = mcp.tool("list_commands");  // kept: the loop reads into it
+    for (const Value& name : at(at(commands, "structuredContent"), "commands").asArray()) {
+        names.push_back(name.asString());
+    }
+    for (const char* name : {"automation.add_lane", "automation.remove_lane", "automation.set_points",
+                             "automation.set_read"}) {
+        CHECK(std::find(names.begin(), names.end(), name) != names.end());
+    }
+}
+
 // m5b-engine-plan-metadata (spec, "Plans", decisions of 2026-11-15; Protocol v0
 // items 15 and 29; docs/schemas/protocol-mcp-v0.md): submit_plan's title and
 // intent, the actor from initialize's clientInfo.name, and DELETE /v0/mcp.
@@ -1339,10 +1368,14 @@ TEST_CASE("list_commands passes the cascades through", "[protocol][mcp][buses]")
     const Value& cascades = at(listed, "cascades");
     REQUIRE(cascades.find("bus.remove") != nullptr);
     CHECK(canonical(at(cascades, "bus.remove")) ==
-          canonical(Value(Array{Value("bus"), Value("plugin_slot"), Value("root"), Value("send"), Value("track")})));
+          canonical(Value(Array{Value("automation_lane"), Value("bus"), Value("plugin_slot"), Value("root"),
+                                Value("send"), Value("track")})));
     CHECK(canonical(at(cascades, "track.remove")) ==
-          canonical(Value(Array{Value("clip"), Value("plugin_slot"), Value("root"), Value("send")})));
-    CHECK(cascades.asObject().size() == 2);
+          canonical(Value(Array{Value("automation_lane"), Value("clip"), Value("plugin_slot"), Value("root"),
+                                Value("send")})));
+    // m6a-lanes: send.remove takes the lanes on the send.
+    CHECK(canonical(at(cascades, "send.remove")) == canonical(Value(Array{Value("automation_lane")})));
+    CHECK(cascades.asObject().size() == 3);
 }
 
 // m5b-bridge-native-client (spec, siann-protocol item 14): rollback_plan wraps

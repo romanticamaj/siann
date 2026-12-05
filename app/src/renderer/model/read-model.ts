@@ -26,6 +26,7 @@ import {
   type Entity,
   type FetchedEntity,
   type LocatorsEntity,
+  type AutomationLaneEntity,
   type MarkerEntity,
   type MasterEntity,
   type MediaEntity,
@@ -72,6 +73,8 @@ export interface Snapshot {
   readonly busOrder: readonly string[];
   // Position and cycle markers in id order (m5b-engine-markers).
   readonly markers: readonly MarkerEntity[];
+  // Automation lanes in id order (m6a-lanes).
+  readonly automationLanes: readonly AutomationLaneEntity[];
   // The user-visible track order (root.trackOrder).
   readonly trackOrder: readonly string[];
 }
@@ -166,6 +169,7 @@ function buildSnapshot(
     bus: [],
     send: [],
     marker: [],
+    automation_lane: [],
   };
   let root: RootEntity | null = null;
   let locators: LocatorsEntity | null = null;
@@ -195,6 +199,7 @@ function buildSnapshot(
     sends: Object.freeze(tables.send as SendEntity[]),
     busOrder: root?.busOrder ?? Object.freeze([]),
     markers: Object.freeze(tables.marker as MarkerEntity[]),
+    automationLanes: Object.freeze(tables.automation_lane as AutomationLaneEntity[]),
     trackOrder: root ? root.trackOrder : Object.freeze([]),
   });
 }

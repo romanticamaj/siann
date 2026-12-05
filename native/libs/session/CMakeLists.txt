@@ -18,6 +18,7 @@ if(SIANN_BUILD_TESTS)
     tests/master_session_test.cpp
     tests/buses_session_test.cpp
     tests/marker_session_test.cpp
+    tests/automation_session_test.cpp
     tests/session_lock_test.cpp
     tests/media_import_test.cpp
     tests/takes_test.cpp

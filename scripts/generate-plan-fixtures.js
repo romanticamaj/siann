@@ -126,6 +126,23 @@ function buildFixture() {
         entry('master', 'master'),
       ],
     }],
+    // m6a-lanes: automation_lane is an entity type (any entity id) that sorts
+    // first by type name; lane points carry the minus-infinity integer.
+    ['automation_lane_write_set', {
+      schema: 'siann.plan.v1',
+      baseRevision: 'r12',
+      steps: [
+        { op: 'automation.add_lane', laneId: 'aut_1', target: { ref: 'track:trk_1', param: 'gain' },
+          points: [{ position: '0', value: 0 }, { position: '48000', value: -2147483648 }] },
+        { op: 'automation.set_points', laneId: 'aut-2', points: [{ position: '96000', value: 10000 }] },
+        { op: 'automation.set_read', laneId: 'aut-2', read: false },
+      ],
+      readSet: [entry('track', 'trk_1')],
+      writeSet: [
+        entry('automation_lane', 'aut-2'),
+        entry('automation_lane', 'aut_1', null),
+      ],
+    }],
     // m5b-engine-record: a track's input set and cleared (null is hashed as null).
     ['track_input_steps', {
       ...minimal,

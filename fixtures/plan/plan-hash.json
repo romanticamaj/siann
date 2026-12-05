@@ -371,6 +371,68 @@
       "planHash": "sha256:b980d8cf68aaf278da7ded852d26d2e4148d61ceef73987fc1e27d5861087bc7"
     },
     {
+      "name": "automation_lane_write_set",
+      "plan": {
+        "schema": "siann.plan.v1",
+        "baseRevision": "r12",
+        "steps": [
+          {
+            "op": "automation.add_lane",
+            "laneId": "aut_1",
+            "target": {
+              "ref": "track:trk_1",
+              "param": "gain"
+            },
+            "points": [
+              {
+                "position": "0",
+                "value": 0
+              },
+              {
+                "position": "48000",
+                "value": -2147483648
+              }
+            ]
+          },
+          {
+            "op": "automation.set_points",
+            "laneId": "aut-2",
+            "points": [
+              {
+                "position": "96000",
+                "value": 10000
+              }
+            ]
+          },
+          {
+            "op": "automation.set_read",
+            "laneId": "aut-2",
+            "read": false
+          }
+        ],
+        "readSet": [
+          {
+            "type": "track",
+            "id": "trk_1",
+            "hash": "sha256:9d0372b4bd19755f2a6b3885b1a7a79f205e68701061f62de3a5f62123612e90"
+          }
+        ],
+        "writeSet": [
+          {
+            "type": "automation_lane",
+            "id": "aut-2",
+            "hash": "sha256:921b1d6469a158923fc1e11a30f20f74196967860131625f11dfd9f27fd91152"
+          },
+          {
+            "type": "automation_lane",
+            "id": "aut_1",
+            "hash": null
+          }
+        ]
+      },
+      "planHash": "sha256:1553939b2eeca031d451cae7da19519d50d4e1fbf29ca9aa7f024a52a9a490d0"
+    },
+    {
       "name": "track_input_steps",
       "plan": {
         "schema": "siann.plan.v1",

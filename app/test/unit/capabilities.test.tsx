@@ -159,6 +159,13 @@ test('has(method) and feature(name) over the full and the reduced capabilities',
     assert.equal(full.command(name), true, name);
     assert.equal(reduced.command(name), false, name);
   }
+  // m6a-lanes: features.automationLanes and the four automation commands.
+  assert.equal(full.feature('automationLanes'), true);
+  assert.equal(reduced.feature('automationLanes'), false, 'the reduced engine has no features.automationLanes');
+  for (const name of ['automation.add_lane', 'automation.remove_lane', 'automation.set_points', 'automation.set_read']) {
+    assert.equal(full.command(name), true, name);
+    assert.equal(reduced.command(name), false, name);
+  }
   const none = capabilitySelector(null);
   assert.equal(none.has('engine.about'), false);
   assert.equal(none.feature('plans'), false);

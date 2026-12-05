@@ -267,3 +267,34 @@ test('the markers model fixture matches its Node generator and keeps every v3 ha
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), build(), file);
   }
 });
+
+// m6a-lanes: format v5 adds the automationLanes table and nothing else, so every
+// v4 entity keeps its hash.
+test('the automation lanes model fixture matches its Node generator and keeps every v4 hash', () => {
+  const { FIXTURE_FILE_V5_LANES, buildFixtureV5Lanes, FIXTURE_FILE_V4_MARKERS } = generators.model;
+  const committed = JSON.parse(fs.readFileSync(FIXTURE_FILE_V5_LANES, 'utf8'));
+  assert.deepEqual(committed, buildFixtureV5Lanes());
+  assert.equal(committed.document.schemaVersion, 'siann.session_document.v5');
+  const v4 = JSON.parse(fs.readFileSync(FIXTURE_FILE_V4_MARKERS, 'utf8'));
+  assert.equal(v4.document.automationLanes, undefined);
+  const v4Hashes = new Map(v4.entityHashes.map((leaf) => [`${leaf.type}:${leaf.id}`, leaf.entityHash]));
+  for (const [key, hash] of v4Hashes) {
+    assert.equal(committed.entityHashes.find((l) => `${l.type}:${l.id}` === key)?.entityHash, hash, key);
+  }
+  const added = committed.entityHashes.filter((leaf) => !v4Hashes.has(`${leaf.type}:${leaf.id}`));
+  assert.equal(added.length, 6);
+  for (const leaf of added) {
+    assert.equal(leaf.type, 'automation_lane');
+    assert.equal(leaf.entityHash, sha256Jcs(committed.document.automationLanes.find((l) => l.id === leaf.id)));
+  }
+  assert.equal(documentHash(committed.entityHashes), committed.documentHash);
+  // read is written only while false; every value is an integer.
+  const lanes = committed.document.automationLanes;
+  assert.deepEqual(lanes.filter((l) => 'read' in l).map((l) => l.read), [false]);
+  for (const lane of lanes) {
+    for (const point of lane.points) {
+      assert.ok(Number.isInteger(point.value));
+      assert.equal(typeof point.position, 'string');
+    }
+  }
+});

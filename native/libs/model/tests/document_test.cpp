@@ -74,15 +74,15 @@ std::vector<std::string> codes(const Document& doc) {
     return out;
 }
 
-// An earlier fixture as the engine writes it: format v4 (m5b-engine-markers),
+// An earlier fixture as the engine writes it: format v5 (m6a-lanes),
 // otherwise the same JCS text, since every later field is omitted when empty.
 std::string writtenAsCurrent(const Value& document) {
     std::string text = siann::jcs::canonicalize(document);
     const std::string earlier[] = {"siann.session_document.v1", "siann.session_document.v2",
-                                   "siann.session_document.v3"};
+                                   "siann.session_document.v3", "siann.session_document.v4"};
     for (const std::string& from : earlier) {
         if (const auto pos = text.find(from); pos != std::string::npos) {
-            text.replace(pos, from.size(), "siann.session_document.v4");
+            text.replace(pos, from.size(), "siann.session_document.v5");
         }
     }
     return text;
@@ -174,13 +174,13 @@ TEST_CASE("A v1 document reads through the migration with no locators and its v1
     CHECK_FALSE(doc.findEntityHash(EntityRef{EntityType::locators, "locators"}).has_value());
     CHECK(formatHash(doc.documentHash()) == v1.find("documentHash")->asString());
 
-    // Written as v4 (m5b-engine-markers), with locators omitted while absent; otherwise the same JSON.
+    // Written as v5 (m6a-lanes), with locators omitted while absent; otherwise the same JSON.
     const Value written = doc.toJson();
-    CHECK(written.find("schemaVersion")->asString() == "siann.session_document.v4");
+    CHECK(written.find("schemaVersion")->asString() == "siann.session_document.v5");
     CHECK(written.find("locators") == nullptr);
     std::string expected = siann::jcs::canonicalize(*v1.find("document"));
     const std::string from = "siann.session_document.v1";
-    expected.replace(expected.find(from), from.size(), "siann.session_document.v4");
+    expected.replace(expected.find(from), from.size(), "siann.session_document.v5");
     CHECK(siann::jcs::canonicalize(written) == expected);
     CHECK(Document::fromJson(written).documentHash() == doc.documentHash());
 
@@ -1017,7 +1017,7 @@ TEST_CASE("Empty bus and send fields are omitted, so a v2 document keeps every h
     }
     CHECK(formatHash(doc.documentHash()) == v2.find("documentHash")->asString());
     const Value written = doc.toJson();
-    CHECK(written.find("schemaVersion")->asString() == "siann.session_document.v4");
+    CHECK(written.find("schemaVersion")->asString() == "siann.session_document.v5");
     CHECK(written.find("buses") == nullptr);
     CHECK(written.find("sends") == nullptr);
     CHECK(written.find("root")->find("busOrder") == nullptr);
@@ -1032,7 +1032,7 @@ TEST_CASE("Empty bus and send fields are omitted, so a v2 document keeps every h
     // Otherwise the same JSON as the v2 input.
     std::string expected = siann::jcs::canonicalize(*v2.find("document"));
     const std::string from = "siann.session_document.v2";
-    expected.replace(expected.find(from), from.size(), "siann.session_document.v4");
+    expected.replace(expected.find(from), from.size(), "siann.session_document.v5");
     CHECK(siann::jcs::canonicalize(written) == expected);
     CHECK(Document::fromJson(written).documentHash() == doc.documentHash());
     // v1 reads too, with its hash.
@@ -1300,11 +1300,11 @@ TEST_CASE("The fades fixture round-trips with the Node bridge's hashes", "[model
         CHECK(formatHash(doc.entityHash(EntityRef{leafType(type), id})) == leaf.find("entityHash")->asString());
     }
     CHECK(formatHash(doc.documentHash()) == fixture.find("documentHash")->asString());
-    // Written as v4 (m5b-engine-markers writes every document in format v4);
+    // Written as v5 (m6a-lanes writes every document in format v5);
     // otherwise the same JSON, fades included.
     std::string expected = siann::jcs::canonicalize(original);
     const std::string from = "siann.session_document.v2";
-    expected.replace(expected.find(from), from.size(), "siann.session_document.v4");
+    expected.replace(expected.find(from), from.size(), "siann.session_document.v5");
     CHECK(siann::jcs::canonicalize(doc.toJson()) == expected);
     CHECK(Document::fromJson(doc.toJson()).documentHash() == doc.documentHash());
 

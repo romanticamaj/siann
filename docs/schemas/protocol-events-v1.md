@@ -289,6 +289,10 @@ Markers are document entities too (m5b-engine-markers): each `marker.add`,
 `session.changed` with `changedIds [{ref: "marker:<id>", change}]`, `added`,
 `modified` or `removed`.
 
+Automation lanes likewise (m6a-lanes): each `automation.*` revision, and a
+`track.remove`, `bus.remove` or `send.remove` that removes lanes, lists them in
+`changedIds` as `{ref: "automation_lane:<id>", change}`.
+
 ### `record.changed` (m5b-engine-record)
 
 Published to every subscribed connection whenever the record state changes:
@@ -384,7 +388,8 @@ happen in between.
 }
 ```
 
-- Entities are listed root, media, tracks, clips, plugin slots, locators, master, buses, sends, markers, each
+- Entities are listed root, media, tracks, clips, plugin slots, locators, master, buses, sends, markers,
+  automation lanes, each
   table in id order, which is the order of `Document::toJson()`. A chunk holds at
   most `syncChunkEntities` entities (server option, default 500); `entities` is the
   total. `pluginSlots` is present only in a chunk that holds slots (M4, see
@@ -398,10 +403,12 @@ happen in between.
   present only in a chunk that holds rows; their refs are `bus:<id>` and
   `send:<id>`. `markers` (m5b-engine-markers) is a table listed after `sends`,
   present only in a chunk that holds markers; its ref is `marker:<id>`.
+  `automationLanes` (m6a-lanes) is a table listed after `markers`, present only
+  in a chunk that holds lanes; its ref is `automation_lane:<id>`.
 - Entity JSON is the hashed form, so a client recomputes entity and document
   hashes from the chunks. Concatenating the chunks gives
-  `{schemaVersion: "siann.session_document.v4", root, media, tracks, clips,
-  pluginSlots?, locators?, master?, buses?, sends?, markers?}`.
+  `{schemaVersion: "siann.session_document.v5", root, media, tracks, clips,
+  pluginSlots?, locators?, master?, buses?, sends?, markers?, automationLanes?}`.
 - `next` is `null` on the last chunk. A cursor that does not belong to the
   connection's current sync (stale, forged, or after a newer sync started) is
   `sync_cursor_invalid`; a cursor that is not a string is `invalid_params`.
@@ -417,7 +424,8 @@ Params `{refs: ["<type>:<id>", ...], revision?: "rN"}` (`refs` non-empty; `type`
 is `root`, `media`, `track`, `clip` or `plugin_slot`, the last as
 `plugin_slot:<id>`; the root is `root:root`, and the singletons `locators:locators`
 and `master:master`, m5b-engine-master; `bus:<id>`, `send:<id>` and `marker:<id>`,
-m5b-engine-buses-sends and m5b-engine-markers). Result at
+m5b-engine-buses-sends and m5b-engine-markers; `automation_lane:<id>`, m6a-lanes).
+Result at
 `revision`, or at the head without it:
 
 ```json

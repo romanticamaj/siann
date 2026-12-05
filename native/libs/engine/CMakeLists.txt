@@ -9,6 +9,7 @@ siann_apply_compile_options(siann_engine)
 
 if(SIANN_BUILD_TESTS)
   add_executable(siann_engine_tests
+    tests/automation_render_test.cpp
     tests/offline_test.cpp
     tests/plugin_graph_test.cpp
   )

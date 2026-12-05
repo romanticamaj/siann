@@ -57,6 +57,7 @@ export function snapshotOf(
     sends: [],
     busOrder: [],
     markers: [],
+    automationLanes: [],
     trackOrder,
   });
 }

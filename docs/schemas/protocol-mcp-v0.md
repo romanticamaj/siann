@@ -212,7 +212,11 @@ through `execute` or a plan with their commands, and `list_commands` returns
 `command.list`'s `{commands, cascades}` unchanged. Markers (m5b-engine-markers)
 are the same: `marker.add`, `marker.move`, `marker.rename` and `marker.remove`
 run through `execute` (trusted) or a plan step (`submit_plan`, propose), and
-`list_commands` lists them; no tool is dedicated to them.
+`list_commands` lists them; no tool is dedicated to them. Automation lanes
+(m6a-lanes) too: `automation.add_lane`, `automation.remove_lane`,
+`automation.set_points` and `automation.set_read` run through `execute` or a
+plan step, and `list_commands` lists them with their cascades; no protocol
+method or tool is added for them.
 
 `engine_status` carries `load {average, peak}` (m5b-engine-load-loudness, Protocol
 v0 item 31) like the method it wraps. No tool wraps `meter.reset_loudness`, by

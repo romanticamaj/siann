@@ -762,6 +762,31 @@ test('the markers model fixture syncs with its document hash', async () => {
   assert.equal(snapshot.markers[0]!.name, '');
 });
 
+// m6a-lanes: the v5 model fixture with automation lanes hashes as the bridge
+// says, so a session with lanes syncs (nothing draws them yet).
+test('the automation lanes model fixture syncs with its document hash', async () => {
+  const fixture = readFixture<{ document: Record<string, unknown>; entityHashes: readonly unknown[]; documentHash: string }>(
+    'model',
+    'session-document-v5-lanes.json',
+  );
+  const chunk = {
+    revision: 'r9',
+    seq: '0',
+    documentHash: fixture.documentHash,
+    entities: fixture.entityHashes.length,
+    meters: null,
+    chunk: fixture.document as unknown as SyncChunk['chunk'],
+    next: null,
+  } as unknown as SyncChunk;
+  const snapshot = await new ReadModel().fromSync([chunk]);
+  assert.equal(snapshot.documentHash, fixture.documentHash);
+  assert.deepEqual(snapshot.automationLanes.map((l) => l.id), [
+    'aut-bass-pan', 'aut_drums_bus_pan', 'aut_drums_gain', 'aut_fx_gain', 'aut_master', 'aut_vox_send',
+  ]);
+  assert.equal(snapshot.automationLanes[1]!.read, false);
+  assert.deepEqual(parseRef('automation_lane:aut_master'), { type: 'automation_lane', id: 'aut_master' });
+});
+
 // m5b-ui-sends-buses (protocol-gestures-v0.md): a bus fader's gain and a
 // send's level take a gesture overlay, as a track's gain does; a bus's pan
 // does not (the gesture protocol takes only gain on a bus: its pan is one

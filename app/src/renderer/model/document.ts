@@ -14,10 +14,11 @@ export type EntityType =
   | 'master'
   | 'bus'
   | 'send'
-  | 'marker';
+  | 'marker'
+  | 'automation_lane';
 
 export const ENTITY_TYPES: readonly EntityType[] = [
-  'root', 'media', 'track', 'clip', 'plugin_slot', 'locators', 'master', 'bus', 'send', 'marker',
+  'root', 'media', 'track', 'clip', 'plugin_slot', 'locators', 'master', 'bus', 'send', 'marker', 'automation_lane',
 ];
 
 export interface TempoPoint {
@@ -175,7 +176,21 @@ export interface MarkerEntity {
   readonly length?: string;
 }
 
+// An automation lane (m6a-lanes; protocol-engine-v0.md, "Automation lanes"):
+// target ref "track:<id>", "bus:<id>", "send:<id>" or "master:master" and its
+// param; points with decimal-string positions and integer values in the
+// target's unit; read omitted while true. The read model keeps lanes so their
+// hashes verify; nothing draws them yet (m6a-ui-automation).
+export interface AutomationLaneEntity {
+  readonly schema: 'siann.entity.automation_lane.v1';
+  readonly id: string;
+  readonly target: { readonly ref: string; readonly param: string };
+  readonly read?: false;
+  readonly points: ReadonlyArray<{ readonly position: string; readonly value: number }>;
+}
+
 export type Entity =
+  | AutomationLaneEntity
   | MarkerEntity
   | BusEntity
   | SendEntity
@@ -192,7 +207,7 @@ export interface EntityRef {
   readonly id: string;
 }
 
-const REF_RE = /^(root|media|track|clip|plugin_slot|locators|master|bus|send|marker):([A-Za-z0-9_-]{1,64})$/;
+const REF_RE = /^(root|media|track|clip|plugin_slot|locators|master|bus|send|marker|automation_lane):([A-Za-z0-9_-]{1,64})$/;
 
 // "<type>:<id>" as session.fetch and changedIds name an entity; null for
 // anything else.
@@ -213,6 +228,8 @@ export const TABLES = [
   ['sends', 'send'],
   // After the sends (m5b-engine-markers); only in a chunk that holds markers.
   ['markers', 'marker'],
+  // After the markers (m6a-lanes); only in a chunk that holds lanes.
+  ['automationLanes', 'automation_lane'],
 ] as const;
 
 export interface SyncChunk {
@@ -235,6 +252,7 @@ export interface SyncChunk {
     readonly buses?: readonly BusEntity[];
     readonly sends?: readonly SendEntity[];
     readonly markers?: readonly MarkerEntity[];
+    readonly automationLanes?: readonly AutomationLaneEntity[];
   };
   readonly next: string | null;
 }

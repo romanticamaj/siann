@@ -82,19 +82,22 @@ std::string_view entityTypeName(EntityType type) noexcept {
         case EntityType::bus: return "bus";
         case EntityType::send: return "send";
         case EntityType::marker: return "marker";
+        case EntityType::automation_lane: return "automation_lane";
     }
     return "unknown";
 }
 
 namespace {
 
-constexpr std::string_view kDocumentSchema = "siann.session_document.v4";
+constexpr std::string_view kDocumentSchema = "siann.session_document.v5";
+constexpr std::string_view kDocumentSchemaV4 = "siann.session_document.v4";
 constexpr std::string_view kDocumentSchemaV3 = "siann.session_document.v3";
 constexpr std::string_view kDocumentSchemaV2 = "siann.session_document.v2";
 constexpr std::string_view kDocumentSchemaV1 = "siann.session_document.v1";
 constexpr std::string_view kBusSchema = "siann.entity.bus.v1";
 constexpr std::string_view kSendSchema = "siann.entity.send.v1";
 constexpr std::string_view kMarkerSchema = "siann.entity.marker.v1";
+constexpr std::string_view kAutomationLaneSchema = "siann.entity.automation_lane.v1";
 constexpr std::string_view kLocatorsSchema = "siann.entity.locators.v1";
 constexpr std::string_view kMasterSchema = "siann.entity.master.v1";
 constexpr std::string_view kRootSchema = "siann.entity.root.v1";
@@ -117,7 +120,7 @@ Value number(std::int64_t v) {
 }
 
 // The format version a document was read in; later fields are unknown in earlier ones.
-enum class Format { v1 = 1, v2 = 2, v3 = 3, v4 = 4 };
+enum class Format { v1 = 1, v2 = 2, v3 = 3, v4 = 4, v5 = 5 };
 
 std::vector<std::string> idList(detail::FieldReader& r, const Value& list, std::string_view key) {
     if (list.kind() != Value::Kind::array) {
@@ -417,6 +420,45 @@ Marker markerFromJson(const Value& value) {
     }
     r.finish();
     return m;
+}
+
+// An automation lane (m6a-lanes). Only the shape is checked here: the target,
+// the point order and ranges, the point count and one lane per target are
+// validate()'s (invalid_lane_target, unknown_target, invalid_lane_points,
+// too_many_points, lane_target_taken). `read` is written only while false, so
+// a stored true is not the canonical form and is refused.
+AutomationLane automationLaneFromJson(const Value& value) {
+    detail::FieldReader r(value, "automation_lane");
+    r.expectSchema(kAutomationLaneSchema);
+    AutomationLane lane;
+    lane.id = r.string("id");
+    {
+        detail::FieldReader t(r.require("target"), "automation_lane.target");
+        lane.target.ref = t.string("ref");
+        lane.target.param = t.string("param");
+        t.finish();
+    }
+    if (r.optional("read") != nullptr) {
+        if (r.boolean("read")) {
+            r.fail("read", "is omitted while true");
+        }
+        lane.read = false;
+    }
+    const Value& points = r.require("points");
+    if (points.kind() != Value::Kind::array) {
+        r.fail("points", "must be an array");
+    }
+    lane.points.reserve(points.asArray().size());
+    for (const Value& point : points.asArray()) {
+        detail::FieldReader p(point, "automation_lane.points[]");
+        AutomationPoint parsed;
+        parsed.position = p.int64String("position");
+        parsed.value = static_cast<std::int32_t>(p.integer("value", INT32_MIN, INT32_MAX));
+        p.finish();
+        lane.points.push_back(parsed);
+    }
+    r.finish();
+    return lane;
 }
 
 Locators locatorsFromJson(const Value& value) {
@@ -828,6 +870,25 @@ Value toJson(const Marker& value) {
     return Value(std::move(out));
 }
 
+Value toJson(const AutomationLane& value) {
+    Array points;
+    points.reserve(value.points.size());
+    for (const AutomationPoint& point : value.points) {
+        points.push_back(Value(Object{{"position", int64String(point.position)}, {"value", number(point.value)}}));
+    }
+    Object out{
+        {"schema", str(kAutomationLaneSchema)},
+        {"id", Value(value.id)},
+        {"target", Value(Object{{"ref", Value(value.target.ref)}, {"param", Value(value.target.param)}})},
+        {"points", Value(std::move(points))},
+    };
+    // Omitted while true, the default.
+    if (!value.read) {
+        out.emplace_back("read", Value(false));
+    }
+    return Value(std::move(out));
+}
+
 Value toJson(const Locators& value) {
     return Value(Object{
         {"schema", str(kLocatorsSchema)},
@@ -885,6 +946,7 @@ Document Document::create(std::string name, std::int64_t sampleRate, std::int32_
     doc.buses_ = std::make_shared<const TableVec<Bus>>();
     doc.sends_ = std::make_shared<const TableVec<Send>>();
     doc.markers_ = std::make_shared<const TableVec<Marker>>();
+    doc.lanes_ = std::make_shared<const TableVec<AutomationLane>>();
     const auto issues = doc.validate();
     if (!issues.empty()) {
         throw ModelError("invalid_document", issues.front().message);
@@ -909,8 +971,14 @@ namespace {
 // v3 to v4 (m5b-engine-markers): v4 only adds the optional markers table,
 // omitted when empty, so a v3 document reads unchanged with no markers. An
 // earlier document that carries markers fails the field check as unknown_field.
+//
+// v4 to v5 (m6a-lanes): v5 only adds the optional automationLanes table,
+// omitted when empty, so a v4 document reads unchanged with no lanes. An
+// earlier document that carries automationLanes fails the field check as
+// unknown_field.
 std::optional<Format> formatOf(std::string_view version) {
-    if (version == kDocumentSchema) return Format::v4;
+    if (version == kDocumentSchema) return Format::v5;
+    if (version == kDocumentSchemaV4) return Format::v4;
     if (version == kDocumentSchemaV3) return Format::v3;
     if (version == kDocumentSchemaV2) return Format::v2;
     if (version == kDocumentSchemaV1) return Format::v1;
@@ -943,6 +1011,9 @@ Document Document::fromJson(const Value& value) {
     if (format >= Format::v4) {
         (void)r.optional("markers");
     }
+    if (format >= Format::v5) {
+        (void)r.optional("automationLanes");
+    }
     r.finish();
 
     Document doc;
@@ -956,6 +1027,7 @@ Document Document::fromJson(const Value& value) {
     doc.buses_ = tableFromJson<Bus>(value, "buses", &busFromJson, true);
     doc.sends_ = tableFromJson<Send>(value, "sends", &sendFromJson, true);
     doc.markers_ = tableFromJson<Marker>(value, "markers", &markerFromJson, true);
+    doc.lanes_ = tableFromJson<AutomationLane>(value, "automationLanes", &automationLaneFromJson, true);
     if (locatorsJson != nullptr) {
         doc.locators_ = makeStored(locatorsFromJson(*locatorsJson));
     }
@@ -1000,6 +1072,10 @@ Value Document::toJson() const {
     // keeps its hash and reads as before.
     if (!markers_->empty()) {
         out.emplace_back("markers", tableToJson(*markers_));
+    }
+    // Omitted when empty (m6a-lanes), so a document without lanes keeps its hash.
+    if (!lanes_->empty()) {
+        out.emplace_back("automationLanes", tableToJson(*lanes_));
     }
     return Value(std::move(out));
 }
@@ -1092,6 +1168,50 @@ std::vector<const Marker*> Document::allMarkers() const {
         out.push_back(&item->value);
     }
     return out;
+}
+
+const AutomationLane* Document::automationLane(std::string_view id) const noexcept {
+    const auto* s = findStored(*lanes_, id);
+    return s ? &s->value : nullptr;
+}
+
+const AutomationLane* Document::laneFor(std::string_view ref, std::string_view param) const noexcept {
+    for (const auto& item : *lanes_) {
+        if (item->value.target.ref == ref && item->value.target.param == param) {
+            return &item->value;
+        }
+    }
+    return nullptr;
+}
+
+std::vector<const AutomationLane*> Document::lanesOn(std::string_view ref) const {
+    std::vector<const AutomationLane*> out;
+    for (const auto& item : *lanes_) {
+        if (item->value.target.ref == ref) {
+            out.push_back(&item->value);
+        }
+    }
+    return out;
+}
+
+std::vector<const AutomationLane*> Document::allAutomationLanes() const {
+    std::vector<const AutomationLane*> out;
+    for (const auto& item : *lanes_) {
+        out.push_back(&item->value);
+    }
+    return out;
+}
+
+Document Document::withAutomationLane(AutomationLane value) const {
+    Document doc = *this;
+    doc.lanes_ = upsert(*lanes_, std::move(value));
+    return doc;
+}
+
+Document Document::withoutAutomationLane(std::string_view id) const {
+    Document doc = *this;
+    doc.lanes_ = remove(*lanes_, id);
+    return doc;
 }
 
 Document Document::withMarker(Marker value) const {
@@ -1467,6 +1587,7 @@ std::vector<ValidationIssue> Document::validate() const {
     }
     validateRouting(out);
     validateMarkers(out);
+    validateAutomation(out);
     if (master_) {
         const Gain& gain = master_->value.gain;
         if (!gain.isValid()) {
@@ -1585,6 +1706,67 @@ void Document::validateMarkers(std::vector<ValidationIssue>& out) const {
     }
 }
 
+// Automation lanes (m6a-lanes): the target, the points and one lane per target.
+// A target taken twice is reported on the later lane in id order.
+void Document::validateAutomation(std::vector<ValidationIssue>& out) const {
+    std::set<std::pair<std::string_view, std::string_view>> targets;
+    for (const auto& item : *lanes_) {
+        const AutomationLane& lane = item->value;
+        if (!hash::isValidEntityId(lane.id)) {
+            issue(out, "invalid_id", EntityType::automation_lane, lane.id, "invalid automation lane id");
+        }
+        const std::string_view ref = lane.target.ref;
+        const std::string_view param = lane.target.param;
+        const auto colon = ref.find(':');
+        const std::string_view kind = colon == std::string_view::npos ? std::string_view{} : ref.substr(0, colon);
+        const std::string_view target = colon == std::string_view::npos ? std::string_view{} : ref.substr(colon + 1);
+        const bool gainLike = param == "gain" || param == "level";
+        bool known = false;
+        bool exists = false;
+        if (kind == "track") {
+            known = param == "gain" || param == "pan";
+            exists = track(target) != nullptr;
+        } else if (kind == "bus") {
+            known = param == "gain" || param == "pan";
+            exists = bus(target) != nullptr;
+        } else if (kind == "send") {
+            known = param == "level";
+            exists = send(target) != nullptr;
+        } else if (kind == "master") {
+            known = target == kMasterId && param == "gain";
+            exists = true;  // the master is a target whether or not its entity exists
+        }
+        if (!known) {
+            issue(out, "invalid_lane_target", EntityType::automation_lane, lane.id,
+                  "a lane targets track:<id> or bus:<id> (gain, pan), send:<id> (level) or master:master (gain)");
+        } else if (!exists) {
+            issue(out, "unknown_target", EntityType::automation_lane, lane.id,
+                  "the lane targets a missing " + std::string(kind));
+        }
+        if (lane.points.size() > kMaxAutomationPoints) {
+            issue(out, "too_many_points", EntityType::automation_lane, lane.id,
+                  "a lane holds at most 65536 points");
+        }
+        bool pointsValid = true;
+        for (std::size_t i = 0; i < lane.points.size() && pointsValid; ++i) {
+            const AutomationPoint& point = lane.points[i];
+            const bool positioned = point.position >= 0 && point.position <= time::kMaxPositionMagnitude &&
+                                    (i == 0 || point.position > lane.points[i - 1].position);
+            const bool valued = !known || (gainLike ? Gain{point.value}.isValid()
+                                                    : point.value >= kPanMin && point.value <= kPanMax);
+            pointsValid = positioned && valued;
+        }
+        if (!pointsValid) {
+            issue(out, "invalid_lane_points", EntityType::automation_lane, lane.id,
+                  "lane points are strictly increasing in 0 <= position <= 2^42 with values in the target's range");
+        }
+        if (!targets.insert({ref, param}).second) {
+            issue(out, "lane_target_taken", EntityType::automation_lane, lane.id,
+                  "another lane already targets " + lane.target.ref + " " + lane.target.param);
+        }
+    }
+}
+
 hash::Digest Document::entityHash(const EntityRef& ref) const {
     const std::optional<hash::Digest> found = findEntityHash(ref);
     if (!found) {
@@ -1629,6 +1811,9 @@ std::optional<hash::Digest> Document::findEntityHash(const EntityRef& ref) const
         case EntityType::marker:
             if (const auto* s = findStored(*markers_, ref.id)) found = &s->hash;
             break;
+        case EntityType::automation_lane:
+            if (const auto* s = findStored(*lanes_, ref.id)) found = &s->hash;
+            break;
     }
     if (found == nullptr) {
         return std::nullopt;
@@ -1653,6 +1838,7 @@ hash::Digest Document::documentHash() const {
     collectLeaves(EntityType::bus, *buses_, leaves);
     collectLeaves(EntityType::send, *sends_, leaves);
     collectLeaves(EntityType::marker, *markers_, leaves);
+    collectLeaves(EntityType::automation_lane, *lanes_, leaves);
     try {
         return hash::documentHash(std::move(leaves));
     } catch (const hash::DocumentHashError& error) {
@@ -1696,6 +1882,10 @@ bool Document::sharesEntity(const Document& other, const EntityRef& ref) const n
             const auto* a = findStored(*markers_, ref.id);
             return a != nullptr && a == findStored(*other.markers_, ref.id);
         }
+        case EntityType::automation_lane: {
+            const auto* a = findStored(*lanes_, ref.id);
+            return a != nullptr && a == findStored(*other.lanes_, ref.id);
+        }
     }
     return false;
 }
@@ -1732,6 +1922,7 @@ std::vector<DiffEntry> diff(const Document& before, const Document& after) {
     diffTables(EntityType::bus, *before.buses_, *after.buses_, out);
     diffTables(EntityType::send, *before.sends_, *after.sends_, out);
     diffTables(EntityType::marker, *before.markers_, *after.markers_, out);
+    diffTables(EntityType::automation_lane, *before.lanes_, *after.lanes_, out);
     return out;
 }
 

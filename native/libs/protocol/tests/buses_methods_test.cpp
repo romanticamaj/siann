@@ -93,8 +93,11 @@ TEST_CASE("command.list returns commands, still a string array, and cascades", "
         CHECK(commands[i].asString() == command::commandNames()[i]);
     }
     const Value expected(Object{
-        {"bus.remove", Value(Array{Value("bus"), Value("plugin_slot"), Value("root"), Value("send"), Value("track")})},
-        {"track.remove", Value(Array{Value("clip"), Value("plugin_slot"), Value("root"), Value("send")})},
+        {"bus.remove", Value(Array{Value("automation_lane"), Value("bus"), Value("plugin_slot"), Value("root"),
+                                   Value("send"), Value("track")})},
+        {"send.remove", Value(Array{Value("automation_lane")})},
+        {"track.remove",
+         Value(Array{Value("automation_lane"), Value("clip"), Value("plugin_slot"), Value("root"), Value("send")})},
     });
     CHECK(canonical(at(listed, "cascades")) == canonical(expected));
 }
