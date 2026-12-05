@@ -1771,7 +1771,7 @@ Track
     (its automation lanes are automation_lane entities that name it, below)
 
 Clip            id, source MediaId, position (Position), sourceStart, length,
-                gain, fades
+                gain, fades, muted
 MidiClip        id, position (MusicTime), events
 PluginSlot      id, descriptor (format, uid), stateBlob (BlobId), busLayout, bypass
 Bus             id, name, fader (gain, pan, mute, solo), inserts, output (a bus
@@ -1963,7 +1963,33 @@ Rules:
   `clip.set_fade`. Owned by this feature (`app/src/renderer/timeline/edit-commands.ts`,
   unit test `edit-commands`), because `features.clipFades` lets an agent or a plan
   set a fade before m5b-ui-fades draws one.
-  Crossfades and `clip.set_mute` (the rest of E-9) are not part of it.
+  Crossfades (the rest of E-9) are not part of it; `clip.set_mute`, the mute
+  half of E-9, is m6a-engine-clip-mute (next bullet).
+- M6a clip mute (m6a-engine-clip-mute, the mute half of E-9; decided by Fable,
+  delegated by the maintainer, 2026-11-18, UI redesign 10.11): a clip may carry
+  `muted`, a boolean written only as `true` and omitted while false, so a clip
+  that is not muted keeps its JSON and hash. When the entity is read, `muted:
+  false` or a value that is not a boolean is `invalid_field` (one encoding per
+  state, as a fade of length `"0"`). The schema stays `siann.entity.clip.v1` and
+  clip mute adds no document format (the version rule below: an optional
+  field omitted at its default does not move the version; the engine writes
+  the current format, `siann.session_document.v5` since m6a-lanes), and any
+  document version may carry it, as `fadeIn` and `fadeOut`. Command
+  `clip.set_mute {clipId, muted}`: `muted` is a required boolean (missing, not a
+  boolean, or an extra field: `invalid_params`), an unknown clip `not_found`; it
+  declares exactly `{clip:<id>}` and is one undoable revision, and unmuting gives
+  the clip its pre-mute hash. Setting the value the clip already has is what
+  `clip.set_gain` with the same gain is: a revision whose document, and so whose
+  hash, is unchanged, declaring the clip. A muted clip is silent in realtime
+  playback and in an offline render ("siann-graph and siann-engine", clip mute)
+  and still counts for `documentEnd`. `clip.place` takes no `muted`, so the app's
+  compositions that copy or cut a clip (split, duplicate, Ctrl+D, the Alt-drag
+  copy, paste and repeat) append `clip.set_mute {muted: true}` for a muted source
+  to the same `command.execute` list, after any `clip.set_fade`, only when the
+  source is muted: the right piece of a split and every copy are muted as the
+  source; the left piece of a split keeps its own flag. Owned by this feature
+  (`app/src/renderer/timeline/edit-commands.ts`, unit test `edit-commands`);
+  drawing a muted clip and the mute tool are m6a-ui-tools'.
 - M5b `master` (m5b-engine-master, UI redesign E-11; singleton entity; decided by
   the main session under the maintainer's delegation (Fable rule), 2026-11-15):
   `{schema: "siann.entity.master.v1", id: "master", gainMilliDb}`, ref
@@ -2034,7 +2060,10 @@ Rules:
   document of an earlier version that carries a later version's entity type or
   field is rejected. The second of two parallel features renumbers on rebase:
   m5b-engine-buses-sends landed first with v3, so m5b-engine-markers takes v4, and
-  neither claims a number without checking origin/main.
+  neither claims a number without checking origin/main. An optional field of an
+  existing entity type that is omitted at its default (the clip fades, a track's
+  notes, a clip's `muted`) does not raise the version: every earlier document
+  reads as before, and any version may carry the field.
 - M5b `marker` (m5b-engine-markers, UI redesign E-8 / UR-9): a marker is a
   document entity of its own, `{schema: "siann.entity.marker.v1", id, number,
   name, position, length?}`, ref `marker:<id>`, with its own Merkle leaf. `id` is
@@ -2666,6 +2695,18 @@ bit-identical to the unfaded render. One function (`graph::fadeGain`) computes i
 for `ClipPlayerNode` (offline) and the butler (realtime), so both produce the
 same float; it depends only on the clip offset, so locate and cycle wraps need no
 state. A fade-only edit changes the track's stream key, so the stream is rebuilt.
+
+Clip mute (m6a-engine-clip-mute): a muted clip is left out of the clip player
+(`compileDocument`) and of the track's disk stream (`compileWith` and
+`streamKey`), before the media lookup, so a muted clip whose media is not loaded
+raises no `media_missing`. `FlatClip.muted` carries the flag from `flattenClips`;
+`documentEnd` still counts muted clips, so the default render length does not
+change on mute and muted and unmuted renders have the same frame count. The
+stream key therefore changes on mute and unmute: the track's stream is rebuilt
+and the edit goes through the normal duck-and-swap recompile (a clip change is
+never a fader-only change), with no transport stop. Nothing changes in
+`ClipPlayerNode`, `DiskStream` or the audio thread: a muted clip is absent from
+them, so the realtime and offline renders null as before.
 
 ### siann-dsp (pure C++)
 
@@ -4008,6 +4049,19 @@ redesign UR-17; the wire details are in `docs/schemas/protocol-engine-v0.md`):
     `notes` before and with it after (the reverse for `""`). Over-long text, a
     refused character or malformed UTF-8 answers `invalid_notes` with the step
     index, as any validation error does.
+
+Protocol v0, clip mute (decided 2026-11-18 by Fable, delegated by the maintainer,
+UI redesign 10.11; m6a-engine-clip-mute, the mute half of E-9; the wire details
+are in `docs/schemas/protocol-engine-v0.md`):
+
+36. Clip mute is document data and needs no method of its own: the command
+    `clip.set_mute` goes through `command.execute`, a plan step or MCP `execute`,
+    so no MCP tool is added (as item 30). `engine.capabilities` adds
+    `features.clipMute: true` and lists `clip.set_mute` in `commands`;
+    `command.list` lists it. `plan.preview` shows the clip with `muted` absent
+    while it is not muted and `muted: true` while it is. A `muted` that is not a
+    boolean answers `invalid_params` with the step index, an unknown clip
+    `not_found`.
 
 ## Plugin editor windows
 

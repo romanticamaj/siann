@@ -112,6 +112,11 @@ test('has(method) and feature(name) over the full and the reduced capabilities',
   assert.equal(reduced.feature('clipFades'), false);
   assert.equal(full.command('clip.set_fade'), true);
   assert.equal(reduced.command('clip.set_fade'), false);
+  // m6a-engine-clip-mute: the mute command and its feature (no method of its own).
+  assert.equal(full.feature('clipMute'), true);
+  assert.equal(reduced.feature('clipMute'), false);
+  assert.equal(full.command('clip.set_mute'), true);
+  assert.equal(reduced.command('clip.set_mute'), false);
   // m5b-engine-track-notes: the notes command, listed in commands (no feature flag).
   assert.equal(full.command('track.set_notes'), true);
   assert.equal(reduced.command('track.set_notes'), false);

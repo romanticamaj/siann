@@ -295,6 +295,8 @@ struct Clip {
     // m5b-engine-clip-fades: fadeIn.length + fadeOut.length <= length.
     Fade fadeIn;
     Fade fadeOut;
+    // m6a-engine-clip-mute: written only as true, omitted while false.
+    bool muted = false;
 
     friend bool operator==(const Clip&, const Clip&) = default;
 };

@@ -1029,6 +1029,78 @@ TEST_CASE("command.execute of an over-long fade answers invalid_fade and commits
     CHECK(f.head().envelope.id != head);
 }
 
+// ---- m6a-engine-clip-mute: clip.set_mute through the protocol ---------------
+
+namespace {
+
+Value clipMute(const std::string& clipId, Value muted) {
+    return Value(Object{{"op", Value("clip.set_mute")}, {"clipId", Value(clipId)}, {"muted", std::move(muted)}});
+}
+
+}  // namespace
+
+TEST_CASE("engine.capabilities lists clip.set_mute and features.clipMute; command.list lists it",
+          "[protocol][mute]") {
+    Fixture f;
+    const ConnectionId c = f.authed();
+    const Value capabilities = f.ok(c, "engine.capabilities");
+    const Value* clipMuteFeature = at(capabilities, "features").find("clipMute");
+    REQUIRE(clipMuteFeature != nullptr);
+    CHECK(clipMuteFeature->asBool());
+    const auto lists = [](const Value& names) {
+        bool found = false;
+        for (const Value& name : names.asArray()) {
+            found = found || name.asString() == "clip.set_mute";
+        }
+        return found;
+    };
+    CHECK(lists(at(capabilities, "commands")));
+    CHECK(lists(at(f.ok(c, "command.list"), "commands")));
+}
+
+TEST_CASE("plan.preview of a clip.set_mute step shows the clip without muted before and with muted true after",
+          "[protocol][mute][plans]") {
+    Fixture f;
+    const ConnectionId c = f.authed();
+    f.commit(c, Array{trackAdd("trk_a"), mediaAdd("med_a"), clipPlace("clp_a", "trk_a", "med_a", 0)});
+    const Value plan = f.ok(c, "plan.submit", stepsParams(Array{clipMute("clp_a", Value(true))}));
+    const std::string hash = at(plan, "hash").asString();
+    const Value row = entityRow(f.ok(c, "plan.preview", planParams(hash)), "clip:clp_a");
+    CHECK(at(row, "before").find("muted") == nullptr);
+    REQUIRE(at(row, "after").find("muted") != nullptr);
+    CHECK(at(at(row, "after"), "muted").asBool());
+
+    const std::size_t revisions = f.session.history().revisions().size();
+    f.ok(c, "plan.approve", planParams(hash));
+    f.ok(c, "plan.apply", planParams(hash));
+    CHECK(f.session.history().revisions().size() == revisions + 1);
+    CHECK(f.head().document.clip("clp_a")->muted);
+
+    // Unmuting: the preview's before has muted true, its after none.
+    const Value removal = f.ok(c, "plan.submit", stepsParams(Array{clipMute("clp_a", Value(false))}));
+    const Value row2 = entityRow(f.ok(c, "plan.preview", planParams(at(removal, "hash").asString())), "clip:clp_a");
+    CHECK(at(at(row2, "before"), "muted").asBool());
+    CHECK(at(row2, "after").find("muted") == nullptr);
+}
+
+TEST_CASE("command.execute of clip.set_mute with a non-boolean muted answers invalid_params and commits nothing",
+          "[protocol][mute]") {
+    Fixture f;
+    const ConnectionId c = f.authed();
+    f.commit(c, Array{trackAdd("trk_a"), mediaAdd("med_a"), clipPlace("clp_a", "trk_a", "med_a", 0)});
+    const std::string head = f.head().envelope.id;
+    const auto execute = [&](Value command) {
+        return f.call(c, "command.execute", Value(Object{{"commands", Value(Array{std::move(command)})}}));
+    };
+    CHECK(errorCode(execute(clipMute("clp_a", Value(1.0)))) == "invalid_params");
+    CHECK(errorCode(execute(clipMute("clp_a", Value("true")))) == "invalid_params");
+    CHECK(errorCode(execute(clipMute("clp_x", Value(true)))) == "not_found");
+    CHECK(f.head().envelope.id == head);
+    execute(clipMute("clp_a", Value(true)));
+    CHECK(f.head().envelope.id != head);
+    CHECK(f.head().document.clip("clp_a")->muted);
+}
+
 // m5b-engine-agent-requests ("Plans", decisions of 2026-11-15; Protocol v0 item
 // 32): the request link is not part of the plan, so it is not hashed.
 TEST_CASE("a plan submitted with a request has the hash of the same plan without it", "[protocol][plans][metadata]") {

@@ -1331,3 +1331,41 @@ TEST_CASE("Rolling back a plan that removed a marker whose number was taken sinc
         CHECK(back.envelope.documentHash == added.revisions().front().envelope.documentHash);
     }
 }
+
+// m6a-engine-clip-mute: clip.set_mute is one revision declaring the clip; undo
+// restores the pre-mute hash, redo the muted one, and a rollback of a plan that
+// muted the clip restores the pre-mute hash too.
+TEST_CASE("clip.set_mute is one revision; undo and redo restore the hashes", "[history][mute]") {
+    History history = fresh();
+    history.commit({addTrack("trk_1"), addMedia("med_1"), placeClip("clp_1", "trk_1", "med_1")}, "a", "t", Cause::plan);
+    const EntityRef ref{EntityType::clip, "clp_1"};
+    const auto before = history.head().envelope.documentHash;
+    const std::size_t count = history.revisions().size();
+
+    const Revision& set = history.commit({cmd(R"({"op":"clip.set_mute","clipId":"clp_1","muted":true})")}, "a", "t");
+    CHECK(history.revisions().size() == count + 1);
+    REQUIRE(set.diff.size() == 1);
+    CHECK(set.diff[0].entity == ref);
+    CHECK(set.diff[0].change == DiffEntry::Change::modified);
+    const auto muted = set.envelope.documentHash;
+    CHECK(muted != before);
+
+    CHECK(history.undo("a", "t").envelope.documentHash == before);
+    CHECK_FALSE(history.head().document.clip("clp_1")->muted);
+    CHECK(history.redo("a", "t").envelope.documentHash == muted);
+    CHECK(history.head().document.clip("clp_1")->muted);
+
+    // Unmuting is its own revision and returns to the pre-mute hash.
+    const Revision& cleared =
+        history.commit({cmd(R"({"op":"clip.set_mute","clipId":"clp_1","muted":false})")}, "a", "t");
+    CHECK(cleared.envelope.documentHash == before);
+
+    // A plan that mutes the clip rolls back to the pre-mute hash.
+    const Revision& planned =
+        history.commit({cmd(R"({"op":"clip.set_mute","clipId":"clp_1","muted":true})")}, "agent", "t", Cause::plan);
+    const std::string plannedId = planned.envelope.id;
+    CHECK(planned.envelope.documentHash == muted);
+    const Revision& back = history.rollback(plannedId, "user", "t");
+    CHECK(back.envelope.documentHash == before);
+    CHECK_FALSE(back.document.clip("clp_1")->muted);
+}

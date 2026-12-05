@@ -620,3 +620,36 @@ TEST_CASE("No audio-thread allocation across cycle wraps with faded clips", "[pl
     CHECK(rt::allocationViolations() == before);
     CHECK(live.engine.underruns() == 0);
 }
+
+// m6a-engine-clip-mute: a muted clip is left out of the stream; cycling over a
+// range where a muted clip overlaps a playing one allocates nothing on the audio
+// thread, and the output nulls against the muted offline render.
+TEST_CASE("No audio-thread allocation across cycle wraps with a muted clip", "[playback][mute][cycle][rt]") {
+    FadeFixture f;
+    f.exec(place("clp_c2", "trk_c", "med_long", 40'000, 1'000, 20'000));
+    f.exec(R"({"op":"clip.set_mute","clipId":"clp_c2","muted":true})");
+    f.exec(R"({"op":"clip.set_mute","clipId":"clp_b","muted":true})");
+    constexpr std::int64_t left = 40'003;
+    constexpr std::int64_t right = 43'007;
+    f.exec(setLocators(left, right));
+    const auto reference = offline(f.doc(), f.bundle(), right);
+    Live live(f.session, stoppedOptions());
+    live.engine.setCycle(true);
+    live.engine.transport().locate(left);
+    live.engine.transport().play();
+    Runner run{live};
+    Expected expected{reference, left, left, right};
+    expected.skip(run.untilPlaying()[0].size());
+    for (int b = 0; b < 20; ++b) {
+        expected.compare(run.step());
+    }
+    const auto before = rt::allocationViolations();
+    std::size_t mismatches = 0;
+    for (int b = 0; b < 200; ++b) {
+        mismatches += expected.compare(run.step());
+    }
+    CHECK(rt::allocationViolations() == before);
+    CHECK(mismatches == 0);
+    CHECK(expected.wraps > 4);
+    CHECK(live.engine.underruns() == 0);
+}

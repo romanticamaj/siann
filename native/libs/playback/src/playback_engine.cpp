@@ -206,6 +206,9 @@ detail::StreamKey streamKey(const engine::FlatTrack& flat) {
     detail::StreamKey key;
     key.channels = flat.track->channels;
     for (const engine::FlatClip& clip : flat.clips) {
+        if (clip.muted) {
+            continue;  // m6a-engine-clip-mute: not in the stream, so a mute changes the key
+        }
         key.clips.push_back(detail::StreamClipKey{clip.timelineStart, clip.sourceStart, clip.length, clip.gain,
                                                   clip.media->contentHash, clip.fade});
     }
@@ -241,6 +244,9 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
         if (stream == nullptr) {
             std::vector<realtime::StreamClip> clips;
             for (const engine::FlatClip& clip : flat.clips) {
+                if (clip.muted) {
+                    continue;  // m6a-engine-clip-mute: before the reader is opened
+                }
                 auto found = readers.find(clip.media->contentHash);
                 if (found == readers.end()) {
                     found = readers.emplace(clip.media->contentHash, openReader(*clip.media, bundle)).first;

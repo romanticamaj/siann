@@ -64,6 +64,16 @@ Fades are document data, set with the command `clip.set_fade {clipId, fadeIn?, f
 
 The clip entity carries `fadeIn` and `fadeOut` only while their length is not 0, so a clip without fades hashes as before. `clip.trim` to a length shorter than the two fades shortens them in the same revision (the fade in keeps its length first, the fade out takes the rest; a side shortened to 0 is removed). Offline and realtime renders apply the same gain curve (architecture spec, "siann-graph and siann-engine"). `engine.capabilities` lists `clip.set_fade` in `commands` and reports `features.clipFades: true`.
 
+### Clip mute (m6a-engine-clip-mute, the mute half of E-9, Protocol v0 item 36)
+
+A clip's mute is document data, set with the command `clip.set_mute {clipId, muted}` through `command.execute`, a plan or MCP `execute`; there is no method and no MCP tool of its own. `muted` is a required boolean; a missing or non-boolean `muted` or an extra field is `invalid_params`, an unknown clip `not_found`. The command declares exactly `{clip:<id>}` and is one revision, journaled and undoable; setting the value the clip already has is a revision that changes nothing, as `clip.set_gain` with the same gain.
+
+```json
+{"method": "command.execute", "params": {"commands": [{"op": "clip.set_mute", "clipId": "clp_1", "muted": true}]}}
+```
+
+The clip entity (`siann.entity.clip.v1`) carries `muted` only as `true`; a clip that is not muted omits it, so it hashes as before, and a stored `muted: false` or non-boolean is refused when the document is read (`invalid_field`). Clip mute adds no document format: any version may carry it, and the engine writes the current one (`siann.session_document.v5` since m6a-lanes). A muted clip is silent in realtime playback and in an offline render, and the two null; it still counts for the render's default length. A mute edit during playback rebuilds the track's stream through the duck-and-swap recompile, without stopping the transport (architecture spec, "siann-graph and siann-engine"). `engine.capabilities` lists `clip.set_mute` in `commands` and reports `features.clipMute: true`; `command.list` lists it.
+
 ### Track notes (m5b-engine-track-notes, UI redesign UR-17)
 
 A track's notes are document data, set with the command `track.set_notes {trackId, notes}` through `command.execute`, a plan or MCP `execute`; there is no method, no feature flag and no MCP tool of its own. `notes` is plain text of at most 16,384 UTF-8 bytes, stored byte for byte (tab, LF and CR kept, nothing normalised); another control character or a bidi formatting character (the display-unsafe set of plan metadata) is refused; `""` removes the field. A notes edit during playback does not recompile the graph. The command declares exactly `{track:<id>}` and is one revision, journaled and undoable (undo of the first set removes the field); `session.changed` lists `track:<id>` as `modified`, and `plan.preview` shows the track without `notes` before and with it after (or the reverse for `""`).

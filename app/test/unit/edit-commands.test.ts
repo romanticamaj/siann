@@ -16,10 +16,12 @@ import {
   GAIN_MIN_MILLI_DB,
   clipGainCommand,
   constrainAxis,
+  copyClips,
   copyCommand,
   duplicateCommand,
   gainFromDrag,
   moveSelectionCommand,
+  pasteCommand,
   removeTracksCommand,
   splitAtCursor,
   splitCommand,
@@ -242,6 +244,55 @@ test('duplicate and copy carry both fades of a faded clip; a clip without fades 
   const copy = copyCommand(snapshot, ['clp_f'], 1000n, 0, ids('clp_k'));
   assert.deepEqual(copy!.commands[1], { op: 'clip.set_fade', clipId: 'clp_k', ...fades });
   assert.ok(duplicateCommand(editSnapshot(), ['clp_long'])!.commands.every((c) => c.op === 'clip.place'));
+});
+
+// m6a-engine-clip-mute: clip.place takes no muted field, so split, duplicate and
+// copy of a muted clip append clip.set_mute {muted: true} to the same list, after
+// any clip.set_fade; a clip that is not muted gets no clip.set_mute.
+function mutedSnapshot() {
+  const muted: ClipEntity = {
+    ...clip('clp_m', 'trk_a', 'med_long', '0', '0', '96000'),
+    fadeOut: { length: '30000', curve: 'equal_power' },
+    muted: true,
+  };
+  return snapshotOf(['trk_a'], [track('trk_a')], [media('med_long', '480000')], [muted]);
+}
+
+test('split carries a muted clip\'s mute to the right piece; the left piece keeps its own', () => {
+  const command = splitCommand(mutedSnapshot(), ['clp_m'], 76000n, ids('clp_r'));
+  assert.deepEqual(command!.commands.map((c) => [c.op, c.clipId]), [
+    ['clip.trim', 'clp_m'],
+    ['clip.set_fade', 'clp_m'],
+    ['clip.place', 'clp_r'],
+    ['clip.set_fade', 'clp_r'],
+    ['clip.set_mute', 'clp_r'],
+  ]);
+  assert.deepEqual(command!.commands.at(-1), { op: 'clip.set_mute', clipId: 'clp_r', muted: true });
+  // Not muted: no clip.set_mute.
+  const plain = splitCommand(editSnapshot(), ['clp_long'], BAR_3, ids('clp_r'));
+  assert.ok(plain!.commands.every((c) => c.op !== 'clip.set_mute'));
+});
+
+test('duplicate, copy and paste carry a muted clip\'s mute; a clip that is not muted gets no clip.set_mute', () => {
+  const snapshot = mutedSnapshot();
+  const mute = (clipId: string) => ({ op: 'clip.set_mute', clipId, muted: true });
+  const dup = duplicateCommand(snapshot, ['clp_m'], ids('clp_d'));
+  assert.deepEqual(dup!.commands.map((c) => c.op), ['clip.place', 'clip.set_fade', 'clip.set_mute']);
+  assert.deepEqual(dup!.commands[2], mute('clp_d'));
+  const copy = copyCommand(snapshot, ['clp_m'], 1000n, 0, ids('clp_k'));
+  assert.deepEqual(copy!.commands.at(-1), mute('clp_k'));
+  const clipboard = copyClips(snapshot, ['clp_m']);
+  assert.equal(clipboard!.items[0]!.muted, true);
+  const paste = pasteCommand(snapshot, clipboard!, 200000n, ids('clp_p'));
+  assert.deepEqual(paste!.commands.at(-1), mute('clp_p'));
+  // A muted clip without fades: place, then mute.
+  const bare = snapshotOf(['trk_a'], [track('trk_a')], [media('med_long', '480000')], [
+    { ...clip('clp_b', 'trk_a', 'med_long', '0', '0', '96000'), muted: true },
+  ]);
+  assert.deepEqual(duplicateCommand(bare, ['clp_b'], ids('clp_d'))!.commands.map((c) => c.op), ['clip.place', 'clip.set_mute']);
+  assert.ok(duplicateCommand(editSnapshot(), ['clp_long'])!.commands.every((c) => c.op === 'clip.place'));
+  assert.ok(copyCommand(editSnapshot(), ['clp_long'], 1000n, 0)!.commands.every((c) => c.op !== 'clip.set_mute'));
+  assert.equal('muted' in copyClips(editSnapshot(), ['clp_long'])!.items[0]!, false);
 });
 
 test('a selection move is one list of clip.move, trackId only where the lane changed', () => {

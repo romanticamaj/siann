@@ -25,6 +25,9 @@
 // hashes return to their values before. An eighth part (m5b-engine-markers, format v4), after the bus
 // steps, adds a marker, moves, renames and removes it, and syncs a document
 // holding markers (a table after the sends, only in a chunk that holds rows).
+// A ninth part (m6a-engine-clip-mute), also after the master steps, mutes clp_1
+// and unmutes it (clip.set_mute; `muted` is written only as true), so the clip
+// and document hashes return to their values before.
 // Hashes come from the bridge's fixture-verified src/hash (RFC 8785 and RFC 6962), independent
 // of the renderer code the fixture tests.
 const fs = require('node:fs');
@@ -335,6 +338,19 @@ function buildFadeSteps(after) {
   });
 }
 
+// After the master steps: clip.set_mute on clp_1 (muted true), then muted false,
+// which removes the field (m6a-engine-clip-mute).
+function buildMuteSteps(after) {
+  return recordSteps(clone(after.document), Number(after.event.seq), Number(after.event.revision.slice(1)), (commit) => {
+    commit((d) => {
+      d.clips.find((x) => x.id === 'clp_1').muted = true;
+    }, [{ ref: 'clip:clp_1', change: 'modified' }]);
+    commit((d) => {
+      delete d.clips.find((x) => x.id === 'clp_1').muted;
+    }, [{ ref: 'clip:clp_1', change: 'modified' }]);
+  });
+}
+
 // After the master steps: track.set_notes on trk_1 (multi-line, non-ASCII), then
 // notes "", which removes the field (m5b-engine-track-notes).
 const TRACK_NOTES = 'Verse: double it.\n副歌 louder, keep the breaths.';
@@ -473,6 +489,7 @@ function buildFixture() {
   const withBus = busSteps[0];
   const fadeSteps = buildFadeSteps(masterEnd);
   const notesSteps = buildNotesSteps(masterEnd);
+  const muteSteps = buildMuteSteps(masterEnd);
   const markerSteps = buildMarkerSteps(busSteps[busSteps.length - 1]);
   const withMarkers = markerSteps[1];
   return {
@@ -518,6 +535,11 @@ function buildFixture() {
       steps: markerSteps,
       // A sync pinned at the revision that holds both markers.
       sync: syncChunks(withMarkers.document, withMarkers.event.revision, withMarkers.event.seq),
+    },
+    mute: {
+      // The document hash before the mute; the unmute returns to it.
+      before: { revision: masterEnd.event.revision, documentHash: masterEnd.documentHash },
+      steps: muteSteps,
     },
   };
 }

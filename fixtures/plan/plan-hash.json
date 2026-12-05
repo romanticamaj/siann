@@ -555,6 +555,29 @@
       "planHash": "sha256:5acdafc6797c9d08b87a68992f9d7f19fe3f6126ce8bf5948fab26ce78ea1761"
     },
     {
+      "name": "clip_set_mute_step",
+      "plan": {
+        "schema": "siann.plan.v1",
+        "baseRevision": "r5",
+        "steps": [
+          {
+            "op": "clip.set_mute",
+            "clipId": "clp_1",
+            "muted": true
+          }
+        ],
+        "readSet": [],
+        "writeSet": [
+          {
+            "type": "clip",
+            "id": "clp_1",
+            "hash": "sha256:24a521fb7080efa962df9ac17e0a3b16b07312df12208cff9fb5f223f47aa3ef"
+          }
+        ]
+      },
+      "planHash": "sha256:2cfcf71ad06095387371947d3bb2926b1f6e624097abd73654ebbeedffa5223d"
+    },
+    {
       "name": "media_add_with_name",
       "plan": {
         "schema": "siann.plan.v1",

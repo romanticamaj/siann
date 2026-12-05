@@ -85,6 +85,11 @@ export interface Sequence {
     steps: SequenceStep[];
     sync: Sequence['sync'];
   };
+  // m6a-engine-clip-mute: after the master steps, mute and unmute clp_1.
+  mute: {
+    before: { revision: string; documentHash: string };
+    steps: SequenceStep[];
+  };
 }
 
 export function sequence(): Sequence {
