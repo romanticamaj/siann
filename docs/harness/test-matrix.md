@@ -823,7 +823,7 @@ Per acceptance item (`m6a-engine-clip-mute`): 1 `document_test` "A clip that
 is not muted keeps its literal pre-mute JSON and hash", "The mute fixture
 round-trips with the Node bridge's hashes" (`fixtures/model/session-document-v4-mute.json`,
 Node `fixture-parity`), "muted false or a non-boolean muted is rejected when
-the clip is read", "A v1, v2 or v3 document may carry a muted clip ..."; `session_test`
+the clip is read", "A v1 to v5 document may carry a muted clip ..."; `session_test`
 "A bundle whose journal and checkpoint are literal pre-mute text opens with its
 recorded hash". 2 `commands_test` "clip.set_mute sets and clears the flag and
 declares exactly clip:<id>", "clip.set_mute refuses an unknown clip, a missing

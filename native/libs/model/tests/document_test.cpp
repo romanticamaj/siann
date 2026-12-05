@@ -1607,7 +1607,8 @@ TEST_CASE("The mute fixture round-trips with the Node bridge's hashes", "[model]
         CHECK(formatHash(doc.entityHash(EntityRef{v4LeafType(type), id})) == leaf.find("entityHash")->asString());
     }
     CHECK(formatHash(doc.documentHash()) == fixture.find("documentHash")->asString());
-    CHECK(siann::jcs::canonicalize(doc.toJson()) == siann::jcs::canonicalize(original));
+    // Written in the current format (v5 since m6a-lanes), otherwise the same JCS text.
+    CHECK(siann::jcs::canonicalize(doc.toJson()) == writtenAsCurrent(original));
     CHECK(Document::fromJson(doc.toJson()).documentHash() == doc.documentHash());
     REQUIRE(doc.clip("clp_1") != nullptr);
     CHECK(doc.clip("clp_1")->muted);
@@ -1630,15 +1631,16 @@ TEST_CASE("muted false or a non-boolean muted is rejected when the clip is read"
     CHECK(errorCode(preMuteWith(R"(,"muted":{})")) == "invalid_field");
 }
 
-TEST_CASE("A v1, v2 or v3 document may carry a muted clip; the version does not move", "[model][mute]") {
-    for (const char* version :
-         {"siann.session_document.v1", "siann.session_document.v2", "siann.session_document.v3"}) {
+TEST_CASE("A v1 to v5 document may carry a muted clip; mute adds no format", "[model][mute]") {
+    for (const char* version : {"siann.session_document.v1", "siann.session_document.v2", "siann.session_document.v3",
+                                "siann.session_document.v4", "siann.session_document.v5"}) {
         INFO(version);
         const Document doc = Document::fromJson(preMuteWith(R"(,"muted":true)", version));
         REQUIRE(doc.clip("clp_old") != nullptr);
         CHECK(doc.clip("clp_old")->muted);
-        // schemaVersion is not hashed; the document is written as v4.
+        // schemaVersion is not hashed; the document is written in the current
+        // format, v5 since m6a-lanes.
         CHECK(formatHash(doc.documentHash()) == kMutedDocumentHash);
-        CHECK(doc.toJson().find("schemaVersion")->asString() == "siann.session_document.v4");
+        CHECK(doc.toJson().find("schemaVersion")->asString() == "siann.session_document.v5");
     }
 }

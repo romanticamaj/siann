@@ -1971,8 +1971,9 @@ Rules:
   that is not muted keeps its JSON and hash. When the entity is read, `muted:
   false` or a value that is not a boolean is `invalid_field` (one encoding per
   state, as a fade of length `"0"`). The schema stays `siann.entity.clip.v1` and
-  the document stays `siann.session_document.v4` (the version rule below: an
-  optional field omitted at its default does not move the version), and any
+  clip mute adds no document format (the version rule below: an optional
+  field omitted at its default does not move the version; the engine writes
+  the current format, `siann.session_document.v5` since m6a-lanes), and any
   document version may carry it, as `fadeIn` and `fadeOut`. Command
   `clip.set_mute {clipId, muted}`: `muted` is a required boolean (missing, not a
   boolean, or an extra field: `invalid_params`), an unknown clip `not_found`; it
