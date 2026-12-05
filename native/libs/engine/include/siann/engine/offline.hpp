@@ -61,6 +61,9 @@ struct FlatClip {
     float gain = 1.0f;
     const model::Media* media = nullptr;
     graph::ClipFade fade{};  // m5b-engine-clip-fades
+    // m6a-engine-clip-mute: left out of the clip player and the stream; still
+    // counted by documentEnd().
+    bool muted = false;
 };
 
 // The graph's form of a clip's fades.

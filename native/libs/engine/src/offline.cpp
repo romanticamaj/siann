@@ -299,7 +299,7 @@ std::vector<FlatTrack> flattenClips(const model::Document& document) {
         for (const model::Clip* clip : document.clipsOnTrack(track->id)) {
             entry.clips.push_back(FlatClip{timelineStart(*clip, tempo, root.sampleRate), clip->sourceStart,
                                            clip->length, graph::gainFromMilliDb(clip->gain.milliDb),
-                                           document.media(clip->mediaId), clipFade(*clip)});
+                                           document.media(clip->mediaId), clipFade(*clip), clip->muted});
         }
     }
     return flat;
@@ -326,6 +326,9 @@ std::unique_ptr<graph::PreparedGraph> compileDocument(const model::Document& doc
         const model::Track& track = *flat.track;
         std::vector<ClipPlayerNode::Clip> clips;
         for (const FlatClip& clip : flat.clips) {
+            if (clip.muted) {
+                continue;  // m6a-engine-clip-mute: before the media lookup
+            }
             const auto found = library.media.find(clip.media->contentHash);
             if (found == library.media.end()) {
                 throw EngineError("media_missing", "media " + clip.media->id + " is not loaded");
