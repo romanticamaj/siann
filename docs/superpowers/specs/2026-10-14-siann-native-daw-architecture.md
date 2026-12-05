@@ -1388,9 +1388,13 @@ assumed `Track.automation`, lane modes and a music domain; the lane is the
    `send.set_level` or `master.set_gain` and returns `{revision: null,
    writing: true}`; a pass does not change the target's static value. After
    `session.changed` the engine publishes `automation.pass_ended {target,
-   laneId, mode, trim, revision, captured, thinned}`; a commit the command
-   refuses (`too_many_points`) drops the pass and reports `revision: null`
-   with the `error`. A pass's first and last points are its start and end
+   laneId, mode, trim, committed, captured, thinned}`; a commit the command
+   refuses (`too_many_points`) drops the pass and reports `committed: null`
+   with the `error`. (Clarified by m6a-write-passes, 2026-12-05: the field was
+   named `revision` here, but an event's payload never reuses an envelope
+   field's name and every event's envelope carries `revision`, the head at
+   publication (protocol-events-v1.md, Event envelope), so it is `committed`,
+   as in `gesture.ended`.) A pass's first and last points are its start and end
    values, which is what "Gestures" asked the journal entry to hold; a plain
    gesture commit keeps the end value only, as in M5.
 9. Publish without a duck. A revision whose diff holds only `automation_lane`
