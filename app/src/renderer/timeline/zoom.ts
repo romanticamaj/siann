@@ -6,7 +6,7 @@
 // to MAX_FRAMES_PER_PIXEL; the scroll never goes before the session's start.
 // Positions stay BigInt, as in geometry.ts. Framework-free.
 
-import { MAX_LANE_HEIGHT, MIN_LANE_HEIGHT, clampLaneHeight, lanesTopOf, xToFrame, type Viewport } from './geometry';
+import { DRAG_THRESHOLD_PX, MAX_LANE_HEIGHT, MIN_LANE_HEIGHT, clampLaneHeight, lanesTopOf, xToFrame, type Viewport } from './geometry';
 
 // H and G halve and double the frames per pixel.
 export const ZOOM_STEP = 2;
@@ -55,6 +55,21 @@ export function zoomToRange(view: Viewport, start: bigint, end: bigint, margin =
   const scroll = nonNegative(start - pad);
   if (fpp === view.framesPerPixel && scroll === view.scrollFrames) return view;
   return { ...view, framesPerPixel: fpp, scrollFrames: scroll };
+}
+
+// The Zoom tool (m6a-ui-tools; UI redesign spec 3.2, "The Zoom tool"): a
+// click zooms in one step (ZOOM_STEP, as H) about the pointer, Alt-click
+// zooms out one step about it.
+export function zoomToolClick(view: Viewport, x: number, alt: boolean): Viewport {
+  return zoomAbout(view, x, alt ? ZOOM_STEP : 1 / ZOOM_STEP);
+}
+
+// ... and a drag zooms to the dragged frames; under DRAG_THRESHOLD_PX it is a click at its start.
+export function zoomToolDrag(view: Viewport, x0: number, x1: number, alt: boolean): Viewport {
+  if (Math.abs(x1 - x0) < DRAG_THRESHOLD_PX) return zoomToolClick(view, x0, alt);
+  const a = xToFrame(Math.min(x0, x1), view);
+  const b = xToFrame(Math.max(x0, x1), view);
+  return zoomToRange(view, a < 0n ? 0n : a, b < 0n ? 0n : b, 0);
 }
 
 // Shift+wheel (and a trackpad's horizontal swipe): scroll by `dx` pixels.
