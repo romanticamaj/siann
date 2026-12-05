@@ -1,5 +1,6 @@
 #include "siann/realtime/control_dispatcher.hpp"
 
+#include <algorithm>
 #include <vector>
 
 namespace siann::realtime {
@@ -46,7 +47,15 @@ void ControlDispatcher::graphPublished(std::uint64_t epoch, std::map<std::string
     }
     meters_.clear();  // slots of the old graph mean nothing in the new one
     // The new graph was compiled from the document, which does not contain
-    // values held by open gestures: re-send them with the new epoch.
+    // held values (m6a-write-passes) nor values held by open gestures: re-send
+    // them with the new epoch, a gesture's last.
+    for (const auto& [key, value] : held_) {
+        pending_[key] = Pending{value, 0};
+    }
+    // Open capture entries follow their nodes into the new graph.
+    for (const auto& [passId, key] : openPasses_) {
+        passOps_.push_back(PassOp{passId, key, PassAction::rebind});
+    }
     for (const auto& [key, gesture] : gestures_) {
         if (gesture.value) {
             pending_[key] = Pending{*gesture.value, 0};
@@ -93,14 +102,69 @@ std::size_t ControlDispatcher::tick() {
             unsent.push_back({key, change});
         }
     }
-    if (!unsent.empty()) {
+    {
         std::lock_guard lock(mutex_);
         for (const auto& [key, change] : unsent) {
             // A newer value may have arrived meanwhile; it wins.
             pending_.try_emplace(key, Pending{change.value, change.rampFrames});
         }
+        sendPassOps();
     }
     return pushed;
+}
+
+void ControlDispatcher::sendPassOps() {
+    while (!passOps_.empty()) {
+        const PassOp& op = passOps_.front();
+        // After any value of the entity still pending (the override included).
+        const bool waiting = std::any_of(pending_.begin(), pending_.end(), [&op](const auto& entry) {
+            return entry.first.entity == op.key.entity;
+        });
+        if (waiting) {
+            return;
+        }
+        const auto slot = slots_.find(op.key.entity);
+        if (slot == slots_.end() && op.action != PassAction::close) {
+            return;  // not addressable in this graph yet
+        }
+        const graph::NodeId node = slot != slots_.end() ? slot->second : 0;
+        if (!driver_.pushPass(PassCommand{op.passId, epoch_, node, op.key.paramId, op.action})) {
+            return;  // full: retried on the next tick
+        }
+        passOps_.pop_front();
+    }
+}
+
+void ControlDispatcher::openPass(std::uint32_t passId, const ParamKey& key) {
+    std::lock_guard lock(mutex_);
+    openPasses_[passId] = key;
+    passOps_.push_back(PassOp{passId, key, PassAction::open});
+}
+
+void ControlDispatcher::closePass(std::uint32_t passId) {
+    std::lock_guard lock(mutex_);
+    const auto it = openPasses_.find(passId);
+    if (it == openPasses_.end()) {
+        return;
+    }
+    passOps_.push_back(PassOp{passId, it->second, PassAction::close});
+    openPasses_.erase(it);
+}
+
+void ControlDispatcher::holdValue(const ParamKey& key, double value) {
+    std::lock_guard lock(mutex_);
+    held_[key] = value;
+    pending_[key] = Pending{value, 0};
+}
+
+void ControlDispatcher::releaseValue(const ParamKey& key) {
+    std::lock_guard lock(mutex_);
+    held_.erase(key);
+}
+
+std::size_t ControlDispatcher::pendingPassCommands() const {
+    std::lock_guard lock(mutex_);
+    return passOps_.size();
 }
 
 std::size_t ControlDispatcher::pendingCount() const {

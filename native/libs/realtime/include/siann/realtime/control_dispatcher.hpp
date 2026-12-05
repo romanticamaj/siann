@@ -11,6 +11,7 @@
 // (latest wins). tick() runs on the dispatcher's own thread.
 
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -56,6 +57,21 @@ public:
     std::size_t pendingCount() const;
     bool gestureOpen(const ParamKey& key) const;
 
+    // m6a-write-passes (spec, "Automation", Write modes, item 6). Any
+    // non-realtime thread. openPass() opens the audio thread's capture entry
+    // `passId` on `key`, closePass() closes it; tick() sends them in order, each
+    // after any pending value of the key's entity (so a pass's first record
+    // holds the value sent before it), and after every graph publication a
+    // rebind of each open entry follows its node into the new graph.
+    void openPass(std::uint32_t passId, const ParamKey& key);
+    void closePass(std::uint32_t passId);
+    // A value held across graph publications like a gesture's (a pass's
+    // override mode, a latched value), re-sent after each publication until
+    // released; holdValue also sends it now.
+    void holdValue(const ParamKey& key, double value);
+    void releaseValue(const ParamKey& key);
+    std::size_t pendingPassCommands() const;
+
     // Any non-realtime thread: the latest meter sample of an entity, or
     // nullopt before one has arrived for the published graph.
     std::optional<MeterSample> meter(const std::string& entity) const;
@@ -71,6 +87,12 @@ private:
     struct Gesture {
         std::optional<double> value;
     };
+    struct PassOp {
+        std::uint32_t passId = 0;
+        ParamKey key;
+        PassAction action = PassAction::open;
+    };
+    void sendPassOps();  // under mutex_
 
     GraphDriver& driver_;
     mutable std::mutex mutex_;
@@ -78,6 +100,9 @@ private:
     std::map<std::string, graph::NodeId> slots_;
     std::map<ParamKey, Pending> pending_;
     std::map<ParamKey, Gesture> gestures_;
+    std::map<ParamKey, double> held_;                  // holdValue()
+    std::map<std::uint32_t, ParamKey> openPasses_;     // passId -> key
+    std::deque<PassOp> passOps_;                       // not sent yet, in order
     std::map<graph::NodeId, std::string> meterEntities_;  // meter slot -> entity, published epoch
     std::map<std::string, MeterSample> meters_;
     std::int64_t meterPlayhead_ = -1;

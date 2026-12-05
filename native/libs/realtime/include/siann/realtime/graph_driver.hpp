@@ -85,6 +85,20 @@
 // while stopped, a transport start raises only its sources' edges
 // (PreparedGraph::startEdges()), not the whole output: the monitored input
 // keeps its level across a play or record start.
+//
+// Write passes (m6a-write-passes; spec, "Automation", Write modes, items 6 and
+// 9, and "Queues": passInbox, automationOutbox, laneInbox, laneRetire): the
+// dispatcher opens, rebinds and closes table entries through pushPass(); while
+// the transport rolls, each entry bound to the live graph (its epoch or its
+// family's) captures its node parameter's value at its first block and on
+// change, at blockStart - arrivalLatency(node), not below 0. A stop, a locate,
+// a cycle wrap and a close end the entry's pass with the final value at its last
+// frame and an end marker; the next rolling block of the entry starts the next
+// pass. The outbox keeps two slots per open entry in reserve, so the final value
+// and the marker always fit; a value that finds no room waits in the entry's
+// pending slot (the newest wins, the others count as thinned). A device stop or
+// loss ends the passes on the control side. swapLanes() hands the live graph
+// new lane curves (no duck), acknowledged like a retire.
 
 #include <array>
 #include <atomic>
@@ -216,6 +230,72 @@ struct LatencyFault {
     std::string message;
 };
 
+// ---- write passes (m6a-write-passes) ----------------------------------------
+
+// What a PassCommand does to the audio thread's table of open entries.
+enum class PassAction : std::uint8_t { open, rebind, close };
+
+// passInbox (spec, "Queues"): `slot` is a node of the graph with `epoch`, as
+// for a ParamChange; a command for a newer epoch waits until that graph is live.
+// open adds the entry `passId` for `paramId` of `slot`; rebind moves it to
+// another graph's slot without ending its pass; close ends its pass and frees it.
+struct PassCommand {
+    std::uint32_t passId = 0;
+    std::uint64_t epoch = 0;
+    graph::NodeId slot = 0;
+    std::uint32_t paramId = 0;
+    PassAction action = PassAction::open;
+};
+
+// Why a pass ended.
+enum class PassEnd : std::uint8_t { closed, stopped, located, wrapped };
+
+// automationOutbox (spec, "Queues"): a captured value, or a pass's end marker.
+// `pass` numbers the entry's passes from 1 (a stop, locate or wrap starts the
+// next); a close of an entry with no pass open pushes one end marker with pass
+// 0, so the control side knows the entry is gone. On a value `sample` is the
+// timeline position of the captured value; on an end marker it is the pass's
+// last frame, and `thinned` counts the pass's values that found no room.
+struct AutomationRecord {
+    std::uint32_t passId = 0;
+    std::uint32_t pass = 0;
+    bool end = false;
+    PassEnd reason = PassEnd::closed;
+    std::int64_t sample = 0;
+    double value = 0.0;
+    std::uint64_t thinned = 0;
+};
+
+// laneInbox (spec, "Queues"; Write modes, item 9): new lane curves for nodes of
+// the graph with `epoch`. The audio thread swaps each node's curves with the
+// entry's and hands the table back holding the old ones; `applied` says whether
+// that graph (or its family) was live.
+struct LaneTable {
+    std::uint64_t epoch = 0;
+    std::vector<std::pair<graph::NodeId, graph::FaderLanes>> entries;
+    bool applied = false;
+};
+
+namespace detail {
+// An entry of the audio thread's pass table (at namespace scope for GCC, as Handoff).
+struct OpenPass {
+    bool used = false;
+    std::uint32_t passId = 0;
+    std::uint64_t epoch = 0;
+    graph::NodeId slot = 0;
+    std::uint32_t paramId = 0;
+    bool open = false;      // a pass is running
+    std::uint32_t pass = 0;  // the running (or last) pass's number
+    bool captured = false;  // the running pass has captured a value
+    double last = 0.0;      // the last value captured (or seen)
+    std::int64_t lastFrame = 0;
+    bool pending = false;  // a value that found no room
+    std::int64_t pendingSample = 0;
+    double pendingValue = 0.0;
+    std::uint64_t thinned = 0;
+};
+}  // namespace detail
+
 // What the engine tells users and agents about device-side SRC.
 struct ResamplingState {
     bool active = false;
@@ -275,6 +355,10 @@ struct MeterSample {
 class GraphDriver {
 public:
     static constexpr std::size_t kDefaultMeterCapacity = 1024;
+    // m6a-write-passes: automationOutbox, passInbox and the pass table.
+    static constexpr std::size_t kDefaultAutomationCapacity = 4096;
+    static constexpr std::size_t kPassInboxCapacity = 256;
+    static constexpr std::size_t kMaxOpenPasses = 64;
 
     struct Options {
         int fadeFrames = 240;  // 5 ms at 48 kHz
@@ -296,6 +380,9 @@ public:
         // The capture bank (m5b-engine-record): slots > 0 builds one here, owned
         // for the driver's life and fed every input block from the first start.
         CaptureOptions capture{};
+        // automationOutbox's capacity in records (rounded up to a power of two);
+        // tests pass a small one.
+        std::size_t automationCapacity = kDefaultAutomationCapacity;
     };
 
     explicit GraphDriver(Options options);
@@ -339,6 +426,23 @@ public:
     // pushLocate). The newest command wins; while stopped the next poll()
     // takes it. Returns false when the queue is full.
     bool pushCycle(const CycleCommand& command) noexcept;
+    // m6a-write-passes. The control dispatcher's thread only (the single
+    // passInbox producer). Returns false when the queue is full. While stopped
+    // the next poll() applies it.
+    bool pushPass(const PassCommand& command) noexcept;
+    // The control thread only (the single automationOutbox consumer).
+    bool popAutomation(AutomationRecord& record) noexcept;
+    // Control side: hands the live graph new lane curves without a duck. One
+    // swap at a time: false (and nothing sent) while one is unacknowledged.
+    // While stopped it is applied at once. laneSwapsDone() counts the
+    // acknowledged ones (poll() takes the acknowledgement and frees the old
+    // curves); lastLaneSwapApplied() says whether the last one found its graph.
+    bool swapLanes(std::unique_ptr<LaneTable> table);
+    bool laneSwapInFlight() const noexcept { return laneInFlight_ != nullptr; }
+    std::uint64_t laneSwapsSent() const noexcept { return laneSent_; }
+    std::uint64_t laneSwapsDone() const noexcept { return laneDone_; }
+    bool lastLaneSwapApplied() const noexcept { return laneApplied_; }
+
     // Wraps applied by the audio thread since construction.
     std::uint64_t cycleWraps() const noexcept { return cycleWraps_.load(std::memory_order_relaxed); }
 
@@ -509,6 +613,18 @@ private:
     host::AudioBufferView takeMonitorBlock() noexcept;
     void setUpResampling(const host::AudioDeviceConfig& config);
     void drainParams() noexcept;
+    // Write passes (audio thread, or the control side while stopped).
+    void drainPasses() noexcept;
+    void applyPass(const PassCommand& command) noexcept;
+    void capturePasses(std::int64_t position, int frames) noexcept;
+    void endPasses(PassEnd reason) noexcept;
+    void endPass(detail::OpenPass& entry, PassEnd reason) noexcept;
+    bool passBound(const detail::OpenPass& entry) const noexcept;
+    std::size_t passReserve() const noexcept;
+    bool pushAutomation(const AutomationRecord& record) noexcept;
+    void drainLanes() noexcept;
+    void applyLanes(LaneTable& table) noexcept;
+    void reclaimLanes();
     void pushMeters(std::int64_t position, int frames) noexcept;
     void meterLoudness(const host::AudioBufferView& output, int offset, int frames, bool sounding) noexcept;
     void applyLoudnessReset() noexcept;  // audio thread, or the control side while stopped
@@ -629,6 +745,19 @@ private:
     bool countInAccent_ = false;
     std::atomic<bool> countingIn_{false};
     std::atomic<std::uint64_t> countInGeneration_{0};
+    // Write passes: passInbox, the table, automationOutbox (audio side once
+    // started), and the lane tables lent to the audio thread.
+    rt::SpscQueue<PassCommand> passInbox_{kPassInboxCapacity};
+    PassCommand heldPass_{};
+    bool passHeld_ = false;  // heldPass_ waits for a newer graph to be swapped in
+    std::array<detail::OpenPass, kMaxOpenPasses> passes_{};
+    rt::SpscQueue<AutomationRecord> automationOutbox_;
+    rt::SpscQueue<LaneTable*> laneInbox_{2};
+    rt::SpscQueue<LaneTable*> laneRetire_{2};
+    std::unique_ptr<LaneTable> laneInFlight_;  // control side
+    std::uint64_t laneSent_ = 0;
+    std::uint64_t laneDone_ = 0;
+    bool laneApplied_ = false;
     rt::LatestMailbox<detail::MeterFrame> meterOutbox_;
     std::size_t meterCursor_ = 0;  // dispatcher side: next entry of meterOutbox_.front()
     std::atomic<std::uint64_t> meterDrops_{0};

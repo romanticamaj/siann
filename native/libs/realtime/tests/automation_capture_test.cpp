@@ -207,7 +207,12 @@ TEST_CASE("A pass opened while stopped captures nothing until the transport roll
     CHECK(rig.drain().empty());
     REQUIRE(rig.close(4));
     rig.pump(1);
-    CHECK(rig.drain().empty());  // no pass was ever started: no end marker either
+    // No pass ever ran: one end marker with pass 0 says the entry is gone.
+    const std::vector<AutomationRecord> records = rig.drain();
+    REQUIRE(records.size() == 1);
+    CHECK(records[0].end);
+    CHECK(records[0].pass == 0);
+    CHECK(records[0].reason == PassEnd::closed);
 }
 
 TEST_CASE("A locate and a cycle wrap end the pass at the last frame before the jump and start the next",
