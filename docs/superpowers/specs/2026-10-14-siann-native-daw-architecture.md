@@ -1220,7 +1220,19 @@ M6a amendments (m6a-precision):
    parameter is overwritten by the next block). For an instance whose
    `capabilities().sampleAccurateParameters` is true (CLAP), it also hands one
    event at offset `p - s` for every point `p` with `s < p < s + frames`,
-   carrying the lane's value at `p`. Sample-accurate means: every point lands
+   carrying the lane's value at `p`. Where a point lands: the event reaches the
+   plugin together with the input sample of its timeline position, after the
+   PDC in front of the node (the convention of CLAP's and VST3's event
+   offsets, which are relative to the block's input). The plugin's own latency
+   `L` is not compensated for its parameter events: the host cannot know where
+   inside its latency a plugin applies a value, so the delay compensation of
+   the render moves the plugin's output back by `L` and a plugin that applies
+   the value to its delayed output (siann_test_plugin's gain, `L` = 64) is
+   heard from `n - L` in the compensated render, while one that applies it
+   to its input is heard from `n`. A built-in lane behind the plugin on the
+   same track evaluates after it and lands on `n`. "Heard from `n`" below is
+   at the plugin's input, which is what the tests measure with `n - L`.
+   Sample-accurate means: every point lands
    on its own sample, after PDC, whatever the block size, offline and realtime
    alike, so a step (two points at `n - 1` and `n`) is heard from `n`; a linear
    segment between points is stepped once per block with its corners exact
@@ -3737,9 +3749,12 @@ with the M4 wave 2 and 3 plans):
     played and none is dropped; a parameter the plugin added after install goes
     through `PluginControl::setParameter`, which a CLAP instance also delivers by
     its next block. The waiting rules' full-queue rule stays the only bound: the
-    dispatcher coalesces a full `paramInbox`. JUCE's formats discard block events, so a VST3 or AU slot never goes through
-    `paramInbox`: the engine host calls `PluginControl::setParameter` on the main
-    thread. Neither path calls the plugin from the audio thread outside its
+    dispatcher coalesces a full `paramInbox`. A VST3 or AU slot never goes
+    through `paramInbox`, by choice: the engine host calls
+    `PluginControl::setParameter` on the main thread. (Since m6a-precision a
+    JUCE instance does apply the block's `parameterValue` events, a lane's,
+    before `processBlock`: "Precision contract", M6a amendments 3; a live value
+    for a VST3 or AU slot still takes the main-thread path.) Neither path calls the plugin from the audio thread outside its
     block. The value
     lives in the instance until its state is next captured, so a crash before
     that leaves the last durable revision and the relaunched engine never re-runs
