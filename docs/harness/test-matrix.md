@@ -815,11 +815,46 @@ protocol by `automation_methods_test` (session.changed, sync, fetch, preview,
 capabilities), `buses_methods_test` (cascades), `mcp_adapter_test` (execute)
 and `protocol-parity`.
 
+| Feature | N | R | U | B | Platforms | Gaps |
+|---|---|---|---|---|---|---|
+| m6a-engine-clip-mute (the mute half of E-9) | Y (`document_test` `[mute]`, `session_test` `[mute]`, `commands_test` `[mute]` and catalog, `history_test` `[mute]`, `plan_hash_test` `[mute]`, `offline_test` `[mute]`, `playback_test` `[mute]`, `live_recompile_test` `[mute]`, `cycle_test` `[mute]`, `plan_methods_test` `[mute]`, `mcp_adapter_test` `[mute]`, `cli_test` catalog) | Y (`cycle_test` alloc guard with a muted clip) | Y (`read-model`, `capabilities`, `edit-commands` mute) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the command goes through `execute` and plans; 3: no UI (drawing and the tool are `m6a-ui-tools`'), tour states changed: none) |
+
+Per acceptance item (`m6a-engine-clip-mute`): 1 `document_test` "A clip that
+is not muted keeps its literal pre-mute JSON and hash", "The mute fixture
+round-trips with the Node bridge's hashes" (`fixtures/model/session-document-v4-mute.json`,
+Node `fixture-parity`), "muted false or a non-boolean muted is rejected when
+the clip is read", "A v1, v2 or v3 document may carry a muted clip ..."; `session_test`
+"A bundle whose journal and checkpoint are literal pre-mute text opens with its
+recorded hash". 2 `commands_test` "clip.set_mute sets and clears the flag and
+declares exactly clip:<id>", "clip.set_mute refuses an unknown clip, a missing
+or non-boolean muted and an extra field", "commandNames lists clip.set_mute" and
+the catalog (`cli_test` 45 commands); `history_test` "clip.set_mute is one
+revision; undo and redo restore the hashes"; `plan_hash_test` and Node
+`plan-hash` over `clip_set_mute_step`; `plan_methods_test` "engine.capabilities
+lists clip.set_mute and features.clipMute; command.list lists it", "plan.preview
+of a clip.set_mute step shows the clip without muted before and with muted true
+after", "command.execute of clip.set_mute with a non-boolean muted answers
+invalid_params and commits nothing"; app unit `capabilities`. 3 `offline_test`
+"A muted clip renders as the document without that clip, sample for sample",
+"A track whose only clip is muted renders exact zeros over the unchanged
+documentEnd", "Mute then unmute renders bit-identically to the original", "A
+muted clip whose media is not loaded does not raise media_missing";
+`playback_test` "Realtime output with a muted clip is sample-identical to
+renderOffline after the fade-in"; `live_recompile_test` "Muting a clip during
+playback replaces the track's stream without a stop; unmuting restores it";
+`cycle_test` "No audio-thread allocation across cycle wraps with a muted clip"
+(`siann_rt_alloc_guard`). 4 `session_test` "A muted clip survives save and
+reopen, replays to the same hash and rolls back"; `history_test` (the plan
+rollback); `mcp_adapter_test` "execute carries clip.set_mute and list_commands
+names it"; Node `read-model-fixtures` and app unit `read-model` (the mute
+steps); app unit `edit-commands` "split carries a muted clip's mute ...",
+"duplicate, copy and paste carry a muted clip's mute ...".
+
 ### M5b (not landed), M6a, M6b, M6c, M7 (not started)
 
 No code, so no tests. What matters now is whether each acceptance item says how
 it will be tested. Share of acceptance items that name a test (unit, e2e,
-ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3, M6b 0/3, M6c 2/3, M7 1/3. Weakest in M5b:
+ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 (`m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above), M6b 0/3, M6c 2/3, M7 1/3. Weakest in M5b:
 none is at 0/4 any more (`m5b-engine-buses-sends`, `m5b-engine-punch-count-in` and `m5b-ui-edit-more`, 10/10 since its plan, and `m5b-engine-markers`, 4/4, moved to the table above).
 
 Added on 2026-11-15, with the maintainer's decision that no part of the mockup

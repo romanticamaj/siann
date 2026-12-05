@@ -194,6 +194,16 @@ from `after`:
     "after": {"length": "48000", "gainMilliDb": 0, "fadeIn": {"length": "480", "curve": "linear"}, ...}}
 ```
 
+A step that mutes a clip (m6a-engine-clip-mute) previews the clip without
+`muted` before and with `muted: true` after; `muted: false` removes the field
+from `after`:
+
+```json
+{"op": "clip.set_mute", "clipId": "clp_1", "muted": true}
+-> {"ref": "clip:clp_1", "before": {"length": "48000", "gainMilliDb": 0, ...},
+    "after": {"length": "48000", "gainMilliDb": 0, "muted": true, ...}}
+```
+
 A `track.set_notes` step (m5b-engine-track-notes) previews the track without
 `notes` before and with them after; `notes: ""` removes the field from `after`.
 
