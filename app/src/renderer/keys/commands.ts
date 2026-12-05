@@ -166,6 +166,24 @@ export const COMMAND_IDS = [
   'transport.nudgeCursorRight',
   'transport.enterTempo',
   'help.keyCommands',
+  // The rest of the toolbox (m6a-ui-tools; spec 3.2, 3.6): the Range
+  // Selection, Zoom, Mute and Play tools, the previous and the next tool,
+  // Mute / Unmute / Toggle Mute of the selected clips, and the range
+  // operations (Crop unbound, as Cubase's Crop Range: Edit > Crop reaches it).
+  'tool.range',
+  'tool.zoom',
+  'tool.mute',
+  'tool.play',
+  'tool.previous',
+  'tool.next',
+  'edit.muteClips',
+  'edit.unmuteClips',
+  'edit.toggleMuteClips',
+  'edit.splitRange',
+  'edit.cutTime',
+  'edit.deleteTime',
+  'edit.insertSilence',
+  'edit.crop',
 ] as const;
 export type CommandId = (typeof COMMAND_IDS)[number];
 

@@ -97,6 +97,12 @@ export const en = {
   'tool.split': 'Split',
   'tool.glue': 'Glue',
   'tool.erase': 'Erase',
+  // m6a-ui-tools (UI redesign 3.2): the Range Selection, Zoom, Mute and Play tools, and the Play tool's reason without a device.
+  'tool.range': 'Range Selection',
+  'tool.zoom': 'Zoom',
+  'tool.mute': 'Mute',
+  'tool.play': 'Play',
+  'tool.playNoDevice': 'No audio device is running, so the Play tool is unavailable',
   'snap.toggle': 'Snap',
   'snap.typeGrid': 'Grid',
   'snap.grid': 'Grid type',
@@ -861,6 +867,21 @@ export const en = {
   'command.transport.nudgeCursorRight': 'Nudge Cursor Right',
   'command.transport.enterTempo': 'Enter Tempo',
   'command.help.keyCommands': 'Key Commands',
+  // m6a-ui-tools (UI redesign 3.2, 3.6).
+  'command.tool.range': 'Range Selection Tool',
+  'command.tool.zoom': 'Zoom Tool',
+  'command.tool.mute': 'Mute Tool',
+  'command.tool.play': 'Play Tool',
+  'command.tool.previous': 'Previous Tool',
+  'command.tool.next': 'Next Tool',
+  'command.edit.muteClips': 'Mute',
+  'command.edit.unmuteClips': 'Unmute',
+  'command.edit.toggleMuteClips': 'Toggle Mute',
+  'command.edit.splitRange': 'Split Range',
+  'command.edit.cutTime': 'Cut Time',
+  'command.edit.deleteTime': 'Delete Time',
+  'command.edit.insertSilence': 'Insert Silence',
+  'command.edit.crop': 'Crop',
 };
 
 export type Catalog = typeof en;

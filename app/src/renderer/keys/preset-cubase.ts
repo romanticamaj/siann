@@ -204,4 +204,24 @@ export const CUBASE_PRESET: readonly Binding[] = [
   { chord: 'Shift+0', commandId: 'transport.stop', scope: 'window' },
   { chord: 'Mod+1', commandId: 'transport.setLeftLocator', scope: 'window' },
   { chord: 'Mod+2', commandId: 'transport.setRightLocator', scope: 'window' },
+  // The rest of the toolbox (m6a-ui-tools; spec 3.2, 3.6; research/cubase.md
+  // 7.3, 7.4): the Range Selection, Zoom, Mute and Play tools on 2, 6, 7 and
+  // 9 (the number row; Num 2, 6, 7 and 9 keep the locator and the markers),
+  // F9 and F10 the previous and the next tool, Shift+M, Shift+U and Alt+M
+  // Mute, Unmute and Toggle Mute of the selected clips, Shift+X Split Range,
+  // Ctrl+Shift+X Cut Time, Shift+Backspace Delete Time and Ctrl+Shift+E
+  // Insert Silence. edit.crop stays unbound, as in Cubase.
+  { chord: '2', commandId: 'tool.range', scope: 'project' },
+  { chord: '6', commandId: 'tool.zoom', scope: 'project' },
+  { chord: '7', commandId: 'tool.mute', scope: 'project' },
+  { chord: '9', commandId: 'tool.play', scope: 'project' },
+  { chord: 'F9', commandId: 'tool.previous', scope: 'project' },
+  { chord: 'F10', commandId: 'tool.next', scope: 'project' },
+  { chord: 'Shift+M', commandId: 'edit.muteClips', scope: 'project' },
+  { chord: 'Shift+U', commandId: 'edit.unmuteClips', scope: 'project' },
+  { chord: 'Alt+M', commandId: 'edit.toggleMuteClips', scope: 'project' },
+  { chord: 'Shift+X', commandId: 'edit.splitRange', scope: 'project' },
+  { chord: 'Mod+Shift+X', commandId: 'edit.cutTime', scope: 'project' },
+  { chord: 'Shift+Backspace', commandId: 'edit.deleteTime', scope: 'project' },
+  { chord: 'Mod+Shift+E', commandId: 'edit.insertSilence', scope: 'project' },
 ];
