@@ -71,6 +71,7 @@ test('a release before the press has settled waits for it, then stops and locate
   await f.settle();
   await f.settle();
   await f.settle();
+  await f.settle();
   await released;
   assert.deepEqual(f.calls, ['locate 1000', 'play', 'stop', 'locate 0']);
 });
