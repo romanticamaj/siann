@@ -1,8 +1,10 @@
 // The walkthrough's count-in latch (model/heard-latch.ts): armed with a meter,
 // a playhead position and a level, it turns on for a frame that carries the
 // meter at or above the level while its playhead stands at the position, and
-// stays on; frames elsewhere, of another epoch or without the meter do not
-// turn it on; arm() starts again and disarm() stops listening.
+// stays on; frames elsewhere, of an epoch whose legend never comes or
+// without the meter do not turn it on; a frame that comes before the legend
+// of its epoch is read when that legend comes; arm() starts again and
+// disarm() stops listening.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -52,21 +54,21 @@ test('a loud frame at the position turns the latch on, and it stays on as the pl
   const latch = new HeardLatch(source);
   latch.arm('input:trk_4', '96000', LEVEL);
   source.send('96000', 0.001);
-  assert.deepEqual(latch.read(), { heard: false, frames: 1, framesAt: 1, loudestAt: 0.001 });
+  assert.deepEqual(latch.read(), { heard: false, frames: 1, framesAt: 1, loudestAt: 0.001, framesHeard: 0, framesLate: 0, framesWaiting: 0, framesUnmetered: 0 });
   source.send('96000', 0.2);
   source.send('96512', 0);
   source.send('97024', 0);
-  assert.deepEqual(latch.read(), { heard: true, frames: 4, framesAt: 2, loudestAt: 0.2 });
+  assert.deepEqual(latch.read(), { heard: true, frames: 4, framesAt: 2, loudestAt: 0.2, framesHeard: 1, framesLate: 0, framesWaiting: 0, framesUnmetered: 0 });
 });
 
-test('loud frames elsewhere, of another epoch or without the meter leave it off', () => {
+test('loud frames elsewhere, of an epoch whose legend has not come or without the meter leave it off', () => {
   const source = new Source();
   const latch = new HeardLatch(source);
   latch.arm('input:trk_4', '96000', LEVEL);
   source.send('96512', 0.5);
   source.send('96000', 0.5, '1');
   source.send('96000', null);
-  assert.deepEqual(latch.read(), { heard: false, frames: 3, framesAt: 2, loudestAt: 0 });
+  assert.deepEqual(latch.read(), { heard: false, frames: 3, framesAt: 2, loudestAt: 0, framesHeard: 0, framesLate: 0, framesWaiting: 1, framesUnmetered: 1 });
   latch.arm('input:trk_9', '96000', LEVEL);
   source.send('96000', 0.5);
   assert.equal(latch.read()!.heard, false);
@@ -79,5 +81,23 @@ test('arm() starts again', () => {
   source.send('0', 0.5);
   assert.equal(latch.read()!.heard, true);
   latch.arm('input:trk_4', '0', LEVEL);
-  assert.deepEqual(latch.read(), { heard: false, frames: 0, framesAt: 0, loudestAt: 0 });
+  assert.deepEqual(latch.read(), { heard: false, frames: 0, framesAt: 0, loudestAt: 0, framesHeard: 0, framesLate: 0, framesWaiting: 0, framesUnmetered: 0 });
+});
+
+test('a frame that comes before the legend of its epoch is read once that legend comes', () => {
+  const source = new Source();
+  const latch = new HeardLatch(source);
+  latch.arm('input:trk_4', '96000', LEVEL);
+  // A new graph: its frames come first, the legend of epoch 3 after them.
+  source.send('96000', 0.5, '3');
+  source.send('96000', 0, '3');
+  assert.deepEqual(latch.read(), { heard: false, frames: 2, framesAt: 2, loudestAt: 0, framesHeard: 0, framesLate: 0, framesWaiting: 2, framesUnmetered: 0 });
+  source.current = { epoch: '3', entities: ['master', 'input:trk_4'] };
+  assert.deepEqual(latch.read(), { heard: true, frames: 2, framesAt: 2, loudestAt: 0.5, framesHeard: 1, framesLate: 2, framesWaiting: 0, framesUnmetered: 0 });
+  // A late frame of the old epoch is read with the old legend, which the latch kept.
+  source.current = { epoch: '2', entities: ['master', 'input:trk_4'] };
+  source.send('96000', 0.3);
+  source.current = { epoch: '4', entities: ['input:trk_4'] };
+  source.send('96000', 0.4, '2');
+  assert.equal(latch.read()!.framesHeard, 3);
 });
