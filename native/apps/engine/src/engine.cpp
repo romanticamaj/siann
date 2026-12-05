@@ -416,6 +416,7 @@ int runEngine(const std::vector<std::string>& args, std::ostream& out, std::ostr
         serverOptions.pluginPort = &host;
         serverOptions.gesturePort = &host;
         serverOptions.recordPort = &host;
+        serverOptions.automationPort = &host;  // m6a-write-passes
         serverOptions.auditionPort = host.auditionPort();
         // The new bundle is opened (and locked) first, so a refusal changes nothing;
         // the old one is released once the host plays the new one.

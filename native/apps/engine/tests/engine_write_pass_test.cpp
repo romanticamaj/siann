@@ -252,7 +252,7 @@ TEST_CASE("a Touch pass over the protocol commits one write_pass, journaled once
               R"([{"change":"added","ref":"automation_lane:)" + std::string(kLaneId) + R"("}])");
         const std::string revision = at(changed[0], "revision").asString();
         const Value& pass = seen.back();
-        CHECK(at(pass, "revision").asString() == revision);
+        CHECK(at(pass, "committed").asString() == revision);
         CHECK(at(pass, "laneId").asString() == kLaneId);
         CHECK(at(pass, "mode").asString() == "touch");
         CHECK(at(pass, "captured").asNumber() >= 3);
