@@ -603,7 +603,9 @@ open on that parameter (Write modes, item 5).
 | `recordOutbox` | audio → butler | SPSC ring | input blocks of armed tracks | overflow is a reported error, never a block: the take ends at the last frame before the block that did not fit, so a take never has a hole |
 | `meterOutbox` | audio → dispatcher | SPSC | meter blocks, playhead | latest-value-wins; drop when full |
 | `automationOutbox` | audio → command | one SPSC ring owned by the graph driver, preallocated (4096 records) | `(passId, sample, value)`, then per pass an end marker carrying the pass's last frame | never blocks: when free space falls to the reserve (two slots per open pass, for its final value and its end marker) the newest uncaptured value per pass waits in a fixed pending slot and is counted as thinned ("Automation", Write modes, item 6) |
-| `passInbox` | dispatcher → audio | SPSC, 256 | `PassCommand {passId, slot, param, open or close, trim}` | never coalesced; when full the dispatcher retries on its next tick |
+| `passInbox` | dispatcher → audio | SPSC, 256 | `PassCommand {passId, epoch, slot, param, open, rebind or close}` (Write modes, item 6) | never coalesced; when full the dispatcher retries on its next tick; a command for a newer epoch waits at the head until that graph is live, as on `paramInbox` |
+| `laneInbox` | command (`PlaybackEngine::update`) → audio | SPSC, capacity 1 | a lane table: per fader or send node of the live graph whose lanes changed, its new curves (Write modes, item 9) | cannot overflow: one lane swap in flight; a lane-only revision while one is in flight, or while a structural transition is pending or in flight, takes the structural channel |
+| `laneRetire` | audio → command | SPSC, capacity 1 | the same table, now holding the replaced curves | cannot overflow: one lane swap in flight; the control side frees the curves, and the acknowledgement is what releases a pass's override (Write modes, item 5) |
 | `pluginEventRt` | audio → command | SPSC | events raised inside `process()` (parameter output, latency changed) | coalesced per instance |
 | `pluginEventAny` | plugin callbacks on any thread → command | lock-free bounded MPSC | editor edits, restart and latency requests | producer never blocks; on overflow sets the instance's atomic resync flag, and the command thread re-reads its parameters and latency |
 
@@ -1322,6 +1324,37 @@ assumed `Track.automation`, lane modes and a music domain; the lane is the
    captured while stopped and nothing allocates. When the driver is stopped or
    the device is lost, the control side drains the outbox and closes the open
    passes itself.
+   Clarified by m6a-write-passes (2026-12-05), where item 6 left the details
+   open:
+   - The epoch and the rebind. `PassCommand {passId, epoch, slot, param,
+     open | rebind | close}` names a node of the graph with `epoch`, as a
+     `ParamChange` does: the audio thread holds a command for a newer epoch at
+     the head of `passInbox` until that graph is live, and an entry bound to an
+     epoch that is neither the live graph's nor its family's (a latency
+     recompile keeps its family's slots) captures nothing. After every graph
+     publication the dispatcher sends a `rebind` of each open entry with the new
+     epoch and slot, so an entry follows its node across a recompile without a
+     gap. Trim needs nothing on the audio thread: under Trim the parameter
+     channel carries the difference (item 5).
+   - Entries and passes. A table entry stays open while its start condition
+     holds (Write: armed; Touch: armed with the gesture open; Latch: from the
+     gesture's begin until transport stop or disarm, item 4); each contiguous
+     run of rolling blocks of an entry is one pass, numbered by the entry, and
+     its records carry that number. So a stop, a locate or a wrap ends the pass
+     and the next rolling block of the same entry starts the next one, with no
+     round trip through the dispatcher and no block lost after the jump.
+   - Ordering. Each block the audio thread drains `paramInbox` before
+     `passInbox`, and the dispatcher pushes a key's pending value (the override
+     of item 5 included) before a `PassCommand` for that key in the same tick,
+     holding the command back while that value waits; so a pass's first record
+     holds the value the opening sent, never the one before it.
+   - The last frame. A pass's last frame is the last frame it processed in the
+     node's compensated domain, `blockStart + frames - 1 - arrivalLatency(node)`
+     of its last block, not below 0; the final value is pushed at it. A record
+     whose sample is not after the previous record's (a latency that grew, or
+     the final value at the last captured sample) replaces that record's value:
+     equal positions collapse, so captured positions strictly increase. `end`
+     is the last frame, or the last point's position when that is later.
 7. Thinning runs on the command thread before the commit, so the journal holds
    the thinned points and replay never thins. The first and the last captured
    point are kept. Between two kept points the captured point with the largest
@@ -1365,6 +1398,19 @@ assumed `Track.automation`, lane modes and a music domain; the lane is the
    channels into the audio thread"); a Touch pass released while playing is
    followed by the old curve from the frame after `end`. A return time that
    ramps back to it is a follow-up (docs/harness/follow-ups.md).
+   Clarified by m6a-write-passes (2026-12-05): the playback engine builds, on
+   the control side, the curves of the new document for every fader and send
+   node of the live graph whose lanes changed (`flattenAutomation`, keyed by
+   target ref, so offline and realtime still evaluate the same segments) and
+   hands the table to the audio thread through `laneInbox` ("Queues"). At a
+   block boundary the audio thread swaps each node's curves with the table's
+   (a swap of owned vectors: nothing allocates or is freed there) and returns
+   the table through `laneRetire`; the control side frees the old curves.
+   The graph, its delay lines, streams and instances stay live, and that
+   acknowledgement is "the graph compiled from the pass's revision is live" of
+   item 5. While a structural transition is pending or in flight, or a swap
+   is still unacknowledged, a lane-only revision takes the structural channel
+   and the override waits for that graph instead.
 10. Tests: capture with the realtime library's manual device and the rt alloc
     guard; the command and the thinning fixture in siann-command; one case per
     mode, on a track, a bus, a send and the master, in siann-playback; the two
@@ -3828,7 +3874,8 @@ Protocol v0, fader gestures (decided with m5-mixer; the wire details are in
     `gesture.update {target, value}` and `gesture.hold {target}` return `{}`;
     `gesture.end {target, value?}` returns `{target, startValue, value, revision}`,
     `revision` being the envelope `command.execute` returns, or null when the gesture
-    never moved; `gesture.cancel {target}` returns `{}` and the sound returns to the
+    never moved; from m6a-write-passes it adds `writing: true`, with `revision`
+    null, when a write pass is open on the target (item 37); `gesture.cancel {target}` returns `{}` and the sound returns to the
     document's value. `target` is `{ref: "track:<id>", param: "gain" | "pan" |
     "mute"}` and `value` a number in the entity's units (milli-dB, pan units, 0 or 1);
     `gesture.end`'s `value`, when given, is one last update before the end. All five
@@ -4261,6 +4308,28 @@ are in `docs/schemas/protocol-engine-v0.md`):
     while it is not muted and `muted: true` while it is. A `muted` that is not a
     boolean answers `invalid_params` with the step index, an unknown clip
     `not_found`.
+
+Protocol v0, automation write passes (decided 2026-12-05 by Fable, delegated by
+the maintainer; m6a-write-passes; the wire details are in
+`docs/schemas/protocol-automation-v0.md`):
+
+37. `automation.arm {targets, mode, trim?}` and `automation.arm_state {}`, the
+    events `automation.armed` and `automation.pass_ended`, the gesture target
+    `{ref: "bus:<id>", param: "pan"}` (one `bus.set_pan`) and `gesture.end`'s
+    `writing` are specified in "Automation", Write modes, items 1 to 3 and 8.
+    The two methods run on the command thread through
+    `ServerOptions::automationPort` (`protocol::AutomationPort`, implemented by
+    the engine host over `PlaybackEngine`); without a port they are
+    `not_supported`. They honour `expectedRevision`, and both are in the
+    idempotency cache. `automation.armed {armed}` is published to every
+    subscribed connection after a request or a pump that changed the arm state
+    (an arm, a disarm, or a revision that removed an armed target's entity);
+    `automation.pass_ended` follows the `session.changed` of the pass's commit.
+    `engine.capabilities` lists both methods and
+    `features.automationWritePasses` (whether a port is present); the
+    `automation.write_pass` command is in `commands`. Neither method is an MCP
+    tool (`kNotMcp`): arming is session state of the person at the console,
+    like a gesture.
 
 ## Plugin editor windows
 

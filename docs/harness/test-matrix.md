@@ -815,6 +815,31 @@ protocol by `automation_methods_test` (session.changed, sync, fetch, preview,
 capabilities), `buses_methods_test` (cascades), `mcp_adapter_test` (execute)
 and `protocol-parity`.
 
+| Feature | N | R | D | B | Platforms | Gaps |
+|---|---|---|---|---|---|---|
+| m6a-write-passes | Y (command `write_pass_test`, `automation_commands_test`, `commands_test`, `automation_session_test`, graph `automation_test` `[override]`, realtime `automation_capture_test`, playback `write_pass_test`, protocol `automation_arm_test`, `gesture_methods_test`, `protocol_parity_test`, `mcp_adapter_test`, engine `engine_write_pass_test`) | Y (`automation_capture_test` and playback `write_pass_test` link `siann_rt_alloc_guard`) | Y (playback, graph and realtime link into the desktop engine) | Y (`automation-fixtures` against `scripts/generate-automation-fixtures.js`, `protocol-parity`; app unit `capabilities`) | 3 | - (no UI: arming and the R/W buttons are `m6a-ui-automation`'s, and the app calls neither method until then, so no app client test (rule 2); tour states changed: none) |
+
+Per acceptance item (`m6a-write-passes`): 1 (targets, arm state as session
+state, the lane id, `read`) by command `write_pass_test` ("creates the lane",
+"read false becomes true", the derived id), playback `write_pass_test` (every
+target, the derived id reused by a second pass) and `automation_arm_test`
+(engine state: no revision, reopened session empty); 2 (capture) by realtime
+`automation_capture_test` (first block then on change, arrival latency, close,
+stop, locate and wrap, a small outbox, nothing while stopped, no allocation,
+the epoch rule); 3 (the command) by command `write_pass_test` (one revision,
+`command.list`, plan step and preview, undo, guards, every code, the derived id
+against a constant, thinning against `fixtures/automation/thinning-v1.json`
+and idempotence), Node `automation-fixtures` (the committed fixture equals the
+generator's output) and `automation_session_test` (journal replay); 4 (passes)
+by playback `write_pass_test` (Write, Touch, Latch, Trim with Touch; track gain
+and pan, bus gain, send level, master gain; tail value; no other revision; no
+block, no commit; stopped transport; locate and wrap; override heard and held;
+no duck, also with a latent insert; auditioned branch; Trim fallback); 5 (the
+protocol) by `automation_arm_test`, `gesture_methods_test` (`writing`, bus pan),
+`protocol_parity_test`, `mcp_adapter_test` (`kNotMcp`), `protocol-parity` and
+the app's `capabilities-full.json`; 6 (end to end) by `engine_write_pass_test`
+(paced fake device, real protocol, undo, journal replay).
+
 | Feature | N | R | U | B | Platforms | Gaps |
 |---|---|---|---|---|---|---|
 | m6a-engine-clip-mute (the mute half of E-9) | Y (`document_test` `[mute]`, `session_test` `[mute]`, `commands_test` `[mute]` and catalog, `history_test` `[mute]`, `plan_hash_test` `[mute]`, `offline_test` `[mute]`, `playback_test` `[mute]`, `live_recompile_test` `[mute]`, `cycle_test` `[mute]`, `plan_methods_test` `[mute]`, `mcp_adapter_test` `[mute]`, `cli_test` catalog) | Y (`cycle_test` alloc guard with a muted clip) | Y (`read-model`, `capabilities`, `edit-commands` mute) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the command goes through `execute` and plans; 3: no UI (drawing and the tool are `m6a-ui-tools`'), tour states changed: none) |
