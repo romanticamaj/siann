@@ -4,6 +4,21 @@ The state of the work at the end of a session, so the next session can pick it u
 
 ---
 
+## 2026-12-05: M5b exit checks pass on Windows and macOS (main `b8fc873e`)
+
+- **Windows (this PC):** `check-all --all` on main passes every step: node, native, bridge, desktop, app (with the walkthrough), package and gcc. A first run showed native take-test SEGFAULTs and a desktop test 790 failure. Both came from a stale incremental build in `native/build/dev` and `native/build/desktop`. After a clean rebuild of those directories, native and desktop pass.
+- **macOS (siann-macos, macOS 15.7.4, M4 Pro):**
+  - A fresh clone with `npm run app` opens the app with its engine (47 s on a warm machine), and quitting ends the engine.
+  - At `b8fc873e`, `check-all --only app` passes.
+  - The Cubase walkthrough passes 54 of 54 runs (3 locales x 3 repeats).
+  - The tests that were flaky on the Mac pass 117 of 117.
+  - This covers human gate `macos-run`, except driving the window by hand.
+- **#180:** fixed a real engine meter bug. An armed track's `input:` meter sent only the newest block's peak, so short count-in clicks could be missed; it now keeps the peak since the last frame. #180 also fixed the macOS test races.
+
+Still open, and all of it is the maintainer's: `installer-hands-on`, `audio-hardware`, the tour reviews (`phase2-tour-review`, `phase3-tour-review`, `final-tour-review`, using `D:/siann-ui-proposal/m5b/walkthrough/`), and `zh-glossary-m5b`. After those, mark M5b done in `.claude/milestones/M5b.json`.
+
+---
+
 ## 2026-12-01: M5b feature work merged; the walkthrough is the last feature (main `8b781f83`)
 
 Every M5b feature has merged, the walkthrough last (#178, main `81b29448`). The full three-locale tour from it is in `D:/siann-ui-proposal/m5b/walkthrough/` (52 states per locale; the walkthrough is 46 to 52).
