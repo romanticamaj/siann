@@ -174,6 +174,6 @@ TEST_CASE("The command catalog is listed", "[cli]") {
     // media.rename (m5b-engine-project-media), master.set_gain (m5b-engine-master),
     // the 14 bus, send and routing commands (m5b-engine-buses-sends), clip.set_fade (m5b-engine-clip-fades),
     // track.set_monitor (m5b-engine-monitoring), track.set_notes (m5b-engine-track-notes),
-    // the 4 marker commands (m5b-engine-markers)
-    CHECK(r.json.find("commands")->asArray().size() == 44);
+    // the 4 marker commands (m5b-engine-markers), the 4 automation commands (m6a-lanes)
+    CHECK(r.json.find("commands")->asArray().size() == 48);
 }

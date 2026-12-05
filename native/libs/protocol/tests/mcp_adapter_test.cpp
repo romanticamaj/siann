@@ -1368,10 +1368,14 @@ TEST_CASE("list_commands passes the cascades through", "[protocol][mcp][buses]")
     const Value& cascades = at(listed, "cascades");
     REQUIRE(cascades.find("bus.remove") != nullptr);
     CHECK(canonical(at(cascades, "bus.remove")) ==
-          canonical(Value(Array{Value("bus"), Value("plugin_slot"), Value("root"), Value("send"), Value("track")})));
+          canonical(Value(Array{Value("automation_lane"), Value("bus"), Value("plugin_slot"), Value("root"),
+                                Value("send"), Value("track")})));
     CHECK(canonical(at(cascades, "track.remove")) ==
-          canonical(Value(Array{Value("clip"), Value("plugin_slot"), Value("root"), Value("send")})));
-    CHECK(cascades.asObject().size() == 2);
+          canonical(Value(Array{Value("automation_lane"), Value("clip"), Value("plugin_slot"), Value("root"),
+                                Value("send")})));
+    // m6a-lanes: send.remove takes the lanes on the send.
+    CHECK(canonical(at(cascades, "send.remove")) == canonical(Value(Array{Value("automation_lane")})));
+    CHECK(cascades.asObject().size() == 3);
 }
 
 // m5b-bridge-native-client (spec, siann-protocol item 14): rollback_plan wraps

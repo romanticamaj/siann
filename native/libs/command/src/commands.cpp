@@ -64,6 +64,18 @@ EntityRef sendRef(std::string id) {
 EntityRef markerRef(std::string id) {
     return {EntityType::marker, std::move(id)};
 }
+EntityRef laneRef(std::string id) {
+    return {EntityType::automation_lane, std::move(id)};
+}
+
+// Removes every lane whose target ref is `ref` from `result` and declares it
+// (m6a-lanes: the cascades of track.remove, bus.remove and send.remove).
+void removeLanesOn(const Document& doc, const std::string& ref, Document& result, DeclaredEffects& effects) {
+    for (const model::AutomationLane* lane : doc.lanesOn(ref)) {
+        effects.insert(laneRef(lane->id));
+        result = result.withoutAutomationLane(lane->id);
+    }
+}
 
 // Reads a command's parameters; "op" is consumed up front.
 class Params {
@@ -195,7 +207,9 @@ Prepared trackRemove(const Document& doc, const Command& command) {
     for (const model::Send* s : doc.sendsOnTrack(id)) {
         effects.insert(sendRef(s->id));
         result = result.withoutSend(s->id);
+        removeLanesOn(doc, "send:" + s->id, result, effects);
     }
+    removeLanesOn(doc, "track:" + id, result, effects);
     auto root = doc.root();
     root.trackOrder.erase(std::remove(root.trackOrder.begin(), root.trackOrder.end(), id), root.trackOrder.end());
     return {std::move(effects), result.withoutTrack(id).withRoot(std::move(root))};
@@ -604,6 +618,7 @@ Prepared busRemove(const Document& doc, const Command& command) {
         }
         effects.insert(sendRef(s->id));
         result = result.withoutSend(s->id);
+        removeLanesOn(doc, "send:" + s->id, result, effects);
         Track owner = *result.track(s->trackId);
         owner.sends.erase(std::remove(owner.sends.begin(), owner.sends.end(), s->id), owner.sends.end());
         effects.insert(trackRef(owner.id));
@@ -625,6 +640,7 @@ Prepared busRemove(const Document& doc, const Command& command) {
             result = result.withBus(std::move(rerouted));
         }
     }
+    removeLanesOn(doc, "bus:" + id, result, effects);
     auto root = doc.root();
     root.busOrder.erase(std::remove(root.busOrder.begin(), root.busOrder.end(), id), root.busOrder.end());
     return {std::move(effects), result.withoutBus(id).withRoot(std::move(root))};
@@ -686,7 +702,10 @@ Prepared sendRemove(const Document& doc, const Command& command) {
     Track t = requireTrack(doc, requireSend(doc, id).trackId);
     t.sends.erase(std::remove(t.sends.begin(), t.sends.end(), id), t.sends.end());
     const std::string trackId = t.id;
-    return {{trackRef(trackId), sendRef(id)}, doc.withoutSend(id).withTrack(std::move(t))};
+    DeclaredEffects effects{trackRef(trackId), sendRef(id)};
+    Document result = doc.withoutSend(id).withTrack(std::move(t));
+    removeLanesOn(doc, "send:" + id, result, effects);
+    return {std::move(effects), std::move(result)};
 }
 
 // Clip fades (m5b-engine-clip-fades): {clipId, fadeIn?, fadeOut?}, at least one
@@ -836,10 +855,116 @@ Prepared markerRemove(const Document& doc, const Command& command) {
     return {{markerRef(id)}, doc.withoutMarker(id)};
 }
 
+// ---- automation lanes (m6a-lanes) ------------------------------------------
+// Each command declares exactly automation_lane:<id>. The target, the points'
+// order and ranges, their count and one lane per target are the document's
+// validate() codes (invalid_lane_target, invalid_lane_points, too_many_points,
+// lane_target_taken); a target entity that does not exist is not_found here; a
+// missing, mistyped or extra field is invalid_params.
+
+const model::AutomationLane& requireLane(const Document& doc, const std::string& id) {
+    const model::AutomationLane* lane = doc.automationLane(id);
+    if (lane == nullptr) {
+        throw CommandError("not_found", "no automation lane with id " + id);
+    }
+    return *lane;
+}
+
+// [{position, value}, ...]: decimal-string positions, integer values.
+std::vector<model::AutomationPoint> pointsParam(FieldReader& r) {
+    const json::Value& list = r.require("points");
+    if (list.kind() != json::Value::Kind::array) {
+        r.fail("points", "must be an array");
+    }
+    std::vector<model::AutomationPoint> points;
+    points.reserve(list.asArray().size());
+    for (const json::Value& point : list.asArray()) {
+        FieldReader p(point, "points[]");
+        model::AutomationPoint parsed;
+        parsed.position = p.int64String("position");
+        parsed.value = static_cast<std::int32_t>(p.integer("value", INT32_MIN, INT32_MAX));
+        p.finish();
+        points.push_back(parsed);
+    }
+    return points;
+}
+
+// automation.add_lane {laneId, target: {ref, param}, points?, read?}.
+Prepared automationAddLane(const Document& doc, const Command& command) {
+    Params p(command);
+    model::AutomationLane lane;
+    lane.id = p->string("laneId");
+    {
+        FieldReader t(p->require("target"), "target");
+        lane.target.ref = t.string("ref");
+        lane.target.param = t.string("param");
+        t.finish();
+    }
+    if (p->optional("points") != nullptr) {
+        lane.points = pointsParam(*p);
+    }
+    if (p->optional("read") != nullptr) {
+        lane.read = p->boolean("read");
+    }
+    p.finish();
+    if (doc.automationLane(lane.id) != nullptr) {
+        throw CommandError("already_exists", "an automation lane with id " + lane.id + " already exists");
+    }
+    // A target entity that does not exist; another kind of target is the
+    // document's invalid_lane_target.
+    const std::string& ref = lane.target.ref;
+    const auto colon = ref.find(':');
+    if (colon != std::string::npos) {
+        const std::string kind = ref.substr(0, colon);
+        const std::string target = ref.substr(colon + 1);
+        const bool missing = (kind == "track" && doc.track(target) == nullptr) ||
+                             (kind == "bus" && doc.bus(target) == nullptr) ||
+                             (kind == "send" && doc.send(target) == nullptr);
+        if (missing) {
+            throw CommandError("not_found", "no " + kind + " with id " + target);
+        }
+    }
+    const std::string id = lane.id;
+    return {{laneRef(id)}, doc.withAutomationLane(std::move(lane))};
+}
+
+Prepared automationRemoveLane(const Document& doc, const Command& command) {
+    Params p(command);
+    const std::string id = p->string("laneId");
+    p.finish();
+    requireLane(doc, id);
+    return {{laneRef(id)}, doc.withoutAutomationLane(id)};
+}
+
+// automation.set_points {laneId, points}: replaces the whole list.
+Prepared automationSetPoints(const Document& doc, const Command& command) {
+    Params p(command);
+    const std::string id = p->string("laneId");
+    std::vector<model::AutomationPoint> points = pointsParam(*p);
+    p.finish();
+    model::AutomationLane lane = requireLane(doc, id);
+    lane.points = std::move(points);
+    return {{laneRef(id)}, doc.withAutomationLane(std::move(lane))};
+}
+
+Prepared automationSetRead(const Document& doc, const Command& command) {
+    Params p(command);
+    const std::string id = p->string("laneId");
+    const bool read = p->boolean("read");
+    p.finish();
+    model::AutomationLane lane = requireLane(doc, id);
+    lane.read = read;
+    return {{laneRef(id)}, doc.withAutomationLane(std::move(lane))};
+}
+
 using Handler = Prepared (*)(const Document&, const Command&);
 
 const std::map<std::string, Handler, std::less<>>& registry() {
     static const std::map<std::string, Handler, std::less<>> handlers = {
+        {"automation.add_lane", &automationAddLane},
+        {"automation.remove_lane", &automationRemoveLane},
+        {"automation.set_points", &automationSetPoints},
+        {"automation.set_read", &automationSetRead},
         {"bus.add", &busAdd},
         {"bus.remove", &busRemove},
         {"bus.rename",
@@ -996,10 +1121,12 @@ Prepared prepareTransaction(const Document& document, const std::vector<Command>
 std::map<std::string, std::vector<std::string>> commandCascades() {
     // Sorted entity type names a command may remove or change besides its
     // target (spec, Protocol v0 item 14): a bus that output to the removed bus
-    // is changed; a track losing a send to it is changed.
+    // is changed; a track losing a send to it is changed; the lanes on what is
+    // removed go with it (m6a-lanes).
     return {
-        {"bus.remove", {"bus", "plugin_slot", "root", "send", "track"}},
-        {"track.remove", {"clip", "plugin_slot", "root", "send"}},
+        {"bus.remove", {"automation_lane", "bus", "plugin_slot", "root", "send", "track"}},
+        {"send.remove", {"automation_lane"}},
+        {"track.remove", {"automation_lane", "clip", "plugin_slot", "root", "send"}},
     };
 }
 
