@@ -154,7 +154,13 @@ const EXIT = {
   required: ['criteria'],
 }
 
-const blocking = (r) => (r && r.findings ? r.findings.filter((f) => f.severity !== 'minor') : [])
+// A review blocks on any non-minor finding, and also when the reviewer said pass=false without listing one.
+const blocking = (r, who) => {
+  if (!r) return [{ severity: 'blocker', where: who, problem: `the ${who} agent returned no result` }]
+  const found = (r.findings || []).filter((f) => f.severity !== 'minor')
+  if (r.pass === false && !found.length) found.push({ severity: 'major', where: who, problem: `the ${who} said pass=false without a blocking finding; restate what fails` })
+  return found
+}
 const fmt = (fs) => fs.map((f, i) => `${i + 1}. [${f.severity}] ${f.where}: ${f.problem}${f.evidence ? ` (evidence: ${f.evidence})` : ''}`).join('\n')
 
 // ---------------------------------------------------------------- preflight
@@ -192,97 +198,84 @@ const planned = await parallel(features.map((f) => () =>
   ).then((p) => ({ f, p }))))
 
 const needsHuman = []
-for (const r of planned.filter(Boolean)) {
-  if (!r.p) continue
+const unplanned = new Set()
+for (const [i, r] of planned.entries()) {
+  // No plan, no build: a feature whose spec check returned nothing is not implemented blind.
+  if (!r || !r.p || !r.p.verdict) { unplanned.add(features[i].id); continue }
   plans[r.f.id] = r.p
   if (r.p.verdict === 'needs_human') needsHuman.push({ feature: r.f.id, question: r.p.question })
 }
-if (needsHuman.length) return { milestone: M, stopped: 'plan', needsHuman, plans }
+// A feature that needs the maintainer stops only itself and its dependants; the rest of the run goes on.
+const held = new Set(needsHuman.map((q) => q.feature))
+if (needsHuman.length) log(`waiting for the maintainer: ${[...held].join(', ')}; building the others`)
+if (needsHuman.length && needsHuman.length === features.length) return { milestone: M, stopped: 'plan', needsHuman, plans }
 
-// ---------------------------------------------------------------- build + land, wave by wave
+// ---------------------------------------------------------------- build + land, as a dependency graph
+// Each feature starts as soon as the features it depends on in this run have merged; it does not wait for
+// unrelated features of the same wave. Landing stays one at a time, since each merge changes main for the next.
 const results = {}
-const failed = new Set()
-const waves = [...new Set(features.map((f) => f.wave))].sort((a, b) => a - b)
-
-for (const wave of waves) {
-  const inWave = features.filter((f) => f.wave === wave)
-  const ready = inWave.filter((f) => !f.dependsOn.some((d) => failed.has(d)))
-  for (const f of inWave.filter((x) => !ready.includes(x))) {
-    failed.add(f.id)
-    results[f.id] = { status: 'skipped', reason: 'a dependency failed' }
-  }
-  log(`wave ${wave}: ${ready.map((f) => f.id).join(', ')}`)
-
-  phase('Build')
-  const built = await pipeline(
-    ready,
-    // implement (Opus, own worktree)
-    (f) => {
-      const p = plans[f.id]
-      const specNote = p && p.verdict === 'needs_spec_change'
-        ? `\nThe spec check found spec issues; fix the spec text in the same branch as part of this feature (docs commit first):\n- ${p.specIssues.join('\n- ')}\n`
-        : ''
-      return agent(
-        `${common}\n\nImplement feature ${f.id} ("${f.title}") of ${M} with TDD in this worktree.\n` +
-        `Branch: ms/${M}/${f.id} from origin/main. Acceptance criteria are in the manifest; meet every one.\n` +
-        `Plan from the spec check:\n${p ? p.plan : '(none)'}\n${specNote}${uiBuild(f)}` +
-        `Write the failing tests first and commit them, then the implementation. ` +
-        `Run \`node scripts/check-all.js --changed\` (it picks the steps from your paths, desktop included for host_desktop) until it passes. ` +
-        `Commit with Conventional Commit subjects and the attribution lines from ${RULES}. Do not push and do not open a PR. ` +
-        `Return status=blocked with the reason when you hit a stop condition from ${RULES}.`,
-        { label: `build ${f.id}`, phase: 'Build', model: 'opus', isolation: 'worktree', schema: BUILD },
+const byId = Object.fromEntries(features.map((f) => [f.id, f]))
+const doneIds = new Set(manifest.features.filter((f) => f.done).map((f) => f.id))
+const stage = [
+  // implement (Opus, own worktree)
+  (f) => {
+    const p = plans[f.id]
+    const specNote = p && p.verdict === 'needs_spec_change'
+      ? `\nThe spec check found spec issues; fix the spec text in the same branch as part of this feature (docs commit first):\n- ${p.specIssues.join('\n- ')}\n`
+      : ''
+    return agent(
+      `${common}\n\nImplement feature ${f.id} ("${f.title}") of ${M} with TDD in this worktree.\n` +
+      `Branch: ms/${M}/${f.id} from origin/main. Acceptance criteria are in the manifest; meet every one.\n` +
+      `Plan from the spec check:\n${p ? p.plan : '(none)'}\n${specNote}${uiBuild(f)}` +
+      `Write the failing tests first and commit them, then the implementation. ` +
+      `Run \`node scripts/check-all.js --changed\` (it picks the steps from your paths, desktop included for host_desktop) until it passes. ` +
+      `Commit with Conventional Commit subjects and the attribution lines from ${RULES}. Do not push and do not open a PR. ` +
+      `Return status=blocked with the reason when you hit a stop condition from ${RULES}.`,
+      { label: `build ${f.id}`, phase: 'Build', model: 'opus', isolation: 'worktree', schema: BUILD },
+    )
+  },
+  // verify, spec review, fix loop
+  async (b, f) => {
+    if (!b || b.status !== 'done') return { f, b, ok: false, reason: b ? b.blocker : 'build agent failed' }
+    let last = b
+    for (let round = 0; round <= MAX_ROUNDS; round += 1) {
+      const [verify, spec] = await parallel([
+        () => agent(
+          `${common}\n\nIndependent verification of branch ${last.branch} (feature ${f.id} of ${M}). You did not write this code; assume it is wrong until shown otherwise. Do not modify files.\n` +
+          `Check out the branch in a fresh worktree, run \`node scripts/check-all.js --changed\`, read the diff against origin/main, and check: ` +
+          `every acceptance criterion has a test that would fail without the change; tests are deterministic; realtime rules from ${RULES} hold (no allocation, locks or I/O on the audio thread); ` +
+          `no behaviour regressions; GCC and MSVC warnings clean; ` +
+          `the feature's row in docs/harness/test-matrix.md exists, names only tests that exist on the branch, and lists every platform skip or env gate the branch adds (the rules in its section 8). ` +
+          `Report findings with evidence (file:line, command output).${uiVerify(f)}`,
+          { label: `verify ${f.id} r${round}`, phase: 'Build', schema: REVIEW },
+        ),
+        () => agent(
+          `${common}\n\nSpec conformance review of branch ${last.branch} (feature ${f.id} of ${M}). Do not modify files.\n` +
+          `Compare the implementation and its tests with the spec sections in the feature's specRefs and with the acceptance criteria. ` +
+          `Report each place where the code contradicts the spec, silently narrows it, or the spec needs an update to match a justified change.${uiSpec(f)}`,
+          { label: `spec review ${f.id} r${round}`, phase: 'Build', model: 'fable', schema: REVIEW },
+        ),
+      ])
+      const issues = [...blocking(verify, 'verifier'), ...blocking(spec, 'spec reviewer')]
+      if (issues.length === 0) return { f, b: last, ok: true, rounds: round, minor: [...(verify.findings || []), ...(spec.findings || [])] }
+      if (round === MAX_ROUNDS) return { f, b: last, ok: false, reason: `findings remain after ${MAX_ROUNDS} fix rounds`, findings: issues }
+      const fixed = await agent(
+        `${common}\n\nFix round ${round + 1} for branch ${last.branch} (feature ${f.id} of ${M}). Check out the branch in this worktree and address every finding below. ` +
+        `For each: add or adjust a test that exposes it first, then fix. Run \`node scripts/check-all.js --changed\`. Commit; do not push.\n` +
+        `If you believe a finding is wrong, do not change code for it; explain why in a commit-free note in your result.\n\n${fmt(issues)}`,
+        { label: `fix ${f.id} r${round + 1}`, phase: 'Build', model: 'opus', isolation: 'worktree', schema: BUILD },
       )
-    },
-    // verify, spec review, fix loop
-    async (b, f) => {
-      if (!b || b.status !== 'done') return { f, b, ok: false, reason: b ? b.blocker : 'build agent failed' }
-      let last = b
-      for (let round = 0; round <= MAX_ROUNDS; round += 1) {
-        const [verify, spec] = await parallel([
-          () => agent(
-            `${common}\n\nIndependent verification of branch ${last.branch} (feature ${f.id} of ${M}). You did not write this code; assume it is wrong until shown otherwise. Do not modify files.\n` +
-            `Check out the branch in a fresh worktree, run \`node scripts/check-all.js --changed\`, read the diff against origin/main, and check: ` +
-            `every acceptance criterion has a test that would fail without the change; tests are deterministic; realtime rules from ${RULES} hold (no allocation, locks or I/O on the audio thread); ` +
-            `no behaviour regressions; GCC and MSVC warnings clean; ` +
-            `the feature's row in docs/harness/test-matrix.md exists, names only tests that exist on the branch, and lists every platform skip or env gate the branch adds (the rules in its section 8). ` +
-            `Report findings with evidence (file:line, command output).${uiVerify(f)}`,
-            { label: `verify ${f.id} r${round}`, phase: 'Build', schema: REVIEW },
-          ),
-          () => agent(
-            `${common}\n\nSpec conformance review of branch ${last.branch} (feature ${f.id} of ${M}). Do not modify files.\n` +
-            `Compare the implementation and its tests with the spec sections in the feature's specRefs and with the acceptance criteria. ` +
-            `Report each place where the code contradicts the spec, silently narrows it, or the spec needs an update to match a justified change.${uiSpec(f)}`,
-            { label: `spec review ${f.id} r${round}`, phase: 'Build', model: 'fable', schema: REVIEW },
-          ),
-        ])
-        const issues = [...blocking(verify), ...blocking(spec)]
-        if (verify && spec && issues.length === 0) return { f, b: last, ok: true, rounds: round, minor: [...(verify.findings || []), ...(spec.findings || [])] }
-        if (round === MAX_ROUNDS) return { f, b: last, ok: false, reason: `findings remain after ${MAX_ROUNDS} fix rounds`, findings: issues }
-        const fixed = await agent(
-          `${common}\n\nFix round ${round + 1} for branch ${last.branch} (feature ${f.id} of ${M}). Check out the branch in this worktree and address every finding below. ` +
-          `For each: add or adjust a test that exposes it first, then fix. Run \`node scripts/check-all.js --changed\`. Commit; do not push.\n` +
-          `If you believe a finding is wrong, do not change code for it; explain why in a commit-free note in your result.\n\n${fmt(issues)}`,
-          { label: `fix ${f.id} r${round + 1}`, phase: 'Build', model: 'opus', isolation: 'worktree', schema: BUILD },
-        )
-        if (!fixed || fixed.status !== 'done') return { f, b: last, ok: false, reason: fixed ? fixed.blocker : 'fix agent failed' }
-        last = fixed
-      }
-      return { f, b: last, ok: false, reason: 'unreachable' }
-    },
-  )
-
-  // landing is sequential: each merge changes main for the next one
-  phase('Land')
-  for (const r of built.filter(Boolean)) {
-    if (!r.ok) {
-      failed.add(r.f.id)
-      results[r.f.id] = { status: 'failed', reason: r.reason, findings: r.findings, branch: r.b && r.b.branch }
-      continue
+      if (!fixed || fixed.status !== 'done') return { f, b: last, ok: false, reason: fixed ? fixed.blocker : 'fix agent failed' }
+      last = fixed
     }
-    if (!LAND) {
-      results[r.f.id] = { status: 'verified', branch: r.b.branch, minor: r.minor }
-      continue
-    }
+    return { f, b: last, ok: false, reason: 'unreachable' }
+  },
+]
+const buildAndVerify = async (f) => stage[1](await stage[0](f), f)
+const BUDGET_FLOOR = input.budgetFloor || 300000
+let landQueue = Promise.resolve()
+const land = (r) => {
+  const next = landQueue.then(async () => {
     const landed = await agent(
       `${common}\n\nLand branch ${r.b.branch} (feature ${r.f.id} of ${M}).\n` +
       `Rebase it on the latest origin/main and rerun \`node scripts/check-all.js --changed\`. ` +
@@ -291,16 +284,42 @@ for (const wave of waves) {
       `When green, merge with a merge commit and delete the branch, then switch the gh account back. Minor findings to list in the PR body as follow-ups:\n${fmt(r.minor || []) || '(none)'}`,
       { label: `land ${r.f.id}`, phase: 'Land', schema: LANDING },
     )
-    if (!landed || landed.status !== 'merged') {
-      failed.add(r.f.id)
-      results[r.f.id] = { status: 'failed', reason: landed ? landed.blocker : 'land agent failed', branch: r.b.branch }
-    } else {
-      results[r.f.id] = { status: 'merged', pr: landed.pr, rounds: r.rounds }
-    }
-  }
-  // features from the same wave that failed block their dependants; independent ones continue
-  for (const f of ready) if (!results[f.id]) { failed.add(f.id); results[f.id] = { status: 'failed', reason: 'no result' } }
+    return landed
+  })
+  landQueue = next.catch(() => null)
+  return next
 }
+const merged = {}
+// start(id) runs a feature once and returns its promise (true when merged); a dependant awaits start(dep).
+const start = (id) => merged[id] || (merged[id] = runFeature(byId[id]).catch((e) => { results[id] = { status: 'failed', reason: String(e) }; return false }))
+const runFeature = async (f) => {
+  const deps = f.dependsOn || []
+  const missing = deps.filter((d) => !byId[d] && !doneIds.has(d))
+  if (missing.length) { results[f.id] = { status: 'skipped', reason: `dependencies not merged and not in this run: ${missing.join(', ')}` }; return false }
+  const oks = await Promise.all(deps.filter((d) => byId[d]).map((d) => start(d)))
+  if (oks.some((ok) => !ok)) { results[f.id] = { status: 'skipped', reason: 'a dependency failed' }; return false }
+  if (held.has(f.id)) { results[f.id] = { status: 'needs_human', question: plans[f.id].question }; return false }
+  if (unplanned.has(f.id)) { results[f.id] = { status: 'failed', reason: 'the spec check returned no plan; rerun the feature' }; return false }
+  if (budget.total && budget.remaining() < BUDGET_FLOOR) { results[f.id] = { status: 'deferred', reason: 'token budget below the floor; rerun the feature' }; return false }
+  log(`start ${f.id}`)
+  const r = await buildAndVerify(f)
+  if (!r || !r.ok) {
+    results[f.id] = { status: 'failed', reason: r ? r.reason : 'no result', findings: r && r.findings, branch: r && r.b && r.b.branch }
+    return false
+  }
+  if (!LAND) { results[f.id] = { status: 'verified', branch: r.b.branch, minor: r.minor }; return false }
+  const landed = await land(r)
+  if (!landed || landed.status !== 'merged') {
+    results[f.id] = { status: 'failed', reason: landed ? landed.blocker : 'land agent failed', branch: r.b.branch }
+    return false
+  }
+  results[f.id] = { status: 'merged', pr: landed.pr, rounds: r.rounds }
+  return true
+}
+phase('Build')
+for (const f of features) start(f.id)
+await Promise.all(Object.values(merged))
+phase('Land')
 
 // ---------------------------------------------------------------- exit
 phase('Exit')
@@ -319,6 +338,7 @@ if (allMerged && !ONLY) {
 return {
   milestone: M,
   features: results,
+  needsHuman: needsHuman.length ? needsHuman : undefined,
   exit,
   humanGates: manifest.humanGates || [],
   next: allMerged ? 'review the exit criteria marked needs_human' : 'resolve failed features, then rerun with {milestone, features: [...]}',
