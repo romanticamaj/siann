@@ -850,6 +850,22 @@ names it"; Node `read-model-fixtures` and app unit `read-model` (the mute
 steps); app unit `edit-commands` "split carries a muted clip's mute ...",
 "duplicate, copy and paste carry a muted clip's mute ...".
 
+| Feature | N | U | E | F | B | M (tour) | Platforms | Gaps |
+|---|---|---|---|---|---|---|---|---|
+| m6a-ui-tools (tools 2, 6, 7, 9) | | Y (`range-selection`: rangeFromDrag snapped as an edit, Ctrl unsnapped, the lanes between the two pointers in track order, zero length null, pruneRange; `range-commands`: splitRangeCommand, cropCommand, deleteTimeCommand, cutTimeCommand, insertSilenceCommand, each against a clip inside, crossing the left edge, crossing the right edge, over both edges, outside, on another track, with fades, muted, in the music domain and with nothing to change (null), the result applied by `support/apply.ts`; `mute-commands`: clipMuteCommand mute, unmute, toggle, muteToolClick, muteToolDrag (the first clip's new state, clips already there left out, null); `zoom-tool`: zoomToolClick in and Alt out about the pointer, zoomToolDrag to the dragged frames, under the threshold a click, no request; `play-tool`: locate then play on a press, stop then locate back on release, nothing on empty space, without a device, while playing or recording, a second press ignored, cancel is a release; `tool-cycle`: nextTool, previousTool in toolbar order, wrapping, skipping absent and disabled tools; `toolbar-port`: tools 2, 6, 7, 9 against tool(), only `hold-tool-8` left, tool 7's empty box without clip mute, Play disabled with the reason, Mute with the guard; `key-preset`, `key-audit`, `key-commands-list`, `blocked-keys`, `key-dispatcher`, `edit-guard`, `app-menu`, `capabilities`, `timeline-dimming`, `timeline-layers` (a muted clip at CLIP_DIMMED_ALPHA, the range drawn with the rubber band's tokens), `i18n-catalogs`) | Y (`tools.spec`: each range operation one revision and one undo, the Zoom tool with no request, the Mute tool click and drag and Shift+M, Shift+U, Alt+M each one revision and one undo, the muted clip dimmed, the Play tool held and released with a device and disabled without, F9 and F10 wrapping, 1 back to select, no tool key from a text field, the reduced fixture without clip mute; `i18n-fit`: the four buttons) | report (`m6a-ui-tools`; side-by-side screenshots of the toolbar in en and zh-TW, and of the project zone with a range and a muted clip from the app alone) | Y (`mockup-fidelity`: the gate report, only `--hold-tool-8-w` left, `tool-8` as the pending example; `ui-tokens`; `tour-output`: a state after the walkthrough names its feature) | the toolbar in every state; after the walkthrough: a range, the Edit menu's range items, a muted clip, the Zoom tool, the Play tool without a device | 3 | - (the screenshots, by eye (maintainer); the Play tool's held playback needs a device and runs on the fake device of the e2e) |
+
+Per acceptance item (`m6a-ui-tools`): 1 `range-selection`, `range-commands`,
+`key-preset`, `app-menu`, e2e `tools.spec` (one test per operation); 2
+`zoom-tool`, e2e `tools.spec` (the request log); 3 `mute-commands`,
+`timeline-layers`, `toolbar-port`, `capabilities`, e2e `tools.spec` (click,
+drag over three, the three keys, the dim read from the canvas hook, the
+reduced fixture); 4 `play-tool`, `toolbar-port`, e2e `tools.spec` (held and
+released, no device); 5 `tool-cycle`, `key-dispatcher`, e2e `tools.spec`; 6
+`i18n-catalogs`, e2e `i18n-fit`, `ux-tour`, `tour-output`; 7 `toolbar-port`
+(structure against mockup.html's tool()), e2e `tools.spec` (the ids in the
+window), `mockup-fidelity.test.js` (gate `report`, the hold tokens gone), the
+side-by-side screenshots by eye.
+
 ### M5b (not landed), M6a, M6b, M6c, M7 (not started)
 
 No code, so no tests. What matters now is whether each acceptance item says how
