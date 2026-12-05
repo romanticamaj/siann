@@ -174,7 +174,7 @@ std::vector<ArmedTarget> PlaybackEngine::arm(const std::vector<LaneTargetRef>& t
             armed_.erase(target);
             continue;
         }
-        armed_[target] = ArmEntry{mode, trim, actor};
+        armed_[target] = detail::ArmEntry{mode, trim, actor};
         if (mode == PassMode::write || dispatcher_.gestureOpen(valueKey(target))) {
             openBinding(target, mode, trim, actor);
         }
@@ -393,14 +393,14 @@ void PlaybackEngine::commitPass(detail::PassBinding& binding, std::int64_t lastF
         if (binding.trim) {
             op.emplace_back("trim", json::Value(true));
         }
-        const command::Command command = command::Command::fromJson(json::Value(std::move(op)));
+        const command::Command writePass = command::Command::fromJson(json::Value(std::move(op)));
         if (gestureBranch_ && !session_.history().isOpen(*gestureBranch_)) {
             throw command::CommandError("audition_not_found", "the proposal branch " + *gestureBranch_ +
                                                                   " heard for this pass is closed");
         }
         const command::Revision& revision =
-            gestureBranch_ ? session_.commitOn(*gestureBranch_, {command}, binding.actor, passTime())
-                           : session_.commit({command}, binding.actor, passTime());
+            gestureBranch_ ? session_.commitOn(*gestureBranch_, {writePass}, binding.actor, passTime())
+                           : session_.commit({writePass}, binding.actor, passTime());
         ended.revision = revision.envelope.id;
         ended.branch = revision.branch;
         const model::Document committed = revision.document;

@@ -388,7 +388,8 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
 // the same), the locators (the transport's cycle range, never part of a
 // graph) and markers (m5b-engine-markers; never part of a graph). An
 // automation lane (m6a-lanes) is not one of them: its segments live in the
-// graph, so a lane revision recompiles (the structural channel).
+// graph. A revision of lanes alone swaps the live graph's lane tables without a
+// duck (onlyLaneChanges, m6a-write-passes); with anything else it recompiles.
 bool onlyFaderChanges(const model::Document& before, const model::Document& after) {
     bool mixChanged = false;
     for (const model::DiffEntry& entry : model::diff(before, after)) {

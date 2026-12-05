@@ -249,6 +249,15 @@ struct OwnedStream {
     bool removing = false;  // the butler was asked to drop it
 };
 
+// An armed target's mode (m6a-write-passes). At namespace scope so GCC sees
+// the default member initializers when std::map checks its traits inside
+// PlaybackEngine.
+struct ArmEntry {
+    PassMode mode = PassMode::off;
+    bool trim = false;
+    std::string actor;
+};
+
 // A target's capture entry (m6a-write-passes) and the pass it accumulates.
 struct PassBinding {
     std::uint32_t passId = 0;
@@ -345,9 +354,12 @@ public:
     // Control thread: a newer document, normally the session's head after a
     // commit. An edit that only changes track gain, pan or mute, or the master
     // gain (added, modified or removed: absent is 0 dB), goes through
-    // the parameter channel; anything else is structural and is compiled by
+    // the parameter channel; one that only changes automation lanes is a lane
+    // swap on the live graph, without a duck, when no compile or transition is
+    // pending (m6a-write-passes); anything else is structural and is compiled by
     // the next tick(). Only the latest document is kept, so rapid edits
-    // coalesce into one compile.
+    // coalesce into one compile. A target whose entity the document lost is
+    // disarmed.
     void update(const model::Document& document);
 
     // Control thread: transport and dispatcher ticks, driver poll
@@ -469,12 +481,7 @@ private:
     std::optional<command::BranchId> gestureBranch_;
     realtime::ClickSettings click_;
     // m6a-write-passes.
-    struct ArmEntry {
-        PassMode mode = PassMode::off;
-        bool trim = false;
-        std::string actor;
-    };
-    std::map<LaneTargetRef, ArmEntry> armed_;
+    std::map<LaneTargetRef, detail::ArmEntry> armed_;
     std::map<std::uint32_t, detail::PassBinding> bindings_;  // by passId
     std::uint32_t nextPassId_ = 1;
     std::vector<PassEnded> ended_;
