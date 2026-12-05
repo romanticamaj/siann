@@ -1527,6 +1527,22 @@ constexpr const char* kMutedDocumentHash = "sha256:ce82c103e8ef6017ed42851e4c4ac
 
 const EntityRef kPreMuteClipRef{EntityType::clip, "clp_old"};
 
+// Every entity type of a v4 fixture leaf, by its name.
+EntityType v4LeafType(const std::string& type) {
+    EntityType found = EntityType::root;
+    bool known = false;
+    for (const EntityType t : {EntityType::root, EntityType::media, EntityType::track, EntityType::clip,
+                               EntityType::plugin_slot, EntityType::locators, EntityType::master, EntityType::bus,
+                               EntityType::send, EntityType::marker}) {
+        if (siann::model::entityTypeName(t) == type) {
+            found = t;
+            known = true;
+        }
+    }
+    REQUIRE(known);
+    return found;
+}
+
 // The pre-mute document with `tail` added after the clip's fadeIn, and its
 // schemaVersion replaced by `version`.
 Value preMuteWith(const std::string& tail, const std::string& version = "siann.session_document.v4") {
@@ -1588,7 +1604,7 @@ TEST_CASE("The mute fixture round-trips with the Node bridge's hashes", "[model]
         const std::string& type = leaf.find("type")->asString();
         const std::string& id = leaf.find("id")->asString();
         INFO(type << ":" << id);
-        CHECK(formatHash(doc.entityHash(EntityRef{leafType(type), id})) == leaf.find("entityHash")->asString());
+        CHECK(formatHash(doc.entityHash(EntityRef{v4LeafType(type), id})) == leaf.find("entityHash")->asString());
     }
     CHECK(formatHash(doc.documentHash()) == fixture.find("documentHash")->asString());
     CHECK(siann::jcs::canonicalize(doc.toJson()) == siann::jcs::canonicalize(original));
