@@ -27,7 +27,7 @@ if(SIANN_BUILD_TESTS)
     "${CMAKE_CURRENT_SOURCE_DIR}/src/plugin_node.cpp"
     "${PROJECT_SOURCE_DIR}/libs/host_desktop/src/juce_plugin_host.cpp"
     # An AU's lane values, set before processBlock (m6a-precision).
-    "${PROJECT_SOURCE_DIR}/libs/host_desktop/src/au_parameters_mac.cpp"
+    "${PROJECT_SOURCE_DIR}/libs/host_desktop/src/au_parameters_mac.mm"
     "${PROJECT_SOURCE_DIR}/libs/host_clap/src/clap_plugin_host.cpp"
     # The plugin event sink (PluginInstanceTable::install) runs under the hosting
     # wrapper's locks, on any thread.

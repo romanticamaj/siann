@@ -10,9 +10,9 @@ if(WIN32)
   target_sources(siann_host_desktop PRIVATE src/juce_plugin_host_win.cpp)
   siann_apply_source_options(src/juce_plugin_host_win.cpp)
 elseif(APPLE)
-  # au_parameters_mac.cpp: a lane's AU parameter values (m6a-precision).
-  target_sources(siann_host_desktop PRIVATE src/juce_plugin_host_mac.mm src/au_parameters_mac.cpp)
-  siann_apply_source_options(src/juce_plugin_host_mac.mm src/au_parameters_mac.cpp)
+  # au_parameters_mac.mm: a lane's AU parameter values (m6a-precision).
+  target_sources(siann_host_desktop PRIVATE src/juce_plugin_host_mac.mm src/au_parameters_mac.mm)
+  siann_apply_source_options(src/juce_plugin_host_mac.mm src/au_parameters_mac.mm)
 endif()
 target_include_directories(siann_host_desktop PUBLIC include)
 target_link_libraries(siann_host_desktop
