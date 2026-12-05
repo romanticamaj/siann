@@ -187,9 +187,10 @@ Deferred:
 2. Multi-touch gestures: the renderer's `ReadModel` holds one gesture overlay and
    the `GestureController` one gesture, so two faders cannot move at once (the
    server's lease table already keys by target).
-3. Record the start value next to the end value in the journal entry of a
-   gesture's commit, with automation write passes (spec, "Gestures", M5
-   amendments); `gesture.end` and `gesture.ended` report it until then.
+3. Closed without a change (decided by Fable, delegated by the maintainer,
+   2026-12-05): a plain gesture commit keeps the end value only, the start
+   value being the parent revision's; a write pass records both as its first
+   and last points (spec, "Automation", Write modes, item 8).
 4. Done by `m5b-engine-monitoring` (M5b): a live graph with a monitoring node runs
    while the transport is stopped, so a monitored track's meter reads its input
    (`engine_record_test`); a graph without one still meters nothing while stopped,
@@ -300,6 +301,19 @@ None of these blocks M5b; each has no owner yet unless it names one.
     (`m5b-ui-sends-buses`; UI redesign 4.2, 10.11, 25): they are read on the plan card.
     A ghost cap on a bus fader, a ring on a send's switches and a dashed output
     selector would draw them in place.
+
+## After m6a-write-passes (decided by Fable, delegated by the maintainer, 2026-12-05)
+
+1. Return time: a Touch pass released while playing jumps to the old curve at
+   the frame after its end (spec, "Automation", Write modes, item 9). Cubase
+   ramps back over a return time.
+2. R and W for a send in the UI. The engine arms `send:<id>` `level`;
+   `m6a-ui-automation` puts R and W on channels only (track, bus, master).
+3. Write passes on plugin parameters, once m6a-precision has the
+   `plugin_slot:<id>` lane target and plugin gestures commit a command.
+4. Mute as a lane target (a stepped lane), which Cubase automates.
+5. Keeping the arm state in the session file, if users ask for W to survive a
+   reopen; it stays out of the document either way.
 
 ## Where tests run
 
