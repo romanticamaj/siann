@@ -5,6 +5,7 @@
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
 
 namespace siann::graph {
 
@@ -12,10 +13,25 @@ float gainFromMilliDb(std::int32_t milliDb) noexcept {
     if (milliDb == INT32_MIN) {
         return 0.0f;
     }
-    return static_cast<float>(std::pow(10.0, static_cast<double>(milliDb) / 20'000.0));
+    return static_cast<float>(amplitudeFromMilliDb(static_cast<double>(milliDb)));
 }
 
 namespace {
+
+// The fader's pan law per side, for a pan in pan units: constant power for a
+// mono input (centre -3 dB), linear balance for a stereo one. The static fader
+// (retarget) and a lane (processLanes) both multiply the gain by these sides.
+void panLaw(int inputChannels, double pan, float& left, float& right) noexcept {
+    const double p = std::clamp(pan / 10'000.0, -1.0, 1.0);
+    if (inputChannels == 1) {
+        const double theta = (p + 1.0) * std::numbers::pi / 4.0;
+        left = static_cast<float>(std::cos(theta));
+        right = static_cast<float>(std::sin(theta));
+    } else {
+        left = static_cast<float>(std::min(1.0, 1.0 - p));
+        right = static_cast<float>(std::min(1.0, 1.0 + p));
+    }
+}
 
 double fadeCurve(FadeCurve curve, std::int64_t position, std::int64_t length) noexcept {
     const double x = static_cast<double>(position) / static_cast<double>(length);
@@ -95,25 +111,37 @@ void ClipPlayerNode::process(const ProcessContext& context, std::span<const Audi
 }
 
 TrackFaderNode::TrackFaderNode(int inputChannels, std::int32_t gainMilliDb, std::int32_t pan, bool mute,
-                               bool soloSilenced)
-    : inputChannels_(inputChannels), gainMilliDb_(gainMilliDb), pan_(pan), mute_(mute), soloSilenced_(soloSilenced) {
+                               bool soloSilenced, FaderLanes lanes)
+    : inputChannels_(inputChannels),
+      gainMilliDb_(gainMilliDb),
+      pan_(pan),
+      mute_(mute),
+      soloSilenced_(soloSilenced),
+      lanes_(std::move(lanes)),
+      automated_(!lanes_.gain.empty() || !lanes_.pan.empty()) {
     retarget(0);
+    lawPan_ = static_cast<double>(pan_);
+    panLaw(inputChannels_, lawPan_, lawLeft_, lawRight_);
 }
 
 void TrackFaderNode::retarget(int rampFrames) noexcept {
     float left = 0.0f;
     float right = 0.0f;
-    if (!mute_ && !soloSilenced_) {
+    const bool audible = !mute_ && !soloSilenced_;
+    if (audible) {
         const float gain = gainFromMilliDb(gainMilliDb_);
-        const double p = std::clamp(static_cast<double>(pan_) / 10'000.0, -1.0, 1.0);
-        if (inputChannels_ == 1) {
-            const double theta = (p + 1.0) * std::numbers::pi / 4.0;
-            left = gain * static_cast<float>(std::cos(theta));
-            right = gain * static_cast<float>(std::sin(theta));
-        } else {
-            left = gain * static_cast<float>(std::min(1.0, 1.0 - p));
-            right = gain * static_cast<float>(std::min(1.0, 1.0 + p));
-        }
+        float leftSide = 0.0f;
+        float rightSide = 0.0f;
+        panLaw(inputChannels_, static_cast<double>(pan_), leftSide, rightSide);
+        left = gain * leftSide;
+        right = gain * rightSide;
+    }
+    if (automated_) {
+        // Lane mode ramps the parameters themselves; a parameter a lane reads
+        // is kept here and not heard.
+        staticGain_.set(static_cast<double>(gainFromMilliDb(gainMilliDb_)), rampFrames);
+        staticPan_.set(static_cast<double>(pan_), rampFrames);
+        audible_.set(audible ? 1.0 : 0.0, rampFrames);
     }
     leftTarget_ = left;
     rightTarget_ = right;
@@ -151,8 +179,36 @@ void TrackFaderNode::setParameter(std::uint32_t paramId, double value, int rampF
     retarget(rampFrames);
 }
 
+void TrackFaderNode::processLanes(const ProcessContext& context, std::span<const AudioBufferView> inputs,
+                                  const AudioBufferView& output) noexcept {
+    const AudioBufferView& in = inputs[0];
+    const float* l = in.channel(0);
+    const float* r = inputChannels_ >= 2 ? in.channel(1) : in.channel(0);
+    // The timeline position of the audio at frame 0 (spec, "Latency model").
+    const std::int64_t origin = context.blockStart - context.arrivalLatency;
+    for (int i = 0; i < context.frames; ++i) {
+        const std::int64_t t = origin + i;
+        const double heldGain = staticGain_.next();
+        const double heldPan = staticPan_.next();
+        const auto heard = static_cast<float>(audible_.next());
+        const float gain =
+            lanes_.gain.empty() ? static_cast<float>(heldGain) : static_cast<float>(lanes_.gain.valueAt(t, gainCursor_));
+        const double pan = lanes_.pan.empty() ? heldPan : lanes_.pan.valueAt(t, panCursor_);
+        if (pan != lawPan_) {
+            lawPan_ = pan;
+            panLaw(inputChannels_, pan, lawLeft_, lawRight_);
+        }
+        output.channel(0)[i] = l[i] * (gain * lawLeft_ * heard);
+        output.channel(1)[i] = r[i] * (gain * lawRight_ * heard);
+    }
+}
+
 void TrackFaderNode::process(const ProcessContext& context, std::span<const AudioBufferView> inputs,
                              const AudioBufferView& output) noexcept {
+    if (automated_) {
+        processLanes(context, inputs, output);
+        return;
+    }
     const AudioBufferView& in = inputs[0];
     const float* l = in.channel(0);
     const float* r = inputChannels_ >= 2 ? in.channel(1) : in.channel(0);
@@ -171,17 +227,23 @@ void TrackFaderNode::process(const ProcessContext& context, std::span<const Audi
     }
 }
 
-SendNode::SendNode(int inputChannels, std::int32_t levelMilliDb, bool enabled, bool sourceMute, bool soloSilenced)
+SendNode::SendNode(int inputChannels, std::int32_t levelMilliDb, bool enabled, bool sourceMute, bool soloSilenced,
+                   AutomationCurve levelLane)
     : inputChannels_(inputChannels),
       levelMilliDb_(levelMilliDb),
       enabled_(enabled),
       sourceMute_(sourceMute),
-      soloSilenced_(soloSilenced) {
+      soloSilenced_(soloSilenced),
+      levelLane_(std::move(levelLane)) {
     retarget(0);
 }
 
 void SendNode::retarget(int rampFrames) noexcept {
-    const float target = enabled_ && !sourceMute_ && !soloSilenced_ ? gainFromMilliDb(levelMilliDb_) : 0.0f;
+    const bool audible = enabled_ && !sourceMute_ && !soloSilenced_;
+    if (!levelLane_.empty()) {
+        audible_.set(audible ? 1.0 : 0.0, rampFrames);
+    }
+    const float target = audible ? gainFromMilliDb(levelMilliDb_) : 0.0f;
     target_ = target;
     if (rampFrames <= 0) {
         gain_ = target;
@@ -220,6 +282,17 @@ void SendNode::process(const ProcessContext& context, std::span<const AudioBuffe
     const AudioBufferView& in = inputs[0];
     const float* l = in.channel(0);
     const float* r = inputChannels_ >= 2 ? in.channel(1) : in.channel(0);
+    if (!levelLane_.empty()) {
+        // m6a-lanes: the level from the lane at the audio's timeline position.
+        const std::int64_t origin = context.blockStart - context.arrivalLatency;
+        for (int i = 0; i < context.frames; ++i) {
+            const auto heard = static_cast<float>(audible_.next());
+            const auto level = static_cast<float>(levelLane_.valueAt(origin + i, levelCursor_));
+            output.channel(0)[i] = l[i] * (level * heard);
+            output.channel(1)[i] = r[i] * (level * heard);
+        }
+        return;
+    }
     for (int i = 0; i < context.frames; ++i) {
         if (remaining_ > 0) {
             remaining_ -= 1;

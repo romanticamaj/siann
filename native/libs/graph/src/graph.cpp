@@ -397,6 +397,7 @@ void PreparedGraph::process(const ProcessContext& context, const EdgeRamp& ramp)
             }
         }
         const AudioBufferView out = state.output.sized(frames);
+        block.arrivalLatency = state.outputLatency - state.compiledLatency;
         state.node->process(block, state.inputViews, out);
         // While the node's previous change is still queued, a newer latency
         // waits; it is pushed once the control side has taken the old one.

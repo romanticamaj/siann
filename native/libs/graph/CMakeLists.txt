@@ -1,4 +1,5 @@
 add_library(siann_graph
+  src/automation.cpp
   src/graph.cpp
   src/nodes.cpp
   src/plugin_node.cpp

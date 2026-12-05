@@ -8,6 +8,7 @@
 #include <memory>
 #include <vector>
 
+#include "siann/graph/automation.hpp"
 #include "siann/graph/graph.hpp"
 
 namespace siann::graph {
@@ -20,7 +21,45 @@ struct PlanarAudio {
 };
 
 // Linear gain for an integer milli-dB value; INT32_MIN (minus infinity) is 0.
+// The float of amplitudeFromMilliDb, which a gain lane evaluates too.
 float gainFromMilliDb(std::int32_t milliDb) noexcept;
+
+// A parameter moving linearly to a target over a number of frames, advanced
+// once per frame (the lane mode of the fader and the send node).
+struct ParamRamp {
+    double value = 0.0;
+    double target = 0.0;
+    double step = 0.0;
+    int remaining = 0;
+
+    void set(double to, int frames) noexcept {
+        target = to;
+        if (frames <= 0) {
+            value = to;
+            remaining = 0;
+            return;
+        }
+        remaining = frames;
+        step = (to - value) / static_cast<double>(frames);
+    }
+    double next() noexcept {
+        if (remaining > 0) {
+            if (--remaining == 0) {
+                value = target;  // land exactly on the target
+            } else {
+                value += step;
+            }
+        }
+        return value;
+    }
+};
+
+// The lanes a fader reads (m6a-lanes): gain in the gain domain, pan in the
+// linear domain. An empty curve reads nothing.
+struct FaderLanes {
+    AutomationCurve gain;
+    AutomationCurve pan;
+};
 
 // A clip's fades (m5b-engine-clip-fades), in frames; a length of 0 is no fade.
 enum class FadeCurve : std::uint8_t { linear, equal_power };
@@ -82,8 +121,13 @@ public:
 
     // soloSilenced: another track is soloed and this one is not. It silences
     // the fader independently of kMute, so a mute change cannot unsilence it.
+    // lanes (m6a-lanes): while a curve is not empty, the parameter it reads
+    // comes from it per sample, at the timeline position of the audio
+    // (ProcessContext::arrivalLatency), through the same pan law; setParameter
+    // for that parameter is kept and not heard. Mute and solo silence still
+    // silence. Without a curve the node is exactly the static fader.
     TrackFaderNode(int inputChannels, std::int32_t gainMilliDb, std::int32_t pan, bool mute,
-                   bool soloSilenced = false);
+                   bool soloSilenced = false, FaderLanes lanes = {});
     std::vector<int> inputPorts() const override { return {inputChannels_}; }
     int outputChannels() const override { return 2; }
     void process(const ProcessContext& context, std::span<const AudioBufferView> inputs,
@@ -96,6 +140,8 @@ public:
 
 private:
     void retarget(int rampFrames) noexcept;
+    void processLanes(const ProcessContext& context, std::span<const AudioBufferView> inputs,
+                      const AudioBufferView& output) noexcept;
 
     int inputChannels_;
     std::int32_t gainMilliDb_;
@@ -109,6 +155,17 @@ private:
     float leftTarget_ = 0.0f;
     float rightTarget_ = 0.0f;
     int remaining_ = 0;
+    // Lane mode (m6a-lanes): set when a curve reads.
+    FaderLanes lanes_;
+    bool automated_ = false;
+    std::size_t gainCursor_ = 0;
+    std::size_t panCursor_ = 0;
+    ParamRamp staticGain_;  // linear, the parameter while no gain lane reads
+    ParamRamp staticPan_;   // pan units, while no pan lane reads
+    ParamRamp audible_;     // 1 while neither muted nor solo-silenced, else 0
+    double lawPan_ = 0.0;   // the pan the cached law sides were computed for
+    float lawLeft_ = 0.0f;
+    float lawRight_ = 0.0f;
 };
 
 // A send (m5b-engine-buses-sends): scales its source by the send level, ramped
@@ -126,8 +183,10 @@ public:
     static constexpr std::int32_t kMinLevelMilliDb = -144'000;
     static constexpr std::int32_t kMaxLevelMilliDb = 24'000;
 
+    // levelLane (m6a-lanes): while not empty, the level comes from it per
+    // sample, as a fader's gain lane; kLevelMilliDb is kept and not heard.
     SendNode(int inputChannels, std::int32_t levelMilliDb, bool enabled, bool sourceMute,
-             bool soloSilenced = false);
+             bool soloSilenced = false, AutomationCurve levelLane = {});
     std::vector<int> inputPorts() const override { return {inputChannels_}; }
     int outputChannels() const override { return 2; }
     void process(const ProcessContext& context, std::span<const AudioBufferView> inputs,
@@ -149,6 +208,9 @@ private:
     float step_ = 0.0f;
     float target_ = 0.0f;
     int remaining_ = 0;
+    AutomationCurve levelLane_;
+    std::size_t levelCursor_ = 0;
+    ParamRamp audible_;  // lane mode: 1 while enabled, not muted and not solo-silenced
 };
 
 // A summing bus with a fixed gain.

@@ -49,6 +49,11 @@ struct ProcessContext {
     // The block's device input at the session rate, at least `frames` long, or
     // nullptr without one. MonitorInputNode reads it.
     const AudioBufferView* input = nullptr;
+    // m6a-lanes (spec, "Latency model"): the node's compiled arrival latency,
+    // set per node by PreparedGraph::process. Frame i of the block carries the
+    // audio of timeline position blockStart + i - arrivalLatency, where a node
+    // evaluates its automation.
+    std::int64_t arrivalLatency = 0;
 };
 
 class Node {
