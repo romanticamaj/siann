@@ -1854,7 +1854,7 @@ Rules:
   v2 may hold `locators`. A v1 document is read through a migration that adds
   nothing, so it has no locators and keeps its entity and document hashes (the
   schemaVersion string is not hashed); a v1 document that carries `locators` is
-  rejected. The engine wrote v2 until v3 and writes v4 since m5b-engine-markers
+  rejected. The engine wrote v2 until v3, v4 from m5b-engine-markers and writes v5 since m6a-lanes
   (the version rule and the format bullet after the bus and send bullet). `locators` is omitted from the document
   JSON when absent. A migration that inserted a default locators entity is
   impossible: `Session::open` checks every replayed revision and the checkpoint

@@ -788,29 +788,32 @@ moved the start there from the client's first connection), all within 5.6.
 
 | Feature | N | R | D | B | Platforms | Gaps |
 |---|---|---|---|---|---|---|
-| m6a-lanes | Y (`automation_lane_test`, `document_test`, `commands_test`, `plan_test`, `graph_test` `[automation]`, `offline_test` `[automation]`, `automation_playback_test`, `cycle_test` `[automation]`, `automation_session_test`, `buses_methods_test`, `capabilities_test`, `mcp_adapter_test`) | Y (the `[automation][rt]` allocation cases under RTSan) | Y (playback and graph link into the desktop engine) | Y (`protocol-parity`; app unit `capabilities`) | 3 | - (no UI: lanes are drawn by `m6a-ui-automation`; tour states changed: none) |
+| m6a-lanes | Y (`automation_lane_test`, `document_test`, `marker_test`, `automation_commands_test`, `commands_test`, `plan_test`, graph `automation_test`, `automation_render_test`, `automation_playback_test`, `automation_session_test`, the version cases of `locators_session_test`, `buses_session_test`, `marker_session_test`, `master_session_test`, `automation_methods_test`, `buses_methods_test`, `mcp_adapter_test`, `cli_test`) | Y (the `[automation][rt]` allocation case under RTSan) | Y (playback and graph link into the desktop engine) | Y (`fixture-parity` v5 lanes fixture, `protocol-parity`; app unit `capabilities`, `read-model`) | 3 | - (no UI: lanes are drawn by `m6a-ui-automation`; tour states changed: none) |
 
 Per acceptance item (`m6a-lanes`), the one item "Breakpoint lanes compile to
 preevaluated segments; built-in targets are sample-accurate; interpolation
-domains as specified; offline and realtime renders agree": the document and
-commands by `automation_lane_test` (round trip, hash of a document without lanes
-unchanged, v5 written and v1 to v4 read, `automationLanes` in a v4 document
-`unknown_field`, every validation code) and `commands_test` /
-`plan_test` (one revision declaring `automation_lane:<id>`, undo and redo,
-the cascades of `track.remove`, `bus.remove` and `send.remove`, plan steps);
-the segments by `graph_test` "compileSegments ..." and the evaluation, sample
-accurate against the closed form, by `graph_test` `[automation]` (gain, pan,
-send level, minus infinity in amplitude, hold before and after, read false,
-mute and solo, block sizes 1 to 4096 and a mid-segment start bit-identical, a
-node behind `FakeLatencyNode(64)`, setParameter not heard); the renders by
-`offline_test` `[automation]` (every target against the closed form, a latent
-insert, a document without lanes unchanged) and `automation_playback_test`
-(realtime equals `renderOffline` after the fade-in, after a locate into a
-segment, a cycle across segments, a `automation.set_points` revision while
-playing, no allocation on the audio thread); save, reopen and replay by
-`automation_session_test`; the protocol by `capabilities_test`,
-`buses_methods_test` (cascades), `mcp_adapter_test` (execute) and
-`protocol-parity`.
+domains as specified; offline and realtime renders agree": the document by
+`automation_lane_test` against the Node generator's v5 fixture (round trip,
+hashes of documents without lanes unchanged, v5 written and v1 to v4 read,
+`automationLanes` in a v1 to v4 document `unknown_field`, every validation
+code); the commands by `automation_commands_test` (one revision declaring
+`automation_lane:<id>`, every refusal, undo and redo, the cascades of
+`track.remove`, `bus.remove` and `send.remove`) and `plan_test` (plan steps,
+staleness, rollback); the segments by graph `automation_test`
+"compileSegments ..." and the evaluation, sample accurate against the closed
+form (gain, pan mono and stereo, send level, minus infinity in amplitude, hold
+before and after, read false and no points bit-identical, mute and solo, block
+sizes 1 to 4096 and a mid-segment start bit-identical, a node behind
+`FakeLatencyNode(64)`, a parameter set not heard under a lane); the offline
+render by `automation_render_test` (every target against the closed form, a
+latent insert, a document without lanes unchanged, block sizes) and the
+realtime one by `automation_playback_test` (equal to `renderOffline` after the
+fade-in, after a locate into a segment, a cycle across segments, an
+`automation.set_points` revision while playing, no allocation on the audio
+thread); save, reopen, replay and rollback by `automation_session_test`; the
+protocol by `automation_methods_test` (session.changed, sync, fetch, preview,
+capabilities), `buses_methods_test` (cascades), `mcp_adapter_test` (execute)
+and `protocol-parity`.
 
 ### M5b (not landed), M6a, M6b, M6c, M7 (not started)
 
