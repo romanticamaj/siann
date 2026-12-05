@@ -64,3 +64,43 @@ test('a row the doc lacks or adds is caught', () => {
   const changed = doc.replace(/^(\|\s*`vst3`\s*\|\s*)`block`/m, '$1`sample`');
   assert.notDeepEqual(docRows(changed), engine);
 });
+
+const SPEC = 'docs/superpowers/specs/2026-10-14-siann-native-daw-architecture.md';
+const INTERFACES = 'native/libs/host_api/include/siann/host/interfaces.hpp';
+
+// The text from `from` up to the next `to` after it (or the end).
+function between(text, from, to) {
+  const start = text.indexOf(from);
+  assert.ok(start >= 0, `found "${from}"`);
+  const end = text.indexOf(to, start + from.length);
+  return text.slice(start, end < 0 ? undefined : end);
+}
+
+test('the spec and the instance contract say a JUCE instance applies its block parameter events', () => {
+  // Precision contract, M6a amendments 3: JucePluginInstance::process applies the
+  // block's parameterValue events before processBlock. Protocol v0 item 20 and
+  // PluginInstance::process must not say JUCE's formats discard them.
+  const spec = read(SPEC);
+  const item20 = between(spec, '20. `plugin.set_parameter {slotId, paramId, value}`', '\n21. ');
+  assert.doesNotMatch(item20, /discard block events/);
+  assert.match(item20, /by choice/);
+  assert.match(item20, /amendments 3/);
+  const header = read(INTERFACES);
+  const process = between(header, 'never both at once', 'virtual void process(');
+  assert.doesNotMatch(process, /discard them/);
+  assert.match(process, /parameterValue/);
+});
+
+test('the contract says where a point lands on a plugin with latency of its own', () => {
+  // Precision contract, M6a amendments 2: a point reaches the plugin with the audio
+  // of its sample (after the PDC in front of the node); the plugin's own latency is
+  // not compensated for its events, so siann_test_plugin, whose gain acts after its
+  // 64-frame delay, is heard from n - 64 in the compensated render.
+  const spec = read(SPEC);
+  const amendment2 = between(spec, "2. Evaluation. The plugin's `PluginNode`", '\n3. Delivery through JUCE');
+  assert.match(amendment2, /own latency/);
+  assert.match(amendment2, /n - L/);
+  const doc = read(DOC);
+  const section = between(doc, '## Automation precision', '\n## ');
+  assert.match(section, /own latency/);
+});
