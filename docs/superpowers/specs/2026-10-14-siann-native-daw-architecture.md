@@ -923,6 +923,15 @@ records who that is:
     `juce_MidiMessage.cpp:349`). The byte-stream extractor in front of it holds
     fixed-size state. `AudioUnitRender` itself runs under no JUCE lock; the AU
     wrapper's `lock` guards parameter calls on the main thread, not the render.
+  - Before `processBlock`, the calls SIANN's adapter makes for automation lanes
+    (m6a-precision, "Precision contract" amendment 3), each taking no lock:
+    VST3, the hosted parameter's `setValue` (`CachedParamValues::set` and
+    `parameterDispatcher.push` off the message thread, atomics, as above); AU,
+    `AudioUnitSetParameter` on the instance's `AudioUnit` handle, not JUCE's
+    `AUInstanceParameter::setValue` (which takes `lock` and calls
+    `AUParameterSet`, and stays on the main thread). ADR-0018 is unchanged: these
+    are SIANN's calls, and its code still names no lock (`SiannNoLocks.cmake`
+    covers the AU file too).
   No hosted plugin is in a driver graph in M0: no graph node wraps a
   `PluginInstance` (`siann-engine` runs a device since m4-engine-device, with no
   plugin in its graph until the M4 plugin node). The only callers of
@@ -1182,7 +1191,81 @@ document data (only the state blob is), so a lane on a plugin parameter is
 m6a-precision's: it adds the `plugin_slot:<id>` target kind (`param` the
 instance's parameter id string, values in the normalized domain), its per-block
 or sample-offset evaluation and the measured precision of the table above.
-Until then a command naming such a target is rejected (`invalid_params`).
+
+M6a amendments (m6a-precision):
+
+1. The target. A lane may target `plugin_slot:<id>`, a slot on a track or a
+   bus, with `param` the instance's parameter id string as
+   `plugin.set_parameter` takes it (`PluginParameterInfo::id`: a CLAP plugin's
+   decimal `clap_id`, JUCE's parameter id for a VST3 or AU), 1 to 256 bytes.
+   A point's `value` is an integer from 0 to 1,000,000, the normalized value
+   in millionths, so no non-integer number enters the hash; it interpolates
+   linearly in the normalized domain (`value / 1e6`). The document's codes are
+   the other targets': an empty or longer `param` is `invalid_lane_target`, a
+   slot that does not exist `unknown_target`, a value out of range
+   `invalid_lane_points`; `automation.add_lane` answers `invalid_params` and
+   `not_found` for them. `plugin.remove` gains the cascade `automation_lane`
+   (it removes the lanes on its slot), and `track.remove` and `bus.remove`
+   remove the lanes on the slots they remove. Whether the parameter exists is
+   not document data: a lane whose `param` the loaded instance does not list,
+   or a lane on a missing plugin, evaluates nothing, and the slot plays as
+   without it.
+2. Evaluation. The plugin's `PluginNode` holds the slot's reading lanes as
+   curves, built on the control thread with the parameter's index, and per
+   processed block, at the compensated position `s = blockStart -
+   arrivalLatency` ("Automation behind latency"), hands the instance one
+   `parameterValue` event per lane at offset 0 carrying the lane's value at
+   `s`, every block, so the lane's value is what is heard (as for a built-in
+   lane, a `plugin.set_parameter` value or a plugin's own edit of that
+   parameter is overwritten by the next block). For an instance whose
+   `capabilities().sampleAccurateParameters` is true (CLAP), it also hands one
+   event at offset `p - s` for every point `p` with `s < p < s + frames`,
+   carrying the lane's value at `p`. Sample-accurate means: every point lands
+   on its own sample, after PDC, whatever the block size, offline and realtime
+   alike, so a step (two points at `n - 1` and `n`) is heard from `n`; a linear
+   segment between points is stepped once per block with its corners exact
+   (`CLAP_EVENT_PARAM_VALUE` carries no ramp). For any other instance the
+   offset-0 event is all: block-accurate means the lane is evaluated at the
+   block's first compensated sample and applied before that block, so a point
+   at `n` is heard from the first block start at or after `n`, late by less
+   than one block, and identical offline and realtime at one block size. The
+   node's room for these events (one per lane and 1024 more) is allocated when
+   the node is built; a point past it is not sent, and the next block's
+   offset-0 event carries the lane's value. Beyond the node, the CLAP host's
+   own bound is the table's (1024 events a block beyond one per parameter,
+   past which a parameter's newest value lands at the next block's start).
+   Pending `plugin.set_parameter` values go first, at offset 0, except for a
+   parameter a lane reads; the lane's events follow in offset order.
+3. Delivery through JUCE (VST3 and AU). `JucePluginInstance::process` applies
+   the block's `parameterValue` events before `processBlock`, the last one per
+   parameter winning and offsets ignored; a block skipped while a `setState`
+   holds the plugin out keeps them for the next processed block. VST3: the
+   hosted parameter's `setValue` on the processing thread (JUCE 9.0.3
+   `VST3Parameter::setValue` is `CachedParamValues::set` and
+   `parameterDispatcher.push`, atomics only, and `processBlock` hands the value
+   to the plugin at offset 0 of that block as `IParameterChanges`). AU: JUCE's
+   `AUInstanceParameter::setValue` takes the instance's `CriticalSection lock`
+   and calls `AUParameterSet`, which the audit below does not cover, so the
+   adapter calls `AudioUnitSetParameter` on the handle JUCE exposes
+   (`ExtensionsVisitor::AudioUnitClient::getAudioUnitHandle`) with the value
+   scaled to the parameter's range, which it reads with
+   `kAudioUnitProperty_ParameterInfo` at instantiation on the main thread, and
+   `getParameter` answers the last automated value until the next main-thread
+   `setParameter` or `setState`. Both calls are in the audit under "Locks
+   inside a hosted plugin's `processBlock`" as SIANN adapter calls that take no
+   lock; ADR-0018 is not changed. If the AU call could not be made without a
+   JUCE lock, that would reopen ADR-0018 and be the maintainer's.
+4. Shown to users and agents. `engine.capabilities` carries
+   `features.automation.precision`: `builtin: "sample"` and, for each format
+   in `features.plugins.formats`, `clap: "sample"`, `vst3: "block"`, `au:
+   "block"` (one constant in `siann-host-api`); the MCP tool
+   `describe_capabilities` returns it, and `docs/schemas/protocol-plugins-v0.md`
+   carries the table with these definitions. Each instance's
+   `sampleAccurateParameters` (the `plugin.instantiate` result,
+   `engine.status` `plugins[]`) stays the per-slot fact. No protocol method is
+   added. The lane header's tooltip that names the precision is
+   `m6a-ui-automation`'s; until then the user-facing statement is the schema
+   document.
 
 ### Lanes and evaluation
 
@@ -2297,12 +2380,15 @@ Rules:
   `command.list` cascades). `engine.capabilities` lists
   `features.automationLanes: true`. No protocol method is added: the commands go
   through `command.execute` and plans, and the MCP adapter reaches them through
-  its execute tool. Out of scope here: a `plugin_slot:<id>` target (rejected,
-  `invalid_params`, until m6a-precision adds it, with `param` the instance's
-  parameter id string and values in the normalized domain), write passes, the
-  arm state and the override of a reading lane (m6a-write-passes, below and
-  "Automation", Write modes), every UI (m6a-ui-automation), and lane methods
-  beyond the commands.
+  its execute tool. A `plugin_slot:<id>` target, with `param` the instance's
+  parameter id string and values 0 to 1,000,000 (the normalized value in
+  millionths), arrived with m6a-precision ("Automation", "Precision contract",
+  M6a amendments 1); `plugin.remove` cascades to the lanes on its slot, and
+  `track.remove` and `bus.remove` to those on the slots they remove. Out of
+  scope here: write passes and
+  the touch override of a reading lane (m6a-write-passes), the track-level
+  R/W state and every UI (m6a-ui-automation), and lane methods beyond the
+  commands.
 - M6a `automation.write_pass` (m6a-write-passes; decided by Fable, delegated by the maintainer, 2026-12-05):
   `automation.write_pass {laneId, target: {ref, param}, start, end, points:
   [{position, value}], mode, trim?}` replaces one range of a lane with the
@@ -3640,7 +3726,9 @@ with the M4 wave 2 and 3 plans):
     `controlInbox` ("Two channels into the audio thread"), which sends it on
     `paramInbox` to the slot's `PluginNode` (the dispatcher's key
     `plugin:<slotId>`); the instance gets it as a parameter event at the start of
-    the node's next processed block (the "Precision contract": block-accurate).
+    the node's next processed block: a live value has no timeline position, so
+    it lands at offset 0 of that block (the "Precision contract"'s sample
+    accuracy is about lane points).
     Between the driver and that block the node keeps the latest value per
     parameter in a set with room for every parameter the instance listed when the
     plugin table installed it (allocated then, on the control thread), so however
