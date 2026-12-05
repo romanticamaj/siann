@@ -185,6 +185,13 @@ test('(a) a first launch shows the start view; Ctrl+N creates the bundle; Open d
   // Open Alpha: its track has the same id, so only the new session drops the selection.
   await dialogsAnswer({ open: alpha });
   await page.keyboard.press(`${MOD}+KeyO`);
+  // The key's whole path before the name: the engine answered the
+  // session.open the key sent. A failure here names its step (no request: the
+  // key was declined; an error code: the engine refused) instead of a top bar
+  // that still names Beta.
+  await expect
+    .poll(() => page.evaluate(() => window.__siannClient!.answered().filter((r) => r.method === 'session.open').map((r) => r.code)), { message: 'Mod+O: session.open answered' })
+    .toEqual([null]);
   await sessionName('Alpha');
   await expect.poll(windowTitle).toContain('Alpha');
   await expect(page.getByTestId('track-header-trk_x')).toHaveAttribute('aria-selected', 'false');

@@ -354,7 +354,9 @@ test('the start view and Studio Setup fit in every locale at either window size'
   const failures: string[] = [];
   const check = async (what: string, locale: string) => {
     for (const size of SIZES) {
-      await resize(size);
+      // Measured once the shell has laid the size out (its data-viewport), not
+      // while the window has it and the layout is still the last size's.
+      await layOut(size);
       for (const entry of await overflowing()) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
       for (const entry of await wrapped()) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
     }
@@ -366,6 +368,11 @@ test('the start view and Studio Setup fit in every locale at either window size'
     await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
     await expect(page.getByTestId('studio-setup')).toBeVisible();
     await expect(page.getByTestId('setup-device-fake')).toBeVisible();
+    // The output list chooses the running device once engine.devices has
+    // answered (Apply is enabled then), and the status terms replace the
+    // no-device line once engine.status has: measured with both in.
+    await expect(page.getByTestId('setup-apply')).toBeEnabled();
+    await expect(page.getByTestId('setup-rate')).toBeVisible();
     await check('Studio Setup', locale);
     await page.getByTestId('setup-close').click();
     await expect(page.getByTestId('studio-setup')).toBeHidden();
