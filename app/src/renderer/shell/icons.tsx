@@ -151,6 +151,27 @@ const PATHS = {
       <path d="M5 13.5h8" />
     </>
   ),
+  // The Range Selection, Zoom and Mute tools (m6a-ui-tools; mockup.html, P.range,
+  // P.zoom and P.mutex); the Play tool draws P.mon, below.
+  range: (
+    <>
+      <path d="M4 3v10M12 3v10" />
+      <path d="M4 5.5h8M4 10.5h8" opacity=".45" />
+      <path d="M6.5 8h3" />
+    </>
+  ),
+  zoom: (
+    <>
+      <circle cx="7" cy="7" r="4" />
+      <path d="M10 10l3.5 3.5" />
+    </>
+  ),
+  mutex: (
+    <>
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="M6 6l4 4M10 6l-4 4" />
+    </>
+  ),
   magnet: (
     <>
       <path d="M4 3v5a4 4 0 0 0 8 0V3h-2.6v5a1.4 1.4 0 0 1-2.8 0V3z" />

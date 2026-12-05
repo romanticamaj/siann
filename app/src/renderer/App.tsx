@@ -467,6 +467,7 @@ export function App({
                 media={media}
                 onOpenMedia={openMedia}
                 onOpenEditor={openEditor}
+                engineStatus={engineStatus}
               />
             </Counted>
           }

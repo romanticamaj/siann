@@ -85,7 +85,18 @@
 // length (the preview and the tooltip in ms on the overlay) and its release
 // sends one clip.set_fade (fades.ts fadeDragCommand: snapped unless Ctrl,
 // clamped, nothing at the starting length); a double-click on a handle or in
-// a shaded area switches that side's curve. Snap types Events and Magnetic
+// a shaded area switches that side's curve. m6a-ui-tools (spec 3.2): with the
+// Range Selection tool a drag on the lanes draws a range (range.ts; snapped as
+// an edit, Ctrl unsnapped, over the lanes between the two pointers), kept and
+// drawn as the rubber band until a click, Escape or another tool drops it, and
+// splitRange, cropRange, deleteTime, cutTime and insertSilence send its
+// operations (range-commands.ts); with the Zoom tool a click zooms in about
+// the pointer, Alt-click out, a drag to the dragged span (the view only); with
+// the Mute tool the clips a press and drag cross get the state the first one
+// took, one clip.set_mute list on release; with the Play tool a press on a
+// clip plays from there through `playTool` until the release, a cancelled
+// pointer or releasePlay(). A muted clip is drawn at CLIP_DIMMED_ALPHA, as a
+// clip of a muted track is. Snap types Events and Magnetic
 // Cursor read the other clips' edges and the cursor (snap.ts, snapContext). The
 // modifiers come from keys/tool-modifiers.ts; a pointer that moved less than
 // DRAG_THRESHOLD_PX is a click. Moves, copies, resizes, splits by click and
@@ -188,6 +199,9 @@ import {
 } from './fades';
 import {
   clipGainCommand,
+  clipMuteCommand,
+  muteToolDrag,
+  type ClipMuteMode,
   constrainAxis,
   copyClips,
   copyCommand,
@@ -205,6 +219,7 @@ import {
   selectionLength,
   splitAtCursor as splitAtCursorCommand,
   splitCommand,
+  type ClipboardContent,
   type GlueRefusal,
   type NudgeMode,
 } from './edit-commands';
@@ -304,14 +319,18 @@ import type { MarkerEntity } from '../model/document';
 import { planDrop, type DropPlan } from './media-drop';
 import { SELECTED_OUTLINE_W, clipPalette, mix, trackColourVar, type ClipPalette } from './track-colour';
 import { waveformColumns, type WaveColumn } from './waveform';
-import { ZOOM_STEP, maxScrollY, scrollFramesBy, scrollYBy, stepLaneHeight, zoomAbout, zoomFull, zoomToRange } from './zoom';
+import { ZOOM_STEP, maxScrollY, scrollFramesBy, scrollYBy, stepLaneHeight, zoomAbout, zoomFull, zoomToRange, zoomToolDrag } from './zoom';
+import { pruneRange, rangeFromDrag, type TimeRange } from './range';
+import { cropCommand, cutTimeCommand, deleteTimeCommand, insertSilenceCommand, splitRangeCommand } from './range-commands';
+import { TOOL_ORDER, type Tool } from './tools';
 import { frameMarks } from '../perf/frame-marks';
 import { LayeredSurface } from './LayeredSurface';
 
-// The tools of P1-8: 1 Object Selection, 3 Split; of m5b-ui-edit-more: 4
-// Glue, 5 Erase (UI redesign spec 3.2).
-export type Tool = 'select' | 'split' | 'glue' | 'erase';
-const TOOLS: readonly Tool[] = ['select', 'split', 'glue', 'erase'];
+// The tools (tools.ts; UI redesign spec 3.2): of P1-8 1 Object Selection and 3
+// Split; of m5b-ui-edit-more 4 Glue and 5 Erase; of m6a-ui-tools 2 Range
+// Selection, 6 Zoom, 7 Mute and 9 Play.
+export type { Tool };
+const TOOLS: readonly Tool[] = TOOL_ORDER;
 
 export interface TimelineState {
   // The primary selected clip (the info line's, the last clicked), or null.
@@ -414,6 +433,10 @@ export interface TimelineCanvasOptions {
   // (m5b-ui-markers: the engine lists features.markers and the marker
   // commands); off when absent, the row left empty.
   readonly markersEnabled?: () => boolean;
+  // The Play tool (m6a-ui-tools; model/play-tool.ts): a press on a clip plays
+  // from the frame under the pointer, the release stops and puts the cursor
+  // back; absent, the Play tool's press does nothing.
+  readonly playTool?: { press(frame: bigint | null): boolean; release(): unknown };
 }
 
 // A clip's fades as the canvas draws and hits them (m5b-ui-fades; the e2e
@@ -551,6 +574,11 @@ export interface TimelineTestHooks {
   // with the marker track off), and the selected marker.
   markers(): MarkerShape[];
   selectedMarker(): string | null;
+  // The Range Selection tool's range, as drawn (m6a-ui-tools), or null.
+  range(): { start: string; end: string; trackIds: string[] } | null;
+  // The alpha a clip's body was last drawn at (a muted clip or a clip of a
+  // muted track: CLIP_DIMMED_ALPHA), or null for a clip not drawn.
+  clipAlpha(clipId: string): number | null;
 }
 
 // Why the last split at the cursor sent nothing, or what it built, with the
@@ -599,6 +627,36 @@ interface BandDrag {
   x: number;
   y: number;
   moved: boolean;
+}
+
+// The Range Selection tool's drag (m6a-ui-tools): where it began, on which
+// track, the pointer so far and its modifiers, and the snapshot it began on.
+interface RangeDrag {
+  readonly startX: number;
+  readonly trackId: string;
+  readonly snapshot: Snapshot;
+  x: number;
+  endTrack: string;
+  flags: ModifierFlags;
+  moved: boolean;
+}
+
+// The Zoom tool's press (m6a-ui-tools): where it began, the pointer so far, Alt.
+interface ZoomDrag {
+  readonly startX: number;
+  readonly startY: number;
+  readonly alt: boolean;
+  x: number;
+  y: number;
+  moved: boolean;
+}
+
+// The Mute tool's press (m6a-ui-tools): the first clip, every clip crossed so
+// far in order, and the snapshot the gesture began on.
+interface MuteDrag {
+  readonly firstId: string;
+  readonly snapshot: Snapshot;
+  readonly touched: string[];
 }
 
 // What a clip drag ends in, as the overlay previews it and the release sends it.
@@ -855,6 +913,15 @@ export class TimelineCanvas {
   #selectedMarker: string | null = null;
   #markerDrag: MarkerDrag | null = null;
   #rename: { readonly markerId: string; readonly input: HTMLInputElement } | null = null;
+  // The tools of m6a-ui-tools: the range (kept until cleared), an open range,
+  // zoom or mute gesture, whether the Play tool holds a press, and each
+  // clip's alpha in the last content frame.
+  #range: TimeRange | null = null;
+  #rangeDrag: RangeDrag | null = null;
+  #zoomDrag: ZoomDrag | null = null;
+  #muteDrag: MuteDrag | null = null;
+  #playHeld = false;
+  #alphas = new Map<string, number>();
 
   constructor(options: TimelineCanvasOptions) {
     this.#options = options;
@@ -1065,11 +1132,99 @@ export class TimelineCanvas {
     return this.#locate(nudgeCursorTarget(this.#cursorFrame(), direction, this.#snap, this.#view.framesPerPixel, root?.tempo ?? [], root?.sampleRate ?? 48000));
   }
 
-  // 1, 3, 4 and 5: the Object Selection, Split, Glue and Erase tools.
+  // 1 to 7 and 9: the Object Selection, Range Selection, Split, Glue, Erase,
+  // Zoom, Mute and Play tools. Another tool than Range Selection drops the
+  // range, and a held Play press is released.
   setTool(tool: Tool): void {
     if (!TOOLS.includes(tool)) return;
+    if (tool !== 'range') this.#setRange(null);
+    if (tool !== 'play') this.#releasePlay();
+    this.#rangeDrag = null;
+    this.#zoomDrag = null;
+    this.#muteDrag = null;
     this.#update({ tool });
-    this.#overlay.style.cursor = tool === 'split' ? 'crosshair' : tool === 'select' ? 'default' : 'pointer';
+    this.#overlay.style.cursor = tool === 'split' || tool === 'range' ? 'crosshair' : tool === 'zoom' ? 'zoom-in' : tool === 'select' ? 'default' : 'pointer';
+  }
+
+  // The Range Selection tool's range (m6a-ui-tools), or null.
+  range(): TimeRange | null {
+    return this.#range;
+  }
+
+  // Escape in the project zone: placing mode ends and the range is dropped.
+  cancel(): boolean {
+    const had = this.#state.placingMediaId !== null || this.#range !== null;
+    this.setPlacing(null);
+    this.#setRange(null);
+    return had;
+  }
+
+  #setRange(range: TimeRange | null): void {
+    if (range === this.#range) return;
+    this.#range = range;
+    this.#invalidateOverlay();
+  }
+
+  // The range operations (m6a-ui-tools): each one command list on the range;
+  // false (the key keeps its default) without a range.
+  async splitRange(): Promise<boolean> {
+    return this.#rangeOperation((snapshot, range, clipId) => splitRangeCommand(snapshot, range, clipId));
+  }
+
+  async cropRange(): Promise<boolean> {
+    return this.#rangeOperation((snapshot, range, clipId) => cropCommand(snapshot, range, clipId));
+  }
+
+  async deleteTime(): Promise<boolean> {
+    return this.#rangeOperation((snapshot, range, clipId) => deleteTimeCommand(snapshot, range, clipId));
+  }
+
+  async insertSilence(): Promise<boolean> {
+    return this.#rangeOperation((snapshot, range, clipId) => insertSilenceCommand(snapshot, range, clipId));
+  }
+
+  // Cut Time: Delete Time's list, and the range's pieces into the clipboard
+  // (Ctrl+V and Alt+V paste them) once it is sent.
+  async cutTime(): Promise<boolean> {
+    const snapshot = this.#options.model.getSnapshot();
+    const range = this.#range;
+    if (!snapshot || !range) return false;
+    const held: { clipboard: ClipboardContent | null } = { clipboard: null };
+    await this.#send((clipId) => {
+      const cut = cutTimeCommand(snapshot, range, clipId);
+      held.clipboard = cut?.clipboard ?? null;
+      return cut?.command ?? null;
+    }, true);
+    if (held.clipboard && this.#state.error === null) (this.#options.clipboard ?? CLIPBOARD).set(held.clipboard);
+    return true;
+  }
+
+  async #rangeOperation(build: (snapshot: Snapshot, range: TimeRange, clipId: () => string) => TimelineCommand | null): Promise<boolean> {
+    const snapshot = this.#options.model.getSnapshot();
+    const range = this.#range;
+    if (!snapshot || !range) return false;
+    await this.#send((clipId) => build(snapshot, range, clipId), true);
+    return true;
+  }
+
+  // Shift+M, Shift+U and Alt+M (m6a-ui-tools): the selected clips' mute; false without a selection.
+  async muteSelection(mode: ClipMuteMode): Promise<boolean> {
+    const snapshot = this.#options.model.getSnapshot();
+    const ids = this.#state.selectedClipIds;
+    if (!snapshot || ids.length === 0) return false;
+    await this.#send(() => clipMuteCommand(snapshot, ids, mode));
+    return true;
+  }
+
+  // The Play tool's press ends (a release, a cancelled pointer, the window losing focus).
+  releasePlay(): void {
+    this.#releasePlay();
+  }
+
+  #releasePlay(): void {
+    if (!this.#playHeld) return;
+    this.#playHeld = false;
+    void this.#options.playTool?.release();
   }
 
   // The snap state (the layout store's): on / off, the grid type and the snap type.
@@ -1353,6 +1508,11 @@ export class TimelineCanvas {
       },
       markers: () => this.#markerShapes.map((s) => ({ ...s })),
       selectedMarker: () => this.#selectedMarker,
+      range: () => {
+        const range = this.#rangeShown();
+        return range ? { start: range.start.toString(), end: range.end.toString(), trackIds: [...range.trackIds] } : null;
+      },
+      clipAlpha: (clipId) => this.#alphas.get(clipId) ?? null,
     };
   }
 
@@ -1507,7 +1667,28 @@ export class TimelineCanvas {
     // A removed marker is no longer selected, and its rename field closes.
     if (this.#selectedMarker !== null && !snapshot?.entities[`marker:${this.#selectedMarker}`]) this.#selectedMarker = null;
     if (this.#rename && !snapshot?.entities[`marker:${this.#rename.markerId}`]) this.#closeRename();
+    // The range keeps the tracks the session still has (m6a-ui-tools).
+    const range = pruneRange(this.#range, snapshot?.trackOrder ?? []);
+    if (range !== this.#range) this.#setRange(range);
     this.invalidate();
+  }
+
+  // The range the overlay shows: the open drag's, else the one kept.
+  #rangeShown(): TimeRange | null {
+    const drag = this.#rangeDrag;
+    if (drag?.moved) return this.#rangePlan(drag);
+    return this.#range;
+  }
+
+  // The range a Range Selection drag ends in so far, snapped as an edit (Ctrl unsnapped).
+  #rangePlan(drag: RangeDrag): TimeRange | null {
+    const snap = this.#snapper(drag.snapshot, toolModifiers(drag.flags, this.#platform()).noSnap);
+    return rangeFromDrag(
+      drag.snapshot.trackOrder,
+      { frame: xToFrame(drag.startX, this.#view), trackId: drag.trackId },
+      { frame: xToFrame(drag.x, this.#view), trackId: drag.endTrack },
+      snap,
+    );
   }
 
   // A realtime frame: the clock restarts from it. While playing the overlay
@@ -1660,7 +1841,42 @@ export class TimelineCanvas {
     // The original of a moved, trimmed or removed clip is a clip: it selects as before, and pins its step.
     const original = hit ? this.#ghostBoxes.find((b) => b.clipId === hit.rect.clipId) : undefined;
     if (original) this.#options.ghosts?.pin(original.step);
-    if (this.#state.tool === 'split') {
+    const tool = this.#state.tool;
+    if (tool === 'zoom') {
+      // The Zoom tool (m6a-ui-tools): a click zooms about the pointer, a drag to the dragged range.
+      this.#zoomDrag = { startX: x, startY: y, alt: flags.altKey, x, y, moved: false };
+      this.#capture(e);
+      return;
+    }
+    if (tool === 'range') {
+      // The Range Selection tool: a drag draws the range; a press below the lanes drops it.
+      const trackId = trackAt(snapshot, y, this.#view);
+      if (!trackId) {
+        this.#setRange(null);
+        return;
+      }
+      this.#rangeDrag = { startX: x, trackId, snapshot, x, endTrack: trackId, flags, moved: false };
+      this.#capture(e);
+      return;
+    }
+    if (tool === 'mute') {
+      // The Mute tool: the clips the pointer crosses, sent on release.
+      if (!hit || !this.#allows('clip.set_mute')) return;
+      this.#muteDrag = { firstId: hit.rect.clipId, snapshot, touched: [hit.rect.clipId] };
+      this.#capture(e);
+      return;
+    }
+    if (tool === 'play') {
+      // The Play tool: plays from the frame under the pointer while held.
+      if (!hit) return;
+      const frame = xToFrame(x, this.#view);
+      if (this.#options.playTool?.press(frame < 0n ? 0n : frame)) {
+        this.#playHeld = true;
+        this.#capture(e);
+      }
+      return;
+    }
+    if (tool === 'split') {
       // The Split tool: a click splits the clip under the pointer there.
       if (!hit || !this.#allows('clip.trim') || !this.#allows('clip.place')) return;
       const frame = this.#snapper(snapshot, false, [hit.rect.clipId])(xToFrame(x, this.#view));
@@ -1787,6 +2003,35 @@ export class TimelineCanvas {
       this.#invalidateContent();
       return;
     }
+    const zooming = this.#zoomDrag;
+    if (zooming) {
+      zooming.x = x;
+      zooming.y = y;
+      if (!zooming.moved && Math.abs(x - zooming.startX) < DRAG_THRESHOLD_PX) return;
+      zooming.moved = true;
+      this.#invalidateOverlay();
+      return;
+    }
+    const ranging = this.#rangeDrag;
+    if (ranging) {
+      ranging.x = x;
+      ranging.flags = this.#flags(e);
+      const order = ranging.snapshot.trackOrder;
+      // Above the lanes the first track, below them the last.
+      const track = trackAt(ranging.snapshot, y, this.#view) ?? (y < lanesTopOf(this.#view) ? order[0] : order[order.length - 1]);
+      if (track) ranging.endTrack = track;
+      if (!ranging.moved && Math.abs(x - ranging.startX) < DRAG_THRESHOLD_PX && ranging.endTrack === ranging.trackId) return;
+      ranging.moved = true;
+      this.#invalidateOverlay();
+      return;
+    }
+    const muting = this.#muteDrag;
+    if (muting) {
+      const crossed = y >= lanesTopOf(this.#view) ? hitTest(this.#rects, x, y) : null;
+      if (crossed && !muting.touched.includes(crossed.rect.clipId)) muting.touched.push(crossed.rect.clipId);
+      return;
+    }
+    if (this.#playHeld) return;
     const band = this.#band;
     if (band) {
       band.x = x;
@@ -1831,7 +2076,9 @@ export class TimelineCanvas {
       return hit === 'cycle-left' || hit === 'cycle-right' ? 'ew-resize' : hit && hit !== 'empty' ? 'grab' : 'default';
     }
     if (this.#state.tool === 'split') return part ? 'crosshair' : 'default';
-    if (this.#state.tool === 'glue' || this.#state.tool === 'erase') return part ? 'pointer' : 'default';
+    if (this.#state.tool === 'range') return 'crosshair';
+    if (this.#state.tool === 'zoom') return alt ? 'zoom-out' : 'zoom-in';
+    if (this.#state.tool === 'glue' || this.#state.tool === 'erase' || this.#state.tool === 'mute' || this.#state.tool === 'play') return part ? 'pointer' : 'default';
     switch (part) {
       case null:
         return 'default';
@@ -1886,6 +2133,39 @@ export class TimelineCanvas {
         const frame = xToFrame(ruler.startX, ruler.view);
         this.#options.onLocate?.((frame < 0n ? 0n : frame).toString());
       }
+      return;
+    }
+    const zooming = this.#zoomDrag;
+    if (zooming) {
+      this.#pointerMove(e);
+      this.#zoomDrag = null;
+      this.#release(e);
+      // The view only: no request (m6a-ui-tools).
+      this.#setView(zoomToolDrag(this.#view, zooming.startX, zooming.x, zooming.alt));
+      this.#invalidateOverlay();
+      return;
+    }
+    const ranging = this.#rangeDrag;
+    if (ranging) {
+      this.#pointerMove(e);
+      this.#rangeDrag = null;
+      this.#release(e);
+      // A click (no drag) drops the range; drawing one sends nothing.
+      this.#setRange(ranging.moved ? this.#rangePlan(ranging) : null);
+      this.#invalidateOverlay();
+      return;
+    }
+    const muting = this.#muteDrag;
+    if (muting) {
+      this.#pointerMove(e);
+      this.#muteDrag = null;
+      this.#release(e);
+      void this.#send(() => muteToolDrag(muting.snapshot, muting.firstId, muting.touched));
+      return;
+    }
+    if (this.#playHeld) {
+      this.#release(e);
+      this.#releasePlay();
       return;
     }
     const band = this.#band;
@@ -2347,6 +2627,12 @@ export class TimelineCanvas {
     this.#drag = null;
     this.#band = null;
     this.#rulerDrag = null;
+    // m6a-ui-tools: a cancelled range or zoom drag changes nothing, a mute
+    // drag sends nothing, and a held Play press is released.
+    this.#rangeDrag = null;
+    this.#zoomDrag = null;
+    this.#muteDrag = null;
+    this.#releasePlay();
     this.#hideTooltip();
     this.#invalidateOverlay();
   }
@@ -2502,6 +2788,7 @@ export class TimelineCanvas {
     const columns = new Map<string, PeakColumns>();
     const waves = new Map<string, number[]>();
     const titles = new Map<string, string>();
+    const alphas = new Map<string, number>();
     const dimmed = dimmedTracks(snapshot?.tracks ?? []);
     this.#dimmed = order.filter((id) => dimmed.has(id));
     const words = this.#options.locale?.t() ?? translator('en');
@@ -2540,6 +2827,7 @@ export class TimelineCanvas {
     const ctx = this.#context(this.#content);
     if (!ctx) {
       this.#columns = columns;
+      this.#alphas = alphas;
       this.#waves = waves;
       this.#locatorBand = null;
       return;
@@ -2601,7 +2889,11 @@ export class TimelineCanvas {
           continue;
         }
         const ghostOriginal = ghostDraw.originals.has(rect.clipId) || ghostDraw.removed.has(rect.clipId);
-        const drawn = this.#drawClip(ctx, snapshot, rect, palette, selected.has(rect.clipId), dimmed.has(rect.trackId), titles.get(rect.clipId) ?? rect.mediaId, ghostOriginal ? MOVED_ORIGINAL_ALPHA : undefined);
+        // A muted clip (m6a-ui-tools) is dimmed as a clip of a muted track is.
+        const mutedClip = (snapshot.entities[`clip:${rect.clipId}`] as ClipEntity | undefined)?.muted === true;
+        const dim = dimmed.has(rect.trackId) || mutedClip;
+        alphas.set(rect.clipId, ghostOriginal ? MOVED_ORIGINAL_ALPHA : dim ? CLIP_DIMMED_ALPHA : 1);
+        const drawn = this.#drawClip(ctx, snapshot, rect, palette, selected.has(rect.clipId), dim, titles.get(rect.clipId) ?? rect.mediaId, ghostOriginal ? MOVED_ORIGINAL_ALPHA : undefined);
         columns.set(rect.clipId, { drawn: drawn.length, nonZero: drawn.filter((c) => c.amplitude > 0).length });
         waves.set(rect.clipId, drawn.map((c) => c.outer));
         const removal = ghostDraw.removed.get(rect.clipId);
@@ -2621,6 +2913,7 @@ export class TimelineCanvas {
       }
     }
     this.#columns = columns;
+    this.#alphas = alphas;
     this.#waves = waves;
     // Cold start (UI redesign 5.6): the first frame that paints a session's clips.
     if (this.#rects.length > 0) frameMarks().sessionPainted();
@@ -3225,7 +3518,7 @@ export class TimelineCanvas {
       lead: Math.floor((MAX_LEAD_MS * rate) / 1000),
       playing: this.#playing,
       enabled: this.#autoScroll,
-      dragging: this.#drag !== null || this.#rulerDrag !== null || this.#band !== null || this.#markerDrag !== null,
+      dragging: this.#drag !== null || this.#rulerDrag !== null || this.#band !== null || this.#markerDrag !== null || this.#rangeDrag !== null || this.#zoomDrag !== null || this.#muteDrag !== null,
     });
     if (page !== null) {
       this.#view = { ...this.#view, scrollFrames: page };
@@ -3322,6 +3615,8 @@ export class TimelineCanvas {
       }
       this.#drawSplitLine(ctx, snapshot, palette);
       this.#drawRubberBand(ctx, palette);
+      this.#drawRange(ctx, snapshot, palette);
+      this.#drawZoomBox(ctx, palette);
       ctx.restore();
     }
     this.#placeTooltip(snapshot, plan);
@@ -3473,13 +3768,47 @@ export class TimelineCanvas {
     const box = this.#bandBox(band);
     const x = Math.min(box.x, box.x + box.width);
     const y = Math.min(box.y, box.y + box.height);
+    this.#outlineBox(ctx, palette, x, y, Math.abs(box.width), Math.abs(box.height));
+  }
+
+  // The Range Selection tool's range (m6a-ui-tools), drawn as the rubber band
+  // is: a light --select fill and a --select outline, from its start to its
+  // end over its lanes.
+  #drawRange(ctx: CanvasRenderingContext2D, snapshot: Snapshot | null, palette: Palette): void {
+    const range = this.#rangeShown();
+    if (!range || !snapshot) return;
+    const view = this.#view;
+    const order = snapshot.trackOrder;
+    const lanes = range.trackIds.map((id) => order.indexOf(id)).filter((i) => i >= 0);
+    if (lanes.length === 0) return;
+    const tops = laneTops(order, view);
+    const first = Math.min(...lanes);
+    const last = Math.max(...lanes);
+    const y0 = tops[first]!;
+    const y1 = tops[last]! + laneHeightOf(order[last]!, view);
+    const x0 = frameToX(range.start, view);
+    const x1 = frameToX(range.end, view);
+    this.#outlineBox(ctx, palette, x0, y0, x1 - x0, y1 - y0);
+  }
+
+  // The Zoom tool's drag (m6a-ui-tools): the dragged span over the lanes, as the rubber band.
+  #drawZoomBox(ctx: CanvasRenderingContext2D, palette: Palette): void {
+    const zoom = this.#zoomDrag;
+    if (!zoom?.moved) return;
+    const top = lanesTopOf(this.#view);
+    const x = Math.min(zoom.startX, zoom.x);
+    this.#outlineBox(ctx, palette, x, top, Math.abs(zoom.x - zoom.startX), (this.#view.height ?? 0) - top);
+  }
+
+  // A box as the rubber band draws one: the BAND_FILL_ALPHA fill and the 1 px outline in --select.
+  #outlineBox(ctx: CanvasRenderingContext2D, palette: Palette, x: number, y: number, width: number, height: number): void {
     ctx.globalAlpha = BAND_FILL_ALPHA;
     ctx.fillStyle = palette.select;
-    ctx.fillRect(x, y, Math.abs(box.width), Math.abs(box.height));
+    ctx.fillRect(x, y, width, height);
     ctx.globalAlpha = 1;
     ctx.strokeStyle = palette.select;
     ctx.lineWidth = 1;
-    ctx.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(Math.abs(box.width)), Math.round(Math.abs(box.height)));
+    ctx.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(width), Math.round(height));
   }
 
   // The Split tool's line: where a click would split the clip under the pointer.
