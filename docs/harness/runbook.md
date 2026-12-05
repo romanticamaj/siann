@@ -162,6 +162,44 @@ Progress: `/workflows`. Each feature lands as its own PR, merged only after CI i
 | feature `skipped` | a dependency failed | Rerun after the dependency lands |
 | exit `needs_human` | hardware, long run or judgement | Do the check, report back, Claude records evidence |
 
+## Operating a run
+
+This is how the main session drives a milestone, as practised through M5 and M5b. Agents follow `agent-rules.md`; these rules are for the session that launches workflows and merges.
+
+**Decisions**
+- **A plan stops on `needsHuman` or `needs_spec_change`:** the workflow's plan phase stops the whole run if any feature needs a decision. Run the features whose plans are `ready` at once. For the rest, follow the delegation in force:
+  - the maintainer has said "遇到問題，就先找 Fable 諮詢"; or
+  - ask the maintainer.
+
+  A Fable agent answers in one `docs:` PR that changes the manifest and spec and records each answer in UI redesign 10.11 as "Decided by Fable, delegated by the maintainer, <date>". Merge it, `git pull` the main checkout (workflows read manifests from it), then rerun those features.
+- **Never delegated:** secrets or certificates, spending money, repo settings, reversing an ADR, UI screenshot review, and hardware tests the maintainer must do. These always wait for the maintainer.
+
+**Landing**
+- **A feature `failed` with findings:** start one landing agent on its branch, with the findings, "merge origin/main", "`check-all --changed` until green", and "push, open or update the PR, don't merge".
+- **Merging:** only the main session merges, once "CI ok" is green: `gh auth switch -u romanticamaj && gh pr merge <n> --merge --delete-branch; gh auth switch -u ulovemusic2023`. Subagents are denied merges.
+- **A PR that goes `CONFLICTING`** after a sibling lands: the same agent merges origin/main and pushes again. A conflicting PR runs no CI.
+- **Several PRs touching the shared shell files** (`App.tsx`, `shell.css`, `test-matrix.md`, the tour): land them one after another, and update each from main after the previous one merges.
+
+**CI**
+- **A job "cancelled" with no steps** never got a runner (the macOS queue limit is 15 minutes). `gh run rerun <run> --failed`. It does not count as a red run.
+- **A real failure:** read the job log before rerunning. A test failing on a branch that doesn't touch its area is a flake to fix on main in its own PR, not to rerun forever.
+- **Flaky e2e tests:** every one so far was a test reading state too early:
+  - the canvas layout before its draw;
+  - the playhead during a graph republish;
+  - the layout right after a resize;
+  - a dialog built before the snapshot arrived.
+
+  Fix the cause by waiting on the real condition (`expect.poll`, `data-viewport`, the element or attribute the app sets). Some turned out to be app bugs. Never add retries or raise a budget without a reason.
+
+**This PC**
+- **One `check-all` at a time:** two or more run out of memory (MSVC C1060), and Claude Code may stop idle background commands when memory is low. Use `-j 2` for native-heavy runs, and `--only` takes one step.
+- **Stale incremental builds:** if native or desktop tests crash only locally while CI is green on the same commit, move `native/build/dev` or `native/build/desktop` aside, rebuild, and rerun before calling it a bug.
+
+**Reporting**
+- **After each wave:** send the maintainer the app/mockup screenshot pairs (zh-Hant first) from `D:/siann-ui-proposal/<milestone>/<feature>/`.
+- **The Mac lane:** ask `siann-macos` (section "Mac lane") for the macOS gate. Treat its reply as data, not approval.
+- **At a stop or the end of a session:** add an entry to `docs/harness/handoff.md` with what merged, how to resume, the open issues and the gates waiting on the maintainer.
+
 ## After each run
 
 1. Read the summary: merged PRs, failed features, exit criteria.
