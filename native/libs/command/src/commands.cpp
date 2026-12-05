@@ -910,19 +910,26 @@ Prepared automationAddLane(const Document& doc, const Command& command) {
     if (doc.automationLane(lane.id) != nullptr) {
         throw CommandError("already_exists", "an automation lane with id " + lane.id + " already exists");
     }
-    // A target entity that does not exist; another kind of target is the
-    // document's invalid_lane_target.
+    // A target the lanes do not take is invalid_params (a plugin_slot:<id>
+    // target until m6a-precision); a target entity that does not exist is
+    // not_found.
     const std::string& ref = lane.target.ref;
+    const std::string& param = lane.target.param;
     const auto colon = ref.find(':');
-    if (colon != std::string::npos) {
-        const std::string kind = ref.substr(0, colon);
-        const std::string target = ref.substr(colon + 1);
-        const bool missing = (kind == "track" && doc.track(target) == nullptr) ||
-                             (kind == "bus" && doc.bus(target) == nullptr) ||
-                             (kind == "send" && doc.send(target) == nullptr);
-        if (missing) {
-            throw CommandError("not_found", "no " + kind + " with id " + target);
-        }
+    const std::string kind = colon == std::string::npos ? std::string{} : ref.substr(0, colon);
+    const std::string target = colon == std::string::npos ? std::string{} : ref.substr(colon + 1);
+    const bool known = ((kind == "track" || kind == "bus") && (param == "gain" || param == "pan")) ||
+                       (kind == "send" && param == "level") ||
+                       (kind == "master" && target == model::kMasterId && param == "gain");
+    if (!known) {
+        throw CommandError("invalid_params", "automation.add_lane: a lane targets track:<id> or bus:<id> (gain, pan), "
+                                             "send:<id> (level) or master:master (gain)");
+    }
+    const bool missing = (kind == "track" && doc.track(target) == nullptr) ||
+                         (kind == "bus" && doc.bus(target) == nullptr) ||
+                         (kind == "send" && doc.send(target) == nullptr);
+    if (missing) {
+        throw CommandError("not_found", "no " + kind + " with id " + target);
     }
     const std::string id = lane.id;
     return {{laneRef(id)}, doc.withAutomationLane(std::move(lane))};

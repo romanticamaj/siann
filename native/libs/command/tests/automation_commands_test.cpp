@@ -106,9 +106,9 @@ TEST_CASE("automation.add_lane refuses a used id, a missing target, a taken targ
     CHECK(errorCode(doc, addLane("aut_2", "bus:bus_9", "gain")) == "not_found");
     CHECK(errorCode(doc, addLane("aut_2", "send:snd_9", "level")) == "not_found");
     CHECK(errorCode(doc, addLane("aut_2", "track:trk_1", "gain")) == "lane_target_taken");
-    CHECK(errorCode(doc, addLane("aut_2", "track:trk_1", "level")) == "invalid_lane_target");
-    CHECK(errorCode(doc, addLane("aut_2", "plugin_slot:slt_1", "gain")) == "invalid_lane_target");
-    CHECK(errorCode(doc, addLane("aut_2", "master:master", "pan")) == "invalid_lane_target");
+    CHECK(errorCode(doc, addLane("aut_2", "track:trk_1", "level")) == "invalid_params");
+    CHECK(errorCode(doc, addLane("aut_2", "plugin_slot:slt_1", "gain")) == "invalid_params");
+    CHECK(errorCode(doc, addLane("aut_2", "master:master", "pan")) == "invalid_params");
     CHECK(errorCode(doc, addLane("aut_2", "track:trk_2", "gain", R"([{"position":"5","value":0},)"
                                                                  R"({"position":"5","value":0}])")) ==
           "invalid_lane_points");

@@ -123,7 +123,7 @@ TEST_CASE("Automation errors pass through command.execute and change nothing", "
     CHECK(errorCode(execute(laneAdd("aut_1", "track:trk_1", "pan"))) == "already_exists");
     CHECK(errorCode(execute(laneAdd("aut_2", "track:trk_9", "gain"))) == "not_found");
     CHECK(errorCode(execute(laneAdd("aut_2", "track:trk_1", "gain"))) == "lane_target_taken");
-    CHECK(errorCode(execute(laneAdd("aut_2", "track:trk_1", "level"))) == "invalid_lane_target");
+    CHECK(errorCode(execute(laneAdd("aut_2", "track:trk_1", "level"))) == "invalid_params");
     CHECK(errorCode(execute(laneAdd("aut_2", "track:trk_1", "pan", {{"0", 20000}}))) == "invalid_lane_points");
     CHECK(errorCode(execute(laneOp("automation.remove_lane", "aut_9"))) == "not_found");
     CHECK(errorCode(execute(laneOp("automation.set_read", "aut_1", {{"read", Value("no")}}))) == "invalid_params");

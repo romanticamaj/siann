@@ -1178,7 +1178,7 @@ document data (only the state blob is), so a lane on a plugin parameter is
 m6a-precision's: it adds the `plugin_slot:<id>` target kind (`param` the
 instance's parameter id string, values in the normalized domain), its per-block
 or sample-offset evaluation and the measured precision of the table above.
-Until then such a target is rejected (`invalid_lane_target`).
+Until then a command naming such a target is rejected (`invalid_params`).
 
 ### Lanes and evaluation
 
@@ -2084,7 +2084,8 @@ Rules:
   leaf. `target.ref` is `track:<id>`, `bus:<id>`, `send:<id>` or
   `master:master`; `param` is `gain` or `pan` on a track or a bus, `gain` on the
   master and `level` on a send (the gesture targets of "Gestures"); any other
-  pair is `invalid_lane_target`, and a ref naming no entity is `unknown_target`
+  pair is `invalid_params` from a command and `invalid_lane_target` as an issue of
+  a document that holds it, and a ref naming no entity is `unknown_target`
   (the master always exists as a target, entity or not). `position` is
   audio-domain frames as a decimal string, `0 <= position <=
   kMaxPositionMagnitude`, strictly increasing within a lane; `value` is an
@@ -2115,8 +2116,8 @@ Rules:
   `command.list` cascades). `engine.capabilities` lists
   `features.automationLanes: true`. No protocol method is added: the commands go
   through `command.execute` and plans, and the MCP adapter reaches them through
-  its execute tool. Out of scope here: a `plugin_slot:<id>` target (rejected as
-  `invalid_lane_target` until m6a-precision adds it, with `param` the instance's
+  its execute tool. Out of scope here: a `plugin_slot:<id>` target (rejected,
+  `invalid_params`, until m6a-precision adds it, with `param` the instance's
   parameter id string and values in the normalized domain), write passes and
   the touch override of a reading lane (m6a-write-passes), the track-level
   R/W state and every UI (m6a-ui-automation), and lane methods beyond the
