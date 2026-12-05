@@ -31,26 +31,40 @@ function earlierStates() {
   return JSON.parse(fs.readFileSync(EARLIER_FILE, 'utf8')).files;
 }
 
+// m6a-ui-tools: a later feature appends its states after the walkthrough's,
+// each naming the feature it shows (a milestone feature id) in place of a
+// criterion.
+const FEATURE_ID = /^m\d+[a-z]?-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
 function checkStates(locale, shots, earlier, errors) {
   const files = new Set(shots.map((s) => s.file).filter((f) => f !== null));
   for (const file of earlier) {
     if (!files.has(file)) errors.push(`${locale}: ${file} is missing or renamed (states 01 to 45 never change)`);
   }
   const shown = new Set();
-  for (const shot of shots) {
-    if (shot.file === null) continue;
+  // The index of the walkthrough's last state: a feature's states come after it.
+  let lastWalkthrough = -1;
+  shots.forEach((shot, index) => {
+    if (shot.file !== null && shot.criterion !== undefined) lastWalkthrough = index;
+  });
+  shots.forEach((shot, index) => {
+    if (shot.file === null) return;
     const number = Number(/^(\d+)-/.exec(shot.file)?.[1] ?? Number.NaN);
     if (Number.isNaN(number)) {
       errors.push(`${locale}: ${shot.file} ("${shot.state}") has no state number`);
     } else if (number < FIRST_WALKTHROUGH_STATE) {
       if (!earlier.includes(shot.file)) errors.push(`${locale}: ${shot.file} ("${shot.state}") is not one of the states 01 to 45, which never change`);
       if (shot.criterion !== undefined) errors.push(`${locale}: ${shot.file} ("${shot.state}") is before ${FIRST_WALKTHROUGH_STATE} and carries a criterion`);
+    } else if (shot.feature !== undefined) {
+      if (typeof shot.feature !== 'string' || !FEATURE_ID.test(shot.feature)) errors.push(`${locale}: ${shot.file} ("${shot.state}") names no feature id: ${JSON.stringify(shot.feature)}`);
+      else if (shot.criterion !== undefined) errors.push(`${locale}: ${shot.file} ("${shot.state}") names a feature and a criterion`);
+      else if (index < lastWalkthrough) errors.push(`${locale}: ${shot.file} ("${shot.state}") is a feature's state and must come after the walkthrough's states`);
     } else if (!CRITERIA.includes(shot.criterion)) {
       errors.push(`${locale}: ${shot.file} ("${shot.state}") needs a criterion of ${CRITERIA.join(', ')}, not ${JSON.stringify(shot.criterion ?? null)}`);
     } else {
       shown.add(shot.criterion);
     }
-  }
+  });
   for (const criterion of CRITERIA) {
     if (!shown.has(criterion)) errors.push(`${locale}: no state from ${FIRST_WALKTHROUGH_STATE} on shows criterion ${criterion}`);
   }
