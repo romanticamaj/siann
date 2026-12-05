@@ -196,7 +196,7 @@ async function tool(key: string, testid: string, name: string): Promise<void> {
   expect(await hook<string>('tool')).toBe(name);
 }
 
-async function drag(from: { x: number; y: number }, to: { x: number; y: number }, modifier?: 'Control' | 'Alt'): Promise<void> {
+async function drag(from: { x: number; y: number }, to: { x: number; y: number }, modifier?: 'ControlOrMeta' | 'Alt'): Promise<void> {
   if (modifier) await page.keyboard.down(modifier);
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
@@ -262,7 +262,7 @@ async function drawRange(): Promise<RangeHook> {
   const b = await rect('clp_b');
   const view = await hook<{ framesPerPixel: number; scrollFrames: string }>('view');
   const x = (frame: number) => (frame - Number(view.scrollFrames)) / view.framesPerPixel;
-  await drag(await at(x(36000), a.y + a.height / 2), await at(x(60000), b.y + b.height / 2), 'Control');
+  await drag(await at(x(36000), a.y + a.height / 2), await at(x(60000), b.y + b.height / 2), 'ControlOrMeta');
   await expect.poll(() => hook<RangeHook | null>('range')).toEqual({ start: '36000', end: '60000', trackIds: ['trk_a', 'trk_b'] });
   return (await hook<RangeHook>('range'))!;
 }
@@ -445,9 +445,9 @@ test('Shift+M mutes, Shift+U unmutes and Alt+M toggles the selected clips, each 
   await launchWith();
   const a = await rect('clp_a');
   const b = await rect('clp_b');
-  await page.mouse.click(...Object.values(await at(a.x + 30, a.y + a.height / 2)) as [number, number]);
+  await page.mouse.click(...Object.values(await at(a.x + a.width / 2, a.y + a.height / 3)) as [number, number]);
   await page.keyboard.down('Shift');
-  await page.mouse.click(...Object.values(await at(b.x + 30, b.y + b.height / 2)) as [number, number]);
+  await page.mouse.click(...Object.values(await at(b.x + b.width / 2, b.y + b.height / 3)) as [number, number]);
   await page.keyboard.up('Shift');
   await expect.poll(() => hook<string[]>('selectedClips')).toEqual(['clp_a', 'clp_b']);
   const muted = async () => Object.fromEntries((await clips()).map((clip) => [clip.id, clip.muted === true]));
@@ -530,7 +530,7 @@ test('F9 and F10 walk the tools and wrap, F10 opens no menu bar; 1 returns to Ob
   await expect.poll(() => hook<string>('tool')).toBe('select');
   // The info line's start field: typing a digit there changes no tool.
   const a = await rect('clp_a');
-  await page.mouse.click(...Object.values(await at(a.x + 30, a.y + a.height / 2)) as [number, number]);
+  await page.mouse.click(...Object.values(await at(a.x + a.width / 2, a.y + a.height / 3)) as [number, number]);
   await page.getByTestId('info-start').click();
   const input = page.getByTestId('info-start-input');
   await expect(input).toBeFocused();
