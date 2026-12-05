@@ -34,6 +34,7 @@
 #include <string>
 #include <vector>
 
+#include "siann/graph/automation.hpp"
 #include "siann/host/buffer.hpp"
 
 namespace siann::graph {
@@ -86,6 +87,19 @@ public:
         (void)generation;
         (void)position;
     }
+
+    // m6a-write-passes. Audio thread: the value a parameter holds (what
+    // setParameter last set, before any ramp), for a write pass to capture;
+    // false for a parameter the node does not have.
+    virtual bool parameterValue(std::uint32_t paramId, double& value) const noexcept {
+        (void)paramId;
+        (void)value;
+        return false;
+    }
+    // Audio thread, between blocks: swaps the node's lane curves with `lanes`
+    // (vectors change hands, nothing allocates or is freed), which then holds
+    // the old ones for the control side to free. A node without lanes ignores it.
+    virtual void swapLanes(FaderLanes& lanes) noexcept { (void)lanes; }
 };
 
 class GraphError : public std::runtime_error {
@@ -235,6 +249,13 @@ public:
 
     // Audio thread, between blocks. Ignored for an unknown node.
     void setParameter(NodeId node, std::uint32_t paramId, double value, int rampFrames) noexcept;
+    // m6a-write-passes. Audio thread: Node::parameterValue of a slot (false for
+    // an unknown slot), Node::swapLanes of a slot (ignored for an unknown one),
+    // and a node's compiled arrival latency (ProcessContext::arrivalLatency; 0
+    // for an unknown slot).
+    bool parameterValue(NodeId node, std::uint32_t paramId, double& value) const noexcept;
+    void swapLanes(NodeId node, FaderLanes& lanes) noexcept;
+    std::int64_t arrivalLatency(NodeId node) const noexcept;
     // Audio thread, between blocks: tells every node about a locate.
     void locate(std::uint64_t generation, std::int64_t position) noexcept;
     std::size_t nodeCount() const noexcept;

@@ -136,13 +136,13 @@ void TrackFaderNode::retarget(int rampFrames) noexcept {
         left = gain * leftSide;
         right = gain * rightSide;
     }
-    if (automated_) {
-        // Lane mode ramps the parameters themselves; a parameter a lane reads
-        // is kept here and not heard.
-        staticGain_.set(static_cast<double>(gainFromMilliDb(gainMilliDb_)), rampFrames);
-        staticPan_.set(static_cast<double>(pan_), rampFrames);
-        audible_.set(audible ? 1.0 : 0.0, rampFrames);
-    }
+    // Lane mode ramps the parameters themselves; a parameter a lane reads is
+    // kept here and not heard. Kept current outside lane mode too (landed at
+    // once), so a lane swapped in (m6a-write-passes) starts from them.
+    const int laneRamp = automated_ ? rampFrames : 0;
+    staticGain_.set(static_cast<double>(gainFromMilliDb(gainMilliDb_)), laneRamp);
+    staticPan_.set(static_cast<double>(pan_), laneRamp);
+    audible_.set(audible ? 1.0 : 0.0, laneRamp);
     leftTarget_ = left;
     rightTarget_ = right;
     if (rampFrames <= 0) {
@@ -173,11 +173,77 @@ void TrackFaderNode::setParameter(std::uint32_t paramId, double value, int rampF
         case kMute:
             mute_ = value != 0.0;
             break;
+        case kGainOverride:
+            gainOverride_ = std::clamp(std::round(value), kOverrideOff, kOverrideTrim);
+            return;
+        case kPanOverride:
+            panOverride_ = std::clamp(std::round(value), kOverrideOff, kOverrideTrim);
+            return;
         default:
             return;
     }
     retarget(rampFrames);
 }
+
+bool TrackFaderNode::parameterValue(std::uint32_t paramId, double& value) const noexcept {
+    switch (paramId) {
+        case kGainMilliDb:
+            value = static_cast<double>(gainMilliDb_);
+            return true;
+        case kPan:
+            value = static_cast<double>(pan_);
+            return true;
+        case kMute:
+            value = mute_ ? 1.0 : 0.0;
+            return true;
+        case kGainOverride:
+            value = gainOverride_;
+            return true;
+        case kPanOverride:
+            value = panOverride_;
+            return true;
+        default:
+            return false;
+    }
+}
+
+void TrackFaderNode::updateAutomated() noexcept {
+    const bool was = automated_;
+    automated_ = !lanes_.gain.empty() || !lanes_.pan.empty();
+    if (was && !automated_) {
+        // Back to the static fader: its ramp did not run in lane mode.
+        left_ = leftTarget_;
+        right_ = rightTarget_;
+        remaining_ = 0;
+    } else if (!was && automated_) {
+        lawPan_ = static_cast<double>(pan_);
+        panLaw(inputChannels_, lawPan_, lawLeft_, lawRight_);
+    }
+}
+
+void TrackFaderNode::swapLanes(FaderLanes& lanes) noexcept {
+    lanes_.gain.swap(lanes.gain);
+    lanes_.pan.swap(lanes.pan);
+    gainCursor_ = 0;
+    panCursor_ = 0;
+    updateAutomated();
+}
+
+namespace {
+
+// A trimmed gain (m6a-write-passes): the lane's amplitude plus a difference in
+// milli-dB, clamped to the gain range; minus infinity in either is silence.
+double trimmedAmplitude(double laneAmplitude, std::int32_t differenceMilliDb) noexcept {
+    if (laneAmplitude <= 0.0 || differenceMilliDb == INT32_MIN) {
+        return 0.0;
+    }
+    const double milliDb = std::clamp(20'000.0 * std::log10(laneAmplitude) + static_cast<double>(differenceMilliDb),
+                                      static_cast<double>(TrackFaderNode::kMinGainMilliDb),
+                                      static_cast<double>(TrackFaderNode::kMaxGainMilliDb));
+    return amplitudeFromMilliDb(milliDb);
+}
+
+}  // namespace
 
 void TrackFaderNode::processLanes(const ProcessContext& context, std::span<const AudioBufferView> inputs,
                                   const AudioBufferView& output) noexcept {
@@ -191,9 +257,19 @@ void TrackFaderNode::processLanes(const ProcessContext& context, std::span<const
         const double heldGain = staticGain_.next();
         const double heldPan = staticPan_.next();
         const auto heard = static_cast<float>(audible_.next());
-        const float gain =
-            lanes_.gain.empty() ? static_cast<float>(heldGain) : static_cast<float>(lanes_.gain.valueAt(t, gainCursor_));
-        const double pan = lanes_.pan.empty() ? heldPan : lanes_.pan.valueAt(t, panCursor_);
+        // A pass override (m6a-write-passes) puts the parameter in place of
+        // the lane (absolute) or on top of it (trim).
+        float gain = static_cast<float>(heldGain);
+        if (!lanes_.gain.empty() && gainOverride_ != kOverrideAbsolute) {
+            const double lane = lanes_.gain.valueAt(t, gainCursor_);
+            gain = static_cast<float>(gainOverride_ == kOverrideTrim ? trimmedAmplitude(lane, gainMilliDb_) : lane);
+        }
+        double pan = heldPan;
+        if (!lanes_.pan.empty() && panOverride_ != kOverrideAbsolute) {
+            const double lane = lanes_.pan.valueAt(t, panCursor_);
+            pan = panOverride_ == kOverrideTrim ? std::clamp(lane + static_cast<double>(pan_), -10'000.0, 10'000.0)
+                                                : lane;
+        }
         if (pan != lawPan_) {
             lawPan_ = pan;
             panLaw(inputChannels_, pan, lawLeft_, lawRight_);
@@ -240,9 +316,11 @@ SendNode::SendNode(int inputChannels, std::int32_t levelMilliDb, bool enabled, b
 
 void SendNode::retarget(int rampFrames) noexcept {
     const bool audible = enabled_ && !sourceMute_ && !soloSilenced_;
-    if (!levelLane_.empty()) {
-        audible_.set(audible ? 1.0 : 0.0, rampFrames);
-    }
+    // Lane mode's own ramps, landed at once outside it (m6a-write-passes: a
+    // lane swapped in starts from them).
+    const int laneRamp = levelLane_.empty() ? 0 : rampFrames;
+    audible_.set(audible ? 1.0 : 0.0, laneRamp);
+    staticLevel_.set(static_cast<double>(gainFromMilliDb(levelMilliDb_)), laneRamp);
     const float target = audible ? gainFromMilliDb(levelMilliDb_) : 0.0f;
     target_ = target;
     if (rampFrames <= 0) {
@@ -271,10 +349,42 @@ void SendNode::setParameter(std::uint32_t paramId, double value, int rampFrames)
         case kSourceMute:
             sourceMute_ = value != 0.0;
             break;
+        case kLevelOverride:
+            levelOverride_ = std::clamp(std::round(value), kOverrideOff, kOverrideTrim);
+            return;
         default:
             return;
     }
     retarget(rampFrames);
+}
+
+bool SendNode::parameterValue(std::uint32_t paramId, double& value) const noexcept {
+    switch (paramId) {
+        case kLevelMilliDb:
+            value = static_cast<double>(levelMilliDb_);
+            return true;
+        case kEnabled:
+            value = enabled_ ? 1.0 : 0.0;
+            return true;
+        case kSourceMute:
+            value = sourceMute_ ? 1.0 : 0.0;
+            return true;
+        case kLevelOverride:
+            value = levelOverride_;
+            return true;
+        default:
+            return false;
+    }
+}
+
+void SendNode::swapLanes(FaderLanes& lanes) noexcept {
+    const bool was = !levelLane_.empty();
+    levelLane_.swap(lanes.gain);
+    levelCursor_ = 0;
+    if (was && levelLane_.empty()) {
+        gain_ = target_;  // the static ramp did not run in lane mode
+        remaining_ = 0;
+    }
 }
 
 void SendNode::process(const ProcessContext& context, std::span<const AudioBufferView> inputs,
@@ -287,7 +397,15 @@ void SendNode::process(const ProcessContext& context, std::span<const AudioBuffe
         const std::int64_t origin = context.blockStart - context.arrivalLatency;
         for (int i = 0; i < context.frames; ++i) {
             const auto heard = static_cast<float>(audible_.next());
-            const auto level = static_cast<float>(levelLane_.valueAt(origin + i, levelCursor_));
+            const double held = staticLevel_.next();
+            // A pass override (m6a-write-passes): the level parameter in place
+            // of the lane (absolute) or on top of it (trim).
+            double value = held;
+            if (levelOverride_ != kOverrideAbsolute) {
+                const double lane = levelLane_.valueAt(origin + i, levelCursor_);
+                value = levelOverride_ == kOverrideTrim ? trimmedAmplitude(lane, levelMilliDb_) : lane;
+            }
+            const auto level = static_cast<float>(value);
             output.channel(0)[i] = l[i] * (level * heard);
             output.channel(1)[i] = r[i] * (level * heard);
         }

@@ -503,6 +503,24 @@ void PreparedGraph::setParameter(NodeId node, std::uint32_t paramId, double valu
     }
 }
 
+bool PreparedGraph::parameterValue(NodeId node, std::uint32_t paramId, double& value) const noexcept {
+    return node < impl_->nodes.size() && impl_->nodes[node].node->parameterValue(paramId, value);
+}
+
+void PreparedGraph::swapLanes(NodeId node, FaderLanes& lanes) noexcept {
+    if (node < impl_->nodes.size()) {
+        impl_->nodes[node].node->swapLanes(lanes);
+    }
+}
+
+std::int64_t PreparedGraph::arrivalLatency(NodeId node) const noexcept {
+    if (node >= impl_->nodes.size()) {
+        return 0;
+    }
+    const auto& state = impl_->nodes[node];
+    return state.outputLatency - state.compiledLatency;
+}
+
 void PreparedGraph::locate(std::uint64_t generation, std::int64_t position) noexcept {
     for (auto& state : impl_->nodes) {
         state.node->onLocate(generation, position);

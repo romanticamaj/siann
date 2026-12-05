@@ -54,13 +54,6 @@ struct ParamRamp {
     }
 };
 
-// The lanes a fader reads (m6a-lanes): gain in the gain domain, pan in the
-// linear domain. An empty curve reads nothing.
-struct FaderLanes {
-    AutomationCurve gain;
-    AutomationCurve pan;
-};
-
 // A clip's fades (m5b-engine-clip-fades), in frames; a length of 0 is no fade.
 enum class FadeCurve : std::uint8_t { linear, equal_power };
 
@@ -113,6 +106,18 @@ public:
     static constexpr std::uint32_t kGainMilliDb = 1;  // INT32_MIN is minus infinity
     static constexpr std::uint32_t kPan = 2;          // [-10000, 10000]
     static constexpr std::uint32_t kMute = 3;         // 0 or 1: the track's own mute
+    // m6a-write-passes (spec, "Automation", Write modes, item 5): a write
+    // pass's override of the gain or the pan. Off, the parameter follows its
+    // lane as m6a-lanes reads it; absolute, the parameter's value is heard in
+    // place of the lane's; trim, the lane's value plus the parameter's value (a
+    // difference in the target's unit) is heard, clamped to the range, per
+    // sample at the audio's timeline position, and a difference at or below
+    // INT32_MIN (minus infinity) silences.
+    static constexpr std::uint32_t kGainOverride = 4;
+    static constexpr std::uint32_t kPanOverride = 5;
+    static constexpr double kOverrideOff = 0.0;
+    static constexpr double kOverrideAbsolute = 1.0;
+    static constexpr double kOverrideTrim = 2.0;
     // The gain range of the track entity (model::Gain). setParameter clamps a
     // gain into it, keeping INT32_MIN (or below) as minus infinity, and clamps
     // a pan into [-10000, 10000]; a NaN changes nothing.
@@ -133,6 +138,8 @@ public:
     void process(const ProcessContext& context, std::span<const AudioBufferView> inputs,
                  const AudioBufferView& output) noexcept override;
     void setParameter(std::uint32_t paramId, double value, int rampFrames) noexcept override;
+    bool parameterValue(std::uint32_t paramId, double& value) const noexcept override;
+    void swapLanes(FaderLanes& lanes) noexcept override;
 
     // Current (ramping) per-side gains.
     float leftGain() const noexcept { return left_; }
@@ -142,6 +149,7 @@ private:
     void retarget(int rampFrames) noexcept;
     void processLanes(const ProcessContext& context, std::span<const AudioBufferView> inputs,
                       const AudioBufferView& output) noexcept;
+    void updateAutomated() noexcept;
 
     int inputChannels_;
     std::int32_t gainMilliDb_;
@@ -166,6 +174,9 @@ private:
     double lawPan_ = 0.0;   // the pan the cached law sides were computed for
     float lawLeft_ = 0.0f;
     float lawRight_ = 0.0f;
+    // m6a-write-passes: kOverrideOff, kOverrideAbsolute or kOverrideTrim.
+    double gainOverride_ = kOverrideOff;
+    double panOverride_ = kOverrideOff;
 };
 
 // A send (m5b-engine-buses-sends): scales its source by the send level, ramped
@@ -179,6 +190,11 @@ public:
     static constexpr std::uint32_t kLevelMilliDb = 1;  // INT32_MIN is minus infinity
     static constexpr std::uint32_t kEnabled = 2;       // 0 or 1
     static constexpr std::uint32_t kSourceMute = 3;    // 0 or 1: the source track's mute
+    // m6a-write-passes: the level's pass override, as TrackFaderNode's.
+    static constexpr std::uint32_t kLevelOverride = 4;
+    static constexpr double kOverrideOff = 0.0;
+    static constexpr double kOverrideAbsolute = 1.0;
+    static constexpr double kOverrideTrim = 2.0;
     // The level range of the send entity (the track gain's, model::Gain).
     static constexpr std::int32_t kMinLevelMilliDb = -144'000;
     static constexpr std::int32_t kMaxLevelMilliDb = 24'000;
@@ -192,6 +208,9 @@ public:
     void process(const ProcessContext& context, std::span<const AudioBufferView> inputs,
                  const AudioBufferView& output) noexcept override;
     void setParameter(std::uint32_t paramId, double value, int rampFrames) noexcept override;
+    bool parameterValue(std::uint32_t paramId, double& value) const noexcept override;
+    // A send's lane is `lanes.gain`; `lanes.pan` is left alone.
+    void swapLanes(FaderLanes& lanes) noexcept override;
 
     // The current (ramping) gain.
     float gain() const noexcept { return gain_; }
@@ -211,6 +230,8 @@ private:
     AutomationCurve levelLane_;
     std::size_t levelCursor_ = 0;
     ParamRamp audible_;  // lane mode: 1 while enabled, not muted and not solo-silenced
+    ParamRamp staticLevel_;  // lane mode: the level parameter (linear), heard under an absolute override
+    double levelOverride_ = kOverrideOff;
 };
 
 // A summing bus with a fixed gain.
