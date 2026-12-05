@@ -494,6 +494,15 @@ Continuous gestures (fader drags, knob turns, Touch/Latch automation) use the
 parameter channel for every intermediate value. The command layer records only the
 gesture boundaries (see "Gestures").
 
+Automation lanes (m6a-lanes) take the structural channel: their segments live in
+the `PreparedGraph`, so a lane revision (add, remove, points, read) recompiles and
+publishes, and ducks the output over `fadeFrames` like a clip edit (the M2 interim
+rule); the disk streams are reused through their stream keys. A publish that
+ducks nothing when only lane tables differ is a follow-up that m6a-write-passes
+needs for a pass committed while playing. On the parameter channel, a value for a
+parameter a lane reads is kept by the node and not heard ("Automation", Lanes and
+evaluation).
+
 ### Threads and waiting rules
 
 | Thread | Does | May block on |
@@ -1136,6 +1145,14 @@ PDC determines graph structure, so it is part of compilation, not a post-pass.
   input through.
 - A global compensation limit (configurable) bounds delay line memory. Paths above
   the limit are flagged to the user and agents; they are not silently misaligned.
+- Automation behind latency (m6a-lanes): a node evaluates its lanes at the
+  timeline position of the audio it is processing, `blockStart + i -
+  arrivalLatency(node)` for frame `i` of the block, where the arrival latency
+  is the node's compiled one (the largest output latency of its inputs,
+  recomputed by `recompile()`). So an automation point lands on the same audio
+  sample whatever the plugin delay compensation in front of the node is.
+  `ProcessContext` carries the node's arrival latency (`arrivalLatency`), set
+  per node by `PreparedGraph::process`.
 - Tests: a built-in `FakeLatency` node with settable and changeable latency; null
   tests across direct, send, aux and sidechain paths. Because a bus may output to
   another bus (m5b-engine-buses-sends), alignment happens at each bus input of a
@@ -1155,14 +1172,52 @@ PDC determines graph structure, so it is part of compilation, not a post-pass.
 
 The documented precision is shown to users and agents.
 
+The built-in targets (track and bus gain and pan, send level, master gain) are
+what m6a-lanes delivers, sample-accurate. Plugin parameter values are not
+document data (only the state blob is), so a lane on a plugin parameter is
+m6a-precision's: it adds the `plugin_slot:<id>` target kind (`param` the
+instance's parameter id string, values in the normalized domain), its per-block
+or sample-offset evaluation and the measured precision of the table above.
+Until then such a target is rejected (`invalid_lane_target`).
+
 ### Lanes and evaluation
 
-- Lanes store breakpoints in the document. The compiler converts them into segments
-  for the audio thread.
+- Lanes store breakpoints in the document: the `automation_lane` entity of
+  "siann-model" (schema, commands, limits). The compiler converts them into
+  segments for the audio thread.
 - Interpolation domains: gain in dB, pan linear, plugin parameters in the plugin's
   normalized domain.
 - Evaluation: built-in targets per sample; hosted plugins per block or per
   sub-block.
+- Segments (m6a-lanes; decided by Fable, delegated by the maintainer,
+  2026-12-05). The compiler turns each pair of consecutive points
+  `(p0, v0), (p1, v1)` of a lane into a segment; a lane with one point is a
+  constant. For a frame `t` in `(p0, p1]` the value is
+  `v0 + (v1 - v0) * (t - p0) / (p1 - p0)` in double, computed from `t` alone
+  (a cursor may cache which segment `t` is in, but the value is never
+  accumulated), so the result does not depend on the block size, a locate or a
+  cycle wrap. The first changed sample of a segment is `p0 + 1` and it reaches
+  `v1` exactly at `p1`. Before the first point the lane holds the first value
+  and after the last point the last value. A lane with no points or with `read`
+  false evaluates nothing: the entity's static value applies, bit for bit as
+  without a lane.
+- Gain and send level interpolate in dB and convert per sample with
+  `10^(mdB / 20000)`; a segment with an end at minus infinity interpolates
+  linearly in amplitude between the two ends' linear gains, so it is exactly 0
+  at that end (and 0 throughout when both ends are). Pan interpolates linearly
+  in pan units and goes through the fader's pan law per sample (constant power
+  for a mono input, balance for a stereo one). Mute and solo-silence still
+  silence the channel under a reading lane.
+- One function evaluates this for the offline and the realtime graph: the lanes
+  are compiled into the same `TrackFaderNode` and `SendNode` the two graphs
+  share (`flattenAutomation`, keyed by target ref, used by `compileDocument`,
+  `wireMix` and the playback engine), so the two renders are equal.
+- While a lane reads a parameter, the lane's value is what is heard for it: a
+  committed static value, or a gesture value sent on the parameter channel for
+  that parameter, is kept by the node and not heard; the other parameters of
+  the node (pan without a lane, mute) still follow the parameter channel. The
+  touch override (a held gesture wins over the lane) arrives with
+  m6a-write-passes.
 
 ### Write modes
 
@@ -1702,6 +1757,7 @@ SessionDocument
  |- locators (singleton entity; punch reuses it in M5b, m5b-engine-punch-count-in)
  |- master (singleton entity, M5b; present only while its gain is not 0 dB)
  |- markers (table of marker entities, M5b; omitted while empty)
+ |- automationLanes (table of automation_lane entities, M6a; omitted while empty)
  `- media: MediaPool (MediaSource by MediaId, content hash)
 
 Track
@@ -1711,8 +1767,8 @@ Track
  |- playlists (active + alternates / comp lanes)
  |- inserts: PluginSlot[]; sends: Send[]
  |- input, output: RouteTarget
- |- fader: gain, pan (PanLaw), mute, solo, solo-safe, phase, trim
- `- automation: AutomationLane[]
+ `- fader: gain, pan (PanLaw), mute, solo, solo-safe, phase, trim
+    (its automation lanes are automation_lane entities that name it, below)
 
 Clip            id, source MediaId, position (Position), sourceStart, length,
                 gain, fades
@@ -1722,7 +1778,8 @@ Bus             id, name, fader (gain, pan, mute, solo), inserts, output (a bus
                 or the master)
 Send            id, source track, target bus, level, pre/post, enabled (send pan
                 is not in M5b)
-AutomationLane  target ParamRef, points, mode
+AutomationLane  id, target {ref, param}, read, points [{position, value}]
+                (M6a; write modes are state of a pass, not of the lane)
 ```
 
 Rules:
@@ -2020,6 +2077,56 @@ Rules:
   v2 or v3 document that carries `markers` is rejected (`unknown_field`). The
   engine always writes v4, and a v1, v2 or v3 bundle is rewritten as v4 at its
   next checkpoint while its journal records stay as written.
+- M6a `automation_lane` (m6a-lanes; decided by Fable, delegated by the
+  maintainer, 2026-12-05): a lane is a document entity of its own,
+  `{schema: "siann.entity.automation_lane.v1", id, target: {ref, param}, read?,
+  points: [{position, value}]}`, ref `automation_lane:<id>`, with its own Merkle
+  leaf. `target.ref` is `track:<id>`, `bus:<id>`, `send:<id>` or
+  `master:master`; `param` is `gain` or `pan` on a track or a bus, `gain` on the
+  master and `level` on a send (the gesture targets of "Gestures"); any other
+  pair is `invalid_lane_target`, and a ref naming no entity is `unknown_target`
+  (the master always exists as a target, entity or not). `position` is
+  audio-domain frames as a decimal string, `0 <= position <=
+  kMaxPositionMagnitude`, strictly increasing within a lane; `value` is an
+  integer in the target's own unit: milli-dB in the Gain range with `INT32_MIN`
+  for minus infinity for `gain` and `level`, `-10000..10000` for `pan`, so no
+  non-integer number enters the hash (`invalid_lane_points` otherwise). At most
+  65,536 points per lane (`too_many_points`); a lane may have none. `read` is
+  true by default and omitted from the JSON while true. At most one lane per
+  target (`lane_target_taken`, reported on the later lane in id order). The
+  `automationLanes` table is sorted by id and omitted from the JSON while empty,
+  so a document without lanes keeps its hash. Why entities and not
+  `Track.automation`: a point edit must not stale every plan that declares
+  `track:<id>` (the reason the markers and the master are entities), and buses,
+  sends and the master carry lanes too. Why `read` and not a mode: Write, Touch,
+  Latch and Trim are state of a pass (m6a-write-passes), not of the lane.
+  Commands, each one revision declaring exactly `{automation_lane:<id>}`,
+  undoable, usable as a plan step with a preview and listed by `command.list`:
+  `automation.add_lane {laneId, target: {ref, param}, points?, read?}`
+  (`already_exists` on a used id, `not_found` for a target entity that does not
+  exist, `lane_target_taken`, `too_many_points`; an omitted `points` is none),
+  `automation.remove_lane {laneId}`, `automation.set_points {laneId, points}`
+  (replaces the whole list) and `automation.set_read {laneId, read}`; an unknown
+  lane is `not_found`, a missing, mistyped or extra field `invalid_params`, and
+  a point out of range or out of order `invalid_lane_points`. `track.remove`,
+  `bus.remove` and `send.remove` (and the removes that cascade to sends:
+  `track.remove` and `bus.remove` remove their sends) declare and remove the
+  lanes on what they remove as cascades (`automation_lane` in their
+  `command.list` cascades). `engine.capabilities` lists
+  `features.automationLanes: true`. No protocol method is added: the commands go
+  through `command.execute` and plans, and the MCP adapter reaches them through
+  its execute tool. Out of scope here: a `plugin_slot:<id>` target (rejected as
+  `invalid_lane_target` until m6a-precision adds it, with `param` the instance's
+  parameter id string and values in the normalized domain), write passes and
+  the touch override of a reading lane (m6a-write-passes), the track-level
+  R/W state and every UI (m6a-ui-automation), and lane methods beyond the
+  commands.
+- The document format is `siann.session_document.v5` from m6a-lanes: v5 may hold
+  `automationLanes`. v1 to v4 are read through migrations that add nothing
+  (every entity and document hash is kept); a v1 to v4 document that carries
+  `automationLanes` is rejected (`unknown_field`). The engine always writes v5,
+  and an earlier bundle is rewritten as v5 at its next checkpoint while its
+  journal records stay as written.
 
 ### siann-command (pure C++) — the core of SIANN
 
@@ -2054,6 +2161,11 @@ Rules:
   documents; the actual changed IDs must be a subset of the declared ones, otherwise
   the command fails and nothing is published. The journal records the actual diff.
 - VCA and group effects on derived values (effective gain) are not "touched" entities.
+- Automation commands (m6a-lanes): `automation.add_lane`, `automation.remove_lane`,
+  `automation.set_points` and `automation.set_read`, each one revision declaring
+  exactly `{automation_lane:<id>}`; their parameters, codes and cascades are in
+  "siann-model" (M6a `automation_lane`). `automation.write_pass` arrives with
+  m6a-write-passes.
 
 Jobs v0 (m3-mcp). The first job is the offline render behind the protocol's
 `render.start` and the MCP `render` tool:
@@ -3975,12 +4087,12 @@ MySong.siann/                    a directory
   `session_locked` too. A reused pid keeps a stale lock alive until that process
   ends; the user removes the file by hand then.
 - Atomic writes everywhere (temp + rename). Version field and migration functions
-  for every format change. The checkpoint's document is `siann.session_document.v4`
-  since m5b-engine-markers (v2 from m5-ui-engine-loop-click, v3 from
-  m5b-engine-buses-sends); a v1, v2 or v3 checkpoint and journal records of those
-  versions are read through the migrations of "siann-model", the checkpoint is
-  rewritten as v4 at the next checkpoint, and the journal records stay as
-  written.
+  for every format change. The checkpoint's document is `siann.session_document.v5`
+  since m6a-lanes (v2 from m5-ui-engine-loop-click, v3 from
+  m5b-engine-buses-sends, v4 from m5b-engine-markers); a v1 to v4 checkpoint and
+  journal records of those versions are read through the migrations of
+  "siann-model", the checkpoint is rewritten as v5 at the next checkpoint, and
+  the journal records stay as written.
 - The checkpoint may carry `transport: {cycle: <bool>, punch: {in: <bool>, out:
   <bool>}}` (each absent means false; the schema stays `siann.checkpoint.v1`, whose
   reader ignores it in older builds). It is written with every checkpoint write,

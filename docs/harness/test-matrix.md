@@ -784,6 +784,34 @@ executable list was fixed to skip a generated header carrying the x bit;
 heap, 400 ms cold start (from the supervisor's ready line, after fix round 1
 moved the start there from the client's first connection), all within 5.6.
 
+### M6a Automation (landed features)
+
+| Feature | N | R | D | B | Platforms | Gaps |
+|---|---|---|---|---|---|---|
+| m6a-lanes | Y (`automation_lane_test`, `document_test`, `commands_test`, `plan_test`, `graph_test` `[automation]`, `offline_test` `[automation]`, `automation_playback_test`, `cycle_test` `[automation]`, `automation_session_test`, `buses_methods_test`, `capabilities_test`, `mcp_adapter_test`) | Y (the `[automation][rt]` allocation cases under RTSan) | Y (playback and graph link into the desktop engine) | Y (`protocol-parity`; app unit `capabilities`) | 3 | - (no UI: lanes are drawn by `m6a-ui-automation`; tour states changed: none) |
+
+Per acceptance item (`m6a-lanes`), the one item "Breakpoint lanes compile to
+preevaluated segments; built-in targets are sample-accurate; interpolation
+domains as specified; offline and realtime renders agree": the document and
+commands by `automation_lane_test` (round trip, hash of a document without lanes
+unchanged, v5 written and v1 to v4 read, `automationLanes` in a v4 document
+`unknown_field`, every validation code) and `commands_test` /
+`plan_test` (one revision declaring `automation_lane:<id>`, undo and redo,
+the cascades of `track.remove`, `bus.remove` and `send.remove`, plan steps);
+the segments by `graph_test` "compileSegments ..." and the evaluation, sample
+accurate against the closed form, by `graph_test` `[automation]` (gain, pan,
+send level, minus infinity in amplitude, hold before and after, read false,
+mute and solo, block sizes 1 to 4096 and a mid-segment start bit-identical, a
+node behind `FakeLatencyNode(64)`, setParameter not heard); the renders by
+`offline_test` `[automation]` (every target against the closed form, a latent
+insert, a document without lanes unchanged) and `automation_playback_test`
+(realtime equals `renderOffline` after the fade-in, after a locate into a
+segment, a cycle across segments, a `automation.set_points` revision while
+playing, no allocation on the audio thread); save, reopen and replay by
+`automation_session_test`; the protocol by `capabilities_test`,
+`buses_methods_test` (cascades), `mcp_adapter_test` (execute) and
+`protocol-parity`.
+
 ### M5b (not landed), M6a, M6b, M6c, M7 (not started)
 
 No code, so no tests. What matters now is whether each acceptance item says how
