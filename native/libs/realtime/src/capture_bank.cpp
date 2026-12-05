@@ -27,6 +27,9 @@ void CaptureBank::arm(std::size_t slot, int port, int channels) noexcept {
     if (slot >= slots_.size() || port < 0 || channels < 1 || channels > kMaxChannels) {
         return;
     }
+    for (std::atomic<float>& held : slots_[slot]->held) {
+        held.store(0.0f, std::memory_order_relaxed);  // no peak of an earlier arming
+    }
     slots_[slot]->map.store(pack(port, channels), std::memory_order_release);
 }
 
@@ -57,6 +60,19 @@ InputMeterReading CaptureBank::meter(std::size_t slot) const noexcept {
     for (int c = 0; c < kMaxChannels; ++c) {
         out.peak[static_cast<std::size_t>(c)] = s.peak[static_cast<std::size_t>(c)].load(std::memory_order_relaxed);
         out.rms[static_cast<std::size_t>(c)] = s.rms[static_cast<std::size_t>(c)].load(std::memory_order_relaxed);
+    }
+    return out;
+}
+
+InputMeterReading CaptureBank::takeMeter(std::size_t slot) noexcept {
+    InputMeterReading out = meter(slot);
+    if (slot >= slots_.size()) {
+        return out;
+    }
+    Slot& s = *slots_[slot];
+    for (int c = 0; c < kMaxChannels; ++c) {
+        const auto k = static_cast<std::size_t>(c);
+        out.peak[k] = std::max(out.peak[k], s.held[k].exchange(0.0f, std::memory_order_relaxed));
     }
     return out;
 }
@@ -96,6 +112,10 @@ void CaptureBank::process(const host::AudioBufferView& input, std::int64_t timel
             }
             const float rms = view.frames > 0 ? static_cast<float>(std::sqrt(sum / view.frames)) : 0.0f;
             slot.peak[static_cast<std::size_t>(c)].store(peak, std::memory_order_relaxed);
+            std::atomic<float>& held = slot.held[static_cast<std::size_t>(c)];
+            float was = held.load(std::memory_order_relaxed);
+            while (peak > was && !held.compare_exchange_weak(was, peak, std::memory_order_relaxed)) {
+            }
             slot.rms[static_cast<std::size_t>(c)].store(rms, std::memory_order_relaxed);
         }
         slot.meterChannels.store(channels, std::memory_order_relaxed);

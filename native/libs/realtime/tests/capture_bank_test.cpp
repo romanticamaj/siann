@@ -241,6 +241,41 @@ TEST_CASE("Armed slots are metered while the transport is stopped and while it p
     driver.stop();
 }
 
+TEST_CASE("takeMeter holds the loudest peak since the last take, so a short transient is never lost", "[record][bank][meters]") {
+    GraphDriver driver(withBank(1));
+    CaptureBank& bank = *driver.captureBank();
+    driver.publish(silentGraph());
+    host::ManualAudioDevice device;
+    // Quiet, but for one loud block (the second): a click between two reads.
+    device.setInputGenerator([](int, std::int64_t frame) { return frame >= kBlock && frame < 2 * kBlock ? 0.8f : 0.1f; });
+    driver.start(device, config());
+
+    bank.arm(0, 0, 1);
+    const auto before = rt::allocationViolations();
+    device.pump(4);
+    CHECK(rt::allocationViolations() == before);
+    // meter() has only the newest block; takeMeter() still has the click.
+    CHECK(bank.meter(0).peak[0] == 0.1f);
+    const realtime::InputMeterReading taken = bank.takeMeter(0);
+    CHECK(taken.blocks == 4);
+    CHECK(taken.peak[0] == 0.8f);
+    CHECK(std::abs(taken.rms[0] - 0.1f) < 1e-6f);  // the newest block's
+    // Taken: the next read starts again, at least the newest block's peak.
+    CHECK(bank.takeMeter(0).peak[0] == 0.1f);
+    device.pump(1);
+    CHECK(bank.takeMeter(0).peak[0] == 0.1f);
+
+    // A new arming does not carry the old arming's peak.
+    device.setInputGenerator([](int, std::int64_t) { return 0.9f; });
+    device.pump(1);
+    bank.disarm(0);
+    bank.arm(0, 0, 1);
+    device.setInputGenerator([](int, std::int64_t) { return 0.2f; });
+    device.pump(1);
+    CHECK(bank.takeMeter(0).peak[0] == 0.2f);
+    driver.stop();
+}
+
 TEST_CASE("The cycle wrap is suspended while capture is active", "[record][bank][cycle]") {
     GraphDriver driver(withBank(1));
     driver.publish(silentGraph());

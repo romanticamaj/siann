@@ -202,9 +202,10 @@ public:
     protocol::RecoverResult recoverTake(const std::string& takeId, bool accept,
                                         const std::optional<std::string>& trackId, std::string actor,
                                         std::string time) override;
-    // The newest input meter of an armed track; empty when it is not armed or
-    // no block was metered yet.
-    std::optional<graph::MeterReading> inputMeter(const std::string& trackId) const;
+    // The input meter of an armed track for the next meter frame, its peak the
+    // loudest since the previous call (CaptureBank::takeMeter); empty when it
+    // is not armed or no block was metered yet.
+    std::optional<graph::MeterReading> inputMeter(const std::string& trackId);
 
     // protocol::PluginPort, on the command thread.
     protocol::PluginInstantiateResult instantiate(const protocol::PluginInstantiateRequest& request) override;

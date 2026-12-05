@@ -34,8 +34,9 @@
 
 namespace siann::realtime {
 
-// The newest input meter of a slot: the last metered block's peak and RMS per
-// channel, and how many blocks were metered since the bank was built.
+// An input meter of a slot: the peak and RMS per channel (meter(): the last
+// metered block's; takeMeter(): the peak is the loudest since the previous
+// takeMeter), and how many blocks were metered since the bank was built.
 struct InputMeterReading {
     int channels = 0;
     std::array<float, 2> peak{};
@@ -66,6 +67,12 @@ public:
     bool armed(std::size_t slot) const noexcept;
     Recorder& recorder(std::size_t slot) noexcept { return slots_[slot]->recorder; }
     InputMeterReading meter(std::size_t slot) const noexcept;
+    // The meter publisher's read, once per frame: meter() with each channel's
+    // peak the loudest of every block metered since the previous takeMeter of
+    // the slot (and at least the last block's). The publisher ticks slower than
+    // the device delivers blocks, so a transient shorter than a tick (a 10 ms
+    // click of the count-in) would otherwise fall between two frames.
+    InputMeterReading takeMeter(std::size_t slot) noexcept;
     // Control side, any time: the gate this slot writes `capturing` into (nullptr:
     // none). The gate must outlive the binding.
     void bindMonitorGate(std::size_t slot, graph::MonitorGate* gate) noexcept;
@@ -82,6 +89,9 @@ private:
         std::atomic<int> meterChannels{0};
         std::array<std::atomic<float>, kMaxChannels> peak{};
         std::array<std::atomic<float>, kMaxChannels> rms{};
+        // The loudest peak since the last takeMeter (the audio thread raises
+        // it, takeMeter swaps in 0).
+        std::array<std::atomic<float>, kMaxChannels> held{};
         std::atomic<std::uint64_t> blocks{0};
         std::atomic<graph::MonitorGate*> gate{nullptr};
     };
