@@ -344,7 +344,7 @@ TEST_CASE("automation.pass_ended follows the session.changed of the pass's commi
     CHECK(at(pass, "laneId").asString() == "lane_x");
     CHECK(at(pass, "mode").asString() == "touch");
     CHECK_FALSE(at(pass, "trim").asBool());
-    CHECK(at(pass, "revision").asString() == a.f.head().envelope.id);
+    CHECK(at(pass, "committed").asString() == a.f.head().envelope.id);
     CHECK(at(pass, "captured").asNumber() == 7);
     CHECK(at(pass, "thinned").asNumber() == 5);
     CHECK(pass.find("error") == nullptr);
@@ -363,7 +363,7 @@ TEST_CASE("automation.pass_ended follows the session.changed of the pass's commi
     const std::vector<Value> after = eventsOfType(a.f, watcher, "automation.pass_ended");
     REQUIRE(after.size() == 2);
     CHECK(a.f.events(watcher).size() == before + 1);  // no session.changed
-    CHECK(at(after[1], "revision").kind() == Value::Kind::null);
+    CHECK(at(after[1], "committed").kind() == Value::Kind::null);
     CHECK(at(at(after[1], "error"), "code").asString() == "too_many_points");
     CHECK(at(after[1], "trim").asBool());
 }

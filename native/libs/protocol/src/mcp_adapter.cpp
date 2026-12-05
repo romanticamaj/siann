@@ -176,6 +176,12 @@ const std::vector<McpExclusion> kNotMcp = {
     {"agent.cancel_request",
      "the user's side of an agent request (Protocol v0 item 32); the agent takes it with next_request"},
     {"agent.requests", "the user's side of an agent request (Protocol v0 item 32); the agent takes it with next_request"},
+    {"automation.arm",
+     "arming is session state of the person at the console, like a gesture (Protocol v0 item 37); an agent writes "
+     "automation through the lane commands, automation.write_pass included, in a reviewed plan"},
+    {"automation.arm_state",
+     "arming is session state of the person at the console, like a gesture (Protocol v0 item 37); an agent writes "
+     "automation through the lane commands, automation.write_pass included, in a reviewed plan"},
 };
 
 HttpResponse reply(int status, std::string body, Headers headers = {}) {

@@ -29,6 +29,7 @@
 #include "request_inbox.hpp"
 #include "siann/protocol/about.hpp"
 #include "siann/protocol/read_model.hpp"
+#include "siann/command/automation_pass.hpp"
 #include "siann/command/command.hpp"
 #include "siann/command/plan.hpp"
 #include "siann/hash/jcs.hpp"
@@ -278,10 +279,11 @@ GestureTarget requireTarget(const Value& params, std::string_view method) {
         return GestureTarget::masterGain();
     }
     if (parsed->type == model::EntityType::bus) {
-        if (param == nullptr || param->asString() != "gain") {
-            throw ProtocolError("invalid_params", std::string(method) + ": a bus target's param is gain");
+        // m6a-write-passes: a bus's pan too (bus.set_pan).
+        if (param == nullptr || (param->asString() != "gain" && param->asString() != "pan")) {
+            throw ProtocolError("invalid_params", std::string(method) + ": a bus target's param is gain or pan");
         }
-        return GestureTarget::busGain(parsed->id);
+        return param->asString() == "pan" ? GestureTarget::busPan(parsed->id) : GestureTarget::busGain(parsed->id);
     }
     if (parsed->type == model::EntityType::send) {
         if (param == nullptr || param->asString() != "level") {
@@ -404,7 +406,35 @@ const std::vector<std::string_view> kMethods = {
     "record.arm",      "transport.record", "record.recover_take",
     "session.create",  "media.import",    "meter.reset_loudness",
     "agent.request",   "agent.cancel_request", "agent.requests", "agent.next_request", "agent.answer_request",
+    "automation.arm",  "automation.arm_state",
 };
+
+// ---- automation write passes (m6a-write-passes, Protocol v0 item 37) ----------
+
+std::string_view armModeName(ArmMode mode) noexcept {
+    switch (mode) {
+        case ArmMode::write: return "write";
+        case ArmMode::touch: return "touch";
+        case ArmMode::latch: return "latch";
+        case ArmMode::off: break;
+    }
+    return "off";
+}
+
+Value automationTargetJson(const AutomationTarget& target) {
+    return Value(Object{{"ref", Value(target.ref)}, {"param", Value(target.param)}});
+}
+
+// {armed: [{target, mode, trim}, ...]}, in the port's order (by ref, then param).
+Object armedJson(const std::vector<ArmedTarget>& armed) {
+    Array list;
+    for (const ArmedTarget& entry : armed) {
+        list.push_back(Value(Object{{"target", automationTargetJson(entry.target)},
+                                    {"mode", Value(std::string(armModeName(entry.mode)))},
+                                    {"trim", Value(entry.trim)}}));
+    }
+    return Object{{"armed", Value(std::move(list))}};
+}
 
 // PluginHost's capability flags, in the order engine.capabilities lists them.
 const std::vector<std::string_view> kPluginFlags = {
@@ -1808,11 +1838,137 @@ struct ProtocolServer::Impl {
             gestures.update(target, *value);
         }
         const GestureEnd end = closeLease(leaseKey(target), "ended");
-        return success(request.requestId,
-                       Value(Object{{"target", targetJson(target)},
-                                    {"startValue", Value(end.startValue)},
-                                    {"value", Value(end.value)},
-                                    {"revision", end.revision != nullptr ? revisionJson(*end.revision) : Value(nullptr)}}));
+        Object result{{"target", targetJson(target)},
+                      {"startValue", Value(end.startValue)},
+                      {"value", Value(end.value)},
+                      {"revision", end.revision != nullptr ? revisionJson(*end.revision) : Value(nullptr)}};
+        if (end.writing) {
+            result.emplace_back("writing", Value(true));  // m6a-write-passes: the pass commits later
+        }
+        return success(request.requestId, Value(std::move(result)));
+    }
+
+    // ---- automation write passes (Protocol v0 item 37, docs/schemas/protocol-automation-v0.md) ----
+
+    AutomationPort& requireAutomationPort() const {
+        if (options.automationPort == nullptr) {
+            throw ProtocolError("not_supported", "this engine host has no automation write passes");
+        }
+        return *options.automationPort;
+    }
+
+    // automation.arm {targets: [{ref, param}], mode, trim?}: the shape and the
+    // pairs here; the entities, the 64 limit and the state in the port.
+    std::string automationArm(const Pending& request) {
+        const std::string_view method = "automation.arm";
+        AutomationPort& automation = requireAutomationPort();
+        onlyParams(request.params, {"targets", "mode", "trim"}, method);
+        const Value* list = request.params.find("targets");
+        if (list == nullptr || list->kind() != Value::Kind::array || list->asArray().empty() ||
+            list->asArray().size() > 64) {
+            throw ProtocolError("invalid_params", "automation.arm: targets is an array of 1 to 64 {ref, param}");
+        }
+        std::vector<AutomationTarget> targets;
+        for (const Value& item : list->asArray()) {
+            if (item.kind() != Value::Kind::object) {
+                throw ProtocolError("invalid_params", "automation.arm: a target is {ref, param}");
+            }
+            onlyParams(item, {"ref", "param"}, method);
+            const Value* ref = stringMember(item, "ref");
+            const Value* param = stringMember(item, "param");
+            if (ref == nullptr || param == nullptr) {
+                throw ProtocolError("invalid_params", "automation.arm: a target is {ref, param}, two strings");
+            }
+            AutomationTarget target{ref->asString(), param->asString()};
+            if (!command::isLaneTarget(model::AutomationTarget{target.ref, target.param})) {
+                throw ProtocolError("invalid_params",
+                                    "automation.arm: a lane targets track:<id> or bus:<id> (gain, pan), send:<id> "
+                                    "(level) or master:master (gain); " + target.ref + " " + target.param + " is none");
+            }
+            targets.push_back(std::move(target));
+        }
+        const std::string& modeName = requireString(request.params, "mode", method);
+        ArmMode mode = ArmMode::off;
+        if (modeName == "write") {
+            mode = ArmMode::write;
+        } else if (modeName == "touch") {
+            mode = ArmMode::touch;
+        } else if (modeName == "latch") {
+            mode = ArmMode::latch;
+        } else if (modeName != "off") {
+            throw ProtocolError("invalid_params", "automation.arm: mode is off, write, touch or latch");
+        }
+        bool trim = false;
+        if (const Value* given = request.params.find("trim")) {
+            if (given->kind() != Value::Kind::boolean) {
+                throw ProtocolError("invalid_params", "automation.arm: trim is a boolean");
+            }
+            trim = given->asBool();
+        }
+        if (trim && (mode == ArmMode::write || mode == ArmMode::off)) {
+            throw ProtocolError("invalid_params", "automation.arm: trim arms a Touch or Latch pass");
+        }
+        try {
+            return success(request.requestId, Value(armedJson(automation.arm(targets, mode, trim, options.actor))));
+        } catch (const AutomationPortError& e) {
+            throw ProtocolError(e.code(), e.what());
+        }
+    }
+
+    std::string automationArmState(const Pending& request) {
+        AutomationPort& automation = requireAutomationPort();
+        onlyParams(request.params, {}, "automation.arm_state");
+        return success(request.requestId, Value(armedJson(automation.armState())));
+    }
+
+    // The arm state as last published (nothing before the first look).
+    std::optional<std::vector<ArmedTarget>> publishedArm_;
+
+    // Command thread, after every request and once per pump: automation.armed
+    // when the port's arm state differs from what was last published.
+    void syncArmState() {
+        if (options.automationPort == nullptr) {
+            return;
+        }
+        std::vector<ArmedTarget> now = options.automationPort->armState();
+        if (publishedArm_ && now == *publishedArm_) {
+            return;
+        }
+        const bool first = !publishedArm_.has_value();
+        publishedArm_ = std::move(now);
+        if (!first) {
+            events.publish("automation.armed", armedJson(*publishedArm_));
+        }
+    }
+
+    // Command thread, at the start and the end of every pump: the passes the
+    // engine host committed since, each after its revision's session.changed (or
+    // its proposal's event), in commit order.
+    void publishEndedPasses() {
+        if (options.automationPort == nullptr) {
+            return;
+        }
+        for (const PassEndedEvent& ended : options.automationPort->takeEndedPasses()) {
+            if (ended.revision) {
+                const command::Revision* revision = session->history().find(*ended.revision);
+                if (revision != nullptr && (revision->branch || events.position().revision != revision->envelope.id)) {
+                    publishCommit(*revision);
+                }
+            }
+            Object payload{{"target", automationTargetJson(ended.target)},
+                           {"laneId", Value(ended.laneId)},
+                           {"mode", Value(std::string(armModeName(ended.mode)))},
+                           {"trim", Value(ended.trim)},
+                           // `committed`: an event's payload never reuses the envelope's `revision`.
+                           {"committed", ended.revision ? Value(*ended.revision) : Value(nullptr)},
+                           {"captured", Value(static_cast<double>(ended.captured))},
+                           {"thinned", Value(static_cast<double>(ended.thinned))}};
+            if (ended.errorCode) {
+                payload.emplace_back("error", Value(Object{{"code", Value(*ended.errorCode)},
+                                                           {"message", Value(ended.errorMessage)}}));
+            }
+            events.publish("automation.pass_ended", std::move(payload));
+        }
     }
 
     std::string gestureCancel(const Pending& request) {
@@ -1871,6 +2027,8 @@ struct ProtocolServer::Impl {
                                       {"clipMute", Value(true)},
                                       {"markers", Value(true)},
                                       {"automationLanes", Value(true)},  // m6a-lanes
+                                      // m6a-write-passes: automation.arm, automation.arm_state.
+                                      {"automationWritePasses", Value(options.automationPort != nullptr)},
                                       {"mediaImport", Value(Object{{"formats", Value(Array{Value("wav"), Value("flac")})}})},
                                       {"planMetadata", Value(true)},
                                       {"agents", Value(options.transportPort != nullptr)},
@@ -2861,6 +3019,12 @@ struct ProtocolServer::Impl {
         if (method == "gesture.cancel") {
             return gestureCancel(request);
         }
+        if (method == "automation.arm") {
+            return automationArm(request);
+        }
+        if (method == "automation.arm_state") {
+            return automationArmState(request);
+        }
         if (method == "agent.request") {
             return agentRequest(request);
         }
@@ -2998,6 +3162,7 @@ struct ProtocolServer::Impl {
             refreshPendingTakes();
         }
         syncRecordState();
+        syncArmState();
         if (watchFlags) {
             const std::optional<TransportFlags> flagsAfter = transportFlags();
             if (flagsAfter && flagsAfter != flagsBefore) {
@@ -3140,6 +3305,9 @@ struct ProtocolServer::Impl {
     }
 
     void handle(std::vector<Pending> requests) {
+        // Passes the engine host committed since the last pump come first: no
+        // request's session.changed may overtake theirs.
+        publishEndedPasses();
         expireLeases();
         // A parked next_request keeps its agent connected (Protocol v0 item 32).
         for (const auto& [agentId, waiter] : waiters_) {
@@ -3198,8 +3366,11 @@ struct ProtocolServer::Impl {
             endConnection(connection);
         }
         // What the engine host's tick changed since: a take's start, its durable
-        // frames, an early end and its commit (m5b-engine-record).
+        // frames, an early end and its commit (m5b-engine-record); passes and
+        // the arm state (m6a-write-passes).
         syncRecordState();
+        publishEndedPasses();
+        syncArmState();
         finishImports();
         refreshMediaTable();
         // A DELETE that arrived during the pump, and the parked calls the
@@ -3233,6 +3404,7 @@ ProtocolServer::ProtocolServer(Transport& transport, session::Session& session, 
     impl_->refreshMediaTable();
     impl_->refreshPendingTakes();
     impl_->syncRecordState();  // the state the first record.changed is compared with
+    impl_->syncArmState();     // and the first automation.armed
 }
 
 ProtocolServer::~ProtocolServer() {
