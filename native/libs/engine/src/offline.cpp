@@ -180,11 +180,41 @@ std::vector<FlatBus> flattenBuses(const model::Document& document) {
     return out;
 }
 
+std::map<std::string, TargetCurves> flattenAutomation(const model::Document& document) {
+    std::map<std::string, TargetCurves> out;
+    for (const model::AutomationLane* lane : document.allAutomationLanes()) {
+        if (!lane->read || lane->points.empty()) {
+            continue;  // the static value applies, bit for bit
+        }
+        std::vector<graph::AutomationPoint> points;
+        points.reserve(lane->points.size());
+        for (const model::AutomationPoint& point : lane->points) {
+            points.push_back(graph::AutomationPoint{point.position, point.value});
+        }
+        TargetCurves& curves = out[lane->target.ref];
+        if (lane->target.param == "pan") {
+            curves.pan = graph::AutomationCurve(points, graph::AutomationDomain::linear);
+        } else {
+            curves.gain = graph::AutomationCurve(points, graph::AutomationDomain::gain);
+        }
+    }
+    return out;
+}
+
+graph::FaderLanes faderLanes(const std::map<std::string, TargetCurves>& automation, const std::string& key) {
+    const auto found = automation.find(key);
+    if (found == automation.end()) {
+        return {};
+    }
+    return graph::FaderLanes{found->second.gain, found->second.pan};
+}
+
 MixWiring wireMix(GraphBuilder& builder, const model::Document& document, NodeId master,
                   const std::vector<FlatTrack>& flat, const std::map<std::string, TrackTaps>& tracks,
                   const PluginNodeSource* plugins, const MixHooks& hooks) {
     MixWiring wiring;
     const std::vector<FlatBus> buses = flattenBuses(document);
+    const std::map<std::string, TargetCurves> automation = flattenAutomation(document);
     std::map<std::string, NodeId> sums;
     for (const FlatBus& entry : buses) {
         sums.emplace(entry.bus->id, builder.add(std::make_unique<BusNode>(2), "bus." + entry.bus->id));
@@ -207,9 +237,10 @@ MixWiring wireMix(GraphBuilder& builder, const model::Document& document, NodeId
                 }
             }
         }
-        const NodeId fader = builder.add(
-            std::make_unique<TrackFaderNode>(2, bus.gain.milliDb, bus.pan, bus.mute, entry.soloSilenced),
-            "bus." + bus.id + ".fader");
+        const NodeId fader = builder.add(std::make_unique<TrackFaderNode>(2, bus.gain.milliDb, bus.pan, bus.mute,
+                                                                          entry.soloSilenced,
+                                                                          faderLanes(automation, "bus:" + bus.id)),
+                                         "bus." + bus.id + ".fader");
         builder.connect(previous, fader);
         wiring.busFaders.emplace(bus.id, fader);
         const NodeId out = hooks.afterFader ? hooks.afterFader(bus, fader) : fader;
@@ -231,10 +262,10 @@ MixWiring wireMix(GraphBuilder& builder, const model::Document& document, NodeId
         connect(taps.postFader, destination(track.output));
         for (const model::Send* send : document.sendsOnTrack(track.id)) {
             const int channels = send->pre ? track.channels : 2;
-            const NodeId node = builder.add(std::make_unique<graph::SendNode>(channels, send->level.milliDb,
-                                                                              send->enabled, track.mute,
-                                                                              entry.soloSilenced),
-                                            "send." + send->id);
+            const NodeId node = builder.add(
+                std::make_unique<graph::SendNode>(channels, send->level.milliDb, send->enabled, track.mute,
+                                                  entry.soloSilenced, faderLanes(automation, "send:" + send->id).gain),
+                "send." + send->id);
             // The send's own input needs no compensation (one input); its edge
             // into the bus is the one that would delay the monitored input.
             builder.connect(send->pre ? taps.preFader : taps.postFader, node);
@@ -289,6 +320,7 @@ std::unique_ptr<graph::PreparedGraph> compileDocument(const model::Document& doc
     GraphBuilder builder;
     const NodeId master = builder.add(std::make_unique<BusNode>(2), "master");
     const std::vector<FlatTrack> flatTracks = flattenClips(document);
+    const std::map<std::string, TargetCurves> automation = flattenAutomation(document);
     std::map<std::string, TrackTaps> taps;
     for (const FlatTrack& flat : flatTracks) {
         const model::Track& track = *flat.track;
@@ -305,7 +337,7 @@ std::unique_ptr<graph::PreparedGraph> compileDocument(const model::Document& doc
             builder.add(std::make_unique<ClipPlayerNode>(track.channels, std::move(clips)), track.id + ".clips");
         const NodeId fader = builder.add(
             std::make_unique<TrackFaderNode>(track.channels, track.gain.milliDb, track.pan, track.mute,
-                                             flat.soloSilenced),
+                                             flat.soloSilenced, faderLanes(automation, "track:" + track.id)),
             track.id + ".fader");
         // The inserts between player and fader; a slot without a node passes through.
         NodeId previous = player;
@@ -329,7 +361,8 @@ std::unique_ptr<graph::PreparedGraph> compileDocument(const model::Document& doc
     // so a document without the entity renders as before.
     const model::Master* masterEntity = document.master();
     const NodeId masterGain = builder.add(
-        std::make_unique<TrackFaderNode>(2, masterEntity != nullptr ? masterEntity->gain.milliDb : 0, 0, false),
+        std::make_unique<TrackFaderNode>(2, masterEntity != nullptr ? masterEntity->gain.milliDb : 0, 0, false, false,
+                                         faderLanes(automation, "master:master")),
         "master.gain");
     builder.connect(master, masterGain);
     builder.setOutput(masterGain);

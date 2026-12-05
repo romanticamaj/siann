@@ -103,6 +103,23 @@ public:
     virtual std::unique_ptr<graph::Node> pluginNode(const model::PluginSlot& slot, int channels) const = 0;
 };
 
+// The reading automation lanes of a document (m6a-lanes), compiled to curves
+// and keyed by target ref: "track:<id>", "bus:<id>", "send:<id>" and
+// "master:master". `gain` holds a gain lane, or a send's level lane; `pan` a pan
+// lane. A lane with read false or without points is left out, so its target
+// compiles exactly as without a lane. The offline graph (compileDocument,
+// wireMix) and the realtime graph (siann-playback) both build from this, so
+// they evaluate the same segments.
+struct TargetCurves {
+    graph::AutomationCurve gain;
+    graph::AutomationCurve pan;
+};
+
+std::map<std::string, TargetCurves> flattenAutomation(const model::Document& document);
+
+// The fader lanes of a target key (empty curves without a lane).
+graph::FaderLanes faderLanes(const std::map<std::string, TargetCurves>& automation, const std::string& key);
+
 // The two taps of a track the mix wiring needs (graph nodes of the caller's builder).
 struct TrackTaps {
     graph::NodeId preFader = 0;   // the last insert, or the player without inserts (the track's channels)

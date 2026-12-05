@@ -231,6 +231,8 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
     graph::GraphBuilder builder;
     const graph::NodeId master = builder.add(std::make_unique<graph::BusNode>(2), "master");
     const std::vector<engine::FlatTrack> flatTracks = engine::flattenClips(document);
+    // m6a-lanes: the same curves as the offline graph (engine::flattenAutomation).
+    const std::map<std::string, engine::TargetCurves> automation = engine::flattenAutomation(document);
     std::map<std::string, engine::TrackTaps> taps;
     for (const engine::FlatTrack& flat : flatTracks) {
         const model::Track& track = *flat.track;
@@ -257,10 +259,11 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
             builder.add(std::make_unique<realtime::StreamingPlayerNode>(*stream), track.id + ".stream");
         // The fader's kMute is the track's own mute, the value a mute gesture
         // writes; solo silence stays separate so no gesture can lift it.
-        const graph::NodeId fader = builder.add(std::make_unique<graph::TrackFaderNode>(
-                                                    track.channels, track.gain.milliDb, track.pan, track.mute,
-                                                    flat.soloSilenced),
-                                                track.id + ".fader");
+        const graph::NodeId fader = builder.add(
+            std::make_unique<graph::TrackFaderNode>(track.channels, track.gain.milliDb, track.pan, track.mute,
+                                                    flat.soloSilenced,
+                                                    engine::faderLanes(automation, "track:" + track.id)),
+            track.id + ".fader");
         const graph::NodeId meter = builder.add(std::make_unique<graph::MeterNode>(2), track.id + ".meter");
         // m5b-engine-monitoring: the strip of a monitored track starts with its
         // monitor input (the clips or the device input, decided per block).
@@ -320,7 +323,8 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
     // fader at pan centre, which multiplies by exactly 1.0f at 0 dB.
     const model::Master* masterEntity = document.master();
     const graph::NodeId masterGain = builder.add(
-        std::make_unique<graph::TrackFaderNode>(2, masterEntity != nullptr ? masterEntity->gain.milliDb : 0, 0, false),
+        std::make_unique<graph::TrackFaderNode>(2, masterEntity != nullptr ? masterEntity->gain.milliDb : 0, 0, false,
+                                                false, engine::faderLanes(automation, "master:master")),
         "master.gain");
     builder.connect(master, masterGain);
     compiled.slots.emplace(masterSlotKey(), masterGain);
@@ -340,7 +344,9 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
 // gain (a parameter of the master gain node however the entity changes), bus
 // gain, pan or mute, send level or enabled (while the solo-silence set stays
 // the same), the locators (the transport's cycle range, never part of a
-// graph) and markers (m5b-engine-markers; never part of a graph).
+// graph) and markers (m5b-engine-markers; never part of a graph). An
+// automation lane (m6a-lanes) is not one of them: its segments live in the
+// graph, so a lane revision recompiles (the structural channel).
 bool onlyFaderChanges(const model::Document& before, const model::Document& after) {
     bool mixChanged = false;
     for (const model::DiffEntry& entry : model::diff(before, after)) {
