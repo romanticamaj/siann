@@ -397,6 +397,15 @@ TEST_CASE("list_commands returns the registry as text and structured content", "
     CHECK(at(mcp.ok("inspect_session"), "revision").asString() == "r1");
 }
 
+// m6a-precision: agents read the automation precision from describe_capabilities.
+TEST_CASE("describe_capabilities carries features.automation.precision", "[protocol][mcp][precision]") {
+    Fixture f;
+    Mcp mcp(f);
+    mcp.initialize();
+    const Value capabilities = mcp.ok("describe_capabilities");
+    CHECK(canonical(at(at(at(capabilities, "features"), "automation"), "precision")) == R"({"builtin":"sample"})");
+}
+
 TEST_CASE("a trusted tool under the default propose scope is scope_denied and runs nothing", "[protocol][mcp]") {
     Fixture f;
     Mcp mcp(f);

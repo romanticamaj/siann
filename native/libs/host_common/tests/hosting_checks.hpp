@@ -6,6 +6,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -304,6 +305,60 @@ inline void checkBuiltTestPlugin(const Pump& pump, host::PluginHost& host, const
         CHECK(restored->control().editorNativeHandle() == 0);
     }
     instance->control().setEventSink(nullptr);
+}
+
+// m6a-precision (architecture spec, "Precision contract", M6a amendments 3): a
+// VST3 or AU hosted through JUCE takes a block's parameterValue events before
+// processBlock, the last one per parameter winning, so the value is heard from
+// the block's first sample: block-accurate. Measured on siann_test_plugin's
+// "gain" (0 to 1) with a DC input past the delay line's warm-up; the test plugin
+// applies "gain" to its delayed output, so the output sample shows the gain of
+// its own block.
+inline void checkBlockAccurateParameters(host::PluginInstance& instance) {
+    CHECK_FALSE(instance.capabilities().sampleAccurateParameters);
+    const int gainIndex = parameterIndex(instance, "gain");
+    const auto gain = static_cast<std::uint32_t>(gainIndex);
+    instance.control().setParameter(gainIndex, 1.0);
+    const auto kind = host::BlockEventKind::parameterValue;
+    const std::vector<host::BlockEvent> one{{100, kind, gain, 0, 0.25}};
+    const std::vector<host::BlockEvent> two{{10, kind, gain, 0, 0.75}, {200, kind, gain, 0, 0.5}};
+    const std::vector<host::BlockEvent> none;
+    // Warm-up, one event at 100, a block without events, two events, a block without.
+    const std::vector<const std::vector<host::BlockEvent>*> plan{&none, &none, &none, &one, &none, &two, &none};
+    Audio input(2, blockFrames);
+    Audio output(2, blockFrames);
+    for (int c = 0; c < 2; ++c) {
+        input.channel(c).assign(static_cast<std::size_t>(blockFrames), 1.0f);
+    }
+    std::vector<std::vector<float>> heard(plan.size(), std::vector<float>(static_cast<std::size_t>(blockFrames)));
+    std::uint64_t allocations = 1;
+    std::thread audio([&] {
+        const rt::ScopedRealtimeThread realtime;
+        const auto before = rt::allocationViolations();
+        for (std::size_t b = 0; b < plan.size(); ++b) {
+            instance.process(input.view(), output.view(), {plan[b]->data(), plan[b]->size()});
+            std::copy(output.channel(0).begin(), output.channel(0).end(), heard[b].begin());
+        }
+        allocations = rt::allocationViolations() - before;
+    });
+    audio.join();
+    CHECK(allocations == 0);
+    const auto blockIs = [&](std::size_t block, float expected) {
+        for (std::size_t i = 0; i < heard[block].size(); ++i) {
+            if (heard[block][i] != Catch::Approx(expected)) {
+                FAIL("block " << block << " sample " << i << ": " << heard[block][i] << " is not " << expected);
+            }
+        }
+    };
+    blockIs(2, 1.0f);   // settled at the main thread's 1.0
+    blockIs(3, 0.25f);  // from the block's first sample: not at 100, not a block later
+    blockIs(4, 0.25f);
+    blockIs(5, 0.5f);   // the last of two events for one parameter
+    blockIs(6, 0.5f);
+    // The control side reads the automated value, and a main-thread set still wins after it.
+    CHECK(instance.control().getParameter(gainIndex) == Catch::Approx(0.5));
+    instance.control().setParameter(gainIndex, 0.75);
+    CHECK(instance.control().getParameter(gainIndex) == Catch::Approx(0.75));
 }
 
 }  // namespace siann::hosting_test

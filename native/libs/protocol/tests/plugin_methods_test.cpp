@@ -503,6 +503,24 @@ TEST_CASE("engine.capabilities lists the plugin methods, formats and flags", "[p
           R"(["sampleAccurateParameters","midiInput","midiOutput","sidechain","variableLatency","editor"])");
 }
 
+// m6a-precision (architecture spec, "Precision contract", M6a amendments 4).
+TEST_CASE("engine.capabilities reports the automation precision of built-ins and of each hosted format",
+          "[protocol][plugin][precision]") {
+    {
+        FakePluginPort port;  // hosts "clap"
+        Fixture f(withPort(port));
+        const ConnectionId c = f.authed();
+        const Value& automation = at(at(f.ok(c, "engine.capabilities"), "features"), "automation");
+        CHECK(canonical(automation) == R"({"precision":{"builtin":"sample","clap":"sample"}})");
+    }
+    {
+        Fixture f;  // no plugin port: the built-in targets only
+        const ConnectionId c = f.authed();
+        const Value& automation = at(at(f.ok(c, "engine.capabilities"), "features"), "automation");
+        CHECK(canonical(automation) == R"({"precision":{"builtin":"sample"}})");
+    }
+}
+
 TEST_CASE("engine.status carries plugins[] with nulls for a missing plugin", "[protocol][plugin]") {
     FakePluginPort port;
     StatusPort transport;

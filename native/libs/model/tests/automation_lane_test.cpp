@@ -263,7 +263,8 @@ TEST_CASE("Lane validation: points, values, limits, targets and one lane per tar
     CHECK(codesWith(lane("a", "send:snd_vox", "gain")) == Codes{"invalid_lane_target"});
     CHECK(codesWith(lane("a", "master:master", "pan")) == Codes{"invalid_lane_target"});
     CHECK(codesWith(lane("a", "master:other", "gain")) == Codes{"invalid_lane_target"});
-    CHECK(codesWith(lane("a", "plugin_slot:slt_comp", "gain")) == Codes{"invalid_lane_target"});
+    // A plugin slot takes any parameter id since m6a-precision ("[precision]" below).
+    CHECK(codesWith(lane("a", "plugin_slot:slt_comp", "gain")).empty());
     CHECK(codesWith(lane("a", "clip:clp_1", "gain")) == Codes{"invalid_lane_target"});
     CHECK(codesWith(lane("a", "track", "gain")) == Codes{"invalid_lane_target"});
     CHECK(codesWith(lane("a!", "track:trk_bass", "gain")) == Codes{"invalid_id"});
@@ -313,4 +314,36 @@ TEST_CASE("Lanes have their own leaves: findEntityHash, sharesEntity and diff", 
     auto bass = *b.track("trk_bass");
     bass.gain.milliDb = -3'000;
     CHECK(b.withTrack(bass).sharesEntity(b, laneRef("aut_1")));
+}
+
+// m6a-precision (architecture spec, "Precision contract", M6a amendments 1): a
+// lane on a plugin slot's parameter, values 0 to 1,000,000 (millionths).
+TEST_CASE("A lane may target a plugin slot's parameter by its id", "[model][automation][precision]") {
+    const Document base = v4Document();
+    REQUIRE(base.pluginSlot("slt_comp") != nullptr);
+    const auto codesWith = [&base](const AutomationLane& l) { return codes(base.withAutomationLane(l)); };
+    using Codes = std::vector<std::string>;
+
+    CHECK(codesWith(lane("a", "plugin_slot:slt_comp", "8890", {{0, 0}, {10, 1'000'000}})).empty());
+    CHECK(codesWith(lane("a", "plugin_slot:slt_comp", "drive")).empty());
+    CHECK(codesWith(lane("a", "plugin_slot:slt_comp", std::string(256, 'p'))).empty());
+    // The param is 1 to 256 bytes.
+    CHECK(codesWith(lane("a", "plugin_slot:slt_comp", "")) == Codes{"invalid_lane_target"});
+    CHECK(codesWith(lane("a", "plugin_slot:slt_comp", std::string(257, 'p'))) == Codes{"invalid_lane_target"});
+    // A slot that does not exist.
+    CHECK(codesWith(lane("a", "plugin_slot:slt_none", "8890")) == Codes{"unknown_target"});
+    // Values are normalized millionths.
+    CHECK(codesWith(lane("a", "plugin_slot:slt_comp", "8890", {{0, -1}})) == Codes{"invalid_lane_points"});
+    CHECK(codesWith(lane("a", "plugin_slot:slt_comp", "8890", {{0, 1'000'001}})) == Codes{"invalid_lane_points"});
+    CHECK(codesWith(lane("a", "plugin_slot:slt_comp", "8890", {{0, INT32_MIN}})) == Codes{"invalid_lane_points"});
+    // One lane per parameter; another parameter of the slot is another target.
+    CHECK(codes(base.withAutomationLane(lane("aut_b", "plugin_slot:slt_comp", "1"))
+                    .withAutomationLane(lane("aut_a", "plugin_slot:slt_comp", "1"))) == Codes{"lane_target_taken"});
+    CHECK(codes(base.withAutomationLane(lane("aut_b", "plugin_slot:slt_comp", "1"))
+                    .withAutomationLane(lane("aut_a", "plugin_slot:slt_comp", "2")))
+              .empty());
+    // lanesOn finds it by the slot's ref, and it round-trips.
+    const Document with = base.withAutomationLane(lane("aut_p", "plugin_slot:slt_comp", "1", {{0, 500'000}}));
+    REQUIRE(with.lanesOn("plugin_slot:slt_comp").size() == 1);
+    CHECK(Document::fromJson(with.toJson()).documentHash() == with.documentHash());
 }

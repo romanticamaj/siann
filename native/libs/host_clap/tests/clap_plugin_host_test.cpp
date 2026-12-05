@@ -389,6 +389,39 @@ TEST_CASE("clap host: parameter events land at their sample offset", "[clap][plu
     }
 }
 
+// m6a-precision: the CLAP half of the "Precision contract" is the host delivering
+// each event at its own offset; a lane's points arrive this way.
+TEST_CASE("clap host: a parameter event's value is heard from its own sample", "[clap][plugin][precision]") {
+    host::ClapPluginHost host;
+    auto instance = loadTestPlugin(host);
+    const auto gain = static_cast<std::uint32_t>(parameterIndex(*instance, "gain"));
+    const auto kind = host::BlockEventKind::parameterValue;
+    for (const int k : {1, 63, blockFrames - 1}) {
+        INFO("offset " << k);
+        const std::array<host::BlockEvent, 2> events{{{0, kind, gain, 0, 1.0}, {k, kind, gain, 0, 0.25}}};
+        Audio input(2, blockFrames);
+        Audio output(2, blockFrames);
+        for (int c = 0; c < 2; ++c) {
+            input.channel(c).assign(static_cast<std::size_t>(blockFrames), 1.0f);
+        }
+        std::thread audio([&] {
+            const rt::ScopedRealtimeThread realtime;
+            for (int block = 0; block < 2; ++block) {  // past the delay line's silence
+                instance->process(input.view(), output.view(), {});
+            }
+            instance->process(input.view(), output.view(), events);
+        });
+        audio.join();
+        const auto& samples = output.channel(0);
+        for (std::size_t i = 0; i < samples.size(); ++i) {
+            const float expected = static_cast<int>(i) < k ? 1.0f : 0.25f;
+            if (samples[i] != expected) {
+                FAIL("sample " << i << ": " << samples[i] << " is not " << expected);
+            }
+        }
+    }
+}
+
 TEST_CASE("clap host: an event's value is what the control side reads afterwards", "[clap][plugin]") {
     host::ClapPluginHost host;
     auto instance = loadTestPlugin(host);

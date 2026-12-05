@@ -135,6 +135,20 @@ TEST_CASE("plugin host: the CI-built AU is hosted", "[juce][plugin]") {
         host, descriptors.front());
 }
 
+// m6a-precision: the adapter sets an AU's parameter with AudioUnitSetParameter on
+// its handle before processBlock, never through JUCE's locking setValue; the
+// measurement is the VST3's.
+TEST_CASE("plugin host: a parameter event reaches an AU at its block's first sample", "[juce][plugin][precision]") {
+    host::MainThreadLoop loop;
+    REQUIRE(registerAudioUnitBundle(SIANN_TEST_PLUGIN_AU));
+
+    host::JucePluginHost host;
+    const auto descriptors = host.scanPath(SIANN_TEST_PLUGIN_AU);
+    REQUIRE(descriptors.size() == 1);
+    auto instance = host.instantiate(descriptors.front(), hosting_test::sampleRate, hosting_test::blockFrames);
+    hosting_test::checkBlockAccurateParameters(*instance);
+}
+
 // m4-juce-formats (ADR-0018, Amendment 3): the AU's sysex output reaches the host
 // through JUCE's MidiDataConcatenator, which builds a MidiMessage for each one; the
 // count and what SIANN allocates are the VST3's.

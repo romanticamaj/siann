@@ -58,6 +58,10 @@ void PluginNode::setParameter(std::uint32_t paramId, double value, int rampFrame
     parameters_->set(paramId, value);
 }
 
+void PluginNode::setLanes(std::vector<ParameterLane> lanes) {
+    (void)lanes;  // m6a-precision: not yet evaluated
+}
+
 std::int64_t PluginNode::latency() const {
     return bypassed() ? 0 : static_cast<std::int64_t>(std::max(0, instance_->latencyFrames()));
 }

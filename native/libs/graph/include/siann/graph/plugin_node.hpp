@@ -44,6 +44,7 @@
 #include <span>
 #include <vector>
 
+#include "siann/graph/automation.hpp"
 #include "siann/graph/graph.hpp"
 #include "siann/host/interfaces.hpp"
 #include "siann/rt/callback_timer.hpp"
@@ -83,6 +84,17 @@ private:
     std::atomic<std::uint64_t> dropped_{0};
 };
 
+// A reading lane on one of the instance's parameters (m6a-precision): the
+// parameter's index in the instance's list and its curve (normalized domain).
+struct ParameterLane {
+    std::uint32_t index = 0;
+    AutomationCurve curve;
+};
+
+// Point events a node hands its instance in one block beyond one per lane
+// (architecture spec, "Precision contract", M6a amendments 2).
+inline constexpr std::size_t kMaxLanePointEventsPerBlock = 1024;
+
 class PluginNode final : public Node {
 public:
     PluginNode(host::PluginInstance& instance, int channels, std::int64_t sampleRate, bool timed,
@@ -103,6 +115,9 @@ public:
     std::uint64_t droppedParameters() const noexcept { return parameters_->dropped(); }
     // Any thread: how many parameter indices the pending set holds.
     std::size_t pendingParameterCapacity() const noexcept { return parameters_->capacity(); }
+
+    // Control thread, before the node is processed: the slot's reading lanes.
+    void setLanes(std::vector<ParameterLane> lanes);
 
     // Any thread; takes effect at the next block.
     void setBypass(bool bypass) noexcept { bypass_.store(bypass, std::memory_order_release); }
