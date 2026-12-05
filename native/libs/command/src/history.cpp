@@ -221,6 +221,11 @@ model::Document restoreEntity(const model::Document& document, const model::Docu
                 return document.withMarker(*value);
             }
             return document.withoutMarker(ref.id);
+        case EntityType::automation_lane:
+            if (const model::AutomationLane* value = source.automationLane(ref.id)) {
+                return document.withAutomationLane(*value);
+            }
+            return document.withoutAutomationLane(ref.id);
     }
     return document;
 }

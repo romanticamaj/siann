@@ -120,8 +120,10 @@ TEST_CASE("The markers fixture gives the Node bridge's hashes and round-trips un
     CHECK(markerLeaves == 3);
     CHECK(formatHash(doc.documentHash()) == fixture.find("documentHash")->asString());
     CHECK(siann::model::entityTypeName(EntityType::marker) == "marker");
-    // toJson writes v4 and the same JCS text.
-    CHECK(siann::jcs::canonicalize(doc.toJson()) == siann::jcs::canonicalize(original));
+    // toJson writes v5 (m6a-lanes) and otherwise the same JCS text.
+    std::string current = siann::jcs::canonicalize(original);
+    current.replace(current.find("siann.session_document.v4"), 25, "siann.session_document.v5");
+    CHECK(siann::jcs::canonicalize(doc.toJson()) == current);
     CHECK(Document::fromJson(doc.toJson()).documentHash() == doc.documentHash());
 
     // The shapes.
@@ -152,7 +154,7 @@ TEST_CASE("The markers fixture gives the Node bridge's hashes and round-trips un
 TEST_CASE("A document without markers writes v4 without a markers member", "[model][markers]") {
     const Document empty = Document::create("Song", 48'000);
     const Value written = empty.toJson();
-    CHECK(written.find("schemaVersion")->asString() == "siann.session_document.v4");
+    CHECK(written.find("schemaVersion")->asString() == "siann.session_document.v5");  // since m6a-lanes
     CHECK(written.find("markers") == nullptr);
     // Removing every marker gives back the v3 document's hash and JSON.
     const Value v3 = readFixture("model/session-document-v3-buses.json");
@@ -179,7 +181,7 @@ TEST_CASE("v1, v2 and v3 fixtures read with every entity and document hash uncha
         }
         CHECK(formatHash(doc.documentHash()) == fixture.find("documentHash")->asString());
         const Value written = doc.toJson();
-        CHECK(written.find("schemaVersion")->asString() == "siann.session_document.v4");
+        CHECK(written.find("schemaVersion")->asString() == "siann.session_document.v5");  // since m6a-lanes
         CHECK(written.find("markers") == nullptr);
         CHECK(Document::fromJson(written).documentHash() == doc.documentHash());
     }
@@ -197,7 +199,7 @@ TEST_CASE("A v1, v2 or v3 document that carries markers is unknown_field", "[mod
     CHECK(errorCode(fixtureWith("model/session-document-v3-buses.json", "siann.session_document.v3",
                                 "siann.session_document.v4")) == "no error");
     CHECK(errorCode(markersWith("siann.session_document.v4", "siann.session_document.v9")) == "unsupported_version");
-    CHECK(errorCode(markersWith("siann.session_document.v4", "siann.session_document.v5")) == "unsupported_version");
+    CHECK(errorCode(markersWith("siann.session_document.v4", "siann.session_document.v6")) == "unsupported_version");
 }
 
 TEST_CASE("Marker JSON rejects a wrong schema, unknown fields and wrong types", "[model][markers]") {

@@ -108,7 +108,7 @@ TEST_CASE("Markers survive a checkpoint and reopen, and journal-only replay", "[
         CHECK(scan.records[i].diff.size() == 1);  // each marker command touches its marker only
     }
     const Value checkpoint = siann::json::parse(siann::io::readFile(dir.bundle() / "session.json"));
-    CHECK(checkpoint.find("document")->find("schemaVersion")->asString() == "siann.session_document.v4");
+    CHECK(checkpoint.find("document")->find("schemaVersion")->asString() == "siann.session_document.v5");
     REQUIRE(checkpoint.find("document")->find("markers") != nullptr);
     CHECK(checkpoint.find("document")->find("markers")->asArray().size() == 2);
 
@@ -185,7 +185,7 @@ TEST_CASE("A literal v3 bundle opens with its recorded hashes, has no markers an
         CHECK(session.history().head().document.marker("mk_1")->number == 1);
         session.checkpoint();
         const std::string written = siann::io::readFile(bundle / "session.json");
-        CHECK(contains(written, "siann.session_document.v4"));
+        CHECK(contains(written, "siann.session_document.v5"));  // since m6a-lanes
         CHECK_FALSE(contains(written, "siann.session_document.v3"));
         CHECK(contains(written, R"("markers":[)"));
         // The journal is append-only: its v3 records stay as they were.

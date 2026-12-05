@@ -248,6 +248,42 @@ inline constexpr std::size_t kMaxMarkerNameBytes = 255;
 // True for well-formed UTF-8 of 0 to kMaxMarkerNameBytes bytes.
 bool isValidMarkerName(std::string_view name) noexcept;
 
+// One breakpoint of an automation lane (m6a-lanes): an audio-domain frame and
+// an integer in the target's unit (milli-dB with Gain::kMinusInfinity for gain
+// and level, kPanMin..kPanMax for pan), so no non-integer number is hashed.
+struct AutomationPoint {
+    std::int64_t position = 0;
+    std::int32_t value = 0;
+
+    friend bool operator==(const AutomationPoint&, const AutomationPoint&) = default;
+};
+
+// What a lane automates: ref "track:<id>", "bus:<id>", "send:<id>" or
+// "master:master", and param "gain" or "pan" (track, bus), "level" (send) or
+// "gain" (master). Validated by the document (invalid_lane_target, unknown_target).
+struct AutomationTarget {
+    std::string ref;
+    std::string param;
+
+    friend bool operator==(const AutomationTarget&, const AutomationTarget&) = default;
+};
+
+// An automation lane (m6a-lanes, spec "siann-model", M6a automation_lane): an
+// entity of type automation_lane, ref automation_lane:<id>. Points are strictly
+// increasing in position, 0 <= position <= kMaxPositionMagnitude, at most
+// kMaxAutomationPoints. `read` is omitted from the JSON while true. At most one
+// lane per target (lane_target_taken).
+struct AutomationLane {
+    std::string id;
+    AutomationTarget target;
+    bool read = true;
+    std::vector<AutomationPoint> points;
+
+    friend bool operator==(const AutomationLane&, const AutomationLane&) = default;
+};
+
+inline constexpr std::size_t kMaxAutomationPoints = 65'536;
+
 struct Clip {
     std::string id;
     std::string trackId;

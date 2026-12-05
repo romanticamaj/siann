@@ -20,7 +20,7 @@ std::optional<model::EntityType> typeFromName(std::string_view name) {
     for (const auto type : {model::EntityType::root, model::EntityType::media, model::EntityType::track,
                             model::EntityType::clip, model::EntityType::plugin_slot, model::EntityType::locators,
                             model::EntityType::master, model::EntityType::bus, model::EntityType::send,
-                            model::EntityType::marker}) {
+                            model::EntityType::marker, model::EntityType::automation_lane}) {
         if (model::entityTypeName(type) == name) {
             return type;
         }
@@ -98,6 +98,10 @@ std::vector<model::EntityRef> syncOrder(const model::Document& document) {
     for (const model::Marker* value : document.allMarkers()) {
         out.push_back({model::EntityType::marker, value->id});
     }
+    // Automation lanes in id order, after the markers (m6a-lanes).
+    for (const model::AutomationLane* lane : document.allAutomationLanes()) {
+        out.push_back({model::EntityType::automation_lane, lane->id});
+    }
     return out;
 }
 
@@ -153,6 +157,11 @@ std::optional<json::Value> entityJson(const model::Document& document, const mod
                 return model::toJson(*value);
             }
             return std::nullopt;
+        case model::EntityType::automation_lane:
+            if (const auto* lane = document.automationLane(ref.id)) {
+                return model::toJson(*lane);
+            }
+            return std::nullopt;
     }
     return std::nullopt;
 }
@@ -201,6 +210,7 @@ json::Value ReadModel::sync(ConnectionId connection, const json::Value& params, 
     Array buses;
     Array sends;
     Array markers;
+    Array lanes;
     for (std::size_t i = offset; i < end; ++i) {
         const auto& ref = pin.order[i];
         Value entity = *entityJson(pin.document, ref);
@@ -215,6 +225,7 @@ json::Value ReadModel::sync(ConnectionId connection, const json::Value& params, 
             case model::EntityType::bus: buses.push_back(std::move(entity)); break;
             case model::EntityType::send: sends.push_back(std::move(entity)); break;
             case model::EntityType::marker: markers.push_back(std::move(entity)); break;
+            case model::EntityType::automation_lane: lanes.push_back(std::move(entity)); break;
         }
     }
     Object chunk;
@@ -246,6 +257,10 @@ json::Value ReadModel::sync(ConnectionId connection, const json::Value& params, 
     // The markers likewise, after the sends (m5b-engine-markers).
     if (!markers.empty()) {
         chunk.emplace_back("markers", Value(std::move(markers)));
+    }
+    // The automation lanes likewise, after the markers (m6a-lanes).
+    if (!lanes.empty()) {
+        chunk.emplace_back("automationLanes", Value(std::move(lanes)));
     }
     const Value next = end < pin.order.size() ? Value(pin.syncId + ":" + std::to_string(end)) : Value(nullptr);
     return Value(Object{{"revision", Value(pin.envelope.id)},
