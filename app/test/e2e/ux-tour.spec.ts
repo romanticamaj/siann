@@ -209,6 +209,9 @@ interface Shot {
   // The usable-release criterion (B to G) a walkthrough state shows: states 46
   // onward (m5b-cubase-walkthrough; scripts/check-tour-output.js).
   readonly criterion?: Criterion;
+  // The feature a state after the walkthrough's shows (m6a-ui-tools on): in
+  // place of a criterion (scripts/check-tour-output.js).
+  readonly feature?: string;
 }
 
 // The locale of the run and the system languages that select it.
@@ -242,7 +245,7 @@ const EDITOR_CHANNEL_NOTE =
 // A state is numbered by its order, or by `number` when a later ticket's
 // state goes after numbers left free for another (UI redesign spec, section 7:
 // new states are appended, never renumbered; 23 and 24 are m5-ui-loop-click's).
-async function shoot(page: Page, state: string, notes: string, options: { fullPage?: boolean; number?: number; criterion?: Criterion } = {}): Promise<void> {
+async function shoot(page: Page, state: string, notes: string, options: { fullPage?: boolean; number?: number; criterion?: Criterion; feature?: string } = {}): Promise<void> {
   await painted(page);
   const size = await page.evaluate(() => `${window.innerWidth}x${window.innerHeight}`);
   const number = options.number ?? shots.filter((s) => s.file !== null).length + 1;
@@ -253,6 +256,7 @@ async function shoot(page: Page, state: string, notes: string, options: { fullPa
     state,
     notes: `${notes} ${EDITOR_CHANNEL_NOTE} [viewport ${size}${options.fullPage ? ', full page' : ''}]`,
     ...(options.criterion ? { criterion: options.criterion } : {}),
+    ...(options.feature ? { feature: options.feature } : {}),
   });
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
 }
@@ -1384,4 +1388,86 @@ test('Cubase walkthrough tour', async () => {
   }
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: walkthrough states 46 to ${number - 1} in ${OUT}`);
+});
+
+// The rest of the toolbox (m6a-ui-tools; UI redesign 3.2): states appended
+// after the walkthrough's last, each naming its feature (no criterion; the
+// walkthrough's are the usable release's). Every earlier state's toolbar shows
+// the four new tools, which the earlier tests retake by running.
+const TOOLS_FEATURE = 'm6a-ui-tools';
+
+test('Tools tour (m6a-ui-tools)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  // Run on its own, it keeps the states before its own from the index it finds.
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== TOOLS_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(45, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  const next = () => number++;
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-tools-'));
+  try {
+    const bundle = prepareBundle();
+    await launch(path.dirname(bundle));
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await expect(page.getByTestId('tool-mute')).toBeVisible();
+    const hooks = <T,>(name: string, arg?: string) =>
+      page.evaluate(
+        ({ called, value }) => (window as unknown as { __siannTimeline: Record<string, (a?: string) => unknown> }).__siannTimeline[called]!(value),
+        { called: name, value: arg },
+      ) as Promise<T>;
+    await expect.poll(async () => (await hooks<unknown[]>('clips')).length).toBeGreaterThan(1);
+    const rects = await hooks<Array<{ clipId: string; trackId: string; x: number; y: number; width: number; height: number }>>('clips');
+    const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
+    const lanes = [...new Set(rects.map((r) => r.y))].sort((a, b) => a - b);
+    const first = rects.filter((r) => r.y === lanes[0]).sort((a, b) => a.x - b.x)[0]!;
+    // Focus the project zone on empty space under the lanes, then key 2 and a range over the first two lanes.
+    await page.mouse.click(canvas.x + 20, canvas.y + canvas.height - 10);
+    await page.keyboard.press('Digit2');
+    await expect(page.getByTestId('tool-range')).toHaveAttribute('aria-pressed', 'true');
+    const x0 = Math.max(4, first.x + first.width / 4);
+    await page.mouse.move(canvas.x + x0, canvas.y + lanes[0]! + 20);
+    await page.mouse.down();
+    await page.mouse.move(canvas.x + x0 + 160, canvas.y + (lanes[1] ?? lanes[0]!) + 20, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(() => hooks<unknown>('range')).not.toBeNull();
+    await shoot(page, 'Tools: a range selected', 'Key 2 chooses the Range Selection tool (tool-2 on); a drag over two lanes selects a range of time, drawn as the rubber band (a --select outline over a 12 % fill). Split Range (Shift+X), Delete Time (Shift+Backspace), Cut Time (Ctrl+Shift+X), Insert Silence (Ctrl+Shift+E) and Crop act on it. App-only state: the mockup draws no range.', { number: next(), feature: TOOLS_FEATURE });
+    shots.push({
+      file: null,
+      state: 'Tools: the Edit menu\'s range and mute items (not captured)',
+      notes: 'Edit > Split Range, Crop, Delete Time, Cut Time, Insert Silence; Mute, Unmute, Toggle Mute: a native menu, which a page screenshot does not show.',
+      feature: TOOLS_FEATURE,
+    });
+    // A muted clip: key 7 and a click on the first clip.
+    await page.keyboard.press('Digit7');
+    await expect(page.getByTestId('tool-mute')).toHaveAttribute('aria-pressed', 'true');
+    await page.mouse.click(canvas.x + first.x + Math.min(30, first.width / 2), canvas.y + first.y + first.height / 2);
+    await expect.poll(() => hooks<number | null>('clipAlpha', first.clipId)).toBe(0.5);
+    await shoot(page, 'Tools: a muted clip', 'Key 7 chooses the Mute tool (tool-7 on); a click muted the first clip (one clip.set_mute), which is drawn at 50 %, as draw() draws a clip of a muted track.', { number: next(), feature: TOOLS_FEATURE });
+    // The Zoom tool after a click: zoomed in one step about the pointer.
+    await page.keyboard.press('Digit6');
+    await expect(page.getByTestId('tool-zoom')).toHaveAttribute('aria-pressed', 'true');
+    await page.mouse.click(canvas.x + canvas.width / 3, canvas.y + lanes[0]! + 20);
+    await shoot(page, 'Tools: the Zoom tool', 'Key 6 chooses the Zoom tool (tool-6 on); a click zoomed in one step about the pointer, Alt-click zooms out and a drag zooms to the dragged range. It sends nothing.', { number: next(), feature: TOOLS_FEATURE });
+    await app!.close();
+    app = undefined;
+    // The Play tool without an audio device: every open of the fake device fails.
+    await launch(path.dirname(bundle), { SIANN_ENGINE_TEST_ARGS: JSON.stringify(['--device', 'fake', '--fake-open-failures', '1000']) });
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await expect(page.getByTestId('tool-play')).toBeDisabled();
+    await page.getByTestId('tool-play').hover({ force: true });
+    await shoot(page, 'Tools: the Play tool without a device', 'With no audio device the Play tool (tool-9) is disabled and its tooltip names the reason (UI redesign 3.0), as the transport\'s buttons are.', { number: next(), feature: TOOLS_FEATURE });
+  } finally {
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: tools states to ${number - 1} in ${OUT}`);
 });

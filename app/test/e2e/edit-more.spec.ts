@@ -640,7 +640,9 @@ test('an engine without clip.remove leaves the Glue and Erase boxes empty, in th
   for (const id of ['tool-4', 'tool-5']) await expect(page.locator(`[data-part="${id}"]`)).toHaveCount(0);
   for (const id of ['tool-glue', 'tool-erase']) await expect(page.getByTestId(id)).toHaveCount(0);
   const empty = relaunched.locator('.tool-empty');
-  await expect(empty).toHaveCount(2);
+  // Glue, Erase and (m6a-ui-tools) Range Selection, whose operations remove clips too.
+  await expect(empty).toHaveCount(3);
+  await expect(page.locator('[data-part="tool-2"]')).toHaveCount(0);
   for (const box of await empty.all()) {
     await expect(box).toHaveAttribute('aria-hidden', 'true');
     expect(await box.getAttribute('role')).toBeNull();

@@ -285,6 +285,48 @@ test("the agent row's words and the titled banner and toast are in every catalog
   }
 });
 
+// m6a-ui-tools (UI redesign 3.2, 6.5): the four tools in the glossary's words
+// (選取 / 範圍 / 分割 / 黏合 / 擦除 / 縮放 / 靜音 / 繪製 / 播放), the range
+// operations and the mute commands, and the Play tool's reason without a
+// device, in the three catalogs.
+test('the words of the Range Selection, Zoom, Mute and Play tools, the range operations and clip mute are in every catalog (m6a-ui-tools)', () => {
+  const words: Array<[Key, string, string, string]> = [
+    ['tool.range', 'Range Selection', '範圍', '范围'],
+    ['tool.zoom', 'Zoom', '縮放', '缩放'],
+    ['tool.mute', 'Mute', '靜音', '静音'],
+    ['tool.play', 'Play', '播放', '播放'],
+    ['command.edit.splitRange', 'Split Range', '分割範圍', '拆分范围'],
+    ['command.edit.crop', 'Crop', '裁切', '裁剪'],
+    ['command.edit.deleteTime', 'Delete Time', '刪除時間', '删除时间'],
+    ['command.edit.cutTime', 'Cut Time', '剪下時間', '剪切时间'],
+    ['command.edit.insertSilence', 'Insert Silence', '插入靜音', '插入静音'],
+    ['command.edit.muteClips', 'Mute', '靜音', '静音'],
+    ['command.edit.unmuteClips', 'Unmute', '取消靜音', '取消静音'],
+    ['command.edit.toggleMuteClips', 'Toggle Mute', '切換靜音', '切换静音'],
+  ];
+  for (const [key, english, traditional, simplified] of words) {
+    assert.equal(en[key], english, key);
+    assert.equal(zhHant[key], traditional, key);
+    assert.equal(zhHans[key], simplified, key);
+  }
+  const keys: Key[] = [
+    'command.tool.range',
+    'command.tool.zoom',
+    'command.tool.mute',
+    'command.tool.play',
+    'command.tool.previous',
+    'command.tool.next',
+    'tool.playNoDevice',
+  ];
+  for (const [name, catalog] of [['en', en] as const, ['zh-Hant', zhHant] as const, ['zh-Hans', zhHans] as const]) {
+    for (const key of keys) assert.ok(typeof catalog[key] === 'string' && (catalog[key] as string).length > 0, `${name} ${key}`);
+  }
+  // The Play tool's tooltip without a device names the reason, as the transport's does.
+  assert.match(en['tool.playNoDevice'], /audio device/);
+  assert.match(zhHant['tool.playNoDevice'], /音訊裝置/);
+  assert.match(zhHans['tool.playNoDevice'], /音频设备/);
+});
+
 test('the words of glue, erase, the snap types, the repeat dialog and the info line\'s editing are in every catalog (m5b-ui-edit-more)', () => {
   const words: Array<[Key, string, string, string]> = [
     ['tool.glue', 'Glue', '黏合', '粘合'],

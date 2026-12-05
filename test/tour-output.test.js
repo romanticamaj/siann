@@ -147,6 +147,29 @@ test('a criterion of B to G with no state fails', () => {
   assert.notEqual(run(root).status, 0);
 });
 
+// m6a-ui-tools: a later feature appends its states after the walkthrough's,
+// each naming the feature it shows (`feature`, a milestone feature id) in
+// place of a criterion.
+test('a state after the walkthrough that names its feature passes; one that names neither a feature nor a criterion, or a feature before the walkthrough ends, fails', () => {
+  const later = { file: '53-tools-range-selected.png', state: 'tools-range-selected', notes: 'a later feature', feature: 'm6a-ui-tools' };
+  const add = (shot) => (dir) => {
+    for (const locale of LOCALES) {
+      fs.writeFileSync(path.join(dir, locale, shot.file), PNG);
+      editIndex(dir, locale, (shots) => [...shots, shot]);
+    }
+  };
+  assert.deepEqual(checkTourOutput(tree(add(later)), LOCALES).errors, []);
+  for (const bad of [{ ...later, feature: undefined }, { ...later, feature: 'tools' }, { ...later, feature: 'm6a-ui-tools', criterion: 'C' }]) {
+    const result = checkTourOutput(tree(add(bad)), LOCALES);
+    assert.ok(result.errors.some((e) => /^en: /.test(e) && /53-tools-range-selected\.png/.test(e)), `${JSON.stringify(bad)}: ${result.errors.join('\n')}`);
+  }
+  // A feature's state in the middle of the walkthrough's.
+  const early = tree((dir) => {
+    for (const locale of LOCALES) editIndex(dir, locale, (shots) => shots.map((s) => (s.file?.startsWith('49-') ? { ...s, criterion: undefined, feature: 'm6a-ui-tools' } : s)));
+  });
+  assert.ok(checkTourOutput(early, LOCALES).errors.some((e) => /^en: /.test(e) && /49-/.test(e) && /after the walkthrough/.test(e)));
+});
+
 test('a state before 46 that carries a criterion fails', () => {
   const root = tree((dir) => editIndex(dir, 'zh-Hans', (shots) => shots.map((s) => (s.file?.startsWith('12-') ? { ...s, criterion: 'C' } : s))));
   const result = checkTourOutput(root, LOCALES);

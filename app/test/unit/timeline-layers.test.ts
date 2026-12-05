@@ -24,7 +24,8 @@ import type { Ghost } from '../../src/renderer/plans/ghosts';
 import { fadeCurvePoints, fadeHandles, fadeShadePoints } from '../../src/renderer/timeline/fades';
 import { ghostClipBox } from '../../src/renderer/timeline/ghost-geometry';
 import { bandRect, type LocatorRange } from '../../src/renderer/timeline/locators';
-import type { LocatorsEntity } from '../../src/renderer/model/document';
+import type { ClipEntity, LocatorsEntity } from '../../src/renderer/model/document';
+import { CLIP_DIMMED_ALPHA } from '../../src/renderer/timeline/dimming';
 import { clearFrames, fakeSurface, type Call, flushFrames, installSurfaceGlobals, setDevicePixelRatio } from './support/surface';
 import { clip, marker, media, sampleSnapshot, snapshotOf, track, withMarkers } from './support/timeline';
 import { markerColourVar } from '../../src/renderer/timeline/markers';
@@ -875,6 +876,86 @@ test("a clip is draw()'s clip(): body, title strip, title, outline; a muted trac
     assert.ok(outline, 'the outline');
     assert.equal(outline.lineWidth, 1);
     r.canvas.destroy();
+  });
+});
+
+// m6a-ui-tools (UI redesign 3.2, "The Mute tool"): a muted clip is drawn at
+// CLIP_DIMMED_ALPHA, the alpha draw() gives a clip of a muted track, also on a
+// track that is not muted; its lane stays undimmed. clipAlpha() reports it.
+test('a muted clip is drawn at CLIP_DIMMED_ALPHA on an unmuted track; clipAlpha() reports each clip\'s alpha', () => {
+  withNamedTokens(() => {
+    const base = sampleSnapshot();
+    const muted = { ...(base.entities['clip:clp_2'] as ClipEntity), muted: true as const };
+    const snapshot = { ...base, clips: base.clips.map((c) => (c.id === 'clp_2' ? muted : c)), entities: { ...base.entities, 'clip:clp_2': muted } };
+    const r = drawRig(snapshot);
+    const calls = r.surface.contentCalls.calls;
+    const box = clipBox(r.hooks.clips().find((c) => c.clipId === 'clp_2')!);
+    const body = calls.find((c) => c.kind === 'fill' && c.path?.some((s) => s.op === 'roundRect' && s.args.join() === [box.x, box.y, box.width, box.height, 4].join()));
+    assert.equal(body?.alpha, CLIP_DIMMED_ALPHA);
+    assert.equal(r.hooks.clipAlpha('clp_2'), CLIP_DIMMED_ALPHA);
+    assert.equal(r.hooks.clipAlpha('clp_1'), 1);
+    assert.equal(r.hooks.clipAlpha('clp_3'), 1, 'its neighbour on the same track is not dimmed');
+    assert.deepEqual(r.hooks.dimmedLanes(), [], 'no lane is dimmed');
+    assert.equal(r.hooks.clipAlpha('nope'), null);
+    r.canvas.destroy();
+  });
+});
+
+// m6a-ui-tools (UI redesign 3.2, "The Range Selection tool"): with the Range
+// Selection tool a drag on the lanes draws the range on the overlay as the
+// rubber band is drawn (a --select fill at 12 % and a --select outline), from
+// its start to its end on its lanes, and sends nothing; range() reports it.
+test('the Range Selection tool draws the range with the rubber band\'s tokens and sends nothing', () => {
+  withNamedTokens(() => {
+    const sent: unknown[] = [];
+    clearFrames();
+    setDevicePixelRatio(1);
+    const surface = fakeSurface(800, 300);
+    const m = modelOf(sampleSnapshot());
+    const canvas = new TimelineCanvas({
+      content: surface.content,
+      overlay: surface.overlay,
+      container: surface.container,
+      model: m.model,
+      peaks,
+      execute: async (commands) => void sent.push(commands),
+      framesPerPixel: 100,
+    });
+    flushFrames();
+    canvas.setTool('range');
+    const hooks = canvas.testHooks();
+    // From trk_b's lane (the first) at x 100 to trk_a's (the second) at x 300,
+    // snapped to the Adapt grid at 100 frames per pixel.
+    surface.fire('pointerdown', { clientX: 100, clientY: LANES_TOP + 20 });
+    surface.fire('pointermove', { clientX: 300, clientY: LANES_TOP + 53 + 20 });
+    flushFrames();
+    const range = hooks.range();
+    assert.ok(range, 'a range while dragging');
+    assert.deepEqual(range.trackIds, ['trk_b', 'trk_a']);
+    const calls = surface.overlayCalls.calls;
+    const fill = calls.find((c) => c.kind === 'fillRect' && c.style === '--select' && c.alpha === 0.12);
+    const outline = calls.find((c) => c.kind === 'strokeRect' && c.style === '--select');
+    assert.ok(fill, 'the --select fill at 12 %');
+    assert.ok(outline, 'the --select outline');
+    const x0 = Number(BigInt(range.start)) / 100;
+    const x1 = Number(BigInt(range.end)) / 100;
+    assert.deepEqual([fill.args[0], fill.args[2]], [x0, x1 - x0]);
+    assert.equal(fill.args[1], LANES_TOP);
+    surface.fire('pointerup', { clientX: 300, clientY: LANES_TOP + 53 + 20 });
+    flushFrames();
+    assert.deepEqual(hooks.range(), range, 'the range stays after the release');
+    assert.deepEqual(sent, [], 'drawing a range sends nothing');
+    // A click (under the threshold) clears it; so does another tool.
+    surface.fire('pointerdown', { clientX: 500, clientY: LANES_TOP + 20 });
+    surface.fire('pointerup', { clientX: 501, clientY: LANES_TOP + 20 });
+    assert.equal(hooks.range(), null);
+    surface.fire('pointerdown', { clientX: 100, clientY: LANES_TOP + 20 });
+    surface.fire('pointermove', { clientX: 300, clientY: LANES_TOP + 20 });
+    surface.fire('pointerup', { clientX: 300, clientY: LANES_TOP + 20 });
+    assert.ok(hooks.range());
+    canvas.setTool('select');
+    assert.equal(hooks.range(), null);
+    canvas.destroy();
   });
 });
 

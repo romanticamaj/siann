@@ -53,7 +53,7 @@ const toolbar = (heard: string | null) =>
       tool="select"
       snap={{ on: true, grid: 'bar' }}
       autoScroll={false}
-      gates={{ select: true, split: true, glue: true, erase: true, snap: true, autoScroll: true }}
+      gates={{ select: true, range: true, split: true, glue: true, erase: true, zoom: true, mute: true, play: true, snap: true, autoScroll: true }}
       error={null}
       onTool={() => undefined}
       onSnapToggle={() => undefined}
@@ -63,10 +63,11 @@ const toolbar = (heard: string | null) =>
     />,
   );
 
-test('the Split, Glue and Erase tools are disabled with the reason while a branch is heard; the Object Selection tool is not', () => {
+test('the Split, Glue, Erase and Mute tools are disabled with the reason while a branch is heard; Object Selection, Range Selection, Zoom and Play are not', () => {
   const heard = toolbar('p1');
-  // Glue and Erase (m5b-ui-edit-more) only glue and erase, as Split only splits.
-  for (const id of ['tool-split', 'tool-glue', 'tool-erase']) {
+  // Glue and Erase (m5b-ui-edit-more) only glue and erase, as Split only
+  // splits; the Mute tool (m6a-ui-tools) only mutes.
+  for (const id of ['tool-split', 'tool-glue', 'tool-erase', 'tool-mute']) {
     const tool = find(heard, byAttr('data-testid', id));
     assert.ok('disabled' in tool.attrs, id);
     assert.equal(tool.attrs.title, REASON, id);
@@ -76,8 +77,10 @@ test('the Split, Glue and Erase tools are disabled with the reason while a branc
       assert.notEqual(free.attrs.title, REASON, id);
     }
   }
-  const select = find(heard, byAttr('data-testid', 'tool-select'));
-  assert.ok(!('disabled' in select.attrs));
+  // Choosing a tool and drawing a range, zooming and playing are not edits (UI redesign 3.2, "Tools").
+  for (const id of ['tool-select', 'tool-range', 'tool-zoom', 'tool-play']) {
+    assert.ok(!('disabled' in find(heard, byAttr('data-testid', id)).attrs), id);
+  }
 });
 
 const gestures = {} as unknown as GestureController;

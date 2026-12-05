@@ -28,6 +28,8 @@ test('the table of structural ops', () => {
     'clip.remove',
     'clip.set_gain',
     'clip.set_fade',
+    // m6a-ui-tools: the Mute tool and Shift+M / Shift+U / Alt+M commit onto main.
+    'clip.set_mute',
     'track.add',
     'track.remove',
     'track.rename',
