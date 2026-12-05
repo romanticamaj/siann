@@ -497,11 +497,14 @@ gesture boundaries (see "Gestures").
 Automation lanes (m6a-lanes) take the structural channel: their segments live in
 the `PreparedGraph`, so a lane revision (add, remove, points, read) recompiles and
 publishes, and ducks the output over `fadeFrames` like a clip edit (the M2 interim
-rule); the disk streams are reused through their stream keys. A publish that
-ducks nothing when only lane tables differ is a follow-up that m6a-write-passes
-needs for a pass committed while playing. On the parameter channel, a value for a
-parameter a lane reads is kept by the node and not heard ("Automation", Lanes and
-evaluation).
+rule); the disk streams are reused through their stream keys. From
+m6a-write-passes a revision whose diff holds only `automation_lane` entries
+publishes without a duck: the topology, the streams and the instances are the
+ones of the live graph and only lane tables differ, so a pass committed while
+playing is not heard as a dip ("Automation", Write modes, item 9). On the
+parameter channel, a value for a parameter a lane reads is kept by the node and
+not heard ("Automation", Lanes and evaluation), except while a write pass is
+open on that parameter (Write modes, item 5).
 
 ### Threads and waiting rules
 
@@ -599,7 +602,8 @@ evaluation).
 | `seekRequest` | dispatcher → butler | MPSC, mutex | target position + generation | a newer generation replaces an older one |
 | `recordOutbox` | audio → butler | SPSC ring | input blocks of armed tracks | overflow is a reported error, never a block: the take ends at the last frame before the block that did not fit, so a take never has a hole |
 | `meterOutbox` | audio → dispatcher | SPSC | meter blocks, playhead | latest-value-wins; drop when full |
-| `automationOutbox` | audio → command | SPSC, per write pass | `(param, sample, value)`, then an end marker | thin in place and count; the end marker always has a reserved slot |
+| `automationOutbox` | audio → command | one SPSC ring owned by the graph driver, preallocated (4096 records) | `(passId, sample, value)`, then per pass an end marker carrying the pass's last frame | never blocks: when free space falls to the reserve (two slots per open pass, for its final value and its end marker) the newest uncaptured value per pass waits in a fixed pending slot and is counted as thinned ("Automation", Write modes, item 6) |
+| `passInbox` | dispatcher → audio | SPSC, 256 | `PassCommand {passId, slot, param, open or close, trim}` | never coalesced; when full the dispatcher retries on its next tick |
 | `pluginEventRt` | audio → command | SPSC | events raised inside `process()` (parameter output, latency changed) | coalesced per instance |
 | `pluginEventAny` | plugin callbacks on any thread → command | lock-free bounded MPSC | editor edits, restart and latency requests | producer never blocks; on overflow sets the instance's atomic resync flag, and the command thread re-reads its parameters and latency |
 
@@ -1216,8 +1220,8 @@ Until then a command naming such a target is rejected (`invalid_params`).
   committed static value, or a gesture value sent on the parameter channel for
   that parameter, is kept by the node and not heard; the other parameters of
   the node (pan without a lane, mute) still follow the parameter channel. The
-  touch override (a held gesture wins over the lane) arrives with
-  m6a-write-passes.
+  one exception is an open write pass: its value is heard in place of the
+  lane's (Write modes, item 5).
 
 ### Write modes
 
@@ -1227,13 +1231,160 @@ Until then a command naming such a target is rejected (`invalid_params`).
   accumulates values and commits one `automation.write_pass` command (one revision,
   one journal entry) only when it receives the marker, so no tail values are lost.
 
+M6a amendments (m6a-write-passes; decided by Fable, delegated by the maintainer, 2026-12-05). They replace the plan that
+assumed `Track.automation`, lane modes and a music domain; the lane is the
+`automation_lane` entity of "siann-model", and the command is specified there
+(M6a `automation.write_pass`).
+
+1. Targets. A pass can be written on every lane target: `gain` and `pan` of
+   `track:<id>` and `bus:<id>`, `level` of `send:<id>` and `gain` of
+   `master:master`. Not only track gain and pan: the product goal is automation
+   as in Cubase, where every channel has R and W, and the cost is small because
+   all of them are the same `TrackFaderNode` and `SendNode` keyed by target ref
+   in `flattenAutomation`, and each already has a gesture target ("Gestures";
+   m6a-write-passes adds the one missing, `{ref: "bus:<id>", param: "pan"}`,
+   which commits one `bus.set_pan`). Mute is not a lane target and a
+   `plugin_slot:<id>` target is m6a-precision's: arming either is
+   `invalid_params`, as in `automation.add_lane`.
+2. Arm state. A target `{ref, param}` is armed with a mode, `write`, `touch`
+   or `latch`, and a `trim` flag that is valid with `touch` and `latch`. The
+   key is the target, not a lane (a pass may create the lane) and not a track
+   (buses, sends and the master are armed too). The arm state is engine session
+   state, like `record.arm`: it is not in the document, not hashed, not
+   journaled and not undoable; it is not saved, and it is empty after a session
+   is opened or the engine restarts. A revision that removes an armed target's
+   entity (a command, an undo, a rollback or an applied plan) disarms it. At
+   most 64 targets are armed (`too_many_armed`). Why not document state:
+   arming changes nothing that is heard or rendered, so a revision per click of
+   W would fill the journal and the undo history, move the document hash and
+   stale every reviewed plan; undo would arm and disarm targets behind the
+   user's back; and a reopened session must never overwrite automation without
+   being asked. Cubase keeps W in the project and does not undo it either;
+   SIANN keeps the second half and drops the first on purpose. What is durable
+   about automation state is `read`, which is the lane's.
+3. Protocol (docs/schemas/protocol-automation-v0.md, which this feature adds).
+   `automation.arm {targets: [{ref, param}, ...], mode: "off" | "write" |
+   "touch" | "latch", trim?}` sets or clears (`off`) the listed targets, 1 to
+   64 of them, all or nothing, and returns the arm state; `automation.arm_state
+   {}` returns it: `{armed: [{target: {ref, param}, mode, trim}, ...]}` sorted
+   by ref, then param. A target pair the lanes do not take, `trim` with
+   `write` or `off`, and a missing, mistyped or extra field are
+   `invalid_params`; a target entity that does not exist is `not_found` (the
+   master always exists); `too_many_armed`; `not_supported` on an engine
+   without realtime playback. Every change of the arm state is published to all
+   connections as `automation.armed` carrying the whole state. Closing a
+   connection disarms nothing; it ends the gestures that connection holds
+   ("Gestures"), which ends a Touch pass. `engine.capabilities` lists
+   `features.automationWritePasses: true` and the two methods. Neither method
+   is an MCP tool (session state, like gestures): an agent writes automation
+   through the lane commands, `automation.write_pass` included, in a reviewed
+   plan.
+4. Passes. A pass belongs to one armed target and exists only while the
+   transport rolls; with the transport stopped there is none, and
+   `gesture.end` commits as in M5.
+   - `write`: starts when the transport starts rolling, or at arming while it
+     rolls; captures the parameter's value whether or not a gesture is open;
+     ends at transport stop or disarm.
+   - `touch`: starts at `gesture.begin` on the target, or when the transport
+     starts with the gesture open; ends at the gesture's end, cancel or lease
+     expiry, or at transport stop or disarm.
+   - `latch`: starts as Touch; the gesture's end does not end it, and the last
+     value is held until transport stop or disarm.
+   - `trim` (with Touch or Latch): the captured value is the gesture's
+     difference from its start value, in the target's unit, and what is heard
+     is the lane's value plus that difference, clamped to the target's range.
+     Trim needs a lane on the target that reads and has points when the pass
+     opens, and a start value above minus infinity; otherwise the pass runs
+     untrimmed and is reported with `trim: false`. A captured minus infinity
+     writes minus infinity.
+   - A locate or a cycle wrap ends the pass at the last frame before the jump;
+     a new pass starts after it if its start condition still holds, so every
+     pass covers one contiguous range and each cycle pass is its own revision.
+   - A pass in which no block was processed commits nothing.
+5. Override. While a pass is open on a target, the pass's value (the gesture's,
+   or the held one of Write and Latch, or lane plus difference under Trim) is
+   what is heard for that parameter, whatever the lane holds and whether or not
+   it reads. The override holds its last value until the graph compiled from
+   the pass's revision is live, so nothing snaps back in between. A gesture on
+   a target that is not armed keeps the rule of "Lanes and evaluation": under a
+   reading lane it is not heard.
+6. Capture (`automationOutbox` and `passInbox` in "Queues"). The dispatcher
+   opens and closes passes on the audio thread through `passInbox`; the audio
+   thread keeps a fixed table of at most 64 open passes. An open pass captures
+   one record at its first block and then at each block whose value differs
+   from the last captured one. Parameter values change only between blocks, so
+   nothing is lost. The record's sample is the timeline position of the audio
+   the node is processing at the start of that block, `blockStart -
+   arrivalLatency(node)` and not below 0, the position at which the lane will
+   be evaluated ("Latency model"). On close, transport stop, a locate or a
+   cycle wrap the audio thread pushes the final value at the pass's last frame
+   and then the end marker; both always fit because of the reserve. Nothing is
+   captured while stopped and nothing allocates. When the driver is stopped or
+   the device is lost, the control side drains the outbox and closes the open
+   passes itself.
+7. Thinning runs on the command thread before the commit, so the journal holds
+   the thinned points and replay never thins. The first and the last captured
+   point are kept. Between two kept points the captured point with the largest
+   absolute deviation from the straight line between them is kept when the
+   deviation is more than the tolerance (the earliest on a tie), recursively.
+   The tolerance is 100 milli-dB for `gain` and `level` and 100 pan units for
+   `pan`. A minus-infinity value counts as -144000 for the deviation and is
+   always kept. Kept points keep their captured integer values. The audio
+   thread's overflow count (item 6) and the points dropped here are reported
+   together as `thinned`. The reference cases are a fixture generated by a
+   script outside the code under test.
+8. Commit. When the command thread receives a pass's end marker it commits
+   exactly one `automation.write_pass`, on the branch that is heard (the
+   auditioned branch, else main), with the actor of the connection that holds
+   the gesture, else of the one that armed the target. `start` is the first
+   captured sample and `end` the pass's last frame. `laneId` is the id of the
+   lane that holds the target; when there is none it is derived from the
+   target and not drawn at random: `lane_` followed by the first 16 lower-case
+   hex digits of the SHA-256 of the UTF-8 bytes of `<ref>/<param>`, and, only
+   if a lane on another target holds that id, of `<ref>/<param>#<n>` for the
+   first `n` from 1 whose id is free. So the id is in the journaled command
+   (replay is pure and reproduces the hash), the same pass on the same parent
+   gives the same document hash on every machine and in every test, a redo
+   restores the same id, and two branches that each create the target's lane
+   agree on which entity it is. The engine converts a Trim pass before the
+   commit: at each kept capture and at each old lane point inside the range the
+   point is the old lane's value there (rounded as the command's guards are)
+   plus the difference there (linear between captures), clamped, with an old
+   minus infinity kept; the command never carries differences. While a pass is
+   open on its target `gesture.end` commits no `track.set_*`, `bus.set_*`,
+   `send.set_level` or `master.set_gain` and returns `{revision: null,
+   writing: true}`; a pass does not change the target's static value. After
+   `session.changed` the engine publishes `automation.pass_ended {target,
+   laneId, mode, trim, revision, captured, thinned}`; a commit the command
+   refuses (`too_many_points`) drops the pass and reports `revision: null`
+   with the `error`. A pass's first and last points are its start and end
+   values, which is what "Gestures" asked the journal entry to hold; a plain
+   gesture commit keeps the end value only, as in M5.
+9. Publish without a duck. A revision whose diff holds only `automation_lane`
+   entries swaps the lane tables of the live graph and ducks nothing ("Two
+   channels into the audio thread"); a Touch pass released while playing is
+   followed by the old curve from the frame after `end`. A return time that
+   ramps back to it is a follow-up (docs/harness/follow-ups.md).
+10. Tests: capture with the realtime library's manual device and the rt alloc
+    guard; the command and the thinning fixture in siann-command; one case per
+    mode, on a track, a bus, a send and the master, in siann-playback; the two
+    methods and the two events in the protocol tests with the parity tests; one
+    Touch pass over the real engine with the paced fake device
+    (.claude/milestones/M6a.json, `m6a-write-passes`).
+
 ## Gestures
 
 - `gesture.begin(target)` → many `param.set` on the parameter channel →
   `gesture.end(target, finalValue)`.
 - Only `gesture.end` creates a revision and a journal entry, containing start and
   end values (and the automation pass, if writing). The M2 playback engine
-  records the end value only (see the M2 interim note under "Status").
+  records the end value only (see the M2 interim note under "Status"). M6a
+  (m6a-write-passes; decided by Fable, delegated by the maintainer, 2026-12-05): while a write pass is open on the target,
+  `gesture.end` creates no revision and returns `{revision: null, writing:
+  true}`; the pass commits one `automation.write_pass` when its end marker
+  arrives, which for Write and Latch is at transport stop, and its first and
+  last points are the start and end values ("Automation", Write modes, item
+  8).
 - The control dispatcher owns open gestures and their overlay values (see "Two
   channels into the audio thread"), so a recompile never snaps a held fader back.
 - A gesture is held under a client lease, not an update timer. Holding a fader still
@@ -1257,8 +1408,9 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
 - `gesture.end` still commits one plain `track.set_gain`, `track.set_pan` or
   `track.set_mute` revision carrying the end value (the M2 interim note under
   "Status"), or one `master.set_gain` for the master target below. The start value is reported in `gesture.end`'s result and in
-  `gesture.ended`, and it is the parent revision's value; recording both values in
-  the journal entry arrives with automation write passes (M6a).
+  `gesture.ended`, and it is the parent revision's value. That stays so
+  (m6a-write-passes; decided by Fable, delegated by the maintainer, 2026-12-05): a plain gesture commit records the end value
+  only, and a write pass records both as its first and last points.
 - M5b (m5b-engine-master; decided by the main session under the maintainer's
   delegation (Fable rule), 2026-11-15): the target
   `{ref: "master:master", param: "gain"}` is the master gain, under the same
@@ -2147,10 +2299,55 @@ Rules:
   through `command.execute` and plans, and the MCP adapter reaches them through
   its execute tool. Out of scope here: a `plugin_slot:<id>` target (rejected,
   `invalid_params`, until m6a-precision adds it, with `param` the instance's
-  parameter id string and values in the normalized domain), write passes and
-  the touch override of a reading lane (m6a-write-passes), the track-level
-  R/W state and every UI (m6a-ui-automation), and lane methods beyond the
-  commands.
+  parameter id string and values in the normalized domain), write passes, the
+  arm state and the override of a reading lane (m6a-write-passes, below and
+  "Automation", Write modes), every UI (m6a-ui-automation), and lane methods
+  beyond the commands.
+- M6a `automation.write_pass` (m6a-write-passes; decided by Fable, delegated by the maintainer, 2026-12-05):
+  `automation.write_pass {laneId, target: {ref, param}, start, end, points:
+  [{position, value}], mode, trim?}` replaces one range of a lane with the
+  points of a pass. One revision declaring exactly `{automation_lane:<laneId>}`
+  (never the target's entity, so a pass stales no plan that declares
+  `track:<id>`), undoable, usable as a plan step with a preview and listed by
+  `command.list`. `start` and `end` are audio-domain frames as decimal
+  strings, `0 <= start <= end <= kMaxPositionMagnitude`; `points` are in the
+  lane's own format (decimal-string positions, integer values in the target's
+  unit, `INT32_MIN` for minus infinity; no domain object, no curve field: the
+  segments are linear), at least one, strictly increasing, each inside
+  `[start, end]`, and already thinned. A range or a point that breaks this is
+  `invalid_lane_points`. `mode` is `write`, `touch` or `latch`, and `trim`
+  a boolean omitted while false and true only with `touch` or `latch`; they
+  record what kind of pass it was and change nothing in the document (the
+  points are absolute values in every mode). A missing, mistyped or extra
+  field is `invalid_params`.
+  The lane. `laneId` is always given; the command never chooses an id. If a
+  lane with that id exists, its target must be `target` (`already_exists`
+  otherwise: the id belongs to a lane on another target). If none exists, the
+  command creates it on `target` under `automation.add_lane`'s rules: a pair
+  the lanes do not take is `invalid_params`, a target entity that does not
+  exist `not_found`, and a target another lane already holds
+  `lane_target_taken` (a document conflict, not a malformed request, and the
+  code `automation.add_lane` gives). The engine's own passes name the lane
+  that holds the target, or a derived id ("Automation", Write modes, item 8),
+  so they meet none of the three.
+  The effect. The old points with `start <= position <= end` are removed and
+  `points` take their place. A guard point is added at `start - 1` and at
+  `end + 1` holding the old curve's value there, so the lane is unchanged
+  outside the range; a guard is skipped where an old point already sits, at
+  `start = 0` and at `end = kMaxPositionMagnitude`. The old curve is the
+  lane's points whether or not it reads, evaluated as "Lanes and evaluation"
+  does and rounded to the nearest integer, halves away from zero (an amplitude
+  of 0 is `INT32_MIN`); for a lane that is absent or has no points it is the
+  target's static value (0 for an absent master). `read` becomes true: a new
+  lane reads, and a pass on a lane with `read` false turns it on in the same
+  revision, so what was written is heard on the next playback, the override
+  can hand over to the lane without a jump, and one undo restores the points
+  and `read` together (Cubase turns R on with W; here the pass does it
+  because arming cannot change the document). More than 65,536 points after
+  the merge is `too_many_points`. The target's static value is not changed.
+  There is no `lane_domain_mismatch`, `invalid_range` or
+  `invalid_lane_value`: lanes have no music domain, and a bad range or value
+  is `invalid_lane_points`.
 - The document format is `siann.session_document.v5` from m6a-lanes: v5 may hold
   `automationLanes`. v1 to v4 are read through migrations that add nothing
   (every entity and document hash is kept); a v1 to v4 document that carries
@@ -2194,8 +2391,10 @@ Rules:
 - Automation commands (m6a-lanes): `automation.add_lane`, `automation.remove_lane`,
   `automation.set_points` and `automation.set_read`, each one revision declaring
   exactly `{automation_lane:<id>}`; their parameters, codes and cascades are in
-  "siann-model" (M6a `automation_lane`). `automation.write_pass` arrives with
-  m6a-write-passes.
+  "siann-model" (M6a `automation_lane`). `automation.write_pass`
+  (m6a-write-passes) declares the same single ref, the lane it writes or
+  creates; its payload, effect and codes are in "siann-model" (M6a
+  `automation.write_pass`).
 
 Jobs v0 (m3-mcp). The first job is the offline render behind the protocol's
 `render.start` and the MCP `render` tool:
@@ -4709,9 +4908,9 @@ Gestures on a track fader (gain, pan, mute) commit at `gesture.end` as one
 plain `track.set_gain`, `track.set_pan` or `track.set_mute` revision carrying
 only the end value. The start value is not recorded in the command: the
 overlay never changes the document mid-gesture, so the start value is the
-value in the parent revision. Recording both values in the
-journal entry, as "Gestures" requires, arrives with automation write passes
-(M6a); the protocol's `gesture.end` (Protocol v0 item 24, M5) reports the start
+value in the parent revision. A plain gesture commit stays that way; a write
+pass (M6a, m6a-write-passes) records both as its first and last points
+("Automation", Write modes, item 8). The protocol's `gesture.end` (Protocol v0 item 24, M5) reports the start
 value in its result and keeps this plain commit; other parameters are rejected
 before a gesture opens, so every open gesture can be ended.
 Duck-and-swap for a structural edit ducks the whole master output in M2, not
