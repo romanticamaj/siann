@@ -33,6 +33,7 @@ using siann::media::AudioBuffer;
 using siann::media::AudioInfo;
 using siann::model::Document;
 using siann::session::Session;
+using siann::test::DoublePlugin;
 
 namespace {
 

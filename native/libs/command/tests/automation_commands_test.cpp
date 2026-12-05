@@ -40,17 +40,17 @@ std::string errorCode(const Document& doc, const std::string& json) {
     return "no error";
 }
 
-Document apply(const Document& doc, const std::string& json) {
+Document applyJson(const Document& doc, const std::string& json) {
     return prepare(doc, cmd(json)).result;
 }
 
 // A track, a bus, a send from the track to the bus, a second track.
 Document mix() {
     Document doc = Document::create("Song", 48'000);
-    doc = apply(doc, R"({"op":"track.add","trackId":"trk_1","name":"One","channels":2})");
-    doc = apply(doc, R"({"op":"track.add","trackId":"trk_2","name":"Two","channels":1})");
-    doc = apply(doc, R"({"op":"bus.add","busId":"bus_1","name":"Bus"})");
-    doc = apply(doc, R"({"op":"send.add","sendId":"snd_1","trackId":"trk_1","busId":"bus_1"})");
+    doc = applyJson(doc, R"({"op":"track.add","trackId":"trk_1","name":"One","channels":2})");
+    doc = applyJson(doc, R"({"op":"track.add","trackId":"trk_2","name":"Two","channels":1})");
+    doc = applyJson(doc, R"({"op":"bus.add","busId":"bus_1","name":"Bus"})");
+    doc = applyJson(doc, R"({"op":"send.add","sendId":"snd_1","trackId":"trk_1","busId":"bus_1"})");
     return doc;
 }
 
@@ -93,14 +93,14 @@ TEST_CASE("automation.add_lane adds a lane on each target kind and declares exac
         CHECK(added.effects == DeclaredEffects{laneRef("aut_x")});
         CHECK(added.result.automationLane("aut_x")->points.empty());
     }
-    const Document off = apply(doc, R"({"op":"automation.add_lane","laneId":"aut_off","target":{"ref":"bus:bus_1",)"
+    const Document off = applyJson(doc, R"({"op":"automation.add_lane","laneId":"aut_off","target":{"ref":"bus:bus_1",)"
                                     R"("param":"gain"},"read":false})");
     CHECK_FALSE(off.automationLane("aut_off")->read);
 }
 
 TEST_CASE("automation.add_lane refuses a used id, a missing target, a taken target and malformed params",
           "[command][automation]") {
-    const Document doc = apply(mix(), addLane("aut_1", "track:trk_1", "gain"));
+    const Document doc = applyJson(mix(), addLane("aut_1", "track:trk_1", "gain"));
     CHECK(errorCode(doc, addLane("aut_1", "track:trk_2", "gain")) == "already_exists");
     CHECK(errorCode(doc, addLane("aut_2", "track:trk_9", "gain")) == "not_found");
     CHECK(errorCode(doc, addLane("aut_2", "bus:bus_9", "gain")) == "not_found");
@@ -140,20 +140,20 @@ TEST_CASE("automation.add_lane refuses more than 65,536 points with too_many_poi
 }
 
 TEST_CASE("automation.set_points, set_read and remove_lane declare exactly the lane", "[command][automation]") {
-    const Document doc = apply(mix(), addLane("aut_1", "bus:bus_1", "pan", R"([{"position":"0","value":0}])"));
+    const Document doc = applyJson(mix(), addLane("aut_1", "bus:bus_1", "pan", R"([{"position":"0","value":0}])"));
     const auto points = prepare(doc, cmd(R"({"op":"automation.set_points","laneId":"aut_1","points":[)"
                                          R"({"position":"10","value":-10000},{"position":"20","value":10000}]})"));
     CHECK(points.effects == DeclaredEffects{laneRef("aut_1")});
     REQUIRE(points.result.automationLane("aut_1")->points.size() == 2);
     CHECK(points.result.automationLane("aut_1")->points[0].position == 10);
-    CHECK(apply(doc, R"({"op":"automation.set_points","laneId":"aut_1","points":[]})")
+    CHECK(applyJson(doc, R"({"op":"automation.set_points","laneId":"aut_1","points":[]})")
               .automationLane("aut_1")
               ->points.empty());
 
     const auto read = prepare(doc, cmd(R"({"op":"automation.set_read","laneId":"aut_1","read":false})"));
     CHECK(read.effects == DeclaredEffects{laneRef("aut_1")});
     CHECK_FALSE(read.result.automationLane("aut_1")->read);
-    CHECK(apply(read.result, R"({"op":"automation.set_read","laneId":"aut_1","read":true})").documentHash() ==
+    CHECK(applyJson(read.result, R"({"op":"automation.set_read","laneId":"aut_1","read":true})").documentHash() ==
           doc.documentHash());
 
     const auto removed = prepare(doc, cmd(R"({"op":"automation.remove_lane","laneId":"aut_1"})"));
@@ -213,12 +213,12 @@ TEST_CASE("Each automation command is one revision; undo and redo restore the la
 TEST_CASE("track.remove, bus.remove and send.remove remove the lanes on what they remove as cascades",
           "[command][automation][cascade]") {
     Document doc = mix();
-    doc = apply(doc, addLane("aut_trk", "track:trk_1", "gain"));
-    doc = apply(doc, addLane("aut_pan", "track:trk_1", "pan"));
-    doc = apply(doc, addLane("aut_snd", "send:snd_1", "level"));
-    doc = apply(doc, addLane("aut_bus", "bus:bus_1", "gain"));
-    doc = apply(doc, addLane("aut_two", "track:trk_2", "gain"));
-    doc = apply(doc, addLane("aut_mst", "master:master", "gain"));
+    doc = applyJson(doc, addLane("aut_trk", "track:trk_1", "gain"));
+    doc = applyJson(doc, addLane("aut_pan", "track:trk_1", "pan"));
+    doc = applyJson(doc, addLane("aut_snd", "send:snd_1", "level"));
+    doc = applyJson(doc, addLane("aut_bus", "bus:bus_1", "gain"));
+    doc = applyJson(doc, addLane("aut_two", "track:trk_2", "gain"));
+    doc = applyJson(doc, addLane("aut_mst", "master:master", "gain"));
 
     const auto track = prepare(doc, cmd(R"({"op":"track.remove","trackId":"trk_1"})"));
     for (const char* id : {"aut_trk", "aut_pan", "aut_snd"}) {

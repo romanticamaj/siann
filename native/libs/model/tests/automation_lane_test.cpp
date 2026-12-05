@@ -171,10 +171,11 @@ TEST_CASE("v1 to v4 documents read through a migration that adds nothing; one ca
     }
     const std::string table = R"(,"automationLanes":[{"schema":"siann.entity.automation_lane.v1","id":"aut_1",)"
                               R"("points":[],"target":{"param":"gain","ref":"master:master"}}])";
-    // JCS sorts keys, so the table goes before "buses" in each document's text.
+    // JCS sorts keys, so the table goes first, before "buses" or "clips".
     for (const char* file : {"model/session-document-v3-buses.json", "model/session-document-v4-markers.json"}) {
         INFO(file);
-        CHECK(errorCode(fixtureWith(file, R"(,"buses":)", table + R"(,"buses":)")) == "unknown_field");
+        CHECK(errorCode(fixtureWith(file, R"({"buses":)", "{" + table.substr(1) + R"(,"buses":)")) ==
+              "unknown_field");
     }
     // v1 and v2 have no buses: the table goes first.
     for (const char* file : {"model/session-document-v1.json", "model/session-document-v2.json"}) {
@@ -183,7 +184,8 @@ TEST_CASE("v1 to v4 documents read through a migration that adds nothing; one ca
               "unknown_field");
     }
     // The same table in a v5 document reads.
-    const Value v5 = fixtureWith("model/session-document-v4-markers.json", R"(,"buses":)", table + R"(,"buses":)");
+    const Value v5 =
+        fixtureWith("model/session-document-v4-markers.json", R"({"buses":)", "{" + table.substr(1) + R"(,"buses":)");
     std::string text = siann::jcs::canonicalize(v5);
     const auto at = text.find("siann.session_document.v4");
     REQUIRE(at != std::string::npos);
