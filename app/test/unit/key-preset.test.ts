@@ -276,6 +276,44 @@ test('the editing keys of m5b-ui-edit-more, all in the project zone; edit.glue i
   assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'Mod+A').map((b) => b.commandId), ['edit.selectAll']);
 });
 
+// m6a-ui-tools (UI redesign 3.2, 3.6): the Range Selection, Zoom, Mute and
+// Play tools on 2, 6, 7 and 9, the previous and the next tool on F9 and F10,
+// Mute / Unmute / Toggle Mute on Shift+M, Shift+U and Alt+M, and the range
+// operations on Cubase's keys; Crop is unbound, as Crop Range is in Cubase.
+test('the keys of m6a-ui-tools, all in the project zone; edit.crop is unbound; 1 is still Object Selection', () => {
+  const expected: Array<[string, string]> = [
+    ['2', 'tool.range'],
+    ['6', 'tool.zoom'],
+    ['7', 'tool.mute'],
+    ['9', 'tool.play'],
+    ['F9', 'tool.previous'],
+    ['F10', 'tool.next'],
+    ['Shift+M', 'edit.muteClips'],
+    ['Shift+U', 'edit.unmuteClips'],
+    ['Alt+M', 'edit.toggleMuteClips'],
+    ['Shift+X', 'edit.splitRange'],
+    ['Mod+Shift+X', 'edit.cutTime'],
+    ['Shift+Backspace', 'edit.deleteTime'],
+    ['Mod+Shift+E', 'edit.insertSilence'],
+  ];
+  for (const [chord, commandId] of expected) {
+    assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === chord).map((b) => [b.scope, b.commandId]), [['project', commandId]], chord);
+    assert.ok(COMMAND_IDS.includes(commandId as (typeof COMMAND_IDS)[number]), commandId);
+  }
+  assert.ok(COMMAND_IDS.includes('edit.crop'));
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.commandId === 'edit.crop'), [], 'edit.crop has no binding');
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === '1').map((b) => [b.scope, b.commandId]), [['project', 'tool.select']]);
+  // M stays the track's mute, Backspace Delete, Alt+X Split at Cursor, Mod+X Cut.
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'M').map((b) => b.commandId), ['track.muteSelected']);
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'Backspace').map((b) => b.commandId), ['edit.delete']);
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'Alt+X').map((b) => b.commandId), ['edit.splitAtCursor']);
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'Mod+X').map((b) => b.commandId), ['edit.cut']);
+  // The keys are Cubase's (research/cubase.md 7.3, 7.4): the reference binds them.
+  for (const [chord, commandId] of expected) {
+    assert.ok(CUBASE_REFERENCE.some((row) => row.chord === chord && row.commandId === commandId), `${chord} in the reference`);
+  }
+});
+
 // m5b-ui-recording (UI redesign 3.1, 3.3, 3.6): R arms the selected track in
 // the project zone, as M and S act on it; Num * records, Ctrl+Shift+R (Cmd on
 // macOS) is its laptop fallback; I and O toggle the punch in and out. None of

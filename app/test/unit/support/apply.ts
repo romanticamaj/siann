@@ -4,9 +4,11 @@
 // out here from the protocol's rules and not by the builders under test.
 // clip.place adds a clip without fades; clip.move sets the position (and the
 // track); clip.trim sets sourceStart and length, shortening the fades only when
-// they no longer fit (not needed by these tests, so it asserts they fit);
-// clip.set_fade sets the sides it names, a length of "0" removing that side;
-// clip.set_gain sets the gain; clip.remove deletes the clip.
+// they no longer fit (the fade in to the new length first, the fade out to what
+// is left, a side shortened to 0 removed: architecture spec, m5b-engine-clip-fades);
+// clip.set_fade sets the sides it names, a length of "0" removing that side,
+// and the two must fit the clip; clip.set_gain sets the gain; clip.set_mute
+// sets or clears muted (m6a-engine-clip-mute); clip.remove deletes the clip.
 
 import assert from 'node:assert/strict';
 
@@ -44,9 +46,21 @@ export function applyClipCommands(snapshot: Snapshot, commands: readonly Command
       case 'clip.trim': {
         assert.ok(clip, `${id} is unknown`);
         const length = BigInt(String(command.length));
-        const fades = BigInt(clip.fadeIn?.length ?? '0') + BigInt(clip.fadeOut?.length ?? '0');
-        assert.ok(fades <= length, `${id}: the fades still fit`);
-        clips.set(id, { ...clip, sourceStart: String(command.sourceStart), length: length.toString() });
+        assert.ok(length >= 1n, `${id}: a length of at least one frame`);
+        const next: { -readonly [K in keyof ClipEntity]: ClipEntity[K] } = { ...clip, sourceStart: String(command.sourceStart), length: length.toString() };
+        const fadeIn = BigInt(clip.fadeIn?.length ?? '0');
+        const keptIn = fadeIn < length ? fadeIn : length;
+        const fadeOut = BigInt(clip.fadeOut?.length ?? '0');
+        const keptOut = fadeOut < length - keptIn ? fadeOut : length - keptIn;
+        if (clip.fadeIn) {
+          if (keptIn > 0n) next.fadeIn = { ...clip.fadeIn, length: keptIn.toString() };
+          else delete next.fadeIn;
+        }
+        if (clip.fadeOut) {
+          if (keptOut > 0n) next.fadeOut = { ...clip.fadeOut, length: keptOut.toString() };
+          else delete next.fadeOut;
+        }
+        clips.set(id, next);
         break;
       }
       case 'clip.set_fade': {
@@ -58,6 +72,16 @@ export function applyClipCommands(snapshot: Snapshot, commands: readonly Command
           if (fade.length === '0') delete next[side];
           else next[side] = { ...fade };
         }
+        assert.ok(BigInt(next.fadeIn?.length ?? '0') + BigInt(next.fadeOut?.length ?? '0') <= BigInt(next.length), `${id}: the fades fit`);
+        clips.set(id, next);
+        break;
+      }
+      case 'clip.set_mute': {
+        assert.ok(clip, `${id} is unknown`);
+        assert.equal(typeof command.muted, 'boolean', `${id}: muted is a boolean`);
+        const next: { -readonly [K in keyof ClipEntity]: ClipEntity[K] } = { ...clip };
+        if (command.muted === true) next.muted = true;
+        else delete next.muted;
         clips.set(id, next);
         break;
       }

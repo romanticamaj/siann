@@ -31,7 +31,8 @@ test('Ctrl+Shift+R and Cmd+Shift+R go on to the renderer (Record\'s fallback)', 
 });
 
 test('other keys go on to the renderer', () => {
-  for (const input of [key('r'), key('R', { shift: true }), key('i', { control: true }), key('Space'), key('Multiply')]) {
+  // F9 and F10 are the previous and the next tool (m6a-ui-tools): the renderer's.
+  for (const input of [key('r'), key('R', { shift: true }), key('i', { control: true }), key('Space'), key('Multiply'), key('F9'), key('F10')]) {
     assert.equal(isDevtoolsOrReloadKey(input), false, JSON.stringify(input));
   }
 });

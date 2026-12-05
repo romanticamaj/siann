@@ -164,7 +164,7 @@ function deviceKey(status: EngineStatus | null): DeviceKey {
 
 // The reason without a device names what is unavailable: the transport, or
 // (m5-ui-loop-click) cycle or the metronome.
-type NoDeviceKey = Extract<MessageKey, 'transport.noDevice' | 'transport.noDeviceCycle' | 'transport.noDeviceClick'>;
+type NoDeviceKey = Extract<MessageKey, 'transport.noDevice' | 'transport.noDeviceCycle' | 'transport.noDeviceClick' | 'tool.playNoDevice'>;
 
 function availabilityOf(key: DeviceKey, t: T, connected: boolean, noDevice: NoDeviceKey = 'transport.noDevice'): TransportAvailability {
   if (key !== null && key !== 'device') {

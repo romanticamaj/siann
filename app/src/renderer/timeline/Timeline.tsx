@@ -32,6 +32,14 @@
 // Ctrl+Shift+A; the toolbar's snap type menu; the info line's typed values
 // (infoLineEditCommand, one command list through the canvas); a refused glue
 // is a toast (the `toasts` store) worded in the locale.
+// m6a-ui-tools: 2, 6, 7 and 9 (Range Selection, Zoom, Mute, Play), F9 and
+// F10 (the previous and the next usable tool, wrapping; F10 is always taken,
+// so the menu bar does not open), Shift+M, Shift+U and Alt+M (the selected
+// clips' mute), the range operations (Shift+X, Ctrl+Shift+X, Shift+Backspace,
+// Ctrl+Shift+E, and Crop from the Edit menu), Escape dropping the range; the
+// Play tool through a PlayToolController (model/play-tool.ts) on the session
+// client's transport methods, disabled with the transport's reason without a
+// device, and released when the window loses focus.
 // m5b-ui-markers: the marker track while the engine lists features.markers
 // and the marker commands (markers.ts markersEnabled), and its keys Insert,
 // Shift+3..9, Num 3..9, Shift+N and Shift+B as window commands; Delete
@@ -89,6 +97,10 @@ import { RecordingFeed } from '../model/record-clip';
 import { useRecordHost } from '../shell/record-context';
 import type { TrackSelectMode } from './selection';
 import { IDLE_STATE, TimelineCanvas, type TimelineTestHooks } from './TimelineCanvas';
+import { nextTool, previousTool, type Tool } from './tools';
+import { PlayToolController } from '../model/play-tool';
+import type { EngineStatusSource } from '../model/engine-status';
+import { useTransportAvailability } from '../shell/Transport';
 import { Toolbar } from './Toolbar';
 import { TrackList, addTrack } from './TrackList';
 import { TrackListDivider } from './TrackListDivider';
@@ -146,6 +158,20 @@ export type EditCommand = Extract<
   | 'edit.nudgeEndLeft'
   | 'edit.nudgeEndRight'
   | 'edit.selectNone'
+  | 'tool.range'
+  | 'tool.zoom'
+  | 'tool.mute'
+  | 'tool.play'
+  | 'tool.previous'
+  | 'tool.next'
+  | 'edit.muteClips'
+  | 'edit.unmuteClips'
+  | 'edit.toggleMuteClips'
+  | 'edit.splitRange'
+  | 'edit.cutTime'
+  | 'edit.deleteTime'
+  | 'edit.insertSilence'
+  | 'edit.crop'
 >;
 
 // A refused glue's toast, by reason (UI redesign 3.2, "Tools").
@@ -178,6 +204,11 @@ export function editGates(can: CapabilitySelector): Record<EditCommand, boolean>
   const glue = can.command('clip.remove') && can.command('clip.trim');
   const place = can.command('clip.place');
   const start = can.command('clip.trim') && can.command('clip.move');
+  // m6a-ui-tools: the range operations compose the four clip commands; clip
+  // mute needs the feature and the command; the Play tool the transport.
+  const range = can.command('clip.trim') && can.command('clip.place') && can.command('clip.move') && can.command('clip.remove');
+  const mute = can.feature('clipMute') && can.command('clip.set_mute');
+  const play = can.has('transport.play') && can.has('transport.stop') && can.has('transport.locate');
   return {
     'tool.select': can.command('clip.move') || can.command('clip.trim') || can.command('clip.place'),
     'tool.split': split,
@@ -210,11 +241,55 @@ export function editGates(can: CapabilitySelector): Record<EditCommand, boolean>
     'edit.nudgeEndLeft': can.command('clip.trim'),
     'edit.nudgeEndRight': can.command('clip.trim'),
     'edit.selectNone': true,
+    'tool.range': range,
+    'tool.zoom': true,
+    'tool.mute': mute,
+    'tool.play': play,
+    'tool.previous': true,
+    'tool.next': true,
+    'edit.muteClips': mute,
+    'edit.unmuteClips': mute,
+    'edit.toggleMuteClips': mute,
+    'edit.splitRange': range,
+    'edit.cutTime': range,
+    'edit.deleteTime': range,
+    'edit.insertSilence': range,
+    'edit.crop': range,
   };
 }
 
 // The editing commands that send structural commands (the edit guard holds them).
-const STRUCTURAL_EDITS: ReadonlySet<EditCommand> = new Set<EditCommand>(['edit.delete', 'edit.splitAtCursor', 'edit.duplicate', 'track.muteSelected', 'track.soloSelected', 'track.removeSelected']);
+const STRUCTURAL_EDITS: ReadonlySet<EditCommand> = new Set<EditCommand>([
+  'edit.delete',
+  'edit.splitAtCursor',
+  'edit.duplicate',
+  'track.muteSelected',
+  'track.soloSelected',
+  'track.removeSelected',
+  // m6a-ui-tools (UI redesign 3.6): the range operations and clip mute.
+  'edit.muteClips',
+  'edit.unmuteClips',
+  'edit.toggleMuteClips',
+  'edit.splitRange',
+  'edit.cutTime',
+  'edit.deleteTime',
+  'edit.insertSilence',
+  'edit.crop',
+]);
+
+// The tools whose toolbar button the edit guard disables (Toolbar.tsx).
+const GUARDED_TOOLS: ReadonlySet<Tool> = new Set<Tool>(['split', 'glue', 'erase', 'mute']);
+// Each tool's gate.
+const TOOL_GATES: Readonly<Record<Tool, EditCommand>> = {
+  select: 'tool.select',
+  range: 'tool.range',
+  split: 'tool.split',
+  glue: 'tool.glue',
+  erase: 'tool.erase',
+  zoom: 'tool.zoom',
+  mute: 'tool.mute',
+  play: 'tool.play',
+};
 
 export interface TimelineProps {
   readonly client: SessionClient;
@@ -252,7 +327,11 @@ export interface TimelineProps {
   readonly onOpenMedia?: () => void;
   // A double-click on a clip's body (m5b-ui-editor-channel): the clip in the lower zone's Editor tab.
   readonly onOpenEditor?: (clipId: string) => void;
+  // engine.status (m6a-ui-tools): whether a device runs, for the Play tool; it may play when absent.
+  readonly engineStatus?: EngineStatusSource;
 }
+
+const NO_STATUS: EngineStatusSource = { getSnapshot: () => null, subscribe: () => () => undefined };
 
 const NO_PLACEHOLDERS: readonly Placeholder[] = Object.freeze([]);
 const noPlaceholders = () => NO_PLACEHOLDERS;
@@ -321,6 +400,7 @@ export function Timeline({
   media = null,
   onOpenMedia,
   onOpenEditor,
+  engineStatus,
 }: TimelineProps) {
   const contentRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRef = useRef<HTMLCanvasElement | null>(null);
@@ -354,6 +434,11 @@ export function Timeline({
   const openEditorRef = useRef(onOpenEditor);
   openEditorRef.current = onOpenEditor;
   const gates = editGates(can);
+  // The Play tool's device (m6a-ui-tools): the transport's availability, worded for the tool.
+  const playAvailability = useTransportAvailability(client, engineStatus ?? NO_STATUS, 'tool.playNoDevice');
+  const playReady = gates['tool.play'] && playAvailability.enabled;
+  const playReadyRef = useRef(playReady);
+  playReadyRef.current = playReady;
   const canAdd = can.command('track.add');
   const trackIds = selectedTrackIds ?? (selectedTrackId ? [selectedTrackId] : NO_IDS);
   const tracksRef = useRef(trackIds);
@@ -387,6 +472,15 @@ export function Timeline({
     // The red clips of a recording (m5b-ui-recording): the record state, the
     // input meters of the realtime frames, the document's committed clips.
     const feed = recordStore ? new RecordingFeed(recordStore, realtime ?? null, client.model) : null;
+    // The Play tool (m6a-ui-tools): locate and play on a press, stop and locate back on release.
+    const playTool = new PlayToolController({
+      locate: (frames) => client.request('transport.locate', { frames }),
+      play: () => client.request('transport.play', {}),
+      stop: () => client.request('transport.stop', {}),
+      cursor: () => realtime?.playhead()?.playheadSamples ?? null,
+      playing: () => realtime?.playhead()?.playing ?? false,
+      available: () => playReadyRef.current,
+    });
     const surface = new TimelineCanvas({
       content,
       overlay,
@@ -448,7 +542,11 @@ export function Timeline({
       },
       ...(feed ? { recording: feed } : {}),
       onOpenEditor: (clipId) => openEditorRef.current?.(clipId),
+      playTool,
     });
+    // The window losing focus ends a held Play press, as a release does.
+    const blur = () => surface.releasePlay();
+    window.addEventListener('blur', blur);
     surface.setSnap(layout.getSnapshot().layout.snap);
     const offAutoScroll = layout.subscribe(() => surface.setAutoScroll(layout.getSnapshot().layout.autoScroll));
     const offHeights = surface.onLaneHeights((trackIds, height) => {
@@ -457,6 +555,7 @@ export function Timeline({
     setTimeline(surface);
     onHooks?.(surface.testHooks());
     return () => {
+      window.removeEventListener('blur', blur);
       onHooks?.(null);
       offHeights();
       offAutoScroll();
@@ -550,7 +649,8 @@ export function Timeline({
     if (!timeline) return undefined;
     const gated = editGates(canRef.current);
     const offs = [
-      commands.register('project', 'edit.cancel', () => timeline.setPlacing(null)),
+      // Escape ends placing mode and drops the range (m6a-ui-tools).
+      commands.register('project', 'edit.cancel', () => void timeline.cancel()),
       commands.register('project', 'view.zoomIn', () => timeline.zoomIn()),
       commands.register('project', 'view.zoomOut', () => timeline.zoomOut()),
       commands.register('project', 'view.tracksTaller', () => timeline.tracksTaller()),
@@ -587,6 +687,28 @@ export function Timeline({
     edit('edit.nudgeEndLeft', () => void timeline.nudge('endLeft'));
     edit('edit.nudgeEndRight', () => void timeline.nudge('endRight'));
     edit('edit.selectNone', () => timeline.selectNone());
+    // m6a-ui-tools: the tools, F9 and F10, clip mute and the range operations.
+    const usable = (tool: Tool): boolean => {
+      if (!gated[TOOL_GATES[tool]]) return false;
+      if (GUARDED_TOOLS.has(tool) && structuralBlocked(heardRef.current)) return false;
+      return tool !== 'play' || playReadyRef.current;
+    };
+    edit('tool.range', () => timeline.setTool('range'));
+    edit('tool.zoom', () => timeline.setTool('zoom'));
+    edit('tool.mute', () => timeline.setTool('mute'));
+    edit('tool.play', () => (playReadyRef.current ? timeline.setTool('play') : false));
+    // F10 is always taken, so the platform's menu bar does not open on it.
+    edit('tool.previous', () => timeline.setTool(previousTool(timeline.getState().tool, usable)));
+    edit('tool.next', () => timeline.setTool(nextTool(timeline.getState().tool, usable)));
+    const selected = () => timeline.getState().selectedClipIds.length > 0;
+    edit('edit.muteClips', () => (selected() ? void timeline.muteSelection('mute') : false));
+    edit('edit.unmuteClips', () => (selected() ? void timeline.muteSelection('unmute') : false));
+    edit('edit.toggleMuteClips', () => (selected() ? void timeline.muteSelection('toggle') : false));
+    edit('edit.splitRange', () => (timeline.range() ? void timeline.splitRange() : false));
+    edit('edit.cutTime', () => (timeline.range() ? void timeline.cutTime() : false));
+    edit('edit.deleteTime', () => (timeline.range() ? void timeline.deleteTime() : false));
+    edit('edit.insertSilence', () => (timeline.range() ? void timeline.insertSilence() : false));
+    edit('edit.crop', () => (timeline.range() ? void timeline.cropRange() : false));
     edit('edit.splitAtCursor', () => void timeline.splitAtCursor());
     edit('edit.duplicate', () => void timeline.duplicate());
     edit('edit.snapToggle', () => layout.dispatch({ type: 'snapToggle' }));
@@ -716,7 +838,19 @@ export function Timeline({
         tool={state.tool}
         snap={snap}
         autoScroll={autoScroll}
-        gates={{ select: gates['tool.select'], split: gates['tool.split'], glue: gates['tool.glue'], erase: gates['tool.erase'], snap: gates['edit.snapToggle'], autoScroll: can.has('transport.play') }}
+        gates={{
+          select: gates['tool.select'],
+          range: gates['tool.range'],
+          split: gates['tool.split'],
+          glue: gates['tool.glue'],
+          erase: gates['tool.erase'],
+          zoom: gates['tool.zoom'],
+          mute: gates['tool.mute'],
+          play: gates['tool.play'],
+          snap: gates['edit.snapToggle'],
+          autoScroll: can.has('transport.play'),
+        }}
+        playUnavailable={playAvailability.reason}
         error={state.error}
         onTool={(tool) => timeline?.setTool(tool)}
         onSnapToggle={() => layout.dispatch({ type: 'snapToggle' })}

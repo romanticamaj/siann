@@ -8,10 +8,13 @@
 // - the children in the template's order: .seg (the tools), the snap, grid
 //   type and auto-scroll .field, the .spacer, then the box of the proposal
 //   pill (m5b-ui-ghosts);
-// - tools 1, 3, 4 and 5 as tool() returns them: .b with the small icon and
+// - tools 1 to 7 and 9 as tool() returns them: .b with the small icon and
 //   its kbd, .on on the active one (Glue and Erase landed with
-//   m5b-ui-edit-more); the boxes of tools 2 and 6 to 9 (M6a) stay where
-//   tool() would put them, empty;
+//   m5b-ui-edit-more; Range Selection, Zoom, Mute and Play with M6a's
+//   m6a-ui-tools); the box of tool 8 (m6a-ui-automation) stays where tool()
+//   would put it, empty under its hold token; Mute's box is the empty
+//   .tool-empty box on an engine without clip mute, Play is disabled with the
+//   transport's reason without a device, Mute with the edit guard's;
 // - the snap field: magnet, label, the snap type in <em>, chevron, .on when
 //   snap is on, the <em> naming the chosen snap type; the snap type menu
 //   (m5b-ui-edit-more) lists the four types as menuitemradio; the grid type
@@ -28,7 +31,9 @@ import * as path from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import type { Locale, LocaleStore } from '../../src/renderer/i18n/locale';
-import { installLocaleStore, localeStore } from '../../src/renderer/i18n/t';
+import { installLocaleStore, localeStore, translator } from '../../src/renderer/i18n/t';
+import { GUARD_REASON } from '../../src/renderer/model/edit-guard';
+import { HeardContext } from '../../src/renderer/plans/heard-context';
 import type { GridType, SnapType } from '../../src/renderer/timeline/snap';
 import { SnapTypeMenu, Toolbar, type ToolbarProps } from '../../src/renderer/timeline/Toolbar';
 import { byAttr, byClass, classes, elements, find, findAll, loadMockup, parse, sig, styleOf, text, type Element } from './support/mockup';
@@ -46,13 +51,18 @@ const pending = (id: string) => {
 };
 
 const noop = () => undefined;
-const ALL = { select: true, split: true, glue: true, erase: true, snap: true, autoScroll: true };
-// The tools this feature and M5 landed, by tool() number, with their tool and test id.
+const ALL = { select: true, range: true, split: true, glue: true, erase: true, zoom: true, mute: true, play: true, snap: true, autoScroll: true };
+const NONE = { select: false, range: false, split: false, glue: false, erase: false, zoom: false, mute: false, play: false, snap: false, autoScroll: false };
+// The tools M5, M5b and M6a landed, by tool() number, with their tool and test id.
 const LANDED: Record<string, readonly [ToolbarProps['tool'], string]> = {
   'tool-1': ['select', 'tool-select'],
+  'tool-2': ['range', 'tool-range'],
   'tool-3': ['split', 'tool-split'],
   'tool-4': ['glue', 'tool-glue'],
   'tool-5': ['erase', 'tool-erase'],
+  'tool-6': ['zoom', 'tool-zoom'],
+  'tool-7': ['mute', 'tool-mute'],
+  'tool-9': ['play', 'tool-play'],
 };
 
 function props(over: Partial<ToolbarProps> = {}): ToolbarProps {
@@ -151,7 +161,7 @@ test('with a reviewable plan the pill ends the toolbar: span.overlaypill, the sp
   assert.equal(find(off, byClass('tog')).attrs['aria-pressed'], 'false');
 });
 
-test('the tools: 1, 3, 4 and 5 as tool() returns them, the boxes of 2 and 6 to 9 empty in their places', () => {
+test('the tools: 1 to 7 and 9 as tool() returns them, the box of 8 empty in its place', () => {
   for (const [active, [tool]] of Object.entries(LANDED)) {
     const app = part(render({ tool }), 'tools');
     const mockup = part(mockupToolbar(), 'tools');
@@ -180,23 +190,24 @@ test('the tools: 1, 3, 4 and 5 as tool() returns them, the boxes of 2 and 6 to 9
       } else {
         assert.ok(pending(id), `${id} is pending`);
         assertEmptyBox(mine[i]!, id);
-        // Its hold token's box (shell.css), M6a's until it lands.
+        // Its hold token's box (shell.css), m6a-ui-automation's until it lands.
         assert.deepEqual(classes(mine[i]!), [`hold-${id}`], id);
       }
     }
   }
   // tool() with the mockup's arguments writes the same as the template.
   const mockup = loadMockup();
-  assert.equal(sig(find(parse(mockup.tool('cut', 3)), byClass('b'))), 'span.b');
-  assert.equal(sig(find(parse(mockup.tool('glue', 4)), byClass('b'))), 'span.b');
-  assert.equal(sig(find(parse(mockup.tool('erase', 5)), byClass('b'))), 'span.b');
+  for (const [icon, key] of [['range', 2], ['cut', 3], ['glue', 4], ['erase', 5], ['zoom', 6], ['mutex', 7], ['mon', 9]] as const) {
+    assert.equal(sig(find(parse(mockup.tool(icon, key)), byClass('b'))), 'span.b', `${icon} ${key}`);
+  }
   assert.equal(sig(find(parse(mockup.tool('ptr', 1, true)), byClass('b'))), 'span.b.on');
-  // The parts of tools 4 and 5 are this feature's, reported; the holds are 2 and 6 to 9 only.
-  for (const id of ['tool-4', 'tool-5']) assert.ok(!pending(id), id);
+  // The parts of tools 2, 4 to 7 and 9 are reported; the one hold left is 8's (m6a-ui-tools landed 2, 6, 7 and 9).
+  for (const id of ['tool-2', 'tool-4', 'tool-5', 'tool-6', 'tool-7', 'tool-9']) assert.ok(!pending(id), id);
+  assert.ok(pending('tool-8'));
   const app = part(render(), 'tools');
   assert.deepEqual(
     elements(app).flatMap((el) => classes(el).filter((c) => c.startsWith('hold-'))),
-    ['hold-tool-2', 'hold-tool-6', 'hold-tool-7', 'hold-tool-8', 'hold-tool-9'],
+    ['hold-tool-8'],
   );
   // The test ids of m5-ui-edit-basics stay.
   const all = render();
@@ -291,7 +302,7 @@ test('the labels are the mockup\'s in en and zh-TW', () => {
     const app = render({ snap: { on: true, grid: 'adapt', type: 'grid' } }, locale);
     const mockup = mockupToolbar(lang);
     for (const id of ['snap', 'grid-type']) assert.equal(text(part(app, id)), text(part(mockup, id)), `${locale}: ${id}`);
-    for (const id of ['tool-1', 'tool-4', 'tool-5']) assert.equal(text(part(app, id)), text(part(mockup, id)), `${locale}: ${id}`);
+    for (const id of ['tool-1', 'tool-2', 'tool-4', 'tool-5', 'tool-6', 'tool-7', 'tool-9']) assert.equal(text(part(app, id)), text(part(mockup, id)), `${locale}: ${id}`);
   }
 });
 
@@ -301,9 +312,9 @@ test('the ids are the mockup\'s minus the pending parts\'; no media button, no D
   // The pill (m5b-ui-ghosts) is there only with a reviewable plan.
   assert.deepEqual(ids(app), ids(mockupToolbar()).filter((id) => !pending(id) && id !== 'proposal-pill'));
   assert.deepEqual(ids(render({ pill: { lead: 'x', steps: '1 step', on: true, onToggle: noop } })), ids(mockupToolbar()).filter((id) => !pending(id)));
-  assert.deepEqual(ids(app), ['auto-scroll', 'grid-type', 'snap', 'tool-1', 'tool-3', 'tool-4', 'tool-5', 'toolbar', 'tools'].sort());
+  assert.deepEqual(ids(app), ['auto-scroll', 'grid-type', 'snap', 'tool-1', 'tool-2', 'tool-3', 'tool-4', 'tool-5', 'tool-6', 'tool-7', 'tool-9', 'toolbar', 'tools'].sort());
   const testids = findAll(app, byAttr('data-testid')).map((el) => el.attrs['data-testid']!);
-  for (const id of ['tool-select', 'tool-split', 'tool-glue', 'tool-erase', 'snap-toggle', 'grid-type', 'auto-scroll', 'timeline-error']) assert.ok(testids.includes(id), id);
+  for (const id of ['tool-select', 'tool-range', 'tool-split', 'tool-glue', 'tool-erase', 'tool-zoom', 'tool-mute', 'tool-play', 'snap-toggle', 'grid-type', 'auto-scroll', 'timeline-error']) assert.ok(testids.includes(id), id);
   assert.ok(!testids.some((id) => id === 'media-pool' || id.startsWith('pool-') || id === 'delete-clip'), testids.join(' '));
   // No refusal: the line is there, empty.
   assert.equal(text(find(app, byAttr('data-testid', 'timeline-error'))), '');
@@ -313,7 +324,7 @@ test('the ids are the mockup\'s minus the pending parts\'; no media button, no D
 });
 
 test('an engine without the tools, snap or the transport keeps their boxes, empty (UI redesign 3.0)', () => {
-  const app = render({ gates: { select: false, split: false, glue: false, erase: false, snap: false, autoScroll: false } });
+  const app = render({ gates: NONE });
   const ids = findAll(app, byAttr('data-part')).map((el) => el.attrs['data-part']);
   assert.deepEqual(ids.sort(), ['toolbar', 'tools']);
   const tools = elements(part(app, 'tools'));
@@ -323,10 +334,70 @@ test('an engine without the tools, snap or the transport keeps their boxes, empt
   // Every box but the pill's, which is not in the DOM without a reviewable plan (UI redesign 3.0).
   assert.equal(row.length, elements(mockupToolbar()).length - 1, 'no field collapses');
   for (const box of row.slice(1, 4)) assertEmptyBox(box, 'a field');
-  for (const id of ['tool-select', 'tool-split', 'tool-glue', 'tool-erase', 'snap-toggle', 'grid-type', 'auto-scroll']) assert.ok(!findAll(app, byAttr('data-testid', id)).length, id);
+  for (const id of ['tool-select', 'tool-range', 'tool-split', 'tool-glue', 'tool-erase', 'tool-zoom', 'tool-mute', 'tool-play', 'snap-toggle', 'grid-type', 'auto-scroll']) assert.ok(!findAll(app, byAttr('data-testid', id)).length, id);
   // Glue alone missing (no clip.trim): its box is the empty tool box, the others stay.
   const noGlue = render({ gates: { ...ALL, glue: false } });
   assert.deepEqual(classes(elements(part(noGlue, 'tools'))[3]!), ['tool-empty']);
   assertEmptyBox(elements(part(noGlue, 'tools'))[3]!, 'tool 4');
   assert.equal(part(noGlue, 'tool-5').attrs['data-testid'], 'tool-erase');
+});
+
+// m6a-ui-tools (UI redesign 3.0, 3.2): without features.clipMute or the
+// command clip.set_mute, the Mute tool is not in the DOM and its box is the
+// empty .tool-empty box, while Range Selection, Zoom and Play, which need no
+// clip mute, are rendered.
+test('without clip mute, tool 7 is an empty box and tools 2, 6 and 9 are rendered', () => {
+  const app = render({ gates: { ...ALL, mute: false } });
+  const tools = elements(part(app, 'tools'));
+  assert.deepEqual(classes(tools[6]!), ['tool-empty']);
+  assertEmptyBox(tools[6]!, 'tool 7');
+  assert.ok(!findAll(app, byAttr('data-part', 'tool-7')).length, 'no tool-7 id');
+  assert.ok(!findAll(app, byAttr('data-testid', 'tool-mute')).length);
+  for (const id of ['tool-2', 'tool-6', 'tool-9']) assert.equal(part(app, id).tag, 'button', id);
+});
+
+// The Play tool without a device (UI redesign 3.0: disabled with a tooltip
+// naming the reason); the Mute tool under the edit guard (4.5 C5); Range
+// Selection, Zoom and Play are not held by the guard.
+test('Play is disabled with the transport\'s reason as its title; Mute is disabled with the guard\'s reason while a branch is heard', () => {
+  const reason = 'No audio device is running, so the transport is unavailable';
+  const noDevice = part(render({ playUnavailable: reason }), 'tool-9');
+  assert.ok('disabled' in noDevice.attrs);
+  assert.equal(noDevice.attrs.title, reason);
+  const free = part(render(), 'tool-9');
+  assert.ok(!('disabled' in free.attrs));
+  assert.match(free.attrs.title ?? '', /Play/);
+  const markup = (heard: string | null) =>
+    find(
+      parse(
+        renderToStaticMarkup(
+          <HeardContext.Provider value={heard}>
+            <Toolbar {...props()} />
+          </HeardContext.Provider>,
+        ),
+      ),
+      byClass('arr-toolbar'),
+    );
+  const guarded = markup('p1');
+  const guard = translator('en')(GUARD_REASON);
+  assert.ok('disabled' in part(guarded, 'tool-7').attrs);
+  assert.equal(part(guarded, 'tool-7').attrs.title, guard);
+  for (const id of ['tool-2', 'tool-6', 'tool-9', 'tool-1']) assert.ok(!('disabled' in part(guarded, id).attrs), id);
+  assert.ok(!('disabled' in part(markup('main'), 'tool-7').attrs));
+});
+
+// Each new tool names itself and its key (tipWithKey), as tools 1 to 5 do.
+test('tools 2, 6, 7 and 9 are named and their tooltips give their keys', () => {
+  const app = render();
+  const names: Record<string, RegExp> = { 'tool-2': /Range/, 'tool-6': /Zoom/, 'tool-7': /Mute/, 'tool-9': /Play/ };
+  for (const [id, name] of Object.entries(names)) {
+    const el = part(app, id);
+    assert.match(el.attrs['aria-label'] ?? '', name, id);
+    assert.match(el.attrs.title ?? '', new RegExp(`\\(${id.slice(5)}\\)`), id);
+  }
+  const zh = render({}, 'zh-Hant');
+  assert.equal(part(zh, 'tool-6').attrs['aria-label'], '縮放');
+  assert.equal(part(zh, 'tool-7').attrs['aria-label'], '靜音');
+  assert.equal(part(zh, 'tool-9').attrs['aria-label'], '播放');
+  assert.equal(part(zh, 'tool-2').attrs['aria-label'], '範圍');
 });

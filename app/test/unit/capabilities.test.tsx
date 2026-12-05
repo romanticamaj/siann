@@ -416,6 +416,47 @@ test('the editing keys are registered only for what engine.capabilities lists', 
   assert.equal(none['track.muteSelected'], false);
 });
 
+// m6a-ui-tools (UI redesign 3.0, 3.2): the Range Selection tool and its
+// operations need clip.trim, clip.place, clip.move and clip.remove; the Mute
+// tool and its keys features.clipMute and clip.set_mute; the Play tool the
+// methods transport.play, transport.stop and transport.locate; the Zoom tool
+// nothing.
+test('the gates of the Range Selection, Zoom, Mute and Play tools and of the range and mute commands', () => {
+  const RANGE = ['tool.range', 'edit.splitRange', 'edit.crop', 'edit.deleteTime', 'edit.cutTime', 'edit.insertSilence'] as const;
+  const MUTE = ['tool.mute', 'edit.muteClips', 'edit.unmuteClips', 'edit.toggleMuteClips'] as const;
+  const full = editGates(capabilitySelector(FULL));
+  for (const id of [...RANGE, ...MUTE, 'tool.zoom', 'tool.play'] as const) assert.equal(full[id], true, id);
+  for (const op of ['clip.trim', 'clip.place', 'clip.move', 'clip.remove']) {
+    const gates = editGates(capabilitySelector({ ...FULL, commands: (FULL.commands ?? []).filter((c) => c !== op) }));
+    for (const id of RANGE) assert.equal(gates[id], false, `${id} without ${op}`);
+  }
+  const noCommand = editGates(capabilitySelector({ ...FULL, commands: (FULL.commands ?? []).filter((c) => c !== 'clip.set_mute') }));
+  const noFeature = editGates(capabilitySelector({ ...FULL, features: { ...FULL.features, clipMute: false } }));
+  for (const id of MUTE) {
+    assert.equal(noCommand[id], false, `${id} without clip.set_mute`);
+    assert.equal(noFeature[id], false, `${id} without features.clipMute`);
+  }
+  for (const id of RANGE) assert.equal(noFeature[id], true, `${id} needs no clip mute`);
+  for (const method of ['transport.play', 'transport.stop', 'transport.locate']) {
+    const gates = editGates(capabilitySelector({ ...FULL, methods: (FULL.methods ?? []).filter((m) => m !== method) }));
+    assert.equal(gates['tool.play'], false, `Play without ${method}`);
+  }
+  const none = editGates(capabilitySelector(null));
+  assert.equal(none['tool.zoom'], true, 'the Zoom tool sends nothing');
+  for (const id of [...RANGE, ...MUTE, 'tool.play'] as const) assert.equal(none[id], false, id);
+});
+
+test('timeline: tool 7 is absent with its box empty without clip mute; tools 2, 6 and 9 are rendered', () => {
+  const timeline = (caps: Capabilities | null) =>
+    within(caps, <Timeline client={fakeClient()} peaks={{} as unknown as PeaksCache} commands={new CommandRegistry()} />);
+  const full = timeline(FULL);
+  for (const id of ['tool-range', 'tool-zoom', 'tool-mute', 'tool-play']) assert.ok(full.includes(`data-testid="${id}"`), id);
+  const noMute = timeline({ ...FULL, features: { ...FULL.features, clipMute: false } });
+  assert.ok(!noMute.includes('data-testid="tool-mute"'));
+  assert.ok(!noMute.includes('data-part="tool-7"'));
+  for (const id of ['tool-range', 'tool-zoom', 'tool-play']) assert.ok(noMute.includes(`data-testid="${id}"`), id);
+});
+
 test('timeline canvas: split, Alt-drag copy, duplicate, the volume control and delete send only what engine.capabilities lists', async () => {
   for (const [caps, expected] of [
     [FULL, ['clip.trim+clip.place', 'clip.place', 'clip.place', 'clip.set_gain', 'clip.remove']],

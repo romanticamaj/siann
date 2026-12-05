@@ -57,7 +57,7 @@
     "m5b-ui-notepad": "report",
     "m5b-ui-editor-channel": "report",
     "m6a-ui-automation": "pending",
-    "m6a-ui-tools": "pending",
+    "m6a-ui-tools": "report",
     "m6c-ui-master-channel": "pending"
   },
   "rules": [

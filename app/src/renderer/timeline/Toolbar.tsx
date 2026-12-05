@@ -12,11 +12,16 @@
 // buttons carrying the mockup's classes (shell.css's button reset leaves them
 // to the shared rules, as for .tbtn and .msr), with aria-pressed and a name.
 //
-// Absent parts keep their space empty (spec 3.0): tools 2 and 6 to 9 until
-// their features land (M6a), each box sized by its --hold-*-w token
-// (shell.css); Glue (4) and Erase (5) landed with m5b-ui-edit-more. A tool, snap, the grid type or
-// auto-scroll on an engine that does not list its commands leaves an empty
-// box where it was. No empty box has a role, focus, a name or a part id.
+// Absent parts keep their space empty (spec 3.0): tool 8 (Draw) until
+// m6a-ui-automation lands it, its box sized by its --hold-tool-8-w token
+// (shell.css); Glue (4) and Erase (5) landed with m5b-ui-edit-more, Range
+// Selection (2), Zoom (6), Mute (7) and Play (9) with m6a-ui-tools (tool()'s
+// .b with P.range, P.zoom, P.mutex and P.mon). A tool, snap, the grid type or
+// auto-scroll on an engine that does not list its commands (Mute without clip
+// mute) leaves an empty box where it was. No empty box has a role, focus, a
+// name or a part id. Split, Glue, Erase and Mute are disabled with the edit
+// guard's reason while a proposal is heard; Play is disabled with the
+// transport's reason while no audio device runs.
 //
 // The refusal line (timeline-error) is the app's own, after the spacer: it
 // draws nothing unless a refusal is shown.
@@ -53,9 +58,16 @@ export const SNAP_LABELS: Readonly<Record<SnapType, MessageKey>> = {
 // Which of the toolbar's controls the engine's capabilities allow (Timeline's editGates).
 export interface ToolbarGates {
   readonly select: boolean;
+  // m6a-ui-tools: Range Selection (clip.trim, place, move, remove), Zoom
+  // (nothing), Mute (features.clipMute and clip.set_mute), Play (the
+  // transport methods).
+  readonly range: boolean;
   readonly split: boolean;
   readonly glue: boolean;
   readonly erase: boolean;
+  readonly zoom: boolean;
+  readonly mute: boolean;
+  readonly play: boolean;
   readonly snap: boolean;
   readonly autoScroll: boolean;
 }
@@ -74,6 +86,9 @@ export interface ToolbarProps {
   readonly onAutoScroll: () => void;
   // The proposal pill (m5b-ui-ghosts): the overlaid plan's name and its ghosts toggle; null without a reviewable plan.
   readonly pill?: ProposalPillProps | null;
+  // Why the Play tool is disabled now (no audio device: the transport's
+  // reason; m6a-ui-tools), or null when it may play.
+  readonly playUnavailable?: string | null;
 }
 
 export interface ProposalPillProps {
@@ -85,30 +100,38 @@ export interface ProposalPillProps {
 
 // The mockup's nine tools in tool()'s order; the ones SIANN has carry their tool.
 // Each tool's command, whose key its tooltip names (m5b-ui-keymap).
-const TOOL_COMMANDS: Readonly<Record<Tool, CommandId>> = { select: 'tool.select', split: 'tool.split', glue: 'tool.glue', erase: 'tool.erase' };
+const TOOL_COMMANDS: Readonly<Record<Tool, CommandId>> = {
+  select: 'tool.select',
+  range: 'tool.range',
+  split: 'tool.split',
+  glue: 'tool.glue',
+  erase: 'tool.erase',
+  zoom: 'tool.zoom',
+  mute: 'tool.mute',
+  play: 'tool.play',
+};
 
 const TOOLS: ReadonlyArray<{ readonly key: number; readonly landed?: { readonly icon: IconName; readonly tool: Tool; readonly testid: string; readonly label: MessageKey } }> = [
   { key: 1, landed: { icon: 'ptr', tool: 'select', testid: 'tool-select', label: 'tool.select' } },
-  { key: 2 },
+  { key: 2, landed: { icon: 'range', tool: 'range', testid: 'tool-range', label: 'tool.range' } },
   { key: 3, landed: { icon: 'cut', tool: 'split', testid: 'tool-split', label: 'tool.split' } },
   { key: 4, landed: { icon: 'glue', tool: 'glue', testid: 'tool-glue', label: 'tool.glue' } },
   { key: 5, landed: { icon: 'erase', tool: 'erase', testid: 'tool-erase', label: 'tool.erase' } },
-  { key: 6 },
-  { key: 7 },
+  { key: 6, landed: { icon: 'zoom', tool: 'zoom', testid: 'tool-zoom', label: 'tool.zoom' } },
+  { key: 7, landed: { icon: 'mutex', tool: 'mute', testid: 'tool-mute', label: 'tool.mute' } },
   { key: 8 },
-  { key: 9 },
+  { key: 9, landed: { icon: 'mon', tool: 'play', testid: 'tool-play', label: 'tool.play' } },
 ];
-// The empty boxes of the tools SIANN has not built (spec 3.0; --hold-tool-<n>-w),
-// by tool() number: a literal table, so every class is spelled out.
+// The empty box of the tool SIANN has not built (spec 3.0; --hold-tool-<n>-w),
+// by tool() number: a literal table, so every class is spelled out. Tool 8
+// (Draw) is m6a-ui-automation's.
 const TOOL_HOLDS: Readonly<Record<number, string>> = {
-  2: 'hold-tool-2',
-  6: 'hold-tool-6',
-  7: 'hold-tool-7',
   8: 'hold-tool-8',
-  9: 'hold-tool-9',
 };
+// The tools that only edit (the edit guard disables them while a proposal is heard).
+const GUARDED_TOOLS: ReadonlySet<Tool> = new Set<Tool>(['split', 'glue', 'erase', 'mute']);
 
-export function Toolbar({ tool, snap, autoScroll, gates, error, onTool, onSnapToggle, onGrid, onSnapType, onAutoScroll, pill = null }: ToolbarProps) {
+export function Toolbar({ tool, snap, autoScroll, gates, error, onTool, onSnapToggle, onGrid, onSnapType, onAutoScroll, pill = null, playUnavailable = null }: ToolbarProps) {
   const t = useT();
   // The edit guard (m5b-ui-audition): the Split tool only splits, and Glue
   // and Erase (m5b-ui-edit-more) only glue and erase, so they are disabled
@@ -131,7 +154,8 @@ export function Toolbar({ tool, snap, autoScroll, gates, error, onTool, onSnapTo
             if (!landed) return <span key={key} className={TOOL_HOLDS[key]} aria-hidden="true" />;
             if (!allowed(landed.tool)) return <span key={key} className="tool-empty" aria-hidden="true" />;
             const on = tool === landed.tool;
-            const guarded = landed.tool === 'split' || landed.tool === 'glue' || landed.tool === 'erase' ? guard : null;
+            // Mute (m6a-ui-tools) only mutes; Play needs a device and is no edit.
+            const guarded = GUARDED_TOOLS.has(landed.tool) ? guard : landed.tool === 'play' ? playUnavailable : null;
             return (
               <button
                 key={key}

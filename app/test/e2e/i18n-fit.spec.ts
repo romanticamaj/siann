@@ -190,8 +190,8 @@ test('no labelled control overflows or wraps its label in any locale at either w
   await page.mouse.click(canvas.x + clip!.x + clip!.width / 2, canvas.y + clip!.y + clip!.height / 2);
   await expect(page.getByTestId('info-line')).toHaveAttribute('data-clip', 'clp_fit');
   await expect(page.getByTestId('info-line').locator('.f').first()).toBeVisible();
-  // Tools 4 and 5 (m5b-ui-edit-more) are .arr-toolbar .b too.
-  for (const id of ['tool-select', 'tool-split', 'tool-glue', 'tool-erase', 'snap-toggle', 'grid-type']) await expect(page.getByTestId(id)).toBeVisible();
+  // Tools 4 and 5 (m5b-ui-edit-more) and 2, 6, 7 and 9 (m6a-ui-tools) are .arr-toolbar .b too.
+  for (const id of ['tool-select', 'tool-range', 'tool-split', 'tool-glue', 'tool-erase', 'tool-zoom', 'tool-mute', 'tool-play', 'snap-toggle', 'grid-type']) await expect(page.getByTestId(id)).toBeVisible();
   const agent = await agentFor(app);
   if ((await page.getByTestId('zone-right').getAttribute('data-visible')) !== 'true') await page.getByTestId('plans-button').click();
   // A plan auditioned: its card reads approved for audition and the banner shows.

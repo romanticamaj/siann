@@ -130,7 +130,7 @@ test('each component of M5 has the port feature that owns its parts', () => {
   for (const [id, gate] of Object.entries(owner)) assert.equal(ruleOf(id).gate, gate, id);
   for (const gate of PORTS) assert.ok(Object.values(owner).includes(gate), gate);
   // Parts of a later feature inside a ported component stay that feature's, pending.
-  for (const [id, gate] of Object.entries({ 'tool-2': 'm6a-ui-tools', 'strip-3-read': 'm6a-ui-automation' })) {
+  for (const [id, gate] of Object.entries({ 'tool-8': 'm6a-ui-automation', 'strip-3-read': 'm6a-ui-automation' })) {
     assert.equal(ruleOf(id).gate, gate, id);
     assert.equal(MANIFEST.gates[gate], 'pending', gate);
   }
@@ -669,7 +669,7 @@ test('the tools M5b leaves out, the master\'s mute, rack and e, and the strips\'
     'strip-3-edit': 'm5b-ui-editor-channel', 'inspector-edit': 'm5b-ui-editor-channel', 'tab-editor': 'm5b-ui-editor-channel',
   };
   // m5b-ui-inserts-master and m5b-ui-edit-more landed their parts (report); the others are pending.
-  const landed = new Set(['m5b-ui-inserts-master', 'm5b-ui-edit-more', 'm5b-ui-editor-channel']);
+  const landed = new Set(['m5b-ui-inserts-master', 'm5b-ui-edit-more', 'm5b-ui-editor-channel', 'm6a-ui-tools']);
   for (const [id, gate] of Object.entries(owners)) {
     assert.equal(ruleOf(id).gate, gate, id);
     assert.equal(ruleOf(id).feature, gate, id);
@@ -923,7 +923,7 @@ test('the toolbar port: its gate is report, its holds name pending parts and she
   const holds = [...new Set([...tokens.matchAll(/--hold-((?:tool|proposal|info)-[a-z0-9-]+)-w\s*:/g)].map((m) => m[1]))].sort();
   // m5b-ui-edit-more deleted the holds of tools 4 and 5 when it landed them,
   // m5b-ui-fades those of the fade fields.
-  assert.deepEqual(holds, ['tool-2', 'tool-6', 'tool-7', 'tool-8', 'tool-9']);
+  assert.deepEqual(holds, ['tool-8']);
   for (const id of holds) {
     assert.equal(MANIFEST.gates[ruleOf(id).gate], 'pending', id);
     assert.match(tokens, new RegExp(`--hold-${id}-w:\\s*calc\\([\\d.]+px \\* var\\(--scale\\)\\);`), `--hold-${id}-w`);
@@ -1281,7 +1281,7 @@ test('no leftover class: every class the renderer emits is styled, and every cla
   const { classes, computed } = emittedClasses();
   // The scan is exact: no class name is computed from a value it cannot enumerate.
   assert.deepEqual(computed, [], 'build the class from a literal table (const NAME = { key: \'class\' })');
-  for (const name of ['app', 'zone', 'zone-lower', 'zone-project', 'zone-left', 'zone-right', 'divider-left', 'divider-right', 'divider-lower', 'hold-tool-2', 'hold-tool-9', 'strip', 'msr', 'badge', 'rolled-back', 'clip', 'shut', 'overlaypill']) {
+  for (const name of ['app', 'zone', 'zone-lower', 'zone-project', 'zone-left', 'zone-right', 'divider-left', 'divider-right', 'divider-lower', 'hold-tool-8', 'tool-empty', 'strip', 'msr', 'badge', 'rolled-back', 'clip', 'shut', 'overlaypill']) {
     assert.ok(classes.has(name), `the scan finds .${name}`);
   }
   for (const name of classes) assert.match(name, /^-?[_a-zA-Z][\w-]*$/, `"${name}" is a class name`);
@@ -1430,11 +1430,34 @@ test('m5b-ui-edit-more: its gate is report, its parts are tools 4 and 5 and thei
   }
   const shell = read('app', 'renderer', 'shell.css').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.doesNotMatch(shell, /hold-tool-[45]/, 'no shell.css rule for the holds of tools 4 and 5');
-  // The holds of tools 2 and 6 to 9 stay, with their pending owners.
-  for (const id of ['tool-2', 'tool-6', 'tool-7', 'tool-8', 'tool-9']) {
+  // The hold of tool 8 stays, with its pending owner (m6a-ui-tools deleted those of 2, 6, 7 and 9).
+  for (const id of ['tool-8']) {
     assert.match(tokens, new RegExp(`--hold-${id}-w:`), id);
     assert.equal(MANIFEST.gates[ruleOf(id).gate], 'pending', id);
   }
+  assert.ok(!Object.values(MANIFEST.gates).includes('enforce'));
+});
+
+// ---- m6a-ui-tools (UI redesign 3.0, 3.2, 10.4, 10.11): tools 2, 6, 7 and 9
+// landed, so their gate is report and their hold tokens are gone from
+// tokens.css, tokens.ts and shell.css. The Mute tool can be absent at runtime
+// (an engine without clip mute): its box is the existing .tool-empty box,
+// which --tool-w sizes, so no empty-width token is added.
+
+test('m6a-ui-tools: its gate is report, its parts are tools 2, 6, 7 and 9 and their hold tokens are gone', () => {
+  assert.equal(MANIFEST.gates['m6a-ui-tools'], 'report');
+  const rule = MANIFEST.rules.find((r) => r.gate === 'm6a-ui-tools');
+  assert.deepEqual(rule.match, ['tool-2', 'tool-6', 'tool-7', 'tool-9']);
+  const tokens = read('app', 'renderer', 'tokens.css');
+  const generated = read('app', 'src', 'renderer', 'tokens.ts');
+  const shell = read('app', 'renderer', 'shell.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const id of ['tool-2', 'tool-6', 'tool-7', 'tool-9']) {
+    assert.doesNotMatch(tokens, new RegExp(`--hold-${id}-w`), id);
+    assert.doesNotMatch(generated, new RegExp(`hold-${id}-w`), `tokens.ts regenerated: ${id}`);
+    assert.doesNotMatch(shell, new RegExp(`hold-${id}\\b`), `no shell.css rule for the hold of ${id}`);
+    assert.doesNotMatch(tokens, new RegExp(`--${id}-empty-w`), `no empty-width token for ${id}`);
+  }
+  assert.match(shell, /\.tool-empty\b[^{]*\{[^}]*width:\s*var\(--tool-w\)/, 'the empty tool box takes --tool-w');
   assert.ok(!Object.values(MANIFEST.gates).includes('enforce'));
 });
 

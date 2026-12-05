@@ -23,7 +23,9 @@
 //   clip.trim of the first, clip.set_fade for the last piece's fade out, or a
 //   refusal), cut (clip.remove), paste and repeat (clip.place and
 //   clip.set_fade), and the nudges (clip.move; clip.trim with clip.move for
-//   the start; clip.trim for the end).
+//   the start; clip.trim for the end);
+// - m6a-ui-tools: Shift+M, Shift+U, Alt+M and the Mute tool (clip.set_mute
+//   per clip that changes); the range operations are range-commands.ts'.
 //
 // Music-domain clips (which need the tempo map) are left alone, as the
 // timeline does not draw them yet. Framework-free.
@@ -255,6 +257,40 @@ export function clipGainCommand(snapshot: Snapshot, clipId: string, gainMilliDb:
   const gain = Math.round(gainMilliDb);
   if (gain === clip.gainMilliDb) return null;
   return issue(snapshot, [{ op: 'clip.set_gain', clipId, gainMilliDb: gain }]);
+}
+
+// ---- m6a-ui-tools (UI redesign spec 3.2, "The Mute tool"): clip.set_mute
+// {clipId, muted} per clip that changes, in one list; null when none does.
+
+export type ClipMuteMode = 'mute' | 'unmute' | 'toggle';
+
+function setMute(snapshot: Snapshot, clips: readonly ClipEntity[], target: (clip: ClipEntity) => boolean): TimelineCommand | null {
+  const commands: Command[] = [];
+  for (const clip of clips) {
+    const muted = target(clip);
+    if (muted !== (clip.muted === true)) commands.push({ op: 'clip.set_mute', clipId: clip.id, muted });
+  }
+  return issue(snapshot, commands);
+}
+
+// Shift+M mutes, Shift+U unmutes and Alt+M toggles each of the clips.
+export function clipMuteCommand(snapshot: Snapshot, clipIds: readonly string[], mode: ClipMuteMode): TimelineCommand | null {
+  const target = mode === 'mute' ? () => true : mode === 'unmute' ? () => false : (clip: ClipEntity) => clip.muted !== true;
+  return setMute(snapshot, audioClips(snapshot, clipIds), target);
+}
+
+// The Mute tool's click: the clicked clip's mute toggled.
+export function muteToolClick(snapshot: Snapshot, clipId: string): TimelineCommand | null {
+  return clipMuteCommand(snapshot, [clipId], 'toggle');
+}
+
+// The Mute tool's drag: every clip crossed (the first one first) set to the
+// state the first one took, the opposite of its state at the press.
+export function muteToolDrag(snapshot: Snapshot, firstId: string, touchedIds: readonly string[]): TimelineCommand | null {
+  const first = audioClip(snapshot, firstId);
+  if (!first) return null;
+  const target = first.muted !== true;
+  return setMute(snapshot, audioClips(snapshot, [firstId, ...touchedIds]), () => target);
 }
 
 // The gain a vertical drag of the volume control reaches: up is louder, 100

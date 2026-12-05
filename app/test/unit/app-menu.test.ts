@@ -56,7 +56,7 @@ function model(locale: Locale, shell: boolean, platform: 'mac' | 'other' = 'othe
 
 const EXPECTED: Readonly<Record<string, readonly string[]>> = {
   file: ['project.new', 'project.open', 'project.openRecent.1', 'project.openRecent.2', 'project.save'],
-  edit: ['edit.undo', 'edit.redo', 'edit.cut', 'edit.copy', 'edit.paste', 'edit.pasteAtOrigin', 'edit.delete', 'edit.duplicate', 'edit.repeat', 'edit.splitAtCursor', 'edit.glue', 'edit.selectAll', 'edit.selectNone'],
+  edit: ['edit.undo', 'edit.redo', 'edit.cut', 'edit.copy', 'edit.paste', 'edit.pasteAtOrigin', 'edit.delete', 'edit.duplicate', 'edit.repeat', 'edit.splitAtCursor', 'edit.glue', 'edit.splitRange', 'edit.crop', 'edit.deleteTime', 'edit.cutTime', 'edit.insertSilence', 'edit.muteClips', 'edit.unmuteClips', 'edit.toggleMuteClips', 'edit.selectAll', 'edit.selectNone'],
   project: ['track.add', 'track.removeSelected', 'mixer.bus.add', 'mixer.bus.remove', 'marker.insert', 'media.open'],
   transport: [
     'transport.toggle',
@@ -127,7 +127,7 @@ test('every item\'s chord is the preset\'s first chord for its command; none for
     assert.equal(item.chord, chordsOf(item.command as CommandId)[0], item.command);
   }
   const chord = (id: string) => commands(model('en', true).menus.flatMap((m) => m.items)).find((c) => c.command === id)?.chord;
-  for (const id of ['edit.glue', 'mixer.bus.add', 'mixer.bus.remove', 'studio.setup', 'help.keyCommands']) assert.equal(chord(id), undefined, id);
+  for (const id of ['edit.glue', 'edit.crop', 'mixer.bus.add', 'mixer.bus.remove', 'studio.setup', 'help.keyCommands']) assert.equal(chord(id), undefined, id);
   assert.equal(chord('edit.cut'), 'Mod+X');
   assert.equal(chord('transport.stop'), 'Numpad0');
   assert.equal(chord('zone.left.toggle'), 'Mod+Alt+L');
@@ -148,6 +148,8 @@ test('a menu item runs the handler its key runs, in the scope of its preset bind
     if (bound.length > 0) assert.equal(menuScope(id), (bound.find((b) => b.scope === 'window') ?? bound[0]!).scope, id);
   }
   assert.equal(menuScope('edit.glue'), 'project');
+  assert.equal(menuScope('edit.crop'), 'project');
+  for (const id of ['edit.splitRange', 'edit.cutTime', 'edit.deleteTime', 'edit.insertSilence', 'edit.muteClips', 'edit.unmuteClips', 'edit.toggleMuteClips'] as const) assert.equal(menuScope(id), 'project', id);
   assert.equal(menuScope('edit.cut'), 'project');
   assert.equal(menuScope('mixer.bus.add'), 'window');
   assert.equal(menuScope('help.keyCommands'), 'window');
@@ -181,6 +183,18 @@ test('an engine that cannot run a command has no item for it (UI redesign 3.0)',
   ]);
   const without = (filter: (c: string) => boolean) => can({ ...FULL, commands: (FULL.commands ?? []).filter(filter) });
   assert.ok(!ids(without((c) => c !== 'clip.remove'), 'edit').includes('edit.glue'), 'Glue needs clip.remove');
+  // m6a-ui-tools: the range items need clip.trim, clip.place, clip.move and
+  // clip.remove; the mute items features.clipMute and clip.set_mute.
+  const RANGE_ITEMS = ['edit.splitRange', 'edit.crop', 'edit.deleteTime', 'edit.cutTime', 'edit.insertSilence'];
+  const MUTE_ITEMS = ['edit.muteClips', 'edit.unmuteClips', 'edit.toggleMuteClips'];
+  for (const op of ['clip.trim', 'clip.place', 'clip.move', 'clip.remove']) {
+    const edit = ids(without((c) => c !== op), 'edit');
+    for (const id of RANGE_ITEMS) assert.ok(!edit.includes(id), `${id} needs ${op}`);
+  }
+  for (const id of MUTE_ITEMS) assert.ok(!ids(without((c) => c !== 'clip.set_mute'), 'edit').includes(id), `${id} needs clip.set_mute`);
+  const noClipMute = can({ ...FULL, features: { ...FULL.features, clipMute: false } });
+  for (const id of MUTE_ITEMS) assert.ok(!ids(noClipMute, 'edit').includes(id), `${id} needs features.clipMute`);
+  for (const id of RANGE_ITEMS) assert.ok(ids(noClipMute, 'edit').includes(id), `${id} needs no clip mute`);
   assert.ok(!ids(without((c) => c !== 'clip.remove'), 'edit').includes('edit.cut'));
   assert.ok(!ids(without((c) => c !== 'session.set_tempo'), 'transport').includes('transport.enterTempo'));
   assert.ok(!ids(without((c) => c !== 'track.add'), 'project').includes('track.add'));
@@ -213,7 +227,7 @@ test('Remove Bus is disabled while no bus is selected', () => {
 // the structural items are disabled, the reason in their label (a native
 // menu item has no tooltip on Windows or Linux); the rest stay.
 test('while a proposal is heard the structural items are disabled with the reason in every locale', () => {
-  const structural = ['edit.cut', 'edit.paste', 'edit.pasteAtOrigin', 'edit.delete', 'edit.duplicate', 'edit.repeat', 'edit.splitAtCursor', 'edit.glue', 'track.add', 'track.removeSelected', 'mixer.bus.add', 'mixer.bus.remove', 'marker.insert', 'transport.record'];
+  const structural = ['edit.cut', 'edit.paste', 'edit.pasteAtOrigin', 'edit.delete', 'edit.duplicate', 'edit.repeat', 'edit.splitAtCursor', 'edit.glue', 'edit.splitRange', 'edit.crop', 'edit.deleteTime', 'edit.cutTime', 'edit.insertSilence', 'edit.muteClips', 'edit.unmuteClips', 'edit.toggleMuteClips', 'track.add', 'track.removeSelected', 'mixer.bus.add', 'mixer.bus.remove', 'marker.insert', 'transport.record'];
   for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
     const t = translator(locale);
     const reason = t('guard.structural');

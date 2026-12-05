@@ -214,6 +214,40 @@ test('the editing keys (m5-ui-edit-basics) never fire while typing; 1 is the num
   assert.equal(resolveKey(input({ code: 'Delete', key: 'Delete', modifiers: { ...NONE, shift: true } }), CUBASE_PRESET)?.commandId, 'track.removeSelected');
 });
 
+// m6a-ui-tools (UI redesign 3.2, 3.6): no tool key and no range or mute key
+// fires from a text field; 1 still returns to Object Selection; Num 2, Num 6,
+// Num 7 and Num 9 keep theirs (the locator and the markers), not the tools'.
+test('the tool, range and mute keys of m6a-ui-tools never fire while typing; 1 is Object Selection; the numpad is not the number row', () => {
+  const keys: Array<[string, Partial<KeyInput['modifiers']>, string]> = [
+    ['Digit2', {}, 'tool.range'],
+    ['Digit6', {}, 'tool.zoom'],
+    ['Digit7', {}, 'tool.mute'],
+    ['Digit9', {}, 'tool.play'],
+    ['F9', {}, 'tool.previous'],
+    ['F10', {}, 'tool.next'],
+    ['KeyM', { shift: true }, 'edit.muteClips'],
+    ['KeyU', { shift: true }, 'edit.unmuteClips'],
+    ['KeyM', { alt: true }, 'edit.toggleMuteClips'],
+    ['KeyX', { shift: true }, 'edit.splitRange'],
+    ['KeyX', { ctrl: true, shift: true }, 'edit.cutTime'],
+    ['Backspace', { shift: true }, 'edit.deleteTime'],
+    ['KeyE', { ctrl: true, shift: true }, 'edit.insertSilence'],
+  ];
+  for (const [code, mods, commandId] of keys) {
+    const key = input({ code, key: code, modifiers: { ...NONE, ...mods } });
+    assert.equal(resolveKey(key, CUBASE_PRESET)?.commandId, commandId, code);
+    assert.equal(resolveKey({ ...key, targetIsTextField: true }, CUBASE_PRESET), null, `${code} while typing`);
+    // A project zone key: from another zone it does nothing.
+    assert.equal(resolveKey({ ...key, focusedZone: 'lower' }, CUBASE_PRESET), null, `${code} from the lower zone`);
+  }
+  assert.equal(resolveKey(input({ code: 'Digit1', key: '1' }), CUBASE_PRESET)?.commandId, 'tool.select');
+  assert.equal(resolveKey(input({ code: 'Numpad2', key: '2' }), CUBASE_PRESET)?.commandId, 'transport.toRightLocator');
+  assert.equal(resolveKey(input({ code: 'Numpad7', key: '7' }), CUBASE_PRESET)?.commandId, 'marker.goTo7');
+  // Cmd+Shift+X and Cmd+Shift+E on macOS.
+  assert.equal(resolveKey(input({ code: 'KeyX', key: 'x', modifiers: { ...NONE, meta: true, shift: true }, platform: 'mac' }), CUBASE_PRESET)?.commandId, 'edit.cutTime');
+  assert.equal(resolveKey(input({ code: 'KeyE', key: 'e', modifiers: { ...NONE, meta: true, shift: true }, platform: 'mac' }), CUBASE_PRESET)?.commandId, 'edit.insertSilence');
+});
+
 test('Opt+I on macOS toggles the left zone (event.key is a dead character there)', () => {
   const optI = input({ code: 'KeyI', key: 'ˆ', modifiers: { ...NONE, alt: true }, platform: 'mac' });
   assert.equal(resolveKey(optI, CUBASE_PRESET)?.commandId, 'zone.left.toggle');

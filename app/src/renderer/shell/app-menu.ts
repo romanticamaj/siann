@@ -88,6 +88,8 @@ export interface AppMenuOptions {
 // Where a command without a key is registered (its handler's scope).
 const UNBOUND_SCOPES: Readonly<Partial<Record<CommandId, Scope>>> = {
   'edit.glue': 'project',
+  // Crop (m6a-ui-tools): Cubase gives Crop Range no key.
+  'edit.crop': 'project',
 };
 
 // The scope a menu item runs its command in: the scope of its key (the
@@ -131,6 +133,15 @@ const STRUCTURAL: ReadonlySet<CommandId> = new Set<CommandId>([
   'edit.repeat',
   'edit.splitAtCursor',
   'edit.glue',
+  // m6a-ui-tools: the range operations and clip mute.
+  'edit.splitRange',
+  'edit.crop',
+  'edit.deleteTime',
+  'edit.cutTime',
+  'edit.insertSilence',
+  'edit.muteClips',
+  'edit.unmuteClips',
+  'edit.toggleMuteClips',
   'track.add',
   'track.removeSelected',
   'mixer.bus.add',
@@ -209,6 +220,19 @@ export function appMenuModel({ t, recent, shell, can, preset = CUBASE_PRESET, bu
       ['edit.repeat', edits['edit.repeat']],
       ['edit.splitAtCursor', edits['edit.splitAtCursor']],
       ['edit.glue', edits['edit.glue']],
+    ],
+    // The Range Selection tool's operations and clip mute (m6a-ui-tools).
+    [
+      ['edit.splitRange', edits['edit.splitRange']],
+      ['edit.crop', edits['edit.crop']],
+      ['edit.deleteTime', edits['edit.deleteTime']],
+      ['edit.cutTime', edits['edit.cutTime']],
+      ['edit.insertSilence', edits['edit.insertSilence']],
+    ],
+    [
+      ['edit.muteClips', edits['edit.muteClips']],
+      ['edit.unmuteClips', edits['edit.unmuteClips']],
+      ['edit.toggleMuteClips', edits['edit.toggleMuteClips']],
     ],
     [
       ['edit.selectAll', edits['edit.selectAll']],
