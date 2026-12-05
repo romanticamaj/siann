@@ -1442,3 +1442,37 @@ TEST_CASE("Realtime output of faded clips is sample-identical to renderOffline a
     CHECK(blocks(p.out[0], 1, n) != blocks(unfaded[0], 1, n));
     CHECK(p.engine.underruns() == 0);
 }
+
+// m6a-engine-clip-mute: a muted clip is left out of the stream as it is left
+// out of the offline player, so the two renders null.
+TEST_CASE("Realtime output with a muted clip is sample-identical to renderOffline after the fade-in",
+          "[playback][mute]") {
+    Fixture f;
+    f.importWav("med_st", 2, 50'000);
+    f.importWav("med_mono", 1, 20'000);
+    f.exec(addTrack("trk_a"));
+    f.exec(addTrack("trk_b"));
+    f.exec(place("clp_a1", "trk_a", "med_st", 1'000, 0, 20'000));
+    f.exec(place("clp_a2", "trk_a", "med_st", 15'000, 5'000, 30'000));
+    f.exec(place("clp_b1", "trk_b", "med_mono", 3'000, 100, 19'000));
+    // One of two overlapping clips muted, and the only clip of trk_b.
+    f.exec(R"({"op":"clip.set_mute","clipId":"clp_a2","muted":true})");
+    f.exec(R"({"op":"clip.set_mute","clipId":"clp_b1","muted":true})");
+
+    const std::int64_t end = engine::documentEnd(f.doc());
+    CHECK(end == 45'000);  // the muted clip still counts
+    const int n = blocksFor(end);
+    Player p(f.session);
+    p.pump(n);
+    const auto reference = offline(f.doc(), f.bundle(), static_cast<std::int64_t>(n) * kBlock);
+    CHECK(blocks(p.out[0], 1, n) == blocks(reference[0], 1, n));
+    CHECK(blocks(p.out[1], 1, n) == blocks(reference[1], 1, n));
+    CHECK_FALSE(silent(blocks(p.out[0], 1, n)));
+    // And it is not the unmuted render.
+    Document plain = f.doc();
+    plain = withCommand(plain, R"({"op":"clip.set_mute","clipId":"clp_a2","muted":false})");
+    plain = withCommand(plain, R"({"op":"clip.set_mute","clipId":"clp_b1","muted":false})");
+    const auto unmuted = offline(plain, f.bundle(), static_cast<std::int64_t>(n) * kBlock);
+    CHECK(blocks(p.out[0], 1, n) != blocks(unmuted[0], 1, n));
+    CHECK(p.engine.underruns() == 0);
+}

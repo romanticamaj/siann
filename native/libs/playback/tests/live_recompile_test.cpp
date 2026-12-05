@@ -326,6 +326,56 @@ TEST_CASE("A fade-only edit replaces the track's stream and the output follows t
     CHECK(p.engine.underruns() == 0);
 }
 
+// m6a-engine-clip-mute: a muted clip is left out of the stream, so its key
+// changes and the track's stream is rebuilt through duck-and-swap. The
+// transport keeps rolling: no stop, no locate.
+TEST_CASE("Muting a clip during playback replaces the track's stream without a stop; unmuting restores it",
+          "[playback][live][mute]") {
+    Fixture f;
+    Live p(f.session);
+    p.pump(20);
+    const realtime::DiskStream* streamA = p.engine.streamFor("trk_a");
+    const realtime::DiskStream* streamB = p.engine.streamFor("trk_b");
+    const std::size_t compiles = p.engine.compileCount();
+    const Document original = f.doc();
+    REQUIRE(p.engine.driver().playing());
+    const std::int64_t playhead = p.engine.driver().playhead();
+
+    f.exec(R"({"op":"clip.set_mute","clipId":"clp_a","muted":true})");
+    p.engine.update(f.doc());
+    p.pump(30);
+
+    // The transport kept rolling through the swap, the playhead continuous.
+    CHECK(p.engine.driver().playing());
+    CHECK(p.engine.driver().playhead() == playhead + 30 * kBlock);
+    CHECK(p.engine.compileCount() == compiles + 1);
+    CHECK(p.engine.streamFor("trk_b") == streamB);
+    CHECK(p.engine.streamFor("trk_a") != nullptr);
+    CHECK(p.engine.streamFor("trk_a") != streamA);
+    const int duck = p.lastDuckBlock();
+    REQUIRE(duck >= 20);
+    // After the swap the output nulls against the muted offline render.
+    const auto muted = offline(f.doc(), f.bundle(), framesOf(p));
+    CHECK(matches(p, muted, duck + 2, p.blockCount()));
+    const auto unmutedRender = offline(original, f.bundle(), framesOf(p));
+    CHECK_FALSE(matches(p, unmutedRender, duck + 2, p.blockCount()));
+
+    // Unmuting swaps again, and the output nulls against the original render.
+    const int mutedUntil = p.blockCount();
+    f.exec(R"({"op":"clip.set_mute","clipId":"clp_a","muted":false})");
+    p.engine.update(f.doc());
+    p.pump(30);
+    CHECK(p.engine.driver().playing());
+    CHECK(p.engine.driver().playhead() == playhead + 60 * kBlock);
+    CHECK(p.engine.compileCount() == compiles + 2);
+    const int duck2 = p.lastDuckBlock();
+    REQUIRE(duck2 >= mutedUntil);
+    CHECK(f.doc().documentHash() == original.documentHash());
+    const auto restored = offline(f.doc(), f.bundle(), framesOf(p));
+    CHECK(matches(p, restored, duck2 + 2, p.blockCount()));
+    CHECK(p.engine.underruns() == 0);
+}
+
 // m5b-engine-markers: markers are not part of any graph, so a marker revision
 // during playback publishes no new graph and changes no output.
 TEST_CASE("A marker revision during playback publishes no new graph", "[playback][live][markers]") {

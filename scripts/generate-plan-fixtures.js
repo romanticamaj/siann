@@ -185,6 +185,14 @@ function buildFixture() {
       readSet: [],
       writeSet: [entry('clip', 'clp_1')],
     }],
+    // m6a-engine-clip-mute: a step that mutes a clip.
+    ['clip_set_mute_step', {
+      schema: 'siann.plan.v1',
+      baseRevision: 'r5',
+      steps: [{ op: 'clip.set_mute', clipId: 'clp_1', muted: true }],
+      readSet: [],
+      writeSet: [entry('clip', 'clp_1')],
+    }],
     // m5b-engine-project-media: the media entity's optional name, set by media.add
     // and by media.rename (null removes it).
     ['media_add_with_name', {

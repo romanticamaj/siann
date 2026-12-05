@@ -634,6 +634,46 @@ test('(h) track notes follow session.changed and their removal restores the hash
   assert.equal(track(removed, 'trk_1').notes, undefined);
 });
 
+// m6a-engine-clip-mute: the mute model fixture syncs and hashes as the bridge
+// says, and the mute deltas apply (unmuting removes the field and the hash
+// returns to the earlier value).
+test('the mute model fixture syncs with its document hash and types the flag', async () => {
+  const fixture = readFixture<{ document: Record<string, unknown>; entityHashes: readonly unknown[]; documentHash: string }>(
+    'model',
+    'session-document-v4-mute.json',
+  );
+  const chunk = {
+    revision: 'r7',
+    seq: '0',
+    documentHash: fixture.documentHash,
+    entities: fixture.entityHashes.length,
+    meters: null,
+    chunk: fixture.document as unknown as SyncChunk['chunk'],
+    next: null,
+  } as unknown as SyncChunk;
+  const snapshot = await new ReadModel().fromSync([chunk]);
+  assert.equal(snapshot.documentHash, fixture.documentHash);
+  const clip = (id: string) => snapshot.entities[`clip:${id}`] as ClipEntity;
+  const muted: ClipEntity['muted'] = clip('clp_1').muted;
+  assert.equal(muted, true);
+  assert.equal(clip('clp_2').muted, undefined);
+});
+
+test('(i) clip mute follows session.changed and unmuting restores the hash', async () => {
+  const model = new ReadModel();
+  await model.fromSync(chunks);
+  const apply = (s: (typeof seq.steps)[number]) =>
+    model.applyChanged(s.event as unknown as SessionChanged, s.fetch.result.entities as unknown as FetchedEntity[]);
+  for (const s of [...seq.steps, ...seq.locators.steps, ...seq.master.steps]) await apply(s);
+  assert.equal(model.getSnapshot()!.documentHash, seq.mute.before.documentHash);
+  const set = await apply(seq.mute.steps[0]!);
+  assert.equal(set.documentHash, seq.mute.steps[0]!.documentHash);
+  assert.equal((set.entities['clip:clp_1'] as ClipEntity).muted, true);
+  const removed = await apply(seq.mute.steps[1]!);
+  assert.equal(removed.documentHash, seq.mute.before.documentHash);
+  assert.equal((removed.entities['clip:clp_1'] as ClipEntity).muted, undefined);
+});
+
 // m5b-ui-inserts-master: the master fader is a gesture on master:master
 // (docs/schemas/protocol-gestures-v0.md: the master target always exists).
 // While the entity is absent (0 dB) the overlay stands on a synthetic entity

@@ -1516,3 +1516,25 @@ TEST_CASE("engine_status passes the DSP load through", "[protocol][mcp][load]") 
     CHECK(at(at(status, "load"), "average").asNumber() == 0.125);
     CHECK(at(at(status, "load"), "peak").asNumber() == 0.5);
 }
+
+// m6a-engine-clip-mute: no new method, so no new tool; execute carries
+// clip.set_mute and list_commands names it.
+TEST_CASE("execute carries clip.set_mute and list_commands names it", "[protocol][mcp][mute]") {
+    Fixture f(trusted());
+    Mcp mcp(f);
+    mcp.initialize();
+    mcp.ok("execute", Value(Object{{"commands", Value(Array{trackAdd("trk_a"), mediaAdd("med_a"),
+                                                            clipPlace("clp_a", "trk_a", "med_a", 0)})}}));
+    const Value mute =
+        Value(Object{{"op", Value("clip.set_mute")}, {"clipId", Value("clp_a")}, {"muted", Value(true)}});
+    const Value executed = mcp.ok("execute", Value(Object{{"commands", Value(Array{mute})}}));
+    CHECK(at(at(executed, "revision"), "diff").asArray().at(0).asString() == "clip:clp_a");
+    CHECK(f.head().document.clip("clp_a")->muted);
+
+    bool listed = false;
+    const Value commands = mcp.tool("list_commands");  // kept: the loop reads into it
+    for (const Value& name : at(at(commands, "structuredContent"), "commands").asArray()) {
+        listed = listed || name.asString() == "clip.set_mute";
+    }
+    CHECK(listed);
+}

@@ -298,3 +298,28 @@ test('the automation lanes model fixture matches its Node generator and keeps ev
     }
   }
 });
+
+// m6a-engine-clip-mute: only the muted clip hashes differently; the format stays
+// v4 and a clip that is not muted omits the field.
+test('the mute model fixture matches its Node generator and changes the muted clip only', () => {
+  const { FIXTURE_FILE_V4_MUTE, buildFixtureV4Mute, FIXTURE_FILE_V4_MARKERS } = generators.model;
+  const committed = JSON.parse(fs.readFileSync(FIXTURE_FILE_V4_MUTE, 'utf8'));
+  assert.deepEqual(committed, buildFixtureV4Mute());
+  assert.equal(committed.document.schemaVersion, 'siann.session_document.v4');
+  const v4 = JSON.parse(fs.readFileSync(FIXTURE_FILE_V4_MARKERS, 'utf8'));
+  const byRef = (leaves) => new Map(leaves.map((leaf) => [`${leaf.type}:${leaf.id}`, leaf.entityHash]));
+  const before = byRef(v4.entityHashes);
+  const after = byRef(committed.entityHashes);
+  assert.deepEqual([...after.keys()], [...before.keys()]);
+  const changed = [...after.keys()].filter((ref) => before.get(ref) !== after.get(ref));
+  assert.deepEqual(changed, ['clip:clp_1']);
+  const clp1 = committed.document.clips.find((clip) => clip.id === 'clp_1');
+  assert.equal(clp1.muted, true);
+  assert.equal(after.get('clip:clp_1'), sha256Jcs(clp1));
+  const { muted, ...unmuted } = clp1;
+  assert.equal(sha256Jcs(unmuted), before.get('clip:clp_1'));
+  const clp2 = committed.document.clips.find((clip) => clip.id === 'clp_2');
+  assert.equal('muted' in clp2, false);
+  assert.equal(documentHash(committed.entityHashes), committed.documentHash);
+  assert.notEqual(committed.documentHash, v4.documentHash);
+});

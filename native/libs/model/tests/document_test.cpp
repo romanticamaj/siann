@@ -1496,3 +1496,133 @@ TEST_CASE("Track notes refuse control and bidi formatting characters but keep ta
         CHECK(errorCode(voxWithNotes(Value(bad))) == "invalid_document");
     }
 }
+
+// ---- m6a-engine-clip-mute: the optional muted flag on a clip ----------------
+
+namespace {
+
+// A v4 document written before clip mute existed, as literal text, with a
+// faded clip; its clip entity hash and document hash computed by the Node
+// bridge's src/hash (sha256Jcs and documentHash).
+constexpr const char* kPreMuteDocument =
+    R"({"schemaVersion":"siann.session_document.v4","root":{"schema":"siann.entity.root.v1","id":"root",)"
+    R"("name":"Old","sampleRate":48000,"tempo":[{"ticks":"0","milliBpm":120000}],"trackOrder":["trk_1"]},)"
+    R"("media":[{"schema":"siann.entity.media.v1","id":"med_1","contentHash":)"
+    R"("sha256:abababababababababababababababababababababababababababababababab","format":"wav","channels":2,)"
+    R"("sampleRate":48000,"frames":"48000"}],"tracks":[{"schema":"siann.entity.track.v1","id":"trk_1",)"
+    R"("name":"Drums","kind":"audio","channels":2,"gainMilliDb":0,"pan":0,"mute":false,"solo":false}],)"
+    R"("clips":[{"schema":"siann.entity.clip.v1","id":"clp_old","trackId":"trk_1","mediaId":"med_1",)"
+    R"("position":{"domain":"audio","value":"1000"},"sourceStart":"0","length":"24000","gainMilliDb":-3000,)"
+    R"("fadeIn":{"length":"480","curve":"linear"}}]})";
+constexpr const char* kPreMuteClip =
+    R"({"schema":"siann.entity.clip.v1","id":"clp_old","trackId":"trk_1","mediaId":"med_1",)"
+    R"("position":{"domain":"audio","value":"1000"},"sourceStart":"0","length":"24000","gainMilliDb":-3000,)"
+    R"("fadeIn":{"length":"480","curve":"linear"}})";
+constexpr const char* kPreMuteClipHash = "sha256:ca06f4fd9792f93a8c2d34a5b1c34180ea94b47d2406a5ff2cba63fc289ef4d5";
+constexpr const char* kPreMuteDocumentHash =
+    "sha256:51fac484e8bc46db10a350cd36429bf053f607b27f1d64caccf00592704df48a";
+// The same clip with "muted": true, hashed by the Node bridge.
+constexpr const char* kMutedClipHash = "sha256:1d56b97116a384b5bc096a2fec322a128d7a767f5c7eb4620ca38d50c1f21783";
+constexpr const char* kMutedDocumentHash = "sha256:ce82c103e8ef6017ed42851e4c4ac43c30e21042fdf3788b0120bee7f8608ac9";
+
+const EntityRef kPreMuteClipRef{EntityType::clip, "clp_old"};
+
+// The pre-mute document with `tail` added after the clip's fadeIn, and its
+// schemaVersion replaced by `version`.
+Value preMuteWith(const std::string& tail, const std::string& version = "siann.session_document.v4") {
+    std::string text = kPreMuteDocument;
+    const std::string from = R"("curve":"linear"}})";
+    const auto pos = text.find(from);
+    REQUIRE(pos != std::string::npos);
+    text.replace(pos, from.size(), R"("curve":"linear"})" + tail + "}");
+    const std::string v4 = "siann.session_document.v4";
+    text.replace(text.find(v4), v4.size(), version);
+    return siann::json::parse(text);
+}
+
+}  // namespace
+
+TEST_CASE("A clip that is not muted keeps its literal pre-mute JSON and hash", "[model][mute]") {
+    const Document doc = Document::fromJson(siann::json::parse(kPreMuteDocument));
+    const Clip* c = doc.clip("clp_old");
+    REQUIRE(c != nullptr);
+    CHECK_FALSE(c->muted);
+    CHECK(formatHash(doc.entityHash(kPreMuteClipRef)) == kPreMuteClipHash);
+    CHECK(formatHash(doc.documentHash()) == kPreMuteDocumentHash);
+    CHECK(siann::jcs::canonicalize(siann::model::toJson(*c)) ==
+          siann::jcs::canonicalize(siann::json::parse(kPreMuteClip)));
+    CHECK(siann::model::toJson(*c).find("muted") == nullptr);
+
+    // Muted, the clip writes "muted": true and hashes as Node says.
+    Clip muted = *c;
+    muted.muted = true;
+    const Value json = siann::model::toJson(muted);
+    REQUIRE(json.find("muted") != nullptr);
+    CHECK(json.find("muted")->asBool());
+    const Document on = doc.withClip(muted);
+    CHECK(formatHash(on.entityHash(kPreMuteClipRef)) == kMutedClipHash);
+    CHECK(formatHash(on.documentHash()) == kMutedDocumentHash);
+    CHECK(Document::fromJson(on.toJson()).documentHash() == on.documentHash());
+
+    // Cleared again, the pre-mute hash.
+    muted.muted = false;
+    CHECK(formatHash(on.withClip(muted).documentHash()) == kPreMuteDocumentHash);
+
+    // The earlier fixtures keep their hashes and carry no muted field.
+    for (const char* name : {"model/session-document-v2.json", "model/session-document-v2-fades.json",
+                             "model/session-document-v3-buses.json", "model/session-document-v4-markers.json"}) {
+        INFO(name);
+        const Value fixture = readFixture(name);
+        const Document d = Document::fromJson(*fixture.find("document"));
+        CHECK(formatHash(d.documentHash()) == fixture.find("documentHash")->asString());
+        CHECK(siann::jcs::canonicalize(d.toJson()).find("muted") == std::string::npos);
+    }
+}
+
+TEST_CASE("The mute fixture round-trips with the Node bridge's hashes", "[model][fixtures][mute]") {
+    const Value fixture = readFixture("model/session-document-v4-mute.json");
+    const Value& original = *fixture.find("document");
+    const Document doc = Document::fromJson(original);
+    CHECK(doc.validate().empty());
+    for (const Value& leaf : fixture.find("entityHashes")->asArray()) {
+        const std::string& type = leaf.find("type")->asString();
+        const std::string& id = leaf.find("id")->asString();
+        INFO(type << ":" << id);
+        CHECK(formatHash(doc.entityHash(EntityRef{leafType(type), id})) == leaf.find("entityHash")->asString());
+    }
+    CHECK(formatHash(doc.documentHash()) == fixture.find("documentHash")->asString());
+    CHECK(siann::jcs::canonicalize(doc.toJson()) == siann::jcs::canonicalize(original));
+    CHECK(Document::fromJson(doc.toJson()).documentHash() == doc.documentHash());
+    REQUIRE(doc.clip("clp_1") != nullptr);
+    CHECK(doc.clip("clp_1")->muted);
+    CHECK_FALSE(doc.clip("clp_2")->muted);
+
+    // Unmuting clp_1 gives the markers fixture's document hash.
+    const Value v4 = readFixture("model/session-document-v4-markers.json");
+    Clip bare = *doc.clip("clp_1");
+    bare.muted = false;
+    CHECK(formatHash(doc.withClip(bare).documentHash()) == v4.find("documentHash")->asString());
+}
+
+TEST_CASE("muted false or a non-boolean muted is rejected when the clip is read", "[model][mute]") {
+    CHECK(errorCode(preMuteWith(R"(,"muted":true)")) == "no error");
+    // false is written as no field, so "muted": false present is not canonical.
+    CHECK(errorCode(preMuteWith(R"(,"muted":false)")) == "invalid_field");
+    CHECK(errorCode(preMuteWith(R"(,"muted":1)")) == "invalid_field");
+    CHECK(errorCode(preMuteWith(R"(,"muted":"true")")) == "invalid_field");
+    CHECK(errorCode(preMuteWith(R"(,"muted":null)")) == "invalid_field");
+    CHECK(errorCode(preMuteWith(R"(,"muted":{})")) == "invalid_field");
+}
+
+TEST_CASE("A v1, v2 or v3 document may carry a muted clip; the version does not move", "[model][mute]") {
+    for (const char* version :
+         {"siann.session_document.v1", "siann.session_document.v2", "siann.session_document.v3"}) {
+        INFO(version);
+        const Document doc = Document::fromJson(preMuteWith(R"(,"muted":true)", version));
+        REQUIRE(doc.clip("clp_old") != nullptr);
+        CHECK(doc.clip("clp_old")->muted);
+        // schemaVersion is not hashed; the document is written as v4.
+        CHECK(formatHash(doc.documentHash()) == kMutedDocumentHash);
+        CHECK(doc.toJson().find("schemaVersion")->asString() == "siann.session_document.v4");
+    }
+}

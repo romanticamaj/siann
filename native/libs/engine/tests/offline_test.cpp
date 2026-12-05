@@ -863,3 +863,99 @@ TEST_CASE("An offline render ignores a track's monitor mode and renders its clip
         CHECK(renderOffline(f.doc(), f.library()).samples == before.samples);
     }
 }
+
+// ---- m6a-engine-clip-mute: a muted clip is left out of the render -----------
+
+namespace {
+
+std::string muteClip(const std::string& clipId, bool muted) {
+    return R"({"op":"clip.set_mute","clipId":")" + clipId + R"(","muted":)" + (muted ? "true" : "false") + "}";
+}
+
+// Two overlapping noise clips on trk_a (100..4100 and 2000..3500) and the
+// impulse on trk_b at 1000..1100.
+void overlapSession(Fixture& f) {
+    noiseSession(f);
+    f.exec(R"({"op":"clip.place","clipId":"clp_m","trackId":"trk_a","mediaId":"med_n",
+        "position":{"domain":"audio","value":"2000"},"sourceStart":"500","length":"1500"})");
+    f.exec(R"({"op":"clip.place","clipId":"clp_b","trackId":"trk_b","mediaId":"med_imp",
+        "position":{"domain":"audio","value":"1000"},"sourceStart":"0","length":"100"})");
+}
+
+}  // namespace
+
+TEST_CASE("A muted clip renders as the document without that clip, sample for sample", "[engine][mute]") {
+    Fixture f;
+    overlapSession(f);
+    const std::int64_t end = documentEnd(f.doc());
+    REQUIRE(end == 4'100);
+    const Document unmuted = f.doc();
+
+    f.exec(muteClip("clp_m", true));
+    // The default render length counts the muted clip: it does not move.
+    CHECK(documentEnd(f.doc()) == end);
+    const AudioBuffer muted = renderOffline(f.doc(), f.library());
+    CHECK(muted.info.frames == end);
+
+    // The same document with the clip removed instead, rendered over the same range.
+    const Document removed = siann::command::prepare(unmuted, cmd(R"({"op":"clip.remove","clipId":"clp_m"})")).result;
+    const AudioBuffer without = renderOffline(removed, f.library(), RenderOptions{0, end, 512});
+    REQUIRE(nonZero(without) > 0);
+    CHECK(muted.samples == without.samples);
+    CHECK(renderOffline(unmuted, f.library()).samples != muted.samples);
+
+    // Muting the other overlapping clip leaves only clp_m on the track.
+    f.exec(muteClip("clp_m", false));
+    f.exec(muteClip("clp_n", true));
+    const Document removedN = siann::command::prepare(unmuted, cmd(R"({"op":"clip.remove","clipId":"clp_n"})")).result;
+    CHECK(renderOffline(f.doc(), f.library()).samples ==
+          renderOffline(removedN, f.library(), RenderOptions{0, end, 512}).samples);
+}
+
+TEST_CASE("A track whose only clip is muted renders exact zeros over the unchanged documentEnd", "[engine][mute]") {
+    Fixture f;
+    noiseSession(f);
+    const std::int64_t end = documentEnd(f.doc());
+    REQUIRE(end == 4'100);
+    f.exec(muteClip("clp_n", true));
+    CHECK(documentEnd(f.doc()) == end);
+    const AudioBuffer out = renderOffline(f.doc(), f.library());
+    CHECK(out.info.frames == end);
+    CHECK(out.samples.size() == static_cast<std::size_t>(end * 2));
+    CHECK(nonZero(out) == 0);
+}
+
+TEST_CASE("Mute then unmute renders bit-identically to the original", "[engine][mute]") {
+    Fixture f;
+    overlapSession(f);
+    const AudioBuffer original = renderOffline(f.doc(), f.library());
+    const AudioBuffer small = renderOffline(f.doc(), f.library(), RenderOptions{0, -1, 37});
+    f.exec(muteClip("clp_n", true));
+    f.exec(muteClip("clp_b", true));
+    CHECK(renderOffline(f.doc(), f.library()).samples != original.samples);
+    f.exec(muteClip("clp_n", false));
+    f.exec(muteClip("clp_b", false));
+    CHECK(renderOffline(f.doc(), f.library()).samples == original.samples);
+    CHECK(renderOffline(f.doc(), f.library(), RenderOptions{0, -1, 37}).samples == small.samples);
+}
+
+TEST_CASE("A muted clip whose media is not loaded does not raise media_missing", "[engine][mute]") {
+    Fixture f;
+    overlapSession(f);
+    MediaLibrary partial = f.library();
+    partial.media.erase(f.doc().media("med_n")->contentHash);
+    // Unmuted, the missing media is an error.
+    try {
+        (void)renderOffline(f.doc(), partial);
+        FAIL("expected media_missing");
+    } catch (const EngineError& error) {
+        CHECK(error.code() == "media_missing");
+    }
+    // Both clips of that media muted: the render has the impulse track only.
+    f.exec(muteClip("clp_n", true));
+    f.exec(muteClip("clp_m", true));
+    const AudioBuffer out = renderOffline(f.doc(), partial);
+    CHECK(out.info.frames == 4'100);
+    CHECK(left(out, 1'010) != 0.0f);
+    CHECK(nonZero(out) == 2);
+}

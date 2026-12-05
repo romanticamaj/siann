@@ -401,8 +401,8 @@ TEST_CASE("The command catalog is listed", "[command]") {
                        "automation.add_lane", "automation.remove_lane", "automation.set_points",
                        "automation.set_read", "bus.add", "bus.remove", "bus.rename", "bus.set_gain", "bus.set_mute", "bus.set_output",
                        "bus.set_pan", "bus.set_solo",
-                       "clip.move", "clip.place", "clip.remove", "clip.set_fade", "clip.set_gain", "clip.trim",
-                       "marker.add", "marker.move", "marker.remove", "marker.rename", "master.set_gain", "media.add",
+                       "clip.move", "clip.place", "clip.remove", "clip.set_fade", "clip.set_gain", "clip.set_mute",
+                       "clip.trim", "marker.add", "marker.move", "marker.remove", "marker.rename", "master.set_gain", "media.add",
                        "media.remove", "media.rename", "plugin.insert", "plugin.remove", "plugin.set_bypass",
                        "send.add", "send.remove", "send.set_enabled", "send.set_level", "send.set_pre", "session.rename",
                        "session.set_locators", "session.set_tempo", "track.add", "track.remove",
@@ -1360,4 +1360,70 @@ TEST_CASE("Marker commands pass the declared-effects check inside a transaction"
     CHECK(numberOf(prepared.result, "p2") == 2);
     const auto back = prepareTransaction(doc, {cmd(addMarker("p1")), cmd(R"({"op":"marker.remove","markerId":"p1"})")});
     CHECK(back.result.documentHash() == doc.documentHash());
+}
+
+// ---- m6a-engine-clip-mute: clip.set_mute ------------------------------------
+
+namespace {
+
+std::string setMute(const std::string& clipId, const std::string& muted) {
+    return R"({"op":"clip.set_mute","clipId":")" + clipId + R"(","muted":)" + muted + "}";
+}
+
+}  // namespace
+
+TEST_CASE("clip.set_mute sets and clears the flag and declares exactly clip:<id>", "[command][mute]") {
+    const Document doc = faded();
+    const auto plainHash = doc.entityHash(kClip1);
+    CHECK_FALSE(doc.clip("clp_1")->muted);
+
+    const auto muted = prepare(doc, cmd(setMute("clp_1", "true")));
+    CHECK(muted.effects == DeclaredEffects{kClip1});
+    CHECK(muted.result.clip("clp_1")->muted);
+    CHECK(muted.result.entityHash(kClip1) != plainHash);
+    CHECK(siann::model::toJson(*muted.result.clip("clp_1")).find("muted")->asBool());
+    // Only the clip changes.
+    const auto changes = siann::model::diff(doc, muted.result);
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0].entity == kClip1);
+
+    // Unmuting returns the pre-mute JSON and hashes.
+    const auto unmuted = prepare(muted.result, cmd(setMute("clp_1", "false")));
+    CHECK(unmuted.effects == DeclaredEffects{kClip1});
+    CHECK_FALSE(unmuted.result.clip("clp_1")->muted);
+    CHECK(siann::model::toJson(*unmuted.result.clip("clp_1")).find("muted") == nullptr);
+    CHECK(unmuted.result.entityHash(kClip1) == plainHash);
+    CHECK(unmuted.result.documentHash() == doc.documentHash());
+
+    // Setting the value it already has is an edit that changes nothing, as
+    // clip.set_gain with the same gain: it still declares the clip.
+    const auto again = prepare(muted.result, cmd(setMute("clp_1", "true")));
+    CHECK(again.effects == DeclaredEffects{kClip1});
+    CHECK(again.result.documentHash() == muted.result.documentHash());
+    CHECK(prepare(doc, cmd(setMute("clp_1", "false"))).result.documentHash() == doc.documentHash());
+
+    // The mute keeps the fades and the gain.
+    const Document withFade =
+        prepare(doc, cmd(setFade(R"(,"fadeIn":{"length":"480","curve":"linear"})"))).result;
+    const auto both = prepare(withFade, cmd(setMute("clp_1", "true")));
+    CHECK(both.result.clip("clp_1")->fadeIn == Fade{480, FadeCurve::linear});
+    CHECK(both.result.clip("clp_1")->muted);
+}
+
+TEST_CASE("clip.set_mute refuses an unknown clip, a missing or non-boolean muted and an extra field",
+          "[command][mute]") {
+    const Document doc = faded();
+    CHECK(errorCode(doc, setMute("clp_9", "true")) == "not_found");
+    CHECK(errorCode(doc, R"({"op":"clip.set_mute","clipId":"clp_1"})") == "invalid_params");
+    CHECK(errorCode(doc, setMute("clp_1", "1")) == "invalid_params");
+    CHECK(errorCode(doc, setMute("clp_1", "0")) == "invalid_params");
+    CHECK(errorCode(doc, setMute("clp_1", R"("true")")) == "invalid_params");
+    CHECK(errorCode(doc, setMute("clp_1", "null")) == "invalid_params");
+    CHECK(errorCode(doc, R"({"op":"clip.set_mute","clipId":"clp_1","muted":true,"extra":1})") == "invalid_params");
+    CHECK(errorCode(doc, R"({"op":"clip.set_mute","muted":true})") == "invalid_params");
+}
+
+TEST_CASE("commandNames lists clip.set_mute", "[command][mute]") {
+    const auto names = commandNames();
+    CHECK(std::find(names.begin(), names.end(), "clip.set_mute") != names.end());
 }

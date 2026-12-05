@@ -1113,3 +1113,86 @@ TEST_CASE("A literal bundle from before track notes opens with its hashes, and n
         CHECK(siann::io::readFile(dir.bundle() / "session.json").find("notes") == std::string::npos);
     }
 }
+
+// ---- m6a-engine-clip-mute: a bundle written before clip mute existed ---------
+
+namespace {
+
+Command setClipMute(const std::string& clipId, bool muted) {
+    return Command::fromJson(siann::json::parse(R"({"op":"clip.set_mute","clipId":")" + clipId + R"(","muted":)" +
+                                                (muted ? "true" : "false") + "}"));
+}
+
+}  // namespace
+
+// The pre-fade bundle above is literal text siann-cli wrote before clip fades and
+// clip mute existed, so it is also the pre-mute bundle.
+TEST_CASE("A bundle whose journal and checkpoint are literal pre-mute text opens with its recorded hash",
+          "[session][mute]") {
+    for (const bool withCheckpoint : {true, false}) {
+        INFO("checkpoint " << withCheckpoint);
+        TempDir dir;
+        writePreFadeBundle(dir.bundle(), withCheckpoint);
+        {
+            OpenReport report;
+            Session session = Session::open(dir.bundle(), &report);
+            CHECK(report.checkpointVerified == withCheckpoint);
+            const auto& head = session.history().head();
+            CHECK(head.envelope.id == "r3");
+            CHECK(siann::hash::formatHash(head.document.documentHash()) == kPreFadeHash);
+            REQUIRE(head.document.clip("clp_old") != nullptr);
+            CHECK_FALSE(head.document.clip("clp_old")->muted);
+
+            // Muting is a new revision; unmuting returns to the recorded hash.
+            session.commit({setClipMute("clp_old", true)}, "t", "t4");
+            CHECK(siann::hash::formatHash(session.history().head().document.documentHash()) != kPreFadeHash);
+            session.commit({setClipMute("clp_old", false)}, "t", "t5");
+            CHECK(siann::hash::formatHash(session.history().head().document.documentHash()) == kPreFadeHash);
+            session.checkpoint();
+        }
+        OpenReport report;
+        const Session reopened = Session::open(dir.bundle(), &report);
+        CHECK(report.checkpointVerified);
+        CHECK(siann::hash::formatHash(reopened.history().head().document.documentHash()) == kPreFadeHash);
+        CHECK(siann::io::readFile(dir.bundle() / "session.json").find("muted") == std::string::npos);
+    }
+}
+
+TEST_CASE("A muted clip survives save and reopen, replays to the same hash and rolls back", "[session][mute]") {
+    TempDir dir;
+    writePreFadeBundle(dir.bundle(), true);
+    siann::hash::Digest mutedHash{};
+    std::string planRevision;
+    {
+        Session session = Session::open(dir.bundle());
+        const auto& muted = session.commit({setClipMute("clp_old", true)}, "agent", "t4", Cause::plan);  // r4
+        planRevision = muted.envelope.id;
+        mutedHash = muted.envelope.documentHash;
+        CHECK(muted.document.clip("clp_old")->muted);
+        session.checkpoint();
+        CHECK(siann::io::readFile(dir.bundle() / "session.json").find(R"("muted":true)") != std::string::npos);
+    }
+    {
+        // Save and reopen: the checkpoint carries the flag and the hash.
+        OpenReport report;
+        Session reopened = Session::open(dir.bundle(), &report);
+        CHECK(report.checkpointVerified);
+        CHECK(reopened.history().head().envelope.documentHash == mutedHash);
+        CHECK(reopened.history().head().document.clip("clp_old")->muted);
+
+        // Rolling back the plan that muted the clip restores the pre-mute hash.
+        const auto& back = reopened.rollback(planRevision, "user", "t5");
+        CHECK(siann::hash::formatHash(back.envelope.documentHash) == kPreFadeHash);
+        CHECK_FALSE(back.document.clip("clp_old")->muted);
+        // Undo of the rollback returns the muted clip.
+        CHECK(reopened.undo("user", "t6").envelope.documentHash == mutedHash);
+    }
+    // Journal replay, without the checkpoint, gives the same head and hash.
+    fs::remove(dir.bundle() / "session.json");
+    OpenReport report;
+    const Session replayed = Session::open(dir.bundle(), &report);
+    CHECK_FALSE(report.checkpointVerified);
+    CHECK(report.recordsReplayed == 6);
+    CHECK(replayed.history().head().envelope.documentHash == mutedHash);
+    CHECK(replayed.history().head().document.clip("clp_old")->muted);
+}

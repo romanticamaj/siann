@@ -76,6 +76,17 @@ test('a clip.set_fade step and its fade fields are part of the plan hash', () =>
   assert.notEqual(planHash({ ...c.plan, steps: [inOnly] }), c.planHash);
 });
 
+// m6a-engine-clip-mute: clip.set_mute is an ordinary step; the boolean is part
+// of the hash.
+test('a clip.set_mute step and its muted flag are part of the plan hash', () => {
+  const c = byName.clip_set_mute_step;
+  assert.ok(c, 'the fixture has clip_set_mute_step');
+  const step = c.plan.steps[0];
+  assert.deepEqual(step, { op: 'clip.set_mute', clipId: 'clp_1', muted: true });
+  assert.equal(planHash(c.plan), c.planHash);
+  assert.notEqual(planHash({ ...c.plan, steps: [{ ...step, muted: false }] }), c.planHash);
+});
+
 // m5b-engine-track-notes: track.set_notes is an ordinary step; the notes text,
 // byte for byte, is part of the hash, and "" (the removal) hashes as a string.
 test('a track.set_notes step and its text are part of the plan hash', () => {
