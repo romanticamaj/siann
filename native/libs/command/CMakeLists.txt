@@ -1,4 +1,5 @@
 add_library(siann_command
+  src/automation_pass.cpp
   src/commands.cpp
   src/history.cpp
   src/plan.cpp
