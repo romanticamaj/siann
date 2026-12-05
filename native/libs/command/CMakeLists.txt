@@ -16,6 +16,7 @@ if(SIANN_BUILD_TESTS)
     tests/history_test.cpp
     tests/plan_hash_test.cpp
     tests/plan_test.cpp
+    tests/write_pass_test.cpp
   )
   target_link_libraries(siann_command_tests PRIVATE siann::command Catch2::Catch2WithMain)
   target_include_directories(siann_command_tests PRIVATE "${PROJECT_SOURCE_DIR}/libs/hash/tests")

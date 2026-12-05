@@ -1538,3 +1538,25 @@ TEST_CASE("execute carries clip.set_mute and list_commands names it", "[protocol
     }
     CHECK(listed);
 }
+
+// m6a-write-passes: arming is session state of the person at the console, as a
+// gesture is; an agent writes automation through the lane commands in a plan.
+TEST_CASE("automation.arm and automation.arm_state are no MCP tools and the adapter lists why",
+          "[protocol][mcp][automation]") {
+    for (const protocol::detail::McpTool& tool : protocol::detail::mcpTools()) {
+        INFO(tool.name);
+        CHECK(tool.method != "automation.arm");
+        CHECK(tool.method != "automation.arm_state");
+    }
+    const auto& exclusions = protocol::detail::mcpExclusions();
+    for (const char* method : {"automation.arm", "automation.arm_state"}) {
+        INFO(method);
+        const auto excluded = std::find_if(exclusions.begin(), exclusions.end(),
+                                           [method](const auto& exclusion) { return exclusion.method == method; });
+        REQUIRE(excluded != exclusions.end());
+        CHECK(excluded->reason.find("session state") != std::string_view::npos);
+    }
+    // automation.write_pass is a command: execute and plans carry it.
+    const auto names = command::commandNames();
+    CHECK(std::find(names.begin(), names.end(), "automation.write_pass") != names.end());
+}

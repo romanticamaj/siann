@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <set>
 #include <string>
 #include <string_view>
@@ -115,4 +116,17 @@ TEST_CASE("engine.capabilities lists kMethods in its order", "[protocol][mcp][pa
         listed.push_back(method.asString());
     }
     CHECK(listed == servedMethodNames());
+}
+
+// m6a-write-passes: the two arm methods are served (and listed by
+// engine.capabilities) and excluded from MCP; the cases above hold them to the
+// tables like every other method.
+TEST_CASE("automation.arm and automation.arm_state are served and in kNotMcp", "[protocol][mcp][parity][automation]") {
+    const auto served = servedMethodNames();
+    const auto excluded = excludedMethodNames();
+    for (const char* method : {"automation.arm", "automation.arm_state"}) {
+        INFO(method);
+        CHECK(std::find(served.begin(), served.end(), method) != served.end());
+        CHECK(std::find(excluded.begin(), excluded.end(), method) != excluded.end());
+    }
 }
