@@ -400,6 +400,13 @@ Clip clipFromJson(const Value& value) {
     };
     fadeFrom("fadeIn", c.fadeIn);
     fadeFrom("fadeOut", c.fadeOut);
+    // m6a-engine-clip-mute: present only as true (false is written as no field).
+    if (r.optional("muted") != nullptr) {
+        c.muted = r.boolean("muted");
+        if (!c.muted) {
+            r.fail("muted", "must be true when present (a clip that is not muted omits it)");
+        }
+    }
     r.finish();
     return c;
 }
@@ -927,6 +934,10 @@ Value toJson(const Clip& clip) {
     };
     fade("fadeIn", clip.fadeIn);
     fade("fadeOut", clip.fadeOut);
+    // Omitted while false, so a clip that is not muted keeps its earlier hash.
+    if (clip.muted) {
+        out.emplace_back("muted", Value(true));
+    }
     return Value(std::move(out));
 }
 

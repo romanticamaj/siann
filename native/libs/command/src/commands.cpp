@@ -1005,6 +1005,11 @@ const std::map<std::string, Handler, std::less<>>& registry() {
          [](const Document& d, const Command& c) {
              return editClip(d, c, [](Clip& clip, FieldReader& r) { clip.gain = gainParam(r, "gainMilliDb"); });
          }},
+        // m6a-engine-clip-mute: {clipId, muted}, a required boolean.
+        {"clip.set_mute",
+         [](const Document& d, const Command& c) {
+             return editClip(d, c, [](Clip& clip, FieldReader& r) { clip.muted = r.boolean("muted"); });
+         }},
         {"clip.trim", &clipTrim},
         {"marker.add", &markerAdd},
         {"marker.move", &markerMove},
