@@ -1867,6 +1867,8 @@ struct ProtocolServer::Impl {
                                       {"buses", Value(true)},
                                       {"sends", Value(true)},
                                       {"clipFades", Value(true)},
+                                      // Protocol v0 item 36 (m6a-engine-clip-mute).
+                                      {"clipMute", Value(true)},
                                       {"markers", Value(true)},
                                       {"automationLanes", Value(true)},  // m6a-lanes
                                       {"mediaImport", Value(Object{{"formats", Value(Array{Value("wav"), Value("flac")})}})},
