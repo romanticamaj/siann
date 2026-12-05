@@ -40,6 +40,7 @@ if(SIANN_BUILD_TESTS)
     tests/master_methods_test.cpp
     tests/buses_methods_test.cpp
     tests/marker_methods_test.cpp
+    tests/automation_methods_test.cpp
     tests/plugin_methods_test.cpp
     tests/jobs_test.cpp
     tests/session_open_test.cpp

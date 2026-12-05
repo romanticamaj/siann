@@ -914,8 +914,9 @@ TEST_CASE("plugin.insert takes exactly one of trackId or busId", "[command][buse
 TEST_CASE("commandCascades lists what a command may remove or change besides its target", "[command][buses]") {
     const auto cascades = siann::command::commandCascades();
     const std::map<std::string, std::vector<std::string>> expected{
-        {"bus.remove", {"bus", "plugin_slot", "root", "send", "track"}},
-        {"track.remove", {"clip", "plugin_slot", "root", "send"}},
+        {"bus.remove", {"automation_lane", "bus", "plugin_slot", "root", "send", "track"}},
+        {"send.remove", {"automation_lane"}},
+        {"track.remove", {"automation_lane", "clip", "plugin_slot", "root", "send"}},
     };
     CHECK(cascades == expected);
 }

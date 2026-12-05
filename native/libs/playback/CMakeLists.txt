@@ -14,6 +14,7 @@ siann_apply_compile_options(siann_playback)
 if(SIANN_BUILD_TESTS)
   add_executable(siann_playback_tests
     tests/playback_test.cpp
+    tests/automation_playback_test.cpp
     tests/live_recompile_test.cpp
     tests/audition_test.cpp
     tests/plugin_instances_test.cpp

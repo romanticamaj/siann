@@ -12,6 +12,7 @@ siann_apply_compile_options(siann_graph)
 
 if(SIANN_BUILD_TESTS)
   add_executable(siann_graph_tests
+    tests/automation_test.cpp
     tests/graph_test.cpp
     tests/plugin_node_test.cpp
   )

@@ -1051,3 +1051,63 @@ TEST_CASE("A bus.remove plan is stale once a track, bus or send is routed to the
     store.apply(history, hash, "agent", "t");
     CHECK(history.head().document.bus("b1") == nullptr);
 }
+
+// m6a-lanes: plans write automation_lane:<id>; a lane plan validates, approves,
+// applies and rolls back, and goes stale when its lane changes after submit but
+// not when its track does (the reason lanes are entities of their own).
+TEST_CASE("A plan with automation steps writes lane refs, applies, goes stale and rolls back", "[plan][automation]") {
+    History history = base();
+    history.commit(
+        {cmd(R"({"op":"automation.add_lane","laneId":"aut_old","target":{"ref":"track:t2","param":"gain"}})")},
+        "user", "t");
+    PlanStore store;
+    const Plan& plan = store.submit(
+        history,
+        {cmd(R"({"op":"automation.add_lane","laneId":"aut_new","target":{"ref":"track:t1","param":"pan"},)"
+             R"("points":[{"position":"0","value":-10000}]})"),
+         cmd(R"({"op":"automation.set_points","laneId":"aut_old","points":[{"position":"480","value":-6000}]})"),
+         cmd(R"({"op":"automation.set_read","laneId":"aut_new","read":false})")},
+        {}, history.head().envelope.id);
+    std::vector<std::string> keys;
+    for (const auto& snapshot : plan.writeSet) {
+        keys.push_back(std::string(siann::model::entityTypeName(snapshot.ref.type)) + ":" + snapshot.ref.id);
+    }
+    CHECK(keys == std::vector<std::string>{"automation_lane:aut_new", "automation_lane:aut_old"});
+    CHECK_FALSE(plan.writeSet[0].entityHash.has_value());  // absent at the base
+    const std::string hash = *plan.hashText;
+    const Plan reread = Plan::fromJson(plan.toJson());
+    CHECK(formatHash(planHash(reread)) == hash);
+    REQUIRE(reread.writeSet.size() == 2);
+    CHECK(reread.writeSet[1].ref == EntityRef{EntityType::automation_lane, "aut_old"});
+    CHECK(store.validate(history, hash).empty());
+
+    // A gain edit on the lanes' tracks does not stale it.
+    history.commit({setGain("t1", -3000), setGain("t2", -3000)}, "user", "t");
+    const auto beforeApply = history.head().envelope.documentHash;
+    CHECK(store.validate(history, hash).empty());
+
+    store.approve(history, hash, "user", "t1");
+    const Revision& applied = store.apply(history, hash, "agent", "t2");
+    CHECK(refsOf(applied.diff) == std::vector<EntityRef>{EntityRef{EntityType::automation_lane, "aut_new"},
+                                                          EntityRef{EntityType::automation_lane, "aut_old"}});
+    CHECK_FALSE(history.head().document.automationLane("aut_new")->read);
+    CHECK(history.head().document.automationLane("aut_old")->points.size() == 1);
+
+    const Revision& inverse = store.rollback(history, hash, "user", "t3");
+    CHECK(inverse.envelope.documentHash == beforeApply);
+    CHECK(history.head().document.automationLane("aut_new") == nullptr);
+    CHECK(history.head().document.automationLane("aut_old")->points.empty());
+    CHECK(store.find(hash)->state == PlanState::rolled_back);
+
+    // A plan on a lane is stale once the lane changes.
+    const std::string other =
+        *store.submit(history, {cmd(R"({"op":"automation.set_read","laneId":"aut_old","read":false})")}, {},
+                      history.head().envelope.id)
+             .hashText;
+    history.commit(
+        {cmd(R"({"op":"automation.set_points","laneId":"aut_old","points":[{"position":"1","value":0}]})")}, "user",
+        "t");
+    const auto error = staleError([&] { store.approve(history, other, "user", "t"); });
+    REQUIRE(error.has_value());
+    CHECK(error->changedEntityKeys() == std::vector<std::string>{"automation_lane:aut_old"});
+}
