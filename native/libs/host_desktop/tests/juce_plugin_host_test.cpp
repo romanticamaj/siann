@@ -350,6 +350,14 @@ TEST_CASE("plugin host: instantiate on the main thread, process on the audio thr
     CHECK(measured.allocations == 0);
 }
 
+// m6a-precision: the AU half of this is in juce_plugin_host_mac_test.mm (macOS only).
+TEST_CASE("plugin host: a parameter event reaches a VST3 at its block's first sample", "[juce][plugin][precision]") {
+    host::MainThreadLoop loop;
+    host::JucePluginHost host;
+    auto instance = loadTestPlugin(host);
+    checkBlockAccurateParameters(*instance);
+}
+
 TEST_CASE("plugin host: the CI-built VST3 passes the whole hosting check", "[juce][plugin]") {
     host::MainThreadLoop loop;
     host::JucePluginHost host;

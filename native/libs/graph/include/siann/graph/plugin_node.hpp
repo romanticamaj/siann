@@ -44,6 +44,7 @@
 #include <span>
 #include <vector>
 
+#include "siann/graph/automation.hpp"
 #include "siann/graph/graph.hpp"
 #include "siann/host/interfaces.hpp"
 #include "siann/rt/callback_timer.hpp"
@@ -83,6 +84,17 @@ private:
     std::atomic<std::uint64_t> dropped_{0};
 };
 
+// A reading lane on one of the instance's parameters (m6a-precision): the
+// parameter's index in the instance's list and its curve (normalized domain).
+struct ParameterLane {
+    std::uint32_t index = 0;
+    AutomationCurve curve;
+};
+
+// Point events a node hands its instance in one block beyond one per lane
+// (architecture spec, "Precision contract", M6a amendments 2).
+inline constexpr std::size_t kMaxLanePointEventsPerBlock = 1024;
+
 class PluginNode final : public Node {
 public:
     PluginNode(host::PluginInstance& instance, int channels, std::int64_t sampleRate, bool timed,
@@ -104,6 +116,19 @@ public:
     // Any thread: how many parameter indices the pending set holds.
     std::size_t pendingParameterCapacity() const noexcept { return parameters_->capacity(); }
 
+    // Control thread, before the node is processed: the slot's reading lanes
+    // (m6a-precision; architecture spec, "Precision contract", M6a amendments 2).
+    // A lane without points, or on an index past the parameters the pending set
+    // holds, is dropped. Each processed block then hands the instance, besides
+    // the pending values of parameters no lane reads, one event per lane at
+    // offset 0 with the lane's value at the block's first compensated sample
+    // (blockStart - arrivalLatency) and, when the instance's capabilities report
+    // sampleAccurateParameters, one at the offset of every point inside the
+    // block with the point's value, up to kMaxLanePointEventsPerBlock of them;
+    // the events go sorted by offset, then parameter index. The room for them is
+    // allocated here.
+    void setLanes(std::vector<ParameterLane> lanes);
+
     // Any thread; takes effect at the next block.
     void setBypass(bool bypass) noexcept { bypass_.store(bypass, std::memory_order_release); }
     bool bypassed() const noexcept { return bypass_.load(std::memory_order_acquire); }
@@ -113,7 +138,14 @@ public:
     host::PluginInstance& instance() const noexcept { return *instance_; }
 
 private:
+    // The block's events with the lanes': `laneEvents_`, filled and sorted here.
+    host::EventList laneBlockEvents(const ProcessContext& context) noexcept;
+    bool laned(std::uint32_t index) const noexcept;
+
     host::PluginInstance* instance_;  // not owned
+    std::vector<ParameterLane> lanes_;
+    std::vector<host::BlockEvent> laneEvents_;  // room for pending, one per lane and the point bound
+    bool sampleAccurate_ = false;
     int channels_;
     std::int64_t sampleRate_;
     bool timed_;

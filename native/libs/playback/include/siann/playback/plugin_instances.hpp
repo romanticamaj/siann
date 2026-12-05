@@ -136,6 +136,10 @@ public:
     // engine::PluginNodeSource: a timed node around the slot's instance, or
     // nullptr for a missing plugin. Records the slot for pinCompiled().
     std::unique_ptr<graph::Node> pluginNode(const model::PluginSlot& slot, int channels) const override;
+    // The same with the slot's lanes (m6a-precision), mapped to the instance's
+    // parameter indices by id.
+    std::unique_ptr<graph::Node> lanedPluginNode(const model::PluginSlot& slot, int channels,
+                                                 const std::vector<engine::SlotLane>& lanes) const override;
     // The slots of the nodes made since the last call belong to the graph just
     // compiled: pinned until it is published and then retired.
     void pinCompiled();
@@ -225,6 +229,9 @@ public:
 
     // An untimed node, or nullptr for a slot that did not load.
     std::unique_ptr<graph::Node> pluginNode(const model::PluginSlot& slot, int channels) const override;
+    // The same with the slot's lanes, by the parameter ids read at load.
+    std::unique_ptr<graph::Node> lanedPluginNode(const model::PluginSlot& slot, int channels,
+                                                 const std::vector<engine::SlotLane>& lanes) const override;
     host::PluginInstance* instance(std::string_view slotId) const noexcept;
     // Why a slot renders dry.
     const std::map<std::string, PluginProblem>& failures() const noexcept { return failures_; }
@@ -232,6 +239,7 @@ public:
 private:
     std::int64_t sampleRate_;
     std::map<std::string, std::unique_ptr<host::PluginInstance>, std::less<>> instances_;
+    std::map<std::string, std::vector<std::string>, std::less<>> parameterIds_;  // by slot, read at load
     std::map<std::string, PluginProblem> failures_;
 };
 

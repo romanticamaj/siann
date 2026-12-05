@@ -1,5 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -276,4 +278,214 @@ TEST_CASE("A bypassed node keeps a parameter change for the next processed block
     REQUIRE(plugin.receivedCount == 1);
     CHECK(plugin.received[0].data0 == 2u);
     CHECK(plugin.received[0].value == 0.5);
+}
+
+// m6a-precision (architecture spec, "Automation", "Precision contract", M6a
+// amendments 2): a lane on a plugin parameter reaches the instance as
+// parameterValue events. Expectations come from the lane's points and the block
+// grid alone: one event at offset 0 per block with the lane's value at the
+// block's first compensated sample, and, for a sample-accurate instance, one at
+// the offset of every point strictly inside the block with that point's value.
+
+namespace {
+
+struct LanePoint {
+    std::int64_t position;
+    std::int32_t millionths;
+};
+
+// The lane's closed form at frame t (linear between points, held outside them).
+double laneValue(const std::vector<LanePoint>& points, std::int64_t t) {
+    if (t <= points.front().position) {
+        return points.front().millionths / 1e6;
+    }
+    for (std::size_t i = 1; i < points.size(); ++i) {
+        const LanePoint& a = points[i - 1];
+        const LanePoint& b = points[i];
+        if (t <= b.position) {
+            const double v0 = a.millionths / 1e6;
+            const double v1 = b.millionths / 1e6;
+            return v0 + (v1 - v0) * static_cast<double>(t - a.position) / static_cast<double>(b.position - a.position);
+        }
+    }
+    return points.back().millionths / 1e6;
+}
+
+struct Expected {
+    int offset;
+    std::uint32_t index;
+    double value;
+};
+
+std::vector<Expected> expectedEvents(const std::vector<LanePoint>& points, std::uint32_t index, std::int64_t start,
+                                     int frames, bool sampleAccurate) {
+    std::vector<Expected> out{{0, index, laneValue(points, start)}};
+    if (sampleAccurate) {
+        for (const LanePoint& p : points) {
+            if (p.position > start && p.position < start + frames) {
+                out.push_back({static_cast<int>(p.position - start), index, p.millionths / 1e6});
+            }
+        }
+    }
+    return out;
+}
+
+ParameterLane parameterLane(std::uint32_t index, const std::vector<LanePoint>& points) {
+    std::vector<AutomationPoint> curve;
+    for (const LanePoint& p : points) {
+        curve.push_back({p.position, p.millionths});
+    }
+    return ParameterLane{index, AutomationCurve(curve, AutomationDomain::normalized)};
+}
+
+// source -> [FakeLatency(latency)] -> plugin with the lanes.
+struct LaneRig {
+    std::unique_ptr<PreparedGraph> graph;
+    PluginNode* node = nullptr;
+    NodeId slot = 0;
+};
+
+LaneRig buildLanes(DoublePlugin& plugin, std::vector<ParameterLane> lanes, int maxBlock, std::int64_t latency = 0) {
+    GraphBuilder b;
+    NodeId from = b.add(std::make_unique<ConstantNode>(2), "source");
+    if (latency > 0) {
+        const NodeId delay = b.add(std::make_unique<FakeLatencyNode>(2, latency), "delay");
+        b.connect(from, delay);
+        from = delay;
+    }
+    auto node = std::make_unique<PluginNode>(plugin, 2, 48'000, false, &fakeNow);
+    node->setLanes(std::move(lanes));
+    PluginNode* raw = node.get();
+    const NodeId slot = b.add(std::move(node), "plugin");
+    b.connect(from, slot);
+    b.setOutput(slot);
+    return {std::move(b).compile(maxBlock), raw, slot};
+}
+
+void checkReceived(const DoublePlugin& plugin, std::vector<Expected> expected) {
+    std::sort(expected.begin(), expected.end(), [](const Expected& a, const Expected& b) {
+        return a.offset != b.offset ? a.offset < b.offset : a.index < b.index;
+    });
+    REQUIRE(plugin.receivedCount == expected.size());
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        INFO("event " << i);
+        const siann::host::BlockEvent& got = plugin.received[i];
+        CHECK(got.kind == siann::host::BlockEventKind::parameterValue);
+        CHECK(got.sampleOffset == expected[i].offset);
+        CHECK(got.data0 == expected[i].index);
+        CHECK(std::abs(got.value - expected[i].value) < 1e-12);
+    }
+}
+
+}  // namespace
+
+TEST_CASE("A plugin lane's points reach a sample-accurate instance at their offsets, a block-accurate one at offset 0",
+          "[graph][plugin][automation][precision]") {
+    // A step at n (points n - 1 and n), then a ramp and a second step inside one block.
+    const std::int64_t n = 5'000;
+    const std::vector<LanePoint> points{{n - 1, 250'000}, {n, 750'000}, {n + 30, 500'000}, {n + 31, 1'000'000}};
+    for (const bool sampleAccurate : {true, false}) {
+        for (const int block : {64, 256, 1024}) {
+            for (const std::int64_t latency : {std::int64_t{0}, std::int64_t{37}}) {
+                // A start off the block grid, and blocks that end on n, on n - 1 and inside.
+                for (const std::int64_t start : {std::int64_t{3'333}, n - 2 * block, n - 2 * block + 1,
+                                                 n - block - 1 + latency}) {
+                    INFO("sampleAccurate " << sampleAccurate << " block " << block << " latency " << latency
+                                           << " start " << start);
+                    DoublePlugin plugin;
+                    plugin.sampleAccurate = sampleAccurate;
+                    LaneRig rig = buildLanes(plugin, {parameterLane(3, points)}, block, latency);
+                    for (std::int64_t at = start; at < n + 2 * block; at += block) {
+                        rig.graph->process(ProcessContext{at, block});
+                        // The node evaluates at the timeline position of the audio it processes.
+                        checkReceived(plugin, expectedEvents(points, 3, at - latency, block, sampleAccurate));
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("A step on a block's last sample and on the next block's first lands on its own sample",
+          "[graph][plugin][automation][precision]") {
+    DoublePlugin plugin;
+    plugin.sampleAccurate = true;
+    // Points at 255 (the last sample of block 0) and 256 (the first of block 1).
+    const std::vector<LanePoint> points{{0, 0}, {255, 400'000}, {256, 900'000}};
+    LaneRig rig = buildLanes(plugin, {parameterLane(0, points)}, 256);
+    rig.graph->process(ProcessContext{0, 256});
+    checkReceived(plugin, {{0, 0, 0.0}, {255, 0, 0.4}});
+    rig.graph->process(ProcessContext{256, 256});
+    checkReceived(plugin, {{0, 0, 0.9}});
+}
+
+TEST_CASE("Two lanes on one instance interleave in offset order; a live value goes first, except on a laned parameter",
+          "[graph][plugin][automation][precision]") {
+    DoublePlugin plugin;
+    plugin.sampleAccurate = true;
+    LaneRig rig = buildLanes(plugin,
+                             {parameterLane(5, {{0, 100'000}, {100, 200'000}}),
+                              parameterLane(2, {{0, 300'000}, {50, 400'000}, {150, 600'000}})},
+                             256);
+    rig.graph->setParameter(rig.slot, 9, 0.125, 0);  // not laned: delivered at offset 0
+    rig.graph->setParameter(rig.slot, 5, 0.875, 0);  // laned: the lane's value is what is heard
+    rig.graph->process(ProcessContext{0, 256});
+    checkReceived(plugin, {{0, 9, 0.125}, {0, 5, 0.1}, {0, 2, 0.3}, {100, 5, 0.2}, {50, 2, 0.4}, {150, 2, 0.6}});
+}
+
+TEST_CASE("A lane on a parameter index past the instance's list and an empty lane send nothing",
+          "[graph][plugin][automation][precision]") {
+    DoublePlugin plugin;
+    plugin.sampleAccurate = true;
+    plugin.setParameterCount(4);
+    std::vector<ParameterLane> lanes;
+    lanes.push_back(parameterLane(9, {{0, 500'000}}));
+    lanes.push_back(ParameterLane{1, AutomationCurve{}});
+    LaneRig rig = buildLanes(plugin, std::move(lanes), 256);
+    rig.graph->process(ProcessContext{0, 256});
+    CHECK(plugin.receivedCount == 0);
+}
+
+TEST_CASE("Past the node's room for point events in a block, the next block's start carries the lane's value",
+          "[graph][plugin][automation][precision]") {
+    DoublePlugin plugin;
+    plugin.sampleAccurate = true;
+    // 2000 points inside one 2048-frame block, alternating 0.2 and 0.8, the last
+    // at 2000 (0.8 = 2000 is even).
+    std::vector<LanePoint> points;
+    for (std::int64_t i = 1; i <= 2'000; ++i) {
+        points.push_back({i, i % 2 == 0 ? 800'000 : 200'000});
+    }
+    LaneRig rig = buildLanes(plugin, {parameterLane(0, points)}, 2'048);
+    rig.graph->process(ProcessContext{0, 2'048});
+    // One offset-0 event and kMaxLanePointEventsPerBlock point events: the first points, in order.
+    REQUIRE(plugin.receivedCount == 1 + kMaxLanePointEventsPerBlock);
+    CHECK(plugin.received[0].sampleOffset == 0);
+    for (std::size_t i = 1; i <= kMaxLanePointEventsPerBlock; ++i) {
+        CHECK(plugin.received[i].sampleOffset == static_cast<int>(i));
+    }
+    rig.graph->process(ProcessContext{2'048, 2'048});
+    checkReceived(plugin, {{0, 0, 0.8}});
+}
+
+TEST_CASE("A PluginNode with lanes allocates nothing while processing", "[graph][plugin][automation][precision][rt]") {
+    for (const bool sampleAccurate : {true, false}) {
+        DoublePlugin plugin;
+        plugin.sampleAccurate = sampleAccurate;
+        std::vector<LanePoint> points;
+        for (std::int64_t i = 0; i < 4'000; i += 3) {
+            points.push_back({i, static_cast<std::int32_t>((i * 997) % 1'000'001)});
+        }
+        LaneRig rig = buildLanes(plugin, {parameterLane(0, points), parameterLane(1, {{10, 0}, {900, 1'000'000}})}, 256);
+        const auto before = siann::rt::allocationViolations();
+        {
+            siann::rt::ScopedRealtimeThread realtime;
+            for (int i = 0; i < 20; ++i) {
+                rig.graph->setParameter(rig.slot, 2, 0.5, 0);
+                rig.graph->process(ProcessContext{i * 256, 256});
+            }
+        }
+        CHECK(siann::rt::allocationViolations() == before);
+        CHECK(plugin.calls.load() == 20);
+    }
 }

@@ -885,3 +885,192 @@ TEST_CASE("plugin table: PDC nulls in realtime across a send and a three-level b
     const auto reference = offline(plain, f.bundle(), framesOf(live));
     CHECK(lateBy(live, reference, latency, live.blockCount() - 16));
 }
+
+// m6a-precision (architecture spec, "Automation", "Precision contract", M6a
+// amendments 2): a lane on siann_test_plugin's "gain", as a CLAP, measured on a
+// DC input. The plugin applies "gain" per sample at each event's offset to its
+// delayed signal, so a value that reaches it at timeline sample t scales its
+// output sample t, which the render's delay compensation moves to t - latency.
+// Expectations come from the lane's points alone.
+
+namespace {
+
+constexpr float kDc = 0.5f;
+constexpr std::int64_t kPrecisionFrames = 16'384;
+
+// trk_dc (stereo, DC kDc over the whole render) with siann_test_plugin on slt_p
+// as its only insert; the fixture's other tracks are removed.
+void precisionSession(Fixture& f) {
+    media::AudioBuffer dc;
+    dc.info = media::AudioInfo{2, 48'000, kPrecisionFrames + 4'096};
+    dc.samples.assign(static_cast<std::size_t>(dc.info.frames) * 2, kDc);
+    const fs::path file = f.dir.path() / "dc.wav";
+    io::writeFileAtomic(file, media::encodeWavFloat32(dc));
+    session::importMedia(f.session, file, "med_dc", "test", "t");
+    f.exec(R"({"op":"track.remove","trackId":"trk_a"})");
+    f.exec(R"({"op":"track.remove","trackId":"trk_b"})");
+    f.exec(addTrack("trk_dc"));
+    f.exec(place("clp_dc", "trk_dc", "med_dc", 0, 0, kPrecisionFrames + 4'096));
+    f.exec(insertSlot("slt_p", "trk_dc", SIANN_TEST_PLUGIN_CLAP));
+}
+
+// The test plugin's "gain" id, as plugin.set_parameter and a lane name it.
+std::string gainId(host::ClapPluginHost& host) {
+    host::PluginDescriptor descriptor;
+    descriptor.format = "clap";
+    descriptor.uid = "org.siann.test-plugin";
+    descriptor.path = SIANN_TEST_PLUGIN_CLAP;
+    auto instance = host.instantiate(descriptor, 48'000, kBlock);
+    const auto parameters = instance->control().parameters();
+    return parameters[static_cast<std::size_t>(parameterIndex(*instance, "gain"))].id;
+}
+
+std::string gainLane(const std::string& id, const std::vector<std::pair<std::int64_t, int>>& points) {
+    std::string json = R"({"op":"automation.add_lane","laneId":"aut_g","target":{"ref":"plugin_slot:slt_p","param":")" +
+                       id + R"("},"points":[)";
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        json += (i == 0 ? "" : ",") + std::string(R"({"position":")") + std::to_string(points[i].first) +
+                R"(","value":)" + std::to_string(points[i].second) + "}";
+    }
+    return json + "]}";
+}
+
+// Channel 0 of an offline render of `frames` frames with the slots' own
+// instances (as render.start does), in blocks of `block`, on another thread while
+// this one services the CLAP host's main thread.
+std::vector<float> renderWithPlugins(const Document& document, const fs::path& bundle, host::ClapPluginHost& host,
+                                     int block, std::int64_t frames) {
+    const PluginHosts hosts{{"clap", &host}};
+    auto set = std::make_unique<RenderInstanceSet>(document, hosts, &approvedTestPlugins(), bundle, block);
+    REQUIRE(set->instance("slt_p") != nullptr);
+    const auto library = engine::loadMedia(document, bundle);
+    media::AudioBuffer rendered;
+    std::atomic<bool> done{false};
+    std::thread render([&] {
+        auto graph = engine::compileDocument(document, library, block, set.get());
+        rendered = engine::renderGraph(*graph, 0, frames, 48'000);
+        done.store(true);
+    });
+    while (!done.load()) {
+        host.runMainThreadCallbacks();
+        std::this_thread::yield();
+    }
+    render.join();
+    std::vector<float> left;
+    for (std::int64_t i = 0; i < frames; ++i) {
+        left.push_back(rendered.samples[static_cast<std::size_t>(i * 2)]);
+    }
+    return left;
+}
+
+// Channel 0 of `blocks` realtime blocks of `block` frames on a manual device.
+std::vector<float> playWithPlugins(Session& session, host::ClapPluginHost& host, int block, int blocks,
+                                   std::int64_t& latency) {
+    PlaybackOptions options = pluginOptions(host);
+    options.maxBlockFrames = block;
+    options.fadeFrames = block;
+    host::ManualAudioDevice device;
+    PlaybackEngine engine(session, options);
+    engine.load();
+    host::AudioDeviceConfig config = deviceConfig();
+    config.bufferFrames = block;
+    engine.start(device, config);
+    std::vector<std::vector<float>> out(2);
+    for (int b = 0; b < blocks; ++b) {
+        device.pumpAll(1, out);
+        host.runMainThreadCallbacks();
+        engine.tick();
+        engine.butler().runOnce();
+        engine.tick();
+    }
+    REQUIRE(engine.driver().liveGraph() != nullptr);
+    latency = engine.driver().liveGraph()->totalLatency();
+    engine.stop();
+    return out[0];
+}
+
+}  // namespace
+
+TEST_CASE("plugin table: a CLAP lane's step is heard from its own sample at block sizes 64, 256 and 1024",
+          "[playback][plugin][automation][precision]") {
+    Fixture f;
+    host::ClapPluginHost host;
+    precisionSession(f);
+    // A step at n, on no block boundary of 64, 256 or 1024, nor is n - 64.
+    const std::int64_t n = 10'037;
+    f.exec(gainLane(gainId(host), {{n - 1, 250'000}, {n, 750'000}}));
+    const std::int64_t latency = 64;  // the test plugin's
+    std::vector<float> first;
+    for (const int block : {64, 256, 1'024}) {
+        INFO("block " << block);
+        const std::vector<float> rendered = renderWithPlugins(f.doc(), f.bundle(), host, block, kPrecisionFrames);
+        // Settled past the plugin's warm-up: 0.25 before the step, 0.75 from it on.
+        for (std::int64_t i = 2'048; i < kPrecisionFrames - latency; ++i) {
+            const float expected = kDc * (i + latency < n ? 0.25f : 0.75f);
+            if (rendered[static_cast<std::size_t>(i)] != Approx(expected)) {
+                FAIL("sample " << i << ": " << rendered[static_cast<std::size_t>(i)] << " is not " << expected);
+            }
+        }
+        if (first.empty()) {
+            first = rendered;
+        } else {
+            CHECK(rendered == first);  // identical whatever the block size
+        }
+    }
+}
+
+TEST_CASE("plugin table: a CLAP lane plays in realtime as the offline render does, at two block sizes",
+          "[playback][plugin][automation][precision]") {
+    Fixture f;
+    host::ClapPluginHost host;
+    precisionSession(f);
+    const std::int64_t n = 6'037;
+    // A step, then a ramp whose corners are points.
+    f.exec(gainLane(gainId(host), {{n - 1, 250'000}, {n, 750'000}, {n + 700, 100'000}, {n + 1'500, 900'000}}));
+    for (const int block : {64, 256}) {
+        INFO("block " << block);
+        const int blocks = static_cast<int>(kPrecisionFrames / block) - 4;
+        std::int64_t latency = 0;
+        const std::vector<float> live = playWithPlugins(f.session, host, block, blocks, latency);
+        CHECK(latency == 64);
+        const std::vector<float> reference = renderWithPlugins(f.doc(), f.bundle(), host, block, kPrecisionFrames);
+        // Settled past the start's rise: the live output is the render, `latency` late.
+        for (std::int64_t i = 4 * block + latency; i < static_cast<std::int64_t>(live.size()); ++i) {
+            if (live[static_cast<std::size_t>(i)] != reference[static_cast<std::size_t>(i - latency)]) {
+                FAIL("sample " << i << ": live " << live[static_cast<std::size_t>(i)] << ", offline "
+                               << reference[static_cast<std::size_t>(i - latency)]);
+            }
+        }
+        // And the step is where the lane puts it.
+        CHECK(live[static_cast<std::size_t>(n - 1)] == Approx(kDc * 0.25f));
+        CHECK(live[static_cast<std::size_t>(n)] == Approx(kDc * 0.75f));
+    }
+}
+
+TEST_CASE("plugin table: past the events a block takes, a CLAP lane's newest value lands at the next block's start",
+          "[playback][plugin][automation][precision]") {
+    Fixture f;
+    host::ClapPluginHost host;
+    precisionSession(f);
+    // Block 4096..6143 holds 2000 points, one per sample from 4097: 0.2 and 0.8
+    // alternating, the last (6096) at 1.0. The node sends one event at offset 0
+    // and the first 1024 points (graph::kMaxLanePointEventsPerBlock); the
+    // value of point 4096 + 1024 holds to the block's end, and the next block
+    // starts on the lane's value there, 1.0.
+    const std::int64_t blockStart = 4'096;
+    std::vector<std::pair<std::int64_t, int>> points{{0, 500'000}};
+    for (std::int64_t i = 1; i <= 2'000; ++i) {
+        points.push_back({blockStart + i, i == 2'000 ? 1'000'000 : (i % 2 == 0 ? 800'000 : 200'000)});
+    }
+    f.exec(gainLane(gainId(host), points));
+    const std::int64_t latency = 64;
+    const std::vector<float> rendered = renderWithPlugins(f.doc(), f.bundle(), host, 2'048, kPrecisionFrames);
+    const auto heard = [&](std::int64_t t) { return rendered[static_cast<std::size_t>(t - latency)]; };
+    for (std::int64_t t = blockStart + 1; t <= blockStart + 1'024; ++t) {
+        CHECK(heard(t) == Approx(kDc * ((t - blockStart) % 2 == 0 ? 0.8f : 0.2f)));
+    }
+    for (std::int64_t t = blockStart + 1'025; t < blockStart + 2'048; ++t) {
+        CHECK(heard(t) == Approx(kDc * 0.8f));  // point 1024's value: the rest were not sent
+    }
+    CHECK(heard(blockStart + 2'048) == Approx(kDc * 1.0f));
+}

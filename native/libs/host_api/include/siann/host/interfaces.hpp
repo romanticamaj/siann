@@ -199,7 +199,9 @@ public:
     virtual int tailFrames() const = 0;
     // The audio thread, or the offline render thread during bounce and export;
     // never both at once (the graph moves between the drivers, spec "Realtime
-    // data flow"). CLAP delivers `events` at their offsets; JUCE's formats discard them.
+    // data flow"). CLAP delivers `events` at their offsets. JUCE's formats apply the
+    // `parameterValue` events before processBlock, the last per parameter winning and
+    // offsets ignored (spec "Precision contract", M6a amendments 3), and drop the rest.
     virtual void process(const AudioBufferView& input, const AudioBufferView& output, EventList events) noexcept = 0;
     // Main thread, from the driver that calls process(): true when its callback
     // source starts, false once it has stopped. A format that waits for a block to

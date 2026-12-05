@@ -397,6 +397,15 @@ TEST_CASE("list_commands returns the registry as text and structured content", "
     CHECK(at(mcp.ok("inspect_session"), "revision").asString() == "r1");
 }
 
+// m6a-precision: agents read the automation precision from describe_capabilities.
+TEST_CASE("describe_capabilities carries features.automation.precision", "[protocol][mcp][precision]") {
+    Fixture f;
+    Mcp mcp(f);
+    mcp.initialize();
+    const Value capabilities = mcp.ok("describe_capabilities");
+    CHECK(canonical(at(at(at(capabilities, "features"), "automation"), "precision")) == R"({"builtin":"sample"})");
+}
+
 TEST_CASE("a trusted tool under the default propose scope is scope_denied and runs nothing", "[protocol][mcp]") {
     Fixture f;
     Mcp mcp(f);
@@ -1375,7 +1384,9 @@ TEST_CASE("list_commands passes the cascades through", "[protocol][mcp][buses]")
                                 Value("send")})));
     // m6a-lanes: send.remove takes the lanes on the send.
     CHECK(canonical(at(cascades, "send.remove")) == canonical(Value(Array{Value("automation_lane")})));
-    CHECK(cascades.asObject().size() == 3);
+    // m6a-precision: plugin.remove takes the lanes on the slot.
+    CHECK(canonical(at(cascades, "plugin.remove")) == canonical(Value(Array{Value("automation_lane")})));
+    CHECK(cascades.asObject().size() == 4);
 }
 
 // m5b-bridge-native-client (spec, siann-protocol item 14): rollback_plan wraps

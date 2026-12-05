@@ -192,13 +192,24 @@ std::map<std::string, TargetCurves> flattenAutomation(const model::Document& doc
             points.push_back(graph::AutomationPoint{point.position, point.value});
         }
         TargetCurves& curves = out[lane->target.ref];
-        if (lane->target.param == "pan") {
+        if (lane->target.ref.rfind("plugin_slot:", 0) == 0) {
+            // m6a-precision: a plugin parameter, normalized millionths.
+            curves.parameters.push_back(
+                SlotLane{lane->target.param, graph::AutomationCurve(points, graph::AutomationDomain::normalized)});
+        } else if (lane->target.param == "pan") {
             curves.pan = graph::AutomationCurve(points, graph::AutomationDomain::linear);
         } else {
             curves.gain = graph::AutomationCurve(points, graph::AutomationDomain::gain);
         }
     }
     return out;
+}
+
+const std::vector<SlotLane>& slotLanes(const std::map<std::string, TargetCurves>& automation,
+                                       const std::string& slotId) {
+    static const std::vector<SlotLane> none;
+    const auto found = automation.find("plugin_slot:" + slotId);
+    return found == automation.end() ? none : found->second.parameters;
 }
 
 graph::FaderLanes faderLanes(const std::map<std::string, TargetCurves>& automation, const std::string& key) {
@@ -227,7 +238,7 @@ MixWiring wireMix(GraphBuilder& builder, const model::Document& document, NodeId
         NodeId previous = sums.at(bus.id);
         if (plugins != nullptr) {
             for (const model::PluginSlot* slot : document.slotsOnBus(bus.id)) {
-                if (auto node = plugins->pluginNode(*slot, 2)) {
+                if (auto node = plugins->lanedPluginNode(*slot, 2, slotLanes(automation, slot->id))) {
                     const NodeId insert = builder.add(std::move(node), "bus." + bus.id + ".insert." + slot->id);
                     if (hooks.insert) {
                         hooks.insert(*slot, insert);
@@ -346,7 +357,7 @@ std::unique_ptr<graph::PreparedGraph> compileDocument(const model::Document& doc
         NodeId previous = player;
         if (plugins != nullptr) {
             for (const model::PluginSlot* slot : document.slotsOnTrack(track.id)) {
-                if (auto node = plugins->pluginNode(*slot, track.channels)) {
+                if (auto node = plugins->lanedPluginNode(*slot, track.channels, slotLanes(automation, slot->id))) {
                     const NodeId insert = builder.add(std::move(node), track.id + ".insert." + slot->id);
                     builder.connect(previous, insert);
                     previous = insert;

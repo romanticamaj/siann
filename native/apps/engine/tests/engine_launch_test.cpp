@@ -1826,6 +1826,92 @@ TEST_CASE("the desktop engine lists its JUCE formats and a VST3's capability fla
     CHECK(stopEngine(child) == 0);
 }
 
+// m6a-precision (architecture spec, "Precision contract", M6a amendments 2 and
+// 3): a lane on a VST3's parameter, rendered through render.start, lands at the
+// first block start at or after its point. Measured on siann_test_plugin's
+// "gain" (0 to 1) over DC; the plugin applies it to its delayed output, so a
+// value it takes at timeline sample t shows at rendered sample t - 64 (its
+// latency, which the render compensates). The render's block is 512 frames
+// (Jobs v0).
+TEST_CASE("a VST3 lane rendered by render.start lands block-accurately", "[engine][launch][juce][precision]") {
+    std::string gainId;
+    {
+        host::MainThreadLoop loop;
+        host::JucePluginHost juce;
+        const auto probed = juce.scanPath(SIANN_TEST_PLUGIN_VST3);
+        REQUIRE(probed.size() == 1);
+        auto instance = juce.instantiate(probed[0], 48'000, 512);
+        const auto parameters = instance->control().parameters();
+        for (const auto& parameter : parameters) {
+            if (parameter.name == "gain") {
+                gainId = parameter.id;
+            }
+        }
+        REQUIRE_FALSE(gainId.empty());
+    }
+    ix::initNetSystem();
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    constexpr std::int64_t frames = 24'000;
+    constexpr float dc = 0.5f;
+    {
+        session::Session s =
+            session::Session::create(bundle, model::Document::create("Song", 48'000), "test", "2026-12-05T00:00:00Z");
+        media::AudioBuffer level;
+        level.info = media::AudioInfo{2, 48'000, frames + 4'096};
+        level.samples.assign(static_cast<std::size_t>(level.info.frames) * 2, dc);
+        const fs::path wav = dir.path() / "dc.wav";
+        io::writeFileAtomic(wav, media::encodeWavFloat32(level));
+        session::importMedia(s, wav, "med_dc", "test", "2026-12-05T00:00:00Z");
+        for (const std::string& json :
+             {live_rig::addTrack("trk_1"), live_rig::place("clp_dc", "trk_1", "med_dc", 0, 0, frames + 4'096)}) {
+            s.commit({live_rig::cmd(json)}, "test", "2026-12-05T00:00:00Z");
+        }
+    }
+    const std::int64_t n = 10'037;  // a step at n; the render's blocks start at multiples of 512
+    const std::int64_t landing = (n + 511) / 512 * 512;
+    PipedProcess child(SIANN_ENGINE_EXE, launchArgs(bundle));
+    const Value ready = readyLine(child);
+    {
+        EngineClient client(ready);
+        const Value capabilities = client.ok("engine.capabilities");
+        const Value& precision = at(at(at(capabilities, "features"), "automation"), "precision");
+        CHECK(at(precision, "vst3").asString() == "block");
+        CHECK(at(precision, "clap").asString() == "sample");
+        client.ok("plugin.approve", approveParams("vst3", SIANN_TEST_PLUGIN_VST3));
+        const Value loaded = client.ok("plugin.instantiate", instantiateParams("vst3", SIANN_TEST_PLUGIN_VST3));
+        REQUIRE(at(loaded, "state").asString() == "done");
+        const std::string slotId = at(at(loaded, "result"), "slotId").asString();
+        const Value lane = json::parse(
+            R"({"commands":[{"op":"automation.add_lane","laneId":"aut_1","target":{"ref":"plugin_slot:)" + slotId +
+            R"(","param":")" + gainId + R"("},"points":[{"position":")" + std::to_string(n - 1) +
+            R"(","value":250000},{"position":")" + std::to_string(n) + R"(","value":750000}]}]})");
+        client.ok("command.execute", lane);
+        const Value started = client.ok(
+            "render.start", Value(Object{{"name", Value("lane")}, {"start", Value("0")}, {"frames", Value(std::to_string(frames))}}));
+        const std::string jobId = at(started, "jobId").asString();
+        bool done = false;
+        for (int i = 0; i < 3'000 && !done; ++i) {
+            const std::string state = at(client.ok("job.status", Value(Object{{"jobId", Value(jobId)}})), "state").asString();
+            REQUIRE(state != "failed");
+            done = state == "done";
+        }
+        REQUIRE(done);
+        const media::AudioBuffer rendered = media::decodeWav(io::readFile(bundle / "renders" / "lane.wav"));
+        REQUIRE(rendered.info.frames == frames);
+        const auto heard = [&](std::int64_t t) { return rendered.samples[static_cast<std::size_t>((t - 64) * 2)]; };
+        // Settled before: 0.25; from the first block start at or after n: 0.75.
+        for (std::int64_t t = 2'048; t < frames; ++t) {
+            const float expected = dc * (t < landing ? 0.25f : 0.75f);
+            if (heard(t) != Catch::Approx(expected)) {
+                FAIL("timeline sample " << t << ": " << heard(t) << " is not " << expected);
+            }
+        }
+        CHECK(landing - n < 512);  // late by less than one block
+    }
+    CHECK(stopEngine(child) == 0);
+}
+
 #if defined(_WIN32)
 
 TEST_CASE("the editor belongs to the window named by --owner-window, and the JUCE loop runs it",
