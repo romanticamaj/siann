@@ -11,6 +11,7 @@
 #include <map>
 #include <thread>
 
+#include "au_parameters.hpp"
 #include "editor_platform.hpp"
 #include "juce_editor_window_impl.hpp"
 #include "siann/host/state_envelope.hpp"
@@ -85,7 +86,10 @@ public:
         // Steinberg's limit, so a plugin within it never grows the buffer.
         midi_.ensureSize(static_cast<std::size_t>(kMaxBlockOutputEvents * midiEventBytes));
 
-        capabilities_.sampleAccurateParameters = false;  // JUCE hands parameters over per block
+        // JUCE hands parameters over per block: a lane's values are applied before
+        // the block (m6a-precision), so the format is block-accurate.
+        capabilities_.sampleAccurateParameters = false;
+        prepareParameterEvents();
         capabilities_.midiInput = plugin_->acceptsMidi();
         capabilities_.midiOutput = plugin_->producesMidi();
         capabilities_.sidechain = plugin_->getBusCount(true) > 1;
@@ -109,7 +113,8 @@ public:
 
     int tailFrames() const override { return tailFrames_.load(std::memory_order_relaxed); }
 
-    void process(const AudioBufferView& input, const AudioBufferView& output, EventList) noexcept override {
+    void process(const AudioBufferView& input, const AudioBufferView& output, EventList events) noexcept override {
+        takeParameterEvents(events);
         const int frames = output.frames;
         if (frames <= 0 || frames > maxBlockFrames_) {
             output.clear();
@@ -130,12 +135,13 @@ public:
                 std::memcpy(channel, source, bytes);
             }
         }
-        midi_.clear();  // M0: the EventList is discarded; the plugin gets no MIDI input
+        midi_.clear();  // the plugin gets no MIDI input until MIDI tracks (M6b)
         juce::AudioBuffer<float> buffer(pointers_.data(), channels_, frames);
         // setState's half of this is in ProcessingPause. Skipped, the block passes
-        // its input through.
+        // its input through and keeps its parameter values for the next one.
         processing_.store(true);
         if (paused_.load() == 0) {
+            applyParameterEvents();
             // SIANN takes no lock here; JUCE's wrapper does inside processBlock
             // (processMutex, the MIDI lists' lock, a parameter's listenerLock around
             // the sink): the audited exception under "Realtime rules and
@@ -177,6 +183,76 @@ public:
     void reportChange(const ChangeDetails& details) { plugin_->updateHostDisplay(details); }
 
 private:
+    // m6a-precision (architecture spec, "Precision contract", M6a amendments 3):
+    // a block's parameterValue events (a lane's) are applied before processBlock,
+    // the last per parameter winning, offsets ignored: block-accurate. The audio
+    // thread keeps them in preallocated slots until a block is processed.
+    void takeParameterEvents(EventList events) noexcept {
+        const std::size_t count = pendingValues_.size();
+        for (const BlockEvent& event : events) {
+            if (event.kind != BlockEventKind::parameterValue || event.data0 >= count) {
+                continue;
+            }
+            const std::size_t index = event.data0;
+            if (pendingSet_[index] == 0) {
+                pendingSet_[index] = 1;
+                pendingOrder_[pendingCount_++] = static_cast<std::uint32_t>(index);
+            }
+            pendingValues_[index] = static_cast<float>(std::clamp(event.value, 0.0, 1.0));
+        }
+    }
+
+    // On the processing thread, before processBlock. A VST3 parameter's setValue
+    // is CachedParamValues and parameterDispatcher.push, atomics only (JUCE
+    // 9.0.3), and processBlock hands the value over at offset 0. An AU's goes to
+    // AudioUnitSetParameter on its handle, never through JUCE's setValue, which
+    // waits for the instance's lock; getParameter then answers the value.
+    void applyParameterEvents() noexcept {
+        const auto& all = plugin_->getParameters();
+        for (std::size_t i = 0; i < pendingCount_; ++i) {
+            const std::uint32_t index = pendingOrder_[i];
+            const float value = pendingValues_[index];
+            pendingSet_[index] = 0;
+            if (auParameters_ != nullptr) {
+                auParameters_->set(index, value);
+                automated_[index].store(value, std::memory_order_relaxed);
+                automatedFresh_[index].store(true, std::memory_order_release);
+            } else if (static_cast<int>(index) < all.size()) {
+                all[static_cast<int>(index)]->setValue(value);
+            }
+        }
+        pendingCount_ = 0;
+    }
+
+    // Main thread: room for every parameter the plugin lists now, and its AU
+    // parameters' ids and ranges.
+    void prepareParameterEvents() {
+        const auto count = static_cast<std::size_t>(plugin_->getParameters().size());
+        pendingValues_.assign(count, 0.0f);
+        pendingSet_.assign(count, 0);
+        pendingOrder_.assign(count, 0);
+        pendingCount_ = 0;
+        automated_ = std::make_unique<std::atomic<float>[]>(count);
+        automatedFresh_ = std::make_unique<std::atomic<bool>[]>(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            automatedFresh_[i].store(false);
+        }
+        if (auto* client = plugin_->getAudioUnitClient()) {
+            std::vector<std::string> ids;
+            for (int i = 0; i < static_cast<int>(count); ++i) {
+                ids.push_back(plugin_->getHostedParameter(i)->getParameterID().toStdString());
+            }
+            auParameters_ = desktop::makeAuParameters(client->getAudioUnitHandle(), ids);
+        }
+    }
+
+    // Main thread: a set or a state load is newer than an automated value.
+    void forgetAutomated(int index) noexcept {
+        if (automatedFresh_ != nullptr && index >= 0 && static_cast<std::size_t>(index) < pendingValues_.size()) {
+            automatedFresh_[static_cast<std::size_t>(index)].store(false, std::memory_order_release);
+        }
+    }
+
     // Holds the plugin out of processing: the block in flight finishes, and until
     // this goes process() skips the plugin. Only this side ever waits. A count,
     // not a flag, so a pause inside a pause ends when the outer one does. Both
@@ -230,6 +306,9 @@ private:
             const ProcessingPause pause(*this);
             plugin_->setStateInformation(payload.data(), static_cast<int>(payload.size()));
         }
+        for (std::size_t i = 0; i < pendingValues_.size(); ++i) {
+            forgetAutomated(static_cast<int>(i));
+        }
         readLatency();
         // A tail the state changed without a latency report. A hosted VST3 built
         // with JUCE also ends setComponentState in a kParamValuesChanged restart,
@@ -255,10 +334,18 @@ private:
         return result;
     }
 
-    double getParameter(int index) const override { return parameterAt(index).getValue(); }
+    double getParameter(int index) const override {
+        const auto& parameter = parameterAt(index);
+        const auto slot = static_cast<std::size_t>(index);
+        if (slot < pendingValues_.size() && automatedFresh_[slot].load(std::memory_order_acquire)) {
+            return automated_[slot].load(std::memory_order_relaxed);  // an AU's lane value
+        }
+        return parameter.getValue();
+    }
 
     void setParameter(int index, double value) override {
         parameterAt(index).setValue(static_cast<float>(std::clamp(value, 0.0, 1.0)));
+        forgetAutomated(index);
     }
 
     // The plugin's AudioProcessorEditor in the desktop editor window, the one a CLAP
@@ -368,6 +455,15 @@ private:
     std::atomic<bool> tailStale_{false};
     std::atomic<std::uint64_t> midiOutputOverflows_{0};
     std::atomic<std::uint64_t> midiOutputSysex_{0};
+    // A lane's values on their way to the plugin, by parameter index (audio thread).
+    std::vector<float> pendingValues_;
+    std::vector<std::uint8_t> pendingSet_;
+    std::vector<std::uint32_t> pendingOrder_;
+    std::size_t pendingCount_ = 0;
+    // What an AU was last set to from a block, until the main thread sets it again.
+    std::unique_ptr<std::atomic<float>[]> automated_;
+    std::unique_ptr<std::atomic<bool>[]> automatedFresh_;
+    std::unique_ptr<desktop::AuParameters> auParameters_;  // an AU only
     std::unique_ptr<EditorWindow> editor_;  // siann::host's: the desktop editor window
     std::shared_ptr<int> alive_ = std::make_shared<int>(0);
 };

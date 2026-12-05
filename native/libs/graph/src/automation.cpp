@@ -65,6 +65,9 @@ double AutomationCurve::evaluate(const AutomationSegment& segment, std::int64_t 
     if (domain_ == AutomationDomain::gain && !segment.amplitude) {
         return amplitudeFromMilliDb(value);
     }
+    if (domain_ == AutomationDomain::normalized) {
+        return value / 1e6;  // millionths of the normalized range
+    }
     return value;
 }
 

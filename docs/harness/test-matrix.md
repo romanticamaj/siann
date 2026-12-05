@@ -868,22 +868,22 @@ side-by-side screenshots by eye.
 
 | Feature | N | R | D | B | Platforms | Gaps |
 |---|---|---|---|---|---|---|
-| m6a-precision | Y (`automation_lane_test` `[precision]`, `automation_commands_test` `[precision]`, graph `plugin_node_test` `[precision]`, `clap_plugin_host_test` "a parameter event's value is heard from its own sample", engine `plugin_graph_test` `[precision]`, playback `automation_playback_test` `[precision]`, `plugin_methods_test` `[precision]`, `mcp_adapter_test` `[precision]`, `protocol_parity_test`) | Y (the `[precision][rt]` allocation case of `plugin_node_test`, `siann_rt_alloc_guard`) | Y (`juce_plugin_host_test` "a parameter event reaches a VST3/AU at its block's first sample", VST3 on the three OSes, AU on macOS; `engine_launch_test` `[juce][precision]`; `siann_no_locks_on_plugin_path` with the AU file) | Y (`precision-docs` Node test, `protocol-parity`; app unit `capabilities`) | 3 (AU on macOS only, 3.1) | - (no UI: the lane header's tooltip is `m6a-ui-automation`'s; tour states changed: none) |
+| m6a-precision | Y (`automation_lane_test` `[precision]`, `automation_commands_test` `[precision]`, graph `plugin_node_test` `[precision]`, `commands_test` and `buses_methods_test` (the `plugin.remove` cascade), `clap_plugin_host_test` "a parameter event's value is heard from its own sample", playback `plugin_instances_test` `[precision]`, `plugin_methods_test` `[precision]`, `mcp_adapter_test` `[precision]` and "list_commands passes the cascades through") | Y (the `[precision][rt]` allocation case of `plugin_node_test`, `siann_rt_alloc_guard`) | Y (`juce_plugin_host_test` "plugin host: a parameter event reaches a VST3 at its block's first sample" on the three OSes, `juce_plugin_host_mac_test` "plugin host: a parameter event reaches an AU at its block's first sample" on macOS; `engine_launch_test` "a VST3 lane rendered by render.start lands block-accurately"; `siann_no_locks_on_plugin_path` with `au_parameters_mac.cpp`) | Y (`precision-docs` Node test, `protocol-parity`; app unit `capabilities`) | 3 (AU on macOS only, 3.1) | - (no UI: the lane header's tooltip is `m6a-ui-automation`'s; tour states changed: none) |
 
 Per acceptance item (`m6a-precision`): 1 graph `plugin_node_test`
 `[precision]` (the events a recording fake instance receives, sample-accurate
 and not, block sizes 64, 256 and 1024, a start off the block grid, an arrival
 latency, two points in one block, the bound), `clap_plugin_host_test` "a
-parameter event's value is heard from its own sample", engine
-`plugin_graph_test` `[precision]` (the CLAP test plugin's gain measured on a
-step lane offline at 64, 256 and 1024, and the bound) and playback
-`automation_playback_test` `[precision]` (realtime equal to offline);
+parameter event's value is heard from its own sample", and playback
+`plugin_instances_test` `[precision]` (the CLAP test plugin's gain measured on
+a step lane offline at 64, 256 and 1024, realtime on a `ManualAudioDevice` at
+64 and 256 equal to offline, and the bound);
 `automation_lane_test` and `automation_commands_test` `[precision]` (the
 `plugin_slot` target, its codes and the cascades). 2 `juce_plugin_host_test`
-"a parameter event reaches a VST3/AU at its block's first sample" (desktop
-preset; AU on macOS, 3.1), `engine_launch_test` `[juce][precision]` (a
-`render.start` of a VST3 lane lands at the first block start at or after the
-point), `siann_no_locks_on_plugin_path`, the `[precision][rt]` allocation case.
+"plugin host: a parameter event reaches a VST3 at its block's first sample"
+and `juce_plugin_host_mac_test` "... reaches an AU ..." (desktop preset; AU on
+macOS, 3.1), `engine_launch_test` "a VST3 lane rendered by render.start lands
+block-accurately" (at the first block start at or after the point), `siann_no_locks_on_plugin_path`, the `[precision][rt]` allocation case.
 3 `plugin_methods_test` `[precision]` (`features.automation.precision`),
 `mcp_adapter_test` `[precision]` (`describe_capabilities`), `protocol_parity_test`
 and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
@@ -952,7 +952,9 @@ onto session.create, media.import, plans, session.save and render.start.
   `juce_plugin_host_test`, `engine_launch_test`, `editor.spec.ts` in the desktop
   job); `disableCrashDialogs` (elsewhere `SUCCEED()`).
 - **macOS only**: AU hosting (`juce_plugin_host_mac_test.mm`, pluginval on the
-  `.component`), "the engine activates itself while an editor is open", AU sysex.
+  `.component`; since m6a-precision also an AU's lane values through
+  `AudioUnitSetParameter`, "a parameter event reaches an AU at its block's
+  first sample"), "the engine activates itself while an editor is open", AU sysex.
   `i18n.spec.ts`'s `navigator.languages` test is **skipped** on macOS.
 - **Linux only**: RTSan (the whole suite); the nightly ASAN + UBSAN suite (A), the
   libFuzzer targets (Z; the seeded smoke test runs on all three), native coverage

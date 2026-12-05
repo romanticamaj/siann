@@ -1384,7 +1384,9 @@ TEST_CASE("list_commands passes the cascades through", "[protocol][mcp][buses]")
                                 Value("send")})));
     // m6a-lanes: send.remove takes the lanes on the send.
     CHECK(canonical(at(cascades, "send.remove")) == canonical(Value(Array{Value("automation_lane")})));
-    CHECK(cascades.asObject().size() == 3);
+    // m6a-precision: plugin.remove takes the lanes on the slot.
+    CHECK(canonical(at(cascades, "plugin.remove")) == canonical(Value(Array{Value("automation_lane")})));
+    CHECK(cascades.asObject().size() == 4);
 }
 
 // m5b-bridge-native-client (spec, siann-protocol item 14): rollback_plan wraps

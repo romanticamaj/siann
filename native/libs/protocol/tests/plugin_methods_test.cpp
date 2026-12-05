@@ -510,14 +510,15 @@ TEST_CASE("engine.capabilities reports the automation precision of built-ins and
         FakePluginPort port;  // hosts "clap"
         Fixture f(withPort(port));
         const ConnectionId c = f.authed();
-        const Value& automation = at(at(f.ok(c, "engine.capabilities"), "features"), "automation");
-        CHECK(canonical(automation) == R"({"precision":{"builtin":"sample","clap":"sample"}})");
+        const Value capabilities = f.ok(c, "engine.capabilities");
+        CHECK(canonical(at(at(capabilities, "features"), "automation")) ==
+              R"({"precision":{"builtin":"sample","clap":"sample"}})");
     }
     {
         Fixture f;  // no plugin port: the built-in targets only
         const ConnectionId c = f.authed();
-        const Value& automation = at(at(f.ok(c, "engine.capabilities"), "features"), "automation");
-        CHECK(canonical(automation) == R"({"precision":{"builtin":"sample"}})");
+        const Value capabilities = f.ok(c, "engine.capabilities");
+        CHECK(canonical(at(at(capabilities, "features"), "automation")) == R"({"precision":{"builtin":"sample"}})");
     }
 }
 

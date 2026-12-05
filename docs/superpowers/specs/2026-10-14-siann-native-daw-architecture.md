@@ -1234,8 +1234,9 @@ M6a amendments (m6a-precision):
    offset-0 event carries the lane's value. Beyond the node, the CLAP host's
    own bound is the table's (1024 events a block beyond one per parameter,
    past which a parameter's newest value lands at the next block's start).
-   Pending `plugin.set_parameter` values go first, at offset 0, except for a
-   parameter a lane reads; the lane's events follow in offset order.
+   Pending `plugin.set_parameter` values go at offset 0, except for a
+   parameter a lane reads, and the block's events reach the instance sorted by
+   offset, then parameter index.
 3. Delivery through JUCE (VST3 and AU). `JucePluginInstance::process` applies
    the block's `parameterValue` events before `processBlock`, the last one per
    parameter winning and offsets ignored; a block skipped while a `setState`

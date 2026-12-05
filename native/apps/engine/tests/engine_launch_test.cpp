@@ -1874,8 +1874,10 @@ TEST_CASE("a VST3 lane rendered by render.start lands block-accurately", "[engin
     const Value ready = readyLine(child);
     {
         EngineClient client(ready);
-        const Value& automation = at(at(client.ok("engine.capabilities"), "features"), "automation");
-        CHECK(at(at(automation, "precision"), "vst3").asString() == "block");
+        const Value capabilities = client.ok("engine.capabilities");
+        const Value& precision = at(at(at(capabilities, "features"), "automation"), "precision");
+        CHECK(at(precision, "vst3").asString() == "block");
+        CHECK(at(precision, "clap").asString() == "sample");
         client.ok("plugin.approve", approveParams("vst3", SIANN_TEST_PLUGIN_VST3));
         const Value loaded = client.ok("plugin.instantiate", instantiateParams("vst3", SIANN_TEST_PLUGIN_VST3));
         REQUIRE(at(loaded, "state").asString() == "done");

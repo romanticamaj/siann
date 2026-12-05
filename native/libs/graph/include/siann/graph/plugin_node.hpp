@@ -116,7 +116,17 @@ public:
     // Any thread: how many parameter indices the pending set holds.
     std::size_t pendingParameterCapacity() const noexcept { return parameters_->capacity(); }
 
-    // Control thread, before the node is processed: the slot's reading lanes.
+    // Control thread, before the node is processed: the slot's reading lanes
+    // (m6a-precision; architecture spec, "Precision contract", M6a amendments 2).
+    // A lane without points, or on an index past the parameters the pending set
+    // holds, is dropped. Each processed block then hands the instance, besides
+    // the pending values of parameters no lane reads, one event per lane at
+    // offset 0 with the lane's value at the block's first compensated sample
+    // (blockStart - arrivalLatency) and, when the instance's capabilities report
+    // sampleAccurateParameters, one at the offset of every point inside the
+    // block with the point's value, up to kMaxLanePointEventsPerBlock of them;
+    // the events go sorted by offset, then parameter index. The room for them is
+    // allocated here.
     void setLanes(std::vector<ParameterLane> lanes);
 
     // Any thread; takes effect at the next block.
@@ -128,7 +138,14 @@ public:
     host::PluginInstance& instance() const noexcept { return *instance_; }
 
 private:
+    // The block's events with the lanes': `laneEvents_`, filled and sorted here.
+    host::EventList laneBlockEvents(const ProcessContext& context) noexcept;
+    bool laned(std::uint32_t index) const noexcept;
+
     host::PluginInstance* instance_;  // not owned
+    std::vector<ParameterLane> lanes_;
+    std::vector<host::BlockEvent> laneEvents_;  // room for pending, one per lane and the point bound
+    bool sampleAccurate_ = false;
     int channels_;
     std::int64_t sampleRate_;
     bool timed_;
