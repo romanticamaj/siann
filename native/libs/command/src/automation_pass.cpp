@@ -194,7 +194,7 @@ std::int32_t oldCurveValue(const model::Document& document, const model::Automat
     return curveValueAt(lane->points, target.param, position);
 }
 
-bool isLaneTarget(const model::AutomationTarget& target) noexcept {
+bool isPassTarget(const model::AutomationTarget& target) noexcept {
     const std::string_view ref = target.ref;
     const std::string_view param = target.param;
     const auto colon = ref.find(':');

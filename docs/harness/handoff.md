@@ -4,6 +4,46 @@ The state of the work at the end of a session, so the next session can pick it u
 
 ---
 
+## 2026-12-05 (later): M6a paused mid-way (main after #187)
+
+The maintainer asked to stop at a checkpoint. State:
+
+- **Merged in M6a:**
+  - #183 `m6a-lanes`
+  - #184 `m6a-engine-clip-mute`
+  - #186 `m6a-ui-tools`
+  - #187, Fable's write-pass decisions (lane id from the target, a pass sets read=true, every lane target, W is engine state and not saved; see the architecture spec's Automation "M6a amendments")
+- **#188 `m6a-precision`:** open, CI running. Merge it when "CI ok" is green. If it is red, check for the local display-scale e2e cases first (see below).
+- **`m6a-write-passes`:** the workflow run `wf_2c9e1d17-079` was stopped during its build step. The branch `ms/M6a/m6a-write-passes` (local, worktree `.claude/worktrees/wf_2c9e1d17-079-4`, head `1e9f05dd`) holds 10 commits:
+  - `automation.write_pass` with thinning and the derived lane id
+  - pass overrides on the fader and send nodes
+  - audio-thread capture and lane swaps without a duck
+  - Write/Touch/Latch/Trim in the playback engine
+  - `automation.arm` and `automation.arm_state`
+  - the host wiring
+  - the protocol docs
+  - the capability fixtures
+
+  The build agent had not reported, so whether every acceptance item is met is unknown.
+- **`m6a-ui-automation`:** not started. It depends on write passes.
+
+### How to resume
+
+1. Merge #188 if it is still open and green.
+2. For write passes, start one landing agent on `ms/M6a/m6a-write-passes`:
+   - check each acceptance item of the feature in `.claude/milestones/M6a.json` against the branch, and finish the gaps (TDD);
+   - merge origin/main;
+   - `check-all --changed` until green;
+   - push and open the PR.
+   Or rerun the workflow with `features: ["m6a-write-passes", "m6a-ui-automation"]`; its build agent should reuse the branch.
+3. Then `m6a-ui-automation`. With the dependency scheduling from #185, it starts as soon as write passes merges.
+
+### Note
+
+- This PC's display scale looks like 125% now; the notes assumed 150%. A few e2e pixel checks (`audition.spec.ts:183`, `ghosts.spec.ts:241`, `shell-layout.spec.ts:652`) fail locally at 125% by under 1 px and pass on CI.
+
+---
+
 ## 2026-12-05: M5b exit checks pass on Windows and macOS (main `b8fc873e`)
 
 - **Windows (this PC):** `check-all --all` on main passes every step: node, native, bridge, desktop, app (with the walkthrough), package and gcc. A first run showed native take-test SEGFAULTs and a desktop test 790 failure. Both came from a stale incremental build in `native/build/dev` and `native/build/desktop`. After a clean rebuild of those directories, native and desktop pass.

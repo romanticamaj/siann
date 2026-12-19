@@ -27,10 +27,10 @@ those of Protocol v0; events are those of `protocol-events-v1.md`.
 {"ref": "track:trk_1", "param": "gain"}
 ```
 
-A target is a lane target: `gain` and `pan` of `track:<id>` and `bus:<id>`,
-`level` of `send:<id>` and `gain` of `master:master`. Mute is not a lane target
-and a `plugin_slot:<id>` target is m6a-precision's: both are `invalid_params`, as
-in `automation.add_lane`. A track, bus or send the heard document does not hold is
+A target is `gain` or `pan` of `track:<id>` or `bus:<id>`, `level` of `send:<id>`
+or `gain` of `master:master`. Mute has no lane, and a plugin parameter
+(`plugin_slot:<id>`) takes a lane through `automation.add_lane` but no write pass:
+both are `invalid_params`. A track, bus or send the heard document does not hold is
 `not_found`; the master always exists.
 
 ## Arm state

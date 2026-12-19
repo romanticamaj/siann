@@ -74,7 +74,7 @@ The live parameter path for a hosted plugin (Protocol v0 item 20; m4-crash-recov
 {"slotId": "slt_1", "paramId": "8890", "value": 1}
 ```
 
-It mutates no document, commits no revision, is not journaled and sends no `session.changed`: the value lives in the instance until its state is next captured, so after a crash the relaunched engine has the last durable revision and never re-runs the change. A CLAP slot gets it through the control dispatcher (`controlInbox`, then `paramInbox`) as a parameter event at the start of its `PluginNode`'s next processed block, block-accurately; while the transport is stopped no block runs the plugin, and the value lands at the first one played. The node keeps the latest value of each parameter until then, with room for every parameter the instance listed when it was installed, so no number of parameters set while stopped drops one; a parameter the plugin added after install goes through `PluginControl::setParameter`, which CLAP also delivers by the next block. A VST3 or AU slot gets it through `PluginControl::setParameter` on the engine's main thread (JUCE's formats discard block events), never from the audio thread.
+It mutates no document, commits no revision, is not journaled and sends no `session.changed`: the value lives in the instance until its state is next captured, so after a crash the relaunched engine has the last durable revision and never re-runs the change. A CLAP slot gets it through the control dispatcher (`controlInbox`, then `paramInbox`) as a parameter event at offset 0 of its `PluginNode`'s next processed block (a live value has no timeline position; the sample accuracy of the Automation precision table is about lane points); while the transport is stopped no block runs the plugin, and the value lands at the first one played. The node keeps the latest value of each parameter until then, with room for every parameter the instance listed when it was installed, so no number of parameters set while stopped drops one; a parameter the plugin added after install goes through `PluginControl::setParameter`, which CLAP also delivers by the next block. A VST3 or AU slot gets it through `PluginControl::setParameter` on the engine's main thread, never from the audio thread (the block events a JUCE instance applies are a lane's, Automation precision).
 
 Errors: `invalid_params` (a missing or non-string `slotId` or `paramId`, a `value` that is not a number from 0 to 1), `not_found` (no such slot, or a `paramId` the instance does not list), `plugin_missing` (the slot's plugin did not load), `queue_full` (the command inbox is full), `not_supported` without a port.
 
@@ -93,6 +93,24 @@ Counters run since the instance was created, from its `PluginNode`'s own callbac
 ## engine.capabilities: the plugins feature
 
 The method's params, result and errors are in [Protocol core v0](protocol-core-v0.md). `features.plugins` is `false` without a port, otherwise `{formats: ["clap", ...], flags: ["sampleAccurateParameters", "midiInput", "midiOutput", "sidechain", "variableLatency", "editor"]}`.
+
+## Automation precision
+
+How exactly a lane's value reaches what it automates (m6a-precision; architecture spec, "Automation", "Precision contract" and its M6a amendments). `engine.capabilities` reports it as `features.automation.precision`, an object with `builtin` and one key per format in `features.plugins.formats`; the MCP tool `describe_capabilities` returns the same object. Each instance's `capabilities.sampleAccurateParameters` (`plugin.instantiate`, `engine.status plugins[]`) is the per-slot fact behind its format's row.
+
+| Target | Precision |
+|---|---|
+| `builtin` | `sample` |
+| `clap` | `sample` |
+| `vst3` | `block` |
+| `au` | `block` |
+
+- `sample`: every lane point lands on its own sample after delay compensation, whatever the block size, offline and realtime alike. Built-in targets (gain, pan, level) evaluate per sample. A CLAP plugin gets one parameter event at offset 0 of each block and one at the offset of every point inside the block (a linear segment between points is stepped once per block, its corners exact); past 1024 events a block beyond one per parameter, a parameter's newest value lands at the start of the next block.
+- `block`: the lane is evaluated at the block's first sample and applied before the plugin processes that block, so a point at sample `n` is heard from the first block start at or after `n`, late by less than one block, and the result is identical offline and realtime at one block size. JUCE hosts VST3 and AU this way: the adapter sets a VST3 parameter's value (lock-free) and an AU's with `AudioUnitSetParameter` before `processBlock`.
+
+For a plugin, "its own sample" is the plugin's input: a point reaches the plugin with the audio of its timeline sample, after the delay compensation in front of the plugin. The plugin's own latency `L` is not compensated for its parameter events (the host cannot know where inside that latency the plugin applies a value): a plugin that applies the value to its delayed output, as `siann_test_plugin`'s gain does (`L` = 64), is heard `L` samples earlier in the compensated render, from `n - L`; one that applies it to its input is heard from `n`. A built-in lane on the same track evaluates behind the plugin and lands on `n`.
+
+A lane on a plugin parameter targets `plugin_slot:<id>` with the instance's parameter id ([Protocol engine v0](protocol-engine-v0.md), Automation lanes). While it reads, a `plugin.set_parameter` value for that parameter, or the plugin's own edit of it, is overwritten by the next block.
 
 ## render.start: a render's own plugin instances
 

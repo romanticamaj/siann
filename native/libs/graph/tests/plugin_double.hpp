@@ -60,7 +60,11 @@ public:
         }
     }
 
-    host::PluginCapabilities capabilities() const override { return {}; }
+    host::PluginCapabilities capabilities() const override {
+        host::PluginCapabilities out;
+        out.sampleAccurateParameters = sampleAccurate;
+        return out;
+    }
     int latencyFrames() const override { return latency_.load(); }
     int tailFrames() const override { return 0; }
     void process(const host::AudioBufferView& input, const host::AudioBufferView& output,
@@ -101,7 +105,9 @@ public:
     std::atomic<int> calls{0};
     std::atomic<int> lastEventCount{-1};
     // The events of the last process() call, up to the array's size.
-    std::array<host::BlockEvent, 1024> received{};
+    std::array<host::BlockEvent, 4096> received{};
+    // What capabilities() reports (m6a-precision): CLAP's true, JUCE's false.
+    bool sampleAccurate = false;
     std::size_t receivedCount = 0;
     std::atomic<std::int64_t> processNanos{0};
     float gain = 1.0f;

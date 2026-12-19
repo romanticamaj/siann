@@ -194,6 +194,43 @@ void PluginInstanceTable::adopt(const model::PluginSlot& slot, std::unique_ptr<h
     entry.adopted = true;  // kept until a synced document holds it
 }
 
+namespace {
+
+// The ids of an instance's parameters, in index order. Main thread.
+std::vector<std::string> parameterIds(host::PluginInstance& instance) {
+    std::vector<std::string> ids;
+    for (const host::PluginParameterInfo& info : instance.control().parameters()) {
+        ids.push_back(info.id);
+    }
+    return ids;
+}
+
+// The slot's lanes on the parameters `ids` lists (m6a-precision); a lane on an
+// id the instance does not list evaluates nothing.
+std::vector<graph::ParameterLane> parameterLanes(const std::vector<engine::SlotLane>& lanes,
+                                                 const std::vector<std::string>& ids) {
+    std::vector<graph::ParameterLane> out;
+    for (const engine::SlotLane& lane : lanes) {
+        const auto found = std::find(ids.begin(), ids.end(), lane.param);
+        if (found != ids.end()) {
+            out.push_back(graph::ParameterLane{static_cast<std::uint32_t>(found - ids.begin()), lane.curve});
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+std::unique_ptr<graph::Node> PluginInstanceTable::lanedPluginNode(const model::PluginSlot& slot, int channels,
+                                                                  const std::vector<engine::SlotLane>& lanes) const {
+    auto node = pluginNode(slot, channels);
+    if (node != nullptr && !lanes.empty()) {
+        auto& plugin = static_cast<graph::PluginNode&>(*node);
+        plugin.setLanes(parameterLanes(lanes, parameterIds(plugin.instance())));
+    }
+    return node;
+}
+
 std::unique_ptr<graph::Node> PluginInstanceTable::pluginNode(const model::PluginSlot& slot, int channels) const {
     const auto found = entries_.find(slot.id);
     if (found == entries_.end() || !found->second->instance) {
@@ -434,6 +471,8 @@ RenderInstanceSet::RenderInstanceSet(const model::Document& document, const Plug
     for (const model::PluginSlot* slot : document.allPluginSlots()) {
         LoadedPlugin loaded = loadPlugin(*slot, hosts, registry, bundle, sampleRate_, maxBlockFrames);
         if (loaded.instance) {
+            // Read here, on the control thread: the render compiles on its own thread.
+            parameterIds_.emplace(slot->id, parameterIds(*loaded.instance));
             instances_.emplace(slot->id, std::move(loaded.instance));
         }
         if (loaded.error) {
@@ -443,6 +482,15 @@ RenderInstanceSet::RenderInstanceSet(const model::Document& document, const Plug
 }
 
 RenderInstanceSet::~RenderInstanceSet() = default;
+
+std::unique_ptr<graph::Node> RenderInstanceSet::lanedPluginNode(const model::PluginSlot& slot, int channels,
+                                                                const std::vector<engine::SlotLane>& lanes) const {
+    auto node = pluginNode(slot, channels);
+    if (node != nullptr && !lanes.empty()) {
+        static_cast<graph::PluginNode&>(*node).setLanes(parameterLanes(lanes, parameterIds_.at(slot.id)));
+    }
+    return node;
+}
 
 std::unique_ptr<graph::Node> RenderInstanceSet::pluginNode(const model::PluginSlot& slot, int channels) const {
     const auto found = instances_.find(slot.id);

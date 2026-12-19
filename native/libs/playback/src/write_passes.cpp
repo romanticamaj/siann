@@ -132,7 +132,7 @@ std::string_view passModeName(PassMode mode) noexcept {
 std::vector<ArmedTarget> PlaybackEngine::arm(const std::vector<LaneTargetRef>& targets, PassMode mode, bool trim,
                                              std::string actor) {
     for (const LaneTargetRef& target : targets) {
-        if (!command::isLaneTarget(modelTarget(target))) {
+        if (!command::isPassTarget(modelTarget(target))) {
             throw ArmError("invalid_params", "a lane targets track:<id> or bus:<id> (gain, pan), send:<id> (level) or "
                                              "master:master (gain); " + target.ref + " " + target.param + " is none");
         }
@@ -276,6 +276,9 @@ bool PlaybackEngine::swapLaneTables(const model::Document& before, const model::
     auto table = std::make_unique<realtime::LaneTable>();
     table->epoch = driver_.liveEpoch();
     for (const std::string& ref : refs) {
+        if (ref.rfind("plugin_slot:", 0) == 0) {
+            return false;  // a PluginNode takes its lanes when it is built (m6a-precision): compile
+        }
         const auto slot = slots_.find(ref);
         if (slot == slots_.end()) {
             return false;  // no node for it in the live graph: compile

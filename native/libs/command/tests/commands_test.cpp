@@ -916,6 +916,7 @@ TEST_CASE("commandCascades lists what a command may remove or change besides its
     const auto cascades = siann::command::commandCascades();
     const std::map<std::string, std::vector<std::string>> expected{
         {"bus.remove", {"automation_lane", "bus", "plugin_slot", "root", "send", "track"}},
+        {"plugin.remove", {"automation_lane"}},  // the lanes on its slot (m6a-precision)
         {"send.remove", {"automation_lane"}},
         {"track.remove", {"automation_lane", "clip", "plugin_slot", "root", "send"}},
     };

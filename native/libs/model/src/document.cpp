@@ -1734,7 +1734,13 @@ void Document::validateAutomation(std::vector<ValidationIssue>& out) const {
         const bool gainLike = param == "gain" || param == "level";
         bool known = false;
         bool exists = false;
-        if (kind == "track") {
+        bool pluginParameter = false;
+        if (kind == "plugin_slot") {
+            // m6a-precision: any parameter id the instance may list, 1 to 256 bytes.
+            pluginParameter = true;
+            known = !param.empty() && param.size() <= kMaxLaneParamBytes;
+            exists = pluginSlot(target) != nullptr;
+        } else if (kind == "track") {
             known = param == "gain" || param == "pan";
             exists = track(target) != nullptr;
         } else if (kind == "bus") {
@@ -1749,7 +1755,8 @@ void Document::validateAutomation(std::vector<ValidationIssue>& out) const {
         }
         if (!known) {
             issue(out, "invalid_lane_target", EntityType::automation_lane, lane.id,
-                  "a lane targets track:<id> or bus:<id> (gain, pan), send:<id> (level) or master:master (gain)");
+                  "a lane targets track:<id> or bus:<id> (gain, pan), send:<id> (level), master:master (gain) "
+                  "or plugin_slot:<id> (a parameter id of 1 to 256 bytes)");
         } else if (!exists) {
             issue(out, "unknown_target", EntityType::automation_lane, lane.id,
                   "the lane targets a missing " + std::string(kind));
@@ -1763,8 +1770,10 @@ void Document::validateAutomation(std::vector<ValidationIssue>& out) const {
             const AutomationPoint& point = lane.points[i];
             const bool positioned = point.position >= 0 && point.position <= time::kMaxPositionMagnitude &&
                                     (i == 0 || point.position > lane.points[i - 1].position);
-            const bool valued = !known || (gainLike ? Gain{point.value}.isValid()
-                                                    : point.value >= kPanMin && point.value <= kPanMax);
+            const bool valued =
+                !known || (pluginParameter ? point.value >= 0 && point.value <= kMaxPluginLaneValue
+                                           : (gainLike ? Gain{point.value}.isValid()
+                                                       : point.value >= kPanMin && point.value <= kPanMax));
             pointsValid = positioned && valued;
         }
         if (!pointsValid) {

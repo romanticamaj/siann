@@ -205,6 +205,7 @@ Prepared trackRemove(const Document& doc, const Command& command) {
     for (const model::PluginSlot* s : doc.slotsOnTrack(id)) {
         effects.insert(slotRef(s->id));
         result = result.withoutPluginSlot(s->id);
+        removeLanesOn(doc, "plugin_slot:" + s->id, result, effects);
     }
     for (const model::Send* s : doc.sendsOnTrack(id)) {
         effects.insert(sendRef(s->id));
@@ -429,16 +430,20 @@ Prepared pluginRemove(const Document& doc, const Command& command) {
     const std::string id = p->string("slotId");
     p.finish();
     const model::PluginSlot& slot = requireSlot(doc, id);
+    // The lanes on the slot go with it (m6a-precision).
+    DeclaredEffects effects{slotRef(id)};
+    Document result = doc.withoutPluginSlot(id);
+    removeLanesOn(doc, "plugin_slot:" + id, result, effects);
     if (!slot.busId.empty()) {
         model::Bus b = requireBus(doc, slot.busId);
         b.inserts.erase(std::remove(b.inserts.begin(), b.inserts.end(), id), b.inserts.end());
-        const std::string busId = b.id;
-        return {{busRef(busId), slotRef(id)}, doc.withoutPluginSlot(id).withBus(std::move(b))};
+        effects.insert(busRef(b.id));
+        return {std::move(effects), result.withBus(std::move(b))};
     }
     Track t = requireTrack(doc, slot.trackId);
     t.inserts.erase(std::remove(t.inserts.begin(), t.inserts.end(), id), t.inserts.end());
-    const std::string trackId = t.id;
-    return {{trackRef(trackId), slotRef(id)}, doc.withoutPluginSlot(id).withTrack(std::move(t))};
+    effects.insert(trackRef(t.id));
+    return {std::move(effects), result.withTrack(std::move(t))};
 }
 
 Prepared pluginSetBypass(const Document& doc, const Command& command) {
@@ -613,6 +618,7 @@ Prepared busRemove(const Document& doc, const Command& command) {
     for (const model::PluginSlot* s : doc.slotsOnBus(id)) {
         effects.insert(slotRef(s->id));
         result = result.withoutPluginSlot(s->id);
+        removeLanesOn(doc, "plugin_slot:" + s->id, result, effects);
     }
     for (const model::Send* s : doc.allSends()) {
         if (s->busId != id) {
@@ -891,20 +897,25 @@ std::vector<model::AutomationPoint> pointsParam(FieldReader& r) {
     return points;
 }
 
-// A target the lanes do not take is invalid_params (a plugin_slot:<id> target
-// until m6a-precision); a target entity that does not exist is not_found.
+// A target the lanes do not take is invalid_params; a target entity that does
+// not exist is not_found.
 void requireLaneTarget(const Document& doc, const model::AutomationTarget& lane, std::string_view op) {
-    if (!isLaneTarget(lane)) {
+    const auto colon = lane.ref.find(':');
+    const std::string kind = colon == std::string::npos ? std::string{} : lane.ref.substr(0, colon);
+    const std::string target = colon == std::string::npos ? std::string{} : lane.ref.substr(colon + 1);
+    // A plugin slot's lane names the instance's parameter id (m6a-precision).
+    const bool known = isPassTarget(lane) ||
+                       (kind == "plugin_slot" && !lane.param.empty() && lane.param.size() <= model::kMaxLaneParamBytes);
+    if (!known) {
         throw CommandError("invalid_params", std::string(op) +
                                                  ": a lane targets track:<id> or bus:<id> (gain, pan), "
-                                                 "send:<id> (level) or master:master (gain)");
+                                                 "send:<id> (level), master:master (gain) or plugin_slot:<id> (a "
+                                                 "parameter id of 1 to 256 bytes)");
     }
-    const auto colon = lane.ref.find(':');
-    const std::string kind = lane.ref.substr(0, colon);
-    const std::string target = lane.ref.substr(colon + 1);
     const bool missing = (kind == "track" && doc.track(target) == nullptr) ||
                          (kind == "bus" && doc.bus(target) == nullptr) ||
-                         (kind == "send" && doc.send(target) == nullptr);
+                         (kind == "send" && doc.send(target) == nullptr) ||
+                         (kind == "plugin_slot" && doc.pluginSlot(target) == nullptr);
     if (missing) {
         throw CommandError("not_found", "no " + kind + " with id " + target);
     }
@@ -963,8 +974,8 @@ Prepared automationWritePass(const Document& doc, const Command& command) {
     if (trim && mode == "write") {
         p->fail("trim", "trim is a Touch or Latch pass's");
     }
-    if (!isLaneTarget(target)) {
-        throw CommandError("invalid_params", "automation.write_pass: a lane targets track:<id> or bus:<id> (gain, pan), "
+    if (!isPassTarget(target)) {
+        throw CommandError("invalid_params", "automation.write_pass: a pass targets track:<id> or bus:<id> (gain, pan), "
                                              "send:<id> (level) or master:master (gain)");
     }
     // The range and the points: inside [0, 2^42], start <= end, at least one
@@ -1234,9 +1245,10 @@ std::map<std::string, std::vector<std::string>> commandCascades() {
     // Sorted entity type names a command may remove or change besides its
     // target (spec, Protocol v0 item 14): a bus that output to the removed bus
     // is changed; a track losing a send to it is changed; the lanes on what is
-    // removed go with it (m6a-lanes).
+    // removed go with it (m6a-lanes), the lanes on a removed slot too (m6a-precision).
     return {
         {"bus.remove", {"automation_lane", "bus", "plugin_slot", "root", "send", "track"}},
+        {"plugin.remove", {"automation_lane"}},
         {"send.remove", {"automation_lane"}},
         {"track.remove", {"automation_lane", "clip", "plugin_slot", "root", "send"}},
     };

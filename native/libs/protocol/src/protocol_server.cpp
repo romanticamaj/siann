@@ -36,6 +36,7 @@
 #include "siann/hash/json.hpp"
 #include "siann/hash/merkle.hpp"
 #include "siann/hash/sha256.hpp"
+#include "siann/host/precision.hpp"
 #include "siann/io/durable_file.hpp"
 #include "siann/media/audio.hpp"
 #include "siann/media/peaks.hpp"
@@ -1464,6 +1465,22 @@ struct ProtocolServer::Impl {
         return Value(Object{{"formats", stringArray(options.pluginPort->formats())}, {"flags", Value(std::move(flags))}});
     }
 
+    // m6a-precision: {precision: {builtin, and each hosted format}}, from the
+    // one table in siann-host-api.
+    Value automationFeatureJson() const {
+        std::vector<std::string> hosted;
+        if (options.pluginPort != nullptr) {
+            hosted = options.pluginPort->formats();
+        }
+        Object precision;
+        for (const host::AutomationPrecision& row : host::kAutomationPrecision) {
+            if (row.target == "builtin" || std::find(hosted.begin(), hosted.end(), row.target) != hosted.end()) {
+                precision.emplace_back(std::string(row.target), Value(std::string(row.precision)));
+            }
+        }
+        return Value(Object{{"precision", Value(std::move(precision))}});
+    }
+
     PluginPort& requirePluginPort() const {
         if (options.pluginPort == nullptr) {
             throw ProtocolError("not_supported", "this engine host has no plugin hosts");
@@ -1880,7 +1897,7 @@ struct ProtocolServer::Impl {
                 throw ProtocolError("invalid_params", "automation.arm: a target is {ref, param}, two strings");
             }
             AutomationTarget target{ref->asString(), param->asString()};
-            if (!command::isLaneTarget(model::AutomationTarget{target.ref, target.param})) {
+            if (!command::isPassTarget(model::AutomationTarget{target.ref, target.param})) {
                 throw ProtocolError("invalid_params",
                                     "automation.arm: a lane targets track:<id> or bus:<id> (gain, pan), send:<id> "
                                     "(level) or master:master (gain); " + target.ref + " " + target.param + " is none");
@@ -2029,6 +2046,7 @@ struct ProtocolServer::Impl {
                                       {"automationLanes", Value(true)},  // m6a-lanes
                                       // m6a-write-passes: automation.arm, automation.arm_state.
                                       {"automationWritePasses", Value(options.automationPort != nullptr)},
+                                      {"automation", automationFeatureJson()},  // m6a-precision
                                       {"mediaImport", Value(Object{{"formats", Value(Array{Value("wav"), Value("flac")})}})},
                                       {"planMetadata", Value(true)},
                                       {"agents", Value(options.transportPort != nullptr)},

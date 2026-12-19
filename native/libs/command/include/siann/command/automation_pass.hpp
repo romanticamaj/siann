@@ -60,8 +60,9 @@ std::int32_t staticTargetValue(const model::Document& document, const model::Aut
 std::int32_t oldCurveValue(const model::Document& document, const model::AutomationTarget& target,
                            std::int64_t position);
 
-// True for a pair the lanes take: gain and pan of track:<id> and bus:<id>,
+// True for a pair a write pass takes (a lane also takes a plugin_slot:<id>
+// parameter, which no pass writes): gain and pan of track:<id> and bus:<id>,
 // level of send:<id>, gain of master:master.
-bool isLaneTarget(const model::AutomationTarget& target) noexcept;
+bool isPassTarget(const model::AutomationTarget& target) noexcept;
 
 }  // namespace siann::command
