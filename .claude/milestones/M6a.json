@@ -4,8 +4,8 @@
   "title": "Automation",
   "goal": "Automation lanes with Write, Touch, Latch and Trim passes recorded as single revisions, with the documented precision per target. It also completes the toolbox of the UI mockup: the Draw tool with the lanes, and the Range Selection, Zoom, Mute and Play tools, which M5b's usable release leaves out (decided by Fable, delegated by the maintainer, 2026-11-18; UI redesign 10.11).",
   "specSections": ["Automation", "Gestures", "Two channels into the audio thread", "Milestones", "UI redesign: 3.5", "UI redesign: 3.2", "UI redesign: 10. Mockup fidelity"],
-  "status": "not_started",
-  "done": [],
+  "status": "done",
+  "done": ["Automation lanes in the document and segments in the graph (#183)", "Clip mute in the document, clip.set_mute (#184)", "Range Selection, Zoom, Mute and Play tools (#186)", "Precision contract per format (#188)", "Write, Touch, Latch and Trim passes (#192)", "Automation in the UI: R, W, the Automation section, lanes and the Draw tool (#193)"],
   "prerequisites": ["M2; M4 for plugin parameter automation.", "M5b for the UI features: the toolbar, the Glue and Erase tools and the editing commands of m5b-ui-edit-more."],
   "humanGates": [],
   "features": [

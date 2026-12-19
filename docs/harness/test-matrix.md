@@ -940,7 +940,7 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 `precision-docs` (the table in `protocol-plugins-v0.md` against
 `native/libs/host_api/include/siann/host/precision.hpp`).
 
-### M5b (not landed), M6a, M6b, M6c, M7 (not started)
+### M6b, M6c, M7 (not started), with the counts of M5b and M6a
 
 No code, so no tests. What matters now is whether each acceptance item says how
 it will be tested. Share of acceptance items that name a test (unit, e2e,

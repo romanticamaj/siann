@@ -4,6 +4,21 @@ The state of the work at the end of a session, so the next session can pick it u
 
 ---
 
+## 2026-12-20: M6a done; M6b is next (main `a6df29dd`)
+
+- **M6a:** all six features merged (#183, #184, #186, #188, #192, #193). The maintainer approved #193 for merging. The exit criterion is met; the evidence table is in the architecture spec, and `.claude/milestones/M6a.json` is `done`.
+- **Scheduled runs that were red:**
+  - CI and Nightly quality failed on Windows from 2026-12-10 and 2026-12-11 because the runner image lost `unzip`. #191 fixed it on 2026-12-19; check the next scheduled runs.
+  - Long tests failed every night from 2026-11-10. The tests opened the bundle and then ran `siann-cli` commands on it, which the session lock refuses since `0d1b085a`. The recording itself was right: every frame check passed. Fixed on the branch `fix/long-tests-lock`.
+  - Nobody looked at these runs because no pull request depends on them. Check `gh run list --branch main` for `schedule` runs at every milestone start.
+- **Next:** M6b. Read "Before M6b: recording" in `follow-ups.md` first (items 3 to 7). Its exit needs the maintainer's one-hour recording run (gate `long-run`).
+- **Waiting for the maintainer:**
+  - whether Trim = 微調 and Touch = 觸控 match the Chinese Cubase
+  - whether W should be saved with the project, as in Cubase
+  - the open M5b gates in the 2026-12-05 entry below
+
+---
+
 ## 2026-12-05 (later): M6a paused mid-way (main after #187)
 
 The maintainer asked to stop at a checkpoint. State:
