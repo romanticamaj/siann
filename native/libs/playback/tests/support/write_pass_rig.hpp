@@ -11,7 +11,7 @@
 #include <string_view>
 #include <vector>
 
-#include "support/live_rig.hpp"
+#include "live_rig.hpp"
 
 namespace write_pass_rig {
 
