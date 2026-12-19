@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -534,6 +535,27 @@ TEST_CASE("A send removed during a Write pass: nothing is committed and the pass
     CHECK_FALSE(ended[0].revision.has_value());
     CHECK(revisionCount(f) == after);
     CHECK(live.engine.armState().empty());
+}
+
+TEST_CASE("A commit that fails outside the command is reported and the engine goes on",
+          "[playback][automation][write_pass][removed]") {
+    Dc f;
+    Live live(f.session);
+    live.pump(8);
+    live.engine.arm({target("track:t1", "gain")}, PassMode::touch, false, "tester");
+    live.engine.beginGesture("t1", kGain);
+    set(live, "t1", -6'000);
+    live.pump(4);
+    f.session.setHeadGuard([](const auto&...) { throw std::runtime_error("the journal could not be written"); });
+    (void)live.engine.endGesture("t1", kGain, "tester", "t");
+    std::vector<PassEnded> ended;
+    REQUIRE_NOTHROW(ended = pumpUntilEnded(live));
+    f.session.setHeadGuard({});
+    REQUIRE(ended.size() == 1);
+    CHECK(ended[0].error == "internal_error");
+    CHECK_FALSE(ended[0].revision.has_value());
+    live.pump(4);
+    CHECK(near(live.out[0].back(), 1.0));  // the override went with it
 }
 
 // ---- values around a pass ---------------------------------------------------------------

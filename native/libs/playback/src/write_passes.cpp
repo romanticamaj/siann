@@ -21,6 +21,13 @@
 
 namespace siann::playback {
 
+double detail::channelValue(const PassBinding& binding, double value) {
+    if (!binding.trim) {
+        return value;
+    }
+    return value <= static_cast<double>(INT32_MIN) ? static_cast<double>(INT32_MIN) : value - binding.startValue;
+}
+
 namespace {
 
 static_assert(graph::SendNode::kLevelMilliDb == graph::TrackFaderNode::kGainMilliDb,
@@ -74,15 +81,6 @@ std::optional<double> staticValue(const model::Document& document, const LaneTar
         return std::nullopt;
     }
     return static_cast<double>(command::staticTargetValue(document, modelTarget(target)));
-}
-
-// What the parameter channel carries for an entry's value: under Trim the
-// difference from the start value.
-double channelValue(const detail::PassBinding& binding, double value) {
-    if (!binding.trim) {
-        return value;
-    }
-    return value <= static_cast<double>(INT32_MIN) ? static_cast<double>(INT32_MIN) : value - binding.startValue;
 }
 
 bool gainLike(const LaneTargetRef& target) {
@@ -284,7 +282,7 @@ void PlaybackEngine::openWaiting() {
         openBinding(target, entry.mode, entry.trim, entry.actor);
         if (entry.held && !gesture) {
             detail::PassBinding& binding = *bindingFor(target);
-            dispatcher_.holdValue(valueKey(target), channelValue(binding, *entry.held));
+            dispatcher_.holdValue(valueKey(target), detail::channelValue(binding, *entry.held));
             binding.holding = true;
         }
     }
@@ -318,7 +316,7 @@ void PlaybackEngine::openBinding(const LaneTargetRef& target, PassMode mode, boo
     }
     const auto moved = gestureValues_.find(valueKey(target));
     if (moved != gestureValues_.end() && dispatcher_.gestureOpen(valueKey(target))) {
-        dispatcher_.updateGesture(valueKey(target), channelValue(binding, moved->second), 0);
+        dispatcher_.updateGesture(valueKey(target), detail::channelValue(binding, moved->second), 0);
     }
     dispatcher_.openPass(binding.passId, valueKey(target));
     bindings_.emplace(binding.passId, std::move(binding));

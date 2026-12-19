@@ -239,7 +239,8 @@ Published once per write pass that ended, after the `session.changed` (or
 
 `committed` is the `automation.write_pass` revision (the envelope keeps its own
 `revision`, the head), or `null` with `error: {code,
-message}` when the command refused the pass (`too_many_points`). `captured` and
+message}` when the pass was not committed (`too_many_points`, `not_found`,
+`internal_error`). `captured` and
 `thinned` are counts of values (`protocol-automation-v0.md`, Events).
 
 ### `plan.changed` (m5-plan-review)

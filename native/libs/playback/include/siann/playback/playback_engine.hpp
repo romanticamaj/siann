@@ -293,6 +293,10 @@ struct PassBinding {
     std::size_t captured = 0;
 };
 
+// What the parameter channel carries for an entry's value: under Trim the
+// difference from the start value.
+double channelValue(const PassBinding& binding, double value);
+
 // An entry that waits for an earlier one on its target to be released: with
 // Trim on either side, the reference, the parameter channel and the override
 // change hands in one block.

@@ -120,15 +120,6 @@ realtime::ParamKey gestureKey(const std::string& target, std::uint32_t paramId) 
     return realtime::ParamKey{keyed ? target : trackSlotKey(target), paramId};
 }
 
-// What the parameter channel carries for an entry's value: under Trim the
-// difference from the start value.
-double channelValue(const detail::PassBinding& binding, double value) {
-    if (!binding.trim) {
-        return value;
-    }
-    return value <= static_cast<double>(INT32_MIN) ? static_cast<double>(INT32_MIN) : value - binding.startValue;
-}
-
 // The lane target a gesture target's parameter is (m6a-write-passes), or none
 // (a mute).
 std::optional<LaneTargetRef> laneTargetOf(const std::string& target, std::uint32_t paramId) {
@@ -791,7 +782,7 @@ void PlaybackEngine::updateGesture(const std::string& target, std::uint32_t para
     if (const detail::PassBinding* binding = lane ? bindingFor(*lane) : nullptr) {
         // m6a-write-passes: under Trim the node hears the reference plus the
         // gesture's difference from its start value.
-        dispatcher_.updateGesture(key, channelValue(*binding, value), rampFrames);
+        dispatcher_.updateGesture(key, detail::channelValue(*binding, value), rampFrames);
     } else if (!lane || (waiting_.count(*lane) == 0 && !trimHeld(*lane))) {
         dispatcher_.updateGesture(key, value, rampFrames);
     }  // else it waits for the release of the entry that holds the parameter
@@ -902,7 +893,7 @@ const command::Revision* PlaybackEngine::endGesture(const std::string& target, s
             }
             if (binding != nullptr) {
                 if (value) {
-                    dispatcher_.holdValue(key, channelValue(*binding, *value));
+                    dispatcher_.holdValue(key, detail::channelValue(*binding, *value));
                     binding->holding = true;
                 }
                 if (binding->mode == PassMode::touch) {

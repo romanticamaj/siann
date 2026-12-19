@@ -39,8 +39,8 @@ The arm state is engine session state, like `record.arm`: per target a mode and 
 trim flag. It is not in the document, not hashed, not journaled and not undoable;
 it is not saved, and it is empty after a session is opened or the engine
 restarts. At most 64 targets are armed. A revision that removes an armed target's
-entity (a command, an undo, a rollback or an applied plan) disarms it; any other
-revision leaves the arm state alone. Closing a connection disarms nothing.
+entity (a command, an undo, a rollback or an applied plan) disarms it and ends its
+running pass without a commit; any other revision leaves the arm state alone. Closing a connection disarms nothing.
 
 ```json
 {"armed": [{"target": {"ref": "master:master", "param": "gain"}, "mode": "touch", "trim": true},
@@ -100,16 +100,31 @@ A pass belongs to one armed target and exists only while the transport rolls
 - `latch` starts as Touch; the gesture's end does not end it, and the last value
   is held until transport stop or disarm.
 - `trim` (with Touch or Latch) captures the gesture's difference from its start
-  value and is heard as the lane's value plus that difference, clamped. It needs
-  a lane on the target that reads and has points when the pass opens, and a
-  start value above minus infinity; otherwise the pass runs untrimmed and is
-  reported with `trim: false`.
-- A locate or a cycle wrap ends the pass at the last frame before the jump; a new
-  pass starts after it while its start condition holds, so each cycle pass is its
-  own revision. A pass in which no block was processed commits nothing.
+  value. What is heard and written is the reference plus that difference, clamped.
+  The reference is the target's lane when the target began to be written (at
+  `gesture.begin`, or when the transport started with the gesture open); it stays
+  the same for every pass until the writing ends, so the passes of a cycle do not
+  add up, and an edit of the lane in between is heard only afterwards. A gesture
+  taken again after that takes the lane as it then is, the earlier passes
+  included. Trim needs a lane on the target that reads and has points at that
+  moment, and a start value above minus infinity; otherwise all the passes run
+  untrimmed and are reported with `trim: false`.
+- A locate or a cycle wrap while the transport rolls ends the pass at the last
+  frame before the jump; a new pass starts after it while its start condition
+  holds, so each cycle pass is its own revision. A stop wins over a locate that
+  follows it: `latch` ends, and the next play captures nothing. A pass in which no
+  block was processed commits nothing.
+- `session.open`, `session.create` and an orderly shutdown of the engine end the
+  running passes and commit them into the session they were written in. No event
+  is published for them.
+
+A value that was held for more than a tenth of a second before it changed is
+written as a hold and a step: the pass gets a point with the old value one frame
+before the change. A shorter gap between two captured values is a moving fader
+and stays a ramp.
 
 While a pass is open its value is heard in place of the lane's, and it holds
-until the lanes of its commit are live. A pass commits exactly one
+until the lanes of its commit are live; the two change over in one block. A pass commits exactly one
 `automation.write_pass` (one revision, one journal entry) on the side heard (the
 auditioned proposal, else main), with the actor of the connection that holds the
 gesture, else of the one that armed the target. Its `laneId` is the lane that
@@ -118,6 +133,7 @@ SHA-256 of `<ref>/<param>` (with `#<n>` appended for the first free `n` from 1
 when a lane on another target holds that id). The pass sets the lane's `read` to
 true and does not change the target's static value. A revision whose diff holds
 only lanes swaps the lane tables of the live graph without ducking the output.
+Passes that end together are one revision each and are heard together.
 
 ### `gesture.end` while a pass writes
 
@@ -148,9 +164,13 @@ Published once per pass that ended, after the `session.changed` (or
 ```
 
 `captured` counts the values the audio thread captured, `thinned` those the
-audio thread could not queue plus those thinning dropped. A commit the command
-refuses (`too_many_points`) drops the pass: `committed` is `null` and `error` is
-`{code, message}`. (`committed`, as in `gesture.ended`: the envelope's own
+audio thread could not queue plus those thinning dropped; the points added for a
+held value are in neither. A pass that could not be committed is dropped:
+`committed` is `null` and `error` is `{code, message}`, with the code of the
+command that refused it (`too_many_points`), `not_found` when the target's entity
+was removed while the pass ran, or `internal_error` when the commit failed
+otherwise (the journal could not be written). Passes that end together are
+reported one after the other, each after its own `session.changed`. (`committed`, as in `gesture.ended`: the envelope's own
 `revision` is the head when the event was published.)
 
 ## Capabilities
