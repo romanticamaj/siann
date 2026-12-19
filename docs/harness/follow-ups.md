@@ -209,7 +209,7 @@ Deferred:
 
 ## Before M6b: recording (from PR #46)
 
-Items 1 and 2 are done by `m5b-engine-record` (M5b, 2026-11-14), where recording reaches the protocol: `endedBy` is `stop`, `overflow`, `disk` or `device` (the names the protocol uses; `--seconds` and an interrupt are both `stop`), in the CLI result, the take manifest and `record.changed`. Items 3 to 6 stay before M6b, with 7, 8 and 9 from `m5b-engine-record`.
+Items 1 and 2 are done by `m5b-engine-record` (M5b, 2026-11-14), where recording reaches the protocol: `endedBy` is `stop`, `overflow`, `disk` or `device` (the names the protocol uses; `--seconds` and an interrupt are both `stop`), in the CLI result, the take manifest and `record.changed`. Since 2026-12-20 the rest are features of M6b, not prerequisites: 3 is `m6b-overflow-continue`; 4, 5 and 6 are `m6b-writer-stall`; 7 is `m6b-commit-off-thread`; 9 is `m6b-ui-loop-record`. Item 8 stays with M5b's `audio-hardware` and `macos-run` gates.
 
 1. Make an early end unmissable: add `endedBy: "seconds" | "overflow" | "interrupt"`
    next to `overflows` in the `record` result.

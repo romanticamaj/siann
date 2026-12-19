@@ -601,6 +601,7 @@ open on that parameter (Write modes, item 5).
 | `butlerControl` | command → butler | MPSC, mutex | add stream (with start position and the locate generation it was read under), remove stream | bounded; never waited on; completions (stream ready, stream released) are atomics read by the command thread on its tick; if a new stream is not ready within 1 s the graph is published anyway, and the player outputs silence and counts underruns until the butler has taken it |
 | `seekRequest` | dispatcher → butler | MPSC, mutex | target position + generation | a newer generation replaces an older one |
 | `recordOutbox` | audio → butler | SPSC ring | input blocks of armed tracks | overflow is a reported error, never a block: the take ends at the last frame before the block that did not fit, so a take never has a hole |
+| `midiRecordOutbox` | audio → writer | SPSC, preallocated (M6b, m6b-midi-record) | input events of armed instrument tracks with their timeline sample | drop and count; the take goes on and reports its overflows |
 | `meterOutbox` | audio → dispatcher | SPSC | meter blocks, playhead | latest-value-wins; drop when full |
 | `automationOutbox` | audio → command | one SPSC ring owned by the graph driver, preallocated (4096 records) | `(passId, pass, sample, value, dropped)`, then per pass an end marker carrying the pass's last frame | never blocks: when free space falls to the reserve (two slots per open pass, for its final value and its end marker) the newest uncaptured value per pass waits in a fixed pending slot and is counted as thinned ("Automation", Write modes, item 6) |
 | `passInbox` | dispatcher → audio | SPSC, 256 | `PassCommand {passId, epoch, slot, param, open, rebind or close}` (Write modes, item 6) | never coalesced; when full the dispatcher retries on its next tick; a command for a newer epoch waits at the head until that graph is live, as on `paramInbox` |
@@ -732,13 +733,15 @@ records who that is:
   document through `PlaybackEngine::update`), so an undo, a plan and an audition
   change it like any other edit. Toggling cycle compiles nothing and creates no
   revision.
-- While a recording captures (`transport.record`, m5b-engine-record), the wrap is
-  suspended: a block that reaches the right locator renders straight through it,
-  so the take stays one contiguous run of the input. The graph driver reads a
-  `captureActive` flag the engine host sets for the life of the recording; once
-  it clears, a playhead before the right locator wraps again and one already past
-  it plays on, as when cycle is enabled there. Loop recording with one take per
-  pass is M6b (m6b-loop-takes).
+- While a recording captures, the wrap depends on the recording ("Recording", Loop
+  recording; M6b, m6b-loop-takes): a loop recording wraps at its own range, fixed when
+  it started, and the recorders capture across the wrap; any other recording (no
+  locators, R at or past the right locator, or punch out applying) renders straight
+  through the right locator as m5b-engine-record decided. The graph driver reads the
+  recording's mode and range, set by the engine host for the life of the recording;
+  once it ends, the document's locators and the cycle flag rule again. Until
+  m6b-loop-takes lands, every recording renders straight through (the `captureActive`
+  flag).
 
 ### Master path
 
@@ -1775,8 +1778,9 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
 - Underrun: the audio thread outputs silence for the missing samples, increments an
   underrun counter (not an xrun) and emits an event; it never waits.
 - Peak data is a multi-resolution pyramid computed off the command and audio
-  threads: on the jobs worker when a client first asks (Protocol v0 item 23), and by
-  the butler for a take as it is recorded (M6b). It is cached beside the media.
+  threads: on the jobs worker when a client first asks (Protocol v0 item 23), and for a
+  recorded take in the pass that hashes it when it commits (M6b,
+  m6b-commit-off-thread). It is cached beside the media.
 
 ## Recording
 
@@ -1795,9 +1799,13 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   rendering (`compileDocument`) ignores `monitor` and renders the clips. The head
   guard of a recording does not cover `monitor`: only a removal and `input` are
   refused.
-- During recording the audio thread pushes input blocks into `recordOutbox`; the
-  butler thread writes them through to disk in RF64/BWF, rewriting the header
-  periodically (default every second) so a crash leaves a readable file.
+- During recording the audio thread pushes input blocks into `recordOutbox`; a writer
+  thread writes them through to disk as BWF (RF64 above 4 GiB) and rewrites the header
+  every 500 ms by default, so a crash leaves a readable file and loses less than the
+  criterion's second. The flush to stable storage runs off the drain loop (M6b,
+  m6b-writer-stall): the writer keeps draining the ring while a flush is in progress,
+  and `durableFrames` counts only frames a completed flush covers. The ring holds at
+  least 5 s at the session rate.
 - Punch, pre-roll and count-in (M5b, m5b-engine-punch-count-in):
   (a) punch `{in, out}`, pre-roll `{enabled, bars}` and count-in `{enabled, bars}`
   are engine state; the punch range is the document's locators and nothing else;
@@ -1830,15 +1838,38 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   `transport.stop` during the count-in ends the recording with empty takes, which
   go to `trash/`.
   (h) A bar is four quarter notes until a signature map exists (E-10).
-  (i) Loop recording with one take per pass mapped to playlists stays
-  m6b-loop-takes.
+  (i) Loop recording is m6b-loop-takes ("Loop recording" below). With punch out
+  applying, (d) holds and there is no second pass.
+- Loop recording (M6b, m6b-loop-takes; decided by Fable, delegated by the maintainer,
+  2026-12-20). A recording that starts with cycle on, locators set, R before the right
+  locator and no punch-out applying loops over [left, right), fixed for that
+  recording: a change of the cycle flag or of the locators takes effect when it ends.
+  The audio thread wraps at the right locator as it does without a recording, and each
+  recorder keeps capturing, so a track's take file is still one contiguous run of the
+  input. The passes are cut from it at commit. With C0 = `startPosition -
+  recordOffset` and L = right - left, pass 1 is the clip `clp_<takeId>` at C0,
+  `sourceStart` 0, length right - C0; pass n (from 2) is `clp_<takeId>_<n>` at left,
+  `sourceStart` (right - C0) + (n - 2) x L, length L, the last one shorter. All share
+  `med_<takeId>`. Pass n is on lane n - 1. The pass that is heard, the last that
+  reached the right locator (or the only one), is unmuted and the others are muted.
+  The take manifest carries `loop {left, right, pass}`, written with the take's start,
+  so a recovered take is cut the same way. Punch in, pre-roll and count-in apply
+  before the first pass only. The record state carries `loop` and each take's `pass`,
+  and `record.changed` is sent at each wrap.
 - Disk full or write failure stops recording, keeps everything written so far, and
   reports an error.
 - A `recordOutbox` overflow (the writer fell behind the audio thread) is treated
   the same way: the audio thread captures nothing more for that take, so the take
   ends at the last frame before the block that did not fit and stays one
-  contiguous run of the input. It is never resumed after the gap, and the gap is
-  never filled with silence. The dropped blocks are counted
+  contiguous run of the input. The take is never resumed after the gap, and the gap is never filled with silence. The
+  recording is (M6b, m6b-overflow-continue; decided by Fable, delegated by the
+  maintainer, 2026-12-20): under `transport.record` the engine host's tick ends the
+  overflowed take (`endedBy` overflow) and begins a new take on the same track and
+  slot, its manifest durable first, while the transport plays and the other tracks
+  record on; the new take's start position gives the gap. After 8 continuation takes
+  on one track in one recording that track captures nothing more. Every take of the
+  recording commits in its one revision. `siann-cli record` still ends at the
+  overflow. The dropped blocks are counted
   (`Recorder::Result::overflows`, `Recorder::overflowed()`), and the owner stops
   the take once `Recorder::captureEnded()` is true. The ring is sized for the
   writer's worst stall in wall time, so a device paced faster than real time needs
@@ -1859,9 +1890,12 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   and recovery are the same operation: repair the file, move it into
   content-addressed media (durable before the journal record), then commit
   `media.add` and `clip.place` as one revision; if the commit fails, the file moves
-  back and the take stays pending. Opening a session lists pending takes. Takes are
-  32-bit float WAV with the header rewritten every second; RF64 above 4 GiB
-  follows.
+  back and the take stays pending. Opening a session lists pending takes. Takes are 32-bit float BWF (M6b, m6b-rf64): RIFF/WAVE with a `JUNK` chunk reserved for
+  `ds64`, a `bext` chunk whose TimeReference is the take's timeline position
+  (`startPosition - recordOffset`, in samples), `fmt `, `fact` and `data`. When the
+  data passes 4 GiB the next header rewrite makes the file RF64 (EBU Tech 3306):
+  `JUNK` becomes `ds64` and the 32-bit sizes hold 0xFFFFFFFF. `repairWav` handles both
+  layouts, a file killed between the limit and the switch, and the M2 layout.
 - A take can be capped at a number of frames (`Recorder::Options::maxFrames`):
   the audio thread stops capturing after exactly that many frames, mid-block if
   needed, without allocating. After each checkpoint has been flushed, the
@@ -1894,8 +1928,8 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   device and the live graph, so a latent insert on the master path counts),
   starts their recorders, then the transport, so capture starts at the
   playhead with the first playing block. `transport.record {enabled: false}`,
-  `transport.stop`, `transport.locate` (before it moves the playhead), a lost device, an overflow and a write failure end every take
-  of the recording at once and commit them as one revision (`commitTakes`: a
+  `transport.stop`, `transport.locate` (before it moves the playhead), a lost device and a write failure end every take
+  of the recording at once (an overflow ends one take and the recording goes on, above) and commit them as one revision (`commitTakes`: a
   `media.add` and a `clip.place` per take with audio, each clip at
   `startPosition - recordOffset`): this is the `record.stop` above. A take that
   captured nothing moves to `trash/`.
@@ -1935,9 +1969,17 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   track `trk_<takeId>` (named after the take, with its channels, added last) in the
   same revision as its `media.add` and `clip.place` (`session::TakePlacement`);
   rejected, it goes to `trash/` as any take.
-- The commit hashes each take file on the command thread when recording stops, as
-  `siann-cli record` does; M6b's one-hour criterion may need that moved off the
-  command thread (follow-ups, "Before M6b: recording").
+- The commit prepares each take off the command thread (M6b, m6b-commit-off-thread;
+  follow-ups, "Before M6b: recording", item 7): once the take is closed, a worker
+  repairs it, hashes it streamed in bounded memory (the content hash stays the SHA-256
+  of the whole file, so it cannot be gathered while the header is rewritten) and
+  writes its peak pyramid; the move into `media/` and the revision then happen on the
+  command thread in the journal's commit order. Between the end of the recording and
+  its revision the record state says `committing`: the head guard stays, and
+  `transport.record {enabled: true}` is `invalid_state`. `record.recover_take {accept:
+  true}` prepares a take the same way, as a job: the protocol server answers every
+  request from its handler, so the reply carries a `jobId` at once, as
+  `media.import`'s does, and the job's result carries the revision.
 
 ### siann-cli realtime commands (M2)
 
@@ -1979,10 +2021,13 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
   `--seconds` it runs until SIGINT / Ctrl+C. Then it stops and commits the take as
   one revision. A recorder overflow ends the take early (see Recording): the run
   stops, `overflows` is reported, and the take, shorter than `--seconds`, is still
-  committed. With `--fake-speed N` the recorder ring holds N times its default, so
-  the writer keeps the wall-time headroom it has at real time.
+  committed. With `--fake-speed N` the recorder ring holds N times its default, so the writer keeps
+  the wall-time headroom it has at real time. M6b (m6b-writer-stall) adds
+  `--ring-frames N` (tests only, with `--device fake`), which sets the recorder ring,
+  and `ringFrames` in the result.
   `--ready-file P` is a readiness signal for tests and supervisors: P is replaced
-  atomically with `{takeId, startPosition, durableFrames}` (decimal strings;
+  atomically with `{takeId, startPosition, durableFrames}` (M6b, m6b-writer-stall:
+  without a flush to stable storage, and with `overflows`) (decimal strings;
   `startPosition` null until known) when the take start is marked and after every
   checkpoint, from the recorder's writer thread; after the final checkpoint
   `durableFrames` equals the take's `frames`. A failed write is retried at the next
@@ -2010,6 +2055,20 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
   ALSA sequencer). Device input reaches the audio thread through a lock-free queue
   with timestamps converted to sample offsets.
 - MIDI thru, recording MIDI takes, and MPE are in scope; MPE ships after basic MIDI.
+- M6b (decided by Fable, delegated by the maintainer, 2026-12-20). Before M6b the
+  engine has only `siann-midi` and the `MidiDevice` interface. M6b builds, in order:
+  the document (`m6b-midi-model`: the track kind `instrument`, whose first plugin slot
+  receives the track's MIDI and gives it its audio; `MidiClip`; `Track.midiInput
+  {port, channel}`, an index into the engine's open MIDI inputs); playback
+  (`m6b-midi-graph`: MIDI events in a block's event list, `MidiSourceNode`, the
+  instrument scheduled earlier by its path's compensation, note-offs at every stop,
+  locate, wrap and graph swap); input (`m6b-midi-input`: a scripted fake device and
+  the desktop host's, one `midiInbox` per open device, thru by the monitoring modes,
+  all-notes-off after a drop); and recording (`m6b-midi-record`: MIDI takes written
+  through to disk, committed as `MidiClip`s in the recording's one revision, one per
+  pass in a loop recording). The track kind `midi`, `MidiFxNode`, MIDI output to
+  devices and MPE are not in M6b. No MIDI UI is in M6b: the mockup draws none, and
+  that is a question for the maintainer.
 
 ## Channels and I/O
 
@@ -2020,8 +2079,9 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
 - Panning is defined by a `PanLaw` and a channel matrix, so surround is additive.
   M1 default: mono sources use constant power (center -3 dB); stereo sources use
   linear balance (unity at center, the far side attenuated toward zero).
-- M1 plays overlapping clips on one track by summing them; comping and
-  take-on-top rules come with playlists.
+- Overlapping clips on one track are summed. Takes are told apart by `Clip.lane` (M6b),
+  which changes no sound; the take that is heard is the unmuted one. Comping over
+  ranges and track alternatives come after M6b.
 - Plugin slots store their negotiated bus layout and sidechain configuration.
 - M5b routing (m5b-engine-buses-sends; decided by the main session under the maintainer's Cubase-reference ruling, 2026-11-15: Cubase is the reference, and
   Cubase routes a Group channel to another Group). A track outputs to the master
@@ -2117,17 +2177,18 @@ SessionDocument
 
 Track
  |- id: TrackId (stable, never reused); name (display only)
- |- kind: audio | midi | instrument | aux | folder
+ |- kind: audio | instrument (M6b) | midi | aux | folder (later)
  |- channelLayout
- |- playlists (active + alternates / comp lanes)
+ |- playlists (track alternatives; after M6b. Take lanes are Clip.lane, M6b)
  |- inserts: PluginSlot[]; sends: Send[]
  |- input, output: RouteTarget
  `- fader: gain, pan (PanLaw), mute, solo, solo-safe, phase, trim
     (its automation lanes are automation_lane entities that name it, below)
 
 Clip            id, source MediaId, position (Position), sourceStart, length,
-                gain, fades, muted
-MidiClip        id, position (MusicTime), events
+                gain, fades, muted, lane (0 to 255, omitted while 0; M6b)
+MidiClip        id, track, position (MusicTime), length, events [tick, status,
+                data1, data2], lane, muted (M6b)
 PluginSlot      id, descriptor (format, uid), stateBlob (BlobId), busLayout, bypass
 Bus             id, name, fader (gain, pan, mute, solo), inserts, output (a bus
                 or the master)
@@ -5047,7 +5108,7 @@ review instead of pushing on.
 | M5 Desktop UI v1 | Timeline, mixer, plan review UI in Electron | Arrange and mix by hand; review and approve an agent plan visually | — |
 | M5b Usable release | Phases 2 and 3 of the UI redesign (as far as its section "Usable release" lists them) with their engine tickets: launch with one command and an unsigned Windows installer; create, open and save sessions; audio import; recording through the protocol with monitoring, punch, pre-roll and count-in; clip fades; markers; master gain, buses and sends; ghosts and audition in place; the Cubase key preset completed. Added on 2026-11-15 so that no part of the UI mockup is unowned (UI redesign 10.5): plan title, intent and actor with connected agents; DSP load and a loudness meter; a read-only time signature display; requests from the user to a connected agent; track notes; the lower-zone editor and the Channel zone | A Cubase user's walkthrough (projects, import, arranging, transport, MixConsole, recording, plan review) passes end to end in English, Traditional Chinese and Simplified Chinese, in CI and against the installed build; the installer runs on a clean Windows machine | The walkthrough cannot be made deterministic on the fake device, or the unsigned installer needs a manual step on a clean machine: review the scope |
 | M6a Automation | Write/Touch/Latch/Trim, lanes, precision contract, and the automation controls of the UI mockup (`m6a-ui-automation`). Since 2026-11-18 also the tools of the mockup that M5b leaves out, with clip mute (`m6a-ui-tools`, `m6a-engine-clip-mute`; UI redesign 10.11) | Automation passes recorded as single revisions; precision documented per format | — |
-| M6b Recording production | Loop record, takes/playlists, MIDI recording, RF64 (punch, pre-roll, count-in and the monitoring modes moved to M5b) | One hour 16-track recording criterion passes | — |
+| M6b Recording production | Loop record with takes in lanes, RF64/BWF, the writer and commit work the one-hour criterion needs, the script that runs it, and MIDI in the engine: instrument tracks, MIDI clips, input and MIDI takes (punch, pre-roll, count-in and the monitoring modes moved to M5b) | One hour 16-track recording criterion passes | — |
 | M6c Mixing structure | Groups, VCAs, sidechain, bounce/stems (buses and sends in the document moved to M5b). Since 2026-11-18 also the master as a full channel: mute and plugin slots on the master, with their controls (`m6c-engine-master-channel`, `m6c-ui-master-channel`; UI redesign 10.11) | Production-level criteria list passes | — |
 | M7 Embedded | Headless host target on arm64, browser control | Engine runs on a Raspberry Pi class board controlled from a browser | — |
 
@@ -5059,6 +5120,8 @@ M5b progress (2026-11-14): m5b-engine-record brings recording to the protocol
 committing one revision per recording, input meters, pending takes in
 `session.sync` and `record.recover_take`. Items 1 and 2 of the follow-ups' "Before
 M6b: recording" are done with it.
+
+Backlog change (2026-12-20, decided by Fable, delegated by the maintainer): M6b's three features became thirteen (`.claude/milestones/M6b.json`). Items 3 to 7 and 9 of the follow-ups' "Before M6b: recording" are features of M6b instead of prerequisites. "Playlists" in M6b means take lanes (`Clip.lane`); track alternatives stay after M6b. MIDI recording needed the MIDI document and graph first, which no milestone owned, so M6b builds them; the maintainer confirmed on 2026-12-20 that MIDI stays in M6b, and that M6b offers choosing a whole take only, without Quick Swipe comping. Two things are still open for the maintainer: the look of the take-lane UI (`m6b-ui-take-lanes`, gate `take-lanes-ui`, which also waits for the UX review of the whole app) and any MIDI UI.
 
 ### Status (2026-11-09)
 
