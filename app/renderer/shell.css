@@ -22,7 +22,7 @@
 /* The app's overlays, which the mockup does not draw, keep the plain text
    styles of the page before the port: every zone takes base.css's body text,
    as the mockup does. */
-.toasts, .about-panel, .confirm-dialog, .studio-setup, .start-view, .time-format-menu, .grid-type-menu, .event-display-menu, .click-level, .record-options, .pending-takes, .key-commands {
+.toasts, .about-panel, .confirm-dialog, .studio-setup, .start-view, .time-format-menu, .grid-type-menu, .event-display-menu, .click-level, .record-options, .pending-takes, .key-commands, .track-menu, .add-track-pop {
   line-height: var(--line-height);
   letter-spacing: normal;
   font-variant-numeric: tabular-nums;
@@ -32,10 +32,10 @@
 /* The app's controls, outside what the mockup ports. A button the mockup
    draws as a span (.tbtn, .iconbtn, .aibtn, the about line, the lower zone's
    .tab, a strip's .msr and .pk, the project zone toolbar's tools .b and
-   fields .field, the track list's .add) takes none of
+   fields .field, the track list's .add, a menu's .mi, a switch's .segc buttons) takes none of
    these: the shared rules draw it, over the reset below. */
 button, select, input { font: inherit; color: inherit; }
-button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go)) {
+button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .segc > button)) {
   white-space: nowrap;
   min-height: var(--control-h);
   padding: 0 calc(var(--space) * 2);
@@ -44,7 +44,7 @@ button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t
   border-radius: var(--radius-m);
   cursor: pointer;
 }
-button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go)):hover:not(:disabled) { background: var(--bg-5); }
+button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .segc > button)):hover:not(:disabled) { background: var(--bg-5); }
 button:disabled { color: var(--tx-4); cursor: default; }
 /* A transport button without a device is the way into Studio Setup
    (m5b-ui-project): aria-disabled, so it still takes the click, and drawn as
@@ -53,11 +53,11 @@ button[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 /* Record too (m5b-ui-recording): the shared .tbtn.rec red (0,2,0) outweighs
    the two rules above, so a disabled Record is dimmed by its own state. */
 .tbtn.rec[aria-disabled="true"], .tbtn.rec:disabled { color: var(--tx-4); }
-button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go))[aria-pressed="true"] { background: var(--bg-5); border-color: var(--tx-3); }
+button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .segc > button))[aria-pressed="true"] { background: var(--bg-5); border-color: var(--tx-3); }
 /* A ported button: Chromium's button rules undone (padding, border,
    background, and the letter spacing and case it resets, both compared
    styles), at no specificity, so every shared rule wins. */
-:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go) {
+:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, .segc > button) {
   margin: 0;
   padding: 0;
   border: 0;
@@ -67,8 +67,8 @@ button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t
   text-align: inherit;
   cursor: pointer;
 }
-:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go):disabled { cursor: default; }
-:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go)[aria-disabled="true"] { cursor: default; }
+:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, .segc > button):disabled { cursor: default; }
+:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, .segc > button)[aria-disabled="true"] { cursor: default; }
 select, input:not([type]), input[type="text"] {
   min-height: var(--control-h);
   background: var(--bg-3);
@@ -1209,3 +1209,43 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
   .brand { display: none; }
   .statusbar [data-part="status-device"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
+
+/* ---- adding a track (m5c-ui-add-track; UI redesign 11.1, 5A), ported from
+   arrange/mockup.html, section add-track-a, over the shared .pop, .menu and
+   .segc (ui/base.css). Both open at client coordinates (timeline/popup.ts). */
+.add-track-pop, .track-menu { position: fixed; outline: none; }
+/* The labels' column is the widest label's, so a longer language widens the panel;
+   a long bus name in a list does not. */
+.add-track-pop { display: grid; grid-template-columns: minmax(calc(var(--field-h) * 3), auto) 1fr; column-gap: var(--space-2); width: max-content; min-width: calc(var(--field-h) * 13.75); max-width: 100vw; }
+.track-menu { max-width: calc(var(--space) * 80); }
+.track-menu .mh { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track-menu .mi:disabled { color: var(--tx-4); background: none; }
+.segc > button { white-space: nowrap; }
+.frow { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; margin: 0 0 var(--space-2); font-size: var(--fs-body); color: var(--tx-2); }
+.hint { color: var(--tx-hint); font-size: var(--fs-small); white-space: nowrap; }
+.add-track-pop .input, .add-track-pop .pick { width: 0; min-width: 100%; height: calc(var(--space) * 6.5); padding: 0 var(--space-2); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-m); color: var(--tx-1); font-size: var(--fs-body); }
+.add-track-pop .input { background: var(--bg-slot); }
+.add-track-pop .pick {
+  appearance: none;
+  padding-right: calc(var(--space-11q) * 2);
+  background-image: linear-gradient(45deg, transparent 50%, var(--tx-3) 50%), linear-gradient(135deg, var(--tx-3) 50%, transparent 50%);
+  background-position: calc(100% - var(--space) * 3.25) center, calc(100% - var(--space-9q)) center;
+  background-size: var(--space) var(--space);
+  background-repeat: no-repeat;
+}
+.add-track-pop .input::placeholder { color: var(--tx-hint); }
+.add-track-count { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.add-track-count > .input { width: calc(var(--space) * 16); min-width: 0; flex: none; }
+.add-track-foot { display: flex; grid-column: 1 / -1; align-items: center; gap: var(--space-2); margin-top: var(--space-3); }
+.add-track-foot > .hint { margin-right: auto; }
+.pop-btn { height: calc(var(--space) * 6.5); padding: 0 var(--space-3); border-radius: var(--radius-m); }
+.pop-btn:not(.lit-btn) { background: transparent; border-color: transparent; color: var(--tx-2); font-weight: 400; }
+.pop-btn:not(.lit-btn):hover { background: var(--bg-3); color: var(--tx-1); }
+/* The ordinary main button: lit, not violet (violet is the assistant's). */
+.lit-btn { background: linear-gradient(var(--lit-0), var(--lit-1)); border-color: var(--lit-line); color: var(--bg-well); }
+/* A header's mono or stereo label, and the flash of a track just added. */
+.th .r2 .cfg { flex: none; padding: 0 var(--space-3q); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-s); color: var(--tx-hint); font-size: var(--fs-micro); }
+:lang(zh) .th .r2 .cfg { font-size: var(--fs-small); }
+.th-new { animation: th-new 1.2s ease-out; }
+@keyframes th-new { from { background: var(--bg-5); } }
+@media (prefers-reduced-motion: reduce) { .th-new { animation: none; } }
