@@ -245,6 +245,15 @@ export interface RecordToasts {
   push(text: string, reword?: (locale: Locale) => string): number;
 }
 
+// An input that waits for the first record enable or monitor (macOS's first
+// start, m5c-ui-device-choice; model/device-choice.ts): open() opens it and
+// resolves once engine.status says what it did.
+export interface DeferredInput {
+  pending(): boolean;
+  open(): Promise<void>;
+  subscribe(listener: () => void): () => void;
+}
+
 export interface RecordControllerOptions {
   readonly client: Pick<SessionClient, 'request' | 'execute' | 'getState' | 'subscribe'>;
   readonly model: { getSnapshot(): Snapshot | null };
@@ -259,12 +268,15 @@ export interface RecordControllerOptions {
   // starting Record, the input, the monitor and Keep commit onto main and send
   // nothing then. A stop, record enable and Discard commit nothing onto main.
   readonly blocked?: () => boolean;
+  readonly deferredInput?: DeferredInput;
 }
 
 export class RecordController {
   readonly #options: RecordControllerOptions;
   readonly #decided = new Set<string>();
   readonly #pendingListeners = new Set<() => void>();
+  // The deferred input is being opened: another click waits for it.
+  #openingInput = false;
 
   constructor(options: RecordControllerOptions) {
     this.#options = options;
@@ -285,7 +297,25 @@ export class RecordController {
   // Anything the blocks read changed: the record state, engine.status or the connection.
   subscribe(listener: () => void): () => void {
     const offs = [this.store.subscribe(listener), this.status.subscribe(listener), this.#options.client.subscribe(listener)];
+    const deferred = this.#options.deferredInput;
+    if (deferred) offs.push(deferred.subscribe(listener));
     return () => offs.forEach((off) => off());
+  }
+
+  // No input is open, and the first record enable or monitor opens one.
+  #inputWaits(): boolean {
+    return this.#options.deferredInput?.pending() === true && !this.status.getSnapshot()?.device?.input;
+  }
+
+  // Opens the waiting input, then runs `then` (which checks again what blocks it).
+  #withInput(then: () => void): boolean {
+    if (this.#openingInput) return false;
+    this.#openingInput = true;
+    void this.#options.deferredInput!.open().finally(() => {
+      this.#openingInput = false;
+      then();
+    });
+    return true;
   }
 
   recording(): boolean {
@@ -316,7 +346,7 @@ export class RecordController {
     if (this.#options.client.getState().status !== 'connected') return 'disconnected';
     const status = this.status.getSnapshot();
     if (status && !status.device) return 'noDevice';
-    if (status && !status.device?.input) return 'noInput';
+    if (status && !status.device?.input && !this.#inputWaits()) return 'noInput';
     return null;
   }
 
@@ -326,6 +356,8 @@ export class RecordController {
     if (device) return device;
     if (this.recording()) return 'recording';
     if (this.isArmed(trackId)) return null;
+    // The click opens the input first; what the track lacks is said after it.
+    if (this.#inputWaits()) return null;
     const track = this.#track(trackId);
     if (!track?.input) return 'noTrackInput';
     const open = this.openChannels();
@@ -354,8 +386,17 @@ export class RecordController {
 
   toggleArm(trackId: string): boolean {
     if (!this.gates().record || this.armBlock(trackId) !== null) return false;
-    void this.#request('record.arm', { trackId, armed: !this.isArmed(trackId) }, (result) => this.store.apply(result));
+    if (!this.isArmed(trackId) && this.#inputWaits()) {
+      return this.#withInput(() => {
+        if (this.armBlock(trackId) === null && !this.isArmed(trackId)) this.#arm(trackId);
+      });
+    }
+    this.#arm(trackId);
     return true;
+  }
+
+  #arm(trackId: string): void {
+    void this.#request('record.arm', { trackId, armed: !this.isArmed(trackId) }, (result) => this.store.apply(result));
   }
 
   toggleRecord(): boolean {
@@ -379,7 +420,14 @@ export class RecordController {
     if (!this.gates().monitor || this.guarded()) return false;
     const track = this.#track(trackId);
     if (!track) return false;
-    void this.#execute([{ op: 'track.set_monitor', trackId, monitor: nextMonitor(monitorOf(track)) }]);
+    const monitor = nextMonitor(monitorOf(track));
+    const send = () => void this.#execute([{ op: 'track.set_monitor', trackId, monitor }]);
+    if (monitor !== 'off' && this.#inputWaits()) {
+      return this.#withInput(() => {
+        if (!this.guarded()) send();
+      });
+    }
+    send();
     return true;
   }
 

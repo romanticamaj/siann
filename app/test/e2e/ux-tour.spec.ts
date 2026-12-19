@@ -1565,6 +1565,8 @@ test('Studio Setup tour (m5c-ui-device-choice)', async () => {
     await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   };
   const setup = async () => {
+    // The menu holds it once the window (reloaded by the device route) has the engine's capabilities.
+    await expect.poll(() => app!.evaluate(({ Menu }) => Boolean(Menu.getApplicationMenu()?.getMenuItemById('studio.setup')))).toBe(true);
     await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
     await expect(page.getByTestId('studio-setup')).toBeVisible();
   };
@@ -1609,6 +1611,8 @@ test('Studio Setup tour (m5c-ui-device-choice)', async () => {
     app = undefined;
     await start(sessionDir, 'missing', { output: 'ASIO/Scarlett 4i4 USB', input: 'ASIO/Scarlett 4i4 USB' });
     await expect(page.getByTestId('toast-action')).toBeVisible();
+    // Slid in (--toast-motion), not on the way.
+    await page.locator('.toast').evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined));
     await shoot(page, 'A missing audio device at the start', 'The kept device is not connected: SIANN runs on the default and says so in a toast with a Studio Setup button. The kept choice is not overwritten.', { number: next(), feature: DEVICE_FEATURE });
     await page.getByTestId('toast-action').click();
     await expect(page.getByTestId('setup-banner')).toBeVisible();

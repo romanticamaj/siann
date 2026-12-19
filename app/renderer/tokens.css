@@ -478,6 +478,7 @@
   --toast-shadow-y: calc(6px * var(--scale));
   --toast-shadow-blur: calc(18px * var(--scale));
   --dialog-w: calc(560px * var(--scale));
+  --dialog-wide-w: calc(880px * var(--scale));  /* Studio Setup (m5c-ui-device-choice) */
   --dialog-margin: calc(32px * var(--scale));
   --drawer-shadow-blur: calc(24px * var(--scale));
 }

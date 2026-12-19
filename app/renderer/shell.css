@@ -161,6 +161,7 @@ code, dd { font-family: var(--font-mono); }
   animation: toast-in var(--toast-motion);
 }
 .toast-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.toast-action { flex: none; }
 .toast-close { min-height: 0; padding: 0 var(--space); background: transparent; border: 0; color: var(--tx-2); }
 @keyframes toast-in {
   from { transform: translateY(var(--toast-slide)); opacity: 0; }
@@ -932,7 +933,7 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .about-panel::backdrop, .confirm-dialog::backdrop, .studio-setup::backdrop, .pending-takes::backdrop, .key-commands::backdrop { background: var(--scrim); }
 .about-panel h2, .studio-setup h2, .key-commands h2 { margin: 0 0 calc(var(--space) * 2); font-size: var(--fs-plan); font-weight: 600; }
 .about-panel-line { margin: 0 0 calc(var(--space) * 3); overflow-wrap: anywhere; user-select: text; }
-.about-panel h3, .studio-setup h3, .key-commands h3 { margin: 0 0 var(--space); font-size: var(--fs-small); font-weight: 600; color: var(--tx-2); }
+.about-panel h3, .key-commands h3 { margin: 0 0 var(--space); font-size: var(--fs-small); font-weight: 600; color: var(--tx-2); }
 .about-diagnostics {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -943,25 +944,59 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .about-diagnostics dt { color: var(--tx-3); }
 .about-diagnostics dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
 
-/* Studio Setup (m5b-ui-project): the About panel's dialog chrome (above),
-   the devices as a table, the output and input lists, the running device's
-   figures as the diagnostics' terms. The mockup has no such dialog. */
-.setup-devices { width: 100%; border-collapse: collapse; margin: 0 0 calc(var(--space) * 3); font-size: var(--fs-small); }
-.setup-devices th, .setup-devices td { padding: var(--space-half) var(--space); text-align: start; border-bottom: var(--hairline) solid var(--line-2); white-space: nowrap; }
-.setup-devices th { color: var(--tx-3); font-weight: 600; }
-.setup-devices .num { text-align: end; font-variant-numeric: tabular-nums; }
-.setup-current { margin-inline-start: var(--space); color: var(--tx-3); }
-.setup-choice { display: flex; flex-wrap: wrap; align-items: end; gap: calc(var(--space) * 2); margin: 0 0 calc(var(--space) * 3); }
-.setup-choice label { display: grid; gap: var(--space-half); min-width: 0; font-size: var(--fs-small); color: var(--tx-3); }
-.setup-choice select {
-  min-height: var(--control-h);
-  max-width: calc(var(--dialog-w) / 2);
-  background: var(--bg-4);
-  color: var(--tx-1);
-  border: var(--hairline) solid var(--line-2);
-  border-radius: var(--radius-m);
-}
-.setup-error { margin: 0 0 calc(var(--space) * 3); color: var(--err); overflow-wrap: anywhere; }
+/* Studio Setup (m5c-ui-device-choice; UI redesign 11.2), ported from
+   audio-setup/mockup.html's .setup rules onto the dialogs' chrome (above):
+   wider, its head and foot running to the edges. The shared .seg draws the
+   driver kinds. Labels and notes stand at --fs-small in --tx-2, where the
+   mockup has --tx-3 and --fs-micro, for a contrast of 4.5:1. */
+.studio-setup { width: min(var(--dialog-wide-w), calc(100vw - var(--dialog-margin))); padding: 0; }
+.studio-setup:focus { outline: none; }
+.setup-h { display: flex; align-items: center; gap: var(--space-2h); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); border-bottom: var(--hairline) solid var(--line); }
+.studio-setup .setup-h h2 { margin: 0; }
+.setup-h .sub { color: var(--tx-2); font-size: var(--fs-small); }
+.setup-h .x { margin-left: auto; width: calc(var(--space) * 6); height: calc(var(--space) * 6); min-height: 0; padding: 0; display: grid; place-items: center; border: 0; background: none; color: var(--tx-2); }
+.setup-dev { padding: var(--space-3) var(--space-4); display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-2) var(--space-3); align-items: center; }
+.setup-dev label { color: var(--tx-2); font-size: var(--fs-small); white-space: nowrap; }
+.setup-dev .line { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.setup-dev [role="radiogroup"] { flex: none; }
+.setup-dev [role="radiogroup"] [role="radio"] { padding: 0 var(--space-9q); color: var(--tx-2); white-space: nowrap; }
+.setup-dev [role="radiogroup"] [aria-checked="true"] { color: var(--tx-1); }
+.setup-dev [role="radiogroup"] [role="radio"]:disabled { color: var(--tx-4); }
+.setup-dev .hint { min-width: 0; overflow-wrap: anywhere; color: var(--tx-2); font-size: var(--fs-small); }
+.setup-dev .sel { flex: 0 1 auto; width: calc(var(--space) * 75); min-width: 0; }
+.setup-dev .sel:disabled { color: var(--tx-3); }
+.setup-dev .state { margin-left: auto; display: flex; align-items: center; gap: var(--space-1h); color: var(--tx-2); font-size: var(--fs-small); white-space: nowrap; }
+.setup-dev .dot { width: var(--status-dot); height: var(--status-dot); flex: none; border-radius: var(--radius-round); background: var(--ok); }
+.setup-dev .dot.warn { background: var(--warn); }
+.setup-dev .dot.err { background: var(--err); }
+.setup-dev .dot.pulse { animation: setup-pulse 1.2s ease-in-out infinite; }
+@keyframes setup-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .setup-dev .dot.pulse { animation: none; } }
+/* The banner of a dialog (UI redesign 11.2, the one new shared rule): what went
+   wrong, in words, the engine's message behind Details, and its actions. The
+   border is the ground's own translucent tint over itself. */
+.banner { margin: 0 var(--space-4) var(--space-3); padding: var(--space-2) var(--space-2h); display: flex; align-items: flex-start; gap: var(--space-2h); border: var(--hairline) solid transparent; border-radius: var(--radius-m); font-size: var(--fs-small); line-height: 1.5; }
+.banner.err { background: var(--err-a140); border-color: var(--err-a140); }
+.banner.warn { background: var(--warn-a160); border-color: var(--warn-a160); }
+.banner svg.i { margin-top: var(--hairline); }
+.banner.err svg.i { color: var(--err-2); }
+.banner.warn svg.i { color: var(--warn-2); }
+.banner > div { min-width: 0; overflow-wrap: anywhere; }
+.banner b { display: block; font-weight: 600; }
+.banner p { margin: 0; color: var(--tx-2); }
+.banner details { margin-top: var(--space); color: var(--tx-2); }
+.banner summary { cursor: pointer; }
+.banner code { font-family: var(--font-num); font-size: var(--fs-small); user-select: text; }
+.banner .acts { flex: none; margin-left: auto; align-self: center; display: flex; gap: var(--space-1h); padding: 0; border: 0; }
+.setup-f { display: flex; align-items: flex-start; gap: calc(var(--space) * 5); padding: var(--space-3) var(--space-4); border-top: var(--hairline) solid var(--line); background: var(--bg-2); }
+.setup-f .ff { display: grid; gap: var(--space-5q); min-width: 0; }
+.setup-f .lab { color: var(--tx-2); font-size: var(--fs-small); }
+.setup-f small { color: var(--tx-2); font-size: var(--fs-small); }
+.setup-f .fig, .setup-f .big { font: var(--fw-ui) var(--fs-session) var(--font-num); line-height: calc(var(--space) * 5.5); color: var(--tx-1); }
+.setup-f .big { font-size: calc(var(--fs-plan) + var(--hairline)); color: var(--tx-0); }
+.setup-f .big.warn { color: var(--warn-2); }
+.setup-f .done { margin-left: auto; align-self: center; min-height: calc(var(--space) * 7); padding: 0 calc(var(--space) * 4.5); }
+.setup-confirm { display: contents; }
 
 /* The Key Commands list (m5b-ui-keymap; UI redesign 3.6): the About panel's
    dialog chrome (above) as a column: the title, the search field, the list
@@ -996,7 +1031,6 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
   white-space: nowrap;
 }
 .key-commands-none { margin: 0; color: var(--tx-3); }
-.setup-none { margin: 0 0 calc(var(--space) * 3); color: var(--tx-3); }
 
 /* The start view (m5b-ui-project): over the zones, between the top bar and
    the status bar, while the shell runs its scratch bundle. A panel on the

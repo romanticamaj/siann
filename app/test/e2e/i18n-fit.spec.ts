@@ -409,6 +409,8 @@ test('Studio Setup\'s driver kinds, states, banners and question fit in every lo
     }
   };
   const setup = async () => {
+    // The menu holds it once the window (reloaded by the device route) has the engine's capabilities.
+    await expect.poll(() => app!.evaluate(({ Menu }) => Boolean(Menu.getApplicationMenu()?.getMenuItemById('studio.setup')))).toBe(true);
     await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
     await expect(page.getByTestId('studio-setup')).toBeVisible();
   };

@@ -135,9 +135,6 @@ test('a kept device that is missing: the default runs, a toast and the dialog sa
 test('with no device a click on the transport opens Studio Setup, and a refusal is said in words with the code behind Details', async () => {
   // Every open of the fake device refused; no retry while the test runs.
   await launch({ args: ['--fake-open-failures', '5', '--device-backoff', '600000:600000:600000'] });
-  // The start's own selection of the kept device was refused too.
-  await expect(page.getByTestId('toast-message')).toContainText(en['setup.notice.refused'].replace('{device}', 'fake'));
-  const before = (await selects()).length;
   const play = page.getByTestId('transport-play');
   await expect(play).toHaveAttribute('aria-disabled', 'true');
   await expect(play).toHaveAttribute('title', `device_open_failed: ${en['transport.noDevice']}\n${en['transport.studioSetupHint']}`);
@@ -146,6 +143,8 @@ test('with no device a click on the transport opens Studio Setup, and a refusal 
   await expect(page.getByTestId('studio-setup')).toBeVisible();
   expect(await page.evaluate(() => window.__siannClient!.sent().filter((r) => r.method.startsWith('transport.')).length)).toBe(0);
   await phase('failed');
+  // The engine retries its current device by itself: the start sent nothing.
+  expect(await selects()).toEqual([]);
   // Nothing runs, so the list asks for a device and the failed one can be chosen.
   await expect(page.getByTestId('setup-output').locator('option:checked')).toHaveText(en['setup.choose']);
   await page.getByTestId('setup-output').selectOption('fake');
@@ -159,9 +158,9 @@ test('with no device a click on the transport opens Studio Setup, and a refusal 
   await expect(code).toBeVisible();
   await expect(code).toContainText('device_open_failed');
   // No device ran before it, so there is nothing to go back to: one selection.
-  expect((await selects()).slice(before)).toEqual([{ id: 'fake' }]);
+  expect(await selects()).toEqual([{ id: 'fake' }]);
   await page.getByTestId('setup-retry').click();
-  await expect.poll(async () => (await selects()).slice(before)).toEqual([{ id: 'fake' }, { id: 'fake' }]);
+  await expect.poll(selects).toEqual([{ id: 'fake' }, { id: 'fake' }]);
   await phase('failed');
 });
 

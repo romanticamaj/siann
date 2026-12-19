@@ -940,6 +940,35 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 `precision-docs` (the table in `protocol-plugins-v0.md` against
 `native/libs/host_api/include/siann/host/precision.hpp`).
 
+### M5c Interface redesign (landed features)
+
+| Feature | N | D | U | E | F | M (tour) | Platforms | Gaps |
+|---|---|---|---|---|---|---|---|---|
+| m5c-ui-device-choice | | | Y (`device-groups`, `device-choice`, `studio-setup`, `audio-choice`, `record-store`, `engine-status`, `toasts`, `i18n-catalogs`) | Y (`studio-setup`, `i18n-fit`, `shell`: the preload surface) | - (the accepted mockup is the UX review's, not the fidelity gate's) | Y (30 retaken, 54 to 60 appended) | 3 | a real device is never opened: a Windows computer's list is answered by `support/device-route.ts`; the macOS microphone prompt is the gate `macos-microphone` |
+
+Per acceptance item (`m5c-ui-device-choice`): 1 `device-groups` (the Windows,
+ASIO, macOS and fake lists), `studio-setup` "the classes are setupHTML()'s, in
+its order, and the parts without an engine feature are not there", "no text of
+the dialog is a device id", "the footer holds figures and Done, and no control
+of the second phase", e2e `studio-setup`; 2 `studio-setup` "a choice is one
+engine.select_device; it opens, then runs, and is kept", "a refusal goes back to
+the device that ran, names both, keeps nothing, and Retry asks again", "choosing
+while recording asks first: cancel sends nothing, confirm sends the one
+request", e2e `studio-setup` (a refusing fake device, a recording, and a routed
+Windows list for the return); 3 `audio-choice`, `device-choice` "a kept output
+that is missing: the default under the first start's rule, a notice with its
+name, the kept choice untouched", e2e `studio-setup` (a restart, a missing
+device, no device id in the project's files); 4 `device-choice` "the first start
+on Windows and Linux opens an input of the default output's kind, once, and
+keeps nothing", "macOS: nothing is sent at the first start; the input opens
+once, when it is asked for", "a refused input leaves the output running: one
+more selection without it, and it is said", `record-store` "a deferred input:
+the first record enable opens it, then arms; a second click while it opens sends
+nothing"; 5 `i18n-catalogs` "Studio Setup has its strings in the three catalogs,
+in the mockup's words", e2e `i18n-fit`, `ui-tokens`, the tour's states 54 to 60.
+Every other spec on the fake device starts with a kept `fake` without an input
+(`support/launch.ts`), so a first start's input changes none of them.
+
 ### M6b, M6c, M7 (not started), with the counts of M5b and M6a
 
 No code, so no tests. What matters now is whether each acceptance item says how
@@ -1029,7 +1058,7 @@ onto session.create, media.import, plans, session.save and render.start.
 | `perf.spec.ts` (Pf; UI redesign 5.6) | `SIANN_PERF=1` (and `testIgnore`) | **nightly in CI** (the `perf` job of `nightly.yml`, ubuntu, `perf-report.json` uploaded); report only. Locally the runbook's command ("Nightly quality jobs"); a change to the timeline or meter draw paths dispatches the workflow on its branch |
 | `mockup-fidelity.spec.ts` (F) | `SIANN_FIDELITY=1` (and its own Playwright project, `fidelity`) | **In CI** on ubuntu and windows (the `app` job sets the variable), as a report that never fails the job (decided by the maintainer, 2026-11-17), so it is run and uploaded on every such PR, not left to a manual test; listed here because the plain `npm test` of `app/` skips it. Locally: `node scripts/check-all.js --only app`, or the command in the runbook. macOS does not run it: the reference rendering is compared on two OSes and the Mac lane would add font rasterisation without adding a layout engine |
 | `mockup-fidelity.spec.ts` "the mockup's measurement (<locale>)" (F on the mockup alone) | `SIANN_FIDELITY_MOCKUP_ONLY=1` with `SIANN_FIDELITY=1` and `SIANN_FIDELITY_MOCKUP_ROOT` (set by `scripts/fidelity-mockup-compare.js`); with the flag set the spec's app gate test skips, without it this test skips | **Not in CI**: it measures a worktree of the base commit, which the CI checkout does not have. The implementer of a change to `tokens.css`, `app/renderer/ui/*.css` or the mockup's script runs `node scripts/fidelity-mockup-compare.js` before the PR (first `m5-ui-tokens-spacing`) and attaches the result; the reviewer checks it at review |
-| `studio-setup` "a refused selection sends the previous device again ..." (U only) | the fake device cannot refuse an open after one succeeded: `--fake-open-failures N` counts from the launch's open, so the e2e (`studio-setup.spec`) drives only the case with no device running, where nothing is sent back | the unit test runs in `npm test` on every OS; a hardware device held by another program is the maintainer's bench, at the `audio-hardware` gate |
+| `studio-setup` "a refusal goes back to the device that ran ..." (U, and E over a routed socket) | the fake device cannot refuse an open after one succeeded: `--fake-open-failures N` counts from the launch's open, so the e2e (`studio-setup.spec`) answers the device methods itself (`support/device-route.ts`) for the return, and drives the real engine only with no device running, where nothing is sent back | the unit test and the routed e2e run on every OS; a hardware device held by another program |
 | `inserts.spec.ts` block A (insert, bypass, remove and their undo; the picker's approval) | `SIANN_TEST_PLUGIN_CLAP` alone: siann_test_plugin's CLAP from the core build (the desktop build's where that build exists), its directory passed as `--plugin-dir` through `SIANN_ENGINE_TEST_ARGS`; skipped without it | **In CI** on the three OSes: `check-all.js`'s app step and CI's app job build `siann_test_plugin_CLAP` in the core build and export the variable; locally `node scripts/check-all.js --only app` |
 | `cubase-walkthrough.spec.ts` (I, B to G in three locales) | `SIANN_TEST_PLUGIN_CLAP` required (the spec throws naming it when unset: E inserts the test plugin, its directory is the engine's `--plugin-dir`); `SIANN_PACKAGED_EXE` selects the packaged mode (the installed or unpacked `SIANN.exe`, `SIANN_ENGINE_EXE` removed, as `packaged.spec.ts`), else the dev mode (`SIANN_ENGINE_EXE`, `dist/src/main/main.js`) | **In CI**: the app job on the three OSes (dev mode), the package job against the installed app on Windows; locally `node scripts/check-all.js --only app` (dev) and `--only package` (against `win-unpacked`), on the Mac in the `siann-macos` lane (runbook, "The Cubase walkthrough") |
 | `ux-tour.spec.ts` "Cubase walkthrough tour" (states 46 onward) | `SIANN_UX_TOUR=1`, as the first test, and `SIANN_TEST_PLUGIN_CLAP` | nightly with the rest of the tour, and the package job once per locale against the `desktop-release` engine (`tour-package-en`, `-zh-Hant`, `-zh-Hans`) |
