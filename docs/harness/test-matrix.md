@@ -940,6 +940,22 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 `precision-docs` (the table in `protocol-plugins-v0.md` against
 `native/libs/host_api/include/siann/host/precision.hpp`).
 
+### M5c: the interface redesign (app)
+
+| Feature | N | U | E | F | B | M (tour) | Platforms | Gaps |
+|---|---|---|---|---|---|---|---|---|
+| m5c-ui-export (Export Audio Mixdown, Rename Project, Show in File Manager) | | Y (`export-model`: the name rule, the proposed and the next free name, the two ranges, `render.start`'s params; `export-job`: the job polled on an injected scheduler, its states, a failure and a refusal, no command sent; `export-dialog` and `rename-dialog`: the markup against the accepted mockup's; `export-shell`: the shell's path from a name; `app-menu`, `key-preset`, `project-controller`, `edit-guard`, `i18n-catalogs`) | Y (`export.spec`, real engine; `i18n-fit`) | report | | Y (`ux-tour`: the export dialog, a refused name, an existing file, done, rename) | 3 OS | A render reports no progress and cannot be cancelled (UI redesign 11.1); the native menu is not in a screenshot |
+
+Per acceptance item (`m5c-ui-export`): 1 `export-model`, `export-job`,
+`export-dialog`, e2e `export.spec` (the WAV's frames for both ranges, the
+file shown); 2 `export-model`, `export-dialog`, `export-shell`, e2e
+`export.spec` (an existing file, a refused name, a missing media file, the
+revision and the document hash unchanged); 3 `app-menu`, `key-preset`,
+`rename-dialog`, e2e `export.spec` (rename and undo, the project shown) and
+`project.spec` (the menus per locale); 4 `i18n-catalogs`, `ui-tokens`,
+`mockup-fidelity`, e2e `i18n-fit`, `ux-tour`, and the side-by-side
+screenshots by eye.
+
 ### M6b, M6c, M7 (not started), with the counts of M5b and M6a
 
 No code, so no tests. What matters now is whether each acceptance item says how
