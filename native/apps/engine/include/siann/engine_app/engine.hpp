@@ -39,7 +39,9 @@
 // its lock), rebinds the host to it with the device kept open, and then releases
 // the old bundle's lock. The host is also the record port (Protocol v0 item 28,
 // m5b-engine-record): record.arm, transport.record and record.recover_take; the
-// fake device lists two inputs that loop its outputs back.
+// fake device lists two inputs that loop its outputs back, and while it is open
+// reports 44.1, 48 and 96 kHz, buffers of 64 to 1024 frames, "Fake In 1" and 2,
+// "Fake Out 1" and 2 and no control panel (Protocol v0 item 39).
 //
 // `out` must not be the process's fd 1 once a plugin can load: hosted plugins
 // (and JUCE) print to stdout, and a line of theirs before or after the ready
