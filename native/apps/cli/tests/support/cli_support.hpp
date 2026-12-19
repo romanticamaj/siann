@@ -127,7 +127,7 @@ struct ReadyState {
 // Reads the ready file while the recording child may be replacing it.
 // nullopt when it does not exist yet, cannot be opened right now or is not a
 // complete ready object; the caller asks again. On Windows it is opened with
-// FILE_SHARE_DELETE, so the child's atomic replace never fails because of it.
+// FILE_SHARE_DELETE, so the child's io::replaceFile never fails because of it.
 inline std::optional<ReadyState> readReadyFile(const std::filesystem::path& file) {
     std::string bytes;
 #if defined(_WIN32)

@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <string>
@@ -65,8 +66,10 @@ CliError noAudioBackend() {
 }
 #endif
 
-// --fake-speed, --fake-input and --fake-callback-nanos shape a run on the fake
-// device; without --device fake they are a usage error. --fake-callback-nanos N
+// --fake-speed, --fake-input, --fake-callback-nanos and --ring-frames shape a run
+// on the fake device; without --device fake they are a usage error.
+// --ring-frames N (record) is the recorder's ring in frames, so a test can make
+// the writer fall behind. --fake-callback-nanos N
 // times the driver's callbacks with a clock that advances N ns per reading, so
 // every callback "takes" N ns: a known deadline miss (or none) for tests.
 // --fake-report-rate none makes the device report no sample rate, so the driver
@@ -76,14 +79,19 @@ struct FakeDeviceChoice {
     host::FakeAudioDevice::InputSignal input = host::FakeAudioDevice::InputSignal::none;
     std::int64_t callbackNanos = 0;  // 0: the steady clock
     bool reportNoRate = false;
+    std::int64_t ringFrames = 0;  // 0: the default, scaled by the speed
 };
+
+// The most --ring-frames takes: the ring is preallocated (256 MiB a channel).
+constexpr std::int64_t kMaxRingFrames = std::int64_t{1} << 26;
 
 FakeDeviceChoice fakeDeviceChoice(const Args& args) {
     const auto id = args.option("device");
     const bool fake = id && *id == kFakeDevice;
     if (!fake && (args.option("fake-speed") || args.option("fake-input") || args.option("fake-callback-nanos") ||
-                  args.option("fake-report-rate"))) {
-        throw UsageError("--fake-speed, --fake-input, --fake-callback-nanos and --fake-report-rate need --device fake");
+                  args.option("fake-report-rate") || args.option("ring-frames"))) {
+        throw UsageError(
+            "--fake-speed, --fake-input, --fake-callback-nanos, --fake-report-rate and --ring-frames need --device fake");
     }
     FakeDeviceChoice choice;
     choice.speed = positiveOption(args, "fake-speed", 1);
@@ -91,6 +99,12 @@ FakeDeviceChoice fakeDeviceChoice(const Args& args) {
         choice.callbackNanos = positiveOption(args, "fake-callback-nanos", 1);
         if (choice.callbackNanos > host::kMaxFakeCallbackNanos) {
             throw UsageError("--fake-callback-nanos must be at most " + std::to_string(host::kMaxFakeCallbackNanos));
+        }
+    }
+    if (args.option("ring-frames")) {
+        choice.ringFrames = positiveOption(args, "ring-frames", 1);
+        if (choice.ringFrames > kMaxRingFrames) {
+            throw UsageError("--ring-frames must be at most " + std::to_string(kMaxRingFrames));
         }
     }
     if (const auto report = args.option("fake-report-rate")) {
@@ -261,23 +275,29 @@ private:
     bool deviceLost_ = false;
 };
 
-// record --ready-file: `{takeId, startPosition, durableFrames}`, replaced
-// atomically when the take start is marked and after every checkpoint, so a
-// test or supervisor can wait for an explicit signal instead of reading files
-// the recorder is rewriting. Called from the recorder's writer side only (one
-// thread at a time). A failed write is retried at the next checkpoint; it
-// never stops the recording.
+// record --ready-file: `{takeId, startPosition, durableFrames, overflows}`,
+// replaced atomically when the take start is marked and after every checkpoint,
+// so a test or supervisor can wait for an explicit signal instead of reading
+// files the recorder is rewriting. Not flushed to stable storage: it signals
+// other processes and must not hold the writer thread up. started() runs on the
+// recorder's writer thread and checkpointed() on its flush thread, hence the
+// mutex. A failed write is retried at the next checkpoint; it never stops the
+// recording.
 class ReadyFile {
 public:
     ReadyFile(fs::path path, std::string takeId) : path_(std::move(path)), takeId_(std::move(takeId)) {}
 
-    void started(std::int64_t startPosition) {
+    void started(std::int64_t startPosition, std::uint64_t overflows) {
+        const std::lock_guard lock(mutex_);
         startPosition_ = startPosition;
+        overflows_ = overflows;
         write();
     }
 
-    void checkpointed(std::int64_t durableFrames) {
+    void checkpointed(std::int64_t durableFrames, std::uint64_t overflows) {
+        const std::lock_guard lock(mutex_);
         durableFrames_ = durableFrames;
+        overflows_ = overflows;
         write();
     }
 
@@ -289,16 +309,19 @@ private:
         try {
             const Value state(Object{{"takeId", Value(takeId_)},
                                      {"startPosition", startPosition_ ? decimal(*startPosition_) : Value(nullptr)},
-                                     {"durableFrames", decimal(durableFrames_)}});
-            io::writeFileAtomic(path_, jcs::canonicalize(state) + "\n");
+                                     {"durableFrames", decimal(durableFrames_)},
+                                     {"overflows", decimal(overflows_)}});
+            io::replaceFile(path_, jcs::canonicalize(state) + "\n");
         } catch (...) {
         }
     }
 
     fs::path path_;
     std::string takeId_;
+    std::mutex mutex_;
     std::optional<std::int64_t> startPosition_;
     std::int64_t durableFrames_ = 0;
+    std::uint64_t overflows_ = 0;
 };
 
 // Device frames for `frames` session frames, rounded up.
@@ -445,8 +468,13 @@ Value cmdRecord(const Args& args, const std::atomic<bool>* interrupt) {
     // The ring covers the writer's stalls in wall time: a fake device paced N
     // times faster than real time fills it N times sooner (capped, so a very
     // fast run does not preallocate gigabytes; an overflow still ends the take).
+    // --ring-frames is taken as it is.
     constexpr std::int64_t kMaxRingScale = 16;
-    recorderOptions.ringFrames *= static_cast<std::size_t>(std::min(fakeDeviceChoice(args).speed, kMaxRingScale));
+    const FakeDeviceChoice choice = fakeDeviceChoice(args);
+    recorderOptions.ringFrames = choice.ringFrames > 0
+                                     ? static_cast<std::size_t>(choice.ringFrames)
+                                     : realtime::defaultRingFrames(sessionRate) *
+                                           static_cast<std::size_t>(std::min(choice.speed, kMaxRingScale));
     if (seconds) {
         recorderOptions.maxFrames = *seconds * sessionRate;
     }
@@ -454,7 +482,7 @@ Value cmdRecord(const Args& args, const std::atomic<bool>* interrupt) {
 
     // 1. Recorder attached while the driver is stopped; the device starts
     //    with the transport stopped, so the record offset is known first.
-    RealtimeRun run(s, std::move(device), false, fakeDeviceChoice(args).callbackNanos);
+    RealtimeRun run(s, std::move(device), false, choice.callbackNanos);
     run.engine().driver().attachRecorder(&recorder);
     run.start(deviceIdOf(args), buffer, channels);
 
@@ -468,19 +496,21 @@ Value cmdRecord(const Args& args, const std::atomic<bool>* interrupt) {
     const fs::path audio = session::beginTake(s, manifest);
 
     // 3. The writer thread marks the take's start before writing its first
-    //    frame, and reports each checkpoint to the ready file.
+    //    frame; the flush thread reports each checkpoint to the ready file.
     recorder.start(
         audio, sessionRate,
-        [bundle, takeId, &startNotRecorded, &ready](std::int64_t startPosition) {
+        [bundle, takeId, &startNotRecorded, &ready, &recorder](std::int64_t startPosition) {
             try {
                 session::markTakeStart(bundle, takeId, startPosition);
             } catch (...) {
                 startNotRecorded.store(true);  // the commit then reports take_has_no_audio
                 return;
             }
-            ready.started(startPosition);
+            ready.started(startPosition, recorder.overflows());
         },
-        [&ready](std::int64_t durableFrames) { ready.checkpointed(durableFrames); });
+        [&ready, &recorder](std::int64_t durableFrames) {
+            ready.checkpointed(durableFrames, recorder.overflows());
+        });
 
     // 4. Play; 5. run until the recorder holds --seconds of session frames, an
     //    overflow has ended the take, or until interrupted. The device run is
@@ -519,7 +549,8 @@ Value cmdRecord(const Args& args, const std::atomic<bool>* interrupt) {
                {"startPosition", decimal(result.startPosition)},
                {"recordOffset", decimal(manifest.recordOffset)},
                {"overflows", decimal(result.overflows)},
-               {"endedBy", Value(endedBy)}};
+               {"endedBy", Value(endedBy)},
+               {"ringFrames", decimal(static_cast<std::uint64_t>(recorder.ringFrames()))}};
     run.report(out);
     return ok(std::move(out));
 }
