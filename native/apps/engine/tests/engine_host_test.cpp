@@ -1628,3 +1628,127 @@ TEST_CASE("engine.status load is the driver's and 0 once the device is gone", "[
     CHECK(rig.host->status().load.average == 0.0);
     CHECK(rig.host->status().load.peak == 0.0);
 }
+
+// ---- write passes when their session ends (m6a-write-passes, Write modes, item 8) ---
+
+namespace {
+
+const protocol::AutomationTarget kTrackAGain{"track:trk_a", "gain"};
+
+const command::Revision& headOf(const Fixture& fixture) {
+    return fixture.session.history().head();
+}
+
+// A Write pass rolling on trk_a's gain, and a last value no callback has heard.
+void runPass(Rig& rig) {
+    rig.host->arm({kTrackAGain}, protocol::ArmMode::write, false, "mixer");
+    rig.host->play();
+    rig.settle();
+    rig.pump(4);
+    const protocol::GestureTarget gain = protocol::GestureTarget::track("trk_a", "gain");
+    rig.host->begin(gain);
+    rig.host->update(gain, -6'000);
+    rig.pump(4);
+    rig.host->update(gain, -9'000);
+}
+
+}  // namespace
+
+TEST_CASE("a write pass running at session.open is committed into the session it was written in",
+          "[engine][host][rebind][automation]") {
+    Rig rig;
+    runPass(rig);
+    const std::size_t revisions = rig.fixture.session.history().revisions().size();
+    Fixture other;
+    const std::string otherHead = headOf(other).envelope.id;
+
+    rig.host->rebind(other.session);
+    REQUIRE(rig.fixture.session.history().revisions().size() == revisions + 1);
+    const command::Revision& pass = headOf(rig.fixture);
+    REQUIRE(pass.commands.size() == 1);
+    CHECK(pass.commands[0].op() == "automation.write_pass");
+    CHECK(pass.envelope.actor == "mixer");
+    const model::AutomationLane* lane = pass.document.laneFor("track:trk_a", "gain");
+    REQUIRE(lane != nullptr);
+    CHECK(std::any_of(lane->points.begin(), lane->points.end(),
+                      [](const model::AutomationPoint& p) { return p.value == -9'000; }));
+    // The new session has nothing armed, no pass and no event of the old one.
+    CHECK(headOf(other).envelope.id == otherHead);
+    CHECK(rig.host->armState().empty());
+    CHECK(rig.host->takeEndedPasses().empty());
+    rig.host->play();
+    rig.settle();
+    rig.pump(8);
+    rig.host->stop();
+    rig.pump(4);
+    CHECK(headOf(other).envelope.id == otherHead);
+}
+
+TEST_CASE("a write pass running at shutdown is committed, once", "[engine][host][automation]") {
+    Rig rig;
+    runPass(rig);
+    const std::size_t revisions = rig.fixture.session.history().revisions().size();
+    rig.host->shutdown();
+    CHECK(rig.fixture.session.history().revisions().size() == revisions + 1);
+    CHECK(headOf(rig.fixture).commands.at(0).op() == "automation.write_pass");
+    rig.host->shutdown();
+    rig.host.reset();
+    CHECK(rig.fixture.session.history().revisions().size() == revisions + 1);
+}
+
+TEST_CASE("an armed target that never rolled commits nothing at session.open or shutdown",
+          "[engine][host][rebind][automation]") {
+    Rig rig;
+    rig.host->arm({kTrackAGain}, protocol::ArmMode::write, false, "mixer");
+    rig.pump(4);
+    const std::string head = headOf(rig.fixture).envelope.id;
+    Fixture other;
+    const std::string otherHead = headOf(other).envelope.id;
+    rig.host->rebind(other.session);
+    CHECK(headOf(rig.fixture).envelope.id == head);
+    rig.host->arm({kTrackAGain}, protocol::ArmMode::write, false, "mixer");
+    rig.pump(4);
+    rig.host->shutdown();
+    CHECK(headOf(other).envelope.id == otherHead);
+}
+
+TEST_CASE("a pass that cannot be committed at shutdown is a log line", "[engine][host][automation]") {
+    Rig rig;
+    runPass(rig);
+    rig.fixture.exec(R"({"op":"track.remove","trackId":"trk_a"})");  // the host has not heard of it
+    const std::string head = headOf(rig.fixture).envelope.id;
+    rig.host->shutdown();
+    CHECK(headOf(rig.fixture).envelope.id == head);
+    CHECK(std::any_of(rig.diagnostics.begin(), rig.diagnostics.end(), [](const std::string& line) {
+        return line.find("not committed") != std::string::npos && line.find("not_found") != std::string::npos;
+    }));
+}
+
+TEST_CASE("the host's arm state: not_found and too_many_armed change nothing, off disarms",
+          "[engine][host][automation]") {
+    Rig rig;
+    const auto codeOfArm = [&](const std::vector<protocol::AutomationTarget>& targets) {
+        try {
+            rig.host->arm(targets, protocol::ArmMode::touch, false, "mixer");
+        } catch (const protocol::AutomationPortError& error) {
+            return error.code();
+        }
+        return std::string("none");
+    };
+    CHECK(codeOfArm({kTrackAGain, {"track:trk_9", "gain"}}) == "not_found");
+    CHECK(rig.host->armState().empty());
+    std::vector<protocol::AutomationTarget> many;
+    for (int i = 0; i < 65; ++i) {
+        const std::string id = "trk_x" + std::to_string(i);
+        rig.fixture.exec(live_rig::addTrack(id, 1));
+        many.push_back({"track:" + id, "gain"});
+    }
+    rig.host->auditionPort()->mainCommitted();
+    rig.pump(2);
+    CHECK(codeOfArm(many) == "too_many_armed");
+    CHECK(rig.host->armState().empty());
+    many.pop_back();
+    CHECK(codeOfArm(many) == "none");
+    CHECK(rig.host->armState().size() == 64);
+    CHECK(rig.host->arm({many[0]}, protocol::ArmMode::off, false, "mixer").size() == 63);
+}

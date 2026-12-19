@@ -432,3 +432,32 @@ TEST_CASE("automation.arm is in the idempotency cache: a repeated requestId runs
     a.f.server.pump();
     CHECK(a.port.calls == 1);
 }
+
+TEST_CASE("expectedRevision guards automation.arm and automation.arm_state like any method",
+          "[protocol][automation][arm]") {
+    ArmFixture a;
+    const ConnectionId c = a.f.authed();
+    const auto call = [&](const std::string& id, const std::string& method, Value params, const std::string& revision) {
+        Value frame = json::parse(a.f.request(id, method, std::move(params)));
+        Object members = frame.asObject();
+        members.emplace_back("expectedRevision", Value(revision));
+        a.f.transport.deliver(c, canonical(Value(std::move(members))));
+        a.f.server.pump();
+        for (const std::string& text : a.f.transport.sent(c)) {
+            Value reply = json::parse(text);
+            const Value* requestId = reply.find("requestId");
+            if (requestId != nullptr && requestId->kind() == Value::Kind::string && requestId->asString() == id) {
+                return reply;
+            }
+        }
+        FAIL("no response to " << id);
+        return Value();
+    };
+    const std::string head = a.f.head().envelope.id;
+    CHECK(errorCode(call("g1", "automation.arm", armParams(Array{target("track:trk_1", "gain")}, "write"), "r1")) ==
+          "revision_mismatch");
+    CHECK(errorCode(call("g2", "automation.arm_state", Value(Object{}), "r1")) == "revision_mismatch");
+    CHECK(a.port.calls == 0);
+    CHECK(at(call("g3", "automation.arm", armParams(Array{target("track:trk_1", "gain")}, "write"), head), "ok").asBool());
+    CHECK(a.port.calls == 1);
+}

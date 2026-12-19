@@ -299,9 +299,10 @@ TEST_CASE("A locate and a cycle wrap end the pass; each cycle pass is its own re
     live.engine.transport().play();
     live.pump(22);
     live.engine.transport().stop();
-    ended = pumpUntilEnded(live, 3, 24);
+    live.pump(6);
     passes = passesSince(f, cycleStart);
-    REQUIRE(passes.size() >= 3);
+    REQUIRE(passes.size() == 3);  // two wraps and the stop
+    CHECK(live.engine.takeEndedPasses().size() == 3);
     for (const command::Revision* pass : passes) {
         CHECK(frameField(*pass, "start") >= 2'048);
         CHECK(frameField(*pass, "end") <= 4'095);
@@ -490,6 +491,25 @@ TEST_CASE("The arm state: per target, validated, at most 64, and a removed targe
     f.session.undo("test", "t");
     engine.update(f.doc());
     CHECK(engine.armState().size() == 3);
+    // Undo and redo of a revision that keeps the targets leave the state.
+    f.exec(R"({"op":"track.set_gain","trackId":"trk_b","gainMilliDb":-500})");
+    engine.update(f.doc());
+    f.session.undo("test", "t");
+    engine.update(f.doc());
+    f.session.redo("test", "t");
+    engine.update(f.doc());
+    CHECK(engine.armState().size() == 3);
+    // An undo that takes an armed target away disarms it; its redo does not re-arm.
+    f.exec(addTrack("trk_new"));
+    engine.update(f.doc());
+    engine.arm({target("track:trk_new", "gain")}, PassMode::touch, false, "tester");
+    CHECK(engine.armState().size() == 4);
+    f.session.undo("test", "t");
+    engine.update(f.doc());
+    CHECK(engine.armState().size() == 3);
+    f.session.redo("test", "t");
+    engine.update(f.doc());
+    CHECK(engine.armState().size() == 3);
     f.exec(R"({"op":"track.set_gain","trackId":"trk_b","gainMilliDb":-1000})");
     engine.update(f.doc());
     CHECK(engine.armState().size() == 3);
@@ -527,4 +547,62 @@ TEST_CASE("Write passes allocate nothing on the audio thread", "[playback][autom
     live.engine.transport().stop();
     REQUIRE(pumpUntilEnded(live, 2).size() == 2);
     CHECK(rt::allocationViolations() == before);
+}
+
+TEST_CASE("A latency change during a pass recompiles around it: one pass, its value heard on both sides",
+          "[playback][automation][write_pass][plugin]") {
+    host::PluginRegistry registry;
+    registry.addScanned("clap", SIANN_TEST_PLUGIN_CLAP, "org.siann.test-plugin");
+    registry.setProbed("clap", SIANN_TEST_PLUGIN_CLAP, "org.siann.test-plugin", "org.siann.test-plugin");
+    registry.approve("clap", SIANN_TEST_PLUGIN_CLAP, true);
+    Fixture f;
+    f.exec(R"({"op":"plugin.insert","trackId":"trk_a","index":0,"slotId":"slt_1","descriptor":{"format":"clap",)"
+           R"("uid":"org.siann.test-plugin","path":)" +
+           jcs::canonicalize(json::Value(std::string(SIANN_TEST_PLUGIN_CLAP))) + R"(},"stateBlob":null})");
+    host::ClapPluginHost host;
+    PlaybackOptions options = testOptions();
+    options.pluginHosts = playback::PluginHosts{{"clap", &host}};
+    options.pluginRegistry = &registry;
+    Live live(f.session, options);
+    auto pump = [&](int blocks) {
+        for (int b = 0; b < blocks; ++b) {
+            live.device.pumpAll(1, live.out);
+            host.runMainThreadCallbacks();
+            live.engine.tick();
+            live.engine.butler().runOnce();
+            live.engine.tick();
+        }
+    };
+    pump(10);
+    const std::size_t before = revisionCount(f);
+    live.engine.arm({target("track:trk_b", "gain")}, PassMode::touch, false, "tester");
+    live.engine.beginGesture("trk_b", kGain);
+    live.engine.updateGesture("trk_b", kGain, -7'000, 0);
+    pump(4);
+    host::PluginInstance* instance = live.engine.plugins().instance("slt_1");
+    REQUIRE(instance != nullptr);
+    const auto parameters = instance->control().parameters();
+    for (std::size_t i = 0; i < parameters.size(); ++i) {
+        if (parameters[i].name == "latency") {
+            instance->control().setParameter(static_cast<int>(i), 1.0);
+        }
+    }
+    const std::uint64_t epoch = live.engine.driver().liveEpoch();
+    for (int b = 0; b < 400 && live.engine.driver().liveGraph()->totalLatency() != 512; ++b) {
+        pump(1);
+    }
+    REQUIRE(live.engine.driver().liveGraph()->totalLatency() == 512);
+    CHECK(live.engine.driver().liveEpoch() != epoch);
+    pump(6);
+    double heard = 0.0;
+    REQUIRE(live.engine.driver().liveGraph()->parameterValue(live.engine.slots().at("track:trk_b"), kGain, heard));
+    CHECK(heard == -7'000.0);
+    CHECK(passesSince(f, before).empty());  // still the one pass
+    (void)live.engine.endGesture("trk_b", kGain, "tester", "t");
+    pump(6);
+    const auto passes = passesSince(f, before);
+    REQUIRE(passes.size() == 1);
+    for (const model::AutomationPoint& point : passPoints(*passes[0])) {
+        CHECK(point.value == -7'000);
+    }
 }

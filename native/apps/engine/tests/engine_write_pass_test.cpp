@@ -3,8 +3,10 @@
 // spoken to over its WebSocket protocol as the app does. Arm Touch, play,
 // gesture.begin, updates, gesture.end, stop: exactly one session.changed
 // carrying the automation.write_pass, one journal entry and one
-// automation.pass_ended; session.undo restores the lane; replaying the journal
-// reproduces the document hash. Waits read frames, replies and events, each
+// automation.pass_ended; session.undo restores the lane, session.redo brings it
+// back; replaying the journal reproduces the document hash with the pass in it.
+// Then the passes that run when their session ends: session.open and the end of
+// stdin commit them, and the reopened bundle has nothing armed. Waits read frames, replies and events, each
 // bounded by a count; nothing sleeps.
 
 #include <catch2/catch_test_macros.hpp>
@@ -120,6 +122,9 @@ public:
         sessionId_ = at(ready, "sessionId").asString();
         REQUIRE(realtime_.start(token));
     }
+
+    // After session.open: the requests that follow name the new session.
+    void useSession(std::string id) { sessionId_ = std::move(id); }
 
     Value ok(const std::string& method, Value params = Value(Object{})) {
         const Value response =
@@ -269,22 +274,142 @@ TEST_CASE("a Touch pass over the protocol commits one write_pass, journaled once
         const Value track = client.ok("session.fetch", Value(Object{{"refs", Value(json::Array{Value("track:trk_a")})}}));
         CHECK(at(at(at(track, "entities").asArray()[0], "entity"), "gainMilliDb").asNumber() == 0);  // static gain
 
+        const std::string withPass = at(client.ok("session.inspect"), "documentHash").asString();
+
         // One undo restores the lane: the pass created it, so it is gone.
         client.ok("session.undo");
         const Value undone = client.ok(
             "session.fetch", Value(Object{{"refs", Value(json::Array{Value("automation_lane:" + std::string(kLaneId))})}}));
         CHECK(at(at(undone, "entities").asArray()[0], "missing").asBool());
+        // The redo brings the pass back, and neither touches the arm state. The
+        // events since: the two revisions, and no second pass_ended.
+        client.ok("session.redo");
+        std::vector<Value> after = events.until("session.changed");
+        for (Value& event : events.until("session.changed")) {
+            after.push_back(std::move(event));
+        }
+        CHECK(ofType(after, "automation.pass_ended").empty());
+        CHECK(ofType(after, "automation.armed").empty());
+        CHECK(at(client.ok("automation.arm_state"), "armed").asArray().size() == 1);
         finalHash = at(client.ok("session.inspect"), "documentHash").asString();
+        CHECK(finalHash == withPass);
+
+        // An applied plan: a write_pass step previews and applies and leaves the
+        // arm state; one that removes the track disarms it.
+        const auto applyPlan = [&](const std::string& step) {
+            const Value plan =
+                client.ok("plan.submit", Value(Object{{"steps", Value(json::Array{json::parse(step)})}}));
+            const Value named(Object{{"plan", at(plan, "hash")}});
+            const Value preview = client.ok("plan.preview", named);
+            CHECK_FALSE(at(preview, "entities").asArray().empty());
+            client.ok("plan.approve", named);
+            client.ok("plan.apply", named);
+        };
+        applyPlan(R"({"op":"automation.write_pass","laneId":")" + std::string(kLaneId) +
+                  R"(","target":{"ref":"track:trk_a","param":"gain"},"start":"400000","end":"400100",)"
+                  R"("points":[{"position":"400000","value":-2000}],"mode":"write"})");
+        CHECK(at(client.ok("automation.arm_state"), "armed").asArray().size() == 1);
+        applyPlan(R"({"op":"track.remove","trackId":"trk_a"})");
+        CHECK(at(client.ok("automation.arm_state"), "armed").asArray().empty());
+        client.ok("session.undo");
+        client.ok("session.undo");
+        CHECK(at(client.ok("session.inspect"), "documentHash").asString() == withPass);
+        CHECK(at(client.ok("automation.arm_state"), "armed").asArray().empty());  // undo re-arms nothing
     }
     child.closeStdin();
     CHECK(child.wait() == 0);
 
     const std::string journal = io::readFile(bundle / "journal.ndjson");
-    CHECK(countOccurrences(journal, R"("op":"automation.write_pass")") == 1);
+    CHECK(countOccurrences(journal, R"("mode":"touch")") == 1);  // the plan's step is a "write"
     // The journal alone reproduces the document hash.
     std::error_code ec;
     fs::remove(bundle / "session.json", ec);
     const session::Session replayed = session::Session::open(bundle);
     CHECK(hash::formatHash(replayed.history().head().envelope.documentHash) == finalHash);
     CHECK(hash::formatHash(replayed.history().head().document.documentHash()) == finalHash);
+}
+
+namespace {
+
+// Arms Write, rolls and moves the fader to -6 dB; the pass is still running.
+void startWritePass(Client& client) {
+    client.ok("automation.arm",
+              Value(Object{{"targets", Value(json::Array{gainTarget()})}, {"mode", Value("write")}}));
+    client.ok("transport.play");
+    client.waitAdvancing();
+    client.ok("gesture.begin", onTarget());
+    client.ok("gesture.update", onTarget(-6'000.0));
+    client.waitAdvancing();
+}
+
+// The closed bundle's head is the one pass, and the journal alone reproduces it.
+void checkPassAtHead(const fs::path& bundle) {
+    std::string head;
+    {
+        const session::Session s = session::Session::open(bundle);
+        const command::Revision& revision = s.history().head();
+        REQUIRE(revision.commands.size() == 1);
+        CHECK(revision.commands[0].op() == "automation.write_pass");
+        CHECK(revision.envelope.actor == "siann-engine");  // who armed it
+        head = hash::formatHash(revision.document.documentHash());
+    }
+    CHECK(countOccurrences(io::readFile(bundle / "journal.ndjson"), R"("op":"automation.write_pass")") == 1);
+    std::error_code ec;
+    fs::remove(bundle / "session.json", ec);
+    const session::Session replayed = session::Session::open(bundle);
+    CHECK(hash::formatHash(replayed.history().head().document.documentHash()) == head);
+}
+
+}  // namespace
+
+TEST_CASE("session.open commits the running pass into the bundle it leaves, and the bundle opened has nothing armed",
+          "[engine][launch][automation]") {
+    ix::initNetSystem();
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    const fs::path second = dir.path() / "Other.siann";
+    writeBundle(bundle, dir.path());
+    writeBundle(second, dir.path());
+    PipedProcess child(SIANN_ENGINE_EXE, {"--session", utf8(bundle), "--port", "0", "--device", "fake"});
+    const Value ready = readyLine(child);
+    {
+        Client client(ready);
+        Events events(ready);
+        startWritePass(client);
+        const Value opened = client.ok("session.open", Value(Object{{"path", Value(utf8(second))}}));
+        client.useSession(at(opened, "sessionId").asString());
+        // The real host: the same track is there, and not armed.
+        CHECK(at(client.ok("automation.arm_state"), "armed").asArray().empty());
+        // Up to the disarm: the arm, then the open's; no pass is announced.
+        std::vector<Value> seen = events.until("automation.armed");
+        for (Value& event : events.until("automation.armed")) {
+            seen.push_back(std::move(event));
+        }
+        CHECK(at(seen.back(), "armed").asArray().empty());
+        CHECK(ofType(seen, "automation.pass_ended").empty());
+        CHECK(ofType(seen, "session.changed").empty());
+        // And back: the first bundle's arm state did not survive either.
+        const Value again = client.ok("session.open", Value(Object{{"path", Value(utf8(bundle))}}));
+        client.useSession(at(again, "sessionId").asString());
+        CHECK(at(client.ok("automation.arm_state"), "armed").asArray().empty());
+    }
+    child.closeStdin();
+    CHECK(child.wait() == 0);
+    checkPassAtHead(bundle);
+}
+
+TEST_CASE("the end of stdin commits the running pass", "[engine][launch][automation]") {
+    ix::initNetSystem();
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    writeBundle(bundle, dir.path());
+    PipedProcess child(SIANN_ENGINE_EXE, {"--session", utf8(bundle), "--port", "0", "--device", "fake"});
+    const Value ready = readyLine(child);
+    {
+        Client client(ready);
+        startWritePass(client);
+        child.closeStdin();
+        CHECK(child.wait() == 0);
+    }
+    checkPassAtHead(bundle);
 }
