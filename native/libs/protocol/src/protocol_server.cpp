@@ -2042,6 +2042,8 @@ struct ProtocolServer::Impl {
                                       {"clipFades", Value(true)},
                                       // Protocol v0 item 36 (m6a-engine-clip-mute).
                                       {"clipMute", Value(true)},
+                                      // Protocol v0 item 38 (m6b-clip-lane).
+                                      {"clipLanes", Value(true)},
                                       {"markers", Value(true)},
                                       {"automationLanes", Value(true)},  // m6a-lanes
                                       // m6a-write-passes: automation.arm, automation.arm_state.

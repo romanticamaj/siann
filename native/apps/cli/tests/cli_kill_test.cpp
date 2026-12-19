@@ -36,12 +36,15 @@ TEST_CASE("A recording siann-cli killed mid-take leaves a pending take that reco
         // The child says when it is ready: the take start is marked and at
         // least one checkpoint is durable. The deadline only guards against a
         // hung child; it is not the synchronization.
-        ready = waitForReady(
+        const ReadyWait waited = waitForReady(
             u8path(readyFile), [&] { return child.running(); },
             [](const ReadyState& s) { return s.startPosition.has_value() && s.durableFrames > 0; },
             std::chrono::seconds(120));
+        if (!waited.state) {
+            FAIL(waited.failure);
+        }
         REQUIRE(child.running());
-        REQUIRE(ready);
+        ready = waited.state;
         child.kill();
     }
     CHECK(ready->takeId == takeId);
@@ -99,4 +102,24 @@ TEST_CASE("A recording siann-cli killed mid-take leaves a pending take that reco
     REQUIRE(content.readable);
     CHECK(content.frames == clip->length);
     CHECK(content.mismatchAt == -1);
+}
+
+// m6b-writer-stall: a child that ended on an overflow is named by the wait, not
+// left for the test to find at REQUIRE(child.running()).
+TEST_CASE("The kill tests' wait names an overflow that ended the recording", "[cli][record][recovery][overflow]") {
+    TempDir dir;
+    const std::string bundle = dir.str("Song.siann");
+    createDemoBundle(dir, bundle);
+    const std::string readyFile = dir.str("ready.json");
+    ChildProcess child(SIANN_CLI_EXE,
+                       {"record", bundle, "--track", "t1", "--device", "fake", "--fake-input", "counter", "--buffer",
+                        "256", "--ring-frames", "256", "--fake-speed", "64", "--seconds", "600", "--ready-file",
+                        readyFile});
+    const ReadyWait waited = waitForReady(
+        u8path(readyFile), [&] { return child.running(); }, [](const ReadyState&) { return false; },
+        std::chrono::seconds(120));
+    INFO(waited.failure);
+    CHECK_FALSE(waited.state);
+    CHECK(waited.failure.find("overflow: overflows ") != std::string::npos);
+    CHECK(child.wait() == 0);
 }

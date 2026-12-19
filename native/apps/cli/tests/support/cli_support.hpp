@@ -121,12 +121,13 @@ struct ReadyState {
     std::string takeId;
     std::optional<std::int64_t> startPosition;
     std::int64_t durableFrames = 0;
+    std::uint64_t overflows = 0;
 };
 
 // Reads the ready file while the recording child may be replacing it.
 // nullopt when it does not exist yet, cannot be opened right now or is not a
 // complete ready object; the caller asks again. On Windows it is opened with
-// FILE_SHARE_DELETE, so the child's atomic replace never fails because of it.
+// FILE_SHARE_DELETE, so the child's io::replaceFile never fails because of it.
 inline std::optional<ReadyState> readReadyFile(const std::filesystem::path& file) {
     std::string bytes;
 #if defined(_WIN32)
@@ -162,17 +163,26 @@ inline std::optional<ReadyState> readReadyFile(const std::filesystem::path& file
             state.startPosition = std::stoll(start->asString());
         }
         state.durableFrames = std::stoll(durable->asString());
+        if (const json::Value* overflows = v.find("overflows")) {
+            state.overflows = std::stoull(overflows->asString());
+        }
         return state;
     } catch (const std::exception&) {
         return std::nullopt;
     }
 }
 
+// What waitForReady saw: the state that satisfied `done`, or why there is none.
+struct ReadyWait {
+    std::optional<ReadyState> state;
+    std::string failure;
+};
+
 // Polls the ready file until `done` holds for its state, the child stops
 // running, or `guard` passes (a hung child). The ready file is the
-// synchronization; the guard is not. Returns the last state that satisfied
-// `done`, or nullopt.
-inline std::optional<ReadyState> waitForReady(const std::filesystem::path& file,
+// synchronization; the guard is not. A child that ended first is asked why: its
+// last ready file names an overflow.
+inline ReadyWait waitForReady(const std::filesystem::path& file,
                                               const std::function<bool()>& childRunning,
                                               const std::function<bool(const ReadyState&)>& done,
                                               std::chrono::seconds guard) {
@@ -180,11 +190,20 @@ inline std::optional<ReadyState> waitForReady(const std::filesystem::path& file,
     while (childRunning() && std::chrono::steady_clock::now() < deadline) {
         const std::optional<ReadyState> state = readReadyFile(file);
         if (state && done(*state)) {
-            return state;
+            return {state, {}};
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));  // poll interval
     }
-    return std::nullopt;
+    if (childRunning()) {
+        return {std::nullopt, "the recording was not ready within " + std::to_string(guard.count()) + " s"};
+    }
+    const std::optional<ReadyState> last = readReadyFile(file);
+    if (last && last->overflows > 0) {
+        return {std::nullopt, "the recording ended on an overflow: overflows " + std::to_string(last->overflows) +
+                                  ", durableFrames " + std::to_string(last->durableFrames)};
+    }
+    return {std::nullopt, last ? "the recording ended before it was ready, with no overflow"
+                               : "the recording ended without a ready file"};
 }
 
 // The committed media file of a recorded take (clip "clp_<takeId>"), from a

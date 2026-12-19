@@ -1644,3 +1644,90 @@ TEST_CASE("A v1 to v5 document may carry a muted clip; mute adds no format", "[m
         CHECK(doc.toJson().find("schemaVersion")->asString() == "siann.session_document.v5");
     }
 }
+
+// ---- m6b-clip-lane: the optional take lane on a clip ------------------------
+
+namespace {
+
+// The pre-mute document's clip with "lane": 2, and that document, hashed by the
+// Node bridge's src/hash (sha256Jcs and documentHash).
+constexpr const char* kLaneClipHash = "sha256:5746c20be8bc0ba1163aba8051aaa5702d57675dd902a03d3a875ab564aac78e";
+constexpr const char* kLaneDocumentHash = "sha256:f44bfd0d71192bfdf405f3d8652c4baab167d84d177d9eb0a60b05d008c1dc7e";
+
+}  // namespace
+
+TEST_CASE("A clip on lane 0 writes no lane and keeps its literal hash", "[model][lane]") {
+    const Document doc = Document::fromJson(siann::json::parse(kPreMuteDocument));
+    const Clip* c = doc.clip("clp_old");
+    REQUIRE(c != nullptr);
+    CHECK(c->lane == 0);
+    CHECK(siann::model::toJson(*c).find("lane") == nullptr);
+    CHECK(formatHash(doc.entityHash(kPreMuteClipRef)) == kPreMuteClipHash);
+    CHECK(formatHash(doc.documentHash()) == kPreMuteDocumentHash);
+
+    // On lane 2 the clip writes a JSON number and hashes as Node says.
+    Clip taken = *c;
+    taken.lane = 2;
+    const Value json = siann::model::toJson(taken);
+    REQUIRE(json.find("lane") != nullptr);
+    CHECK(json.find("lane")->asNumber() == 2.0);
+    const Document on = doc.withClip(taken);
+    CHECK(formatHash(on.entityHash(kPreMuteClipRef)) == kLaneClipHash);
+    CHECK(formatHash(on.documentHash()) == kLaneDocumentHash);
+    CHECK(Document::fromJson(on.toJson()).documentHash() == on.documentHash());
+
+    // The last lane, and back to lane 0.
+    taken.lane = siann::model::kMaxClipLane;
+    CHECK(siann::model::toJson(taken).find("lane")->asNumber() == 255.0);
+    CHECK(Document::fromJson(doc.withClip(taken).toJson()).clip("clp_old")->lane == 255);
+    taken.lane = 0;
+    CHECK(formatHash(on.withClip(taken).documentHash()) == kPreMuteDocumentHash);
+}
+
+TEST_CASE("The lane fixture round-trips with the Node bridge's hashes", "[model][fixtures][lane]") {
+    const Value fixture = readFixture("model/session-document-v5-clip-lane.json");
+    const Value& original = *fixture.find("document");
+    const Document doc = Document::fromJson(original);
+    CHECK(doc.validate().empty());
+    for (const Value& leaf : fixture.find("entityHashes")->asArray()) {
+        const std::string& type = leaf.find("type")->asString();
+        const std::string& id = leaf.find("id")->asString();
+        INFO(type << ":" << id);
+        const EntityType entityType = type == "automation_lane" ? EntityType::automation_lane : v4LeafType(type);
+        CHECK(formatHash(doc.entityHash(EntityRef{entityType, id})) == leaf.find("entityHash")->asString());
+    }
+    CHECK(formatHash(doc.documentHash()) == fixture.find("documentHash")->asString());
+    CHECK(siann::jcs::canonicalize(doc.toJson()) == writtenAsCurrent(original));
+    CHECK(Document::fromJson(doc.toJson()).documentHash() == doc.documentHash());
+    REQUIRE(doc.clip("clp_1") != nullptr);
+    CHECK(doc.clip("clp_1")->lane == 2);
+    CHECK(doc.clip("clp_2")->lane == 0);
+
+    // clp_1 on lane 0 gives the automation lanes fixture's document hash.
+    const Value v5 = readFixture("model/session-document-v5-lanes.json");
+    Clip bare = *doc.clip("clp_1");
+    bare.lane = 0;
+    CHECK(formatHash(doc.withClip(bare).documentHash()) == v5.find("documentHash")->asString());
+}
+
+TEST_CASE("A stored lane of 0, out of range or not an integer is rejected when the clip is read", "[model][lane]") {
+    CHECK(errorCode(preMuteWith(R"(,"lane":1)")) == "no error");
+    CHECK(errorCode(preMuteWith(R"(,"lane":255)")) == "no error");
+    // Lane 0 is written as no field, so "lane": 0 present is not canonical.
+    for (const char* lane : {"0", "-1", "256", "1.5", R"("1")", "true", "null", "{}"}) {
+        INFO(lane);
+        CHECK(errorCode(preMuteWith(std::string(R"(,"lane":)") + lane)) == "invalid_field");
+    }
+}
+
+TEST_CASE("A v1 to v5 document may carry a lane; take lanes add no format", "[model][lane]") {
+    for (const char* version : {"siann.session_document.v1", "siann.session_document.v2", "siann.session_document.v3",
+                                "siann.session_document.v4", "siann.session_document.v5"}) {
+        INFO(version);
+        const Document doc = Document::fromJson(preMuteWith(R"(,"lane":2)", version));
+        REQUIRE(doc.clip("clp_old") != nullptr);
+        CHECK(doc.clip("clp_old")->lane == 2);
+        CHECK(formatHash(doc.documentHash()) == kLaneDocumentHash);
+        CHECK(doc.toJson().find("schemaVersion")->asString() == "siann.session_document.v5");
+    }
+}

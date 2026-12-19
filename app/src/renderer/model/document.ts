@@ -98,6 +98,8 @@ export interface ClipEntity {
   readonly fadeOut?: ClipFade;
   // m6a-engine-clip-mute: present (true) only while the clip is muted.
   readonly muted?: true;
+  // m6b-clip-lane: the take lane, 1 to 255; absent on lane 0.
+  readonly lane?: number;
 }
 
 // One side of a clip's fades: length in media frames as a decimal string.

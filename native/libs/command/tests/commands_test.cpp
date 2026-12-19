@@ -401,7 +401,7 @@ TEST_CASE("The command catalog is listed", "[command]") {
                        "automation.add_lane", "automation.remove_lane", "automation.set_points",
                        "automation.set_read", "automation.write_pass", "bus.add", "bus.remove", "bus.rename", "bus.set_gain", "bus.set_mute", "bus.set_output",
                        "bus.set_pan", "bus.set_solo",
-                       "clip.move", "clip.place", "clip.remove", "clip.set_fade", "clip.set_gain", "clip.set_mute",
+                       "clip.move", "clip.place", "clip.remove", "clip.set_fade", "clip.set_gain", "clip.set_lane", "clip.set_mute",
                        "clip.trim", "marker.add", "marker.move", "marker.remove", "marker.rename", "master.set_gain", "media.add",
                        "media.remove", "media.rename", "plugin.insert", "plugin.remove", "plugin.set_bypass",
                        "send.add", "send.remove", "send.set_enabled", "send.set_level", "send.set_pre", "session.rename",
@@ -1427,4 +1427,91 @@ TEST_CASE("clip.set_mute refuses an unknown clip, a missing or non-boolean muted
 TEST_CASE("commandNames lists clip.set_mute", "[command][mute]") {
     const auto names = commandNames();
     CHECK(std::find(names.begin(), names.end(), "clip.set_mute") != names.end());
+}
+
+// ---- m6b-clip-lane: clip.set_lane and clip.place's lane ---------------------
+
+namespace {
+
+std::string setLane(const std::string& clipId, const std::string& lane) {
+    return R"({"op":"clip.set_lane","clipId":")" + clipId + R"(","lane":)" + lane + "}";
+}
+
+// clip.place of clp_2 with `tail` after its fields.
+std::string placeWith(const std::string& tail) {
+    return R"({"op":"clip.place","clipId":"clp_2","trackId":"trk_1","mediaId":"med_1",)"
+           R"("position":{"domain":"audio","value":"0"},"sourceStart":"0","length":"24000")" +
+           tail + "}";
+}
+
+}  // namespace
+
+TEST_CASE("clip.set_lane sets the lane and declares exactly clip:<id>", "[command][lane]") {
+    const Document doc = faded();
+    const auto plainHash = doc.entityHash(kClip1);
+    CHECK(doc.clip("clp_1")->lane == 0);
+
+    const auto taken = prepare(doc, cmd(setLane("clp_1", "2")));
+    CHECK(taken.effects == DeclaredEffects{kClip1});
+    CHECK(taken.result.clip("clp_1")->lane == 2);
+    CHECK(taken.result.entityHash(kClip1) != plainHash);
+    const auto changes = siann::model::diff(doc, taken.result);
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0].entity == kClip1);
+    CHECK(prepare(doc, cmd(setLane("clp_1", "255"))).result.clip("clp_1")->lane == 255);
+
+    // Lane 0 returns the pre-lane JSON and hashes.
+    const auto back = prepare(taken.result, cmd(setLane("clp_1", "0")));
+    CHECK(back.effects == DeclaredEffects{kClip1});
+    CHECK(siann::model::toJson(*back.result.clip("clp_1")).find("lane") == nullptr);
+    CHECK(back.result.entityHash(kClip1) == plainHash);
+    CHECK(back.result.documentHash() == doc.documentHash());
+
+    // Setting the lane it already has changes nothing and still declares the clip.
+    const auto again = prepare(taken.result, cmd(setLane("clp_1", "2")));
+    CHECK(again.effects == DeclaredEffects{kClip1});
+    CHECK(again.result.documentHash() == taken.result.documentHash());
+}
+
+TEST_CASE("clip.place takes an optional lane", "[command][lane]") {
+    const Document doc = faded();
+    const EntityRef clip2 = ref(EntityType::clip, "clp_2");
+    const auto plain = prepare(doc, cmd(placeWith("")));
+    CHECK(plain.result.clip("clp_2")->lane == 0);
+    const auto zero = prepare(doc, cmd(placeWith(R"(,"lane":0)")));
+    CHECK(zero.result.entityHash(clip2) == plain.result.entityHash(clip2));
+    const auto third = prepare(doc, cmd(placeWith(R"(,"lane":3)")));
+    CHECK(third.effects == DeclaredEffects{clip2});
+    CHECK(third.result.clip("clp_2")->lane == 3);
+    // The same document as a place and a set_lane.
+    CHECK(third.result.documentHash() ==
+          prepare(plain.result, cmd(setLane("clp_2", "3"))).result.documentHash());
+}
+
+TEST_CASE("clip.set_lane and clip.place refuse a lane that is not an integer from 0 to 255", "[command][lane]") {
+    const Document doc = faded();
+    for (const char* lane : {"256", "-1", "1.5", R"("1")", "true", "null"}) {
+        INFO(lane);
+        CHECK(errorCode(doc, setLane("clp_1", lane)) == "invalid_params");
+        CHECK(errorCode(doc, placeWith(std::string(R"(,"lane":)") + lane)) == "invalid_params");
+    }
+    CHECK(errorCode(doc, setLane("clp_9", "1")) == "not_found");
+    CHECK(errorCode(doc, R"({"op":"clip.set_lane","clipId":"clp_1"})") == "invalid_params");
+    CHECK(errorCode(doc, R"({"op":"clip.set_lane","lane":1})") == "invalid_params");
+    CHECK(errorCode(doc, R"({"op":"clip.set_lane","clipId":"clp_1","lane":1,"extra":1})") == "invalid_params");
+}
+
+TEST_CASE("Every other clip command keeps the lane", "[command][lane]") {
+    Document doc = prepare(faded(), cmd(setLane("clp_1", "7"))).result;
+    doc = prepare(doc, cmd(R"({"op":"track.add","trackId":"trk_2","name":"B","channels":2})")).result;
+    for (const std::string& json :
+         {std::string(R"({"op":"clip.move","clipId":"clp_1","position":{"domain":"audio","value":"9"}})"),
+          std::string(R"({"op":"clip.move","clipId":"clp_1","trackId":"trk_2","position":{"domain":"audio","value":"9"}})"),
+          trim(10, 1'000), std::string(R"({"op":"clip.set_gain","clipId":"clp_1","gainMilliDb":-600})"),
+          setFade(R"(,"fadeIn":{"length":"480","curve":"linear"})"), setMute("clp_1", "true")}) {
+        INFO(json);
+        const auto edited = prepare(doc, cmd(json)).result;
+        CHECK(edited.documentHash() != doc.documentHash());
+        CHECK(edited.clip("clp_1")->lane == 7);
+    }
 }

@@ -1806,6 +1806,23 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   m6b-writer-stall): the writer keeps draining the ring while a flush is in progress,
   and `durableFrames` counts only frames a completed flush covers. The ring holds at
   least 5 s at the session rate.
+- The writer side of a take (built by m6b-writer-stall) is two threads. The writer
+  thread drains the ring, appends, and each `checkpointInterval` (500 ms, read from
+  the clock in `Recorder::Options`) rewrites the header and hands the file to the
+  operating system; it reports the take's start (`onStart`). The flush thread then
+  waits for stable storage, moves `durableFrames` to the frames the header named when
+  that flush was asked for, and reports them (`onCheckpoint`). One flush runs at a
+  time: while one is late the header is still rewritten, and the next flush is asked
+  for once it is done. A flush that fails ends the take as `disk`, as a failed write
+  does. `stop()` writes the rest, waits for the flush in progress, then makes the
+  whole file durable. On Windows the flush uses a file object of its own (a second
+  open of the take, which therefore shares writing): a duplicated handle shares the
+  writer's file object, whose operations Windows runs one at a time, so the writer
+  would wait for the flush.
+- The ring of a take is `5 * sessionRate` frames rounded up to a power of two:
+  262,144 at 44.1 and 48 kHz, 524,288 at 96 kHz, 1,048,576 at 192 kHz. The playback
+  engine sizes the capture bank with it unless `Recorder::Options::ringFrames` is
+  set; 16 stereo slots preallocate 32 MiB at 48 kHz and 128 MiB at 192 kHz.
 - Punch, pre-roll and count-in (M5b, m5b-engine-punch-count-in):
   (a) punch `{in, out}`, pre-roll `{enabled, bars}` and count-in `{enabled, bars}`
   are engine state; the punch range is the document's locators and nothing else;
@@ -1899,7 +1916,7 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
 - A take can be capped at a number of frames (`Recorder::Options::maxFrames`):
   the audio thread stops capturing after exactly that many frames, mid-block if
   needed, without allocating. After each checkpoint has been flushed, the
-  writer thread reports the frames now durable in the WAV header
+  flush thread reports the frames now durable in the WAV header
   (`onCheckpoint(durableFrames)`), so the owner can publish how much of the take
   a crash would keep; the final checkpoint at stop is reported too.
 - A take can also be given a capture window [from, until) in stamp positions when
@@ -2021,16 +2038,20 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
   `--seconds` it runs until SIGINT / Ctrl+C. Then it stops and commits the take as
   one revision. A recorder overflow ends the take early (see Recording): the run
   stops, `overflows` is reported, and the take, shorter than `--seconds`, is still
-  committed. With `--fake-speed N` the recorder ring holds N times its default, so the writer keeps
-  the wall-time headroom it has at real time. M6b (m6b-writer-stall) adds
-  `--ring-frames N` (tests only, with `--device fake`), which sets the recorder ring,
-  and `ringFrames` in the result.
+  committed. With `--fake-speed N` the recorder ring holds N times its default (5 s at
+  the session rate), at most 16 times, so the writer keeps the wall-time headroom it
+  has at real time. `--ring-frames N` (m6b-writer-stall; tests only, at most 2^26, a
+  usage error without `--device fake`) sets the ring instead, not scaled by the
+  speed. The result's `ringFrames` (a decimal string) is the ring's capacity, the
+  frames asked for rounded up to a power of two.
   `--ready-file P` is a readiness signal for tests and supervisors: P is replaced
-  atomically with `{takeId, startPosition, durableFrames}` (M6b, m6b-writer-stall:
-  without a flush to stable storage, and with `overflows`) (decimal strings;
-  `startPosition` null until known) when the take start is marked and after every
-  checkpoint, from the recorder's writer thread; after the final checkpoint
-  `durableFrames` equals the take's `frames`. A failed write is retried at the next
+  atomically with `{takeId, startPosition, durableFrames, overflows}` (decimal
+  strings; `startPosition` null until known) when the take start is marked (from the
+  recorder's writer thread) and after every checkpoint (from its flush thread);
+  after the final checkpoint `durableFrames` equals the take's `frames`, and
+  `overflows` above 0 says the take ended on an overflow. The file is not flushed to
+  stable storage (`io::replaceFile`), so writing it cannot hold the recorder up, and
+  a reader may hold it open meanwhile. A failed write is retried at the next
   checkpoint and never stops the recording.
 - `info` lists pending takes; `recover <bundle> <takeId>` commits a pending take
   (the same operation as the commit after recording).
@@ -2406,6 +2427,29 @@ Rules:
   source; the left piece of a split keeps its own flag. Owned by this feature
   (`app/src/renderer/timeline/edit-commands.ts`, unit test `edit-commands`);
   drawing a muted clip and the mute tool are m6a-ui-tools'.
+- M6b take lanes (m6b-clip-lane; decided by Fable, delegated by the maintainer,
+  2026-12-20): a clip may carry `lane`, an integer from 0 to 255 written as a JSON
+  number and omitted while 0, so a clip on lane 0 keeps its JSON and hash. When the
+  entity is read, `lane: 0`, a number outside 1 to 255, a fraction or a value that
+  is not a number is `invalid_field` (one encoding per state, as `muted: false`).
+  The schema stays `siann.entity.clip.v1` and take lanes add no document format (the
+  version rule below): any document version may carry the field. `clip.place` takes
+  an optional `lane` (0 to 255; absent or 0 is lane 0). Command `clip.set_lane
+  {clipId, lane}`: a missing `lane`, one that is not an integer from 0 to 255, or an
+  extra field is `invalid_params`, an unknown clip `not_found`; it declares exactly
+  `{clip:<id>}` and is one undoable revision, and lane 0 gives the clip its earlier
+  hash back. Setting the lane the clip already has is a revision whose document is
+  unchanged, as for `clip.set_mute`. Every other clip command keeps the lane,
+  `clip.move` to another track included: a lane is a number on the clip, not an
+  entity of the track, so no command creates or removes one, lanes may be sparse and
+  clips on one lane may overlap. A lane changes no sound ("siann-graph and
+  siann-engine", take lanes): overlapping clips are summed whatever their lanes, and
+  the take that is heard is the unmuted clip. The app's compositions that copy or
+  cut a clip (split, duplicate, the Alt-drag copy, paste and repeat, and the range
+  operations) pass the source's lane on `clip.place` when it is not 0, so the right
+  piece of a split and every copy stay on the source's lane. Owned by this feature
+  (`app/src/renderer/timeline/edit-commands.ts` and `range-commands.ts`, unit tests
+  `edit-commands` and `range-commands`); drawing lanes is a UI feature's.
 - M5b `master` (m5b-engine-master, UI redesign E-11; singleton entity; decided by
   the main session under the maintainer's delegation (Fable rule), 2026-11-15):
   `{schema: "siann.entity.master.v1", id: "master", gainMilliDb}`, ref
@@ -2478,7 +2522,7 @@ Rules:
   m5b-engine-buses-sends landed first with v3, so m5b-engine-markers takes v4, and
   neither claims a number without checking origin/main. An optional field of an
   existing entity type that is omitted at its default (the clip fades, a track's
-  notes, a clip's `muted`) does not raise the version: every earlier document
+  notes, a clip's `muted` or `lane`) does not raise the version: every earlier document
   reads as before, and any version may carry the field.
 - M5b `marker` (m5b-engine-markers, UI redesign E-8 / UR-9): a marker is a
   document entity of its own, `{schema: "siann.entity.marker.v1", id, number,
@@ -2663,6 +2707,9 @@ Rules:
   (m6a-write-passes) declares the same single ref, the lane it writes or
   creates; its payload, effect and codes are in "siann-model" (M6a
   `automation.write_pass`).
+- Take lanes (m6b-clip-lane): `clip.set_lane {clipId, lane}` is one revision
+  declaring exactly `{clip:<id>}`, and `clip.place` takes an optional `lane`; the
+  rules and codes are in "siann-model" (M6b take lanes).
 
 Jobs v0 (m3-mcp). The first job is the offline render behind the protocol's
 `render.start` and the MCP `render` tool:
@@ -3170,10 +3217,17 @@ raises no `media_missing`. `FlatClip.muted` carries the flag from `flattenClips`
 `documentEnd` still counts muted clips, so the default render length does not
 change on mute and muted and unmuted renders have the same frame count. The
 stream key therefore changes on mute and unmute: the track's stream is rebuilt
-and the edit goes through the normal duck-and-swap recompile (a clip change is
-never a fader-only change), with no transport stop. Nothing changes in
+and the edit goes through the normal duck-and-swap recompile (a clip change other
+than its lane is never a fader-only change), with no transport stop. Nothing changes in
 `ClipPlayerNode`, `DiskStream` or the audio thread: a muted clip is absent from
 them, so the realtime and offline renders null as before.
+
+Take lanes (m6b-clip-lane): a clip's lane is not sound. It is not in `FlatClip`, so
+neither the clip player nor the track's stream key sees it, and the order in which
+overlapping clips are summed does not depend on it. During playback a revision
+that changes nothing but lanes compiles no graph and sets no parameter
+(`onlyFaderChanges` treats it like a notes edit): no duck, and the output is
+bit-identical to the offline render before and after it.
 
 ### siann-dsp (pure C++)
 
@@ -4280,7 +4334,7 @@ Protocol v0, recording (decided with m5b-engine-record, M5b; the wire details ar
     - `record.changed {recording, armed, takes: [{takeId, trackId, startFrame,
       durableFrames, endedBy?, overflows?}]}` goes to every subscribed connection
       whenever that state changes: arming, a take's first frame, each
-      `durableFrames` advance (the writer's checkpoint, about once a second) and the
+      `durableFrames` advance (the take's checkpoint, every 500 ms) and the
       end, which carries `endedBy` and `overflows`. `startFrame` is where the take
       lands (`startPosition - recordOffset`), null until its first frame; 64-bit
       values are decimal strings. The server compares the port's record state after
@@ -4557,6 +4611,18 @@ the maintainer; m6a-write-passes; the wire details are in
     `automation.write_pass` command is in `commands`. Neither method is an MCP
     tool (`kNotMcp`): arming is session state of the person at the console,
     like a gesture.
+
+Protocol v0, take lanes (decided 2026-12-20 by Fable, delegated by the maintainer;
+m6b-clip-lane; the wire details are in `docs/schemas/protocol-engine-v0.md`):
+
+38. A take lane is document data and needs no method of its own: `clip.set_lane`,
+    and `clip.place` with a `lane`, go through `command.execute`, a plan step or MCP
+    `execute`, so no MCP tool is added (as item 36). `engine.capabilities` adds
+    `features.clipLanes: true` and lists `clip.set_lane` in `commands`;
+    `command.list` lists it. `session.sync`, `session.fetch` and `plan.preview` show
+    the clip with `lane` absent while it is 0 and as a number from 1 to 255
+    otherwise. A `lane` that is not an integer from 0 to 255 answers
+    `invalid_params` with the step index, an unknown clip `not_found`.
 
 ## Plugin editor windows
 

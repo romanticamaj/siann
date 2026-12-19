@@ -10,6 +10,14 @@
 #include "siann/media/audio.hpp"
 
 #if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 #include <io.h>
 #include <share.h>
 #else
@@ -24,8 +32,9 @@ constexpr std::uint32_t kHeaderBytes = 12 + (8 + 16) + (8 + 4) + 8;  // RIFF, fm
 
 std::FILE* openFile(const std::filesystem::path& path, bool truncate) {
 #if defined(_WIN32)
-    // Other processes and threads may read the take while it is recorded.
-    return _wfsopen(path.c_str(), truncate ? L"wb+" : L"rb+", _SH_DENYWR);
+    // Other processes and threads may read the take while it is recorded. A new
+    // one also shares writing, which the writer's own SyncHandle needs.
+    return _wfsopen(path.c_str(), truncate ? L"wb+" : L"rb+", truncate ? _SH_DENYNO : _SH_DENYWR);
 #else
     return std::fopen(path.c_str(), truncate ? "wb+" : "rb+");
 #endif
@@ -39,6 +48,50 @@ void syncFile(std::FILE* file) {
     ::fsync(fileno(file));
 #endif
 }
+
+// The handle sync() flushes the take through, apart from the writer's FILE.
+class SyncHandle {
+public:
+    SyncHandle() = default;
+    SyncHandle(const SyncHandle&) = delete;
+    SyncHandle& operator=(const SyncHandle&) = delete;
+    ~SyncHandle() { close(); }
+
+#if defined(_WIN32)
+    // A second open of the file, not DuplicateHandle: a duplicate shares the file
+    // object, and Windows runs the operations on one file object one at a time.
+    bool open(const std::filesystem::path& path, std::FILE*) {
+        handle_ = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+        return handle_ != INVALID_HANDLE_VALUE;
+    }
+    bool flush() const { return FlushFileBuffers(handle_) != 0; }
+    void close() {
+        if (handle_ != INVALID_HANDLE_VALUE) {
+            CloseHandle(handle_);
+            handle_ = INVALID_HANDLE_VALUE;
+        }
+    }
+
+private:
+    HANDLE handle_ = INVALID_HANDLE_VALUE;
+#else
+    bool open(const std::filesystem::path&, std::FILE* file) {
+        handle_ = ::dup(fileno(file));
+        return handle_ >= 0;
+    }
+    bool flush() const { return ::fsync(handle_) == 0; }
+    void close() {
+        if (handle_ >= 0) {
+            ::close(handle_);
+            handle_ = -1;
+        }
+    }
+
+private:
+    int handle_ = -1;
+#endif
+};
 
 void put16(std::string& out, std::uint16_t v) {
     out.push_back(static_cast<char>(v & 0xFF));
@@ -75,6 +128,7 @@ std::string header(int channels, std::int64_t sampleRate, std::int64_t frames) {
 
 struct WavStreamWriter::Impl {
     std::FILE* file = nullptr;
+    SyncHandle syncHandle;
     int channels = 0;
     std::int64_t sampleRate = 0;
     std::int64_t frames = 0;
@@ -99,8 +153,15 @@ WavStreamWriter::WavStreamWriter(const std::filesystem::path& path, int channels
     }
     impl_->channels = channels;
     impl_->sampleRate = sampleRate;
-    impl_->writeHeader();
-    syncFile(impl_->file);
+    try {
+        if (!impl_->syncHandle.open(path, impl_->file)) {
+            throw MediaError("unsupported_media", "cannot open " + path.string() + " a second time to flush it");
+        }
+        checkpoint();
+    } catch (...) {
+        std::fclose(impl_->file);  // no destructor runs for a constructor that throws
+        throw;
+    }
 }
 
 WavStreamWriter::~WavStreamWriter() {
@@ -134,21 +195,46 @@ void WavStreamWriter::append(const host::AudioBufferView& source, int frames) {
     impl_->frames += frames;
 }
 
+std::int64_t WavStreamWriter::writeHeader() {
+    if (impl_->file == nullptr) {
+        return impl_->frames;
+    }
+    impl_->writeHeader();
+    // ferror also reports a write that failed in an earlier append().
+    if (std::fflush(impl_->file) != 0 || std::ferror(impl_->file) != 0) {
+        throw MediaError("write_failed", "the recording could not be written");
+    }
+    return impl_->frames;
+}
+
+void WavStreamWriter::sync() {
+    if (!impl_->syncHandle.flush()) {
+        throw MediaError("write_failed", "the recording could not be flushed to stable storage");
+    }
+}
+
 void WavStreamWriter::checkpoint() {
     if (impl_->file == nullptr) {
         return;
     }
-    impl_->writeHeader();
-    syncFile(impl_->file);
+    writeHeader();
+    sync();
 }
 
 void WavStreamWriter::close() {
     if (impl_->file == nullptr) {
         return;
     }
+    // Closed whatever the last checkpoint does; its failure is still reported.
+    struct Closer {
+        Impl& impl;
+        ~Closer() {
+            impl.syncHandle.close();
+            std::fclose(impl.file);
+            impl.file = nullptr;
+        }
+    } closer{*impl_};
     checkpoint();
-    std::fclose(impl_->file);
-    impl_->file = nullptr;
 }
 
 std::int64_t WavStreamWriter::frames() const noexcept {

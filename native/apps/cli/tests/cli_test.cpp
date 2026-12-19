@@ -175,6 +175,7 @@ TEST_CASE("The command catalog is listed", "[cli]") {
     // the 14 bus, send and routing commands (m5b-engine-buses-sends), clip.set_fade (m5b-engine-clip-fades),
     // track.set_monitor (m5b-engine-monitoring), track.set_notes (m5b-engine-track-notes),
     // the 4 marker commands (m5b-engine-markers), the 4 automation commands (m6a-lanes),
-    // clip.set_mute (m6a-engine-clip-mute), automation.write_pass (m6a-write-passes)
-    CHECK(r.json.find("commands")->asArray().size() == 50);
+    // clip.set_mute (m6a-engine-clip-mute), automation.write_pass (m6a-write-passes),
+    // clip.set_lane (m6b-clip-lane)
+    CHECK(r.json.find("commands")->asArray().size() == 51);
 }

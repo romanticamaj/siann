@@ -193,6 +193,14 @@ function buildFixture() {
       readSet: [],
       writeSet: [entry('clip', 'clp_1')],
     }],
+    // m6b-clip-lane: a step that moves a clip to a take lane.
+    ['clip_set_lane_step', {
+      schema: 'siann.plan.v1',
+      baseRevision: 'r5',
+      steps: [{ op: 'clip.set_lane', clipId: 'clp_1', lane: 2 }],
+      readSet: [],
+      writeSet: [entry('clip', 'clp_1')],
+    }],
     // m5b-engine-project-media: the media entity's optional name, set by media.add
     // and by media.rename (null removes it).
     ['media_add_with_name', {

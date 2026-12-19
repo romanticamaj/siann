@@ -297,6 +297,57 @@ TEST_CASE("A notes edit during playback does not recompile and sets no parameter
     CHECK(p.engine.underruns() == 0);
 }
 
+// m6b-clip-lane: a take lane is not sound, so a lane edit during playback neither
+// compiles a graph nor changes a sample, also together with a fader edit. A clip
+// edit that is sound still recompiles.
+TEST_CASE("A lane edit during playback does not recompile and changes no sample", "[playback][live][lane]") {
+    Fixture f;
+    f.exec(place("clp_a2", "trk_a", "med_st", 1'000, 7'000, 40'000));  // overlaps clp_a
+    Live p(f.session);
+    p.pump(10);
+    const std::size_t compiles = p.engine.compileCount();
+    const std::uint64_t epoch = p.engine.driver().liveEpoch();
+    const realtime::DiskStream* streamA = p.engine.streamFor("trk_a");
+    const Document original = f.doc();
+
+    f.session.commit({cmd(R"({"op":"clip.set_lane","clipId":"clp_a","lane":1})"),
+                      cmd(R"({"op":"clip.set_lane","clipId":"clp_a2","lane":2})")},
+                     "test", "t");
+    p.engine.update(f.doc());
+    p.pump(10);
+    f.exec(R"({"op":"clip.set_lane","clipId":"clp_a","lane":0})");
+    p.engine.update(f.doc());
+    p.pump(10);
+
+    CHECK(f.doc().documentHash() != original.documentHash());
+    CHECK(p.engine.compileCount() == compiles);
+    CHECK(p.engine.driver().liveEpoch() == epoch);
+    CHECK(p.engine.streamFor("trk_a") == streamA);
+    CHECK(p.inFlightBefore == std::vector<bool>(p.inFlightBefore.size(), false));
+    // After the start's rise (block 0) the output is the offline render of the
+    // document, before and after the edits alike.
+    const auto reference = offline(original, f.bundle(), framesOf(p));
+    CHECK(offline(f.doc(), f.bundle(), framesOf(p)) == reference);
+    CHECK(matches(p, reference, 1, p.blockCount()));
+    CHECK(p.engine.underruns() == 0);
+
+    // A lane with a track fader in one revision is a fader edit only.
+    f.session.commit({cmd(R"({"op":"clip.set_lane","clipId":"clp_a2","lane":4})"),
+                      cmd(R"({"op":"track.set_gain","trackId":"trk_a","gainMilliDb":-3000})")},
+                     "test", "t");
+    p.engine.update(f.doc());
+    p.pump(10);
+    CHECK(p.engine.compileCount() == compiles);
+
+    // A lane with a gain of the same clip is a clip edit that is heard.
+    f.session.commit({cmd(R"({"op":"clip.set_lane","clipId":"clp_a","lane":3})"),
+                      cmd(R"({"op":"clip.set_gain","clipId":"clp_a","gainMilliDb":-6000})")},
+                     "test", "t");
+    p.engine.update(f.doc());
+    p.pump(10);
+    CHECK(p.engine.compileCount() == compiles + 1);
+}
+
 // m5b-engine-clip-fades: the fades are part of the stream key, so a fade-only
 // edit replaces the track's stream and the heard sound follows the new fade.
 TEST_CASE("A fade-only edit replaces the track's stream and the output follows the fade", "[playback][live][fades]") {

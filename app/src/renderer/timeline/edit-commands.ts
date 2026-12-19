@@ -15,6 +15,8 @@
 //   the right piece of a split and every copy of a muted clip get
 //   clip.set_mute {muted: true} after any clip.set_fade; the left piece keeps
 //   its own flag, and a clip that is not muted gets nothing;
+// - take lanes (m6b-clip-lane): clip.place carries the source's lane when it is
+//   not 0, for the right piece of a split and every copy;
 // - a selection move: clip.move per clip, trackId only where the lane changed;
 // - the clip volume control: clip.set_gain;
 // - M, S and Shift+Delete: track.set_mute, track.set_solo, track.remove per
@@ -73,14 +75,19 @@ function audio(value: bigint): { domain: 'audio'; value: string } {
 }
 
 // What a placed copy takes of a clip (a clip entity or a clipboard item).
-type ClipContent = Pick<ClipEntity, 'mediaId' | 'sourceStart' | 'length' | 'gainMilliDb' | 'fadeIn' | 'fadeOut' | 'muted'>;
+type ClipContent = Pick<ClipEntity, 'mediaId' | 'sourceStart' | 'length' | 'gainMilliDb' | 'fadeIn' | 'fadeOut' | 'muted' | 'lane'>;
 
 // The clip.set_mute a copy or a split piece of a muted clip needs, or none.
 function carryMute(clip: Pick<ClipEntity, 'muted'>, clipId: string): Command[] {
   return clip.muted ? [{ op: 'clip.set_mute', clipId, muted: true }] : [];
 }
 
-// A copy of the clip under a new id, with its fades and its mute.
+// clip.place's lane for a copy or a piece of the clip: nothing on lane 0.
+export function carryLane(clip: Pick<ClipEntity, 'lane'>): { lane?: number } {
+  return clip.lane ? { lane: clip.lane } : {};
+}
+
+// A copy of the clip under a new id, with its fades, its mute and its take lane.
 function placeCopy(clip: ClipContent, clipId: string, trackId: string, position: bigint): Command[] {
   const place: Command = {
     op: 'clip.place',
@@ -91,6 +98,7 @@ function placeCopy(clip: ClipContent, clipId: string, trackId: string, position:
     sourceStart: clip.sourceStart,
     length: clip.length,
     gainMilliDb: clip.gainMilliDb,
+    ...carryLane(clip),
   };
   if (!clip.fadeIn && !clip.fadeOut) return [place, ...carryMute(clip, clipId)];
   const fade: Command = { op: 'clip.set_fade', clipId };
@@ -124,6 +132,7 @@ function splitOne(clip: ClipEntity, frame: bigint, clipId: () => string): Comman
       sourceStart: (BigInt(clip.sourceStart) + left).toString(),
       length: right.toString(),
       gainMilliDb: clip.gainMilliDb,
+      ...carryLane(clip),
     },
     ...(out
       ? [{ op: 'clip.set_fade', clipId: rightId, fadeOut: { length: (outLength < right ? outLength : right).toString(), curve: out.curve } }]
@@ -512,6 +521,7 @@ export function copyClips(snapshot: Snapshot, clipIds: readonly string[]): Clipb
       ...(clip.fadeIn ? { fadeIn: { ...clip.fadeIn } } : {}),
       ...(clip.fadeOut ? { fadeOut: { ...clip.fadeOut } } : {}),
       ...(clip.muted ? { muted: true as const } : {}),
+      ...carryLane(clip),
       offset: BigInt(clip.position.value) - range.start,
     }),
   );

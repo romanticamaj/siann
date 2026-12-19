@@ -61,11 +61,11 @@ function ids() {
   return () => `clp_new${(n += 1)}`;
 }
 
-// Each clip as "track@position src+length", sorted; fades and mute after.
+// Each clip as "track@position src+length", sorted; fades, mute and take lane after.
 function layout(clips: Map<string, ClipEntity>): string[] {
   return [...clips.values()]
     .map((c) => {
-      const fades = `${c.fadeIn ? ` in${c.fadeIn.length}` : ''}${c.fadeOut ? ` out${c.fadeOut.length}` : ''}${c.muted ? ' muted' : ''}`;
+      const fades = `${c.fadeIn ? ` in${c.fadeIn.length}` : ''}${c.fadeOut ? ` out${c.fadeOut.length}` : ''}${c.muted ? ' muted' : ''}${c.lane === undefined ? '' : ` lane${c.lane}`}`;
       return `${c.trackId}@${c.position.domain === 'audio' ? '' : 'music:'}${c.position.value} ${c.sourceStart}+${c.length}${fades}`;
     })
     .sort();
@@ -134,6 +134,14 @@ describe('splitRangeCommand', () => {
     const result = after(muted, splitRangeCommand(muted, RANGE, ids()));
     for (const piece of ['trk_both@24000 0+24000 muted', 'trk_both@48000 24000+48000 muted', 'trk_both@96000 72000+24000 muted']) assert.ok(result.includes(piece), piece);
     assert.ok(!ops(splitRangeCommand(session(), RANGE, ids())).includes('clip.set_mute'));
+  });
+
+  // m6b-clip-lane
+  test('a clip\'s new pieces stay on its take lane; a lane 0 clip\'s get no lane', () => {
+    const taken = session({ c_both: { lane: 4 } });
+    const result = after(taken, splitRangeCommand(taken, RANGE, ids()));
+    for (const piece of ['trk_both@24000 0+24000 lane4', 'trk_both@48000 24000+48000 lane4', 'trk_both@96000 72000+24000 lane4']) assert.ok(result.includes(piece), piece);
+    assert.ok(splitRangeCommand(session(), RANGE, ids())!.commands.every((c) => !('lane' in c)));
   });
 
   test('nothing crosses an edge: null', () => {
@@ -223,6 +231,14 @@ describe('cutTimeCommand', () => {
     assert.deepEqual([inside.fadeIn, inside.fadeOut, inside.muted], [lin('1000'), lin('2000'), true]);
     const middle = cut!.clipboard!.items.find((i) => i.trackId === 'trk_both')!;
     assert.deepEqual([middle.fadeIn, middle.fadeOut, middle.muted], [undefined, undefined, undefined]);
+  });
+
+  // m6b-clip-lane
+  test('a piece keeps the clip\'s take lane; a lane 0 clip\'s piece has none', () => {
+    const cut = cutTimeCommand(session({ c_in: { lane: 4 } }), RANGE, ids());
+    const item = (trackId: string) => cut!.clipboard!.items.find((i) => i.trackId === trackId)!;
+    assert.equal(item('trk_in').lane, 4);
+    assert.equal('lane' in item('trk_both'), false);
   });
 
   test('nothing to cut or move: null; later clips alone move with no clipboard', () => {

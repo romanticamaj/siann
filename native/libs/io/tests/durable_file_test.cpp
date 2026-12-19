@@ -1,8 +1,17 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <random>
 #include <string>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include "siann/io/durable_file.hpp"
 
@@ -11,6 +20,7 @@ using siann::io::IoError;
 using siann::io::appendDurable;
 using siann::io::createDirectoriesDurable;
 using siann::io::readFile;
+using siann::io::replaceFile;
 using siann::io::writeFileAtomic;
 
 namespace {
@@ -93,4 +103,42 @@ TEST_CASE("createDirectoriesDurable creates nested directories", "[io]") {
     createDirectoriesDurable(nested);
     CHECK(fs::is_directory(nested));
     CHECK_NOTHROW(createDirectoriesDurable(nested));
+}
+
+// m6b-writer-stall: an atomic replace without a flush to stable storage, for
+// files that only signal (record --ready-file).
+TEST_CASE("replaceFile replaces content and leaves no temp file", "[io][replace]") {
+    TempDir dir;
+    const fs::path file = dir.path() / "ready.json";
+    replaceFile(file, "first, and longer");
+    CHECK(readFile(file) == "first, and longer");
+    replaceFile(file, "second");
+    CHECK(readFile(file) == "second");
+    CHECK_FALSE(fs::exists(dir.path() / "ready.json.tmp"));
+    CHECK_THROWS_AS(replaceFile(dir.path() / "missing" / "ready.json", "x"), IoError);
+}
+
+TEST_CASE("replaceFile works while a reader holds the target open", "[io][replace]") {
+    TempDir dir;
+    const fs::path file = dir.path() / "ready.json";
+    replaceFile(file, "old");
+#if defined(_WIN32)
+    // As the CLI tests' reader opens it: a reader must share delete.
+    const HANDLE reader = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    REQUIRE(reader != INVALID_HANDLE_VALUE);
+    CHECK_NOTHROW(replaceFile(file, "new"));
+    char bytes[8] = {};
+    DWORD got = 0;
+    CHECK(ReadFile(reader, bytes, sizeof(bytes), &got, nullptr));
+    CloseHandle(reader);
+    CHECK(std::string(bytes, got) == "old");  // the reader keeps the file it opened
+#else
+    std::ifstream reader(file, std::ios::binary);
+    REQUIRE(reader);
+    CHECK_NOTHROW(replaceFile(file, "new"));
+    CHECK(std::string(std::istreambuf_iterator<char>(reader), {}) == "old");
+#endif
+    CHECK(readFile(file) == "new");
+    CHECK_FALSE(fs::exists(dir.path() / "ready.json.tmp"));
 }

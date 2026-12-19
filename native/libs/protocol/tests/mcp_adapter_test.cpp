@@ -1550,6 +1550,27 @@ TEST_CASE("execute carries clip.set_mute and list_commands names it", "[protocol
     CHECK(listed);
 }
 
+// m6b-clip-lane: no new method, so no new tool; execute carries clip.set_lane
+// and list_commands names it.
+TEST_CASE("execute carries clip.set_lane and list_commands names it", "[protocol][mcp][lane]") {
+    Fixture f(trusted());
+    Mcp mcp(f);
+    mcp.initialize();
+    mcp.ok("execute", Value(Object{{"commands", Value(Array{trackAdd("trk_a"), mediaAdd("med_a"),
+                                                            clipPlace("clp_a", "trk_a", "med_a", 0)})}}));
+    const Value lane = Value(Object{{"op", Value("clip.set_lane")}, {"clipId", Value("clp_a")}, {"lane", Value(2.0)}});
+    const Value executed = mcp.ok("execute", Value(Object{{"commands", Value(Array{lane})}}));
+    CHECK(at(at(executed, "revision"), "diff").asArray().at(0).asString() == "clip:clp_a");
+    CHECK(f.head().document.clip("clp_a")->lane == 2);
+
+    bool listed = false;
+    const Value commands = mcp.tool("list_commands");  // kept: the loop reads into it
+    for (const Value& name : at(at(commands, "structuredContent"), "commands").asArray()) {
+        listed = listed || name.asString() == "clip.set_lane";
+    }
+    CHECK(listed);
+}
+
 // m6a-write-passes: arming is session state of the person at the console, as a
 // gesture is; an agent writes automation through the lane commands in a plan.
 TEST_CASE("automation.arm and automation.arm_state are no MCP tools and the adapter lists why",

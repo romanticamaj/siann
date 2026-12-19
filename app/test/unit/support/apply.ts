@@ -8,7 +8,9 @@
 // is left, a side shortened to 0 removed: architecture spec, m5b-engine-clip-fades);
 // clip.set_fade sets the sides it names, a length of "0" removing that side,
 // and the two must fit the clip; clip.set_gain sets the gain; clip.set_mute
-// sets or clears muted (m6a-engine-clip-mute); clip.remove deletes the clip.
+// sets or clears muted (m6a-engine-clip-mute); clip.set_lane and clip.place's
+// optional lane set the take lane, absent while 0 (m6b-clip-lane); clip.remove
+// deletes the clip.
 
 import assert from 'node:assert/strict';
 
@@ -17,6 +19,12 @@ import type { Snapshot } from '../../../src/renderer/model/read-model';
 import { snapshotOf, withLanes } from './timeline';
 
 type Command = Readonly<Record<string, unknown>>;
+
+// The lane field a clip carries: an integer from 0 to 255, omitted while 0.
+function laneField(id: string, lane: unknown): { lane?: number } {
+  assert.ok(Number.isInteger(lane) && (lane as number) >= 0 && (lane as number) <= 255, `${id}: lane is an integer from 0 to 255`);
+  return lane === 0 ? {} : { lane: lane as number };
+}
 
 export function applyClipCommands(snapshot: Snapshot, commands: readonly Command[]): Map<string, ClipEntity> {
   const clips = new Map<string, ClipEntity>(snapshot.clips.map((c) => [c.id, c]));
@@ -35,6 +43,7 @@ export function applyClipCommands(snapshot: Snapshot, commands: readonly Command
           sourceStart: String(command.sourceStart),
           length: String(command.length),
           gainMilliDb: typeof command.gainMilliDb === 'number' ? command.gainMilliDb : 0,
+          ...('lane' in command ? laneField(id, command.lane) : {}),
         });
         break;
       }
@@ -83,6 +92,13 @@ export function applyClipCommands(snapshot: Snapshot, commands: readonly Command
         if (command.muted === true) next.muted = true;
         else delete next.muted;
         clips.set(id, next);
+        break;
+      }
+      case 'clip.set_lane': {
+        assert.ok(clip, `${id} is unknown`);
+        const next: { -readonly [K in keyof ClipEntity]: ClipEntity[K] } = { ...clip };
+        delete next.lane;
+        clips.set(id, { ...next, ...laneField(id, command.lane) });
         break;
       }
       case 'clip.set_gain': {
