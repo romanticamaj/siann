@@ -2,22 +2,23 @@
 // strip() for a bus, with the track strip's controls from Strip.tsx. Top to
 // bottom: the rack row (Inserts: the bus's insert rack; Routing: its output
 // selector, the master or another bus; Sends: an empty box, since a send goes
-// from a track), the pan row (its drag shows at once and commits one
-// bus.set_pan when it ends: the gesture protocol takes only gain on a bus),
+// from a track), the pan row (a gesture on bus:<id> where the engine lists the
+// write passes, m6a-ui-automation; from an older engine its drag shows at once
+// and commits one bus.set_pan when it ends),
 // M and S (bus.set_mute, bus.set_solo) and the empty box of e, the fader to
 // +6 dB on bus:<id> (a gesture, one bus.set_gain per drag) with its meter on
-// the meter key bus:<id>, the level and the peak value, the R W record row
-// as an empty box, and the name tag on the colour of its id's palette entry
+// the meter key bus:<id>, the level and the peak value, R and W
+// (shell/Automation.tsx) with the empty box of record, and the name tag on the colour of its id's palette entry
 // (timeline/track-colour.ts), which a double-click renames (Enter commits
 // one bus.rename, Escape cancels, an empty or unchanged name sends nothing).
 //
 // A press on the strip outside its controls selects the bus (mixer/
 // bus-selection.ts): .sel and aria-selected, the track selection unchanged.
 // A plan's bus.remove dims the strip with its step badge (.ghost-removed, as
-// a removed track's strip). The edit guard (4.5 C5): M, S, the pan, the
-// selector and the rename are disabled with the reason while a proposal is
-// heard (the pan knob stays, aria-disabled with the reason as its tooltip);
-// the fader is a gesture and stays.
+// a removed track's strip). The edit guard (4.5 C5): M, S, R, the selector and
+// the rename are disabled with the reason while a proposal is heard; the fader
+// and the pan are gestures and stay (on an engine whose bus pan is none, the
+// knob is aria-disabled with the reason as its tooltip).
 
 import { memo, useSyncExternalStore, useState, type CSSProperties, type PointerEvent } from 'react';
 
@@ -29,6 +30,7 @@ import { ghostAttrs, useGhostView } from '../plans/ghost-context';
 import { busGhosts } from '../plans/ghosts';
 import { useEditGuard } from '../plans/heard-context';
 import { ISOLATE } from '../plans/isolate';
+import { ReadWrite, useReadListed } from '../shell/Automation';
 import { useCapabilities } from '../shell/Capable';
 import { Hold } from '../shell/Hold';
 import type { Rack } from '../shell/layout';
@@ -119,6 +121,7 @@ export const BusStrip = memo(function BusStrip({ busId, client, gestures, select
   const guard = useEditGuard();
   const view = useGhostView();
   const bus = useBus(client, busId);
+  const readListed = useReadListed();
   // One stand-in per strip, so a revision arriving mid-drag keeps the drag's last value.
   const [pan] = useState(() =>
     releaseCommit((value) => {
@@ -131,6 +134,7 @@ export const BusStrip = memo(function BusStrip({ busId, client, gestures, select
   const ref = `bus:${busId}`;
   const gesturable = can.has('gesture.begin') && can.feature('gestures');
   const faderListed = gesturable && can.command('bus.set_gain');
+  const panGesture = gesturable && can.feature('automationWritePasses');
   const panListed = can.command('bus.set_pan');
   const style = { '--c': `var(${trackColourVar(busId)})` } as CSSProperties;
   const classes = ['strip', bus.mute ? 'muted' : '', selected ? 'sel' : '', removal ? 'ghost-removed' : ''].filter(Boolean).join(' ');
@@ -161,7 +165,7 @@ export const BusStrip = memo(function BusStrip({ busId, client, gestures, select
         </span>
       ) : null}
       <BusRack client={client} bus={bus} rack={rack} />
-      <PanRow id={busId} name={bus.name} value={bus.pan} entityRef={ref} gestures={pan} listed={panListed} disabledReason={guard} view={view} />
+      <PanRow id={busId} name={bus.name} value={bus.pan} entityRef={ref} gestures={panGesture ? gestures : pan} listed={panListed} disabledReason={panGesture ? null : guard} view={view} />
       <div className="btns" data-part-of="buttons">
         {can.command('bus.set_mute') ? (
           <button type="button" className={`msr m${bus.mute ? ' on' : ''}`} data-testid={`mute-${busId}`} data-part-of="mute" disabled={guard !== null} title={guard ?? undefined} aria-label={t('strip.muteLabel', { track: bus.name })} aria-pressed={bus.mute} onClick={() => toggle('mute')}>
@@ -196,7 +200,14 @@ export const BusStrip = memo(function BusStrip({ busId, client, gestures, select
         />
         <PeakValue meterRef={ref} testId={`peak-value-${busId}`} label={t('strip.peakLabel', { track: bus.name })} />
       </div>
-      <div className="btns" aria-hidden="true" />
+      {readListed ? (
+        <div className="btns" data-part-of="automation">
+          <ReadWrite channel={ref} name={bus.name} readId={`strip-read-bus-${busId}`} writeId={`strip-write-bus-${busId}`} parts="of" />
+          <Hold className="msr-box" />
+        </div>
+      ) : (
+        <div className="btns" aria-hidden="true" />
+      )}
       <NameTag client={client} bus={bus} />
     </div>
   );

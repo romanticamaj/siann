@@ -312,9 +312,8 @@
      (m5-ui-port-inspector), all landed: Routing (m5b-ui-sends-buses), Inserts
      (m5b-ui-inserts-master) and Agent changes (m5b-ui-ghosts), their whole
      box with its hairline; Agent changes in en (its text wraps to one line
-     less in zh-TW, 78.891 px). The project zone toolbar's and info line's
-     (m5-ui-port-toolbar): tool 8 (m6a-ui-automation; m6a-ui-tools landed 2, 6, 7 and 9), the
-     width of tool()'s .b. The proposal pill landed with m5b-ui-ghosts and the
+     less in zh-TW, 78.891 px). The project zone toolbar's tools all
+     landed, tool 8 with m6a-ui-automation, the last of these holds. The proposal pill landed with m5b-ui-ghosts and the
      Fade In and Fade Out fields with m5b-ui-fades: neither needs a box when
      absent (spec 3.0). */
   /* The Plans tab's (m5-ui-port-plans; UI redesign 10.10, P1-13 notes): the
@@ -323,7 +322,6 @@
      plan's title and its intent landed with m5b-ui-plan-metadata, and the
      composer with m5b-ui-composer: shell.css sizes their empty boxes by a
      calc() of the tokens the shared rules size them with. */
-  --hold-tool-8-w: calc(27.172px * var(--scale));
 
   /* The locator band in the ruler's upper half (m5-ui-loop-click; UI
      redesign 3.2), the mockup's draw() values: the band starts 2 px below

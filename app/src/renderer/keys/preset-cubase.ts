@@ -214,6 +214,8 @@ export const CUBASE_PRESET: readonly Binding[] = [
   { chord: '2', commandId: 'tool.range', scope: 'project' },
   { chord: '6', commandId: 'tool.zoom', scope: 'project' },
   { chord: '7', commandId: 'tool.mute', scope: 'project' },
+  // 8, the Draw tool (m6a-ui-automation).
+  { chord: '8', commandId: 'tool.draw', scope: 'project' },
   { chord: '9', commandId: 'tool.play', scope: 'project' },
   { chord: 'F9', commandId: 'tool.previous', scope: 'project' },
   { chord: 'F10', commandId: 'tool.next', scope: 'project' },

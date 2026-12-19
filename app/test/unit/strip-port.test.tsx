@@ -403,7 +403,7 @@ test('without features.masterGain, master.set_gain or the gesture methods the ma
     const [, column] = elements(find(master, byClass('fad')));
     assertEmptyBox(column!, 'the master fader column');
     assert.deepEqual(elements(find(master, byClass('readout'))).map(sig), ['button.pk']);
-    assert.deepEqual(appIds(master, 'master'), ['strip-master', 'strip-master-fader-area', 'strip-master-loudness', 'strip-master-meter', 'strip-master-name', 'strip-master-readout', 'strip-master-scale']);
+    assert.deepEqual(appIds(master, 'master'), ['strip-master', 'strip-master-automation', 'strip-master-fader-area', 'strip-master-loudness', 'strip-master-meter', 'strip-master-name', 'strip-master-readout', 'strip-master-scale']);
   }
 });
 
@@ -716,7 +716,7 @@ test('the ids are the mockup\'s minus the pending parts\', and no pending id is 
   }
   const master = find(root, (el) => classes(el).includes('master'));
   assert.deepEqual(appIds(master, 'master'), mockupIds(mockupMaster()).filter((id) => !pending(id)));
-  assert.deepEqual(appIds(master, 'master'), ['strip-master', 'strip-master-cap', 'strip-master-fader', 'strip-master-fader-area', 'strip-master-loudness', 'strip-master-meter', 'strip-master-name', 'strip-master-readout', 'strip-master-scale']);
+  assert.deepEqual(appIds(master, 'master'), ['strip-master', 'strip-master-automation', 'strip-master-cap', 'strip-master-fader', 'strip-master-fader-area', 'strip-master-loudness', 'strip-master-meter', 'strip-master-name', 'strip-master-readout', 'strip-master-scale']);
   // The mixer itself.
   assert.equal(find(root, byClass('mixer')).attrs['data-part'], 'mixer');
   // Nothing else carries an id the manifest has pending.

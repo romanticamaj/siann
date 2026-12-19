@@ -181,8 +181,8 @@ export interface MarkerEntity {
 // An automation lane (m6a-lanes; protocol-engine-v0.md, "Automation lanes"):
 // target ref "track:<id>", "bus:<id>", "send:<id>" or "master:master" and its
 // param; points with decimal-string positions and integer values in the
-// target's unit; read omitted while true. The read model keeps lanes so their
-// hashes verify; nothing draws them yet (m6a-ui-automation).
+// target's unit; read omitted while true. The event display draws a track's
+// lanes in its rows (timeline/automation-lanes.ts, m6a-ui-automation).
 export interface AutomationLaneEntity {
   readonly schema: 'siann.entity.automation_lane.v1';
   readonly id: string;

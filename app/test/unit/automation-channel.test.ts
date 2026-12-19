@@ -193,13 +193,14 @@ test('choosing a mode or Trim keeps the choice and re-arms only the selected, ar
   r.controller.choose({ mode: 'latch' }, A);
   r.controller.choose({ trim: true }, A);
   assert.deepEqual(r.controller.getChoice(), { mode: 'latch', trim: true });
-  assert.deepEqual(r.sent, [], 'the selected track is not armed');
+  assert.equal(r.sent.length, 0, 'the selected track is not armed');
   r.setArmed(ARMED);
   r.controller.choose({ mode: 'touch' }, A);
   assert.deepEqual(r.sent, [{ method: 'automation.arm', params: { targets: [gain(A), pan(A)], mode: 'touch', trim: true } }]);
   r.controller.choose({ mode: 'write' }, A);
   assert.deepEqual(r.controller.getChoice(), { mode: 'write', trim: false }, 'Write clears Trim');
   assert.deepEqual(r.sent[1]!.params, { targets: [gain(A), pan(A)], mode: 'write' });
+  r.setArmed([{ target: pan(A), mode: 'write', trim: false }]);
   r.controller.choose({ trim: true }, A);
   assert.deepEqual(r.controller.getChoice(), { mode: 'write', trim: false }, 'no Trim on Write');
   assert.equal(r.sent.length, 2);

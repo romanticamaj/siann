@@ -14,6 +14,11 @@
 // master:master is absent, so it begins, shows and survives deltas as a
 // track's does; the commit that adds or removes the entity drops it once ended.
 //
+// A value may also be held without a gesture (m6a-ui-automation; UI redesign
+// 3.5, "The control during a pass"): while an automation write pass is open on
+// a parameter, its control shows the pass's last value beneath any gesture,
+// until the gesture controller releases it or a session.sync arrives.
+//
 // React reads it through useSyncExternalStore(subscribe, getSnapshot) or
 // (subscribe, getView): each identity is stable until the next change.
 // Framework-free and DOM-free.
@@ -92,9 +97,9 @@ const CONTINUOUS: Readonly<Record<string, readonly GestureField[]>> = {
   // master target has gain only and always exists).
   master: ['gainMilliDb'],
   // A bus fader's gain and a send's level (m5b-ui-sends-buses; protocol-gestures-v0.md:
-  // {ref: bus:<id>, param: gain}, {ref: send:<id>, param: level}). A bus's pan is no
-  // gesture target: it commits one bus.set_pan when its drag ends.
-  bus: ['gainMilliDb'],
+  // {ref: bus:<id>, param: gain}, {ref: send:<id>, param: level}). A bus's pan is a
+  // gesture target since m6a-write-passes.
+  bus: ['gainMilliDb', 'pan'],
   send: ['levelMilliDb'],
 };
 
@@ -210,6 +215,10 @@ export class ReadModel {
   // The session of the last sync (null: unnamed).
   #sessionId: string | null = null;
   #view: View | null = null;
+  // Values held by an open write pass, by entity ref, and the entities they
+  // overlay (a stable identity per view).
+  readonly #held = new Map<string, Readonly<Partial<Record<GestureField, number>>>>();
+  readonly #heldEntities = new Map<string, Entity>();
   readonly #listeners = new Set<() => void>();
 
   getSnapshot(): Snapshot | null {
@@ -221,7 +230,7 @@ export class ReadModel {
       const snapshot = this.#snapshot;
       const gesture = this.#gesture;
       let overlaid: Entity | null = null;
-      const base = gesture ? gestureBase(snapshot, gesture.ref) : undefined;
+      const base = gesture ? this.#beneath(gesture.ref) : undefined;
       if (gesture && gesture.value !== null && base) {
         overlaid = Object.freeze({ ...base, [gesture.field]: gesture.value }) as Entity;
       }
@@ -242,7 +251,38 @@ export class ReadModel {
   select(ref: string): Entity | undefined {
     const view = this.getView();
     if (view.overlaid && view.gesture?.ref === ref) return view.overlaid;
-    return view.snapshot?.entities[ref];
+    return this.#held.has(ref) ? this.#beneath(ref) : view.snapshot?.entities[ref];
+  }
+
+  // Shows `value` on a parameter until releaseHeld: a write pass is open on it.
+  hold(ref: string, field: GestureField, value: number): void {
+    if (!gestureBase(this.#snapshot, ref)) return;
+    this.#held.set(ref, Object.freeze({ ...this.#held.get(ref), [field]: value }));
+    this.#changed();
+  }
+
+  releaseHeld(ref: string, field: GestureField): void {
+    const held = this.#held.get(ref);
+    if (held?.[field] === undefined) return;
+    const rest = { ...held };
+    delete rest[field];
+    if (Object.keys(rest).length > 0) this.#held.set(ref, Object.freeze(rest));
+    else this.#held.delete(ref);
+    this.#changed();
+  }
+
+  // The entity a gesture's overlay stands on: the committed one with the values
+  // an open write pass holds.
+  #beneath(ref: string): Entity | undefined {
+    const base = gestureBase(this.#snapshot, ref);
+    const held = this.#held.get(ref);
+    if (!base || !held) return base;
+    let entity = this.#heldEntities.get(ref);
+    if (!entity) {
+      entity = Object.freeze({ ...base, ...held }) as Entity;
+      this.#heldEntities.set(ref, entity);
+    }
+    return entity;
   }
 
   // Replaces the model with a full session.sync (every chunk of one pinned
@@ -289,6 +329,7 @@ export class ReadModel {
     const sameSession = sessionId !== null && sessionId === this.#sessionId;
     if (gesture && (gesture.ended || !sameSession || !gestureBase(snapshot, gesture.ref))) this.#gesture = null;
     this.#sessionId = sessionId;
+    this.#held.clear();
     this.#commit(snapshot);
     return snapshot;
   }
@@ -367,13 +408,18 @@ export class ReadModel {
 
   #setGesture(gesture: Gesture | null): void {
     this.#gesture = gesture ? Object.freeze(gesture) : null;
-    this.#view = null;
-    this.#notify();
+    this.#changed();
   }
 
   #commit(snapshot: Snapshot): void {
     this.#snapshot = snapshot;
+    for (const ref of [...this.#held.keys()]) if (!gestureBase(snapshot, ref)) this.#held.delete(ref);
+    this.#changed();
+  }
+
+  #changed(): void {
     this.#view = null;
+    this.#heldEntities.clear();
     this.#notify();
   }
 

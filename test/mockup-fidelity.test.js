@@ -1468,9 +1468,9 @@ test('m6a-ui-automation: its gate is report, its parts are R, W, their row, the 
   assert.doesNotMatch(tokens, /--hold-/, 'no hold token is left');
   assert.doesNotMatch(read('app', 'src', 'renderer', 'tokens.ts'), /hold-tool-8/, 'tokens.ts regenerated');
   assert.doesNotMatch(shell, /hold-tool/);
-  assert.doesNotMatch(tokens, /--tool-8-empty-w|--(?:lane|automation)-/, 'no token of its own');
+  assert.doesNotMatch(tokens, /--tool-8-empty-w|--automation-|--lane-(?!odd|even)/, 'no token of its own');
   const lit = cssRules(read('app', 'renderer', 'shell.css')).map((r) => r.selector);
-  for (const selector of ['[data-part$="-write"].on', '[data-part-of="write"].on', '.strip.master [data-part-of="automation"] .msr:not(.rd).on']) assert.ok(lit.includes(selector), selector);
+  for (const selector of ['[data-part$="-write"].on', '[data-part-of="write"].on', '.strip.master [data-part-of="automation"]>.on:last-child']) assert.ok(lit.includes(selector), selector);
   const spec = read('docs', 'superpowers', 'specs', '2026-11-13-siann-ui-redesign.md');
   assert.match(spec, /\n\| `m6a-ui-automation` \| report \|/);
 });

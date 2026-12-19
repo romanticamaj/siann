@@ -276,7 +276,9 @@ test('(d) structural changes are never optimistic: only protocol events change e
   // and applyChanged (a session.changed with its session.fetch answer).
   const methods = Object.getOwnPropertyNames(ReadModel.prototype).filter((n) => n !== 'constructor').sort();
   assert.deepEqual(methods, [
-    'applyChanged', 'beginGesture', 'cancelGesture', 'endGesture', 'fromSync', 'getSnapshot', 'getView', 'select',
+    'applyChanged', 'beginGesture', 'cancelGesture', 'endGesture', 'fromSync', 'getSnapshot', 'getView',
+    // An open write pass's value over the target (m6a-ui-automation): shown, never in the entities.
+    'hold', 'releaseHeld', 'select',
     'setGesture', 'subscribe',
   ]);
   assert.equal(model.getSnapshot(), snapshot);

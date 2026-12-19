@@ -25,9 +25,13 @@ const TRACK_OPS = new Set(['track.add', 'track.remove', 'track.rename', 'track.s
 // track.rename does.
 const OTHER_OPS = new Set(['media.import', 'media.rename', 'media.remove', 'transport.record', 'plugin.instantiate', 'plugin.insert', 'plugin.remove', 'plugin.set_bypass']);
 
+// Automation's lane commands (m6a-ui-automation) commit onto main: R and every
+// edit of a lane. automation.arm commits nothing and stays.
+const LANE_OPS = new Set(['automation.add_lane', 'automation.remove_lane', 'automation.set_points', 'automation.set_read', 'automation.write_pass']);
+
 // Every bus and send command (m5b-ui-sends-buses; 4.5 C5; 10.11, 25) commits onto main
 // too; the bus fader and the send level are gestures (gesture.*) and stay.
 export function isStructural(op: string): boolean {
   if (op.startsWith('clip.') || op.startsWith('marker.') || op.startsWith('bus.') || op.startsWith('send.')) return true;
-  return TRACK_OPS.has(op) || OTHER_OPS.has(op);
+  return TRACK_OPS.has(op) || OTHER_OPS.has(op) || LANE_OPS.has(op);
 }

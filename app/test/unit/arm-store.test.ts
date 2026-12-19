@@ -63,6 +63,9 @@ function connect(engine: Engine) {
   return { client, store, refused, scheduler, socket: () => sockets[sockets.length - 1]!, sockets };
 }
 
+// An event that arrives during the first session.sync waits for it: the state is read before and after.
+const synced = (t: ReturnType<typeof connect>) => until(() => t.client.getState().syncCount > 0, 'the first sync');
+
 const event = (seq: number, type: string, fields: Record<string, unknown>) => ({ schema: 'siann.event.v1', seq: String(BASE + seq), sessionId: SESSION, type, ...fields });
 
 test('parses the arm state; anything else is null', () => {
@@ -77,6 +80,8 @@ test('read at connect, replaced by automation.armed, emptied when the engine goe
   assert.equal(t.store.getSnapshot(), null);
   await until(() => t.store.getSnapshot() !== null, 'the arm state');
   assert.deepEqual(t.store.getSnapshot(), [GAIN]);
+  await synced(t);
+  await settle();
   let heard = 0;
   t.store.subscribe(() => (heard += 1));
   t.socket().deliver(event(1, 'automation.armed', { armed: [GAIN, PAN] }));
@@ -96,10 +101,11 @@ test('read at connect, replaced by automation.armed, emptied when the engine goe
 test('an arm_state answer asked before a newer automation.armed is dropped', async () => {
   const engine: Engine = { armed: [], hold: true, held: [] };
   const t = connect(engine);
-  await until(() => engine.held.length > 0, 'automation.arm_state');
+  await synced(t);
+  await until(() => engine.held.length > 1, 'automation.arm_state before and after the sync');
   t.socket().deliver(event(1, 'automation.armed', { armed: [PAN] }));
   await settle();
-  t.socket().deliver({ requestId: engine.held[0]!.requestId, ok: true, result: { armed: [] } });
+  for (const request of engine.held) t.socket().deliver({ requestId: request.requestId, ok: true, result: { armed: [] } });
   await settle();
   assert.deepEqual(t.store.getSnapshot(), [PAN]);
 });
@@ -115,11 +121,11 @@ test('an engine without automation.arm_state is never asked', async () => {
 
 test('a pass that committed nothing because of an error is reported, a committed or an empty one is not', async () => {
   const t = connect({ armed: [GAIN], hold: false, held: [] });
-  await until(() => t.store.getSnapshot() !== null, 'the arm state');
+  await synced(t);
   const pass = { target: GAIN.target, laneId: 'lane_1', mode: 'touch', trim: false, captured: 4, thinned: 2 };
   t.socket().deliver(event(1, 'automation.pass_ended', { ...pass, committed: 'r12' }));
   await settle();
-  assert.deepEqual(t.refused, []);
+  assert.equal(t.refused.length, 0);
   t.socket().deliver(event(2, 'automation.pass_ended', { ...pass, committed: null, error: { code: 'too_many_points', message: 'more than 65536 points' } }));
   await settle();
   assert.equal(t.refused.length, 1);

@@ -9,8 +9,8 @@
 //     .i-name    the colour swatch, the name, mono or stereo (<small>)
 //     .i-btns    M and S (.msr.m, .msr.s; .on from the track), record enable
 //                (.msr.r, lit while armed) and monitor (.msr with the mon
-//                icon, lit while not off; m5b-ui-recording), the boxes of read
-//                and write, then e (.msr.e at the row's end; m5b-ui-editor-
+//                icon, lit while not off; m5b-ui-recording), read (.msr.rd)
+//                and write (.msr; m6a-ui-automation), then e (.msr.e at the row's end; m5b-ui-editor-
 //                channel): the Channel zone on the selected track, lit while
 //                it shows it
 //     .i-row     Volume: the label, the slider (.hs: its fill <i> and thumb <u>
@@ -19,7 +19,7 @@
 //   sections     sec() for Routing, Inserts, Sends, Automation and Notepad,
 //                and between the last two the Agent changes section (the
 //                Notepad is sec() since m5b-ui-notepad: NotepadSection.tsx);
-//                the pending one (Automation) is an empty box
+//                Automation is sec() since m6a-ui-automation: AutomationSection.tsx)
 //   .z-foot      the Track tab and the box of Editor (the left zone's Editor
 //                tab, Cubase's editor Inspector: no feature of the usable
 //                release, empty through M5b; docs/harness/follow-ups.md)
@@ -117,6 +117,10 @@ import { useRecordHost } from './record-context';
 import { InputRow, MonitorButton, RecordEnable } from './Recording';
 import { Notepad } from './NotepadSection';
 import { createNotepadStore, type NotepadStore } from './notepad';
+import { automationGates } from '../model/automation';
+import { ReadWrite } from './Automation';
+import { useAutomationHost } from './automation-context';
+import { AutomationSection } from './AutomationSection';
 import { refusalOf } from '../plans/RefusalLine';
 import { OutputRow } from '../mixer/OutputSelector';
 import { routingListed, sendsListed } from '../mixer/routing';
@@ -135,6 +139,9 @@ export interface InspectorProps {
   // Whether the Notepad section is open (siann.layout.v1) and its head's toggle.
   readonly notepadOpen?: boolean;
   readonly onNotepadToggle?: () => void;
+  // The same of the Automation section (m6a-ui-automation).
+  readonly automationOpen?: boolean;
+  readonly onAutomationToggle?: () => void;
   // e (m5b-ui-editor-channel): the Channel zone is shown (on the selected track), and e's press.
   readonly channelVisible?: boolean;
   readonly onEditChannel?: (trackId: string) => void;
@@ -345,7 +352,7 @@ function useOwnNotepad(client: SessionClient, given: NotepadStore | undefined): 
   return given ?? own!;
 }
 
-export function Inspector({ client, gestures, trackId, plans, notepad, notepadOpen = false, onNotepadToggle, channelVisible = false, onEditChannel }: InspectorProps) {
+export function Inspector({ client, gestures, trackId, plans, notepad, notepadOpen = false, onNotepadToggle, automationOpen = false, onAutomationToggle, channelVisible = false, onEditChannel }: InspectorProps) {
   const t = useT();
   const can = useCapabilities();
   const notes = useOwnNotepad(client, notepad);
@@ -354,6 +361,8 @@ export function Inspector({ client, gestures, trackId, plans, notepad, notepadOp
   const guard = useEditGuard();
   const record = useRecordHost();
   const recordable = recordGates(can);
+  const automation = useAutomationHost();
+  const automatable = automationGates(can);
   if (!track) {
     return (
       <>
@@ -405,9 +414,7 @@ export function Inspector({ client, gestures, trackId, plans, notepad, notepadOp
           )}
           {record && recordable.record ? <RecordEnable host={record} track={track} testId="inspector-record" part="inspector-record" /> : <Hold className="msr-box" />}
           {record && recordable.monitor ? <MonitorButton host={record} track={track} /> : <Hold className="msr-box" />}
-          {/* Read and write (m6a-ui-automation). */}
-          <Hold className="msr-box" />
-          <Hold className="msr-box" />
+          <ReadWrite channel={ref} name={track.name} readId="inspector-read" writeId="inspector-write" parts="inspector" />
           {/* e (m5b-ui-editor-channel): the mockup's span.msr.e, at the row's end. */}
           <button
             type="button"
@@ -464,6 +471,9 @@ export function Inspector({ client, gestures, trackId, plans, notepad, notepadOp
           if (input || output) return <RoutingSection key={name} client={client} track={track} record={record} input={input} output={output} />;
         }
         if (name === 'sends' && sendsListed(can)) return <InspectorSends key={name} client={client} gestures={gestures} track={track} view={view} />;
+        if (name === 'automation' && automation && automatable.read) {
+          return <AutomationSection key={name} host={automation} channel={ref} open={automationOpen} onToggle={onAutomationToggle ?? (() => undefined)} writable={automatable.write} />;
+        }
         return <Hold key={name} className={SECTION_HOLDS[name]} />;
       })}
       <AgentChanges client={client} track={track} plans={plans} />

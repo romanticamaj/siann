@@ -12,14 +12,13 @@
 // buttons carrying the mockup's classes (shell.css's button reset leaves them
 // to the shared rules, as for .tbtn and .msr), with aria-pressed and a name.
 //
-// Absent parts keep their space empty (spec 3.0): tool 8 (Draw) until
-// m6a-ui-automation lands it, its box sized by its --hold-tool-8-w token
-// (shell.css); Glue (4) and Erase (5) landed with m5b-ui-edit-more, Range
+// Every tool of the mockup has landed: Glue (4) and Erase (5) landed with m5b-ui-edit-more, Range
 // Selection (2), Zoom (6), Mute (7) and Play (9) with m6a-ui-tools (tool()'s
-// .b with P.range, P.zoom, P.mutex and P.mon). A tool, snap, the grid type or
+// .b with P.range, P.zoom, P.mutex and P.mon), Draw (8, P.pen) with
+// m6a-ui-automation. Absent parts keep their space empty (spec 3.0): a tool, snap, the grid type or
 // auto-scroll on an engine that does not list its commands (Mute without clip
-// mute) leaves an empty box where it was. No empty box has a role, focus, a
-// name or a part id. Split, Glue, Erase and Mute are disabled with the edit
+// mute, Draw without the automation lanes) leaves an empty box where it was. No empty box has a role, focus, a
+// name or a part id. Split, Glue, Erase, Mute and Draw are disabled with the edit
 // guard's reason while a proposal is heard; Play is disabled with the
 // transport's reason while no audio device runs.
 //
@@ -67,6 +66,8 @@ export interface ToolbarGates {
   readonly erase: boolean;
   readonly zoom: boolean;
   readonly mute: boolean;
+  // m6a-ui-automation: features.automationLanes, automation.add_lane and set_points.
+  readonly draw: boolean;
   readonly play: boolean;
   readonly snap: boolean;
   readonly autoScroll: boolean;
@@ -98,7 +99,6 @@ export interface ProposalPillProps {
   readonly onToggle: () => void;
 }
 
-// The mockup's nine tools in tool()'s order; the ones SIANN has carry their tool.
 // Each tool's command, whose key its tooltip names (m5b-ui-keymap).
 const TOOL_COMMANDS: Readonly<Record<Tool, CommandId>> = {
   select: 'tool.select',
@@ -108,28 +108,24 @@ const TOOL_COMMANDS: Readonly<Record<Tool, CommandId>> = {
   erase: 'tool.erase',
   zoom: 'tool.zoom',
   mute: 'tool.mute',
+  draw: 'tool.draw',
   play: 'tool.play',
 };
 
-const TOOLS: ReadonlyArray<{ readonly key: number; readonly landed?: { readonly icon: IconName; readonly tool: Tool; readonly testid: string; readonly label: MessageKey } }> = [
-  { key: 1, landed: { icon: 'ptr', tool: 'select', testid: 'tool-select', label: 'tool.select' } },
-  { key: 2, landed: { icon: 'range', tool: 'range', testid: 'tool-range', label: 'tool.range' } },
-  { key: 3, landed: { icon: 'cut', tool: 'split', testid: 'tool-split', label: 'tool.split' } },
-  { key: 4, landed: { icon: 'glue', tool: 'glue', testid: 'tool-glue', label: 'tool.glue' } },
-  { key: 5, landed: { icon: 'erase', tool: 'erase', testid: 'tool-erase', label: 'tool.erase' } },
-  { key: 6, landed: { icon: 'zoom', tool: 'zoom', testid: 'tool-zoom', label: 'tool.zoom' } },
-  { key: 7, landed: { icon: 'mutex', tool: 'mute', testid: 'tool-mute', label: 'tool.mute' } },
-  { key: 8 },
-  { key: 9, landed: { icon: 'mon', tool: 'play', testid: 'tool-play', label: 'tool.play' } },
+// The mockup's nine tools in tool()'s order.
+const TOOLS: ReadonlyArray<{ readonly key: number; readonly icon: IconName; readonly tool: Tool; readonly testid: string; readonly label: MessageKey }> = [
+  { key: 1, icon: 'ptr', tool: 'select', testid: 'tool-select', label: 'tool.select' },
+  { key: 2, icon: 'range', tool: 'range', testid: 'tool-range', label: 'tool.range' },
+  { key: 3, icon: 'cut', tool: 'split', testid: 'tool-split', label: 'tool.split' },
+  { key: 4, icon: 'glue', tool: 'glue', testid: 'tool-glue', label: 'tool.glue' },
+  { key: 5, icon: 'erase', tool: 'erase', testid: 'tool-erase', label: 'tool.erase' },
+  { key: 6, icon: 'zoom', tool: 'zoom', testid: 'tool-zoom', label: 'tool.zoom' },
+  { key: 7, icon: 'mutex', tool: 'mute', testid: 'tool-mute', label: 'tool.mute' },
+  { key: 8, icon: 'pen', tool: 'draw', testid: 'tool-draw', label: 'tool.draw' },
+  { key: 9, icon: 'mon', tool: 'play', testid: 'tool-play', label: 'tool.play' },
 ];
-// The empty box of the tool SIANN has not built (spec 3.0; --hold-tool-<n>-w),
-// by tool() number: a literal table, so every class is spelled out. Tool 8
-// (Draw) is m6a-ui-automation's.
-const TOOL_HOLDS: Readonly<Record<number, string>> = {
-  8: 'hold-tool-8',
-};
 // The tools that only edit (the edit guard disables them while a proposal is heard).
-const GUARDED_TOOLS: ReadonlySet<Tool> = new Set<Tool>(['split', 'glue', 'erase', 'mute']);
+const GUARDED_TOOLS: ReadonlySet<Tool> = new Set<Tool>(['split', 'glue', 'erase', 'mute', 'draw']);
 
 export function Toolbar({ tool, snap, autoScroll, gates, error, onTool, onSnapToggle, onGrid, onSnapType, onAutoScroll, pill = null, playUnavailable = null }: ToolbarProps) {
   const t = useT();
@@ -150,8 +146,7 @@ export function Toolbar({ tool, snap, autoScroll, gates, error, onTool, onSnapTo
     <>
       <div className="arr-toolbar" data-part="toolbar">
         <div className="seg" data-part="tools" role="group" aria-label={t('tool.label')}>
-          {TOOLS.map(({ key, landed }) => {
-            if (!landed) return <span key={key} className={TOOL_HOLDS[key]} aria-hidden="true" />;
+          {TOOLS.map(({ key, ...landed }) => {
             if (!allowed(landed.tool)) return <span key={key} className="tool-empty" aria-hidden="true" />;
             const on = tool === landed.tool;
             // Mute (m6a-ui-tools) only mutes; Play needs a device and is no edit.
