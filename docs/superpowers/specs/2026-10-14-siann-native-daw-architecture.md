@@ -370,6 +370,15 @@ years. Milestones are designed so that something useful exists at every stage.
   layer, and a click sends the command id back to the renderer. Every IPC
   handler checks that the sender is `siann://app` and that a path is an
   absolute string.
+- The kept audio device (m5c-ui-device-choice): the shell launches the engine
+  without a device argument and keeps the user's last successful choice in
+  `<userData>/audio-device.json` (`{"schema": "siann.audio-device.v1",
+  "output": <device id>, "input": <device id> | null}`), written to a temporary
+  file and renamed over the old one; a malformed file, another schema or a
+  wrong type reads as no choice. It belongs to this computer: no device id is
+  ever written to a session or sent in a `command.execute`. The renderer reads
+  and writes it through the preload bridge (`window.siann.audio`: `choice`,
+  `keep`) and does the selecting ("Frontend").
 - Crash-loop backoff: the shell restarts the engine after a delay that doubles from
   250 ms to a 10 s cap; the counter resets once the engine has stayed up 30 s;
   the shell allows 5 consecutive restarts (`SIANN_SHELL_MAX_RESTARTS`), so the exit
@@ -4722,9 +4731,33 @@ MySong.siann/                    a directory
   by a reconnect) drops the old session's selection and view. The saved mark
   is the renderer's: its baseline is the head revision at the first sync, at
   every epoch and the revision `session.save` answers. Studio Setup lists
-  `engine.devices`, selects through `engine.select_device` and shows
-  `engine.status`; a refused selection sends the previous device again when
-  one ran.
+  `engine.devices` by driver kind and by `name` (an id is never shown), sends
+  one `engine.select_device` per choice, at once, and shows `engine.status`
+  (m5c-ui-device-choice; UI redesign 11.1). Its controls are locked while a
+  device opens. A refused selection sends the previous device again when one
+  ran, and the dialog names both and gives the reason in words. Choosing while
+  recording asks first, because `engine.select_device` ends the recording.
+- The device at connect (m5c-ui-device-choice): once per engine connection the
+  renderer reads `engine.devices`, `engine.status` and the kept choice
+  ("Process model") and sends at most one selection, unless it is refused:
+  - A kept choice that is listed is selected, only when it is not what runs, so
+    a reconnect to the same engine changes nothing. A kept output that is not
+    listed leaves the engine on its default under the first-start rule, and a
+    kept input that is not listed leaves the output without an input; the
+    window says which device is missing.
+  - Without a kept choice (the first start) the engine stays on its default
+    output, and on Windows and Linux an input of the same kind is opened with
+    it: an input-only entry marked default, else the output itself when it has
+    inputs or is an ASIO driver, else the first input-only entry. On macOS the
+    same input opens at the first record enable or monitor, so the system asks
+    for the microphone when the user wants to record.
+  - A refused input is dropped with one more `engine.select_device {id}`, so the
+    output runs. A refused output goes back to the device that ran.
+  - Nothing is sent while the engine records, nor at a first start while no
+    device runs (the engine is retrying its default).
+  Only a choice the user made that succeeded is kept; a selection this rule
+  makes never is, so a missing device comes back once it is connected again.
+  A plain browser tab has no kept choice and sends nothing.
 - Recording (m5b-ui-recording; UI redesign UR-8, 3.1, 3.5): record enable on
   the track header, the strip and the Inspector sends one `record.arm`
   (`R` on the selected track); the armed set and `recording` are read from
