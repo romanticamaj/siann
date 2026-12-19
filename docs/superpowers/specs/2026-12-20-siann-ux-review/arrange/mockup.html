@@ -1,0 +1,1117 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="utf-8">
+<title>SIANN 編曲區新設計提案（arrange）</title>
+<style>
+/* Token values copied from app/renderer/tokens.css (no new colours except the ones listed in report.md). */
+:root{
+  color-scheme:dark;
+  --bg-0:#090A0D;--bg-1:#0F1115;--bg-2:#14171D;--bg-3:#1B1F27;--bg-4:#242934;--bg-5:#2E3441;
+  --line:#22262F;--line-2:#2F3542;--divider:#000;
+  --tx-0:#F2F4F8;--tx-1:#E8EBF1;--tx-2:#A3ABB9;--tx-3:#6C7483;--tx-4:#474E5B;
+  --play:#3DDC84;--rec:#FF4D57;--solo:#FFD23F;--mute:#5AA9FF;--warn:#F5A524;--ok:#3DDC84;--err:#FF5C66;
+  --ai:#A78BFF;--ai-2:#C4B3FF;--ai-dim:rgb(167 139 255 / .14);--ai-line:rgb(167 139 255 / .55);--ai-ink:#120B2E;
+  --select:#FFFFFF;
+  --track-0:#F0675B;--track-1:#F2994A;--track-2:#E6C547;--track-3:#A8D05A;--track-4:#57C98A;--track-5:#3FC4A8;
+  --track-6:#3FC4DD;--track-7:#5B8FF5;--track-8:#7C7CF0;--track-9:#B57BEA;--track-10:#EC6BB0;--track-11:#9AA3B2;
+  --focus:rgb(232 235 241 / .20);--focus-ring:rgb(232 235 241 / .55);
+  --line-hi:rgb(255 255 255 / .045);--top-bar-0:#171A21;--bg-alt:#12151A;--bg-status:#0C0D11;--bg-well:#0B0C10;
+  --button-0:#232832;--button-line:#2A303B;--play-ink:#06210F;--play-0:#55E896;--play-1:#2FC873;--play-line:#2BB868;
+  --lit-0:#EDEFF4;--lit-1:#C9CED8;--lit-line:#B8BEC9;--bg-slot:#07080A;--display-line:#16191F;--bg-selected:#1D212A;
+  --bg-info:#101216;--state-line:#333A47;--mute-line:#7DBBFF;--mute-ink:#071A30;--solo-line:#FFE27A;--solo-ink:#2A2000;
+  --rec-line:#FF8088;--rec-ink:#2B0508;--read-line:#7BEBAE;--read-ink:#052812;--cap-0:#EEF0F4;--thumb-1:#9BA2AF;
+  --err-a140:rgb(255 92 102 / .14);--err-2:#FF8A92;--warn-a160:rgb(245 165 36 / .16);--warn-2:#F7BC5A;--ok-2:#6FE7A6;
+  --fs-micro:10px;--fs-small:11px;--fs-body:12px;--fs-session:13px;--fs-plan:14px;--fs-position:17px;
+  --radius-s:3px;--radius-m:5px;--radius-l:8px;
+  --font-ui:"Inter","PingFang TC","Microsoft JhengHei UI","Microsoft JhengHei","Noto Sans TC","Noto Sans CJK TC",sans-serif;
+  --font-num:"JetBrains Mono","Cascadia Mono",ui-monospace,Consolas,monospace;
+  /* proposed new tokens (listed in report.md) */
+  --tx-hint:#8A93A3;            /* small labels and key hints that must stay readable: 5.8:1 on --bg-2 */
+  --menu-shadow:0 8px 24px rgb(0 0 0 / .55);
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:#050608;color:var(--tx-1)}
+body{font:500 12px/1.4 var(--font-ui);-webkit-font-smoothing:antialiased;font-feature-settings:"tnum" 1;padding:24px 24px 80px}
+button,input,select{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
+.num{font-variant-numeric:tabular-nums}.mono{font-family:var(--font-num)}
+svg.i{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+svg.i.s{width:11px;height:11px}
+kbd{font:500 9.5px var(--font-num);color:var(--tx-hint);border:1px solid var(--line-2);border-radius:3px;padding:0 3px;background:var(--bg-1)}
+
+/* page chrome of the proposal (not part of the designs) */
+h1.doc{font-size:18px;margin:0 0 4px}p.doc{color:var(--tx-2);margin:0 0 28px;max-width:900px;font-size:13px}
+section[data-module]{margin:0 0 150px;display:inline-block;vertical-align:top;background:#050608;padding:0 0 4px}
+section[data-module]>header.cap{display:flex;align-items:baseline;gap:12px;margin:0 0 10px;max-width:1440px}
+header.cap b{font-size:14px}header.cap span{color:var(--tx-3);font-size:12px}
+header.cap em{font-style:normal;font-size:10px;font-weight:700;border-radius:3px;padding:1px 6px;background:var(--rec);color:var(--rec-ink)}
+header.cap em.p1{background:var(--solo);color:var(--solo-ink)}
+.note{color:var(--tx-2);font-size:12px;margin:8px 0 0;max-width:1000px}.note b{color:var(--tx-1)}
+.frame{position:relative;background:var(--bg-0);border:1px solid var(--line-2);overflow:hidden}
+.row{display:flex;gap:20px;align-items:flex-start}
+.sub{color:var(--tx-3);font-size:11px;margin:0 0 6px}
+
+/* ---------- shared controls ---------- */
+.btn{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 12px;border-radius:5px;background:var(--bg-4);border:1px solid var(--line-2);color:var(--tx-1);font-size:12px;white-space:nowrap}
+.btn:hover{background:var(--bg-5)}
+.btn.primary{background:linear-gradient(var(--lit-0),var(--lit-1));border-color:var(--lit-line);color:var(--bg-well);font-weight:600}
+.btn.quiet{background:transparent;border-color:transparent;color:var(--tx-2)}.btn.quiet:hover{background:var(--bg-3);color:var(--tx-1)}
+.btn[disabled]{opacity:.45;cursor:default}
+.input{height:26px;border-radius:5px;background:var(--bg-slot);border:1px solid var(--line-2);color:var(--tx-1);padding:0 8px;font-size:12px;width:100%}
+.input:focus{outline:none;border-color:var(--lit-line)}
+.input.bad{border-color:var(--err)}
+.pick{height:26px;border-radius:5px;background:var(--bg-3);border:1px solid var(--line-2);color:var(--tx-1);padding:0 8px;display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;width:100%;appearance:none}
+select.pick{background-image:linear-gradient(45deg,transparent 50%,var(--tx-3) 50%),linear-gradient(135deg,var(--tx-3) 50%,transparent 50%);background-position:calc(100% - 13px) 11px,calc(100% - 9px) 11px;background-size:4px 4px;background-repeat:no-repeat;padding-right:22px}
+.segc{display:inline-flex;background:var(--bg-well);border:1px solid var(--divider);border-radius:6px;padding:1px;gap:1px}
+.segc button{height:24px;padding:0 12px;border-radius:4px;color:var(--tx-2);font-size:12px}
+.segc button[aria-pressed=true]{background:var(--bg-5);color:var(--tx-1);box-shadow:inset 0 1px 0 rgb(255 255 255 / .06)}
+.menu{position:absolute;z-index:30;min-width:190px;background:var(--bg-2);border:1px solid var(--line-2);border-radius:6px;box-shadow:var(--menu-shadow);padding:4px;font-size:12px}
+.menu .mi{display:flex;align-items:center;gap:8px;height:24px;padding:0 8px 0 24px;border-radius:4px;color:var(--tx-1);width:100%;text-align:left;white-space:nowrap;position:relative}
+.menu .mi:hover,.menu .mi.hot{background:var(--bg-5)}
+.menu .mi kbd{margin-left:auto;border:0;background:none;color:var(--tx-hint);font-size:10.5px}
+.menu .mi.chk::before{content:"";position:absolute;left:9px;top:7px;width:7px;height:4px;border-left:1.6px solid var(--tx-1);border-bottom:1.6px solid var(--tx-1);transform:rotate(-45deg)}
+.menu .mi.off{color:var(--tx-3);cursor:default}.menu .mi.off:hover{background:none}
+.menu .mi.off small{margin-left:auto;color:var(--tx-3);font-size:10.5px}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+.menu .mh{padding:4px 8px 2px;color:var(--tx-hint);font-size:10.5px}
+.pop{position:absolute;z-index:30;background:var(--bg-2);border:1px solid var(--line-2);border-radius:8px;box-shadow:var(--menu-shadow);padding:12px}
+.frow{display:grid;grid-template-columns:72px 1fr;align-items:center;gap:8px;margin:0 0 8px;font-size:12px;color:var(--tx-2)}
+.hint{color:var(--tx-hint);font-size:11px}
+.msr{width:20px;height:18px;border-radius:3px;display:grid;place-items:center;font:700 10px "Inter",sans-serif;color:var(--tx-2);background:var(--bg-4);border:1px solid var(--state-line);flex:none}
+.msr.m.on{background:var(--mute);border-color:var(--mute-line);color:var(--mute-ink)}
+.msr.s.on{background:var(--solo);border-color:var(--solo-line);color:var(--solo-ink)}
+.msr.r.on{background:var(--rec);border-color:var(--rec-line);color:var(--rec-ink)}
+.msr.rd.on{background:var(--play);border-color:var(--read-line);color:var(--read-ink)}
+.msr.w.on{background:var(--rec);border-color:var(--rec-line);color:var(--rec-ink)}
+.msr.r i{width:7px;height:7px;border-radius:50%;background:currentColor}
+.msr.e{font-style:italic;font-family:Georgia,serif;font-size:11px}
+
+/* ---------- top bar ---------- */
+.topbar{height:48px;display:flex;align-items:center;justify-content:space-between;gap:6px;background:linear-gradient(var(--top-bar-0),var(--bg-alt));border-bottom:1px solid var(--divider);padding-right:10px}
+.tb-left,.tb-right{display:flex;align-items:center;gap:6px;height:100%;flex:none}
+.brand{width:44px;height:100%;display:grid;place-items:center;border-right:1px solid var(--divider)}
+.brand b{width:24px;height:24px;border-radius:6px;background:conic-gradient(from 210deg,var(--ai),var(--track-7),var(--track-6),var(--track-4),var(--track-2),var(--track-0),var(--track-10),var(--ai));display:grid;place-items:center}
+.brand b i{width:18px;height:18px;border-radius:4px;background:var(--bg-alt)}
+.session{display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px;padding:5px 8px;border-radius:5px;border:1px solid transparent}
+.session:hover,.session[aria-expanded=true]{background:var(--bg-3);border-color:var(--line-2)}
+.session svg{color:var(--tx-3)}
+.session .dot{width:6px;height:6px;border-radius:50%;background:var(--warn)}
+.chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:11px;background:var(--bg-3);border:1px solid var(--line-2);color:var(--tx-2);font-size:11px}
+.iconbtn{width:26px;height:26px;border-radius:5px;display:grid;place-items:center;color:var(--tx-2);border:1px solid transparent}
+.iconbtn:hover{background:var(--bg-3)}.iconbtn.on{background:var(--bg-4);color:var(--tx-1);border-color:var(--line-2)}
+.sep{width:1px;height:20px;background:var(--line-2);margin:0 2px}
+.transport{display:flex;align-items:center;gap:8px;flex:none}
+.tgroup{display:flex;align-items:center;gap:2px;padding:3px;background:var(--bg-well);border:1px solid var(--divider);border-radius:8px;box-shadow:0 1px 0 var(--line-hi)}
+.tbtn{width:28px;height:28px;border-radius:5px;display:grid;place-items:center;color:var(--tx-2);background:linear-gradient(var(--button-0),var(--bg-3));border:1px solid var(--button-line);box-shadow:inset 0 1px 0 rgb(255 255 255 / .05);position:relative}
+.tbtn:hover{color:var(--tx-1)}
+.tbtn.play{color:var(--play-ink);background:linear-gradient(var(--play-0),var(--play-1));border-color:var(--play-line)}
+.tbtn.rec{color:var(--rec)}
+.tbtn.lit{color:var(--bg-well);background:linear-gradient(var(--lit-0),var(--lit-1));border-color:var(--lit-line)}
+.tbtn.reclit{color:var(--rec-ink);background:var(--rec);border-color:var(--rec-line)}
+.tbtn.wide{width:auto;padding:0 6px;display:flex;gap:4px;font:600 11px var(--font-num)}
+.tbtn .caret{position:absolute;right:1px;bottom:1px;width:0;height:0;border-left:4px solid transparent;border-bottom:4px solid currentColor;opacity:.55}
+.lcd{display:flex;align-items:stretch;height:36px;background:var(--bg-slot);border:1px solid var(--divider);border-radius:8px;box-shadow:inset 0 1px 6px rgb(0 0 0 / .8),0 1px 0 var(--line-hi);overflow:hidden}
+.lcd .cell{display:flex;flex-direction:column;justify-content:center;padding:0 8px;border-right:1px solid var(--display-line);position:relative;text-align:left}
+.lcd .cell:last-child{border-right:0}
+.lcd button.cell:hover{background:#0d0f13}
+.lcd button.cell:hover .val{color:#fff}
+.lcd .lbl{font-size:10px;color:var(--tx-hint);font-weight:600;line-height:1.05;display:flex;align-items:center;gap:3px}
+.lcd .val{font:500 17px/1.15 var(--font-num);color:var(--tx-0)}
+.lcd .val.sm{font-size:13px;color:var(--tx-2);line-height:1.4}
+.lcd .val em{font-style:normal;color:var(--tx-3)}
+.lcd .cell.static .val{color:var(--tx-3)}
+.lcd input.edit{position:absolute;left:4px;right:4px;bottom:3px;height:20px;background:var(--bg-3);border:1px solid var(--lit-line);border-radius:4px;color:#fff;font:500 13px var(--font-num);padding:0 5px;width:calc(100% - 8px)}
+.lcd .loc{display:flex;gap:6px;align-items:baseline}
+.lcd .loc button{font:500 13px/1.4 var(--font-num);color:var(--tx-2);border-radius:3px;padding:0 2px}
+.lcd .loc button:hover{color:#fff;background:var(--bg-3)}
+.badge{position:absolute;right:-3px;top:-4px;min-width:13px;height:13px;border-radius:7px;background:var(--solo);color:var(--solo-ink);font:700 9px/13px "Inter",sans-serif;text-align:center;padding:0 3px}
+.dsp{display:flex;align-items:center;gap:6px;color:var(--tx-3);font-size:11px}
+.dsp .bar{width:26px;height:4px;border-radius:2px;background:var(--bg-slot);overflow:hidden;border:1px solid var(--divider)}
+.dsp .bar i{display:block;height:100%;width:12%;background:var(--ok)}
+.zones{display:flex;gap:1px;padding:1px;background:var(--bg-well);border:1px solid var(--divider);border-radius:6px}
+.zones .iconbtn{width:26px;height:22px;border-radius:4px}
+.aibtn{display:flex;align-items:center;gap:6px;height:28px;padding:0 10px 0 8px;border-radius:14px;background:var(--ai-dim);border:1px solid var(--ai-line);color:var(--ai-2);font-weight:600;white-space:nowrap}
+.statusbar{height:24px;display:flex;align-items:center;gap:14px;padding:0 10px;background:var(--bg-status);border-top:1px solid var(--divider);color:var(--tx-3);font-size:11px}
+.statusbar b{color:var(--tx-2);font-weight:500}.statusbar .okdot{width:6px;height:6px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:6px}
+
+/* ---------- start view ---------- */
+.start-wrap{height:calc(900px - 48px - 24px);display:grid;place-items:center;background:radial-gradient(900px 500px at 50% 40%,#11141a 0,var(--bg-0) 70%)}
+.start{width:900px;display:grid;grid-template-columns:360px 1fr;background:var(--bg-1);border:1px solid var(--line-2);border-radius:8px;overflow:hidden;box-shadow:0 20px 60px rgb(0 0 0 / .5)}
+.start h2{font-size:14px;margin:0 0 14px}
+.start .new{padding:22px;border-right:1px solid var(--divider);background:var(--bg-2)}
+.start .rec{padding:22px 14px 14px 22px;min-height:430px;display:flex;flex-direction:column}
+.start label{display:block;color:var(--tx-2);font-size:11px;margin:0 0 4px}
+.start .fld{margin:0 0 14px}
+.start .path{display:flex;gap:6px}
+.start .where{color:var(--tx-hint);font-size:11px;margin-top:5px;word-break:break-all}
+.start .where b{color:var(--tx-2);font-weight:500}
+.start .err{color:var(--err-2);font-size:11px;margin-top:5px;display:none}
+.start .err button{text-decoration:underline;color:var(--tx-1)}
+.start .facts{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 18px}
+.start .ro{height:26px;display:flex;align-items:center;gap:6px;color:var(--tx-2);font-size:12px}
+.start .ro a{color:var(--tx-1);text-decoration:underline;cursor:pointer}
+.rec-head{display:flex;align-items:center;gap:8px;margin:0 8px 10px 0}
+.rec-head h2{margin:0;flex:1}
+.rec-list{list-style:none;margin:0;padding:0 8px 0 0;overflow:auto;flex:1}
+.rec-list li{display:grid;grid-template-columns:28px 1fr auto;gap:10px;align-items:center;padding:7px 8px;border-radius:6px;cursor:pointer;border:1px solid transparent}
+.rec-list li:hover,.rec-list li:focus-visible{background:var(--bg-3);border-color:var(--line-2)}
+.rec-list .ic{width:28px;height:28px;border-radius:6px;background:var(--bg-4);display:grid;place-items:center;color:var(--tx-2)}
+.rec-list b{display:block;font-size:13px;font-weight:600}
+.rec-list small{display:block;color:var(--tx-3);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:330px}
+.rec-list time{color:var(--tx-2);font-size:11px;white-space:nowrap}
+.rec-list .more{visibility:hidden}.rec-list li:hover .more{visibility:visible}
+.rec-list li.missing b{color:var(--tx-3)}.rec-list li.missing time{color:var(--warn-2)}
+.rec-foot{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);padding:12px 8px 0 0;margin-top:8px}
+
+/* ---------- project zone bits ---------- */
+.arr-toolbar{height:32px;display:flex;align-items:center;gap:6px;padding:0 8px;border-bottom:1px solid var(--divider);background:var(--bg-2);box-shadow:inset 0 1px 0 var(--line-hi)}
+.seg{display:flex;background:var(--bg-well);border:1px solid var(--divider);border-radius:6px;padding:1px;gap:1px}
+.seg .b{height:24px;min-width:30px;padding:0 4px;border-radius:4px;display:flex;align-items:center;justify-content:center;gap:2px;color:var(--tx-2);font-size:11px}
+.seg .b:hover{background:var(--bg-3);color:var(--tx-1)}
+.seg .b.on{background:var(--bg-5);color:#fff;box-shadow:inset 0 1px 0 rgb(255 255 255 / .06)}
+.seg .b sub{font:500 9px var(--font-num);color:var(--tx-hint);align-self:flex-end;margin-bottom:2px}
+.seg .b.on sub{color:var(--tx-2)}
+.seg .gap{width:1px;background:var(--line-2);margin:4px 2px}
+.field{display:flex;align-items:center;gap:5px;height:24px;padding:0 7px;border-radius:5px;background:var(--bg-3);border:1px solid var(--line-2);color:var(--tx-2);font-size:11px;white-space:nowrap}
+.field:hover{color:var(--tx-1)}
+.field.on{color:var(--tx-1)}.field.on svg:first-child{color:var(--solo)}
+.field em{font-style:normal;color:var(--tx-2)}
+.split{display:flex}.split .field:first-child{border-radius:5px 0 0 5px}.split .field:last-child{border-radius:0 5px 5px 0;border-left:0;padding:0 6px}
+.spacer{flex:1}
+.infoline{height:24px;display:flex;align-items:center;padding:0 8px;border-bottom:1px solid var(--divider);background:var(--bg-info);font-size:11px;color:var(--tx-3);white-space:nowrap;overflow:hidden}
+.infoline .f{display:flex;gap:5px;align-items:baseline;padding:0 8px;border-right:1px solid var(--line)}
+.infoline .f:first-child{padding-left:2px}.infoline .f:last-of-type{border-right:0}
+.infoline .f b{color:var(--tx-1);font-weight:500;border-radius:3px;padding:0 2px}
+.infoline .f b.ed{cursor:text;border-bottom:1px dotted var(--tx-4)}
+.infoline .f b.ed:hover{background:var(--bg-3);color:#fff}
+.infoline .f i{width:8px;height:8px;border-radius:2px;background:var(--track-6);align-self:center}
+.infoline .tip{margin-left:auto;color:var(--tx-hint);display:flex;gap:10px;align-items:center}
+.infoline.hintmode{color:var(--tx-hint);gap:14px}.infoline.hintmode b{color:var(--tx-2);font-weight:600}
+.tooltip{position:absolute;z-index:40;background:#000;border:1px solid var(--line-2);border-radius:5px;padding:6px 8px;font-size:11px;color:var(--tx-1);box-shadow:var(--menu-shadow);white-space:nowrap}
+.tooltip small{display:block;color:var(--tx-2);font-size:10.5px;margin-top:2px}
+.arr-body{display:grid;grid-template-columns:216px minmax(0,1fr);position:relative}
+.headers{border-right:1px solid var(--divider);background:var(--bg-1);position:relative}
+.corner{height:40px;border-bottom:1px solid var(--divider);display:flex;align-items:center;gap:6px;padding:0 8px;background:var(--bg-2)}
+.corner .add{display:flex;align-items:center;gap:4px;height:24px;padding:0 8px 0 6px;border-radius:5px;background:var(--bg-4);border:1px solid var(--line-2);color:var(--tx-1);font-size:11px;white-space:nowrap}
+.corner .add:hover{background:var(--bg-5)}
+.corner .cnt{color:var(--tx-3);font-size:10.5px;margin-left:auto;white-space:nowrap}
+.mk{height:22px;border-bottom:1px solid var(--divider);display:flex;align-items:center;gap:4px;padding:0 6px 0 10px;background:var(--bg-info);color:var(--tx-2);font-size:10.5px}
+.mk .mb{height:18px;padding:0 5px;border-radius:3px;display:flex;align-items:center;gap:3px;color:var(--tx-2);border:1px solid transparent;font-size:10.5px}
+.mk .mb:hover{background:var(--bg-4);border-color:var(--line-2);color:var(--tx-1)}
+.th{height:53px;display:grid;grid-template-columns:4px 20px 1fr;border-bottom:1px solid var(--divider);position:relative;background:var(--bg-2)}
+.th:nth-of-type(odd){background:var(--bg-alt)}
+.th .col{background:var(--c)}
+.th .idx{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:var(--tx-3);font-size:10px;border-right:1px solid var(--line)}
+.th .idx .aut{color:var(--tx-3);width:16px;height:14px;display:grid;place-items:center;border-radius:3px}
+.th .idx .aut:hover{background:var(--bg-4);color:var(--tx-1)}
+.th .body{padding:6px 8px 0;display:flex;flex-direction:column;gap:6px;min-width:0}
+.th .r1{display:flex;align-items:center;gap:2px}
+.th .name{font-weight:600;font-size:12px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.th .r2{display:flex;align-items:center;gap:6px;color:var(--tx-3);font-size:10.5px;white-space:nowrap}
+.th .r2 .db{color:var(--tx-2);width:44px}.th .r2 .pan{width:22px}
+.th .r2 .cfg{color:var(--tx-hint);font-size:10px;border:1px solid var(--line-2);border-radius:3px;padding:0 3px}
+.hmeter{flex:1;height:4px;border-radius:2px;background:var(--bg-slot);border:1px solid var(--divider)}
+.th.sel{background:var(--bg-selected)}
+.th.sel::before{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 1px rgb(255 255 255 / .1);pointer-events:none}
+.th.new{animation:flash 1.2s ease-out}
+@keyframes flash{from{background:var(--bg-5)}}
+.lanes{position:relative;min-width:0;overflow:hidden;background:var(--bg-0)}
+.ruler{height:40px;position:relative;background:var(--bg-2);border-bottom:1px solid var(--divider)}
+.ruler .up{position:absolute;left:0;right:0;top:0;height:18px;border-bottom:1px solid var(--line)}
+.ruler .tick{position:absolute;top:18px;bottom:0;border-left:1px solid var(--button-line);padding-left:4px;font-size:10.5px;color:var(--tx-2);line-height:22px}
+.ruler .tick.bar{color:var(--lit-1);font-weight:600;border-color:var(--tx-4)}
+.ruler .tick.subt{color:var(--tx-3)}
+.locband{position:absolute;top:1px;height:16px;background:var(--lit-1);border-radius:2px;display:flex;justify-content:space-between;align-items:center;padding:0 4px;font:700 9px "Inter",sans-serif;color:var(--bg-well);cursor:grab}
+.locband.off{background:var(--bg-5);color:var(--tx-2)}
+.playhead{position:absolute;top:18px;bottom:0;width:1px;background:#fff;z-index:5;pointer-events:none}
+.playhead::before{content:"";position:absolute;left:-5px;top:0;border:5px solid transparent;border-top:7px solid #fff}
+.mrow{height:22px;position:relative;background:var(--bg-info);border-bottom:1px solid var(--divider)}
+.mkr{position:absolute;top:2px;height:17px;border-left:2px solid var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);color:var(--tx-1);font-size:10.5px;line-height:17px;padding-left:5px;white-space:nowrap;overflow:hidden;cursor:pointer}
+.mkr.cyc{border-right:2px solid var(--c);background:color-mix(in srgb,var(--c) 26%,transparent)}
+.mkr:hover{filter:brightness(1.35)}
+.lane{height:53px;border-bottom:1px solid var(--divider);position:relative;background:var(--bg-0)}
+.lane:nth-of-type(even){background:#0b0c10}
+.lane.sel{background:#101319}
+.gridl{position:absolute;top:0;bottom:0;width:1px;background:var(--line);opacity:.6;pointer-events:none}
+.gridl.bar{background:var(--line-2);opacity:1}
+.clip{position:absolute;top:2px;bottom:3px;border-radius:3px;background:color-mix(in srgb,var(--c) 28%,#0a0b0e);overflow:hidden;cursor:default}
+.clip .t{height:14px;background:var(--c);color:#0a0b0e;font-size:10.5px;font-weight:600;line-height:14px;padding:0 5px;white-space:nowrap;overflow:hidden}
+.clip svg.w{position:absolute;left:0;right:0;top:14px;bottom:0;width:100%;height:calc(100% - 14px)}
+.clip.sel{box-shadow:0 0 0 1.5px #fff;z-index:2;overflow:visible}
+.clip.muted{opacity:.4}
+.clip .fade{position:absolute;top:14px;height:calc(100% - 14px);pointer-events:none}
+.clip .hd{position:absolute;top:10px;width:9px;height:9px;background:#fff;border:1px solid #000;transform:rotate(45deg);cursor:ew-resize;z-index:3}
+.clip .gain{position:absolute;left:5px;bottom:3px;height:13px;padding:0 5px;border-radius:7px;background:#000c;border:1px solid #fff;color:#fff;font:600 9.5px/11px var(--font-num);cursor:ns-resize;z-index:3}
+.zoomer{position:absolute;right:8px;bottom:6px;z-index:6;display:flex;align-items:center;gap:2px;height:22px;padding:0 3px;background:var(--bg-2);border:1px solid var(--line-2);border-radius:6px;box-shadow:0 2px 8px rgb(0 0 0 / .5)}
+.zoomer .zb{width:20px;height:18px;border-radius:3px;display:grid;place-items:center;color:var(--tx-2)}.zoomer .zb:hover{background:var(--bg-4);color:#fff}
+.zoomer input[type=range]{width:84px;accent-color:var(--lit-1);height:14px}
+.zoomer .zt{font-size:10.5px;color:var(--tx-2);padding:0 5px;height:18px;border-radius:3px;border-left:1px solid var(--line-2);margin-left:2px}
+.zoomer .zt:hover{color:#fff}
+
+/* ---------- automation ---------- */
+.lane-head{height:72px;display:grid;grid-template-columns:4px 20px 1fr;border-bottom:1px solid var(--divider);background:#0d0f13;position:relative}
+.lane-head .col{background:color-mix(in srgb,var(--c) 45%,#000)}
+.lane-head .lb{padding:6px 8px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.lane-head .l1{display:flex;gap:3px;align-items:center}
+.lane-head .param{flex:1;height:20px;border-radius:4px;background:var(--bg-3);border:1px solid var(--line-2);padding:0 6px;display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--tx-1);min-width:0}
+.lane-head .param:hover{background:var(--bg-4)}
+.lane-head .l2{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--tx-hint)}
+.lane-head .l2 b{color:var(--tx-1);font:500 11px var(--font-num)}
+.lane-head .x{margin-left:auto;color:var(--tx-3);width:16px;height:16px;border-radius:3px;display:grid;place-items:center}.lane-head .x:hover{background:var(--bg-4);color:#fff}
+.lane-add{height:24px;display:flex;align-items:center;padding:0 8px 0 28px;border-bottom:1px solid var(--divider);background:#0d0f13;color:var(--tx-2);font-size:11px;gap:5px;width:100%}
+.lane-add:hover{color:#fff;background:var(--bg-3)}
+.alane{height:72px;position:relative;border-bottom:1px solid var(--divider);background:#0a0b0e;cursor:crosshair}
+.alane .gl{position:absolute;left:0;right:0;height:1px;background:var(--line);pointer-events:none}
+.alane{overflow:hidden}.alane .gl span{position:absolute;left:4px;top:1px;font:500 9px var(--font-num);color:var(--tx-hint);background:#0a0b0e;padding:0 2px}
+.alane svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.alane.off svg{opacity:.45}
+.alane-pad{height:24px;border-bottom:1px solid var(--divider);background:#0a0b0e}
+
+/* ---------- inspector ---------- */
+.insp{width:216px;height:640px;background:var(--bg-1);display:flex;flex-direction:column;border:1px solid var(--line-2)}
+.z-head{height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 10px;border-bottom:1px solid var(--divider);background:var(--bg-2);font-weight:600}
+.z-head kbd{margin-left:auto}
+.i-track{padding:10px 10px 9px;border-bottom:1px solid var(--divider);display:flex;flex-direction:column;gap:8px;background:var(--bg-selected);box-shadow:inset 3px 0 0 var(--track-6)}
+.i-name{display:flex;align-items:center;gap:7px;font-weight:600;font-size:13px}
+.i-name i{width:10px;height:10px;border-radius:2px;background:var(--track-6)}
+.i-name small{margin-left:auto;font-weight:500;font-size:10.5px;color:var(--tx-2);border:1px solid var(--line-2);border-radius:3px;padding:0 4px}
+.i-btns{display:flex;gap:3px}
+.i-row{display:grid;grid-template-columns:28px 1fr 52px;align-items:center;gap:8px;font-size:11px;color:var(--tx-2)}
+.i-row b{font-weight:600;color:var(--tx-1);text-align:right}
+.hs{height:4px;border-radius:2px;background:var(--bg-slot);border:1px solid var(--divider);position:relative}
+.hs i{position:absolute;left:0;top:0;bottom:0;background:var(--lit-1);border-radius:2px}
+.hs u{position:absolute;top:-5px;width:8px;height:12px;margin-left:-4px;border-radius:2px;background:linear-gradient(var(--cap-0),var(--thumb-1));border:1px solid var(--divider)}
+.sec{border-bottom:1px solid var(--divider)}
+.sec-h{height:26px;display:flex;align-items:center;gap:6px;padding:0 8px;background:var(--bg-2);color:var(--tx-1);font-size:11px;font-weight:600;width:100%;text-align:left}
+.sec-h:hover{background:var(--bg-3)}
+.sec-h svg.ch{color:var(--tx-3);transition:transform .12s}
+.sec-h .sum{margin-left:auto;color:var(--tx-2);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px}
+.sec-h .plus{width:18px;height:18px;border-radius:3px;display:grid;place-items:center;color:var(--tx-2);margin-left:4px}
+.sec-h .plus:hover{background:var(--bg-5);color:#fff}
+.sec.shut .sec-h{color:var(--tx-2)}.sec.shut .sec-h svg.ch{transform:rotate(-90deg)}
+.sec.shut .sec-b{display:none}
+.sec-b{padding:7px 8px 9px;display:flex;flex-direction:column;gap:4px}
+.irow{display:grid;grid-template-columns:32px 1fr;align-items:center;gap:6px;font-size:11px;color:var(--tx-2)}
+.insp .pick{height:22px;font-size:11px;border-radius:4px}
+.islot{height:22px;border-radius:4px;background:var(--bg-4);border:1px solid var(--line-2);padding:0 7px;display:flex;align-items:center;gap:6px;font-size:11px}
+.islot::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.islot em{margin-left:auto;font-style:normal;color:var(--tx-2);font-weight:700;font-size:10px}
+.insp textarea{width:100%;height:64px;resize:vertical;background:var(--bg-slot);border:1px solid var(--line-2);border-radius:4px;color:var(--tx-1);font:500 11px/1.5 var(--font-ui);padding:6px}
+.i-empty{padding:18px 12px;color:var(--tx-2);font-size:12px;line-height:1.7}
+.i-empty h3{font-size:12px;margin:0 0 6px;color:var(--tx-1)}
+.i-empty dl{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;margin:10px 0 14px;font-size:11px}
+.i-empty dt{color:var(--tx-hint)}.i-empty dd{margin:0;color:var(--tx-1);text-align:right}
+.i-empty ul{list-style:none;margin:12px 0 0;padding:10px 0 0;border-top:1px solid var(--line);font-size:11px;color:var(--tx-2)}
+.i-empty li{display:flex;justify-content:space-between;margin:0 0 5px}
+
+/* ---------- dialog ---------- */
+.dlg{width:460px;background:var(--bg-2);border:1px solid var(--line-2);border-radius:8px;box-shadow:var(--menu-shadow);overflow:hidden}
+.dlg h3{margin:0;padding:12px 16px;font-size:13px;border-bottom:1px solid var(--divider)}
+.dlg .bd{padding:16px}
+.dlg .ft{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--divider);background:var(--bg-1);align-items:center}
+.dlg .frow{grid-template-columns:84px 1fr}
+.radio{display:flex;flex-direction:column;gap:6px}
+.radio label{display:flex;gap:8px;align-items:center;color:var(--tx-1);font-size:12px}
+.radio small{color:var(--tx-hint);margin-left:auto;font-family:var(--font-num);font-size:11px}
+.prog{height:6px;border-radius:3px;background:var(--bg-slot);border:1px solid var(--divider);overflow:hidden;flex:1}
+.prog i{display:block;height:100%;width:0;background:var(--play);transition:width .25s linear}
+.menubar{display:flex;height:26px;align-items:center;background:var(--bg-2);border-bottom:1px solid var(--divider);padding:0 6px;font-size:12px;color:var(--tx-1)}
+.menubar span{padding:3px 9px;border-radius:4px}.menubar span.on{background:var(--bg-5)}
+/* ---------- additions for the A/B round ---------- */
+header.cap i.rec,header.cap i.one,header.cap i.alt{font-style:normal;font-size:10px;font-weight:700;border-radius:3px;padding:1px 6px;background:var(--play);color:var(--play-ink)}
+header.cap i.one{background:var(--bg-5);color:var(--tx-1)}header.cap i.alt{background:transparent;border:1px solid var(--line-2);color:var(--tx-2)}
+.startb{width:640px}
+.startb h2{font-size:20px;margin:0 0 16px;font-weight:600}
+.startb .big{display:grid;grid-template-columns:40px 1fr auto;gap:14px;align-items:center;width:100%;text-align:left;padding:14px 16px;border-radius:8px;background:var(--bg-2);border:1px solid var(--line-2);margin:0 0 8px}
+.startb .big:hover{background:var(--bg-3)}
+.startb .big.first{border-color:var(--lit-line);background:var(--bg-3)}
+.startb .big .ib{width:40px;height:40px;border-radius:8px;background:var(--bg-4);display:grid;place-items:center;color:var(--tx-1)}
+.startb .big .ib svg{width:20px;height:20px}
+.startb .big b{display:block;font-size:14px;font-weight:600}
+.startb .big small{display:block;font-size:11.5px;color:var(--tx-2);margin-top:2px}
+.startb h3{font-size:12px;color:var(--tx-2);margin:22px 0 6px;font-weight:600}
+.startb .rec-list small{max-width:420px}
+.zonetag{position:absolute;font-size:10.5px;color:#fff;background:#000b;border:1px solid var(--line-2);border-radius:4px;padding:1px 6px;white-space:nowrap;z-index:4}
+.zoneline{position:absolute;left:0;right:0;border-top:1px dashed rgb(255 255 255 / .45);z-index:3}
+.mini{position:absolute;z-index:8;display:flex;gap:1px;padding:2px;background:var(--bg-2);border:1px solid var(--line-2);border-radius:7px;box-shadow:var(--menu-shadow)}
+.mini button{height:24px;padding:0 8px;border-radius:5px;display:flex;align-items:center;gap:5px;color:var(--tx-1);font-size:11px;white-space:nowrap}
+.mini button:hover{background:var(--bg-5)}
+.mini .gap{width:1px;background:var(--line-2);margin:4px 2px}
+.th.tall{height:auto;min-height:53px}
+.th .more{padding:2px 8px 9px 0;display:flex;flex-direction:column;gap:4px}
+.th .more .irow{grid-template-columns:30px 1fr}
+.th .more .pick,.th .more .islot{height:22px;font-size:11px;border-radius:4px}
+.pickbtn{height:18px;border-radius:3px;background:var(--bg-3);border:1px solid var(--line-2);padding:0 5px;display:inline-flex;align-items:center;gap:3px;font-size:10.5px;color:var(--tx-1);white-space:nowrap}
+.pickbtn:hover{background:var(--bg-5)}
+.tk-head{height:40px;display:grid;grid-template-columns:4px 20px 1fr;border-bottom:1px solid var(--divider);background:#0d0f13;cursor:pointer}
+.tk-head .col{background:color-mix(in srgb,var(--c) 40%,#000)}
+.tk-head.on .col{background:var(--c)}
+.tk-head .n{display:grid;place-items:center;font:600 10.5px var(--font-num);color:var(--tx-2)}
+.tk-head .b{display:flex;align-items:center;gap:6px;padding:0 8px;min-width:0;font-size:11px;color:var(--tx-2)}
+.tk-head.on .b{color:var(--tx-1)}
+.tk-head .b small{color:var(--tx-hint);font-size:10.5px;white-space:nowrap}
+.use{height:20px;padding:0 8px;border-radius:10px;border:1px solid var(--line-2);background:var(--bg-3);color:var(--tx-2);font-size:10.5px;white-space:nowrap;margin-left:auto}
+.use:hover{color:#fff;background:var(--bg-5)}
+.use.on{background:linear-gradient(var(--lit-0),var(--lit-1));border-color:var(--lit-line);color:var(--bg-well);font-weight:700}
+.tlane{height:40px;border-bottom:1px solid var(--divider);position:relative;background:#0a0b0e;cursor:pointer}
+.tlane .clip{top:2px;bottom:2px}
+.tlane .clip.dim{opacity:.34;background:color-mix(in srgb,var(--c) 14%,#0a0b0e)}
+.tlane .clip.lit{box-shadow:inset 0 0 0 1px rgb(255 255 255 / .55)}
+.wrapw{position:absolute;top:0;bottom:0}.wrapw svg.w{top:0!important;height:100%!important}
+.clip .wrapw.t14{top:14px}
+.seam{position:absolute;top:2px;bottom:3px;width:7px;margin-left:-3px;z-index:4;cursor:ew-resize}
+.seam::before{content:"";position:absolute;left:3px;top:0;bottom:0;width:1px;background:#fff}
+.seam::after{content:"";position:absolute;left:0;top:50%;width:7px;height:7px;margin-top:-4px;background:#fff;border:1px solid #000;transform:rotate(45deg)}
+.cycband{position:absolute;top:1px;height:16px;background:var(--lit-1);border-radius:2px;font:700 9px/16px "Inter",sans-serif;color:var(--bg-well);padding:0 4px;white-space:nowrap}
+.tk-foot{height:26px;display:flex;align-items:center;gap:6px;padding:0 8px 0 28px;border-bottom:1px solid var(--divider);background:#0d0f13}
+.dgrid{display:grid;grid-template-columns:repeat(3,400px);gap:22px;align-items:start}
+.dgrid .dlg{width:400px}.dgrid h4{margin:0 0 8px;font-size:12px;color:var(--tx-2);font-weight:600}
+.dlg p{margin:0 0 8px;color:var(--tx-2);font-size:12px;line-height:1.6}.dlg p b{color:var(--tx-1)}
+.stepper{display:inline-flex;align-items:center;background:var(--bg-slot);border:1px solid var(--line-2);border-radius:5px;height:26px}
+.stepper button{width:26px;height:24px;color:var(--tx-1);font-size:14px}.stepper button:hover{background:var(--bg-4)}
+.stepper input{width:44px;height:24px;border:0;background:none;text-align:center;font:500 13px var(--font-num);color:#fff;outline:none}
+.strip{display:flex;gap:2px;height:16px;margin:10px 0 2px}.strip i{flex:none;height:100%;border-radius:2px;background:var(--track-6)}.strip i.new{background:color-mix(in srgb,var(--track-6) 45%,#0a0b0e);border:1px dashed var(--track-6)}
+.toast{display:flex;align-items:center;gap:12px;background:var(--bg-3);border:1px solid var(--line-2);border-radius:8px;box-shadow:var(--menu-shadow);padding:9px 10px 9px 14px;font-size:12px;width:400px}
+.toast span{flex:1;color:var(--tx-1)}.toast small{display:block;color:var(--tx-2);font-size:11px}
+.btn.danger{background:var(--err-a140);border-color:var(--err);color:var(--err-2)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="chev" viewBox="0 0 14 14"><path d="M3.5 5.5l3.5 3.5 3.5-3.5"/></symbol>
+    <symbol id="plus" viewBox="0 0 14 14"><path d="M7 2.5v9M2.5 7h9"/></symbol>
+    <symbol id="x" viewBox="0 0 14 14"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7"/></symbol>
+    <symbol id="tostart" viewBox="0 0 14 14"><path d="M3 3v8"/><path d="M11 3.2L5 7l6 3.8z" fill="currentColor"/></symbol>
+    <symbol id="stop" viewBox="0 0 14 14"><rect x="3.5" y="3.5" width="7" height="7" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="play" viewBox="0 0 14 14"><path d="M4 2.6L11.2 7 4 11.4z" fill="currentColor"/></symbol>
+    <symbol id="rec" viewBox="0 0 14 14"><circle cx="7" cy="7" r="3.6" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="cycle" viewBox="0 0 14 14"><path d="M3 6V5a2 2 0 012-2h5.5M11 8v1a2 2 0 01-2 2H3.5"/><path d="M9 1.3L10.8 3 9 4.7M5 9.3L3.2 11 5 12.7"/></symbol>
+    <symbol id="metro" viewBox="0 0 14 14"><path d="M5 2h4l2.2 10H2.8z"/><path d="M7 9.5L10.5 4"/></symbol>
+    <symbol id="undo" viewBox="0 0 14 14"><path d="M4.5 3L2.5 5l2 2"/><path d="M2.8 5H8a3 3 0 010 6H5.5"/></symbol>
+    <symbol id="redo" viewBox="0 0 14 14"><path d="M9.5 3l2 2-2 2"/><path d="M11.2 5H6a3 3 0 000 6h2.5"/></symbol>
+    <symbol id="branch" viewBox="0 0 14 14"><circle cx="4" cy="3.5" r="1.3"/><circle cx="4" cy="10.5" r="1.3"/><circle cx="10" cy="5" r="1.3"/><path d="M4 4.8v4.4M10 6.3c0 2-2.5 2.3-6 2.6"/></symbol>
+    <symbol id="spark" viewBox="0 0 14 14"><path d="M7 2l1.3 3.7L12 7l-3.7 1.3L7 12l-1.3-3.7L2 7l3.7-1.3z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="zl" viewBox="0 0 14 14"><rect x="2" y="3" width="10" height="8" rx="1.5"/><path d="M5.5 3v8"/></symbol>
+    <symbol id="zb" viewBox="0 0 14 14"><rect x="2" y="3" width="10" height="8" rx="1.5"/><path d="M2 8h10"/></symbol>
+    <symbol id="zr" viewBox="0 0 14 14"><rect x="2" y="3" width="10" height="8" rx="1.5"/><path d="M8.5 3v8"/></symbol>
+    <symbol id="folder" viewBox="0 0 14 14"><path d="M2 4.2c0-.7.5-1.2 1.2-1.2h2.3l1.2 1.4h4.1c.7 0 1.2.5 1.2 1.2v4.6c0 .7-.5 1.2-1.2 1.2H3.2c-.7 0-1.2-.5-1.2-1.2z"/></symbol>
+    <symbol id="wavei" viewBox="0 0 14 14"><path d="M2 7h1M4.3 4.5v5M6.6 2.5v9M8.9 5v4M11.2 6v2"/></symbol>
+    <symbol id="dots" viewBox="0 0 14 14"><circle cx="3.5" cy="7" r=".9" fill="currentColor"/><circle cx="7" cy="7" r=".9" fill="currentColor"/><circle cx="10.5" cy="7" r=".9" fill="currentColor"/></symbol>
+    <symbol id="arrow" viewBox="0 0 14 14"><path d="M4 2l6.5 6H7.4l-1.6 3.6z" fill="currentColor"/></symbol>
+    <symbol id="range" viewBox="0 0 14 14"><path d="M4.5 2.5H3v9h1.5M9.5 2.5H11v9H9.5"/><path d="M6 7h2" /></symbol>
+    <symbol id="scis" viewBox="0 0 14 14"><circle cx="3.6" cy="4" r="1.6"/><circle cx="3.6" cy="10" r="1.6"/><path d="M5 5l7 5M5 9l7-5"/></symbol>
+    <symbol id="glue" viewBox="0 0 14 14"><path d="M5 12V6.5L6.2 4V2h1.6v2L9 6.5V12z"/></symbol>
+    <symbol id="erase" viewBox="0 0 14 14"><path d="M8.5 2.5l3 3-6 6h-3v-3z"/><path d="M5.5 5.5l3 3"/></symbol>
+    <symbol id="zoom" viewBox="0 0 14 14"><circle cx="6" cy="6" r="3.5"/><path d="M8.7 8.7L12 12"/></symbol>
+    <symbol id="mutex" viewBox="0 0 14 14"><circle cx="7" cy="7" r="4.5"/><path d="M5.2 5.2l3.6 3.6M8.8 5.2L5.2 8.8"/></symbol>
+    <symbol id="pen" viewBox="0 0 14 14"><path d="M2.5 11.5l.6-2.6 6.5-6.5 2 2-6.5 6.5z"/></symbol>
+    <symbol id="spk" viewBox="0 0 14 14"><path d="M2.5 5.5h2l2.5-2v7l-2.5-2h-2z"/><path d="M9 5.2a2.6 2.6 0 010 3.6M10.6 3.8a4.6 4.6 0 010 6.4"/></symbol>
+    <symbol id="magnet" viewBox="0 0 14 14"><path d="M3 2.5v4.5a4 4 0 008 0V2.5H8.5V7a1.5 1.5 0 01-3 0V2.5z"/></symbol>
+    <symbol id="grid" viewBox="0 0 14 14"><path d="M5 2v10M9 2v10M2 5h10M2 9h10"/></symbol>
+    <symbol id="follow" viewBox="0 0 14 14"><path d="M2 7h7M6.5 4.5L9 7l-2.5 2.5M11.5 3v8"/></symbol>
+    <symbol id="flag" viewBox="0 0 14 14"><path d="M3.5 12V2.5h6l-1.5 2.3 1.5 2.2h-6"/></symbol>
+    <symbol id="punchin" viewBox="0 0 14 14"><path d="M2 7h5M5 4.8L7.2 7 5 9.2"/><path d="M9 3v8"/><circle cx="11.3" cy="7" r="1.2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="punchout" viewBox="0 0 14 14"><circle cx="2.7" cy="7" r="1.2" fill="currentColor" stroke="none"/><path d="M5 3v8"/><path d="M7 7h5M10 4.8L12.2 7 10 9.2"/></symbol>
+    <symbol id="headph" viewBox="0 0 14 14"><path d="M2.5 9V7a4.5 4.5 0 019 0v2"/><rect x="2" y="8.5" width="2.2" height="3.5" rx=".8"/><rect x="9.8" y="8.5" width="2.2" height="3.5" rx=".8"/></symbol>
+  </defs>
+</svg>
+
+<h1 class="doc">SIANN 編曲區：新設計提案</h1>
+<p class="doc">每一個區塊是一個模組的新設計，尺寸與實際視窗相同（1440×900 視窗內的位置與寬度），顏色取自 tokens.css。主要流程可以實際點按。本檔不連網、不含外部資源；沒有內嵌 Inter 字型，所以英文字與數字以系統字型顯示。</p>
+
+<!-- ============================================================= 1 start -->
+<section data-module="start-a">
+  <header class="cap"><em class="p1">P1</em><b>1A. 開始畫面：新增表單＋最近的專案</b><i class="rec">建議</i><span>1440×900 視窗。左邊直接填名稱就能建立，右邊是最近的專案。</span></header>
+  <div class="frame" style="width:1440px;height:900px">
+    <div class="topbar">
+      <div class="tb-left"><div class="brand"><b><i></i></b></div><span style="font-weight:600;font-size:13px;color:var(--tx-2);padding:0 8px">SIANN</span></div>
+      <div class="tb-right"><span class="hint">尚未開啟專案：走帶與編輯控制在開啟專案後出現</span></div>
+    </div>
+    <div class="start-wrap">
+      <div class="start" role="region" aria-label="開始畫面">
+        <form class="new" id="newForm" onsubmit="return false">
+          <h2>新增專案</h2>
+          <div class="fld"><label for="pname">專案名稱</label><input class="input" id="pname" value="未命名專案 3" autocomplete="off">
+            <div class="err" id="perr">這個位置已經有「<span id="perrn"></span>」。<button type="button" id="perrfix">改用「<span id="perrs"></span>」</button></div></div>
+          <div class="fld"><label>儲存位置</label>
+            <div class="path"><input class="input" id="ploc" value="D:\Music\SIANN 專案" readonly><button type="button" class="btn" id="browse">瀏覽…</button></div>
+            <div class="where">將建立：<b id="pwhere"></b></div></div>
+          <div class="facts">
+            <div><label for="ptempo">速度 (BPM)</label><input class="input mono" id="ptempo" value="120.00" inputmode="decimal"></div>
+            <div><label>拍號</label><div class="ro mono">4/4 <span class="hint" style="font-family:var(--font-ui)">（此版本固定）</span></div></div>
+            <div style="grid-column:1/3"><label>取樣率</label><div class="ro"><span class="mono">48 kHz</span><span class="hint">跟隨音訊裝置 Scarlett 4i4</span><a style="margin-left:auto">工作室設定…</a></div></div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center"><button class="btn primary" id="create" type="submit">建立專案</button><span class="hint">Enter</span></div>
+        </form>
+        <div class="rec">
+          <div class="rec-head"><h2>最近的專案</h2><input class="input" id="rfilter" placeholder="篩選名稱" style="width:150px"></div>
+          <ul class="rec-list" id="rlist"></ul>
+          <div class="rec-foot"><button class="btn" type="button">開啟其他專案… <kbd>Ctrl+O</kbd></button><span class="hint" id="rcount"></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="statusbar"><span><i class="okdot"></i>引擎已連線</span><span>ASIO · <b>Scarlett 4i4</b> · <b>48 kHz</b> / <b>128</b> · 5.3 ms</span><span style="margin-left:auto">繁體中文</span><span>siann-engine 0.1.0</span></div>
+    <div class="menu" id="recMenu" style="display:none"><button class="mi">開啟</button><button class="mi">在檔案總管中顯示</button><hr><button class="mi" id="recRemove">從清單移除</button></div>
+  </div>
+</section>
+
+<section data-module="start-b">
+  <header class="cap"><em class="p1">P1</em><b>1B. 開始畫面：先選要做的事</b><i class="alt">另一個方向</i><span>名稱與位置自動決定（文件\SIANN\未命名專案 N），之後再改名。</span></header>
+  <div class="frame" style="width:1440px;height:900px">
+    <div class="topbar"><div class="tb-left"><div class="brand"><b><i></i></b></div><span style="font-weight:600;font-size:13px;color:var(--tx-2);padding:0 8px">SIANN</span></div><div class="tb-right"></div></div>
+    <div class="start-wrap"><div class="startb">
+      <h2>今天要做什麼？</h2>
+      <button class="big first"><span class="ib" style="color:var(--rec)"><svg class="i"><use href="#rec"/></svg></span><span><b>錄一段新的</b><small>建立專案，加一條已經待命的音軌，輸入用 Scarlett In 1</small></span><kbd>Ctrl+N</kbd></button>
+      <button class="big"><span class="ib"><svg class="i"><use href="#wavei"/></svg></span><span><b>匯入音訊檔</b><small>選檔案或資料夾，建立專案並把檔案排到音軌上</small></span><kbd>Ctrl+I</kbd></button>
+      <button class="big"><span class="ib"><svg class="i"><use href="#folder"/></svg></span><span><b>繼續「Night Drive」</b><small>今天 14:32 · D:\Music\SIANN 專案</small></span><kbd>Enter</kbd></button>
+      <h3>最近的專案</h3>
+      <ul class="rec-list" style="padding:0">
+        <li><span class="ic"><svg class="i"><use href="#wavei"/></svg></span><span><b>UX Tour</b><small>D:\Music\SIANN 專案</small></span><time>昨天 21:05</time></li>
+        <li><span class="ic"><svg class="i"><use href="#wavei"/></svg></span><span><b>Walk</b><small>D:\Music\SIANN 專案</small></span><time>12/18 週五</time></li>
+        <li><span class="ic"><svg class="i"><use href="#wavei"/></svg></span><span><b>未命名專案 2</b><small>C:\Users\…\Documents\SIANN</small></span><time>12/15 週二</time></li>
+      </ul>
+      <div class="rec-foot" style="padding-right:0"><button class="btn">開啟其他專案… <kbd>Ctrl+O</kbd></button><button class="btn quiet">自訂名稱與儲存位置…</button></div>
+    </div></div>
+    <div class="statusbar"><span><i class="okdot"></i>引擎已連線</span><span>ASIO · <b>Scarlett 4i4</b> · <b>48 kHz</b> / <b>128</b> · 5.3 ms</span><span style="margin-left:auto">繁體中文</span><span>siann-engine 0.1.0</span></div>
+  </div>
+  <p class="note"><b>取捨：</b>B 一步就進專案，新手不必先想名稱；代價是會留下一堆「未命名專案 N」，而且 Cubase 使用者習慣先決定專案資料夾。<b>建議 A</b>，但把 B 的「繼續上次的專案」放進 A（最近清單第一列按 Enter 即開）。</p>
+</section>
+
+<!-- ============================================================= 2 transport -->
+<section data-module="transport-a">
+  <header class="cap"><em>P0</em><b>2A. 走帶列：錄音選項直接放在列上</b><i class="rec">建議</i><span>上：1440 寬。下：1280 寬自動收成 2B 的樣子。數值都可以直接點按輸入。</span></header>
+  <div class="frame" style="width:1440px;height:230px;overflow:visible" id="tp1440"></div>
+  <p class="sub" style="margin-top:14px">1280 寬</p>
+  <div class="frame" style="width:1280px;height:170px;overflow:visible" id="tp1280"></div>
+  <p class="note">可以試：點<b>速度</b>或<b>位置</b>直接打字（Enter 確認、Esc 取消）；點<b>節拍器</b>旁的小三角調音量；點<b>預備拍 / 預捲</b>開關，再點小三角改小節數；點 <b>I / O</b> 開關插入錄音。開著的選項會亮，錄音鍵下方的一行字說明按下錄音會發生什麼。</p>
+</section>
+
+<section data-module="transport-b">
+  <header class="cap"><em>P0</em><b>2B. 走帶列：錄音選項收成一顆，寫出目前開了什麼</b><i class="alt">另一個方向</i><span>1440 寬。列上只多一顆按鈕，點開是完整的錄音選項面板。</span></header>
+  <div class="frame" style="width:1440px;height:250px;overflow:visible" id="tpB"></div>
+  <p class="note"><b>取捨：</b>B 的列比較乾淨，而且 1280 也放得下；但開關預備拍、插入錄音都要兩下，也沒有 Cubase 走帶列上一眼可見的燈。<b>建議 A</b>（常用的開關一下就到），視窗窄於 1360 時自動變成 B，所以兩個都要做，面板內容共用。</p>
+</section>
+
+<!-- ============================================================= 3 toolbar -->
+<section data-module="toolbar-a">
+  <header class="cap"><em class="p1">P1</em><b>3A. 工具列：保留九個工具，補上說明、格線數值與縮放</b><i class="rec">建議</i><span>專案區寬 876。資訊列在沒有選取時改顯示目前工具的用法。</span></header>
+  <div class="frame" style="width:876px;height:250px;overflow:visible" id="tbFrame">
+    <div class="arr-toolbar">
+      <div class="seg" id="tools" role="radiogroup" aria-label="工具"></div>
+      <div class="split" id="snapSplit">
+        <button class="field on" id="snapBtn" aria-pressed="true" title="貼齊 開/關（J）"><svg class="i s"><use href="#magnet"/></svg>貼齊</button>
+        <button class="field" id="snapType" aria-haspopup="menu" title="貼齊類型"><em id="snapTypeL">格線</em><svg class="i s"><use href="#chev"/></svg></button>
+      </div>
+      <button class="field" id="gridBtn" aria-haspopup="menu" title="格線間距"><svg class="i s"><use href="#grid"/></svg><em id="gridL">1/16</em><svg class="i s"><use href="#chev"/></svg></button>
+      <button class="field on" id="followBtn" aria-pressed="true" title="自動捲動（F）"><svg class="i s"><use href="#follow"/></svg>跟隨</button>
+      <span class="spacer"></span>
+      <span class="hint" id="snapState">貼齊：格線 1/16</span>
+    </div>
+    <div class="infoline hintmode" id="hintLine"></div>
+    <div style="position:relative;height:194px;background:var(--bg-0)" id="tbBody">
+      <div class="zoomer" id="zoomer1"></div>
+    </div>
+  </div>
+</section>
+
+<section data-module="toolbar-b">
+  <header class="cap"><em class="p1">P1</em><b>3B. 工具列：合併指標，依滑鼠位置換功能</b><i class="alt">另一個方向</i><span>片段上半是範圍選取，下半是選取與移動；工具從九個減到五個。</span></header>
+  <div class="frame" style="width:876px;height:250px;overflow:visible">
+    <div class="arr-toolbar">
+      <div class="seg"><button class="b on" style="padding:0 8px;gap:5px"><svg class="i"><use href="#arrow"/></svg>合併指標<sub>1</sub></button><span class="gap"></span><button class="b"><svg class="i"><use href="#scis"/></svg><sub>3</sub></button><button class="b"><svg class="i"><use href="#erase"/></svg><sub>5</sub></button><button class="b"><svg class="i"><use href="#zoom"/></svg><sub>6</sub></button><button class="b"><svg class="i"><use href="#pen"/></svg><sub>8</sub></button><span class="gap"></span><button class="b" style="padding:0 6px">更多<svg class="i s"><use href="#chev"/></svg></button></div>
+      <div class="split"><button class="field on"><svg class="i s"><use href="#magnet"/></svg>貼齊</button><button class="field"><em>格線</em><svg class="i s"><use href="#chev"/></svg></button></div>
+      <button class="field"><svg class="i s"><use href="#grid"/></svg><em>1/16</em><svg class="i s"><use href="#chev"/></svg></button>
+      <span class="spacer"></span><span class="hint">貼齊：格線 1/16</span>
+    </div>
+    <div class="infoline hintmode"><span><b>合併指標</b></span><span>上半：拖曳選範圍 · 下半：選取與移動 · 邊緣：調整長度 · 上角：淡入淡出</span></div>
+    <div style="position:relative;height:194px;background:var(--bg-0)" id="tbB"></div>
+  </div>
+  <p class="note"><b>取捨：</b>B 少換工具，Cubase 的「合併選取工具」與 Logic 的點按區域都是這個做法；但音軌高度只有 53 px，上下各 26 px 很容易點錯，而且現在的九個工具與數字鍵 1 到 9 跟 Cubase 一樣，使用者已經會了。<b>建議 A</b>；B 可以日後做成工具列上的一個可關閉的模式，不取代九個工具。</p>
+</section>
+
+<!-- ============================================================= 4 ruler -->
+<section data-module="ruler-markers">
+  <header class="cap"><em class="p1">P1</em><b>4. 尺規、定位點與標記</b><i class="one">只有一個方向</i><span>標記列有新增鈕與「跳至」清單；尺規與標記都有右鍵選單。</span></header>
+  <div class="frame" style="width:876px;height:300px;overflow:visible" id="rmFrame">
+    <div class="arr-body">
+      <div class="headers">
+        <div class="corner"><button class="add"><svg class="i s"><use href="#plus"/></svg>音軌</button><span class="cnt">7 條音軌</span></div>
+        <div class="mk"><svg class="i s"><use href="#flag"/></svg>標記<span class="spacer"></span>
+          <button class="mb" id="mkAdd" title="在游標處新增標記（Insert）"><svg class="i s"><use href="#plus"/></svg>標記</button>
+          <button class="mb" id="mkCyc" title="以左右定位點新增循環標記"><svg class="i s"><use href="#plus"/></svg>循環</button>
+          <button class="mb" id="mkGo" aria-haspopup="menu" title="跳至標記">跳至<svg class="i s"><use href="#chev"/></svg></button></div>
+        <div class="th" style="--c:var(--track-0)"><i class="col"></i><span class="idx">1</span><div class="body"><div class="r1"><span class="name">Kick</span><span class="msr m">M</span><span class="msr s">S</span></div><div class="r2"><span class="db">0.0 dB</span><span class="pan">C</span><span class="hmeter"></span></div></div></div>
+        <div class="th" style="--c:var(--track-1)"><i class="col"></i><span class="idx">2</span><div class="body"><div class="r1"><span class="name">Snare</span><span class="msr m">M</span><span class="msr s">S</span></div><div class="r2"><span class="db">-2.5 dB</span><span class="pan">C</span><span class="hmeter"></span></div></div></div>
+      </div>
+      <div class="lanes" id="rmLanes" style="height:237px">
+        <div class="ruler" id="rmRuler"><div class="up"></div></div>
+        <div class="mrow" id="rmMarkers"></div>
+        <div class="lane" id="rmL1"></div><div class="lane" id="rmL2"></div><div class="lane"></div>
+        <div class="playhead" id="rmPh" style="left:380px"></div>
+      </div>
+    </div>
+    <div class="statusbar" style="position:absolute;left:0;right:0;bottom:0"><span class="hint" id="rmHint">尺規上半：拖曳畫出定位點範圍，按一下範圍開關循環。下半：按一下移動游標。右鍵有更多。</span></div>
+  </div>
+</section>
+
+<!-- ============================================================= 5 add track -->
+<section data-module="add-track-a">
+  <header class="cap"><em>P0</em><b>5A. 新增音軌：按鈕下方的小面板</b><i class="rec">建議</i><span>「＋ 音軌」開啟小面板：聲道、輸入、名稱、數量。音軌標頭有右鍵選單。</span></header>
+  <div class="frame" style="width:876px;height:480px;overflow:visible" id="atFrame">
+    <div class="arr-body" style="height:480px">
+      <div class="headers" id="atHeaders">
+        <div class="corner"><button class="add" id="atAdd" aria-haspopup="dialog" aria-expanded="true" title="新增音軌（T）"><svg class="i s"><use href="#plus"/></svg>音軌</button><span class="cnt" id="atCnt"></span></div>
+        <div id="atList"></div>
+      </div>
+      <div class="lanes" id="atLanes"><div class="ruler"><div class="up"></div></div></div>
+    </div>
+    <div class="pop" id="atPop" style="left:8px;top:38px;width:330px" role="dialog" aria-label="新增音軌">
+      <div class="frow"><span>類型</span><div class="segc" id="atKind"><button aria-pressed="true" data-v="audio">音訊</button><button aria-pressed="false" data-v="bus">匯流排</button></div></div>
+      <div class="frow"><span>聲道</span><div class="segc" id="atCh"><button aria-pressed="true" data-v="1">單聲道</button><button aria-pressed="false" data-v="2">立體聲</button></div></div>
+      <div class="frow" id="atInRow"><span>輸入</span><select class="pick" id="atIn"></select></div>
+      <div class="frow"><span>輸出</span><select class="pick" id="atOut"><option>主輸出</option><option>匯流排 1 · Drum Bus</option></select></div>
+      <div class="frow"><span>名稱</span><input class="input" id="atName" placeholder="音訊 9"></div>
+      <div class="frow"><span>數量</span><div style="display:flex;gap:6px;align-items:center"><input class="input mono" id="atN" type="number" min="1" max="16" value="1" style="width:64px"><span class="hint" id="atNHint"></span></div></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;align-items:center"><span class="hint" style="margin-right:auto">Enter 新增 · Esc 關閉</span><button class="btn quiet" id="atCancel">取消</button><button class="btn primary" id="atOk">新增音軌</button></div>
+    </div>
+    <div class="menu" id="atMenu" style="display:none"></div>
+  </div>
+  <p class="note">可以試：改聲道、數量後按「新增音軌」，新音軌會出現在選取的音軌下方並閃一下。在音軌標頭上按右鍵看選單（標「需要引擎」的項目目前做不到，會顯示原因而不是假按鈕）。</p>
+</section>
+
+<section data-module="add-track-b">
+  <header class="cap"><em>P0</em><b>5B. 新增音軌：按一下立刻加，旁邊小三角選種類</b><i class="alt">另一個方向</i><span>不開面板。輸入之後在音軌上改。</span></header>
+  <div class="frame" style="width:876px;height:330px;overflow:visible">
+    <div class="arr-body" style="height:330px">
+      <div class="headers">
+        <div class="corner"><span class="split"><button class="add" style="border-radius:5px 0 0 5px" title="再加一條：單聲道 · 輸入 2（T）"><svg class="i s"><use href="#plus"/></svg>音軌</button><button class="add" style="border-radius:0 5px 5px 0;border-left:0;padding:0 5px" aria-expanded="true"><svg class="i s"><use href="#chev"/></svg></button></span><span class="cnt">5 條音軌</span></div>
+        <div id="atbList"></div>
+      </div>
+      <div class="lanes" id="atbLanes"><div class="ruler"><div class="up"></div></div></div>
+    </div>
+    <div class="menu" style="left:8px;top:38px;width:250px">
+      <div class="mh">新增</div>
+      <button class="mi hot">單聲道音軌<kbd>T</kbd></button><button class="mi">立體聲音軌<kbd>Shift+T</kbd></button><button class="mi">匯流排</button><hr>
+      <div class="mh">單聲道音軌的輸入</div>
+      <button class="mi chk">下一個沒用過的輸入（輸入 2）</button><button class="mi">和上一條一樣（輸入 1）</button><button class="mi">無輸入</button><hr>
+      <button class="mi">一次加多條…</button>
+    </div>
+  </div>
+  <p class="note"><b>取捨：</b>B 最快，連按 T 就是一排音軌；但名稱、數量、輸出都得事後一條一條改，而且「下一個沒用過的輸入」是程式替使用者猜。A 多一次確認，但錄鼓組這種一次 8 條的情況只要填一次。<b>建議 A</b>，並保留 B 的速度：面板記住上次的選擇，按 T 再按 Enter 就是「再來一條」。</p>
+</section>
+
+<!-- ============================================================= 6 inspector -->
+<section data-module="inspector-a">
+  <header class="cap"><em class="p1">P1</em><b>6A. 檢視器：留在左側，區段收成一列摘要</b><i class="rec">建議</i><span>左：沒有選取音軌。中：選取音軌，空的區段收成一列。右：展開後。</span></header>
+  <div class="row">
+    <div><p class="sub">沒有選取</p><div class="insp" id="inspEmpty"></div></div>
+    <div><p class="sub">選取 Vox Lead（預設）</p><div class="insp" id="inspA"></div></div>
+    <div><p class="sub">有內容的區段自動展開</p><div class="insp" id="inspB"></div></div>
+  </div>
+  <p class="note">區段標題整列可點；Ctrl+點按只展開那一段。標題右側顯示摘要（幾個、去哪裡、記事第一行），「＋」直接新增，不必先展開。</p>
+</section>
+
+<section data-module="inspector-b">
+  <header class="cap"><em class="p1">P1</em><b>6B. 不用左側檢視器：音軌在列表裡就地展開</b><i class="alt">另一個方向</i><span>音軌列表加寬到 300；點箭頭展開路由、效果與傳送。</span></header>
+  <div class="frame" style="width:1092px;height:478px">
+    <div class="arr-body" style="grid-template-columns:300px minmax(0,1fr);height:478px">
+      <div class="headers" id="ibHeaders"></div>
+      <div class="lanes" id="ibLanes"><div class="ruler"><div class="up"></div></div></div>
+    </div>
+  </div>
+  <p class="note"><b>取捨：</b>B 把設定放在音軌旁邊，眼睛不用左右跑，而且事件顯示區多出 132 px；但展開的音軌把下面的音軌往下推，尺規下的波形不再對齊相鄰音軌，自動化模式、代理變更、記事本也沒地方放。UI 規格與 Cubase 都是左側檢視器。<b>建議 A</b>。B 裡值得拿來用的只有一點：音軌標頭第二列直接顯示輸入名稱（已放進 5A 的右鍵與音訊設定那一組的設計）。</p>
+</section>
+
+<!-- ============================================================= 7 event display -->
+<section data-module="event-display-a">
+  <header class="cap"><em class="p1">P1</em><b>7A. 事件顯示區：資訊列＋右鍵選單</b><i class="rec">建議</i><span>資訊列的可編輯欄位有底線；右鍵選單列出對選取片段能做的事與按鍵。</span></header>
+  <div class="frame" style="width:876px;height:330px;overflow:visible" id="edFrame">
+    <div class="infoline" id="edInfo"></div>
+    <div class="lanes" id="edLanes" style="height:306px">
+      <div class="ruler"><div class="up"></div></div>
+    </div>
+    <div class="menu" id="edMenu" style="display:none"></div>
+  </div>
+  <p class="note">可以試：點片段選取；拖曳片段移動（顯示新位置）；在片段上按右鍵；點資訊列的數值輸入。沒有選取時資訊列顯示工具用法。</p>
+</section>
+
+<section data-module="event-display-b">
+  <header class="cap"><em class="p1">P1</em><b>7B. 事件顯示區：選取的片段上方浮出小工具列</b><i class="alt">另一個方向</i><span>常用的四個動作不用右鍵。</span></header>
+  <div class="frame" style="width:876px;height:330px;overflow:visible" id="ebFrame">
+    <div class="infoline" id="ebInfo"></div>
+    <div class="lanes" id="ebLanes" style="height:306px"><div class="ruler"><div class="up"></div></div></div>
+  </div>
+  <p class="note"><b>取捨：</b>B 讓新手看得到能做什麼；但小工具列會蓋住上一條音軌的片段，拖曳時要躲開，而且它跟資訊列、右鍵選單、片段上的把手是第四個做同一件事的地方。Cubase 與 Logic 都沒有這種浮動列。<b>建議 A</b>：把手留在片段上，動作放右鍵選單，數值放資訊列。</p>
+</section>
+
+<!-- ============================================================= 8 automation -->
+<section data-module="automation-a">
+  <header class="cap"><em class="p1">P1</em><b>8A. 自動化：音軌下方獨立的自動化軌</b><i class="rec">建議</i><span>每條自動化軌有參數選單、目前數值、自己的 R、收起鈕；軌道有刻度；選取工具按一下就加點。</span></header>
+  <div class="frame" style="width:876px;height:330px;overflow:visible" id="auFrame">
+    <div class="arr-body">
+      <div class="headers" id="auHeaders"></div>
+      <div class="lanes" id="auLanes" style="height:330px"></div>
+    </div>
+    <div class="menu" id="auMenu" style="display:none"></div>
+  </div>
+  <p class="note">可以試：在音量軌上按一下加點、拖曳點；點參數名稱換參數；點「＋ 新增自動化軌」；在 W 上按右鍵選寫入模式。</p>
+</section>
+
+<section data-module="automation-b">
+  <header class="cap"><em class="p1">P1</em><b>8B. 自動化：直接畫在音軌的片段上</b><i class="alt">另一個方向</i><span>按 A 切換；音軌標頭選要看哪個參數。不多佔高度。</span></header>
+  <div class="frame" style="width:876px;height:250px;overflow:visible">
+    <div class="arr-body">
+      <div class="headers" id="abHeaders"></div>
+      <div class="lanes" id="abLanes" style="height:250px"></div>
+    </div>
+  </div>
+  <p class="note"><b>取捨：</b>B（Logic 的做法）省高度，曲線跟波形疊在一起，對照音量與波形最直接；但一次只看得到一個參數，片段的拖曳、淡入淡出把手與自動化點搶同一塊地方，必須靠模式切換分開。A（Cubase 的做法）可以同時看音量與聲相，片段編輯不受影響，而且引擎本來就是一個參數一條 lane。<b>建議 A</b>。</p>
+</section>
+
+<!-- ============================================================= 10 menu + export -->
+<section data-module="menu-export">
+  <header class="cap"><em>P0</em><b>10. 應用程式選單與匯出音訊</b><i class="one">只有一個方向</i><span>檔案選單補上重新命名、另存、匯出；匯出對話框用現有的 render.start。</span></header>
+  <div class="row">
+    <div class="frame" style="width:400px;height:380px;overflow:visible">
+      <div class="menubar"><span class="on">檔案</span><span>編輯</span><span>專案</span><span>走帶</span><span>工作室</span><span>視窗</span><span>說明</span></div>
+      <div class="menu" style="left:6px;top:27px;width:290px">
+        <button class="mi">新增專案…<kbd>Ctrl+N</kbd></button><button class="mi">開啟…<kbd>Ctrl+O</kbd></button><button class="mi">開啟最近的專案<kbd>▸</kbd></button><hr>
+        <button class="mi">儲存<kbd>Ctrl+S</kbd></button>
+        <button class="mi off">另存新檔…<small>需要引擎</small></button>
+        <button class="mi">重新命名專案…</button>
+        <button class="mi">在檔案總管中顯示</button><hr>
+        <button class="mi hot" id="openExport">匯出音訊混音…<kbd>Ctrl+Shift+E</kbd></button>
+        <button class="mi">匯出 DAWproject…</button><hr>
+        <button class="mi">關閉專案</button><button class="mi">結束 SIANN<kbd>Ctrl+Q</kbd></button>
+      </div>
+    </div>
+    <div class="dlg" id="exDlg" role="dialog" aria-label="匯出音訊混音">
+      <h3>匯出音訊混音</h3>
+      <div class="bd">
+        <div class="frow"><span>檔名</span><div style="display:flex;gap:6px;align-items:center"><input class="input" id="exName" value="Night-Drive-mix-1"><span class="hint">.wav</span></div></div>
+        <div class="frow" style="align-items:start"><span style="padding-top:2px">範圍</span>
+          <div class="radio"><label><input type="radio" name="exr" checked>整個專案<small>1.1.1 – 17.1.1 · 0:32.000</small></label><label><input type="radio" name="exr">左右定位點之間<small>9.1.1 – 13.1.1 · 0:08.000</small></label></div></div>
+        <div class="frow"><span>格式</span><div class="ro" style="display:flex;gap:8px;align-items:center;color:var(--tx-1)"><span class="mono">WAV · 48 kHz · 立體聲</span><span class="hint">此版本固定</span></div></div>
+        <div class="frow"><span>儲存到</span><div class="hint" style="word-break:break-all">D:\Music\SIANN 專案\Night Drive.siann\renders\<b style="color:var(--tx-1)" id="exFile">Night-Drive-mix-1.wav</b></div></div>
+        <div class="hint" id="exErr" style="color:var(--err-2);display:none">檔名只能用英數字、點、底線和連字號（引擎的限制）。</div>
+      </div>
+      <div class="ft"><span class="prog" id="exProg" style="visibility:hidden"><i></i></span><span class="hint" id="exState"></span><button class="btn quiet" id="exCancel">取消</button><button class="btn primary" id="exGo">匯出</button></div>
+    </div>
+  </div>
+  <p class="note">可以試：按「匯出」看進度與完成後的「在檔案總管中顯示」。檔名打中文會看到引擎限制的說明。</p>
+</section>
+
+<!-- ============================================================= 11 takes -->
+<section data-module="takes-a">
+  <header class="cap"><em class="p1">P1</em><b>11A. 循環錄音後的分次軌：整段選用</b><i class="rec">M6b 先做這個</i><span>每一次循環是一條分次軌；按一下就整段換成那一次。</span></header>
+  <div class="frame" style="width:876px;height:410px;overflow:visible" id="tka" tabindex="0">
+    <div class="arr-body"><div class="headers" id="tkaH"></div><div class="lanes" id="tkaL" style="height:386px"></div></div>
+    <div class="statusbar" style="position:absolute;left:0;right:0;bottom:0"><span class="hint" id="tkaS"></span></div>
+    <div class="menu" id="tkaM" style="display:none"></div>
+  </div>
+  <p class="note">可以試：按任何一條分次軌或它的「選用」；按喇叭只試聽不改選用；按上下鍵切換；按音軌標頭的「4 次」收起或展開；收起後片段上的「第 N 次」可以直接換。</p>
+</section>
+<section data-module="takes-b">
+  <header class="cap"><em class="p1">P2</em><b>11B. 分次軌：拖曳挑段（像 Cubase 的 Comp 工具）</b><i class="alt">下一步</i><span>在任何一次上拖過一段，那一段就改用它；其他次的同一段自動停用。</span></header>
+  <div class="frame" style="width:876px;height:410px;overflow:visible" id="tkb" tabindex="0">
+    <div class="arr-body"><div class="headers" id="tkbH"></div><div class="lanes" id="tkbL" style="height:386px"></div></div>
+    <div class="statusbar" style="position:absolute;left:0;right:0;bottom:0"><span class="hint" id="tkbS"></span></div>
+    <div class="menu" id="tkbM" style="display:none"></div>
+  </div>
+  <p class="note">可以試：在分次軌上左右拖曳挑一段；按「整段」回到整次選用。<b>取捨：</b>A 只需要引擎計畫裡已有的東西（每次一個片段、聽到的那個不靜音），一步到位；B 才是真正的 comping，但每一刀都要同時切所有分次並在接點做交叉淡化。<b>建議 M6b 先做 A，B 接在後面</b>：兩者用同一組分次軌，A 的「按一下」就是 B 的「拖過整段」，不會做白工。</p>
+</section>
+
+<!-- ============================================================= 12 small dialogs -->
+<section data-module="dialogs">
+  <header class="cap"><em class="p1">P1</em><b>12. 小對話框：重複、確認、可復原的提示</b><i class="one">只有一個方向</i><span>規則：能復原的動作不問，做完給「復原」；不能復原的才問，按鈕寫動詞。</span></header>
+  <div class="dgrid">
+    <div><h4>重複（Ctrl+K）：先看到會排到哪裡</h4>
+      <div class="dlg"><h3>重複「Chorus A · take 3」</h3><div class="bd">
+        <div class="frow" style="grid-template-columns:60px 1fr"><span>份數</span><span style="display:flex;align-items:center;gap:10px"><span class="stepper"><button id="rpM" aria-label="減少">−</button><input id="rpN" value="3" inputmode="numeric" aria-label="份數"><button id="rpP" aria-label="增加">+</button></span><span class="hint">1 到 64 · 上下鍵調整</span></span></div>
+        <div class="strip" id="rpStrip"></div>
+        <p style="margin:6px 0 0"><span id="rpText"></span></p>
+        <p class="hint" id="rpWarn" style="margin:6px 0 0;display:none;color:var(--warn-2)"></p>
+      </div><div class="ft"><span class="hint" style="margin-right:auto">Enter 重複 · Esc 取消</span><button class="btn quiet">取消</button><button class="btn primary" id="rpGo">重複 3 份</button></div></div></div>
+    <div><h4>可以復原的動作：不問，做完提示</h4>
+      <div class="toast"><span>已移除音軌「Vox Lead」<small>3 個片段、2 條自動化軌一起移除</small></span><button class="btn">復原 <kbd>Ctrl+Z</kbd></button></div>
+      <div style="height:10px"></div>
+      <div class="toast"><span>已刪除 4 個片段</span><button class="btn">復原 <kbd>Ctrl+Z</kbd></button></div>
+      <h4 style="margin-top:22px">找不到最近的專案</h4>
+      <div class="dlg"><h3>找不到「舊筆電帶回來的歌」</h3><div class="bd"><p>上次的位置是 <b class="mono">F:\backup\siann</b>。磁碟可能沒有接上，或資料夾已經移走。</p></div><div class="ft"><button class="btn quiet" style="margin-right:auto">從清單移除</button><button class="btn quiet">取消</button><button class="btn primary">尋找資料夾…</button></div></div></div>
+    <div><h4>不能復原的才問：寫出後果，按鈕寫動詞</h4>
+      <div class="dlg"><h3>正在錄音，要關閉專案嗎？</h3><div class="bd"><p>Vox Lead 已經錄了 <b class="mono">0:42</b>。關閉前會先停止，這一段錄音會保留在專案裡。</p></div><div class="ft"><button class="btn primary">繼續錄音</button><button class="btn">停止並關閉</button></div></div>
+      <div style="height:14px"></div>
+      <div class="dlg"><h3>「Night-Drive-mix-1.wav」已經存在</h3><div class="bd"><p>取代之後，舊的檔案無法復原。</p></div><div class="ft"><button class="btn quiet" style="margin-right:auto">取消</button><button class="btn primary">改存成 mix-2</button><button class="btn danger">取代</button></div></div></div>
+  </div>
+  <p class="note">走帶的節拍器、預備拍、預捲、插入錄音選項見 2A／2B；貼齊與格線選單見 3A；尺規、標記、音軌、片段、W 的右鍵選單見 4、5A、7A、8A（shots 資料夾裡的 -state 圖是打開後的樣子）。</p>
+</section>
+
+<script>
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
+const ic=(n,c='i')=>`<svg class="${c}"><use href="#${n}"/></svg>`;
+function rnd(seed){let s=seed;return()=>{s=(s*1664525+1013904223)%4294967296;return s/4294967296}}
+function wave(seed,n,kind){const r=rnd(seed);let d='';for(let k=0;k<n;k++){const ph=(k%8)/8;let a=kind==='drum'?Math.max(.06,Math.exp(-ph*5)*(.6+r()*.4)):.25+.5*Math.abs(Math.sin(k/9+seed))*(.5+r()*.5);const h=a*46;d+=`M${k*2+1} ${50-h}V${50+h}`}return `<svg class="w" viewBox="0 0 ${n*2} 100" preserveAspectRatio="none"><path d="${d}" stroke="var(--c)" stroke-width="1.4" fill="none" vector-effect="non-scaling-stroke"/></svg>`}
+function closeOnOutside(el,also){setTimeout(()=>{const h=e=>{if(!el.contains(e.target)&&!(also&&also.contains(e.target))){el.style.display='none';document.removeEventListener('pointerdown',h,true)}};document.addEventListener('pointerdown',h,true)},0)}
+function showMenu(menu,x,y,html){if(html!==undefined)menu.innerHTML=html;menu.style.display='block';menu.style.left=x+'px';menu.style.top=y+'px';closeOnOutside(menu)}
+
+/* ---------- 1 start ---------- */
+(function(){
+  const recents=[['Night Drive','D:\\Music\\SIANN 專案','今天 14:32',0],['UX Tour','D:\\Music\\SIANN 專案','昨天 21:05',0],['Walk','D:\\Music\\SIANN 專案','12/18 週五',0],['未命名專案 2','D:\\Music\\SIANN 專案','12/15 週二',0],['Demo Pack 匯入','E:\\Samples\\demo','12/09',0],['舊筆電帶回來的歌','F:\\backup\\siann','找不到資料夾',1]];
+  const list=$('#rlist');let cur=null;
+  function draw(){const q=$('#rfilter').value.trim().toLowerCase();const rows=recents.filter(r=>r[0].toLowerCase().includes(q));
+    list.innerHTML=rows.map(r=>`<li tabindex="0" class="${r[3]?'missing':''}" data-n="${r[0]}"><span class="ic">${ic('wavei')}</span><span><b>${r[0]}</b><small>${r[1]}</small></span><span style="display:flex;gap:8px;align-items:center"><time>${r[2]}</time><button class="iconbtn more" aria-label="更多">${ic('dots')}</button></span></li>`).join('')||'<li style="cursor:default"><span></span><span class="hint">沒有符合的專案</span></li>';
+    $('#rcount').textContent=`${rows.length} 個專案 · 連按兩下或按 Enter 開啟`}
+  draw();$('#rfilter').oninput=draw;
+  list.onclick=e=>{const b=e.target.closest('.more');if(!b)return;const li=b.closest('li');cur=li.dataset.n;const fr=list.closest('.frame').getBoundingClientRect(),r=b.getBoundingClientRect();showMenu($('#recMenu'),r.right-fr.left-190,r.bottom-fr.top+2)};
+  $('#recRemove').onclick=()=>{const i=recents.findIndex(r=>r[0]===cur);if(i>=0)recents.splice(i,1);$('#recMenu').style.display='none';draw()};
+  const name=$('#pname');function where(){const n=name.value.trim()||'未命名專案';$('#pwhere').textContent=$('#ploc').value+'\\'+n+'.siann';const clash=recents.some(r=>r[0]===n&&r[1]===$('#ploc').value);$('#perr').style.display=clash?'block':'none';name.classList.toggle('bad',clash);$('#create').disabled=clash;if(clash){$('#perrn').textContent=n;let k=2;while(recents.some(r=>r[0]===n+' '+k))k++;$('#perrs').textContent=n+' '+k}}
+  name.oninput=where;where();$('#perrfix').onclick=()=>{name.value=$('#perrs').textContent;where();name.focus()};
+  $('#create').onclick=()=>{if($('#create').disabled)return;recents.unshift([name.value.trim(),$('#ploc').value,'剛剛',0]);draw();where()};
+})();
+
+/* ---------- 2 transport ---------- */
+function transportBar(host,mode){const narrow=mode!=='a';
+  const st={playing:false,cycle:true,click:false,clickDb:-6,count:true,countBars:2,pre:false,preBars:1,pin:false,pout:false,tempo:'120.00',pos:'10.3.1.0',left:'9.1.1.0',right:'13.1.1.0',fmt:'bars'};
+  host.innerHTML=`<div class="topbar">
+    <div class="tb-left"><div class="brand"><b><i></i></b></div>
+      <button class="session" aria-haspopup="menu" aria-expanded="false" data-a="proj" title="專案選單">Night Drive<span class="dot" title="上次儲存後有變更"></span>${ic('chev','i s')}</button>
+      <span class="chip">${ic('branch','i s')}main <span class="mono" style="color:var(--tx-3)">r75</span></span><span class="sep"></span>
+      <button class="iconbtn" title="復原（Ctrl+Z）">${ic('undo')}</button><button class="iconbtn" title="重做（Ctrl+Shift+Z）">${ic('redo')}</button></div>
+    <div class="transport" role="group" aria-label="走帶控制">
+      <div class="tgroup">
+        <button class="tbtn" title="移至專案起點（,）">${ic('tostart')}</button>
+        <button class="tbtn" data-a="cycle" title="循環（/）">${ic('cycle')}</button>
+        <button class="tbtn" title="停止（Num 0）">${ic('stop')}</button>
+        <button class="tbtn play" data-a="play" title="開始 / 停止（空白鍵）">${ic('play')}</button>
+        <button class="tbtn rec" data-a="rec" title="錄音（Num *）">${ic('rec')}</button>
+      </div>
+      <div class="lcd">
+        <button class="cell" data-edit="pos" title="按一下輸入位置（Shift+P）· 右鍵換時間格式"><span class="lbl">小節位置</span><span class="val" data-v="pos"></span></button>
+        ${mode==='n'?'':'<div class="cell"><span class="lbl">時間</span><span class="val sm">00:00:19.000</span></div>'}
+        <div class="cell"><span class="lbl">左 / 右定位點</span><span class="loc"><button data-edit="left" data-v="left" title="按一下輸入左定位點"></button><em style="color:var(--tx-3);font-style:normal">–</em><button data-edit="right" data-v="right" title="按一下輸入右定位點"></button></span></div>
+        <button class="cell" data-edit="tempo" title="按一下輸入速度（Shift+T）"><span class="lbl">速度</span><span class="val sm" data-v="tempo"></span></button>
+        <div class="cell static" title="此版本所有專案皆為 4/4"><span class="lbl">拍號</span><span class="val sm">4/4</span></div>
+      </div>
+      <div class="tgroup" data-g="opts"></div>
+    </div>
+    <div class="tb-right"><span class="dsp">DSP <span class="bar"><i></i></span><span class="num" style="color:var(--tx-2)">4%</span></span>
+      <span class="zones"><button class="iconbtn on">${ic('zl')}</button><button class="iconbtn on">${ic('zb')}</button><button class="iconbtn on">${ic('zr')}</button></span>
+      <button class="aibtn">${ic('spark')}計畫</button></div></div>
+    <div data-g="recline" style="position:absolute;top:54px;left:0;right:0;text-align:center;font-size:11px;color:var(--tx-2)"></div>
+    <div class="menu" data-g="menu" style="display:none"></div><div class="pop" data-g="pop" style="display:none;width:250px"></div>`;
+  const q=s=>host.querySelector(s),opts=q('[data-g=opts]'),menu=q('[data-g=menu]'),pop=q('[data-g=pop]');
+  const at=el=>{const a=host.getBoundingClientRect(),b=el.getBoundingClientRect();return[b.left-a.left,b.bottom-a.top+4]};
+  function draw(){
+    q('[data-v=pos]').textContent=st.pos;q('[data-v=left]').textContent=st.left;q('[data-v=right]').textContent=st.right;q('[data-v=tempo]').textContent=st.tempo;
+    q('[data-a=cycle]').classList.toggle('lit',st.cycle);q('[data-a=cycle]').setAttribute('aria-pressed',st.cycle);
+    const on=[st.pin&&'插入起點',st.pout&&'插入終點',st.pre&&`預捲 ${st.preBars} 小節`,st.count&&`預備拍 ${st.countBars} 小節`].filter(Boolean);
+    if(narrow){opts.innerHTML=`<button class="tbtn ${st.click?'lit':''}" data-a="click" title="節拍器（C）">${ic('metro')}<i class="caret"></i></button><button class="tbtn wide" data-a="all" aria-haspopup="dialog" title="錄音選項">${mode==='b'?([st.pin&&'插入 I',st.pout&&'插入 O',st.pre&&`預捲 ${st.preBars}`,st.count&&`預備 ${st.countBars}`].filter(Boolean).join(' · ')||'錄音選項'):'錄音選項'}${mode!=='b'&&on.length?`<span class="badge" style="position:static">${on.length}</span>`:''}${ic('chev','i s')}</button>`}
+    else opts.innerHTML=`<button class="tbtn ${st.click?'lit':''}" data-a="click" data-m="click" title="節拍器（C）· 小三角：音量">${ic('metro')}<i class="caret"></i></button>
+      <button class="tbtn wide ${st.count?'lit':''}" data-a="count" data-m="count" title="預備拍 · 小三角：小節數">預備 ${st.countBars}<i class="caret"></i></button>
+      <button class="tbtn wide ${st.pre?'lit':''}" data-a="pre" data-m="pre" title="預捲 · 小三角：小節數">預捲 ${st.preBars}<i class="caret"></i></button>
+      <button class="tbtn ${st.pin?'reclit':''}" data-a="pin" title="插入錄音起點（I）：到左定位點才開始錄">${ic('punchin')}</button>
+      <button class="tbtn ${st.pout?'reclit':''}" data-a="pout" title="插入錄音終點（O）：到右定位點停止錄">${ic('punchout')}</button>`;
+    q('[data-g=recline]').innerHTML=on.length?`按下錄音：<b style="color:var(--tx-1)">${on.join('、')}</b>${st.pin?`（${st.left} 開始錄）`:''}`:'按下錄音：從游標位置立刻開始';
+  }
+  function bars(key,label,lab2){pop.innerHTML=`<div class="frow" style="grid-template-columns:1fr auto;margin:0"><label style="display:flex;gap:8px;align-items:center;color:var(--tx-1)"><input type="checkbox" data-k="${key}" ${st[key]?'checked':''}>${label}</label><span style="display:flex;gap:6px;align-items:center"><input class="input mono" type="number" min="1" max="8" value="${st[key+'Bars']}" data-kb="${key}" style="width:54px"><span class="hint">小節</span></span></div><div class="hint" style="margin-top:8px">${lab2}</div>`}
+  host.addEventListener('click',e=>{
+    const car=e.target.closest('.caret'),b=e.target.closest('[data-a]');
+    if(car){const m=car.parentElement.dataset.m||car.parentElement.dataset.a;const[x,y]=at(car.parentElement);
+      if(m==='click')pop.innerHTML=`<div class="frow" style="grid-template-columns:auto 1fr auto;margin:0"><span>節拍器音量</span><input type="range" min="-36" max="6" value="${st.clickDb}" data-kr="1" style="accent-color:var(--lit-1)"><b class="mono" data-kv="1" style="color:var(--tx-1)">${st.clickDb} dB</b></div><label style="display:flex;gap:8px;align-items:center;margin-top:10px;color:var(--tx-1)"><input type="checkbox" checked disabled>預備拍時發聲</label><div class="hint" style="margin-top:6px">播放與錄音時是否發聲由節拍器開關決定。</div>`;
+      else if(m==='count')bars('count','預備拍','按下錄音後先數這麼多小節才開始；只有節拍器，沒有伴奏。');
+      else bars('pre','預捲','按下錄音後先從前面播放這麼多小節，再接到錄音點。');
+      pop.style.display='block';pop.style.left=Math.max(8,x-110)+'px';pop.style.top=y+'px';closeOnOutside(pop);e.stopPropagation();return}
+    if(!b)return;const a=b.dataset.a;
+    if(a==='cycle')st.cycle=!st.cycle;else if(a==='click')st.click=!st.click;else if(a==='count')st.count=!st.count;else if(a==='pre')st.pre=!st.pre;else if(a==='pin')st.pin=!st.pin;else if(a==='pout')st.pout=!st.pout;
+    else if(a==='play'){st.playing=!st.playing;b.innerHTML=ic(st.playing?'stop':'play')}
+    else if(a==='all'){const[x,y]=at(b);pop.innerHTML=[`pin:插入錄音起點（I）：${st.left}`,`pout:插入錄音終點（O）：${st.right}`,'pre:預捲','count:預備拍'].map(s=>{const k=s.slice(0,s.indexOf(':')),l=s.slice(s.indexOf(':')+1);const hasB=k==='pre'||k==='count';return `<div class="frow" style="grid-template-columns:1fr auto;margin:0 0 6px"><label style="display:flex;gap:8px;align-items:center;color:var(--tx-1)"><input type="checkbox" data-k="${k}" ${st[k]?'checked':''}>${l}</label>${hasB?`<span style="display:flex;gap:6px;align-items:center"><input class="input mono" type="number" min="1" max="8" value="${st[k+'Bars']}" data-kb="${k}" style="width:54px"><span class="hint">小節</span></span>`:''}</div>`}).join('');pop.style.display='block';pop.style.width='300px';pop.style.left=Math.max(8,x-60)+'px';pop.style.top=y+'px';if(mode!=='b')closeOnOutside(pop)}
+    else if(a==='proj'){const[x,y]=at(b);showMenu(menu,x,y,`<div class="mh">Night Drive · 上次儲存 14:32，之後有 3 次變更</div><button class="mi">儲存<kbd>Ctrl+S</kbd></button><button class="mi">重新命名專案…</button><button class="mi off">另存新檔…<small>需要引擎</small></button><button class="mi">在檔案總管中顯示</button><hr><button class="mi">匯出音訊混音…<kbd>Ctrl+Shift+E</kbd></button><hr><div class="mh">最近的專案</div><button class="mi">UX Tour</button><button class="mi">Walk</button><hr><button class="mi">關閉專案</button>`)}
+    draw()});
+  pop.addEventListener('input',e=>{const t=e.target;if(t.dataset.k){st[t.dataset.k]=t.checked}if(t.dataset.kb){st[t.dataset.kb+'Bars']=Math.min(8,Math.max(1,+t.value||1))}if(t.dataset.kr){st.clickDb=+t.value;pop.querySelector('[data-kv]').textContent=t.value+' dB'}draw()});
+  host.addEventListener('click',e=>{const c=e.target.closest('[data-edit]');if(!c||c.querySelector('input'))return;const k=c.dataset.edit;const cell=c.closest('.cell');const inp=document.createElement('input');inp.className='edit';inp.value=st[k];cell.appendChild(inp);inp.focus();inp.select();
+    const done=ok=>{if(ok){const v=inp.value.trim();const good=k==='tempo'?/^\d{1,3}(\.\d{1,2})?$/.test(v)&&+v>=1:/^\d+(\.\d+){0,3}$/.test(v);if(!good){inp.style.borderColor='var(--err)';inp.title=k==='tempo'?'速度要在 1.00 到 999.99 之間':'請輸入「小節.拍」，例如 9.1';return}st[k]=k==='tempo'?(+v).toFixed(2):v}inp.remove();draw()};
+    inp.onkeydown=ev=>{if(ev.key==='Enter')done(true);if(ev.key==='Escape')done(false);ev.stopPropagation()};inp.onblur=()=>inp.isConnected&&done(false);e.stopPropagation()});
+  draw();return{st,draw,q,host};
+}
+const TP=transportBar($('#tp1440'),'a');const TPN=transportBar($('#tp1280'),'n');
+
+/* ---------- 3 toolbar ---------- */
+(function(){
+  const tools=[['arrow','選取','1','拖曳移動 · 拖曳邊緣調整長度 · Alt+拖曳複製 · Alt+按一下分割'],['range','範圍選取','2','拖曳選一段時間 · Shift+X 分割範圍 · Delete 刪除範圍內容'],['scis','分割','3','按一下在該處切開 · 按住 Ctrl 暫時不貼齊'],['glue','黏合','4','按一下片段，與後面相連的同檔片段接回'],['erase','擦除','5','按一下刪除片段'],['zoom','縮放','6','拖曳框選放大 · Alt+按一下縮小'],['mutex','靜音','7','按一下片段靜音 / 取消'],['pen','繪製','8','在自動化軌上按一下加點、拖曳畫線'],['spk','播放','9','按住片段從該處試聽']];
+  const seg=$('#tools');let cur=0;
+  function draw(){seg.innerHTML=tools.map((t,i)=>`${i===2||i===5?'<span class="gap"></span>':''}<button class="b ${i===cur?'on':''}" role="radio" aria-checked="${i===cur}" data-i="${i}" aria-label="${t[1]}（${t[2]}）">${ic(t[0])}<sub>${t[2]}</sub></button>`).join('');
+    $('#hintLine').innerHTML=`<span><b>${tools[cur][1]}工具</b></span><span>${tools[cur][3]}</span><span style="margin-left:auto">右鍵：選單 · F9 / F10：上一個 / 下一個工具</span>`}
+  draw();
+  seg.onclick=e=>{const b=e.target.closest('.b');if(b){cur=+b.dataset.i;draw()}};
+  const tip=document.createElement('div');tip.className='tooltip';tip.style.display='none';$('#tbFrame').appendChild(tip);
+  seg.onmouseover=e=>{const b=e.target.closest('.b');if(!b)return;const t=tools[+b.dataset.i];const fr=$('#tbFrame').getBoundingClientRect(),r=b.getBoundingClientRect();tip.innerHTML=`${t[1]} <kbd>${t[2]}</kbd><small>${t[3]}</small>`;tip.style.display='block';tip.style.left=(r.left-fr.left)+'px';tip.style.top=(r.bottom-fr.top+6)+'px'};
+  seg.onmouseleave=()=>tip.style.display='none';
+  window.__tip=i=>{const b=seg.querySelectorAll('.b')[i];b.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}))};
+  let snap=true,stype='格線',grid='1/16',trip=false;
+  const m=document.createElement('div');m.className='menu';m.style.display='none';$('#tbFrame').appendChild(m);
+  const state=()=>{$('#snapState').textContent=snap?`貼齊：${stype}${stype.includes('格線')?' '+grid+(trip?' 三連音':''):''}`:'貼齊已關閉（按住 Ctrl 拖曳也可暫時不貼齊）';$('#snapBtn').classList.toggle('on',snap);$('#snapBtn').setAttribute('aria-pressed',snap);$('#snapTypeL').textContent=stype;$('#gridL').textContent=grid+(trip?'T':'')};
+  $('#snapBtn').onclick=()=>{snap=!snap;state()};
+  const pos=el=>{const fr=$('#tbFrame').getBoundingClientRect(),r=el.getBoundingClientRect();return[r.left-fr.left,r.bottom-fr.top+3]};
+  $('#snapType').onclick=e=>{const[x,y]=pos(e.currentTarget);showMenu(m,x-40,y,[['格線','片段對齊格線'],['相對格線','保持片段原本與格線的距離'],['事件','對齊其他片段的頭尾'],['磁性游標','對齊專案游標']].map(a=>`<button class="mi ${a[0]===stype?'chk':''}" data-s="${a[0]}">${a[0]}<kbd style="font-family:var(--font-ui)">${a[1]}</kbd></button>`).join(''))};
+  $('#gridBtn').onclick=window.__grid=e=>{const[x,y]=pos($('#gridBtn'));showMenu(m,x,y,`<div class="mh">格線間距</div>`+['小節','拍','1/2','1/4','1/8','1/16','1/32'].map(g=>`<button class="mi ${g===grid?'chk':''}" data-g="${g}">${g}${g==='1/16'?'<kbd>預設</kbd>':''}</button>`).join('')+`<hr><button class="mi ${trip?'chk':''}" data-t="1">三連音</button><hr><button class="mi ${grid==='依縮放'?'chk':''}" data-g="依縮放">依縮放調整<kbd style="font-family:var(--font-ui)">放大時自動變細</kbd></button>`)};
+  m.onclick=e=>{const b=e.target.closest('.mi');if(!b)return;if(b.dataset.s)stype=b.dataset.s;if(b.dataset.g)grid=b.dataset.g;if(b.dataset.t)trip=!trip;m.style.display='none';state()};
+  $('#followBtn').onclick=e=>{const b=e.currentTarget;b.classList.toggle('on');b.setAttribute('aria-pressed',b.classList.contains('on'))};
+  state();
+  // body: a few lanes to show the zoom control in place
+  const body=$('#tbBody');let h='';for(let i=0;i<4;i++)h+=`<div class="lane" style="height:48px"></div>`;body.insertAdjacentHTML('afterbegin',h);
+  const cs=[[0,20,300,'--track-0','Kick 909','drum',3],[1,170,420,'--track-1','Snare','drum',5],[2,60,520,'--track-2','Bass DI','x',7],[3,330,380,'--track-4','Rhodes · chorus','x',9]];
+  const lanes=$$('.lane',body);cs.forEach(c=>lanes[c[0]].insertAdjacentHTML('beforeend',`<div class="clip" style="--c:var(${c[3]});left:${c[1]}px;width:${c[2]}px"><div class="t">${c[4]}</div>${wave(c[6],c[2]/3|0,c[5])}</div>`));
+  $('#zoomer1').innerHTML=`<button class="zb" title="縮小（G）">−</button><input type="range" min="0" max="100" value="46" aria-label="水平縮放"><button class="zb" title="放大（H）">+</button><button class="zt" title="縮放至全部（Shift+F）">全部</button><button class="zt" title="縮放至選取範圍（Alt+S）">選取</button><span class="sep" style="height:14px"></span><button class="zb" title="音軌變矮（Shift+G）">▾</button><button class="zb" title="音軌變高（Shift+H）">▴</button>`;
+})();
+
+/* ---------- ruler helper ---------- */
+function drawRuler(ruler,pxBar,from,bars,sub){let h='';for(let b=0;b<bars;b++){const x=b*pxBar;h+=`<span class="tick bar" style="left:${x}px">${from+b}</span>`;if(sub)for(let k=1;k<4;k++)h+=`<span class="tick subt" style="left:${x+k*pxBar/4}px">${from+b}.${k+1}</span>`}ruler.insertAdjacentHTML('beforeend',h)}
+function gridLines(el,pxBar,bars,div){let h='';for(let b=0;b<=bars;b++){h+=`<i class="gridl bar" style="left:${b*pxBar}px"></i>`;for(let k=1;k<div;k++)h+=`<i class="gridl" style="left:${b*pxBar+k*pxBar/div}px"></i>`}el.insertAdjacentHTML('afterbegin',h)}
+
+/* ---------- 4 ruler + markers ---------- */
+(function(){
+  const PX=80,ruler=$('#rmRuler');drawRuler(ruler,PX,5,9,false);
+  let loc=[320,640],cyc=true;const band=document.createElement('div');band.className='locband';ruler.appendChild(band);
+  const tint=document.createElement('div');tint.style.cssText='position:absolute;top:62px;bottom:0;background:rgb(255 255 255 / .035);pointer-events:none';$('#rmLanes').appendChild(tint);
+  const bar=x=>{const b=5+x/PX;const w=Math.floor(b),beat=Math.floor((b-w)*4)+1;return `${w}.${beat}`};
+  function dl(){band.style.left=loc[0]+'px';band.style.width=(loc[1]-loc[0])+'px';band.className='locband'+(cyc?'':' off');band.innerHTML=`<span>L ${bar(loc[0])}</span><span>${cyc?'循環':''}</span><span>${bar(loc[1])} R</span>`;tint.style.left=loc[0]+'px';tint.style.width=(loc[1]-loc[0])+'px';tint.style.display=cyc?'block':'none'}
+  band.title='按一下：開關循環 · 拖曳：移動 · 拖曳兩端：調整';band.onclick=()=>{cyc=!cyc;dl()};dl();
+  let ms=[{n:1,name:'Intro',x:0,c:'--track-5'},{n:2,name:'Verse 1',x:160,c:'--track-8'},{n:3,name:'Chorus',x:320,c:'--track-7'},{n:1,name:'Hook 迴圈',x:480,w:160,c:'--track-10'}];
+  const row=$('#rmMarkers');
+  function dm(){const p=ms.filter(m=>!m.w).sort((a,b)=>a.x-b.x);row.innerHTML=ms.map((m,i)=>{if(m.w)return `<div class="mkr cyc" data-i="${i}" style="--c:var(${m.c});left:${m.x}px;width:${m.w}px">循環 ${m.n}  ${m.name}</div>`;const nx=p[p.indexOf(m)+1];return `<div class="mkr" data-i="${i}" style="--c:var(${m.c});left:${m.x}px;width:${(nx?nx.x:660)-m.x-1}px">${m.n}  ${m.name}</div>`}).join('')}
+  dm();
+  gridLines($('#rmL1'),PX,9,4);gridLines($('#rmL2'),PX,9,4);
+  $('#rmL1').insertAdjacentHTML('beforeend',[0,320].map((x,i)=>`<div class="clip" style="--c:var(--track-0);left:${x}px;width:318px"><div class="t">Kick 909</div>${wave(3+i,100,'drum')}</div>`).join(''));
+  $('#rmL2').insertAdjacentHTML('beforeend',`<div class="clip" style="--c:var(--track-1);left:160px;width:478px"><div class="t">Snare</div>${wave(8,150,'drum')}</div>`);
+  const ph=$('#rmPh');let phx=380;
+  ruler.addEventListener('click',e=>{if(e.target===band||band.contains(e.target))return;const r=ruler.getBoundingClientRect();const y=e.clientY-r.top;if(y>18){phx=Math.round((e.clientX-r.left)/20)*20;ph.style.left=phx+'px'}});
+  const fr=$('#rmFrame'),menu=document.createElement('div');menu.className='menu';menu.style.display='none';fr.appendChild(menu);
+  const rel=e=>{const a=fr.getBoundingClientRect();return[e.clientX-a.left,e.clientY-a.top]};
+  ruler.addEventListener('contextmenu',window.__rmRuler=e=>{e.preventDefault();const r=ruler.getBoundingClientRect();const x=Math.round((e.clientX-r.left)/20)*20;const[mx,my]=rel(e);showMenu(menu,mx,my,`<div class="mh">位置 ${bar(x)}</div><button class="mi" data-a="cur">游標移到這裡</button><button class="mi" data-a="L">左定位點設在這裡<kbd>Ctrl+按一下</kbd></button><button class="mi" data-a="R">右定位點設在這裡<kbd>Alt+按一下</kbd></button><hr><button class="mi" data-a="mk">在這裡新增標記</button><hr><button class="mi chk">小節 + 拍</button><button class="mi off">秒<small>尺規尚未支援</small></button>`);menu.dataset.x=x});
+  row.addEventListener('contextmenu',window.__rmMarker=e=>{e.preventDefault();const t=e.target.closest('.mkr');if(!t)return;const[mx,my]=rel(e);menu.dataset.i=t.dataset.i;const m=ms[+t.dataset.i];showMenu(menu,mx,my,`<div class="mh">${m.w?'循環標記':'標記'} ${m.n} ${m.name}</div><button class="mi">重新命名<kbd>連按兩下</kbd></button><button class="mi" data-a="go">游標移到標記</button>${m.w?'<button class="mi" data-a="loc">定位點設為這個範圍</button><button class="mi">縮放至這個範圍</button>':''}<hr><button class="mi" data-a="del">刪除標記<kbd>Delete</kbd></button>`)});
+  menu.onclick=e=>{const a=e.target.closest('.mi')?.dataset.a;const x=+menu.dataset.x;if(a==='cur'){phx=x;ph.style.left=x+'px'}if(a==='L'&&x<loc[1]){loc[0]=x;dl()}if(a==='R'&&x>loc[0]){loc[1]=x;dl()}if(a==='mk')add(x);const m=ms[+menu.dataset.i];if(a==='del'){ms.splice(+menu.dataset.i,1);dm()}if(a==='go'){phx=m.x;ph.style.left=phx+'px'}if(a==='loc'){loc=[m.x,m.x+m.w];dl()}menu.style.display='none'};
+  function add(x){const n=Math.max(0,...ms.filter(m=>!m.w).map(m=>m.n))+1;ms.push({n,name:'',x,c:'--track-3'});dm()}
+  $('#mkAdd').onclick=()=>add(phx);
+  $('#mkCyc').onclick=()=>{const n=Math.max(0,...ms.filter(m=>m.w).map(m=>m.n))+1;ms.push({n,name:'',x:loc[0],w:loc[1]-loc[0],c:'--track-9'});dm()};
+  $('#mkGo').onclick=window.__mkGo=()=>{const a=fr.getBoundingClientRect(),b=$('#mkGo').getBoundingClientRect();showMenu(menu,b.left-a.left,b.bottom-a.top+3,`<div class="mh">標記</div>`+ms.filter(m=>!m.w).sort((a,b)=>a.x-b.x).map(m=>`<button class="mi" data-a="go" data-j="${ms.indexOf(m)}"><span class="mono" style="color:var(--tx-2);width:34px">${bar(m.x)}</span>${m.n}  ${m.name||'（未命名）'}${m.n>=3&&m.n<=9?`<kbd>Shift+${m.n}</kbd>`:''}</button>`).join('')+`<hr><div class="mh">循環標記</div>`+ms.filter(m=>m.w).map(m=>`<button class="mi" data-a="loc" data-j="${ms.indexOf(m)}"><span class="mono" style="color:var(--tx-2);width:34px">${bar(m.x)}</span>${m.n}  ${m.name||'（未命名）'}</button>`).join(''));$$('.mi[data-j]',menu).forEach(b=>b.onmouseenter=()=>menu.dataset.i=b.dataset.j)};
+})();
+
+/* ---------- 5 add track ---------- */
+(function(){
+  const tracks=[['Kick','--track-0',2,'0.0'],['Snare','--track-1',2,'-2.5'],['Bass','--track-2',1,'-4.0'],['Keys','--track-4',2,'-8.0'],['Vox Lead','--track-6',1,'+1.5']];let sel=4,flash=[];
+  const list=$('#atList'),lanes=$('#atLanes');
+  function draw(){list.innerHTML=tracks.map((t,i)=>`<div class="th ${i===sel?'sel':''} ${flash.includes(i)?'new':''}" data-i="${i}" style="--c:var(${t[1]})"><i class="col"></i><span class="idx">${i+1}</span><div class="body"><div class="r1"><span class="name">${t[0]}</span><span class="msr m">M</span><span class="msr s">S</span><span class="msr r"><i></i></span><span class="msr rd on">R</span><span class="msr w">W</span></div><div class="r2"><span class="cfg">${t[2]===1?'單':'立體'}</span><span class="db">${t[3]} dB</span><span class="pan">C</span><span class="hmeter"></span></div></div></div>`).join('');
+    $('#atCnt').textContent=`${tracks.length} 條音軌`;$$('.lane',lanes).forEach(n=>n.remove());lanes.insertAdjacentHTML('beforeend',tracks.map((t,i)=>`<div class="lane ${i===sel?'sel':''}"></div>`).join(''));flash=[]}
+  let kind='audio',ch=1,n=1;const ins=$('#atIn');
+  function inputs(){ins.innerHTML=(ch===1?['單聲道輸入 1（Scarlett In 1）','單聲道輸入 2（Scarlett In 2）','單聲道輸入 3','單聲道輸入 4']:['立體聲輸入 1/2（Scarlett In 1/2）','立體聲輸入 3/4']).map(o=>`<option>${o}</option>`).join('')+'<option>無輸入</option>';hint()}
+  function hint(){$('#atInRow').style.display=kind==='audio'?'grid':'none';const base=kind==='audio'?'音訊':'匯流排';$('#atName').placeholder=`${base} ${tracks.length+1}`;$('#atNHint').textContent=n>1&&kind==='audio'?`輸入依序遞增：${ch===1?`輸入 1 到 ${Math.min(4,n)}`:'1/2、3/4'}`:'';$('#atOk').textContent=kind==='audio'?(n>1?`新增 ${n} 條音軌`:'新增音軌'):'新增匯流排'}
+  $('#atKind').onclick=e=>{const b=e.target.closest('button');if(!b)return;kind=b.dataset.v;$$('button',$('#atKind')).forEach(x=>x.setAttribute('aria-pressed',x===b));hint()};
+  $('#atCh').onclick=e=>{const b=e.target.closest('button');if(!b)return;ch=+b.dataset.v;$$('button',$('#atCh')).forEach(x=>x.setAttribute('aria-pressed',x===b));inputs()};
+  $('#atN').oninput=e=>{n=Math.min(16,Math.max(1,+e.target.value||1));hint()};
+  const pop=$('#atPop'),btn=$('#atAdd');
+  const open=o=>{pop.style.display=o?'block':'none';btn.setAttribute('aria-expanded',o);if(o)$('#atName').focus({preventScroll:true})};
+  btn.onclick=()=>open(pop.style.display==='none');$('#atCancel').onclick=()=>open(false);
+  function add(){const nm=$('#atName').value.trim();const cols=['--track-7','--track-8','--track-10','--track-3','--track-5'];for(let k=0;k<n;k++){tracks.splice(sel+1+k,0,[(nm||$('#atName').placeholder.replace(/\d+$/,''))+(nm?(n>1?' '+(k+1):''):(tracks.length+1)),cols[(tracks.length)%5],ch,'0.0']);flash.push(sel+1+k)}sel=sel+1;$('#atName').value='';draw();hint();open(false)}
+  $('#atOk').onclick=add;pop.onkeydown=e=>{if(e.key==='Enter'&&e.target.tagName!=='SELECT')add();if(e.key==='Escape')open(false)};
+  list.onclick=e=>{const t=e.target.closest('.th');if(t){sel=+t.dataset.i;draw()}};
+  list.oncontextmenu=window.__atCtx=e=>{e.preventDefault();const t=e.target.closest('.th');if(!t)return;sel=+t.dataset.i;draw();const a=$('#atFrame').getBoundingClientRect();showMenu($('#atMenu'),e.clientX-a.left,e.clientY-a.top,`<div class="mh">${tracks[sel][0]}</div><button class="mi">重新命名<kbd>F2</kbd></button><button class="mi">在下方新增音軌…<kbd>T</kbd></button><button class="mi">複製音軌<kbd>Ctrl+D</kbd></button><hr><button class="mi">顯示自動化</button><button class="mi">依聲道拆成多條音軌</button><hr><button class="mi off">上移 / 下移<small>需要引擎：音軌重新排序</small></button><button class="mi off">音軌顏色<small>需要引擎：顏色欄位</small></button><hr><button class="mi" data-a="rm">移除音軌<kbd>Shift+Delete</kbd></button>`)};
+  $('#atMenu').onclick=e=>{if(e.target.closest('[data-a=rm]')&&tracks.length>1){tracks.splice(sel,1);sel=Math.min(sel,tracks.length-1);draw()}$('#atMenu').style.display='none'};
+  drawRuler($('.ruler',lanes),80,1,9,false);draw();inputs();
+})();
+
+/* ---------- 6 inspector ---------- */
+(function(){
+  const head=`<div class="z-head">檢視器<kbd>Alt+I</kbd></div>`;
+  $('#inspEmpty').innerHTML=head+`<div class="i-empty"><h3>沒有選取音軌</h3>點一條音軌，這裡會顯示它的音量、路由、效果與記事。
+    <dl><dt>專案</dt><dd>Night Drive</dd><dt>音軌</dt><dd>7 條 · 1 個匯流排</dd><dt>長度</dt><dd class="mono">16 小節 · 0:32</dd><dt>速度</dt><dd class="mono">120.00 · 4/4</dd><dt>取樣率</dt><dd class="mono">48 kHz</dd></dl>
+    <button class="btn" style="width:100%;justify-content:center">${ic('plus','i s')}新增音軌 <kbd>T</kbd></button>
+    <ul><li><span>選取上 / 下一條音軌</span><kbd>↑ ↓</kbd></li><li><span>靜音 / 獨奏</span><kbd>M / S</kbd></li><li><span>錄音待命</span><kbd>R</kbd></li><li><span>按鍵指令一覽</span><kbd>說明選單</kbd></li></ul></div>`;
+  const track=`<div class="i-track"><div class="i-name"><i></i>Vox Lead<small>單聲道</small></div>
+    <div class="i-btns"><span class="msr m" title="靜音（M）">M</span><span class="msr s" title="獨奏（S）">S</span><span class="msr r on" title="錄音待命（R）"><i></i></span><span class="msr" title="監聽">${ic('spk','i s')}</span><span class="msr rd on" title="讀取自動化">R</span><span class="msr w" title="寫入自動化 · 右鍵選模式">W</span><span class="spacer"></span><span class="msr e" title="通道設定">e</span></div>
+    <div class="i-row"><span>音量</span><div class="hs"><i style="width:78%"></i><u style="left:78%"></u></div><b class="num">+1.5 dB</b></div>
+    <div class="i-row"><span>聲相</span><div class="hs"><u style="left:50%"></u></div><b>C</b></div></div>`;
+  const sec=(id,title,sum,body,open,plus)=>`<div class="sec ${open?'':'shut'}" data-s="${id}"><button class="sec-h" aria-expanded="${!!open}">${ic('chev','i s ch')}${title}<span class="sum">${sum}</span>${plus?`<span class="plus" role="button" title="${plus}">${ic('plus','i s')}</span>`:''}</button><div class="sec-b">${body}</div></div>`;
+  const routing=`<div class="irow"><span>輸入</span><span class="pick">單聲道輸入 1${ic('chev','i s')}</span></div><div class="irow"><span>輸出</span><span class="pick">主輸出${ic('chev','i s')}</span></div>`;
+  const auto=`<div class="irow"><span>模式</span><span class="pick">觸控${ic('chev','i s')}</span></div><div class="irow"><span>微調</span><span class="pick">關閉${ic('chev','i s')}</span></div><div class="hint">2 條自動化軌：音量、聲相</div>`;
+  $('#inspA').innerHTML=head+track+sec('r','路由','輸入 1 → 主輸出',routing,false)+sec('i','插入效果','沒有','<div class="hint">還沒有插入效果。</div>',false,'新增插入效果')+sec('s','傳送','沒有','<div class="hint">還沒有傳送。</div>',false,'新增傳送')+sec('a','自動化','讀取 · 觸控',auto,false)+sec('n','記事本','第 17 小節的副歌人聲加倍。','<textarea>第 17 小節的副歌人聲加倍。\n橋段前的換氣保留。</textarea>',false);
+  $('#inspB').innerHTML=head+track+sec('r','路由','',routing,true)+sec('i','插入效果','2','<div class="islot">Compressor<em>e</em></div><div class="islot">De-Esser<em>e</em></div>',true,'新增插入效果')+sec('s','傳送','1','<div class="islot">Verb<em>-12.0 dB</em></div>',true,'新增傳送')+sec('g','代理變更','1 個待審核','<div class="hint" style="color:var(--ai-2)">步驟 3：音量 +1.5 → -1.0 dB，在「提升副歌」</div>',true)+sec('a','自動化','讀取 · 觸控',auto,false)+sec('n','記事本','第 17 小節的副歌…','<textarea>第 17 小節的副歌人聲加倍。\n橋段前的換氣保留。</textarea>',false);
+  $$('.insp').forEach(root=>root.addEventListener('click',e=>{const h=e.target.closest('.sec-h');if(!h||e.target.closest('.plus'))return;const s=h.parentElement;if(e.ctrlKey){$$('.sec',root).forEach(x=>x.classList.add('shut'));s.classList.remove('shut')}else s.classList.toggle('shut');h.setAttribute('aria-expanded',!s.classList.contains('shut'))}));
+})();
+
+/* ---------- 7 event display ---------- */
+(function(){
+  const lanes=$('#edLanes'),PX=80;drawRuler($('.ruler',lanes),PX,9,9,false);
+  const T=[['--track-0','drum'],['--track-2','x'],['--track-6','x'],['--track-7','x'],['--track-10','x']];
+  lanes.insertAdjacentHTML('beforeend',T.map(()=>`<div class="lane"></div>`).join(''));const L=$$('.lane',lanes);L.forEach(l=>gridLines(l,PX,9,4));
+  const clips=[{l:0,x:0,w:318,n:'Kick 909',s:3},{l:0,x:320,w:318,n:'Kick 909',s:4},{l:1,x:0,w:638,n:'Bass DI · chorus',s:6},{l:2,x:80,w:280,n:'Chorus A · take 3',s:9,fi:26,fo:44,g:'0.0'},{l:2,x:400,w:200,n:'Chorus B',s:11,fi:0,fo:0,g:'-1.5'},{l:3,x:0,w:520,n:'BGV stack',s:13},{l:4,x:160,w:120,n:'Riser',s:15,m:1}];
+  let sel=3;const info=$('#edInfo');const bar=x=>{const b=9+x/PX,w=Math.floor(b),bt=Math.floor((b-w)*4)+1,s=Math.round(((b-w)*4-(bt-1))*4)+1;return `${w}.${bt}.${s}.0`};
+  function draw(){$$('.clip',lanes).forEach(c=>c.remove());clips.forEach((c,i)=>{const s=i===sel;L[c.l].insertAdjacentHTML('beforeend',`<div class="clip ${s?'sel':''} ${c.m?'muted':''}" data-i="${i}" style="--c:var(${T[c.l][0]});left:${c.x}px;width:${c.w}px" title="${c.n}"><div class="t">${c.n}${c.m?' · 已靜音':''}</div>${wave(c.s,c.w/3|0,T[c.l][1])}${s?`<svg class="fade" style="left:0;width:${c.fi||0}px" viewBox="0 0 10 10" preserveAspectRatio="none"><path d="M0 0L10 0L0 10z" fill="#000a"/><path d="M0 10L10 0" stroke="#fff" stroke-width="1" vector-effect="non-scaling-stroke"/></svg><svg class="fade" style="right:0;width:${c.fo||0}px" viewBox="0 0 10 10" preserveAspectRatio="none"><path d="M0 0L10 0L10 10z" fill="#000a"/><path d="M0 0L10 10" stroke="#fff" stroke-width="1" vector-effect="non-scaling-stroke"/></svg><i class="hd" style="left:${(c.fi||0)-5}px" title="淡入：左右拖曳 · 連按兩下換曲線"></i><i class="hd" style="right:${(c.fo||0)-5}px" title="淡出：左右拖曳 · 連按兩下換曲線"></i><span class="gain" title="片段音量：上下拖曳，Shift 微調">${c.g||'0.0'} dB</span>`:''}</div>`)});
+    if(sel==null){info.className='infoline hintmode';info.innerHTML=`<span><b>選取工具</b></span><span>拖曳移動 · 拖曳邊緣調整長度 · Alt+拖曳複製 · Alt+按一下分割</span><span style="margin-left:auto">右鍵：選單</span>`;return}
+    const c=clips[sel];info.className='infoline';const f=(l,v,ed)=>`<span class="f">${l}<b class="num ${ed?'ed':''}" ${ed?'tabindex="0" title="按一下輸入。Enter：選取的片段一起移動同樣的量；Ctrl+Enter：全部設成這個值"':''}>${v}</b></span>`;
+    info.innerHTML=`<span class="f"><i style="background:var(${T[c.l][0]})"></i><b>${c.n}</b></span>`+f('起點',bar(c.x),1)+f('終點',bar(c.x+c.w))+f('長度',`${(c.w/PX|0)}.${Math.round(c.w%PX/20)}.0.0`,1)+f('偏移','0.0.0.0',1)+f('音量',(c.g||'0.0')+' dB',1)+f('淡入',(c.fi||0)*6+' ms',1)+f('淡出',(c.fo||0)*4+' ms',1)+`<span class="tip">有底線的可以輸入</span>`}
+  draw();
+  let drag=null;const tip=document.createElement('div');tip.className='tooltip';tip.style.display='none';$('#edFrame').appendChild(tip);
+  lanes.addEventListener('pointerdown',e=>{if(e.button!==0)return;const c=e.target.closest('.clip');if(!c){sel=null;draw();return}sel=+c.dataset.i;draw();drag={i:sel,x0:e.clientX,ox:clips[sel].x};lanes.setPointerCapture(e.pointerId)});
+  lanes.addEventListener('pointermove',e=>{if(!drag)return;const c=clips[drag.i];c.x=Math.max(0,Math.round((drag.ox+e.clientX-drag.x0)/5)*5);draw();const a=$('#edFrame').getBoundingClientRect();tip.style.display='block';tip.style.left=(e.clientX-a.left+12)+'px';tip.style.top=(e.clientY-a.top+14)+'px';const d=(c.x-drag.ox)/20;tip.innerHTML=`${bar(c.x)}<small>${d>=0?'往後':'往前'} ${Math.abs(d/4).toFixed(2).replace(/\.?0+$/,'')||0} 拍</small>`});
+  lanes.addEventListener('pointerup',()=>{drag=null;tip.style.display='none'});
+  lanes.addEventListener('contextmenu',window.__edCtx=e=>{e.preventDefault();const c=e.target.closest('.clip');const a=$('#edFrame').getBoundingClientRect();const x=e.clientX-a.left,y=Math.min(e.clientY-a.top,40);
+    if(c){sel=+c.dataset.i;draw();const cl=clips[sel];showMenu($('#edMenu'),x,y,`<div class="mh">${cl.n}</div><button class="mi">剪下<kbd>Ctrl+X</kbd></button><button class="mi">複製<kbd>Ctrl+C</kbd></button><button class="mi">複製一份<kbd>Ctrl+D</kbd></button><button class="mi">重複…<kbd>Ctrl+K</kbd></button><button class="mi" data-a="del">刪除<kbd>Delete</kbd></button><hr><button class="mi">在游標處分割<kbd>Alt+X</kbd></button><button class="mi">黏合</button><button class="mi" data-a="mute">${cl.m?'取消靜音':'靜音'}<kbd>Alt+M</kbd></button><hr><button class="mi">定位點設為片段範圍<kbd>P</kbd></button><button class="mi">循環播放片段<kbd>Alt+P</kbd></button><button class="mi">縮放至片段<kbd>Shift+E</kbd></button><hr><button class="mi">在編輯器開啟<kbd>Enter</kbd></button><button class="mi">在媒體中顯示檔案</button><button class="mi off">重新命名片段<small>需要引擎：片段名稱</small></button>`)}
+    else showMenu($('#edMenu'),x,y,`<button class="mi">貼上<kbd>Ctrl+V</kbd></button><button class="mi">貼上至原位置<kbd>Alt+V</kbd></button><hr><button class="mi">游標移到這裡</button><button class="mi">在這裡新增標記<kbd>Insert</kbd></button><button class="mi">匯入音訊檔到這裡…</button><hr><button class="mi">全選<kbd>Ctrl+A</kbd></button><button class="mi">縮放至全部<kbd>Shift+F</kbd></button><hr><div class="mh">工具</div><button class="mi chk">選取<kbd>1</kbd></button><button class="mi">範圍選取<kbd>2</kbd></button><button class="mi">分割<kbd>3</kbd></button>`)});
+  $('#edMenu').onclick=e=>{const a=e.target.closest('.mi')?.dataset.a;if(a==='del'){clips.splice(sel,1);sel=null}if(a==='mute')clips[sel].m=!clips[sel].m;$('#edMenu').style.display='none';draw()};
+  info.addEventListener('click',e=>{const b=e.target.closest('b.ed');if(!b||b.querySelector('input'))return;const v=b.textContent;b.innerHTML=`<input class="input mono" style="height:18px;width:${Math.max(60,v.length*8)}px;padding:0 4px;font-size:11px" value="${v}">`;const i=b.firstChild;i.focus();i.select();i.onkeydown=ev=>{if(ev.key==='Enter'||ev.key==='Escape'){b.textContent=ev.key==='Enter'?i.value:v}};i.onblur=()=>{if(b.contains(i))b.textContent=v}});
+})();
+
+/* ---------- 8 automation ---------- */
+(function(){
+  const H=$('#auHeaders'),L=$('#auLanes'),PX=80,W=660;
+  const lanes=[{p:'音量',unit:'dB',read:true,pts:[[0,30],[120,22],[240,24],[360,16],[520,34],[660,34]]},{p:'聲相',unit:'',read:false,pts:[[0,36],[400,36],[660,20]]}];
+  const avail=['傳送：Verb 電平','Compressor：Threshold','Compressor：Ratio','De-Esser：Amount'];
+  const y2db=y=>{const t=1-y/72;const db=t>=.75?(t-.75)/.25*6:t>=.1?-((.75-t)/.65)*40:-Infinity;return db===-Infinity?'-∞':(db>=0?'+':'')+db.toFixed(1)};
+  const y2pan=y=>{const v=Math.round((36-y)/36*100);return v===0?'C':(v>0?'R':'L')+Math.abs(v)};
+  let mode='觸控',wOn=false;
+  function draw(){
+    H.innerHTML=`<div class="corner"><button class="add">${ic('plus','i s')}音軌</button><span class="cnt">7 條音軌</span></div>
+     <div class="th sel" style="--c:var(--track-6)"><i class="col"></i><span class="idx">5<button class="aut" id="auTog" aria-expanded="true" title="顯示 / 隱藏自動化">${ic('chev','i s')}</button></span><div class="body"><div class="r1"><span class="name">Vox Lead</span><span class="msr m">M</span><span class="msr s">S</span><span class="msr r on"><i></i></span><span class="msr rd on" title="讀取自動化">R</span><span class="msr w ${wOn?'on':''}" id="auW" title="寫入自動化（${mode}）· 右鍵選模式">W</span></div><div class="r2"><span class="cfg">單</span><span class="db">+1.5 dB</span><span class="pan">C</span><span class="hmeter"></span></div></div></div>`+
+     lanes.map((l,i)=>`<div class="lane-head" style="--c:var(--track-6)"><i class="col"></i><span></span><div class="lb"><div class="l1"><button class="param" data-i="${i}" aria-haspopup="menu" title="換成其他參數">${l.p}${ic('chev','i s')}</button><span class="msr rd ${l.read?'on':''}" data-r="${i}" title="這條自動化是否生效">R</span><button class="x" data-x="${i}" title="收起這一軌（資料保留）">${ic('x','i s')}</button></div><div class="l2">游標處 <b data-val="${i}">${i===0?'-4.2 dB':'C'}</b><span style="margin-left:auto">${l.pts.length} 個點${wOn&&i===0?' · <span style="color:var(--rec)">'+mode+'寫入</span>':''}</span></div></div></div>`).join('')+
+     `<button class="lane-add" id="auAdd" aria-haspopup="menu">${ic('plus','i s')}新增自動化軌</button>`;
+    L.innerHTML=`<div class="ruler"><div class="up"></div></div><div class="lane sel" id="auClipLane"></div>`+lanes.map((l,i)=>`<div class="alane ${l.read?'':'off'}" data-i="${i}">${i===0?[['+6',0],['0',18],['-12',39],['-40',64.8]].map(g=>`<i class="gl" style="top:${g[1]}px"><span>${g[0]}</span></i>`).join(''):[['R',2],['C',36],['L',70]].map(g=>`<i class="gl" style="top:${g[1]}px"><span>${g[0]}</span></i>`).join('')}<svg><polyline points="${l.pts.map(p=>p.join(',')).join(' ')}" fill="none" stroke="var(--track-6)" stroke-width="1.5"/>${l.pts.map((p,k)=>`<circle cx="${p[0]}" cy="${p[1]}" r="3.4" fill="var(--track-6)" stroke="#000" data-k="${k}" style="cursor:move"/>`).join('')}</svg></div>`).join('')+`<div class="alane-pad"></div><div class="playhead" style="left:300px;top:18px"></div>`;
+    drawRuler($('.ruler',L),PX,9,9,false);const cl=$('#auClipLane');gridLines(cl,PX,9,4);cl.insertAdjacentHTML('beforeend',`<div class="clip" style="--c:var(--track-6);left:0;width:318px"><div class="t">Chorus A · take 3</div>${wave(9,100,'x')}</div><div class="clip" style="--c:var(--track-6);left:360px;width:240px"><div class="t">Chorus B</div>${wave(11,80,'x')}</div>`)}
+  draw();
+  const fr=$('#auFrame'),menu=$('#auMenu');const tip=document.createElement('div');tip.className='tooltip';tip.style.display='none';fr.appendChild(tip);
+  let drag=null;
+  L.addEventListener('pointerdown',e=>{const al=e.target.closest('.alane');if(!al)return;const i=+al.dataset.i,l=lanes[i],r=al.getBoundingClientRect();const x=Math.round(e.clientX-r.left),y=Math.max(0,Math.min(72,Math.round(e.clientY-r.top)));
+    let k=e.target.dataset.k;if(k===undefined){l.pts.push([x,y]);l.pts.sort((a,b)=>a[0]-b[0]);k=l.pts.findIndex(p=>p[0]===x&&p[1]===y)}drag={i,k:+k,r};draw();L.setPointerCapture(e.pointerId)});
+  L.addEventListener('pointermove',e=>{if(!drag)return;const l=lanes[drag.i],p=l.pts[drag.k];const lo=drag.k>0?l.pts[drag.k-1][0]+1:0,hi=drag.k<l.pts.length-1?l.pts[drag.k+1][0]-1:W;p[0]=Math.max(lo,Math.min(hi,Math.round(e.clientX-drag.r.left)));p[1]=Math.max(0,Math.min(72,Math.round(e.clientY-drag.r.top)));draw();const a=fr.getBoundingClientRect();tip.style.display='block';tip.style.left=(e.clientX-a.left+12)+'px';tip.style.top=(e.clientY-a.top-30)+'px';tip.textContent=`${(9+p[0]/PX).toFixed(2)} 小節 · ${drag.i===0?y2db(p[1])+' dB':y2pan(p[1])}`});
+  L.addEventListener('pointerup',()=>{drag=null;tip.style.display='none'});
+  H.addEventListener('click',window.__auClick=e=>{const a=fr.getBoundingClientRect();const at=el=>{const b=el.getBoundingClientRect();return[b.left-a.left,b.bottom-a.top+3]};
+    const r=e.target.closest('[data-r]');if(r){lanes[+r.dataset.r].read=!lanes[+r.dataset.r].read;draw();return}
+    const x=e.target.closest('[data-x]');if(x){const l=lanes.splice(+x.dataset.x,1)[0];avail.unshift(l.p);draw();return}
+    const p=e.target.closest('.param');if(p){const[mx,my]=at(p);menu.dataset.i=p.dataset.i;showMenu(menu,mx,my,`<div class="mh">通道</div><button class="mi ${lanes[+p.dataset.i].p==='音量'?'chk':''}">音量</button><button class="mi ${lanes[+p.dataset.i].p==='聲相'?'chk':''}">聲相</button><button class="mi">傳送：Verb 電平</button><div class="mh">Compressor</div><button class="mi">Threshold</button><button class="mi">Ratio</button><button class="mi off">其他參數…<small>需要引擎：外掛參數清單</small></button>`);return}
+    if(e.target.closest('#auAdd')){const[mx,my]=at($('#auAdd'));showMenu(menu,mx,my-4,avail.map(n=>`<button class="mi" data-add="${n}">${n}</button>`).join('')+`<hr><button class="mi off">外掛的其他參數…<small>需要引擎：外掛參數清單</small></button>`);return}
+    if(e.target.closest('#auW')){wOn=!wOn;draw()}});
+  H.addEventListener('contextmenu',window.__auW=e=>{if(!e.target.closest('#auW'))return;e.preventDefault();const a=fr.getBoundingClientRect(),b=$('#auW').getBoundingClientRect();showMenu(menu,b.left-a.left,b.bottom-a.top+3,`<div class="mh">寫入模式</div>`+[['觸控','放開控制後回到原本的曲線'],['鎖存','放開後維持最後的值直到停止'],['寫入','播放期間一路覆寫']].map(m=>`<button class="mi ${m[0]===mode?'chk':''}" data-mode="${m[0]}">${m[0]}<kbd style="font-family:var(--font-ui)">${m[1]}</kbd></button>`).join('')+`<hr><button class="mi">微調既有的自動化</button>`)});
+  menu.onclick=e=>{const b=e.target.closest('.mi');if(!b||b.classList.contains('off'))return;if(b.dataset.add){lanes.push({p:b.dataset.add,unit:'',read:true,pts:[[0,36],[660,36]]});avail.splice(avail.indexOf(b.dataset.add),1)}if(b.dataset.mode)mode=b.dataset.mode;menu.style.display='none';draw()};
+})();
+
+/* ---------- 10 export ---------- */
+(function(){
+  const name=$('#exName'),go=$('#exGo');
+  name.oninput=()=>{const ok=/^[A-Za-z0-9._-]{1,64}$/.test(name.value)&&name.value!=='.'&&name.value!=='..';$('#exErr').style.display=ok?'none':'block';name.classList.toggle('bad',!ok);go.disabled=!ok;$('#exFile').textContent=name.value+'.wav'};
+  go.onclick=()=>{if(go.dataset.done){return}const p=$('#exProg');p.style.visibility='visible';go.disabled=true;let v=0;const t=setInterval(()=>{v+=7;p.firstChild.style.width=Math.min(100,v)+'%';$('#exState').textContent=v<100?`算繪中 ${Math.min(100,v)}%`:'完成 · 0:32 · 6.1 MB';if(v>=100){clearInterval(t);go.disabled=false;go.textContent='在檔案總管中顯示';go.dataset.done=1;$('#exCancel').textContent='關閉'}},120)};
+})();
+
+/* ================= A/B round ================= */
+const tHead=(i,name,c,cls='',cfg='立體',db='0.0')=>`<div class="th ${cls}" style="--c:var(${c})"><i class="col"></i><span class="idx">${i}</span><div class="body"><div class="r1"><span class="name">${name}</span><span class="msr m">M</span><span class="msr s">S</span><span class="msr r"><i></i></span></div><div class="r2"><span class="cfg">${cfg}</span><span class="db">${db} dB</span><span class="pan">C</span><span class="hmeter"></span></div></div></div>`;
+const clipH=(c,x,w,name,seed,kind='x',cls='',extra='')=>`<div class="clip ${cls}" style="--c:var(${c});left:${x}px;width:${w}px"><div class="t">${name}</div>${wave(seed,Math.max(8,w/3|0),kind)}${extra}</div>`;
+const corner=(n)=>`<div class="corner"><button class="add">${ic('plus','i s')}音軌</button><span class="cnt">${n} 條音軌</span></div>`;
+
+/* 2B */
+const TPB=transportBar($('#tpB'),'b');TPB.st.pin=true;TPB.draw();TPB.host.querySelector('[data-a=all]').click();
+
+/* 3B */
+(function(){const b=$('#tbB');b.innerHTML='<div class="lane" style="height:53px"></div><div class="lane sel" style="height:88px"></div><div class="lane" style="height:53px"></div>';const L=$$('.lane',b);
+  L[0].insertAdjacentHTML('beforeend',clipH('--track-2',60,520,'Bass DI',7));
+  L[2].insertAdjacentHTML('beforeend',clipH('--track-4',330,380,'Rhodes · chorus',9));
+  L[1].insertAdjacentHTML('beforeend',clipH('--track-6',120,600,'Chorus A · take 3',9,'x','sel',`<i class="hd" style="left:21px"></i><i class="hd" style="right:39px"></i>`)+
+   `<i class="zoneline" style="top:44px;left:120px;right:156px"></i><div style="position:absolute;left:300px;width:150px;top:2px;height:42px;background:rgb(255 255 255 / .16);border-left:1px solid #fff;border-right:1px solid #fff;z-index:3"></div>
+    <span class="zonetag" style="left:306px;top:20px">上半：拖曳選範圍</span><span class="zonetag" style="left:306px;top:54px">下半：選取、移動</span>
+    <span class="zonetag" style="left:126px;top:54px">邊緣：調整長度</span><span class="zonetag" style="left:566px;top:20px">上角：淡入淡出</span>`);
+  b.insertAdjacentHTML('beforeend','<div class="zoomer"><button class="zb">−</button><input type="range" value="46" aria-label="水平縮放"><button class="zb">+</button><button class="zt">全部</button></div>');
+})();
+
+/* 5B */
+(function(){const t=[['Kick','--track-0','立體'],['Snare','--track-1','立體'],['Bass','--track-2','單'],['Keys','--track-4','立體'],['Vox Lead','--track-6','單']];
+  $('#atbList').innerHTML=t.map((x,i)=>tHead(i+1,x[0],x[1],i===4?'sel':'',x[2])).join('');
+  const L=$('#atbLanes');L.insertAdjacentHTML('beforeend',t.map(()=>'<div class="lane"></div>').join(''));drawRuler($('.ruler',L),80,1,9,false)})();
+
+/* 6B */
+(function(){const t=[['Kick','--track-0','立體','0.0'],['Snare','--track-1','立體','-2.5'],['Bass','--track-2','單','-4.0'],['Keys','--track-4','立體','-8.0']];
+  const H=$('#ibHeaders'),L=$('#ibLanes');const p=(v)=>`<span class="pick">${v}${ic('chev','i s')}</span>`;
+  const row=(i,x,open)=>`<div class="th ${open?'tall sel':''}" style="--c:var(${x[1]})"><i class="col"></i><span class="idx">${i}<button class="aut" aria-expanded="${!!open}" style="${open?'':'transform:rotate(-90deg)'}">${ic('chev','i s')}</button></span><div class="body"><div class="r1"><span class="name">${x[0]}</span><span class="msr m">M</span><span class="msr s">S</span><span class="msr r ${open?'on':''}"><i></i></span><span class="msr rd on">R</span><span class="msr w">W</span><span class="msr e">e</span></div><div class="r2"><span class="cfg">${x[2]}</span><span class="db">${x[3]} dB</span><span class="pan">C</span><span class="hmeter"></span></div>${open?`<div class="more"><div class="irow"><span>輸入</span>${p('單聲道輸入 1')}</div><div class="irow"><span>輸出</span>${p('主輸出')}</div><div class="irow"><span>插入</span><span style="display:flex;gap:4px"><span class="islot" style="flex:1">Compressor</span><span class="islot" style="flex:1">De-Esser</span><button class="msr">${ic('plus','i s')}</button></span></div><div class="irow"><span>傳送</span><span style="display:flex;gap:4px"><span class="islot" style="flex:1">Verb<em>-12.0 dB</em></span><button class="msr">${ic('plus','i s')}</button></span></div></div>`:''}</div></div>`;
+  H.innerHTML=`<div class="corner"><button class="add">${ic('plus','i s')}音軌</button><span class="cnt">6 條音軌</span></div>`+t.map((x,i)=>row(i+1,x)).join('')+row(5,['Vox Lead','--track-6','單','+1.5'],true)+row(6,['Vox BG','--track-7','立體','-9.0']);
+  drawRuler($('.ruler',L),80,9,10,false);
+  const cl=[['Kick 909',0,640,3,'drum'],['Snare',160,480,5,'drum'],['Bass DI · chorus',0,640,6],['Rhodes · chorus',0,640,8],['Chorus A · take 3',80,280,9],['BGV stack',0,520,13]];
+  $$('.th',H).forEach((th,i)=>{const h=th.offsetHeight;const c=cl[i];L.insertAdjacentHTML('beforeend',`<div class="lane ${i===4?'sel':''}" style="height:${h}px"><div class="clip" style="--c:${getComputedStyle(th).getPropertyValue('--c')};left:${c[1]}px;width:${c[2]}px;${i===4?'bottom:auto;height:48px':''}"><div class="t">${c[0]}</div>${wave(c[3],c[2]/3|0,c[4]||'x')}</div></div>`)});
+})();
+
+/* 7B */
+(function(){const L=$('#ebLanes'),PX=80;drawRuler($('.ruler',L),PX,9,9,false);
+  const T=['--track-0','--track-2','--track-6','--track-7','--track-10'];L.insertAdjacentHTML('beforeend',T.map(()=>'<div class="lane"></div>').join(''));const R=$$('.lane',L);R.forEach(l=>gridLines(l,PX,9,4));
+  R[0].insertAdjacentHTML('beforeend',clipH(T[0],0,318,'Kick 909',3,'drum')+clipH(T[0],320,318,'Kick 909',4,'drum'));
+  R[1].insertAdjacentHTML('beforeend',clipH(T[1],0,638,'Bass DI · chorus',6));
+  R[2].insertAdjacentHTML('beforeend',clipH(T[2],80,280,'Chorus A · take 3',9,'x','sel',`<i class="hd" style="left:21px"></i><i class="hd" style="right:39px"></i><span class="gain">0.0 dB</span>`)+clipH(T[2],400,200,'Chorus B',11));
+  R[3].insertAdjacentHTML('beforeend',clipH(T[3],0,520,'BGV stack',13));R[4].insertAdjacentHTML('beforeend',clipH(T[4],160,120,'Riser',15));
+  $('#ebFrame').insertAdjacentHTML('beforeend',`<div class="mini" style="left:96px;top:132px"><button>${ic('scis','i s')}在游標處分割</button><button>${ic('pen','i s')}淡入淡出</button><button>${ic('spk','i s')}音量 0.0 dB</button><button>${ic('mutex','i s')}靜音</button><span class="gap"></span><button aria-label="更多">${ic('dots','i s')}</button></div>`);
+  $('#ebInfo').innerHTML=`<span class="f"><i></i><b>Chorus A · take 3</b></span><span class="f">起點<b class="num">10.1.1.0</b></span><span class="f">終點<b class="num">13.3.1.0</b></span><span class="f">長度<b class="num">3.2.0.0</b></span><span class="f">音量<b class="num">0.0 dB</b></span><span class="f">淡入<b class="num">156 ms</b></span><span class="f">淡出<b class="num">176 ms</b></span>`;
+})();
+
+/* 8B */
+(function(){const H=$('#abHeaders'),L=$('#abLanes');
+  H.innerHTML=corner(7)+tHead(4,'Keys','--track-4','','立體','-8.0')+`<div class="th sel tall" style="--c:var(--track-6);height:96px"><i class="col"></i><span class="idx">5</span><div class="body"><div class="r1"><span class="name">Vox Lead</span><span class="msr m">M</span><span class="msr s">S</span><span class="msr r on"><i></i></span><span class="msr rd on">R</span><span class="msr w">W</span></div><div class="r2"><span class="cfg">單</span><span class="db">+1.5 dB</span><span class="pan">C</span><span class="hmeter"></span></div><div class="r2" style="margin-top:2px"><span class="pickbtn" style="color:var(--bg-well);background:var(--lit-1);border-color:var(--lit-line);font-weight:700">A</span><button class="pickbtn">音量${ic('chev','i s')}</button><span style="color:var(--tx-hint)">游標處 <b class="mono" style="color:var(--tx-1)">-4.2 dB</b></span></div></div></div>`+tHead(6,'Vox BG','--track-7','','立體','-9.0');
+  L.innerHTML='<div class="ruler"><div class="up"></div></div><div class="lane"></div><div class="lane sel" style="height:96px"></div><div class="lane"></div><div class="playhead" style="left:300px;top:18px"></div>';drawRuler($('.ruler',L),80,9,9,false);const R=$$('.lane',L);R.forEach(l=>gridLines(l,80,9,4));
+  R[0].insertAdjacentHTML('beforeend',clipH('--track-4',0,640,'Rhodes · chorus',8));R[2].insertAdjacentHTML('beforeend',clipH('--track-7',0,520,'BGV stack',13));
+  const pts=[[0,44],[120,34],[240,37],[360,26],[520,52],[660,52]];
+  R[1].insertAdjacentHTML('beforeend',clipH('--track-6',0,318,'Chorus A · take 3',9,'x','',' ')+clipH('--track-6',360,240,'Chorus B',11)+`<svg style="position:absolute;inset:0;width:100%;height:100%;z-index:4;overflow:visible"><polyline points="${pts.map(p=>p.join(',')).join(' ')}" fill="none" stroke="#fff" stroke-width="1.5"/>${pts.map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="3.4" fill="#fff" stroke="#000"/>`).join('')}</svg><i class="gl" style="position:absolute;left:0;right:0;top:26px;height:1px;background:rgb(255 255 255 / .18)"></i><span class="zonetag" style="left:4px;top:28px;border:0;font-family:var(--font-num);font-size:9px;padding:0 3px">0 dB</span>`);
+  $$('.clip',R[1]).forEach(c=>c.style.opacity=.6);
+})();
+
+/* 11 takes */
+function takes(id,swipe){
+  const fr=$('#'+id),H=$('#'+id+'H'),L=$('#'+id+'L'),S=$('#'+id+'S'),M=$('#'+id+'M');
+  const A=160,B=480,N=4,c='--track-6',times=['14:28','14:29','14:30','14:31'];
+  let open=true,aud=null,segs=swipe?[{a:A,b:A+100,t:1},{a:A+100,b:A+220,t:3},{a:A+220,b:B,t:2}]:[{a:A,b:B,t:3}];
+  const whole=()=>segs.length===1?segs[0].t:null;
+  function assign(a,b,t){if(b<a)[a,b]=[b,a];a=Math.max(A,a);b=Math.min(B,b);if(b-a<20)return;const out=[];segs.forEach(s=>{if(s.b<=a||s.a>=b){out.push(s);return}if(s.a<a)out.push({a:s.a,b:a,t:s.t});if(s.b>b)out.push({a:b,b:s.b,t:s.t})});out.push({a,b,t});out.sort((x,y)=>x.a-y.a);segs=out.reduce((r,s)=>{const l=r[r.length-1];if(l&&l.t===s.t&&l.b===s.a)l.b=s.b;else r.push({...s});return r},[])}
+  const piece=(s,title,cls,attr='')=>`<div class="clip ${cls}" ${attr} style="--c:var(${c});left:${s.a}px;width:${s.b-s.a-1}px">${title?`<div class="t" data-a="menu" style="cursor:pointer">${title}</div>`:''}<div class="wrapw ${title?'t14':''}" style="left:${A-s.a}px;width:${B-A}px">${wave(20+s.t*7,107,'x')}</div></div>`;
+  function draw(){const w=whole();
+    H.innerHTML=corner(7)+tHead(4,'Keys','--track-4','','立體','-8.0')+
+      `<div class="th sel" style="--c:var(${c})"><i class="col"></i><span class="idx">5</span><div class="body"><div class="r1"><span class="name">Vox Lead</span><span class="msr m">M</span><span class="msr s">S</span><span class="msr r on"><i></i></span><span class="msr rd on">R</span><span class="msr w">W</span></div><div class="r2"><span class="cfg">單</span><button class="pickbtn" data-a="tog" aria-expanded="${open}" title="顯示 / 隱藏分次軌">${ic('grid','i s')}${N} 次<svg class="i s" style="${open?'':'transform:rotate(-90deg)'}"><use href="#chev"/></svg></button><span class="db">+1.5 dB</span><span class="hmeter"></span></div></div></div>`+
+      (open?Array.from({length:N},(_,i)=>{const used=segs.some(s=>s.t===i),pct=Math.round(segs.filter(s=>s.t===i).reduce((n,s)=>n+s.b-s.a,0)/(B-A)*100);return `<div class="tk-head ${used?'on':''}" data-t="${i}" style="--c:var(${c})"><i class="col"></i><span class="n">${i+1}</span><div class="b"><span>第 ${i+1} 次</span><small>${times[i]}${swipe&&used&&w===null?` · ${pct}%`:''}</small><button class="msr s ${aud===i?'on':''}" data-aud="${i}" style="margin-left:auto" title="試聽這一次（不改變選用）">${ic('spk','i s')}</button><button class="use ${w===i?'on':''}" data-use="${i}" style="margin-left:0">${w===i?'已選用':(swipe?'整段':'選用')}</button></div></div>`}).join('')+`<div class="tk-foot"><button class="pickbtn">只保留選用的</button><button class="pickbtn">拆成音軌</button></div>`:'')+
+      tHead(6,'Vox BG','--track-7','','立體','-9.0');
+    L.innerHTML=`<div class="ruler"><div class="up"></div><span class="cycband" style="left:${A}px;width:${B-A}px">循環 11.1 – 15.1</span></div><div class="lane"></div><div class="lane sel"></div>`+(open?Array.from({length:N},(_,i)=>`<div class="tlane" data-t="${i}"></div>`).join('')+'<div style="height:26px;border-bottom:1px solid var(--divider);background:#0a0b0e"></div>':'')+`<div class="lane"></div><div class="playhead" style="left:${A+130}px;top:18px"></div>`;
+    drawRuler($('.ruler',L),80,9,9,false);const R=$$('.lane',L);R.forEach(l=>gridLines(l,80,9,4));
+    R[0].insertAdjacentHTML('beforeend',clipH('--track-4',0,640,'Rhodes · chorus',8));R[2].insertAdjacentHTML('beforeend',clipH('--track-7',0,520,'BGV stack',13));
+    R[1].insertAdjacentHTML('beforeend',clipH(c,0,A-2,'Verse 2',5)+segs.map(s=>piece(s,(s.b-s.a>=110?'Chorus · ':'')+`第 ${s.t+1} 次`+(w!==null?' ▾':''),'')).join('')+segs.slice(1).map(s=>`<i class="seam" style="left:${s.a}px" title="接點：左右拖曳，自動交叉淡化"></i>`).join(''));
+    $$('.tlane',L).forEach((tl,i)=>{gridLines(tl,80,9,4);tl.insertAdjacentHTML('beforeend',piece({a:A,b:B,t:i},'','dim')+segs.filter(s=>s.t===i).map(s=>piece(s,'','lit')).join(''))});
+    S.textContent=swipe?(w!==null?`循環錄了 ${N} 次 · 目前整段用第 ${w+1} 次 · 在任何一次上左右拖曳，那一段就改用它`:`合成結果：${segs.map(s=>'第 '+(s.t+1)+' 次').join(' → ')} · 接點自動交叉淡化 · 按「整段」回到整次選用`):`循環 11.1.1 – 15.1.1 錄了 ${N} 次 · 目前聽到第 ${w+1} 次${aud!==null?` · 正在試聽第 ${aud+1} 次`:''} · 按一下換整段，↑ ↓ 切換，試聽不改變選用`;
+  }
+  const pick=i=>{segs=[{a:A,b:B,t:i}];draw()};
+  H.addEventListener('click',e=>{const a=e.target.closest('[data-aud]');if(a){aud=aud===+a.dataset.aud?null:+a.dataset.aud;draw();return}
+    const u=e.target.closest('[data-use]');if(u){pick(+u.dataset.use);return}
+    if(e.target.closest('[data-a=tog]')){open=!open;draw();return}
+    const h=e.target.closest('.tk-head');if(h&&!swipe)pick(+h.dataset.t)});
+  let drag=null;const xOf=e=>Math.round((e.clientX-L.getBoundingClientRect().left)/20)*20;
+  L.addEventListener('pointerdown',e=>{const tl=e.target.closest('.tlane');if(!tl)return;if(!swipe){pick(+tl.dataset.t);return}drag={t:+tl.dataset.t,x:xOf(e),base:JSON.stringify(segs)};L.setPointerCapture(e.pointerId)});
+  L.addEventListener('pointermove',e=>{if(!drag)return;segs=JSON.parse(drag.base);assign(drag.x,xOf(e),drag.t);draw()});
+  L.addEventListener('pointerup',()=>{drag=null});
+  const menu=()=>{const t=$('[data-a=menu]',L);const a=fr.getBoundingClientRect(),b=t.getBoundingClientRect();showMenu(M,b.left-a.left,b.bottom-a.top+2,`<div class="mh">這一段要用哪一次</div>`+Array.from({length:N},(_,i)=>`<button class="mi ${whole()===i?'chk':''}" data-pick="${i}">第 ${i+1} 次<kbd>${times[i]}</kbd></button>`).join('')+`<hr><button class="mi" data-open="1">顯示分次軌</button>`)};
+  L.addEventListener('click',e=>{if(e.target.closest('[data-a=menu]')&&whole()!==null)menu()});
+  M.onclick=e=>{const b=e.target.closest('.mi');if(!b)return;if(b.dataset.pick)pick(+b.dataset.pick);if(b.dataset.open){open=true;draw()}M.style.display='none'};
+  fr.addEventListener('keydown',e=>{const w=whole();if(w===null)return;if(e.key==='ArrowDown'){pick(Math.min(N-1,w+1));e.preventDefault()}if(e.key==='ArrowUp'){pick(Math.max(0,w-1));e.preventDefault()}});
+  draw();return{collapse(){open=false;draw();menu()},assign(a,b,t){assign(a,b,t);draw()}};
+}
+const TKA=takes('tka',false),TKB=takes('tkb',true);
+
+/* 12 repeat dialog */
+(function(){const inp=$('#rpN');function d(){let n=Math.min(64,Math.max(1,parseInt(inp.value)||1));const beats=(13-1)*4+2+14*n,end=`${Math.floor(beats/4)+1}.${beats%4+1}.1`;const w=Math.min(46,Math.floor(360/(n+1))-2);$('#rpStrip').innerHTML='<i style="width:'+w+'px"></i>'+Array.from({length:n},()=>`<i class="new" style="width:${w}px"></i>`).join('');
+    $('#rpText').innerHTML=`新增 <b>${n}</b> 份，緊接在原片段後面：<b class="mono">13.3.1</b> 到 <b class="mono">${end}</b>`;$('#rpGo').textContent=`重複 ${n} 份`;const wn=$('#rpWarn');wn.style.display=n>=1?'block':'none';wn.textContent='會和同一條音軌上的「Chorus B」（15.1.1 起）重疊。';return n}
+  inp.oninput=d;$('#rpM').onclick=()=>{inp.value=Math.max(1,d()-1);d()};$('#rpP').onclick=()=>{inp.value=Math.min(64,d()+1);d()};inp.onkeydown=e=>{if(e.key==='ArrowUp')$('#rpP').click();if(e.key==='ArrowDown')$('#rpM').click()};d()})();
+
+/* opened states for the screenshots */
+const ctxAt=(el,fx=.5,fy=.5)=>{const r=el.getBoundingClientRect();el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:r.left+r.width*fx,clientY:r.top+r.height*fy}))};
+window.__open={
+  'transport-a':[()=>TP.host.querySelector('[data-m=click] .caret').click(),()=>TP.host.querySelector('[data-m=count] .caret').click(),()=>TP.host.querySelector('[data-a=proj]').click(),()=>TPN.host.querySelector('[data-a=all]').click(),()=>TP.host.querySelector('[data-edit=tempo]').click()],
+  'toolbar-a':[()=>$('#snapType').click(),()=>window.__grid(),()=>window.__tip(2)],
+  'ruler-markers':[()=>ctxAt($('#rmRuler'),.3,.8),()=>ctxAt($('.mkr.cyc',$('#rmMarkers'))),()=>window.__mkGo()],
+  'add-track-a':[()=>{$('#atCancel').click();ctxAt($$('.th',$('#atList'))[2])},()=>{$('#atAdd').click();$$('button',$('#atCh'))[1].click();$('#atN').value=3;$('#atN').dispatchEvent(new Event('input'));$('#atName').value='Gtr';$('#atOk').click()}],
+  'event-display-a':[()=>ctxAt($('.clip[data-i="3"]',$('#edLanes'))),()=>ctxAt($$('.lane',$('#edLanes'))[4],.9,.5)],
+  'automation-a':[()=>$('.param',$('#auHeaders')).click(),()=>ctxAt($('#auW')),()=>$('#auAdd').click()],
+  'takes-a':[()=>TKA.collapse()],
+  'menu-export':[()=>{$('#exName').value='夜車 mix';$('#exName').dispatchEvent(new Event('input'))}]
+};
+</script>
+</body>
+</html>
