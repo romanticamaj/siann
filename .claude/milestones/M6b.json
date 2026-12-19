@@ -14,7 +14,7 @@
   ],
   "humanGates": [
     {"id": "long-run", "text": "Allow a one-hour 16-track recording run with a random kill on the maintainer's machine and device.", "how": "The maintainer starts the run and leaves the machine idle; results are recorded."},
-    {"id": "take-lanes-ui", "text": "Decide how takes in lanes look and open in the app, and whether M6b includes Quick Swipe comping or only choosing a whole take; the mockup draws none of it. Not answered yet. It also waits for the outcome of the UX review of the whole app, which is running.", "how": "The maintainer answers after the UX review, by a mockup change or in words; the answer is recorded here as a resolution and in UI redesign 3.5, then m6b-ui-take-lanes is run."},
+    {"id": "take-lanes-ui", "text": "Decide how takes in lanes look and open in the app (the mockup draws none of it). Decided by the maintainer, 2026-12-20: M6b offers choosing a whole take only, no Quick Swipe comping. The look is still open: it waits for the outcome of the UX review of the whole app, which is running.", "how": "The maintainer answers after the UX review, by a mockup change or in words; the answer is recorded here as a resolution and in UI redesign 3.5, then m6b-ui-take-lanes is run."},
     {"id": "midi-hardware", "text": "Play a real MIDI keyboard through an instrument plugin on the maintainer's machine.", "how": "The maintainer runs it once after m6b-midi-input lands; the result is recorded."}
   ],
   "features": [
@@ -128,7 +128,7 @@
      ]},
     {"id": "m6b-ui-take-lanes", "title": "Takes in lanes in the app, and choosing the take that is heard", "wave": 6, "dependsOn": ["m6b-ui-loop-record"], "specRefs": ["UI redesign: 3.5", "UI redesign: 3.2", "UI redesign: 3.0", "UI redesign: 10. Mockup fidelity", "Frontend"],
      "acceptance": [
-       "Waits for the maintainer (human gate take-lanes-ui): mockup.html draws no take lane, no control that opens lanes and no comp tool, so their look, where lanes open from, and whether M6b includes Quick Swipe comping or only choosing a whole take are the maintainer's, and nobody has answered yet. It waits too for the outcome of the UX review of the whole app, which is running. Until the gate holds a resolution, and UI redesign 3.5 carries it, the plan phase returns needs_human and nothing is built.",
+       "Waits for the maintainer (human gate take-lanes-ui): mockup.html draws no take lane, no control that opens lanes and no comp tool, so their look and where lanes open from are the maintainer's. Decided by the maintainer, 2026-12-20: only choosing a whole take is in M6b, no Quick Swipe comping. The look waits for the outcome of the UX review of the whole app, which is running. Until the gate holds a resolution, and UI redesign 3.5 carries it, the plan phase returns needs_human and nothing is built.",
        "Whatever the answer: every clip of a track whose clips use more than lane 0 can be seen and selected, each lane apart (unit test on the layout, e2e after a three-pass loop recording).",
        "Choosing a take is one command.execute and one revision: clip.set_mute false for the chosen clip and true for each unmuted clip of the track that overlaps it; one undo restores the previous choice (unit test on the command builder, e2e).",
        "Against capabilities without features.clipLanes the controls are not in the DOM and their space stays as UI redesign 3.0 says (e2e with a reduced capabilities fixture).",

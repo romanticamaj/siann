@@ -539,7 +539,7 @@ Every command has an id (`transport.cycle`, `edit.splitAtCursor`, `zone.left.tog
 | Click zones on the arrow tool (Cubase's own Combine Selection Tools is the same idea) | Phase 3 |
 | One key that infers fade-in, fade-out or crossfade from the range | With E-9 |
 | A gain change on a range that splits at its edges and applies clip gain | Phase 3 |
-| Quick Swipe comping, and saved, named comps | M6b. A comp is a small plan: hashable, reviewable, auditioned on a branch, so an agent can propose one |
+| Quick Swipe comping, and saved, named comps | After M6b, no milestone yet (decided by the maintainer, 2026-12-20: M6b offers choosing a whole take only). A comp is a small plan: hashable, reviewable, auditioned on a branch, so an agent can propose one |
 | Track alternatives sharing one strip, with inline audition | After M6b |
 | Folder against summing stack as an explicit choice when grouping | M6c |
 | A second inspector strip that follows the signal to the output or send target | M6c |

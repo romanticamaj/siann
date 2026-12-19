@@ -5121,7 +5121,7 @@ committing one revision per recording, input meters, pending takes in
 `session.sync` and `record.recover_take`. Items 1 and 2 of the follow-ups' "Before
 M6b: recording" are done with it.
 
-Backlog change (2026-12-20, decided by Fable, delegated by the maintainer): M6b's three features became thirteen (`.claude/milestones/M6b.json`). Items 3 to 7 and 9 of the follow-ups' "Before M6b: recording" are features of M6b instead of prerequisites. "Playlists" in M6b means take lanes (`Clip.lane`); track alternatives stay after M6b. MIDI recording needed the MIDI document and graph first, which no milestone owned, so M6b builds them. Two things are open questions for the maintainer and are not answered: the take-lane UI (`m6b-ui-take-lanes`, gate `take-lanes-ui`, which also waits for the UX review of the whole app) and any MIDI UI.
+Backlog change (2026-12-20, decided by Fable, delegated by the maintainer): M6b's three features became thirteen (`.claude/milestones/M6b.json`). Items 3 to 7 and 9 of the follow-ups' "Before M6b: recording" are features of M6b instead of prerequisites. "Playlists" in M6b means take lanes (`Clip.lane`); track alternatives stay after M6b. MIDI recording needed the MIDI document and graph first, which no milestone owned, so M6b builds them; the maintainer confirmed on 2026-12-20 that MIDI stays in M6b, and that M6b offers choosing a whole take only, without Quick Swipe comping. Two things are still open for the maintainer: the look of the take-lane UI (`m6b-ui-take-lanes`, gate `take-lanes-ui`, which also waits for the UX review of the whole app) and any MIDI UI.
 
 ### Status (2026-11-09)
 
