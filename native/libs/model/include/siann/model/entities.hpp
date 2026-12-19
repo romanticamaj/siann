@@ -291,6 +291,9 @@ inline constexpr std::size_t kMaxAutomationPoints = 65'536;
 inline constexpr std::size_t kMaxLaneParamBytes = 256;
 inline constexpr std::int32_t kMaxPluginLaneValue = 1'000'000;
 
+// A clip's last take lane (m6b-clip-lane).
+inline constexpr std::uint8_t kMaxClipLane = 255;
+
 struct Clip {
     std::string id;
     std::string trackId;
@@ -304,6 +307,8 @@ struct Clip {
     Fade fadeOut;
     // m6a-engine-clip-mute: written only as true, omitted while false.
     bool muted = false;
+    // m6b-clip-lane: the take lane, 0 to kMaxClipLane, omitted while 0. Not sound.
+    std::uint8_t lane = 0;
 
     friend bool operator==(const Clip&, const Clip&) = default;
 };

@@ -407,6 +407,13 @@ Clip clipFromJson(const Value& value) {
             r.fail("muted", "must be true when present (a clip that is not muted omits it)");
         }
     }
+    // m6b-clip-lane: present only while not 0.
+    if (r.optional("lane") != nullptr) {
+        c.lane = static_cast<std::uint8_t>(r.integer("lane", 0, kMaxClipLane));
+        if (c.lane == 0) {
+            r.fail("lane", "must be at least 1 when present (a clip on lane 0 omits it)");
+        }
+    }
     r.finish();
     return c;
 }
@@ -937,6 +944,10 @@ Value toJson(const Clip& clip) {
     // Omitted while false, so a clip that is not muted keeps its earlier hash.
     if (clip.muted) {
         out.emplace_back("muted", Value(true));
+    }
+    // Omitted while 0, so a clip on lane 0 keeps its earlier hash.
+    if (clip.lane != 0) {
+        out.emplace_back("lane", number(clip.lane));
     }
     return Value(std::move(out));
 }

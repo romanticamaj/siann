@@ -3204,7 +3204,7 @@ them, so the realtime and offline renders null as before.
 Take lanes (m6b-clip-lane): a clip's lane is not sound. It is not in `FlatClip`, so
 neither the clip player nor the track's stream key sees it, and the order in which
 overlapping clips are summed does not depend on it. During playback a revision
-whose only clip changes are lanes compiles no graph and sets no parameter
+that changes nothing but lanes compiles no graph and sets no parameter
 (`onlyFaderChanges` treats it like a notes edit): no duck, and the output is
 bit-identical to the offline render before and after it.
 

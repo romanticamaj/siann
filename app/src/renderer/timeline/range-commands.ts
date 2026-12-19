@@ -15,7 +15,8 @@
 //   clip's start keeps its fade in, the one that keeps its end its fade out,
 //   each shortened to fit; a piece that loses that end loses that fade.
 // - Every other piece is a new clip: clip.place, then clip.set_fade, then
-//   clip.set_mute {muted: true} when the clip is muted, as split does.
+//   clip.set_mute {muted: true} when the clip is muted, as split does; it
+//   stays on the clip's take lane (m6b-clip-lane).
 // - A clip that keeps no piece is clip.remove'd.
 //
 // Music-domain clips and the clips of other tracks are left alone. Framework-free.
@@ -23,7 +24,7 @@
 import type { ClipEntity } from '../model/document';
 import type { Snapshot } from '../model/read-model';
 import { newClipId, type TimelineCommand } from './commands';
-import type { ClipboardContent, ClipboardItem } from './edit-commands';
+import { carryLane, type ClipboardContent, type ClipboardItem } from './edit-commands';
 import type { TimeRange } from './range';
 
 type Command = Record<string, unknown>;
@@ -110,6 +111,7 @@ function reshape(clip: ClipEntity, pieces: readonly Piece[], clipId: () => strin
       sourceStart,
       length: length.toString(),
       gainMilliDb: clip.gainMilliDb,
+      ...carryLane(clip),
     });
     if (wanted.fadeIn > 0n || wanted.fadeOut > 0n) {
       const fade: Command = { op: 'clip.set_fade', clipId: id };
@@ -202,6 +204,7 @@ export function cutTimeCommand(
       ...(fades.fadeIn > 0n ? { fadeIn: { length: fades.fadeIn.toString(), curve: clip.fadeIn!.curve } } : {}),
       ...(fades.fadeOut > 0n ? { fadeOut: { length: fades.fadeOut.toString(), curve: clip.fadeOut!.curve } } : {}),
       ...(clip.muted ? { muted: true as const } : {}),
+      ...carryLane(clip),
       offset: from - range.start,
     });
   }
