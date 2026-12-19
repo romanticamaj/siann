@@ -174,6 +174,32 @@ test('the commands: New, Open and Open Recent only with a shell port, Save alway
   assert.equal(bare.run('window', 'project.save'), false);
 });
 
+test('Show in File Manager shows the open bundle through the shell; a folder that is gone is a toast; none without a project', async () => {
+  const { shell } = scriptedShell();
+  let shows = 0;
+  let there = true;
+  const pushed = toasts();
+  const project = new ProjectController({ client: scriptedClient(), shell: { ...shell, showProject: async () => ((shows += 1), there) }, locale: () => 'en', toasts: pushed });
+  await project.start();
+  const commands = new CommandRegistry();
+  project.bind(commands, () => ALL);
+  await project.openPath(A);
+  assert.equal(commands.run('window', 'project.showInFolder'), true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(shows, 1);
+  assert.deepEqual(pushed.pushed, []);
+  there = false;
+  commands.run('window', 'project.showInFolder');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(pushed.pushed, [t('project.notFound', { path: A })]);
+  // A shell that cannot show one: the command declines.
+  const without = new CommandRegistry();
+  const plain = new ProjectController({ client: scriptedClient(), shell: scriptedShell().shell, locale: () => 'en', toasts: toasts() });
+  await plain.start();
+  plain.bind(without, () => ALL);
+  assert.equal(without.run('window', 'project.showInFolder'), false);
+});
+
 test('the shell\'s record changes reach the view', async () => {
   const { shell, listeners } = scriptedShell();
   const project = new ProjectController({ client: scriptedClient(), shell, locale: () => 'en', toasts: toasts() });

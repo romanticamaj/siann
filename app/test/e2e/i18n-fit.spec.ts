@@ -1086,6 +1086,64 @@ test('the Key Commands list fits in every locale at either window size', async (
   expect(failures).toEqual([]);
 });
 
+// m5c-ui-export: the export dialog idle, with a refused name, with the
+// question about an existing file and done, and Rename Project, in every
+// locale at both sizes, inside the window.
+test('the export and the rename dialogs fit in every locale at either window size', async () => {
+  test.setTimeout(180_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-export-'));
+  const sessionDir = seedBundle(scratch, TRACKS, [{ id: 'clp_kick', trackId: 'trk_kick', at: 0 }]);
+  fs.mkdirSync(path.join(sessionDir, 'Untitled.siann', 'renders'), { recursive: true });
+  fs.writeFileSync(path.join(sessionDir, 'Untitled.siann', 'renders', 'Night-Drive-mix-1.wav'), 'taken');
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], hook: true });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const CONTROLS = '.dlg h3, .dlg .btn, .dlg .frow > span, .dlg .radio label, .dlg .radio small, .dlg .ro > span';
+  const failures: string[] = [];
+  const open = async (item: string, dialog: string) => {
+    await expect(async () => {
+      await app!.evaluate(({ Menu }, id) => Menu.getApplicationMenu()?.getMenuItemById(id)?.click(), item);
+      await expect(page.getByTestId(dialog)).toBeVisible({ timeout: 1_000 });
+    }).toPass();
+  };
+  const check = async (locale: string, state: string, dialog: string) => {
+    for (const size of SIZES) {
+      await resize(size);
+      const at = `${locale} ${size.width}x${size.height} (${state})`;
+      for (const entry of await overflowing(CONTROLS)) failures.push(`${at}: ${entry}`);
+      for (const entry of await wrapped(CONTROLS.replace('.dlg h3, ', ''))) failures.push(`${at}: ${entry}`);
+      const inside = await page.getByTestId(dialog).evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5 && el.scrollWidth <= el.clientWidth;
+      });
+      if (!inside) failures.push(`${at}: the dialog leaves the window or is wider inside than shown`);
+    }
+  };
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    await open('project.exportAudio', 'export-dialog');
+    await check(locale, 'export', 'export-dialog');
+    await page.getByTestId('export-name').fill('夜車 mix');
+    await check(locale, 'a refused name', 'export-dialog');
+    await page.getByTestId('export-name').fill('Night-Drive-mix-1');
+    await page.getByTestId('export-go').click();
+    await expect(page.getByTestId('export-exists')).toBeVisible();
+    await check(locale, 'an existing file', 'export-exists');
+    await page.getByTestId('export-exists-cancel').click();
+    await page.getByTestId('export-name').fill(`fit-${locale}`);
+    await page.getByTestId('export-go').click();
+    await expect(page.getByTestId('export-dialog')).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+    await check(locale, 'done', 'export-dialog');
+    await page.getByTestId('export-cancel').click();
+    await open('project.rename', 'rename-dialog');
+    await check(locale, 'rename', 'rename-dialog');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('rename-dialog')).toBeHidden();
+  }
+  expect(failures).toEqual([]);
+});
+
 // The pending takes dialog (m5b-ui-recording): a take recorded with a durable
 // second when the engine is killed; the restarted engine lists it, and the
 // dialog with Keep, Discard and Later fits in every locale at both sizes.

@@ -50,6 +50,7 @@ test('every command is in exactly one category, the ten in their order', () => {
   assert.equal(categoryOf('zone.left.toggle'), 'zones');
   assert.equal(categoryOf('help.keyCommands'), 'zones');
   assert.equal(categoryOf('project.save'), 'file');
+  for (const id of ['project.rename', 'project.showInFolder', 'project.exportAudio'] as const) assert.equal(categoryOf(id), 'file', id);
   assert.equal(categoryOf('plans.toggleGhosts'), 'plans');
 });
 

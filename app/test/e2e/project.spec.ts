@@ -17,6 +17,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { en } from '../../src/renderer/i18n/en';
+import { zhHans } from '../../src/renderer/i18n/zh-Hans';
 import { zhHant } from '../../src/renderer/i18n/zh-Hant';
 import { engineClient, type EngineClient } from './support/engine-client';
 import { launchElectron } from './support/launch';
@@ -255,6 +256,20 @@ test('(c) the native menu: File and Studio items in en and zh-TW, accelerators s
   await expect.poll(async () => (await menuItem('project.new'))?.label).toBe(zhHant['menu.newProject']);
   await expect.poll(menuLabels).toEqual(expect.arrayContaining([zhHant['menu.file'], zhHant['menu.studio']]));
   expect((await menuItem('project.new'))?.accelerator).toBe('CmdOrCtrl+N');
+
+  // The same items in the same order in the three locales (m5c-ui-export).
+  const listed = () =>
+    app!.evaluate(({ Menu }) => {
+      const walk = (items: Electron.MenuItem[]): string[] => items.flatMap((i) => [...(i.id ? [i.id] : []), ...(i.submenu ? walk(i.submenu.items) : [])]);
+      return walk(Menu.getApplicationMenu()!.items).filter((id) => id.includes('.'));
+    });
+  const inChinese = await listed();
+  expect(inChinese).toEqual(expect.arrayContaining(['project.rename', 'project.showInFolder', 'project.exportAudio']));
+  for (const [locale, catalog] of [['zh-Hans', zhHans], ['en', en]] as const) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next), locale);
+    await expect.poll(async () => (await menuItem('project.exportAudio'))?.label).toBe(catalog['menu.exportAudio']);
+    expect(await listed()).toEqual(inChinese);
+  }
 });
 
 test('(d) opening a bundle another engine holds shows the lock refusal with its path; the old session stays', async () => {
