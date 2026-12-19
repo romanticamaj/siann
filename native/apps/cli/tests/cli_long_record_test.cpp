@@ -101,12 +101,15 @@ TEST_CASE("A 10-minute take killed at 9 minutes recovers every flushed block", "
         args.push_back("--ready-file");
         args.push_back(readyFile);
         ChildProcess child(SIANN_CLI_EXE, args);
-        ready = waitForReady(
+        const ReadyWait waited = waitForReady(
             u8path(readyFile), [&] { return child.running(); },
             [](const ReadyState& state) { return state.startPosition.has_value() && state.durableFrames >= kKillAfter; },
             kGuard);
+        if (!waited.state) {
+            FAIL(waited.failure);
+        }
         REQUIRE(child.running());
-        REQUIRE(ready);
+        ready = waited.state;
         child.kill();
     }
     const std::int64_t durableFrames = ready->durableFrames;

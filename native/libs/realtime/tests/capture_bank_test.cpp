@@ -301,3 +301,22 @@ TEST_CASE("The cycle wrap is suspended while capture is active", "[record][bank]
     CHECK(driver.cycleWraps() >= 1);
     driver.stop();
 }
+
+// m6b-writer-stall (spec, "Recording"): the ring holds at least 5 s at the session
+// rate, rounded up to a power of two.
+TEST_CASE("the default ring holds five seconds at every session rate", "[record][bank][ring]") {
+    struct Case {
+        std::int64_t rate;
+        std::size_t frames;  // 5 * rate rounded up to a power of two, by hand
+    };
+    for (const Case& c : {Case{44'100, 262'144}, Case{48'000, 262'144}, Case{96'000, 524'288}, Case{192'000, 1'048'576}}) {
+        INFO(c.rate);
+        CHECK(realtime::defaultRingFrames(c.rate) == static_cast<std::size_t>(5 * c.rate));
+        Recorder::Options options;
+        options.ringFrames = realtime::defaultRingFrames(c.rate);
+        const Recorder recorder(1, options);
+        CHECK(recorder.ringFrames() == c.frames);
+    }
+    // Not set and no rate to take it from: 2^18 frames.
+    CHECK(Recorder(1, Recorder::Options{}).ringFrames() == 262'144);
+}

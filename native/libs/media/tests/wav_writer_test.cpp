@@ -1,9 +1,11 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "siann/media/audio.hpp"
@@ -116,4 +118,68 @@ TEST_CASE("Repair rejects files it did not write", "[media][record]") {
     const fs::path file = dir.path() / "other.wav";
     std::ofstream(file, std::ios::binary) << "RIFF0000WAVEnot ours at all, sorry, nothing to see here......";
     CHECK_THROWS_AS(repairWav(file), MediaError);
+}
+
+// m6b-writer-stall: the header rewrite and the flush to stable storage are
+// separate, so the flush can run on another thread.
+TEST_CASE("writeHeader names the appended frames for a reader without a sync", "[media][record][flush]") {
+    TempDir dir;
+    const fs::path file = dir.path() / "take.wav";
+    WavStreamWriter writer(file, 2, 48'000);
+    writeFrames(writer, 0, 300);
+    CHECK(writer.writeHeader() == 300);
+    CHECK(siann::media::decodeWav(readAll(file)).info.frames == 300);  // through a second handle
+    writeFrames(writer, 300, 50);
+    CHECK(writer.writeHeader() == 350);
+    const auto decoded = siann::media::decodeWav(readAll(file));
+    REQUIRE(decoded.info.frames == 350);
+    CHECK(decoded.samples[349 * 2] == 349.0f / 100'000.0f);
+    writer.close();
+}
+
+TEST_CASE("sync from another thread while the writer appends keeps every frame", "[media][record][flush]") {
+    TempDir dir;
+    const fs::path file = dir.path() / "take.wav";
+    const fs::path crashed = dir.path() / "crashed.wav";
+    constexpr int kChunks = 200;
+    constexpr int kChunkFrames = 256;
+    {
+        WavStreamWriter writer(file, 2, 48'000);
+        std::atomic<int> syncs{0};
+        std::atomic<bool> done{false};
+        std::atomic<bool> failed{false};
+        std::thread flusher([&] {
+            do {
+                try {
+                    writer.sync();
+                } catch (...) {
+                    failed.store(true);
+                }
+                syncs.fetch_add(1);
+            } while (!done.load());
+        });
+        for (int i = 0; i < kChunks; ++i) {
+            writeFrames(writer, i * kChunkFrames, kChunkFrames);
+            if (i % 10 == 0) {
+                writer.writeHeader();
+            }
+        }
+        writer.writeHeader();
+        done.store(true);
+        flusher.join();
+        CHECK(syncs.load() > 0);
+        CHECK_FALSE(failed.load());
+        // What a crash now would leave: the bytes on disk, the writer never closed.
+        const std::string bytes = readAll(file);
+        std::ofstream(crashed, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        writer.close();
+    }
+    const auto result = repairWav(crashed);
+    CHECK(result.frames == kChunks * kChunkFrames);
+    CHECK(result.droppedBytes == 0);
+    const auto decoded = siann::media::decodeWav(readAll(crashed));
+    REQUIRE(decoded.info.frames == kChunks * kChunkFrames);
+    for (int i = 0; i < kChunks * kChunkFrames; ++i) {
+        REQUIRE(decoded.samples[static_cast<std::size_t>(i * 2)] == static_cast<float>(i) / 100'000.0f);
+    }
 }

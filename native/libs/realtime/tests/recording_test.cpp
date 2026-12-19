@@ -1,12 +1,18 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <mutex>
 #include <random>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -244,6 +250,7 @@ TEST_CASE("onCheckpoint reports the frames the WAV header makes durable", "[reco
     Recorder::Options options;
     options.writerThread = false;
     options.checkpointInterval = std::chrono::milliseconds(0);  // every drain() checkpoints
+    options.flushThread = false;                                // and flushes before it returns
     Recorder recorder(1, options);
     driver.attachRecorder(&recorder);
     host::ManualAudioDevice device;
@@ -379,7 +386,8 @@ public:
         }
         inner_.append(source, frames);
     }
-    void checkpoint() override { inner_.checkpoint(); }
+    std::int64_t checkpoint() override { return inner_.writeHeader(); }
+    void flush() override { inner_.sync(); }
     void close() override { inner_.close(); }
     std::int64_t frames() const noexcept override { return inner_.frames(); }
 
@@ -622,4 +630,228 @@ TEST_CASE("Loopback null test through input and output SRC", "[record][latency][
     const std::int64_t placed = result.startPosition - latency.recordOffsetFrames + peak;
     INFO("placed at " << placed);
     CHECK(std::llabs(placed - 14'700) <= 1);
+}
+
+// m6b-writer-stall (spec, "Recording"): the flush to stable storage runs off the
+// drain loop, on the take's flush thread.
+namespace {
+
+// What a SlowDisk take writer did, and the latch its flush waits on.
+struct DiskState {
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool hold = false;      // a flush blocks until this is false
+    bool failing = false;   // a flush throws
+    int entered = 0;        // flushes begun
+    std::int64_t frames = 0;
+    std::vector<std::int64_t> headers;  // the frames each checkpoint() named
+
+    void waitForFlushBegun(int count) {
+        std::unique_lock lock(mutex);
+        changed.wait(lock, [&] { return entered >= count; });
+    }
+    void waitForFrames(std::int64_t count) {
+        std::unique_lock lock(mutex);
+        changed.wait(lock, [&] { return frames >= count; });
+    }
+    void release() {
+        {
+            const std::lock_guard lock(mutex);
+            hold = false;
+        }
+        changed.notify_all();
+    }
+    std::int64_t written() {
+        const std::lock_guard lock(mutex);
+        return frames;
+    }
+};
+
+class SlowDisk final : public realtime::TakeWriter {
+public:
+    explicit SlowDisk(std::shared_ptr<DiskState> state) : state_(std::move(state)) {}
+    void append(const host::AudioBufferView&, int frames) override {
+        {
+            const std::lock_guard lock(state_->mutex);
+            state_->frames += frames;
+        }
+        state_->changed.notify_all();
+    }
+    std::int64_t checkpoint() override {
+        const std::lock_guard lock(state_->mutex);
+        state_->headers.push_back(state_->frames);
+        return state_->frames;
+    }
+    void flush() override {
+        std::unique_lock lock(state_->mutex);
+        ++state_->entered;
+        state_->changed.notify_all();
+        state_->changed.wait(lock, [this] { return !state_->hold; });
+        if (state_->failing) {
+            throw std::runtime_error("the disk is gone");
+        }
+    }
+    void close() override {}
+    std::int64_t frames() const noexcept override {
+        const std::lock_guard lock(state_->mutex);
+        return state_->frames;
+    }
+
+private:
+    std::shared_ptr<DiskState> state_;
+};
+
+// A recorder on a SlowDisk with a manual device, drained by hand.
+struct FlushRig {
+    std::shared_ptr<DiskState> disk = std::make_shared<DiskState>();
+    GraphDriver driver{GraphDriver::Options{}};
+    Recorder recorder;
+    host::ManualAudioDevice device;
+    std::mutex reportedMutex;
+    std::vector<std::int64_t> reported;  // by onCheckpoint
+
+    explicit FlushRig(Recorder::Options options = {}) : recorder(1, withDisk(std::move(options))) {
+        driver.publish(clipGraph({}));
+        driver.attachRecorder(&recorder);
+        driver.play();
+        driver.start(device, config(1));
+    }
+    ~FlushRig() {
+        disk->release();  // a failed check must not leave a flush waiting
+        driver.stop();
+    }
+
+    void start() {
+        recorder.start("unused.wav", 48'000, {}, [this](std::int64_t durable) {
+            const std::lock_guard lock(reportedMutex);
+            reported.push_back(durable);
+        });
+    }
+    std::vector<std::int64_t> reports() {
+        const std::lock_guard lock(reportedMutex);
+        return reported;
+    }
+
+    Recorder::Options withDisk(Recorder::Options options) const {
+        options.writerThread = false;  // the test drains
+        options.writerFactory = [state = disk](const fs::path&, int, std::int64_t) {
+            return std::make_unique<SlowDisk>(state);
+        };
+        return options;
+    }
+};
+
+Recorder::Options everyDrain() {
+    Recorder::Options options;
+    options.checkpointInterval = std::chrono::milliseconds(0);
+    return options;
+}
+
+}  // namespace
+
+TEST_CASE("drain keeps appending and rewriting the header while a flush is held", "[record][flush]") {
+    Recorder::Options options = everyDrain();
+    options.ringFrames = 16 * kBlock;
+    FlushRig rig(options);
+    rig.disk->hold = true;
+    rig.start();
+    const auto before = rt::allocationViolations();
+
+    rig.device.pump(5);
+    rig.recorder.drain();
+    rig.disk->waitForFlushBegun(1);  // the header named 5 blocks when this flush began
+    rig.device.pump(3);
+    rig.recorder.drain();  // returns although the flush has not
+    CHECK(rig.disk->written() == 8 * kBlock);
+    {
+        const std::lock_guard lock(rig.disk->mutex);
+        CHECK(rig.disk->headers == std::vector<std::int64_t>{5 * kBlock, 8 * kBlock});
+        CHECK(rig.disk->entered == 1);  // no second flush is requested meanwhile
+    }
+    // The ring is empty: a whole ring's worth fits.
+    rig.device.pump(16);
+    CHECK_FALSE(rig.recorder.overflowed());
+    rig.recorder.drain();
+    CHECK(rig.disk->written() == 24 * kBlock);
+    CHECK(rig.recorder.durableFrames() == 0);
+    CHECK(rig.reports().empty());
+
+    rig.disk->release();
+    rig.recorder.waitForFlush();
+    // Only what the header named when the flush began is covered by it.
+    CHECK(rig.recorder.durableFrames() == 5 * kBlock);
+    CHECK(rig.reports() == std::vector<std::int64_t>{5 * kBlock});
+
+    rig.recorder.drain();  // the next checkpoint covers the rest
+    rig.recorder.waitForFlush();
+    CHECK(rig.recorder.durableFrames() == 24 * kBlock);
+    CHECK(rt::allocationViolations() == before);
+    const Recorder::Result result = rig.recorder.stop();
+    CHECK(result.frames == 24 * kBlock);
+    CHECK(result.endedBy == realtime::EndedBy::stop);
+}
+
+TEST_CASE("a failed flush ends the take as disk", "[record][flush][disk]") {
+    FlushRig rig(everyDrain());
+    rig.disk->failing = true;
+    rig.start();
+    rig.device.pump(2);
+    rig.recorder.drain();
+    rig.recorder.waitForFlush();
+    CHECK(rig.recorder.diskFailed());
+    CHECK(rig.recorder.captureEnded());
+    CHECK(rig.recorder.durableFrames() == 0);
+    rig.device.pump(2);  // nothing more is captured
+    Recorder::Result result;
+    CHECK_NOTHROW(result = rig.recorder.stop());
+    CHECK(result.endedBy == realtime::EndedBy::disk);
+    CHECK(result.frames == 2 * kBlock);
+    CHECK(rig.reports().empty());
+}
+
+// The one-second criterion's margin: with the flushes done, what is durable at t
+// is at least what had been appended by t - 500 ms.
+TEST_CASE("the checkpoint period is 500 ms on an injected clock", "[record][flush][checkpoint]") {
+    CHECK(Recorder::Options{}.checkpointInterval == std::chrono::milliseconds(500));
+
+    std::atomic<std::int64_t> millis{0};
+    Recorder::Options options;
+    options.clock = [&millis] { return std::chrono::steady_clock::time_point(std::chrono::milliseconds(millis.load())); };
+    FlushRig rig(options);
+    rig.start();
+    std::vector<std::int64_t> appended{0};  // by step, 100 ms each
+    for (std::size_t step = 1; step <= 20; ++step) {
+        millis.fetch_add(100);
+        rig.device.pump(1);
+        rig.recorder.drain();
+        rig.recorder.waitForFlush();
+        appended.push_back(rig.disk->written());
+        INFO("at " << step * 100 << " ms");
+        CHECK(appended.back() == static_cast<std::int64_t>(step) * kBlock);
+        CHECK(rig.recorder.durableFrames() >= appended[step >= 5 ? step - 5 : 0]);
+    }
+    // Every 500 ms, not more often.
+    CHECK(rig.reports() == std::vector<std::int64_t>{5 * kBlock, 10 * kBlock, 15 * kBlock, 20 * kBlock});
+    rig.recorder.stop();
+}
+
+TEST_CASE("stop reports the final checkpoint after an in-flight flush", "[record][flush]") {
+    FlushRig rig(everyDrain());
+    rig.disk->hold = true;
+    rig.start();
+    rig.device.pump(4);
+    rig.recorder.drain();
+    rig.disk->waitForFlushBegun(1);
+    rig.device.pump(3);
+    // stop() writes the last three blocks while the flush is held, then waits for it.
+    std::thread releaser([&] {
+        rig.disk->waitForFrames(7 * kBlock);
+        rig.disk->release();
+    });
+    const Recorder::Result result = rig.recorder.stop();
+    releaser.join();
+    CHECK(result.frames == 7 * kBlock);
+    CHECK(result.endedBy == realtime::EndedBy::stop);
+    CHECK(rig.recorder.durableFrames() == result.frames);
+    CHECK(rig.reports() == std::vector<std::int64_t>{4 * kBlock, 7 * kBlock});
 }

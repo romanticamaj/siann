@@ -170,6 +170,7 @@ struct RecordRig {
         options.playback.butlerThread = false;
         options.playback.capture.recorder.writerThread = false;  // the host's tick drains
         options.playback.capture.recorder.checkpointInterval = std::chrono::milliseconds(0);
+        options.playback.capture.recorder.flushThread = false;  // and flushes: durableFrames moves in the tick
         options.listDevices = listed;
         options.deviceFactory = [this](const std::string&) -> std::unique_ptr<host::AudioDevice> {
             ManualAudioDevice::Options deviceOptions = loopback(fixedRate);
@@ -637,7 +638,8 @@ TEST_CASE("an early end is named and what was captured is still committed", "[en
                 }
                 inner.append(source, frames);
             }
-            void checkpoint() override { inner.checkpoint(); }
+            std::int64_t checkpoint() override { return inner.writeHeader(); }
+            void flush() override { inner.sync(); }
             void close() override { inner.close(); }
             std::int64_t frames() const noexcept override { return inner.frames(); }
             media::WavStreamWriter inner;
