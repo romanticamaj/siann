@@ -110,6 +110,24 @@ test('a poll that answers the same values keeps the snapshot and notifies nobody
   store.destroy();
 });
 
+// m5c-ui-device-choice: after a selection the window reads engine.status at
+// once; the poll goes on, one at a time.
+test('refresh asks engine.status now, resolves with the answer in the snapshot, and leaves one poll scheduled', async () => {
+  const { scheduler, sockets, client, store, bump } = setup(WITH_STATUS);
+  await store.refresh();
+  client.connect({ port: 1, token: 'tok' });
+  sockets[0]!.onopen?.();
+  await until(() => store.getSnapshot() !== null, 'the first engine.status');
+  await settle();
+  bump();
+  await store.refresh();
+  assert.equal(store.getSnapshot()?.xruns, '1');
+  assert.equal(sockets[0]!.requests('engine.status').length, 2);
+  await settle();
+  assert.equal(scheduler.pending().filter((timer) => timer.ms === ENGINE_STATUS_POLL_MS).length, 1);
+  store.destroy();
+});
+
 test('an engine whose capabilities do not list engine.status is never asked', async () => {
   const { sockets, client, store } = setup(WITHOUT_STATUS);
   client.connect({ port: 1, token: 'tok' });

@@ -33,7 +33,8 @@ import { RULER_UPPER } from '../../src/renderer/timeline/geometry';
 import { snappedMoveDelta, snapperFor } from '../../src/renderer/timeline/snap';
 import { engineClient, type EngineClient } from './support/engine-client';
 import { launchElectron } from './support/launch';
-import { selectPlan } from './support/seed';
+import { routeDevices } from './support/device-route';
+import { launchApp, seedBundle, selectPlan } from './support/seed';
 import { Walkthrough, type Criterion } from './support/walkthrough';
 
 const APP_DIR = path.resolve(__dirname, '..', '..');
@@ -1335,12 +1336,12 @@ test('UX screenshot tour', async () => {
   );
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
   await expect(page.getByTestId('studio-setup')).toBeVisible();
-  await expect(page.getByTestId('setup-device-fake')).toBeVisible();
+  await expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', 'running');
   await expect(page.getByTestId('setup-rate')).toBeVisible();
   await shoot(
     page,
     'Studio Setup',
-    'Studio > Studio Setup: the devices of engine.devices with their input and output channel counts (the fake device: 2 and 2), the output and input lists engine.select_device takes, and the running device\'s sample rate, buffer, input and output latency and whether device-side SRC is active, from engine.status. App-only state: the mockup has no Studio Setup.',
+    'Studio > Studio Setup on a computer with one kind of device (the test engine\'s fake device): no driver row, the output list and the input list by name, "Running" with its dot, and the sample rate (the same as the project\'s), the buffer size and the round trip latency as figures. The mockup is docs/superpowers/specs/2026-12-20-siann-ux-review/audio-setup/mockup.html.',
     { number: 30 },
   );
   await page.getByTestId('setup-close').click();
@@ -1536,4 +1537,87 @@ test('Automation tour (m6a-ui-automation)', async () => {
   }
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: automation states to ${number - 1} in ${OUT}`);
+});
+
+// Studio Setup's states (m5c-ui-device-choice; UI redesign 11.1; the accepted
+// mockup, 2026-12-20-siann-ux-review/audio-setup), appended after the
+// automation tour's: a Windows computer's devices (support/device-route.ts)
+// for the driver kinds, the fake device for a recording and a missing device.
+const DEVICE_FEATURE = 'm5c-ui-device-choice';
+
+test('Studio Setup tour (m5c-ui-device-choice)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== DEVICE_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(53, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  const next = () => number++;
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-devices-'));
+  const start = async (sessionDir: string, name: string, audio: { output: string; input: string | null }) => {
+    app = await launchApp({ sessionDir, userData: path.join(scratch, name), languages: LANGUAGES, audio });
+    page = await app.firstWindow();
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  };
+  const setup = async () => {
+    await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
+    await expect(page.getByTestId('studio-setup')).toBeVisible();
+  };
+  const phase = (value: string) => expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', value);
+  try {
+    const sessionDir = seedBundle(scratch, [{ id: 'trk_vox', name: 'Vox Lead', input: { port: 0, channels: 1 } }]);
+    await start(sessionDir, 'windows', { output: 'ASIO/Focusrite USB ASIO', input: 'ASIO/Focusrite USB ASIO' });
+    const route = await routeDevices(page, { id: 'ASIO/Focusrite USB ASIO', inputId: 'ASIO/Focusrite USB ASIO' });
+    await setup();
+    await phase('running');
+    await shoot(page, 'Studio Setup: an ASIO device running', 'Windows: the driver kinds with a line on the chosen one, one device list (an ASIO driver is output and input), "Running", and the figures. The input levels, the channel names, the test tone and the control panel of the mockup are the second phase\'s and are absent.', { number: next(), feature: DEVICE_FEATURE });
+    const release = route.hold();
+    await page.getByTestId('setup-kind-shared').click();
+    await phase('opening');
+    await shoot(page, 'Studio Setup: a device opening', 'A click on Windows audio sent one engine.select_device at once: the choice is shown, every control is locked and the state reads "Opening..." until the engine answers.', { number: next(), feature: DEVICE_FEATURE });
+    release();
+    await phase('running');
+    await shoot(page, 'Studio Setup: separate output and input', 'Windows audio: an output list and an input list, the default output with its first input-only device chosen.', { number: next(), feature: DEVICE_FEATURE });
+    route.refused.add('ASIO/Focusrite USB ASIO');
+    await page.getByTestId('setup-kind-asio').click();
+    await expect(page.getByTestId('setup-banner')).toBeVisible();
+    await phase('running');
+    await page.getByTestId('setup-banner').locator('summary').click();
+    await shoot(page, 'Studio Setup: a device refused', 'The ASIO driver was refused (device_open_failed): the banner names it, gives the reason in words and the device SIANN went back to, with Retry; the engine\'s message shows only after Details was opened.', { number: next(), feature: DEVICE_FEATURE });
+    await app!.close();
+    app = undefined;
+    await start(sessionDir, 'recording', { output: 'fake', input: 'fake' });
+    await expect(page.getByTestId('track-record-trk_vox')).not.toHaveAttribute('aria-disabled', 'true');
+    await page.getByTestId('track-record-trk_vox').click();
+    await expect(page.getByTestId('track-record-trk_vox')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('transport-record').click();
+    await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'true');
+    await setup();
+    await page.getByTestId('setup-input').selectOption('');
+    await expect(page.locator('.setup-confirm')).toBeVisible();
+    await shoot(page, 'Studio Setup: choosing while recording', 'A choice while recording asks first, since opening a device ends the recording; nothing is sent before the answer.', { number: next(), feature: DEVICE_FEATURE });
+    await page.locator('.setup-confirm').getByTestId('confirm-cancel').click();
+    await page.getByTestId('setup-close').click();
+    await page.getByTestId('transport-stop').click();
+    await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'false');
+    await app!.close();
+    app = undefined;
+    await start(sessionDir, 'missing', { output: 'ASIO/Scarlett 4i4 USB', input: 'ASIO/Scarlett 4i4 USB' });
+    await expect(page.getByTestId('toast-action')).toBeVisible();
+    await shoot(page, 'A missing audio device at the start', 'The kept device is not connected: SIANN runs on the default and says so in a toast with a Studio Setup button. The kept choice is not overwritten.', { number: next(), feature: DEVICE_FEATURE });
+    await page.getByTestId('toast-action').click();
+    await expect(page.getByTestId('setup-banner')).toBeVisible();
+    await shoot(page, 'Studio Setup: the missing device', 'The same notice in Studio Setup, until the next choice succeeds.', { number: next(), feature: DEVICE_FEATURE });
+  } finally {
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: Studio Setup states to ${number - 1} in ${OUT}`);
 });

@@ -16,6 +16,7 @@ import * as path from 'node:path';
 
 import type { Locale } from '../../src/renderer/i18n/locale';
 import { planArrivedMessage } from '../../src/renderer/i18n/messages';
+import { routeDevices } from './support/device-route';
 import { engineClient } from './support/engine-client';
 import { Agent, agentFor, launchApp, seedBundle, selectPlan } from './support/seed';
 
@@ -325,8 +326,7 @@ test('no labelled control overflows or wraps its label in any locale at either w
 });
 
 // m5b-ui-project: the start view (its New and Open buttons, its recent row)
-// and Studio Setup (its device table, the output and input lists, the status
-// terms and its buttons) in the four locales at both sizes.
+// and Studio Setup (its lists, figures and buttons) in the four locales at both sizes.
 test('the start view and Studio Setup fit in every locale at either window size', async () => {
   test.setTimeout(150_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-project-'));
@@ -369,15 +369,111 @@ test('the start view and Studio Setup fit in every locale at either window size'
     await check('start view', locale);
     await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
     await expect(page.getByTestId('studio-setup')).toBeVisible();
-    await expect(page.getByTestId('setup-device-fake')).toBeVisible();
-    // The output list chooses the running device once engine.devices has
-    // answered (Apply is enabled then), and the status terms replace the
-    // no-device line once engine.status has: measured with both in.
-    await expect(page.getByTestId('setup-apply')).toBeEnabled();
+    // The lists stand once engine.devices has answered, the figures once
+    // engine.status has: measured with both in.
+    await expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', 'running');
+    await expect(page.getByTestId('setup-output')).toHaveValue('fake');
     await expect(page.getByTestId('setup-rate')).toBeVisible();
     await check('Studio Setup', locale);
     await page.getByTestId('setup-close').click();
     await expect(page.getByTestId('studio-setup')).toBeHidden();
+  }
+  expect(failures).toEqual([]);
+});
+
+// m5c-ui-device-choice: Studio Setup on a Windows computer (the driver radios
+// with each kind's line, the state texts, the refusal and the start-up notice,
+// the question while recording) in the four locales at both sizes. The
+// devices are support/device-route.ts's.
+test('Studio Setup\'s driver kinds, states, banners and question fit in every locale at either window size', async () => {
+  test.setTimeout(240_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-devices-'));
+  const sessionDir = seedBundle(scratch, [{ id: 'trk_vox', name: 'Vox', input: { port: 0, channels: 1 } }]);
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], audio: { output: 'ASIO/Scarlett 4i4 USB', input: 'ASIO/Scarlett 4i4 USB' } });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  await expect(page.getByTestId('toast-action')).toBeVisible();
+  const ONE = '.studio-setup button, .studio-setup .setup-dev label, .studio-setup .state, .studio-setup .banner b, .studio-setup summary, .studio-setup .ff .lab, .studio-setup .ff small, .studio-setup .big, .setup-confirm button, [data-testid=toast-action]';
+  const ALL = `${ONE}, .studio-setup, .studio-setup select, .studio-setup .hint, .studio-setup .banner p, .setup-confirm, .setup-confirm p`;
+  const failures: string[] = [];
+  const check = async (what: string, locale: string) => {
+    for (const size of SIZES) {
+      await layOut(size);
+      for (const entry of await overflowing(ALL)) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
+      for (const entry of await wrapped(ONE)) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
+      const inside = await page.getByTestId('studio-setup').evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5;
+      });
+      if (!inside) failures.push(`${what} ${locale} ${size.width}x${size.height}: the dialog leaves the window`);
+    }
+  };
+  const setup = async () => {
+    await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
+    await expect(page.getByTestId('studio-setup')).toBeVisible();
+  };
+  const locale = async (next: string) => {
+    await page.evaluate((to) => window.__siannLocale!.setLocale(to as never), next);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', next);
+  };
+  const phase = (value: string) => expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', value);
+  // The start-up notice: the toast's button (it goes by itself, so it is measured first), then the banner.
+  await page.getByTestId('toast-action').click();
+  await expect(page.getByTestId('setup-banner')).toBeVisible();
+  for (const next of LOCALES) {
+    await locale(next);
+    await check('missing device', next);
+  }
+  await page.getByTestId('setup-close').click();
+  // A recording of the real engine (the fallback opened the fake input) for the question.
+  await expect(page.getByTestId('track-record-trk_vox')).not.toHaveAttribute('aria-disabled', 'true');
+  await page.getByTestId('track-record-trk_vox').click();
+  await expect(page.getByTestId('track-record-trk_vox')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('transport-record').click();
+  await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'true');
+  await setup();
+  await page.getByTestId('setup-input').selectOption('');
+  await expect(page.locator('.setup-confirm')).toBeVisible();
+  for (const next of LOCALES) {
+    await locale(next);
+    await check('recording question', next);
+  }
+  await page.locator('.setup-confirm').getByTestId('confirm-cancel').click();
+  await page.getByTestId('setup-close').click();
+  await page.getByTestId('transport-stop').click();
+  await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'false');
+
+  const asio = 'ASIO/Focusrite USB ASIO';
+  const route = await routeDevices(page, { id: asio, inputId: asio });
+  await setup();
+  for (const next of LOCALES) {
+    await locale(next);
+    route.refused.clear();
+    for (const kind of ['asio', 'shared', 'exclusive', 'lowLatency']) {
+      await page.getByTestId(`setup-kind-${kind}`).click();
+      await expect(page.getByTestId(`setup-kind-${kind}`)).toHaveAttribute('aria-checked', 'true');
+      await phase('running');
+      await check(`kind ${kind}`, next);
+    }
+    const release = route.hold();
+    await page.getByTestId('setup-kind-shared').click();
+    await phase('opening');
+    await check('opening', next);
+    release();
+    await phase('running');
+    route.refused.add(asio);
+    await page.getByTestId('setup-kind-asio').click();
+    await expect(page.getByTestId('setup-banner')).toBeVisible();
+    await page.getByTestId('setup-banner').locator('summary').click();
+    await check('refused', next);
+  }
+  // Nothing runs: "Could not open" and the line asking for a device.
+  for (const id of ['Windows Audio/Speakers (Realtek)', 'Windows Audio/Monitor (HDMI)']) route.refused.add(id);
+  await page.getByTestId('setup-output').selectOption('Windows Audio/Monitor (HDMI)');
+  await phase('failed');
+  for (const next of LOCALES) {
+    await locale(next);
+    await check('failed', next);
   }
   expect(failures).toEqual([]);
 });

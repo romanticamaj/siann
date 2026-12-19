@@ -97,6 +97,7 @@ test('the renderer connects with the token handshake', async () => {
   // the shell's project record and dialogs and the menu's two directions,
   // since m5b-ui-media the audio file dialog and a dropped file's path, since
   // m5b-ui-recording a recording's start and end for the power-save blocker,
+  // since m5c-ui-device-choice the kept audio device (read and write),
   // and nothing else; the MCP token stays in the main process.
   const bridge = await page.evaluate(async () => {
     const siann = (window as unknown as { siann: Record<string, Record<string, unknown>> }).siann;
@@ -109,15 +110,17 @@ test('the renderer connects with the token handshake', async () => {
       menu: Object.keys(siann.menu ?? {}),
       media: Object.keys(siann.media ?? {}),
       power: Object.keys(siann.power ?? {}),
+      audio: Object.keys(siann.audio ?? {}),
       current: current ? Object.keys(current) : null,
     };
   });
-  expect([...bridge.top].sort()).toEqual(['engine', 'media', 'menu', 'power', 'project']);
+  expect([...bridge.top].sort()).toEqual(['audio', 'engine', 'media', 'menu', 'power', 'project']);
   expect([...bridge.project].sort()).toEqual(['chooseNew', 'chooseOpen', 'onChange', 'opened', 'state']);
   expect([...bridge.menu].sort()).toEqual(['onCommand', 'set', 'textFocus']);
   expect([...bridge.engine].sort()).toEqual(['current', 'onChange']);
   expect([...bridge.media].sort()).toEqual(['choose', 'pathForFile']);
   expect([...bridge.power]).toEqual(['recording']);
+  expect([...bridge.audio].sort()).toEqual(['choice', 'keep']);
   expect([...(bridge.current ?? [])].sort()).toEqual(['port', 'token']);
 });
 
