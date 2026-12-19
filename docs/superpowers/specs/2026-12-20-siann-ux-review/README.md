@@ -2,7 +2,7 @@
 
 狀態：**提案中**，等維護者決定。在那之前不改現有介面。
 
-維護者測試時發現，選擇音訊介面和輸入／輸出的畫面很不直覺。所以每個模組都要和 Cubase、Logic 的設計比較一次，再提出新設計。音訊設定的報告和 mockup 已完成，其他模組完成後會放在這個資料夾。
+維護者測試時發現，選擇音訊介面和輸入／輸出的畫面很不直覺。所以每個模組都要和 Cubase、Logic 的設計比較一次，再提出新設計。音訊設定、混音台、媒體與 AI 計畫的報告和 mockup 已完成；編曲畫面完成後會放在這個資料夾。
 
 ## 正式設計
 
@@ -55,6 +55,78 @@
 **macOS**
 
 ![macOS](audio-setup/shots/setup-mac.png)
+
+### 混音台、媒體與 AI 計畫
+
+[報告](mix-ai/report.md) ｜ [mockup](mix-ai/mockup.html)
+
+**AI 計畫 A（建議）：決定都在右側的計畫卡**
+
+![AI 計畫 A（建議）：決定都在右側的計畫卡](mix-ai/shots/plans-a.png)
+
+**AI 計畫 B：審核列停在專案區下緣**
+
+![AI 計畫 B：審核列停在專案區下緣](mix-ai/shots/plans-b.png)
+
+**混音台 A（建議）：機架可疊兩層，主輸出固定**
+
+![混音台 A（建議）：機架可疊兩層，主輸出固定](mix-ai/shots/mixconsole-a.png)
+
+**混音台 B：一鍵放大**
+
+![混音台 B：一鍵放大](mix-ai/shots/mixconsole-b.png)
+
+**傳送 A（建議）：貼著格子的選單，可以直接新增匯流排**
+
+![傳送 A（建議）：貼著格子的選單，可以直接新增匯流排](mix-ai/shots/sends-a.png)
+
+**傳送 B：每個匯流排固定一列**
+
+![傳送 B：每個匯流排固定一列](mix-ai/shots/sends-b.png)
+
+**外掛選擇器 A（建議）：貼著插槽的搜尋清單**
+
+![外掛選擇器 A（建議）：貼著插槽的搜尋清單](mix-ai/shots/inserts-a.png)
+
+**外掛選擇器 B：分類瀏覽**
+
+![外掛選擇器 B：分類瀏覽](mix-ai/shots/inserts-b.png)
+
+**外掛的各種狀態**
+
+![外掛的各種狀態](mix-ai/shots/inserts-states.png)
+
+**通道區 A（建議）：留在左側，加寬**
+
+![通道區 A（建議）：留在左側，加寬](mix-ai/shots/channel-a.png)
+
+**通道設定 B：浮動視窗**
+
+![通道設定 B：浮動視窗](mix-ai/shots/channel-b.png)
+
+**通知 A（建議）：浮在專案區下緣**
+
+![通知 A（建議）：浮在專案區下緣](mix-ai/shots/feedback-a.png)
+
+**通知 B：只寫在狀態列**
+
+![通知 B：只寫在狀態列](mix-ai/shots/feedback-b.png)
+
+**媒體**
+
+![媒體](mix-ai/shots/media.png)
+
+**電平表與 DSP**
+
+![電平表與 DSP](mix-ai/shots/meter.png)
+
+**分頁列、對比與用語**
+
+![分頁列、對比與用語](mix-ai/shots/window.png)
+
+**對話框與選項選單**
+
+![對話框與選項選單](mix-ai/shots/dialogs.png)
 
 ## 概念圖
 

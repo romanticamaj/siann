@@ -1,0 +1,1049 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="utf-8">
+<title>SIANN UX 審查：混音與 AI 計畫（新設計）</title>
+<style>
+:root{
+  color-scheme:dark;
+  /* tokens.css 的值 */
+  --bg-0:#090A0D;--bg-1:#0F1115;--bg-2:#14171D;--bg-3:#1B1F27;--bg-4:#242934;--bg-5:#2E3441;
+  --line:#22262F;--line-2:#2F3542;--divider:#000;--line-hi:rgb(255 255 255 / .045);
+  --tx-0:#F2F4F8;--tx-1:#E8EBF1;--tx-2:#A3ABB9;--tx-3:#6C7483;--tx-4:#474E5B;
+  --play:#3DDC84;--rec:#FF4D57;--solo:#FFD23F;--mute:#5AA9FF;--warn:#F5A524;--ok:#3DDC84;--err:#FF5C66;
+  --ai:#A78BFF;--ai-2:#C4B3FF;--ai-dim:rgb(167 139 255 / .14);--ai-line:rgb(167 139 255 / .55);--ai-ink:#120B2E;
+  --ai-button-0:#B7A0FF;--ai-button-1:#9477F5;--ai-button-line:#C9B8FF;
+  --bg-alt:#12151A;--bg-status:#0C0D11;--bg-well:#0B0C10;--bg-slot:#07080A;--bg-selected:#1D212A;--bg-master:#181B22;--bg-info:#101216;
+  --state-line:#333A47;--mute-line:#7DBBFF;--mute-ink:#071A30;--solo-line:#FFE27A;--solo-ink:#2A2000;--rec-line:#FF8088;--rec-ink:#2B0508;--read-line:#7BEBAE;--read-ink:#052812;
+  --cap-0:#EEF0F4;--cap-1:#C4C9D3;--cap-notch:#1A1D24;--cap-2:#B3B9C4;--cap-3:#8E95A2;
+  --ok-2:#6FE7A6;--err-2:#FF8A92;--warn-2:#F7BC5A;--err-a140:rgb(255 92 102 / .14);--warn-a160:rgb(245 165 36 / .16);--play-a140:rgb(61 220 132 / .14);
+  --meter-low:#27B565;--knob-0:#4A5160;--button-line:#2A303B;
+  --track-0:#F0675B;--track-1:#F2994A;--track-2:#E6C547;--track-3:#A8D05A;--track-4:#57C98A;--track-5:#3FC4A8;--track-6:#3FC4DD;--track-7:#5B8FF5;--track-8:#7C7CF0;--track-10:#EC6BB0;--track-11:#9AA3B2;
+  --focus-ring:rgb(232 235 241 / .55);
+  --radius-s:3px;--radius-m:5px;--radius-l:8px;
+  --font-ui:"Inter","Segoe UI Variable Text","Microsoft JhengHei UI","Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;
+  --font-num:"JetBrains Mono","Cascadia Mono",ui-monospace,Consolas,monospace;
+  /* 提案新增的 token（報告有列表） */
+  --tx-label:#8690A0;            /* 有資訊的小標籤：在 bg-1 上 5.9:1 */
+  --fs-cjk-min:11px;             /* 中文字最小字級 */
+  --insert-slot-h:16px;          /* 原 14px */
+  --strip-rack-h:40px;           /* 一個機架兩格 */
+  --channel-zone-w:148px;        /* 原 96px */
+  --toast-info:var(--ai);--toast-ok:var(--ok);--toast-warn:var(--warn);--toast-err:var(--err);
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:#050608;color:var(--tx-1);font:500 12px/1.4 var(--font-ui)}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
+section[data-module]{margin:28px 24px;padding:16px;background:#0B0C10;border:1px solid var(--line);border-radius:10px;width:max-content;max-width:none}
+section[data-module]>h2{margin:0 0 4px;font-size:14px;font-weight:600}
+section[data-module]>p.desc{margin:0 0 14px;color:var(--tx-label);font-size:12px;max-width:1100px}
+.row{display:flex;gap:16px;align-items:flex-start}
+.lab-cap{font-size:11px;color:var(--tx-label);margin:0 0 6px}
+.num{font-family:var(--font-num);font-variant-numeric:tabular-nums}
+.i{width:14px;height:14px;flex:none;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- 右側區外框 ---------- */
+.rz{width:348px;background:var(--bg-1);border:1px solid var(--divider);display:flex;flex-direction:column;position:relative}
+.rz.hearing{box-shadow:0 0 0 2px var(--ai)}
+.ztabs{height:26px;background:var(--bg-2);border-bottom:1px solid var(--divider);display:flex;align-items:stretch;padding:0 6px;gap:2px;flex:none}
+.ztab{display:flex;align-items:center;gap:6px;padding:0 9px;color:var(--tx-label);font-size:12px;border:0;background:none;position:relative}
+.ztab.on{color:var(--tx-1)}
+.ztab.on::after{content:"";position:absolute;left:8px;right:8px;bottom:0;height:2px;background:var(--tx-1);border-radius:1px}
+.ztab .cnt{min-width:16px;height:16px;border-radius:8px;background:var(--ai);color:var(--ai-ink);font-size:10px;font-weight:700;display:grid;place-items:center;padding:0 4px}
+.agent{height:36px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line);flex:none}
+.agent .av{width:22px;height:22px;border-radius:6px;background:var(--ai-dim);color:var(--ai-2);display:grid;place-items:center}
+.agent b{font-weight:600}
+.agent .st{margin-left:auto;color:var(--tx-label);font-size:11px;display:flex;align-items:center;gap:6px}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--ok);flex:none}
+.pscroll{flex:1;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:10px;min-height:0}
+.grp{display:flex;justify-content:space-between;color:var(--tx-label);font-size:11px;padding:2px 2px 0}
+
+/* ---------- 計畫卡 ---------- */
+.card,.hrow{flex:none}
+.card{border:1px solid var(--ai-line);border-radius:var(--radius-l);background:linear-gradient(rgb(167 139 255 / .07),rgb(167 139 255 / .02) 90px),var(--bg-2);overflow:hidden}
+.card.plain{border-color:var(--line-2);background:var(--bg-2)}
+.card-h{padding:12px 12px 10px}
+.badge{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:9px;font-size:11px;font-weight:600;background:var(--ai-dim);color:var(--ai-2)}
+.badge.ok{background:var(--play-a140);color:var(--ok-2)}.badge.err{background:var(--err-a140);color:var(--err-2)}.badge.warn{background:var(--warn-a160);color:var(--warn-2)}
+.badge.live{background:var(--ai);color:var(--ai-ink)}
+.card-h .meta{display:flex;align-items:center;gap:8px;color:var(--tx-label);font-size:11px}
+.card-h h3{margin:8px 0 0;font-size:16px;font-weight:600;line-height:1.35;color:var(--tx-0)}
+.card-h p{margin:4px 0 0;color:var(--tx-2);font-size:12px}
+.steps-h{display:flex;justify-content:space-between;align-items:center;padding:7px 12px;border-top:1px solid var(--line);color:var(--tx-label);font-size:11px}
+.steps-h a{color:var(--tx-2);cursor:pointer;text-decoration:none}
+.steps-h a:hover{color:var(--tx-1)}
+.step{display:grid;grid-template-columns:18px 16px 1fr auto 20px;align-items:center;gap:7px;min-height:36px;padding:4px 8px 4px 12px;border-top:1px solid var(--line);cursor:default}
+.step:hover,.step.hot{background:rgb(167 139 255 / .08)}
+.step.off .nm,.step.off .val{opacity:.42}
+.cb{width:16px;height:16px;border-radius:4px;border:1px solid var(--state-line);background:var(--bg-slot);display:grid;place-items:center;padding:0;color:var(--ai-ink)}
+.cb[aria-checked="true"]{background:var(--ai);border-color:var(--ai-button-line)}
+.cb svg{width:11px;height:11px;stroke-width:2.4}
+.stepn{width:16px;height:16px;border-radius:50%;background:var(--ai);color:var(--ai-ink);font-size:10px;font-weight:700;display:grid;place-items:center}
+.step .nm{display:flex;align-items:center;gap:6px;min-width:0;font-size:12px;color:var(--tx-1)}
+.step .nm span.t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tdot{width:7px;height:7px;border-radius:2px;background:var(--c);flex:none}
+.step .val{font-size:12px;color:var(--tx-label);white-space:nowrap;display:flex;gap:5px;align-items:baseline}
+.step .val s{color:var(--tx-label);text-decoration:none}
+.step .val b{color:var(--ai-2);font-weight:600}
+.step .go{width:20px;height:20px;border:0;background:none;color:var(--tx-3);border-radius:4px;display:grid;place-items:center;padding:0;opacity:0}
+.step:hover .go,.step .go:focus-visible{opacity:1}.step .go:hover{color:var(--tx-1);background:var(--bg-4)}
+.listen{padding:10px 12px 12px;border-top:1px solid var(--line)}
+.listen .lh{display:flex;align-items:center;gap:6px;color:var(--tx-2);font-size:12px;margin-bottom:7px}
+.listen .lh kbd{margin-left:auto}
+kbd{font:500 10px var(--font-num);color:var(--tx-label);border:1px solid var(--line-2);border-radius:3px;padding:1px 4px;background:var(--bg-1)}
+.ab{display:grid;grid-template-columns:1fr 1fr;height:36px;border-radius:7px;background:var(--bg-slot);border:1px solid var(--line-2);padding:2px;gap:2px}
+.ab button{border:0;border-radius:5px;background:none;color:var(--tx-2);font-size:13px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:7px}
+.ab button i{font-style:normal;font:600 11px var(--font-num);opacity:.7}
+.ab button[aria-pressed="true"]{background:var(--bg-5);color:var(--tx-0)}
+.ab button.b[aria-pressed="true"]{background:linear-gradient(var(--ai-button-0),var(--ai-button-1));color:var(--ai-ink)}
+.listen .note{margin:7px 0 0;font-size:11px;color:var(--tx-label);min-height:15px}
+.listen .note b{color:var(--ai-2);font-weight:600}
+.listen .note a{color:var(--tx-2);text-decoration:underline;cursor:pointer}
+.acts{display:grid;grid-template-columns:auto 1fr;gap:8px;padding:0 12px 12px}
+.btn{height:32px;border-radius:6px;border:1px solid var(--line-2);background:var(--bg-4);color:var(--tx-1);padding:0 12px;font-size:12px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap}
+.btn:hover{background:var(--bg-5)}
+.btn.primary{background:linear-gradient(var(--ai-button-0),var(--ai-button-1));border-color:var(--ai-button-line);color:var(--ai-ink)}
+.btn.primary kbd{background:rgb(18 11 46 / .12);border-color:rgb(18 11 46 / .3);color:var(--ai-ink)}
+.btn.danger{color:var(--err-2)}
+.btn.small{height:24px;font-size:11px;padding:0 9px}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.reason{padding:0 12px 10px;display:none}
+.reason.open{display:block}
+.reason label{display:block;font-size:11px;color:var(--tx-label);margin-bottom:5px}
+.reason input{width:100%;height:28px;border-radius:5px;border:1px solid var(--line-2);background:var(--bg-slot);padding:0 8px}
+.notice{margin:0;padding:10px 12px;border-top:1px solid var(--line);background:var(--warn-a160);font-size:12px;color:var(--tx-1)}
+.notice b{color:var(--warn-2);display:block;margin-bottom:3px}
+.notice ul{margin:0;padding-left:16px;color:var(--tx-2)}
+.hrow{border:1px solid var(--line);border-radius:7px;background:var(--bg-2);padding:8px 10px;display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:center}
+.hrow .tt{font-weight:600;font-size:12px}.hrow .sub{grid-column:1/-1;color:var(--tx-label);font-size:11px}
+.composer{margin:0 10px 10px;border:1px solid var(--line-2);border-radius:8px;background:var(--bg-2);padding:7px 8px;flex:none}
+.composer .ctx{display:inline-flex;align-items:center;gap:5px;height:18px;border-radius:9px;background:var(--bg-4);color:var(--tx-2);font-size:11px;padding:0 7px;margin-bottom:6px}
+.composer .in{display:flex;gap:8px;align-items:center}
+.composer textarea{flex:1;resize:none;height:20px;border:0;background:none;outline:0;font-size:12px;color:var(--tx-1)}
+.composer textarea::placeholder{color:var(--tx-label)}
+.composer .send{width:24px;height:24px;border-radius:6px;border:1px solid var(--line-2);background:var(--bg-4);display:grid;place-items:center;padding:0}
+.empty{padding:22px 18px;color:var(--tx-2);font-size:12px}
+.empty h3{margin:0 0 6px;font-size:14px;color:var(--tx-0)}
+.empty ol{padding-left:18px;margin:10px 0}.empty li{margin:6px 0}
+.code{font:500 11px var(--font-num);background:var(--bg-slot);border:1px solid var(--line-2);border-radius:5px;padding:6px 8px;color:var(--tx-1);display:block;margin:6px 0;word-break:break-all}
+
+/* ---------- 混音台 ---------- */
+.lz{background:var(--bg-0);border:1px solid var(--divider);display:flex;flex-direction:column}
+.ltabs{height:26px;background:var(--bg-2);border-bottom:1px solid var(--divider);display:flex;align-items:center;padding:0 8px;gap:4px;flex:none}
+.ltabs .sp{flex:1}
+.seg{display:inline-flex;height:20px;border-radius:5px;background:var(--bg-slot);border:1px solid var(--line-2);padding:1px;gap:1px}
+.seg button{border:0;background:none;color:var(--tx-label);font-size:11px;padding:0 9px;border-radius:3px}
+.seg button[aria-pressed="true"]{background:var(--bg-5);color:var(--tx-0)}
+.seglab{font-size:11px;color:var(--tx-label);margin-right:2px}
+.mixer{display:flex;flex:1;min-height:0;overflow-x:auto;overflow-y:hidden;position:relative}
+.strip{width:88px;flex:none;border-right:1px solid var(--divider);display:flex;flex-direction:column;background:var(--bg-2);position:relative}
+.strip.sel{background:var(--bg-selected);box-shadow:inset 0 2px 0 var(--tx-1)}
+.strip.bus{background:#12141A}
+.strip.first-bus{border-left:3px solid var(--divider)}
+.strip.master{width:112px;position:sticky;right:0;z-index:3;background:var(--bg-master);border-left:1px solid var(--divider);border-right:0;box-shadow:-10px 0 14px rgb(0 0 0 / .55);margin-left:auto}
+.rack{padding:3px 4px 0;display:flex;flex-direction:column;gap:2px;height:var(--strip-rack-h);flex:none}
+.rack+.rack{border-top:1px solid var(--line)}
+.slot{height:var(--insert-slot-h);border-radius:3px;background:var(--bg-4);border:1px solid var(--line-2);font-size:11px;color:var(--tx-1);padding:0 4px;display:flex;align-items:center;gap:4px;white-space:nowrap;overflow:hidden;position:relative;width:100%;text-align:left}
+.slot .pw{width:6px;height:6px;border-radius:50%;background:var(--ok);flex:none}
+.slot.off .pw{background:var(--tx-4)}.slot.off{color:var(--tx-label)}
+.slot .n{min-width:0;overflow:hidden;text-overflow:ellipsis;flex:1;position:relative;z-index:1}
+.slot .v{font:500 10px var(--font-num);color:var(--tx-2);position:relative;z-index:1}
+.slot .fill{position:absolute;left:0;top:0;bottom:0;background:rgb(90 169 255 / .22);border-right:1px solid var(--mute)}
+.slot.empty{background:transparent;border-color:var(--line);color:transparent;justify-content:center;font-size:12px}
+.slot.empty:hover,.slot.empty:focus-visible{color:var(--tx-1);border-color:var(--line-2);background:var(--bg-3)}
+.slot.route .n{color:var(--tx-2)}
+.slot.route::after{content:"";border:4px solid transparent;border-top-color:var(--tx-label);margin-top:4px}
+.panrow{height:28px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:11px;color:var(--tx-2);flex:none}
+.panrow .l{color:var(--tx-label)}
+.knob{width:22px;height:22px;border-radius:50%;background:radial-gradient(circle at 50% 30%,var(--knob-0),var(--bg-4));border:1px solid var(--button-line);position:relative}
+.knob::after{content:"";position:absolute;left:50%;top:2px;width:2px;height:8px;margin-left:-1px;background:var(--tx-0);border-radius:1px;transform-origin:50% 9px;transform:rotate(var(--a,0deg))}
+.btns{height:22px;display:flex;justify-content:center;gap:3px;align-items:center;flex:none}
+.msr{width:20px;height:18px;border-radius:3px;border:1px solid var(--state-line);background:var(--bg-4);color:var(--tx-2);font-size:10px;font-weight:700;padding:0;display:grid;place-items:center}
+.msr.e{font-family:Georgia,serif;font-style:italic;font-size:11px}
+.msr.m.on{background:var(--mute);border-color:var(--mute-line);color:var(--mute-ink)}
+.msr.s.on{background:var(--solo);border-color:var(--solo-line);color:var(--solo-ink)}
+.msr.r.on{background:var(--play);border-color:var(--read-line);color:var(--read-ink)}
+.msr.rec.on{background:var(--rec);border-color:var(--rec-line)}
+.msr.rec::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.fad{flex:1;min-height:96px;display:grid;grid-template-columns:24px 22px 1fr;gap:2px;padding:6px 6px 4px 3px}
+.strip.master .fad{grid-template-columns:26px 26px 1fr}
+.scale{position:relative;font:500 9px var(--font-num);color:var(--tx-label)}
+.scale span{position:absolute;right:0;transform:translateY(50%);line-height:1}
+.scale span::after{content:"";position:absolute;right:-4px;top:50%;width:2px;height:1px;background:var(--tx-3)}
+.ftrack{position:relative;touch-action:none;cursor:ns-resize}
+.ftrack::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:4px;margin-left:-2px;border-radius:2px;background:var(--bg-slot);border:1px solid var(--divider)}
+.ftrack .unity{position:absolute;left:1px;right:1px;height:1px;background:var(--tx-3)}
+.cap{position:absolute;left:1px;right:1px;height:24px;margin-bottom:-12px;border-radius:3px;background:linear-gradient(var(--cap-0) 0,var(--cap-1) 46%,var(--cap-notch) 46%,var(--cap-notch) 54%,var(--cap-2) 54%,var(--cap-3) 100%);border:1px solid var(--divider);box-shadow:0 3px 8px rgb(0 0 0 / .6)}
+.meter{display:flex;gap:2px;justify-content:center}
+.meter .ch{width:6px;background:var(--bg-slot);border-radius:1px;position:relative;overflow:hidden}
+.strip.master .meter .ch{width:9px}
+.meter .ch i,.bigmeter .ch i{position:absolute;inset:0;background:linear-gradient(to top,var(--meter-low) 0,var(--play) 66%,var(--solo) 78%,var(--rec) 96%);clip-path:inset(calc(100% - var(--lv,0%)) 0 0 0)}
+.meter .ch u{position:absolute;left:0;right:0;height:2px;background:var(--tx-0)}
+.readout{height:18px;display:flex;justify-content:center;gap:6px;align-items:center;font-size:11px;font-weight:600;white-space:nowrap;flex:none}
+.readout .pk{color:var(--tx-label);font-weight:500;border:0;background:none;padding:0;font-size:11px}
+.readout .pk.clip{color:var(--err)}
+.nametag{margin:0 3px 3px;height:18px;border-radius:3px;background:color-mix(in srgb,var(--c) 88%,#000);color:var(--bg-well);font-weight:700;font-size:11px;display:grid;place-items:center;white-space:nowrap;flex:none;border:0;width:calc(100% - 6px)}
+.strip.bus .nametag{background:var(--bg-4);color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
+.strip.master .nametag{background:var(--track-11)}
+.addbus{width:30px;flex:none;border:0;border-right:1px solid var(--divider);background:var(--bg-1);color:var(--tx-label);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font-size:11px;padding:0}
+.addbus:hover{background:var(--bg-3);color:var(--tx-1)}
+.addbus span{writing-mode:vertical-rl;letter-spacing:.1em}
+.lufs{height:28px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:10px;color:var(--tx-label);flex:none}
+.lufs b{color:var(--tx-1);font:500 11px var(--font-num)}
+
+/* ---------- 選單／浮層 ---------- */
+.menu{position:absolute;z-index:20;min-width:200px;background:var(--bg-3);border:1px solid var(--line-2);border-radius:7px;box-shadow:0 10px 28px rgb(0 0 0 / .6);padding:4px;font-size:12px}
+.menu .mh{padding:5px 8px 4px;color:var(--tx-label);font-size:11px}
+.menu button{display:flex;width:100%;align-items:center;gap:8px;height:26px;border:0;background:none;border-radius:4px;padding:0 8px;text-align:left;color:var(--tx-1)}
+.menu button:hover,.menu button.cur{background:var(--bg-5)}
+.menu button[disabled]{color:var(--tx-label);cursor:not-allowed;background:none}
+.menu button small{margin-left:auto;color:var(--tx-label);font-size:11px}
+.menu hr{border:0;border-top:1px solid var(--line-2);margin:4px 0}
+.menu .chk{width:12px;color:var(--ok)}
+.picker{width:380px;padding:0}
+.picker .ph{padding:9px 10px 0;font-size:12px;color:var(--tx-2)}
+.picker .ph b{color:var(--tx-0)}
+.picker input{width:calc(100% - 20px);margin:8px 10px;height:28px;border-radius:5px;border:1px solid var(--line-2);background:var(--bg-slot);padding:0 9px}
+.picker .list{max-height:238px;overflow:auto;padding:0 4px 4px}
+.picker .fmt{font:500 10px var(--font-num);color:var(--tx-label);border:1px solid var(--line-2);border-radius:3px;padding:0 4px;margin-left:auto}
+.picker .need{color:var(--warn-2);font-size:11px;margin-left:auto}
+.picker .pf{display:flex;gap:12px;padding:7px 10px;border-top:1px solid var(--line-2);color:var(--tx-label);font-size:11px}
+
+/* ---------- 通道區 ---------- */
+.cz{width:var(--channel-zone-w);background:var(--bg-2);border:1px solid var(--divider);display:flex;flex-direction:column}
+.cz .zh{height:32px;display:flex;align-items:center;gap:7px;padding:0 8px;border-bottom:1px solid var(--divider);font-weight:600}
+.cz .sec-h{height:22px;display:flex;align-items:center;justify-content:space-between;padding:0 8px;color:var(--tx-label);font-size:11px;background:var(--bg-1);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.cz .sec-b{padding:4px 6px;display:flex;flex-direction:column;gap:3px}
+.cz .slot{height:20px}
+.cz .kv{display:grid;grid-template-columns:30px 1fr;align-items:center;gap:4px;font-size:11px;color:var(--tx-label)}
+
+/* ---------- 電平表 ---------- */
+.mp{padding:14px 14px 16px;display:grid;grid-template-columns:86px 1fr;gap:18px}
+.bigmeter{display:grid;grid-template-columns:30px 20px 20px;gap:3px;height:300px}
+.bigmeter .scale{font-size:10px}
+.bigmeter .ch{background:var(--bg-slot);border-radius:2px;position:relative;overflow:hidden;border:1px solid var(--divider)}
+
+.bigmeter .ch u{position:absolute;left:0;right:0;height:2px;background:var(--tx-0)}
+.mv{display:flex;flex-direction:column;gap:12px}
+.mv .k{color:var(--tx-label);font-size:11px}
+.mv .big{font:500 30px/1.1 var(--font-num);color:var(--tx-0)}
+.mv .big small{font-size:12px;color:var(--tx-label);margin-left:4px}
+.mv .pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.mv .mid{font:500 16px var(--font-num)}
+.lbar{height:10px;border-radius:2px;background:var(--bg-slot);border:1px solid var(--divider);position:relative;margin-top:6px}
+.lbar i{position:absolute;left:0;top:0;bottom:0;background:var(--play);border-radius:1px}
+.lbar u{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--tx-0)}
+.lticks{display:flex;justify-content:space-between;font:500 9px var(--font-num);color:var(--tx-label);margin-top:3px}
+.delta{font-size:12px;color:var(--tx-2)}.delta.over{color:var(--warn-2)}.delta.ok{color:var(--ok-2)}
+.field{height:24px;border-radius:5px;border:1px solid var(--line-2);background:var(--bg-3);padding:0 6px;font-size:12px}
+.chkrow{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--tx-2)}
+.dsp{position:static;width:250px;padding:10px 12px}
+.dsp .r{display:grid;grid-template-columns:64px 1fr 40px;gap:8px;align-items:center;height:22px;font-size:12px;color:var(--tx-2)}
+.dsp .bar{height:4px;background:var(--bg-slot);border-radius:2px;overflow:hidden}.dsp .bar i{display:block;height:100%;background:var(--play)}
+
+/* ---------- 媒體 ---------- */
+.mtool{display:flex;gap:6px;padding:8px}
+.mtool input{flex:1;height:26px;border-radius:5px;border:1px solid var(--line-2);background:var(--bg-slot);padding:0 9px;min-width:0}
+.mhead,.mrow{display:grid;grid-template-columns:64px 1fr 50px 22px 30px;gap:8px;align-items:center;padding:0 10px}
+.mhead{height:22px;color:var(--tx-label);font-size:11px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--bg-2)}
+.mrow{height:32px;border-bottom:1px solid var(--line);font-size:12px;cursor:default}
+.mrow:nth-child(even){background:var(--bg-alt)}
+.mrow.sel{background:var(--bg-5)}
+.mrow .wf{height:20px;background:var(--bg-slot);border-radius:2px}
+.mrow .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mrow .r{text-align:right;color:var(--tx-2)}
+.mrow .unused{color:var(--warn-2)}
+.mrow .chn{width:18px;height:14px;border:1px solid var(--line-2);border-radius:3px;font-size:9px;display:grid;place-items:center;color:var(--tx-2)}
+.mprog{grid-column:2/-1;display:flex;align-items:center;gap:8px;color:var(--tx-2)}
+.mprog .bar{flex:1;height:4px;background:var(--bg-slot);border-radius:2px;overflow:hidden}.mprog .bar i{display:block;width:62%;height:100%;background:var(--ai)}
+.mfoot{padding:8px;border-top:1px solid var(--divider);background:var(--bg-2);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.mfoot .who{flex:none;width:100%;font-size:11px;color:var(--tx-label);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---------- 通知／斷線／狀態列 ---------- */
+.win{width:1440px;background:var(--bg-1);border:1px solid var(--divider);position:relative}
+.banner{min-height:40px;display:flex;align-items:center;gap:12px;padding:6px 14px;background:#3A2A0C;border-bottom:1px solid var(--warn);color:var(--tx-0);font-size:12px}
+.banner b{color:var(--warn-2);font-weight:600}
+.banner .sp{flex:1}
+.banner.ok{background:#0F2A1B;border-color:var(--ok)}.banner.ok b{color:var(--ok-2)}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid var(--warn);border-top-color:transparent;animation:sp 1s linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+.fakezone{height:262px;display:grid;place-items:end center;padding:14px;position:relative;background:repeating-linear-gradient(0deg,var(--bg-0) 0 52px,#0D0F13 52px 53px)}
+.fakezone.dim>.note2{opacity:1}
+.note2{position:absolute;left:14px;top:12px;color:var(--tx-label);font-size:11px}
+.toasts{display:flex;flex-direction:column;gap:8px;align-items:center}
+.toast{width:420px;display:grid;grid-template-columns:3px 16px 1fr auto auto;gap:9px;align-items:center;background:var(--bg-3);border:1px solid var(--line-2);border-radius:7px;padding:0 8px 0 0;min-height:36px;box-shadow:0 6px 18px rgb(0 0 0 / .5);font-size:12px;overflow:hidden}
+.toast::before{content:"";align-self:stretch;background:var(--k)}
+.toast .ic{color:var(--k)}
+.toast .tx{padding:8px 0}
+.toast .tx small{display:block;color:var(--tx-label);font-size:11px}
+.toast .x{border:0;background:none;color:var(--tx-label);width:22px;height:22px;border-radius:4px;display:grid;place-items:center;padding:0}
+.toast .x:hover{background:var(--bg-5);color:var(--tx-1)}
+.sbar{height:24px;background:var(--bg-status);border-top:1px solid var(--divider);display:flex;align-items:center;gap:14px;padding:0 10px;font-size:11px;color:var(--tx-2)}
+.sbar .sp{flex:1}.sbar b{color:var(--tx-1);font-weight:500}
+.sbar .seg2{display:flex;align-items:center;gap:6px}
+.sbar .other{color:var(--tx-3);border:1px dashed var(--line-2);border-radius:3px;padding:0 6px}
+.sbar .hear{color:var(--ai-2)}
+.sbar button{border:0;background:none;color:var(--tx-2);font-size:11px;padding:0 4px;height:18px;border-radius:3px}
+.sbar button:hover{background:var(--bg-4);color:var(--tx-1)}
+
+.dlg{width:340px;background:var(--bg-3);border:1px solid var(--line-2);border-radius:9px;box-shadow:0 14px 34px rgb(0 0 0 / .6);padding:16px}
+.dlg h3{margin:0 0 8px;font-size:14px;color:var(--tx-0)}
+.dlg p{margin:0 0 8px;color:var(--tx-2);font-size:12px}
+.dlg .hint{color:var(--tx-label);font-size:11px}
+.dlg .da{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+.dlg .chkrow{margin:6px 0;color:var(--tx-1)}
+.kv2{display:grid;grid-template-columns:90px 1fr;gap:6px 10px;font-size:12px;color:var(--tx-label);align-items:center}.kv2 b{color:var(--tx-1);font-weight:500}
+/* ---------- 整體 ---------- */
+.sw{display:grid;grid-template-columns:repeat(4,200px);gap:10px}
+.sw div{background:var(--bg-1);border:1px solid var(--line);border-radius:6px;padding:10px}
+.sw small{display:block;color:var(--tx-label);font-size:11px;margin-top:6px}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-spark" viewBox="0 0 16 16"><path d="M8 2l1.4 3.6L13 7l-3.6 1.4L8 12 6.6 8.4 3 7l3.6-1.4z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+  <symbol id="i-phones" viewBox="0 0 16 16"><path d="M3 10V8a5 5 0 0110 0v2M3 10h2v3H3zM11 10h2v3h-2z"/></symbol>
+  <symbol id="i-target" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.5"/><circle cx="8" cy="8" r="1"/></symbol>
+  <symbol id="i-up" viewBox="0 0 16 16"><path d="M8 13V3M4 7l4-4 4 4"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4h4l1.5 2H14v7H2z"/></symbol>
+  <symbol id="i-meter" viewBox="0 0 16 16"><path d="M4 13V6M8 13V3M12 13V8"/></symbol>
+  <symbol id="i-mix" viewBox="0 0 16 16"><path d="M4 2v12M8 2v12M12 2v12M2.5 10h3M6.5 5h3M10.5 9h3"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2l6.5 11h-13zM8 6.5v3M8 11.5v.2"/></symbol>
+  <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v4M8 4.8v.2"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 16 16"><path d="M5 4L2.5 6.5 5 9M3 6.5h6a4 4 0 010 8H7"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+</svg>
+
+<!-- =================================================================== -->
+<section data-module="plans-a">
+  <h2>7A. AI 計畫：決定都在右側的計畫卡（P0，建議）</h2>
+  <p class="desc">左一可以操作：勾選變更、按「B 變更後」試聽、套用、拒絕（要填原因）、還原。其餘三個是狀態示意：試聽中、計畫需要更新、還沒有 AI 助手連線。每一欄都是右側區的實際寬度 348 px。</p>
+  <div class="row">
+    <div>
+      <p class="lab-cap">A. 待審核（可操作）</p>
+      <div class="rz" id="pz" style="height:760px">
+        <div class="ztabs">
+          <button class="ztab on"><svg class="i"><use href="#i-spark"/></svg>計畫<span class="cnt" id="pcount">2</span></button>
+          <button class="ztab"><svg class="i"><use href="#i-folder"/></svg>媒體</button>
+          <button class="ztab"><svg class="i"><use href="#i-meter"/></svg>電平表</button>
+        </div>
+        <div class="agent"><span class="av"><svg class="i"><use href="#i-spark"/></svg></span><b>mix-assistant</b><span class="st"><span class="dot"></span>已連線 · 剛送出計畫</span></div>
+        <div class="pscroll" id="pscroll"></div>
+        <div class="composer">
+          <span class="ctx"><span class="tdot" style="--c:var(--track-7)"></span>關於：Vox BG（目前選取的音軌）</span>
+          <div class="in"><svg class="i" style="color:var(--ai-2)"><use href="#i-spark"/></svg><textarea placeholder="請 mix-assistant 修改…" aria-label="請 AI 助手修改"></textarea><button class="send" aria-label="傳送"><svg class="i"><use href="#i-up"/></svg></button></div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <p class="lab-cap">B. 試聽中（整個視窗有紫色外框，這裡只畫右側區）</p>
+      <div class="rz hearing" style="height:760px">
+        <div class="ztabs">
+          <button class="ztab on"><svg class="i"><use href="#i-spark"/></svg>計畫<span class="cnt">2</span></button>
+          <button class="ztab"><svg class="i"><use href="#i-folder"/></svg>媒體</button>
+          <button class="ztab"><svg class="i"><use href="#i-meter"/></svg>電平表</button>
+        </div>
+        <div class="agent"><span class="av"><svg class="i"><use href="#i-spark"/></svg></span><b>mix-assistant</b><span class="st"><span class="dot"></span>已連線 · 閒置</span></div>
+        <div class="pscroll">
+          <div class="grp"><span>待你決定 · 2</span><span>第 1 份</span></div>
+          <div class="card">
+            <div class="card-h">
+              <div class="meta"><span class="badge live">試聽中</span><span>mix-assistant · 2 分鐘前</span></div>
+              <h3>提升副歌</h3>
+              <p>在副歌下方鋪一層 Pad，把和聲往前推，並讓 Riser 剛好落在第 9 小節的正拍。</p>
+            </div>
+            <div class="steps-h"><span>變更 · 試聽其中 4 項</span><span>試聽時不能改勾選</span></div>
+            <div class="step"><span class="cb" aria-checked="true"><svg class="i"><use href="#i-check"/></svg></span><span class="stepn">1</span><span class="nm"><span class="tdot" style="--c:var(--ai)"></span><span class="t">新增音軌 Pad</span></span><span class="val"><b>立體聲</b></span><span></span></div>
+            <div class="step"><span class="cb" aria-checked="true"><svg class="i"><use href="#i-check"/></svg></span><span class="stepn">2</span><span class="nm"><span class="tdot" style="--c:var(--ai)"></span><span class="t">Pad 放入 pad_swell.wav</span></span><span class="val"><b>小節 9.1</b></span><span></span></div>
+            <div class="step"><span class="cb" aria-checked="true"><svg class="i"><use href="#i-check"/></svg></span><span class="stepn">3</span><span class="nm"><span class="tdot" style="--c:var(--track-7)"></span><span class="t">Vox BG 音量</span></span><span class="val"><s>−9.0</s>→<b>−6.0 dB</b></span><span></span></div>
+            <div class="step off"><span class="cb" aria-checked="false"></span><span class="stepn" style="background:var(--bg-5);color:var(--tx-2)">4</span><span class="nm"><span class="tdot" style="--c:var(--track-4)"></span><span class="t">Keys 聲相</span></span><span class="val"><s>L35</s>→<b>L20</b></span><span></span></div>
+            <div class="step"><span class="cb" aria-checked="true"><svg class="i"><use href="#i-check"/></svg></span><span class="stepn">5</span><span class="nm"><span class="tdot" style="--c:var(--track-10)"></span><span class="t">FX 靜音</span></span><span class="val"><s>開</s>→<b>關</b></span><span></span></div>
+            <div class="step off"><span class="cb" aria-checked="false"></span><span class="stepn" style="background:var(--bg-5);color:var(--tx-2)">6</span><span class="nm"><span class="tdot" style="--c:var(--track-10)"></span><span class="t">FX 的 Riser 位置</span></span><span class="val"><s>6.1</s>→<b>7.1</b></span><span></span></div>
+            <div class="listen">
+              <div class="lh"><svg class="i"><use href="#i-phones"/></svg>試聽<kbd>Shift+A</kbd></div>
+              <div class="ab"><button aria-pressed="false"><i>A</i>原本</button><button class="b" aria-pressed="true"><i>B</i>變更後</button></div>
+              <p class="note">你現在聽到的是<b>變更後</b>。專案本身還沒有被改動。<a>停止試聽</a></p>
+            </div>
+            <div class="acts"><button class="btn danger">拒絕…</button><button class="btn primary"><svg class="i"><use href="#i-check"/></svg>套用 4 / 6<kbd>Ctrl+⏎</kbd></button></div>
+          </div>
+          <div class="hrow"><span class="tt">Backing vocals up</span><span class="badge">待你決定</span><span class="sub">1 項變更 · mix-assistant · 5 分鐘前</span></div>
+        </div>
+        <div class="composer"><div class="in"><svg class="i" style="color:var(--ai-2)"><use href="#i-spark"/></svg><textarea placeholder="請 mix-assistant 修改…"></textarea><button class="send"><svg class="i"><use href="#i-up"/></svg></button></div></div>
+      </div>
+    </div>
+
+    <div>
+      <p class="lab-cap">C. 計畫需要更新（原「已過期」）與紀錄</p>
+      <div class="rz" style="height:760px">
+        <div class="ztabs">
+          <button class="ztab on"><svg class="i"><use href="#i-spark"/></svg>計畫<span class="cnt">1</span></button>
+          <button class="ztab"><svg class="i"><use href="#i-folder"/></svg>媒體</button>
+          <button class="ztab"><svg class="i"><use href="#i-meter"/></svg>電平表</button>
+        </div>
+        <div class="agent"><span class="av"><svg class="i"><use href="#i-spark"/></svg></span><b>mix-assistant</b><span class="st"><span class="dot"></span>已連線 · 閒置</span></div>
+        <div class="pscroll">
+          <div class="grp"><span>待你決定 · 1</span></div>
+          <div class="card">
+            <div class="card-h">
+              <div class="meta"><span class="badge warn">需要更新</span><span>mix-assistant · 8 分鐘前</span></div>
+              <h3>主唱再收一點</h3>
+            </div>
+            <div class="steps-h"><span>變更 · 2 項</span></div>
+            <div class="step"><span></span><span class="stepn">1</span><span class="nm"><span class="tdot" style="--c:var(--track-8)"></span><span class="t">Vox Lead 音量</span></span><span class="val"><s>+1.5</s>→<b>−1.0 dB</b></span><span></span></div>
+            <div class="step"><span></span><span class="stepn">2</span><span class="nm"><span class="tdot" style="--c:var(--track-8)"></span><span class="t">Vox Lead 獨奏</span></span><span class="val"><s>開</s>→<b>關</b></span><span></span></div>
+            <div class="notice"><b>這份計畫送出後，你動過它要改的東西</b><ul><li>Vox Lead 音量：原本 +1.5 dB，現在 +0.5 dB</li></ul></div>
+            <div class="acts" style="padding-top:12px"><button class="btn danger">拒絕…</button><button class="btn primary"><svg class="i"><use href="#i-spark"/></svg>請 mix-assistant 依現況重做</button></div>
+          </div>
+          <div class="grp" style="margin-top:6px"><span>紀錄</span><span>4 份</span></div>
+          <div class="hrow"><span class="tt">提升副歌</span><span class="badge ok">已套用 4 / 6</span><span class="sub">版本 75 · 沒套用的 2 項已退回給 mix-assistant</span><span class="sub"><button class="btn small"><svg class="i"><use href="#i-undo"/></svg>還原這份計畫</button></span></div>
+          <div class="hrow"><span class="tt">收緊低頻</span><span class="badge ok">已套用</span><span class="sub">版本 74 · 4 項變更 · 12 分鐘前</span><span class="sub"><button class="btn small"><svg class="i"><use href="#i-undo"/></svg>還原這份計畫</button></span></div>
+          <div class="hrow"><span class="tt">疊加主唱</span><span class="badge err">已拒絕</span><span class="sub">你的原因：「主歌聽起來太寬，維持單聲道。」已傳給 mix-assistant</span></div>
+          <div class="hrow"><span class="tt">修剪鼓組的空白</span><span class="badge" style="background:var(--bg-4);color:var(--tx-2)">已還原</span><span class="sub">曾在版本 71 套用</span></div>
+        </div>
+        <div class="composer"><div class="in"><svg class="i" style="color:var(--ai-2)"><use href="#i-spark"/></svg><textarea placeholder="請 mix-assistant 修改…"></textarea><button class="send"><svg class="i"><use href="#i-up"/></svg></button></div></div>
+      </div>
+    </div>
+
+    <div>
+      <p class="lab-cap">D. 還沒有 AI 助手連線（原本只有一行灰字）</p>
+      <div class="rz" style="height:760px">
+        <div class="ztabs">
+          <button class="ztab on"><svg class="i"><use href="#i-spark"/></svg>計畫</button>
+          <button class="ztab"><svg class="i"><use href="#i-folder"/></svg>媒體</button>
+          <button class="ztab"><svg class="i"><use href="#i-meter"/></svg>電平表</button>
+        </div>
+        <div class="empty">
+          <h3>還沒有 AI 助手連線</h3>
+          AI 助手可以聽你的專案、提出修改計畫。它提的每一項變更，都要你在這裡試聽、同意之後才會套用。
+          <ol>
+            <li>打開你的 AI 工具（支援 MCP 的都可以）。</li>
+            <li>加入 SIANN 的連線位址：<span class="code">http://127.0.0.1:47800/v0/mcp</span><button class="btn small">複製連線設定</button></li>
+            <li>連上之後，這裡會出現它的名字，下面的輸入框就能用了。</li>
+          </ol>
+          <span style="color:var(--tx-label);font-size:11px">連線設定含一組只給這台電腦用的金鑰，請不要貼到公開的地方。</span>
+        </div>
+        <div style="flex:1"></div>
+        <div class="composer" style="opacity:.5"><div class="in"><svg class="i"><use href="#i-spark"/></svg><textarea disabled placeholder="連上 AI 助手後，可以在這裡請它修改"></textarea><button class="send" disabled><svg class="i"><use href="#i-up"/></svg></button></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section data-module="plans-b">
+  <h2>7B. AI 計畫：審核列停在專案區下緣（比較方案）</h2>
+  <p class="desc">決定不放在右側的卡片，而是放在一條停在編曲畫面下緣的「審核列」：眼睛留在片段和推子上，用 ‹ › 一項一項看，每一項可以保留或略過。右側只剩精簡清單。可操作：‹ ›、保留這項、A/B、套用。缺點：多一條新的橫列（專案區少 64 px），而且一次只看得到一項，六項以上要翻很多次。所以建議採用 7A，只把這裡的「‹ › 逐項走」做成 7A 的鍵盤操作（Alt+↑↓）。</p>
+  <div class="row">
+    <div style="width:876px;border:1px solid var(--divider)">
+      <div style="height:190px;background:repeating-linear-gradient(0deg,var(--bg-0) 0 52px,#0D0F13 52px 53px);position:relative">
+        <span class="note2">（事件顯示區，示意）</span>
+        <div style="position:absolute;left:60px;top:60px;width:300px;height:40px;border-radius:3px;background:rgb(91 143 245 / .35);border:1px solid var(--track-7)"></div>
+        <div id="rb-ghost" style="position:absolute;left:380px;top:113px;width:240px;height:40px;border-radius:3px;border:1.5px dashed var(--ai);background:repeating-linear-gradient(135deg,rgb(167 139 255 / .16) 0 6px,transparent 6px 12px);color:var(--ai-2);font-size:11px;padding:3px 6px"><span class="stepn" style="display:inline-grid;margin-right:5px" id="rb-gn">2</span><span id="rb-gt">pad_swell.wav</span></div>
+      </div>
+      <div id="rb" style="height:64px;background:var(--bg-2);border-top:1px solid var(--ai-line);box-shadow:inset 0 2px 0 var(--ai);display:grid;grid-template-columns:1fr 250px auto;gap:14px;align-items:center;padding:0 12px"></div>
+      <div style="height:60px;background:var(--bg-0);border-top:1px solid var(--divider);color:var(--tx-label);font-size:11px;padding:8px 12px">（下方區：混音台）</div>
+    </div>
+    <div class="rz" style="height:316px">
+      <div class="ztabs"><button class="ztab on"><svg class="i"><use href="#i-spark"/></svg>計畫<span class="cnt">2</span></button><button class="ztab"><svg class="i"><use href="#i-folder"/></svg>媒體</button><button class="ztab"><svg class="i"><use href="#i-meter"/></svg>電平表</button></div>
+      <div class="pscroll"><div class="card"><div class="card-h"><div class="meta"><span class="badge">待你決定</span><span>mix-assistant · 1 分鐘前</span></div><h3>提升副歌</h3></div><div id="rb-list"></div></div></div>
+    </div>
+  </div>
+</section>
+
+
+<!-- =================================================================== -->
+<section data-module="mixconsole-a">
+  <h2>1A. 混音台通道條：機架可以疊兩層（P1，建議）</h2>
+  <p class="desc">實際寬度 876 px（1440 視窗的下方區）。可操作：點通道條選取、M/S、拖推子（Ctrl+點＝回 0 dB）、機架開關可以同時開兩個、按「＋匯流排」。主輸出固定在右邊，通道再多也不會被捲走。</p>
+  <div class="lz" style="width:876px;height:372px">
+    <div class="ltabs">
+      <button class="ztab on"><svg class="i"><use href="#i-mix"/></svg>混音台 <kbd>F3</kbd></button>
+      <button class="ztab">編輯器</button>
+      <span class="sp"></span>
+      <span class="seglab">機架</span>
+      <div class="seg" id="mx-racks"><button data-r="routing" aria-pressed="false">路由</button><button data-r="inserts" aria-pressed="true">插入效果</button><button data-r="sends" aria-pressed="true">傳送</button></div>
+    </div>
+    <div class="mixer" id="mx"></div>
+  </div>
+</section>
+
+<section data-module="mixconsole-b">
+  <h2>1B. 混音台：一鍵放大，三個機架全開、長推子（比較方案）</h2>
+  <p class="desc">維持現在「一次一個機架」的下方區不動，另外加一個放大狀態（再按一次 F3，或雙擊分隔線）：混音台往上蓋住編曲畫面，路由、插入效果（4 格）、傳送（4 格）全部可見，推子行程 220 px、刻度好讀。缺點：放大時看不到編曲畫面，AI 計畫在片段上的預覽也看不到；平常狀態的問題（看傳送就看不到插入效果）還在。建議：先做 1A；1B 可以之後當成 1A 的放大狀態加上去，兩者不衝突。可操作同 1A。</p>
+  <div class="lz" style="width:876px;height:560px">
+    <div class="ltabs"><button class="ztab on"><svg class="i"><use href="#i-mix"/></svg>混音台 <kbd>F3</kbd></button><button class="ztab">編輯器</button><span class="sp"></span><span class="seglab">機架</span>
+      <div class="seg" id="mb-racks"><button data-r="routing" aria-pressed="true">路由</button><button data-r="inserts" aria-pressed="true">插入效果</button><button data-r="sends" aria-pressed="true">傳送</button></div>
+      <button class="btn small" style="margin-left:8px;height:20px">縮回下方區</button></div>
+    <div class="mixer" id="mb"></div>
+  </div>
+</section>
+
+
+<!-- =================================================================== -->
+<section data-module="sends-a">
+  <h2>3A. 傳送與匯流排：貼著格子的選單（P0，建議）</h2>
+  <p class="desc">點 Vox BG 的空白傳送格，選單直接貼在格子旁。專案裡還沒有匯流排時，第一項就是「新增匯流排並傳送」，一步完成、一次復原。可操作：選一個項目看結果。傳送格的右鍵選項與輸出選單畫在「小畫面」一節。</p>
+  <div class="row">
+    <div style="position:relative">
+      <div class="lz" style="width:570px;height:372px">
+        <div class="ltabs"><button class="ztab on"><svg class="i"><use href="#i-mix"/></svg>混音台</button><span class="sp"></span><span class="seglab">機架</span>
+          <div class="seg" id="sd-racks"><button data-r="routing" aria-pressed="true">路由</button><button data-r="inserts" aria-pressed="false">插入效果</button><button data-r="sends" aria-pressed="true">傳送</button></div></div>
+        <div class="mixer" id="sd"></div>
+      </div>
+      <div class="menu" id="sd-menu" style="left:96px;top:96px;width:228px">
+        <div class="mh">將 Vox BG 傳送到</div>
+        <button data-bus="Verb"><span class="tdot" style="--c:var(--track-3)"></span>Verb</button>
+        <button data-bus="Delay"><span class="tdot" style="--c:var(--track-1)"></span>Delay</button>
+        <hr>
+        <button data-new="1"><svg class="i"><use href="#i-plus"/></svg>新增匯流排並傳送…</button>
+      </div>
+      <div class="menu" id="rt-menu" style="display:none">
+        <div class="mh">Verb 的輸出</div>
+        <button><span class="chk"><svg class="i"><use href="#i-check"/></svg></span>主輸出</button>
+        <button disabled><span class="chk"></span>Delay<small>Delay 已輸出到 Verb，會繞回自己</small></button>
+      </div>
+    </div>
+    <div style="width:300px;color:var(--tx-2);font-size:12px">
+      <p class="lab-cap">傳送格的讀法（寬 80 px）</p>
+      <div style="width:80px;display:flex;flex-direction:column;gap:6px">
+        <div class="slot"><span class="fill" style="width:62%"></span><span class="pw"></span><span class="n">Verb</span><span class="v">−6.0</span></div>
+        <div class="slot"><span class="fill" style="width:44%"></span><span class="pw"></span><span class="n">Delay</span><span class="v">前−12</span></div>
+        <div class="slot off"><span class="pw"></span><span class="n">Verb</span><span class="v">−6.0</span></div>
+      </div>
+      <p>左邊圓點是開關；名稱上左右拖是送出量，數值一直看得到；「前」表示推子前。雙擊數值可以直接輸入，右鍵有「推子前／後」「移除」。</p>
+      <p>匯流排通道條的名牌改成深底、左側色條，一眼和音軌分開；音軌、匯流排、主輸出之間有較粗的分隔線。</p>
+    </div>
+  </div>
+</section>
+
+<section data-module="sends-b">
+  <h2>3B. 傳送：每個匯流排在每條音軌上固定一列（比較方案）</h2>
+  <p class="desc">像實體混音台的 AUX 旋鈕：專案有幾個匯流排，每條音軌的傳送機架就固定有幾列，還沒送的顯示 −∞；點一下就開始送（−6 dB），再拖就是送出量。完全不需要選單。可操作：點任何一列。缺點：匯流排超過 4 個就排不下；每條音軌都畫滿灰色的列，畫面比較吵；和 Cubase「一格一個目的地」的習慣不同。建議採用 3A。</p>
+  <div class="lz" style="width:570px;height:372px">
+    <div class="ltabs"><button class="ztab on"><svg class="i"><use href="#i-mix"/></svg>混音台</button><span class="sp"></span><span class="seglab">機架</span><div class="seg"><button aria-pressed="false">路由</button><button aria-pressed="false">插入效果</button><button aria-pressed="true">傳送</button></div></div>
+    <div class="mixer" id="sb2"></div>
+  </div>
+</section>
+
+
+<!-- =================================================================== -->
+<section data-module="inserts-a">
+  <h2>2A. 外掛選擇器：貼著插槽的搜尋清單（P1，建議）</h2>
+  <p class="desc">選擇器貼在被點的插槽旁（不再跳到畫面正中央）。可操作：打字篩選、↑↓ 移動、Enter 插入、Esc 關閉。還沒允許載入的外掛留在清單裡，寫明要做什麼。右邊是已載入插槽的選單。</p>
+  <div class="row">
+    <div style="position:relative;width:590px;height:372px">
+      <div class="lz" style="width:300px;height:372px">
+        <div class="ltabs"><button class="ztab on"><svg class="i"><use href="#i-mix"/></svg>混音台</button></div>
+        <div class="mixer" id="ins"></div>
+      </div>
+      <div class="menu picker" id="pk" style="left:196px;top:30px">
+        <div class="ph">插入效果到 <b>Bass</b> · 第 1 格</div>
+        <input id="pk-q" placeholder="搜尋外掛名稱" aria-label="搜尋外掛">
+        <div class="list" id="pk-list" role="listbox"></div>
+        <div class="pf"><span><kbd>↑</kbd> <kbd>↓</kbd> 選擇</span><span><kbd>Enter</kbd> 插入並開啟編輯器</span><span><kbd>Esc</kbd> 關閉</span></div>
+      </div>
+    </div>
+    <div>
+      <p class="lab-cap">已載入插槽的選單（右鍵，或選取後按 Shift+F10）</p>
+      <div class="menu" style="position:static;width:220px">
+        <div class="mh">SIANN Test Plugin · Vox Lead</div>
+        <button>開啟編輯器<small>雙擊</small></button>
+        <button>旁通<small>點圓點</small></button>
+        <hr>
+        <button>更換外掛…</button>
+        <button style="color:var(--err-2)">移除<small>Delete</small></button>
+      </div>
+      <p class="lab-cap" style="margin-top:16px">外掛沒載入時的插槽（原本顯示錯誤代碼）</p>
+      <div style="width:200px"><div class="slot" style="height:22px;border-color:var(--warn)"><svg class="i" style="color:var(--warn-2);width:12px;height:12px"><use href="#i-warn"/></svg><span class="n">LSP Compressor</span><span class="v" style="color:var(--warn-2)">找不到</span></div></div>
+      <p style="width:260px;color:var(--tx-2);font-size:12px">滑到上面會說明：「這台電腦找不到這個外掛。設定還留著，裝回去就會恢復。」選單多一項「改用別的外掛…」。</p>
+    </div>
+  </div>
+</section>
+
+<section data-module="inserts-b">
+  <h2>2B. 外掛選擇器：分類瀏覽的兩欄視窗（比較方案）</h2>
+  <p class="desc">左欄用類別和廠商篩選，右欄是清單，適合裝了上百個外掛的人。但「類別」「廠商」現在引擎的外掛清單沒有提供（只有名稱、格式、路徑），所以這個方案要先補引擎；在只有少數 CLAP 外掛的現階段也顯得太重。建議先做 2A，等引擎能回報類別、外掛數量變多後，再把 2A 的清單加上左欄升級成 2B。</p>
+  <div class="menu" style="position:static;width:600px;padding:0">
+    <div class="ph" style="padding:9px 10px 0;font-size:12px;color:var(--tx-2)">插入效果到 <b style="color:var(--tx-0)">Bass</b> · 第 1 格</div>
+    <input style="width:calc(100% - 20px);margin:8px 10px;height:28px;border-radius:5px;border:1px solid var(--line-2);background:var(--bg-slot);padding:0 9px" placeholder="搜尋外掛名稱或廠商">
+    <div style="display:grid;grid-template-columns:170px 1fr;border-top:1px solid var(--line-2);height:270px">
+      <div style="border-right:1px solid var(--line-2);padding:4px;overflow:auto">
+        <button class="cur">全部<small>8</small></button><button>最近使用<small>2</small></button><button>我的最愛<small>0</small></button><hr>
+        <div class="mh">類別（需要引擎提供）</div><button>動態<small>2</small></button><button>等化<small>1</small></button><button>殘響與延遲<small>2</small></button><button>調變<small>1</small></button><button>其他<small>2</small></button>
+      </div>
+      <div style="padding:4px;overflow:auto">
+        <button class="cur">SIANN Test Plugin<small>SIANN · CLAP</small></button><button>LSP Compressor Stereo<small>LSP · CLAP</small></button><button>Airwindows Consolidated<small>Airwindows · CLAP</small></button><button>Dragonfly Hall Reverb<small>Dragonfly · CLAP</small></button><button>LSP Parametric Equalizer x16<small>LSP · CLAP</small></button><button>Surge XT Effects<small>Surge Synth Team · CLAP</small></button><button>TAL-Chorus-LX<small style="color:var(--warn-2)">第一次使用，需要你允許</small></button>
+      </div>
+    </div>
+    <div class="pf" style="display:flex;gap:12px;padding:7px 10px;border-top:1px solid var(--line-2);color:var(--tx-label);font-size:11px"><span><kbd>↑</kbd> <kbd>↓</kbd> 選擇</span><span><kbd>Tab</kbd> 換欄</span><span><kbd>Enter</kbd> 插入</span><span><kbd>Esc</kbd> 關閉</span></div>
+  </div>
+</section>
+
+<section data-module="inserts-states">
+  <h2>2. 外掛選擇器與插槽的各種狀態（兩個方案共用）</h2>
+  <p class="desc">每個狀態都說清楚發生什麼事、下一步能做什麼，不顯示錯誤代碼。第 7 個（當機後指出是哪個外掛）需要引擎新能力，現在引擎做不到。</p>
+  <div class="row" style="flex-wrap:wrap;width:1200px">
+    <div><p class="lab-cap">1. 正在讀取清單</p><div class="menu" style="position:static;width:280px"><div class="mh">插入效果到 Bass</div><div style="padding:14px 8px;display:flex;gap:10px;align-items:center;color:var(--tx-2)"><span class="spin" style="border-color:var(--ai);border-top-color:transparent"></span>正在讀取這台電腦的外掛清單…</div></div></div>
+    <div><p class="lab-cap">2. 一個外掛都沒有</p><div class="menu" style="position:static;width:280px"><div class="mh">插入效果到 Bass</div><div style="padding:10px 8px;color:var(--tx-2)"><b style="color:var(--tx-0)">找不到任何外掛</b><br>SIANN 會找系統的 CLAP 外掛資料夾：<span class="code">C:/Program Files/Common Files/CLAP</span>把外掛裝到那裡，再重新啟動 SIANN。</div></div></div>
+    <div><p class="lab-cap">3. 允許後，第一次檢查中</p><div class="menu" style="position:static;width:280px"><div class="mh">插入效果到 Bass</div><div style="padding:14px 8px;display:flex;gap:10px;align-items:center;color:var(--tx-2)"><span class="spin" style="border-color:var(--ai);border-top-color:transparent"></span><span>正在檢查 <b style="color:var(--tx-0)">TAL-Chorus-LX</b>…<br><small style="color:var(--tx-label)">第一次會花幾秒，之後不用再等。</small></span></div></div></div>
+    <div><p class="lab-cap">4. 檢查失敗（外掛載不起來）</p><div class="menu" style="position:static;width:280px"><div class="mh">插入效果到 Bass</div><div style="padding:10px 8px;color:var(--tx-2)"><b style="color:var(--err-2)">「Vital Reverb」沒辦法載入</b><br>檔案可能損壞，或不是這台電腦能用的版本。它不會被加入專案，其他外掛不受影響。<div style="display:flex;gap:8px;margin-top:10px"><button class="btn small" style="width:auto">再試一次</button><button class="btn small" style="width:auto">回到清單</button></div><small style="color:var(--tx-label);display:block;margin-top:8px">代碼 plugin_load_failed</small></div></div></div>
+    <div><p class="lab-cap">5. 插槽裡的外掛找不到（開別人的專案）</p><div class="menu" style="position:static;width:280px"><div class="mh">LSP Compressor · Bass 第 1 格</div><div style="padding:6px 8px 10px;color:var(--tx-2)"><b style="color:var(--warn-2)">這台電腦找不到這個外掛</b><br>聲音會跳過這一格。它的設定還留在專案裡，把外掛裝回來就會恢復。</div><hr><button>改用別的外掛…</button><button style="color:var(--err-2)">移除這一格</button></div></div>
+    <div><p class="lab-cap">6. 外掛還沒被允許（開別人的專案）</p><div class="menu" style="position:static;width:280px"><div class="mh">TAL-Chorus-LX · Keys 第 1 格</div><div style="padding:6px 8px 10px;color:var(--tx-2)"><b style="color:var(--warn-2)">這個外掛還沒被允許載入</b><br>專案用到它，但你還沒在這台電腦同意過。</div><hr><button>允許並載入…</button><button style="color:var(--err-2)">移除這一格</button></div></div>
+    <div><p class="lab-cap">7. 引擎當機後（需要引擎新能力）</p><div class="banner" style="width:580px;border:1px solid var(--warn);border-radius:6px"><svg class="i" style="color:var(--warn-2)"><use href="#i-warn"/></svg><span><b>上次音訊引擎停止時，正在執行 Vital Reverb</b><br>要先把它旁通再繼續嗎？你的專案和它的設定都還在。</span><span class="sp"></span><button class="btn small">旁通它</button><button class="btn small">照常載入</button></div></div>
+  </div>
+</section>
+
+
+<!-- =================================================================== -->
+<section data-module="channel-a">
+  <h2>4A. 通道區：留在視窗左側、加寬（P1，建議）</h2>
+  <p class="desc">按通道的 e 開啟。寬度由 96 改為 148 px，一次看到這個通道的路由、全部插入效果、全部傳送，下面才是推子。推子高度有上限（240 px），不再被拉到 700 px。左邊是現在的樣子（示意），右邊是新設計。</p>
+  <div class="row">
+    <div>
+      <p class="lab-cap">現在：96 px，只有一個機架、兩格</p>
+      <div class="cz" style="width:96px;height:640px;opacity:.7">
+        <div class="rack" style="height:40px"><div class="slot"><span class="pw"></span><span class="n">SIANN Te…</span></div><div class="slot empty">+</div></div>
+        <div class="panrow"><span class="l">聲相</span><span class="knob"></span>C</div>
+        <div class="btns"><button class="msr m">M</button><button class="msr s on">S</button><button class="msr e on">e</button></div>
+        <div class="fad"><div class="scale"><span style="bottom:100%">6</span><span style="bottom:75%">0</span><span style="bottom:62%">6</span><span style="bottom:50%">12</span><span style="bottom:33%">24</span><span style="bottom:17%">40</span><span style="bottom:5%">60</span></div><div class="ftrack"><div class="unity" style="bottom:75%"></div><div class="cap" style="bottom:77%"></div></div><div class="meter"><div class="ch"><i style="--lv:14%"></i></div><div class="ch"><i style="--lv:13%"></i></div></div></div>
+        <div class="readout">+0.5 dB <span class="pk">-38.6</span></div>
+        <div class="nametag" style="--c:var(--track-8)">Vox Lead</div>
+      </div>
+    </div>
+    <div>
+      <p class="lab-cap">新設計：148 px</p>
+      <div class="cz" style="height:640px">
+        <div class="zh"><span class="tdot" style="--c:var(--track-8);width:9px;height:9px"></span>Vox Lead<span style="margin-left:auto;color:var(--tx-label);font-weight:500;font-size:11px">單聲道</span></div>
+        <div class="sec-h"><span>路由</span></div>
+        <div class="sec-b"><div class="kv">輸入<button class="slot route"><span class="n">單聲道輸入 1</span></button></div><div class="kv">輸出<button class="slot route"><span class="n">主輸出</span></button></div></div>
+        <div class="sec-h"><span>插入效果</span><span>2</span></div>
+        <div class="sec-b">
+          <button class="slot"><span class="pw"></span><span class="n">SIANN Test Plugin</span></button>
+          <button class="slot off"><span class="pw"></span><span class="n">LSP Compressor</span></button>
+          <button class="slot empty" style="color:var(--tx-label)">＋ 插入效果</button>
+        </div>
+        <div class="sec-h"><span>傳送</span><span>2</span></div>
+        <div class="sec-b">
+          <button class="slot"><span class="fill" style="width:62%"></span><span class="pw"></span><span class="n">Verb</span><span class="v">−6.0 dB</span></button>
+          <button class="slot"><span class="fill" style="width:44%"></span><span class="pw"></span><span class="n">Delay</span><span class="v">前 −12.0 dB</span></button>
+          <button class="slot empty" style="color:var(--tx-label)">＋ 傳送</button>
+        </div>
+        <div style="flex:1;border-top:1px solid var(--line)"></div>
+        <div class="panrow"><span class="l">聲相</span><span class="knob"></span>C</div>
+        <div class="btns"><button class="msr m">M</button><button class="msr s on">S</button><button class="msr r on">R</button><button class="msr">W</button><button class="msr rec on"></button></div>
+        <div class="fad" style="flex:none;height:240px;grid-template-columns:30px 26px 1fr;padding-left:20px;padding-right:28px"><div class="scale"><span style="bottom:100%">+6</span><span style="bottom:75%">0</span><span style="bottom:62%">−6</span><span style="bottom:50%">−12</span><span style="bottom:33%">−24</span><span style="bottom:17%">−40</span><span style="bottom:5%">−60</span></div><div class="ftrack"><div class="unity" style="bottom:75%"></div><div class="cap" style="bottom:77%"></div></div><div class="meter"><div class="ch" style="width:9px"><i style="--lv:58%;--mh:230px"></i><u style="bottom:66%"></u></div><div class="ch" style="width:9px"><i style="--lv:55%;--mh:230px"></i><u style="bottom:64%"></u></div></div></div>
+        <div class="readout">+0.5 dB <button class="pk" title="峰值，按一下重設">峰值 −8.6</button></div>
+        <div class="nametag" style="--c:var(--track-8)">Vox Lead</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section data-module="channel-b">
+  <h2>4B. 通道設定：浮動視窗，像 Cubase 的 e（比較方案）</h2>
+  <p class="desc">按 e 開一個可以拖動的小視窗，插入效果、傳送、推子三欄並排；可以同時開好幾個通道。這是 Cubase 使用者最熟的做法。缺點：SIANN 現在所有東西都在同一個視窗的分區裡，浮動視窗會蓋住畫面、要自己管位置，外掛的編輯器也已經是獨立視窗，會變成一堆視窗。而且 Cubase 的專案視窗自己也有嵌在左側的「Channel」分頁。建議採用 4A。</p>
+  <div style="width:560px;background:var(--bg-2);border:1px solid var(--line-2);border-radius:8px;box-shadow:0 14px 34px rgb(0 0 0 / .6);overflow:hidden">
+    <div style="height:30px;display:flex;align-items:center;gap:8px;padding:0 10px;background:var(--bg-3);border-bottom:1px solid var(--divider)"><span class="tdot" style="--c:var(--track-8);width:9px;height:9px"></span><b>Vox Lead</b><span style="color:var(--tx-label)">通道設定</span><span style="flex:1"></span><button class="msr m">M</button><button class="msr s on">S</button><button class="x" style="border:0;background:none;color:var(--tx-label)"><svg class="i"><use href="#i-x"/></svg></button></div>
+    <div class="cz" style="width:auto;border:0;display:grid;grid-template-columns:1fr 1fr 130px;height:330px">
+      <div style="border-right:1px solid var(--divider)"><div class="sec-h"><span>插入效果</span><span>2</span></div><div class="sec-b"><button class="slot"><span class="pw"></span><span class="n">SIANN Test Plugin</span></button><button class="slot off"><span class="pw"></span><span class="n">LSP Compressor Stereo</span></button><button class="slot empty" style="color:var(--tx-label)">＋ 插入效果</button></div>
+        <div class="sec-h"><span>路由</span></div><div class="sec-b"><div class="kv">輸入<button class="slot route"><span class="n">單聲道輸入 1</span></button></div><div class="kv">輸出<button class="slot route"><span class="n">主輸出</span></button></div></div></div>
+      <div style="border-right:1px solid var(--divider)"><div class="sec-h"><span>傳送</span><span>2</span></div><div class="sec-b"><button class="slot"><span class="fill" style="width:62%"></span><span class="pw"></span><span class="n">Verb</span><span class="v">推子後 −6.0 dB</span></button><button class="slot"><span class="fill" style="width:44%"></span><span class="pw"></span><span class="n">Delay</span><span class="v">推子前 −12.0 dB</span></button><button class="slot empty" style="color:var(--tx-label)">＋ 傳送</button></div></div>
+      <div style="display:flex;flex-direction:column"><div class="panrow"><span class="l">聲相</span><span class="knob"></span>C</div>
+        <div class="fad" style="grid-template-columns:30px 26px 1fr;padding-left:14px;padding-right:20px"><div class="scale"><span style="bottom:100%">+6</span><span style="bottom:75%">0</span><span style="bottom:62%">−6</span><span style="bottom:50%">−12</span><span style="bottom:33%">−24</span><span style="bottom:17%">−40</span><span style="bottom:5%">−60</span></div><div class="ftrack"><div class="unity" style="bottom:75%"></div><div class="cap" style="bottom:77%"></div></div><div class="meter"><div class="ch" style="width:9px"><i style="--lv:58%;--mh:250px"></i></div><div class="ch" style="width:9px"><i style="--lv:55%;--mh:250px"></i></div></div></div>
+        <div class="readout">+0.5 dB <span class="pk">峰值 −8.6</span></div></div>
+    </div>
+  </div>
+</section>
+
+
+<!-- =================================================================== -->
+<section data-module="meter">
+  <h2>5. 電平表分頁與 DSP 表（P1）</h2>
+  <p class="desc">電平表用滿分頁的高度，刻度看得清楚；短期響度用大字，並和你選的目標比較。可操作：換目標值、重設。右邊是點頂列 DSP 後出現的小面板。</p>
+  <div class="row">
+    <div class="rz" style="height:470px">
+      <div class="ztabs">
+        <button class="ztab"><svg class="i"><use href="#i-spark"/></svg>計畫</button>
+        <button class="ztab"><svg class="i"><use href="#i-folder"/></svg>媒體</button>
+        <button class="ztab on"><svg class="i"><use href="#i-meter"/></svg>電平表</button>
+      </div>
+      <div class="agent" style="height:32px"><b>主輸出</b><span class="st">推子後 · 節拍器不計入</span></div>
+      <div class="mp">
+        <div>
+          <div class="bigmeter">
+            <div class="scale"><span style="bottom:100%">+6</span><span style="bottom:75%">0</span><span style="bottom:62%">−6</span><span style="bottom:50%">−12</span><span style="bottom:33%">−24</span><span style="bottom:17%">−40</span><span style="bottom:5%">−60</span></div>
+            <div class="ch"><i style="--lv:70%"></i><u style="bottom:76.5%"></u></div>
+            <div class="ch"><i style="--lv:67%"></i><u style="bottom:75.5%"></u></div>
+          </div>
+          <button class="btn small" style="margin-top:10px;width:76px;color:var(--err);justify-content:space-between" title="最高峰值，按一下重設"><span style="color:var(--tx-label)">峰值</span><span class="num">+0.5</span></button>
+        </div>
+        <div class="mv">
+          <div><div class="k">短期響度（3 秒）</div><div class="big" id="lu-s">−12.2<small>LUFS</small></div>
+            <div class="lbar"><i id="lu-bar" style="width:62%"></i><u id="lu-t" style="left:53.3%"></u></div>
+            <div class="lticks"><span>−30</span><span>−24</span><span>−18</span><span>−12</span><span>−6</span><span>0</span></div>
+          </div>
+          <div class="pair">
+            <div><div class="k">瞬時（0.4 秒）</div><div class="mid">−10.4</div></div>
+            <div><div class="k">整合（全曲）</div><div class="mid" id="lu-i">−13.1</div></div>
+          </div>
+          <div><div class="k">目標</div>
+            <select class="field" id="lu-target" style="margin-top:4px;width:100%" aria-label="響度目標">
+              <option value="-14">−14 LUFS（串流平台常用）</option>
+              <option value="-16">−16 LUFS（Podcast 常用）</option>
+              <option value="-23">−23 LUFS（廣播 EBU R128）</option>
+            </select>
+            <div class="delta over" id="lu-delta" style="margin-top:6px">整合響度比目標大 0.9 LU</div>
+          </div>
+          <label class="chkrow"><input type="checkbox" checked> 開始播放時自動重設</label>
+          <button class="btn small" id="lu-reset" style="align-self:flex-start">重設整合響度與峰值</button>
+        </div>
+      </div>
+    </div>
+    <div>
+      <p class="lab-cap">頂列 DSP 表按下去（原本按了沒反應）</p>
+      <div class="menu dsp">
+        <div class="mh" style="padding:0 0 6px">音訊處理負載</div>
+        <div class="r"><span>平均</span><span class="bar"><i style="width:12%"></i></span><span class="num">12%</span></div>
+        <div class="r"><span>最高</span><span class="bar"><i style="width:31%"></i></span><span class="num">31%</span></div>
+        <div class="r" style="grid-template-columns:1fr auto"><span>聲音中斷（爆音）</span><span class="num" style="color:var(--tx-1)">0 次</span></div>
+        <hr style="border:0;border-top:1px solid var(--line-2);margin:6px 0">
+        <div style="color:var(--tx-label);font-size:11px;margin-bottom:8px">Scarlett 4i4 · 緩衝 128 · 延遲 5.3 ms</div>
+        <button class="btn small" style="width:100%">音訊設定…</button>
+      </div>
+      <p style="width:250px;color:var(--tx-2);font-size:12px">負載超過 80% 時頂列的橫條變橘色；發生中斷時變紅並停留到你按掉。狀態列的「0 次中斷」搬到這裡。</p>
+    </div>
+  </div>
+</section>
+
+<!-- =================================================================== -->
+<section data-module="media">
+  <h2>6. 媒體分頁與匯入（P1）</h2>
+  <p class="desc">每列多了波形縮圖；永遠相同的「取樣率」欄拿掉；每列一顆「移除」改成選取後在底部操作。可操作：點選一列、搜尋、切換「未使用」。</p>
+  <div class="row">
+    <div class="rz" style="height:520px">
+      <div class="ztabs">
+        <button class="ztab"><svg class="i"><use href="#i-spark"/></svg>計畫</button>
+        <button class="ztab on"><svg class="i"><use href="#i-folder"/></svg>媒體</button>
+        <button class="ztab"><svg class="i"><use href="#i-meter"/></svg>電平表</button>
+      </div>
+      <div class="mtool"><input id="md-q" placeholder="搜尋媒體" aria-label="搜尋媒體">
+        <div class="seg" style="height:26px" id="md-f"><button data-f="all" aria-pressed="true">全部 8</button><button data-f="unused" aria-pressed="false">未使用 1</button></div>
+        <button class="btn" style="height:26px">匯入音訊檔…</button></div>
+      <div class="mhead"><span>波形</span><span>名稱</span><span style="text-align:right">長度</span><span>聲道</span><span style="text-align:right">使用</span></div>
+      <div id="md-list" style="flex:1;overflow:auto"></div>
+      <div class="mfoot"><span class="who" id="md-who">選一個檔案</span><button class="btn small" id="md-ins" disabled>插入到游標位置<kbd>Enter</kbd></button><button class="btn small" id="md-ren" disabled>重新命名<kbd>F2</kbd></button><button class="btn small danger" id="md-del" disabled>移除</button></div>
+    </div>
+    <div style="width:300px;color:var(--tx-2);font-size:12px">
+      <p class="lab-cap">空白專案時</p>
+      <div class="rz" style="width:300px;height:170px;display:grid;place-items:center;border:1px dashed var(--line-2)"><div style="text-align:center;padding:16px"><b style="color:var(--tx-0);font-size:13px">把音訊檔拖進來</b><br>或按「匯入音訊檔…」。支援 WAV 與 FLAC。<br><span style="color:var(--tx-label);font-size:11px">匯入時會自動轉成專案的取樣率（48 kHz）。</span></div></div>
+      <p>把一列拖到音軌上放置（和現在一樣）。「移除」不能用的時候，按鈕旁直接寫原因：「2 個片段使用中」。</p>
+    </div>
+  </div>
+</section>
+
+<!-- =================================================================== -->
+<section data-module="feedback-a">
+  <h2>8A. 通知浮在專案區下緣（P1，建議）＋斷線橫幅＋狀態列</h2>
+  <p class="desc">實際寬度 1440 px。上：斷線橫幅有倒數、有「立即重試」，並說明專案沒有遺失（可操作）。中：通知改到專案區下緣置中，分四種語氣，錯誤不會自己消失，可以關。下：狀態列只留和做音樂有關的東西。</p>
+  <div class="win">
+    <div class="banner" id="bn"><span class="spin" id="bn-spin"></span><span><b id="bn-t">音訊引擎停止回應</b>　<span id="bn-s">正在重新啟動，<span class="num" id="bn-n">9</span> 秒後重試。專案停在已儲存的版本 42，不會遺失；這段時間畫面暫時不能操作。</span></span><span class="sp"></span><button class="btn small" id="bn-retry">立即重試</button><button class="btn small" id="bn-log">查看詳細資訊</button></div>
+    <div class="fakezone">
+      <span class="note2">（專案區。通知出現在它的下緣中央，不再蓋住右側的計畫與輸入框）</span>
+      <div class="toasts" id="toasts">
+        <div class="toast" style="--k:var(--toast-info)"><svg class="i ic"><use href="#i-spark"/></svg><span class="tx">mix-assistant 送來 2 份計畫<small>提升副歌、Backing vocals up</small></span><button class="btn small">查看</button><button class="x" aria-label="關閉通知"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="toast" style="--k:var(--toast-ok)"><svg class="i ic"><use href="#i-check"/></svg><span class="tx">已套用「提升副歌」的 4 項變更</span><button class="btn small">復原</button><button class="x" aria-label="關閉通知"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="toast" style="--k:var(--toast-warn)"><svg class="i ic"><use href="#i-warn"/></svg><span class="tx">試聽變更時不能分割片段<small>先停止試聽，或直接套用。</small></span><span></span><button class="x" aria-label="關閉通知"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="toast" style="--k:var(--toast-err)"><svg class="i ic"><use href="#i-warn"/></svg><span class="tx">無法匯入 demo-take.mp3<small>目前只支援 WAV 與 FLAC。　代碼 invalid_params</small></span><span></span><button class="x" aria-label="關閉通知"><svg class="i"><use href="#i-x"/></svg></button></div>
+      </div>
+    </div>
+    <div class="sbar">
+      <span class="seg2"><span class="dot" id="sb-dot"></span><b id="sb-eng">音訊引擎重新啟動中</b></span>
+      <span class="other">裝置：ASIO · Scarlett 4i4 · 48 kHz / 128 · 5.3 ms（另一位審查者的範圍）</span>
+      <span class="seg2 hear"><svg class="i"><use href="#i-phones"/></svg>試聽中：變更後（只在試聽時出現）</span>
+      <span class="sp"></span>
+      <span>已儲存 <b class="num">14:32</b></span>
+      <button title="版本、授權與原始碼">關於 SIANN</button>
+    </div>
+  </div>
+</section>
+
+<section data-module="feedback-b">
+  <h2>8B. 不要浮動通知：訊息寫在狀態列，另有紀錄（比較方案）</h2>
+  <p class="desc">畫面上完全沒有浮出來的東西：最新一則訊息出現在狀態列左側，幾秒後淡掉；按「訊息」可以翻最近的紀錄。優點是安靜、永遠不擋東西，和 Cubase 幾乎不跳通知的習慣一致。缺點：狀態列只有 24 px 高、字小，錯誤很容易沒看到；也放不下「查看」「復原」這種按鈕。建議採用 8A，但把這裡的「訊息紀錄」加進 8A（通知消失後還找得回來）。</p>
+  <div class="win" style="height:250px;display:flex;flex-direction:column">
+    <div style="flex:1;position:relative;background:repeating-linear-gradient(0deg,var(--bg-0) 0 52px,#0D0F13 52px 53px)"><span class="note2">（專案區）</span>
+      <div class="menu" style="left:300px;bottom:6px;width:430px">
+        <div class="mh">最近的訊息</div>
+        <button><svg class="i" style="color:var(--err)"><use href="#i-warn"/></svg>無法匯入 demo-take.mp3：目前只支援 WAV 與 FLAC<small>14:36</small></button>
+        <button><svg class="i" style="color:var(--warn)"><use href="#i-warn"/></svg>試聽變更時不能分割片段<small>14:35</small></button>
+        <button><svg class="i" style="color:var(--ok)"><use href="#i-check"/></svg>已套用「提升副歌」的 4 項變更<small>14:33</small></button>
+        <button><svg class="i" style="color:var(--ai)"><use href="#i-spark"/></svg>mix-assistant 送來 2 份計畫<small>14:31</small></button>
+      </div>
+    </div>
+    <div class="sbar"><span class="seg2"><span class="dot"></span><b>音訊引擎就緒</b></span><span class="other">裝置（另一位審查者的範圍）</span>
+      <span class="seg2" style="color:var(--err-2)"><svg class="i"><use href="#i-warn"/></svg>無法匯入 demo-take.mp3：目前只支援 WAV 與 FLAC</span><button style="background:var(--bg-4);color:var(--tx-1)">訊息 4</button>
+      <span class="sp"></span><span>已儲存 <b class="num">14:32</b></span><button>關於 SIANN</button></div>
+  </div>
+</section>
+
+<section data-module="dialogs">
+  <h2>小畫面：確認對話框、關於、語言、選項選單（P1，各只有一個合理做法）</h2>
+  <p class="desc">確認對話框的規則：標題就是問題；內文只寫「會連帶發生什麼」和「能不能復原」；按鈕寫動作本身（不寫「確定」）；危險動作的按鈕在右、紅字，Esc＝取消，Enter 不會觸發危險動作。「關於」把版本、授權、原始碼和診斷資料收在一起，狀態列只留一個入口。語言放在「關於／設定」和應用程式選單，不佔狀態列。</p>
+  <div class="row" style="flex-wrap:wrap;width:1240px">
+    <div><p class="lab-cap">移除匯流排（有人在用時才問）</p>
+      <div class="dlg"><h3>移除匯流排「Verb」？</h3><p>Vox Lead、Keys、Vox BG 送到它的傳送會一起移除。<br>Delay 現在輸出到它，之後會改輸出到主輸出。</p><p class="hint">可以用 Ctrl+Z 復原。</p><div class="da"><button class="btn">取消</button><button class="btn danger">移除匯流排</button></div></div></div>
+    <div><p class="lab-cap">移除媒體檔（沒有片段使用才能按）</p>
+      <div class="dlg"><h3>從專案移除「pad_swell.wav」？</h3><p>只會從這個專案的媒體清單拿掉，你電腦上原本的檔案不會被刪除。</p><p class="hint">可以用 Ctrl+Z 復原。</p><div class="da"><button class="btn">取消</button><button class="btn danger">移除</button></div></div></div>
+    <div><p class="lab-cap">第一次使用外掛</p>
+      <div class="dlg"><h3>允許載入「TAL-Chorus-LX」？</h3><p>SIANN 第一次使用一個外掛前會先問你。允許後，它會執行這個檔案裡的程式：</p><span class="code">C:/Program Files/Common Files/CLAP/TAL-Chorus-LX.clap</span><p class="hint">只需要允許一次。</p><div class="da"><button class="btn">取消</button><button class="btn primary">允許並插入</button></div></div></div>
+    <div><p class="lab-cap">匯入選項（選好檔案或拖進媒體分頁後）</p>
+      <div class="dlg"><h3>匯入 3 個音訊檔</h3><p style="color:var(--tx-1)">vox_double_take2.wav、gtr_L.wav、gtr_R.wav</p>
+        <label class="chkrow"><input type="radio" name="imp" checked> 只加入媒體清單</label>
+        <label class="chkrow"><input type="radio" name="imp"> 放到選取的音軌（Vox BG），從游標位置依序排</label>
+        <label class="chkrow"><input type="radio" name="imp"> 每個檔案各開一條新音軌，都從游標位置開始</label>
+        <p class="hint">取樣率和專案不同的檔案會自動轉成 48 kHz。支援 WAV、FLAC。</p>
+        <label class="chkrow" style="margin-top:8px"><input type="checkbox"> 記住我的選擇，下次不要再問</label>
+        <div class="da"><button class="btn">取消</button><button class="btn primary">匯入</button></div></div></div>
+    <div><p class="lab-cap">關於 SIANN（狀態列右側的入口）</p>
+      <div class="dlg" style="width:400px"><h3>SIANN</h3>
+        <div class="kv2"><span>版本</span><b class="num">0.1.0</b><span>音訊引擎</span><b class="num">siann-engine 0.1.0（308d846）</b><span>授權</span><b>AGPL-3.0-or-later</b><span>原始碼</span><b><a style="color:var(--mute);text-decoration:underline">取得這個版本的原始碼</a></b><span>介面語言</span><b><select class="field" aria-label="介面語言"><option>繁體中文</option><option>简体中文</option><option>English</option></select></b></div>
+        <details style="margin-top:10px;color:var(--tx-2);font-size:12px"><summary style="cursor:pointer">診斷資料（回報問題時用）</summary><div class="kv2" style="margin-top:6px"><span>專案識別碼</span><b class="num">ses_7f3a…c21</b><span>目前版本</span><b class="num">r75</b><span>音軌／片段</span><b class="num">8 / 17</b></div><button class="btn small" style="margin-top:8px">複製診斷資料</button></details>
+        <div class="da"><button class="btn">關閉</button></div></div></div>
+    <div><p class="lab-cap">語言也在應用程式選單</p>
+      <div class="menu" style="position:static;width:230px"><div class="mh">檢視 ▸ 語言</div><button><span class="chk"><svg class="i"><use href="#i-check"/></svg></span>繁體中文</button><button><span class="chk"></span>简体中文</button><button><span class="chk"></span>English</button><hr><div class="mh">立即生效，不用重新啟動。</div></div>
+      <p class="lab-cap" style="margin-top:14px">電平表選項（分頁標題列右側的齒輪）</p>
+      <div class="menu" style="position:static;width:230px"><div class="mh">峰值線停留</div><button><span class="chk"><svg class="i"><use href="#i-check"/></svg></span>2 秒</button><button><span class="chk"></span>直到我按重設</button><hr><button><span class="chk"><svg class="i"><use href="#i-check"/></svg></span>開始播放時重設響度</button><hr><div class="mh">響度目標</div><button><span class="chk"><svg class="i"><use href="#i-check"/></svg></span>−14 LUFS</button><button><span class="chk"></span>−16 LUFS</button><button><span class="chk"></span>−23 LUFS</button></div></div>
+    <div><p class="lab-cap">傳送格的選項（右鍵）</p>
+      <div class="menu" style="position:static;width:230px"><div class="mh">Vox Lead → Verb</div><button><span class="chk"><svg class="i"><use href="#i-check"/></svg></span>開啟<small>點圓點</small></button><hr><button><span class="chk"><svg class="i"><use href="#i-check"/></svg></span>推子後（跟著音量走）</button><button><span class="chk"></span>推子前（不受音量影響）</button><hr><button><span class="chk"></span>送出量設為 0 dB<small>Ctrl+點</small></button><button><span class="chk"></span>輸入送出量…<small>雙擊</small></button><hr><button style="color:var(--err-2)"><span class="chk"></span>移除傳送<small>Delete</small></button></div>
+      <p class="lab-cap" style="margin-top:14px">輸出選單（路由機架）</p>
+      <div class="menu" style="position:static;width:250px"><div class="mh">Verb 的輸出</div><button><span class="chk"><svg class="i"><use href="#i-check"/></svg></span>主輸出</button><button disabled><span class="chk"></span>Delay<small>會繞回自己</small></button></div></div>
+    <div><p class="lab-cap">機架開關（下方區分頁列右側）</p>
+      <div style="background:var(--bg-2);padding:8px 10px;border:1px solid var(--divider);display:flex;align-items:center;gap:6px"><span class="seglab">機架</span><div class="seg"><button aria-pressed="false">路由</button><button aria-pressed="true">插入效果</button><button aria-pressed="true">傳送</button></div></div>
+      <p style="width:250px;color:var(--tx-2);font-size:12px">是開關，不是分頁：點一下開或關，最多同時兩個（開第三個時最早開的收起）。有底色＝開著。現在的做法是三個灰字，沒開的看起來像不能按。</p></div>
+  </div>
+</section>
+
+
+<!-- =================================================================== -->
+<section data-module="window">
+  <h2>9. 整體視窗：分頁列、對比與用語（P1）</h2>
+  <p class="desc">分區和 Cubase 一樣，維持不動。只改三件事：右側區分頁列拿掉常駐的「主線／提案」開關、小字的對比、技術用語。</p>
+  <div class="row" style="margin-bottom:16px">
+    <div><p class="lab-cap">右側區分頁列：現在（開關常駐，佔 110 px）</p>
+      <div class="rz"><div class="ztabs" style="color:var(--tx-4)"><button class="ztab on"><svg class="i"><use href="#i-spark"/></svg>計畫</button><button class="ztab" style="color:var(--tx-3)">媒體</button><button class="ztab" style="color:var(--tx-3)">電平表</button><span style="flex:1"></span><svg class="i" style="align-self:center;color:var(--tx-3)"><use href="#i-phones"/></svg><div class="seg" style="align-self:center;margin-left:6px"><button aria-pressed="true" style="background:var(--tx-0);color:#000">主線</button><button aria-pressed="false">提案</button></div></div></div></div>
+    <div><p class="lab-cap">新設計：三個分頁，待審核數量在分頁上；試聽開關移進計畫卡</p>
+      <div class="rz"><div class="ztabs"><button class="ztab on"><svg class="i"><use href="#i-spark"/></svg>計畫<span class="cnt">2</span></button><button class="ztab"><svg class="i"><use href="#i-folder"/></svg>媒體</button><button class="ztab"><svg class="i"><use href="#i-meter"/></svg>電平表</button></div></div></div>
+  </div>
+  <p class="lab-cap">小字對比（底色 bg-1 #0F1115）。標準：一般文字至少 4.5 : 1。</p>
+  <div class="sw">
+    <div><span style="color:var(--tx-4);font-size:10.5px">聲相　-4.5　路由　先前</span><small>現在 tx-4 #474E5B · 2.3 : 1 · 10.5 px</small></div>
+    <div><span style="color:var(--tx-3);font-size:11px">名稱　長度　聲道　使用</span><small>現在 tx-3 #6C7483 · 4.0 : 1</small></div>
+    <div><span style="color:var(--tx-label);font-size:11px">聲相　−4.5　路由　紀錄</span><small>新 tx-label #8690A0 · 5.9 : 1 · 11 px</small></div>
+    <div><span style="color:var(--tx-4);font-size:11px">（停用的控制項）</span><small>tx-4 只留給停用狀態與裝飾</small></div>
+  </div>
+</section>
+
+<script>
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
+const svg=n=>`<svg class="i"><use href="#i-${n}"/></svg>`;
+// dB -> 推子位置（和 app 的刻度一致的分段線性近似）
+const PTS=[[6,1],[0,.75],[-6,.62],[-12,.5],[-24,.33],[-40,.17],[-60,.05],[-90,0]];
+function pos(db){for(let i=0;i<PTS.length-1;i++){const[a,pa]=PTS[i],[b,pb]=PTS[i+1];if(db<=a&&db>=b)return pb+(pa-pb)*(db-b)/(a-b)}return db>6?1:0}
+function dbAt(p){for(let i=0;i<PTS.length-1;i++){const[a,pa]=PTS[i],[b,pb]=PTS[i+1];if(p<=pa&&p>=pb)return b+(a-b)*(p-pb)/(pa-pb)}return p>1?6:-90}
+const fmt=db=>db<=-89?'−∞':(db>0?'+':db<0?'−':'')+Math.abs(db).toFixed(1);
+const fmtS=db=>db<=-89?'−∞':Math.abs(db)>=10?(db<0?'−':'+')+Math.round(Math.abs(db)):fmt(db);
+const SCALE=[[6,'+6'],[0,'0'],[-6,'−6'],[-12,'−12'],[-24,'−24'],[-40,'−40'],[-60,'−60']];
+
+function makeMixer(root,cfg){
+  const st=cfg;
+  function slotHtml(kind,ch){
+    if(kind==='routing')return `<div class="rack" style="height:22px"><button class="slot route" data-act="route"><span class="n">${ch.out||'主輸出'}</span></button></div>`;
+    const items=(kind==='inserts'?ch.ins:ch.snd)||[];
+    const N=st.slots||2;let h=`<div class="rack" style="height:${N*18+4}px">`;
+    if(kind==='sends'&&st.busRows){if(ch.type!=='track')return h+'</div>';st.ch.filter(c=>c.type==='bus').forEach(b=>{const it=items.find(x=>x.n===b.n);h+=it?`<button class="slot" data-act="brow" data-bus="${b.n}"><span class="fill" style="width:${pos(it.v)*100}%"></span><span class="pw"></span><span class="n">${b.n}</span><span class="v">${fmtS(it.v)}</span></button>`:`<button class="slot off" data-act="brow" data-bus="${b.n}" style="background:transparent"><span class="pw"></span><span class="n">${b.n}</span><span class="v" style="color:var(--tx-3)">−∞</span></button>`});return h+'</div>'}
+    items.slice(0,N).forEach(it=>{
+      if(kind==='inserts')h+=`<button class="slot${it.off?' off':''}" title="${it.n}"><span class="pw"></span><span class="n">${it.n}</span></button>`;
+      else h+=`<button class="slot" title="${it.n} · ${fmt(it.v)} dB · ${it.pre?'推子前':'推子後'}"><span class="fill" style="width:${pos(it.v)*100}%"></span><span class="pw"></span><span class="n">${it.n}</span><span class="v">${it.pre?'前':''}${fmtS(it.v)}</span></button>`;
+    });
+    if(!(kind==='sends'&&ch.type!=='track'))for(let i=items.length;i<N;i++)h+=`<button class="slot empty" data-act="${kind==='inserts'?'ins':'snd'}" aria-label="${kind==='inserts'?'新增插入效果到':'從'} ${ch.n} ${kind==='inserts'?'':'新增傳送'}">＋</button>`;
+    return h+'</div>';
+  }
+  function render(){
+    let h='';
+    st.ch.forEach((ch,i)=>{
+      const master=ch.type==='master', bus=ch.type==='bus';
+      if(master&&st.addBus)h+=`<button class="addbus" data-act="addbus" title="新增匯流排">${svg('plus')}<span>匯流排</span></button>`;
+      const firstBus=bus&&st.ch[i-1].type==='track';
+      h+=`<div class="strip${master?' master':''}${bus?' bus':''}${firstBus?' first-bus':''}${st.sel===i?' sel':''}" data-i="${i}" style="--c:${ch.c}" role="group" aria-label="${ch.n}">`;
+      ['routing','inserts','sends'].forEach(k=>{if(st.racks.includes(k))h+=master?(k==='routing'?`<div class="rack" style="height:${k==='routing'?22:(st.slots||2)*18+4}px"><div class="slot route" style="opacity:.6"><span class="n">輸出 1-2</span></div></div>`:`<div class="rack" style="height:${(st.slots||2)*18+4}px"></div>`):slotHtml(k,ch)});
+      h+=master?`<div class="lufs">LUFS-S <b>−12.2</b></div>`:`<div class="panrow"><span class="l">聲相</span><span class="knob" style="--a:${(ch.pan||0)*1.35}deg"></span>${ch.pan?(ch.pan<0?'L':'R')+Math.abs(ch.pan):'C'}</div>`;
+      h+=`<div class="btns">${master?'':`<button class="msr m${ch.m?' on':''}" data-act="m" aria-pressed="${!!ch.m}" aria-label="${ch.n} 靜音">M</button><button class="msr s${ch.s?' on':''}" data-act="s" aria-pressed="${!!ch.s}" aria-label="${ch.n} 獨奏">S</button><button class="msr e" aria-label="${ch.n} 通道設定">e</button>`}</div>`;
+      h+=`<div class="fad"><div class="scale">${SCALE.map(([d,l])=>`<span style="bottom:${pos(d)*100}%">${l}</span>`).join('')}</div><div class="ftrack" data-act="fader" role="slider" tabindex="0" aria-label="${ch.n} 音量" aria-valuetext="${fmt(ch.g)} dB"><div class="unity" style="bottom:75%"></div><div class="cap" style="bottom:${pos(ch.g)*100}%"></div></div><div class="meter"><div class="ch"><i style="--lv:${(ch.lv||0)*100}%"></i>${ch.lv?`<u style="bottom:${(ch.lv+.06)*100}%"></u>`:''}</div><div class="ch"><i style="--lv:${(ch.lv?ch.lv-.03:0)*100}%"></i>${ch.lv?`<u style="bottom:${(ch.lv+.04)*100}%"></u>`:''}</div></div></div>`;
+      h+=`<div class="readout"><span>${fmt(ch.g)} dB</span><button class="pk${ch.pk>0?' clip':''}" title="峰值，按一下重設">${ch.pk==null?'−∞':fmt(ch.pk)}</button></div>`;
+      h+=`<div class="btns">${ch.type==='track'?`<button class="msr r on">R</button><button class="msr">W</button><button class="msr rec${ch.rec?' on':''}"></button>`:`<button class="msr r on">R</button><button class="msr">W</button>`}</div>`;
+      h+=`<button class="nametag" data-act="sel">${ch.n}</button></div>`;
+    });
+    root.innerHTML=h;
+  }
+  root.addEventListener('click',e=>{
+    const strip=e.target.closest('.strip'), act=e.target.closest('[data-act]')?.dataset.act;
+    if(act==='addbus'){const n=st.ch.filter(c=>c.type==='bus').length+1;st.ch.splice(st.ch.length-1,0,{n:'匯流排 '+n,type:'bus',c:'var(--track-6)',g:0,pk:null});st.sel=st.ch.length-2;render();root.scrollLeft=1e4;return}
+    if(!strip)return;const i=+strip.dataset.i,ch=st.ch[i];
+    if(act==='m'){ch.m=!ch.m}else if(act==='s'){ch.s=!ch.s}
+    else if(act==='fader'){if(e.ctrlKey||e.metaKey)ch.g=0;else return}
+    else if(act==='brow'){const bn=e.target.closest('.slot').dataset.bus;ch.snd=ch.snd||[];const it=ch.snd.find(x=>x.n===bn);if(it)ch.snd=ch.snd.filter(x=>x!==it);else ch.snd.push({n:bn,v:-6});st.sel=i}
+    else if(act==='snd'||act==='ins'||act==='route'){cfg.onSlot?.(act,i,e.target.closest('.slot'));st.sel=i}
+    else if(ch.type!=='master')st.sel=i;
+    render();
+  });
+  root.addEventListener('pointerdown',e=>{
+    const ft=e.target.closest('.ftrack');if(!ft||e.ctrlKey||e.metaKey)return;
+    const ch=st.ch[+ft.closest('.strip').dataset.i],cap=$('.cap',ft),ro=$('.readout span',ft.closest('.strip'));
+    const r=ft.getBoundingClientRect(),y0=e.clientY,p0=pos(ch.g);ft.setPointerCapture(e.pointerId);
+    const mv=ev=>{const p=Math.max(0,Math.min(1,p0+(y0-ev.clientY)/r.height*(ev.shiftKey?.25:1)));ch.g=Math.round(dbAt(p)*10)/10;cap.style.bottom=p*100+'%';ro.textContent=fmt(ch.g)+' dB'};
+    const up=()=>{ft.removeEventListener('pointermove',mv);ft.removeEventListener('pointerup',up)};
+    ft.addEventListener('pointermove',mv);ft.addEventListener('pointerup',up);
+  });
+  root.addEventListener('keydown',e=>{const ft=e.target.closest?.('.ftrack');if(!ft)return;const ch=st.ch[+ft.closest('.strip').dataset.i];const d=e.key==='ArrowUp'?.5:e.key==='ArrowDown'?-.5:0;if(d){e.preventDefault();ch.g=Math.max(-90,Math.min(6,ch.g+d));render();$$('.ftrack',root)[st.ch.indexOf(ch)].focus()}});
+  if(cfg.rackSeg)$(cfg.rackSeg).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const r=b.dataset.r,on=st.racks.includes(r);
+    if(e.shiftKey||e.ctrlKey){st.racks=on?st.racks.filter(x=>x!==r):[...st.racks,r]}else{st.racks=on&&st.racks.length===1?[]:on?st.racks.filter(x=>x!==r):[...st.racks,r].slice(-2)}
+    $$('button',$(cfg.rackSeg)).forEach(x=>x.setAttribute('aria-pressed',st.racks.includes(x.dataset.r)));render()});
+  render();return{st,render};
+}
+const T=(n,c,g,o={})=>({n,c:`var(--track-${c})`,g,type:'track',...o});
+makeMixer($('#mx'),{sel:4,addBus:true,racks:['inserts','sends'],rackSeg:'#mx-racks',ch:[
+  T('Kick',7,0,{lv:.62,pk:-4.5}),T('Snare',5,-2.5,{lv:.55,pk:-7.3}),T('Bass',10,2.2,{lv:.6,pk:-10.9,ins:[{n:'LSP Compressor'}]}),
+  T('Keys',4,-8,{pan:-35,lv:.4,pk:-14,snd:[{n:'Verb',v:-12}]}),T('Vox Lead',8,1.5,{lv:.68,pk:-6.3,rec:1,ins:[{n:'SIANN Test Plugin'},{n:'LSP Para EQ',off:1}],snd:[{n:'Verb',v:-6},{n:'Delay',v:-12,pre:1}]}),
+  T('Vox BG',7,-9,{pan:40,lv:.35,pk:-21.4,snd:[{n:'Verb',v:-9}]}),T('FX',8,-12,{m:1,pk:null}),
+  {n:'Verb',type:'bus',c:'var(--track-3)',g:0,lv:.42,pk:-15.1},{n:'Delay',type:'bus',c:'var(--track-1)',g:-3,lv:.2,pk:-28},
+  {n:'主輸出',type:'master',c:'var(--track-11)',g:0,lv:.74,pk:.5}]});
+
+// 傳送
+const sd=makeMixer($('#sd'),{sel:1,addBus:true,racks:['routing','sends'],rackSeg:'#sd-racks',ch:[
+  T('Vox Lead',8,1.5,{lv:.68,pk:-6.3,snd:[{n:'Verb',v:-6},{n:'Delay',v:-12,pre:1}]}),T('Vox BG',7,-9,{pan:40,lv:.35,pk:-21.4}),
+  {n:'Verb',type:'bus',c:'var(--track-3)',g:0,lv:.42,pk:-15.1},{n:'Delay',type:'bus',c:'var(--track-1)',g:-3,lv:.2,pk:-28,out:'Verb'},
+  {n:'主輸出',type:'master',c:'var(--track-11)',g:0,lv:.74,pk:.5}],
+  onSlot:(act)=>{if(act==='snd')$('#sd-menu').style.display='block';}});
+$('#sd-menu').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const vb=sd.st.ch[1];vb.snd=vb.snd||[];
+  if(b.dataset.new){const n='匯流排 '+(sd.st.ch.filter(c=>c.type==='bus').length+1);sd.st.ch.splice(sd.st.ch.length-1,0,{n,type:'bus',c:'var(--track-6)',g:0,pk:null});vb.snd.push({n,v:-6})}
+  else vb.snd.push({n:b.dataset.bus,v:-6});
+  $('#sd-menu').style.display=vb.snd.length>=2?'none':'block';$('#rt-menu').style.display='none';sd.render()});
+$('#rt-menu').addEventListener('click',e=>{if(e.target.closest('button:not([disabled])'))$('#rt-menu').style.display='none'});
+
+// 插入效果
+const ins=makeMixer($('#ins'),{sel:0,racks:['inserts'],ch:[T('Bass',10,2.2,{lv:.6,pk:-10.9}),T('Vox Lead',8,1.5,{lv:.68,pk:-6.3,ins:[{n:'SIANN Test Plugin'}]}),{n:'主輸出',type:'master',c:'var(--track-11)',g:0,lv:.74,pk:.5}],
+  onSlot:(a)=>{if(a==='ins'){$('#pk').style.display='block';$('#pk-q').focus()}}});
+const PLUGS=[{n:'SIANN Test Plugin',f:'CLAP',recent:1},{n:'LSP Compressor Stereo',f:'CLAP',recent:1},{n:'Airwindows Consolidated',f:'CLAP'},{n:'Dragonfly Hall Reverb',f:'CLAP'},{n:'LSP Parametric Equalizer x16',f:'CLAP'},{n:'Surge XT Effects',f:'CLAP'},{n:'TAL-Chorus-LX',f:'CLAP',need:1},{n:'Vital Reverb',f:'CLAP',need:1}];
+let pkCur=0;
+function pkRender(){const q=$('#pk-q').value.trim().toLowerCase();const list=PLUGS.filter(p=>p.n.toLowerCase().includes(q));pkCur=Math.min(pkCur,Math.max(0,list.length-1));let h='',grp='';
+  list.forEach((p,i)=>{const g=q?'':p.recent?'最近使用':'全部外掛';if(g!==grp){grp=g;if(g)h+=`<div class="mh">${g}</div>`}
+    h+=`<button role="option" data-i="${i}" class="${i===pkCur?'cur':''}" aria-selected="${i===pkCur}">${p.n}${p.need?'<span class="need">第一次使用，需要你允許</span>':`<span class="fmt">${p.f}</span>`}</button>`});
+  $('#pk-list').innerHTML=h||'<div class="mh" style="padding:14px 10px">沒有符合「'+q+'」的外掛。請檢查拼字。</div>';return list}
+function pkChoose(){const p=pkRender()[pkCur];if(!p)return;if(p.need){$('#pk-list').innerHTML=`<div style="padding:12px 10px;font-size:12px;color:var(--tx-2)"><b style="color:var(--tx-0)">允許載入「${p.n}」？</b><br>SIANN 第一次使用一個外掛前，會先問你。允許後它會執行這個檔案的程式：<span class="code">C:/Program Files/Common Files/CLAP/${p.n.replace(/ /g,'')}.clap</span><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px"><button class="btn small" id="pk-no" style="width:auto">取消</button><button class="btn small primary" id="pk-yes" style="width:auto">允許並插入</button></div></div>`;$('#pk-no').onclick=()=>pkRender();$('#pk-yes').onclick=()=>{p.need=0;pkChoose()};return}
+  const b=ins.st.ch[0];b.ins=b.ins||[];if(b.ins.length<2)b.ins.push({n:p.n});ins.render();$('#pk .ph').innerHTML=`插入效果到 <b>Bass</b> · 第 ${Math.min(2,b.ins.length+1)} 格`;$('#pk-q').value='';pkRender()}
+$('#pk-q').addEventListener('input',()=>{pkCur=0;pkRender()});
+$('#pk').addEventListener('keydown',e=>{const n=pkRender().length;if(e.key==='ArrowDown'){pkCur=(pkCur+1)%n;e.preventDefault();pkRender()}else if(e.key==='ArrowUp'){pkCur=(pkCur-1+n)%n;e.preventDefault();pkRender()}else if(e.key==='Enter'){e.preventDefault();pkChoose()}else if(e.key==='Escape'){$('#pk').style.display='none'}});
+$('#pk-list').addEventListener('click',e=>{const b=e.target.closest('button[data-i]');if(b){pkCur=+b.dataset.i;pkChoose()}});
+pkRender();
+
+// 計畫
+const PLAN={title:'提升副歌',intent:'在副歌下方鋪一層 Pad，把和聲往前推，並讓 Riser 剛好落在第 9 小節的正拍。',steps:[
+  {t:'新增音軌 Pad',c:'var(--ai)',a:'立體聲'},{t:'Pad 放入 pad_swell.wav',c:'var(--ai)',a:'小節 9.1'},{t:'Vox BG 音量',c:'var(--track-7)',b:'−9.0',a:'−6.0 dB'},
+  {t:'Keys 聲相',c:'var(--track-4)',b:'L35',a:'L20'},{t:'FX 靜音',c:'var(--track-10)',b:'開',a:'關'},{t:'FX 的 Riser 位置',c:'var(--track-10)',b:'6.1',a:'7.1'}]};
+const ps={tick:PLAN.steps.map(()=>true),side:'A',state:'review',reason:false};
+function pRender(){
+  const n=ps.tick.filter(Boolean).length,tot=PLAN.steps.length,hearing=ps.side==='B';
+  $('#pz').classList.toggle('hearing',hearing);
+  let h='';
+  if(ps.state==='review'){
+    h+=`<div class="grp"><span>待你決定 · 2</span><span>第 1 份</span></div><div class="card"><div class="card-h"><div class="meta"><span class="badge${hearing?' live':''}">${hearing?'試聽中':'待你決定'}</span><span>mix-assistant · 1 分鐘前</span></div><h3>${PLAN.title}</h3><p>${PLAN.intent}</p></div>`;
+    h+=`<div class="steps-h"><span>變更 · 已選 ${n} / ${tot}</span>${hearing?'<span>試聽時不能改勾選</span>':`<a role="button" tabindex="0" data-act="all">${n===tot?'全部取消':'全選'}</a>`}</div>`;
+    PLAN.steps.forEach((s,i)=>{h+=`<div class="step${ps.tick[i]?'':' off'}" data-i="${i}"><button class="cb" role="checkbox" aria-checked="${ps.tick[i]}" aria-label="變更 ${i+1}：${s.t}" data-act="tick" ${hearing?'disabled':''}>${ps.tick[i]?svg('check'):''}</button><span class="stepn" ${ps.tick[i]?'':'style="background:var(--bg-5);color:var(--tx-2)"'}>${i+1}</span><span class="nm"><span class="tdot" style="--c:${s.c}"></span><span class="t">${s.t}</span></span><span class="val">${s.b?`<s>${s.b}</s>→`:''}<b>${s.a}</b></span><button class="go" title="在畫面上指出這項變更" aria-label="在畫面上指出變更 ${i+1}">${svg('target')}</button></div>`});
+    h+=`<div class="listen"><div class="lh">${svg('phones')}試聽<kbd>Shift+A</kbd></div><div class="ab" role="group" aria-label="試聽"><button data-act="A" aria-pressed="${!hearing}"><i>A</i>原本</button><button class="b" data-act="B" aria-pressed="${hearing}" ${n?'':'disabled'}><i>B</i>變更後</button></div><p class="note">${hearing?'你現在聽到的是<b>變更後</b>。專案本身還沒有被改動。<a data-act="A">停止試聽</a>':n?(n<tot?`按 B 只會聽到勾選的 ${n} 項。`:'按 B 邊播邊比較，專案不會被改動。'):'請至少勾選一項變更。'}</p></div>`;
+    h+=`<div class="reason${ps.reason?' open':''}"><label for="rsn">為什麼不要？（會傳給 mix-assistant，可以不填）</label><input id="rsn" placeholder="例如：副歌已經夠滿了"></div>`;
+    h+=ps.reason?`<div class="acts"><button class="btn" data-act="cancel">取消</button><button class="btn danger" data-act="doreject">送出拒絕<kbd>Enter</kbd></button></div>`
+      :`<div class="acts"><button class="btn danger" data-act="reject">拒絕…</button><button class="btn primary" data-act="apply" ${n?'':'disabled'}>${svg('check')}套用 ${n} / ${tot}<kbd>Ctrl+⏎</kbd></button></div>`;
+    h+=`</div><div class="hrow"><span class="tt">Backing vocals up</span><span class="badge">待你決定</span><span class="sub">1 項變更 · mix-assistant · 5 分鐘前</span></div>`;
+  }else{
+    const done=ps.state==='applied',n2=ps.applied;
+    h+=`<div class="grp"><span>待你決定 · 1</span></div><div class="hrow" style="border-color:var(--ai-line)"><span class="tt">Backing vocals up</span><span class="badge">待你決定</span><span class="sub">1 項變更 · mix-assistant · 5 分鐘前 · 按一下開始審核</span></div>`;
+    h+=`<div class="grp" style="margin-top:6px"><span>紀錄</span><span>1 份</span></div>`;
+    h+=ps.state==='rolled'?`<div class="hrow"><span class="tt">${PLAN.title}</span><span class="badge" style="background:var(--bg-4);color:var(--tx-2)">已還原</span><span class="sub">曾在版本 75 套用 · 專案已回到套用前</span><span class="sub"><button class="btn small" data-act="again">重新審核這份計畫</button></span></div>`
+      :done?`<div class="hrow"><span class="tt">${PLAN.title}</span><span class="badge ok">已套用${n2<PLAN.steps.length?` ${n2} / ${PLAN.steps.length}`:''}</span><span class="sub">版本 75 · 剛剛${n2<PLAN.steps.length?` · 沒套用的 ${PLAN.steps.length-n2} 項已退回給 mix-assistant`:''}</span><span class="sub"><button class="btn small" data-act="rollback">${svg('undo')}還原這份計畫</button></span></div>`
+      :`<div class="hrow"><span class="tt">${PLAN.title}</span><span class="badge err">已拒絕</span><span class="sub">${ps.note?`你的原因：「${ps.note}」已傳給 mix-assistant`:'沒有填原因'}</span></div>`;
+  }
+  $('#pscroll').innerHTML=h;$('#pcount').textContent=ps.state==='review'?2:1;
+  if(ps.reason)$('#rsn')?.focus();
+}
+$('#pscroll').addEventListener('click',e=>{const a=e.target.closest('[data-act]')?.dataset.act,row=e.target.closest('.step');
+  if(a==='tick'&&ps.side==='A'){ps.tick[+row.dataset.i]=!ps.tick[+row.dataset.i]}
+  else if(a==='all'){const all=ps.tick.every(Boolean);ps.tick=ps.tick.map(()=>!all)}
+  else if(a==='A'||a==='B'){ps.side=a}
+  else if(a==='apply'){ps.applied=ps.tick.filter(Boolean).length;ps.state='applied';ps.side='A'}
+  else if(a==='reject'){ps.reason=true}else if(a==='cancel'){ps.reason=false}
+  else if(a==='doreject'){ps.note=$('#rsn').value;ps.state='rejected';ps.side='A';ps.reason=false}
+  else if(a==='rollback'){ps.state='rolled'}else if(a==='again'){ps.state='review'}
+  else if(row){$$('.step',$('#pscroll')).forEach(r=>r.classList.toggle('hot',r===row));return}else return;
+  pRender()});
+$('#pscroll').addEventListener('keydown',e=>{if(e.target.id==='rsn'&&e.key==='Enter'){ps.note=e.target.value;ps.state='rejected';ps.reason=false;pRender()}if(e.target.id==='rsn'&&e.key==='Escape'){ps.reason=false;pRender()}});
+pRender();
+
+// 1B 放大的混音台
+makeMixer($('#mb'),{sel:4,addBus:true,slots:4,racks:['routing','inserts','sends'],rackSeg:'#mb-racks',ch:[
+  T('Kick',7,0,{lv:.62,pk:-4.5}),T('Snare',5,-2.5,{lv:.55,pk:-7.3}),T('Bass',10,2.2,{lv:.6,pk:-10.9,ins:[{n:'LSP Compressor'}]}),
+  T('Keys',4,-8,{pan:-35,lv:.4,pk:-14,snd:[{n:'Verb',v:-12}]}),T('Vox Lead',8,1.5,{lv:.68,pk:-6.3,rec:1,ins:[{n:'SIANN Test Plugin'},{n:'LSP Para EQ',off:1},{n:'Dragonfly Hall'}],snd:[{n:'Verb',v:-6},{n:'Delay',v:-12,pre:1}]}),
+  T('Vox BG',7,-9,{pan:40,lv:.35,pk:-21.4,snd:[{n:'Verb',v:-9}]}),T('FX',8,-12,{m:1,pk:null}),
+  {n:'Verb',type:'bus',c:'var(--track-3)',g:0,lv:.42,pk:-15.1},{n:'Delay',type:'bus',c:'var(--track-1)',g:-3,lv:.2,pk:-28,out:'Verb'},
+  {n:'主輸出',type:'master',c:'var(--track-11)',g:0,lv:.74,pk:.5}]});
+// 3B 固定列
+makeMixer($('#sb2'),{sel:1,busRows:true,racks:['sends'],ch:[
+  T('Vox Lead',8,1.5,{lv:.68,pk:-6.3,snd:[{n:'Verb',v:-6},{n:'Delay',v:-12}]}),T('Vox BG',7,-9,{pan:40,lv:.35,pk:-21.4,snd:[{n:'Verb',v:-9}]}),T('Keys',4,-8,{pan:-35,lv:.4,pk:-14}),
+  {n:'Verb',type:'bus',c:'var(--track-3)',g:0,lv:.42,pk:-15.1},{n:'Delay',type:'bus',c:'var(--track-1)',g:-3,lv:.2,pk:-28},
+  {n:'主輸出',type:'master',c:'var(--track-11)',g:0,lv:.74,pk:.5}]});
+// 7B 審核列
+const rb={i:1,keep:PLAN.steps.map(()=>true),side:'A'};
+function rbRender(){const s=PLAN.steps[rb.i],n=rb.keep.filter(Boolean).length,tot=PLAN.steps.length;
+  $('#rb').innerHTML=`<div style="display:flex;align-items:center;gap:10px;min-width:0"><button class="btn small" data-a="prev" aria-label="上一項">‹</button><span class="stepn">${rb.i+1}</span><div style="min-width:0"><div style="font-size:11px;color:var(--tx-label)">提升副歌 · 第 ${rb.i+1} / ${tot} 項</div><div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${s.t}　<span style="color:var(--tx-label);font-weight:500">${s.b?s.b+' → ':''}</span><span style="color:var(--ai-2)">${s.a}</span></div></div><button class="btn small" data-a="next" aria-label="下一項">›</button><label class="chkrow" style="margin-left:6px;white-space:nowrap"><input type="checkbox" data-a="keep" ${rb.keep[rb.i]?'checked':''}> 保留這項</label></div>
+  <div class="ab" style="height:32px"><button data-a="A" aria-pressed="${rb.side==='A'}"><i>A</i>原本</button><button class="b" data-a="B" aria-pressed="${rb.side==='B'}"><i>B</i>變更後</button></div>
+  <div style="display:flex;gap:8px"><button class="btn danger">拒絕…</button><button class="btn primary">${svg('check')}套用 ${n} / ${tot}</button></div>`;
+  $('#rb-gn').textContent=rb.i+1;$('#rb-gt').textContent=s.t;$('#rb-ghost').style.opacity=rb.keep[rb.i]?1:.35;
+  $('#rb-list').innerHTML=PLAN.steps.map((x,i)=>`<div class="step${rb.keep[i]?'':' off'}${i===rb.i?' hot':''}" style="min-height:28px;grid-template-columns:16px 1fr auto"><span class="stepn" ${rb.keep[i]?'':'style="background:var(--bg-5);color:var(--tx-2)"'}>${i+1}</span><span class="nm"><span class="t">${x.t}</span></span><span class="val"><b>${x.a}</b></span></div>`).join('')}
+$('#rb').addEventListener('click',e=>{const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;const n=PLAN.steps.length;
+  if(a==='prev')rb.i=(rb.i-1+n)%n;else if(a==='next')rb.i=(rb.i+1)%n;else if(a==='keep')rb.keep[rb.i]=!rb.keep[rb.i];else if(a==='A'||a==='B')rb.side=a;rbRender()});
+rbRender();
+
+// 電平表
+function lu(){const t=+$('#lu-target').value,i=parseFloat($('#lu-i').textContent.replace('−','-'));const d=i-t,el=$('#lu-delta');
+  $('#lu-t').style.left=((t+30)/30*100)+'%';
+  if(isNaN(i)){el.textContent='播放後開始量測';el.className='delta';return}
+  el.textContent=Math.abs(d)<=.5?'整合響度符合目標':`整合響度比目標${d>0?'大':'小'} ${Math.abs(d).toFixed(1)} LU`;el.className='delta '+(Math.abs(d)<=.5?'ok':d>0?'over':'')}
+$('#lu-target').addEventListener('change',lu);$('#lu-reset').addEventListener('click',()=>{$('#lu-i').textContent='—';lu()});lu();
+
+// 媒體
+const MEDIA=[['Bass DI','0:16.0','單',1],['Bass DI · chorus','0:16.0','單',1],['BGV stack','0:08.0','立',1],['Chorus A · take 3','0:16.0','單',1],['Kick 909','0:02.0','單',4],['pad_swell.wav','0:08.0','立',0],['Rhodes · verse','0:16.0','立',1],['Snare','0:02.0','單',3]];
+let mdSel=-1,mdF='all';
+function wf(seed){let d='',x=0;for(let i=0;i<32;i++){const a=2+Math.abs(Math.sin(seed*1.7+i*.9)*Math.cos(i*.31+seed))*8;d+=`M${x} ${10-a}V${10+a}`;x+=2}return `<svg class="wf" viewBox="0 0 64 20" preserveAspectRatio="none"><path d="${d}" stroke="#57C98A" stroke-width="1.2"/></svg>`}
+function mdRender(){const q=$('#md-q').value.toLowerCase();let h=`<div class="mrow"><span class="wf"></span><span class="mprog">vox_double_take2.wav<span class="bar"><i></i></span><span class="num">62%</span></span></div>`;
+  MEDIA.forEach((m,i)=>{if(!m[0].toLowerCase().includes(q)||(mdF==='unused'&&m[3]))return;h+=`<div class="mrow${i===mdSel?' sel':''}" data-i="${i}" tabindex="0" draggable="true">${wf(i+1)}<span class="nm">${m[0]}</span><span class="r num">${m[1]}</span><span class="chn" title="${m[2]==='單'?'單聲道':'立體聲'}">${m[2]}</span><span class="r num${m[3]?'':' unused'}">${m[3]||'未用'}</span></div>`});
+  $('#md-list').innerHTML=h;const m=MEDIA[mdSel];$('#md-who').textContent=m?(m[3]?`${m[0]} · ${m[3]} 個片段使用中，不能移除`:`${m[0]} · 沒有片段使用`):'選一個檔案';
+  $('#md-ins').disabled=$('#md-ren').disabled=!m;$('#md-del').disabled=!m||m[3]>0}
+$('#md-list').addEventListener('click',e=>{const r=e.target.closest('.mrow[data-i]');if(r){mdSel=+r.dataset.i;mdRender()}});
+$('#md-q').addEventListener('input',mdRender);
+$('#md-f').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;mdF=b.dataset.f;$$('button',$('#md-f')).forEach(x=>x.setAttribute('aria-pressed',x===b));mdRender()});
+mdSel=5;mdRender();
+
+// 斷線橫幅
+let bnN=9,bnTimer=null;
+function bnOk(){clearInterval(bnTimer);$('#bn').classList.add('ok');$('#bn-spin').style.display='none';$('#bn-t').textContent='已重新連線';$('#bn-s').textContent='專案回到已儲存的版本 42。AI 助手需要重新連線。';$('#bn-retry').textContent='關閉';$('#bn-log').style.display='none';$('#sb-eng').textContent='音訊引擎就緒';$('#sb-dot').style.background='var(--ok)'}
+$('#sb-dot').style.background='var(--warn)';
+$('#bn-retry').addEventListener('click',()=>{if($('#bn').classList.contains('ok'))$('#bn').style.display='none';else bnOk()});
+if(!location.hash.includes('static'))bnTimer=setInterval(()=>{bnN--;$('#bn-n').textContent=Math.max(bnN,0);if(bnN<=0)bnOk()},1000);
+$('#toasts').addEventListener('click',e=>{const x=e.target.closest('.x');if(x)x.closest('.toast').remove()});
+</script>
+</body>
+</html>
