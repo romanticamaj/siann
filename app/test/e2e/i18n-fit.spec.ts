@@ -99,6 +99,8 @@ async function layOut(size: { width: number; height: number }, zones: readonly S
     if ((await element.getAttribute('data-visible')) !== 'true') await page.getByTestId(zone === 'right' ? 'plans-button' : `zone-button-${zone}`).click();
     await expect(element).toHaveAttribute('data-visible', 'true');
   }
+  // A zone slides to its width (--panel-motion): nothing is measured on the way.
+  await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === 'running').length)).toBe(0);
 }
 
 // Labelled controls whose content is wider than their box.
