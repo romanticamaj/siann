@@ -392,19 +392,29 @@ test('(7) without the lanes no control is in the DOM and the neighbours keep the
   await start();
   await page.getByTestId(`track-header-${TRK}`).click();
   const boxes = async () => {
-    const out: Record<string, unknown> = {};
+    const out: Record<string, readonly [number, number]> = {};
     for (const id of [`track-record-${TRK}`, `pan-${TRK}`, 'tool-play', 'tool-mute', 'inspector-edit']) {
       const el = page.locator(`[data-testid="${id}"], [data-part="${id}"]`).first();
       const box = (await el.boundingBox())!;
-      out[id] = [Math.round(box.x), Math.round(box.y)];
+      out[id] = [box.x, box.y];
     }
     for (const id of [TRK, `bus-${BUS}`, 'master']) {
       const box = (await page.getByTestId(`mixer-strip-${id}`).locator('.nametag').boundingBox())!;
-      out[id] = [Math.round(box.x), Math.round(box.y)];
+      out[id] = [box.x, box.y];
     }
-    const notes = (await page.locator('[data-part="inspector-notepad"]').boundingBox())!;
-    out.notepad = [Math.round(notes.x), Math.round(notes.y)];
+    for (const id of ['inspector-agent-changes', 'inspector-notepad']) {
+      const box = (await page.locator(`[data-part="${id}"]`).boundingBox())!;
+      out[id] = [box.x, box.y];
+    }
     return out;
+  };
+  // Unrounded: the Inspector's sections start at fractions of a pixel, so two
+  // rounded boxes can differ by 1 over a shift nobody can see.
+  const sameBoxes = (now: Awaited<ReturnType<typeof boxes>>, playMayMove = 0.5) => {
+    for (const [id, box] of Object.entries(full)) {
+      const shift = Math.max(Math.abs(now[id]![0] - box[0]), Math.abs(now[id]![1] - box[1]));
+      expect(shift, `${id}: ${box.join(', ')} -> ${now[id]!.join(', ')}`).toBeLessThan(id === 'tool-play' ? playMayMove : 0.5);
+    }
   };
   const full = await boxes();
   const caps = (await engine!.call('engine.capabilities')) as { commands: string[]; methods: string[]; features: Record<string, unknown> };
@@ -427,7 +437,7 @@ test('(7) without the lanes no control is in the DOM and the neighbours keep the
   await page.getByTestId('inspector-automation-toggle').click();
   await expect(page.getByTestId('automation-mode')).toHaveCount(0);
   await page.getByTestId('inspector-automation-toggle').click();
-  expect(await boxes()).toEqual(full);
+  sameBoxes(await boxes());
 
   await reduced('without-lanes', noLanes);
   await expect(page.getByTestId('tool-play')).toBeVisible();
@@ -435,10 +445,6 @@ test('(7) without the lanes no control is in the DOM and the neighbours keep the
   await expect(page.locator(W)).toHaveCount(0);
   await expect(page.locator('[data-part="inspector-automation"], [data-part="tool-8"], [data-testid^="track-lanes-"], [data-testid^="lane-head-"]')).toHaveCount(0);
   expect(await hook<unknown[]>('laneRows')).toEqual([]);
-  const now = await boxes();
-  for (const [id, box] of Object.entries(full)) {
-    // Play's box may move within the tool box's difference, as tools.spec.ts allows tool 7's.
-    if (id === 'tool-play') expect(Math.abs((now[id] as number[])[0]! - (box as number[])[0]!)).toBeLessThanOrEqual(4);
-    else expect(now[id], id).toEqual(box);
-  }
+  // Play's box may move within the tool box's difference, as tools.spec.ts allows tool 7's.
+  sameBoxes(await boxes(), 4.01);
 });
