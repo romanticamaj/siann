@@ -245,9 +245,9 @@ None of these blocks M5b; each has no owner yet unless it names one.
    only in the results of `plugin.open_editor` and `plugin.close_editor`. A slot's
    `e` follows the last result. An `editor.changed` event, or `editorOpen` in
    `engine.status` `plugins[]`, would let it follow the window.
-2. The gesture protocol takes only `gain` on `bus:<id>`, so a bus's pan is one
-   `bus.set_pan` when the drag ends and does not sound while dragged. A pan gesture
-   target on a bus would make it behave as a track's.
+2. Closed. `m6a-write-passes` added the `pan` gesture target on `bus:<id>` and
+   `m6a-ui-automation` uses it where `features.automationWritePasses` is listed: a
+   bus's pan sounds while it is dragged, as a track's.
 3. "Narrow" and the menu beside the rack switches of the mockup (`mixer-racks`)
    are not rendered: the strip width of UI redesign 2.3 is stored in
    `siann.layout.v1` but no narrow strip layout exists, and the menu has no
@@ -314,6 +314,19 @@ None of these blocks M5b; each has no owner yet unless it names one.
 4. Mute as a lane target (a stepped lane), which Cubase automates.
 5. Keeping the arm state in the session file, if users ask for W to survive a
    reopen; it stays out of the document either way.
+
+## After m6a-ui-automation (decided by Fable, delegated by the maintainer)
+
+1. A fader, a knob or a send's level does not move with a reading lane: it shows the
+   static value, or the pass's while a write pass is open on it.
+2. Automation lanes of buses and of the master have no row in the event display,
+   because they have no track header. R and W are on their strips.
+3. A plan's lane steps (`automation.add_lane`, `automation.set_points`,
+   `automation.set_read`, `automation.write_pass`) get no ghost: they are read on the
+   plan card.
+4. A lane on a send or a plugin slot is shown and edited once it exists, but the UI has
+   no way to create one (a parameter list per slot is the generic plugin parameter
+   work, UI redesign 3.5).
 
 ## Where tests run
 
