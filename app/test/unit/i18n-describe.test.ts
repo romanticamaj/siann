@@ -413,6 +413,11 @@ const CODES = [
   'routing_cycle',
   // A typed tempo the tempo map refuses (m5b-ui-keymap; session.set_tempo).
   'invalid_tempo',
+  // A lane's edit and an armed target (m6a-ui-automation; protocol-automation-v0.md).
+  'invalid_lane_points',
+  'lane_target_taken',
+  'too_many_armed',
+  'too_many_points',
 ];
 
 test('engine error codes: catalog text in Chinese, the engine\'s own message in English', () => {

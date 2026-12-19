@@ -65,6 +65,7 @@ import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalSt
 import { localeStore, translator, useLocale, type MessageKey } from '../i18n/t';
 import type { CommandId, CommandRegistry } from '../keys/commands';
 import type { CapabilitySelector } from '../model/capabilities';
+import { automationGates } from '../model/automation';
 import { loopClickGates, type LoopClickController } from '../model/loop-click';
 import type { PeaksCache } from '../model/peaks-cache';
 import type { Snapshot } from '../model/read-model';
@@ -161,6 +162,7 @@ export type EditCommand = Extract<
   | 'tool.range'
   | 'tool.zoom'
   | 'tool.mute'
+  | 'tool.draw'
   | 'tool.play'
   | 'tool.previous'
   | 'tool.next'
@@ -244,6 +246,8 @@ export function editGates(can: CapabilitySelector): Record<EditCommand, boolean>
     'tool.range': range,
     'tool.zoom': true,
     'tool.mute': mute,
+    // m6a-ui-automation: the lanes and the two commands a drawn point ends in.
+    'tool.draw': automationGates(can).draw,
     'tool.play': play,
     'tool.previous': true,
     'tool.next': true,
@@ -278,7 +282,7 @@ const STRUCTURAL_EDITS: ReadonlySet<EditCommand> = new Set<EditCommand>([
 ]);
 
 // The tools whose toolbar button the edit guard disables (Toolbar.tsx).
-const GUARDED_TOOLS: ReadonlySet<Tool> = new Set<Tool>(['split', 'glue', 'erase', 'mute']);
+const GUARDED_TOOLS: ReadonlySet<Tool> = new Set<Tool>(['split', 'glue', 'erase', 'mute', 'draw']);
 // Each tool's gate.
 const TOOL_GATES: Readonly<Record<Tool, EditCommand>> = {
   select: 'tool.select',
@@ -288,6 +292,7 @@ const TOOL_GATES: Readonly<Record<Tool, EditCommand>> = {
   erase: 'tool.erase',
   zoom: 'tool.zoom',
   mute: 'tool.mute',
+  draw: 'tool.draw',
   play: 'tool.play',
 };
 
@@ -511,6 +516,19 @@ export function Timeline({
           });
         },
       },
+      // m6a-ui-automation: the open lanes of this session, while the engine lists them.
+      automationLanes: {
+        open: () => (sessionId !== null && automationGates(canRef.current).lanes ? layout.getSnapshot().layout.automationLanes[sessionId] : undefined) ?? NO_IDS,
+        subscribe: (listener) => {
+          const lanes = () => layout.getSnapshot().layout.automationLanes;
+          let last = lanes();
+          return layout.subscribe(() => {
+            if (lanes() === last) return;
+            last = lanes();
+            listener();
+          });
+        },
+      },
       tooltip: tooltipRef.current,
       platform,
       locate: (frame) => (canRef.current.has('transport.locate') ? client.request('transport.locate', { frames: frame.toString() }) : undefined),
@@ -569,12 +587,13 @@ export function Timeline({
     timeline?.setSnap(snap);
   }, [timeline, snap]);
 
-  // The band and the marker track follow the capabilities; P and Alt+P take this canvas's selection.
+  // The band, the marker track and the automation lanes follow the capabilities; P and Alt+P take this canvas's selection.
   const bandGate = loopClickGates(can).locators;
   const markerGate = markersEnabled(can);
+  const lanesGate = automationGates(can).lanes;
   useEffect(() => {
     timeline?.invalidate();
-  }, [timeline, bandGate, markerGate]);
+  }, [timeline, bandGate, markerGate, lanesGate]);
   // The marker keys (m5b-ui-markers; window commands, as the locator keys):
   // Insert adds a position marker at the cursor (held while a proposal is
   // heard, the edit guard), Shift+3..9 and Num 3..9 go to position markers 3
@@ -696,6 +715,7 @@ export function Timeline({
     edit('tool.range', () => timeline.setTool('range'));
     edit('tool.zoom', () => timeline.setTool('zoom'));
     edit('tool.mute', () => timeline.setTool('mute'));
+    edit('tool.draw', () => timeline.setTool('draw'));
     edit('tool.play', () => (playReadyRef.current ? timeline.setTool('play') : false));
     // F10 is always taken, so the platform's menu bar does not open on it.
     edit('tool.previous', () => timeline.setTool(previousTool(timeline.getState().tool, usable)));
@@ -846,6 +866,7 @@ export function Timeline({
           erase: gates['tool.erase'],
           zoom: gates['tool.zoom'],
           mute: gates['tool.mute'],
+          draw: gates['tool.draw'],
           play: gates['tool.play'],
           snap: gates['edit.snapToggle'],
           autoScroll: can.has('transport.play'),
@@ -885,6 +906,7 @@ export function Timeline({
           selectedTrackId={selectedTrackId}
           selectedTrackIds={trackIds}
           onSelectTrack={selectTrack}
+          engineStatus={engineStatus}
         />
         <TrackListDivider layout={layout} />
         {/* The mockup's event display (mockup.html line 287): .lanes with the

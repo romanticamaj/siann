@@ -12,9 +12,9 @@
 
 import assert from 'node:assert/strict';
 
-import type { ClipEntity, ClipFade } from '../../../src/renderer/model/document';
+import type { AutomationLaneEntity, ClipEntity, ClipFade } from '../../../src/renderer/model/document';
 import type { Snapshot } from '../../../src/renderer/model/read-model';
-import { snapshotOf } from './timeline';
+import { snapshotOf, withLanes } from './timeline';
 
 type Command = Readonly<Record<string, unknown>>;
 
@@ -106,4 +106,61 @@ export function applyClipCommands(snapshot: Snapshot, commands: readonly Command
 export function applied(snapshot: Snapshot, commands: readonly Command[], revision = 'r8'): Snapshot {
   const clips = [...applyClipCommands(snapshot, commands).values()];
   return snapshotOf(snapshot.trackOrder, snapshot.tracks, snapshot.media, clips, revision);
+}
+
+// Applies a command list's automation lane commands (protocol-engine-v0.md,
+// "Automation lanes"; m6a-ui-automation) with the engine's refusals as
+// assertions: a used id, a taken target, an unknown lane, points that are not
+// strictly increasing integers in 0..2^42, a value out of the target's range.
+// read is omitted while true.
+const LANE_MAX = 1n << 42n;
+
+function checkPoints(target: { readonly ref: string; readonly param: string }, value: unknown): AutomationLaneEntity['points'] {
+  assert.ok(Array.isArray(value), 'points is a list');
+  let before = -1n;
+  for (const point of value as Array<{ position: unknown; value: unknown }>) {
+    assert.deepEqual(Object.keys(point).sort(), ['position', 'value'], 'a point has position and value only');
+    assert.match(String(point.position), /^(0|[1-9][0-9]*)$/);
+    assert.equal(typeof point.position, 'string');
+    const at = BigInt(point.position as string);
+    assert.ok(at > before && at <= LANE_MAX, `invalid_lane_points: ${at} after ${before}`);
+    before = at;
+    assert.ok(Number.isInteger(point.value), `an integer value: ${String(point.value)}`);
+    const v = point.value as number;
+    if (target.ref.startsWith('plugin_slot:')) assert.ok(v >= 0 && v <= 1_000_000, `invalid_lane_points: ${v}`);
+    else if (target.param === 'pan') assert.ok(v >= -10_000 && v <= 10_000, `invalid_lane_points: ${v}`);
+    else assert.ok(v === -2147483648 || (v >= -144_000 && v <= 24_000), `invalid_lane_points: ${v}`);
+  }
+  return value as AutomationLaneEntity['points'];
+}
+
+export function appliedLanes(snapshot: Snapshot, commands: readonly Command[]): Snapshot {
+  const lanes = new Map<string, AutomationLaneEntity>(snapshot.automationLanes.map((l) => [l.id, l]));
+  for (const command of commands) {
+    const id = String(command.laneId);
+    const current = lanes.get(id);
+    switch (command.op) {
+      case 'automation.add_lane': {
+        assert.ok(!current, `already_exists: ${id}`);
+        const target = command.target as AutomationLaneEntity['target'];
+        assert.ok(![...lanes.values()].some((l) => l.target.ref === target.ref && l.target.param === target.param), 'lane_target_taken');
+        lanes.set(id, { schema: 'siann.entity.automation_lane.v1', id, target, ...(command.read === false ? { read: false as const } : {}), points: checkPoints(target, command.points ?? []) });
+        break;
+      }
+      case 'automation.set_points':
+        assert.ok(current, `not_found: ${id}`);
+        lanes.set(id, { ...current, points: checkPoints(current.target, command.points) });
+        break;
+      case 'automation.set_read': {
+        assert.ok(current, `not_found: ${id}`);
+        assert.equal(typeof command.read, 'boolean');
+        const { read: _read, ...rest } = current;
+        lanes.set(id, command.read === true ? rest : { ...rest, read: false });
+        break;
+      }
+      default:
+        assert.fail(`not a lane command: ${String(command.op)}`);
+    }
+  }
+  return withLanes(snapshot, [...lanes.values()]);
 }

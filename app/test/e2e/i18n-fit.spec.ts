@@ -99,6 +99,8 @@ async function layOut(size: { width: number; height: number }, zones: readonly S
     if ((await element.getAttribute('data-visible')) !== 'true') await page.getByTestId(zone === 'right' ? 'plans-button' : `zone-button-${zone}`).click();
     await expect(element).toHaveAttribute('data-visible', 'true');
   }
+  // A zone slides to its width (--panel-motion): nothing is measured on the way.
+  await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === 'running').length)).toBe(0);
 }
 
 // Labelled controls whose content is wider than their box.
@@ -1132,6 +1134,38 @@ test('the pending takes dialog fits in every locale at either window size', asyn
         return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5;
       });
       if (!inside) failures.push(`${locale} ${size.width}x${size.height}: the pending takes dialog leaves the window`);
+    }
+  }
+  expect(failures).toEqual([]);
+});
+
+// m6a-ui-automation: R and W, the lane headers with their arrow, the Automation
+// section open (its head's Read or Off, the mode and Trim) and the Draw tool in
+// the four locales at both sizes.
+test('R and W, the lane headers, the Automation section and the Draw tool fit in every locale at either window size', async () => {
+  test.setTimeout(150_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-automation-'));
+  const sessionDir = seedBundle(scratch, [{ id: 'trk_vox', name: 'Vox Lead' }, { id: 'trk_keys', name: 'Keys' }]);
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'] });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const engine = await engineClient(page);
+  await engine.call('command.execute', { commands: [{ op: 'automation.add_lane', laneId: 'lane_vox', target: { ref: 'track:trk_vox', param: 'gain' }, points: [{ position: '0', value: -3000 }] }] });
+  engine.close();
+  await page.getByTestId('track-header-trk_vox').locator('.name').click();
+  await page.getByTestId('track-lanes-trk_vox').click();
+  await page.getByTestId('inspector-automation-toggle').click();
+  await expect(page.getByTestId('automation-mode')).toBeVisible();
+  await expect(page.locator('.lane-head')).toHaveCount(2);
+  const AUTOMATION = '.msr, .lane-head, [data-part=inspector-automation] .sec-h, [data-part=inspector-automation] .pick, [data-part=inspector-automation] [role=switch], [data-part=tool-8]';
+  const failures: string[] = [];
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    for (const size of SIZES) {
+      await layOut(size, size.width < 1100 ? ['left', 'lower'] : []);
+      for (const entry of await overflowing(AUTOMATION)) failures.push(`${locale} ${size.width}x${size.height} (automation): ${entry}`);
+      for (const entry of await wrapped('.lane-head, [data-part=inspector-automation] .irow > span, [data-part=inspector-automation] .pick')) failures.push(`${locale} ${size.width}x${size.height} (automation): ${entry}`);
     }
   }
   expect(failures).toEqual([]);

@@ -31,7 +31,7 @@ import { installLocaleStore, localeStore } from '../../src/renderer/i18n/t';
 import { milliDbToPosition } from '../../src/renderer/mixer/taper';
 import { toPosition } from '../../src/renderer/mixer/value-gesture';
 import { capabilitySelector, type Capabilities } from '../../src/renderer/model/capabilities';
-import type { BusEntity, ClipEntity, PluginSlotEntity, SendEntity, TrackEntity } from '../../src/renderer/model/document';
+import type { AutomationLaneEntity, BusEntity, ClipEntity, PluginSlotEntity, SendEntity, TrackEntity } from '../../src/renderer/model/document';
 import { bus, send } from './support/buses';
 import type { GestureController } from '../../src/renderer/model/gesture-controller';
 import type { SessionClient } from '../../src/renderer/model/session-client';
@@ -43,6 +43,9 @@ import type { PluginActions } from '../../src/renderer/model/plugin-actions';
 import { Inspector } from '../../src/renderer/shell/Inspector';
 import { currentPlatform, formatChord } from '../../src/renderer/keys/chord-label';
 import { RecordContext } from '../../src/renderer/shell/record-context';
+import { AutomationContext } from '../../src/renderer/shell/automation-context';
+import type { ArmedTarget } from '../../src/renderer/model/automation';
+import { automationHost, withoutAutomation } from './support/automation-host';
 import { recordHost } from './support/record-host';
 import { translator } from '../../src/renderer/i18n/t';
 import { PlanStore } from '../../src/renderer/model/plan-store';
@@ -52,7 +55,7 @@ import type { Ghost } from '../../src/renderer/plans/ghosts';
 import { planNameParts } from '../../src/renderer/plans/plan-name';
 import { BAR, hashOf, mockupPlans, PENDING, RISER, T } from './support/mockup-plan';
 import { byAttr, byClass, classes, elements, find, findAll, loadMockup, parse, sig, styleOf, text, type Element } from './support/mockup';
-import { clip, snapshotOf, track } from './support/timeline';
+import { clip, lane, snapshotOf, track, withLanes } from './support/timeline';
 
 const FIXTURES = path.resolve(__dirname, '..', '..', '..', 'test', 'unit', 'fixtures');
 const FULL = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'capabilities-full.json'), 'utf8')) as Capabilities;
@@ -68,8 +71,8 @@ const pending = (id: string) => {
   return MANIFEST.gates[rule.gate] === 'pending';
 };
 
-function fakeClient(tracks: TrackEntity[], clips: readonly ClipEntity[] = [], slots: readonly PluginSlotEntity[] = [], buses: readonly BusEntity[] = [], sends: readonly SendEntity[] = []) {
-  const base = snapshotOf(tracks.map((t) => t.id), tracks, [], clips);
+function fakeClient(tracks: TrackEntity[], clips: readonly ClipEntity[] = [], slots: readonly PluginSlotEntity[] = [], buses: readonly BusEntity[] = [], sends: readonly SendEntity[] = [], lanes: readonly AutomationLaneEntity[] = []) {
+  const base = withLanes(snapshotOf(tracks.map((t) => t.id), tracks, [], clips), lanes);
   // m5b-ui-sends-buses: the buses (root.busOrder in their order) and the sends.
   const root = { ...base.root!, ...(buses.length > 0 ? { busOrder: buses.map((b) => b.id) } : {}) };
   const rows = [...buses.map((b) => [`bus:${b.id}`, b] as const), ...sends.map((s) => [`send:${s.id}`, s] as const)];
@@ -86,15 +89,17 @@ function fakeClient(tracks: TrackEntity[], clips: readonly ClipEntity[] = [], sl
 const gestures = {} as unknown as GestureController;
 
 // The Inspector's rows, as the zone body holds them (a #root of its children).
-function render(tracks: TrackEntity[], options: { trackId?: string | null; caps?: Capabilities | null; locale?: Locale; slots?: readonly PluginSlotEntity[]; ghosts?: readonly Ghost[]; buses?: readonly BusEntity[]; sends?: readonly SendEntity[]; channel?: boolean } = {}): Element {
+function render(tracks: TrackEntity[], options: { trackId?: string | null; caps?: Capabilities | null; locale?: Locale; slots?: readonly PluginSlotEntity[]; ghosts?: readonly Ghost[]; buses?: readonly BusEntity[]; sends?: readonly SendEntity[]; channel?: boolean; lanes?: readonly AutomationLaneEntity[]; armed?: readonly ArmedTarget[]; automationOpen?: boolean } = {}): Element {
   const trackId = options.trackId === undefined ? (tracks[0]?.id ?? null) : options.trackId;
   const caps = options.caps === undefined ? FULL : options.caps;
-  const client = fakeClient(tracks, [], options.slots ?? [], options.buses ?? [], options.sends ?? []);
+  const client = fakeClient(tracks, [], options.slots ?? [], options.buses ?? [], options.sends ?? [], options.lanes ?? []);
   const node: ReactNode = (
     <CapabilitiesContext.Provider value={caps}>
       <RecordContext.Provider value={recordHost(client.model.getSnapshot(), caps)}>
         <GhostContext.Provider value={{ ghosts: options.ghosts ?? [], outline: null, pin: () => undefined }}>
-          <Inspector client={client} gestures={gestures} trackId={trackId} channelVisible={options.channel ?? false} onEditChannel={() => undefined} />
+          <AutomationContext.Provider value={automationHost(client.model.getSnapshot(), caps, options.armed)}>
+            <Inspector client={client} gestures={gestures} trackId={trackId} channelVisible={options.channel ?? false} onEditChannel={() => undefined} automationOpen={options.automationOpen} />
+          </AutomationContext.Provider>
         </GhostContext.Provider>
       </RecordContext.Provider>
     </CapabilitiesContext.Provider>
@@ -174,7 +179,7 @@ test('the track block: the swatch in the track colour, the name, mono or stereo,
   assert.equal(text(find(find(render([{ ...vox(), channels: 2 }]), byClass('i-name')), (el) => el.tag === 'small')), 'Stereo');
 });
 
-test('the buttons: M and S as .msr.m and .msr.s with .on from the track, record and monitor (m5b-ui-recording), the boxes of read and write, then e', () => {
+test('the buttons: M and S as .msr.m and .msr.s with .on from the track, record and monitor (m5b-ui-recording), read and write (m6a-ui-automation), then e', () => {
   for (const [mute, solo] of [[false, false], [true, false], [false, true]] as const) {
     const btns = find(render([{ ...vox(), mute, solo }]), byClass('i-btns'));
     const mBtns = find(mockupZone(), byClass('i-btns'));
@@ -192,10 +197,9 @@ test('the buttons: M and S as .msr.m and .msr.s with .on from the track, record 
     assert.equal(record!.attrs['data-part'], 'inspector-record');
     assert.equal(monitor!.attrs['data-part'], 'inspector-monitor');
     assert.equal(rest.length, 3);
-    for (const box of rest.slice(0, 2)) {
-      assertEmptyBox(box, 'a pending button');
-      assert.ok(!classes(box).includes('msr'), 'a box is not drawn as a button');
-    }
+    // R and W (m6a-ui-automation): the mockup's span.msr.rd and span.msr; no lane and nothing armed here.
+    const mRest = elements(mBtns).slice(4, 6);
+    assert.deepEqual(rest.slice(0, 2).map((el) => [el.tag, el.attrs['data-part'], classes(el).sort(), text(el)]), mRest.map((el) => ['button', el.attrs['data-part'], classes(el).filter((c) => c !== 'on').sort(), text(el)]));
     // m5b-ui-editor-channel: the mockup's span.msr.e, last in the row.
     const e = rest[2]!;
     const mE = elements(mBtns).at(-1)!;
@@ -275,8 +279,8 @@ test('the pan row: the label, .hs with its thumb only, the value as C, L35, R100
   }
 });
 
-test('the one pending section keeps its row as an empty box, shut as the mockup draws it; the others are sec()', () => {
-  const app = render([vox()]);
+test('without the automation lanes the Automation section is its empty box, shut as the mockup draws it; the others are sec()', () => {
+  const app = render([vox()], { caps: withoutAutomation(FULL, 'lanes') });
   const holds = findAll(app, byClass('inspector-hold'));
   // Agent changes landed with m5b-ui-ghosts, Inserts with m5b-ui-inserts-master, Notepad with m5b-ui-notepad,
   // Routing and Sends with m5b-ui-sends-buses: their sections are the mockup's sec() (the next tests, notepad-port).
@@ -287,7 +291,7 @@ test('the one pending section keeps its row as an empty box, shut as the mockup 
   for (const [i, hold] of holds.entries()) {
     const id = mockup[i]!.attrs['data-part']!;
     assertEmptyBox(hold, `section ${i + 1}`);
-    assert.ok(pending(id), `${id} is pending`);
+    assert.ok(!pending(id), `${id} landed`);
     // Its box: the section's name, shut when the mockup draws it shut.
     const name = id.replace(/^inspector-/, '');
     assert.ok(classes(hold).includes(name), `${id}: .${name}`);
@@ -312,7 +316,7 @@ test('the ids are the mockup\'s minus the pending parts\', and no pending id is 
   const app = render([vox()]);
   const ids = (root: Element) => findAll(root, byAttr('data-part')).map((el) => el.attrs['data-part']!).sort();
   assert.deepEqual(ids(app), ids(mockupZone()).filter((id) => !pending(id)));
-  assert.deepEqual(ids(app), ['inspector-agent-changes', 'inspector-buttons', 'inspector-edit', 'inspector-head', 'inspector-inserts', 'inspector-monitor', 'inspector-mute', 'inspector-name', 'inspector-notepad', 'inspector-pan', 'inspector-record', 'inspector-routing', 'inspector-sends', 'inspector-solo', 'inspector-tabs', 'inspector-track', 'inspector-volume'].sort());
+  assert.deepEqual(ids(app), ['inspector-agent-changes', 'inspector-automation', 'inspector-read', 'inspector-write', 'inspector-buttons', 'inspector-edit', 'inspector-head', 'inspector-inserts', 'inspector-monitor', 'inspector-mute', 'inspector-name', 'inspector-notepad', 'inspector-pan', 'inspector-record', 'inspector-routing', 'inspector-sends', 'inspector-solo', 'inspector-tabs', 'inspector-track', 'inspector-volume'].sort());
 });
 
 test('with no track selected, or a track gone, the zone shows its head and foot and nothing between them', () => {
@@ -334,11 +338,11 @@ test('a selection change shows the other track', () => {
 });
 
 test('reduced capabilities remove the controls, and their boxes stay', () => {
-  // Without mute, solo and recording (m5b-ui-recording) every button of the row is a box.
+  // Without mute, solo, recording (m5b-ui-recording) and the automation lanes every button of the row is a box.
   const noMuteSolo: Capabilities = {
     ...FULL,
     commands: (FULL.commands ?? []).filter((c) => c !== 'track.set_mute' && c !== 'track.set_solo'),
-    features: { ...FULL.features, recording: false, monitoring: false },
+    features: { ...FULL.features, recording: false, monitoring: false, automationLanes: false },
   };
   const btns = find(render([vox()], { caps: noMuteSolo }), byClass('i-btns'));
   // e needs no engine method (m5b-ui-editor-channel) and stays.
@@ -811,4 +815,60 @@ test('a send ghost in the Inspector: a dashed slot numbered by its step; a remov
   assert.deepEqual(elements(body).map(sig), ['div.ghost-removed.islot.send-slot', 'div.ghost.islot', 'div.empty.islot']);
   assert.equal(text(find(elements(body)[1]!, byClass('stepn'))), '4');
   assert.equal(elements(body)[0]!.attrs['data-ghost'], '5');
+});
+
+
+// m6a-ui-automation (UI redesign 3.5): sec('Automation','',L('Read')), its head
+// toggling like the Notepad's; the body (the app's own, the mockup draws it
+// shut) holds the write mode and Trim, shown from the selected track's arm
+// state while it is armed, else from the app's choice.
+const TRK = 'track:trk_a';
+const automation = (root: Element) => find(root, byAttr('data-part', 'inspector-automation'));
+
+test('the Automation section: the mockup\'s head with Read or Off at its right, shut by default', () => {
+  for (const [locale, lang] of [['en', 'en'], ['zh-Hant', 'zh-TW']] as const) {
+    const app = automation(render([vox()], { locale, lanes: [lane('l1', TRK, 'gain')] }));
+    const mockup = automation(mockupZone(lang));
+    assert.equal(sig(app), sig(mockup));
+    const [head, ...body] = elements(app);
+    const [mHead] = elements(mockup);
+    assert.deepEqual(body, [], 'shut: no body');
+    assert.deepEqual(elements(head!).map(sig), elements(mHead!).map(sig));
+    assert.equal(text(head!), text(mHead!), locale);
+    assert.equal(head!.attrs.role, 'button');
+    assert.equal(head!.attrs['aria-expanded'], 'false');
+  }
+  const off = automation(render([vox()], { lanes: [lane('l1', TRK, 'gain', [], false)] }));
+  assert.equal(text(find(off, byClass('sec-h'))), 'AutomationOff');
+  assert.equal(text(find(automation(render([vox()])), byClass('sec-h'))), 'AutomationOff', 'no lane reads');
+});
+
+test('open, the section holds the mode and Trim: the app\'s choice, or the selected track\'s armed mode', () => {
+  const at = (root: Element, id: string) => find(root, byAttr('data-testid', id));
+  const open = automation(render([vox()], { automationOpen: true }));
+  assert.equal(sig(open), 'div.sec');
+  const mode = at(open, 'automation-mode');
+  assert.equal(mode.tag, 'select');
+  assert.deepEqual(findAll(mode, (el) => el.tag === 'option').map((o) => [o.attrs.value, text(o)]), [['write', 'Write'], ['touch', 'Touch'], ['latch', 'Latch']]);
+  assert.equal(text(find(open, byClass('pick-name'))), 'Touch');
+  const trim = at(open, 'automation-trim');
+  assert.equal(trim.attrs.role, 'switch');
+  assert.equal(trim.attrs['aria-checked'], 'false');
+  assert.ok(!('aria-disabled' in trim.attrs));
+  const armed = automation(render([vox()], { automationOpen: true, armed: [{ target: { ref: TRK, param: 'gain' }, mode: 'latch', trim: true }] }));
+  assert.equal(text(find(armed, byClass('pick-name'))), 'Latch');
+  assert.equal(at(armed, 'automation-trim').attrs['aria-checked'], 'true');
+  const write = automation(render([vox()], { automationOpen: true, armed: [{ target: { ref: TRK, param: 'gain' }, mode: 'write', trim: false }] }));
+  assert.equal(at(write, 'automation-trim').attrs['aria-disabled'], 'true');
+  assert.equal(at(write, 'automation-trim').attrs.title, translator('en')('automation.reason.trimWrite'));
+});
+
+test('without the write passes W is its box and the section has its head only; without the lanes both are boxes', () => {
+  const noWrite = render([vox()], { automationOpen: true, caps: withoutAutomation(FULL, 'writePasses') });
+  assert.ok(find(noWrite, byAttr('data-part', 'inspector-read')));
+  assertEmptyBox(elements(find(noWrite, byClass('i-btns')))[5]!, 'W');
+  assert.equal(elements(automation(noWrite)).length, 1, 'the head only');
+  const none = render([vox()], { caps: withoutAutomation(FULL, 'lanes') });
+  for (const box of elements(find(none, byClass('i-btns'))).slice(4, 6)) assertEmptyBox(box, 'R and W');
+  assert.equal(findAll(none, byAttr('data-part', 'inspector-automation')).length, 0);
 });

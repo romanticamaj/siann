@@ -151,6 +151,8 @@ const PATHS = {
       <path d="M5 13.5h8" />
     </>
   ),
+  // The Draw tool (m6a-ui-automation; mockup.html, P.pen).
+  pen: <path d="M3 13l.6-2.8L10.8 3a1.4 1.4 0 0 1 2 2L5.7 12.3z" />,
   // The Range Selection, Zoom and Mute tools (m6a-ui-tools; mockup.html, P.range,
   // P.zoom and P.mutex); the Play tool draws P.mon, below.
   range: (

@@ -11,7 +11,7 @@
 // with 5 px lines every 14 px; the locator ghost band is the band
 // (locators.ts bandRect) of the new range. Pure.
 
-import { clipBox, frameToX, laneHeightOf, laneTops, type Box, type Viewport } from './geometry';
+import { clipBox, frameToX, lanesHeight, lanesTopOf, type Box, type Viewport } from './geometry';
 import { bandRect, type BandRect, type LocatorRange } from './locators';
 
 // draw(): `if(old) g.globalAlpha=.38`.
@@ -42,8 +42,7 @@ export interface GhostLane extends Box {
 
 // The proposed tracks' lanes, in step order, under the last lane of `order`.
 export function ghostLaneRects(order: readonly string[], keys: readonly string[], view: Viewport): GhostLane[] {
-  const tops = laneTops(order, view);
-  const start = order.length > 0 ? tops[tops.length - 1]! + laneHeightOf(order[order.length - 1]!, view) : (view.lanesTop ?? view.rulerHeight) - (view.scrollY ?? 0);
+  const start = lanesTopOf(view) - (view.scrollY ?? 0) + lanesHeight(order, view);
   return keys.map((key, index) => ({ key, x: 0, y: start + index * view.laneHeight, width: view.width, height: view.laneHeight }));
 }
 

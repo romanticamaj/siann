@@ -36,10 +36,10 @@ const FIXTURES = path.resolve(__dirname, '..', '..', '..', 'test', 'unit', 'fixt
 const FULL = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'capabilities-full.json'), 'utf8')) as Capabilities;
 const REASON = translator('en')(GUARD_REASON);
 
-function within(heard: string | null, node: ReactNode): Element {
+function within(heard: string | null, node: ReactNode, caps: Capabilities = FULL): Element {
   return parse(
     renderToStaticMarkup(
-      <CapabilitiesContext.Provider value={FULL}>
+      <CapabilitiesContext.Provider value={caps}>
         <HeardContext.Provider value={heard}>{node}</HeardContext.Provider>
       </CapabilitiesContext.Provider>,
     ),
@@ -53,7 +53,7 @@ const toolbar = (heard: string | null) =>
       tool="select"
       snap={{ on: true, grid: 'bar' }}
       autoScroll={false}
-      gates={{ select: true, range: true, split: true, glue: true, erase: true, zoom: true, mute: true, play: true, snap: true, autoScroll: true }}
+      gates={{ select: true, range: true, split: true, glue: true, erase: true, zoom: true, mute: true, draw: true, play: true, snap: true, autoScroll: true }}
       error={null}
       onTool={() => undefined}
       onSnapToggle={() => undefined}
@@ -197,12 +197,12 @@ test('a heard proposal\'s insert ghosts and bypass ring carry the solid mode', (
 // ---- The buses and sends of m5b-ui-sends-buses under the guard (UI redesign
 // 4.5 C5; 10.11, 25): a bus strip's M, S, pan and rename, the output
 // selectors, a send's on, PRE / POST and Remove and the empty send slot are
-// disabled with the reason while a branch is heard; the bus pan knob stays in
-// the DOM, aria-disabled with the reason as its tooltip (it is not the empty
+// disabled with the reason while a branch is heard; where its pan is a command
+// and not a gesture (before m6a-write-passes) the bus pan knob stays in the DOM, aria-disabled with the reason as its tooltip (it is not the empty
 // box of a part the engine cannot show, spec 3.0). The bus fader and the send
 // level are gestures and stay.
 
-function busMixer(heard: string | null, shown: 'routing' | 'sends'): Element {
+function busMixer(heard: string | null, shown: 'routing' | 'sends', caps: Capabilities = FULL): Element {
   const snap = busSnapshot([{ ...bus('bus_v', 'Verb'), pan: -2500 }], [send('snd_1', 'trk_a', 'bus_v')], [{ ...track('trk_a'), name: 'A', sends: ['snd_1'] }]);
   const model = {
     getSnapshot: () => snap,
@@ -211,8 +211,10 @@ function busMixer(heard: string | null, shown: 'routing' | 'sends'): Element {
     subscribe: () => () => undefined,
   };
   const client = { model, getState: () => ({ status: 'connected', legend: null }), subscribe: () => () => undefined, execute: async () => undefined } as unknown as SessionClient;
-  return within(heard, <Mixer client={client} gestures={gestures} realtime={realtime} racks={{ shown }} busSelection={new BusSelection()} />);
+  return within(heard, <Mixer client={client} gestures={gestures} realtime={realtime} racks={{ shown }} busSelection={new BusSelection()} />, caps);
 }
+
+const BEFORE_PASSES: Capabilities = { ...FULL, features: { ...FULL.features, automationWritePasses: false } };
 
 // The text of an svg's <title> child (its tooltip), or null.
 function svgTitle(el: Element): string | null {
@@ -228,18 +230,21 @@ test('a bus strip\'s M, S, pan and name, the output selectors and a send\'s butt
       assert.ok('disabled' in button.attrs, id);
       assert.equal(button.attrs.title, REASON, id);
     }
-    // The pan knob is there, disabled with the reason, its value shown.
-    const knob = find(heard, byAttr('data-testid', 'pan-bus_v'));
+    // Without the write passes (m6a-ui-automation) the pan is one bus.set_pan
+    // and held: the knob is there, disabled with the reason, its value shown.
+    const knob = find(busMixer('p1', shown, BEFORE_PASSES), byAttr('data-testid', 'pan-bus_v'));
     assert.equal(knob.tag, 'svg');
     assert.equal(knob.attrs['aria-disabled'], 'true');
     assert.equal(svgTitle(knob), REASON);
+    // With them it is a gesture on the side heard, as the fader, and stays.
+    assert.ok(!('aria-disabled' in find(heard, byAttr('data-testid', 'pan-bus_v')).attrs));
     assert.equal(find(heard, byAttr('data-testid', 'pan-value-bus_v')).children.join(''), 'L25');
     assert.equal(find(heard, byAttr('data-testid', 'strip-name-bus_v')).attrs.title, REASON);
     // The bus fader is a gesture and stays.
     const fader = find(heard, byAttr('data-testid', 'fader-bus_v'));
     assert.ok(!('aria-disabled' in fader.attrs) && !('disabled' in fader.attrs));
     // With main heard the knob is a live slider, with no reason.
-    const free = find(busMixer('main', shown), byAttr('data-testid', 'pan-bus_v'));
+    const free = find(busMixer('main', shown, BEFORE_PASSES), byAttr('data-testid', 'pan-bus_v'));
     assert.ok(!('aria-disabled' in free.attrs));
     assert.equal(svgTitle(free), null);
   }

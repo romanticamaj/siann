@@ -213,7 +213,6 @@ export const TOKENS = {
   "tab-media-empty-w": "71.078px",
   "dsp-load-empty-w": "99.484px",
   "tab-meter-empty-w": "69.031px",
-  "hold-tool-8-w": "27.172px",
   "locator-band-top": "2px",
   "locator-band-gap": "1px",
   "locator-band-line": "2px",

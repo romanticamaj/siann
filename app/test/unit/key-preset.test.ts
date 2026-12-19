@@ -413,3 +413,12 @@ test('every off-keypad fallback of a keypad command is listed in spec 3.6\'s tab
   // The table is read: the fallbacks of earlier features are in it.
   for (const key of [',', '/', 'Shift+1', 'Ctrl+Shift+R']) assert.ok(listed.has(key), key);
 });
+
+
+// m6a-ui-automation (UI redesign 3.6): Draw on Cubase's 8; R, W and their Alt keys stay without an automation command.
+test('8 is the Draw tool in the project zone; R stays record enable, W, Alt+R and Alt+W unbound', () => {
+  assert.ok(COMMAND_IDS.includes('tool.draw'));
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === '8').map((b) => [b.scope, b.commandId]), [['project', 'tool.draw']]);
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'R').map((b) => b.commandId), ['track.recordEnable']);
+  for (const chord of ['W', 'Alt+R', 'Alt+W']) assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === chord), [], chord);
+});

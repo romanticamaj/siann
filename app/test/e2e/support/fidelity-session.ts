@@ -74,6 +74,9 @@ export function mockupClipNames(): string[] {
 export const SELECTED_CLIP = 13;
 export const RISER_CLIP = 16;
 
+// The volume lane of a channel (track:<id>, master:master) that lights its R (m6a-ui-automation).
+export const automationLaneId = (ref: string): string => `lane_fid_${ref.slice(ref.indexOf(':') + 1)}`;
+
 // A track id whose stable hash picks `palette` (track-colour.ts), so the app
 // colours the track as the mockup does.
 export function trackId(name: string, palette: number): string {
@@ -324,6 +327,18 @@ export async function stageSession(app: ElectronApplication, page: Page, notes: 
     inputs.close();
   }
 
+  // The mockup's automation (m6a-ui-automation): R is lit on every channel, so
+  // each track and the master has a volume lane that reads, one point at the
+  // mockup's level, in one revision before any plan.
+  {
+    const lanes = await engineClient(page, { events: false });
+    const channels = [...TRACKS.map((track, index) => ({ ref: `track:${TRACK_IDS[index]!}`, value: track.gain })), { ref: 'master:master', value: 0 }];
+    await lanes.call('command.execute', {
+      commands: channels.map(({ ref, value }) => ({ op: 'automation.add_lane', laneId: automationLaneId(ref), target: { ref, param: 'gain' }, points: [{ position: '0', value }] })),
+    });
+    lanes.close();
+  }
+
   // The mockup's zoom: 20 px per second. The slider moves in quarter octaves,
   // so its step is lifted for this one value (a test-side change of the
   // element, not of the app).
@@ -390,6 +405,14 @@ export async function stageSession(app: ElectronApplication, page: Page, notes: 
   await expect(page.locator('[data-part="composer"] textarea')).toHaveAttribute('placeholder', placeholder);
   await expect(page.locator('.requests')).toHaveCount(0);
 
+  // The mockup's R (m6a-ui-automation): lit on every header and strip, the
+  // master's and the Inspector's, the section's head reading Read in this
+  // locale, and no W lit.
+  const readText = locale.startsWith('zh') ? mockupZhTable(fs.readFileSync(MOCKUP_HTML, 'utf8'))['Read']! : 'Read';
+  for (const testId of [...TRACK_IDS.flatMap((id) => [`track-read-${id}`, `strip-read-${id}`]), 'strip-master-read']) {
+    await expect(page.getByTestId(testId), testId).toHaveAttribute('aria-pressed', 'true');
+  }
+
   // Vox Lead armed (m5b-ui-recording; the inputs were set before the plans).
   await engine.call('record.arm', { trackId: TRACK_IDS[4]!, armed: true });
   await expect(page.getByTestId(`track-record-${TRACK_IDS[4]!}`)).toHaveAttribute('aria-pressed', 'true');
@@ -398,6 +421,9 @@ export async function stageSession(app: ElectronApplication, page: Page, notes: 
 
   // The mockup's selection: Vox Lead, and its clip at bar 9.
   await page.getByTestId(`track-header-${TRACK_IDS[4]!}`).click({ position: { x: 30, y: 30 } });
+  await expect(page.locator('[data-part="inspector-read"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-part="inspector-automation"] .sec-h > span')).toHaveText(readText);
+  await expect(page.locator('[data-part$="-write"][aria-pressed="true"], [data-part-of="write"][aria-pressed="true"]')).toHaveCount(0);
   const rects = await hook<ClipRect[]>(page, 'clips');
   const target = rects.find((rect) => rect.clipId === clipId(SELECTED_CLIP));
   const canvas = await page.getByTestId('timeline-canvas').boundingBox();

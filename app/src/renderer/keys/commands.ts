@@ -173,6 +173,8 @@ export const COMMAND_IDS = [
   'tool.range',
   'tool.zoom',
   'tool.mute',
+  // The Draw tool (m6a-ui-automation; 8 on the number row).
+  'tool.draw',
   'tool.play',
   'tool.previous',
   'tool.next',

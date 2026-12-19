@@ -45,6 +45,11 @@ const ERROR_KEYS = {
   invalid_notes: 'error.invalid_notes',
   // A bus routed into a loop (m5b-ui-sends-buses).
   routing_cycle: 'error.routing_cycle',
+  // Automation lanes and arming (m6a-ui-automation).
+  too_many_armed: 'error.too_many_armed',
+  too_many_points: 'error.too_many_points',
+  lane_target_taken: 'error.lane_target_taken',
+  invalid_lane_points: 'error.invalid_lane_points',
   // A typed tempo the engine's tempo map refuses (m5b-ui-keymap).
   invalid_tempo: 'error.invalid_tempo',
 } as const satisfies Record<string, MessageKey>;

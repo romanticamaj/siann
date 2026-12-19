@@ -15,10 +15,18 @@
 // The marker row is the mockup's div.mk[marker-head] (the flag icon and
 // "Markers", m5b-ui-markers) while the engine lists features.markers and the
 // marker commands. Absent parts keep their space empty (spec 3.0): the marker
-// row's box on an engine without them, the boxes of read and write in .r1 (m6a-ui-automation), and
+// row's box on an engine without them, and
 // M, S, record enable and the add button when engine.capabilities does not
 // list their commands. Record enable (m5b-ui-recording) is th()'s .msr.r with
-// its dot, lit while the engine says the track is armed (shell/Recording.tsx).
+// its dot, lit while the engine says the track is armed (shell/Recording.tsx);
+// read and write are th()'s .msr.rd and .msr (m6a-ui-automation; shell/Automation.tsx).
+//
+// The automation lanes (m6a-ui-automation; 3.2): an app-only arrow in a
+// header's lower-left corner opens them, kept per session id in
+// siann.layout.v1. A header with open rows leaves their height free below
+// it, and the rows' own headers (.lane-head, the parameter's name, titled
+// with its precision) lie in that space, after every .th in the DOM so the
+// mockup's list stays as it is.
 //
 // The plan under review (m5b-ui-ghosts; UI redesign 4.2): a proposed track is
 // th() for the mockup's ghost track (GhostHeader: .th.ghost, "+", its step
@@ -45,10 +53,12 @@
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
+  useMemo,
   useSyncExternalStore,
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
@@ -67,16 +77,21 @@ import { trackGhosts, type Ghost, type TrackGhosts } from '../plans/ghosts';
 import { ISOLATE } from '../plans/isolate';
 import { useEditGuard } from '../plans/heard-context';
 import { RenameGhost, renameTitle } from '../plans/RenameGhost';
-import { Capable, useCapabilities } from '../shell/Capable';
+import { automationGates } from '../model/automation';
+import type { EngineStatusSource } from '../model/engine-status';
+import { ReadWrite } from '../shell/Automation';
+import { CapabilitiesContext, Capable, useCapabilities } from '../shell/Capable';
 import { Hold } from '../shell/Hold';
 import { Icon } from '../shell/icons';
 import { recordGates } from '../model/record';
 import { useRecordHost } from '../shell/record-context';
 import { RecordEnable } from '../shell/Recording';
 import type { LayoutStore } from '../shell/layout-store';
+import { openLaneRows, rowCounts } from './automation-lanes';
 import { dimmedTracks } from './dimming';
-import { DEFAULT_LANE_HEIGHT, clampLaneHeight } from './geometry';
+import { DEFAULT_LANE_HEIGHT, clampLaneHeight, laneRowTop, type Viewport } from './geometry';
 import { HeaderMeters, type SlotRect } from './HeaderMeters';
+import { accurateSlots, laneName, laneTitle, precisionOf } from './lane-precision';
 import { markersEnabled } from './markers';
 import type { TrackSelectMode } from './selection';
 import { addTrackCommand, nextTrackName, renameTrackCommand } from './track-commands';
@@ -103,6 +118,8 @@ export interface TrackListProps {
   // Every selected track (the primary alone when absent).
   readonly selectedTrackIds?: readonly string[];
   readonly onSelectTrack: (trackId: string, mode: TrackSelectMode) => void;
+  // engine.status, for a slot lane's precision; unknown when absent.
+  readonly engineStatus?: EngineStatusSource;
 }
 
 // Registers a header's .hmeter well with the meter surface; returns its removal.
@@ -113,6 +130,8 @@ const EMPTY_HEIGHTS: Readonly<Record<string, number>> = Object.freeze({});
 const bareDb = (milliDb: number) => formatDb(milliDb).replace(/ dB$/, '');
 const NO_TRACK_GHOSTS: TrackGhosts = Object.freeze({ gain: [], pan: [], mute: [], solo: [], rename: [], remove: null, steps: [] });
 const NOTHING = () => undefined;
+const NO_STATUS: EngineStatusSource = { getSnapshot: () => null, subscribe: () => NOTHING };
+const NO_OPEN: readonly string[] = Object.freeze([]);
 
 // A well's inside (within its border) in the canvas's CSS px.
 function wellIn(well: HTMLElement, canvas: HTMLCanvasElement | null): SlotRect | null {
@@ -122,7 +141,10 @@ function wellIn(well: HTMLElement, canvas: HTMLCanvasElement | null): SlotRect |
   return { x: box.left - origin.left + well.clientLeft, y: box.top - origin.top + well.clientTop, width: well.clientWidth, height: well.clientHeight };
 }
 
-export function TrackList({ client, realtime, timeline, layout, sessionId = null, selectedTrackId, selectedTrackIds, onSelectTrack }: TrackListProps) {
+// The column's own coordinates: no ruler above, no scroll.
+const COLUMN: Viewport = { framesPerPixel: 1, scrollFrames: '0', rulerHeight: 0, laneHeight: DEFAULT_LANE_HEIGHT, width: 0 };
+
+export function TrackList({ client, realtime, timeline, layout, sessionId = null, selectedTrackId, selectedTrackIds, onSelectTrack, engineStatus = NO_STATUS }: TrackListProps) {
   const t = useT();
   const can = useCapabilities();
   const snapshot = useSyncExternalStore(
@@ -135,6 +157,16 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
     () => (sessionId !== null ? layout.getSnapshot().layout.trackHeights[sessionId] : undefined) ?? EMPTY_HEIGHTS,
     () => EMPTY_HEIGHTS,
   );
+  const capabilities = useContext(CapabilitiesContext);
+  // The status is read when the part of it the titles show changes; its poll commits nothing.
+  const accurate = useSyncExternalStore(engineStatus.subscribe.bind(engineStatus), () => accurateSlots(engineStatus.getSnapshot()), () => '');
+  const status = useMemo(() => engineStatus.getSnapshot(), [engineStatus, accurate]);
+  const lanesListed = automationGates(can).lanes;
+  const open = useSyncExternalStore(
+    (listener) => layout.subscribe(listener),
+    () => (sessionId !== null ? layout.getSnapshot().layout.automationLanes[sessionId] : undefined) ?? NO_OPEN,
+    () => (sessionId !== null ? layout.getSnapshot().layout.automationLanes[sessionId] : undefined) ?? NO_OPEN,
+  );
   const body = useRef<HTMLDivElement | null>(null);
   const column = useRef<HTMLDivElement | null>(null);
   const meters = useRef<HTMLCanvasElement | null>(null);
@@ -146,6 +178,7 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
   const dimmed = dimmedTracks(snapshot?.tracks ?? []);
   const selected = new Set(selectedTrackIds ?? (selectedTrackId ? [selectedTrackId] : []));
   const view = useGhostView();
+  const rows = openLaneRows(snapshot, lanesListed ? open : NO_OPEN);
 
   // The column follows the event display's vertical scroll, in the canvas's
   // frame; the meter wells move with it.
@@ -207,12 +240,19 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
     [layout, sessionId],
   );
 
+  const toggleLanes = useCallback(
+    (trackId: string) => {
+      if (sessionId !== null) layout.dispatch({ type: 'automationLanes', sessionId, trackId });
+    },
+    [layout, sessionId],
+  );
+
   // A double-click on the empty space below the last header adds a track
   // (spec 3.3); one on a header (its name renames) adds nothing.
   const guard = useEditGuard();
   const canAdd = can.command('track.add') && guard === null;
   const addOnEmptySpace = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if (event.target instanceof Element && event.target.closest('.th')) return;
+    if (event.target instanceof Element && event.target.closest('.th, .lane-head')) return;
     addTrack(client, t);
   };
 
@@ -275,12 +315,32 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
                 registerMeter={registerMeter}
                 onSelect={onSelectTrack}
                 onResize={resizeLane}
+                lanesOpen={lanesListed ? rows.has(trackId) : null}
+                laneRows={rows.get(trackId)?.length ?? 0}
+                onToggleLanes={toggleLanes}
                 ghosts={view.ghosts.length > 0 ? trackGhosts(view.ghosts, trackId) : NO_TRACK_GHOSTS}
                 view={view}
               />
             );
           })}
           {view.ghosts.map((g) => (g.kind === 'track-add' ? <GhostHeader key={`ghost-${g.trackId}`} ghost={g} view={view} /> : null))}
+          {order.flatMap((trackId) => {
+            const at: Viewport = { ...COLUMN, laneHeights: heights, laneRows: rowCounts(rows) };
+            return (rows.get(trackId) ?? []).map((row, index) => {
+              const name = laneName(row.name, t);
+              return (
+                <div
+                  key={row.key}
+                  className="lane-head"
+                  data-testid={`lane-head-${row.key}`}
+                  title={laneTitle(name, precisionOf(row.target, capabilities, status), t)}
+                  style={{ '--c': `var(${trackColourVar(trackId)})`, top: `${laneRowTop(order, trackId, index, at)}px` } as CSSProperties}
+                >
+                  <span {...ISOLATE}>{name}</span>
+                </div>
+              );
+            });
+          })}
         </div>
         {realtime ? <canvas className="track-meters" data-testid="track-meters" ref={meters} /> : null}
       </div>
@@ -302,6 +362,11 @@ interface TrackHeaderProps {
   readonly registerMeter: RegisterMeter;
   readonly onSelect: (trackId: string, mode: TrackSelectMode) => void;
   readonly onResize: (trackId: string, all: boolean, height: number) => void;
+  // The automation lanes (m6a-ui-automation): open or shut, null where the
+  // engine has none; how many rows are open under the header.
+  readonly lanesOpen?: boolean | null;
+  readonly laneRows?: number;
+  readonly onToggleLanes?: (trackId: string) => void;
   // The plan under review's ghosts on this track (m5b-ui-ghosts); none when absent.
   readonly ghosts?: TrackGhosts;
   readonly view?: GhostView;
@@ -326,7 +391,7 @@ export interface TrackHeaderViewProps extends Omit<TrackHeaderProps, 'registerMe
 }
 
 // th() for one track: what the header shows for a given editing state.
-export function TrackHeaderView({ track, number, height, dimmed, selected, canRename, guard = null, client, editing, onEditing, meterRef, onSelect, onResize, ghosts = NO_TRACK_GHOSTS, view }: TrackHeaderViewProps) {
+export function TrackHeaderView({ track, number, height, dimmed, selected, canRename, guard = null, client, editing, onEditing, meterRef, onSelect, onResize, lanesOpen = null, laneRows = 0, onToggleLanes, ghosts = NO_TRACK_GHOSTS, view }: TrackHeaderViewProps) {
   const t = useT();
   const can = useCapabilities();
   const id = track.id;
@@ -373,7 +438,7 @@ export function TrackHeaderView({ track, number, height, dimmed, selected, canRe
   };
 
   const classes = ['th', dimmed ? 'muted' : '', selected ? 'sel' : '', ghosts.remove ? 'ghost-removed' : ''].filter(Boolean).join(' ');
-  const style = { '--c': `var(${trackColourVar(id)})`, height: `${height}px` } as CSSProperties;
+  const style = { '--c': `var(${trackColourVar(id)})`, height: `${height}px`, ...(laneRows > 0 ? { marginBottom: `${laneRows * DEFAULT_LANE_HEIGHT}px` } : {}) } as CSSProperties;
   const gain = ghosts.gain.at(-1);
   const rename = ghosts.rename.at(-1);
   const attrs = view && ghosts.steps.length > 0 ? ghostAttrs(view, ghosts.steps) : {};
@@ -463,9 +528,7 @@ export function TrackHeaderView({ track, number, height, dimmed, selected, canRe
             <Hold className="msr-box" />
           )}
           {recordHost ? <RecordEnable host={recordHost} track={track} testId={`track-record-${id}`} partOf="record" /> : <Hold className="msr-box" />}
-          {/* Read and write (m6a-ui-automation): empty boxes. */}
-          <Hold className="msr-box" />
-          <Hold className="msr-box" />
+          <ReadWrite channel={`track:${id}`} name={track.name} readId={`track-read-${id}`} writeId={`track-write-${id}`} parts="of" />
         </div>
         <div className="r2">
           <span className="db num" data-testid={`track-gain-${id}`} data-part-of="gain">
@@ -483,6 +546,19 @@ export function TrackHeaderView({ track, number, height, dimmed, selected, canRe
           />
         </div>
       </div>
+      {lanesOpen !== null ? (
+        <button
+          type="button"
+          className="lanes-arrow"
+          data-testid={`track-lanes-${id}`}
+          aria-expanded={lanesOpen}
+          aria-label={t('automation.lanes', { track: track.name })}
+          title={t('automation.lanes', { track: track.name })}
+          onClick={() => onToggleLanes?.(id)}
+        >
+          <Icon name="chev" small />
+        </button>
+      ) : null}
       <div
         className="track-resize"
         data-testid={`track-resize-${id}`}

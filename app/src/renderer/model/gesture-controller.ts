@@ -15,10 +15,17 @@
 // right behind that end. A gesture abandoned while its begin is in flight is
 // cancelled once the begin is answered.
 //
+// A gesture that ends while an automation write pass is open on its target
+// commits nothing (gesture.end answers revision null and writing true): its
+// control keeps the value (ReadModel.hold) until automation.pass_ended for the
+// target, an automation.armed without it, or a disconnect (m6a-ui-automation).
+//
 // Framework-free: the client and the scheduler are injected, as SessionClient's.
 
+import { parseArmState, parseTarget } from './arm-store';
+import { sameTarget } from './automation';
 import type { GestureField, ReadModel } from './read-model';
-import type { ConnectionStatus } from './session-client';
+import type { ConnectionStatus, EventMessage } from './session-client';
 
 // What the controller needs of a SessionClient.
 export interface GestureClient {
@@ -26,6 +33,8 @@ export interface GestureClient {
   request(method: string, params: Record<string, unknown>, expectedRevision?: string): Promise<unknown>;
   getState(): { readonly status: ConnectionStatus };
   subscribe(listener: () => void): () => void;
+  // A write pass's end and a disarm; without it nothing is ever held.
+  onEvent?(type: string, listener: (event: EventMessage) => void): () => void;
 }
 
 export interface GestureControllerOptions {
@@ -46,6 +55,7 @@ const DEFAULT_LEASE_MS = 5000;
 
 interface Active {
   readonly target: GestureTarget;
+  readonly field: GestureField;
   // The begin is not sent yet: an earlier gesture's end or cancel is not on the wire.
   waiting: boolean;
   // The begin is sent and not answered.
@@ -59,6 +69,8 @@ interface Active {
   ending: { value: number | null } | null;
   // Nothing more is sent: the end or cancel went out, or the gesture was dropped.
   ended: boolean;
+  // The write pass on its target ended while the end was on the wire.
+  passEnded: boolean;
   // Abandoned: no end goes out (a cancel may, once a late begin is answered).
   dropped: boolean;
   // A late begin answer of a dropped gesture is cancelled.
@@ -77,12 +89,26 @@ export class GestureController {
   // The newest gesture not yet released: a new begin waits behind it.
   #tail: Active | null = null;
   #holdsAnswered = 0;
+  // Gestures whose end is on the wire, and the parameters an open write pass
+  // holds at their last value.
+  readonly #endingNow = new Set<Active>();
+  readonly #held = new Set<Pick<Active, 'target' | 'field'>>();
 
   constructor(options: GestureControllerOptions) {
     this.#client = options.client;
     this.#schedule = options.schedule;
     options.client.subscribe(() => {
-      if (this.#client.getState().status !== 'connected' && this.#active) this.#abandon(this.#active, false);
+      if (this.#client.getState().status === 'connected') return;
+      if (this.#active) this.#abandon(this.#active, false);
+      this.#passesEnded(() => true);
+    });
+    options.client.onEvent?.('automation.pass_ended', (event) => {
+      const ended = parseTarget((event as unknown as { target?: unknown }).target);
+      if (ended) this.#passesEnded((target) => sameTarget(target, ended));
+    });
+    options.client.onEvent?.('automation.armed', (event) => {
+      const armed = parseArmState(event);
+      if (armed) this.#passesEnded((target) => !armed.some((entry) => sameTarget(entry.target, target)));
     });
   }
 
@@ -112,6 +138,7 @@ export class GestureController {
     this.#client.model.beginGesture(ref, field);
     const active: Active = {
       target: { ref, param: PARAMS[field] },
+      field,
       waiting: true,
       opening: false,
       begun: false,
@@ -120,6 +147,7 @@ export class GestureController {
       pending: null,
       ending: null,
       ended: false,
+      passEnded: false,
       dropped: false,
       cancelOnBegin: false,
       released: false,
@@ -194,7 +222,9 @@ export class GestureController {
       if (active.ending.value !== null) params.value = active.ending.value;
       active.ended = true;
       this.#cancelHold(active);
+      this.#endingNow.add(active);
       this.#send(active, 'gesture.end', params, (result) => {
+        this.#holdForPass(active, result);
         const revision = (result as { revision?: { diff?: unknown } | null } | null)?.revision;
         const diff = revision && Array.isArray(revision.diff) ? (revision.diff as unknown[]) : [];
         if (this.#active !== active) return; // a newer gesture owns the overlay
@@ -220,6 +250,7 @@ export class GestureController {
         active.inFlight = false;
         active.opening = false;
         done?.(result);
+        this.#endingNow.delete(active);
         if (active.ended) return;
         this.#scheduleHold(active);
         this.#pump(active);
@@ -227,6 +258,7 @@ export class GestureController {
       () => {
         active.inFlight = false;
         active.opening = false;
+        this.#endingNow.delete(active);
         // A refused begin or end left nothing open on the engine; a refused
         // update or hold may have.
         this.#abandon(active, method !== 'gesture.end' && method !== 'gesture.begin');
@@ -250,6 +282,23 @@ export class GestureController {
     if (active.hold) {
       active.hold();
       active.hold = null;
+    }
+  }
+
+  // A write pass is open on the target: its control keeps the value.
+  #holdForPass(active: Active, result: unknown): void {
+    const value = active.ending?.value ?? null;
+    if ((result as { writing?: unknown } | null)?.writing !== true || value === null || active.passEnded) return;
+    this.#held.add(active);
+    this.#client.model.hold(active.target.ref, active.field, value);
+  }
+
+  #passesEnded(of: (target: GestureTarget) => boolean): void {
+    for (const active of this.#endingNow) if (of(active.target)) active.passEnded = true;
+    for (const held of [...this.#held]) {
+      if (!of(held.target)) continue;
+      this.#held.delete(held);
+      this.#client.model.releaseHeld(held.target.ref, held.field);
     }
   }
 

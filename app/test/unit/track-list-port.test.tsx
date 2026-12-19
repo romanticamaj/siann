@@ -11,8 +11,8 @@
 //   box otherwise), then the headers (in the app inside the scroll wrappers, as their only
 //   children, so .th:nth-child(odd) keeps the mockup's parity);
 // - a header is .th with --c, .col, .idx, .body with .r1 (.name, .msr.m,
-//   .msr.s, record enable .msr.r (m5b-ui-recording), then the empty boxes of
-//   read and write) and .r2 (.db.num,
+//   .msr.s, record enable .msr.r (m5b-ui-recording), then read .msr.rd and
+//   write .msr, m6a-ui-automation) and .r2 (.db.num,
 //   .pan.num, .hmeter); sel, muted and .on follow the track;
 // - the number, gain and pan read as the mockup's fdb / fpan for its seven
 //   tracks (the app's gain keeps its ASCII minus, as the strip's readout does);
@@ -35,11 +35,14 @@ import { installLocaleStore, localeStore } from '../../src/renderer/i18n/t';
 import { zhHans } from '../../src/renderer/i18n/zh-Hans';
 import { zhHant } from '../../src/renderer/i18n/zh-Hant';
 import type { Capabilities } from '../../src/renderer/model/capabilities';
-import type { ClipEntity, TrackEntity } from '../../src/renderer/model/document';
+import type { AutomationLaneEntity, ClipEntity, TrackEntity } from '../../src/renderer/model/document';
 import type { Snapshot } from '../../src/renderer/model/read-model';
 import type { SessionClient } from '../../src/renderer/model/session-client';
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
 import { RecordContext } from '../../src/renderer/shell/record-context';
+import { AutomationContext } from '../../src/renderer/shell/automation-context';
+import type { ArmedTarget } from '../../src/renderer/model/automation';
+import { automationHost, withoutAutomation } from './support/automation-host';
 import { recordHost } from './support/record-host';
 import { GhostContext } from '../../src/renderer/plans/ghost-context';
 import type { Ghost } from '../../src/renderer/plans/ghosts';
@@ -47,7 +50,7 @@ import { createLayoutStore } from '../../src/renderer/shell/layout-store';
 import { trackColourVar } from '../../src/renderer/timeline/track-colour';
 import { TrackHeaderView, TrackList } from '../../src/renderer/timeline/TrackList';
 import { byAttr, byClass, classes, elements, find, findAll, loadMockup, parse, sig, styleOf, text, type Element } from './support/mockup';
-import { clip, media, snapshotOf, track } from './support/timeline';
+import { clip, lane, media, snapshotOf, track, withLanes } from './support/timeline';
 
 const FIXTURES = path.resolve(__dirname, '..', '..', '..', 'test', 'unit', 'fixtures');
 const FULL = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'capabilities-full.json'), 'utf8')) as Capabilities;
@@ -105,22 +108,27 @@ function withLocale<T>(locale: Locale | undefined, fn: () => T): T {
 
 function render(
   tracks: TrackEntity[],
-  options: { selected?: readonly string[]; caps?: Capabilities | null; locale?: Locale; clips?: number } = {},
+  options: { selected?: readonly string[]; caps?: Capabilities | null; locale?: Locale; clips?: number; lanes?: readonly AutomationLaneEntity[]; armed?: readonly ArmedTarget[]; open?: readonly string[] } = {},
 ): Element {
-  const snap = snapshotWith(tracks, options.clips ?? 0);
+  const snap = withLanes(snapshotWith(tracks, options.clips ?? 0), options.lanes ?? []);
+  const layout = createLayoutStore({ storage: null });
+  for (const trackId of options.open ?? []) layout.dispatch({ type: 'automationLanes', sessionId: 'ses_1', trackId });
   const caps = options.caps === undefined ? FULL : options.caps;
   const node: ReactNode = (
     <CapabilitiesContext.Provider value={caps}>
      <RecordContext.Provider value={recordHost(snap, caps)}>
+      <AutomationContext.Provider value={automationHost(snap, caps, options.armed)}>
       <TrackList
         client={fakeClient(snap)}
         realtime={null}
         timeline={null}
-        layout={createLayoutStore({ storage: null })}
+        layout={layout}
+        sessionId="ses_1"
         selectedTrackId={options.selected?.[0] ?? null}
         selectedTrackIds={options.selected}
         onSelectTrack={() => undefined}
       />
+      </AutomationContext.Provider>
      </RecordContext.Provider>
     </CapabilitiesContext.Provider>
   );
@@ -131,8 +139,8 @@ const list = (root: Element) => find(root, byClass('headers'));
 const headers = (root: Element) => findAll(root, byClass('th'));
 const mockupHeaders = (lang = 'en') => find(parse(loadMockup(lang).headers), byClass('headers'));
 const mockupHeader = (i: number) => find(parse(MOCKUP.th(MOCKUP.T[i]!, i)), byClass('th'));
-// The app's own pieces inside a header: the lane-height handle.
-const APP_ONLY = new Set(['track-resize']);
+// The app's own pieces inside a header: the lane-height handle and the automation lanes' arrow.
+const APP_ONLY = new Set(['track-resize', 'lanes-arrow']);
 const ported = (el: Element) => elements(el).filter((child) => !classes(child).some((c) => APP_ONLY.has(c)));
 // The mockup's classes that a pending feature adds (.ghost: m5b-ui-ghosts).
 const landed = (el: Element) => classes(el).filter((c) => c !== 'ghost').sort();
@@ -233,7 +241,7 @@ test('each header equals th() for a non-ghost track: .th with --c, .col, .idx, .
     const body = find(header, byClass('body'));
     const mBody = find(mockup, byClass('body'));
     assert.deepEqual(elements(body).map(sig), elements(mBody).map(sig), `${what}: .r1, .r2`);
-    // .r1: the name, M, S and record enable (m5b-ui-recording), then the boxes of read and write (pending).
+    // .r1: the name, M, S and record enable (m5b-ui-recording), then read and write (m6a-ui-automation).
     const r1 = elements(find(body, byClass('r1')));
     const mR1 = elements(find(mBody, byClass('r1')));
     assert.equal(r1.length, mR1.length, what);
@@ -243,8 +251,10 @@ test('each header equals th() for a non-ghost track: .th with --c, .col, .idx, .
     assert.deepEqual(r1.slice(1, 3).map(text), ['M', 'S']);
     assert.equal(r1[3]!.tag, 'button');
     assert.deepEqual(landed(r1[3]!).filter((c) => c !== 'on'), landed(mR1[3]!).filter((c) => c !== 'on'), `${what}: record enable`);
-    for (const box of r1.slice(4)) assertEmptyBox(box, `${what}: read and write`);
-    assert.deepEqual(r1.slice(4).map((el) => classes(el)), [['msr-box'], ['msr-box']]);
+    // th() draws a reading lane and no armed one; here no lane exists and nothing is armed.
+    assert.deepEqual(r1.slice(4).map((el) => [el.tag, ...classes(el).sort(), text(el)]), [['button', 'msr', 'rd', 'R'], ['button', 'msr', 'W']]);
+    assert.deepEqual(mR1.slice(4).map((el) => classes(el).filter((c) => c !== 'on').sort()), [['msr', 'rd'], ['msr']]);
+    assert.deepEqual(r1.slice(4).map(text), mR1.slice(4).map(text));
     // .r2: gain, pan and the meter well (DOM, empty: one canvas paints the bar).
     const r2 = elements(find(body, byClass('r2')));
     const mR2 = elements(find(mBody, byClass('r2')));
@@ -261,10 +271,10 @@ test('sel on a selected track, muted on a muted or implicitly muted one, .on fro
   assert.deepEqual(classes(b!).sort(), ['th'], 'the soloed track is heard');
   assert.deepEqual(classes(c!).sort(), ['muted', 'sel', 'th'], 'muted by the other\'s solo, and selected');
   const msr = (h: Element) => findAll(h, (el) => el.tag === 'button' && classes(el).includes('msr')).map((el) => classes(el).join(' '));
-  // M, S and record enable (m5b-ui-recording; nothing armed here).
-  assert.deepEqual(msr(a!), ['msr m on', 'msr s', 'msr r']);
-  assert.deepEqual(msr(b!), ['msr m', 'msr s on', 'msr r']);
-  assert.deepEqual(msr(c!), ['msr m', 'msr s', 'msr r']);
+  // M, S, record enable (m5b-ui-recording), R and W (m6a-ui-automation); nothing armed, no lane here.
+  assert.deepEqual(msr(a!), ['msr m on', 'msr s', 'msr r', 'msr rd', 'msr']);
+  assert.deepEqual(msr(b!), ['msr m', 'msr s on', 'msr r', 'msr rd', 'msr']);
+  assert.deepEqual(msr(c!), ['msr m', 'msr s', 'msr r', 'msr rd', 'msr']);
   for (const h of [a!, b!, c!]) assert.ok(!('style' in h.attrs) || !/opacity/.test(h.attrs.style!), 'the shared rule dims, not an inline opacity');
   assert.equal(a!.attrs['data-dimmed'], 'true');
   assert.equal(c!.attrs['data-dimmed'], 'true');
@@ -294,10 +304,11 @@ test('the ids are the mockup\'s minus the pending parts\', and no pending id is 
   const root = list(render(mockupEntities(), { clips: 17 }));
   const mockup = mockupHeaders();
   const mockupIds = findAll(mockup, byAttr('data-part')).map((el) => el.attrs['data-part']!);
-  // The mockup's list names the read and write buttons: pending; record landed (m5b-ui-recording), the marker head too (m5b-ui-markers).
+  // The mockup's list names the read and write buttons: landed (m6a-ui-automation), as record (m5b-ui-recording) and the marker head (m5b-ui-markers).
   for (const id of ['track-1-read', 'track-1-write']) {
     assert.ok(mockupIds.includes(id), `the mockup has ${id}`);
-    assert.ok(pending(id), `${id} is pending`);
+    assert.ok(!pending(id), `${id} landed`);
+    assert.ok(ids(root).includes(id), id);
   }
   assert.ok(mockupIds.includes('track-1-record') && !pending('track-1-record'));
   assert.ok(mockupIds.includes('marker-head') && !pending('marker-head'), 'marker-head landed');
@@ -305,13 +316,13 @@ test('the ids are the mockup\'s minus the pending parts\', and no pending id is 
   assert.ok(mockupIds.includes('track-ghost') && !pending('track-ghost'));
   assert.deepEqual(ids(root), mockupIds.filter((id) => !pending(id) && !/ghost/.test(id)).sort());
   for (const id of ids(root)) assert.ok(!pending(id), id);
-  assert.ok(!ids(root).some((id) => /^(track-ghost|track-\d+-(read|write))$/.test(id)));
+  assert.ok(!ids(root).some((id) => /^track-ghost$/.test(id)));
   assert.ok(ids(root).includes('track-1-record'));
   assert.ok(ids(root).includes('marker-head'));
   assert.ok(!findAll(root, byAttr('data-part')).some((el) => /ghost/.test(el.attrs['data-part']!)));
   // The test ids the specs use stay.
   const h = headers(root)[0]!;
-  for (const part of ['colour', 'number', 'name', 'mute', 'solo', 'record', 'gain', 'pan', 'meter']) {
+  for (const part of ['colour', 'number', 'name', 'mute', 'solo', 'record', 'read', 'write', 'gain', 'pan', 'meter']) {
     assert.equal(find(h, byAttr('data-part-of', part)).attrs['data-testid'], `track-${part}-${IDS[0]}`, part);
   }
   assert.equal(h.attrs['data-testid'], `track-header-${IDS[0]}`);
@@ -349,8 +360,8 @@ test('reduced capabilities remove the add button, M and S, and their boxes stay'
   const noTrackCommands: Capabilities = {
     ...FULL,
     commands: (FULL.commands ?? []).filter((c) => !['track.add', 'track.set_mute', 'track.set_solo', 'track.rename'].includes(c)),
-    // Record enable needs features.recording (m5b-ui-recording).
-    features: { ...FULL.features, recording: false },
+    // Record enable needs features.recording (m5b-ui-recording), R and W features.automationLanes.
+    features: { ...FULL.features, recording: false, automationLanes: false },
   };
   for (const caps of [noTrackCommands, null]) {
     const root = render([track('trk_a')], { caps });
@@ -528,4 +539,64 @@ test('a removed track\'s header dims (an added class) and carries its step badge
   assert.equal(text(r1[0]!), '7');
   // The other headers are untouched.
   assert.ok(headers(root).slice(0, 6).every((h) => !classes(h).includes('ghost-removed') && h.attrs['data-ghost'] === undefined));
+});
+
+
+// m6a-ui-automation (UI redesign 3.0, 3.2 "Automation lanes", 3.5): R is the
+// document's and W the arm state's; the arrow opens the lanes' headers, which
+// stand after every .th so the mockup's parity holds.
+const TRK = 'track:trk_a';
+const ARMED: ArmedTarget = { target: { ref: TRK, param: 'pan' }, mode: 'touch', trim: false };
+const tid = (root: Element, id: string) => find(root, byAttr('data-testid', id));
+
+test('R: lit while a lane reads, unlit while none does, aria-disabled with the reason without a lane; W: lit while armed', () => {
+  const reading = render([track('trk_a')], { lanes: [lane('l1', TRK, 'gain')], armed: [ARMED] });
+  const r = tid(reading, 'track-read-trk_a');
+  assert.deepEqual(classes(r).sort(), ['msr', 'on', 'rd']);
+  assert.equal(r.attrs['aria-pressed'], 'true');
+  assert.ok(!('aria-disabled' in r.attrs));
+  const w = tid(reading, 'track-write-trk_a');
+  assert.deepEqual(classes(w).sort(), ['msr', 'on']);
+  assert.equal(w.attrs['aria-pressed'], 'true');
+  const off = tid(render([track('trk_a')], { lanes: [lane('l1', TRK, 'gain', [], false)] }), 'track-read-trk_a');
+  assert.equal(off.attrs['aria-pressed'], 'false');
+  assert.ok(!('aria-disabled' in off.attrs));
+  const none = render([track('trk_a')]);
+  assert.equal(tid(none, 'track-read-trk_a').attrs['aria-disabled'], 'true');
+  assert.equal(tid(none, 'track-read-trk_a').attrs.title, en['automation.reason.noLane']);
+  assert.equal(tid(none, 'track-write-trk_a').attrs['aria-pressed'], 'false');
+});
+
+test('the arrow opens one header per lane row, after every .th, named and titled with the precision', () => {
+  const tracks = [track('trk_a'), track('trk_b')];
+  const shut = render(tracks);
+  const arrow = tid(shut, 'track-lanes-trk_a');
+  assert.equal(arrow.tag, 'button');
+  assert.equal(arrow.attrs['aria-expanded'], 'false');
+  assert.ok(!('data-part-of' in arrow.attrs), 'the mockup draws no arrow');
+  assert.equal(findAll(shut, byClass('lane-head')).length, 0);
+  const open = render(tracks, { open: ['trk_a'], lanes: [lane('l1', TRK, 'gain')] });
+  assert.equal(tid(open, 'track-lanes-trk_a').attrs['aria-expanded'], 'true');
+  const column = elements(find(open, byClass('track-list-column')));
+  assert.deepEqual(column.map((el) => classes(el)[0]), ['th', 'th', 'lane-head', 'lane-head']);
+  const heads = findAll(open, byClass('lane-head'));
+  assert.deepEqual(heads.map(text), ['Volume', 'Pan']);
+  assert.deepEqual(heads.map((el) => el.attrs['data-testid']), ['lane-head-track:trk_a/gain', 'lane-head-track:trk_a/pan']);
+  for (const head of heads) assert.ok(head.attrs.title!.includes('sample-accurate') && head.attrs.title!.includes(text(head)), head.attrs.title);
+  const bare = render(tracks, { open: ['trk_a'], caps: { ...FULL, features: { ...FULL.features, automation: false } } });
+  assert.deepEqual(findAll(bare, byClass('lane-head')).map((el) => el.attrs.title), ['Volume', 'Pan']);
+});
+
+test('without the lanes neither R, W, the arrow nor a lane row is in the DOM and both boxes stay; without the write passes W alone goes', () => {
+  const bare = render([track('trk_a')], { caps: withoutAutomation(FULL, 'lanes'), open: ['trk_a'] });
+  assert.equal(findAll(bare, (el) => /read|write|lane/.test(`${el.attrs['data-testid'] ?? ''} ${el.attrs['data-part-of'] ?? ''}`)).length, 0);
+  const r1 = elements(find(bare, byClass('r1')));
+  assert.equal(r1.length, 6);
+  for (const box of r1.slice(4)) {
+    assertEmptyBox(box, 'R and W');
+    assert.deepEqual(classes(box), ['msr-box']);
+  }
+  const noWrite = elements(find(render([track('trk_a')], { caps: withoutAutomation(FULL, 'writePasses') }), byClass('r1')));
+  assert.equal(noWrite[4]!.attrs['data-part-of'], 'read');
+  assertEmptyBox(noWrite[5]!, 'W');
 });

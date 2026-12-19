@@ -30,6 +30,9 @@ export interface Viewport {
   readonly laneHeight: number;
   // Track id -> lane height in px (clamped to MIN..MAX_LANE_HEIGHT).
   readonly laneHeights?: Readonly<Record<string, number>>;
+  // Track id -> its open automation rows, DEFAULT_LANE_HEIGHT each, under its
+  // lane (m6a-ui-automation); none when absent.
+  readonly laneRows?: Readonly<Record<string, number>>;
   // Pixels the lanes are scrolled up under the ruler, at least 0.
   readonly scrollY?: number;
   readonly width: number;
@@ -66,6 +69,11 @@ export function laneHeightOf(trackId: string, view: Viewport): number {
   return clampLaneHeight(height ?? view.laneHeight);
 }
 
+// The height of a track's open automation rows.
+export function rowsHeightOf(trackId: string, view: Viewport): number {
+  return (view.laneRows?.[trackId] ?? 0) * DEFAULT_LANE_HEIGHT;
+}
+
 // Where the lanes begin: below the ruler and the marker track row.
 export function lanesTopOf(view: Viewport): number {
   return view.lanesTop ?? view.rulerHeight;
@@ -78,14 +86,41 @@ export function laneTops(trackOrder: readonly string[], view: Viewport): number[
   let top = lanesTopOf(view) - (view.scrollY ?? 0);
   for (const trackId of trackOrder) {
     tops.push(top);
-    top += laneHeightOf(trackId, view);
+    top += laneHeightOf(trackId, view) + rowsHeightOf(trackId, view);
   }
   return tops;
 }
 
-// All lanes stacked, in pixels.
+// All lanes stacked, with their automation rows, in pixels.
 export function lanesHeight(trackOrder: readonly string[], view: Viewport): number {
-  return trackOrder.reduce((sum, trackId) => sum + laneHeightOf(trackId, view), 0);
+  return trackOrder.reduce((sum, trackId) => sum + laneHeightOf(trackId, view) + rowsHeightOf(trackId, view), 0);
+}
+
+// The top of a track's automation row, in canvas pixels.
+export function laneRowTop(trackOrder: readonly string[], trackId: string, index: number, view: Viewport): number {
+  return laneTops(trackOrder, view)[trackOrder.indexOf(trackId)]! + laneHeightOf(trackId, view) + index * DEFAULT_LANE_HEIGHT;
+}
+
+export interface LaneRowAt {
+  readonly trackId: string;
+  readonly index: number;
+  readonly y: number;
+  readonly height: number;
+}
+
+// The automation row under y, or null.
+export function laneRowAt(trackOrder: readonly string[], y: number, view: Viewport): LaneRowAt | null {
+  if (!view.laneRows || y < lanesTopOf(view)) return null;
+  const tops = laneTops(trackOrder, view);
+  for (let i = 0; i < tops.length; i += 1) {
+    const trackId = trackOrder[i]!;
+    const first = tops[i]! + laneHeightOf(trackId, view);
+    if (y < first) return null;
+    if (y >= first + rowsHeightOf(trackId, view)) continue;
+    const index = Math.floor((y - first) / DEFAULT_LANE_HEIGHT);
+    return { trackId, index, y: first + index * DEFAULT_LANE_HEIGHT, height: DEFAULT_LANE_HEIGHT };
+  }
+  return null;
 }
 
 export interface ClipRect {
@@ -230,14 +265,14 @@ export function deltaFrames(dx: number, view: Viewport): bigint {
   return BigInt(Math.round(dx * view.framesPerPixel));
 }
 
-// The track whose lane holds y, or null on the ruler, in the marker track
+// The track whose lane or automation rows hold y, or null on the ruler, in the marker track
 // row or below the lanes.
 export function trackAt(snapshot: Snapshot, y: number, view: Viewport): string | null {
   if (y < lanesTopOf(view)) return null;
   const tops = laneTops(snapshot.trackOrder, view);
   for (let i = 0; i < tops.length; i += 1) {
     const trackId = snapshot.trackOrder[i]!;
-    if (y >= tops[i]! && y < tops[i]! + laneHeightOf(trackId, view)) return trackId;
+    if (y >= tops[i]! && y < tops[i]! + laneHeightOf(trackId, view) + rowsHeightOf(trackId, view)) return trackId;
   }
   return null;
 }

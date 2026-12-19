@@ -15,8 +15,8 @@
 // (c) Removing a bus with a send asks first, naming the track; one revision,
 //     and one undo restores the bus, its send and the routing.
 // (d) The send level (the Inspector's slot): a drag is one revision, Shift is
-//     fine, Ctrl-click 0 dB; the bus pan is one bus.set_pan at release; the
-//     bus is renamed by a double-click on its name.
+//     fine, Ctrl-click 0 dB; the bus pan is one gesture (m6a-ui-automation)
+//     and one revision at release; the bus is renamed by a double-click on its name.
 // (e) Every data-part id of the feature is in the window; with capabilities
 //     without features.buses and features.sends (capabilities-reduced.json,
 //     the override inserts.spec.ts uses) none of it is in the DOM.
@@ -29,10 +29,10 @@
 // (h) SIANN_TEST_PLUGIN_CLAP: an insert on a bus strip is one
 //     plugin.instantiate with its busId.
 // (i) While a proposal is heard (the edit guard, 4.5 C5): Add Bus and Remove
-//     Bus in the menu, the bus strip's M, S, pan and rename, the send slots'
+//     Bus in the menu, the bus strip's M, S and rename, the send slots'
 //     buttons and empty slot, the output selectors and the Out row are
-//     disabled with the reason (the pan knob stays, aria-disabled); the bus
-//     fader and the send level go onto the branch.
+//     disabled with the reason; the bus fader, the bus pan and the send
+//     level are gestures and go onto the branch.
 // (j) The removal's confirmation acts on what it showed (security review):
 //     a track routed to the bus while it is open makes Remove ask again,
 //     naming the track, with no revision; a proposal heard before Remove
@@ -345,7 +345,7 @@ async function dragBy(control: Locator, dx: number, shift = false): Promise<void
   if (shift) await page.keyboard.up('Shift');
 }
 
-test('(d) the send level is one revision per drag, Shift fine, Ctrl-click 0 dB; the bus pan is one bus.set_pan at release; rename', async () => {
+test('(d) the send level is one revision per drag, Shift fine, Ctrl-click 0 dB; the bus pan is one gesture and one revision at release; rename', async () => {
   await launch();
   const bus = await addBusFromMenu();
   const sendId = await addSend(KEYS, 'Bus 1');
@@ -370,7 +370,7 @@ test('(d) the send level is one revision per drag, Shift fine, Ctrl-click 0 dB; 
   expect(fine).toBeLessThan(0);
   expect(fine).toBeGreaterThan(coarse);
 
-  // The bus pan: nothing while dragging, one bus.set_pan at release.
+  // The bus pan: a gesture on bus:<id> since m6a-ui-automation, one revision at release.
   const knob = page.getByTestId(`pan-${bus}`);
   const centre = await centreOf(knob);
   const before = await revisions();
@@ -382,7 +382,7 @@ test('(d) the send level is one revision per drag, Shift fine, Ctrl-click 0 dB; 
   await expect.poll(() => revisions()).toBe(before + 1);
   expect((await entity(`bus:${bus}`))!.pan as number).toBeLessThan(0);
   const sent = await page.evaluate(() => (window as unknown as { __siannClient: { sent(): Array<{ method: string; params: Record<string, unknown> }> } }).__siannClient.sent());
-  expect(sent.filter((r) => r.method === 'gesture.begin' && (r.params.target as { ref: string }).ref === `bus:${bus}` && (r.params.target as { param: string }).param === 'pan')).toEqual([]);
+  expect(sent.filter((r) => r.method === 'gesture.begin' && (r.params.target as { ref: string }).ref === `bus:${bus}` && (r.params.target as { param: string }).param === 'pan')).toHaveLength(1);
 
   // Rename by a double-click on the name tag: Enter commits one bus.rename; an unchanged name sends nothing.
   await oneRevision(async () => {
@@ -562,7 +562,7 @@ test('(h) an insert on a bus strip is one plugin.instantiate with its busId', as
   expect(instantiated.map((r) => [r.params.busId, r.params.trackId])).toEqual([[bus, undefined]]);
 });
 
-test('(i) while a proposal is heard every bus, send and routing control is disabled with the reason, the menu items too; the bus fader and the send level go onto the branch', async () => {
+test('(i) while a proposal is heard every bus, send and routing control is disabled with the reason, the menu items too; the bus fader, its pan and the send level go onto the branch', async () => {
   await launch();
   const bus = await addBusFromMenu();
   const sendId = await addSend(KEYS, 'Bus 1');
@@ -584,21 +584,12 @@ test('(i) while a proposal is heard every bus, send and routing control is disab
     await expect(busStrip(bus)).toHaveAttribute('aria-selected', 'true');
     const items = () => app!.evaluate(({ Menu }) => ['mixer.bus.add', 'mixer.bus.remove'].map((id) => { const item = Menu.getApplicationMenu()?.getMenuItemById(id); return item ? [item.enabled, item.label] : null; }));
     await expect.poll(items).toEqual([[false, t('menu.guarded', { label: t('menu.addBus'), reason })], [false, t('menu.guarded', { label: t('menu.removeBus'), reason })]]);
-    // The bus strip: M, S and the name tag; the pan knob stays, aria-disabled with the reason.
+    // The bus strip: M, S and the name tag.
     await guarded(`mute-${bus}`);
     await guarded(`solo-${bus}`);
     await expect(page.getByTestId(`strip-name-${bus}`)).toHaveAttribute('title', reason);
     await page.getByTestId(`strip-name-${bus}`).dblclick();
     await expect(page.getByTestId(`bus-rename-${bus}`)).toHaveCount(0);
-    const knob = page.getByTestId(`pan-${bus}`);
-    await expect(knob).toBeVisible();
-    await expect(knob).toHaveAttribute('aria-disabled', 'true');
-    await expect(knob.locator('title')).toHaveText(reason);
-    const knobCentre = await centreOf(knob);
-    await page.mouse.move(knobCentre.x, knobCentre.y);
-    await page.mouse.down();
-    await page.mouse.move(knobCentre.x - 30, knobCentre.y, { steps: 5 });
-    await page.mouse.up();
     // The Sends rack: on, PRE / POST and Remove; the empty slot.
     await expect(rackSwitch('sends')).toHaveAttribute('aria-pressed', 'true');
     await page.getByTestId(`send-${sendId}`).hover();
@@ -621,7 +612,7 @@ test('(i) while a proposal is heard every bus, send and routing control is disab
     expect((await watcher.call('session.inspect')).revision).toBe(mainHead);
     expect((await entity(`bus:${bus}`))!.pan).toBe(0);
 
-    // The bus fader and the send level are gestures: they go onto the branch, main's head stays.
+    // The bus fader, its pan and the send level are gestures: they go onto the branch, main's head stays.
     const from = watcher.events.length;
     const cap = page.getByTestId(`fader-${bus}`).locator('[data-part-of="cap"]');
     const capCentre = await centreOf(cap);
@@ -630,6 +621,15 @@ test('(i) while a proposal is heard every bus, send and routing control is disab
     await page.mouse.move(capCentre.x, capCentre.y + 30, { steps: 5 });
     await page.mouse.up();
     await expect.poll(() => watcher.events.slice(from).filter((e) => e.type === 'proposal.changed').length).toBeGreaterThan(0);
+    const knob = page.getByTestId(`pan-${bus}`);
+    await expect(knob).not.toHaveAttribute('aria-disabled', 'true');
+    const knobCentre = await centreOf(knob);
+    const panned = watcher.events.length;
+    await page.mouse.move(knobCentre.x, knobCentre.y);
+    await page.mouse.down();
+    await page.mouse.move(knobCentre.x - 30, knobCentre.y, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => watcher.events.slice(panned).filter((e) => e.type === 'proposal.changed').length).toBeGreaterThan(0);
     const level = page.locator('[data-part="inspector-sends"]').getByTestId(`islot-send-level-${sendId}`);
     const second = watcher.events.length;
     await dragBy(level, -40);

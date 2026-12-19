@@ -14,9 +14,10 @@
 //   .fad          .scale (the dB labels at the taper's positions), .ftrack
 //                 (the fader: .unity at 0 dB and the .cap), .meter (two .ch)
 //   .readout      the level (a double-click types one) and the peak value (.pk)
-//   .btns         R and W (empty boxes, m6a-ui-automation) and record enable
-//                 (m5b-ui-recording; .msr.r, lit while armed), or an empty box
-//                 on an engine without features.recording
+//   .btns         R and W (.msr.rd, .msr; m6a-ui-automation, shell/
+//                 Automation.tsx) and record enable (m5b-ui-recording;
+//                 .msr.r, lit while armed), each or its empty box; one empty
+//                 box on an engine that can show none of the three
 //   .nametag      the name on the track colour (--c on the strip)
 //
 // The fader and the knob keep the behaviour of every value control
@@ -87,6 +88,7 @@ import { RenameGhost, renameTitle } from '../plans/RenameGhost';
 import { useCapabilities } from '../shell/Capable';
 import { Hold } from '../shell/Hold';
 import { recordGates } from '../model/record';
+import { ReadWrite, useReadListed } from '../shell/Automation';
 import { useRecordHost } from '../shell/record-context';
 import { RecordEnable } from '../shell/Recording';
 import { trackColourVar } from '../timeline/track-colour';
@@ -438,6 +440,7 @@ export const Strip = memo(function Strip({ trackId, client, gestures, selected =
   const can = useCapabilities();
   const record = useRecordHost();
   const recordHost = record && recordGates(can).record ? record : null;
+  const readListed = useReadListed();
   const track = useTrack(client, trackId);
   const view = useGhostView();
   const guard = useEditGuard();
@@ -538,11 +541,10 @@ export const Strip = memo(function Strip({ trackId, client, gestures, selected =
           <PeakValue meterRef={ref} testId={tid(`peak-value-${trackId}`)} label={t('strip.peakLabel', { track: track.name })} />
         )}
       </div>
-      {recordHost ? (
-        <div className="btns">
-          <Hold className="msr-box" />
-          <Hold className="msr-box" />
-          <RecordEnable host={recordHost} track={track} testId={tid(`strip-record-${trackId}`)} partOf="record" />
+      {recordHost || readListed ? (
+        <div className="btns" data-part-of="automation">
+          <ReadWrite channel={ref} name={track.name} readId={tid(`strip-read-${trackId}`)} writeId={tid(`strip-write-${trackId}`)} parts="of" />
+          {recordHost ? <RecordEnable host={recordHost} track={track} testId={tid(`strip-record-${trackId}`)} partOf="record" /> : <Hold className="msr-box" />}
         </div>
       ) : (
         <div className="btns" aria-hidden="true" />
@@ -647,13 +649,15 @@ function LoudnessRow() {
 // the gesture methods it is the M5 meter: the fader column an empty box, the
 // readout the peak value only. Its loudness row is LoudnessRow (m5b-ui-meter).
 // The master's M, rack and e are M6c's (m6c-ui-master-channel; spec 3.0): they
-// stay empty boxes, as does its automation row. A plan's master.set_gain adds
+// stay empty boxes. Its automation row holds R and W (m6a-ui-automation), as
+// the mockup's two spans without ids. A plan's master.set_gain adds
 // the ghost cap joined to the real cap and both values (UI redesign 4.2).
 export function MasterStrip({ client, gestures }: { client: SessionClient; gestures: GestureController }) {
   const t = useT();
   const can = useCapabilities();
   const view = useGhostView();
   const value = useMasterGain(client);
+  const readListed = useReadListed();
   const style = { '--c': 'var(--lit-1)' } as CSSProperties;
   const listed = can.has('gesture.begin') && can.feature('gestures') && can.feature('masterGain') && can.command('master.set_gain');
   const ghosts = listed ? masterGhosts(view.ghosts) : [];
@@ -698,7 +702,13 @@ export function MasterStrip({ client, gestures }: { client: SessionClient; gestu
           <PeakValue meterRef="master" testId="peak-value-master" label={t('strip.peakLabel', { track: name })} />
         )}
       </div>
-      <div className="btns" aria-hidden="true" />
+      {readListed ? (
+        <div className="btns" data-part-of="automation">
+          <ReadWrite channel={MASTER_REF} name={name} readId="strip-master-read" writeId="strip-master-write" parts="none" />
+        </div>
+      ) : (
+        <div className="btns" aria-hidden="true" />
+      )}
       <div className="nametag" data-part-of="name">
         {t('strip.master')}
       </div>

@@ -901,6 +901,21 @@ released, no device); 5 `tool-cycle`, `key-dispatcher`, e2e `tools.spec`; 6
 window), `mockup-fidelity.test.js` (gate `report`, the hold tokens gone), the
 side-by-side screenshots by eye.
 
+| Feature | N | U | E | F | B | M (tour) | Platforms | Gaps |
+|---|---|---|---|---|---|---|---|---|
+| m6a-ui-automation (R, W, the Automation section, the lanes, tool 8) | | Y (`automation-channel`: a channel's targets, R's state and its one command list, W's, the arm request, the gates, the derived lane id against `fixtures/automation-lane-ids.json`, the controller's choice, guard and toasts; `arm-store`: read at connect and after each sync, `automation.armed`, a stale answer dropped, an ended pass that wrote nothing; `automation-lanes`: the rows, the lane tops with rows, the taper and the linear scales, the value at a frame, the drawn curve and its bound, the hit test; `lane-edit`: add, move as a group between the neighbours, a segment, removal, the one command, each applied by `support/apply.ts`; `lane-precision`; `gesture-controller` and `read-model`: the pass's value kept until `automation.pass_ended`, a bus's pan; `layout`: the open lanes and the section; `track-list-port`, `strip-port`, `inspector-port`, `toolbar-port` against the mockup's markup, and the reduced capabilities; `timeline-layers`: the two tools' gestures on a row, the guard, the 45 % of a lane that does not read; `edit-guard`, `edit-guard-ui`, `tool-cycle`, `key-preset`, `key-audit`, `i18n-catalogs`) | Y (`automation.spec`: the seven cases below; `i18n-fit`, `tools.spec`, `sends-buses.spec`) | report (`m6a-ui-automation`; side-by-side screenshots of the track list, the strips, the Inspector and the toolbar in en and zh-TW, R lit on both sides from the session's reading lanes; from the app alone: W lit, the Automation section open, open lanes and the Draw tool dragging a point) | Y (`mockup-fidelity`: the gate report, no `--hold-*` token left; `automation-lane-ids`: the fixture equals its generator; `ui-tokens`; `tour-output`) | after m6a-ui-tools' last state: R and W lit, the Automation section open, open lanes with points, the Draw tool | 3 | - (the screenshots, by eye (maintainer); a write pass needs a device and runs on the fake device of the e2e; lanes of buses and the master, ghosts of lane steps and a fader that moves with its lane are not in M6a: `docs/harness/follow-ups.md`) |
+
+Per acceptance item (`m6a-ui-automation`): 1 `automation-channel`, `arm-store`,
+`gesture-controller`, `strip-port`, `track-list-port`, `inspector-port`, e2e
+`automation.spec` (2), (3), (5) and (6); 2 `automation-lanes`, `lane-edit`,
+`timeline-layers`, `layout`, `key-preset`, e2e `automation.spec` (4) and (5); 3
+`capabilities`, the four port tests, e2e `automation.spec` (7) (the reduced
+fixtures and the neighbours' boxes); 4 `i18n-catalogs`, e2e `i18n-fit`,
+`ux-tour`, `tour-output`; 5 `lane-precision`, `track-list-port`, e2e
+`automation.spec` (4); 6 the port tests (structure against mockup.html), e2e
+`automation.spec` (1) (the ids in the window), `mockup-fidelity.test.js` (gate
+`report`, the hold tokens gone), the side-by-side screenshots by eye.
+
 | Feature | N | R | D | B | Platforms | Gaps |
 |---|---|---|---|---|---|---|
 | m6a-precision | Y (`automation_lane_test` `[precision]`, `automation_commands_test` `[precision]`, graph `plugin_node_test` `[precision]`, `commands_test` and `buses_methods_test` (the `plugin.remove` cascade), `clap_plugin_host_test` "a parameter event's value is heard from its own sample", playback `plugin_instances_test` `[precision]`, `plugin_methods_test` `[precision]`, `mcp_adapter_test` `[precision]` and "list_commands passes the cascades through") | Y (the `[precision][rt]` allocation case of `plugin_node_test`, `siann_rt_alloc_guard`) | Y (`juce_plugin_host_test` "plugin host: a parameter event reaches a VST3 at its block's first sample" on the three OSes, `juce_plugin_host_mac_test` "plugin host: a parameter event reaches an AU at its block's first sample" on macOS; `engine_launch_test` "a VST3 lane rendered by render.start lands block-accurately"; `siann_no_locks_on_plugin_path` with `au_parameters_mac.mm`) | Y (`precision-docs` Node test, `protocol-parity`; app unit `capabilities`) | 3 (AU on macOS only, 3.1) | - (no UI: the lane header's tooltip is `m6a-ui-automation`'s; tour states changed: none) |
@@ -947,7 +962,7 @@ is unowned (UI redesign 10.5); not in the counts above:
 | `m5b-ui-composer` (landed, see the table above) | 3 | `m5b-engine-agent-requests`, `m5b-ui-plan-metadata` | `composer` | e2e with an MCP client: sent, taken, answered by a plan, declined, cancelled, answered with a message; `agent_busy` shown |
 | `m5b-ui-notepad` (landed, see the table above) | 4 | `m5b-engine-track-notes` | `inspector-notepad` | e2e with a reduced capabilities fixture; one revision per commit |
 | `m5b-ui-editor-channel` (landed, see the table above) | 5 | `m5b-ui-edit-more`, `m5b-ui-fades` | `tab-editor`, `zone-button-channel`, `strip-N-edit`, `inspector-edit` | one revision and one undo per edit in the editor |
-| `m6a-ui-automation` (M6a) | 3 | `m6a-lanes`, `m6a-write-passes` | `*-read`, `*-write`, `strip-*-automation`, `inspector-automation` | e2e with a reduced capabilities fixture |
+| `m6a-ui-automation` (M6a; landed, see the table above) | 3 | `m6a-lanes`, `m6a-write-passes` | `*-read`, `*-write`, `strip-*-automation`, `inspector-automation` | e2e with a reduced capabilities fixture |
 
 `m5b-ui-keymap` (landed, see the table above) waited for `m5b-ui-signature`, `m5b-ui-meter`,
 `m5b-ui-composer`, `m5b-ui-notepad` and `m5b-ui-editor-channel`, and the

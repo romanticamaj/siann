@@ -18,9 +18,10 @@
 //
 // m5b-ui-sends-buses: a send's level is a gain on the levelMilliDb field (the
 // gesture target {ref: send:<id>, param: level}), so a control may name its
-// field; and a bus's pan, which the gesture protocol does not take, drives
-// the same handlers through releaseCommit(): nothing goes out while it is
-// dragged, and its last value is one command at release.
+// field; and a bus's pan on an engine without the automation write passes
+// (m6a-ui-automation), whose gesture protocol does not take it, drives the
+// same handlers through releaseCommit(): nothing goes out while it is dragged,
+// and its last value is one command at release.
 
 import { useRef, type KeyboardEvent, type PointerEvent } from 'react';
 

@@ -98,6 +98,8 @@ import { NO_TRACKS, pruneTracks, selectTrack, type TrackSelectMode, type TrackSe
 import { Timeline } from './timeline/Timeline';
 import { MediaTab, type MediaHost } from './media/MediaTab';
 import { bindRecordCommands, monitoredTracks, recordGates } from './model/record';
+import { AutomationContext } from './shell/automation-context';
+import type { AutomationController } from './model/automation-control';
 import { RecordContext, type RecordHost } from './shell/record-context';
 import { PendingTakes } from './shell/Recording';
 import type { TimelineTestHooks } from './timeline/TimelineCanvas';
@@ -147,6 +149,8 @@ export interface AppProps {
   readonly media?: MediaHost | null;
   // Recording (m5b-ui-recording): the record state and its actions.
   readonly record?: RecordHost | null;
+  // R, W and the write mode (m6a-ui-automation).
+  readonly automation?: AutomationController | null;
   // The selected bus (m5b-ui-sends-buses), shared with the application menu.
   readonly buses?: BusSelection;
 }
@@ -194,6 +198,7 @@ export function App({
   inserts,
   media = null,
   record = null,
+  automation = null,
   buses: givenBuses,
 }: AppProps) {
   const t = useT();
@@ -370,6 +375,8 @@ export function App({
   // siann.layout.v1.
   const notepadOpen = useSyncExternalStore(layout.subscribe, () => layout.getSnapshot().layout.inspector.notepad);
   const toggleNotepad = useCallback(() => layout.dispatch({ type: 'section', section: 'notepad' }), [layout]);
+  const automationOpen = useSyncExternalStore(layout.subscribe, () => layout.getSnapshot().layout.inspector.automation);
+  const toggleAutomation = useCallback(() => layout.dispatch({ type: 'section', section: 'automation' }), [layout]);
   const notepad = useMemo(
     () =>
       createNotepadStore({
@@ -419,6 +426,7 @@ export function App({
   return (
     <CapabilitiesContext.Provider value={capabilities}>
      <RecordContext.Provider value={record}>
+     <AutomationContext.Provider value={automation}>
      <InsertsContext.Provider value={inserts ?? null}>
       <TimeFormatContext.Provider value={timeFormat}>
        <ReviewContext.Provider value={review}>
@@ -439,7 +447,7 @@ export function App({
           transport={transport}
           loopClick={loopClick}
           history={history}
-          left={<Inspector client={client} gestures={gestures} trackId={tracks.primary} plans={plans} notepad={notepad} notepadOpen={notepadOpen} onNotepadToggle={toggleNotepad} channelVisible={channelVisible} onEditChannel={onEditChannel} />}
+          left={<Inspector client={client} gestures={gestures} trackId={tracks.primary} plans={plans} notepad={notepad} notepadOpen={notepadOpen} onNotepadToggle={toggleNotepad} automationOpen={automationOpen} onAutomationToggle={toggleAutomation} channelVisible={channelVisible} onEditChannel={onEditChannel} />}
           channel={<ChannelZone client={client} gestures={gestures} realtime={realtime} store={meterStore} trackId={tracks.primary} racks={racks} onEditChannel={onEditChannel} onMeterHooks={onChannelMeterHooks} />}
           lowerEditor={<EditorTab key={epoch} client={client} peaks={peaks} clipId={clipId} layout={layout} commands={commands} platform={platform} realtime={realtime} onHooks={onEditorHooks} />}
           selectedClip={selectedClip}
@@ -503,6 +511,7 @@ export function App({
        </ReviewContext.Provider>
       </TimeFormatContext.Provider>
      </InsertsContext.Provider>
+     </AutomationContext.Provider>
      </RecordContext.Provider>
     </CapabilitiesContext.Provider>
   );

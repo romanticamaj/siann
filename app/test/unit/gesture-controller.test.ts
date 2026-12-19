@@ -14,7 +14,7 @@ import { GestureController, type GestureClient } from '../../src/renderer/model/
 import { documentHash, entityHash } from '../../src/renderer/model/hash';
 import { parseRef } from '../../src/renderer/model/document';
 import { ReadModel } from '../../src/renderer/model/read-model';
-import { ProtocolError, type ConnectionStatus } from '../../src/renderer/model/session-client';
+import { ProtocolError, type ConnectionStatus, type EventMessage } from '../../src/renderer/model/session-client';
 import { FakeScheduler, settle } from './support/fakes';
 import { sequence } from './support/sequence';
 
@@ -34,7 +34,16 @@ class FakeClient implements GestureClient {
   readonly calls: Call[] = [];
   #status: ConnectionStatus = 'connected';
   readonly #listeners = new Set<() => void>();
+  readonly #events = new Map<string, Set<(event: EventMessage) => void>>();
 
+  onEvent(type: string, listener: (event: EventMessage) => void): () => void {
+    const set = this.#events.get(type) ?? new Set();
+    this.#events.set(type, set.add(listener));
+    return () => set.delete(listener);
+  }
+  emit(type: string, fields: Record<string, unknown>): void {
+    for (const listener of [...(this.#events.get(type) ?? [])]) listener({ type, ...fields } as unknown as EventMessage);
+  }
   request(method: string, params: Record<string, unknown>): Promise<unknown> {
     return new Promise((resolve, reject) => this.calls.push({ method, params, resolve, reject }));
   }
@@ -417,4 +426,87 @@ test('a disconnect while a gesture waits drops it without sending its begin', as
   assert.equal(controller.active, false);
   assert.equal(client.model.getView().gesture, null);
   assert.deepEqual(client.calls, []);
+});
+
+
+// m6a-ui-automation (protocol-automation-v0.md, "gesture.end while a pass
+// writes"; UI redesign 3.5, "The control during a pass"): an end answered
+// {revision: null, writing: true} commits nothing while a write pass is open on
+// the target, and the control keeps showing the pass's value until the pass
+// ends or the target is disarmed.
+const gainShown = (model: ReadModel) => (model.select(REF) as TrackEntity).gainMilliDb;
+
+async function heldByAPass() {
+  const t = await rig();
+  await t.began();
+  t.controller.move(-9000);
+  t.client.answer('gesture.update');
+  await settle();
+  t.controller.end();
+  t.client.answer('gesture.end', { target: TARGET, startValue: 0, value: -9000, revision: null, writing: true });
+  await settle();
+  return t;
+}
+
+test('an end while a write pass is open keeps the value shown until automation.pass_ended for that target', async () => {
+  const { client, controller } = await heldByAPass();
+  assert.equal(gainShown(client.model), -9000);
+  assert.equal(controller.active, false, 'the gesture itself is over');
+  client.emit('automation.pass_ended', { target: { ref: REF, param: 'pan' }, committed: 'r5' });
+  assert.equal(gainShown(client.model), -9000, 'another target\'s pass');
+  client.emit('automation.pass_ended', { target: TARGET, committed: 'r5' });
+  assert.equal(gainShown(client.model), 0, 'the static value again');
+});
+
+test('a disarm of that target releases the value; an arm state that still has it does not', async () => {
+  const { client } = await heldByAPass();
+  client.emit('automation.armed', { armed: [{ target: TARGET, mode: 'latch', trim: false }] });
+  assert.equal(gainShown(client.model), -9000);
+  client.emit('automation.armed', { armed: [{ target: { ref: REF, param: 'pan' }, mode: 'latch', trim: false }] });
+  assert.equal(gainShown(client.model), 0);
+});
+
+test('a held value stands beneath a gesture on another control, and a new grab of the same one takes over', async () => {
+  const { client, controller } = await heldByAPass();
+  controller.begin(REF, 'pan');
+  controller.move(2500);
+  const both = client.model.select(REF) as TrackEntity;
+  assert.deepEqual([both.gainMilliDb, both.pan], [-9000, 2500]);
+  assert.equal(client.model.select(REF), client.model.select(REF), 'a stable identity between changes');
+  controller.cancel();
+  assert.equal(gainShown(client.model), -9000);
+  client.answer('gesture.begin', { target: TARGET, startValue: 0, leaseMs: 1000 });
+  await settle();
+  controller.begin(REF, 'gainMilliDb');
+  controller.move(-3000);
+  assert.equal(gainShown(client.model), -3000);
+});
+
+test('a pass that ended before the end was answered holds nothing', async () => {
+  const { client, controller, began } = await rig();
+  await began();
+  controller.move(-9000);
+  client.answer('gesture.update');
+  await settle();
+  controller.end();
+  client.emit('automation.pass_ended', { target: TARGET, committed: 'r5' });
+  client.answer('gesture.end', { target: TARGET, startValue: 0, value: -9000, revision: null, writing: true });
+  await settle();
+  assert.equal(gainShown(client.model), 0);
+});
+
+test('a disconnect releases every held value', async () => {
+  const { client } = await heldByAPass();
+  client.disconnect();
+  await settle();
+  assert.equal(gainShown(client.model), 0);
+});
+
+// A bus's pan is a gesture target since m6a-write-passes (protocol-gestures-v0.md).
+test('a bus pan gesture sends its target', async () => {
+  const client = new FakeClient();
+  await client.model.fromSync(seq.buses.sync as unknown as SyncChunk[], seq.sessionId);
+  const controller = new GestureController({ client, schedule: new FakeScheduler().schedule });
+  controller.begin('bus:b1', 'pan');
+  assert.deepEqual(client.calls[0]!.params, { target: { ref: 'bus:b1', param: 'pan' } });
 });

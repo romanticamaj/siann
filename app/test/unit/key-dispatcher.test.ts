@@ -222,6 +222,7 @@ test('the tool, range and mute keys of m6a-ui-tools never fire while typing; 1 i
     ['Digit2', {}, 'tool.range'],
     ['Digit6', {}, 'tool.zoom'],
     ['Digit7', {}, 'tool.mute'],
+    ['Digit8', {}, 'tool.draw'],
     ['Digit9', {}, 'tool.play'],
     ['F9', {}, 'tool.previous'],
     ['F10', {}, 'tool.next'],

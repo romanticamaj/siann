@@ -62,6 +62,12 @@
 //   of a moved, trimmed or removed clip selects it as before and pins the
 //   step too; reveal(step) scrolls by the least amount that shows a step's
 //   ghosts.
+// - The automation lanes (m6a-ui-automation; UI redesign 3.2, "Automation
+//   lanes"; automation-lanes.ts): the open rows under their tracks on the
+//   content layer, each curve and its points in the track's colour, at 45 %
+//   while the lane does not read. The Draw tool's press adds or takes a
+//   point and Object Selection selects, moves and drags them (lane-edit.ts);
+//   while a gesture is open its row shows what the release would send.
 //
 // Pointer gestures end in one command.execute each (timeline/commands.ts and
 // edit-commands.ts), with the revision of the snapshot the gesture began on;
@@ -242,9 +248,12 @@ import {
   gainBox,
   hitTest,
   laneHeightOf,
+  laneRowAt,
+  laneRowTop,
   laneTops,
   lanesHeight,
   lanesTopOf,
+  rowsHeightOf,
   repeatHandle,
   snapMove,
   snapTrim,
@@ -258,6 +267,9 @@ import {
   type TrimEdge,
   type Viewport,
 } from './geometry';
+import { deriveLaneId, targetKey } from '../model/automation';
+import { POINT_RADIUS, curvePoints, laneHit, laneValueText, openLaneRows, rowCounts, rowPoints, valueToY, visiblePoints, yToValue, type LanePoint, type LaneRow, type RowBox } from './automation-lanes';
+import { addPoint, laneCommand, laneDragged, removePoints, type LaneDrag, type LaneDragged } from './lane-edit';
 import { formatBbt, formatBbtDelta, framesToTicks } from './musical-time';
 import { barOf, gridMarks, rulerMarks } from './ruler';
 import {
@@ -328,7 +340,7 @@ import { LayeredSurface } from './LayeredSurface';
 
 // The tools (tools.ts; UI redesign spec 3.2): of P1-8 1 Object Selection and 3
 // Split; of m5b-ui-edit-more 4 Glue and 5 Erase; of m6a-ui-tools 2 Range
-// Selection, 6 Zoom, 7 Mute and 9 Play.
+// Selection, 6 Zoom, 7 Mute and 9 Play; of m6a-ui-automation 8 Draw.
 export type { Tool };
 const TOOLS: readonly Tool[] = TOOL_ORDER;
 
@@ -394,6 +406,9 @@ export interface TimelineCanvasOptions {
   readonly allows?: (op: string) => boolean;
   readonly playhead?: PlayheadSource;
   readonly laneHeights?: LaneHeightSource;
+  // The tracks whose automation lanes are open (m6a-ui-automation), and its
+  // changes; none when absent or on an engine without the lanes.
+  readonly automationLanes?: { open(): readonly string[]; subscribe(listener: () => void): () => void };
   // The drag tooltip: shown, worded and placed by the overlay while dragging.
   readonly tooltip?: HTMLElement | null;
   // Which key is Mod for the tool modifiers ('other' when absent).
@@ -579,6 +594,17 @@ export interface TimelineTestHooks {
   // The alpha a clip's body was last drawn at (a muted clip or a clip of a
   // muted track: CLIP_DIMMED_ALPHA), or null for a clip not drawn.
   clipAlpha(clipId: string): number | null;
+  // The open automation rows (m6a-ui-automation) and the selected points' frames.
+  laneRows(): LaneRowDrawn[];
+  selectedPoints(): string[];
+}
+
+// An open automation row as last drawn (m6a-ui-automation; the e2e reads it).
+export interface LaneRowDrawn extends RowBox {
+  readonly key: string;
+  readonly trackId: string;
+  readonly lane: string | null;
+  readonly points: ReadonlyArray<{ readonly position: string; readonly value: number; readonly x: number; readonly y: number }>;
 }
 
 // Why the last split at the cursor sent nothing, or what it built, with the
@@ -804,6 +830,11 @@ const LINE_PX = 16;
 const PREVIEW_ALPHA = 0.35;
 // The rubber band's fill over the lanes (m5b-ui-edit-more).
 const BAND_FILL_ALPHA = 0.12;
+// An automation lane's curve (m6a-ui-automation), as the selected clip's outline.
+const LANE_LINE_W = SELECTED_OUTLINE_W;
+// A lane that does not read, as the shared rules dim a muted header.
+const LANE_OFF_ALPHA = 0.45;
+const NO_POSITIONS: ReadonlySet<string> = new Set();
 // The scroll-zoom bar under the canvases (--scrollbar-h): the canvases end
 // at its top, where the mockup's #tl ends.
 const SCROLLBAR_H = Number.parseFloat(TOKENS['scrollbar-h']);
@@ -922,6 +953,10 @@ export class TimelineCanvas {
   #muteDrag: MuteDrag | null = null;
   #playHeld = false;
   #alphas = new Map<string, number>();
+  // The automation lanes (m6a-ui-automation): the open rows of the snapshot, the selected points (of one lane) and an open gesture.
+  #laneRows: ReadonlyMap<string, readonly LaneRow[]> = new Map();
+  #selectedPoints: { readonly key: string; readonly positions: ReadonlySet<string> } | null = null;
+  #laneDrag: LaneDrag | null = null;
 
   constructor(options: TimelineCanvasOptions) {
     this.#options = options;
@@ -957,6 +992,7 @@ export class TimelineCanvas {
       const source = options.laneHeights;
       this.#unsubscribe.push(source.subscribe(() => this.#setView({ ...this.#view, laneHeights: source.get() })));
     }
+    if (options.automationLanes) this.#unsubscribe.push(options.automationLanes.subscribe(() => this.invalidate()));
     const overlay = this.#overlay;
     const down = (e: PointerEvent) => this.#pointerDown(e);
     const move = (e: PointerEvent) => this.#pointerMove(e);
@@ -1066,17 +1102,27 @@ export class TimelineCanvas {
   clearSelection(): void {
     this.#drag = null;
     this.#band = null;
+    this.#laneDrag = null;
+    this.#selectPoints(null);
     this.#select([], null);
   }
 
   // Delete and Backspace: the selected marker's marker.remove (m5b-ui-markers;
-  // a marker and clips are never selected together), else clip.remove of
-  // every selected clip, in one list.
+  // a marker, automation points and clips are never selected together), else
+  // the selected points' automation.set_points (m6a-ui-automation), else
+  // clip.remove of every selected clip, in one list.
   async deleteSelected(): Promise<void> {
     const snapshot = this.#options.model.getSnapshot();
     const marker = this.#selectedMarker;
     if (snapshot && marker !== null && this.#markersOn()) {
       await this.#send(() => removeMarkerCommand(snapshot, marker));
+      return;
+    }
+    const points = this.#selectedPoints;
+    const row = points ? this.#laneRow(points.key) : null;
+    if (snapshot && points && row) {
+      this.#selectPoints(null);
+      await this.#send(() => laneCommand(snapshot, row.target, removePoints(rowPoints(row), points.positions), null));
       return;
     }
     const ids = this.#state.selectedClipIds;
@@ -1132,8 +1178,8 @@ export class TimelineCanvas {
     return this.#locate(nudgeCursorTarget(this.#cursorFrame(), direction, this.#snap, this.#view.framesPerPixel, root?.tempo ?? [], root?.sampleRate ?? 48000));
   }
 
-  // 1 to 7 and 9: the Object Selection, Range Selection, Split, Glue, Erase,
-  // Zoom, Mute and Play tools. Another tool than Range Selection drops the
+  // 1 to 9: the Object Selection, Range Selection, Split, Glue, Erase, Zoom,
+  // Mute, Draw and Play tools. Another tool than Range Selection drops the
   // range, and a held Play press is released.
   setTool(tool: Tool): void {
     if (!TOOLS.includes(tool)) return;
@@ -1142,8 +1188,10 @@ export class TimelineCanvas {
     this.#rangeDrag = null;
     this.#zoomDrag = null;
     this.#muteDrag = null;
+    this.#laneDrag = null;
+    this.#invalidateContent();
     this.#update({ tool });
-    this.#overlay.style.cursor = tool === 'split' || tool === 'range' ? 'crosshair' : tool === 'zoom' ? 'zoom-in' : tool === 'select' ? 'default' : 'pointer';
+    this.#overlay.style.cursor = tool === 'split' || tool === 'range' || tool === 'draw' ? 'crosshair' : tool === 'zoom' ? 'zoom-in' : tool === 'select' ? 'default' : 'pointer';
   }
 
   // The Range Selection tool's range (m6a-ui-tools), or null.
@@ -1303,6 +1351,7 @@ export class TimelineCanvas {
 
   // Ctrl+Shift+A: nothing selected.
   selectNone(): void {
+    this.#selectPoints(null);
     this.#select(selectNone(), null);
   }
 
@@ -1513,6 +1562,17 @@ export class TimelineCanvas {
         return range ? { start: range.start.toString(), end: range.end.toString(), trackIds: [...range.trackIds] } : null;
       },
       clipAlpha: (clipId) => this.#alphas.get(clipId) ?? null,
+      laneRows: () => {
+        const order = this.#options.model.getSnapshot()?.trackOrder ?? [];
+        return [...this.#laneRows].flatMap(([trackId, rows]) =>
+          rows.map((row, index) => {
+            const box = { y: laneRowTop(order, trackId, index, this.#view), height: DEFAULT_LANE_HEIGHT };
+            const points = rowPoints(row).map(({ position, value }) => ({ position, value, x: frameToX(position, this.#view), y: valueToY(row.kind, value, box) }));
+            return { key: row.key, trackId, ...box, lane: row.lane?.id ?? null, points };
+          }),
+        );
+      },
+      selectedPoints: () => [...(this.#selectedPoints?.positions ?? [])],
     };
   }
 
@@ -1666,6 +1726,14 @@ export class TimelineCanvas {
     if (placing && !snapshot?.entities[`media:${placing}`]) this.#update({ placingMediaId: null });
     // A removed marker is no longer selected, and its rename field closes.
     if (this.#selectedMarker !== null && !snapshot?.entities[`marker:${this.#selectedMarker}`]) this.#selectedMarker = null;
+    // The automation rows of this snapshot, and the selected points their lane still has (m6a-ui-automation).
+    this.#laneRows = openLaneRows(snapshot, this.#options.automationLanes?.open() ?? []);
+    const points = this.#selectedPoints;
+    if (points && snapshot) {
+      const lane = snapshot.automationLanes.find((l) => targetKey(l.target) === points.key);
+      const left = (lane?.points ?? []).filter((p) => points.positions.has(p.position));
+      if (left.length < points.positions.size) this.#selectedPoints = left.length > 0 ? { key: points.key, positions: new Set(left.map((p) => p.position)) } : null;
+    }
     if (this.#rename && !snapshot?.entities[`marker:${this.#rename.markerId}`]) this.#closeRename();
     // The range keeps the tracks the session still has (m6a-ui-tools).
     const range = pruneRange(this.#range, snapshot?.trackOrder ?? []);
@@ -1756,7 +1824,10 @@ export class TimelineCanvas {
 
   #select(ids: readonly string[], primary: string | null): void {
     // Clips and a marker are never selected together (m5b-ui-markers).
-    if (ids.length > 0) this.#selectMarker(null);
+    if (ids.length > 0) {
+      this.#selectMarker(null);
+      this.#selectPoints(null);
+    }
     const same = ids.length === this.#state.selectedClipIds.length && ids.every((id, i) => id === this.#state.selectedClipIds[i]);
     this.#update({ selectedClipIds: same ? this.#state.selectedClipIds : [...ids], selectedClipId: primary });
   }
@@ -1842,6 +1913,9 @@ export class TimelineCanvas {
     const original = hit ? this.#ghostBoxes.find((b) => b.clipId === hit.rect.clipId) : undefined;
     if (original) this.#options.ghosts?.pin(original.step);
     const tool = this.#state.tool;
+    // Draw and Object Selection on an automation row (m6a-ui-automation); Draw does nothing elsewhere.
+    if ((tool === 'draw' || tool === 'select') && this.#laneDown(e, snapshot, x, y, mods.noSnap)) return;
+    if (tool === 'draw') return;
     if (tool === 'zoom') {
       // The Zoom tool (m6a-ui-tools): a click zooms about the pointer, a drag to the dragged range.
       this.#zoomDrag = { startX: x, startY: y, alt: flags.altKey, x, y, moved: false };
@@ -1910,6 +1984,7 @@ export class TimelineCanvas {
       return;
     }
     const selection = this.#state.selectedClipIds;
+    this.#selectPoints(null);
     if (!hit) {
       // Empty space: a rubber band once the pointer moves; a click clears the
       // selection (Shift keeps it).
@@ -1978,6 +2053,16 @@ export class TimelineCanvas {
   #pointerMove(e: PointerEvent): void {
     const { x, y } = this.#point(e);
     this.#lastPointer = { x, y };
+    const laning = this.#laneDrag;
+    if (laning) {
+      laning.dx = x - laning.startX;
+      laning.dy = y - laning.startY;
+      laning.noSnap = toolModifiers(this.#flags(e), this.#platform()).noSnap;
+      if (!laning.moved && Math.abs(laning.dx) < DRAG_THRESHOLD_PX && Math.abs(laning.dy) < DRAG_THRESHOLD_PX) return;
+      laning.moved = true;
+      this.invalidate();
+      return;
+    }
     const marking = this.#markerDrag;
     if (marking) {
       marking.x = x;
@@ -2055,10 +2140,11 @@ export class TimelineCanvas {
       this.#hoverClipId = hover;
       this.#invalidateOverlay();
     }
+    const onRow = this.#laneHitAt(x, y);
     const gain = hit?.part === 'gain';
     const title = gain ? (this.#options.locale?.t() ?? translator('en'))('clip.gainControl', { key: formatModifier(TOOL_MODIFIERS.fine, this.#platform()) }) : '';
     if (this.#overlay.title !== title) this.#overlay.title = title;
-    this.#overlay.style.cursor = this.#cursorFor(hit?.part ?? null, y, e.altKey === true, x);
+    this.#overlay.style.cursor = onRow ?? this.#cursorFor(hit?.part ?? null, y, e.altKey === true, x);
   }
 
   #cursorFor(part: HitPart | null, y: number, alt: boolean, x = 0): string {
@@ -2077,6 +2163,8 @@ export class TimelineCanvas {
     }
     if (this.#state.tool === 'split') return part ? 'crosshair' : 'default';
     if (this.#state.tool === 'range') return 'crosshair';
+    // Draw works on the automation rows only (#laneHitAt).
+    if (this.#state.tool === 'draw') return 'default';
     if (this.#state.tool === 'zoom') return alt ? 'zoom-out' : 'zoom-in';
     if (this.#state.tool === 'glue' || this.#state.tool === 'erase' || this.#state.tool === 'mute' || this.#state.tool === 'play') return part ? 'pointer' : 'default';
     switch (part) {
@@ -2100,6 +2188,12 @@ export class TimelineCanvas {
   }
 
   #pointerUp(e: PointerEvent): void {
+    if (this.#laneDrag) {
+      this.#pointerMove(e);
+      this.#release(e);
+      this.#laneReleased(this.#laneDrag);
+      return;
+    }
     const marking = this.#markerDrag;
     if (marking) {
       this.#pointerMove(e);
@@ -2360,6 +2454,7 @@ export class TimelineCanvas {
   #selectMarker(markerId: string | null): void {
     if (markerId === this.#selectedMarker) return;
     this.#selectedMarker = markerId;
+    if (markerId !== null) this.#selectPoints(null);
     if (markerId !== null && this.#state.selectedClipIds.length > 0) this.#select([], null);
     this.#invalidateContent();
   }
@@ -2621,7 +2716,8 @@ export class TimelineCanvas {
   }
 
   #cancelDrag(): void {
-    if (this.#locatorDrag?.moved || this.#markerDrag?.moved) this.#invalidateContent();
+    if (this.#locatorDrag?.moved || this.#markerDrag?.moved || this.#laneDrag) this.#invalidateContent();
+    this.#laneDrag = null;
     this.#locatorDrag = null;
     this.#markerDrag = null;
     this.#drag = null;
@@ -2635,6 +2731,152 @@ export class TimelineCanvas {
     this.#releasePlay();
     this.#hideTooltip();
     this.#invalidateOverlay();
+  }
+
+  // The open automation row of a key, with the snapshot's lane, or null.
+  #laneRow(key: string): LaneRow | null {
+    for (const rows of this.#laneRows.values()) for (const row of rows) if (row.key === key) return row;
+    return null;
+  }
+
+  // The open row under y and its box, or null.
+  #laneRowUnder(y: number): { readonly row: LaneRow; readonly box: RowBox } | null {
+    const at = laneRowAt(this.#options.model.getSnapshot()?.trackOrder ?? [], y, this.#view);
+    const row = at ? this.#laneRows.get(at.trackId)?.[at.index] : undefined;
+    return at && row ? { row, box: { y: at.y, height: at.height } } : null;
+  }
+
+  // The pointer's shape over an automation row with the tools that work on one, or null.
+  #laneHitAt(x: number, y: number): string | null {
+    const { tool, placingMediaId } = this.#state;
+    if ((tool !== 'draw' && tool !== 'select') || placingMediaId) return null;
+    const under = this.#laneRowUnder(y);
+    if (!under) return null;
+    const { part } = laneHit(under.row.kind, rowPoints(under.row), under.box, this.#view, x, y);
+    if (part === 'point') return 'grab';
+    if (tool === 'draw') return 'crosshair';
+    return part === 'segment' ? 'ns-resize' : 'default';
+  }
+
+  #selectPoints(next: { readonly key: string; readonly positions: ReadonlySet<string> } | null): void {
+    const value = next && next.positions.size > 0 ? next : null;
+    if (value === this.#selectedPoints) return;
+    this.#selectedPoints = value;
+    if (value) {
+      this.#selectMarker(null);
+      this.#select([], null);
+    }
+    this.#invalidateContent();
+  }
+
+  // A press on an automation row (UI redesign 3.2, "Automation lanes"); false
+  // where the press is not the lane's. Draw takes the point under the pointer
+  // or adds one at the snapped frame; Object Selection selects a point
+  // (Ctrl toggles) and takes the selected ones, or a segment. Nothing is
+  // dragged while the command cannot be sent.
+  #laneDown(e: PointerEvent, snapshot: Snapshot, x: number, y: number, noSnap: boolean): boolean {
+    const under = this.#laneRowUnder(y);
+    if (!under) return false;
+    const { row, box } = under;
+    const points = rowPoints(row);
+    const draw = this.#state.tool === 'draw';
+    const hit = laneHit(row.kind, points, box, this.#view, x, y);
+    const editable = this.#allows(row.lane ? 'automation.set_points' : 'automation.add_lane');
+    const begin = (grabbed: LaneDrag['grabbed'], list: readonly LanePoint[], drawn = false) => {
+      this.#laneDrag = { row, box, snapshot, points: list, grabbed, drawn, startX: x, startY: y, dx: 0, dy: 0, noSnap, moved: false };
+      this.#capture(e);
+      this.#invalidateContent();
+    };
+    if (hit.part === 'point') {
+      const at = points[hit.index]!.position;
+      const chosen = this.#selectedPoints?.key === row.key ? this.#selectedPoints.positions : new Set<string>();
+      let positions: ReadonlySet<string> = new Set([at]);
+      if (!draw) {
+        if (noSnap) positions = chosen.has(at) ? new Set([...chosen].filter((p) => p !== at)) : new Set([...chosen, at]);
+        else if (chosen.has(at)) positions = chosen;
+        this.#selectPoints({ key: row.key, positions });
+        if (!positions.has(at)) return true;
+      }
+      if (editable) begin({ part: 'points', positions, at }, points);
+      return true;
+    }
+    if (draw) {
+      if (!editable) return true;
+      const added = addPoint(points, row.kind, this.#snapper(snapshot, noSnap)(xToFrame(x, this.#view)), yToValue(row.kind, y, box));
+      begin({ part: 'points', positions: new Set([added.position]), at: added.position }, added.points, true);
+      return true;
+    }
+    if (hit.part !== 'segment') return false;
+    this.#select([], null);
+    this.#selectPoints(null);
+    if (editable) begin({ part: 'segment', index: hit.index }, points);
+    return true;
+  }
+
+  // What the open lane drag ends in so far.
+  #lanePlan(drag: LaneDrag): LaneDragged {
+    const time = Math.abs(drag.dx) < DRAG_THRESHOLD_PX ? 0n : deltaFrames(drag.dx, this.#view);
+    return laneDragged(drag, time, this.#snapper(drag.snapshot, drag.noSnap));
+  }
+
+  // The release: one automation.set_points, or automation.add_lane on a row
+  // without a lane; a click on one of several selected points leaves it alone.
+  #laneReleased(drag: LaneDrag): void {
+    const plan = this.#lanePlan(drag);
+    this.#laneDrag = null;
+    this.#hideTooltip();
+    this.invalidate();
+    const { row, snapshot, grabbed } = drag;
+    const select = this.#state.tool === 'select';
+    if (!drag.moved && !drag.drawn) {
+      if (select && grabbed.part === 'points' && !drag.noSnap) this.#selectPoints({ key: row.key, positions: new Set([grabbed.at]) });
+      return;
+    }
+    const send = (laneId: string | null) => this.#send(() => laneCommand(snapshot, row.target, plan.points, laneId));
+    if (row.lane) void send(null);
+    else void deriveLaneId(snapshot, row.target).then(send);
+    if (select && grabbed.part === 'points') this.#selectPoints({ key: row.key, positions: new Set(plan.selected) });
+  }
+
+  // The open rows (m6a-ui-automation; the mockup draws none): a lane's
+  // background and divider are the caller's; here each curve in its track's
+  // colour and its points, the selected ones in --select. Points
+  // closer than two pixels apart on average are the curve alone.
+  #drawLaneRows(ctx: CanvasRenderingContext2D, order: readonly string[], palette: Palette): void {
+    const view = this.#view;
+    const top = lanesTopOf(view);
+    const height = view.height ?? 0;
+    const drag = this.#laneDrag;
+    const plan = drag ? this.#lanePlan(drag) : null;
+    for (const [trackId, rows] of this.#laneRows) {
+      rows.forEach((row, index) => {
+        const box: RowBox = { y: laneRowTop(order, trackId, index, view), height: DEFAULT_LANE_HEIGHT };
+        if (box.y > height || box.y + box.height < top) return;
+        const open = drag?.row.key === row.key;
+        const points = open && plan ? plan.points : rowPoints(row);
+        const curve = curvePoints(row.kind, points, box, view);
+        if (curve.length === 0) return;
+        ctx.globalAlpha = row.lane?.read === false ? LANE_OFF_ALPHA : 1;
+        ctx.strokeStyle = palette.track(trackId);
+        ctx.lineWidth = LANE_LINE_W;
+        ctx.beginPath();
+        curve.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+        ctx.stroke();
+        const selected: ReadonlySet<string> = open && plan && plan.selected.length > 0 ? new Set(plan.selected) : this.#selectedPoints?.key === row.key ? this.#selectedPoints.positions : NO_POSITIONS;
+        const { from, to } = visiblePoints(points, view);
+        const dense = to - from > view.width / 2;
+        for (let i = from; i < to; i += 1) {
+          const point = points[i]!;
+          const chosen = selected.has(point.position);
+          if (dense && !chosen) continue;
+          ctx.beginPath();
+          ctx.arc(frameToX(point.position, view), valueToY(row.kind, point.value, box), POINT_RADIUS, 0, Math.PI * 2);
+          ctx.fillStyle = chosen ? palette.select : palette.track(trackId);
+          ctx.fill();
+        }
+      });
+    }
+    ctx.globalAlpha = 1;
   }
 
   // One command.execute for a finished gesture or key command. already_exists
@@ -2779,6 +3021,9 @@ export class TimelineCanvas {
     this.#ghosts = ghosts;
     const adds = ghosts.filter((g): g is Extract<Ghost, { kind: 'track-add' }> => g.kind === 'track-add');
     this.#ghostLanes = adds.length;
+    // The open automation rows (m6a-ui-automation), as the snapshot has them now.
+    this.#laneRows = openLaneRows(snapshot, this.#options.automationLanes?.open() ?? []);
+    this.#view = { ...this.#view, laneRows: rowCounts(this.#laneRows) };
     // The scroll stays inside the lanes (the proposed ones too) when tracks go or shrink.
     const limit = maxScrollY(this.#view, lanesHeight(order, this.#view) + adds.length * this.#view.laneHeight);
     if ((this.#view.scrollY ?? 0) > limit) this.#view = { ...this.#view, scrollY: limit };
@@ -2842,9 +3087,9 @@ export class TimelineCanvas {
       order.forEach((trackId, index) => {
         const laneTop = tops[index]!;
         const laneHeight = laneHeightOf(trackId, view);
-        if (laneTop + laneHeight < top || laneTop > height) return;
+        if (laneTop + laneHeight + rowsHeightOf(trackId, view) < top || laneTop > height) return;
         ctx.fillStyle = index % 2 ? palette.laneOdd : palette.laneEven;
-        ctx.fillRect(0, laneTop, width, laneHeight);
+        ctx.fillRect(0, laneTop, width, laneHeight + rowsHeightOf(trackId, view));
       });
       ghostLanes.forEach((lane, i) => {
         ctx.fillStyle = (order.length + i) % 2 ? palette.laneOdd : palette.laneEven;
@@ -2867,7 +3112,9 @@ export class TimelineCanvas {
         ctx.fillRect(Math.round(mark.x), top, 1, height - top);
       }
       ctx.fillStyle = palette.divider;
-      order.forEach((trackId, index) => ctx.fillRect(0, tops[index]! + laneHeightOf(trackId, view) - 1, width, 1));
+      order.forEach((trackId, index) => {
+        for (let row = 0; row <= (view.laneRows?.[trackId] ?? 0); row += 1) ctx.fillRect(0, tops[index]! + laneHeightOf(trackId, view) + row * DEFAULT_LANE_HEIGHT - 1, width, 1);
+      });
       this.#drawGhostLanes(ctx, ghostLanes, adds.map((g) => g.mode), palette);
       this.#drawRemovedLanes(ctx, ghostDraw.lanesRemoved, palette);
       ctx.restore();
@@ -2899,6 +3146,7 @@ export class TimelineCanvas {
         const removal = ghostDraw.removed.get(rect.clipId);
         if (removal !== undefined) this.#drawRemoved(ctx, clipBox(rect), removal.step, removal.mode, palette);
       }
+      this.#drawLaneRows(ctx, order, palette);
       for (const shape of ghostDraw.shapes) this.#drawGhostShape(ctx, snapshot, shape, palette);
       for (const shape of ghostDraw.fades) this.#drawFadeGhost(ctx, shape, palette);
       ctx.restore();
@@ -3518,7 +3766,7 @@ export class TimelineCanvas {
       lead: Math.floor((MAX_LEAD_MS * rate) / 1000),
       playing: this.#playing,
       enabled: this.#autoScroll,
-      dragging: this.#drag !== null || this.#rulerDrag !== null || this.#band !== null || this.#markerDrag !== null || this.#rangeDrag !== null || this.#zoomDrag !== null || this.#muteDrag !== null,
+      dragging: this.#drag !== null || this.#rulerDrag !== null || this.#band !== null || this.#markerDrag !== null || this.#rangeDrag !== null || this.#zoomDrag !== null || this.#muteDrag !== null || this.#laneDrag !== null,
     });
     if (page !== null) {
       this.#view = { ...this.#view, scrollFrames: page };
@@ -3830,6 +4078,14 @@ export class TimelineCanvas {
     const tooltip = this.#options.tooltip;
     const drag = this.#drag;
     if (!tooltip) return;
+    const lane = this.#laneDrag;
+    if (lane?.moved && snapshot) {
+      // A lane's point: its place in bars.beats.ticks and its value.
+      const { shown } = this.#lanePlan(lane);
+      const at = framesToTicks(Number(shown.position), snapshot.root?.tempo ?? [], snapshot.root?.sampleRate ?? 48000);
+      this.#showTooltip(tooltip, `${formatBbt(at)}  ${laneValueText(lane.row.kind, shown.value)}`, { x: lane.startX, y: lane.startY });
+      return;
+    }
     if (!snapshot || !drag || !this.#moved(drag)) {
       this.#hideTooltip();
       return;
@@ -3861,8 +4117,12 @@ export class TimelineCanvas {
           : [ticks(BigInt(base.position)), ticks(BigInt(preview.position))];
       text = `${formatBbt(edge[1]!)}  ${formatBbtDelta(edge[1]! - edge[0]!)}`;
     }
+    this.#showTooltip(tooltip, text, { x: drag.startX, y: drag.startY });
+  }
+
+  #showTooltip(tooltip: HTMLElement, text: string, from: { x: number; y: number }): void {
     tooltip.textContent = text;
-    const pointer = this.#lastPointer ?? { x: drag.startX, y: drag.startY };
+    const pointer = this.#lastPointer ?? from;
     tooltip.style.transform = `translate(${Math.round(pointer.x + 12)}px, ${Math.round(pointer.y + 12)}px)`;
     tooltip.hidden = false;
   }

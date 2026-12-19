@@ -63,6 +63,8 @@ export interface PluginStatus {
   readonly uid: string;
   readonly state: string;
   readonly error: { readonly code: string; readonly message: string } | null;
+  // The running instance applies parameter automation at the sample (m6a-precision).
+  readonly sampleAccurateParameters?: true;
 }
 
 function parsePlugins(value: unknown): readonly PluginStatus[] {
@@ -82,6 +84,7 @@ function parsePlugins(value: unknown): readonly PluginStatus[] {
         uid: typeof r.uid === 'string' ? r.uid : '',
         state: typeof r.state === 'string' ? r.state : '',
         error: e && typeof e.code === 'string' ? Object.freeze({ code: e.code, message: typeof e.message === 'string' ? e.message : '' }) : null,
+        ...((r.capabilities as { sampleAccurateParameters?: unknown } | null | undefined)?.sampleAccurateParameters === true ? { sampleAccurateParameters: true as const } : {}),
       }),
     );
   }

@@ -103,6 +103,11 @@ function concat(...parts: Uint8Array[]): Uint8Array {
 
 const encoder = new TextEncoder();
 
+// The hex SHA-256 of a text's UTF-8 bytes (the derived automation lane ids).
+export async function sha256Hex(text: string): Promise<string> {
+  return toHex(await sha256(encoder.encode(text)));
+}
+
 export async function sha256Jcs(value: unknown): Promise<string> {
   return `sha256:${toHex(await sha256(encoder.encode(canonicalize(value))))}`;
 }

@@ -98,6 +98,8 @@ export interface Layout {
   readonly trackList: number;
   // Session id -> track id -> px (m5-ui-arrange); the zones are the same for every session.
   readonly trackHeights: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  // Session id -> the tracks whose automation lanes are open (m6a-ui-automation).
+  readonly automationLanes: Readonly<Record<string, readonly string[]>>;
   // Auto-scroll in page mode while playing (m5-ui-transport).
   readonly autoScroll: boolean;
   // The position display's primary format; the other one is the secondary.
@@ -109,16 +111,18 @@ export interface Layout {
   // one at a time, or none (the empty box).
   readonly racks: RackSwitches;
   // The Inspector's sections that open and close (m5b-ui-notepad, UI redesign
-  // 3.4): whether the Notepad is open; shut by default, as the mockup draws it.
+  // 3.4; m6a-ui-automation, 3.5): whether the Notepad and the Automation
+  // section are open; shut by default, as the mockup draws them.
   readonly inspector: InspectorSections;
 }
 
 export interface InspectorSections {
   readonly notepad: boolean;
+  readonly automation: boolean;
 }
 export type InspectorSection = keyof InspectorSections;
-const SECTIONS: readonly InspectorSection[] = ['notepad'];
-const DEFAULT_SECTIONS: InspectorSections = Object.freeze({ notepad: false });
+const SECTIONS: readonly InspectorSection[] = ['notepad', 'automation'];
+const DEFAULT_SECTIONS: InspectorSections = Object.freeze({ notepad: false, automation: false });
 
 export type Rack = 'routing' | 'inserts' | 'sends';
 export interface RackSwitches {
@@ -184,6 +188,8 @@ export type TrackListAction =
   | { readonly type: 'trackHeight'; readonly sessionId: string; readonly trackId: string; readonly height: number }
   // Ctrl-drag, Shift+H / Shift+G, Ctrl+Shift+wheel: every listed lane's height.
   | { readonly type: 'allTrackHeights'; readonly sessionId: string; readonly trackIds: readonly string[]; readonly height: number }
+  // The arrow of a track header (m6a-ui-automation): its lanes flipped, or set with `open`.
+  | { readonly type: 'automationLanes'; readonly sessionId: string; readonly trackId: string; readonly open?: boolean }
   // J: snap on or off (m5-ui-edit-basics).
   | { readonly type: 'snapToggle' }
   // The grid type select: Bar, Beat or Adapt to Zoom.
@@ -239,6 +245,7 @@ export const DEFAULT_LAYOUT: Layout = Object.freeze({
   stripWidth: 'normal',
   trackList: TRACK_LIST_DEFAULT,
   trackHeights: Object.freeze({}),
+  automationLanes: Object.freeze({}),
   autoScroll: true,
   timeFormat: 'bars',
   snap: DEFAULT_SNAP,
@@ -339,6 +346,15 @@ function setTrackHeights(state: ShellState, sessionId: string, trackIds: readonl
   return withLayout(state, { trackHeights: { ...state.layout.trackHeights, [sessionId]: next } });
 }
 
+function setAutomationLanes(state: ShellState, sessionId: string, trackId: string, open: boolean | undefined): ShellState {
+  if (sessionId === '') return state;
+  const current = state.layout.automationLanes[sessionId] ?? [];
+  const shown = current.includes(trackId);
+  if ((open ?? !shown) === shown) return state;
+  const next = shown ? current.filter((id) => id !== trackId) : [...current, trackId];
+  return withLayout(state, { automationLanes: { ...state.layout.automationLanes, [sessionId]: next } });
+}
+
 function reduceTrackList(state: ShellState, action: TrackListAction): ShellState {
   switch (action.type) {
     case 'trackListResize':
@@ -353,6 +369,8 @@ function reduceTrackList(state: ShellState, action: TrackListAction): ShellState
       return setTrackHeights(state, action.sessionId, [action.trackId], action.height);
     case 'allTrackHeights':
       return setTrackHeights(state, action.sessionId, action.trackIds, action.height);
+    case 'automationLanes':
+      return setAutomationLanes(state, action.sessionId, action.trackId, action.open);
     case 'snapToggle':
       return withLayout(state, { snap: { ...state.layout.snap, on: !state.layout.snap.on } });
     case 'setGrid':
@@ -493,6 +511,7 @@ export function serializeLayout(layout: Layout): string {
     stripWidth: layout.stripWidth,
     trackList: layout.trackList,
     trackHeights: layout.trackHeights,
+    automationLanes: layout.automationLanes,
     autoScroll: layout.autoScroll,
     timeFormat: layout.timeFormat,
     snap: layout.snap,
@@ -520,7 +539,8 @@ function parseRacks(value: unknown): RackSwitches {
 function parseSections(value: unknown): InspectorSections {
   const sections = record(value);
   if (!sections) return DEFAULT_SECTIONS;
-  return { notepad: typeof sections.notepad === 'boolean' ? sections.notepad : DEFAULT_SECTIONS.notepad };
+  const open = (name: InspectorSection) => (typeof sections[name] === 'boolean' ? sections[name] : DEFAULT_SECTIONS[name]);
+  return { notepad: open('notepad'), automation: open('automation') };
 }
 
 function parseSnap(value: unknown): SnapSettings {
@@ -567,6 +587,10 @@ export function parseLayout(text: string | null): Layout {
     }
     trackHeights[sessionId] = kept;
   }
+  const automationLanes: Record<string, readonly string[]> = {};
+  for (const [sessionId, open] of Object.entries(record(object.automationLanes) ?? {})) {
+    if (Array.isArray(open)) automationLanes[sessionId] = [...new Set(open.filter((id): id is string => typeof id === 'string'))];
+  }
   return {
     sizes: { channel: size('channel'), left: size('left'), lower: size('lower'), right: size('right') },
     collapsed: { channel: flag('channel'), left: flag('left'), lower: flag('lower'), right: flag('right') },
@@ -577,6 +601,7 @@ export function parseLayout(text: string | null): Layout {
         ? Math.round(Math.min(object.trackList, TRACK_LIST_MAX))
         : TRACK_LIST_DEFAULT,
     trackHeights,
+    automationLanes,
     autoScroll: typeof object.autoScroll === 'boolean' ? object.autoScroll : DEFAULT_LAYOUT.autoScroll,
     timeFormat: object.timeFormat === 'seconds' || object.timeFormat === 'bars' ? object.timeFormat : DEFAULT_LAYOUT.timeFormat,
     snap: parseSnap(object.snap),
@@ -585,11 +610,13 @@ export function parseLayout(text: string | null): Layout {
   };
 }
 
-// What a session sees: the same zones for every session, and its own track heights.
+const NO_TRACKS: readonly string[] = Object.freeze([]);
+
+// What a session sees: the same zones for every session, and its own track heights and open lanes.
 export function viewFor(
   layout: Layout,
   sessionId: string | null,
-): Omit<Layout, 'trackHeights'> & { readonly trackHeights: Readonly<Record<string, number>> } {
+): Omit<Layout, 'trackHeights' | 'automationLanes'> & { readonly trackHeights: Readonly<Record<string, number>>; readonly automationLanes: readonly string[] } {
   return {
     sizes: layout.sizes,
     collapsed: layout.collapsed,
@@ -602,5 +629,6 @@ export function viewFor(
     racks: layout.racks,
     inspector: layout.inspector,
     trackHeights: (sessionId !== null ? layout.trackHeights[sessionId] : undefined) ?? {},
+    automationLanes: (sessionId !== null ? layout.automationLanes[sessionId] : undefined) ?? NO_TRACKS,
   };
 }

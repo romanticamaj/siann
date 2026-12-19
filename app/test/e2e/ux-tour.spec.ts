@@ -1471,3 +1471,69 @@ test('Tools tour (m6a-ui-tools)', async () => {
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: tools states to ${number - 1} in ${OUT}`);
 });
+
+// Automation in the UI (m6a-ui-automation; UI redesign 3.2, 3.5): states
+// appended after the tools tour's. Every earlier state shows the new R and W,
+// the Automation section's head and tool 8, which the earlier tests retake.
+const AUTOMATION_FEATURE = 'm6a-ui-automation';
+
+test('Automation tour (m6a-ui-automation)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== AUTOMATION_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(49, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  const next = () => number++;
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-automation-'));
+  let engine: EngineClient | undefined;
+  try {
+    const bundle = prepareBundle();
+    await launch(path.dirname(bundle));
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await expect(page.getByTestId('tool-draw')).toBeVisible();
+    engine = await engineClient(page);
+    // A quarter of a second apart: all five stand in the view.
+    const points = [[0, -24000], [1, -6000], [2, -6000], [3, 3000], [4, -12000]].map(([quarter, value]) => ({ position: String((quarter! * RATE) / 4), value }));
+    await engine.call('command.execute', { commands: [
+      { op: 'automation.add_lane', laneId: 'lane_kick_gain', target: { ref: 'track:trk_kick', param: 'gain' }, points },
+      { op: 'automation.add_lane', laneId: 'lane_kick_pan', target: { ref: 'track:trk_kick', param: 'pan' }, points: [{ position: '0', value: -5000 }, { position: String((3 * RATE) / 4), value: 5000 }], read: false },
+    ] });
+    await expect(page.getByTestId('track-read-trk_kick')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('track-header-trk_kick').locator('.name').click();
+    await page.getByTestId('track-write-trk_kick').click();
+    await expect(page.getByTestId('track-write-trk_kick')).toHaveAttribute('aria-pressed', 'true');
+    await shoot(page, 'Automation: R and W lit', 'The first track has a reading volume lane, so its R is lit on the header, the strip and the Inspector; a click on W armed its volume and pan in Touch, so W is lit red on all three (app-only: the mockup draws no lit W). The other channels\' R is dimmed, since they have no lane.', { number: next(), feature: AUTOMATION_FEATURE });
+    await page.getByTestId('inspector-automation-toggle').click();
+    await expect(page.getByTestId('automation-mode')).toBeVisible();
+    await page.getByTestId('automation-mode').scrollIntoViewIfNeeded();
+    await shoot(page, 'Automation: the Automation section open', 'The Inspector\'s Automation section: Read at the right of its head, the write mode (Write, Touch, Latch) and the Trim switch, showing the selected track\'s armed mode. App-only body: the mockup draws the section shut.', { number: next(), feature: AUTOMATION_FEATURE });
+    await page.getByTestId('track-lanes-trk_kick').click();
+    await expect(page.locator('.lane-head')).toHaveCount(2);
+    await shoot(page, 'Automation: a track\'s lanes open', 'The arrow at the header\'s lower-left corner opened two lane rows under the track: Volume with a curve of five points on the fader\'s taper, and Pan with two points, dimmed because its read is off. App-only: the mockup draws no lane.', { number: next(), feature: AUTOMATION_FEATURE });
+    const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
+    await page.mouse.click(canvas.x + 20, canvas.y + canvas.height - 10);
+    await page.keyboard.press('Digit8');
+    await expect(page.getByTestId('tool-draw')).toHaveAttribute('aria-pressed', 'true');
+    const rows = await page.evaluate(() => (window as unknown as { __siannTimeline: { laneRows(): Array<{ y: number; height: number; points: Array<{ x: number; y: number }> }> } }).__siannTimeline.laneRows());
+    const gain = rows[0]!;
+    const from = gain.points[1]!;
+    await page.mouse.move(canvas.x + from.x, canvas.y + from.y);
+    await page.mouse.down();
+    await page.mouse.move(canvas.x + from.x, canvas.y + gain.y + gain.height / 4, { steps: 4 });
+    await shoot(page, 'Automation: the Draw tool dragging a point', 'Key 8 chooses the Draw tool (tool-8 on); a press on a point drags it, its value beside the pointer, and the release is one automation.set_points.', { number: next(), feature: AUTOMATION_FEATURE });
+    await page.mouse.up();
+  } finally {
+    engine?.close();
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: automation states to ${number - 1} in ${OUT}`);
+});

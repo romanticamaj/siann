@@ -2,12 +2,12 @@
 // (m6a-ui-tools; "Previous and next tool"): one active tool, chosen on the
 // number row. P1-8 has 1 Object Selection and 3 Split; m5b-ui-edit-more 4
 // Glue and 5 Erase; m6a-ui-tools 2 Range Selection, 6 Zoom, 7 Mute and 9
-// Play. 8 Draw is m6a-ui-automation's and not a tool yet. Framework-free.
+// Play; m6a-ui-automation 8 Draw. Framework-free.
 
-export type Tool = 'select' | 'range' | 'split' | 'glue' | 'erase' | 'zoom' | 'mute' | 'play';
+export type Tool = 'select' | 'range' | 'split' | 'glue' | 'erase' | 'zoom' | 'mute' | 'draw' | 'play';
 
 // The toolbar's order, by the mockup's tool() numbers.
-export const TOOL_ORDER: readonly Tool[] = ['select', 'range', 'split', 'glue', 'erase', 'zoom', 'mute', 'play'];
+export const TOOL_ORDER: readonly Tool[] = ['select', 'range', 'split', 'glue', 'erase', 'zoom', 'mute', 'draw', 'play'];
 
 function step(current: Tool, usable: (tool: Tool) => boolean, direction: 1 | -1): Tool {
   const count = TOOL_ORDER.length;
