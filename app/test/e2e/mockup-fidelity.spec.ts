@@ -71,7 +71,7 @@ import {
   type RegionReport,
 } from './support/fidelity-core';
 import { engineClient } from './support/engine-client';
-import { eventDisplaySettled, hook, painted, prepareBundle, RATE, stageSession, TRACK_IDS } from './support/fidelity-session';
+import { automationLaneId, BAR, eventDisplaySettled, hook, painted, prepareBundle, RATE, stageSession, TRACK_IDS } from './support/fidelity-session';
 import { launchElectron } from './support/launch';
 import { exeFromEnv } from './support/seed';
 
@@ -486,6 +486,92 @@ async function sendsBusesStates(page: Page, dir: string, locale: string, notes: 
   }
 }
 
+// m6a-ui-automation's app-only states (UI redesign 3.2, "Automation lanes";
+// 3.5): the mockup draws W unlit, the Automation section shut, no lane row and
+// the Draw tool not chosen. Vox Lead, the mockup's selected track, is armed
+// with W; Kick, whose rows are at the top of the event display, gets a volume
+// curve and a pan lane that does not read. Everything is taken back at the
+// end: W, the section, the rows, the tool, and the two revisions by
+// session.undo.
+async function automationStates(page: Page, dir: string, locale: string, notes: string[], parts: readonly Part[]): Promise<void> {
+  const shootRegion = async (id: string, file: string, away = true) => {
+    const rect = parts.find((part) => part.id === id);
+    if (!rect) throw new Error(`the mockup has no region ${id}`);
+    if (away) await page.mouse.move(VIEW.width - 2, 1);
+    await painted(page);
+    fs.writeFileSync(path.join(dir, file), encodePng(crop(decodePng(await page.screenshot()), rect)));
+  };
+  const kick = TRACK_IDS[0]!;
+  const vox = TRACK_IDS[4]!;
+  const engine = await engineClient(page);
+  const number = async () => Number(String((await engine.call('session.inspect')).revision).slice(1));
+  try {
+    const before = await number();
+
+    // W pressed on Vox Lead: lit on its header, its strip and in the Inspector.
+    await page.getByTestId(`track-header-${vox}`).click({ position: { x: 30, y: 30 } });
+    const write = page.locator('[data-part="inspector-write"]');
+    await write.click();
+    for (const control of [write, page.getByTestId(`track-write-${vox}`), page.getByTestId(`strip-write-${vox}`)]) await expect(control).toHaveAttribute('aria-pressed', 'true');
+    await shootRegion('lower-zone', 'lower-zone.write-on.app.png');
+    notes.push(`W lit on Vox Lead's strip (armed in Touch; red by an app-only shell.css rule on existing tokens) beside its lit R is ${locale}/lower-zone.write-on.app.png, the app's alone: the mockup draws W unlit. Compare it with ${locale}/lower-zone.mockup.png.`);
+
+    // The Automation section open, with W lit above it.
+    const section = page.getByTestId('inspector-automation-toggle');
+    await section.click();
+    await expect(page.getByTestId('automation-mode')).toBeVisible();
+    await page.getByTestId('automation-trim').scrollIntoViewIfNeeded();
+    await shootRegion('left-zone', 'left-zone.automation-open.app.png');
+    notes.push(`The Inspector's Automation section open (its head's Read, the write mode and Trim) with Vox Lead's W lit is ${locale}/left-zone.automation-open.app.png, the app's alone: the mockup draws the section shut and W unlit. Compare its head with ${locale}/left-zone.mockup.png.`);
+    await section.click();
+    await expect(section).toHaveAttribute('aria-expanded', 'false');
+
+    // Kick's lanes open: a volume curve, and a pan lane with its read off (drawn at 45 %).
+    const curve = [[0, -24000], [3, -6000], [6, -6000], [9, 3000], [13, -12000]].map(([bar, value]) => ({ position: String(bar! * BAR), value }));
+    await engine.call('command.execute', {
+      commands: [
+        { op: 'automation.set_points', laneId: automationLaneId(`track:${kick}`), points: curve },
+        { op: 'automation.add_lane', laneId: 'lane_fid_kick_pan', target: { ref: `track:${kick}`, param: 'pan' }, points: [{ position: '0', value: -5000 }, { position: String(10 * BAR), value: 5000 }], read: false },
+      ],
+    });
+    await page.getByTestId(`track-lanes-${kick}`).click();
+    await expect(page.locator('.lane-head')).toHaveCount(2);
+    type Row = { key: string; y: number; height: number; points: Array<{ x: number; y: number; value: number }> };
+    const gainRow = async () => (await hook<Row[]>(page, 'laneRows')).find((row) => row.key === `track:${kick}/gain`);
+    await expect.poll(async () => (await gainRow())?.points.length ?? 0).toBe(curve.length);
+    await eventDisplaySettled(page);
+    await shootRegion('project-zone', 'project-zone.lanes.app.png');
+    notes.push(`Kick's automation lanes open (the arrow at its header's lower-left corner; Volume with a curve of five points, Pan dimmed since its read is off) with Vox Lead's W lit on its header is ${locale}/project-zone.lanes.app.png, the app's alone: the mockup draws the arrow and the lane rows nowhere. Compare it with ${locale}/project-zone.mockup.png.`);
+
+    // The Draw tool chosen and dragging a point, before the release.
+    await page.getByTestId('tool-draw').click();
+    await expect(page.getByTestId('tool-draw')).toHaveAttribute('aria-pressed', 'true');
+    const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
+    const gain = (await gainRow())!;
+    const from = gain.points[1]!;
+    await page.mouse.move(canvas.x + from.x, canvas.y + from.y);
+    await page.mouse.down();
+    await page.mouse.move(canvas.x + from.x, canvas.y + gain.y + gain.height / 4, { steps: 4 });
+    await shootRegion('project-zone', 'project-zone.draw.app.png', false);
+    notes.push(`The Draw tool (key 8, tool-8 lit in the toolbar) dragging a point of Kick's volume lane, its value beside the pointer, is ${locale}/project-zone.draw.app.png, the app's alone: the mockup draws the Object Selection tool lit and no lane.`);
+    await page.mouse.up();
+    await expect.poll(number).toBe(before + 2);
+
+    // Back as before.
+    await page.getByTestId('tool-select').click();
+    await page.getByTestId(`track-lanes-${kick}`).click();
+    await expect(page.locator('.lane-head')).toHaveCount(0);
+    await write.click();
+    await expect(write).toHaveAttribute('aria-pressed', 'false');
+    await engine.call('session.undo');
+    await engine.call('session.undo');
+    await expect(page.getByTestId('revision')).toHaveText(`r${before + 4}`);
+    await eventDisplaySettled(page);
+  } finally {
+    engine.close();
+  }
+}
+
 // ---------------------------------------------------------------- the gate
 
 function commit(): string {
@@ -557,6 +643,10 @@ for (const [locale, setting] of Object.entries(MANIFEST.locales)) {
 
     // Layer 2: geometry and computed styles.
     const comparison = compareParts(MANIFEST, mockupParts.parts, appParts.parts);
+    // m6a-ui-automation: R is lit as the mockup draws it, and W as unlit, on every header, strip and the Inspector.
+    const readWrite = /^(track|strip)-\d+-(read|write)$|^inspector-(read|write)$/;
+    expect(mockupParts.parts.filter((part) => readWrite.test(part.id)).length).toBe(2 * (2 * TRACK_IDS.length + 1));
+    expect(comparison.findings.filter((finding) => finding.kind !== 'geometry' && readWrite.test(finding.id)), "R's and W's styles are the mockup's").toEqual([]);
     const mockupIds = new Set(mockupParts.parts.map((part) => part.id));
     const extra = appParts.parts.map((part) => part.id).filter((id) => !mockupIds.has(id));
 
@@ -763,6 +853,11 @@ for (const [locale, setting] of Object.entries(MANIFEST.locales)) {
     // the bus picker, the Routing rack with a selected bus strip, the
     // routing_cycle refusal and the removal confirmation (taken back after).
     await sendsBusesStates(page, dir, locale, notes, mockupParts.parts);
+
+    // m6a-ui-automation's states the mockup does not draw, the app's alone:
+    // W lit, the Automation section open, a track's lanes open and the Draw
+    // tool dragging a point (taken back after).
+    await automationStates(page, dir, locale, notes, mockupParts.parts);
 
     // m5b-ui-recording's states the mockup does not draw, the app's alone,
     // after every measurement (they commit a take and restart the engine):
