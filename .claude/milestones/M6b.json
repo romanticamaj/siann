@@ -14,7 +14,7 @@
   ],
   "humanGates": [
     {"id": "long-run", "text": "Allow a one-hour 16-track recording run with a random kill on the maintainer's machine and device.", "how": "The maintainer starts the run and leaves the machine idle; results are recorded."},
-    {"id": "take-lanes-ui", "text": "Decide how takes in lanes look and open in the app (the mockup draws none of it). Decided by the maintainer, 2026-12-20: M6b offers choosing a whole take only, no Quick Swipe comping. The look is still open: it waits for the outcome of the UX review of the whole app, which is running.", "how": "The maintainer answers after the UX review, by a mockup change or in words; the answer is recorded here as a resolution and in UI redesign 3.5, then m6b-ui-take-lanes is run."},
+    {"id": "take-lanes-ui", "text": "Decide how takes in lanes look and open in the app.", "how": "Settled. The pull request's screenshots still go to the maintainer before it is merged.", "resolution": "Decided by the maintainer, 2026-12-20: choosing a whole take only, no Quick Swipe comping, drawn as 11A of the UX review (docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/mockup.html, section takes-a; UI redesign 3.5 and 11.1)."},
     {"id": "midi-hardware", "text": "Play a real MIDI keyboard through an instrument plugin on the maintainer's machine.", "how": "The maintainer runs it once after m6b-midi-input lands; the result is recorded."}
   ],
   "features": [
@@ -126,13 +126,14 @@
        "Realtime rules (ctest): nothing allocates and no lock is taken on the audio thread (siann_rt_alloc_guard, SiannNoLocks).",
        "Manual, the maintainer, once, on Windows with a real keyboard (human gate midi-hardware): notes played reach an instrument plugin and sound. The feature merges on its automated items; the gate is recorded when it is run."
      ]},
-    {"id": "m6b-ui-take-lanes", "title": "Takes in lanes in the app, and choosing the take that is heard", "wave": 6, "dependsOn": ["m6b-ui-loop-record"], "specRefs": ["UI redesign: 3.5", "UI redesign: 3.2", "UI redesign: 3.0", "UI redesign: 10. Mockup fidelity", "Frontend"],
+    {"id": "m6b-ui-take-lanes", "title": "Takes in lanes in the app, and choosing the take that is heard", "wave": 6, "dependsOn": ["m6b-ui-loop-record"], "specRefs": ["UI redesign: 3.5", "UI redesign: 3.2", "UI redesign: 3.0", "UI redesign: 11.1", "UI redesign: 11.2", "Frontend"],
      "acceptance": [
-       "Waits for the maintainer (human gate take-lanes-ui): mockup.html draws no take lane, no control that opens lanes and no comp tool, so their look and where lanes open from are the maintainer's. Decided by the maintainer, 2026-12-20: only choosing a whole take is in M6b, no Quick Swipe comping. The look waits for the outcome of the UX review of the whole app, which is running. Until the gate holds a resolution, and UI redesign 3.5 carries it, the plan phase returns needs_human and nothing is built.",
+       "The lanes look and behave as section takes-a of the UX review's arrange mockup and UI redesign 3.5 say: they open once by themselves after a loop recording, the header's button closes and opens them, closed the clip's title menu changes the take, and Up and Down move the choice (e2e after a three-pass loop recording). The listen button is absent: the engine cannot play a take without changing the document.",
        "Whatever the answer: every clip of a track whose clips use more than lane 0 can be seen and selected, each lane apart (unit test on the layout, e2e after a three-pass loop recording).",
        "Choosing a take is one command.execute and one revision: clip.set_mute false for the chosen clip and true for each unmuted clip of the track that overlaps it; one undo restores the previous choice (unit test on the command builder, e2e).",
+       "Keep the chosen one removes the other takes' clips, and Takes to tracks puts each take on a track of its own; each is one revision and one undo, and the media stays in the session (unit tests on the command builders, e2e).",
        "Against capabilities without features.clipLanes the controls are not in the DOM and their space stays as UI redesign 3.0 says (e2e with a reduced capabilities fixture).",
-       "Nothing changes in tokens.css, app/renderer/ui/*.css or mockup.html beyond what the gate's resolution authorises; every new string is in the three catalogs with the fit check; the tour appends its states; the pull request attaches the screenshots the UI fidelity rules ask for."
+       "New tokens and shared rules are those the arrange report lists for the take lanes (UI redesign 11.2) and no others; mockup.html of the UI redesign is not edited; every new string is in the three catalogs with the fit check; the tour appends its states; the pull request attaches the screenshots the UI fidelity rules ask for."
      ]},
     {"id": "m6b-midi-record", "title": "MIDI takes: recorded with the audio, crash-safe, committed as MIDI clips", "wave": 7, "dependsOn": ["m6b-midi-input"], "specRefs": ["MIDI", "Recording", "Latency model", "Queues (all bounded, preallocated)", "siann-protocol"],
      "acceptance": [

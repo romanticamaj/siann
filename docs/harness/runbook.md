@@ -123,7 +123,7 @@ A fuzz finding is fixed with its input added to `native/fuzz/corpus/<target>/` (
 
 ## Recommended order
 
-M2 → M3 → M0 → M4 → M5 → M5b → M6a → M6b → M6c → M7. M0 waits for the M3 protocol server because the renderer connects through it; M6a–M6c can be reordered among themselves, but M6b and M6c need M5b (it holds the recording path, monitoring, punch, buses and sends they build on). M5b needs M5's `m5-ui-*` features merged, not M5's exit.
+M2 → M3 → M0 → M4 → M5 → M5b → M6a → M5c → M6b → M6c → M7. M0 waits for the M3 protocol server because the renderer connects through it; M6a–M6c can be reordered among themselves, but M6b and M6c need M5b (it holds the recording path, monitoring, punch, buses and sends they build on). M5b needs M5's `m5-ui-*` features merged, not M5's exit.
 
 ## Before each run
 
@@ -225,6 +225,7 @@ This is how the main session drives a milestone, as practised through M5 and M5b
 | M4 | Choice of third-party plugins; exit: `node scripts/pluginval.js --compat` passed on Windows and, for TDR Nova, on the Mac on 2026-11-11; still owed: the Mac's Surge XT entries (install Surge XT VST3 + AU there, then rerun `--compat` in the Aqua session); on macOS run AU tests in the logged-in Aqua session |
 | M5 | `SIANN_TEST_CLAP` beside `SIANN_TEST_VST3` and `SIANN_TEST_AU`: set it to Surge XT's `.clap` for the engine's `[thirdparty]` CLAP editor case (it SKIPs naming the variable when unset); React or Svelte (before `m5-read-model`; the wave 1 hardening features `m5-plugin-registry`, `m5-shell-hardening` and `m5-engine-sessions-devices` run first as a subset without it), UX review |
 | M5b | Exit only, none blocks the build: the unsigned installer on a clean Windows machine (`installer-hands-on`); `npm run app` and the walkthrough on the Mac through `siann-macos` (`macos-run`); recording on a real interface (`audio-hardware`); screenshot reviews in three locales after phase 2, after phase 3 and at the end (`phase2-tour-review`, `phase3-tour-review`, `final-tour-review`); the added Chinese terms (`zh-glossary-m5b`). No signing certificate or secret is involved |
-| M6b | One-hour 16-track recording run (`long-run`); how takes in lanes look and open (`take-lanes-ui`, after the UX review of the whole app); a real MIDI keyboard through an instrument (`midi-hardware`) |
+| M5c | The screenshots of each wave (`wave-screenshots`); the real interface (`interface-hands-on`); the Chinese words (`zh-terms-m5c`); the microphone question on a Mac (`macos-microphone`) |
+| M6b | One-hour 16-track recording run (`long-run`); a real MIDI keyboard through an instrument (`midi-hardware`) |
 | M6c | Reference machines for the 64-track criterion |
 | M7 | Raspberry Pi class board |

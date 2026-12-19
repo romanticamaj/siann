@@ -458,8 +458,9 @@ Decided by Fable, delegated by the maintainer, 2026-11-18 (10.11), where the pla
   - **The Inspector's Automation section** is the mockup's `sec('Automation','',L('Read'))`: its head shows Read or Off at its right (the selected track's R) and toggles like the Notepad's (shut by default, kept in `siann.layout.v1`). The mockup does not draw its body: it is built from the shared `.sec-b`, `.irow` and `.pick` rules with app-only `shell.css` rules on existing tokens and holds the mode selector and a Trim switch. They show the selected track's armed mode and trim while it is armed, else the app's choice. A change sets the app's choice and, when the selected track is armed, re-arms its targets with one `automation.arm`; other armed channels keep theirs. Trim is `aria-disabled` with the reason while the mode is Write, and choosing Write clears it. Without `features.automationWritePasses` the section has its head only.
   - **Refusals.** A refused `automation.arm` (`too_many_armed`, `not_found`, `not_supported`) and an `automation.pass_ended` with `committed: null` raise a toast with the error's catalog text.
   - **The control during a pass.** While a write pass is open on a target the control shows the pass's value: when `gesture.end` answers `writing: true` the overlay stays until `automation.pass_ended` for that target (or an `automation.armed` without it) arrives. A fader does not otherwise move with a reading lane in M6a (`docs/harness/follow-ups.md`).
-- **Recording (M5b, `m5b-ui-recording`; M6b's `m6b-ui-loop-record` makes these parts right for a loop recording and adds none; takes in lanes and choosing a take are `m6b-ui-take-lanes`, which waits for the maintainer and for the UX review of the whole app, because the mockup draws neither):** record enable on the header, the strip and the Inspector, monitor in the Inspector, and the input selector as the In row of the Inspector's Routing section; a growing red clip with a live waveform; punch at the locators; pre-roll and count-in. While recording, the shell holds `powerSaveBlocker('prevent-app-suspension')` [E3].
+- **Recording (M5b, `m5b-ui-recording`; M6b's `m6b-ui-loop-record` makes these parts right for a loop recording and adds none; takes in lanes and choosing a take are `m6b-ui-take-lanes`, drawn by `2026-12-20-siann-ux-review/arrange/mockup.html`, section `takes-a`):** record enable on the header, the strip and the Inspector, monitor in the Inspector, and the input selector as the In row of the Inspector's Routing section; a growing red clip with a live waveform; punch at the locators; pre-roll and count-in. While recording, the shell holds `powerSaveBlocker('prevent-app-suspension')` [E3].
   - Loop recording (`m6b-ui-loop-record`, M6b; decided by Fable, delegated by the maintainer, 2026-12-20): the red clip is the running pass (from the left locator after the first wrap); after the commit a track's unmuted clips are drawn over its muted ones and hit-tested in that order; while the record state says `committing`, Record is disabled with the reason.
+  - Takes in lanes (`m6b-ui-take-lanes`; decided by the maintainer, 2026-12-20, UX review 11A): each pass is a lane below its track with its number, its time and "選用" (Use). A click on the lane or on Use chooses the whole take; the chosen one is bright, the others dim; Up and Down move the choice. The lanes open once by themselves when a loop recording ends, and the "4 次" (4 takes) button in the header closes and opens them. Closed, the clip's title names the take and opens a menu that changes it. "只保留選用的" (Keep the chosen one) and "拆成音軌" (Takes to tracks) are below the lanes. The listen button in the mockup is left out until the engine can play a take without changing the document.
   - Record enable is a `.msr.r` (lit `on` and `aria-pressed` while armed) that sends one `record.arm`; arming is engine state, read from `record.changed` and from `engine.status` at connect. It is disabled with the reason while recording (the engine answers `invalid_state`) and, aria-disabled with the reason, on a track without an input or with no input open.
   - Monitor is the Inspector's `.msr` with the mockup's `mon` icon. A click sends one `track.set_monitor`: `off` to `input`, `input` or `auto` to `off`. It is lit (`on`, `aria-pressed`) while the mode is not `off`, its tooltip names the mode (so an `auto` set by a plan or another connection shows), and it is rendered only with `features.monitoring` and the command `track.set_monitor`. Its lit look is an app-only rule `.i-btns > [data-part="inspector-monitor"].on` in `shell.css` on existing tokens (`shell.css` names no `.msr` selector, and the button keeps the mockup's class list, so the rule takes the button's `data-part`). A way to choose `auto` in the UI is a follow-up (`docs/harness/follow-ups.md`).
   - The input selector lists the open input's channels (`engine.status` `device.input.channels`) as mono ports and stereo pairs and sends one `track.set_input {port, channels}` (or `null`); a track input beyond the open input is shown as unavailable. It is disabled while the track records (`track_recording`).
@@ -1607,3 +1608,67 @@ Not decided in the second round, because each needs the maintainer: nothing. No 
 - Input. The acceptance asked for "the fake device with a generated input", but `siann-engine`'s fake device has no generated input reachable from the command line (decision 20; `native/apps/engine/src/engine.cpp` takes `--device`, `--fake-callback-nanos` and `--fake-open-failures` only), and a `--fake-input` flag would be engine work outside the feature. The walkthrough runs on the paced fake device, whose outputs loop back to its inputs: the input of D and F is the loopback of the session's own clips playing. Because a stop pressed on a paced device cannot land on an exact frame, F records from the left locator and stops once the playhead has passed four bars, and asserts one clip that starts at the record position and is at least four bars long.
 - Five entry points that are not a key or a pointer gesture in the window. The test hooks read state and never send a protocol request. Where the window offers no key or pointer path, the scenario uses the app's own entry point as the existing specs do: an application menu item is clicked in the main process through Electron's `Menu` (Project > Add Bus: `mixer.bus.add` has no key in the Cubase preset and no control in the window, and a native menu is the operating system's, which no Playwright event reaches; as `sends-buses.spec.ts`, `keymap.spec.ts` and `studio-setup.spec.ts`), a native file dialog is answered in the main process (New Project and the Media tab's Import, as `project.spec.ts` and `media.spec.ts`), a drop from the OS is the window's drag events through CDP (`Input.dispatchDragEvent` with file paths, as `media.spec.ts`), a native `<select>` (Studio Setup's output and input, the Inspector's input) is set with Playwright's `selectOption`, and quit and relaunch are the driver's close and launch. The list a `<select>` opens is not the page's: an operating system menu on macOS and a popup widget of its own on Windows and Linux, which no Playwright pointer event reaches, and the keys on a closed `<select>` differ by platform (the arrows open the list on macOS) or match the options' text, which changes with the locale; `selectOption` chooses the option as the list does and fires its `input` and `change`, as `studio-setup.spec.ts` and the recording specs do. Everything else is a key press or a pointer gesture in the window: the focus moves with F6 and clicks, never a programmatic `focus()`, text is typed, and a Media tab row is dragged to a lane with the mouse, so the row's own `dragstart` runs (fix round 1 of the feature's review; `test/walkthrough-guard.test.js` fails on a synthetic DOM event, a programmatic focus, a value filled without typing or a `<select>` this list does not name). The plans of G come from an MCP client over `POST /v0/mcp`, which is the agent, not a hook. Giving Add Bus a key or an in-window control instead would change 3.6, the key audit and the MixConsole ported from the mockup, and no criterion needs it.
 - Order and reading. One session per locale, the criteria in the order B, C, D, E, F, G, one test per criterion, so a failed criterion names itself and the rest of that locale is skipped. After every step the document is asserted through a second engine client that may only read (`session.sync`, `session.fetch`, `session.inspect`, `engine.status`, `plugin.registry`, `plan.status`) and through the read-only hooks of `SIANN_SHELL_TEST=1` (`__siannTimeline`, `__siannClient`, `__siannMeters`, `__siannTransport`, `__siannGhosts`). A transport setting is asserted by what the engine does with it, not only by its button: cycle and the metronome by `engine.status` (`cycle`, `click.enabled`), the playhead wrapping from the right locator to the left one with cycle on, and the click heard on the armed track's input meter (the loopback) past the last clip with the metronome on; the count-in by its clicks on that meter while the playhead holds at the record position and no take has started, before the take of D and of F. Controls are found by test id, role and data attributes, never by text, so the scenario runs unchanged in en, zh-Hant and zh-Hans. The tour shoots the scenario's states from 46 on, each with the criterion it belongs to, and states 01 to 45 do not change.
+
+## 11. UX review: the approved redesign (M5c)
+
+The maintainer found choosing an audio interface and its inputs and outputs unintuitive and asked for every module to be compared with Cubase and Logic. The comparison, the proposals and their mockups are in `2026-12-20-siann-ux-review/` (`audio-setup/`, `arrange/`, `mix-ai/`, each with `report.md`, `mockup.html` and `shots/`). **Decided by the maintainer, 2026-12-20: every recommendation is accepted.**
+
+### 11.1 Decisions of 2026-12-20
+
+| Module | Accepted design | Mockup section |
+|---|---|---|
+| Studio Setup | 1A: device, inputs and outputs, rate and buffer on one page; a choice takes effect at once | `audio-setup-a`, `setup-*` |
+| Input and output names | One layer: a name on the hardware channel, kept on this computer; a stereo pair has one name | `audio-setup-a` |
+| Track input and output | Menu with names and live levels; an input slot in the MixConsole's routing rack | `track-io` |
+| Status bar, first start | The device segment is a button that says what is wrong in plain words; the last device is remembered | `status-bar`, `first-run` |
+| From plugged in to recording | A blocked Record or arm button says why and offers the next step | `record-path` |
+| Start view | 1A: new project form and recent projects | `start-a` |
+| Transport | 2A: recording options in the bar; below about 1360 px they collapse into one button (2B) | `transport-a` |
+| Toolbar | 3A: the nine tools stay; grid values, visible zoom | `toolbar-a` |
+| Ruler and markers | One direction | `ruler-markers` |
+| Adding a track | 5A: a small panel; T, then Enter, repeats the last choice | `add-track-a` |
+| Inspector | 6A: stays at the left, sections collapse to a summary line | `inspector-a` |
+| Event display | 7A: info line and context menu | `event-display-a` |
+| Automation lanes | 8A: separate lanes below the track | `automation-a` |
+| Application menu, export | One direction | `menu-export` |
+| Take lanes | 11A: choosing a whole take (M6b, `m6b-ui-take-lanes`); 11B, swipe comping, is not planned yet | `takes-a` |
+| Small dialogs | One direction | `dialogs` in both |
+| MixConsole strips | 1A: two racks at once, the master pinned | `mixconsole-a` |
+| Inserts and plugin picker | 2A: a search list at the slot | `inserts-a`, `inserts-states` |
+| Sends and buses | 3A: a menu at the slot, which can add the bus | `sends-a` |
+| Channel zone | 4A: docked, 148 px, every rack | `channel-a` |
+| Meter tab, DSP, Media tab, window | One direction each | `meter`, `media`, `window` |
+| AI plans | 7A: the plan card at the right | `plans-a` |
+| Messages | 8A: at the project zone's lower edge, with a message history | `feedback-a` |
+
+Words: "AI 助手" for the agent's side, "匯流排" for a bus. The default loudness target is -14 LUFS.
+
+Decided by the main session within those recommendations, 2026-12-20; the maintainer may overrule any of it:
+
+- The window keeps its name, Studio Setup ("工作室設定"), as its mockup draws it, and every button that opens it uses that name.
+- On macOS the input opens at the first record enable or monitor, not at launch, so the system's microphone question comes when the user wants to record, as `first-run` says. Windows opens the default input at the first start.
+- An ASIO driver found at the first start is offered, never switched to.
+- The source link stays visible in the status bar, because ADR-0017, point 4, has the UI show it. The engine's version and the licence move into About.
+- Names kept on this computer are not seen by the agent. The document stores channel numbers, as today.
+- Choosing which output pair the main output uses is in M5c but not in its first wave. The maintainer has not said which outputs the speakers are on.
+
+### 11.2 Rules for building it
+
+- For the modules above, the mockups of the UX review replace `2026-11-13-siann-ui-redesign/mockup.html` as the reference. The old mockup stays the reference for everything else, and it is not edited. The fidelity run reports the differences; it does not block (10.9).
+- The maintainer's acceptance authorises the tokens and shared rules that the three reports list, and nothing beyond them. Every value is still a named token.
+- In a module above, a part whose engine feature is missing is left out and takes no space (accepted with 6A). This replaces "keeps its space empty" of 3.0 for these modules only.
+- Violet marks the agent's proposals only. `mix-ai/mockup.html` draws "匯入" and "允許並插入" in violet: they are ordinary primary buttons.
+- Small text that carries meaning has a contrast of at least 4.5 to 1, and Chinese text is at least 11 px. This includes "延遲低" and "較穩定" in Studio Setup, which the mockup draws too dark.
+- What works today keeps working: key commands, one revision per gesture, the edit guard, the three locales. Each report lists what not to touch.
+- A mockup's demo data and its "需要引擎" labels are not part of the design.
+
+### 11.3 Engine additions
+
+| Addition | For | Feature |
+|---|---|---|
+| Default input, rates, buffer sizes, channel names, control panel flag, device list changes (E1, E2, E8) | Studio Setup | `m5c-engine-device-info` |
+| `engine.select_device` with rate and buffer; opening the driver's control panel (E3, E4) | Studio Setup | `m5c-engine-device-config` |
+| Input levels without arming, a test tone, the main output's channel pair (E5, E6, E7) | Inputs and outputs | `m5c-engine-io` |
+| Auditioning ticked steps without approving or splitting the plan | AI plans | `m5c-engine-audition-ticked` |
+
+Not in M5c, and so not drawn: time signature, reordering and colouring tracks, clip names, listing plugin parameters, Save As, export formats other than WAV, previewing a media file, moving an insert, plugin categories, naming the plugin that crashed, true peak, direct monitoring, a low-latency mode.
