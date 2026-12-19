@@ -583,9 +583,9 @@ export class Walkthrough {
     expect(placed.trackId).toBe(this.trackA);
     this.hot = placed.id;
 
-    // T opens the add panel and Enter adds a track (m5c-ui-add-track).
+    // T opens the add panel and Enter adds a track, its input chosen later in D (m5c-ui-add-track).
     await this.focusProject();
-    await this.oneRevision('T, Enter', () => this.addTrack());
+    await this.oneRevision('T, no input, Enter', () => this.addTrack('none'));
     doc = await this.doc();
     expect(doc.tracks).toHaveLength(3);
     this.trackC = (await this.hook<string[]>('lanes')).find((id) => id !== this.trackA && id !== this.trackB)!;

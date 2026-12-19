@@ -25,7 +25,7 @@ const at = HTML.indexOf('<div class="pop" id="atPop"');
 const MOCKUP = find(parse(HTML.slice(at, HTML.indexOf('<div class="menu" id="atMenu"', at))), byClass('pop'));
 
 const ALL: AddTrackGates = { audio: true, bus: true, input: true, output: true, busOutput: true };
-const drums: BusEntity = { schema: 'siann.entity.bus.v1', id: 'bus_1', name: 'Drum Bus', gainMilliDb: 0, pan: 0, mute: false, solo: false };
+const drums: BusEntity = { schema: 'siann.entity.bus.v1', id: 'bus_1', name: 'Drum Bus', channels: 2, gainMilliDb: 0, pan: 0, mute: false, solo: false };
 const base = snapshotOf(['trk_a'], [{ ...track('trk_a'), input: { port: 0, channels: 1 } }], [], []);
 const SNAPSHOT: Snapshot = { ...base, entities: { ...base.entities, 'bus:bus_1': drums }, buses: [drums], busOrder: ['bus_1'] };
 const choice = (patch: Partial<AddTrackChoice> = {}): AddTrackChoice => ({ kind: 'audio', channels: 1, output: null, name: '', count: 1, after: null, ...patch });

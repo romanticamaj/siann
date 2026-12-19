@@ -31,7 +31,7 @@ const zhHant = translator('zh-Hant');
 
 const mono = (port: number) => ({ port, channels: 1 as const });
 const stereo = (port: number) => ({ port, channels: 2 as const });
-const bus = (id: string, name: string): BusEntity => ({ schema: 'siann.entity.bus.v1', id, name, gainMilliDb: 0, pan: 0, mute: false, solo: false });
+const bus = (id: string, name: string): BusEntity => ({ schema: 'siann.entity.bus.v1', id, name, channels: 2, gainMilliDb: 0, pan: 0, mute: false, solo: false });
 
 function session(tracks: readonly TrackEntity[], options: { buses?: readonly BusEntity[]; sends?: readonly SendEntity[]; clips?: readonly ClipEntity[]; slots?: readonly PluginSlotEntity[] } = {}): Snapshot {
   const base = snapshotOf(tracks.map((t) => t.id), tracks, [media('med_sq', '48000')], options.clips ?? []);
