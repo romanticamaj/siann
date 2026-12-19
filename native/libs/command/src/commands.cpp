@@ -7,8 +7,10 @@
 #include <optional>
 #include <utility>
 
+#include "siann/command/automation_pass.hpp"
 #include "siann/model/display_text.hpp"
 #include "siann/model/field_reader.hpp"
+#include "siann/time/time.hpp"
 
 namespace siann::command {
 
@@ -895,6 +897,30 @@ std::vector<model::AutomationPoint> pointsParam(FieldReader& r) {
     return points;
 }
 
+// A target the lanes do not take is invalid_params; a target entity that does
+// not exist is not_found.
+void requireLaneTarget(const Document& doc, const model::AutomationTarget& lane, std::string_view op) {
+    const auto colon = lane.ref.find(':');
+    const std::string kind = colon == std::string::npos ? std::string{} : lane.ref.substr(0, colon);
+    const std::string target = colon == std::string::npos ? std::string{} : lane.ref.substr(colon + 1);
+    // A plugin slot's lane names the instance's parameter id (m6a-precision).
+    const bool known = isPassTarget(lane) ||
+                       (kind == "plugin_slot" && !lane.param.empty() && lane.param.size() <= model::kMaxLaneParamBytes);
+    if (!known) {
+        throw CommandError("invalid_params", std::string(op) +
+                                                 ": a lane targets track:<id> or bus:<id> (gain, pan), "
+                                                 "send:<id> (level), master:master (gain) or plugin_slot:<id> (a "
+                                                 "parameter id of 1 to 256 bytes)");
+    }
+    const bool missing = (kind == "track" && doc.track(target) == nullptr) ||
+                         (kind == "bus" && doc.bus(target) == nullptr) ||
+                         (kind == "send" && doc.send(target) == nullptr) ||
+                         (kind == "plugin_slot" && doc.pluginSlot(target) == nullptr);
+    if (missing) {
+        throw CommandError("not_found", "no " + kind + " with id " + target);
+    }
+}
+
 // automation.add_lane {laneId, target: {ref, param}, points?, read?}.
 Prepared automationAddLane(const Document& doc, const Command& command) {
     Params p(command);
@@ -916,31 +942,106 @@ Prepared automationAddLane(const Document& doc, const Command& command) {
     if (doc.automationLane(lane.id) != nullptr) {
         throw CommandError("already_exists", "an automation lane with id " + lane.id + " already exists");
     }
-    // A target the lanes do not take is invalid_params; a target entity that
-    // does not exist is not_found. A plugin slot's lane names the instance's
-    // parameter id (m6a-precision).
-    const std::string& ref = lane.target.ref;
-    const std::string& param = lane.target.param;
-    const auto colon = ref.find(':');
-    const std::string kind = colon == std::string::npos ? std::string{} : ref.substr(0, colon);
-    const std::string target = colon == std::string::npos ? std::string{} : ref.substr(colon + 1);
-    const bool known = ((kind == "track" || kind == "bus") && (param == "gain" || param == "pan")) ||
-                       (kind == "send" && param == "level") ||
-                       (kind == "master" && target == model::kMasterId && param == "gain") ||
-                       (kind == "plugin_slot" && !param.empty() && param.size() <= model::kMaxLaneParamBytes);
-    if (!known) {
-        throw CommandError("invalid_params", "automation.add_lane: a lane targets track:<id> or bus:<id> (gain, pan), "
-                                             "send:<id> (level), master:master (gain) or plugin_slot:<id> (a "
-                                             "parameter id of 1 to 256 bytes)");
-    }
-    const bool missing = (kind == "track" && doc.track(target) == nullptr) ||
-                         (kind == "bus" && doc.bus(target) == nullptr) ||
-                         (kind == "send" && doc.send(target) == nullptr) ||
-                         (kind == "plugin_slot" && doc.pluginSlot(target) == nullptr);
-    if (missing) {
-        throw CommandError("not_found", "no " + kind + " with id " + target);
-    }
+    requireLaneTarget(doc, lane.target, "automation.add_lane");
     const std::string id = lane.id;
+    return {{laneRef(id)}, doc.withAutomationLane(std::move(lane))};
+}
+
+// automation.write_pass {laneId, target: {ref, param}, start, end, points,
+// mode, trim?} (m6a-write-passes; spec, "siann-model", M6a
+// automation.write_pass): replaces [start, end] of the lane with the pass's
+// points, between guards that keep the old curve outside the range, and turns
+// read on. Creates the lane when laneId names none.
+Prepared automationWritePass(const Document& doc, const Command& command) {
+    Params p(command);
+    const std::string id = p->string("laneId");
+    model::AutomationTarget target;
+    {
+        FieldReader t(p->require("target"), "target");
+        target.ref = t.string("ref");
+        target.param = t.string("param");
+        t.finish();
+    }
+    const std::int64_t start = p->int64String("start");
+    const std::int64_t end = p->int64String("end");
+    const std::vector<model::AutomationPoint> points = pointsParam(*p);
+    const std::string mode = p->string("mode");
+    const bool trim = p->optional("trim") != nullptr && p->boolean("trim");
+    p.finish();
+    if (mode != "write" && mode != "touch" && mode != "latch") {
+        p->fail("mode", "must be write, touch or latch");
+    }
+    if (trim && mode == "write") {
+        p->fail("trim", "trim is a Touch or Latch pass's");
+    }
+    if (!isPassTarget(target)) {
+        throw CommandError("invalid_params", "automation.write_pass: a pass targets track:<id> or bus:<id> (gain, pan), "
+                                             "send:<id> (level) or master:master (gain)");
+    }
+    // The range and the points: inside [0, 2^42], start <= end, at least one
+    // point, strictly increasing, each inside the range, each value in range.
+    const bool gainLike = target.param != "pan";
+    bool valid = start >= 0 && start <= end && end <= time::kMaxPositionMagnitude && !points.empty();
+    for (std::size_t i = 0; valid && i < points.size(); ++i) {
+        const model::AutomationPoint& point = points[i];
+        valid = point.position >= start && point.position <= end &&
+                (i == 0 || point.position > points[i - 1].position) &&
+                (gainLike ? Gain{point.value}.isValid() : point.value >= model::kPanMin && point.value <= model::kPanMax);
+    }
+    if (!valid) {
+        throw CommandError("invalid_lane_points",
+                           "a write pass's range is 0 <= start <= end <= 2^42 and its points, at least one, are "
+                           "strictly increasing inside it with values in the target's range");
+    }
+    model::AutomationLane lane;
+    if (const model::AutomationLane* existing = doc.automationLane(id)) {
+        if (!(existing->target == target)) {
+            throw CommandError("already_exists",
+                               "the automation lane " + id + " targets " + existing->target.ref + " " +
+                                   existing->target.param);
+        }
+        lane = *existing;
+    } else {
+        requireLaneTarget(doc, target, "automation.write_pass");
+        if (doc.laneFor(target.ref, target.param) != nullptr) {
+            throw CommandError("lane_target_taken", "another lane already targets " + target.ref + " " + target.param);
+        }
+        lane.id = id;
+        lane.target = target;
+    }
+    // The guards hold the old curve where the range meets it: the old points
+    // whether or not the lane reads, or the static value without points.
+    const auto oldAt = [&](std::int64_t position) {
+        return lane.points.empty() ? staticTargetValue(doc, target)
+                                   : curveValueAt(lane.points, target.param, position);
+    };
+    const auto sitsAt = [&](std::int64_t position) {
+        return std::any_of(lane.points.begin(), lane.points.end(),
+                           [position](const model::AutomationPoint& point) { return point.position == position; });
+    };
+    std::vector<model::AutomationPoint> merged;
+    for (const model::AutomationPoint& point : lane.points) {
+        if (point.position < start) {
+            merged.push_back(point);
+        }
+    }
+    if (start > 0 && !sitsAt(start - 1)) {
+        merged.push_back({start - 1, oldAt(start - 1)});
+    }
+    merged.insert(merged.end(), points.begin(), points.end());
+    if (end < time::kMaxPositionMagnitude && !sitsAt(end + 1)) {
+        merged.push_back({end + 1, oldAt(end + 1)});
+    }
+    for (const model::AutomationPoint& point : lane.points) {
+        if (point.position > end) {
+            merged.push_back(point);
+        }
+    }
+    if (merged.size() > model::kMaxAutomationPoints) {
+        throw CommandError("too_many_points", "a lane holds at most 65536 points");
+    }
+    lane.points = std::move(merged);
+    lane.read = true;
     return {{laneRef(id)}, doc.withAutomationLane(std::move(lane))};
 }
 
@@ -981,6 +1082,7 @@ const std::map<std::string, Handler, std::less<>>& registry() {
         {"automation.remove_lane", &automationRemoveLane},
         {"automation.set_points", &automationSetPoints},
         {"automation.set_read", &automationSetRead},
+        {"automation.write_pass", &automationWritePass},
         {"bus.add", &busAdd},
         {"bus.remove", &busRemove},
         {"bus.rename",

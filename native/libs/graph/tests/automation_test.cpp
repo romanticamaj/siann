@@ -18,6 +18,7 @@
 #include "siann/graph/automation.hpp"
 #include "siann/graph/graph.hpp"
 #include "siann/graph/nodes.hpp"
+#include "siann/rt/realtime_thread.hpp"
 
 using namespace siann::graph;
 
@@ -439,4 +440,90 @@ TEST_CASE("While a gain lane reads, setParameter on the gain is not heard; pan w
     auto sendGraph = strip(2, std::move(send), 64);
     rawSend->setParameter(SendNode::kLevelMilliDb, -60'000, 0);
     CHECK(render(*sendGraph, 0, 640, 64).left == sendExpected.left);
+}
+
+// m6a-write-passes (spec, "Automation", Write modes, item 5): while a pass is
+// open its value is heard in place of the lane's, as an absolute value or, under
+// Trim, as the lane's value plus a difference in the target's unit, clamped.
+
+TEST_CASE("An absolute pass override is heard over a reading gain lane and released back to it",
+          "[graph][automation][override]") {
+    const std::vector<AutomationPoint> points{{0, -6'000}, {1'000, -6'000}};
+    auto node = fader(2, points);
+    TrackFaderNode* raw = node.get();
+    auto graph = strip(2, std::move(node), 64);
+    raw->setParameter(TrackFaderNode::kGainMilliDb, -12'000, 0);
+    const Rendered lane = render(*graph, 0, 64, 64);
+    CHECK(within(lane.left[10], gainAt(points, 10)));
+    raw->setParameter(TrackFaderNode::kGainOverride, TrackFaderNode::kOverrideAbsolute, 0);
+    const Rendered held = render(*graph, 64, 64, 64);
+    for (const float s : held.left) {
+        CHECK(within(s, std::pow(10.0, -12'000 / 20'000.0)));
+    }
+    double value = 0.0;
+    REQUIRE(graph->parameterValue(1, TrackFaderNode::kGainMilliDb, value));
+    CHECK(value == -12'000.0);
+    raw->setParameter(TrackFaderNode::kGainOverride, TrackFaderNode::kOverrideOff, 0);
+    const Rendered released = render(*graph, 128, 64, 64);
+    CHECK(within(released.left[0], gainAt(points, 128)));
+}
+
+TEST_CASE("A trim override adds the difference to the lane per sample, clamped, and minus infinity silences",
+          "[graph][automation][override]") {
+    const std::vector<AutomationPoint> points{{0, -12'000}, {256, 20'000}};
+    auto node = fader(2, points, {{0, 9'000}});
+    TrackFaderNode* raw = node.get();
+    auto graph = strip(2, std::move(node), 64);
+    raw->setParameter(TrackFaderNode::kGainOverride, TrackFaderNode::kOverrideTrim, 0);
+    raw->setParameter(TrackFaderNode::kGainMilliDb, 3'000, 0);
+    raw->setParameter(TrackFaderNode::kPanOverride, TrackFaderNode::kOverrideTrim, 0);
+    raw->setParameter(TrackFaderNode::kPan, 2'000, 0);
+    const Rendered out = render(*graph, 0, 256, 64);
+    for (std::int64_t t = 0; t < 256; ++t) {
+        const double milliDb = std::min(laneValue(points, t) + 3'000.0, 24'000.0);
+        // Pan 9000 + 2000 clamps to hard right: the left side of a stereo input is 0.
+        CHECK(out.left[static_cast<std::size_t>(t)] == 0.0f);
+        CHECK(within(out.right[static_cast<std::size_t>(t)], std::pow(10.0, milliDb / 20'000.0), 1e-5));
+    }
+    raw->setParameter(TrackFaderNode::kGainMilliDb, INT32_MIN, 0);
+    const Rendered silent = render(*graph, 256, 64, 64);
+    CHECK(std::all_of(silent.right.begin(), silent.right.end(), [](float s) { return s == 0.0f; }));
+}
+
+TEST_CASE("A send's level override is heard over its lane", "[graph][automation][override][send]") {
+    auto send = std::make_unique<SendNode>(2, 0, true, false, false, gainCurve({{0, -3'000}, {500, -6'000}}));
+    SendNode* raw = send.get();
+    auto graph = strip(2, std::move(send), 64);
+    raw->setParameter(SendNode::kLevelMilliDb, -20'000, 0);
+    raw->setParameter(SendNode::kLevelOverride, SendNode::kOverrideAbsolute, 0);
+    const Rendered out = render(*graph, 0, 128, 64);
+    for (const float s : out.left) {
+        CHECK(within(s, 0.1));
+    }
+}
+
+TEST_CASE("swapLanes changes a live node's curves without allocating and hands the old ones back",
+          "[graph][automation][override]") {
+    const std::vector<AutomationPoint> points{{0, -6'000}, {512, 0}};
+    auto graph = strip(2, std::make_unique<TrackFaderNode>(2, -3'000, 0, false), 64);
+    const Rendered before = render(*graph, 0, 64, 64);
+    CHECK(within(before.left[0], std::pow(10.0, -3'000 / 20'000.0)));
+    FaderLanes incoming{gainCurve(points), {}};
+    const auto violations = siann::rt::allocationViolations();
+    {
+        siann::rt::ScopedRealtimeThread realtime;
+        graph->swapLanes(1, incoming);
+    }
+    CHECK(siann::rt::allocationViolations() == violations);
+    CHECK(incoming.gain.empty());  // the node's old (empty) curve
+    const Rendered after = render(*graph, 64, 64, 64);
+    for (std::int64_t t = 0; t < 64; ++t) {
+        CHECK(within(after.left[static_cast<std::size_t>(t)], gainAt(points, 64 + t)));
+    }
+    // Swapped back: the static fader again.
+    graph->swapLanes(1, incoming);
+    CHECK(!incoming.gain.empty());
+    const Rendered back = render(*graph, 128, 64, 64);
+    CHECK(within(back.left[0], std::pow(10.0, -3'000 / 20'000.0)));
+    CHECK(graph->arrivalLatency(1) == 0);
 }

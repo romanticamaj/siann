@@ -28,13 +28,15 @@ struct GestureTarget {
 
     Kind kind = Kind::track;
     std::string id;     // the track, bus or send id; empty for the master
-    std::string param;  // "gain", "pan" or "mute" on a track; "gain" on the master or a bus; "level" on a send
+    std::string param;  // "gain", "pan" or "mute" on a track; "gain" on the master; "gain" or "pan" on a bus; "level" on a send
 
     static GestureTarget track(std::string trackId, std::string trackParam) {
         return GestureTarget{Kind::track, std::move(trackId), std::move(trackParam)};
     }
     static GestureTarget masterGain() { return GestureTarget{Kind::master, std::string(), "gain"}; }
     static GestureTarget busGain(std::string busId) { return GestureTarget{Kind::bus, std::move(busId), "gain"}; }
+    // m6a-write-passes: a bus fader's pan, committed with bus.set_pan.
+    static GestureTarget busPan(std::string busId) { return GestureTarget{Kind::bus, std::move(busId), "pan"}; }
     static GestureTarget sendLevel(std::string sendId) {
         return GestureTarget{Kind::send, std::move(sendId), "level"};
     }
@@ -59,6 +61,9 @@ struct GestureEnd {
     double startValue = 0.0;
     double value = 0.0;
     const command::Revision* revision = nullptr;
+    // m6a-write-passes: a write pass is open on the target, so nothing was
+    // committed; the pass commits automation.write_pass when it ends.
+    bool writing = false;
 };
 
 // Thrown by a port. Codes: not_found (no such track, bus or send; never for the master),

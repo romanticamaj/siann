@@ -787,3 +787,20 @@ test('self-test: every check fails on a planted extra or missing entry and names
   }
 });
 
+
+// m6a-write-passes: the two arm methods are served, excluded from MCP with a
+// reason, documented with a contract in protocol-automation-v0.md, and the two
+// events have their headings in protocol-events-v1.md.
+test('the write-pass methods and events are served, documented and excluded from MCP', () => {
+  const world = realWorld();
+  for (const method of ['automation.arm', 'automation.arm_state']) {
+    assert.ok(world.methods.includes(method), `${method} is in kMethods`);
+    assert.ok(world.full.includes(method), `${method} is in capabilities-full.json`);
+    assert.ok(world.exclusions.some((entry) => entry.method === method && entry.reason), `${method} is in kNotMcp`);
+    assert.ok(hasContractRow(world.docs, method) || sectionBodies(world.docs, method).length > 0, `${method} has a contract`);
+  }
+  for (const event of ['automation.armed', 'automation.pass_ended']) {
+    assert.ok(world.events.includes(event), `${event} has a heading in ${EVENTS_DOC}`);
+  }
+  assert.ok(world.docs.some((doc) => doc.file.endsWith('protocol-automation-v0.md')), 'protocol-automation-v0.md exists');
+});

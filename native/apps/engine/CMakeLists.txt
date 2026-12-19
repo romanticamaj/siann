@@ -45,7 +45,7 @@ if(SIANN_BUILD_TESTS)
   siann_apply_compile_options(siann_engine_host_tests)
   catch_discover_tests(siann_engine_host_tests)
 
-  add_executable(siann_engine_launch_tests tests/engine_launch_test.cpp)
+  add_executable(siann_engine_launch_tests tests/engine_launch_test.cpp tests/engine_write_pass_test.cpp)
   # The protocol tests' loopback clients (support/ws_clients.hpp) talk to the
   # real executable, which runs as a child process. The bundles come from the
   # playback tests' live rig. siann_rt_alloc_guard guards only this test process

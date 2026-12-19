@@ -1,0 +1,525 @@
+{
+  "schema": "siann.fixture.automation_hold_points.v1",
+  "minusInfinity": -2147483648,
+  "cases": [
+    {
+      "name": "hold-then-step",
+      "param": "gain",
+      "sampleRate": 48000,
+      "points": [
+        {
+          "position": 0,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 480000,
+          "value": -10000,
+          "dropped": 0
+        },
+        {
+          "position": 480255,
+          "value": -10000,
+          "dropped": 0
+        }
+      ],
+      "held": [
+        {
+          "position": 0,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 479999,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 480000,
+          "value": -10000,
+          "dropped": 0
+        },
+        {
+          "position": 480255,
+          "value": -10000,
+          "dropped": 0
+        }
+      ],
+      "kept": [
+        {
+          "position": 0,
+          "value": 0
+        },
+        {
+          "position": 479999,
+          "value": 0
+        },
+        {
+          "position": 480000,
+          "value": -10000
+        },
+        {
+          "position": 480255,
+          "value": -10000
+        }
+      ],
+      "captured": 3,
+      "thinned": 0
+    },
+    {
+      "name": "moving-fader",
+      "param": "gain",
+      "sampleRate": 48000,
+      "points": [
+        {
+          "position": 0,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 768,
+          "value": -500,
+          "dropped": 0
+        },
+        {
+          "position": 1536,
+          "value": -1000,
+          "dropped": 0
+        },
+        {
+          "position": 2304,
+          "value": -1500,
+          "dropped": 0
+        }
+      ],
+      "held": [
+        {
+          "position": 0,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 768,
+          "value": -500,
+          "dropped": 0
+        },
+        {
+          "position": 1536,
+          "value": -1000,
+          "dropped": 0
+        },
+        {
+          "position": 2304,
+          "value": -1500,
+          "dropped": 0
+        }
+      ],
+      "kept": [
+        {
+          "position": 0,
+          "value": 0
+        },
+        {
+          "position": 2304,
+          "value": -1500
+        }
+      ],
+      "captured": 4,
+      "thinned": 2
+    },
+    {
+      "name": "gap-of-hold-frames",
+      "param": "gain",
+      "sampleRate": 48000,
+      "points": [
+        {
+          "position": 0,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 4800,
+          "value": -10000,
+          "dropped": 0
+        }
+      ],
+      "held": [
+        {
+          "position": 0,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 4800,
+          "value": -10000,
+          "dropped": 0
+        }
+      ],
+      "kept": [
+        {
+          "position": 0,
+          "value": 0
+        },
+        {
+          "position": 4800,
+          "value": -10000
+        }
+      ],
+      "captured": 2,
+      "thinned": 0
+    },
+    {
+      "name": "gap-one-more",
+      "param": "gain",
+      "sampleRate": 48000,
+      "points": [
+        {
+          "position": 0,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 4801,
+          "value": -10000,
+          "dropped": 0
+        }
+      ],
+      "held": [
+        {
+          "position": 0,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 4800,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 4801,
+          "value": -10000,
+          "dropped": 0
+        }
+      ],
+      "kept": [
+        {
+          "position": 0,
+          "value": 0
+        },
+        {
+          "position": 4800,
+          "value": 0
+        },
+        {
+          "position": 4801,
+          "value": -10000
+        }
+      ],
+      "captured": 2,
+      "thinned": 0
+    },
+    {
+      "name": "gap-at-44100",
+      "param": "pan",
+      "sampleRate": 44100,
+      "points": [
+        {
+          "position": 0,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 4410,
+          "value": 5000,
+          "dropped": 0
+        },
+        {
+          "position": 8821,
+          "value": -5000,
+          "dropped": 0
+        }
+      ],
+      "held": [
+        {
+          "position": 0,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 4410,
+          "value": 5000,
+          "dropped": 0
+        },
+        {
+          "position": 8820,
+          "value": 5000,
+          "dropped": 0
+        },
+        {
+          "position": 8821,
+          "value": -5000,
+          "dropped": 0
+        }
+      ],
+      "kept": [
+        {
+          "position": 0,
+          "value": 0
+        },
+        {
+          "position": 4410,
+          "value": 5000
+        },
+        {
+          "position": 8820,
+          "value": 5000
+        },
+        {
+          "position": 8821,
+          "value": -5000
+        }
+      ],
+      "captured": 3,
+      "thinned": 0
+    },
+    {
+      "name": "small-step",
+      "param": "gain",
+      "sampleRate": 48000,
+      "points": [
+        {
+          "position": 0,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 48000,
+          "value": -100,
+          "dropped": 0
+        },
+        {
+          "position": 48255,
+          "value": -100,
+          "dropped": 0
+        }
+      ],
+      "held": [
+        {
+          "position": 0,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 47999,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 48000,
+          "value": -100,
+          "dropped": 0
+        },
+        {
+          "position": 48255,
+          "value": -100,
+          "dropped": 0
+        }
+      ],
+      "kept": [
+        {
+          "position": 0,
+          "value": 0
+        },
+        {
+          "position": 48255,
+          "value": -100
+        }
+      ],
+      "captured": 3,
+      "thinned": 1
+    },
+    {
+      "name": "minus-infinity",
+      "param": "gain",
+      "sampleRate": 48000,
+      "points": [
+        {
+          "position": 0,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 96000,
+          "value": -2147483648,
+          "dropped": 0
+        },
+        {
+          "position": 96255,
+          "value": -2147483648,
+          "dropped": 0
+        }
+      ],
+      "held": [
+        {
+          "position": 0,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 95999,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 96000,
+          "value": -2147483648,
+          "dropped": 0
+        },
+        {
+          "position": 96255,
+          "value": -2147483648,
+          "dropped": 0
+        }
+      ],
+      "kept": [
+        {
+          "position": 0,
+          "value": 0
+        },
+        {
+          "position": 95999,
+          "value": 0
+        },
+        {
+          "position": 96000,
+          "value": -2147483648
+        },
+        {
+          "position": 96255,
+          "value": -2147483648
+        }
+      ],
+      "captured": 3,
+      "thinned": 0
+    },
+    {
+      "name": "dropped-before-the-later",
+      "param": "level",
+      "sampleRate": 48000,
+      "points": [
+        {
+          "position": 0,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 480000,
+          "value": -10000,
+          "dropped": 1
+        },
+        {
+          "position": 480255,
+          "value": -10000,
+          "dropped": 0
+        }
+      ],
+      "held": [
+        {
+          "position": 0,
+          "value": 0,
+          "dropped": 0
+        },
+        {
+          "position": 480000,
+          "value": -10000,
+          "dropped": 1
+        },
+        {
+          "position": 480255,
+          "value": -10000,
+          "dropped": 0
+        }
+      ],
+      "kept": [
+        {
+          "position": 0,
+          "value": 0
+        },
+        {
+          "position": 480255,
+          "value": -10000
+        }
+      ],
+      "captured": 3,
+      "thinned": 2
+    },
+    {
+      "name": "same-value",
+      "param": "gain",
+      "sampleRate": 48000,
+      "points": [
+        {
+          "position": 0,
+          "value": -3000,
+          "dropped": 0
+        },
+        {
+          "position": 480000,
+          "value": -3000,
+          "dropped": 0
+        }
+      ],
+      "held": [
+        {
+          "position": 0,
+          "value": -3000,
+          "dropped": 0
+        },
+        {
+          "position": 480000,
+          "value": -3000,
+          "dropped": 0
+        }
+      ],
+      "kept": [
+        {
+          "position": 0,
+          "value": -3000
+        },
+        {
+          "position": 480000,
+          "value": -3000
+        }
+      ],
+      "captured": 2,
+      "thinned": 0
+    },
+    {
+      "name": "one-point",
+      "param": "pan",
+      "sampleRate": 48000,
+      "points": [
+        {
+          "position": 12345,
+          "value": 2500,
+          "dropped": 0
+        }
+      ],
+      "held": [
+        {
+          "position": 12345,
+          "value": 2500,
+          "dropped": 0
+        }
+      ],
+      "kept": [
+        {
+          "position": 12345,
+          "value": 2500
+        }
+      ],
+      "captured": 1,
+      "thinned": 0
+    }
+  ]
+}

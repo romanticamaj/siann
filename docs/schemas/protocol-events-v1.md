@@ -209,6 +209,40 @@ after the `session.changed` of its commit:
 the revision the gesture committed, or `null` (it never moved, was cancelled, or
 its commit was refused). The envelope's `revision` stays the head at publication.
 
+With a write pass open on the target (m6a-write-passes), `gesture.end` commits
+nothing and the event's `committed` is `null`; the pass's commit is announced by
+`session.changed` and then `automation.pass_ended`.
+
+### `automation.armed` (m6a-write-passes)
+
+Published to every subscribed connection after a request or a pump that changed
+the automation arm state (`protocol-automation-v0.md`): an `automation.arm`, or a
+revision that removed an armed target's entity.
+
+```json
+{"type": "automation.armed", "armed": [{"target": {"ref": "track:trk_1", "param": "gain"}, "mode": "touch", "trim": false}]}
+```
+
+`armed` is the whole arm state, sorted by `ref`, then `param`; `[]` when nothing is
+armed (also after `session.open`).
+
+### `automation.pass_ended` (m6a-write-passes)
+
+Published once per write pass that ended, after the `session.changed` (or
+`proposal.changed`, for a pass on the auditioned proposal) of its commit:
+
+```json
+{"type": "automation.pass_ended", "target": {"ref": "track:trk_1", "param": "gain"},
+ "laneId": "lane_c624c9b21a17cba9", "mode": "touch", "trim": false, "committed": "r12",
+ "captured": 182, "thinned": 171}
+```
+
+`committed` is the `automation.write_pass` revision (the envelope keeps its own
+`revision`, the head), or `null` with `error: {code,
+message}` when the pass was not committed (`too_many_points`, `not_found`,
+`internal_error`). `captured` and
+`thinned` are counts of values (`protocol-automation-v0.md`, Events).
+
 ### `plan.changed` (m5-plan-review)
 
 Published once per plan lifecycle transition (spec, Protocol v0 item 25), after the

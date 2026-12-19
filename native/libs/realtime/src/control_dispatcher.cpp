@@ -1,12 +1,17 @@
 #include "siann/realtime/control_dispatcher.hpp"
 
-#include <vector>
+#include <algorithm>
+#include <iterator>
+#include <set>
 
 namespace siann::realtime {
 
 void ControlDispatcher::setParameter(const ParamKey& key, double value, int rampFrames) {
     std::lock_guard lock(mutex_);
     pending_[key] = Pending{value, rampFrames};
+    if (const auto held = held_.find(key); held != held_.end()) {
+        held->second = value;
+    }
 }
 
 void ControlDispatcher::beginGesture(const ParamKey& key) {
@@ -46,7 +51,15 @@ void ControlDispatcher::graphPublished(std::uint64_t epoch, std::map<std::string
     }
     meters_.clear();  // slots of the old graph mean nothing in the new one
     // The new graph was compiled from the document, which does not contain
-    // values held by open gestures: re-send them with the new epoch.
+    // held values (m6a-write-passes) nor values held by open gestures: re-send
+    // them with the new epoch, a gesture's last.
+    for (const auto& [key, value] : held_) {
+        pending_[key] = Pending{value, 0};
+    }
+    // Open capture entries follow their nodes into the new graph.
+    for (const auto& [passId, key] : openPasses_) {
+        passOps_.push_back(PassOp{passId, key, PassAction::rebind, {}});
+    }
     for (const auto& [key, gesture] : gestures_) {
         if (gesture.value) {
             pending_[key] = Pending{*gesture.value, 0};
@@ -55,52 +68,165 @@ void ControlDispatcher::graphPublished(std::uint64_t epoch, std::map<std::string
 }
 
 std::size_t ControlDispatcher::tick() {
-    std::vector<std::pair<ParamKey, ParamChange>> batch;
-    {
-        std::lock_guard lock(mutex_);
-        // Latest value wins: the driver hands over the newest metered block
-        // (superseded blocks never arrive). Samples of an older graph are
-        // dropped.
-        MeterSample sample;
-        while (driver_.popMeter(sample)) {
-            if (sample.epoch != epoch_) {
-                continue;
-            }
-            const auto entity = meterEntities_.find(sample.slot);
-            if (entity == meterEntities_.end()) {
-                continue;
-            }
-            meters_.insert_or_assign(entity->second, sample);
-            meterPlayhead_ = sample.blockStart;  // in arrival order, so a locate back shows
+    // Pushing never waits (a full queue keeps the change here), so the lock is
+    // held throughout.
+    std::lock_guard lock(mutex_);
+    // Latest value wins: the driver hands over the newest metered block
+    // (superseded blocks never arrive). Samples of an older graph are dropped.
+    MeterSample sample;
+    while (driver_.popMeter(sample)) {
+        if (sample.epoch != epoch_) {
+            continue;
         }
-        for (auto it = pending_.begin(); it != pending_.end();) {
-            const auto slot = slots_.find(it->first.entity);
-            if (slot == slots_.end()) {
-                ++it;  // not addressable in this graph yet; keep it
-                continue;
-            }
-            batch.push_back({it->first, ParamChange{epoch_, slot->second, it->first.paramId, it->second.value,
-                                                    it->second.rampFrames}});
-            it = pending_.erase(it);
+        const auto entity = meterEntities_.find(sample.slot);
+        if (entity == meterEntities_.end()) {
+            continue;
         }
+        meters_.insert_or_assign(entity->second, sample);
+        meterPlayhead_ = sample.blockStart;  // in arrival order, so a locate back shows
     }
+    // Closes first (a value given after one waits for it), then the values,
+    // then the commands that waited for those.
+    std::size_t pushed = sendPassOps();
+    pushed += sendValues();
+    pushed += sendPassOps();
+    return pushed;
+}
+
+std::size_t ControlDispatcher::sendValues() {
     std::size_t pushed = 0;
-    std::vector<std::pair<ParamKey, ParamChange>> unsent;
-    for (const auto& [key, change] : batch) {
-        if (driver_.pushParam(change)) {
-            ++pushed;
-        } else {
-            unsent.push_back({key, change});
+    for (auto it = pending_.begin(); it != pending_.end();) {
+        const auto slot = slots_.find(it->first.entity);
+        // Not addressable in this graph yet, after a close that is still to be
+        // sent, or no room: it stays.
+        if (slot == slots_.end() || closeQueued(it->first.entity) ||
+            !driver_.pushParam(
+                ParamChange{epoch_, slot->second, it->first.paramId, it->second.value, it->second.rampFrames})) {
+            ++it;
+            continue;
         }
+        ++pushed;
+        it = pending_.erase(it);
     }
-    if (!unsent.empty()) {
-        std::lock_guard lock(mutex_);
-        for (const auto& [key, change] : unsent) {
-            // A newer value may have arrived meanwhile; it wins.
-            pending_.try_emplace(key, Pending{change.value, change.rampFrames});
+    return pushed;
+}
+
+bool ControlDispatcher::closeQueued(const std::string& entity) const {
+    return std::any_of(passOps_.begin(), passOps_.end(), [&entity](const PassOp& op) {
+        return op.action == PassAction::close && op.key.entity == entity;
+    });
+}
+
+std::size_t ControlDispatcher::sendPassOps() {
+    std::size_t pushed = 0;
+    std::set<std::string> blocked;  // an entity's commands keep their order
+    for (auto it = passOps_.begin(); it != passOps_.end();) {
+        const std::string& entity = it->key.entity;
+        const bool closeFollows = std::any_of(std::next(it), passOps_.end(), [&entity](const PassOp& op) {
+            return op.action == PassAction::close && op.key.entity == entity;
+        });
+        if (blocked.count(entity) != 0 || !sendPassOp(*it, closeFollows, pushed)) {
+            blocked.insert(entity);
+            ++it;
+        } else {
+            it = passOps_.erase(it);
         }
     }
     return pushed;
+}
+
+bool ControlDispatcher::sendPassOp(PassOp& op, bool closeFollows, std::size_t& pushed) {
+    const auto slot = slots_.find(op.key.entity);
+    if (slot == slots_.end()) {
+        if (op.action != PassAction::close) {
+            return false;  // not addressable in this graph yet
+        }
+        op.before.clear();  // no node takes them any more
+    }
+    // After the values of the entity given before it (the override included).
+    // With a close behind it those are in `before`; what is pending is later.
+    if (op.action != PassAction::close && !closeFollows &&
+        std::any_of(pending_.begin(), pending_.end(),
+                    [&op](const auto& entry) { return entry.first.entity == op.key.entity; })) {
+        return false;
+    }
+    while (!op.before.empty()) {
+        const auto& [key, value] = *op.before.begin();
+        if (!driver_.pushParam(ParamChange{epoch_, slot->second, key.paramId, value.value, value.rampFrames})) {
+            return false;
+        }
+        ++pushed;
+        op.before.erase(op.before.begin());
+    }
+    const graph::NodeId node = slot != slots_.end() ? slot->second : 0;
+    return driver_.pushPass(PassCommand{op.passId, epoch_, node, op.key.paramId, op.action});  // full: the next tick
+}
+
+void ControlDispatcher::openPass(std::uint32_t passId, const ParamKey& key) {
+    std::lock_guard lock(mutex_);
+    openPasses_[passId] = key;
+    passOps_.push_back(PassOp{passId, key, PassAction::open, {}});
+}
+
+bool ControlDispatcher::closePass(std::uint32_t passId) {
+    std::lock_guard lock(mutex_);
+    const auto open = openPasses_.find(passId);
+    if (open == openPasses_.end()) {
+        return true;
+    }
+    const ParamKey key = open->second;
+    openPasses_.erase(open);
+    const bool unsent = std::any_of(passOps_.begin(), passOps_.end(), [passId](const PassOp& op) {
+        return op.passId == passId && op.action == PassAction::open;
+    });
+    if (unsent) {
+        for (const PassOp& op : passOps_) {
+            if (op.passId == passId) {
+                pending_.insert(op.before.begin(), op.before.end());  // a newer value wins
+            }
+        }
+        std::erase_if(passOps_, [passId](const PassOp& op) { return op.passId == passId; });
+        return false;
+    }
+    passOps_.push_back(PassOp{passId, key, PassAction::close, {}});
+    // The entity's values given so far belong before its commands queued after
+    // its previous close: the first of them carries them.
+    PassOp* carrier = &passOps_.back();
+    for (auto it = std::next(passOps_.rbegin()); it != passOps_.rend(); ++it) {
+        if (it->key.entity != key.entity) {
+            continue;
+        }
+        if (it->action == PassAction::close) {
+            break;
+        }
+        carrier = &*it;
+    }
+    for (auto it = pending_.begin(); it != pending_.end();) {
+        if (it->first.entity == key.entity) {
+            carrier->before[it->first] = it->second;
+            it = pending_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    return true;
+}
+
+void ControlDispatcher::holdValue(const ParamKey& key, double value) {
+    std::lock_guard lock(mutex_);
+    held_[key] = value;
+    pending_[key] = Pending{value, 0};
+}
+
+void ControlDispatcher::releaseValue(const ParamKey& key) {
+    std::lock_guard lock(mutex_);
+    held_.erase(key);
+    pending_.erase(key);
+}
+
+std::size_t ControlDispatcher::pendingPassCommands() const {
+    std::lock_guard lock(mutex_);
+    return passOps_.size();
 }
 
 std::size_t ControlDispatcher::pendingCount() const {

@@ -206,7 +206,10 @@ TEST_CASE("A cycle whose range crosses lane segments nulls against the range lai
     CHECK(live.engine.transport().lateLocates() == 0);
 }
 
-TEST_CASE("An automation.set_points revision while playing recompiles and then plays the new document's render",
+// m6a-write-passes (spec, "Automation", Write modes, item 9): a revision whose
+// diff holds only lanes swaps the live graph's lane tables, without a duck and
+// without a compile; m6a-lanes recompiled and ducked here.
+TEST_CASE("An automation.set_points revision while playing swaps the lanes and plays the new document's render",
           "[playback][automation][live]") {
     Fixture f;
     automatedSession(f);
@@ -222,25 +225,29 @@ TEST_CASE("An automation.set_points revision while playing recompiles and then p
     p.engine.update(f.doc());
     p.pump(40);
 
-    CHECK(p.engine.compileCount() == compiles + 1);
-    CHECK(p.engine.streamFor("trk_a") == streamA);  // the stream is reused through its key
-    const int duck = p.lastDuckBlock();
-    REQUIRE(duck >= 20);
+    CHECK(p.engine.compileCount() == compiles);
+    CHECK(p.engine.streamFor("trk_a") == streamA);
+    CHECK(p.lastDuckBlock() < 0);  // no graph was ever sent
+    // The swap lands at the next block: the old render before it, the new one from it.
     const auto reference = offline(f.doc(), f.bundle(), framesOf(p));
-    CHECK(matches(p, reference, duck + 2, p.blockCount()));
-    CHECK_FALSE(matches(p, before, duck + 2, p.blockCount()));
-    CHECK(matches(p, before, 1, duck));
+    CHECK(matches(p, before, 1, 20));
+    CHECK(matches(p, reference, 20, p.blockCount()));
+    CHECK_FALSE(matches(p, before, 20, p.blockCount()));
     CHECK(p.engine.underruns() == 0);
     CHECK(rt::allocationViolations() == allocations);
 
-    // A lane added and a lane removed while playing recompile too.
+    // A lane added and a lane removed while playing swap too.
     f.exec(addLane("aut_new", "track:trk_b", "gain", R"([{"position":"20000","value":-9000}])"));
     p.engine.update(f.doc());
     p.pump(10);
+    const auto added = offline(f.doc(), f.bundle(), framesOf(p) + 10 * kBlock);
     f.exec(R"({"op":"automation.remove_lane","laneId":"aut_new"})");
     p.engine.update(f.doc());
     p.pump(10);
-    CHECK(p.engine.compileCount() == compiles + 3);
+    CHECK(p.engine.compileCount() == compiles);
+    CHECK(matches(p, added, 61, 70));
+    const auto removed = offline(f.doc(), f.bundle(), framesOf(p));
+    CHECK(matches(p, removed, 70, p.blockCount()));
 }
 
 TEST_CASE("No allocations on the audio thread while lanes are evaluated, across gestures and cycle wraps",

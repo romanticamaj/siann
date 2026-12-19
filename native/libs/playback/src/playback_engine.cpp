@@ -87,9 +87,11 @@ std::string targetId(const std::string& target) {
 // the master commits its gain only, through master.set_gain; a bus its gain
 // (bus.set_gain), a send its level (send.set_level).
 void requireCommittable(const std::string& target, std::uint32_t paramId) {
-    if (isBusTarget(target) && paramId != graph::TrackFaderNode::kGainMilliDb) {
+    // A bus gesture moves its gain, or its pan from m6a-write-passes (bus.set_pan).
+    if (isBusTarget(target) && paramId != graph::TrackFaderNode::kGainMilliDb &&
+        paramId != graph::TrackFaderNode::kPan) {
         throw std::invalid_argument("bus parameter " + std::to_string(paramId) +
-                                    " cannot be committed by a gesture: a bus gesture moves its gain");
+                                    " cannot be committed by a gesture: a bus gesture moves its gain or its pan");
     }
     if (isSendTarget(target) && paramId != graph::SendNode::kLevelMilliDb) {
         throw std::invalid_argument("send parameter " + std::to_string(paramId) +
@@ -118,6 +120,50 @@ realtime::ParamKey gestureKey(const std::string& target, std::uint32_t paramId) 
     return realtime::ParamKey{keyed ? target : trackSlotKey(target), paramId};
 }
 
+// The lane target a gesture target's parameter is (m6a-write-passes), or none
+// (a mute).
+std::optional<LaneTargetRef> laneTargetOf(const std::string& target, std::uint32_t paramId) {
+    if (isMasterTarget(target)) {
+        return LaneTargetRef{target, "gain"};
+    }
+    if (isSendTarget(target)) {
+        return LaneTargetRef{target, "level"};
+    }
+    const std::string ref = isBusTarget(target) ? target : trackSlotKey(target);
+    if (paramId == graph::TrackFaderNode::kGainMilliDb) {
+        return LaneTargetRef{ref, "gain"};
+    }
+    if (paramId == graph::TrackFaderNode::kPan) {
+        return LaneTargetRef{ref, "pan"};
+    }
+    return std::nullopt;
+}
+
+// True when the diff holds only automation lanes (m6a-write-passes: they swap
+// the live graph's lane tables, without a duck).
+bool onlyLaneChanges(const model::Document& before, const model::Document& after) {
+    const std::vector<model::DiffEntry> changes = model::diff(before, after);
+    return !changes.empty() && std::all_of(changes.begin(), changes.end(), [](const model::DiffEntry& entry) {
+        return entry.entity.type == model::EntityType::automation_lane;
+    });
+}
+
+// True when every lane the diff names is on a node that takes new curves: a
+// PluginNode takes its lanes when it is built (m6a-precision).
+bool lanesInGraph(const model::Document& before, const model::Document& after,
+                  const std::map<std::string, graph::NodeId>& slots) {
+    for (const model::DiffEntry& entry : model::diff(before, after)) {
+        for (const model::Document* document : {&before, &after}) {
+            if (const model::AutomationLane* lane = document->automationLane(entry.entity.id)) {
+                if (lane->target.ref.rfind("plugin_slot:", 0) == 0 || slots.count(lane->target.ref) == 0) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
 // The master gain as the audio thread holds it: 0 dB while the entity is absent.
 double masterValue(const model::Document& document) {
     const model::Master* value = document.master();
@@ -132,6 +178,12 @@ struct GestureCommit {
 };
 
 GestureCommit gestureCommit(const std::string& trackId, std::uint32_t paramId, double value) {
+    if (isBusTarget(trackId) && paramId == graph::TrackFaderNode::kPan) {
+        const std::int32_t pan = panValue(value);
+        return {command::Command::fromJson(json::Object{
+                    {"op", "bus.set_pan"}, {"busId", targetId(trackId)}, {"pan", static_cast<double>(pan)}}),
+                static_cast<double>(pan)};
+    }
     if (isBusTarget(trackId)) {
         const std::int32_t milliDb = gainValue(value);
         return {command::Command::fromJson(json::Object{{"op", "bus.set_gain"},
@@ -353,7 +405,8 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
 // the same), the locators (the transport's cycle range, never part of a
 // graph) and markers (m5b-engine-markers; never part of a graph). An
 // automation lane (m6a-lanes) is not one of them: its segments live in the
-// graph, so a lane revision recompiles (the structural channel).
+// graph. A revision of lanes alone swaps the live graph's lane tables without a
+// duck (onlyLaneChanges, m6a-write-passes); with anything else it recompiles.
 bool onlyFaderChanges(const model::Document& before, const model::Document& after) {
     bool mixChanged = false;
     for (const model::DiffEntry& entry : model::diff(before, after)) {
@@ -409,14 +462,14 @@ bool onlyFaderChanges(const model::Document& before, const model::Document& afte
 }
 
 // Every parameter set an edit that onlyFaderChanges() accepted needs, except the
-// locators (the transport's).
+// locators (the transport's). `setStatic` takes the values a write pass may hold.
 void setParameters(realtime::ControlDispatcher& dispatcher, const model::Document& before,
-                   const model::Document& after) {
+                   const model::Document& after,
+                   const std::function<void(const realtime::ParamKey&, double)>& setStatic) {
     for (const model::DiffEntry& entry : model::diff(before, after)) {
         switch (entry.entity.type) {
             case model::EntityType::master:
-                dispatcher.setParameter(realtime::ParamKey{masterSlotKey(), graph::TrackFaderNode::kGainMilliDb},
-                                        masterValue(after), 0);
+                setStatic(realtime::ParamKey{masterSlotKey(), graph::TrackFaderNode::kGainMilliDb}, masterValue(after));
                 break;
             case model::EntityType::bus: {
                 const model::Bus& old = *before.bus(entry.entity.id);
@@ -424,7 +477,7 @@ void setParameters(realtime::ControlDispatcher& dispatcher, const model::Documen
                 for (const std::uint32_t paramId : {graph::TrackFaderNode::kGainMilliDb, graph::TrackFaderNode::kPan,
                                                     graph::TrackFaderNode::kMute}) {
                     if (busValue(old, paramId) != busValue(now, paramId)) {
-                        dispatcher.setParameter(realtime::ParamKey{busSlotKey(now.id), paramId}, busValue(now, paramId), 0);
+                        setStatic(realtime::ParamKey{busSlotKey(now.id), paramId}, busValue(now, paramId));
                     }
                 }
                 break;
@@ -434,8 +487,7 @@ void setParameters(realtime::ControlDispatcher& dispatcher, const model::Documen
                 const model::Send& now = *after.send(entry.entity.id);
                 for (const std::uint32_t paramId : {graph::SendNode::kLevelMilliDb, graph::SendNode::kEnabled}) {
                     if (sendValue(old, paramId) != sendValue(now, paramId)) {
-                        dispatcher.setParameter(realtime::ParamKey{sendSlotKey(now.id), paramId}, sendValue(now, paramId),
-                                                0);
+                        setStatic(realtime::ParamKey{sendSlotKey(now.id), paramId}, sendValue(now, paramId));
                     }
                 }
                 break;
@@ -447,7 +499,7 @@ void setParameters(realtime::ControlDispatcher& dispatcher, const model::Documen
                 for (const std::uint32_t paramId :
                      {graph::TrackFaderNode::kGainMilliDb, graph::TrackFaderNode::kPan, graph::TrackFaderNode::kMute}) {
                     if (documentValue(old, paramId) != documentValue(now, paramId)) {
-                        dispatcher.setParameter(realtime::ParamKey{key, paramId}, documentValue(now, paramId), 0);
+                        setStatic(realtime::ParamKey{key, paramId}, documentValue(now, paramId));
                     }
                 }
                 // A track mute silences its sends too, pre-fader ones included.
@@ -568,8 +620,12 @@ void PlaybackEngine::setClick(bool enabled, std::int32_t gainMilliDb) {
 
 void PlaybackEngine::compile(const model::Document& document) {
     detail::PreparedPlayback prepared;
+    // m6a-write-passes: an open Trim entry keeps hearing its reference; the
+    // entries that are gone end with this graph.
+    prepared.releasing = goneBindings();
+    prepared.heard = withReferences(document, prepared.releasing);
     CompiledPlayback compiled = compileWith(
-        document, session_.bundlePath(), options_,
+        *prepared.heard, session_.bundlePath(), options_,
         [this](const std::string& trackId, const detail::StreamKey& key) -> realtime::DiskStream* {
             const auto live = liveTracks_.find(trackId);
             return live != liveTracks_.end() && live->second.key == key ? live->second.stream : nullptr;
@@ -607,8 +663,14 @@ void PlaybackEngine::publishPrepared() {
     liveTracks_ = std::move(prepared_->tracks);
     slots_ = prepared_->slots;
     meterSlots_ = prepared_->meterSlots;
+    // Before the dispatcher sends the held values again: the new graph starts
+    // with the document's values and no override.
+    release(prepared_->releasing, nullptr);
     dispatcher_.graphPublished(epoch, std::move(prepared_->slots), std::move(prepared_->meterSlots));
+    sent_ = std::move(prepared_->heard);
+    lanesDirty_ = true;  // a newer revision of lanes, or an entry that ended since
     prepared_.reset();
+    openWaiting();
 }
 
 bool PlaybackEngine::inUse(const realtime::DiskStream* stream) const {
@@ -661,12 +723,19 @@ void PlaybackEngine::update(const model::Document& document) {
     }
     // A compile that waits or is pending is older than this document: recompile.
     hearTimeline(document, &*latest_);
-    if (!prepared_ && !pendingDoc_ && onlyFaderChanges(*latest_, document)) {
-        setParameters(dispatcher_, *latest_, document);
+    disarmRemoved(document);
+    const bool compiling = prepared_ || pendingDoc_;
+    if (!compiling && onlyFaderChanges(*latest_, document)) {
+        setParameters(dispatcher_, *latest_, document,
+                      [this](const realtime::ParamKey& key, double value) { setStaticValue(key, value); });
+    } else if (!compiling && !driver_.transitionInFlight() && onlyLaneChanges(*latest_, document) &&
+               lanesInGraph(*latest_, document, slots_)) {
+        lanesDirty_ = true;  // m6a-write-passes: the live graph takes the new lanes without a duck
     } else {
         pendingDoc_ = document;
     }
     latest_ = document;
+    publishLanes();
 }
 
 void PlaybackEngine::start(host::AudioDevice& device, const host::AudioDeviceConfig& config) {
@@ -694,11 +763,29 @@ void PlaybackEngine::stop() {
 void PlaybackEngine::beginGesture(const std::string& target, std::uint32_t paramId) {
     requireCommittable(target, paramId);  // so no gesture opens that endGesture cannot close
     dispatcher_.beginGesture(gestureKey(target, paramId));
+    gestureValues_.erase(gestureKey(target, paramId));
+    // m6a-write-passes: a Touch or Latch target opens its capture entry.
+    if (const std::optional<LaneTargetRef> lane = laneTargetOf(target, paramId)) {
+        const auto armed = armed_.find(*lane);
+        if (armed != armed_.end() && armed->second.mode != PassMode::write && bindingFor(*lane) == nullptr &&
+            waiting_.count(*lane) == 0) {
+            openEntry(*lane, armed->second.mode, armed->second.trim, armed->second.actor);
+        }
+    }
 }
 
 void PlaybackEngine::updateGesture(const std::string& target, std::uint32_t paramId, double value, int rampFrames) {
     requireCommittable(target, paramId);
-    dispatcher_.updateGesture(gestureKey(target, paramId), value, rampFrames);
+    const realtime::ParamKey key = gestureKey(target, paramId);
+    gestureValues_[key] = value;
+    const std::optional<LaneTargetRef> lane = laneTargetOf(target, paramId);
+    if (const detail::PassBinding* binding = lane ? bindingFor(*lane) : nullptr) {
+        // m6a-write-passes: under Trim the node hears the reference plus the
+        // gesture's difference from its start value.
+        dispatcher_.updateGesture(key, detail::channelValue(*binding, value), rampFrames);
+    } else if (!lane || (waiting_.count(*lane) == 0 && !trimHeld(*lane))) {
+        dispatcher_.updateGesture(key, value, rampFrames);
+    }  // else it waits for the release of the entry that holds the parameter
     // A held track mute silences the track's sends as the committed mute will.
     if (paramId == graph::TrackFaderNode::kMute && !isMasterTarget(target) && !isBusTarget(target) &&
         !isSendTarget(target) && !std::isnan(value)) {
@@ -718,7 +805,7 @@ const model::Document& PlaybackEngine::gestureDocument() const {
 }
 
 void PlaybackEngine::setGestureValue(const std::string& target, std::uint32_t paramId, double value) {
-    dispatcher_.setParameter(gestureKey(target, paramId), value, 0);
+    setStaticValue(gestureKey(target, paramId), value);
     if (paramId == graph::TrackFaderNode::kMute && !isMasterTarget(target) && !isBusTarget(target) &&
         !isSendTarget(target)) {
         if (const model::Track* track = gestureDocument().track(target)) {
@@ -730,9 +817,40 @@ void PlaybackEngine::setGestureValue(const std::string& target, std::uint32_t pa
     }
 }
 
+bool PlaybackEngine::passEntryOpen(const std::string& target, std::uint32_t paramId) const {
+    const std::optional<LaneTargetRef> lane = laneTargetOf(target, paramId);
+    return lane && (bindingFor(*lane) != nullptr || waiting_.count(*lane) != 0);
+}
+
 void PlaybackEngine::cancelGesture(const std::string& target, std::uint32_t paramId) {
     requireCommittable(target, paramId);
-    (void)dispatcher_.endGesture(gestureKey(target, paramId));  // the value is dropped
+    const realtime::ParamKey key = gestureKey(target, paramId);
+    const std::optional<double> last = dispatcher_.endGesture(key);  // the value is dropped
+    gestureValues_.erase(key);
+    // m6a-write-passes: a cancel ends a Touch or Latch entry; while a pass
+    // writes, its last value holds until the pass's lanes are live.
+    if (const std::optional<LaneTargetRef> lane = laneTargetOf(target, paramId)) {
+        if (const auto waiting = waiting_.find(*lane); waiting != waiting_.end()) {
+            if (waiting->second.mode != PassMode::write) {
+                waiting_.erase(waiting);
+            }
+            return;  // the parameter is an earlier entry's until its release
+        }
+        if (detail::PassBinding* binding = bindingFor(*lane)) {
+            if (binding->mode == PassMode::write) {
+                binding->holding = false;  // back to the document's value
+            } else {
+                const bool writing = rolling() || binding->running;
+                if (writing && last) {
+                    dispatcher_.holdValue(key, *last);
+                }
+                closeBinding(*lane);
+                if (writing && last) {
+                    return;
+                }
+            }
+        }
+    }
     const model::Document& document = gestureDocument();
     if (isMasterTarget(target)) {
         setGestureValue(target, paramId, masterValue(document));
@@ -750,10 +868,57 @@ void PlaybackEngine::cancelGesture(const std::string& target, std::uint32_t para
 }
 
 const command::Revision* PlaybackEngine::endGesture(const std::string& target, std::uint32_t paramId,
-                                                    std::string actor, std::string time) {
+                                                    std::string actor, std::string time, bool* writing) {
     requireCommittable(target, paramId);
     const realtime::ParamKey key = gestureKey(target, paramId);
-    const std::optional<double> value = dispatcher_.endGesture(key);
+    std::optional<double> value = dispatcher_.endGesture(key);
+    if (const auto moved = gestureValues_.find(key); moved != gestureValues_.end()) {
+        value = moved->second;  // the dispatcher may hold a difference, or nothing yet
+        gestureValues_.erase(moved);
+    }
+    if (writing != nullptr) {
+        *writing = false;
+    }
+    // m6a-write-passes: while a pass writes on the target the gesture commits
+    // nothing; its value holds for the pass (a Write or Latch pass captures it
+    // on, a Touch pass ends here).
+    if (const std::optional<LaneTargetRef> lane = laneTargetOf(target, paramId)) {
+        detail::PassBinding* binding = bindingFor(*lane);
+        const auto waiting = waiting_.find(*lane);
+        if (rolling() || (binding != nullptr && binding->running)) {
+            if (binding != nullptr || waiting != waiting_.end()) {
+                if (writing != nullptr) {
+                    *writing = true;
+                }
+            }
+            if (binding != nullptr) {
+                if (value) {
+                    dispatcher_.holdValue(key, detail::channelValue(*binding, *value));
+                    binding->holding = true;
+                }
+                if (binding->mode == PassMode::touch) {
+                    closeBinding(*lane);
+                }
+                return nullptr;
+            }
+            if (waiting != waiting_.end()) {
+                if (waiting->second.mode == PassMode::touch) {
+                    waiting_.erase(waiting);  // it ended before it could open: no block, no pass
+                } else {
+                    waiting->second.held = value;
+                }
+                return nullptr;
+            }
+        } else {
+            // Stopped: no pass, the gesture commits as in M5; Touch and Latch end their entry.
+            if (binding != nullptr && binding->mode != PassMode::write) {
+                closeBinding(*lane);
+            }
+            if (waiting != waiting_.end() && waiting->second.mode != PassMode::write) {
+                waiting_.erase(waiting);
+            }
+        }
+    }
     if (!value) {
         return nullptr;
     }
@@ -800,6 +965,19 @@ void PlaybackEngine::tick() {
         plugins_.setBlocksComing(false);  // the device stopped on its own (device_lost)
     }
     destroyReleased();
+    // m6a-write-passes: a lane swap that found another graph live is compiled
+    // instead; the passes that ended commit, then one table (or the compile)
+    // carries their lanes and ends their overrides.
+    if (driver_.laneSwapsDone() != checkedSwaps_) {
+        checkedSwaps_ = driver_.laneSwapsDone();
+        if (!driver_.lastLaneSwapApplied() && latest_ && !pendingDoc_) {
+            pendingDoc_ = *latest_;
+        }
+    }
+    if (const std::optional<model::Document> committed = takeAutomation()) {
+        update(*committed);
+    }
+    publishLanes();
     if (prepared_ && preparedReady()) {
         publishPrepared();
     }

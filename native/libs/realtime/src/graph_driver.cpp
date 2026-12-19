@@ -86,7 +86,10 @@ struct GraphDriver::SrcPath {
     PlanarBuffer monitorBlock;
 };
 
-GraphDriver::GraphDriver(Options options) : options_(options), meterOutbox_(emptyMeterFrame(options.meterCapacity)) {
+GraphDriver::GraphDriver(Options options)
+    : options_(options),
+      automationOutbox_(options.automationCapacity),
+      meterOutbox_(emptyMeterFrame(options.meterCapacity)) {
     if (options_.fadeFrames <= 0) {
         throw std::invalid_argument("fadeFrames must be positive");
     }
@@ -312,8 +315,10 @@ void GraphDriver::stop() {
 
 void GraphDriver::poll() {
     lendClickTempo();  // reclaims retired tables, then lends a waiting one
+    reclaimLanes();
     if (state_ == DriverState::stopped) {
-        drainParams();  // nobody else drives the graph; apply changes here
+        drainPasses();  // nobody else drives the graph; apply changes here
+        drainParams();
         drainCycle();
         drainClickTempo();
         reclaimClickTempos();
@@ -393,7 +398,71 @@ void GraphDriver::handleLatencyChanges() {
 }
 
 bool GraphDriver::pushParam(const ParamChange& change) noexcept {
-    return paramInbox_.push(change);
+    if (!paramInbox_.push(change)) {
+        return false;
+    }
+    ++paramsPushed_;
+    return true;
+}
+
+bool GraphDriver::pushPass(const PassCommand& command) noexcept {
+    PassCommand stamped = command;
+    stamped.afterParams = paramsPushed_;
+    if (!passInbox_.push(stamped)) {
+        return false;
+    }
+    ++passesPushed_;
+    return true;
+}
+
+bool GraphDriver::popAutomation(AutomationRecord& record) noexcept {
+    if (automationOutbox_.pop(record)) {
+        return true;
+    }
+    if (state_ != DriverState::stopped) {
+        return false;
+    }
+    sendAllOwed();  // no callback runs: the table is ours
+    return automationOutbox_.pop(record);
+}
+
+bool GraphDriver::swapLanes(std::unique_ptr<LaneTable> table) {
+    if (!table) {
+        return true;
+    }
+    table->afterParams = paramsPushed_;
+    table->afterPasses = passesPushed_;
+    if (state_ == DriverState::stopped) {
+        // Nobody runs the callback: the live graph is ours.
+        drainPasses();
+        drainParams();
+        applyLanes(*table);
+        ++laneSent_;
+        ++laneDone_;
+        laneApplied_ = table->applied;
+        return true;  // the old curves are freed here with the table
+    }
+    if (laneInFlight_ || state_ != DriverState::realtime) {
+        return false;
+    }
+    LaneTable* raw = table.get();
+    if (!laneInbox_.push(raw)) {
+        return false;
+    }
+    laneInFlight_ = std::move(table);
+    ++laneSent_;
+    return true;
+}
+
+void GraphDriver::reclaimLanes() {
+    LaneTable* returned = nullptr;
+    while (laneRetire_.pop(returned)) {
+        if (laneInFlight_.get() == returned) {
+            laneApplied_ = returned->applied;
+            laneInFlight_.reset();  // frees the old curves, on this thread
+            ++laneDone_;
+        }
+    }
 }
 
 bool GraphDriver::pushLocate(const TransportCommand& command) noexcept {
@@ -483,6 +552,8 @@ bool GraphDriver::popMeter(MeterSample& sample) noexcept {
 }
 
 void GraphDriver::applyLocate(const TransportCommand& command) noexcept {
+    // A pass covers one contiguous range. A stop that came first wins.
+    endPasses(playing_.load() ? PassEnd::located : PassEnd::stopped);
     lastLocate_ = command;
     playhead_.store(command.position, std::memory_order_release);
     if (current_ != nullptr) {
@@ -609,6 +680,13 @@ void GraphDriver::drainRetired() {
 
 void GraphDriver::finishStop() {
     // The callback has exited: the audio-side fields are ours again.
+    // Write passes end here, on the control side, in the graph they ran in and
+    // after everything sent to them; what the audio thread left in the lane
+    // queue is applied as it would have been.
+    drainLanes();
+    drainPasses();
+    drainParams();
+    endPasses(PassEnd::stopped);
     Handoff h;
     while (graphInbox_.pop(h)) {
         next_ = h;  // a graph sent but never picked up
@@ -653,6 +731,7 @@ void GraphDriver::finishStop() {
     liveEpoch_ = currentEpoch_;
     inFlight_.reset();
     state_ = DriverState::stopped;
+    reclaimLanes();
     device_ = nullptr;
     src_.reset();
     lendClickTempo();  // a table still waiting is installed directly
@@ -668,6 +747,8 @@ void GraphDriver::finishStop() {
 void GraphDriver::process(const host::AudioBufferView& input, const host::AudioBufferView& output) noexcept {
     drainCycle();
     drainClickTempo();
+    drainLanes();
+    sendAllOwed();
     if (retirePending_ && retireOutbox_.push(unsentRetire_)) {
         retirePending_ = false;
     }
@@ -694,6 +775,13 @@ void GraphDriver::process(const host::AudioBufferView& input, const host::AudioB
             }
         }
     }
+    if (!playing_.load(std::memory_order_acquire)) {
+        // Stopped before this callback: the passes end as stopped, with the
+        // values sent to them, ahead of a locate that followed the stop.
+        drainPasses();
+        drainParams();
+        endPasses(PassEnd::stopped);
+    }
     if (!duckActive_ && !locatePending_) {
         TransportCommand command;
         if (transportInbox_.pop(command)) {
@@ -712,6 +800,7 @@ void GraphDriver::process(const host::AudioBufferView& input, const host::AudioB
         }
     }
 
+    drainPasses();  // each after the parameter changes pushed before it
     drainParams();
     applyLoudnessReset();
     if (countIn_.active && countIn_.generation <= pausedThrough_.load()) {
@@ -719,6 +808,9 @@ void GraphDriver::process(const host::AudioBufferView& input, const host::AudioB
     }
 
     const bool playing = playing_.load(std::memory_order_acquire);
+    if (!playing) {
+        endPasses(PassEnd::stopped);  // nothing is captured while stopped
+    }
     if (src_ == nullptr) {
         // After this block's transport command: the input block lines up with
         // the output block rendered from the current playhead in this same
@@ -797,7 +889,7 @@ void GraphDriver::process(const host::AudioBufferView& input, const host::AudioB
     }
 }
 
-void GraphDriver::drainParams() noexcept {
+void GraphDriver::drainParams(std::uint64_t upTo) noexcept {
     // Older epochs are dropped, the current epoch applies, and the first change
     // for a newer epoch waits until that graph has been swapped in. A latency
     // recompile keeps the slots of its family's epoch, so changes for that
@@ -806,8 +898,10 @@ void GraphDriver::drainParams() noexcept {
         ParamChange change;
         if (paramHeld_) {
             change = heldParam_;
-        } else if (!paramInbox_.pop(change)) {
+        } else if (paramsTaken_ >= upTo || !paramInbox_.pop(change)) {
             return;
+        } else {
+            ++paramsTaken_;
         }
         if (change.epoch > currentEpoch_) {
             heldParam_ = change;
@@ -818,6 +912,244 @@ void GraphDriver::drainParams() noexcept {
         if ((change.epoch == currentEpoch_ || change.epoch == currentFamily_) && current_ != nullptr) {
             current_->setParameter(change.slot, change.paramId, change.value, change.rampFrames);
         }
+    }
+}
+
+// ---- write passes (audio thread, or the control side while stopped) ---------
+
+void GraphDriver::drainPasses(std::uint64_t upTo) noexcept {
+    // As drainParams: a command for a newer epoch waits at the head until that
+    // graph is live, so the commands keep their order.
+    for (;;) {
+        PassCommand command;
+        if (passHeld_) {
+            command = heldPass_;
+        } else if (passesTaken_ >= upTo || !passInbox_.pop(command)) {
+            return;
+        } else {
+            ++passesTaken_;
+        }
+        drainParams(command.afterParams);
+        if (command.epoch > currentEpoch_ && command.action != PassAction::close) {
+            heldPass_ = command;
+            passHeld_ = true;
+            return;
+        }
+        if (!applyPass(command)) {
+            heldPass_ = command;
+            passHeld_ = true;
+            return;
+        }
+        passHeld_ = false;
+    }
+}
+
+bool GraphDriver::applyPass(const PassCommand& command) noexcept {
+    detail::OpenPass* found = nullptr;
+    for (detail::OpenPass& entry : passes_) {
+        if (entry.used && entry.passId == command.passId) {
+            found = &entry;
+            break;
+        }
+    }
+    switch (command.action) {
+        case PassAction::open:
+        case PassAction::rebind:
+            if (found == nullptr) {
+                for (detail::OpenPass& entry : passes_) {
+                    if (!entry.used) {
+                        found = &entry;
+                        *found = detail::OpenPass{};
+                        found->used = true;
+                        found->passId = command.passId;
+                        break;
+                    }
+                }
+            }
+            if (found == nullptr) {
+                // Full. The engine never arms more than the table holds, so an
+                // entry is only waiting for room in the outbox to close: the
+                // command waits for it.
+                return std::none_of(passes_.begin(), passes_.end(),
+                                    [](const detail::OpenPass& entry) { return entry.closing; });
+            }
+            found->epoch = command.epoch;
+            found->slot = command.slot;
+            found->paramId = command.paramId;
+            return true;
+        case PassAction::close:
+            if (found == nullptr) {
+                return true;
+            }
+            found->closing = true;
+            if (found->open) {
+                endPass(*found, PassEnd::closed);
+            } else if (found->owesEnd) {
+                found->owedEnd.reason = PassEnd::closed;  // its last pass ends with the entry
+                sendOwed(*found);
+            } else {
+                // No pass ran: the end marker with pass 0 says the entry is gone.
+                found->owesEnd = true;
+                found->owedEnd =
+                    AutomationRecord{found->passId, 0, true, PassEnd::closed, found->lastFrame, found->last, 0};
+                sendOwed(*found);
+            }
+            return true;
+    }
+    return true;
+}
+
+void GraphDriver::sendOwed(detail::OpenPass& entry) noexcept {
+    if (entry.owesValue) {
+        if (!pushAutomation(entry.owedValue)) {
+            return;
+        }
+        entry.owesValue = false;
+    }
+    if (entry.owesEnd) {
+        if (!pushAutomation(entry.owedEnd)) {
+            return;
+        }
+        entry.owesEnd = false;
+    }
+    if (entry.closing) {
+        entry = detail::OpenPass{};
+    }
+}
+
+void GraphDriver::sendAllOwed() noexcept {
+    for (detail::OpenPass& entry : passes_) {
+        if (entry.used && entry.owesEnd) {
+            sendOwed(entry);
+        }
+    }
+}
+
+bool GraphDriver::passBound(const detail::OpenPass& entry) const noexcept {
+    return current_ != nullptr && (entry.epoch == currentEpoch_ || entry.epoch == currentFamily_);
+}
+
+std::size_t GraphDriver::passReserve() const noexcept {
+    std::size_t used = 0;
+    for (const detail::OpenPass& entry : passes_) {
+        used += entry.used ? 1 : 0;
+    }
+    return 2 * used;  // a final value and an end marker per entry
+}
+
+bool GraphDriver::pushAutomation(const AutomationRecord& record) noexcept {
+    return automationOutbox_.push(record);
+}
+
+void GraphDriver::capturePasses(std::int64_t position, int frames) noexcept {
+    const std::size_t capacity = automationOutbox_.capacity();
+    const std::size_t reserve = passReserve();
+    // Room for a value while the reserve stays free.
+    const auto room = [&] { return capacity - std::min(capacity, automationOutbox_.sizeApprox()) > reserve; };
+    for (detail::OpenPass& entry : passes_) {
+        if (!entry.used || !passBound(entry)) {
+            continue;
+        }
+        double value = 0.0;
+        if (!current_->parameterValue(entry.slot, entry.paramId, value)) {
+            continue;
+        }
+        const std::int64_t arrival = current_->arrivalLatency(entry.slot);
+        const std::int64_t sample = std::max<std::int64_t>(position - arrival, 0);
+        if (!entry.open) {
+            if (entry.owesEnd) {
+                continue;  // the last pass's end is still to be sent
+            }
+            entry.open = true;
+            ++entry.pass;
+            entry.captured = false;
+            entry.pending = false;
+            entry.droppedSince = 0;
+            entry.dropped = 0;
+        }
+        if (entry.pending && room()) {
+            pushAutomation(AutomationRecord{entry.passId, entry.pass, false, PassEnd::closed, entry.pendingSample,
+                                            entry.pendingValue, entry.droppedSince});
+            entry.pending = false;
+            entry.droppedSince = 0;
+        }
+        if (!entry.captured || value != entry.last) {
+            if (!entry.pending && room()) {
+                pushAutomation(AutomationRecord{entry.passId, entry.pass, false, PassEnd::closed, sample, value, 0});
+            } else {
+                if (entry.pending) {
+                    ++entry.dropped;  // the newer value replaces it
+                    ++entry.droppedSince;
+                }
+                entry.pending = true;
+                entry.pendingSample = sample;
+                entry.pendingValue = value;
+            }
+            entry.captured = true;
+            entry.last = value;
+        }
+        entry.lastFrame = std::max<std::int64_t>(position + frames - 1 - arrival, 0);
+    }
+}
+
+void GraphDriver::endPass(detail::OpenPass& entry, PassEnd reason) noexcept {
+    if (!entry.open) {
+        return;
+    }
+    double value = entry.last;
+    if (passBound(entry)) {
+        (void)current_->parameterValue(entry.slot, entry.paramId, value);
+    }
+    if (entry.pending) {
+        ++entry.dropped;  // the final value supersedes it
+        ++entry.droppedSince;
+        entry.pending = false;
+    }
+    // The reserve kept two slots for this entry; ends that come faster than the
+    // control side drains still wait here for room.
+    entry.owesValue = true;
+    entry.owesEnd = true;
+    entry.owedValue =
+        AutomationRecord{entry.passId, entry.pass, false, reason, entry.lastFrame, value, entry.droppedSince};
+    entry.owedEnd = AutomationRecord{entry.passId, entry.pass, true, reason, entry.lastFrame, value, entry.dropped};
+    entry.droppedSince = 0;
+    entry.open = false;
+    entry.captured = false;
+    entry.last = value;
+    sendOwed(entry);  // may free the entry
+}
+
+void GraphDriver::endPasses(PassEnd reason) noexcept {
+    for (detail::OpenPass& entry : passes_) {
+        if (entry.used && entry.open) {
+            endPass(entry, reason);
+        } else if (entry.used && entry.owesEnd && reason == PassEnd::stopped &&
+                   entry.owedEnd.reason != PassEnd::closed) {
+            entry.owedEnd.reason = reason;  // a Latch entry ends with the stop
+        }
+    }
+}
+
+void GraphDriver::drainLanes() noexcept {
+    LaneTable* table = nullptr;
+    while (laneInbox_.pop(table)) {
+        drainPasses(table->afterPasses);
+        drainParams(table->afterParams);
+        applyLanes(*table);
+        laneRetire_.push(table);  // one in flight: never full
+    }
+}
+
+void GraphDriver::applyLanes(LaneTable& table) noexcept {
+    table.applied = current_ != nullptr && (table.epoch == currentEpoch_ || table.epoch == currentFamily_);
+    if (!table.applied) {
+        return;
+    }
+    for (auto& [slot, lanes] : table.entries) {
+        current_->swapLanes(slot, lanes);
+    }
+    for (const LaneTable::Param& param : table.params) {
+        current_->setParameter(param.slot, param.paramId, param.value, 0);
     }
 }
 
@@ -954,6 +1286,7 @@ void GraphDriver::renderBlock(const host::AudioBufferView& output, int offset, i
         const int span = wraps ? static_cast<int>(cycle_.right - position) : frames;
         renderSpan(output, offset, span, playing);
         if (wraps) {
+            endPasses(PassEnd::wrapped);  // at the last frame before the jump
             wrapToLeft();
         }
         offset += span;
@@ -1136,6 +1469,9 @@ void GraphDriver::renderSpan(const host::AudioBufferView& output, int offset, in
     }
     // A graph that monitors runs while stopped too (rolling false): the
     // playhead stays and the meters publish.
+    if (current_ != nullptr && playing) {
+        capturePasses(position, frames);
+    }
     if (current_ != nullptr && (playing || current_->monitors())) {
         graph::ProcessContext context{position, frames};
         context.rolling = playing;

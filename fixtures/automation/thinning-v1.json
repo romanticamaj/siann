@@ -1,0 +1,504 @@
+{
+  "schema": "siann.fixture.automation_thinning.v1",
+  "tolerance": {
+    "gain": 100,
+    "level": 100,
+    "pan": 100
+  },
+  "minusInfinity": -2147483648,
+  "deviationFloor": -144000,
+  "cases": [
+    {
+      "name": "constant",
+      "param": "gain",
+      "points": [
+        {
+          "position": 0,
+          "value": -6000
+        },
+        {
+          "position": 256,
+          "value": -6000
+        },
+        {
+          "position": 512,
+          "value": -6000
+        },
+        {
+          "position": 768,
+          "value": -6000
+        },
+        {
+          "position": 1024,
+          "value": -6000
+        }
+      ],
+      "thinned": [
+        {
+          "position": 0,
+          "value": -6000
+        },
+        {
+          "position": 1024,
+          "value": -6000
+        }
+      ]
+    },
+    {
+      "name": "ramp",
+      "param": "gain",
+      "points": [
+        {
+          "position": 0,
+          "value": 0
+        },
+        {
+          "position": 100,
+          "value": -1000
+        },
+        {
+          "position": 200,
+          "value": -2000
+        },
+        {
+          "position": 300,
+          "value": -3000
+        },
+        {
+          "position": 400,
+          "value": -4000
+        },
+        {
+          "position": 500,
+          "value": -5000
+        }
+      ],
+      "thinned": [
+        {
+          "position": 0,
+          "value": 0
+        },
+        {
+          "position": 500,
+          "value": -5000
+        }
+      ]
+    },
+    {
+      "name": "ramp-with-a-kink",
+      "param": "pan",
+      "points": [
+        {
+          "position": 0,
+          "value": -10000
+        },
+        {
+          "position": 100,
+          "value": -5000
+        },
+        {
+          "position": 200,
+          "value": 0
+        },
+        {
+          "position": 300,
+          "value": 0
+        },
+        {
+          "position": 400,
+          "value": 0
+        },
+        {
+          "position": 500,
+          "value": 5000
+        }
+      ],
+      "thinned": [
+        {
+          "position": 0,
+          "value": -10000
+        },
+        {
+          "position": 200,
+          "value": 0
+        },
+        {
+          "position": 400,
+          "value": 0
+        },
+        {
+          "position": 500,
+          "value": 5000
+        }
+      ]
+    },
+    {
+      "name": "zig-zag",
+      "param": "pan",
+      "points": [
+        {
+          "position": 0,
+          "value": 0
+        },
+        {
+          "position": 10,
+          "value": 3000
+        },
+        {
+          "position": 20,
+          "value": -3000
+        },
+        {
+          "position": 30,
+          "value": 2000
+        },
+        {
+          "position": 40,
+          "value": -2000
+        },
+        {
+          "position": 50,
+          "value": 50
+        },
+        {
+          "position": 60,
+          "value": -50
+        },
+        {
+          "position": 70,
+          "value": 0
+        }
+      ],
+      "thinned": [
+        {
+          "position": 0,
+          "value": 0
+        },
+        {
+          "position": 10,
+          "value": 3000
+        },
+        {
+          "position": 20,
+          "value": -3000
+        },
+        {
+          "position": 30,
+          "value": 2000
+        },
+        {
+          "position": 40,
+          "value": -2000
+        },
+        {
+          "position": 50,
+          "value": 50
+        },
+        {
+          "position": 70,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "name": "zig-zag-under-tolerance",
+      "param": "level",
+      "points": [
+        {
+          "position": 0,
+          "value": -3000
+        },
+        {
+          "position": 64,
+          "value": -2950
+        },
+        {
+          "position": 128,
+          "value": -3050
+        },
+        {
+          "position": 192,
+          "value": -2960
+        },
+        {
+          "position": 256,
+          "value": -3000
+        }
+      ],
+      "thinned": [
+        {
+          "position": 0,
+          "value": -3000
+        },
+        {
+          "position": 256,
+          "value": -3000
+        }
+      ]
+    },
+    {
+      "name": "minus-infinity",
+      "param": "gain",
+      "points": [
+        {
+          "position": 0,
+          "value": -1000
+        },
+        {
+          "position": 100,
+          "value": -1000
+        },
+        {
+          "position": 200,
+          "value": -2147483648
+        },
+        {
+          "position": 300,
+          "value": -2147483648
+        },
+        {
+          "position": 400,
+          "value": -144000
+        },
+        {
+          "position": 500,
+          "value": -1000
+        },
+        {
+          "position": 600,
+          "value": -1000
+        }
+      ],
+      "thinned": [
+        {
+          "position": 0,
+          "value": -1000
+        },
+        {
+          "position": 100,
+          "value": -1000
+        },
+        {
+          "position": 200,
+          "value": -2147483648
+        },
+        {
+          "position": 300,
+          "value": -2147483648
+        },
+        {
+          "position": 400,
+          "value": -144000
+        },
+        {
+          "position": 500,
+          "value": -1000
+        },
+        {
+          "position": 600,
+          "value": -1000
+        }
+      ]
+    },
+    {
+      "name": "tie",
+      "param": "gain",
+      "points": [
+        {
+          "position": 0,
+          "value": 0
+        },
+        {
+          "position": 100,
+          "value": 500
+        },
+        {
+          "position": 200,
+          "value": 0
+        },
+        {
+          "position": 300,
+          "value": -500
+        },
+        {
+          "position": 400,
+          "value": 0
+        }
+      ],
+      "thinned": [
+        {
+          "position": 0,
+          "value": 0
+        },
+        {
+          "position": 100,
+          "value": 500
+        },
+        {
+          "position": 300,
+          "value": -500
+        },
+        {
+          "position": 400,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "name": "exact-tolerance",
+      "param": "gain",
+      "points": [
+        {
+          "position": 0,
+          "value": 0
+        },
+        {
+          "position": 100,
+          "value": 100
+        },
+        {
+          "position": 200,
+          "value": 0
+        }
+      ],
+      "thinned": [
+        {
+          "position": 0,
+          "value": 0
+        },
+        {
+          "position": 200,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "name": "just-over-tolerance",
+      "param": "gain",
+      "points": [
+        {
+          "position": 0,
+          "value": 0
+        },
+        {
+          "position": 100,
+          "value": 101
+        },
+        {
+          "position": 200,
+          "value": 0
+        }
+      ],
+      "thinned": [
+        {
+          "position": 0,
+          "value": 0
+        },
+        {
+          "position": 100,
+          "value": 101
+        },
+        {
+          "position": 200,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "name": "exact-tolerance-on-a-ramp",
+      "param": "level",
+      "points": [
+        {
+          "position": 0,
+          "value": -6000
+        },
+        {
+          "position": 300,
+          "value": -3100
+        },
+        {
+          "position": 600,
+          "value": 0
+        }
+      ],
+      "thinned": [
+        {
+          "position": 0,
+          "value": -6000
+        },
+        {
+          "position": 600,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "name": "exact-tolerance-pan",
+      "param": "pan",
+      "points": [
+        {
+          "position": 0,
+          "value": 1000
+        },
+        {
+          "position": 50,
+          "value": 1100
+        },
+        {
+          "position": 100,
+          "value": 1000
+        }
+      ],
+      "thinned": [
+        {
+          "position": 0,
+          "value": 1000
+        },
+        {
+          "position": 100,
+          "value": 1000
+        }
+      ]
+    },
+    {
+      "name": "two-points",
+      "param": "level",
+      "points": [
+        {
+          "position": 480,
+          "value": -6000
+        },
+        {
+          "position": 960,
+          "value": 0
+        }
+      ],
+      "thinned": [
+        {
+          "position": 480,
+          "value": -6000
+        },
+        {
+          "position": 960,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "name": "one-point",
+      "param": "pan",
+      "points": [
+        {
+          "position": 12345,
+          "value": 2500
+        }
+      ],
+      "thinned": [
+        {
+          "position": 12345,
+          "value": 2500
+        }
+      ]
+    }
+  ]
+}

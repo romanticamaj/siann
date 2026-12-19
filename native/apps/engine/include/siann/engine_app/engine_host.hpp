@@ -44,6 +44,7 @@
 #include "siann/playback/audition.hpp"
 #include "siann/playback/playback_engine.hpp"
 #include "siann/protocol/event_stream.hpp"
+#include "siann/protocol/automation_port.hpp"
 #include "siann/protocol/gesture_port.hpp"
 #include "siann/protocol/plugin_port.hpp"
 #include "siann/protocol/realtime_channel.hpp"
@@ -139,7 +140,8 @@ struct PluginHostSet;
 class EngineHost final : public protocol::TransportPort,
                          public protocol::RecordPort,
                          public protocol::PluginPort,
-                         public protocol::GesturePort {
+                         public protocol::GesturePort,
+                         public protocol::AutomationPort {
 public:
     // The session must outlive the host (or its next rebind).
     EngineHost(session::Session& session, EngineHostOptions options);
@@ -236,6 +238,15 @@ public:
     protocol::GestureEnd end(const protocol::GestureTarget& target, std::string actor, std::string time) override;
     void cancel(const protocol::GestureTarget& target) override;
 
+    // protocol::AutomationPort (Protocol v0 item 37, m6a-write-passes), on the
+    // command thread, over the engine's arm state and passes. A rebind (session
+    // open) builds a new engine, so the opened session has nothing armed; a
+    // connection's close ends its gestures, and with them its Touch passes.
+    std::vector<protocol::ArmedTarget> arm(const std::vector<protocol::AutomationTarget>& targets,
+                                           protocol::ArmMode mode, bool trim, const std::string& actor) override;
+    std::vector<protocol::ArmedTarget> armState() override;
+    std::vector<protocol::PassEndedEvent> takeEndedPasses() override;
+
     protocol::TransportState transportState() const;
     playback::PlaybackEngine& playback() noexcept { return *engine_; }
 
@@ -268,6 +279,9 @@ private:
     void startRecording();
     void pollRecording();
     void finishRecording(std::optional<realtime::EndedBy> forced);
+    // Stops the engine and commits the write passes that were running into the
+    // session they were written in. No event: a refused commit is a log line.
+    void finishPasses();
     void abandonRecording();
     void guardRecordedTracks(const model::Document& next) const;
     std::string newTakeId() const;

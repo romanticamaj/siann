@@ -199,15 +199,17 @@ TEST_CASE("session.sync lists lanes after the markers; session.fetch returns aut
     CHECK(at(bare.ok(bare.authed(), "session.sync"), "chunk").find("automationLanes") == nullptr);
 }
 
-TEST_CASE("engine.capabilities lists the automation commands and features.automationLanes; no new method",
+TEST_CASE("engine.capabilities lists the automation commands and features.automationLanes; no lane method",
           "[protocol][automation]") {
     Fixture f;
     const ConnectionId c = f.authed();
     const Value capabilities = f.ok(c, "engine.capabilities");
     CHECK(at(at(capabilities, "features"), "automationLanes").asBool());
     CHECK(listsAll(at(capabilities, "commands")));
+    // The lanes add no method; the arm methods are m6a-write-passes' (automation_arm_test).
     for (const Value& method : at(capabilities, "methods").asArray()) {
-        CHECK(method.asString().rfind("automation.", 0) != 0);
+        const std::string& name = method.asString();
+        CHECK((name.rfind("automation.", 0) != 0 || name == "automation.arm" || name == "automation.arm_state"));
     }
     const Value listed = f.ok(c, "command.list");
     CHECK(listsAll(at(listed, "commands")));

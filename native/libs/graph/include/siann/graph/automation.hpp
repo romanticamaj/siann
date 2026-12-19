@@ -69,11 +69,27 @@ public:
     // earlier call), which it updates. The value depends on t alone.
     double valueAt(std::int64_t t, std::size_t& cursor) const noexcept;
 
+    // Exchanges the segments with `other` without allocating or freeing (the
+    // vectors' member swap; a move would allocate under MSVC's debug iterators).
+    void swap(AutomationCurve& other) noexcept {
+        segments_.swap(other.segments_);
+        const AutomationDomain domain = domain_;
+        domain_ = other.domain_;
+        other.domain_ = domain;
+    }
+
 private:
     double evaluate(const AutomationSegment& segment, std::int64_t t) const noexcept;
 
     std::vector<AutomationSegment> segments_;
     AutomationDomain domain_ = AutomationDomain::linear;
+};
+
+// The lanes a fader reads (m6a-lanes): gain in the gain domain, pan in the
+// linear domain. An empty curve reads nothing. A send reads `gain` as its level.
+struct FaderLanes {
+    AutomationCurve gain;
+    AutomationCurve pan;
 };
 
 }  // namespace siann::graph

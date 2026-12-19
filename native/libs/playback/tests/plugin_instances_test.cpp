@@ -1074,3 +1074,32 @@ TEST_CASE("plugin table: past the events a block takes, a CLAP lane's newest val
     }
     CHECK(heard(blockStart + 2'048) == Approx(kDc * 1.0f));
 }
+
+// The lane swap of m6a-write-passes carries fader and send curves only, so an
+// edit of a plugin lane has to recompile; swapped, it would never be heard.
+TEST_CASE("plugin table: an edit of a plugin lane while playing is heard", "[playback][plugin][automation]") {
+    Fixture f;
+    host::ClapPluginHost host;
+    precisionSession(f);
+    f.exec(gainLane(gainId(host), {{0, 250'000}}));
+    host::ManualAudioDevice device;
+    PlaybackEngine engine(f.session, pluginOptions(host));
+    engine.load();
+    engine.start(device, deviceConfig());
+    const auto play = [&] {
+        std::vector<std::vector<float>> out(2);
+        for (int b = 0; b < 16; ++b) {
+            device.pumpAll(1, out);
+            host.runMainThreadCallbacks();
+            engine.tick();
+            engine.butler().runOnce();
+            engine.tick();
+        }
+        return out[0].back();
+    };
+    CHECK(play() == Approx(kDc * 0.25f));
+    f.exec(R"({"op":"automation.set_points","laneId":"aut_g","points":[{"position":"0","value":750000}]})");
+    engine.update(f.doc());
+    CHECK(play() == Approx(kDc * 0.75f));
+    engine.stop();
+}

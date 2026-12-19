@@ -34,6 +34,9 @@ those of Protocol v0; events are those of `protocol-events-v1.md`.
   gain is 0 dB) its start value is 0, so `not_found` does not apply. Its value and
   range are those of a track's `gain`, its leases are a track fader's, and
   `gesture.end` commits one `master.set_gain`.
+- The bus pan target `{"ref": "bus:<id>", "param": "pan"}` (m6a-write-passes) is a
+  bus fader's pan, in pan units with a track pan's range; `gesture.end` commits
+  one `bus.set_pan`.
 - The bus target `{"ref": "bus:<id>", "param": "gain"}` is a bus fader's gain and
   the send target `{"ref": "send:<id>", "param": "level"}` a send's level
   (m5b-engine-buses-sends), both in milli-dB with a track gain's range. Any
@@ -61,7 +64,7 @@ not MCP tools: an agent changes a fader through commands and plans.
 | `gesture.begin` | `{target}` | `{target, startValue, leaseMs}` | yes |
 | `gesture.update` | `{target, value}` | `{}` | no |
 | `gesture.hold` | `{target}` | `{}` | no |
-| `gesture.end` | `{target, value?}` | `{target, startValue, value, revision}` | yes |
+| `gesture.end` | `{target, value?}` | `{target, startValue, value, revision, writing?}` | yes |
 | `gesture.cancel` | `{target}` | `{}` | yes |
 
 - `gesture.begin` opens the gesture. `startValue` is the head document's value of
@@ -81,6 +84,10 @@ not MCP tools: an agent changes a fader through commands and plans.
   moved (no update was accepted), in which case nothing is committed.
 - `gesture.cancel` ends the gesture without a commit; the sound returns to the
   document's value.
+- While a write pass is open on the target (m6a-write-passes,
+  [Protocol automation v0](protocol-automation-v0.md)) `gesture.end` commits nothing
+  and returns `revision: null` with `writing: true`; the pass commits one
+  `automation.write_pass` when it ends. Without a pass there is no `writing` member.
 
 Every method honours `expectedRevision` (a stale one is `revision_mismatch` and runs
 nothing).

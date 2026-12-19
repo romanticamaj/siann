@@ -11,6 +11,7 @@
 // (latest wins). tick() runs on the dispatcher's own thread.
 
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -32,7 +33,7 @@ class ControlDispatcher {
 public:
     explicit ControlDispatcher(GraphDriver& driver) : driver_(driver) {}
 
-    // Any non-realtime thread.
+    // Any non-realtime thread. A key held by holdValue() holds the new value.
     void setParameter(const ParamKey& key, double value, int rampFrames);
     void beginGesture(const ParamKey& key);
     void updateGesture(const ParamKey& key, double value, int rampFrames);
@@ -56,6 +57,26 @@ public:
     std::size_t pendingCount() const;
     bool gestureOpen(const ParamKey& key) const;
 
+    // m6a-write-passes (spec, "Automation", Write modes, item 6). Any
+    // non-realtime thread. openPass() opens the audio thread's capture entry
+    // `passId` on `key`, closePass() closes it; tick() sends the commands of one
+    // entity in order, each after the values of the entity given before it (so a
+    // pass's first record holds the value sent before it, and its final value
+    // is the last one given before the close, not a later gesture's), and after
+    // every graph publication a rebind of each open entry follows its node into
+    // the new graph. An entity without a slot in the published graph holds up
+    // its own commands only. closePass() returns false when the entry's open had
+    // not been sent: both are dropped, and the audio thread never knew it.
+    void openPass(std::uint32_t passId, const ParamKey& key);
+    bool closePass(std::uint32_t passId);
+    // A value held across graph publications like a gesture's (a pass's
+    // override mode, a latched value), re-sent after each publication until
+    // released; holdValue also sends it now. releaseValue forgets it, with a
+    // value of the key still to be sent.
+    void holdValue(const ParamKey& key, double value);
+    void releaseValue(const ParamKey& key);
+    std::size_t pendingPassCommands() const;
+
     // Any non-realtime thread: the latest meter sample of an entity, or
     // nullopt before one has arrived for the published graph.
     std::optional<MeterSample> meter(const std::string& entity) const;
@@ -71,6 +92,18 @@ private:
     struct Gesture {
         std::optional<double> value;
     };
+    struct PassOp {
+        std::uint32_t passId = 0;
+        ParamKey key;
+        PassAction action = PassAction::open;
+        // Values given before a later close of the entity: sent before this command.
+        std::map<ParamKey, Pending> before;
+    };
+    // Under mutex_, on the dispatcher's thread. Both return the changes pushed.
+    std::size_t sendPassOps();
+    std::size_t sendValues();
+    bool sendPassOp(PassOp& op, bool closeFollows, std::size_t& pushed);
+    bool closeQueued(const std::string& entity) const;
 
     GraphDriver& driver_;
     mutable std::mutex mutex_;
@@ -78,6 +111,9 @@ private:
     std::map<std::string, graph::NodeId> slots_;
     std::map<ParamKey, Pending> pending_;
     std::map<ParamKey, Gesture> gestures_;
+    std::map<ParamKey, double> held_;                  // holdValue()
+    std::map<std::uint32_t, ParamKey> openPasses_;     // passId -> key
+    std::deque<PassOp> passOps_;                       // not sent yet, in order
     std::map<graph::NodeId, std::string> meterEntities_;  // meter slot -> entity, published epoch
     std::map<std::string, MeterSample> meters_;
     std::int64_t meterPlayhead_ = -1;

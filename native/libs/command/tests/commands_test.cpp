@@ -399,7 +399,7 @@ TEST_CASE("The command catalog is listed", "[command]") {
     const auto names = commandNames();
     CHECK(names == std::vector<std::string>{
                        "automation.add_lane", "automation.remove_lane", "automation.set_points",
-                       "automation.set_read", "bus.add", "bus.remove", "bus.rename", "bus.set_gain", "bus.set_mute", "bus.set_output",
+                       "automation.set_read", "automation.write_pass", "bus.add", "bus.remove", "bus.rename", "bus.set_gain", "bus.set_mute", "bus.set_output",
                        "bus.set_pan", "bus.set_solo",
                        "clip.move", "clip.place", "clip.remove", "clip.set_fade", "clip.set_gain", "clip.set_mute",
                        "clip.trim", "marker.add", "marker.move", "marker.remove", "marker.rename", "master.set_gain", "media.add",

@@ -203,6 +203,8 @@ EngineHost::EngineHost(session::Session& session, EngineHostOptions options)
     if (playbackOptions_.capture.slots == 0) {
         playbackOptions_.capture.slots = options.recordSlots;
     }
+    // m6a-write-passes: a pass's revision carries the host's time, as a take's does.
+    playbackOptions_.clock = [this] { return timestamp(); };
     fillRegistry(options.pluginDirs);  // before the first load resolves through it
     bind(session);
 }
@@ -213,17 +215,17 @@ void EngineHost::bind(session::Session& session) {
     if (recording_) {
         finishRecording(realtime::EndedBy::stop);
     }
+    finishPasses();  // and so do the write passes; their driver stops the device
     clearArms();
     lastTakes_.clear();
     armHead_ = session.history().head().envelope.id;
-    // What refers to the old engine goes first, then the engine, whose driver stops
-    // the device. The device object stays: the new driver opens it again.
+    // What refers to the old engine goes first, then the engine, already stopped.
+    // The device object stays: the new driver opens it again.
     publisher_.reset();
     audition_.unbind(session);  // until a graph is built, merge and discard reach the session
     auditioner_.reset();
     pendingInstances_.clear();
     if (engine_) {
-        engine_->stop();
         if (device_) {
             device_->setOnStopped([](bool) {});  // not the old driver's any more
         }
@@ -409,13 +411,23 @@ void EngineHost::tick() {
     }
 }
 
+void EngineHost::finishPasses() {
+    if (!engine_) {
+        return;
+    }
+    for (const playback::PassEnded& ended : engine_->finishPasses()) {
+        if (!ended.error.empty()) {
+            say("an automation pass on " + ended.target.ref + " " + ended.target.param + " was not committed (" +
+                ended.error + "): " + ended.errorMessage);
+        }
+    }
+}
+
 void EngineHost::shutdown() {
     abandonRecording();  // its takes stay pending for record.recover_take
     running_ = false;
     reopenAt_.reset();
-    if (engine_) {
-        engine_->stop();
-    }
+    finishPasses();
     if (device_) {
         device_->close();
     }
@@ -1568,6 +1580,9 @@ std::string engineTarget(const protocol::GestureTarget& target) {
 std::optional<double> mixValue(const model::Document& document, const protocol::GestureTarget& target) {
     if (target.kind == protocol::GestureTarget::Kind::bus) {
         const model::Bus* bus = document.bus(target.id);
+        if (bus != nullptr && target.param == "pan") {
+            return static_cast<double>(bus->pan);  // m6a-write-passes
+        }
         return bus != nullptr ? std::optional<double>(bus->gain.milliDb) : std::nullopt;
     }
     const model::Send* send = document.send(target.id);
@@ -1633,11 +1648,17 @@ protocol::GestureEnd EngineHost::end(const protocol::GestureTarget& target, std:
         gestureStarts_.erase(started);
     }
     const command::Revision* revision = nullptr;
+    bool writing = false;
     try {
-        revision =
-            engine_->endGesture(engineTarget(target), faderParam(target.param), std::move(actor), std::move(time));
+        revision = engine_->endGesture(engineTarget(target), faderParam(target.param), std::move(actor),
+                                       std::move(time), &writing);
     } catch (const playback::AuditionError& error) {
         throw protocol::GesturePortError(error.code(), error.what());
+    }
+    if (writing) {
+        // m6a-write-passes: the pass commits when it ends; the value held is the
+        // gesture's last.
+        return {start, start, nullptr, true};
     }
     if (revision == nullptr) {
         return {start, start, nullptr};
@@ -1657,6 +1678,84 @@ void EngineHost::cancel(const protocol::GestureTarget& target) {
     // The value is dropped and the sound returns to the heard document's value
     // (a track mute's sends included).
     engine_->cancelGesture(engineTarget(target), faderParam(target.param));
+}
+
+// ---- automation write passes (m6a-write-passes, Protocol v0 item 37) ----------------
+
+namespace {
+
+playback::PassMode passModeOf(protocol::ArmMode mode) {
+    switch (mode) {
+        case protocol::ArmMode::write: return playback::PassMode::write;
+        case protocol::ArmMode::touch: return playback::PassMode::touch;
+        case protocol::ArmMode::latch: return playback::PassMode::latch;
+        case protocol::ArmMode::off: break;
+    }
+    return playback::PassMode::off;
+}
+
+protocol::ArmMode armModeOf(playback::PassMode mode) {
+    switch (mode) {
+        case playback::PassMode::write: return protocol::ArmMode::write;
+        case playback::PassMode::touch: return protocol::ArmMode::touch;
+        case playback::PassMode::latch: return protocol::ArmMode::latch;
+        case playback::PassMode::off: break;
+    }
+    return protocol::ArmMode::off;
+}
+
+std::vector<protocol::ArmedTarget> armedOf(const std::vector<playback::ArmedTarget>& armed) {
+    std::vector<protocol::ArmedTarget> out;
+    for (const playback::ArmedTarget& entry : armed) {
+        out.push_back(protocol::ArmedTarget{protocol::AutomationTarget{entry.target.ref, entry.target.param},
+                                            armModeOf(entry.mode), entry.trim});
+    }
+    return out;
+}
+
+}  // namespace
+
+std::vector<protocol::ArmedTarget> EngineHost::arm(const std::vector<protocol::AutomationTarget>& targets,
+                                                   protocol::ArmMode mode, bool trim, const std::string& actor) {
+    if (!engine_) {
+        throw protocol::AutomationPortError("not_supported", "the session's graph could not be built");
+    }
+    std::vector<playback::LaneTargetRef> lanes;
+    for (const protocol::AutomationTarget& target : targets) {
+        lanes.push_back(playback::LaneTargetRef{target.ref, target.param});
+    }
+    try {
+        return armedOf(engine_->arm(lanes, passModeOf(mode), trim, actor));
+    } catch (const playback::ArmError& error) {
+        throw protocol::AutomationPortError(error.code(), error.what());
+    }
+}
+
+std::vector<protocol::ArmedTarget> EngineHost::armState() {
+    return engine_ ? armedOf(engine_->armState()) : std::vector<protocol::ArmedTarget>{};
+}
+
+std::vector<protocol::PassEndedEvent> EngineHost::takeEndedPasses() {
+    std::vector<protocol::PassEndedEvent> out;
+    if (!engine_) {
+        return out;
+    }
+    for (playback::PassEnded& ended : engine_->takeEndedPasses()) {
+        protocol::PassEndedEvent event;
+        event.target = protocol::AutomationTarget{ended.target.ref, ended.target.param};
+        event.laneId = std::move(ended.laneId);
+        event.mode = armModeOf(ended.mode);
+        event.trim = ended.trim;
+        event.revision = std::move(ended.revision);
+        event.captured = ended.captured;
+        event.thinned = ended.thinned;
+        if (!ended.error.empty()) {
+            event.errorCode = std::move(ended.error);
+            event.errorMessage = std::move(ended.errorMessage);
+        }
+        out.push_back(std::move(event));
+    }
+    return out;
 }
 
 }  // namespace siann::engine_app

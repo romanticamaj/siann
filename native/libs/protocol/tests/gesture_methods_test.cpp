@@ -11,6 +11,7 @@
 #include <cmath>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -69,6 +70,11 @@ public:
         calls.push_back("end " + key(target));
         const std::optional<double> last = open.at(key(target));
         open.erase(key(target));
+        if (writing.count(key(target)) != 0) {
+            // m6a-write-passes: a write pass is open on the target; the pass
+            // commits later, the gesture commits nothing.
+            return GestureEnd{0.0, last.value_or(0.0), nullptr, true};
+        }
         if (target.ref() == "master:master") {
             const double start = masterValue();
             if (!last) {
@@ -87,9 +93,11 @@ public:
                 return GestureEnd{start, start, nullptr};
             }
             const bool isBus = target.kind == GestureTarget::Kind::bus;
-            const json::Object op{{"op", json::Value(isBus ? "bus.set_gain" : "send.set_level")},
-                                  {isBus ? "busId" : "sendId", json::Value(target.id)},
-                                  {isBus ? "gainMilliDb" : "levelMilliDb", json::Value(*last)}};
+            const bool isPan = isBus && target.param == "pan";  // m6a-write-passes: bus.set_pan
+            const json::Object op{
+                {"op", json::Value(isPan ? "bus.set_pan" : isBus ? "bus.set_gain" : "send.set_level")},
+                {isBus ? "busId" : "sendId", json::Value(target.id)},
+                {isPan ? "pan" : isBus ? "gainMilliDb" : "levelMilliDb", json::Value(*last)}};
             const command::Revision& revision =
                 session->commit({command::Command::fromJson(json::Value(op))}, std::move(actor), std::move(time));
             lastActor = revision.envelope.actor;
@@ -137,6 +145,7 @@ public:
     std::map<std::string, std::optional<double>> open;
     std::optional<std::string> refuseEnd;
     std::string lastActor;
+    std::set<std::string> writing;  // "<ref>/<param>" with a write pass open
 
 private:
     static std::string key(const GestureTarget& target) { return target.ref() + "/" + target.param; }
@@ -146,6 +155,9 @@ private:
         const model::Document& document = session->history().head().document;
         if (target.kind == GestureTarget::Kind::bus) {
             const model::Bus* bus = document.bus(target.id);
+            if (bus != nullptr && target.param == "pan") {
+                return static_cast<double>(bus->pan);
+            }
             return bus ? std::optional<double>(bus->gain.milliDb) : std::nullopt;
         }
         const model::Send* send = document.send(target.id);
@@ -719,7 +731,7 @@ TEST_CASE("bus:<id> takes gain and send:<id> takes level; any other param is inv
     addBusAndSend(g);
     const ConnectionId c = g.f.authed();
     for (const std::string& method : kGestureMethods) {
-        for (const Value& params : {onTarget("bus:b1", "pan"), onTarget("bus:b1", "mute"), onTarget("bus:b1", "level"),
+        for (const Value& params : {onTarget("bus:b1", "mute"), onTarget("bus:b1", "level"),
                                     onTarget("send:s1", "gain"), onTarget("send:s1", "enabled"),
                                     onTarget("bus:", "gain"), onTarget("send:bad id", "level")}) {
             INFO(method << " " << canonical(params));
@@ -787,4 +799,54 @@ TEST_CASE("bus and send targets follow a track fader's lease rules", "[protocol]
     REQUIRE(endedEvents.size() == 2);
     CHECK(at(endedEvents[1], "reason").asString() == "disconnected");
     CHECK(at(at(endedEvents[1], "target"), "param").asString() == "level");
+}
+
+// ---- m6a-write-passes: the bus pan target and gesture.end while a pass writes
+
+TEST_CASE("bus:<id> takes pan, and a bus pan gesture commits one bus.set_pan", "[protocol][gesture][buses][automation]") {
+    GestureFixture g;
+    addBusAndSend(g);
+    const ConnectionId c = g.f.authed();
+    const std::size_t before = g.revisions();
+    const Value begun = g.f.ok(c, "gesture.begin", onTarget("bus:b1", "pan"));
+    CHECK(canonical(at(begun, "target")) == canonical(target("bus:b1", "pan")));
+    CHECK(at(begun, "startValue").asNumber() == 0.0);
+    g.f.ok(c, "gesture.update", withValue(-4'000, "bus:b1", "pan"));
+    const Value ended = g.f.ok(c, "gesture.end", onTarget("bus:b1", "pan"));
+    CHECK(g.revisions() == before + 1);
+    CHECK(at(ended, "value").asNumber() == -4'000);
+    CHECK(canonical(at(at(ended, "revision"), "diff")) == canonical(Value(Array{Value("bus:b1")})));
+    CHECK(g.f.head().document.bus("b1")->pan == -4'000);
+    CHECK(g.f.head().document.bus("b1")->gain.milliDb == 0);
+    CHECK(GestureTarget::busPan("b1").ref() == "bus:b1");
+    CHECK(GestureTarget::busPan("b1").param == "pan");
+}
+
+TEST_CASE("gesture.end returns revision null and writing true while a write pass is open on the target",
+          "[protocol][gesture][automation]") {
+    GestureFixture g;
+    const ConnectionId c = g.f.authed();
+    const ConnectionId watcher = g.f.authed(true);
+    const std::size_t before = g.revisions();
+    g.port.writing.insert("track:trk_1/gain");
+    g.f.ok(c, "gesture.begin", onTarget());
+    g.f.ok(c, "gesture.update", withValue(-3'000));
+    const Value ended = g.f.ok(c, "gesture.end", onTarget());
+    CHECK(at(ended, "revision").kind() == Value::Kind::null);
+    CHECK(at(ended, "writing").asBool());
+    CHECK(at(ended, "value").asNumber() == -3'000);
+    CHECK(g.revisions() == before);
+    CHECK(eventsOfType(g.f, watcher, "session.changed").empty());
+    const std::vector<Value> endedEvents = eventsOfType(g.f, watcher, "gesture.ended");
+    REQUIRE(endedEvents.size() == 1);
+    CHECK(at(endedEvents[0], "reason").asString() == "ended");
+    CHECK(at(endedEvents[0], "committed").kind() == Value::Kind::null);
+
+    // Without a pass, no writing member.
+    g.port.writing.clear();
+    g.f.ok(c, "gesture.begin", onTarget());
+    g.f.ok(c, "gesture.update", withValue(-1'000));
+    const Value plain = g.f.ok(c, "gesture.end", onTarget());
+    CHECK(plain.find("writing") == nullptr);
+    CHECK(at(plain, "revision").kind() == Value::Kind::object);
 }

@@ -48,6 +48,13 @@
 // gesturePort, each gesture under a lease of the connection that began it
 // (docs/schemas/protocol-gestures-v0.md).
 //
+// m6a-write-passes (spec, Protocol v0 item 37): automation.arm and
+// automation.arm_state through ServerOptions::automationPort, automation.armed
+// whenever the port's arm state differs after a request or a pump, and
+// automation.pass_ended after the session.changed of each pass the engine
+// host committed (docs/schemas/protocol-automation-v0.md); gesture.end's
+// writing flag and the bus pan gesture target.
+//
 // m5b-engine-project-media (spec, Protocol v0 item 27; Jobs v0, import):
 // session.create through ServerOptions::createSession, and media.import, a job
 // whose worker writes the files and whose media.add the command thread commits.
@@ -72,6 +79,7 @@
 #include "siann/hash/json.hpp"
 #include "siann/session/media_import.hpp"
 #include "siann/protocol/audition_port.hpp"
+#include "siann/protocol/automation_port.hpp"
 #include "siann/protocol/event_stream.hpp"
 #include "siann/protocol/gesture_port.hpp"
 #include "siann/protocol/plugin_port.hpp"
@@ -140,6 +148,10 @@ struct ServerOptions {
     // nullptr: record.arm, transport.record and record.recover_take are
     // not_supported. Must outlive the server.
     RecordPort* recordPort = nullptr;
+    // The engine host's automation write passes (Protocol v0 item 37,
+    // m6a-write-passes); nullptr: automation.arm and automation.arm_state are
+    // not_supported. Must outlive the server.
+    AutomationPort* automationPort = nullptr;
     // How long a gesture's lease lasts without a renewal, and the clock it is
     // measured on (empty: the steady clock; tests inject one).
     std::chrono::milliseconds gestureLeaseMs{5'000};

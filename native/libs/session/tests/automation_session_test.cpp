@@ -148,3 +148,47 @@ TEST_CASE("Rolling back a plan restores the lane it changed, after a reopen too"
     CHECK(head.track("trk_1") != nullptr);
     CHECK(reopened.history().head().envelope.documentHash == beforePlan);
 }
+
+// m6a-write-passes: an automation.write_pass is journaled with its points as
+// committed (thinned before the commit) and replays to the same hashes, the lane
+// it created included, with and without the checkpoint.
+TEST_CASE("Write passes replay from the journal to the same document hashes", "[session][automation][write_pass]") {
+    TempDir dir;
+    std::vector<siann::hash::Digest> hashes;
+    const std::vector<Command> edits = {
+        cmd(R"({"op":"track.add","trackId":"trk_1","name":"One","channels":2})"),
+        cmd(R"({"op":"automation.write_pass","laneId":"lane_c624c9b21a17cba9","target":{"ref":"track:trk_1",)"
+            R"("param":"gain"},"start":"480","end":"960","points":[{"position":"480","value":-6000},)"
+            R"({"position":"960","value":-2147483648}],"mode":"touch"})"),
+        cmd(R"({"op":"automation.write_pass","laneId":"lane_c624c9b21a17cba9","target":{"ref":"track:trk_1",)"
+            R"("param":"gain"},"start":"700","end":"1200","points":[{"position":"700","value":-1000}],)"
+            R"("mode":"latch","trim":true})"),
+    };
+    {
+        Session session = newSession(dir.bundle());
+        for (const Command& command : edits) {
+            session.commit({command}, "a", "t");
+            hashes.push_back(session.history().head().envelope.documentHash);
+        }
+        session.checkpoint();
+    }
+    const std::string journal = siann::io::readFile(dir.bundle() / "journal.ndjson");
+    CHECK(contains(journal, R"("op":"automation.write_pass")"));
+    CHECK(contains(journal, R"({"change":"added","id":"lane_c624c9b21a17cba9","type":"automation_lane"})"));
+    auto check = [&](const Session& reopened) {
+        const auto& revisions = reopened.history().revisions();
+        REQUIRE(revisions.size() == hashes.size() + 1);
+        for (std::size_t i = 0; i < hashes.size(); ++i) {
+            INFO("revision " << i + 1);
+            CHECK(revisions[i + 1].document.documentHash() == hashes[i]);
+        }
+        const auto* lane = reopened.history().head().document.automationLane("lane_c624c9b21a17cba9");
+        REQUIRE(lane != nullptr);
+        // The first pass's guard at 479 and its 480, the second's guard at 699,
+        // its 700 and its guard at 1201.
+        CHECK(lane->points.size() == 5);
+    };
+    check(Session::open(dir.bundle()));
+    fs::remove(dir.bundle() / "session.json");
+    check(Session::open(dir.bundle()));
+}
