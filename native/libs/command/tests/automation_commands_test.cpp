@@ -107,7 +107,9 @@ TEST_CASE("automation.add_lane refuses a used id, a missing target, a taken targ
     CHECK(errorCode(doc, addLane("aut_2", "send:snd_9", "level")) == "not_found");
     CHECK(errorCode(doc, addLane("aut_2", "track:trk_1", "gain")) == "lane_target_taken");
     CHECK(errorCode(doc, addLane("aut_2", "track:trk_1", "level")) == "invalid_params");
-    CHECK(errorCode(doc, addLane("aut_2", "plugin_slot:slt_1", "gain")) == "invalid_params");
+    // A plugin slot is a target since m6a-precision ("[precision]" below): one
+    // that does not exist is not_found.
+    CHECK(errorCode(doc, addLane("aut_2", "plugin_slot:slt_1", "gain")) == "not_found");
     CHECK(errorCode(doc, addLane("aut_2", "master:master", "pan")) == "invalid_params");
     CHECK(errorCode(doc, addLane("aut_2", "track:trk_2", "gain", R"([{"position":"5","value":0},)"
                                                                  R"({"position":"5","value":0}])")) ==
@@ -272,6 +274,82 @@ TEST_CASE("command.list has the four automation commands and the cascades name a
         CHECK(std::is_sorted(types.begin(), types.end()));
     }
     CHECK(cascades.count("automation.add_lane") == 0);
+}
+
+namespace {
+
+std::string insertSlot(const std::string& slotId, const std::string& owner, const std::string& ownerId) {
+    return R"({"op":"plugin.insert",")" + owner + R"(":")" + ownerId + R"(","index":0,"slotId":")" + slotId +
+           R"(","descriptor":{"format":"clap","uid":"com.siann.test-plugin","name":"Test","path":"/p/t.clap"},)"
+           R"("stateBlob":null})";
+}
+
+// mix() with a slot on trk_1 and one on bus_1.
+Document mixWithSlots() {
+    Document doc = mix();
+    doc = applyJson(doc, insertSlot("slt_t", "trackId", "trk_1"));
+    doc = applyJson(doc, insertSlot("slt_b", "busId", "bus_1"));
+    return doc;
+}
+
+}  // namespace
+
+// m6a-precision (architecture spec, "Precision contract", M6a amendments 1).
+TEST_CASE("automation.add_lane takes a plugin slot's parameter, values in millionths",
+          "[command][automation][precision]") {
+    const Document doc = mixWithSlots();
+    const auto added = prepare(doc, cmd(addLane("aut_p", "plugin_slot:slt_t", "8890",
+                                                R"([{"position":"0","value":0},{"position":"9","value":1000000}])")));
+    CHECK(added.effects == DeclaredEffects{laneRef("aut_p")});
+    REQUIRE(added.result.automationLane("aut_p") != nullptr);
+    CHECK(added.result.automationLane("aut_p")->target.param == "8890");
+    CHECK(added.result.sharesEntity(doc, EntityRef{EntityType::plugin_slot, "slt_t"}));
+    CHECK(errorCode(doc, addLane("aut_p", "plugin_slot:slt_b", "gain")) == "no error");
+
+    CHECK(errorCode(doc, addLane("aut_p", "plugin_slot:slt_9", "1")) == "not_found");
+    CHECK(errorCode(doc, addLane("aut_p", "plugin_slot:slt_t", "")) == "invalid_params");
+    CHECK(errorCode(doc, addLane("aut_p", "plugin_slot:slt_t", std::string(257, 'p'))) == "invalid_params");
+    CHECK(errorCode(doc, addLane("aut_p", "plugin_slot:slt_t", "1", R"([{"position":"0","value":1000001}])")) ==
+          "invalid_lane_points");
+    CHECK(errorCode(doc, addLane("aut_p", "plugin_slot:slt_t", "1", R"([{"position":"0","value":-1}])")) ==
+          "invalid_lane_points");
+    const Document taken = applyJson(doc, addLane("aut_p", "plugin_slot:slt_t", "1"));
+    CHECK(errorCode(taken, addLane("aut_q", "plugin_slot:slt_t", "1")) == "lane_target_taken");
+    CHECK(errorCode(taken, addLane("aut_q", "plugin_slot:slt_t", "2")) == "no error");
+}
+
+TEST_CASE("plugin.remove, track.remove and bus.remove remove the lanes on the slots they remove",
+          "[command][automation][cascade][precision]") {
+    Document doc = mixWithSlots();
+    doc = applyJson(doc, addLane("aut_t", "plugin_slot:slt_t", "1"));
+    doc = applyJson(doc, addLane("aut_b", "plugin_slot:slt_b", "1"));
+
+    const auto slot = prepare(doc, cmd(R"({"op":"plugin.remove","slotId":"slt_t"})"));
+    CHECK(slot.effects.count(laneRef("aut_t")) == 1);
+    CHECK(slot.result.automationLane("aut_t") == nullptr);
+    CHECK(slot.result.automationLane("aut_b") != nullptr);
+
+    const auto track = prepare(doc, cmd(R"({"op":"track.remove","trackId":"trk_1"})"));
+    CHECK(track.effects.count(laneRef("aut_t")) == 1);
+    CHECK(track.result.automationLane("aut_t") == nullptr);
+    CHECK(track.result.automationLane("aut_b") != nullptr);
+
+    const auto bus = prepare(doc, cmd(R"({"op":"bus.remove","busId":"bus_1"})"));
+    CHECK(bus.effects.count(laneRef("aut_b")) == 1);
+    CHECK(bus.result.automationLane("aut_b") == nullptr);
+    CHECK(bus.result.automationLane("aut_t") != nullptr);
+
+    const auto cascades = siann::command::commandCascades();
+    REQUIRE(cascades.count("plugin.remove") == 1);
+    CHECK(cascades.at("plugin.remove") == std::vector<std::string>{"automation_lane"});
+
+    // Undo restores the lane with the slot.
+    History history(doc, "test", "t");
+    const auto before = history.head().envelope.documentHash;
+    history.commit({cmd(R"({"op":"plugin.remove","slotId":"slt_t"})")}, "a", "t");
+    CHECK(history.head().document.automationLane("aut_t") == nullptr);
+    CHECK(history.undo("a", "t").envelope.documentHash == before);
+    CHECK(history.head().document.automationLane("aut_t") != nullptr);
 }
 
 TEST_CASE("Automation commands pass the declared-effects check inside a transaction", "[command][automation]") {

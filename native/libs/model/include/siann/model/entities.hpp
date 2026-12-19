@@ -260,7 +260,10 @@ struct AutomationPoint {
 
 // What a lane automates: ref "track:<id>", "bus:<id>", "send:<id>" or
 // "master:master", and param "gain" or "pan" (track, bus), "level" (send) or
-// "gain" (master). Validated by the document (invalid_lane_target, unknown_target).
+// "gain" (master); or, since m6a-precision, ref "plugin_slot:<id>" with param
+// the instance's parameter id (1 to kMaxLaneParamBytes bytes) and values 0 to
+// kMaxPluginLaneValue (the normalized value in millionths). Validated by the
+// document (invalid_lane_target, unknown_target).
 struct AutomationTarget {
     std::string ref;
     std::string param;
@@ -283,6 +286,10 @@ struct AutomationLane {
 };
 
 inline constexpr std::size_t kMaxAutomationPoints = 65'536;
+// A plugin parameter lane (m6a-precision): the param's length and the value
+// that stands for a normalized 1.0.
+inline constexpr std::size_t kMaxLaneParamBytes = 256;
+inline constexpr std::int32_t kMaxPluginLaneValue = 1'000'000;
 
 struct Clip {
     std::string id;

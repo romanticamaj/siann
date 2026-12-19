@@ -290,7 +290,8 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
         graph::NodeId previous = monitor.value_or(player);
         if (plugins != nullptr) {
             for (const model::PluginSlot* slot : document.slotsOnTrack(track.id)) {
-                if (auto node = plugins->pluginNode(*slot, track.channels)) {
+                if (auto node =
+                        plugins->lanedPluginNode(*slot, track.channels, engine::slotLanes(automation, slot->id))) {
                     const graph::NodeId insert = builder.add(std::move(node), track.id + ".insert." + slot->id);
                     compiled.slots.emplace(pluginSlotKey(slot->id), insert);
                     builder.connect(previous, insert);

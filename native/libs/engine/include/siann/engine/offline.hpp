@@ -99,11 +99,27 @@ std::vector<FlatBus> flattenBuses(const model::Document& document);
 // The nodes for a document's plugin slots (m4-plugin-node): the live instance
 // table (siann-playback) and a render's own instance set implement it. A slot
 // it returns nullptr for compiles as pass-through, like a missing plugin.
+// A plugin slot's reading lanes (m6a-precision): per lane the parameter id it
+// names (the instance's PluginParameterInfo::id) and its curve in the normalized
+// domain.
+struct SlotLane {
+    std::string param;
+    graph::AutomationCurve curve;
+};
+
 class PluginNodeSource {
 public:
     virtual ~PluginNodeSource() = default;
     // A node with `channels` inputs and outputs (the track's channels).
     virtual std::unique_ptr<graph::Node> pluginNode(const model::PluginSlot& slot, int channels) const = 0;
+    // The same, evaluating the slot's lanes: a source that hosts the instance
+    // maps each lane's parameter id to its index (a lane on an id the instance
+    // does not list evaluates nothing). By default the lanes are not evaluated.
+    virtual std::unique_ptr<graph::Node> lanedPluginNode(const model::PluginSlot& slot, int channels,
+                                                         const std::vector<SlotLane>& lanes) const {
+        (void)lanes;
+        return pluginNode(slot, channels);
+    }
 };
 
 // The reading automation lanes of a document (m6a-lanes), compiled to curves
@@ -113,12 +129,19 @@ public:
 // compiles exactly as without a lane. The offline graph (compileDocument,
 // wireMix) and the realtime graph (siann-playback) both build from this, so
 // they evaluate the same segments.
+// A "plugin_slot:<id>" key holds the slot's lanes in `parameters` instead
+// (m6a-precision), in lane id order.
 struct TargetCurves {
     graph::AutomationCurve gain;
     graph::AutomationCurve pan;
+    std::vector<SlotLane> parameters;
 };
 
 std::map<std::string, TargetCurves> flattenAutomation(const model::Document& document);
+
+// The lanes of a plugin slot (none without a lane).
+const std::vector<SlotLane>& slotLanes(const std::map<std::string, TargetCurves>& automation,
+                                       const std::string& slotId);
 
 // The fader lanes of a target key (empty curves without a lane).
 graph::FaderLanes faderLanes(const std::map<std::string, TargetCurves>& automation, const std::string& key);

@@ -24,8 +24,10 @@ struct AutomationPoint {
 
 // gain: values are milli-dB, interpolated in dB and converted with
 // 10^(mdB / 20000); valueAt() answers the linear amplitude. linear: values are
-// interpolated as they are (pan units); valueAt() answers them.
-enum class AutomationDomain : std::uint8_t { gain, linear };
+// interpolated as they are (pan units); valueAt() answers them. normalized
+// (m6a-precision): values are a plugin parameter's normalized value in
+// millionths, interpolated linearly; valueAt() answers value / 1e6.
+enum class AutomationDomain : std::uint8_t { gain, linear, normalized };
 
 // The values between two consecutive points: for a frame t in (start, end] the
 // value is from + (to - from) * (t - start) / (end - start). `amplitude` marks

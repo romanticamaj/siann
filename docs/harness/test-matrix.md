@@ -866,11 +866,35 @@ released, no device); 5 `tool-cycle`, `key-dispatcher`, e2e `tools.spec`; 6
 window), `mockup-fidelity.test.js` (gate `report`, the hold tokens gone), the
 side-by-side screenshots by eye.
 
+| Feature | N | R | D | B | Platforms | Gaps |
+|---|---|---|---|---|---|---|
+| m6a-precision | Y (`automation_lane_test` `[precision]`, `automation_commands_test` `[precision]`, graph `plugin_node_test` `[precision]`, `commands_test` and `buses_methods_test` (the `plugin.remove` cascade), `clap_plugin_host_test` "a parameter event's value is heard from its own sample", playback `plugin_instances_test` `[precision]`, `plugin_methods_test` `[precision]`, `mcp_adapter_test` `[precision]` and "list_commands passes the cascades through") | Y (the `[precision][rt]` allocation case of `plugin_node_test`, `siann_rt_alloc_guard`) | Y (`juce_plugin_host_test` "plugin host: a parameter event reaches a VST3 at its block's first sample" on the three OSes, `juce_plugin_host_mac_test` "plugin host: a parameter event reaches an AU at its block's first sample" on macOS; `engine_launch_test` "a VST3 lane rendered by render.start lands block-accurately"; `siann_no_locks_on_plugin_path` with `au_parameters_mac.mm`) | Y (`precision-docs` Node test, `protocol-parity`; app unit `capabilities`) | 3 (AU on macOS only, 3.1) | - (no UI: the lane header's tooltip is `m6a-ui-automation`'s; tour states changed: none) |
+
+Per acceptance item (`m6a-precision`): 1 graph `plugin_node_test`
+`[precision]` (the events a recording fake instance receives, sample-accurate
+and not, block sizes 64, 256 and 1024, a start off the block grid, an arrival
+latency, two points in one block, the bound), `clap_plugin_host_test` "a
+parameter event's value is heard from its own sample", and playback
+`plugin_instances_test` `[precision]` (the CLAP test plugin's gain measured on
+a step lane offline at 64, 256 and 1024, realtime on a `ManualAudioDevice` at
+64 and 256 equal to offline, and the bound);
+`automation_lane_test` and `automation_commands_test` `[precision]` (the
+`plugin_slot` target, its codes and the cascades). 2 `juce_plugin_host_test`
+"plugin host: a parameter event reaches a VST3 at its block's first sample"
+and `juce_plugin_host_mac_test` "... reaches an AU ..." (desktop preset; AU on
+macOS, 3.1), `engine_launch_test` "a VST3 lane rendered by render.start lands
+block-accurately" (at the first block start at or after the point), `siann_no_locks_on_plugin_path`, the `[precision][rt]` allocation case.
+3 `plugin_methods_test` `[precision]` (`features.automation.precision`),
+`mcp_adapter_test` `[precision]` (`describe_capabilities`), `protocol_parity_test`
+and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
+`precision-docs` (the table in `protocol-plugins-v0.md` against
+`native/libs/host_api/include/siann/host/precision.hpp`).
+
 ### M5b (not landed), M6a, M6b, M6c, M7 (not started)
 
 No code, so no tests. What matters now is whether each acceptance item says how
 it will be tested. Share of acceptance items that name a test (unit, e2e,
-ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 (`m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above), M6b 0/3, M6c 2/3, M7 1/3. Weakest in M5b:
+ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3, M6c 2/3, M7 1/3. Weakest in M5b:
 none is at 0/4 any more (`m5b-engine-buses-sends`, `m5b-engine-punch-count-in` and `m5b-ui-edit-more`, 10/10 since its plan, and `m5b-engine-markers`, 4/4, moved to the table above).
 
 Added on 2026-11-15, with the maintainer's decision that no part of the mockup
@@ -928,7 +952,9 @@ onto session.create, media.import, plans, session.save and render.start.
   `juce_plugin_host_test`, `engine_launch_test`, `editor.spec.ts` in the desktop
   job); `disableCrashDialogs` (elsewhere `SUCCEED()`).
 - **macOS only**: AU hosting (`juce_plugin_host_mac_test.mm`, pluginval on the
-  `.component`), "the engine activates itself while an editor is open", AU sysex.
+  `.component`; since m6a-precision also an AU's lane values through
+  `AudioUnitSetParameter`, "a parameter event reaches an AU at its block's
+  first sample"), "the engine activates itself while an editor is open", AU sysex.
   `i18n.spec.ts`'s `navigator.languages` test is **skipped** on macOS.
 - **Linux only**: RTSan (the whole suite); the nightly ASAN + UBSAN suite (A), the
   libFuzzer targets (Z; the seeded smoke test runs on all three), native coverage
