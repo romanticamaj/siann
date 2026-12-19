@@ -301,7 +301,7 @@ export class Walkthrough {
   // and the engine refuses one behind the head (after a run of redos, say).
   async oneRevision(name: string, act: () => Promise<void>): Promise<string> {
     const before = await this.revision();
-    await expect(this.page.getByTestId('revision'), `${name}: the page is at the head`).toHaveText(`r${before}`);
+    await expect(this.page.getByTestId('revision'), `${name}: the page is at the head`).toHaveText(new RegExp(`^r${before}$`));
     await act();
     await expect.poll(() => this.revision(), { message: `${name}: a revision` }).toBeGreaterThan(before);
     await expect(this.page.getByTestId('revision'), name).toHaveText(new RegExp(`^r${before + 1}$`));
