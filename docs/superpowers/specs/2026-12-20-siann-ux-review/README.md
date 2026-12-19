@@ -43,3 +43,124 @@
 
 - 採用：推桿夠長，刻度清楚。
 - 不採用：音軌太寬，名稱重複兩次，少了輸出選擇，主輸出不該有錄音鍵。
+
+## 其他畫面的概念圖
+
+「看法」是初步意見，正式建議以 Fable 的報告為準。
+
+### 開始畫面
+
+![開始畫面 start-a](concepts/start-a.jpg)
+
+![開始畫面 start-b](concepts/start-b.jpg)
+
+- 內容：A 左邊最近專案、右邊新專案和範本；B 先問今天想做什麼。
+- 看法：A 比較適合每天使用，B 比較適合新手。專案縮圖要先有波形資料。
+
+### 走帶與節拍器
+
+![走帶與節拍器 transport-a](concepts/transport-a.jpg)
+
+![走帶與節拍器 transport-b](concepts/transport-b.jpg)
+
+- 內容：A 在上方，選項收在節拍器的彈出視窗；B 在下方，循環、節拍、預備拍、Punch 一直看得到。
+- 看法：傾向 A 的位置，加上 B 一直可見的狀態。用語要改：「插入錄音」應是 Punch In。
+
+### 音軌列表與檢視器
+
+![音軌列表與檢視器 tracks-inspector-a](concepts/tracks-inspector-a.jpg)
+
+![音軌列表與檢視器 tracks-inspector-b](concepts/tracks-inspector-b.jpg)
+
+- 內容：A 保留左側檢視器；B 直接在音軌列展開。
+- 看法：傾向 A，和 Cubase 一致，現有結構也能沿用。
+
+### 工具列與片段編輯
+
+![工具列與片段編輯 toolbar-edit-a](concepts/toolbar-edit-a.jpg)
+
+![工具列與片段編輯 toolbar-edit-b](concepts/toolbar-edit-b.jpg)
+
+- 內容：A 傳統工具列加資訊列；B 智慧指標，依滑鼠位置切換修剪、淡化、分割。
+- 看法：傾向 A 為主，再加 B 的浮動小工具列。
+
+### 自動化
+
+![自動化 automation-a](concepts/automation-a.jpg)
+
+![自動化 automation-b](concepts/automation-b.jpg)
+
+- 內容：A 曲線在音軌下方各自一列；B 直接疊在片段上。
+- 看法：傾向 A，和現有設計與 Cubase 一致。
+
+### 循環錄音的 take
+
+![循環錄音的 take takes-a](concepts/takes-a.jpg)
+
+![循環錄音的 take takes-b](concepts/takes-b.jpg)
+
+- 內容：A 每個 take 一列，按一下選用；B 刷選片段再拼成一軌。
+- 看法：維護者已決定 M6b 先做 A（選整個 take），B 留待以後。
+
+### 混音台（第二個方向）
+
+![混音台（第二個方向） mixer-b](concepts/mixer-b.jpg)
+
+- 內容：窄音軌放得下 16 軌，選到的那一軌才展開插入、傳送和路由。
+- 看法：比第一張實用，適合放在下方區域。
+
+### AI 計畫（第二個方向）
+
+![AI 計畫（第二個方向） ai-plan-b](concepts/ai-plan-b.jpg)
+
+- 內容：浮動列取代側邊面板，逐項前後切換。
+- 看法：畫面更空，但看不到全部項目；可以當成試聽時的精簡模式。
+
+### 新增音軌
+
+![新增音軌 add-track-a](concepts/add-track-a.jpg)
+
+- 內容：類型、名稱、數量、聲道，選輸入時直接看到電平。
+- 看法：看得到哪個輸入有聲音，很值得採用。
+
+### 外掛選單
+
+![外掛選單 plugin-picker-a](concepts/plugin-picker-a.jpg)
+
+- 內容：搜尋、我的最愛、最近使用，再依類別找。
+- 看法：分類需要外掛提供資料，要先確認引擎拿得到。
+
+### 通道面板
+
+![通道面板 channel-a](concepts/channel-a.jpg)
+
+- 內容：照訊號順序由上往下：輸入、插入、傳送、音量、輸出。
+- 看法：順序清楚。等化器曲線和壓縮量目前拿不到，不採用。
+
+### 媒體瀏覽
+
+![媒體瀏覽 media-a](concepts/media-a.jpg)
+
+- 內容：列表直接看波形，下方試聽。
+- 看法：波形和試聽值得採用。BPM、標籤和跟隨速度目前沒有資料。
+
+### 編輯器
+
+![編輯器 editor-a](concepts/editor-a.jpg)
+
+- 內容：左邊是增益和淡入淡出，上方是整體概覽。
+- 看法：概覽列和數值滑桿值得採用，音高和時間伸縮目前沒有。
+
+### 快捷鍵
+
+![快捷鍵 key-commands-a](concepts/key-commands-a.jpg)
+
+- 內容：畫出鍵盤，用顏色標示類別。
+- 看法：一眼看出哪些鍵已使用。實際按鍵以 Cubase 預設為準，圖中的不正確。
+
+### 訊息與錯誤
+
+![訊息與錯誤 messages-a](concepts/messages-a.jpg)
+
+- 內容：拔線時說明專案安全，並提供下一步。
+- 看法：直接採用這個寫法：發生什麼、有沒有危險、怎麼辦。
