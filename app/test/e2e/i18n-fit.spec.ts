@@ -1111,7 +1111,7 @@ test('the export and the rename dialogs fit in every locale at either window siz
       await resize(size);
       const at = `${locale} ${size.width}x${size.height} (${state})`;
       for (const entry of await overflowing(CONTROLS)) failures.push(`${at}: ${entry}`);
-      for (const entry of await wrapped(CONTROLS.replace('.dlg h3, ', ''))) failures.push(`${at}: ${entry}`);
+      for (const entry of await wrapped('.dlg .btn, .dlg .frow > span, .dlg .radio small, .dlg .ro > span')) failures.push(`${at}: ${entry}`);
       const inside = await page.getByTestId(dialog).evaluate((el) => {
         const r = el.getBoundingClientRect();
         return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5 && el.scrollWidth <= el.clientWidth;

@@ -72,7 +72,7 @@ test('the dialog has the mockup\'s structure, with the refused name\'s line in i
   const ours = only(dialog({ name: '夜車 mix', nameError: 'export.nameChars' }, { locale: 'zh-Hant' }));
   const theirs = mockupDialog('id="exName"');
   // The mockup's field turns .bad by script.
-  assert.deepEqual(JSON.parse(JSON.stringify(shape(ours)).replace('input.input.bad', 'input.input')), shape(theirs));
+  assert.deepEqual(JSON.parse(JSON.stringify(shape(ours)).replace('input.bad.input', 'input.input')), shape(theirs));
   // The same words, the mockup's demo values aside.
   const labels = (root: Element) => findAll(root, byClass('frow')).map((row) => text(row.children.find((c) => typeof c !== 'string')!));
   assert.deepEqual(labels(ours), labels(theirs));

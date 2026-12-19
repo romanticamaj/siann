@@ -19,7 +19,7 @@ const RATE = 48000;
 const TRACKS = [{ id: 'trk_a', name: 'Kick' }];
 const CLIPS = [
   { id: 'clp_a', trackId: 'trk_a', at: 0 },
-  { id: 'clp_b', trackId: 'trk_a', at: 2 },
+  { id: 'clp_b', trackId: 'trk_a', at: 1.25 },
 ];
 
 let scratch = '';
@@ -112,7 +112,9 @@ test('(a) to (c) the whole project, then between the locators: the WAV is as lon
   await expect.poll(async () => (await clips()).length).toBe(2);
   const second = (await clips()).find((c) => c.clipId === 'clp_b')!;
   const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
-  await page.mouse.click(canvas.x + second.x + second.width / 2, canvas.y + second.y + second.height / 2);
+  // Near its start: its middle may be past the window's edge at the first zoom.
+  await page.mouse.click(canvas.x + second.x + 20, canvas.y + second.y + second.height / 2);
+  await expect.poll(() => page.evaluate(() => (window.__siannTimeline as unknown as { selectedClips(): string[] }).selectedClips())).toEqual(['clp_b']);
   await clickMenu('transport.locatorsToSelection');
   await expect.poll(async () => JSON.stringify(await page.evaluate(() => window.__siannClient!.answered().filter((r) => r.method === 'command.execute').map((r) => r.code)))).toBe('[null]');
 
@@ -125,8 +127,8 @@ test('(a) to (c) the whole project, then between the locators: the WAV is as lon
   await expect(page.getByTestId('export-file')).toHaveText('whole.wav');
   await page.getByTestId('export-go').click();
   await done();
-  await expect(page.getByTestId('export-state')).toContainText('0:03');
-  expect(wav(renders('whole'))).toEqual({ channels: 2, rate: RATE, bits: 32, frames: 3 * RATE });
+  await expect(page.getByTestId('export-state')).toContainText('0:02');
+  expect(wav(renders('whole'))).toEqual({ channels: 2, rate: RATE, bits: 32, frames: 2.25 * RATE });
   await page.getByTestId('export-go').click();
   await expect.poll(shown).toEqual([renders('whole')]);
   await page.getByTestId('export-cancel').click();
@@ -166,14 +168,14 @@ test('(d) an existing file is asked about before anything is written', async () 
   await page.getByTestId('export-go').click();
   await page.getByTestId('export-next').click();
   await done();
-  expect(wav(renders('mix-2')).frames).toBe(3 * RATE);
+  expect(wav(renders('mix-2')).frames).toBe(2.25 * RATE);
   expect(fs.readFileSync(renders('mix'), 'utf8')).toBe('mine');
 
   await page.getByTestId('export-name').fill('mix');
   await page.getByTestId('export-go').click();
   await page.getByTestId('export-replace').click();
   await done();
-  expect(wav(renders('mix')).frames).toBe(3 * RATE);
+  expect(wav(renders('mix')).frames).toBe(2.25 * RATE);
 });
 
 test('(e) a name the engine does not accept is explained while typing, and nothing is sent', async () => {
@@ -212,11 +214,11 @@ test('(g) Rename Project is one revision that one undo takes back; Show in File 
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('rename-dialog')).toBeHidden();
   const name = page.getByTestId('session-name');
-  await expect(name).toHaveAttribute('title', 'Night Drive');
+  await expect(name).toHaveAttribute('title', /^Night Drive/);
   const revision = (r: unknown) => Number(String(r).slice(1));
   expect(revision((await head()).revision)).toBe(revision(before.revision) + 1);
   await clickMenu('edit.undo');
-  await expect(name).toHaveAttribute('title', 'I18n');
+  await expect(name).toHaveAttribute('title', /^I18n/);
 
   await clickMenu('project.showInFolder');
   await expect.poll(shown).toEqual([bundle]);

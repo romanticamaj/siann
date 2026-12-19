@@ -91,6 +91,10 @@ import type { LayoutStore } from './shell/layout-store';
 import { Shell, useViewport } from './shell/Shell';
 import { StartView } from './shell/StartView';
 import { KeyCommands } from './shell/KeyCommands';
+import { ExportDialog } from './shell/ExportDialog';
+import { RenameDialog } from './shell/RenameDialog';
+import type { ExportController } from './model/export-controller';
+import type { RenameController } from './model/rename';
 import { StudioSetup } from './shell/StudioSetup';
 import { TimeFormatContext } from './shell/time-format';
 import type { ToastStore } from './shell/toast-store';
@@ -142,6 +146,9 @@ export interface AppProps {
   // Projects and Studio Setup (m5b-ui-project).
   readonly project: ProjectController;
   readonly saved: SavedMark;
+  // Export Audio Mixdown, with the shell's port only, and Rename Project (m5c-ui-export).
+  readonly exporting?: ExportController | null;
+  readonly renaming?: RenameController;
   readonly studioSetup: StudioSetupController;
   // The insert racks' plugin actions, picker and slot states (m5b-ui-inserts-master).
   readonly inserts?: InsertsHost;
@@ -194,6 +201,8 @@ export function App({
   onEditorHooks,
   project,
   saved,
+  exporting = null,
+  renaming,
   studioSetup,
   inserts,
   media = null,
@@ -340,6 +349,18 @@ export function App({
       }),
     [commands, client],
   );
+  // Export Audio Mixdown and Rename Project (m5c-ui-export): another session
+  // closes their dialogs, whose names and range were the old one's.
+  useEffect(() => exporting?.bind(commands, () => capabilitySelector(client.getState().capabilities)), [exporting, commands, client]);
+  useEffect(() => renaming?.bind(commands, () => capabilitySelector(client.getState().capabilities)), [renaming, commands, client]);
+  useEffect(
+    () => () => {
+      exporting?.sessionChanged();
+      renaming?.cancel();
+    },
+    [exporting, renaming, epoch],
+  );
+  const bundle = useSyncExternalStore(project.subscribe, () => project.getSnapshot().current);
   // Help > Key Commands (m5b-ui-keymap; UI redesign 3.6): the read-only list, from the menu only.
   const [keysOpen, setKeysOpen] = useState(false);
   const closeKeys = useCallback(() => setKeysOpen(false), []);
@@ -494,6 +515,8 @@ export function App({
           onStudioSetup={setupAvailable ? openSetup : undefined}
         />
         <KeyCommands open={keysOpen} onClose={closeKeys} />
+        {exporting ? <ExportDialog controller={exporting} client={client} bundle={bundle} platform={platform} /> : null}
+        {renaming ? <RenameDialog controller={renaming} /> : null}
         {inserts && pluginsListed(capabilitySelector(capabilities)) ? <PluginPicker picker={inserts.picker} trackName={trackName} busName={busName} /> : null}
         {removing ? (
           <ConfirmDialog

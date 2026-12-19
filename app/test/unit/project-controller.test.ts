@@ -191,7 +191,7 @@ test('Show in File Manager shows the open bundle through the shell; a folder tha
   there = false;
   commands.run('window', 'project.showInFolder');
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(pushed.pushed, [t('project.notFound', { path: A })]);
+  assert.deepEqual(pushed.pushed, [translator('en')('project.notFound', { path: A })]);
   // A shell that cannot show one: the command declines.
   const without = new CommandRegistry();
   const plain = new ProjectController({ client: scriptedClient(), shell: scriptedShell().shell, locale: () => 'en', toasts: toasts() });

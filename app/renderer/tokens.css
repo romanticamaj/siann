@@ -243,6 +243,7 @@
   --ai-2-a550: rgb(196 179 255 / .55);
   --ai-wave-a900: rgb(214 202 255 / .9);
   --bg-0-a550: rgb(9 10 13 / .55);
+  --tx-hint: #8A93A3;  /* small text that carries meaning: 4.5 to 1 (11.2) */
   --ai-title: #E3DBFF;  /* ghost clip title */
   --black-a550: rgb(0 0 0 / .55);
   --white-a070: rgb(255 255 255 / .07);
@@ -458,6 +459,9 @@
   --plan-reject-w: calc(34px * var(--scale));
   --plan-button-h: calc(30px * var(--scale));
   --composer-send: calc(24px * var(--scale));
+
+  /* menus and dialogs (UX review of 2026-12-20, arrange; m5c-ui-export) */
+  --menu-shadow: 0 var(--space-2) calc(24px * var(--scale)) var(--black-a550);
 
   /* status bar */
   --status-dot: calc(7px * var(--scale));
