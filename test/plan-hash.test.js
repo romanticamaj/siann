@@ -87,6 +87,16 @@ test('a clip.set_mute step and its muted flag are part of the plan hash', () => 
   assert.notEqual(planHash({ ...c.plan, steps: [{ ...step, muted: false }] }), c.planHash);
 });
 
+// m6b-clip-lane: clip.set_lane is an ordinary step; the lane is part of the hash.
+test('a clip.set_lane step and its lane are part of the plan hash', () => {
+  const c = byName.clip_set_lane_step;
+  assert.ok(c, 'the fixture has clip_set_lane_step');
+  const step = c.plan.steps[0];
+  assert.deepEqual(step, { op: 'clip.set_lane', clipId: 'clp_1', lane: 2 });
+  assert.equal(planHash(c.plan), c.planHash);
+  assert.notEqual(planHash({ ...c.plan, steps: [{ ...step, lane: 3 }] }), c.planHash);
+});
+
 // m5b-engine-track-notes: track.set_notes is an ordinary step; the notes text,
 // byte for byte, is part of the hash, and "" (the removal) hashes as a string.
 test('a track.set_notes step and its text are part of the plan hash', () => {

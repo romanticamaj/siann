@@ -1477,3 +1477,36 @@ TEST_CASE("Realtime output with a muted clip is sample-identical to renderOfflin
     CHECK(blocks(p.out[0], 1, n) != blocks(unmuted[0], 1, n));
     CHECK(p.engine.underruns() == 0);
 }
+
+// m6b-clip-lane: a take lane is not sound, so the same session with its
+// overlapping clips on lanes plays the same samples: their sum.
+TEST_CASE("A session with lanes plays bit-identically to the same session without", "[playback][lane]") {
+    const auto play = [](bool lanes, bool second) {
+        Fixture f;
+        f.importWav("med_st", 2, 50'000);
+        f.exec(addTrack("trk_a"));
+        f.exec(place("clp_a1", "trk_a", "med_st", 1'000, 0, 20'000));
+        f.exec(place("clp_a2", "trk_a", "med_st", 9'000, 5'000, 30'000));
+        if (lanes) {
+            f.exec(R"({"op":"clip.set_lane","clipId":"clp_a1","lane":2})");
+            f.exec(R"({"op":"clip.set_lane","clipId":"clp_a2","lane":1})");
+        }
+        const int n = blocksFor(engine::documentEnd(f.doc()));
+        Player p(f.session);
+        p.pump(n);
+        CHECK(p.engine.underruns() == 0);
+        const auto reference = offline(f.doc(), f.bundle(), static_cast<std::int64_t>(n) * kBlock);
+        CHECK(blocks(p.out[0], 1, n) == blocks(reference[0], 1, n));
+        if (!second) {
+            // Not the render of the first clip alone: both are heard.
+            const Document one = withCommand(f.doc(), R"({"op":"clip.remove","clipId":"clp_a2"})");
+            CHECK(blocks(p.out[0], 1, n) !=
+                  blocks(offline(one, f.bundle(), static_cast<std::int64_t>(n) * kBlock)[0], 1, n));
+        }
+        return p.out;
+    };
+    const auto plain = play(false, false);
+    const auto taken = play(true, true);
+    CHECK_FALSE(silent(plain[0]));
+    CHECK(taken == plain);
+}

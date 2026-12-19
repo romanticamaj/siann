@@ -30,6 +30,8 @@ test('the table of structural ops', () => {
     'clip.set_fade',
     // m6a-ui-tools: the Mute tool and Shift+M / Shift+U / Alt+M commit onto main.
     'clip.set_mute',
+    // m6b-clip-lane: a take lane commits onto main.
+    'clip.set_lane',
     'track.add',
     'track.remove',
     'track.rename',

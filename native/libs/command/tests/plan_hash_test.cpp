@@ -287,3 +287,22 @@ TEST_CASE("A clip.set_mute step hashes as the fixture says and prepares against 
     REQUIRE(clip != nullptr);
     CHECK(clip->muted);
 }
+
+// m6b-clip-lane: a plan step may move a clip to a take lane. The fixture's step
+// hashes as Node says and prepares against the v2 model fixture.
+TEST_CASE("A clip.set_lane step hashes as the fixture says and prepares against the document",
+          "[plan][fixtures][lane]") {
+    const Value* c = &validCase("clip_set_lane_step");  // a pointer: GCC's -Wdangling-reference
+    const Plan plan = Plan::fromJson(*c->find("plan"));
+    REQUIRE(plan.steps.size() == 1);
+    CHECK(plan.steps[0].op() == "clip.set_lane");
+    CHECK(formatHash(planHash(plan)) == c->find("planHash")->asString());
+    const auto doc = siann::model::Document::fromJson(
+        *siann::test::readFixture("model/session-document-v2.json").find("document"));
+    const auto prepared = siann::command::prepare(doc, plan.steps[0]);
+    CHECK(prepared.effects ==
+          siann::command::DeclaredEffects{siann::model::EntityRef{siann::model::EntityType::clip, "clp_1"}});
+    const auto* clip = prepared.result.clip("clp_1");
+    REQUIRE(clip != nullptr);
+    CHECK(clip->lane == 2);
+}

@@ -28,6 +28,9 @@
 // A ninth part (m6a-engine-clip-mute), also after the master steps, mutes clp_1
 // and unmutes it (clip.set_mute; `muted` is written only as true), so the clip
 // and document hashes return to their values before.
+// A tenth part (m6b-clip-lane), also after the master steps, moves clp_1 to take
+// lane 2 and back to 0 (clip.set_lane; `lane` is written only while it is not 0),
+// so the clip and document hashes return to their values before.
 // Hashes come from the bridge's fixture-verified src/hash (RFC 8785 and RFC 6962), independent
 // of the renderer code the fixture tests.
 const fs = require('node:fs');
@@ -351,6 +354,19 @@ function buildMuteSteps(after) {
   });
 }
 
+// After the master steps: clip.set_lane on clp_1 (lane 2), then lane 0, which
+// removes the field (m6b-clip-lane).
+function buildClipLaneSteps(after) {
+  return recordSteps(clone(after.document), Number(after.event.seq), Number(after.event.revision.slice(1)), (commit) => {
+    commit((d) => {
+      d.clips.find((x) => x.id === 'clp_1').lane = 2;
+    }, [{ ref: 'clip:clp_1', change: 'modified' }]);
+    commit((d) => {
+      delete d.clips.find((x) => x.id === 'clp_1').lane;
+    }, [{ ref: 'clip:clp_1', change: 'modified' }]);
+  });
+}
+
 // After the master steps: track.set_notes on trk_1 (multi-line, non-ASCII), then
 // notes "", which removes the field (m5b-engine-track-notes).
 const TRACK_NOTES = 'Verse: double it.\n副歌 louder, keep the breaths.';
@@ -490,6 +506,7 @@ function buildFixture() {
   const fadeSteps = buildFadeSteps(masterEnd);
   const notesSteps = buildNotesSteps(masterEnd);
   const muteSteps = buildMuteSteps(masterEnd);
+  const clipLaneSteps = buildClipLaneSteps(masterEnd);
   const markerSteps = buildMarkerSteps(busSteps[busSteps.length - 1]);
   const withMarkers = markerSteps[1];
   return {
@@ -540,6 +557,11 @@ function buildFixture() {
       // The document hash before the mute; the unmute returns to it.
       before: { revision: masterEnd.event.revision, documentHash: masterEnd.documentHash },
       steps: muteSteps,
+    },
+    clipLane: {
+      // The document hash before clip.set_lane; lane 0 returns to it.
+      before: { revision: masterEnd.event.revision, documentHash: masterEnd.documentHash },
+      steps: clipLaneSteps,
     },
   };
 }

@@ -1101,6 +1101,89 @@ TEST_CASE("command.execute of clip.set_mute with a non-boolean muted answers inv
     CHECK(f.head().document.clip("clp_a")->muted);
 }
 
+// ---- m6b-clip-lane: clip.set_lane through the protocol ----------------------
+
+namespace {
+
+Value clipLane(const std::string& clipId, Value lane) {
+    return Value(Object{{"op", Value("clip.set_lane")}, {"clipId", Value(clipId)}, {"lane", std::move(lane)}});
+}
+
+}  // namespace
+
+TEST_CASE("engine.capabilities lists clip.set_lane and features.clipLanes; command.list lists it",
+          "[protocol][lane]") {
+    Fixture f;
+    const ConnectionId c = f.authed();
+    const Value capabilities = f.ok(c, "engine.capabilities");
+    const Value* feature = at(capabilities, "features").find("clipLanes");
+    REQUIRE(feature != nullptr);
+    CHECK(feature->asBool());
+    const auto lists = [](const Value& names) {
+        bool found = false;
+        for (const Value& name : names.asArray()) {
+            found = found || name.asString() == "clip.set_lane";
+        }
+        return found;
+    };
+    CHECK(lists(at(capabilities, "commands")));
+    CHECK(lists(at(f.ok(c, "command.list"), "commands")));
+}
+
+TEST_CASE("plan.preview of a clip.set_lane step shows the clip without lane before and with it after",
+          "[protocol][lane][plans]") {
+    Fixture f;
+    const ConnectionId c = f.authed();
+    f.commit(c, Array{trackAdd("trk_a"), mediaAdd("med_a"), clipPlace("clp_a", "trk_a", "med_a", 0)});
+    const Value plan = f.ok(c, "plan.submit", stepsParams(Array{clipLane("clp_a", Value(2.0))}));
+    const std::string hash = at(plan, "hash").asString();
+    const Value row = entityRow(f.ok(c, "plan.preview", planParams(hash)), "clip:clp_a");
+    CHECK(at(row, "before").find("lane") == nullptr);
+    REQUIRE(at(row, "after").find("lane") != nullptr);
+    CHECK(at(at(row, "after"), "lane").asNumber() == 2.0);
+
+    const std::size_t revisions = f.session.history().revisions().size();
+    f.ok(c, "plan.approve", planParams(hash));
+    f.ok(c, "plan.apply", planParams(hash));
+    CHECK(f.session.history().revisions().size() == revisions + 1);
+    CHECK(f.head().document.clip("clp_a")->lane == 2);
+
+    // Back to lane 0: the preview's before has the lane, its after none.
+    const Value removal = f.ok(c, "plan.submit", stepsParams(Array{clipLane("clp_a", Value(0.0))}));
+    const Value row2 = entityRow(f.ok(c, "plan.preview", planParams(at(removal, "hash").asString())), "clip:clp_a");
+    CHECK(at(at(row2, "before"), "lane").asNumber() == 2.0);
+    CHECK(at(row2, "after").find("lane") == nullptr);
+}
+
+TEST_CASE("command.execute of a bad lane answers invalid_params and commits nothing", "[protocol][lane]") {
+    Fixture f;
+    const ConnectionId c = f.authed();
+    f.commit(c, Array{trackAdd("trk_a"), mediaAdd("med_a"), clipPlace("clp_a", "trk_a", "med_a", 0)});
+    const std::string head = f.head().envelope.id;
+    const auto execute = [&](Value command) {
+        return f.call(c, "command.execute", Value(Object{{"commands", Value(Array{std::move(command)})}}));
+    };
+    CHECK(errorCode(execute(clipLane("clp_a", Value("2")))) == "invalid_params");
+    CHECK(errorCode(execute(clipLane("clp_a", Value(256.0)))) == "invalid_params");
+    CHECK(errorCode(execute(clipLane("clp_x", Value(2.0)))) == "not_found");
+    CHECK(f.head().envelope.id == head);
+    execute(clipLane("clp_a", Value(2.0)));
+    CHECK(f.head().envelope.id != head);
+}
+
+TEST_CASE("session.fetch carries a clip's lane", "[protocol][lane]") {
+    Fixture f;
+    const ConnectionId c = f.authed();
+    f.commit(c, Array{trackAdd("trk_a"), mediaAdd("med_a"), clipPlace("clp_a", "trk_a", "med_a", 0),
+                      clipPlace("clp_b", "trk_a", "med_a", 0), clipLane("clp_a", Value(2.0))});
+    const Value fetched =
+        f.ok(c, "session.fetch", Value(Object{{"refs", Value(Array{Value("clip:clp_a"), Value("clip:clp_b")})}}));
+    const Array& entities = at(fetched, "entities").asArray();
+    REQUIRE(entities.size() == 2);
+    CHECK(at(at(entities[0], "entity"), "lane").asNumber() == 2.0);
+    CHECK(at(entities[1], "entity").find("lane") == nullptr);
+}
+
 // m5b-engine-agent-requests ("Plans", decisions of 2026-11-15; Protocol v0 item
 // 32): the request link is not part of the plan, so it is not hashed.
 TEST_CASE("a plan submitted with a request has the hash of the same plan without it", "[protocol][plans][metadata]") {

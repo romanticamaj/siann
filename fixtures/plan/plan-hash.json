@@ -578,6 +578,29 @@
       "planHash": "sha256:2cfcf71ad06095387371947d3bb2926b1f6e624097abd73654ebbeedffa5223d"
     },
     {
+      "name": "clip_set_lane_step",
+      "plan": {
+        "schema": "siann.plan.v1",
+        "baseRevision": "r5",
+        "steps": [
+          {
+            "op": "clip.set_lane",
+            "clipId": "clp_1",
+            "lane": 2
+          }
+        ],
+        "readSet": [],
+        "writeSet": [
+          {
+            "type": "clip",
+            "id": "clp_1",
+            "hash": "sha256:24a521fb7080efa962df9ac17e0a3b16b07312df12208cff9fb5f223f47aa3ef"
+          }
+        ]
+      },
+      "planHash": "sha256:84bbbe44f9afca303370a344cccef248eb420114407c62f3b6ffc280b9ba6d83"
+    },
+    {
       "name": "media_add_with_name",
       "plan": {
         "schema": "siann.plan.v1",

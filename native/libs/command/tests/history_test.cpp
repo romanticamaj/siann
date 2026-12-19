@@ -1369,3 +1369,33 @@ TEST_CASE("clip.set_mute is one revision; undo and redo restore the hashes", "[h
     CHECK(back.envelope.documentHash == before);
     CHECK_FALSE(back.document.clip("clp_1")->muted);
 }
+
+// m6b-clip-lane
+TEST_CASE("clip.set_lane is one revision; undo, redo and rollback restore the hashes", "[history][lane]") {
+    History history = fresh();
+    history.commit({addTrack("trk_1"), addMedia("med_1"), placeClip("clp_1", "trk_1", "med_1")}, "a", "t", Cause::plan);
+    const auto before = history.head().envelope.documentHash;
+    const std::size_t count = history.revisions().size();
+    const Command toLane2 = cmd(R"({"op":"clip.set_lane","clipId":"clp_1","lane":2})");
+
+    const Revision& set = history.commit({toLane2}, "a", "t");
+    CHECK(history.revisions().size() == count + 1);
+    REQUIRE(set.diff.size() == 1);
+    CHECK(set.diff[0].entity == EntityRef{EntityType::clip, "clp_1"});
+    CHECK(set.diff[0].change == DiffEntry::Change::modified);
+    const auto taken = set.envelope.documentHash;
+    CHECK(taken != before);
+
+    CHECK(history.undo("a", "t").envelope.documentHash == before);
+    CHECK(history.head().document.clip("clp_1")->lane == 0);
+    CHECK(history.redo("a", "t").envelope.documentHash == taken);
+    CHECK(history.head().document.clip("clp_1")->lane == 2);
+    CHECK(history.commit({cmd(R"({"op":"clip.set_lane","clipId":"clp_1","lane":0})")}, "a", "t")
+              .envelope.documentHash == before);
+
+    // A plan that set the lane rolls back to the hash before it.
+    const std::string plannedId = history.commit({toLane2}, "agent", "t", Cause::plan).envelope.id;
+    const Revision& back = history.rollback(plannedId, "user", "t");
+    CHECK(back.envelope.documentHash == before);
+    CHECK(back.document.clip("clp_1")->lane == 0);
+}
