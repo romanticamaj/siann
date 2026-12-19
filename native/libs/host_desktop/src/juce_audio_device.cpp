@@ -4,7 +4,10 @@
 
 #include <atomic>
 #include <cmath>
+#include <utility>
 
+#include "juce_device_types.hpp"
+#include "siann/host/juce_device_list_watcher.hpp"
 #include "siann/rt/realtime_thread.hpp"
 
 namespace siann::host {
@@ -17,14 +20,24 @@ void ensureMessageManager() {
     juce::MessageManager::getInstance();
 }
 
-std::vector<std::unique_ptr<juce::AudioIODeviceType>> createTypes() {
+// Tests only (setDeviceTypeFactory); empty otherwise.
+desktop::DeviceTypeFactory& typeFactory() {
+    static desktop::DeviceTypeFactory factory;
+    return factory;
+}
+
+desktop::DeviceTypes createTypes() {
     ensureMessageManager();
-    juce::AudioDeviceManager manager;
-    juce::OwnedArray<juce::AudioIODeviceType> owned;
-    manager.createAudioDeviceTypes(owned);
-    std::vector<std::unique_ptr<juce::AudioIODeviceType>> types;
-    while (!owned.isEmpty()) {
-        types.emplace_back(owned.removeAndReturn(0));
+    desktop::DeviceTypes types;
+    if (typeFactory()) {
+        types = typeFactory()();
+    } else {
+        juce::AudioDeviceManager manager;
+        juce::OwnedArray<juce::AudioIODeviceType> owned;
+        manager.createAudioDeviceTypes(owned);
+        while (!owned.isEmpty()) {
+            types.emplace_back(owned.removeAndReturn(0));
+        }
     }
     for (auto& type : types) {
         type->scanForDevices();
@@ -32,11 +45,38 @@ std::vector<std::unique_ptr<juce::AudioIODeviceType>> createTypes() {
     return types;
 }
 
+std::vector<std::string> strings(const juce::StringArray& names) {
+    std::vector<std::string> out;
+    for (const juce::String& name : names) {
+        out.push_back(name.toStdString());
+    }
+    return out;
+}
+
+AudioDeviceDetails detailsOf(juce::AudioIODevice& device) {
+    AudioDeviceDetails details;
+    for (const double rate : device.getAvailableSampleRates()) {
+        details.sampleRates.push_back(std::llround(rate));
+    }
+    for (const int frames : device.getAvailableBufferSizes()) {
+        details.bufferSizes.push_back(frames);
+    }
+    details.inputChannelNames = strings(device.getInputChannelNames());
+    details.outputChannelNames = strings(device.getOutputChannelNames());
+    details.hasControlPanel = device.hasControlPanel();
+    return details;
+}
+
 }  // namespace
+
+void desktop::setDeviceTypeFactory(DeviceTypeFactory factory) {
+    typeFactory() = std::move(factory);
+}
 
 struct JuceAudioDevice::Impl final : juce::AudioIODeviceCallback {
     std::vector<std::unique_ptr<juce::AudioIODeviceType>> types;
     std::unique_ptr<juce::AudioIODevice> device;
+    std::optional<AudioDeviceDetails> details;  // control side; set by open(), cleared by close()
     AudioCallback callback;
     std::function<void(bool)> onStopped;
     std::vector<float*> inputPointers;
@@ -200,6 +240,7 @@ AudioDeviceStatus JuceAudioDevice::open(const AudioDeviceConfig& config) {
     const double rate = impl_->device->getCurrentSampleRate();
     impl_->inputPointers.assign(static_cast<std::size_t>(std::max(config.inputChannels, 0)), nullptr);
     impl_->outputPointers.assign(static_cast<std::size_t>(config.outputChannels), nullptr);
+    impl_->details = detailsOf(*impl_->device);
     // The channels the device opened of those asked for (JUCE drops the ones it
     // does not have), counted on this device: no other instance is created.
     return AudioDeviceStatus{std::lround(rate),
@@ -226,6 +267,7 @@ void JuceAudioDevice::stop() {
 }
 
 void JuceAudioDevice::close() {
+    impl_->details.reset();
     if (impl_->device) {
         impl_->device->stop();
         impl_->device->close();
@@ -246,6 +288,39 @@ std::vector<double> JuceAudioDevice::availableSampleRates() const {
         }
     }
     return rates;
+}
+
+std::optional<AudioDeviceDetails> JuceAudioDevice::details() const {
+    return impl_->details;
+}
+
+struct JuceDeviceListWatcher::Impl final : juce::AudioIODeviceType::Listener {
+    std::function<void()> onChange;
+    desktop::DeviceTypes types;
+
+    void audioDeviceListChanged() override { onChange(); }
+};
+
+JuceDeviceListWatcher::JuceDeviceListWatcher(std::function<void()> onChange) : impl_(std::make_unique<Impl>()) {
+    impl_->onChange = std::move(onChange);
+    impl_->types = createTypes();  // scanned: that is what makes a backend watch the system
+    for (auto& type : impl_->types) {
+        type->addListener(impl_.get());
+    }
+}
+
+JuceDeviceListWatcher::~JuceDeviceListWatcher() {
+    for (auto& type : impl_->types) {
+        type->removeListener(impl_.get());
+    }
+}
+
+bool JuceDeviceListWatcher::supported() {
+#if JUCE_WINDOWS || JUCE_MAC
+    return true;
+#else
+    return false;
+#endif
 }
 
 }  // namespace siann::host

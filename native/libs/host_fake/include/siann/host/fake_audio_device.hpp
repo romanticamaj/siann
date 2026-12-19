@@ -14,6 +14,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -55,6 +56,9 @@ public:
         // Set: refusals come from this budget instead, shared by every device made
         // with it, as one held device refuses whichever handle opens it.
         std::shared_ptr<std::atomic<int>> sharedRefusals = nullptr;
+        // What details() reports while the device is open; a list the test picks,
+        // which open() does not check the configuration against.
+        std::optional<AudioDeviceDetails> details = std::nullopt;
     };
 
     explicit FakeAudioDevice(Options options);
@@ -64,6 +68,7 @@ public:
     void start(AudioCallback callback) override;
     void stop() override;
     void close() override;
+    std::optional<AudioDeviceDetails> details() const override;
 
     // Called from the device thread after its last callback, when the device
     // stops on its own (unplug or stopAfterCallbacks).
@@ -104,6 +109,7 @@ private:
     std::chrono::nanoseconds pacePeriod_{0};
     std::int64_t counterFrame_ = 0;  // device thread, reset by start()
     int refusedOpens_ = 0;
+    bool open_ = false;  // control side
 
     std::atomic<bool> running_{false};
     std::atomic<bool> stopRequested_{false};
