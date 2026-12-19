@@ -323,3 +323,28 @@ test('the mute model fixture matches its Node generator and changes the muted cl
   assert.equal(documentHash(committed.entityHashes), committed.documentHash);
   assert.notEqual(committed.documentHash, v4.documentHash);
 });
+
+// m6b-clip-lane: only the clip on a lane hashes differently; the format stays v5
+// and a clip on lane 0 omits the field.
+test('the clip lane model fixture matches its Node generator and changes the clip on a lane only', () => {
+  const { FIXTURE_FILE_V5_CLIP_LANE, buildFixtureV5ClipLane, FIXTURE_FILE_V5_LANES } = generators.model;
+  const committed = JSON.parse(fs.readFileSync(FIXTURE_FILE_V5_CLIP_LANE, 'utf8'));
+  assert.deepEqual(committed, buildFixtureV5ClipLane());
+  assert.equal(committed.document.schemaVersion, 'siann.session_document.v5');
+  const v5 = JSON.parse(fs.readFileSync(FIXTURE_FILE_V5_LANES, 'utf8'));
+  const byRef = (leaves) => new Map(leaves.map((leaf) => [`${leaf.type}:${leaf.id}`, leaf.entityHash]));
+  const before = byRef(v5.entityHashes);
+  const after = byRef(committed.entityHashes);
+  assert.deepEqual([...after.keys()], [...before.keys()]);
+  const changed = [...after.keys()].filter((ref) => before.get(ref) !== after.get(ref));
+  assert.deepEqual(changed, ['clip:clp_1']);
+  const clp1 = committed.document.clips.find((clip) => clip.id === 'clp_1');
+  assert.equal(clp1.lane, 2);
+  assert.equal(after.get('clip:clp_1'), sha256Jcs(clp1));
+  const { lane, ...onLane0 } = clp1;
+  assert.equal(sha256Jcs(onLane0), before.get('clip:clp_1'));
+  const clp2 = committed.document.clips.find((clip) => clip.id === 'clp_2');
+  assert.equal('lane' in clp2, false);
+  assert.equal(documentHash(committed.entityHashes), committed.documentHash);
+  assert.notEqual(committed.documentHash, v5.documentHash);
+});

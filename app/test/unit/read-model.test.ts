@@ -676,6 +676,45 @@ test('(i) clip mute follows session.changed and unmuting restores the hash', asy
   assert.equal((removed.entities['clip:clp_1'] as ClipEntity).muted, undefined);
 });
 
+// m6b-clip-lane: the clip lane model fixture syncs and hashes as the bridge says,
+// and the lane deltas apply (lane 0 removes the field and the hash returns).
+test('the clip lane model fixture syncs with its document hash and types the lane', async () => {
+  const fixture = readFixture<{ document: Record<string, unknown>; entityHashes: readonly unknown[]; documentHash: string }>(
+    'model',
+    'session-document-v5-clip-lane.json',
+  );
+  const chunk = {
+    revision: 'r7',
+    seq: '0',
+    documentHash: fixture.documentHash,
+    entities: fixture.entityHashes.length,
+    meters: null,
+    chunk: fixture.document as unknown as SyncChunk['chunk'],
+    next: null,
+  } as unknown as SyncChunk;
+  const snapshot = await new ReadModel().fromSync([chunk]);
+  assert.equal(snapshot.documentHash, fixture.documentHash);
+  const clip = (id: string) => snapshot.entities[`clip:${id}`] as ClipEntity;
+  const lane: ClipEntity['lane'] = clip('clp_1').lane;
+  assert.equal(lane, 2);
+  assert.equal(clip('clp_2').lane, undefined);
+});
+
+test('(j) a take lane follows session.changed and lane 0 restores the hash', async () => {
+  const model = new ReadModel();
+  await model.fromSync(chunks);
+  const apply = (s: (typeof seq.steps)[number]) =>
+    model.applyChanged(s.event as unknown as SessionChanged, s.fetch.result.entities as unknown as FetchedEntity[]);
+  for (const s of [...seq.steps, ...seq.locators.steps, ...seq.master.steps]) await apply(s);
+  assert.equal(model.getSnapshot()!.documentHash, seq.clipLane.before.documentHash);
+  const set = await apply(seq.clipLane.steps[0]!);
+  assert.equal(set.documentHash, seq.clipLane.steps[0]!.documentHash);
+  assert.equal((set.entities['clip:clp_1'] as ClipEntity).lane, 2);
+  const removed = await apply(seq.clipLane.steps[1]!);
+  assert.equal(removed.documentHash, seq.clipLane.before.documentHash);
+  assert.equal((removed.entities['clip:clp_1'] as ClipEntity).lane, undefined);
+});
+
 // m5b-ui-inserts-master: the master fader is a gesture on master:master
 // (docs/schemas/protocol-gestures-v0.md: the master target always exists).
 // While the entity is absent (0 dB) the overlay stands on a synthetic entity

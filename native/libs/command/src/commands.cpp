@@ -285,6 +285,11 @@ Prepared mediaRemove(const Document& doc, const Command& command) {
     return {{mediaRef(id)}, doc.withoutMedia(id)};
 }
 
+// A take lane (m6b-clip-lane): an integer from 0 to 255.
+std::uint8_t laneParam(FieldReader& r) {
+    return static_cast<std::uint8_t>(r.integer("lane", 0, model::kMaxClipLane));
+}
+
 Prepared clipPlace(const Document& doc, const Command& command) {
     Params p(command);
     Clip c;
@@ -296,6 +301,9 @@ Prepared clipPlace(const Document& doc, const Command& command) {
     c.length = p->int64String("length");
     if (p->optional("gainMilliDb") != nullptr) {
         c.gain = gainParam(*p, "gainMilliDb");
+    }
+    if (p->optional("lane") != nullptr) {
+        c.lane = laneParam(*p);
     }
     p.finish();
     if (doc.clip(c.id) != nullptr) {
@@ -1115,6 +1123,11 @@ const std::map<std::string, Handler, std::less<>>& registry() {
         {"clip.set_gain",
          [](const Document& d, const Command& c) {
              return editClip(d, c, [](Clip& clip, FieldReader& r) { clip.gain = gainParam(r, "gainMilliDb"); });
+         }},
+        // m6b-clip-lane: {clipId, lane}, a required integer from 0 to 255.
+        {"clip.set_lane",
+         [](const Document& d, const Command& c) {
+             return editClip(d, c, [](Clip& clip, FieldReader& r) { clip.lane = laneParam(r); });
          }},
         // m6a-engine-clip-mute: {clipId, muted}, a required boolean.
         {"clip.set_mute",

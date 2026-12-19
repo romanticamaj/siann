@@ -23,6 +23,7 @@ import {
   moveSelectionCommand,
   pasteCommand,
   removeTracksCommand,
+  repeatCommand,
   splitAtCursor,
   splitCommand,
   trackMuteCommand,
@@ -293,6 +294,32 @@ test('duplicate, copy and paste carry a muted clip\'s mute; a clip that is not m
   assert.ok(duplicateCommand(editSnapshot(), ['clp_long'])!.commands.every((c) => c.op === 'clip.place'));
   assert.ok(copyCommand(editSnapshot(), ['clp_long'], 1000n, 0)!.commands.every((c) => c.op !== 'clip.set_mute'));
   assert.equal('muted' in copyClips(editSnapshot(), ['clp_long'])!.items[0]!, false);
+});
+
+// m6b-clip-lane: clip.place takes an optional lane, so split, duplicate, copy,
+// paste and repeat of a clip on a take lane pass it there; a clip on lane 0 adds
+// nothing (an engine without take lanes then gets the command it knows).
+test('the right piece of a split and every copy stay on the source\'s take lane; a lane 0 source adds no lane', () => {
+  const on = (over: Partial<ClipEntity>) =>
+    snapshotOf(['trk_a'], [track('trk_a')], [media('med_long', '480000')], [{ ...clip('clp_t', 'trk_a', 'med_long', '0', '0', '96000'), ...over }]);
+  const all = (snapshot: ReturnType<typeof on>) => [
+    splitCommand(snapshot, ['clp_t'], 48000n, ids('clp_r')),
+    duplicateCommand(snapshot, ['clp_t'], ids('clp_d')),
+    copyCommand(snapshot, ['clp_t'], 1000n, 0, ids('clp_k')),
+    pasteCommand(snapshot, copyClips(snapshot, ['clp_t'])!, 200000n, ids('clp_p')),
+    repeatCommand(snapshot, ['clp_t'], 2, ids('clp_1', 'clp_2')),
+  ];
+  const places = (snapshot: ReturnType<typeof on>) => all(snapshot).map((command) => command!.commands.filter((c) => c.op === 'clip.place'));
+  const taken = places(on({ lane: 3 }));
+  assert.deepEqual(taken.map((list) => list.map((c) => c.lane)), [[3], [3], [3], [3], [3, 3]]);
+  // The lane travels on clip.place alone.
+  assert.ok(all(on({ lane: 3 })).every((command) => command!.commands.every((c) => c.op !== 'clip.set_lane')));
+  // With a mute, both travel: the copies of a muted take are muted takes.
+  const muted = duplicateCommand(on({ lane: 3, muted: true }), ['clp_t'], ids('clp_d'));
+  assert.deepEqual(muted!.commands.map((c) => [c.op, c.lane, c.muted]), [['clip.place', 3, undefined], ['clip.set_mute', undefined, true]]);
+  assert.equal(copyClips(on({ lane: 3 }), ['clp_t'])!.items[0]!.lane, 3);
+  assert.ok(places(on({})).flat().every((c) => !('lane' in c)));
+  assert.equal('lane' in copyClips(on({}), ['clp_t'])!.items[0]!, false);
 });
 
 test('a selection move is one list of clip.move, trackId only where the lane changed', () => {

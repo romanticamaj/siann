@@ -132,6 +132,7 @@
        "Whatever the answer: every clip of a track whose clips use more than lane 0 can be seen and selected, each lane apart (unit test on the layout, e2e after a three-pass loop recording).",
        "Choosing a take is one command.execute and one revision: clip.set_mute false for the chosen clip and true for each unmuted clip of the track that overlaps it; one undo restores the previous choice (unit test on the command builder, e2e).",
        "Keep the chosen one removes the other takes' clips, and Takes to tracks puts each take on a track of its own; each is one revision and one undo, and the media stays in the session (unit tests on the command builders, e2e).",
+       "Glue looks only at the clips of the same lane and never joins pieces of different lanes (UI redesign 3.2; unit tests on glueCheck and the selection command).",
        "Against capabilities without features.clipLanes the controls are not in the DOM and their space stays as UI redesign 3.0 says (e2e with a reduced capabilities fixture).",
        "New tokens and shared rules are those the arrange report lists for the take lanes (UI redesign 11.2) and no others; mockup.html of the UI redesign is not edited; every new string is in the three catalogs with the fit check; the tour appends its states; the pull request attaches the screenshots the UI fidelity rules ask for."
      ]},

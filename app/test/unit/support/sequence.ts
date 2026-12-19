@@ -90,6 +90,11 @@ export interface Sequence {
     before: { revision: string; documentHash: string };
     steps: SequenceStep[];
   };
+  // m6b-clip-lane: after the master steps, clp_1 to take lane 2 and back to 0.
+  clipLane: {
+    before: { revision: string; documentHash: string };
+    steps: SequenceStep[];
+  };
 }
 
 export function sequence(): Sequence {

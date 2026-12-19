@@ -221,6 +221,32 @@ test('the mute steps mute and unmute clp_1 and hash with src/hash', () => {
   assert.equal(sha256Jcs(clp1(steps[1])), sha256Jcs(masterEnd.document.clips.find((c) => c.id === 'clp_1')));
 });
 
+// m6b-clip-lane: the lane part continues the master steps; lane 0 removes the
+// field and returns the clip and the document to their hashes.
+test('the clip lane steps move clp_1 to lane 2 and back and hash with src/hash', () => {
+  const { steps, before } = fixture.clipLane;
+  const masterEnd = fixture.master.steps[fixture.master.steps.length - 1];
+  assert.equal(before.documentHash, masterEnd.documentHash);
+  assert.deepEqual(steps.map((s) => s.event.changedIds), [
+    [{ ref: 'clip:clp_1', change: 'modified' }],
+    [{ ref: 'clip:clp_1', change: 'modified' }],
+  ]);
+  const clp1 = (step) => step.document.clips.find((c) => c.id === 'clp_1');
+  assert.equal(clp1(steps[0]).lane, 2);
+  assert.equal('lane' in clp1(steps[1]), false);
+  let seq = Number(masterEnd.event.seq);
+  for (const step of steps) {
+    seq += 1;
+    assert.equal(step.event.seq, String(seq));
+    assert.equal(hashDocument(step.document), step.documentHash);
+    assert.equal(step.event.documentHash, step.documentHash);
+    assert.deepEqual(step.fetch.result.entities, [{ ref: 'clip:clp_1', entity: clp1(step) }]);
+  }
+  assert.notEqual(steps[0].documentHash, before.documentHash);
+  assert.equal(steps[1].documentHash, before.documentHash);
+  assert.equal(sha256Jcs(clp1(steps[1])), sha256Jcs(masterEnd.document.clips.find((c) => c.id === 'clp_1')));
+});
+
 // m5b-engine-plan-metadata: a plan.changed with the plan metadata and the
 // rejection note, and an agent.changed, right after the base sync. The read model
 // does not model either: it advances lastSeq past them (app/test/unit/

@@ -1196,3 +1196,51 @@ TEST_CASE("A muted clip survives save and reopen, replays to the same hash and r
     CHECK(replayed.history().head().envelope.documentHash == mutedHash);
     CHECK(replayed.history().head().document.clip("clp_old")->muted);
 }
+
+// ---- m6b-clip-lane ------------------------------------------------------------
+
+TEST_CASE("A lane survives save and reopen, replays to the same hash, undoes and rolls back", "[session][lane]") {
+    const auto setClipLane = [](int lane) {
+        return Command::fromJson(
+            siann::json::parse(R"({"op":"clip.set_lane","clipId":"clp_old","lane":)" + std::to_string(lane) + "}"));
+    };
+    TempDir dir;
+    writePreFadeBundle(dir.bundle(), true);
+    siann::hash::Digest laneHash{};
+    std::string planRevision;
+    {
+        Session session = Session::open(dir.bundle());
+        laneHash = session.commit({setClipLane(2)}, "user", "t4").envelope.documentHash;
+        CHECK(siann::hash::formatHash(laneHash) != kPreFadeHash);
+        // Undo restores the recorded hash; a plan sets the lane again.
+        CHECK(siann::hash::formatHash(session.undo("user", "t5").envelope.documentHash) == kPreFadeHash);
+        const auto& planned = session.commit({setClipLane(2)}, "agent", "t6", Cause::plan);
+        planRevision = planned.envelope.id;
+        CHECK(planned.envelope.documentHash == laneHash);
+        session.checkpoint();
+        const std::string checkpoint = siann::io::readFile(dir.bundle() / "session.json");
+        CHECK(checkpoint.find(R"("lane":2)") != std::string::npos);
+        CHECK(checkpoint.find("siann.session_document.v5") != std::string::npos);
+    }
+    {
+        OpenReport report;
+        Session reopened = Session::open(dir.bundle(), &report);
+        CHECK(report.checkpointVerified);
+        CHECK(reopened.history().head().envelope.documentHash == laneHash);
+        CHECK(reopened.history().head().document.clip("clp_old")->lane == 2);
+
+        // Rolling back the plan that set the lane restores the hash before it.
+        const auto& back = reopened.rollback(planRevision, "user", "t7");
+        CHECK(siann::hash::formatHash(back.envelope.documentHash) == kPreFadeHash);
+        CHECK(back.document.clip("clp_old")->lane == 0);
+        // Undo of the rollback returns the lane.
+        CHECK(reopened.undo("user", "t8").envelope.documentHash == laneHash);
+    }
+    // Journal replay, without the checkpoint, gives the same head and hash.
+    fs::remove(dir.bundle() / "session.json");
+    OpenReport report;
+    const Session replayed = Session::open(dir.bundle(), &report);
+    CHECK_FALSE(report.checkpointVerified);
+    CHECK(replayed.history().head().envelope.documentHash == laneHash);
+    CHECK(replayed.history().head().document.clip("clp_old")->lane == 2);
+}

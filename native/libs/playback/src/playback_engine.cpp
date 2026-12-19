@@ -403,7 +403,8 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
 // gain (a parameter of the master gain node however the entity changes), bus
 // gain, pan or mute, send level or enabled (while the solo-silence set stays
 // the same), the locators (the transport's cycle range, never part of a
-// graph) and markers (m5b-engine-markers; never part of a graph). An
+// graph), markers (m5b-engine-markers; never part of a graph) and clips' take
+// lanes (m6b-clip-lane; not sound, so setParameters sets nothing for them). An
 // automation lane (m6a-lanes) is not one of them: its segments live in the
 // graph. A revision of lanes alone swaps the live graph's lane tables without a
 // duck (onlyLaneChanges, m6a-write-passes); with anything else it recompiles.
@@ -436,6 +437,15 @@ bool onlyFaderChanges(const model::Document& before, const model::Document& afte
                 if (!(levelOnly == now)) {
                     return false;
                 }
+            }
+            continue;
+        }
+        if (entry.entity.type == model::EntityType::clip && entry.change == model::DiffEntry::Change::modified) {
+            model::Clip laneOnly = *before.clip(entry.entity.id);
+            const model::Clip& now = *after.clip(entry.entity.id);
+            laneOnly.lane = now.lane;
+            if (!(laneOnly == now)) {
+                return false;
             }
             continue;
         }

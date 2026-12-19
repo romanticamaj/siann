@@ -959,3 +959,44 @@ TEST_CASE("A muted clip whose media is not loaded does not raise media_missing",
     CHECK(left(out, 1'010) != 0.0f);
     CHECK(nonZero(out) == 2);
 }
+
+// ---- m6b-clip-lane: a take lane is not sound ---------------------------------
+
+TEST_CASE("Lanes change no sample of the offline render and overlapping clips still sum", "[engine][lane]") {
+    Fixture f;
+    overlapSession(f);
+    f.exec(R"({"op":"clip.remove","clipId":"clp_b"})");
+    const Document original = f.doc();
+    const std::int64_t end = documentEnd(original);
+    const AudioBuffer before = renderOffline(original, f.library());
+
+    // The two unmuted clips overlap on trk_a (2000..3500): the render is their sum.
+    const auto only = [&](const char* removed) {
+        const Document one = siann::command::prepare(
+            original, cmd(std::string(R"({"op":"clip.remove","clipId":")") + removed + R"("})")).result;
+        return renderOffline(one, f.library(), RenderOptions{0, end, 512});
+    };
+    std::vector<float> sum = only("clp_m").samples;
+    const std::vector<float> second = only("clp_n").samples;
+    REQUIRE(sum.size() == before.samples.size());
+    REQUIRE(second.size() == sum.size());
+    std::size_t both = 0;
+    for (std::size_t i = 0; i < sum.size(); ++i) {
+        both += (sum[i] != 0.0f && second[i] != 0.0f) ? 1 : 0;
+        sum[i] += second[i];
+    }
+    REQUIRE(both > 1'000);
+    CHECK(before.samples == sum);
+
+    // Lanes (0, 0) -> (1, 2) -> (2, 0): every render is bit-identical.
+    const auto setLanes = [&](int n, int m) {
+        f.exec(R"({"op":"clip.set_lane","clipId":"clp_n","lane":)" + std::to_string(n) + "}");
+        f.exec(R"({"op":"clip.set_lane","clipId":"clp_m","lane":)" + std::to_string(m) + "}");
+    };
+    setLanes(1, 2);
+    CHECK(f.doc().documentHash() != original.documentHash());
+    CHECK(documentEnd(f.doc()) == end);
+    CHECK(renderOffline(f.doc(), f.library()).samples == sum);
+    setLanes(2, 0);
+    CHECK(renderOffline(f.doc(), f.library()).samples == sum);
+}
