@@ -224,7 +224,12 @@ jobs:
           else
             echo "$sum  .pluginval/$zip" | shasum -a 256 -c -
           fi
-          unzip -q ".pluginval/$zip" -d .pluginval/bin
+          if [ "$RUNNER_OS" = Windows ]; then
+            # The runner image's Git Bash has no unzip; Windows' own tar reads zips.
+            /c/Windows/System32/tar.exe -xf ".pluginval/$zip" -C .pluginval/bin
+          else
+            unzip -q ".pluginval/$zip" -d .pluginval/bin
+          fi
           chmod +x ".pluginval/bin/$exe"
           echo "SIANN_PLUGINVAL=$(pwd -W 2>/dev/null || pwd)/.pluginval/bin/$exe" >> "$GITHUB_ENV"
       # The level 5 editor tests need the display the ctest step has.
