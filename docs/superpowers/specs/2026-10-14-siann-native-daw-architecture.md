@@ -2406,6 +2406,29 @@ Rules:
   source; the left piece of a split keeps its own flag. Owned by this feature
   (`app/src/renderer/timeline/edit-commands.ts`, unit test `edit-commands`);
   drawing a muted clip and the mute tool are m6a-ui-tools'.
+- M6b take lanes (m6b-clip-lane; decided by Fable, delegated by the maintainer,
+  2026-12-20): a clip may carry `lane`, an integer from 0 to 255 written as a JSON
+  number and omitted while 0, so a clip on lane 0 keeps its JSON and hash. When the
+  entity is read, `lane: 0`, a number outside 1 to 255, a fraction or a value that
+  is not a number is `invalid_field` (one encoding per state, as `muted: false`).
+  The schema stays `siann.entity.clip.v1` and take lanes add no document format (the
+  version rule below): any document version may carry the field. `clip.place` takes
+  an optional `lane` (0 to 255; absent or 0 is lane 0). Command `clip.set_lane
+  {clipId, lane}`: a missing `lane`, one that is not an integer from 0 to 255, or an
+  extra field is `invalid_params`, an unknown clip `not_found`; it declares exactly
+  `{clip:<id>}` and is one undoable revision, and lane 0 gives the clip its earlier
+  hash back. Setting the lane the clip already has is a revision whose document is
+  unchanged, as for `clip.set_mute`. Every other clip command keeps the lane,
+  `clip.move` to another track included: a lane is a number on the clip, not an
+  entity of the track, so no command creates or removes one, lanes may be sparse and
+  clips on one lane may overlap. A lane changes no sound ("siann-graph and
+  siann-engine", take lanes): overlapping clips are summed whatever their lanes, and
+  the take that is heard is the unmuted clip. The app's compositions that copy or
+  cut a clip (split, duplicate, the Alt-drag copy, paste and repeat, and the range
+  operations) pass the source's lane on `clip.place` when it is not 0, so the right
+  piece of a split and every copy stay on the source's lane. Owned by this feature
+  (`app/src/renderer/timeline/edit-commands.ts` and `range-commands.ts`, unit tests
+  `edit-commands` and `range-commands`); drawing lanes is a UI feature's.
 - M5b `master` (m5b-engine-master, UI redesign E-11; singleton entity; decided by
   the main session under the maintainer's delegation (Fable rule), 2026-11-15):
   `{schema: "siann.entity.master.v1", id: "master", gainMilliDb}`, ref
@@ -2478,7 +2501,7 @@ Rules:
   m5b-engine-buses-sends landed first with v3, so m5b-engine-markers takes v4, and
   neither claims a number without checking origin/main. An optional field of an
   existing entity type that is omitted at its default (the clip fades, a track's
-  notes, a clip's `muted`) does not raise the version: every earlier document
+  notes, a clip's `muted` or `lane`) does not raise the version: every earlier document
   reads as before, and any version may carry the field.
 - M5b `marker` (m5b-engine-markers, UI redesign E-8 / UR-9): a marker is a
   document entity of its own, `{schema: "siann.entity.marker.v1", id, number,
@@ -2663,6 +2686,9 @@ Rules:
   (m6a-write-passes) declares the same single ref, the lane it writes or
   creates; its payload, effect and codes are in "siann-model" (M6a
   `automation.write_pass`).
+- Take lanes (m6b-clip-lane): `clip.set_lane {clipId, lane}` is one revision
+  declaring exactly `{clip:<id>}`, and `clip.place` takes an optional `lane`; the
+  rules and codes are in "siann-model" (M6b take lanes).
 
 Jobs v0 (m3-mcp). The first job is the offline render behind the protocol's
 `render.start` and the MCP `render` tool:
@@ -3170,10 +3196,17 @@ raises no `media_missing`. `FlatClip.muted` carries the flag from `flattenClips`
 `documentEnd` still counts muted clips, so the default render length does not
 change on mute and muted and unmuted renders have the same frame count. The
 stream key therefore changes on mute and unmute: the track's stream is rebuilt
-and the edit goes through the normal duck-and-swap recompile (a clip change is
-never a fader-only change), with no transport stop. Nothing changes in
+and the edit goes through the normal duck-and-swap recompile (a clip change other
+than its lane is never a fader-only change), with no transport stop. Nothing changes in
 `ClipPlayerNode`, `DiskStream` or the audio thread: a muted clip is absent from
 them, so the realtime and offline renders null as before.
+
+Take lanes (m6b-clip-lane): a clip's lane is not sound. It is not in `FlatClip`, so
+neither the clip player nor the track's stream key sees it, and the order in which
+overlapping clips are summed does not depend on it. During playback a revision
+whose only clip changes are lanes compiles no graph and sets no parameter
+(`onlyFaderChanges` treats it like a notes edit): no duck, and the output is
+bit-identical to the offline render before and after it.
 
 ### siann-dsp (pure C++)
 
@@ -4557,6 +4590,18 @@ the maintainer; m6a-write-passes; the wire details are in
     `automation.write_pass` command is in `commands`. Neither method is an MCP
     tool (`kNotMcp`): arming is session state of the person at the console,
     like a gesture.
+
+Protocol v0, take lanes (decided 2026-12-20 by Fable, delegated by the maintainer;
+m6b-clip-lane; the wire details are in `docs/schemas/protocol-engine-v0.md`):
+
+38. A take lane is document data and needs no method of its own: `clip.set_lane`,
+    and `clip.place` with a `lane`, go through `command.execute`, a plan step or MCP
+    `execute`, so no MCP tool is added (as item 36). `engine.capabilities` adds
+    `features.clipLanes: true` and lists `clip.set_lane` in `commands`;
+    `command.list` lists it. `session.sync`, `session.fetch` and `plan.preview` show
+    the clip with `lane` absent while it is 0 and as a number from 1 to 255
+    otherwise. A `lane` that is not an integer from 0 to 255 answers
+    `invalid_params` with the step index, an unknown clip `not_found`.
 
 ## Plugin editor windows
 

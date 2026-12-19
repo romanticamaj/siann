@@ -74,6 +74,16 @@ A clip's mute is document data, set with the command `clip.set_mute {clipId, mut
 
 The clip entity (`siann.entity.clip.v1`) carries `muted` only as `true`; a clip that is not muted omits it, so it hashes as before, and a stored `muted: false` or non-boolean is refused when the document is read (`invalid_field`). Clip mute adds no document format: any version may carry it, and the engine writes the current one (`siann.session_document.v5` since m6a-lanes). A muted clip is silent in realtime playback and in an offline render, and the two null; it still counts for the render's default length. A mute edit during playback rebuilds the track's stream through the duck-and-swap recompile, without stopping the transport (architecture spec, "siann-graph and siann-engine"). `engine.capabilities` lists `clip.set_mute` in `commands` and reports `features.clipMute: true`; `command.list` lists it.
 
+### Take lanes (m6b-clip-lane, Protocol v0 item 38)
+
+A clip's take lane is document data, an integer from 0 to 255, set with `clip.set_lane {clipId, lane}` or given to `clip.place` as an optional `lane` (absent is 0) through `command.execute`, a plan or MCP `execute`; there is no method and no MCP tool of its own. A `lane` that is missing from `clip.set_lane` or is not an integer from 0 to 255, or an extra field, is `invalid_params`, an unknown clip `not_found`. `clip.set_lane` declares exactly `{clip:<id>}` and is one revision, journaled and undoable; setting the lane the clip already has is a revision that changes nothing. The other clip commands keep the lane.
+
+```json
+{"method": "command.execute", "params": {"commands": [{"op": "clip.set_lane", "clipId": "clp_1", "lane": 2}]}}
+```
+
+The clip entity (`siann.entity.clip.v1`) carries `lane` as a number only while it is not 0, so a clip on lane 0 hashes as before, and a stored `lane` of 0, outside 1 to 255 or not an integer is refused when the document is read (`invalid_field`). Take lanes add no document format: any version may carry the field. A lane changes no sound: overlapping clips are summed whatever their lanes, the take that is heard is the unmuted one, and a lane edit during playback does not recompile the graph (architecture spec, "siann-graph and siann-engine"). `engine.capabilities` lists `clip.set_lane` in `commands` and reports `features.clipLanes: true`; `command.list` lists it.
+
 ### Track notes (m5b-engine-track-notes, UI redesign UR-17)
 
 A track's notes are document data, set with the command `track.set_notes {trackId, notes}` through `command.execute`, a plan or MCP `execute`; there is no method, no feature flag and no MCP tool of its own. `notes` is plain text of at most 16,384 UTF-8 bytes, stored byte for byte (tab, LF and CR kept, nothing normalised); another control character or a bidi formatting character (the display-unsafe set of plan metadata) is refused; `""` removes the field. A notes edit during playback does not recompile the graph. The command declares exactly `{track:<id>}` and is one revision, journaled and undoable (undo of the first set removes the field); `session.changed` lists `track:<id>` as `modified`, and `plan.preview` shows the track without `notes` before and with it after (or the reverse for `""`).

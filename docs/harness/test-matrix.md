@@ -940,11 +940,41 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 `precision-docs` (the table in `protocol-plugins-v0.md` against
 `native/libs/host_api/include/siann/host/precision.hpp`).
 
-### M6b, M6c, M7 (not started), with the counts of M5b and M6a
+### M6b (in progress)
+
+| Feature | N | R | U | B | Platforms | Gaps |
+|---|---|---|---|---|---|---|
+| m6b-clip-lane (`Clip.lane`, `clip.set_lane`) | Y (`[lane]` in `document_test`, `commands_test`, `history_test`, `plan_hash_test`, `offline_test`, `playback_test`, `live_recompile_test`, `session_test`, `plan_methods_test`, `mcp_adapter_test`; `cli_test` catalog) | Y (`live_recompile_test`: no recompile, no underrun) | Y (`read-model`, `capabilities`, `edit-commands`, `range-commands` lane) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the command goes through `execute` and plans; 3: no UI, tour states changed: none) |
+
+Per acceptance item (`m6b-clip-lane`): 1 `document_test` "The lane fixture
+round-trips with the Node bridge's hashes"
+(`fixtures/model/session-document-v5-clip-lane.json`, Node `fixture-parity`), "A
+clip on lane 0 writes no lane and keeps its literal hash", "A stored lane of 0,
+out of range or not an integer is rejected when the clip is read", "A v1 to v5
+document may carry a lane; take lanes add no format". 2 `commands_test` "clip.set_lane
+sets the lane and declares exactly clip:<id>", "clip.place takes an optional
+lane", "clip.set_lane and clip.place refuse a lane that is not an integer from 0
+to 255", "Every other clip command keeps the lane" and the catalog (`cli_test`);
+`history_test` "clip.set_lane is one revision; undo, redo and rollback restore
+the hashes"; `plan_hash_test` and Node `plan-hash` over `clip_set_lane_step`;
+`plan_methods_test` "plan.preview of a clip.set_lane step ...", "command.execute
+of a bad lane ...". 3 (the offline half is in siann-engine, where the offline
+renderer's tests live) `offline_test` "Lanes change no sample of the offline
+render and overlapping clips still sum"; `live_recompile_test` "A lane edit during
+playback does not recompile and changes no sample"; `playback_test` "A session
+with lanes plays bit-identically to the same session without". 4 `session_test`
+"A lane survives save and reopen, replays to the same hash, undoes and rolls
+back". 5 `plan_methods_test` "engine.capabilities lists clip.set_lane and
+features.clipLanes; command.list lists it", "session.fetch carries a clip's lane";
+`mcp_adapter_test` "execute carries clip.set_lane and list_commands names it";
+`protocol_parity_test` and Node `protocol-parity`; Node `read-model-fixtures` and
+app unit `read-model` (the lane steps); app unit `capabilities`.
+
+### The rest of M6b, M6c, M7 (not started), with the counts of M5b and M6a
 
 No code, so no tests. What matters now is whether each acceptance item says how
 it will be tested. Share of acceptance items that name a test (unit, e2e,
-ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3. Weakest in M5b:
+ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features (`m6b-clip-lane`, 5/5, is in the table above) whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3. Weakest in M5b:
 none is at 0/4 any more (`m5b-engine-buses-sends`, `m5b-engine-punch-count-in` and `m5b-ui-edit-more`, 10/10 since its plan, and `m5b-engine-markers`, 4/4, moved to the table above).
 
 Added on 2026-11-15, with the maintainer's decision that no part of the mockup
