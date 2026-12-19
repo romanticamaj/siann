@@ -27,7 +27,8 @@ import { bandRect, type LocatorRange } from '../../src/renderer/timeline/locator
 import type { ClipEntity, LocatorsEntity } from '../../src/renderer/model/document';
 import { CLIP_DIMMED_ALPHA } from '../../src/renderer/timeline/dimming';
 import { clearFrames, fakeSurface, type Call, flushFrames, installSurfaceGlobals, setDevicePixelRatio } from './support/surface';
-import { clip, marker, media, sampleSnapshot, snapshotOf, track, withMarkers } from './support/timeline';
+import { settle, until } from './support/fakes';
+import { clip, lane, marker, media, sampleSnapshot, snapshotOf, track, withLanes, withMarkers } from './support/timeline';
 import { markerColourVar } from '../../src/renderer/timeline/markers';
 
 installSurfaceGlobals();
@@ -1866,4 +1867,114 @@ test("a plan's marker steps: a ghost flag and a ghost range numbered by step, a 
     off.canvas.destroy();
     r.canvas.destroy();
   });
+});
+
+// ---- m6a-ui-automation (UI redesign 3.2, "Automation lanes"): the open
+// rows on the canvas, and what a gesture on one sends and selects.
+
+function laneRig(snapshot: Snapshot, allows: (op: string) => boolean = () => true, open: readonly string[] = ['trk_a']) {
+  clearFrames();
+  const surface = fakeSurface(800, 400);
+  const m = modelOf(snapshot);
+  const sent: unknown[][] = [];
+  const canvas = new TimelineCanvas({
+    content: surface.content,
+    overlay: surface.overlay,
+    container: surface.container,
+    model: m.model,
+    peaks,
+    execute: async (commands) => void sent.push(commands as unknown[]),
+    framesPerPixel: 100,
+    allows,
+    automationLanes: { open: () => open, subscribe: () => () => undefined },
+  });
+  canvas.setSnap({ on: false, grid: 'bar' });
+  flushFrames();
+  const hooks = canvas.testHooks();
+  const row = (param: string) => {
+    const at = hooks.laneRows().find((r) => r.key === `track:trk_a/${param}`)!;
+    return { ...at, mid: at.y + at.height / 2 };
+  };
+  const drag = (from: [number, number], to: [number, number], keys: Record<string, boolean> = {}) => {
+    surface.fire('pointerdown', { clientX: from[0], clientY: from[1], ...keys });
+    surface.fire('pointermove', { clientX: to[0], clientY: to[1], ...keys });
+    surface.fire('pointerup', { clientX: to[0], clientY: to[1], ...keys });
+    flushFrames();
+  };
+  return { surface, m, canvas, hooks, sent, row, drag };
+}
+
+const PAN_LANE = () => withLanes(sampleSnapshot(), [lane('lane_1', 'track:trk_a', 'pan', [['10000', 0], ['20000', 0], ['30000', 0]])]);
+
+test('Draw on a row without a lane sends one automation.add_lane with the derived id; nothing is sent outside a row or while the guard holds', async () => {
+  const r = laneRig(sampleSnapshot());
+  r.canvas.setTool('draw');
+  const { mid } = r.row('pan');
+  r.drag([50, mid], [50, mid]);
+  await until(() => r.sent.length === 1, 'the command');
+  const [command] = r.sent[0] as Array<{ op: string; laneId: string; points: unknown; read: boolean }>;
+  assert.equal(command!.op, 'automation.add_lane');
+  assert.match(command!.laneId, /^lane_[0-9a-f]{16}$/);
+  assert.deepEqual(command!.points, [{ position: '5000', value: 0 }]);
+  const clip = r.hooks.clips()[0]!;
+  r.drag([clip.x + 20, clip.y + 30], [clip.x + 120, clip.y + 30]);
+  await settle();
+  assert.equal(r.sent.length, 1, 'a clip is not the Draw tool\'s');
+  assert.deepEqual(r.hooks.selectedClips(), []);
+  r.canvas.destroy();
+  const held = laneRig(PAN_LANE(), () => false);
+  held.canvas.setTool('draw');
+  held.drag([150, held.row('pan').mid], [150, held.row('pan').mid - 10]);
+  await settle();
+  assert.deepEqual(held.sent, []);
+  held.canvas.destroy();
+});
+
+test('Object Selection on a row: click and Ctrl-click select points, a drag moves them, a segment moves its ends, Delete takes points before clips', async () => {
+  const r = laneRig(PAN_LANE());
+  const { mid, height } = r.row('pan');
+  const quarter = (height - 8) / 4;
+  r.canvas.selectAll();
+  assert.ok(r.hooks.selectedClips().length > 0);
+  r.drag([100, mid], [100, mid]);
+  assert.deepEqual(r.hooks.selectedPoints(), ['10000']);
+  assert.deepEqual(r.hooks.selectedClips(), [], 'points and clips are never selected together');
+  r.drag([200, mid], [200, mid], { ctrlKey: true });
+  assert.deepEqual(r.hooks.selectedPoints(), ['10000', '20000']);
+  r.drag([100, mid], [105, mid - quarter]);
+  await settle();
+  const points = (list: ReadonlyArray<readonly [string, number]>) => [{ op: 'automation.set_points', laneId: 'lane_1', points: list.map(([position, value]) => ({ position, value })) }];
+  assert.deepEqual(r.sent, [points([['10500', 5000], ['20500', 5000], ['30000', 0]])]);
+  // The refused or pending edit leaves the document as it was here; a segment's drag keeps the frames.
+  r.drag([250, mid], [290, mid + quarter]);
+  await settle();
+  assert.deepEqual(r.sent[1], points([['10000', 0], ['20000', -5000], ['30000', -5000]]));
+  assert.deepEqual(r.hooks.selectedPoints(), []);
+  r.drag([300, mid], [300, mid]);
+  await r.canvas.deleteSelected();
+  assert.deepEqual(r.sent[2], points([['10000', 0], ['20000', 0]]));
+  // Empty space of a row is empty space: a click clears the points.
+  r.drag([300, mid], [300, mid]);
+  r.drag([500, mid - quarter], [500, mid - quarter]);
+  assert.deepEqual(r.hooks.selectedPoints(), []);
+  assert.equal(r.sent.length, 3);
+  r.canvas.destroy();
+});
+
+test('a lane that does not read is drawn at 45 %, and the selection follows the points the lane still has', () => {
+  const r = laneRig(PAN_LANE());
+  const { mid } = r.row('pan');
+  r.drag([100, mid], [100, mid]);
+  r.drag([300, mid], [300, mid], { ctrlKey: true });
+  const curves = () => r.surface.contentCalls.calls.filter((c) => c.kind === 'stroke' && c.lineWidth === 1.5).map((c) => c.alpha);
+  assert.deepEqual(curves().slice(-1), [1]);
+  r.surface.contentCalls.clear();
+  r.m.set(withLanes(sampleSnapshot(), [lane('lane_1', 'track:trk_a', 'pan', [['30000', 0]], false)]));
+  flushFrames();
+  assert.deepEqual(curves(), [0.45]);
+  assert.deepEqual(r.hooks.selectedPoints(), ['30000']);
+  assert.deepEqual(r.hooks.laneRows().map((row) => [row.key, row.lane, row.points.length]), [['track:trk_a/gain', null, 0], ['track:trk_a/pan', 'lane_1', 1]]);
+  r.m.set(sampleSnapshot());
+  assert.deepEqual(r.hooks.selectedPoints(), []);
+  r.canvas.destroy();
 });

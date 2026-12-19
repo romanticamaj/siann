@@ -516,6 +516,19 @@ export function Timeline({
           });
         },
       },
+      // m6a-ui-automation: the open lanes of this session, while the engine lists them.
+      automationLanes: {
+        open: () => (sessionId !== null && automationGates(canRef.current).lanes ? layout.getSnapshot().layout.automationLanes[sessionId] : undefined) ?? NO_IDS,
+        subscribe: (listener) => {
+          const lanes = () => layout.getSnapshot().layout.automationLanes;
+          let last = lanes();
+          return layout.subscribe(() => {
+            if (lanes() === last) return;
+            last = lanes();
+            listener();
+          });
+        },
+      },
       tooltip: tooltipRef.current,
       platform,
       locate: (frame) => (canRef.current.has('transport.locate') ? client.request('transport.locate', { frames: frame.toString() }) : undefined),
@@ -574,12 +587,13 @@ export function Timeline({
     timeline?.setSnap(snap);
   }, [timeline, snap]);
 
-  // The band and the marker track follow the capabilities; P and Alt+P take this canvas's selection.
+  // The band, the marker track and the automation lanes follow the capabilities; P and Alt+P take this canvas's selection.
   const bandGate = loopClickGates(can).locators;
   const markerGate = markersEnabled(can);
+  const lanesGate = automationGates(can).lanes;
   useEffect(() => {
     timeline?.invalidate();
-  }, [timeline, bandGate, markerGate]);
+  }, [timeline, bandGate, markerGate, lanesGate]);
   // The marker keys (m5b-ui-markers; window commands, as the locator keys):
   // Insert adds a position marker at the cursor (held while a proposal is
   // heard, the edit guard), Shift+3..9 and Num 3..9 go to position markers 3

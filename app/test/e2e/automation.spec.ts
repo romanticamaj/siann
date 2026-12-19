@@ -37,7 +37,8 @@ interface LaneJson {
   readonly id: string;
   readonly target: { ref: string; param: string };
   readonly points: Array<{ position: string; value: number }>;
-  readonly read: boolean;
+  // Omitted while true.
+  readonly read?: false;
 }
 
 interface RowHook {
@@ -98,8 +99,8 @@ async function hook<T>(name: string, arg?: string): Promise<T> {
 
 const row = async (param: string): Promise<RowHook> => {
   const key = `${REF}/${param}`;
-  await expect.poll(async () => (await hook<RowHook[]>('lanes')).some((r) => r.key === key)).toBe(true);
-  return (await hook<RowHook[]>('lanes')).find((r) => r.key === key)!;
+  await expect.poll(async () => (await hook<RowHook[]>('laneRows')).some((r) => r.key === key)).toBe(true);
+  return (await hook<RowHook[]>('laneRows')).find((r) => r.key === key)!;
 };
 
 async function at(x: number, y: number): Promise<[number, number]> {
@@ -278,7 +279,7 @@ test('(4) a lane: the arrow opens it, key 8 adds and drags a point, Object Selec
   const mid = gain.y + gain.height / 2;
   await undoable('a point on an empty row', () => press(200, mid), async () => {
     const made = (await laneOf('gain'))!;
-    expect(made.read).toBe(true);
+    expect(made.read, 'it reads').toBeUndefined();
     expect(made.points).toHaveLength(1);
     expect(made.id).toMatch(/^lane_[0-9a-f]{16}$/);
   });
@@ -363,7 +364,8 @@ test('(5) a Touch pass is one revision whose lane shows in the row; under Latch 
   await page.getByTestId('transport-play').click();
   await pressed('transport-play', true);
   await pull(40);
-  await page.waitForFunction(() => (window as unknown as { __siannGestures: { settled: boolean } }).__siannGestures.settled);
+  // gesture.end is answered: from here the value is the pass's, not the gesture's.
+  await page.waitForFunction(() => !(window as unknown as { __siannGestures: { active: boolean } }).__siannGestures.active);
   expect(Number(await page.getByTestId(`fader-${TRK}`).getAttribute('aria-valuenow')), 'the pass\'s value').toBeLessThan(0);
   expect(ends(), 'the pass is still open').toHaveLength(1);
   await page.getByTestId('transport-stop').click();
@@ -379,11 +381,11 @@ test('(6) a bus\'s pan is one gesture and one revision', async () => {
     await page.mouse.move(knob.x, knob.y);
     await page.mouse.down();
     await page.mouse.move(knob.x - 30, knob.y, { steps: 5 });
-    await expect.poll(() => engine!.ofType('gesture.began').length).toBeGreaterThan(0);
+    // The engine holds the target while the knob is dragged.
+    await page.waitForFunction(() => (window as unknown as { __siannGestures: { settled: boolean } }).__siannGestures.settled);
+    expect(await engine!.refused('gesture.begin', { target: { ref: `bus:${BUS}`, param: 'pan' } })).toBe('gesture_held');
     await page.mouse.up();
   });
-  const began = engine!.ofType('gesture.began') as unknown as Array<{ target: { ref: string; param: string } }>;
-  expect(began.map((e) => e.target)).toEqual([{ ref: `bus:${BUS}`, param: 'pan' }]);
 });
 
 test('(7) without the lanes no control is in the DOM and the neighbours keep their boxes; without the write passes W alone is gone', async () => {
@@ -432,7 +434,7 @@ test('(7) without the lanes no control is in the DOM and the neighbours keep the
   await expect(page.locator(R)).toHaveCount(0);
   await expect(page.locator(W)).toHaveCount(0);
   await expect(page.locator('[data-part="inspector-automation"], [data-part="tool-8"], [data-testid^="track-lanes-"], [data-testid^="lane-head-"]')).toHaveCount(0);
-  expect(await hook<unknown[]>('lanes')).toEqual([]);
+  expect(await hook<unknown[]>('laneRows')).toEqual([]);
   const now = await boxes();
   for (const [id, box] of Object.entries(full)) {
     // Play's box may move within the tool box's difference, as tools.spec.ts allows tool 7's.

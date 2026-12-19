@@ -9,6 +9,7 @@
 // infinity; before the first and after the last point the value holds.
 // Positions end at 2^42, so they are exact as numbers here. Pure.
 
+import { formatDb, formatPan } from '../format';
 import { MINUS_INFINITY_MILLI_DB, milliDbToPosition, positionToMilliDb } from '../mixer/taper';
 import { laneOn, targetKey, type AutomationTarget } from '../model/automation';
 import type { AutomationLaneEntity, BusEntity, PluginSlotEntity, SendEntity, TrackEntity } from '../model/document';
@@ -119,6 +120,12 @@ export function clampValue(kind: LaneKind, value: number): number {
   if (isGain(kind)) return value < GAIN_MIN_MILLI_DB ? MINUS_INFINITY_MILLI_DB : Math.round(Math.min(GAIN_MAX_MILLI_DB, value));
   const [low, high] = kind === 'pan' ? [-PAN_MAX, PAN_MAX] : [0, SLOT_MAX];
   return Math.round(Math.min(high, Math.max(low, value)));
+}
+
+// A value as a drag's tooltip shows it, the same in every locale.
+export function laneValueText(kind: LaneKind, value: number): string {
+  if (isGain(kind)) return formatDb(value);
+  return kind === 'pan' ? formatPan(value) : `${(value / 10_000).toFixed(1)} %`;
 }
 
 const travel = (row: RowBox): number => row.height - 2 * LANE_INSET;
