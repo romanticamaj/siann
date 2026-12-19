@@ -25,7 +25,7 @@ The maintainer asked to stop at a checkpoint. State:
   - the capability fixtures
 
   The build agent had not reported, so whether every acceptance item is met is unknown.
-- **`m6a-ui-automation`:** not started. It depends on write passes.
+- **`m6a-ui-automation`:** built on the branch `ms/M6a/m6a-ui-automation`, after write passes merged (#192); its row is in `docs/harness/test-matrix.md`.
 
 ### How to resume
 
