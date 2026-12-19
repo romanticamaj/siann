@@ -14,6 +14,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "siann/protocol/record_port.hpp"
@@ -109,6 +110,9 @@ public:
         refuseIfAsked();
         return protocol::DeviceInfo{id, 44'100, 128, 128, 64};
     }
+    // m5c-engine-device-info: one change per set flag, as the engine host gives it.
+    bool takeDevicesChanged() override { return std::exchange(devicesChanged, false); }
+    bool watchesDeviceList() const override { return watchesList; }
     // m5b-engine-load-loudness: never no_device (the meter is the engine's).
     void resetLoudness() override {
         ++calls;
@@ -117,6 +121,8 @@ public:
 
     int calls = 0;
     int loudnessResets = 0;
+    bool devicesChanged = false;
+    bool watchesList = false;
     mutable int deviceListings = 0;
     std::vector<std::string> selected;
     std::vector<protocol::DeviceDescription> listed;
@@ -354,8 +360,10 @@ TEST_CASE("engine.devices lists the port's devices with the five fields", "[prot
     const auto& devices = at(result, "devices").asArray();
     REQUIRE(devices.size() == 2);
     for (const Value& device : devices) {
-        CHECK(keysOf(device) == std::set<std::string>{"id", "type", "name", "isDefault", "current", "inputChannels",
-                                                      "outputChannels"});
+        // What a client of item 22 reads; item 39's fields have their own test.
+        for (const char* key : {"id", "type", "name", "isDefault", "current", "inputChannels", "outputChannels"}) {
+            CHECK(keysOf(device).count(key) == 1);
+        }
         CHECK(at(device, "isDefault").kind() == Value::Kind::boolean);
         CHECK(at(device, "current").kind() == Value::Kind::boolean);
     }
@@ -370,6 +378,96 @@ TEST_CASE("engine.devices lists the port's devices with the five fields", "[prot
     CHECK(at(devices[1], "isDefault").asBool());
     CHECK_FALSE(at(devices[1], "current").asBool());
     CHECK(port.deviceListings == 1);
+}
+
+TEST_CASE("engine.devices carries the default input and the open device's details", "[protocol][transport][devices][device_info]") {
+    FakePort port;
+    protocol::DeviceDescription running{"test/out", "test", "out", true, true};
+    running.sampleRates = std::vector<std::int64_t>{44'100, 192'000};
+    running.bufferSizes = std::vector<int>{32, 256};
+    running.outputChannelNames = std::vector<std::string>{"Main L", "Main R"};
+    running.hasControlPanel = true;
+    protocol::DeviceDescription mic{"test/mic", "test", "mic", false, false};
+    mic.outputChannels = 0;
+    mic.isDefaultInput = true;
+    mic.inputChannelNames = std::vector<std::string>{"Mic 1"};
+    port.listed = {running, mic, {"test/other", "test", "other", false, false}};
+    Fixture f(withPort(port));
+
+    const Value result = f.ok(f.authed(), "engine.devices");
+    const auto& devices = at(result, "devices").asArray();
+    REQUIRE(devices.size() == 3);
+    for (const Value& device : devices) {
+        CHECK(keysOf(device) == std::set<std::string>{"id", "type", "name", "isDefault", "current", "inputChannels",
+                                                      "outputChannels", "isDefaultInput", "sampleRates", "bufferSizes",
+                                                      "inputChannelNames", "outputChannelNames", "hasControlPanel"});
+    }
+    CHECK_FALSE(at(devices[0], "isDefaultInput").asBool());
+    CHECK(canonical(at(devices[0], "sampleRates")) == "[44100,192000]");
+    CHECK(canonical(at(devices[0], "bufferSizes")) == "[32,256]");
+    CHECK(canonical(at(devices[0], "outputChannelNames")) == R"(["Main L","Main R"])");
+    CHECK(at(devices[0], "inputChannelNames").isNull());
+    CHECK(at(devices[0], "hasControlPanel").asBool());
+    CHECK(at(devices[1], "isDefaultInput").asBool());
+    CHECK_FALSE(at(devices[1], "isDefault").asBool());
+    CHECK(canonical(at(devices[1], "inputChannelNames")) == R"(["Mic 1"])");
+    for (const char* key : {"sampleRates", "bufferSizes", "outputChannelNames", "hasControlPanel"}) {
+        INFO(key);
+        CHECK(at(devices[1], key).isNull());
+        CHECK(at(devices[2], key).isNull());
+    }
+    CHECK(at(devices[2], "inputChannelNames").isNull());
+    CHECK_FALSE(at(devices[2], "isDefaultInput").asBool());
+}
+
+TEST_CASE("a device list change is one engine.devices_changed to every subscribed connection",
+          "[protocol][transport][devices][device_info]") {
+    FakePort port;
+    Fixture f(withPort(port));
+    const ConnectionId subscribed = f.authed(true);
+    const ConnectionId second = f.authed(true);
+    const ConnectionId silent = f.authed(false);
+    const auto stranger = f.transport.connect();  // never authenticates
+    REQUIRE(stranger.connection.has_value());
+    const auto changes = [&f](ConnectionId connection) {
+        const std::vector<Value> events = f.events(connection);
+        return std::count_if(events.begin(), events.end(),
+                             [](const Value& event) { return at(event, "type").asString() == "engine.devices_changed"; });
+    };
+
+    f.server.pump();
+    CHECK(changes(subscribed) == 0);
+
+    port.devicesChanged = true;
+    f.server.pump();
+    CHECK(changes(subscribed) == 1);
+    CHECK(changes(second) == 1);
+    CHECK(f.events(silent).empty());
+    CHECK(f.transport.sent(*stranger.connection).empty());
+    f.server.pump();
+    CHECK(changes(subscribed) == 1);
+    CHECK(port.deviceListings == 0);  // the client lists again, not the server
+
+    // Nothing beyond the envelope.
+    const Value event = f.events(subscribed).back();
+    CHECK(keysOf(event) ==
+          std::set<std::string>{"schema", "seq", "type", "sessionId", "revision"});
+}
+
+TEST_CASE("engine.capabilities says whether devices have details and the list is watched",
+          "[protocol][transport][devices][device_info]") {
+    const auto features = [](Fixture& f) { return at(f.ok(f.authed(), "engine.capabilities"), "features"); };
+    {
+        Fixture f;
+        CHECK_FALSE(at(features(f), "deviceInfo").asBool());
+        CHECK_FALSE(at(features(f), "deviceListEvents").asBool());
+    }
+    FakePort port;
+    Fixture f(withPort(port));
+    CHECK(at(features(f), "deviceInfo").asBool());
+    CHECK_FALSE(at(features(f), "deviceListEvents").asBool());
+    port.watchesList = true;
+    CHECK(at(features(f), "deviceListEvents").asBool());
 }
 
 TEST_CASE("engine.select_device returns the device object engine.status carries", "[protocol][transport][devices]") {

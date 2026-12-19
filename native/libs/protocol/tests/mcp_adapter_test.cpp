@@ -639,6 +639,8 @@ TEST_CASE("the transport and device tools reach their methods with the same para
     REQUIRE(devices.size() == 1);
     CHECK(at(devices[0], "id").asString() == "fake");
     CHECK(at(devices[0], "current").asBool());
+    CHECK_FALSE(at(devices[0], "isDefaultInput").asBool());  // the details pass through (m5c-engine-device-info)
+    CHECK(at(devices[0], "sampleRates").isNull());
     CHECK(at(mcp.ok("select_device", Value(Object{{"id", Value("fake")}})), "id").asString() == "fake");
     CHECK(port.calls == std::vector<std::string>{"play", "locate", "stop", "select"});
     CHECK(port.selected == std::vector<std::string>{"fake"});

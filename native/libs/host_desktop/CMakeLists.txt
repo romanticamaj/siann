@@ -52,6 +52,7 @@ if(SIANN_BUILD_TESTS)
   add_subdirectory(test_plugin)
 
   add_executable(siann_host_desktop_tests
+    tests/juce_device_info_test.cpp
     tests/juce_device_test.cpp
     tests/juce_plugin_host_test.cpp
   )
@@ -63,6 +64,11 @@ if(SIANN_BUILD_TESTS)
   target_link_libraries(siann_host_desktop_tests PRIVATE siann::host_desktop siann::host_clap siann::realtime
                         siann_rt_alloc_guard Catch2::Catch2WithMain)
   siann_apply_compile_options(siann_host_desktop_tests)
+  # juce_device_info_test.cpp derives from JUCE's device classes: JUCE's headers with
+  # exactly the library's definitions, and the modules compiled once, in the library.
+  set_source_files_properties(tests/juce_device_info_test.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/src;$<TARGET_PROPERTY:siann_host_desktop,INCLUDE_DIRECTORIES>"
+    COMPILE_DEFINITIONS "$<TARGET_PROPERTY:siann_host_desktop,COMPILE_DEFINITIONS>")
   # The plugin is hosted from its build location, so these tests never skip.
   add_dependencies(siann_host_desktop_tests siann_test_plugin_VST3 siann_test_plugin_CLAP)
   target_compile_definitions(siann_host_desktop_tests PRIVATE
