@@ -931,7 +931,13 @@ records who that is:
     `AUInstanceParameter::setValue` (which takes `lock` and calls
     `AUParameterSet`, and stays on the main thread). ADR-0018 is unchanged: these
     are SIANN's calls, and its code still names no lock (`SiannNoLocks.cmake`
-    covers the AU file too).
+    covers the AU file too). What the AU does inside `AudioUnitSetParameter` is
+    the plugin's own code, outside SIANN's guarantee like its render. An AU built
+    with JUCE allocates there once per instance and calling thread, at the first
+    changed value: its wrapper's `inParameterChangedCallback` is a
+    `juce::ThreadLocalValue` (`juce_audio_plugin_client_AU_1.mm`,
+    `SetParameter`). The hosting test counts allocations per block and allows
+    that one, in the first delivering block only.
   No hosted plugin is in a driver graph in M0: no graph node wraps a
   `PluginInstance` (`siann-engine` runs a device since m4-engine-device, with no
   plugin in its graph until the M4 plugin node). The only callers of

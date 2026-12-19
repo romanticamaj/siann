@@ -313,8 +313,10 @@ inline void checkBuiltTestPlugin(const Pump& pump, host::PluginHost& host, const
 // the block's first sample: block-accurate. Measured on siann_test_plugin's
 // "gain" (0 to 1) with a DC input past the delay line's warm-up; the test plugin
 // applies "gain" to its delayed output, so the output sample shows the gain of
-// its own block.
-inline void checkBlockAccurateParameters(host::PluginInstance& instance) {
+// its own block. Allocations are counted per block: none anywhere, except that
+// the first block delivering a value may hold `firstDeliveryAllocations` of the
+// plugin's own (see the AU test).
+inline void checkBlockAccurateParameters(host::PluginInstance& instance, std::uint64_t firstDeliveryAllocations = 0) {
     CHECK_FALSE(instance.capabilities().sampleAccurateParameters);
     const int gainIndex = parameterIndex(instance, "gain");
     const auto gain = static_cast<std::uint32_t>(gainIndex);
@@ -331,18 +333,22 @@ inline void checkBlockAccurateParameters(host::PluginInstance& instance) {
         input.channel(c).assign(static_cast<std::size_t>(blockFrames), 1.0f);
     }
     std::vector<std::vector<float>> heard(plan.size(), std::vector<float>(static_cast<std::size_t>(blockFrames)));
-    std::uint64_t allocations = 1;
+    constexpr std::size_t firstDelivery = 3;
+    std::vector<std::uint64_t> allocations(plan.size(), 1);
     std::thread audio([&] {
         const rt::ScopedRealtimeThread realtime;
-        const auto before = rt::allocationViolations();
         for (std::size_t b = 0; b < plan.size(); ++b) {
+            const auto before = rt::allocationViolations();
             instance.process(input.view(), output.view(), {plan[b]->data(), plan[b]->size()});
+            allocations[b] = rt::allocationViolations() - before;
             std::copy(output.channel(0).begin(), output.channel(0).end(), heard[b].begin());
         }
-        allocations = rt::allocationViolations() - before;
     });
     audio.join();
-    CHECK(allocations == 0);
+    for (std::size_t b = 0; b < allocations.size(); ++b) {
+        INFO("block " << b);
+        CHECK(allocations[b] <= (b == firstDelivery ? firstDeliveryAllocations : 0));
+    }
     const auto blockIs = [&](std::size_t block, float expected) {
         for (std::size_t i = 0; i < heard[block].size(); ++i) {
             if (heard[block][i] != Catch::Approx(expected)) {

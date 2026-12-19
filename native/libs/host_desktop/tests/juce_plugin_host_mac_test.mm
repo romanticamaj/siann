@@ -137,7 +137,11 @@ TEST_CASE("plugin host: the CI-built AU is hosted", "[juce][plugin]") {
 
 // m6a-precision: the adapter sets an AU's parameter with AudioUnitSetParameter on
 // its handle before processBlock, never through JUCE's locking setValue; the
-// measurement is the VST3's.
+// measurement is the VST3's. One allocation is the plugin's own: JUCE's AU client
+// wrapper keeps `inParameterChangedCallback` in a juce::ThreadLocalValue, which
+// makes its holder the first time a thread sets a parameter of that instance
+// (juce_audio_plugin_client_AU_1.mm, SetParameter; JUCE 9.0.3), and the guard sees
+// it because the bundle shares this executable's operator new.
 TEST_CASE("plugin host: a parameter event reaches an AU at its block's first sample", "[juce][plugin][precision]") {
     host::MainThreadLoop loop;
     REQUIRE(registerAudioUnitBundle(SIANN_TEST_PLUGIN_AU));
@@ -146,7 +150,7 @@ TEST_CASE("plugin host: a parameter event reaches an AU at its block's first sam
     const auto descriptors = host.scanPath(SIANN_TEST_PLUGIN_AU);
     REQUIRE(descriptors.size() == 1);
     auto instance = host.instantiate(descriptors.front(), hosting_test::sampleRate, hosting_test::blockFrames);
-    hosting_test::checkBlockAccurateParameters(*instance);
+    hosting_test::checkBlockAccurateParameters(*instance, 1);
 }
 
 // m4-juce-formats (ADR-0018, Amendment 3): the AU's sysex output reaches the host
