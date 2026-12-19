@@ -78,7 +78,7 @@ The engine is the trust boundary. Agents and the UI never edit the session direc
 
 ## Project status
 
-**November 2026: the "usable release" milestone is nearly finished.**
+**December 2026: automation is done. The "usable release" milestone waits for hands-on checks and a design review.**
 
 | Milestone | What it delivers | Status |
 |---|---|---|
@@ -87,7 +87,7 @@ The engine is the trust boundary. Agents and the UI never edit the session direc
 | Plugins | CLAP, VST3 and AU hosting, with latency compensation and crash survival | Done (Mac compatibility pass pending) |
 | Desktop UI v1 | The studio window: event display, MixConsole, Inspector, Plans tab | Done (design review pending) |
 | **Usable release** | Open with one installer and work as a Cubase user would | **Built**: hands-on checks and design review pending |
-| Automation | Automation lanes with Write, Touch, Latch and Trim; the remaining edit tools | Planned |
+| Automation | Automation lanes with Write, Touch, Latch and Trim; the remaining edit tools | Done |
 | Recording production | Loop recording with takes, MIDI recording, long sessions | Planned |
 | Mixing structure | Groups, VCAs, sidechain, bounce and stems, a full master channel | Planned |
 | Embedded | A headless engine on an arm64 Linux board, controlled from a browser | Planned |
@@ -102,6 +102,7 @@ The engine is the trust boundary. Agents and the UI never edit the session direc
 - A bars-and-beats ruler with grid and snap, zoom and scroll.
 - Move, copy, split, glue, trim, erase, nudge and repeat (Ctrl+D). Fades and clip volume, undo and redo.
 - Markers, a cycle range saved with the project, a time signature, and a sample editor.
+- Range Selection, Zoom, Mute and Play tools beside the usual ones.
 
 </details>
 
@@ -112,6 +113,7 @@ The engine is the trust boundary. Agents and the UI never edit the session direc
 - Vertical faders to +6 dB on a dB scale, pan, mute and solo, and meters with peak hold and clip lights.
 - Inserts, sends and buses, a master fader with loudness, and a Channel zone for the selected track.
 - Recording: choose an input, arm a track, monitor it, and record takes into clips.
+- Automation lanes for volume and pan, drawn by hand or written while playing in Write, Touch, Latch or Trim mode.
 
 </details>
 

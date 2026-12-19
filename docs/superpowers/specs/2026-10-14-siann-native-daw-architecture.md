@@ -5339,6 +5339,14 @@ thread, play, locate and stop run clean" (one of 637, M2's paced-device test),
 which passed on every later run. The latter is a flake to watch as an M2
 follow-up.
 
+| M6a exit criterion | Status | Evidence |
+|---|---|---|
+| Automation passes are recorded as single revisions; precision is documented per format (`m6a-exit`) | Met (main a6df29d, 2026-12-20) | One `automation.write_pass` revision per pass, in `write_pass_test.cpp` of the playback library: Touch ("A Touch pass on a track pan commits one write_pass under the derived id and gesture.end commits nothing"), Write ("A Write pass on a bus gain captures from arming to transport stop, gesture or not"), Latch ("A Latch pass on a send level holds its last value until transport stop"), Trim ("A Trim pass with Touch writes the old lane plus the gesture's difference"); over a cycle each pass is its own revision ("A locate and a cycle wrap end the pass; each cycle pass is its own revision"). Over the real engine process: "a Touch pass over the protocol commits one write_pass, journaled once, undone and replayed". Precision: built-in targets by m6a-lanes' render and playback tests; CLAP, "clap host: a parameter event's value is heard from its own sample"; VST3, "plugin host: a parameter event reaches a VST3 at its block's first sample" and "a VST3 lane rendered by render.start lands block-accurately"; AU (macOS), "plugin host: a parameter event reaches an AU at its block's first sample". The table users and agents read is in `docs/schemas/protocol-plugins-v0.md`, "Automation precision", held to the engine's constant by `test/precision-docs.test.js`. |
+
+Known limits, outside the criterion: plugin parameters take lanes but no write
+passes; the UI creates no lane on a send or a plugin parameter; W is not saved
+with the project.
+
 ## Risks
 
 1. Scope: a production DAW is multi-year work. Mitigation: measurable criteria,
