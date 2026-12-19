@@ -784,6 +784,36 @@ executable list was fixed to skip a generated header carrying the x bit;
 heap, 400 ms cold start (from the supervisor's ready line, after fix round 1
 moved the start there from the client's first connection), all within 5.6.
 
+### M5c Interface redesign (landed features)
+
+| Feature | N (ctest) | R | U (app unit) | B (Node) | OS | Gaps |
+|---|---|---|---|---|---|---|
+| m5c-engine-device-info (E1, E2, E8 of the audio setup review; spec Protocol v0 item 39) | Y (`fake_device_test`, `engine_host_test`, `transport_methods_test` and `mcp_adapter_test` `[device_info]` or `[devices]`, `engine_launch_test` `[devices]`; layer D: `juce_device_info_test`) | - (nothing on the audio thread) | Y (`capabilities`, `studio-setup`) | Y (`protocol-parity`) | 3 | - (no new method, so no MCP tool (rule 2); no UI, tour states changed: none; a device really plugged in or out is Windows' and macOS', by hand, 3.1 and 3.2) |
+
+Per acceptance item (`m5c-engine-device-info`): 1 `fake_device_test` "the fake
+device reports its configured details while it is open", `engine_host_test` "the
+running device's entry carries its details, read without a second instance", "the
+open input's channel names are on the input's entry", "a device that is lost
+reports no details", "the merged device list marks default outputs and default
+inputs", `engine_launch_test` "engine.devices lists fake on every build, ...",
+`juce_device_info_test` "the open device reports its details from its one
+instance", "the listings mark the type's default output and default input"; 2
+`engine_host_test` "device list notifications are one change once they stop for
+250 ms", "device list notifications that keep coming are a change after one
+second", "a host watches the device list only where a watch exists",
+`transport_methods_test` "a device list change is one engine.devices_changed to
+every subscribed connection", `juce_device_info_test` "the device list watcher
+calls its handler on the message thread until it goes"; 3
+`transport_methods_test` "engine.devices carries the default input and the open
+device's details", "engine.devices lists the port's devices with the five fields"
+(what an older client reads), "engine.capabilities says whether devices have
+details and the list is watched", `protocol_parity_test`, Node `protocol-parity`
+"the device details and the device list event are documented and in the fixture",
+app unit `capabilities` and `studio-setup` "the devices parse with their channel
+counts, null where unknown" (an older client ignores the new fields). That nothing
+is added to the audio thread is a property of the diff (`audioDeviceIOCallbackWithContext`
+and the realtime libraries are unchanged); the allocation-guard tests stay green.
+
 ### M6a Automation (landed features)
 
 | Feature | N | R | D | B | Platforms | Gaps |
@@ -1006,6 +1036,12 @@ onto session.create, media.import, plans, session.save and render.start.
   `AudioUnitSetParameter`, "a parameter event reaches an AU at its block's
   first sample"), "the engine activates itself while an editor is open", AU sysex.
   `i18n.spec.ts`'s `navigator.languages` test is **skipped** on macOS.
+- **Windows and macOS only**: the system's notification that the device list
+  changed (`engine.devices_changed`, m5c-engine-device-info). JUCE's ALSA backend
+  sends none, so on Linux `features.deviceListEvents` is false, which
+  `juce_device_info_test` and `engine_launch_test` assert per OS. The path from a
+  notification to the event is tested on all three with a device type of the
+  test's own.
 - **Linux only**: RTSan (the whole suite); the nightly ASAN + UBSAN suite (A), the
   libFuzzer targets (Z; the seeded smoke test runs on all three), native coverage
   (C), the UX tour in three locales (T) and the performance scenario (Pf): Clang's
@@ -1039,6 +1075,7 @@ onto session.create, media.import, plans, session.save and render.start.
 | `crash.spec.ts` (a plugin crash during playback restarts the engine) | `SIANN_HOSTILE_PLUGIN_CLAP`: the built `siann_hostile_plugin.clap` (a bundle directory on macOS); skipped without it | **In CI** on the three OSes: the app job builds `siann_hostile_plugin_CLAP` and exports the variable; locally `node scripts/check-all.js --only app` (the dev build's) |
 | `inserts.spec.ts` block B (a slot's `e` opens and closes the CLAP editor) | `SIANN_DESKTOP_ENGINE_EXE` and `SIANN_TEST_PLUGIN_CLAP`, Windows only (the core engine answers `editor_failed`; editor ownership as `editor.spec.ts`) | the desktop job on Windows, and `check-all.js --app` when the desktop preset is built |
 | `bridge-cli-run-flags.test.js` `G:` cases (each `--run` subcommand, and rollback keeping media, renders and peaks, against siann-engine) | `SIANN_RUN_ENGINE_TESTS=1` (layer G) | **In CI**: the `bridge-engine` job on the three OSes; locally `node scripts/check-all.js --only bridge`. Gated because they need a built `siann-engine`, which the `node` job does not build; their ungated halves (the fake engine) run in `npm test` |
+| a real device plugged in and out is one `engine.devices_changed` (m5c-engine-device-info) | real hardware on Windows and macOS: no runner can plug one (3.1) | maintainer, in M5c's `interface-hands-on` gate, after wave 4 |
 | `[.][hostile-crash-child]` | hidden helper | run by its parent test; fine |
 | M2 device bench, M0 macOS bundle signing, M4 JUCE `processBlock` audit, DAWproject into Cubase (L4) | human gates | maintainer, per milestone exit / release |
 

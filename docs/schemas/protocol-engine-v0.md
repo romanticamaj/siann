@@ -176,14 +176,33 @@ Open requests expire when their agent disconnects (`DELETE /v0/mcp`, or idle pas
 Params `{}`. Result:
 
 ```json
-{"devices": [{"id": "fake", "type": "fake", "name": "fake", "isDefault": false, "current": true, "inputChannels": 2, "outputChannels": 2},
-             {"id": "Windows Audio/Speakers", "type": "Windows Audio", "name": "Speakers", "isDefault": true, "current": false, "inputChannels": null, "outputChannels": null},
-             {"id": "Windows Audio/Microphone", "type": "Windows Audio", "name": "Microphone", "isDefault": false, "current": false, "inputChannels": null, "outputChannels": 0}]}
+{"devices": [{"id": "fake", "type": "fake", "name": "fake", "isDefault": false, "current": true, "inputChannels": 2, "outputChannels": 2,
+              "isDefaultInput": false, "sampleRates": [44100, 48000, 96000], "bufferSizes": [64, 128, 256, 512, 1024],
+              "inputChannelNames": null, "outputChannelNames": ["Fake Out 1", "Fake Out 2"], "hasControlPanel": false},
+             {"id": "Windows Audio/Speakers", "type": "Windows Audio", "name": "Speakers", "isDefault": true, "current": false, "inputChannels": null, "outputChannels": null,
+              "isDefaultInput": false, "sampleRates": null, "bufferSizes": null, "inputChannelNames": null, "outputChannelNames": null, "hasControlPanel": null},
+             {"id": "Windows Audio/Microphone", "type": "Windows Audio", "name": "Microphone", "isDefault": false, "current": false, "inputChannels": null, "outputChannels": 0,
+              "isDefaultInput": true, "sampleRates": null, "bufferSizes": null, "inputChannelNames": null, "outputChannelNames": null, "hasControlPanel": null}]}
 ```
 
 `fake` is listed by every build. A `SIANN_WITH_JUCE` build adds every output device `JuceAudioDevice::listOutputDevices()` reports, as `siann-cli devices` prints them, `id` being `<type>/<name>`, the form `--device` takes. `current` marks the device the engine runs or is trying to open: the entry whose `id` was selected (or given with `--device`), or the first `isDefault` entry when the engine was launched without `--device` and nothing was selected since. At most one entry is current.
 
 `inputChannels` and `outputChannels` (m5b-engine-record) are integers where known and null otherwise: `fake` has 2 and 2, and the device the engine has open reports the channels it opened. A `SIANN_WITH_JUCE` build lists its output devices and then the input devices that are not also output devices (`outputChannels` 0, usable only as an `inputId`); it never creates a second driver instance to count channels (ASIO allows one).
+
+m5c-engine-device-info (Protocol v0 item 39) adds six fields; a client that does not know them ignores them. `features.deviceInfo` says they are there (true with a transport port).
+
+| Field | Value | On |
+|---|---|---|
+| `isDefaultInput` | bool: its type's default input (`isDefault` is the default output, and stays false on an input-only entry) | every entry; false for `fake` |
+| `sampleRates` | integers, Hz | the entry of the device the engine has open and running, otherwise null |
+| `bufferSizes` | integers, frames | as `sampleRates` |
+| `outputChannelNames` | strings, in device order | as `sampleRates` |
+| `hasControlPanel` | bool: the driver has a control panel of its own | as `sampleRates` |
+| `inputChannelNames` | strings, in device order | the entry of the open input (`inputId`, possibly the same entry), otherwise null |
+
+The name lists hold every channel the device has, opened or not, so they can be longer than the channel counts. The details are what the one open instance said as it opened; no driver instance is created for a listing, and all five are null while no device runs. The fake device has the values above, and `["Fake In 1", "Fake In 2"]` once it is opened as its own input.
+
+When the list changes, `engine.devices_changed` ([Protocol events v1](protocol-events-v1.md)) tells the client to list again, where `features.deviceListEvents` is true: a `SIANN_WITH_JUCE` build on Windows and macOS. On Linux and in a core-only build it is false and no event comes; list the devices again when they are shown.
 
 ## engine.select_device
 

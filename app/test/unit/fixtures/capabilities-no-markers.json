@@ -58,6 +58,8 @@
     "sends": true,
     "load": true,
     "loudness": true,
+    "deviceInfo": true,
+    "deviceListEvents": true,
     "automationLanes": true, "automationWritePasses": true,
     "automation": {"precision": {"builtin": "sample", "clap": "sample"}}
   },
