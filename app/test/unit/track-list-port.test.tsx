@@ -256,12 +256,33 @@ test('each header equals th() for a non-ghost track: .th with --c, .col, .idx, .
     assert.deepEqual(mR1.slice(4).map((el) => classes(el).filter((c) => c !== 'on').sort()), [['msr', 'rd'], ['msr']]);
     assert.deepEqual(r1.slice(4).map(text), mR1.slice(4).map(text));
     // .r2: gain, pan and the meter well (DOM, empty: one canvas paints the bar).
-    const r2 = elements(find(body, byClass('r2')));
+    // The mono or stereo label before them is m5c-ui-add-track's (below).
+    const r2 = elements(find(body, byClass('r2'))).filter((el) => !classes(el).includes('cfg'));
     const mR2 = elements(find(mBody, byClass('r2')));
     assert.deepEqual(r2.map(sig), mR2.map(sig), `${what}: .db.num, .pan.num, .hmeter`);
     assert.deepEqual(r2.map(sig), ['span.db.num', 'span.num.pan', 'span.hmeter']);
     assert.deepEqual(r2[2]!.children, [], 'the well holds no <i>');
   }
+});
+
+// m5c-ui-add-track (UI redesign 11.1; arrange/mockup.html, add-track-a): the
+// channels label is the first child of .r2, as that mockup's draw() writes it.
+test('the second row starts with the track\'s mono or stereo label, in three locales', () => {
+  for (const [locale, one, two] of [['en', 'mono', 'stereo'], ['zh-Hant', '單', '立體'], ['zh-Hans', '单', '立体']] as const) {
+    const [a, b] = headers(render([{ ...track('trk_a'), channels: 1 }, track('trk_b')], { locale }));
+    const first = (h: Element) => elements(find(h, byClass('r2')))[0]!;
+    assert.deepEqual([sig(first(a!)), text(first(a!))], ['span.cfg', one], locale);
+    assert.deepEqual([sig(first(b!)), text(first(b!))], ['span.cfg', two], locale);
+    assert.equal(first(a!).attrs['data-testid'], 'track-channels-trk_a');
+  }
+});
+
+test('the add button opens a dialog and says whether it is open; a header can take the focus for its menu', () => {
+  const root = render([track('trk_a')]);
+  const add = find(root, byClass('add'));
+  assert.equal(add.attrs['aria-haspopup'], 'dialog');
+  assert.equal(add.attrs['aria-expanded'], 'false');
+  assert.equal(headers(root)[0]!.attrs.tabindex, '0');
 });
 
 test('sel on a selected track, muted on a muted or implicitly muted one, .on from mute and solo', () => {

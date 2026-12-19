@@ -1537,3 +1537,60 @@ test('Automation tour (m6a-ui-automation)', async () => {
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: automation states to ${number - 1} in ${OUT}`);
 });
+
+// Adding a track (m5c-ui-add-track; UI redesign 11.1, 5A): states appended
+// after the automation tour's. Every earlier state shows the mono or stereo
+// label in the track headers, which the earlier tests retake.
+const ADD_TRACK_FEATURE = 'm5c-ui-add-track';
+
+test('Add track tour (m5c-ui-add-track)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== ADD_TRACK_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(53, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  const next = () => number++;
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-add-track-'));
+  let engine: EngineClient | undefined;
+  try {
+    const bundle = prepareBundle();
+    await launch(path.dirname(bundle));
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    engine = await engineClient(page);
+    await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
+    await page.getByTestId('track-header-trk_kick').locator('.name').click();
+    await page.keyboard.press('KeyT');
+    const panel = page.getByTestId('add-track-panel');
+    await expect(panel).toBeVisible();
+    await expect(page.getByTestId('add-track-input')).toHaveValue('m0', { timeout: 15_000 });
+    await shoot(page, 'Add track: the panel', 'T, or the + button, opens the panel under the button: type, channels, input (the first one no track uses), output, name (its placeholder is the default name) and count. Reference: 2026-12-20-siann-ux-review/arrange/shots/add-track-a.png.', { number: next(), feature: ADD_TRACK_FEATURE });
+    await page.getByTestId('add-track-channels-2').click();
+    await page.getByTestId('add-track-name').fill('Gtr');
+    await page.getByTestId('add-track-count').fill('3');
+    await expect(page.getByTestId('add-track-add')).toBeVisible();
+    await shoot(page, 'Add track: several stereo tracks', 'Stereo, the name Gtr and the count 3: the line beside the count names the inputs they take and the button their number. Reference: arrange/shots/add-track-a-state1.png.', { number: next(), feature: ADD_TRACK_FEATURE });
+    await page.getByTestId('add-track-add').click();
+    await expect(panel).toBeHidden();
+    const added = page.locator('.track-list-column > .th', { hasText: 'Gtr 3' });
+    await expect(added).toBeVisible();
+    await expect.poll(() => added.evaluate((el) => el.getAnimations().length)).toBe(0);
+    await shoot(page, 'Add track: the new tracks below the selected one', 'One revision added Gtr 1 to 3 below the selected first track; the last is selected. Each header\'s second row starts with its mono or stereo label.', { number: next(), feature: ADD_TRACK_FEATURE });
+    await page.getByTestId('track-header-trk_kick').click({ button: 'right', position: { x: 80, y: 20 } });
+    await expect(page.getByTestId('track-menu')).toBeVisible();
+    await shoot(page, 'Add track: a header\'s menu', 'Right-click (or Shift+F10 on a focused header): rename, add below, duplicate, show automation and remove, with their keys. Moving, colour and splitting are absent. Reference: arrange/shots/add-track-a-state2.png.', { number: next(), feature: ADD_TRACK_FEATURE });
+    await page.keyboard.press('Escape');
+  } finally {
+    engine?.close();
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: add track states to ${number - 1} in ${OUT}`);
+});

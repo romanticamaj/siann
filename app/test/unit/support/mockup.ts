@@ -163,7 +163,7 @@ export interface Element {
 }
 export type Node = Element | string;
 
-const VOID = new Set(['input', 'br', 'img', 'meta', 'link', 'path', 'circle', 'stop', 'rect']);
+const VOID = new Set(['input', 'br', 'img', 'meta', 'link', 'path', 'circle', 'stop', 'rect', 'hr']);
 
 const decode = (text: string) =>
   text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&#39;/g, "'").replace(/&amp;/g, '&');

@@ -287,6 +287,15 @@ test('structural edits are disabled with the reason; a fader gesture goes onto t
     await roundTrip();
     expect(await head(), key).toBe(mainHead);
   }
+  // T opens no panel and F2 no rename field; the track menu's editing items are disabled (m5c-ui-add-track).
+  await expect(page.getByTestId('add-track-panel')).toHaveCount(0);
+  await page.getByTestId('track-header-trk_c').click({ button: 'right', position: { x: 60, y: 12 } });
+  for (const id of ['rename', 'addBelow', 'duplicate', 'remove']) await expectGuarded(page.getByTestId(`track-menu-${id}`));
+  await expect(page.getByTestId('track-menu-automation')).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('F2');
+  await expect(page.getByTestId('track-rename-trk_c')).toHaveCount(0);
+  await page.mouse.click(centre.x, centre.y);
   // A clip drag.
   await page.mouse.move(centre.x, centre.y);
   await page.mouse.down();

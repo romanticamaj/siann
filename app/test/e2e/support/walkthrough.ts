@@ -583,9 +583,9 @@ export class Walkthrough {
     expect(placed.trackId).toBe(this.trackA);
     this.hot = placed.id;
 
-    // T adds a track.
+    // T opens the add panel and Enter adds a track (m5c-ui-add-track).
     await this.focusProject();
-    await this.oneRevision('T', () => page.keyboard.press('KeyT'));
+    await this.oneRevision('T, Enter', () => this.addTrack());
     doc = await this.doc();
     expect(doc.tracks).toHaveLength(3);
     this.trackC = (await this.hook<string[]>('lanes')).find((id) => id !== this.trackA && id !== this.trackB)!;
@@ -598,6 +598,18 @@ export class Walkthrough {
     await this.relaunch();
     await expect.poll(async () => (await this.hook<Rect[]>('clips')).length).toBe(3);
     expect(await this.hash()).toBe(this.savedHash);
+  }
+
+  // T, the input when one is named, then Enter on the name.
+  async addTrack(input?: string): Promise<void> {
+    const { page } = this;
+    await page.keyboard.press('KeyT');
+    await expect(page.getByTestId('add-track-name')).toBeFocused();
+    if (input !== undefined) {
+      await page.getByTestId('add-track-input').selectOption(input);
+      await page.getByTestId('add-track-name').focus();
+    }
+    await page.keyboard.press('Enter');
   }
 
   // A click on Record while no input is open opens Studio Setup; output and input fake, Apply, close.
@@ -1176,14 +1188,15 @@ export class Walkthrough {
   async f(): Promise<void> {
     const { page } = this;
     await this.ensureInput();
-    // A fourth track for the take (T), its input, a low fader (its own output
-    // loops back while it is monitored), record enable and monitor.
+    // A fourth track for the take (T, with its input chosen in the panel), a
+    // low fader (its own output loops back while it is monitored), record
+    // enable and monitor.
     await this.focusProject();
-    await this.oneRevision('T', () => page.keyboard.press('KeyT'));
+    await this.oneRevision('T, input, Enter', () => this.addTrack('m0'));
     this.trackD = (await this.hook<string[]>('lanes')).find((id) => ![this.trackA, this.trackB, this.trackC].includes(id))!;
     expect(this.trackD).toBeTruthy();
     await this.selectTrack(this.trackD);
-    await this.oneRevision('input', () => page.getByTestId('inspector-input').selectOption('m0'));
+    await expect(page.getByTestId('inspector-input')).toHaveValue('m0');
     await this.oneRevision('fader -20 dB', async () => {
       await page.getByTestId(`fader-value-${this.trackD}`).dblclick();
       await this.typeInFocused(page.getByTestId(`gain-input-${this.trackD}`), '-20');
