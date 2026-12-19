@@ -602,9 +602,9 @@ open on that parameter (Write modes, item 5).
 | `seekRequest` | dispatcher → butler | MPSC, mutex | target position + generation | a newer generation replaces an older one |
 | `recordOutbox` | audio → butler | SPSC ring | input blocks of armed tracks | overflow is a reported error, never a block: the take ends at the last frame before the block that did not fit, so a take never has a hole |
 | `meterOutbox` | audio → dispatcher | SPSC | meter blocks, playhead | latest-value-wins; drop when full |
-| `automationOutbox` | audio → command | one SPSC ring owned by the graph driver, preallocated (4096 records) | `(passId, sample, value)`, then per pass an end marker carrying the pass's last frame | never blocks: when free space falls to the reserve (two slots per open pass, for its final value and its end marker) the newest uncaptured value per pass waits in a fixed pending slot and is counted as thinned ("Automation", Write modes, item 6) |
+| `automationOutbox` | audio → command | one SPSC ring owned by the graph driver, preallocated (4096 records) | `(passId, pass, sample, value, dropped)`, then per pass an end marker carrying the pass's last frame | never blocks: when free space falls to the reserve (two slots per open pass, for its final value and its end marker) the newest uncaptured value per pass waits in a fixed pending slot and is counted as thinned ("Automation", Write modes, item 6) |
 | `passInbox` | dispatcher → audio | SPSC, 256 | `PassCommand {passId, epoch, slot, param, open, rebind or close}` (Write modes, item 6) | never coalesced; when full the dispatcher retries on its next tick; a command for a newer epoch waits at the head until that graph is live, as on `paramInbox` |
-| `laneInbox` | command (`PlaybackEngine::update`) → audio | SPSC, capacity 1 | a lane table: per fader or send node of the live graph whose lanes changed, its new curves (Write modes, item 9) | cannot overflow: one lane swap in flight; a lane-only revision while one is in flight, or while a structural transition is pending or in flight, takes the structural channel |
+| `laneInbox` | command (`PlaybackEngine::update`) → audio | SPSC, capacity 1 | a lane table: per fader or send node of the live graph whose lanes changed, its new curves (Write modes, item 9) | cannot overflow: one lane swap in flight; a lane-only revision while one is in flight waits for the acknowledgement; while a structural transition is pending or in flight it takes the structural channel |
 | `laneRetire` | audio → command | SPSC, capacity 1 | the same table, now holding the replaced curves | cannot overflow: one lane swap in flight; the control side frees the curves, and the acknowledgement is what releases a pass's override (Write modes, item 5) |
 | `pluginEventRt` | audio → command | SPSC | events raised inside `process()` (parameter output, latency changed) | coalesced per instance |
 | `pluginEventAny` | plugin callbacks on any thread → command | lock-free bounded MPSC | editor edits, restart and latency requests | producer never blocks; on overflow sets the instance's atomic resync flag, and the command thread re-reads its parameters and latency |
@@ -1338,7 +1338,12 @@ M6a amendments (m6a-precision):
 M6a amendments (m6a-write-passes; decided by Fable, delegated by the maintainer, 2026-12-05). They replace the plan that
 assumed `Track.automation`, lane modes and a music domain; the lane is the
 `automation_lane` entity of "siann-model", and the command is specified there
-(M6a `automation.write_pass`).
+(M6a `automation.write_pass`). The passages on hold points and dropped values
+(items 6, 7 and 7a), the Trim reference (items 4, 5 and 8), passes that end
+together (items 8 and 9), a stop followed by a locate (items 4 and 6), the
+passes running at `session.open` and shutdown (item 8) and a removed target
+(items 2 and 8) were decided by Fable, delegated by the maintainer, 2026-12-19,
+after the independent review of the feature.
 
 1. Targets. A pass can be written on every lane target: `gain` and `pan` of
    `track:<id>` and `bus:<id>`, `level` of `send:<id>` and `gain` of
@@ -1359,8 +1364,8 @@ assumed `Track.automation`, lane modes and a music domain; the lane is the
    state, like `record.arm`: it is not in the document, not hashed, not
    journaled and not undoable; it is not saved, and it is empty after a session
    is opened or the engine restarts. A revision that removes an armed target's
-   entity (a command, an undo, a rollback or an applied plan) disarms it. At
-   most 64 targets are armed (`too_many_armed`). Why not document state:
+   entity (a command, an undo, a rollback or an applied plan) disarms it
+   and ends its running pass without a commit (item 8). At most 64 targets are armed (`too_many_armed`). Why not document state:
    arming changes nothing that is heard or rendered, so a revision per click of
    W would fill the journal and the undo history, move the document hash and
    stale every reviewed plan; undo would arm and disarm targets behind the
@@ -1398,22 +1403,36 @@ assumed `Track.automation`, lane modes and a music domain; the lane is the
      value is held until transport stop or disarm.
    - `trim` (with Touch or Latch): the captured value is the gesture's
      difference from its start value, in the target's unit, and what is heard
-     is the lane's value plus that difference, clamped to the target's range.
-     Trim needs a lane on the target that reads and has points when the pass
+     is the entry's reference plus that difference, clamped to the target's
+     range. The reference is the target's lane on the heard branch when the
+     entry opens; it does not change while the entry is open, so the passes of
+     one entry over a cycle do not add up: each writes reference plus
+     difference. A new entry takes a new reference, which holds the earlier
+     entries' committed passes; one begun while an earlier entry on the target
+     still has a pass to commit opens when that pass is released. Whether the
+     entry trims is decided when it opens, for all its passes. Trim needs a lane on the target that reads and has points when the pass
      opens, and a start value above minus infinity; otherwise the pass runs
      untrimmed and is reported with `trim: false`. A captured minus infinity
      writes minus infinity.
-   - A locate or a cycle wrap ends the pass at the last frame before the jump;
-     a new pass starts after it if its start condition still holds, so every
+   - A locate or a cycle wrap while the transport rolls ends the pass at the
+     last frame before the jump; a new pass starts after it if its start
+     condition still holds (a Latch entry holds its value across it), so every
      pass covers one contiguous range and each cycle pass is its own revision.
+     A stop wins over a locate that follows it before the next callback: the
+     pass ends as stopped.
    - A pass in which no block was processed commits nothing.
 5. Override. While a pass is open on a target, the pass's value (the gesture's,
-   or the held one of Write and Latch, or lane plus difference under Trim) is
+   or the held one of Write and Latch, or reference plus difference under Trim) is
    what is heard for that parameter, whatever the lane holds and whether or not
    it reads. The override holds its last value until the graph compiled from
    the pass's revision is live, so nothing snaps back in between. A gesture on
    a target that is not armed keeps the rule of "Lanes and evaluation": under a
-   reading lane it is not heard.
+   reading lane it is not heard. While a Trim entry is open, the live graph
+   evaluates the reference for that parameter, not the document's lane; a
+   revision that changes the lane (the entry's own passes included) is heard on
+   it only when the entry is released, and then the document's lane and the end
+   of the override reach the node in the same block. No block is rendered with a
+   pass's lane under its Trim override.
 6. Capture (`automationOutbox` and `passInbox` in "Queues"). The dispatcher
    opens and closes passes on the audio thread through `passInbox`; the audio
    thread keeps a fixed table of at most 64 open passes. An open pass captures
@@ -1438,15 +1457,22 @@ assumed `Track.automation`, lane modes and a music domain; the lane is the
      recompile keeps its family's slots) captures nothing. After every graph
      publication the dispatcher sends a `rebind` of each open entry with the new
      epoch and slot, so an entry follows its node across a recompile without a
-     gap. Trim needs nothing on the audio thread: under Trim the parameter
-     channel carries the difference (item 5).
+     gap. Trim needs nothing on the audio thread beyond the override state a
+     lane table may carry (item 9): under Trim the parameter channel carries
+     the difference (item 5).
    - Entries and passes. A table entry stays open while its start condition
      holds (Write: armed; Touch: armed with the gesture open; Latch: from the
      gesture's begin until transport stop or disarm, item 4); each contiguous
      run of rolling blocks of an entry is one pass, numbered by the entry, and
      its records carry that number. So a stop, a locate or a wrap ends the pass
      and the next rolling block of the same entry starts the next one, with no
-     round trip through the dispatcher and no block lost after the jump.
+     round trip through the dispatcher and no block lost after the jump. The end
+     reason is `stopped` whenever the transport is not rolling when the pass
+     ends.
+   - Dropped values. A value record carries `dropped`, the number of its
+     entry's values replaced in the pending slot since the entry's previous
+     record; the final value carries it when it supersedes a pending one. The
+     end marker carries the pass's total.
    - Ordering. Each block the audio thread drains `paramInbox` before
      `passInbox`, and the dispatcher pushes a key's pending value (the override
      of item 5 included) before a `PassCommand` for that key in the same tick,
@@ -1467,9 +1493,20 @@ assumed `Track.automation`, lane modes and a music domain; the lane is the
    The tolerance is 100 milli-dB for `gain` and `level` and 100 pan units for
    `pan`. A minus-infinity value counts as -144000 for the deviation and is
    always kept. Kept points keep their captured integer values. The audio
-   thread's overflow count (item 6) and the points dropped here are reported
-   together as `thinned`. The reference cases are a fixture generated by a
-   script outside the code under test.
+   thread's overflow count (item 6) and the captured points dropped here are
+   reported together as `thinned`. The reference cases are a fixture generated
+   by a script outside the code under test.
+
+   7a. Hold points. A record means the value changed at that block; between two
+   records it was held. Before thinning the command thread inserts, for each two
+   consecutive captured points `(p, u)`, `(s, v)` with `u != v` (as integer
+   point values), `s - p > holdFrames` and no dropped value before the later
+   record, the point `(s - 1, u)`. `holdFrames` is the session's sample rate
+   divided by 10 (integer division). A shorter gap is a moving fader and stays a
+   ramp. Under Trim the holds are inserted on the differences. The parameter
+   smoothing of a move is not captured: a jump after a hold is a one-frame step
+   at `s`, where the pass was heard ramping over the gesture's ramp. Hold points
+   are in neither `captured` nor `thinned`.
 8. Commit. When the command thread receives a pass's end marker it commits
    exactly one `automation.write_pass`, on the branch that is heard (the
    auditioned branch, else main), with the actor of the connection that holds
@@ -1484,17 +1521,28 @@ assumed `Track.automation`, lane modes and a music domain; the lane is the
    gives the same document hash on every machine and in every test, a redo
    restores the same id, and two branches that each create the target's lane
    agree on which entity it is. The engine converts a Trim pass before the
-   commit: at each kept capture and at each old lane point inside the range the
-   point is the old lane's value there (rounded as the command's guards are)
+   commit: at each kept capture and at each reference point inside the range the
+   point is the reference's value there (rounded as the command's guards are)
    plus the difference there (linear between captures), clamped, with an old
-   minus infinity kept; the command never carries differences. While a pass is
+   minus infinity kept; the command never carries differences, and its guards
+   come from the parent document, not from the reference. While a pass is
    open on its target `gesture.end` commits no `track.set_*`, `bus.set_*`,
    `send.set_level` or `master.set_gain` and returns `{revision: null,
    writing: true}`; a pass does not change the target's static value. After
    `session.changed` the engine publishes `automation.pass_ended {target,
    laneId, mode, trim, committed, captured, thinned}`; a commit the command
    refuses (`too_many_points`) drops the pass and reports `committed: null`
-   with the `error`. (Clarified by m6a-write-passes, 2026-12-05: the field was
+   with the `error`. A pass whose target no longer exists on the heard branch
+   when its end marker arrives commits nothing and is reported with
+   `committed: null` and `error.code` `not_found`; the engine does not convert
+   or thin it. Passes whose end markers arrive in one tick are committed in that
+   order, each its own revision with its own `session.changed` and
+   `automation.pass_ended`, and published together as one lane table.
+   `session.open`, `session.create` and an orderly engine shutdown stop the
+   transport for passes: the running passes end as stopped and are committed
+   into the session they were written in before its engine goes, as a recording
+   is at `session.open`. At `session.open` and `session.create` no event is
+   published for them. A crash commits nothing. (Clarified by m6a-write-passes, 2026-12-05: the field was
    named `revision` here, but an event's payload never reuses an envelope
    field's name and every event's envelope carries `revision`, the head at
    publication (protocol-events-v1.md, Event envelope), so it is `committed`,
@@ -1516,9 +1564,10 @@ assumed `Track.automation`, lane modes and a music domain; the lane is the
    the table through `laneRetire`; the control side frees the old curves.
    The graph, its delay lines, streams and instances stay live, and that
    acknowledgement is "the graph compiled from the pass's revision is live" of
-   item 5. While a structural transition is pending or in flight, or a swap
-   is still unacknowledged, a lane-only revision takes the structural channel
-   and the override waits for that graph instead.
+   item 5. While a structural transition is pending or in flight, a lane-only
+   revision takes the structural channel and the override waits for that graph.
+   While a swap is unacknowledged it waits instead: the next table carries every
+   lane changed since the last one sent, and nothing ducks.
 10. Tests: capture with the realtime library's manual device and the rt alloc
     guard; the command and the thinning fixture in siann-command; one case per
     mode, on a track, a bus, a send and the master, in siann-playback; the two
@@ -2471,7 +2520,8 @@ Rules:
   lane's own format (decimal-string positions, integer values in the target's
   unit, `INT32_MIN` for minus infinity; no domain object, no curve field: the
   segments are linear), at least one, strictly increasing, each inside
-  `[start, end]`, and already thinned. A range or a point that breaks this is
+  `[start, end]`, and already thinned, hold points included; the command adds
+  none. A range or a point that breaks this is
   `invalid_lane_points`. `mode` is `write`, `touch` or `latch`, and `trim`
   a boolean omitted while false and true only with `touch` or `latch`; they
   record what kind of pass it was and change nothing in the document (the
