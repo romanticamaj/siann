@@ -86,6 +86,34 @@ export const en = {
   'tracklist.mute': 'Mute {track}',
   'tracklist.solo': 'Solo {track}',
   'tracklist.meter': '{track} meter',
+  // The header's label of a mono or stereo track, as short as it can be said.
+  'tracklist.mono': 'mono',
+  'tracklist.stereo': 'stereo',
+  // The add track panel (m5c-ui-add-track; UI redesign 11.1, 5A). {inputs}
+  // is one input ("3"), two pairs or a range; {commit} and {cancel} are keys.
+  'addTrack.kind': 'Type',
+  'addTrack.audio': 'Audio',
+  'addTrack.bus': 'Bus',
+  'addTrack.channels': 'Channels',
+  'addTrack.mono': 'Mono',
+  'addTrack.stereo': 'Stereo',
+  'addTrack.input': 'Input',
+  'addTrack.output': 'Output',
+  'addTrack.name': 'Name',
+  'addTrack.count': 'Count',
+  'addTrack.inputs': 'Inputs in order: {inputs}',
+  'addTrack.inputPair': '{first}, {last}',
+  'addTrack.inputRange': '{first} to {last}',
+  'addTrack.keys': '{commit} adds · {cancel} closes',
+  'addTrack.add': ({ count }: { count: number }): string => plural('en', count, { one: 'Add track', other: `Add ${count} tracks` }),
+  'addTrack.addBus': 'Add bus',
+  // A track header's menu (m5c-ui-add-track).
+  'trackMenu.label': 'Menu of {track}',
+  'trackMenu.rename': 'Rename',
+  'trackMenu.addBelow': 'Add track below…',
+  'trackMenu.duplicate': 'Duplicate track',
+  'trackMenu.automation': 'Show automation',
+  'trackMenu.remove': 'Remove track',
   // The marker track (m5b-ui-markers; UI redesign 3.2): its head's label (the
   // mockup's L('Markers')) and the in-place rename field, {marker} as a step names it.
   'markers.label': 'Markers',
@@ -130,6 +158,9 @@ export const en = {
   'confirm.cancel': 'Cancel',
   // A new track's name; {n} is the next free number.
   'track.defaultName': 'Audio {n}',
+  // A duplicated track's name, and the notice when it had plugins or automation.
+  'track.copyName': '{name} copy',
+  'track.duplicateLeftOut': 'Duplicated {name} without its plugins and automation',
   // The info line: the selected clip, read-only.
   'info.label': 'Info line',
   'info.start': 'Start',
@@ -847,6 +878,8 @@ export const en = {
   'command.track.muteSelected': 'Mute Selected Tracks',
   'command.track.soloSelected': 'Solo Selected Tracks',
   'command.track.removeSelected': 'Remove Selected Tracks',
+  'command.track.rename': 'Rename Track',
+  'command.track.duplicate': 'Duplicate Track',
   'command.transport.cycleToggle': 'Cycle On/Off',
   'command.transport.metronomeToggle': 'Metronome On/Off',
   'command.transport.locatorsToSelection': 'Locators to Selection',

@@ -78,6 +78,10 @@ export const COMMAND_IDS = [
   'track.muteSelected',
   'track.soloSelected',
   'track.removeSelected',
+  // The selected track (m5c-ui-add-track; spec 11.1): its name edited in its
+  // header, and a copy below it.
+  'track.rename',
+  'track.duplicate',
   // Locators, cycle and metronome (m5-ui-loop-click; spec 3.1, 3.2): cycle on
   // and off, the metronome on and off, the locators to the selection, Loop
   // Selection, the cursor to the left and the right locator, and the left

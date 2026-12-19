@@ -81,7 +81,7 @@ function carryMute(clip: Pick<ClipEntity, 'muted'>, clipId: string): Command[] {
 }
 
 // A copy of the clip under a new id, with its fades and its mute.
-function placeCopy(clip: ClipContent, clipId: string, trackId: string, position: bigint): Command[] {
+export function placeCopy(clip: ClipContent, clipId: string, trackId: string, position: bigint): Command[] {
   const place: Command = {
     op: 'clip.place',
     clipId,

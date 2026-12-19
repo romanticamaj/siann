@@ -89,7 +89,7 @@ import { RepeatDialog } from './RepeatDialog';
 import { EventDisplayMenu } from './EventDisplayMenu';
 import { frameToX, laneHeightOf, laneTops, lanesHeight, lanesTopOf } from './geometry';
 import { placementCommand } from './media-drop';
-import type { MediaEntity } from '../model/document';
+import type { MediaEntity, TrackEntity } from '../model/document';
 import { acceptedFormats, MEDIA_ROW_TYPE, splitDrop, type DroppedFile } from '../model/media-bridge';
 import type { Placeholder } from '../model/media-import';
 import type { MediaHost } from '../media/MediaTab';
@@ -103,8 +103,12 @@ import { PlayToolController } from '../model/play-tool';
 import type { EngineStatusSource } from '../model/engine-status';
 import { useTransportAvailability } from '../shell/Transport';
 import { Toolbar } from './Toolbar';
-import { TrackList, addTrack } from './TrackList';
+import { addedTrackIds, addTracksCommand, copyName, duplicateLeavesOut, duplicateTrackCommand, NEW_IDS, nextChoice, rememberChoice, type AddTrackChoice } from './add-track';
+import { AddTrackPanel, addTrackGates } from './AddTrackPanel';
+import { TrackList } from './TrackList';
 import { TrackListDivider } from './TrackListDivider';
+import { TrackMenu } from './TrackMenu';
+import { canDuplicate, trackMenuItems, type TrackMenuId } from './track-menu';
 import { MAX_FRAMES_PER_PIXEL } from './zoom';
 import { markersEnabled } from './markers';
 
@@ -424,6 +428,15 @@ export function Timeline({
   toastsRef.current = toasts;
   // The event display's context menu (where it opened).
   const [displayMenu, setDisplayMenu] = useState<{ x: number; y: number } | null>(null);
+  // The add track panel, a header's menu and the name being edited
+  // (m5c-ui-add-track); the tracks just added flash, the pending ones are
+  // selected once the model has them.
+  const [adding, setAdding] = useState<{ after: string | null; x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ trackId: string; x: number; y: number } | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [fresh, setFresh] = useState<ReadonlySet<string> | undefined>(undefined);
+  const pendingTracks = useRef<readonly string[]>(NO_IDS);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const can = useCapabilities();
   const recordStore = useRecordHost()?.controller.store ?? null;
   const capabilities = useContext(CapabilitiesContext);
@@ -663,6 +676,92 @@ export function Timeline({
     return timeline.subscribeView(follow);
   }, [timeline, client]);
 
+  const onSelectTrackRef = useRef(onSelectTrack);
+  onSelectTrackRef.current = onSelectTrack;
+  // Opens the add panel: under the + button, or under the header of the track
+  // the new ones go below. Nothing while a proposal is heard (the edit guard).
+  const openAdd = useCallback(
+    (below?: string): boolean => {
+      const current = client.model.getSnapshot();
+      if (!current || !allowed('track.add')) return false;
+      const anchor = bodyRef.current?.querySelector(below === undefined ? '.corner .add' : `[data-testid="track-header-${CSS.escape(below)}"]`)?.getBoundingClientRect();
+      setMenu(null);
+      setAdding({ after: below ?? primaryRef.current ?? null, x: anchor?.left ?? 0, y: anchor?.bottom ?? 0 });
+      return true;
+    },
+    [client, allowed],
+  );
+  const openInput = engineStatus ?? NO_STATUS;
+  const inputChannels = useSyncExternalStore(
+    (listener) => openInput.subscribe(listener),
+    () => openInput.getSnapshot()?.device?.input?.channels ?? null,
+    () => null,
+  );
+  const addTracks = (choice: AddTrackChoice) => {
+    setAdding(null);
+    const current = client.model.getSnapshot();
+    if (!current || !allowed(choice.kind === 'bus' ? 'bus.add' : 'track.add')) return;
+    const command = addTracksCommand(current, choice, can.command('track.set_input') ? inputChannels : null, NEW_IDS, t);
+    pendingTracks.current = addedTrackIds(command);
+    layout.dispatch({ type: 'rememberAddTrack', choice: rememberChoice(choice) });
+    send(client, command);
+  };
+  useEffect(() => {
+    const last = pendingTracks.current.at(-1);
+    if (last === undefined || !snapshot?.entities[`track:${last}`]) return;
+    setFresh(new Set(pendingTracks.current));
+    pendingTracks.current = NO_IDS;
+    onSelectTrackRef.current?.(last, 'replace');
+    timeline?.revealTrack(last);
+  }, [snapshot, timeline]);
+  const startRename = useCallback(
+    (trackId: string | null | undefined): boolean => {
+      if (!trackId || !client.model.getSnapshot()?.entities[`track:${trackId}`] || !allowed('track.rename')) return false;
+      timeline?.revealTrack(trackId);
+      setRenaming(trackId);
+      return true;
+    },
+    [client, allowed, timeline],
+  );
+  const duplicateTrack = useCallback(
+    (trackId: string | null | undefined): boolean => {
+      const current = client.model.getSnapshot();
+      const source = trackId ? (current?.entities[`track:${trackId}`] as TrackEntity | undefined) : undefined;
+      if (!current || !source || !canDuplicate(canRef.current) || !allowed('track.add')) return false;
+      const command = duplicateTrackCommand(current, source.id, NEW_IDS, copyName(current, source.name, translator(localeStore().getSnapshot())));
+      if (!command) return false;
+      pendingTracks.current = addedTrackIds(command);
+      if (duplicateLeavesOut(current, source.id)) {
+        const text = (locale: Parameters<typeof translator>[0]) => translator(locale)('track.duplicateLeftOut', { name: source.name });
+        toastsRef.current?.push(text(localeStore().getSnapshot()), text);
+      }
+      send(client, command);
+      return true;
+    },
+    [client, allowed],
+  );
+  const openMenu = useCallback((trackId: string, x: number, y: number) => {
+    setAdding(null);
+    onSelectTrackRef.current?.(trackId, 'replace');
+    setMenu({ trackId, x, y });
+  }, []);
+  const chooseMenu = (trackId: string, item: TrackMenuId) => {
+    setMenu(null);
+    const current = client.model.getSnapshot();
+    if (item === 'rename') startRename(trackId);
+    else if (item === 'addBelow') openAdd(trackId);
+    else if (item === 'duplicate') duplicateTrack(trackId);
+    else if (item === 'remove') setRemoving(current && allowed('track.remove') ? trackRemoval(current, [trackId]) : null);
+    else if (sessionId !== null) layout.dispatch({ type: 'automationLanes', sessionId, trackId });
+  };
+  // A proposal becoming audible closes what would edit (the edit guard).
+  const guarded = structuralBlocked(heard);
+  useEffect(() => {
+    if (!guarded) return;
+    setAdding(null);
+    setRenaming(null);
+  }, [guarded]);
+
   const gateKey = JSON.stringify(gates);
   useEffect(() => {
     if (!timeline) return undefined;
@@ -753,9 +852,13 @@ export function Timeline({
       setRemoving(removal);
       return true;
     });
-    if (canAdd) offs.push(commands.register('project', 'track.add', () => (structuralBlocked(heardRef.current) ? false : addTrack(client, translator(localeStore().getSnapshot())))));
+    // m5c-ui-add-track: T opens the add panel; rename and duplicate take the
+    // primary track. Each declines while a proposal is heard.
+    if (canAdd) offs.push(commands.register('project', 'track.add', () => openAdd()));
+    if (canRef.current.command('track.rename')) offs.push(commands.register('project', 'track.rename', () => startRename(primaryRef.current)));
+    if (canDuplicate(canRef.current)) offs.push(commands.register('project', 'track.duplicate', () => duplicateTrack(primaryRef.current)));
     return () => offs.forEach((off) => off());
-  }, [timeline, commands, gateKey, canAdd, client, layout]);
+  }, [timeline, commands, gateKey, canAdd, client, layout, openAdd, startRename, duplicateTrack]);
 
   // Confirm rechecks the capability, the edit guard and the tracks
   // (model/recheck.ts): a changed set is shown and asked again; a reconnect
@@ -782,6 +885,9 @@ export function Timeline({
     seenReconnects.current = reconnects;
     timeline.clearSelection();
     setRemoving(null);
+    setAdding(null);
+    setMenu(null);
+    setRenaming(null);
   }, [timeline, reconnects]);
 
   const selectTrack = useCallback((trackId: string, mode: TrackSelectMode) => onSelectTrack?.(trackId, mode), [onSelectTrack]);
@@ -851,6 +957,7 @@ export function Timeline({
   };
   const view = timeline?.getView();
   const order = snapshot?.trackOrder ?? [];
+  const menuTrack = menu ? (snapshot?.entities[`track:${menu.trackId}`] as TrackEntity | undefined) : undefined;
 
   return (
     <section className="timeline">
@@ -896,7 +1003,7 @@ export function Timeline({
             : undefined
         }
       />
-      <div className="arr-body" data-part="arrange" style={{ gridTemplateColumns: `${trackListWidth}px var(--divider-w) minmax(0, 1fr)` }}>
+      <div className="arr-body" data-part="arrange" ref={bodyRef} style={{ gridTemplateColumns: `${trackListWidth}px var(--divider-w) minmax(0, 1fr)` }}>
         <TrackList
           client={client}
           realtime={realtime}
@@ -907,6 +1014,12 @@ export function Timeline({
           selectedTrackIds={trackIds}
           onSelectTrack={selectTrack}
           engineStatus={engineStatus}
+          adding={adding !== null}
+          onAdd={() => (adding ? setAdding(null) : void openAdd())}
+          renaming={renaming}
+          onRenaming={setRenaming}
+          onMenu={openMenu}
+          fresh={fresh}
         />
         <TrackListDivider layout={layout} />
         {/* The mockup's event display (mockup.html line 287): .lanes with the
@@ -977,6 +1090,29 @@ export function Timeline({
             onOpenMedia();
           }}
           onClose={() => setDisplayMenu(null)}
+        />
+      ) : null}
+      {adding && snapshot ? (
+        <AddTrackPanel
+          key={adding.after ?? ''}
+          snapshot={snapshot}
+          initial={nextChoice(snapshot, layout.getSnapshot().layout.addTrack, adding.after)}
+          open={inputChannels}
+          gates={addTrackGates(can)}
+          at={adding}
+          onAdd={addTracks}
+          onClose={() => setAdding(null)}
+        />
+      ) : null}
+      {menu && menuTrack ? (
+        <TrackMenu
+          key={menu.trackId}
+          name={menuTrack.name}
+          items={trackMenuItems(can, { lanesOpen: sessionId !== null && (layout.getSnapshot().layout.automationLanes[sessionId] ?? NO_IDS).includes(menu.trackId), guarded })}
+          guard={guarded ? t(GUARD_REASON) : null}
+          at={menu}
+          onChoose={(item) => chooseMenu(menu.trackId, item)}
+          onClose={() => setMenu(null)}
         />
       ) : null}
       <RepeatDialog
