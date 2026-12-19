@@ -95,6 +95,8 @@ export class AutomationController {
   choose(change: Partial<WriteChoice>, selected: string | null): void {
     const base = this.shown(selected);
     const mode = change.mode ?? base.mode;
+    // Trim alone does nothing on Write: the button is aria-disabled, yet clickable.
+    if (change.mode === undefined && mode === 'write') return;
     const next: WriteChoice = Object.freeze({ mode, trim: mode !== 'write' && (change.trim ?? base.trim) });
     const same = (a: WriteChoice) => a.mode === next.mode && a.trim === next.trim;
     if (!same(this.#choice)) {

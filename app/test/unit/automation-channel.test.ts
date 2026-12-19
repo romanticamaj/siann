@@ -208,6 +208,14 @@ test('choosing a mode or Trim keeps the choice and re-arms only the selected, ar
   assert.equal(r.sent.length, 2, 'no track selected');
 });
 
+test('Trim on a channel armed in Write changes nothing, the app\'s choice included', () => {
+  const r = rig({ armed: [{ target: gain(A), mode: 'write', trim: false }] });
+  r.controller.choose({ mode: 'latch' }, null);
+  r.controller.choose({ trim: true }, A);
+  assert.deepEqual(r.controller.getChoice(), { mode: 'latch', trim: false });
+  assert.equal(r.sent.length, 0);
+});
+
 test('the section shows the selected channel\'s armed mode, else the app\'s choice', () => {
   const r = rig({ armed: ARMED });
   assert.deepEqual(r.controller.shown(A), { mode: 'latch', trim: true });

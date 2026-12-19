@@ -326,7 +326,9 @@ None of these blocks M5b; each has no owner yet unless it names one.
    plan card.
 4. A lane on a send or a plugin slot is shown and edited once it exists, but the UI has
    no way to create one (a parameter list per slot is the generic plugin parameter
-   work, UI redesign 3.5).
+   work, UI redesign 3.5). Its header shows the parameter's id (`Comp: 7`) until then.
+5. Cubase's Draw tool also draws a clip's volume curve. Here key 8 edits automation
+   points only; the clip curve has no milestone yet.
 
 ## Where tests run
 

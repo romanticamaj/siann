@@ -119,7 +119,7 @@ test('an engine without automation.arm_state is never asked', async () => {
   assert.ok(!t.socket().sent.some((m) => (m as Message).method === 'automation.arm_state'));
 });
 
-test('a pass that committed nothing because of an error is reported, a committed or an empty one is not', async () => {
+test('a pass that committed nothing is reported, with an error or without one; a committed one is not', async () => {
   const t = connect({ armed: [GAIN], hold: false, held: [] });
   await synced(t);
   const pass = { target: GAIN.target, laneId: 'lane_1', mode: 'touch', trim: false, captured: 4, thinned: 2 };
