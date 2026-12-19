@@ -561,8 +561,10 @@ async function automationStates(page: Page, dir: string, locale: string, notes: 
     await page.getByTestId('tool-select').click();
     await page.getByTestId(`track-lanes-${kick}`).click();
     await expect(page.locator('.lane-head')).toHaveCount(0);
-    await write.click();
-    await expect(write).toHaveAttribute('aria-pressed', 'false');
+    // The arrow's press selected Kick: W comes off on Vox Lead's own header.
+    await page.getByTestId(`track-write-${vox}`).click();
+    await expect.poll(async () => (await engine.call('automation.arm_state')).armed).toEqual([]);
+    await expect(page.getByTestId(`track-write-${vox}`)).toHaveAttribute('aria-pressed', 'false');
     await engine.call('session.undo');
     await engine.call('session.undo');
     await expect(page.getByTestId('revision')).toHaveText(`r${before + 4}`);

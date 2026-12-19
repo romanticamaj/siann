@@ -327,6 +327,18 @@ export async function stageSession(app: ElectronApplication, page: Page, notes: 
     inputs.close();
   }
 
+  // The mockup's automation (m6a-ui-automation): R is lit on every channel, so
+  // each track and the master has a volume lane that reads, one point at the
+  // mockup's level, in one revision before any plan.
+  {
+    const lanes = await engineClient(page, { events: false });
+    const channels = [...TRACKS.map((track, index) => ({ ref: `track:${TRACK_IDS[index]!}`, value: track.gain })), { ref: 'master:master', value: 0 }];
+    await lanes.call('command.execute', {
+      commands: channels.map(({ ref, value }) => ({ op: 'automation.add_lane', laneId: automationLaneId(ref), target: { ref, param: 'gain' }, points: [{ position: '0', value }] })),
+    });
+    lanes.close();
+  }
+
   // The mockup's zoom: 20 px per second. The slider moves in quarter octaves,
   // so its step is lifted for this one value (a test-side change of the
   // element, not of the app).
