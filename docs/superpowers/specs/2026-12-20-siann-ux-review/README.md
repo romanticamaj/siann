@@ -2,7 +2,59 @@
 
 狀態：**提案中**，等維護者決定。在那之前不改現有介面。
 
-維護者測試時發現，選擇音訊介面和輸入／輸出的畫面很不直覺。所以每個模組都要和 Cubase、Logic 的設計比較一次，再提出新設計。正式的報告和可操作的 mockup 完成後會放在這個資料夾。
+維護者測試時發現，選擇音訊介面和輸入／輸出的畫面很不直覺。所以每個模組都要和 Cubase、Logic 的設計比較一次，再提出新設計。音訊設定的報告和 mockup 已完成，其他模組完成後會放在這個資料夾。
+
+## 正式設計
+
+這些是用 App 的樣式做的可操作 mockup，用瀏覽器打開 `mockup.html` 就能試。
+
+### 音訊設定
+
+[報告](audio-setup/report.md) ｜ [mockup](audio-setup/mockup.html)
+
+**A（建議）：裝置在上，輸入和輸出並排，選了就生效**
+
+![音訊設定 A](audio-setup/shots/audio-setup-a.png)
+
+**B：照訊號路徑，按「套用」才生效**
+
+![音訊設定 B](audio-setup/shots/audio-setup-b.png)
+
+**各個選單展開的樣子**
+
+![選單](audio-setup/shots/setup-options.png)
+
+**拔線、被占用、沒有裝置**
+
+![裝置中斷](audio-setup/shots/setup-lost.png)
+
+![裝置被占用](audio-setup/shots/setup-busy.png)
+
+![沒有裝置](audio-setup/shots/setup-none.png)
+
+**第一次開啟**
+
+![第一次開啟](audio-setup/shots/first-run.png)
+
+**不能錄音時，直接說明原因並給下一步**
+
+![錄音流程](audio-setup/shots/record-path.step1-record-blocked.png)
+
+**音軌選輸入時看得到名稱和音量**
+
+![音軌輸入輸出](audio-setup/shots/track-io.png)
+
+**輸入輸出命名的另一個方向：Cubase 式的匯流排表**
+
+![匯流排表](audio-setup/shots/io-naming-b.png)
+
+**狀態列**
+
+![狀態列](audio-setup/shots/status-bar.png)
+
+**macOS**
+
+![macOS](audio-setup/shots/setup-mac.png)
 
 ## 概念圖
 
