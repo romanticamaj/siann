@@ -940,6 +940,20 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 `precision-docs` (the table in `protocol-plugins-v0.md` against
 `native/libs/host_api/include/siann/host/precision.hpp`).
 
+### M5c Interface redesign (landed features)
+
+The N, R and D columns are empty where a feature changes no native code.
+
+| Feature | N | R | D | B | Platforms | Gaps |
+|---|---|---|---|---|---|---|
+| m5c-ui-add-track (UI redesign 11.1, 5A) | | | | Y (`ui-tokens`: the two new tokens and the shared rules; app unit `add-track-commands`: the first free input, the inputs of several tracks and their hint, one command list at the right index, the default and the numbered names, buses, the remembered choice, the duplicate; `track-menu`: the items, their keys and what is absent; `add-track-panel`, `track-menu-port`: the mockup's markup; `track-list-port`: the mono or stereo label; `layout`: the stored choice; `key-audit`, `key-preset`: F2 and Alt+F2; `i18n-catalogs`) | 3 (app e2e `add-track.spec`, `arrange.spec`, `audition.spec`, `cubase-walkthrough.spec`, `i18n-fit.spec`) | move, colour: no engine command. The tour appends the panel, several stereo tracks, the menu and the header labels; the fidelity run still compares the old mockup (a report) |
+
+Per acceptance item (`m5c-ui-add-track`): 1 `add-track-commands`, `add-track-panel`,
+`layout`, e2e `add-track.spec` (T and Enter twice, Escape); 2 `add-track-commands`,
+e2e `add-track.spec` (three stereo tracks, one revision, one undo); 3 `track-menu`,
+`track-menu-port`, e2e `add-track.spec` (mouse, keyboard, reduced capabilities);
+4 `i18n-catalogs`, `ui-tokens`, e2e `i18n-fit.spec` (the panel and the menu), `ux-tour.spec`.
+
 ### M6b, M6c, M7 (not started), with the counts of M5b and M6a
 
 No code, so no tests. What matters now is whether each acceptance item says how
