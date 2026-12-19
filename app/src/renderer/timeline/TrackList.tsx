@@ -58,6 +58,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useMemo,
   useSyncExternalStore,
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
@@ -90,7 +91,7 @@ import { openLaneRows, rowCounts } from './automation-lanes';
 import { dimmedTracks } from './dimming';
 import { DEFAULT_LANE_HEIGHT, clampLaneHeight, laneRowTop, type Viewport } from './geometry';
 import { HeaderMeters, type SlotRect } from './HeaderMeters';
-import { laneName, laneTitle, precisionOf } from './lane-precision';
+import { accurateSlots, laneName, laneTitle, precisionOf } from './lane-precision';
 import { markersEnabled } from './markers';
 import type { TrackSelectMode } from './selection';
 import { addTrackCommand, nextTrackName, renameTrackCommand } from './track-commands';
@@ -157,7 +158,9 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
     () => EMPTY_HEIGHTS,
   );
   const capabilities = useContext(CapabilitiesContext);
-  const status = useSyncExternalStore(engineStatus.subscribe.bind(engineStatus), () => engineStatus.getSnapshot(), () => null);
+  // The status is read when the part of it the titles show changes; its poll commits nothing.
+  const accurate = useSyncExternalStore(engineStatus.subscribe.bind(engineStatus), () => accurateSlots(engineStatus.getSnapshot()), () => '');
+  const status = useMemo(() => engineStatus.getSnapshot(), [engineStatus, accurate]);
   const lanesListed = automationGates(can).lanes;
   const open = useSyncExternalStore(
     (listener) => layout.subscribe(listener),

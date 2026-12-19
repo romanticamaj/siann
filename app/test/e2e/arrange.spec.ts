@@ -872,12 +872,12 @@ test('the track list boundary drags within 140-420, never collapses, takes the k
   await expect(page.getByTestId('track-mute-trk_a')).toBeVisible();
   await expect(page.getByTestId('track-solo-trk_a')).toBeVisible();
   // At the minimum the header shows colour, name, M and S (spec 2.3): the name
-  // is not cut, and record enable (m5b-ui-recording) and the empty boxes of
-  // read and write go with the number and the second row (spec 3.0), so they
+  // is not cut, and record enable (m5b-ui-recording), read and write
+  // (m6a-ui-automation) go with the number and the second row (spec 3.0), so they
   // take none of its width.
   const narrow = await page.getByTestId('track-header-trk_a').evaluate((th) => {
     const name = th.querySelector<HTMLElement>('.r1 > .name')!;
-    const holds = [...th.querySelectorAll<HTMLElement>('.r1 > .msr-box, .r1 > [data-part-of="record"]')].map((el) => el.getBoundingClientRect().width);
+    const holds = [...th.querySelectorAll<HTMLElement>('.r1 > [data-part-of="record"], .r1 > [data-part-of="read"], .r1 > [data-part-of="write"]')].map((el) => el.getBoundingClientRect().width);
     return { client: name.clientWidth, scroll: name.scrollWidth, holds };
   });
   expect(narrow.scroll).toBeGreaterThan(0);
@@ -904,9 +904,9 @@ test('the track list boundary drags within 140-420, never collapses, takes the k
   expect(fit.count).toBe(0);
   await separator.dblclick();
   await expect.poll(width).toBe(216);
-  // At the default width record enable and the two boxes keep their space (spec 3.0).
+  // At the default width record enable, read and write are back (spec 3.0).
   expect(await page.getByTestId('track-header-trk_a').evaluate((th) =>
-    [...th.querySelectorAll<HTMLElement>('.r1 > .msr-box, .r1 > [data-part-of="record"]')].filter((el) => el.getBoundingClientRect().width > 0).length)).toBe(3);
+    [...th.querySelectorAll<HTMLElement>('.r1 > [data-part-of="record"], .r1 > [data-part-of="read"], .r1 > [data-part-of="write"]')].filter((el) => el.getBoundingClientRect().width > 0).length)).toBe(3);
   // and the count is back, inside the head.
   expect(await page.getByTestId('track-list').evaluate((list) => {
     const cnt = list.querySelector<HTMLElement>('.corner .cnt')!.getBoundingClientRect();
@@ -1148,7 +1148,7 @@ test('the toolbar\'s tools, snap, grid type and auto-scroll show and change the 
   await expect(page.getByTestId('info-line')).toHaveAttribute('data-clip', 'clp_sq');
   for (const id of TOOLBAR_IDS) await expect(page.locator(`[data-part="${id}"]`), id).toHaveCount(1);
   for (const id of PENDING_IDS) await expect(page.locator(`[data-part="${id}"]`), id).toHaveCount(0);
-  await expect(page.locator('.arr-toolbar[data-part="toolbar"] > .seg[data-part="tools"] > .b')).toHaveCount(8);
+  await expect(page.locator('.arr-toolbar[data-part="toolbar"] > .seg[data-part="tools"] > .b')).toHaveCount(9);
   await expect(page.locator('.arr-toolbar > .spacer')).toHaveCount(1);
   // No control the mockup does not draw.
   for (const gone of ['media-pool', 'delete-clip']) await expect(page.getByTestId(gone)).toHaveCount(0);
@@ -1427,7 +1427,7 @@ test('every landed id of the track list is in the window and no pending one is, 
   await expect(page.locator('.headers > .corner + .mk[data-part="marker-head"] > svg.i')).toHaveCount(1);
   await expect(page.locator('.headers > div[aria-hidden="true"]:not([class])')).toHaveCount(0);
   await expect(page.locator('.th > .col + .idx + .body > .r1 + .r2')).toHaveCount(3);
-  await expect(page.locator('.th .r1 > .name + .msr.m + .msr.s + .msr.r + .msr-box + .msr-box')).toHaveCount(3);
+  await expect(page.locator('.th .r1 > .name + .msr.m + .msr.s + .msr.r + .msr.rd + .msr[data-part-of="write"]')).toHaveCount(3);
   await expect(page.locator('.th .r2 > .db.num + .pan.num + .hmeter')).toHaveCount(3);
   await expect(page.getByTestId('track-header-trk_b')).toHaveClass(/(^| )muted( |$)/);
   // The muted header dims as the shared rule does: its name and second row at 45 %, not the whole header.

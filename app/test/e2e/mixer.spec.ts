@@ -227,7 +227,8 @@ test('strips in track order, a master strip, values in dB and L/C/R', async () =
   // m5b-ui-inserts-master: the master's one control is its fader (its M, rack and e are M6c's).
   await expect(master.locator('[role="slider"]')).toHaveCount(1);
   await expect(master.getByTestId('fader-master')).toHaveAttribute('aria-valuetext', '0.0 dB');
-  await expect(master.locator('button[aria-pressed]')).toHaveCount(0);
+  // Its two buttons are R and W (m6a-ui-automation).
+  expect(await master.locator('button[aria-pressed]').evaluateAll((els) => els.map((el) => el.getAttribute('data-part-of') ?? el.parentElement!.getAttribute('data-part-of')))).toEqual(['automation', 'automation']);
 
   await client.call('command.execute', {
     commands: [
@@ -631,8 +632,8 @@ test('volume, pan, mute and solo from the Inspector make one revision each, and 
   expect(await zone.evaluate((el) => Array.from(el.children).map((c) => c.className))).toEqual(['z-head', 'z-foot']);
   await selectClip();
   expect(await zone.evaluate((el) => Array.from(el.children).map((c) => c.className.split(' ')[0]))).toEqual([
-    // Routing and Sends (m5b-ui-sends-buses), Inserts (m5b-ui-inserts-master), Automation's box, Agent changes, Notepad (m5b-ui-notepad).
-    'z-head', 'i-track', 'sec', 'sec', 'sec', 'inspector-hold', 'sec', 'sec', 'z-foot',
+    // Routing and Sends (m5b-ui-sends-buses), Inserts (m5b-ui-inserts-master), Automation (m6a-ui-automation), Agent changes, Notepad (m5b-ui-notepad).
+    'z-head', 'i-track', 'sec', 'sec', 'sec', 'sec', 'sec', 'sec', 'z-foot',
   ]);
   await expect(page.locator('[data-part="inspector-name"] small')).toHaveText('Stereo');
 

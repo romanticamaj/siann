@@ -22,6 +22,12 @@ export function precisionOf(target: AutomationTarget, capabilities: Capabilities
   return pluginOf(status, target.ref.slice(SLOT.length))?.sampleAccurateParameters ? 'sample' : 'block';
 }
 
+// The slots whose instance is sample-accurate, as one comparable string: the
+// track list commits when this changes, not on every engine.status poll.
+export function accurateSlots(status: EngineStatus | null): string {
+  return (status?.plugins ?? []).filter((p) => p.sampleAccurateParameters).map((p) => p.slotId).join('\n');
+}
+
 export function laneName(name: LaneName, t: T): string {
   switch (name.kind) {
     case 'gain':

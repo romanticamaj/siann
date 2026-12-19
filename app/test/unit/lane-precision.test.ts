@@ -12,7 +12,7 @@ import * as path from 'node:path';
 import { translator } from '../../src/renderer/i18n/t';
 import type { Capabilities } from '../../src/renderer/model/capabilities';
 import { parseEngineStatus } from '../../src/renderer/model/engine-status';
-import { laneName, laneTitle, precisionOf } from '../../src/renderer/timeline/lane-precision';
+import { accurateSlots, laneName, laneTitle, precisionOf } from '../../src/renderer/timeline/lane-precision';
 
 const FULL = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'test', 'unit', 'fixtures', 'capabilities-full.json'), 'utf8')) as Capabilities;
 const status = (sampleAccurateParameters: unknown) =>
@@ -54,4 +54,11 @@ test('the title is the name and the precision in the three catalogs, the name al
     const slot = laneName({ kind: 'slot', slot: 'Comp', param: '7' }, t);
     assert.ok(slot.includes('Comp') && slot.includes('7'));
   }
+});
+
+test('the sample-accurate slots compare by value, so a poll that changes nothing else is the same', () => {
+  assert.equal(accurateSlots(null), '');
+  assert.equal(accurateSlots(status(false)), '');
+  assert.notEqual(accurateSlots(status(true)), '');
+  assert.equal(accurateSlots(status(true)), accurateSlots(status(true)));
 });
