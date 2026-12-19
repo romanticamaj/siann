@@ -46,7 +46,8 @@ runs:
         mkdir -p "$RUNNER_TEMP/sccache"
         curl -fL --retry 6 --retry-all-errors --retry-delay 20 -o "$RUNNER_TEMP/sccache/$zip" "https://github.com/mozilla/sccache/releases/download/$version/$zip"
         echo "$sum  $RUNNER_TEMP/sccache/$zip" | sha256sum -c -
-        unzip -q "$RUNNER_TEMP/sccache/$zip" -d "$RUNNER_TEMP/sccache"
+        # Windows' own tar (bsdtar) reads zips; the runner image's Git Bash has no unzip.
+        /c/Windows/System32/tar.exe -xf "$(cygpath -w "$RUNNER_TEMP/sccache/$zip")" -C "$(cygpath -w "$RUNNER_TEMP/sccache")"
         echo "$(cygpath -w "$RUNNER_TEMP/sccache/sccache-$version-x86_64-pc-windows-msvc")" >> "$GITHUB_PATH"
         {
           echo "SCCACHE_DIR=$(cygpath -w "$GITHUB_WORKSPACE/.compiler-cache")"
