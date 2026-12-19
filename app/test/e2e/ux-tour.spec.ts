@@ -1498,10 +1498,11 @@ test('Automation tour (m6a-ui-automation)', async () => {
     await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
     await expect(page.getByTestId('tool-draw')).toBeVisible();
     engine = await engineClient(page);
-    const points = [[0, -24000], [1, -6000], [2, -6000], [3, 3000], [4, -12000]].map(([s, value]) => ({ position: String(s! * RATE), value }));
+    // A quarter of a second apart: all five stand in the view.
+    const points = [[0, -24000], [1, -6000], [2, -6000], [3, 3000], [4, -12000]].map(([quarter, value]) => ({ position: String((quarter! * RATE) / 4), value }));
     await engine.call('command.execute', { commands: [
       { op: 'automation.add_lane', laneId: 'lane_kick_gain', target: { ref: 'track:trk_kick', param: 'gain' }, points },
-      { op: 'automation.add_lane', laneId: 'lane_kick_pan', target: { ref: 'track:trk_kick', param: 'pan' }, points: [{ position: '0', value: -5000 }, { position: String(3 * RATE), value: 5000 }], read: false },
+      { op: 'automation.add_lane', laneId: 'lane_kick_pan', target: { ref: 'track:trk_kick', param: 'pan' }, points: [{ position: '0', value: -5000 }, { position: String((3 * RATE) / 4), value: 5000 }], read: false },
     ] });
     await expect(page.getByTestId('track-read-trk_kick')).toHaveAttribute('aria-pressed', 'true');
     await page.getByTestId('track-header-trk_kick').locator('.name').click();
@@ -1519,7 +1520,7 @@ test('Automation tour (m6a-ui-automation)', async () => {
     await page.mouse.click(canvas.x + 20, canvas.y + canvas.height - 10);
     await page.keyboard.press('Digit8');
     await expect(page.getByTestId('tool-draw')).toHaveAttribute('aria-pressed', 'true');
-    const rows = await page.evaluate(() => (window as unknown as { __siannTimeline: { lanes(): Array<{ y: number; height: number; points: Array<{ x: number; y: number }> }> } }).__siannTimeline.lanes());
+    const rows = await page.evaluate(() => (window as unknown as { __siannTimeline: { laneRows(): Array<{ y: number; height: number; points: Array<{ x: number; y: number }> }> } }).__siannTimeline.laneRows());
     const gain = rows[0]!;
     const from = gain.points[1]!;
     await page.mouse.move(canvas.x + from.x, canvas.y + from.y);
