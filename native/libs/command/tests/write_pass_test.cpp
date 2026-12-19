@@ -353,3 +353,39 @@ TEST_CASE("Thinning equals the generated fixture and is idempotent", "[command][
         CHECK(siann::command::thinPass(thinned, param) == thinned);
     }
 }
+
+TEST_CASE("Hold points equal the generated fixture, are idempotent and count in neither number",
+          "[command][automation][thinning][hold]") {
+    using siann::command::CapturedPoint;
+    const siann::json::Value fixture = readFixture("automation/hold-points-v1.json");
+    const auto& cases = fixture.find("cases")->asArray();
+    REQUIRE(cases.size() >= 8);
+    const auto capturesOf = [](const siann::json::Value& list) {
+        std::vector<CapturedPoint> out;
+        for (const siann::json::Value& p : list.asArray()) {
+            out.push_back({static_cast<std::int64_t>(p.find("position")->asNumber()),
+                           static_cast<std::int32_t>(p.find("value")->asNumber()),
+                           static_cast<std::uint64_t>(p.find("dropped")->asNumber())});
+        }
+        return out;
+    };
+    for (const siann::json::Value& c : cases) {
+        INFO(c.find("name")->asString());
+        const std::string param = c.find("param")->asString();
+        const auto holdFrames = static_cast<std::int64_t>(c.find("sampleRate")->asNumber()) / 10;
+        const std::vector<CapturedPoint> held = siann::command::holdPass(capturesOf(*c.find("points")), holdFrames);
+        CHECK(held == capturesOf(*c.find("held")));
+        CHECK(siann::command::holdPass(held, holdFrames) == held);
+        Points points;
+        for (const CapturedPoint& point : held) {
+            points.push_back({point.position, point.value});
+        }
+        Points kept;
+        for (const siann::json::Value& p : c.find("kept")->asArray()) {
+            kept.push_back({static_cast<std::int64_t>(p.find("position")->asNumber()),
+                            static_cast<std::int32_t>(p.find("value")->asNumber())});
+        }
+        CHECK(siann::command::thinPass(points, param) == kept);
+    }
+    CHECK(siann::command::holdPass({}, 4'800).empty());
+}

@@ -400,7 +400,9 @@ TEST_CASE("a disconnect disarms nothing and ends the gestures it held", "[protoc
     CHECK(at(a.f.ok(a.f.authed(), "automation.arm_state"), "armed").asArray().size() == 1);
 }
 
-TEST_CASE("a reopened session has nothing armed", "[protocol][automation][arm]") {
+// The fake port clears its state in openSession as the host does; that the real
+// host has nothing armed then is engine_write_pass_test's.
+TEST_CASE("after session.open the server publishes the new session's arm state", "[protocol][automation][arm]") {
     ArmFixture a;
     const ConnectionId c = a.f.authed();
     const ConnectionId watcher = a.f.authed(true);

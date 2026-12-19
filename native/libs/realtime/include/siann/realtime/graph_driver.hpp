@@ -94,11 +94,16 @@
 // change, at blockStart - arrivalLatency(node), not below 0. A stop, a locate,
 // a cycle wrap and a close end the entry's pass with the final value at its last
 // frame and an end marker; the next rolling block of the entry starts the next
-// pass. The outbox keeps two slots per open entry in reserve, so the final value
-// and the marker always fit; a value that finds no room waits in the entry's
-// pending slot (the newest wins, the others count as thinned). A device stop or
-// loss ends the passes on the control side. swapLanes() hands the live graph
-// new lane curves (no duck), acknowledged like a retire.
+// pass. A stop wins over a locate that follows it: a pass that ends while the
+// transport does not roll ends as stopped, after the values sent before. The
+// outbox keeps two slots per open entry in reserve for the final value and the
+// marker; a value that finds no room waits in the entry's pending slot (the
+// newest wins, the others count as dropped), and a final value or marker that
+// finds none (ends that came faster than the drains) waits in the entry, which
+// starts no pass until they are sent. A device stop or loss ends the passes on
+// the control side. swapLanes() hands the live graph new lane curves and the
+// parameter values that go with them (a pass's override ending), in one block,
+// without a duck, acknowledged like a retire.
 
 #include <array>
 #include <atomic>
@@ -239,12 +244,16 @@ enum class PassAction : std::uint8_t { open, rebind, close };
 // for a ParamChange; a command for a newer epoch waits until that graph is live.
 // open adds the entry `passId` for `paramId` of `slot`; rebind moves it to
 // another graph's slot without ending its pass; close ends its pass and frees it.
+// `afterParams` is the driver's: the parameter changes pushed before the command
+// are applied before it, the later ones after (a close's final value is the last
+// one sent before it, not a later gesture's).
 struct PassCommand {
     std::uint32_t passId = 0;
     std::uint64_t epoch = 0;
     graph::NodeId slot = 0;
     std::uint32_t paramId = 0;
     PassAction action = PassAction::open;
+    std::uint64_t afterParams = 0;
 };
 
 // Why a pass ended.
@@ -254,8 +263,9 @@ enum class PassEnd : std::uint8_t { closed, stopped, located, wrapped };
 // `pass` numbers the entry's passes from 1 (a stop, locate or wrap starts the
 // next); a close of an entry with no pass open pushes one end marker with pass
 // 0, so the control side knows the entry is gone. On a value `sample` is the
-// timeline position of the captured value; on an end marker it is the pass's
-// last frame, and `thinned` counts the pass's values that found no room.
+// timeline position of the captured value and `dropped` counts the entry's values
+// replaced in the pending slot since its previous record; on an end marker
+// `sample` is the pass's last frame and `dropped` the pass's total.
 struct AutomationRecord {
     std::uint32_t passId = 0;
     std::uint32_t pass = 0;
@@ -263,16 +273,28 @@ struct AutomationRecord {
     PassEnd reason = PassEnd::closed;
     std::int64_t sample = 0;
     double value = 0.0;
-    std::uint64_t thinned = 0;
+    std::uint64_t dropped = 0;
 };
 
 // laneInbox (spec, "Queues"; Write modes, item 9): new lane curves for nodes of
 // the graph with `epoch`. The audio thread swaps each node's curves with the
-// entry's and hands the table back holding the old ones; `applied` says whether
-// that graph (or its family) was live.
+// entry's, then sets the parameters (no ramp), both before it renders the block:
+// so a pass's lane and the end of its override are heard together. It hands the
+// table back holding the old curves; `applied` says whether that graph (or its
+// family) was live. `afterParams` and `afterPasses` are the driver's: the
+// parameter changes and pass commands pushed before the table are applied before
+// it, the later ones after.
 struct LaneTable {
+    struct Param {
+        graph::NodeId slot = 0;
+        std::uint32_t paramId = 0;
+        double value = 0.0;
+    };
     std::uint64_t epoch = 0;
     std::vector<std::pair<graph::NodeId, graph::FaderLanes>> entries;
+    std::vector<Param> params{};
+    std::uint64_t afterParams = 0;
+    std::uint64_t afterPasses = 0;
     bool applied = false;
 };
 
@@ -292,7 +314,14 @@ struct OpenPass {
     bool pending = false;  // a value that found no room
     std::int64_t pendingSample = 0;
     double pendingValue = 0.0;
-    std::uint64_t thinned = 0;
+    std::uint64_t droppedSince = 0;  // values replaced since the last record
+    std::uint64_t dropped = 0;       // and in the whole pass
+    // An end that found the outbox full: sent before anything else of the entry.
+    bool owesValue = false;
+    bool owesEnd = false;
+    bool closing = false;  // freed once nothing is owed
+    AutomationRecord owedValue{};
+    AutomationRecord owedEnd{};
 };
 }  // namespace detail
 
@@ -430,9 +459,12 @@ public:
     // passInbox producer). Returns false when the queue is full. While stopped
     // the next poll() applies it.
     bool pushPass(const PassCommand& command) noexcept;
-    // The control thread only (the single automationOutbox consumer).
+    // The control thread only (the single automationOutbox consumer). While
+    // stopped it also sends what an entry still owes, so a drain to false takes
+    // every final value and end marker.
     bool popAutomation(AutomationRecord& record) noexcept;
-    // Control side: hands the live graph new lane curves without a duck. One
+    // Control side, on the dispatcher's thread: hands the live graph new lane
+    // curves, and parameter values set in the same block, without a duck. One
     // swap at a time: false (and nothing sent) while one is unacknowledged.
     // While stopped it is applied at once. laneSwapsDone() counts the
     // acknowledged ones (poll() takes the acknowledgement and frees the old
@@ -612,10 +644,14 @@ private:
     void pushMonitor(const host::AudioBufferView& resampled) noexcept;
     host::AudioBufferView takeMonitorBlock() noexcept;
     void setUpResampling(const host::AudioDeviceConfig& config);
-    void drainParams() noexcept;
+    // Applies the parameter changes up to the `upTo`th ever pushed.
+    void drainParams(std::uint64_t upTo = std::numeric_limits<std::uint64_t>::max()) noexcept;
     // Write passes (audio thread, or the control side while stopped).
-    void drainPasses() noexcept;
-    void applyPass(const PassCommand& command) noexcept;
+    void drainPasses(std::uint64_t upTo = std::numeric_limits<std::uint64_t>::max()) noexcept;
+    // False when the table has no free entry yet (one is closing): retried.
+    bool applyPass(const PassCommand& command) noexcept;
+    void sendOwed(detail::OpenPass& entry) noexcept;
+    void sendAllOwed() noexcept;
     void capturePasses(std::int64_t position, int frames) noexcept;
     void endPasses(PassEnd reason) noexcept;
     void endPass(detail::OpenPass& entry, PassEnd reason) noexcept;
@@ -690,6 +726,10 @@ private:
     rt::SpscQueue<ParamChange> paramInbox_{1024};
     ParamChange heldParam_{};
     bool paramHeld_ = false;  // heldParam_ waits for a newer graph to be swapped in
+    std::uint64_t paramsPushed_ = 0;  // dispatcher side
+    std::uint64_t paramsTaken_ = 0;   // audio side: popped, the held one included
+    std::uint64_t passesPushed_ = 0;  // the same for passInbox
+    std::uint64_t passesTaken_ = 0;
     graph::PreparedGraph* current_ = nullptr;
     std::uint64_t currentEpoch_ = 0;
     std::uint64_t currentFamily_ = 0;

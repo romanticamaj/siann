@@ -47,3 +47,34 @@ test('a deviation of exactly the tolerance is dropped and one more is kept', () 
   assert.deepEqual(byName.tie.thinned.map((p) => p.position).slice(0, 2), [0, 100]);
   assert.deepEqual(byName.constant.thinned.map((p) => p.position), [0, 1024]);
 });
+
+test('the committed hold-point fixture equals the generator output', () => {
+  const committed = fs.readFileSync(generator.HOLD_FIXTURE_FILE, 'utf8').replace(/\r\n/g, '\n');
+  assert.equal(committed, generator.serialize(generator.buildHolds()));
+});
+
+test('hold points are the spec\'s: the numbers of the reference cases, computed by hand', () => {
+  const byName = Object.fromEntries(generator.buildHolds().cases.map((c) => [c.name, c]));
+  const rows = (points) => points.map((p) => [p.position, p.value]);
+  const step = byName['hold-then-step'];
+  assert.deepEqual(rows(step.held), [[0, 0], [479999, 0], [480000, -10000], [480255, -10000]]);
+  assert.deepEqual(rows(step.kept), rows(step.held));
+  assert.deepEqual([step.captured, step.thinned], [3, 0]);
+  assert.deepEqual(byName['moving-fader'].held, byName['moving-fader'].points);
+  assert.deepEqual(rows(byName['moving-fader'].kept), [[0, 0], [2304, -1500]]);
+  assert.equal(byName['moving-fader'].thinned, 2);
+  assert.equal(byName['gap-of-hold-frames'].held.length, 2);
+  assert.deepEqual(rows(byName['gap-one-more'].held), [[0, 0], [4800, 0], [4801, -10000]]);
+  assert.deepEqual(rows(byName['small-step'].kept), [[0, 0], [48255, -100]]);
+  assert.equal(byName['small-step'].thinned, 1);
+  assert.deepEqual(rows(byName['minus-infinity'].kept), [
+    [0, 0],
+    [95999, 0],
+    [96000, -2147483648],
+    [96255, -2147483648],
+  ]);
+  assert.equal(byName['dropped-before-the-later'].held.length, 3);
+  for (const c of generator.buildHolds().cases) {
+    assert.deepEqual(generator.hold(c.held, c.sampleRate), c.held, `${c.name}: idempotent`);
+  }
+});

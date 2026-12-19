@@ -68,7 +68,9 @@
 #include <map>
 #include <memory>
 #include <functional>
+#include <limits>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -242,6 +244,10 @@ struct PreparedPlayback {
     std::map<std::string, TrackStream> tracks;    // by track id
     std::vector<realtime::DiskStream*> fresh;     // created by this compile
     std::chrono::steady_clock::time_point since{};
+    // m6a-write-passes: the document whose lanes the graph holds, and the
+    // entries whose override ends with it.
+    std::optional<model::Document> heard;
+    std::set<std::uint32_t> releasing;
 };
 
 struct OwnedStream {
@@ -263,18 +269,38 @@ struct PassBinding {
     std::uint32_t passId = 0;
     LaneTargetRef target;
     PassMode mode = PassMode::off;
-    bool trim = false;          // effective: a reading lane with points was there
-    bool trimAsked = false;
-    double startValue = 0.0;    // the static value when the entry opened
-    double lastAbsolute = 0.0;  // a trimmed gesture's last absolute value
+    bool trim = false;        // effective, for all its passes: a reading lane with points was there
+    double startValue = 0.0;  // the static value when the entry opened
+    // Under trim: the target's lane when the entry opened. The live graph
+    // evaluates it until the entry is released, and every pass writes it plus
+    // the difference.
+    std::optional<model::AutomationLane> reference;
     std::string actor;
-    bool closed = false;  // closePass sent
-    bool gone = false;    // the audio thread confirmed the close
+    bool closed = false;   // its end is asked for
+    bool gone = false;     // the audio thread confirmed the close: released next
+    bool holding = false;  // a gesture's last value is held on the parameter
     std::uint32_t pass = 0;
+    // A Latch entry ends with a transport stop: passes the audio thread began
+    // after this one, before the close reached it, are not written.
+    std::uint32_t lastPass = std::numeric_limits<std::uint32_t>::max();
     bool running = false;  // values of `pass` arrived and no end yet
-    std::vector<std::pair<std::int64_t, double>> points;
+    struct Value {
+        std::int64_t sample = 0;
+        double value = 0.0;
+        std::uint64_t dropped = 0;
+    };
+    std::vector<Value> points;
     std::size_t captured = 0;
-    std::uint64_t swapAfter = 0;  // the lane swap that carries its last commit
+};
+
+// An entry that waits for an earlier one on its target to be released: with
+// Trim on either side, the reference, the parameter channel and the override
+// change hands in one block.
+struct WaitingEntry {
+    PassMode mode = PassMode::off;
+    bool trim = false;
+    std::string actor;
+    std::optional<double> held;  // the last value of a gesture that ended meanwhile
 };
 
 }  // namespace detail
@@ -378,7 +404,13 @@ public:
     std::vector<ArmedTarget> armState() const;
     // The passes that ended since the last call, in commit order.
     std::vector<PassEnded> takeEndedPasses();
-    // True while a capture entry is open on the target (gesture-style target).
+    // Stops the engine as stop() does and commits the passes that were running,
+    // each into the session as its own revision, before the engine goes
+    // (session.open, session.create, shutdown). Returns the passes that ended
+    // and were not taken yet.
+    std::vector<PassEnded> finishPasses();
+    // True while a capture entry is open, or waits to open, on the target
+    // (gesture-style target).
     bool passEntryOpen(const std::string& target, std::uint32_t paramId) const;
 
     // Cycle playback from the right locator to the left (transport state).
@@ -443,15 +475,34 @@ private:
     // The locators and tempo map of a heard document reach the transport and the click.
     void hearTimeline(const model::Document& document, const model::Document* before);
     // m6a-write-passes (write_passes.cpp).
-    bool swapLaneTables(const model::Document& before, const model::Document& after);
+    // The document with each open Trim entry's lane as the entry's reference,
+    // except for those being released: what the live graph evaluates.
+    model::Document withReferences(const model::Document& document, const std::set<std::uint32_t>& releasing) const;
+    std::set<std::uint32_t> goneBindings() const;
+    // Sends the lanes that changed since the last table or graph, and the end of
+    // the override of every entry that is gone, as one lane table; waits while
+    // a swap is unacknowledged or a structural transition is on its way.
+    void publishLanes();
+    // Forgets the entries and what the dispatcher holds for them. With a table,
+    // the table ends their override; without, a new graph starts with none.
+    void release(const std::set<std::uint32_t>& releasing, realtime::LaneTable* table);
+    void openWaiting();
     void disarmRemoved(const model::Document& document);
+    void openEntry(const LaneTargetRef& target, PassMode mode, bool trim, const std::string& actor);
     void openBinding(const LaneTargetRef& target, PassMode mode, bool trim, const std::string& actor);
     void closeBinding(const LaneTargetRef& target);
     detail::PassBinding* bindingFor(const LaneTargetRef& target);
     const detail::PassBinding* bindingFor(const LaneTargetRef& target) const;
-    void takeAutomation();
-    void commitPass(detail::PassBinding& binding, std::int64_t lastFrame, std::uint64_t thinned);
-    void releaseOverrides();
+    bool hasBinding(const LaneTargetRef& target) const;  // closed ones not released included
+    bool trimHeld(const LaneTargetRef& target) const;    // the parameter channel carries a difference
+    bool rolling() const;  // the transport plays on a running device
+    // A document's value for a parameter, unless a pass holds the parameter.
+    void setStaticValue(const realtime::ParamKey& key, double value);
+    // Drains the outbox and commits every pass that ended; returns the last
+    // committed document.
+    std::optional<model::Document> takeAutomation();
+    std::optional<model::Document> commitPass(detail::PassBinding& binding, std::int64_t lastFrame,
+                                              std::uint64_t dropped);
     std::string passTime() const;
 
     session::Session& session_;
@@ -485,7 +536,10 @@ private:
     std::map<std::uint32_t, detail::PassBinding> bindings_;  // by passId
     std::uint32_t nextPassId_ = 1;
     std::vector<PassEnded> ended_;
-    std::uint64_t lastSwap_ = 0;          // the lane swap the latest update() sent (0: none)
+    std::map<LaneTargetRef, detail::WaitingEntry> waiting_;
+    std::map<realtime::ParamKey, double> gestureValues_;  // open gestures' last values, never differences
+    std::optional<model::Document> sent_;  // the lanes of the last table or graph sent
+    bool lanesDirty_ = false;              // what is heard may differ from sent_
     std::uint64_t checkedSwaps_ = 0;      // acknowledged swaps already looked at
 };
 

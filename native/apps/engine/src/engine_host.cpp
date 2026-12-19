@@ -215,17 +215,17 @@ void EngineHost::bind(session::Session& session) {
     if (recording_) {
         finishRecording(realtime::EndedBy::stop);
     }
+    finishPasses();  // and so do the write passes; their driver stops the device
     clearArms();
     lastTakes_.clear();
     armHead_ = session.history().head().envelope.id;
-    // What refers to the old engine goes first, then the engine, whose driver stops
-    // the device. The device object stays: the new driver opens it again.
+    // What refers to the old engine goes first, then the engine, already stopped.
+    // The device object stays: the new driver opens it again.
     publisher_.reset();
     audition_.unbind(session);  // until a graph is built, merge and discard reach the session
     auditioner_.reset();
     pendingInstances_.clear();
     if (engine_) {
-        engine_->stop();
         if (device_) {
             device_->setOnStopped([](bool) {});  // not the old driver's any more
         }
@@ -411,13 +411,23 @@ void EngineHost::tick() {
     }
 }
 
+void EngineHost::finishPasses() {
+    if (!engine_) {
+        return;
+    }
+    for (const playback::PassEnded& ended : engine_->finishPasses()) {
+        if (!ended.error.empty()) {
+            say("an automation pass on " + ended.target.ref + " " + ended.target.param + " was not committed (" +
+                ended.error + "): " + ended.errorMessage);
+        }
+    }
+}
+
 void EngineHost::shutdown() {
     abandonRecording();  // its takes stay pending for record.recover_take
     running_ = false;
     reopenAt_.reset();
-    if (engine_) {
-        engine_->stop();
-    }
+    finishPasses();
     if (device_) {
         device_->close();
     }

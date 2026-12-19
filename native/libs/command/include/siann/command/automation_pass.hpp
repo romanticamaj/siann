@@ -2,8 +2,8 @@
 
 // Write passes in siann-command (m6a-write-passes; architecture spec,
 // "Automation", Write modes, items 7 and 8, and "siann-model", M6a
-// automation.write_pass): the thinning a pass's captured points go through
-// before the commit, the lane id a pass names, and the old curve's value the
+// automation.write_pass): the hold points and the thinning a pass's captured
+// points go through before the commit, the lane id a pass names, and the old curve's value the
 // command's guards and the engine's Trim conversion read. Non-realtime code.
 
 #include <cstdint>
@@ -22,6 +22,22 @@ inline constexpr std::int32_t kPassToleranceMilliDb = 100;
 inline constexpr std::int32_t kPassTolerancePan = 100;
 // What a minus-infinity value counts as for the deviation.
 inline constexpr std::int32_t kPassDeviationFloor = -144'000;
+
+// A captured value, and how many values of its pass were dropped between it and
+// the one before (automationOutbox, `dropped`).
+struct CapturedPoint {
+    std::int64_t position = 0;
+    std::int32_t value = 0;
+    std::uint64_t dropped = 0;
+    friend bool operator==(const CapturedPoint&, const CapturedPoint&) = default;
+};
+
+// The captured points with the hold points (Write modes, item 7a): a capture
+// means the value changed there, so between two captures (p, u) and (s, v) with
+// u != v that lie more than `holdFrames` apart it was held, and (s - 1, u) is
+// added, unless values were dropped before the later one. A shorter gap is a
+// moving fader and stays a ramp. `points` are strictly increasing in position.
+std::vector<CapturedPoint> holdPass(std::span<const CapturedPoint> points, std::int64_t holdFrames);
 
 // The thinned points of a pass (Write modes, item 7): the first and the last
 // point and every minus-infinity point are kept; between two kept points the

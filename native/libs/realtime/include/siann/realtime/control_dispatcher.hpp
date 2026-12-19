@@ -33,7 +33,7 @@ class ControlDispatcher {
 public:
     explicit ControlDispatcher(GraphDriver& driver) : driver_(driver) {}
 
-    // Any non-realtime thread.
+    // Any non-realtime thread. A key held by holdValue() holds the new value.
     void setParameter(const ParamKey& key, double value, int rampFrames);
     void beginGesture(const ParamKey& key);
     void updateGesture(const ParamKey& key, double value, int rampFrames);
@@ -59,15 +59,20 @@ public:
 
     // m6a-write-passes (spec, "Automation", Write modes, item 6). Any
     // non-realtime thread. openPass() opens the audio thread's capture entry
-    // `passId` on `key`, closePass() closes it; tick() sends them in order, each
-    // after any pending value of the key's entity (so a pass's first record
-    // holds the value sent before it), and after every graph publication a
-    // rebind of each open entry follows its node into the new graph.
+    // `passId` on `key`, closePass() closes it; tick() sends the commands of one
+    // entity in order, each after the values of the entity given before it (so a
+    // pass's first record holds the value sent before it, and its final value
+    // is the last one given before the close, not a later gesture's), and after
+    // every graph publication a rebind of each open entry follows its node into
+    // the new graph. An entity without a slot in the published graph holds up
+    // its own commands only. closePass() returns false when the entry's open had
+    // not been sent: both are dropped, and the audio thread never knew it.
     void openPass(std::uint32_t passId, const ParamKey& key);
-    void closePass(std::uint32_t passId);
+    bool closePass(std::uint32_t passId);
     // A value held across graph publications like a gesture's (a pass's
     // override mode, a latched value), re-sent after each publication until
-    // released; holdValue also sends it now.
+    // released; holdValue also sends it now. releaseValue forgets it, with a
+    // value of the key still to be sent.
     void holdValue(const ParamKey& key, double value);
     void releaseValue(const ParamKey& key);
     std::size_t pendingPassCommands() const;
@@ -91,8 +96,14 @@ private:
         std::uint32_t passId = 0;
         ParamKey key;
         PassAction action = PassAction::open;
+        // Values given before a later close of the entity: sent before this command.
+        std::map<ParamKey, Pending> before;
     };
-    void sendPassOps();  // under mutex_
+    // Under mutex_, on the dispatcher's thread. Both return the changes pushed.
+    std::size_t sendPassOps();
+    std::size_t sendValues();
+    bool sendPassOp(PassOp& op, bool closeFollows, std::size_t& pushed);
+    bool closeQueued(const std::string& entity) const;
 
     GraphDriver& driver_;
     mutable std::mutex mutex_;

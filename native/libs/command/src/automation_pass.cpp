@@ -64,6 +64,21 @@ std::int32_t rounded(double value) noexcept {
 
 }  // namespace
 
+std::vector<CapturedPoint> holdPass(std::span<const CapturedPoint> points, std::int64_t holdFrames) {
+    std::vector<CapturedPoint> out;
+    out.reserve(points.size());
+    for (const CapturedPoint& point : points) {
+        if (!out.empty()) {
+            const CapturedPoint held = out.back();
+            if (held.value != point.value && point.position - held.position > holdFrames && point.dropped == 0) {
+                out.push_back(CapturedPoint{point.position - 1, held.value, 0});
+            }
+        }
+        out.push_back(point);
+    }
+    return out;
+}
+
 std::vector<model::AutomationPoint> thinPass(std::span<const model::AutomationPoint> points, std::string_view param) {
     if (points.size() <= 2) {
         return {points.begin(), points.end()};

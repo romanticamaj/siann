@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Regenerates fixtures/automation/thinning-v1.json (m6a-write-passes;
-// architecture spec, "Automation", Write modes, item 7).
+// Regenerates fixtures/automation/thinning-v1.json and hold-points-v1.json
+// (m6a-write-passes; architecture spec, "Automation", Write modes, items 7 and
+// 7a).
 //
 // The thinning of a write pass is computed here by a separate implementation
 // of the rule, not by the engine's code: the first and the last captured point
@@ -10,16 +11,24 @@
 // (the earliest on a tie), recursively. Minus infinity (INT32_MIN) counts as
 // -144000 for the deviation. The tolerance is 100 milli-dB for gain and level
 // and 100 pan units for pan. siann-command's write_pass_test reproduces every
-// case; test/automation-fixtures.test.js checks the committed file equals this
+// case; test/automation-fixtures.test.js checks the committed files equal this
 // generator's output.
 //
-//   node scripts/generate-automation-fixtures.js          # writes the fixture
+// The hold points: a captured point means the value changed there, so when two
+// captured neighbours differ, lie more than a tenth of a second apart and no
+// value was dropped before the later one, the earlier value was held until one
+// frame before the later one. Hold points count in neither number: `captured`
+// is the points captured, `thinned` the dropped values plus the captured points
+// that thinning did not keep.
+//
+//   node scripts/generate-automation-fixtures.js          # writes the fixtures
 //   node scripts/generate-automation-fixtures.js --check  # exits 1 when stale
 const fs = require('node:fs');
 const path = require('node:path');
 
 const FIXTURE_DIR = path.join(__dirname, '..', 'fixtures', 'automation');
 const FIXTURE_FILE = path.join(FIXTURE_DIR, 'thinning-v1.json');
+const HOLD_FIXTURE_FILE = path.join(FIXTURE_DIR, 'hold-points-v1.json');
 
 const MINUS_INFINITY = -2147483648;
 const FLOOR = -144000;
@@ -157,24 +166,132 @@ function build() {
   };
 }
 
+// The positions that need a hold, found first; then one merge by position.
+function hold(points, sampleRate) {
+  const holdFrames = Math.floor(sampleRate / 10);
+  const holds = points.slice(1).flatMap((later, i) => {
+    const earlier = points[i];
+    const held = later.position - earlier.position > holdFrames;
+    return held && later.value !== earlier.value && later.dropped === 0
+      ? [{ position: later.position - 1, value: earlier.value, dropped: 0 }]
+      : [];
+  });
+  return [...points, ...holds].sort((a, b) => a.position - b.position);
+}
+
+const captures = (rows) => rows.map(([position, value, dropped = 0]) => ({ position, value, dropped }));
+
+const HOLD_CASES = [
+  {
+    // Ten seconds at 0 dB, then -10 dB for one block.
+    name: 'hold-then-step',
+    param: 'gain',
+    sampleRate: 48000,
+    points: captures([[0, 0], [480000, -10000], [480255, -10000]]),
+  },
+  {
+    name: 'moving-fader',
+    param: 'gain',
+    sampleRate: 48000,
+    points: captures([[0, 0], [768, -500], [1536, -1000], [2304, -1500]]),
+  },
+  {
+    name: 'gap-of-hold-frames',
+    param: 'gain',
+    sampleRate: 48000,
+    points: captures([[0, 0], [4800, -10000]]),
+  },
+  {
+    name: 'gap-one-more',
+    param: 'gain',
+    sampleRate: 48000,
+    points: captures([[0, 0], [4801, -10000]]),
+  },
+  {
+    name: 'gap-at-44100',
+    param: 'pan',
+    sampleRate: 44100,
+    points: captures([[0, 0], [4410, 5000], [8821, -5000]]),
+  },
+  {
+    // The step is within the tolerance: the hold is thinned again.
+    name: 'small-step',
+    param: 'gain',
+    sampleRate: 48000,
+    points: captures([[0, 0], [48000, -100], [48255, -100]]),
+  },
+  {
+    name: 'minus-infinity',
+    param: 'gain',
+    sampleRate: 48000,
+    points: captures([[0, 0], [96000, MINUS_INFINITY], [96255, MINUS_INFINITY]]),
+  },
+  {
+    // What the dropped value was is unknown: no hold is claimed.
+    name: 'dropped-before-the-later',
+    param: 'level',
+    sampleRate: 48000,
+    points: captures([[0, 0], [480000, -10000, 1], [480255, -10000]]),
+  },
+  {
+    name: 'same-value',
+    param: 'gain',
+    sampleRate: 48000,
+    points: captures([[0, -3000], [480000, -3000]]),
+  },
+  {
+    name: 'one-point',
+    param: 'pan',
+    sampleRate: 48000,
+    points: captures([[12345, 2500]]),
+  },
+];
+
+function buildHolds() {
+  return {
+    schema: 'siann.fixture.automation_hold_points.v1',
+    minusInfinity: MINUS_INFINITY,
+    cases: HOLD_CASES.map((c) => {
+      const held = hold(c.points, c.sampleRate);
+      const kept = thin(held, c.param);
+      const keptAt = new Set(kept.map((p) => p.position));
+      return {
+        name: c.name,
+        param: c.param,
+        sampleRate: c.sampleRate,
+        points: c.points,
+        held,
+        kept: kept.map(({ position, value }) => ({ position, value })),
+        captured: c.points.length,
+        thinned:
+          c.points.reduce((sum, p) => sum + p.dropped, 0) + c.points.filter((p) => !keptAt.has(p.position)).length,
+      };
+    }),
+  };
+}
+
 function serialize(fixture) {
   return `${JSON.stringify(fixture, null, 2)}\n`;
 }
 
 function main() {
-  const text = serialize(build());
+  const files = [
+    [FIXTURE_FILE, serialize(build())],
+    [HOLD_FIXTURE_FILE, serialize(buildHolds())],
+  ];
   if (process.argv.includes('--check')) {
-    const same = fs.existsSync(FIXTURE_FILE) && fs.readFileSync(FIXTURE_FILE, 'utf8').replace(/\r\n/g, '\n') === text;
-    if (!same) {
-      console.error(`stale: ${FIXTURE_FILE}`);
-      process.exit(1);
+    for (const [file, text] of files) {
+      if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n') !== text) {
+        console.error(`stale: ${file}`);
+        process.exitCode = 1;
+      }
     }
     return;
   }
   fs.mkdirSync(FIXTURE_DIR, { recursive: true });
-  fs.writeFileSync(FIXTURE_FILE, text);
+  for (const [file, text] of files) fs.writeFileSync(file, text);
 }
 
 if (require.main === module) main();
 
-module.exports = { CASES, FIXTURE_FILE, build, serialize, thin };
+module.exports = { CASES, FIXTURE_FILE, HOLD_CASES, HOLD_FIXTURE_FILE, build, buildHolds, hold, serialize, thin };

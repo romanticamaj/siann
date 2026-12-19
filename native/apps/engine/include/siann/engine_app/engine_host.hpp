@@ -279,6 +279,9 @@ private:
     void startRecording();
     void pollRecording();
     void finishRecording(std::optional<realtime::EndedBy> forced);
+    // Stops the engine and commits the write passes that were running into the
+    // session they were written in. No event: a refused commit is a log line.
+    void finishPasses();
     void abandonRecording();
     void guardRecordedTracks(const model::Document& next) const;
     std::string newTakeId() const;
