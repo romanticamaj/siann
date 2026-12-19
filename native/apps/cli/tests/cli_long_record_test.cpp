@@ -64,6 +64,10 @@ TEST_CASE("A 10-minute take records every frame of the counter and commits", "[.
     CHECK(result.find("overflows")->asString() == "0");
     CHECK(result.find("takeId")->asString() == takeId);
 
+    // Before this process opens the bundle, whose lock would refuse the commands.
+    CHECK(runJson({"verify", bundle}).exitCode == 0);
+    CHECK(runJson({"info", bundle}).json.find("pendingTakes")->asArray().empty());
+
     const siann::session::Session s = siann::session::Session::open(bundlePath);
     const auto& doc = s.history().head().document;
     const siann::model::Clip* clip = doc.clip("clp_" + takeId);
@@ -80,9 +84,6 @@ TEST_CASE("A 10-minute take records every frame of the counter and commits", "[.
     REQUIRE(content.readable);
     CHECK(content.frames == kTakeFrames);
     CHECK(content.mismatchAt == -1);
-
-    CHECK(runJson({"verify", bundle}).exitCode == 0);
-    CHECK(runJson({"info", bundle}).json.find("pendingTakes")->asArray().empty());
 }
 
 TEST_CASE("A 10-minute take killed at 9 minutes recovers every flushed block", "[.][long][cli][record]") {
@@ -144,6 +145,10 @@ TEST_CASE("A 10-minute take killed at 9 minutes recovers every flushed block", "
     CHECK(changed("media:"));                // media.add
     CHECK(changed("clip:clp_" + takeId));  // clip.place
 
+    // Before this process opens the bundle, whose lock would refuse the commands.
+    CHECK(runJson({"verify", bundle}).exitCode == 0);
+    CHECK(runJson({"info", bundle}).json.find("pendingTakes")->asArray().empty());
+
     siann::session::OpenReport report;
     const siann::session::Session s = siann::session::Session::open(bundlePath, &report);
     CHECK(report.pendingTakes.empty());
@@ -158,7 +163,4 @@ TEST_CASE("A 10-minute take killed at 9 minutes recovers every flushed block", "
     REQUIRE(content.readable);
     CHECK(content.frames == clip->length);
     CHECK(content.mismatchAt == -1);
-
-    CHECK(runJson({"verify", bundle}).exitCode == 0);
-    CHECK(runJson({"info", bundle}).json.find("pendingTakes")->asArray().empty());
 }
