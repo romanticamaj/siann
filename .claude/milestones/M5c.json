@@ -1,0 +1,494 @@
+{
+  "schemaVersion": "siann.milestone.v1",
+  "id": "M5c",
+  "title": "Interface redesign",
+  "goal": "The designs the maintainer accepted after the UX review of 2026-12-20, in the app: choosing an interface and recording without setup work, a visible transport, mono and stereo tracks, export, and a clearer MixConsole, Inspector and plan review, with the engine additions they need.",
+  "specSections": [
+    "Frontend",
+    "siann-protocol",
+    "Channels and I/O",
+    "Latency model",
+    "Plans",
+    "Proposal audition (A/B)",
+    "UI redesign: 11. UX review: the approved redesign (M5c)"
+  ],
+  "status": "in_progress",
+  "done": [],
+  "prerequisites": [
+    "M6a: merged (its automation lanes and tools are redesigned here).",
+    "M6b runs beside it: the two milestones share no feature, and m6b-ui-take-lanes does not wait for M5c. One workflow run at a time, because this PC runs one check-all at a time."
+  ],
+  "humanGates": [
+    {
+      "id": "wave-screenshots",
+      "text": "Review the screenshots of each wave's interface changes.",
+      "how": "After each wave the maintainer gets the app's screenshots beside the accepted mockups. A pull request that changes the look is merged after the maintainer's answer."
+    },
+    {
+      "id": "interface-hands-on",
+      "text": "Connect the real audio interface, choose it, record, unplug it and restart SIANN.",
+      "how": "The maintainer follows audio-setup and record-path with the studio interface (ASIO) after wave 4, and notes every place where they had to think. Includes which output pair the speakers are on."
+    },
+    {
+      "id": "zh-terms-m5c",
+      "text": "Confirm the Chinese words M5c adds (預備拍, 預捲, 插入錄音, 定位點, 匯流排, 分次軌, AI 助手).",
+      "how": "The maintainer reads the list in the pull request of m5c-ui-feedback-window; corrections change the glossary (UI redesign 6.5) and the catalogs."
+    },
+    {
+      "id": "macos-microphone",
+      "text": "On a Mac, the microphone question appears at the first record enable, and a refusal is explained.",
+      "how": "Run by the siann-macos session if it is reachable, otherwise by the maintainer."
+    }
+  ],
+  "features": [
+    {
+      "id": "m5c-ui-device-choice",
+      "title": "Studio Setup, first phase: names, choosing takes effect, the device is remembered",
+      "wave": 1,
+      "dependsOn": [],
+      "specRefs": [
+        "UI redesign: 11.1",
+        "UI redesign: 11.2",
+        "Frontend",
+        "Channels and I/O"
+      ],
+      "acceptance": [
+        "Studio Setup has the structure of audio-setup-a (UX review audio-setup/report.md, module 1) with what the engine offers today: driver kinds on Windows with one line on each, one device list for ASIO and separate output and input lists otherwise, device.name and never device.id, rate, buffer and round trip read-only. Rows for input levels, channel names, the test tone and the control panel are absent (e2e on the fake device, unit tests on grouping with Windows, ASIO and macOS lists).",
+        "Choosing a device sends one engine.select_device; the controls are locked and say that it is opening; success and failure are shown. A refusal returns to the device that ran before, names it and gives the reason in words, the engine's message behind Details. Choosing while recording asks first (unit tests on the model, e2e with a refusing device).",
+        "The choice is kept in the app's user data after it succeeded, and is selected again once the engine is connected. A missing device falls back to the default and says so; the kept choice is not overwritten by the fallback. No device id enters the session (unit tests, e2e that restarts the app).",
+        "At the first start on Windows an input of the default output's kind is opened; on macOS the input opens at the first record enable or monitor (UI redesign 11.1). If the input cannot be opened, the output still runs (unit tests for both platforms).",
+        "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
+      ]
+    },
+    {
+      "id": "m5c-engine-device-info",
+      "title": "The engine reports what a device can do, and when the list changes (E1, E2, E8)",
+      "wave": 1,
+      "dependsOn": [],
+      "specRefs": [
+        "siann-protocol",
+        "Channels and I/O",
+        "UI redesign: 11.3"
+      ],
+      "acceptance": [
+        "engine.devices marks the default input as well as the default output. The running device reports its sample rates, buffer sizes, input and output channel names and whether it has a control panel, without a second driver instance being created; a device that is not open reports none of it (tests on the fake device with a configurable list; the JUCE wrapper in the desktop build).",
+        "An event tells authenticated clients that the device list changed, sent from the control side and coalesced, on Windows and macOS (test with the fake device type).",
+        "The protocol documents, the capabilities, the parity matrix and the fixtures say the same; a client that ignores the additions keeps working. Nothing is added to the audio thread."
+      ]
+    },
+    {
+      "id": "m5c-ui-add-track",
+      "title": "Add a track: mono or stereo, input, name, count, and the track menu",
+      "wave": 1,
+      "dependsOn": [],
+      "specRefs": [
+        "UI redesign: 11.1",
+        "UI redesign: 11.2",
+        "UI redesign: 3.3",
+        "Frontend"
+      ],
+      "acceptance": [
+        "+ Track and T open the panel of add-track-a (UX review arrange/report.md, section 5): audio or bus, mono or stereo, input, output, name, count. Enter adds, Esc closes, and the last choice is remembered, so T and Enter add one more (unit tests on the command builder, e2e).",
+        "Adding several tracks is one revision and one undo. New tracks go below the selected one if the command layer can place them there, and at the end otherwise. The input offered first is the first one no track uses (unit tests).",
+        "The track's context menu holds what works today: rename, add below, duplicate, show automation and remove, with their keys. Items that need the engine are absent (e2e, keyboard included).",
+        "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
+      ]
+    },
+    {
+      "id": "m5c-ui-export",
+      "title": "Export a song, and a complete File menu",
+      "wave": 1,
+      "dependsOn": [],
+      "specRefs": [
+        "UI redesign: 11.1",
+        "UI redesign: 11.2",
+        "Frontend",
+        "siann-protocol"
+      ],
+      "acceptance": [
+        "File has Export Audio Mixdown as in menu-export (UX review arrange/report.md, section 10): name, whole project or between the locators, and where the file goes. It calls render.start, shows progress, can be cancelled if the engine's job can, and at the end shows the file in the file manager (e2e that checks the WAV's length for both ranges).",
+        "An existing name is asked about before anything is written; a name the engine does not accept is explained while typing; a failure says what happened. Exporting commits no revision.",
+        "Open Recent, rename project and show in the file manager are in the menu if the app or the protocol has them today; Save As and Export DAWproject are absent unless the app can do them. The menus are the same in the three locales.",
+        "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
+      ]
+    },
+    {
+      "id": "m5c-ui-status-first-run",
+      "title": "The status bar opens Studio Setup and speaks plainly; first start, lost and busy devices",
+      "wave": 2,
+      "dependsOn": [
+        "m5c-ui-device-choice",
+        "m5c-engine-device-info"
+      ],
+      "specRefs": [
+        "UI redesign: 11.1",
+        "UI redesign: 11.2",
+        "Frontend"
+      ],
+      "acceptance": [
+        "The device segment is a button that opens Studio Setup and shows the states of status-bar (UX review audio-setup/report.md, module 4): running, no input, converting the rate, dropouts, lost, cannot open, none. No error code is shown outside Details (one unit test per state, e2e for three).",
+        "Studio Setup shows lost, busy and no device as setup-lost, setup-busy and setup-none do, with retry or another device; a device that returns clears the message. The device lists follow the engine's event without reopening the window (e2e on the fake device).",
+        "The start view names the output and input in use and offers an ASIO driver that was found, without switching to it. On macOS a refused microphone permission is shown with a button to System Settings, and the bundle carries the usage text (unit tests; checked on a Mac before the exit).",
+        "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
+      ]
+    },
+    {
+      "id": "m5c-engine-device-config",
+      "title": "Choose the rate and buffer, and open the control panel (E3, E4)",
+      "wave": 2,
+      "dependsOn": [
+        "m5c-engine-device-info"
+      ],
+      "specRefs": [
+        "siann-protocol",
+        "Channels and I/O",
+        "Latency model",
+        "UI redesign: 11.3"
+      ],
+      "acceptance": [
+        "engine.select_device takes an optional sample rate and buffer size. Omitted, it behaves as today. A value the device refuses is answered with an error and the device that ran before runs again; what the device really opened with is reported (tests on the fake device, with a refusing one).",
+        "Latency compensation, recording alignment and the monitoring figure follow the new buffer size (tests that record through the loopback at two sizes). Changing it while recording follows the rule for changing the device.",
+        "A method opens the driver's control panel where the device has one and answers not_supported elsewhere; a size changed in the panel is reported. No audio thread waits on the panel. Protocol documents, capabilities, parity and fixtures agree."
+      ]
+    },
+    {
+      "id": "m5c-ui-transport",
+      "title": "Transport: recording options that can be seen, values that can be typed",
+      "wave": 2,
+      "dependsOn": [],
+      "specRefs": [
+        "UI redesign: 11.1",
+        "UI redesign: 11.2",
+        "UI redesign: 3.1",
+        "UI redesign: 3.6",
+        "Frontend"
+      ],
+      "acceptance": [
+        "Count-in, pre-roll and punch in and out are toggles in the bar, lit while on, with their bar counts in a popover, as transport-a (UX review arrange/report.md, section 2); one line below Record says what pressing it will do (unit tests on that line for every combination, e2e).",
+        "Position, locators and tempo are edited by a click and typing, Enter and Esc; a bad value is refused and the old one stays. A change of locators or tempo is one revision. The time signature is shown and is not editable.",
+        "Below about 1360 px the options collapse into one button that names how many are on (2B); nothing overlaps at 1440, 1360 and 1280 in the three locales (e2e on boxes). Existing keys and Record's context menu still work.",
+        "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
+      ]
+    },
+    {
+      "id": "m5c-ui-setup-complete",
+      "title": "Studio Setup, second phase: rate, buffer, control panel",
+      "wave": 3,
+      "dependsOn": [
+        "m5c-ui-status-first-run",
+        "m5c-engine-device-config"
+      ],
+      "specRefs": [
+        "UI redesign: 11.1",
+        "UI redesign: 11.2",
+        "Frontend",
+        "Latency model"
+      ],
+      "acceptance": [
+        "Rate and buffer are chosen from the device's own values, each buffer size with its round trip, between lower latency and more stable, as audio-setup-a and setup-options (UX review audio-setup/report.md, module 1). A value the system or the driver fixes is read-only and says who sets it.",
+        "The round trip is in milliseconds and turns to the warning colour above 15 ms; a rate other than the project's says that SIANN converts. Control Panel is there only when the device has one; on macOS the button opens Audio MIDI Setup.",
+        "Rate and buffer are remembered per device and applied at the next start; a remembered value the device no longer offers is dropped with the device still opened (unit tests, e2e with a restart).",
+        "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
+      ]
+    },
+    {
+      "id": "m5c-engine-io",
+      "title": "Input levels without arming, a test tone, and the main output pair (E5, E6, E7)",
+      "wave": 3,
+      "dependsOn": [
+        "m5c-engine-device-config"
+      ],
+      "specRefs": [
+        "siann-protocol",
+        "Channels and I/O",
+        "Latency model",
+        "UI redesign: 11.3"
+      ],
+      "acceptance": [
+        "A client can ask for the level of every open hardware input without arming a track, and it stops when the last client that asked leaves; the meters of armed tracks are unchanged (tests with the fake device's input).",
+        "A test tone plays for a short time on a chosen output pair at a fixed, moderate level with a fade at both ends, outside the document, never in a render or a recording; it is refused while recording (tests on the output buffers).",
+        "The main output can use any adjacent output pair of the running device. The choice is device state and not in the document; the default is the first two channels, and a pair the device lacks falls back to them and is reported (tests with a four-channel fake device; the other channels are silent).",
+        "No allocation, lock or wait is added to the audio thread (the real-time checks pass). Protocol documents, capabilities, parity and fixtures agree."
+      ]
+    },
+    {
+      "id": "m5c-ui-record-path",
+      "title": "From plugged in to recording: every blocked button says why and what to do",
+      "wave": 3,
+      "dependsOn": [
+        "m5c-ui-add-track",
+        "m5c-ui-transport",
+        "m5c-ui-device-choice"
+      ],
+      "specRefs": [
+        "UI redesign: 11.1",
+        "UI redesign: 11.2",
+        "UI redesign: 3.5",
+        "Recording",
+        "Frontend"
+      ],
+      "acceptance": [
+        "Record and record enable, when blocked, open a small card with one reason and one action, for each case of record-path (UX review audio-setup/report.md, module 5): no device, no input open, no armed track, a track without an input. Choosing an input on the card also arms the track. Keyboard and screen reader reach it (unit test per case, e2e).",
+        "With an interface connected and an empty project, adding a track, arming it and pressing Record makes a recording; after a restart nothing has to be set again (e2e that counts the actions: at most three after the project is open).",
+        "Monitor offers off, auto and always, where it only had on and off. The first time it is turned on, a notice warns of feedback and can be dismissed for good. While it is on, the engine's monitorRoundTripFrames is shown as the monitoring latency with a way to change the buffer.",
+        "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
+      ]
+    },
+    {
+      "id": "m5c-ui-io-names",
+      "title": "Names, stereo pairs and levels of inputs and outputs",
+      "wave": 4,
+      "dependsOn": [
+        "m5c-ui-setup-complete",
+        "m5c-engine-io",
+        "m5c-ui-record-path"
+      ],
+      "specRefs": [
+        "UI redesign: 11.1",
+        "UI redesign: 11.2",
+        "Channels and I/O",
+        "Frontend"
+      ],
+      "acceptance": [
+        "Studio Setup lists every input and output channel with the driver's name, the user's name, its level and, for outputs, Test and the main output, as audio-setup-a (UX review audio-setup/report.md, module 2). Two adjacent channels can be linked and then share one name. Names are kept per device on this computer (unit tests, e2e with a restart).",
+        "The input menu of the Inspector, the add-track panel and a new slot in the MixConsole's routing rack show names and live levels, the track's own width first, as track-io (UX review audio-setup/report.md, module 3). Level updates cause no React commit per frame. With no input open the menu leads to Studio Setup and keeps the track's setting.",
+        "Levels are asked for only while something shows them (e2e on the requests sent). A name never changes the document.",
+        "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
+      ]
+    },
+    {
+      "id": "m5c-ui-sends",
+      "title": "Sends: a menu at the slot that can also add the bus",
+      "wave": 4,
+      "dependsOn": [],
+      "specRefs": [
+        "UI redesign: 11.1",
+        "UI redesign: 11.2",
+        "UI redesign: 3.4",
+        "Frontend"
+      ],
+      "acceptance": [
+        "An empty send slot opens a menu at the slot with the buses and, last, adding a bus and sending to it, which is one revision and one undo; with no bus in the project that item is first (unit test on the command builder, e2e from an empty project), as sends-a (UX review mix-ai/report.md, section 3).",
+        "The send's value is always visible; it is changed by dragging, typing and keys; its menu has on and off, pre and post, 0 dB and remove. A destination that would loop is disabled with the reason. The MixConsole has an Add Bus button.",
+        "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
+      ]
+    },
+    {
+      "id": "m5c-engine-audition-ticked",
+      "title": "Audition the ticked steps without approving or splitting the plan",
+      "wave": 4,
+      "dependsOn": [],
+      "specRefs": [
+        "Proposal audition (A/B)",
+        "Plans",
+        "siann-protocol",
+        "UI redesign: 11.3"
+      ],
+      "acceptance": [
+        "A plan that waits for review can be auditioned, whole or with some of its steps, and afterwards is the same plan: same hash, still waiting, no child plan, no approval, no revision on the main branch (tests that compare the plan and the branch before and after).",
+        "What is heard equals what applying those steps would give (render comparison). A selection whose steps depend on an unticked one is refused with the reason. Ending the audition, a disconnect and a restart leave nothing behind.",
+        "Only a person's client may start it, by the same rule that governs approval, and nothing reaches the document without approval: review before apply is unchanged. If an ADR forbids this, the feature stops and reports. Protocol documents, capabilities, parity and fixtures agree."
+      ]
+    },
+    {
+      "id": "m5c-ui-mixconsole",
+      "title": "MixConsole strips, with two racks and the master pinned",
+      "wave": 5,
+      "dependsOn": [
+        "m5c-ui-sends",
+        "m5c-ui-io-names"
+      ],
+      "specRefs": [
+        "UI redesign: 11.1",
+        "UI redesign: 11.2",
+        "UI redesign: 3.4",
+        "Frontend"
+      ],
+      "acceptance": [
+        "Up to two racks show at once, the master stays at the right however many strips there are, a click on a strip selects its track, and the scale has signs and can be read, as mixconsole-a (UX review mix-ai/report.md, section 1) (e2e with 24 tracks).",
+        "Fader gestures, keys, ghosts and automation buttons work as before (the existing e2e specs pass). The frame budget of UI redesign 5.6 holds.",
+        "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
+      ]
+    },
+    {
+      "id": "m5c-ui-plans",
+      "title": "AI plans: one clear card",
+      "wave": 5,
+      "dependsOn": [
+        "m5c-engine-audition-ticked"
+      ],
+      "specRefs": [
+        "UI redesign: 11.1",
+        "UI redesign: 11.2",
+        "UI redesign: 4.1",
+        "UI redesign: 4.2",
+        "UI redesign: 4.3",
+        "Frontend"
+      ],
+      "acceptance": [
+        "The card has the words, order and states of plans-a (UX review mix-ai/report.md, section 7): waiting for you, listening to A or B, apply N of M, reject with a reason, undo. Plans that wait are apart from the history. No hash or revision number is on the card.",
+        "Listening with some steps ticked leaves the plan waiting and whole (e2e that unticks, listens, stops and then applies everything). Applying a part says what becomes of the rest before it happens.",
+        "A plan the project has outrun says which values changed and can ask the agent to redo it if an agent is connected. With no agent the tab explains how to connect one. The connection's secret is shown only if the app already may show it, hidden until asked for; otherwise the tab names the command that prints it.",
+        "Ghosts, step navigation and the key commands work as before; moving from step to step has a key.",
+        "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
+      ]
+    },
+    {
+      "id": "m5c-ui-start-projects",
+      "title": "Start view and project menu",
+      "wave": 5,
+      "dependsOn": [
+        "m5c-ui-status-first-run"
+      ],
+      "specRefs": [
+        "UI redesign: 11.1",
+        "UI redesign: 11.2",
+        "Frontend",
+        "Session bundle"
+      ],
+      "acceptance": [
+        "The start view has the new project form (name, place, tempo) and the recent projects with their time, a filter, a missing folder's state and removal from the list, as start-a (UX review arrange/report.md, section 1). Enter on the first recent project opens it. Nothing on disk is deleted or overwritten (unit tests, e2e).",
+        "The project name in the top bar opens its menu, and the saved state is said in words instead of a dot and a revision number.",
+        "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
+      ]
+    },
+    {
+      "id": "m5c-ui-inserts",
+      "title": "Plugin picker at the slot, and slots that explain themselves",
+      "wave": 6,
+      "dependsOn": [
+        "m5c-ui-mixconsole"
+      ],
+      "specRefs": [
+        "UI redesign: 11.1",
+        "UI redesign: 11.2",
+        "UI redesign: 3.4",
+        "Frontend"
+      ],
+      "acceptance": [
+        "The picker opens at the slot with a search field, recent plugins and the whole list, used with the arrow keys, Enter and Esc, as inserts-a (UX review mix-ai/report.md, section 2); Enter inserts the plugin and opens its editor. Categories and vendors are absent.",
+        "Every state of inserts-states that the engine can tell is shown in words: loading, none found, being checked, failed, missing, not allowed yet. The question before a plugin first runs stays, names the file and is never skipped (e2e).",
+        "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
+      ]
+    },
+    {
+      "id": "m5c-ui-toolbar-ruler",
+      "title": "Toolbar, grid, zoom, ruler and markers",
+      "wave": 6,
+      "dependsOn": [
+        "m5c-ui-transport"
+      ],
+      "specRefs": [
+        "UI redesign: 11.1",
+        "UI redesign: 11.2",
+        "UI redesign: 3.2",
+        "UI redesign: 3.6",
+        "Frontend"
+      ],
+      "acceptance": [
+        "The grid offers bar, beat, 1/2 to 1/32, triplets and adapt to zoom, which stays the default; the bar says what snapping does; the nine tools and their keys stay; a zoom control is at the lower right, as toolbar-a (UX review arrange/report.md, section 3) (unit tests on snapping to each value across a tempo change).",
+        "The ruler and the marker row have buttons and context menus for markers, locators and jumping, and show bars and beats without raw ticks, as ruler-markers (UX review arrange/report.md, section 4).",
+        "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
+      ]
+    },
+    {
+      "id": "m5c-ui-media-meter",
+      "title": "Media tab, Meter tab and DSP panel",
+      "wave": 6,
+      "dependsOn": [
+        "m5c-ui-plans"
+      ],
+      "specRefs": [
+        "UI redesign: 11.1",
+        "UI redesign: 11.2",
+        "Frontend"
+      ],
+      "acceptance": [
+        "Media rows have a waveform and their actions are in the footer; a drop on the tab imports with the options of dialogs; a file that cannot be imported is explained, as media (UX review mix-ai/report.md, section 6). Importing several files is one undo. Preview is absent.",
+        "The Meter tab uses the tab's height, has the loudness target (-14 LUFS by default, kept on this computer) and a reset; the DSP meter opens its panel, as meter (UX review mix-ai/report.md, section 5).",
+        "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
+      ]
+    },
+    {
+      "id": "m5c-ui-channel-inspector",
+      "title": "The Channel zone and the Inspector",
+      "wave": 7,
+      "dependsOn": [
+        "m5c-ui-inserts"
+      ],
+      "specRefs": [
+        "UI redesign: 11.1",
+        "UI redesign: 11.2",
+        "UI redesign: 3.4",
+        "UI redesign: 3.3",
+        "Frontend"
+      ],
+      "acceptance": [
+        "The Channel zone is 148 px wide with routing, every insert and every send above the fader, whose height is limited, as channel-a (UX review mix-ai/report.md, section 4).",
+        "The Inspector's sections collapse to one line with a summary, open by themselves when they hold something, and leave out what the engine lacks; with nothing selected it shows the project and the first steps, as inspector-a (UX review arrange/report.md, section 6). The sections a user opened or closed stay so.",
+        "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
+      ]
+    },
+    {
+      "id": "m5c-ui-clips-automation",
+      "title": "Event display menus and automation lanes",
+      "wave": 7,
+      "dependsOn": [
+        "m5c-ui-toolbar-ruler"
+      ],
+      "specRefs": [
+        "UI redesign: 11.1",
+        "UI redesign: 11.2",
+        "UI redesign: 3.2",
+        "UI redesign: 3.5",
+        "Frontend"
+      ],
+      "acceptance": [
+        "A clip's context menu lists what can be done with its key, and the info line's values are visibly editable, as event-display-a (UX review arrange/report.md, section 7); what the engine lacks is absent.",
+        "A lane's header has its parameter menu, the value at the cursor, its own R and a close button, the lane has a scale, and the selection tool adds a point with a click, as automation-a (UX review arrange/report.md, section 8). The frame budget of UI redesign 5.6 holds.",
+        "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
+      ]
+    },
+    {
+      "id": "m5c-ui-feedback-window",
+      "title": "Messages, disconnection, dialogs, words and contrast",
+      "wave": 8,
+      "dependsOn": [
+        "m5c-ui-start-projects",
+        "m5c-ui-media-meter",
+        "m5c-ui-channel-inspector",
+        "m5c-ui-clips-automation",
+        "m5c-ui-export"
+      ],
+      "specRefs": [
+        "UI redesign: 11.1",
+        "UI redesign: 11.2",
+        "Frontend"
+      ],
+      "acceptance": [
+        "Messages are at the project zone's lower edge, in four kinds; an error stays until it is closed; recent messages can be read again, as feedback-a (UX review mix-ai/report.md, section 8). The disconnect banner counts down, can retry, and says nothing is lost only for what the engine had confirmed as durable.",
+        "What can be undone is not asked about and offers Undo; what cannot be undone is asked about with the consequence and a verb on the button; Enter never triggers it (the dialogs sections of both reports). Repeat shows where the copies go.",
+        "The wording table and the words of UI redesign 11.1 are used everywhere in the three catalogs (a test finds the replaced words). Text that carries meaning passes 4.5 to 1, and Chinese text is at least 11 px (a test on the tokens and an e2e sample). Version and licence are in About; the source link stays in the status bar.",
+        "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
+      ]
+    }
+  ],
+  "exit": [
+    {
+      "id": "m5c-exit-recording",
+      "text": "With an interface connected, a recording needs at most three actions in a new project, and nothing has to be set again after a restart.",
+      "how": "The e2e of m5c-ui-record-path on the three systems, and the interface-hands-on gate on real hardware."
+    },
+    {
+      "id": "m5c-exit-export",
+      "text": "A song is exported to a WAV file from the app.",
+      "how": "The e2e of m5c-ui-export in CI."
+    },
+    {
+      "id": "m5c-exit-designs",
+      "text": "Every design in the table of UI redesign 11.1 is in the app in the three locales, except take lanes (M6b).",
+      "how": "The tour per locale beside the accepted mockups, read by the maintainer (wave-screenshots), and the Cubase walkthrough green in CI."
+    }
+  ],
+  "killCriterion": null
+}
