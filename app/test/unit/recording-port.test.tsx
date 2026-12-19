@@ -231,9 +231,9 @@ test('track-N-record is th()\'s fourth .msr of .r1, lit while armed', () => {
 test('strip-N-record is the third .msr of strip()\'s second .btns, after the boxes of R and W', () => {
   const { mixer } = renderZones();
   const strip = find(mixer, (el) => el.attrs['data-testid'] === 'mixer-strip-trk_a');
-  // The row of R, W and record: the strip's last .btns (its id is m6a-ui-automation's, so it carries none).
+  // The row of R, W and record: the strip's last .btns (m6a-ui-automation's id; no automation host here, so R and W are boxes).
   const row = findAll(strip, byClass('btns')).at(-1)!;
-  assert.ok(!('data-part-of' in row.attrs) && !('aria-hidden' in row.attrs));
+  assert.ok(row.attrs['data-part-of'] === 'automation' && !('aria-hidden' in row.attrs));
   const mRow = find(mockupStrip(), (el) => (el.attrs['data-part'] ?? '').endsWith('-automation'));
   assert.equal(elements(row).length, elements(mRow).length, 'R, W and record');
   assertEmptyBox(elements(row)[0]!, 'R');

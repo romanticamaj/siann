@@ -30,7 +30,7 @@ import { Mixer } from '../../src/renderer/mixer/Mixer';
 import { percent, Strip } from '../../src/renderer/mixer/Strip';
 import { milliDbToPosition } from '../../src/renderer/mixer/taper';
 import type { Capabilities } from '../../src/renderer/model/capabilities';
-import type { BusEntity, PluginSlotEntity, SendEntity, TrackEntity } from '../../src/renderer/model/document';
+import type { AutomationLaneEntity, BusEntity, PluginSlotEntity, SendEntity, TrackEntity } from '../../src/renderer/model/document';
 import type { GestureController } from '../../src/renderer/model/gesture-controller';
 import type { MeterLegend } from '../../src/renderer/model/meter-frames';
 import type { Snapshot } from '../../src/renderer/model/read-model';
@@ -38,11 +38,14 @@ import type { RealtimeClient } from '../../src/renderer/model/realtime-client';
 import type { SessionClient } from '../../src/renderer/model/session-client';
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
 import { RecordContext } from '../../src/renderer/shell/record-context';
+import { AutomationContext } from '../../src/renderer/shell/automation-context';
+import type { ArmedTarget } from '../../src/renderer/model/automation';
+import { automationHost, withoutAutomation } from './support/automation-host';
 import { recordHost } from './support/record-host';
 import { GhostContext, type GhostView } from '../../src/renderer/plans/ghost-context';
 import type { Ghost } from '../../src/renderer/plans/ghosts';
 import { byAttr, byClass, classes, elements, find, findAll, loadMockup, parse, sig, styleOf, text, type Element } from './support/mockup';
-import { snapshotOf, track } from './support/timeline';
+import { lane, snapshotOf, track, withLanes } from './support/timeline';
 import { bus, busSnapshot, send } from './support/buses';
 import { BusSelection } from '../../src/renderer/mixer/bus-selection';
 import { trackColourVar } from '../../src/renderer/timeline/track-colour';
@@ -85,6 +88,9 @@ interface RenderOptions {
   racks?: { shown: 'routing' | 'inserts' | 'sends' | null };
   // m5b-ui-editor-channel: the track the Channel zone shows (its e lit).
   channelTrackId?: string | null;
+  // m6a-ui-automation: the lanes in the session and the armed targets.
+  lanes?: readonly AutomationLaneEntity[];
+  armed?: readonly ArmedTarget[];
 }
 
 function withSlots(snap: Snapshot, slots: readonly PluginSlotEntity[]): Snapshot {
@@ -94,12 +100,14 @@ function withSlots(snap: Snapshot, slots: readonly PluginSlotEntity[]): Snapshot
 }
 
 function render(tracks: TrackEntity[], options: RenderOptions = {}): Element {
-  const snap = withSlots(snapshotOf(tracks.map((t) => t.id), tracks, [], []), options.slots ?? []);
+  const snap = withSlots(withLanes(snapshotOf(tracks.map((t) => t.id), tracks, [], []), options.lanes ?? []), options.slots ?? []);
   const caps = options.caps === undefined ? FULL : options.caps;
   const node: ReactNode = (
     <CapabilitiesContext.Provider value={caps}>
       <RecordContext.Provider value={recordHost(snap, caps)}>
+        <AutomationContext.Provider value={automationHost(snap, caps, options.armed)}>
         <Mixer client={fakeClient(snap)} gestures={gestures} realtime={realtime} selectedTrackId={options.selected ?? null} racks={options.racks} channelTrackId={options.channelTrackId ?? null} onEditChannel={() => undefined} />
+        </AutomationContext.Provider>
       </RecordContext.Provider>
     </CapabilitiesContext.Provider>
   );
@@ -228,7 +236,9 @@ test('the Channel zone\'s strip is the same component without data-part-item and
   const node: ReactNode = (
     <CapabilitiesContext.Provider value={FULL}>
       <RecordContext.Provider value={recordHost(snap, FULL)}>
-        <Strip trackId="trk_a" client={fakeClient(snap)} gestures={gestures} variant="channel" editLit onEdit={() => undefined} />
+        <AutomationContext.Provider value={automationHost(snap, FULL)}>
+          <Strip trackId="trk_a" client={fakeClient(snap)} gestures={gestures} variant="channel" editLit onEdit={() => undefined} />
+        </AutomationContext.Provider>
       </RecordContext.Provider>
     </CapabilitiesContext.Provider>
   );
@@ -239,7 +249,7 @@ test('the Channel zone\'s strip is the same component without data-part-item and
   const ids = findAll(root, byAttr('data-testid')).map((el) => el.attrs['data-testid']!);
   assert.ok(ids.length > 5);
   for (const id of ids) assert.ok(id.startsWith('channel-'), id);
-  for (const id of ['channel-mixer-strip-trk_a', 'channel-mute-trk_a', 'channel-solo-trk_a', 'channel-edit-trk_a', 'channel-fader-trk_a', 'channel-pan-trk_a', 'channel-meter-trk_a', 'channel-fader-value-trk_a']) assert.ok(ids.includes(id), id);
+  for (const id of ['channel-mixer-strip-trk_a', 'channel-mute-trk_a', 'channel-solo-trk_a', 'channel-edit-trk_a', 'channel-fader-trk_a', 'channel-pan-trk_a', 'channel-meter-trk_a', 'channel-fader-value-trk_a', 'channel-strip-read-trk_a', 'channel-strip-write-trk_a']) assert.ok(ids.includes(id), id);
   for (const el of findAll(root, (x) => 'id' in x.attrs)) assert.ok(el.attrs.id!.startsWith('channel-'), el.attrs.id!);
   assert.ok(classes(find(strip, (el) => classes(el).includes('e'))).includes('on'));
 });
@@ -270,7 +280,7 @@ test('the fader area: the scale at the taper\'s positions, the fader with its un
   for (const ch of elements(meter!)) assert.deepEqual(ch.children, []);
 });
 
-test('the readout holds the level and the peak value; the second button row holds the boxes of R and W and record enable', () => {
+test('the readout holds the level and the peak value; the second button row holds R, W and record enable', () => {
   const strip = strips(render([kick(), snare()]))[1]!;
   const rows = elements(strip);
   const readout = rows[4]!;
@@ -279,15 +289,29 @@ test('the readout holds the level and the peak value; the second button row hold
   assert.equal(text(level!), '-2.5 dB');
   assert.equal(peak!.tag, 'button');
   assert.ok(classes(peak!).includes('pk'));
-  // R and W are m6a-ui-automation's (empty boxes); record enable landed with m5b-ui-recording.
+  // R and W landed with m6a-ui-automation, record enable with m5b-ui-recording.
   const [r, w, record] = elements(rows[5]!);
-  assertEmptyBox(r!, 'R');
-  assertEmptyBox(w!, 'W');
+  const mRow = elements(find(mockupStrip(1), (el) => (el.attrs['data-part'] ?? '').endsWith('-automation')));
+  assert.equal(rows[5]!.attrs['data-part-of'], 'automation');
+  assert.deepEqual([classes(r!).sort(), classes(w!).sort()], [classes(mRow[0]!).filter((c) => c !== 'on').sort(), classes(mRow[1]!).sort()]);
+  assert.deepEqual([text(r!), text(w!)], ['R', 'W']);
+  assert.deepEqual([r!.attrs['data-part-of'], w!.attrs['data-part-of']], ['read', 'write']);
+  assert.deepEqual([r!.attrs['data-testid'], w!.attrs['data-testid']], ['strip-read-trk_b', 'strip-write-trk_b']);
   assert.deepEqual(classes(record!).sort(), ['msr', 'r']);
   assert.equal(record!.attrs['data-part-of'], 'record');
-  // Without features.recording the row is an empty box, as in M5.
-  const bare = strips(render([kick(), snare()], { caps: { ...FULL, features: { ...FULL.features, recording: false } } }))[1]!;
-  assertEmptyBox(elements(bare)[5]!, 'the automation row without recording');
+  // Without features.recording and the lanes the row is an empty box, as in M5.
+  const neither = withoutAutomation(FULL, 'lanes');
+  const bare = strips(render([kick(), snare()], { caps: { ...neither, features: { ...neither.features, recording: false } } }))[1]!;
+  assertEmptyBox(elements(bare)[5]!, 'the automation row with neither');
+  // Without the lanes alone: record enable keeps its place after two boxes.
+  const [boxR, boxW, kept] = elements(elements(strips(render([kick(), snare()], { caps: neither }))[1]!)[5]!);
+  assertEmptyBox(boxR!, 'R');
+  assertEmptyBox(boxW!, 'W');
+  assert.equal(kept!.attrs['data-part-of'], 'record');
+  // Without the write passes W alone is the box.
+  const [onlyR, noW] = elements(elements(strips(render([kick(), snare()], { caps: withoutAutomation(FULL, 'writePasses') }))[1]!)[5]!);
+  assert.equal(onlyR!.attrs['data-part-of'], 'read');
+  assertEmptyBox(noW!, 'W');
 });
 
 test('the selected track\'s strip is .sel', () => {
@@ -318,7 +342,13 @@ test('the master strip is the mockup\'s .strip.master: its loudness row, scale, 
   assert.equal(text(value!), '', 'the value is written by the meter surface, not React');
   assert.equal(value!.attrs['data-testid'], 'strip-master-lufs');
   assertEmptyBox(buttons!, 'master buttons');
-  assertEmptyBox(automation!, 'master automation');
+  // R and W (m6a-ui-automation): the mockup's two spans, which carry no id.
+  const mAutomation = find(mockup, byAttr('data-part', 'strip-master-automation'));
+  assert.equal(automation!.attrs['data-part-of'], 'automation');
+  const pair = elements(automation!);
+  assert.deepEqual(pair.map((el) => [classes(el).filter((c) => c !== 'on').sort(), text(el)]), elements(mAutomation).map((el) => [classes(el).filter((c) => c !== 'on').sort(), text(el)]));
+  assert.deepEqual(pair.map((el) => [el.tag, el.attrs['data-testid']]), [['button', 'strip-master-read'], ['button', 'strip-master-write']]);
+  for (const el of pair) assert.ok(!('data-part-of' in el.attrs) && !('data-part' in el.attrs));
   const [mScale, mFader] = elements(elements(mockup)[3]!);
   const [scale, fader, meter] = elements(fad!);
   assert.deepEqual(elements(scale!).map((el) => [text(el), styleOf(el, 'bottom')]), elements(mScale!).map((el) => [text(el), styleOf(el, 'bottom')]));
@@ -732,8 +762,8 @@ test('a stored gain above +6 dB pins the cap at the top and warns on the fader a
 // ---- m5b-ui-sends-buses (UI redesign 3.4, 3.0, 4.2; 10.11, 25). A bus strip
 // has the track strip's controls: strip()'s rows in its order and classes,
 // its fader to +6 dB on bus:<id>, the pan knob, M and S, the meter on
-// bus:<id>, the readout, its insert rack; the box of e and the R, W and
-// record row stay empty, and its Sends rack is an empty box. Bus strips
+// bus:<id>, the readout, its insert rack, R and W (m6a-ui-automation); the
+// boxes of e and of record stay empty, and its Sends rack is an empty box. Bus strips
 // stand after the track strips in busOrder, then the ghost strips, then the
 // master. The rack row shows the rack of the lit switch: Routing (one .slot,
 // the output selector), Inserts, or Sends (a .slot per send by the two-slot
@@ -756,7 +786,9 @@ function renderBuses(
     <CapabilitiesContext.Provider value={caps}>
       <RecordContext.Provider value={recordHost(snap, caps)}>
         <GhostContext.Provider value={view}>
-          <Mixer client={fakeClient(snap, legend)} gestures={gestures} realtime={realtime} racks={options.racks} busSelection={selection} />
+          <AutomationContext.Provider value={automationHost(snap, caps)}>
+            <Mixer client={fakeClient(snap, legend)} gestures={gestures} realtime={realtime} racks={options.racks} busSelection={selection} />
+          </AutomationContext.Provider>
         </GhostContext.Provider>
       </RecordContext.Provider>
     </CapabilitiesContext.Provider>
@@ -803,8 +835,14 @@ test('a bus strip has strip()\'s rows in its order and classes, its colour the p
   // The readout: the level and the peak value.
   assert.equal(text(find(app, byAttr('data-testid', 'fader-value-bus_v'))), '-6.0 dB');
   assert.ok(find(app, byAttr('data-testid', 'peak-value-bus_v')));
-  // R, W and record: the empty row.
-  assertEmptyBox(elements(app)[5]!, 'the bus\'s R W record row');
+  // R and W (m6a-ui-automation), then the empty box of record (a bus records nothing).
+  const row = elements(app)[5]!;
+  assert.equal(row.attrs['data-part-of'], 'automation');
+  const [read, write, record] = elements(row);
+  assert.deepEqual([read!.attrs['data-testid'], write!.attrs['data-testid']], ['strip-read-bus-bus_v', 'strip-write-bus-bus_v']);
+  assert.deepEqual([read!.attrs['data-part-of'], write!.attrs['data-part-of']], ['read', 'write']);
+  assertEmptyBox(record!, 'the bus\'s record');
+  assertEmptyBox(elements(busStrips(renderBuses([kick()], [verb()], [], { caps: withoutAutomation(FULL, 'lanes') }))[0]!)[5]!, 'the row without the lanes');
   // Its insert rack (the Inserts switch is lit by default): two empty slots, adding to the bus.
   const ins = find(app, byClass('ins'));
   assert.deepEqual(elements(ins).map(sig), ['div.empty.slot', 'div.empty.slot']);
@@ -923,4 +961,22 @@ test('without features.buses no bus strip, routing selector or sends rack is in 
       assertEmptyBox(find(strips(root)[0]!, byClass('ins')), `${what} ${shown}: the empty rack box`);
     }
   }
+});
+
+
+// m6a-ui-automation (UI redesign 3.5): every channel has R and W, each its own.
+test('R follows the channel\'s lanes and W its armed targets, on a track and on the master', () => {
+  const root = render([kick(), snare()], {
+    lanes: [lane('l1', 'track:trk_a', 'gain'), lane('l2', 'master:master', 'gain', [], false)],
+    armed: [{ target: { ref: 'master:master', param: 'gain' }, mode: 'write', trim: false }],
+  });
+  const at = (id: string) => find(root, byAttr('data-testid', id)).attrs;
+  assert.equal(at('strip-read-trk_a')['aria-pressed'], 'true');
+  assert.equal(at('strip-read-trk_b')['aria-disabled'], 'true');
+  assert.equal(at('strip-master-read')['aria-pressed'], 'false');
+  assert.ok(!('aria-disabled' in at('strip-master-read')), 'an unread lane can be read again');
+  assert.equal(at('strip-master-write')['aria-pressed'], 'true');
+  assert.equal(at('strip-write-trk_a')['aria-pressed'], 'false');
+  assert.ok(at('strip-read-trk_a')['aria-label']!.includes('Kick'));
+  assertEmptyBox(elements(find(render([kick()], { caps: withoutAutomation(FULL, 'lanes') }), (el) => classes(el).includes('master')))[5]!, 'the master\'s row without the lanes');
 });

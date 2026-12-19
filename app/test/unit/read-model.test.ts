@@ -828,9 +828,8 @@ test('the automation lanes model fixture syncs with its document hash', async ()
 });
 
 // m5b-ui-sends-buses (protocol-gestures-v0.md): a bus fader's gain and a
-// send's level take a gesture overlay, as a track's gain does; a bus's pan
-// does not (the gesture protocol takes only gain on a bus: its pan is one
-// bus.set_pan when the drag ends), nor does any send field but the level.
+// send's level take a gesture overlay, as a track's gain does, and a bus's pan
+// since m6a-write-passes; no send field but the level does.
 test('(j) a gesture overlay on a bus gain and on a send level; select() shows it, the snapshot stays', async () => {
   const model = new ReadModel();
   await model.fromSync(seq.buses.sync as unknown as SyncChunk[], 'ses_1');
@@ -845,7 +844,7 @@ test('(j) a gesture overlay on a bus gain and on a send level; select() shows it
   assert.equal((model.select('send:s1') as unknown as { levelMilliDb: number }).levelMilliDb, -15000);
   assert.equal((model.select('bus:b1') as unknown as { gainMilliDb: number }).gainMilliDb, committedBus.gainMilliDb, 'the bus shows its committed gain');
   model.cancelGesture();
-  for (const [ref, field] of [['bus:b1', 'pan'], ['send:s1', 'gainMilliDb'], ['track:trk_1', 'levelMilliDb']] as const) {
+  for (const [ref, field] of [['send:s1', 'gainMilliDb'], ['send:s1', 'pan'], ['track:trk_1', 'levelMilliDb']] as const) {
     assert.throws(() => model.beginGesture(ref, field), (e: unknown) => e instanceof ReadModelError && e.code === 'not_continuous', `${ref} ${field}`);
   }
 });

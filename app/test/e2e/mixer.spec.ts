@@ -654,7 +654,8 @@ test('volume, pan, mute and solo from the Inspector make one revision each, and 
   // inspector-inserts landed with m5b-ui-inserts-master (its gate report, its section in the window).
   // inspector-record and inspector-monitor landed with m5b-ui-recording, inspector-notepad with m5b-ui-notepad,
   // inspector-routing and inspector-sends with m5b-ui-sends-buses.
-  expect(pending.sort()).toEqual(['inspector-automation', 'inspector-read', 'inspector-write']);
+  // Read, write and the Automation section landed with m6a-ui-automation: the left zone has no pending part.
+  expect(pending).toEqual([]);
   // m5b-ui-editor-channel landed the Inspector's e.
   expect(landed).toContain('inspector-edit');
   expect(landed).toContain('inspector-inserts');

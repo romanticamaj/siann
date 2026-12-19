@@ -1,0 +1,73 @@
+{
+  "vectors": [
+    {
+      "target": {
+        "ref": "track:trk_1",
+        "param": "gain"
+      },
+      "taken": [],
+      "id": "lane_c624c9b21a17cba9"
+    },
+    {
+      "target": {
+        "ref": "track:trk_1",
+        "param": "pan"
+      },
+      "taken": [],
+      "id": "lane_78d4d17d790fb9ee"
+    },
+    {
+      "target": {
+        "ref": "bus:bus_1",
+        "param": "pan"
+      },
+      "taken": [],
+      "id": "lane_7f2d34d00b7e6d5e"
+    },
+    {
+      "target": {
+        "ref": "master:master",
+        "param": "gain"
+      },
+      "taken": [],
+      "id": "lane_18cdaebbb9855582"
+    },
+    {
+      "target": {
+        "ref": "send:snd_1",
+        "param": "level"
+      },
+      "taken": [],
+      "id": "lane_7a32b4d4babe7f81"
+    },
+    {
+      "target": {
+        "ref": "plugin_slot:slt_1",
+        "param": "0"
+      },
+      "taken": [],
+      "id": "lane_14d8e011b03630aa"
+    },
+    {
+      "target": {
+        "ref": "track:trk_1",
+        "param": "gain"
+      },
+      "taken": [
+        "lane_c624c9b21a17cba9"
+      ],
+      "id": "lane_62383cfdc4624143"
+    },
+    {
+      "target": {
+        "ref": "track:trk_1",
+        "param": "gain"
+      },
+      "taken": [
+        "lane_c624c9b21a17cba9",
+        "lane_62383cfdc4624143"
+      ],
+      "id": "lane_505b683307e1fbc9"
+    }
+  ]
+}

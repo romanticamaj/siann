@@ -175,7 +175,7 @@ test('has(method) and feature(name) over the full and the reduced capabilities',
     assert.equal(reduced.command(name), false, name);
   }
   // m6a-write-passes: features.automationWritePasses, the two arm methods and
-  // the write_pass command (the app calls none of them until m6a-ui-automation).
+  // the write_pass command (the app sends the two methods, m6a-ui-automation).
   assert.equal(full.feature('automationWritePasses'), true);
   assert.equal(reduced.feature('automationWritePasses'), false);
   assert.equal(full.command('automation.write_pass'), true);

@@ -130,7 +130,7 @@ test('each component of M5 has the port feature that owns its parts', () => {
   for (const [id, gate] of Object.entries(owner)) assert.equal(ruleOf(id).gate, gate, id);
   for (const gate of PORTS) assert.ok(Object.values(owner).includes(gate), gate);
   // Parts of a later feature inside a ported component stay that feature's, pending.
-  for (const [id, gate] of Object.entries({ 'tool-8': 'm6a-ui-automation', 'strip-3-read': 'm6a-ui-automation' })) {
+  for (const [id, gate] of Object.entries({ 'strip-master-mute': 'm6c-ui-master-channel', 'strip-master-edit': 'm6c-ui-master-channel' })) {
     assert.equal(ruleOf(id).gate, gate, id);
     assert.equal(MANIFEST.gates[gate], 'pending', gate);
   }
@@ -669,7 +669,7 @@ test('the tools M5b leaves out, the master\'s mute, rack and e, and the strips\'
     'strip-3-edit': 'm5b-ui-editor-channel', 'inspector-edit': 'm5b-ui-editor-channel', 'tab-editor': 'm5b-ui-editor-channel',
   };
   // m5b-ui-inserts-master and m5b-ui-edit-more landed their parts (report); the others are pending.
-  const landed = new Set(['m5b-ui-inserts-master', 'm5b-ui-edit-more', 'm5b-ui-editor-channel', 'm6a-ui-tools']);
+  const landed = new Set(['m5b-ui-inserts-master', 'm5b-ui-edit-more', 'm5b-ui-editor-channel', 'm6a-ui-tools', 'm6a-ui-automation']);
   for (const [id, gate] of Object.entries(owners)) {
     assert.equal(ruleOf(id).gate, gate, id);
     assert.equal(ruleOf(id).feature, gate, id);
@@ -922,8 +922,8 @@ test('the toolbar port: its gate is report, its holds name pending parts and she
   const tokens = read('app', 'renderer', 'tokens.css');
   const holds = [...new Set([...tokens.matchAll(/--hold-((?:tool|proposal|info)-[a-z0-9-]+)-w\s*:/g)].map((m) => m[1]))].sort();
   // m5b-ui-edit-more deleted the holds of tools 4 and 5 when it landed them,
-  // m5b-ui-fades those of the fade fields.
-  assert.deepEqual(holds, ['tool-8']);
+  // m5b-ui-fades those of the fade fields, m6a-ui-automation the last one, tool 8's.
+  assert.deepEqual(holds, []);
   for (const id of holds) {
     assert.equal(MANIFEST.gates[ruleOf(id).gate], 'pending', id);
     assert.match(tokens, new RegExp(`--hold-${id}-w:\\s*calc\\([\\d.]+px \\* var\\(--scale\\)\\);`), `--hold-${id}-w`);
@@ -1281,7 +1281,7 @@ test('no leftover class: every class the renderer emits is styled, and every cla
   const { classes, computed } = emittedClasses();
   // The scan is exact: no class name is computed from a value it cannot enumerate.
   assert.deepEqual(computed, [], 'build the class from a literal table (const NAME = { key: \'class\' })');
-  for (const name of ['app', 'zone', 'zone-lower', 'zone-project', 'zone-left', 'zone-right', 'divider-left', 'divider-right', 'divider-lower', 'hold-tool-8', 'tool-empty', 'strip', 'msr', 'badge', 'rolled-back', 'clip', 'shut', 'overlaypill']) {
+  for (const name of ['app', 'zone', 'zone-lower', 'zone-project', 'zone-left', 'zone-right', 'divider-left', 'divider-right', 'divider-lower', 'tool-empty', 'strip', 'msr', 'badge', 'rolled-back', 'clip', 'shut', 'overlaypill']) {
     assert.ok(classes.has(name), `the scan finds .${name}`);
   }
   for (const name of classes) assert.match(name, /^-?[_a-zA-Z][\w-]*$/, `"${name}" is a class name`);
@@ -1309,8 +1309,7 @@ test('every gate of an M5 feature is report, none is enforce, every rule has an 
   assert.deepEqual(Object.entries(MANIFEST.gates).filter(([, mode]) => mode === 'enforce'), [], 'no gate is enforce');
   for (const rule of MANIFEST.rules) assert.ok(rule.feature && rule.gate && FEATURES.has(rule.gate), `${rule.match.join(', ')} has an owner`);
   const holds = [...read('app', 'renderer', 'tokens.css').matchAll(/--hold-([a-z0-9-]+)-[wh]\s*:/g)].map((m) => m[1]);
-  // The scanner finds them (they shrink as parts land: 8 after m5b-ui-fades).
-  assert.ok(holds.length > 0, `${holds.length} hold tokens`);
+  // None is left since m6a-ui-automation landed tool 8; a later one would name a pending part.
   for (const id of holds) assert.equal(MANIFEST.gates[ruleOf(id).gate], 'pending', `--hold-${id}: its part's gate is pending`);
 });
 
@@ -1430,11 +1429,6 @@ test('m5b-ui-edit-more: its gate is report, its parts are tools 4 and 5 and thei
   }
   const shell = read('app', 'renderer', 'shell.css').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.doesNotMatch(shell, /hold-tool-[45]/, 'no shell.css rule for the holds of tools 4 and 5');
-  // The hold of tool 8 stays, with its pending owner (m6a-ui-tools deleted those of 2, 6, 7 and 9).
-  for (const id of ['tool-8']) {
-    assert.match(tokens, new RegExp(`--hold-${id}-w:`), id);
-    assert.equal(MANIFEST.gates[ruleOf(id).gate], 'pending', id);
-  }
   assert.ok(!Object.values(MANIFEST.gates).includes('enforce'));
 });
 
@@ -1459,6 +1453,26 @@ test('m6a-ui-tools: its gate is report, its parts are tools 2, 6, 7 and 9 and th
   }
   assert.match(shell, /\.tool-empty\b[^{]*\{[^}]*width:\s*var\(--tool-w\)/, 'the empty tool box takes --tool-w');
   assert.ok(!Object.values(MANIFEST.gates).includes('enforce'));
+});
+
+// ---- m6a-ui-automation (UI redesign 3.0, 3.2 "Automation lanes", 3.5, 10.4):
+// R and W, their row, the Automation section and tool 8 landed, so the gate is
+// report and the last hold token is gone. The lit W is an app-only rule on
+// existing tokens, selected by the part, and no empty-width token is added.
+test('m6a-ui-automation: its gate is report, its parts are R, W, their row, the section and tool 8, and the last hold token is gone', () => {
+  assert.equal(MANIFEST.gates['m6a-ui-automation'], 'report');
+  assert.deepEqual(MANIFEST.rules.filter((r) => r.gate === 'm6a-ui-automation').map((r) => r.match), [['*-read', '*-write', 'strip-*-automation', 'inspector-automation'], ['tool-8']]);
+  for (const id of ['track-3-read', 'strip-3-write', 'inspector-read', 'inspector-write', 'strip-master-automation', 'inspector-automation', 'tool-8']) assert.equal(ruleOf(id).gate, 'm6a-ui-automation', id);
+  const tokens = read('app', 'renderer', 'tokens.css');
+  const shell = read('app', 'renderer', 'shell.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.doesNotMatch(tokens, /--hold-/, 'no hold token is left');
+  assert.doesNotMatch(read('app', 'src', 'renderer', 'tokens.ts'), /hold-tool-8/, 'tokens.ts regenerated');
+  assert.doesNotMatch(shell, /hold-tool/);
+  assert.doesNotMatch(tokens, /--tool-8-empty-w|--(?:lane|automation)-/, 'no token of its own');
+  const lit = cssRules(read('app', 'renderer', 'shell.css')).map((r) => r.selector);
+  for (const selector of ['[data-part$="-write"].on', '[data-part-of="write"].on', '.strip.master [data-part-of="automation"] .msr:not(.rd).on']) assert.ok(lit.includes(selector), selector);
+  const spec = read('docs', 'superpowers', 'specs', '2026-11-13-siann-ui-redesign.md');
+  assert.match(spec, /\n\| `m6a-ui-automation` \| report \|/);
 });
 
 // ---- m5b-ui-fades (UI redesign 3.0, 3.2, 10.4): the fade fields of the info

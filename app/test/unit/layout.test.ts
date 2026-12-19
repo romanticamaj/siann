@@ -301,7 +301,7 @@ test('serialize and parse one object; unknown or corrupt JSON falls back to the 
   const withHeights: Layout = { ...changed, stripWidth: 'narrow', trackHeights: { ses_a: { trk_1: 96 } } };
   const text = serializeLayout(withHeights);
   const object = JSON.parse(text) as Record<string, unknown>;
-  assert.deepEqual(Object.keys(object).sort(), ['autoScroll', 'collapsed', 'inspector', 'racks', 'sizes', 'snap', 'stripWidth', 'tabs', 'timeFormat', 'trackHeights', 'trackList']);
+  assert.deepEqual(Object.keys(object).sort(), ['autoScroll', 'automationLanes', 'collapsed', 'inspector', 'racks', 'sizes', 'snap', 'stripWidth', 'tabs', 'timeFormat', 'trackHeights', 'trackList']);
   assert.deepEqual(parseLayout(text), withHeights);
   for (const bad of [null, '', '{', 'null', '42', '[]', '"x"']) assert.deepEqual(parseLayout(bad), DEFAULT_LAYOUT, String(bad));
   // Field by field: a bad field falls back, the rest is kept.
@@ -319,7 +319,7 @@ test('the same stored layout serves every session; only the reserved track heigh
   const layout: Layout = { ...DEFAULT_LAYOUT, sizes: { channel: 96, left: 250, lower: 200, right: 400 }, trackHeights: { ses_a: { trk_1: 96 } } };
   const a = viewFor(layout, 'ses_a');
   const b = viewFor(layout, 'ses_b');
-  assert.deepEqual({ ...a, trackHeights: null }, { ...b, trackHeights: null });
+  assert.deepEqual({ ...a, trackHeights: null }, { ...b, trackHeights: null }, 'no lane is open in either');
   assert.deepEqual(a.sizes, layout.sizes);
   assert.deepEqual(a.trackHeights, { trk_1: 96 });
   assert.deepEqual(b.trackHeights, {});
@@ -716,25 +716,46 @@ test('nextTab steps through a zone\'s tabs and wraps; a one-tab zone stays', () 
 
 // m5b-ui-notepad (UI redesign 3.4): whether the Inspector's Notepad section is
 // open is kept in siann.layout.v1, shut by default as the mockup draws it.
-test('the Notepad section: shut by default, toggled by its action, parsed field by field and stored', () => {
-  assert.deepEqual(DEFAULT_LAYOUT.inspector, { notepad: false });
+test('the Notepad and Automation sections: shut by default, toggled by its action, parsed field by field and stored', () => {
+  assert.deepEqual(DEFAULT_LAYOUT.inspector, { notepad: false, automation: false });
   const open = reduce(start(), { type: 'section', section: 'notepad' });
-  assert.deepEqual(open.layout.inspector, { notepad: true });
-  assert.deepEqual(reduce(open, { type: 'section', section: 'notepad' }).layout.inspector, { notepad: false });
+  assert.deepEqual(open.layout.inspector, { notepad: true, automation: false });
+  // m6a-ui-automation: the Automation section opens on its own.
+  assert.deepEqual(reduce(open, { type: 'section', section: 'automation' }).layout.inspector, { notepad: true, automation: true });
+  assert.deepEqual(reduce(open, { type: 'section', section: 'notepad' }).layout.inspector, { notepad: false, automation: false });
   assert.equal(reduce(open, { type: 'section', section: 'notepad', open: true }), open, 'unchanged: the same state');
   assert.deepEqual(reduce(start(), { type: 'section', section: 'sends' as 'notepad' }).layout, DEFAULT_LAYOUT, 'an unknown section changes nothing');
   assert.deepEqual(open.layout.sizes, DEFAULT_LAYOUT.sizes);
   // A layout stored before this feature has no inspector field: the default.
-  assert.deepEqual(parseLayout(JSON.stringify({ trackList: 300 })).inspector, { notepad: false });
-  for (const bad of ['yes', 1, null, [], { notepad: 'open' }]) assert.deepEqual(parseLayout(JSON.stringify({ inspector: bad })).inspector, { notepad: false }, JSON.stringify(bad));
-  assert.deepEqual(parseLayout(JSON.stringify({ inspector: { notepad: true } })).inspector, { notepad: true });
-  const layout: Layout = { ...DEFAULT_LAYOUT, inspector: { notepad: true } };
+  assert.deepEqual(parseLayout(JSON.stringify({ trackList: 300 })).inspector, { notepad: false, automation: false });
+  for (const bad of ['yes', 1, null, [], { notepad: 'open', automation: 2 }]) assert.deepEqual(parseLayout(JSON.stringify({ inspector: bad })).inspector, { notepad: false, automation: false }, JSON.stringify(bad));
+  assert.deepEqual(parseLayout(JSON.stringify({ inspector: { notepad: true } })).inspector, { notepad: true, automation: false });
+  const layout: Layout = { ...DEFAULT_LAYOUT, inspector: { notepad: true, automation: true } };
   assert.deepEqual(parseLayout(serializeLayout(layout)), layout);
 
   const saved = new Map<string, string>();
   const store = createLayoutStore({ storage: { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => void saved.set(k, v) } });
   store.dispatch({ type: 'section', section: 'notepad' });
-  assert.deepEqual((JSON.parse(saved.get(LAYOUT_KEY)!) as { inspector: unknown }).inspector, { notepad: true });
+  assert.deepEqual((JSON.parse(saved.get(LAYOUT_KEY)!) as { inspector: unknown }).inspector, { notepad: true, automation: false });
   const reloaded = createLayoutStore({ storage: { getItem: (k) => saved.get(k) ?? null, setItem: () => undefined } });
-  assert.deepEqual(reloaded.getSnapshot().layout.inspector, { notepad: true });
+  assert.deepEqual(reloaded.getSnapshot().layout.inspector, { notepad: true, automation: false });
+});
+
+
+// m6a-ui-automation (UI redesign 3.2, "Automation lanes"): the tracks whose
+// lanes are open, per track and per session id, in siann.layout.v1.
+test('open automation lanes: none by default, toggled per track and session, stored and parsed', () => {
+  assert.deepEqual(DEFAULT_LAYOUT.automationLanes, {});
+  const toggle = (sessionId: string, trackId: string, open?: boolean): ShellAction => ({ type: 'automationLanes', sessionId, trackId, ...(open === undefined ? {} : { open }) });
+  const two = run(start(), toggle('ses_a', 'trk_1'), toggle('ses_a', 'trk_2'), toggle('ses_b', 'trk_1'));
+  assert.deepEqual(two.layout.automationLanes, { ses_a: ['trk_1', 'trk_2'], ses_b: ['trk_1'] });
+  assert.equal(reduce(two, toggle('ses_a', 'trk_1', true)), two, 'open already');
+  const shut = reduce(two, toggle('ses_a', 'trk_1'));
+  assert.deepEqual(shut.layout.automationLanes, { ses_a: ['trk_2'], ses_b: ['trk_1'] });
+  assert.equal(reduce(shut, toggle('', 'trk_1')), shut, 'no session');
+  assert.deepEqual(viewFor(two.layout, 'ses_a').automationLanes, ['trk_1', 'trk_2']);
+  assert.deepEqual(viewFor(two.layout, null).automationLanes, []);
+  assert.deepEqual(parseLayout(serializeLayout(two.layout)), two.layout);
+  assert.deepEqual(parseLayout(JSON.stringify({ automationLanes: { s: ['a', 3, 'a'], t: 'x' } })).automationLanes, { s: ['a'] });
+  assert.deepEqual(parseLayout(JSON.stringify({ automationLanes: 7 })).automationLanes, {});
 });

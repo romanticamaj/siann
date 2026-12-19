@@ -8,12 +8,12 @@
 // - the children in the template's order: .seg (the tools), the snap, grid
 //   type and auto-scroll .field, the .spacer, then the box of the proposal
 //   pill (m5b-ui-ghosts);
-// - tools 1 to 7 and 9 as tool() returns them: .b with the small icon and
+// - tools 1 to 9 as tool() returns them: .b with the small icon and
 //   its kbd, .on on the active one (Glue and Erase landed with
 //   m5b-ui-edit-more; Range Selection, Zoom, Mute and Play with M6a's
-//   m6a-ui-tools); the box of tool 8 (m6a-ui-automation) stays where tool()
-//   would put it, empty under its hold token; Mute's box is the empty
-//   .tool-empty box on an engine without clip mute, Play is disabled with the
+//   m6a-ui-tools, Draw with m6a-ui-automation); Mute's box is the empty
+//   .tool-empty box on an engine without clip mute, Draw's on one without the
+//   automation lanes, Play is disabled with the
 //   transport's reason without a device, Mute with the edit guard's;
 // - the snap field: magnet, label, the snap type in <em>, chevron, .on when
 //   snap is on, the <em> naming the chosen snap type; the snap type menu
@@ -51,8 +51,8 @@ const pending = (id: string) => {
 };
 
 const noop = () => undefined;
-const ALL = { select: true, range: true, split: true, glue: true, erase: true, zoom: true, mute: true, play: true, snap: true, autoScroll: true };
-const NONE = { select: false, range: false, split: false, glue: false, erase: false, zoom: false, mute: false, play: false, snap: false, autoScroll: false };
+const ALL = { select: true, range: true, split: true, glue: true, erase: true, zoom: true, mute: true, draw: true, play: true, snap: true, autoScroll: true };
+const NONE = { select: false, range: false, split: false, glue: false, erase: false, zoom: false, mute: false, draw: false, play: false, snap: false, autoScroll: false };
 // The tools M5, M5b and M6a landed, by tool() number, with their tool and test id.
 const LANDED: Record<string, readonly [ToolbarProps['tool'], string]> = {
   'tool-1': ['select', 'tool-select'],
@@ -62,6 +62,7 @@ const LANDED: Record<string, readonly [ToolbarProps['tool'], string]> = {
   'tool-5': ['erase', 'tool-erase'],
   'tool-6': ['zoom', 'tool-zoom'],
   'tool-7': ['mute', 'tool-mute'],
+  'tool-8': ['draw', 'tool-draw'],
   'tool-9': ['play', 'tool-play'],
 };
 
@@ -161,7 +162,7 @@ test('with a reviewable plan the pill ends the toolbar: span.overlaypill, the sp
   assert.equal(find(off, byClass('tog')).attrs['aria-pressed'], 'false');
 });
 
-test('the tools: 1 to 7 and 9 as tool() returns them, the box of 8 empty in its place', () => {
+test('the tools: 1 to 9 as tool() returns them', () => {
   for (const [active, [tool]] of Object.entries(LANDED)) {
     const app = part(render({ tool }), 'tools');
     const mockup = part(mockupToolbar(), 'tools');
@@ -172,7 +173,7 @@ test('the tools: 1 to 7 and 9 as tool() returns them, the box of 8 empty in its 
     assert.equal(theirs.length, 9);
     for (let i = 0; i < 9; i += 1) {
       const id = theirs[i]!.attrs['data-part']!;
-      if (LANDED[id]) {
+      {
         const el = mine[i]!;
         assert.equal(el.tag, 'button', `${id}: a button`);
         assert.equal(el.attrs['data-part'], id);
@@ -187,28 +188,27 @@ test('the tools: 1 to 7 and 9 as tool() returns them, the box of 8 empty in its 
         assert.equal(kbd!.tag, 'kbd');
         assert.equal(text(kbd!), text(mKbd!));
         assert.deepEqual(rest, [], `${id}: the icon and the kbd only`);
-      } else {
-        assert.ok(pending(id), `${id} is pending`);
-        assertEmptyBox(mine[i]!, id);
-        // Its hold token's box (shell.css), m6a-ui-automation's until it lands.
-        assert.deepEqual(classes(mine[i]!), [`hold-${id}`], id);
       }
     }
   }
   // tool() with the mockup's arguments writes the same as the template.
   const mockup = loadMockup();
-  for (const [icon, key] of [['range', 2], ['cut', 3], ['glue', 4], ['erase', 5], ['zoom', 6], ['mutex', 7], ['mon', 9]] as const) {
+  for (const [icon, key] of [['range', 2], ['cut', 3], ['glue', 4], ['erase', 5], ['zoom', 6], ['mutex', 7], ['pen', 8], ['mon', 9]] as const) {
     assert.equal(sig(find(parse(mockup.tool(icon, key)), byClass('b'))), 'span.b', `${icon} ${key}`);
   }
   assert.equal(sig(find(parse(mockup.tool('ptr', 1, true)), byClass('b'))), 'span.b.on');
-  // The parts of tools 2, 4 to 7 and 9 are reported; the one hold left is 8's (m6a-ui-tools landed 2, 6, 7 and 9).
-  for (const id of ['tool-2', 'tool-4', 'tool-5', 'tool-6', 'tool-7', 'tool-9']) assert.ok(!pending(id), id);
-  assert.ok(pending('tool-8'));
+  // Every tool is reported and no hold is left (m6a-ui-automation landed 8).
+  for (const id of Object.keys(LANDED)) assert.ok(!pending(id), id);
   const app = part(render(), 'tools');
   assert.deepEqual(
     elements(app).flatMap((el) => classes(el).filter((c) => c.startsWith('hold-'))),
-    ['hold-tool-8'],
+    [],
   );
+  // An engine without the automation lanes has no Draw: its box stays.
+  const noDraw = elements(part(render({ gates: { ...ALL, draw: false } }), 'tools'));
+  assert.equal(noDraw.length, 9);
+  assertEmptyBox(noDraw[7]!, 'tool 8 without the lanes');
+  assert.deepEqual(classes(noDraw[7]!), ['tool-empty']);
   // The test ids of m5-ui-edit-basics stay.
   const all = render();
   assert.equal(part(all, 'tool-1').attrs['data-testid'], 'tool-select');

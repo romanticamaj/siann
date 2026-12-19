@@ -3,7 +3,7 @@
 // Built as a plain frozen object (the read model's Snapshot shape); the
 // geometry and command modules read only these fields.
 
-import type { ClipEntity, Entity, MarkerEntity, MediaEntity, RootEntity, TrackEntity } from '../../../src/renderer/model/document';
+import type { AutomationLaneEntity, ClipEntity, Entity, MarkerEntity, MediaEntity, RootEntity, TrackEntity } from '../../../src/renderer/model/document';
 import type { Snapshot } from '../../../src/renderer/model/read-model';
 
 export function track(id: string): TrackEntity {
@@ -87,4 +87,17 @@ export function withMarkers(snapshot: Snapshot, markers: readonly MarkerEntity[]
 // A position marker, or a cycle marker with a length.
 export function marker(id: string, number: number, position: string, name: string, length?: string): MarkerEntity {
   return { schema: 'siann.entity.marker.v1', id, number, name, position, ...(length !== undefined ? { length } : {}) };
+}
+
+// The snapshot with these automation lanes (m6a-ui-automation): the lanes table in id
+// order, as the read model keeps it, and each one under automation_lane:<id>.
+export function withLanes(snapshot: Snapshot, lanes: readonly AutomationLaneEntity[]): Snapshot {
+  const entities: Record<string, Entity> = Object.fromEntries(Object.entries(snapshot.entities).filter(([ref]) => !ref.startsWith('automation_lane:')));
+  for (const l of lanes) entities[`automation_lane:${l.id}`] = l;
+  return Object.freeze({ ...snapshot, entities, automationLanes: [...lanes].sort((a, b) => (a.id < b.id ? -1 : 1)) });
+}
+
+// A lane on ref/param with [position, value] points; reading unless read is false.
+export function lane(id: string, ref: string, param: string, points: ReadonlyArray<readonly [string, number]> = [], read = true): AutomationLaneEntity {
+  return { schema: 'siann.entity.automation_lane.v1', id, target: { ref, param }, ...(read ? {} : { read: false as const }), points: points.map(([position, value]) => ({ position, value })) };
 }

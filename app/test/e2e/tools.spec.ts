@@ -506,6 +506,8 @@ test('with no audio device the Play tool is disabled and its tooltip names the r
   await page.keyboard.press('F10');
   expect(await hook<string>('tool')).toBe('mute');
   await page.keyboard.press('F10');
+  expect(await hook<string>('tool')).toBe('draw');
+  await page.keyboard.press('F10');
   expect(await hook<string>('tool'), 'Play is skipped').toBe('select');
 });
 
@@ -513,7 +515,7 @@ test('F9 and F10 walk the tools and wrap, F10 opens no menu bar; 1 returns to Ob
   test.setTimeout(120_000);
   await launchWith();
   await focusProject();
-  const order = ['range', 'split', 'glue', 'erase', 'zoom', 'mute', 'play', 'select'];
+  const order = ['range', 'split', 'glue', 'erase', 'zoom', 'mute', 'draw', 'play', 'select'];
   for (const expected of order) {
     await page.keyboard.press('F10');
     await expect.poll(() => hook<string>('tool')).toBe(expected);

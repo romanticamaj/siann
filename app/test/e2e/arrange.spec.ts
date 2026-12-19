@@ -1132,10 +1132,10 @@ test("every id of the event display is found, no pending part's id is, and the h
 // ---- m5-ui-port-toolbar: the toolbar, the info line and the Pool (UI redesign 10.8, 10.9, 10.10 P1-16)
 
 // The fade fields landed with m5b-ui-fades (the real engine lists features.clipFades and clip.set_fade).
-const TOOLBAR_IDS = ['toolbar', 'tools', 'tool-1', 'tool-3', 'tool-2', 'tool-4', 'tool-5', 'tool-6', 'tool-7', 'tool-9', 'snap', 'grid-type', 'auto-scroll', 'info-line', 'info-name', 'info-start', 'info-end', 'info-length', 'info-offset', 'info-volume', 'info-fade-in', 'info-fade-out'];
+const TOOLBAR_IDS = ['toolbar', 'tools', 'tool-1', 'tool-3', 'tool-2', 'tool-4', 'tool-5', 'tool-6', 'tool-7', 'tool-8', 'tool-9', 'snap', 'grid-type', 'auto-scroll', 'info-line', 'info-name', 'info-start', 'info-end', 'info-length', 'info-offset', 'info-volume', 'info-fade-in', 'info-fade-out'];
 // The proposal pill (m5b-ui-ghosts) is absent too: no plan is under review here.
-// Tools 4 and 5 landed with m5b-ui-edit-more, 2, 6, 7 and 9 with m6a-ui-tools; 8 is m6a-ui-automation's.
-const PENDING_IDS = ['tool-8', 'proposal-pill'];
+// Tools 4 and 5 landed with m5b-ui-edit-more, 2, 6, 7 and 9 with m6a-ui-tools, 8 with m6a-ui-automation.
+const PENDING_IDS = ['proposal-pill'];
 
 test('the toolbar\'s tools, snap, grid type and auto-scroll show and change the timeline\'s state; every id is found and no pending one', async () => {
   prepare([{ id: 'trk_a', name: 'Alpha' }], [{ clipId: 'clp_sq', trackId: 'trk_a', position: 0 }]);
@@ -1410,7 +1410,9 @@ test('every landed id of the track list is in the window and no pending one is, 
   });
   const landed = ids.filter((id) => gateOf(id) === 'report');
   const pending = ids.filter((id) => gateOf(id) === 'pending');
-  for (const id of ['track-1-read', 'track-1-write']) expect(pending).toContain(id);
+  // Read and write landed with m6a-ui-automation: nothing of the list is pending.
+  expect(pending).toEqual([]);
+  expect(landed).toEqual(expect.arrayContaining(['track-1-read', 'track-1-write']));
   // The marker head landed with m5b-ui-markers.
   expect(landed).toContain('marker-head');
   // Record enable landed with m5b-ui-recording.

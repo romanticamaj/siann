@@ -69,11 +69,16 @@ test('the table of structural ops', () => {
     'send.set_pre',
     'send.set_enabled',
     'track.set_output',
+    // m6a-ui-automation (4.5 C5): R and an edited lane commit onto main; arming W commits nothing.
+    'automation.add_lane',
+    'automation.set_points',
+    'automation.set_read',
+    'automation.remove_lane',
   ];
   // A plugin's editor window, the registry and an approval change no session.
   for (const op of ['plugin.open_editor', 'plugin.close_editor', 'plugin.registry', 'plugin.approve', 'master.set_gain']) assert.equal(isStructural(op), false, op);
   for (const op of structural) assert.equal(isStructural(op), true, op);
-  const free = ['session.set_locators', 'session.set_tempo', 'tempo.set', 'session.undo', 'session.redo', 'gesture.begin', 'gesture.update', 'gesture.end', 'gesture.cancel', 'transport.locate', 'transport.play', 'audition.hear', 'proposal.merge', 'record.arm'];
+  const free = ['session.set_locators', 'session.set_tempo', 'tempo.set', 'session.undo', 'session.redo', 'gesture.begin', 'gesture.update', 'gesture.end', 'gesture.cancel', 'transport.locate', 'transport.play', 'audition.hear', 'proposal.merge', 'record.arm', 'automation.arm'];
   for (const op of free) assert.equal(isStructural(op), false, op);
 });
 
