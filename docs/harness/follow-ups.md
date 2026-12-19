@@ -217,12 +217,18 @@ Items 1 and 2 are done by `m5b-engine-record` (M5b, 2026-11-14), where recording
    surface it as a protocol event when recording reaches the protocol.
 3. After an overflow, start a new take at the next block, so the rest of the
    performance is captured with a known gap.
-4. Add an end-to-end CLI overflow test with a test-only `--ring-frames`, and cover
-   the `--fake-speed` ring scaling.
-5. Put `overflows` in the ready file, so the kill tests say "overflowed" instead of
-   failing at `REQUIRE(child.running())`.
-6. Stop the writer thread stalling: write the ready file without a flush, and move
-   the periodic fsync off the drain loop.
+4. Closed by `m6b-writer-stall`. Add an end-to-end CLI overflow test with a test-only
+   `--ring-frames`, and cover the `--fake-speed` ring scaling: `cli_realtime_test`
+   "record ends the take on an overflow, reports it and commits a contiguous take"
+   and "record scales the default ring with --fake-speed up to the cap".
+5. Closed by `m6b-writer-stall`. Put `overflows` in the ready file, so the kill tests
+   say "overflowed" instead of failing at `REQUIRE(child.running())`: `cli_kill_test`
+   "The kill tests' wait names an overflow that ended the recording".
+6. Closed by `m6b-writer-stall`. Stop the writer thread stalling: the ready file is
+   written without a flush (`durable_file_test` `[replace]`), the flush runs on a
+   thread of its own (`recording_test` "drain keeps appending and rewriting the
+   header while a flush is held"), and the ring holds 5 s at every session rate
+   (`capture_ring_test`).
 7. Commit off the command thread: `commitTakes` hashes every take file on the
    command thread when a recording stops (as `siann-cli record` does), so an hour of
    16 tracks blocks the command thread for seconds. Hash on the writer thread as the

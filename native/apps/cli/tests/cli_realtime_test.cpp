@@ -6,6 +6,8 @@
 #include <string>
 
 #include "siann/hash/jcs.hpp"
+#include "siann/hash/json.hpp"
+#include "siann/io/durable_file.hpp"
 #include "siann/rt/realtime_thread.hpp"
 #include "siann/session/session.hpp"
 #include "support/cli_support.hpp"
@@ -165,7 +167,67 @@ TEST_CASE("record --fake-input counter records one consecutive run of the counte
     REQUIRE(state->startPosition);
     CHECK(std::to_string(*state->startPosition) == recorded.json.find("startPosition")->asString());
     CHECK(state->durableFrames == 96'000);
+    CHECK(state->overflows == 0);
+    const Value published = siann::json::parse(siann::io::readFile(u8path(ready)));
+    REQUIRE(isDecimalString(published.find("overflows")));
     CHECK(runJson({"verify", bundle}).exitCode == 0);
+}
+
+// m6b-writer-stall (spec, "Recording"): a recorder that cannot keep up ends the
+// take at the last contiguous frame and says so. One block fits the ring and the
+// device delivers 64 times faster than real time, in bursts, while the writer
+// polls every 2 ms.
+TEST_CASE("record ends the take on an overflow, reports it and commits a contiguous take",
+          "[cli][realtime][record][overflow]") {
+    TempDir dir;
+    const std::string bundle = dir.str("Song.siann");
+    createDemoBundle(dir, bundle);
+    const std::string ready = dir.str("ready.json");
+    const CliResult recorded =
+        runJson({"record", bundle, "--track", "t1", "--device", "fake", "--fake-input", "counter", "--buffer", "256",
+                 "--ring-frames", "256", "--fake-speed", "64", "--seconds", "60", "--take-id", "take_over",
+                 "--ready-file", ready});
+    INFO(siann::jcs::canonicalize(recorded.json));
+    REQUIRE(recorded.exitCode == 0);
+    CHECK(recorded.json.find("endedBy")->asString() == "overflow");
+    REQUIRE(isDecimalString(recorded.json.find("overflows")));
+    CHECK(std::stoll(recorded.json.find("overflows")->asString()) > 0);
+    REQUIRE(isDecimalString(recorded.json.find("ringFrames")));
+    CHECK(recorded.json.find("ringFrames")->asString() == "256");
+    const std::int64_t frames = std::stoll(recorded.json.find("frames")->asString());
+    CHECK(frames >= 256);  // the first block always fits the empty ring
+    CHECK(frames < 60 * 48'000);
+
+    const CounterCheck content = checkCounterWav(takeMediaFile(u8path(bundle), "take_over"));
+    INFO(content.problem);
+    REQUIRE(content.readable);
+    CHECK(content.frames == frames);
+    CHECK(content.mismatchAt == -1);
+
+    const std::optional<ReadyState> state = readReadyFile(u8path(ready));
+    REQUIRE(state);
+    CHECK(state->overflows > 0);
+    CHECK(state->durableFrames == frames);
+    CHECK(runJson({"verify", bundle}).exitCode == 0);
+}
+
+// The default ring is 5 s at the session rate times the speed, at most 16 times:
+// 240,000 * 8 and 240,000 * 16 rounded up to powers of two.
+TEST_CASE("record scales the default ring with --fake-speed up to the cap", "[cli][realtime][record]") {
+    TempDir dir;
+    const std::string bundle = dir.str("Song.siann");
+    createDemoBundle(dir, bundle);
+    const auto ringAt = [&](const std::string& speed) {
+        const CliResult recorded = runJson(
+            {"record", bundle, "--track", "t1", "--device", "fake", "--fake-speed", speed, "--seconds", "1"});
+        INFO(siann::jcs::canonicalize(recorded.json));
+        REQUIRE(recorded.exitCode == 0);
+        REQUIRE(isDecimalString(recorded.json.find("ringFrames")));
+        return recorded.json.find("ringFrames")->asString();
+    };
+    CHECK(ringAt("1") == "262144");
+    CHECK(ringAt("8") == "2097152");
+    CHECK(ringAt("64") == "4194304");
 }
 
 TEST_CASE("The fake device options need --device fake", "[cli][realtime][record]") {
@@ -175,6 +237,11 @@ TEST_CASE("The fake device options need --device fake", "[cli][realtime][record]
     const auto usage = [](const CliResult& r) { return r.exitCode == 2 && errorCode(r) == "usage"; };
     CHECK(usage(runJson({"record", bundle, "--track", "t1", "--fake-speed", "4", "--seconds", "1"})));
     CHECK(usage(runJson({"record", bundle, "--track", "t1", "--fake-input", "counter", "--seconds", "1"})));
+    CHECK(usage(runJson({"record", bundle, "--track", "t1", "--ring-frames", "256", "--seconds", "1"})));
+    CHECK(usage(runJson({"record", bundle, "--track", "t1", "--device", "fake", "--ring-frames", "0", "--seconds", "1"})));
+    // Capped: the ring is preallocated.
+    CHECK(usage(runJson({"record", bundle, "--track", "t1", "--device", "fake", "--ring-frames", "9223372036854775807",
+                         "--seconds", "1"})));
     CHECK(usage(runJson({"play", bundle, "--fake-speed", "4", "--seconds", "1"})));
     CHECK(usage(runJson({"play", bundle, "--fake-callback-nanos", "1000", "--seconds", "1"})));
     CHECK(usage(runJson({"play", bundle, "--device", "fake", "--fake-callback-nanos", "0", "--seconds", "1"})));

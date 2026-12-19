@@ -18,7 +18,8 @@ public:
 
     // One of: unsupported_media, decode_failed, too_large, invalid_buffer, and
     // cancelled (a conversion asked to stop, audio_source.hpp) and not_found (an
-    // import whose file does not exist, session/media_import.hpp).
+    // import whose file does not exist, session/media_import.hpp), and
+    // write_failed (a recording the disk did not take, wav_stream_writer.hpp).
     const std::string& code() const noexcept { return code_; }
 
 private:

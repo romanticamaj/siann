@@ -8,6 +8,8 @@ namespace siann::realtime {
 namespace {
 
 constexpr std::size_t kChunk = 4'096;
+constexpr std::size_t kRingWithoutRate = std::size_t{1} << 18;
+constexpr std::int64_t kRingSeconds = 5;
 
 // The default take writer: the WAV file of the take.
 class WavTakeWriter final : public TakeWriter {
@@ -15,7 +17,8 @@ public:
     WavTakeWriter(const std::filesystem::path& file, int channels, std::int64_t sampleRate)
         : writer_(file, channels, sampleRate) {}
     void append(const host::AudioBufferView& source, int frames) override { writer_.append(source, frames); }
-    void checkpoint() override { writer_.checkpoint(); }
+    std::int64_t checkpoint() override { return writer_.writeHeader(); }
+    void flush() override { writer_.sync(); }
     void close() override { writer_.close(); }
     std::int64_t frames() const noexcept override { return writer_.frames(); }
 
@@ -35,8 +38,15 @@ std::string_view endedByName(EndedBy endedBy) noexcept {
     return "stop";
 }
 
+std::size_t defaultRingFrames(std::int64_t sampleRate) noexcept {
+    return sampleRate > 0 ? static_cast<std::size_t>(kRingSeconds * sampleRate) : kRingWithoutRate;
+}
+
 Recorder::Recorder(int channels, Options options)
-    : channels_(channels), takeChannels_(channels), options_(std::move(options)), ring_(channels, options_.ringFrames) {
+    : channels_(channels),
+      takeChannels_(channels),
+      options_(std::move(options)),
+      ring_(channels, options_.ringFrames > 0 ? options_.ringFrames : kRingWithoutRate) {
     scratch_.assign(static_cast<std::size_t>(channels), std::vector<float>(kChunk, 0.0f));
     for (auto& c : scratch_) {
         scratchPointers_.push_back(c.data());
@@ -81,7 +91,12 @@ void Recorder::start(const std::filesystem::path& file, std::int64_t sampleRate,
     windowFrom_.store(window.from, std::memory_order_relaxed);
     windowUntil_.store(window.until, std::memory_order_relaxed);
     windowPassed_.store(false, std::memory_order_relaxed);
-    lastCheckpoint_ = std::chrono::steady_clock::now();
+    lastCheckpoint_ = now();
+    lastHeader_ = lastCheckpoint_;
+    if (options_.flushThread) {
+        flushStop_ = false;  // no flush thread runs yet
+        flushThread_ = std::thread([this] { flushLoop(); });
+    }
     if (options_.writerThread) {
         writerRunning_.store(true, std::memory_order_release);
         thread_ = std::thread([this] { writerLoop(); });
@@ -103,7 +118,14 @@ Recorder::Result Recorder::stop() {
     if (thread_.joinable()) {
         thread_.join();
     }
-    drain();
+    if (!diskFailed()) {
+        try {
+            appendRing();  // close() makes it durable
+        } catch (...) {
+            fail();
+        }
+    }
+    stopFlushThread();
     if (!diskFailed()) {
         try {
             writer_->close();
@@ -145,13 +167,14 @@ void Recorder::drain() noexcept {
         return;  // after a failure nothing more is written; the take has ended
     }
     try {
-        drainOrThrow();
+        appendRing();
+        checkpointIfDue();
     } catch (...) {
         fail();
     }
 }
 
-void Recorder::drainOrThrow() {
+void Recorder::appendRing() {
     for (;;) {
         const std::size_t available = ring_.readable();
         if (available == 0) {
@@ -169,21 +192,94 @@ void Recorder::drainOrThrow() {
         ring_.read(view, 0, n);
         writer_->append(view, static_cast<int>(n));
     }
-    const auto now = std::chrono::steady_clock::now();
-    if (now - lastCheckpoint_ >= options_.checkpointInterval) {
-        writer_->checkpoint();
-        lastCheckpoint_ = now;
-        const std::int64_t durable = writer_->frames();  // every appended frame is in the flushed header
-        durableFrames_.store(durable, std::memory_order_release);
-        if (onCheckpoint_) {
-            try {
-                onCheckpoint_(durable);
-            } catch (...) {
-                // The owner's report (a ready file, say) is retried at the next
-                // checkpoint; it never ends the take.
-            }
+}
+
+void Recorder::checkpointIfDue() {
+    const auto at = now();
+    bool flushing = false;
+    if (options_.flushThread) {
+        const std::lock_guard lock(flushMutex_);
+        flushing = flushPending_;
+    }
+    if (flushing) {
+        // Only the header follows the take meanwhile; the next flush is asked for
+        // as soon as this one is done and its period has passed.
+        if (at - lastHeader_ >= options_.checkpointInterval) {
+            writer_->checkpoint();
+            lastHeader_ = at;
+        }
+        return;
+    }
+    if (at - lastCheckpoint_ < options_.checkpointInterval) {
+        return;
+    }
+    const std::int64_t named = writer_->checkpoint();
+    lastCheckpoint_ = at;
+    lastHeader_ = at;
+    if (!options_.flushThread) {
+        flush(named);
+        return;
+    }
+    {
+        const std::lock_guard lock(flushMutex_);
+        flushFrames_ = named;
+        flushPending_ = true;
+    }
+    flushChanged_.notify_all();
+}
+
+void Recorder::flush(std::int64_t named) noexcept {
+    try {
+        writer_->flush();
+    } catch (...) {
+        fail();
+        return;
+    }
+    durableFrames_.store(named, std::memory_order_release);
+    if (onCheckpoint_) {
+        try {
+            onCheckpoint_(named);
+        } catch (...) {
+            // The owner's report (a ready file, say) is retried at the next
+            // checkpoint; it never ends the take.
         }
     }
+}
+
+void Recorder::flushLoop() {
+    std::unique_lock lock(flushMutex_);
+    for (;;) {
+        flushChanged_.wait(lock, [this] { return flushPending_ || flushStop_; });
+        if (!flushPending_) {
+            return;
+        }
+        const std::int64_t named = flushFrames_;
+        lock.unlock();
+        flush(named);
+        lock.lock();
+        flushPending_ = false;
+        flushChanged_.notify_all();
+    }
+}
+
+void Recorder::waitForFlush() {
+    std::unique_lock lock(flushMutex_);
+    flushChanged_.wait(lock, [this] { return !flushPending_; });
+}
+
+void Recorder::stopFlushThread() {
+    {
+        const std::lock_guard lock(flushMutex_);
+        flushStop_ = true;
+    }
+    flushChanged_.notify_all();
+    if (flushThread_.joinable()) {
+        flushThread_.join();
+    }
+}
+
+std::chrono::steady_clock::time_point Recorder::now() const {
+    return options_.clock ? options_.clock() : std::chrono::steady_clock::now();
 }
 
 void Recorder::writerLoop() {

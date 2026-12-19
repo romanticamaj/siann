@@ -1806,6 +1806,23 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   m6b-writer-stall): the writer keeps draining the ring while a flush is in progress,
   and `durableFrames` counts only frames a completed flush covers. The ring holds at
   least 5 s at the session rate.
+- The writer side of a take (built by m6b-writer-stall) is two threads. The writer
+  thread drains the ring, appends, and each `checkpointInterval` (500 ms, read from
+  the clock in `Recorder::Options`) rewrites the header and hands the file to the
+  operating system; it reports the take's start (`onStart`). The flush thread then
+  waits for stable storage, moves `durableFrames` to the frames the header named when
+  that flush was asked for, and reports them (`onCheckpoint`). One flush runs at a
+  time: while one is late the header is still rewritten, and the next flush is asked
+  for once it is done. A flush that fails ends the take as `disk`, as a failed write
+  does. `stop()` writes the rest, waits for the flush in progress, then makes the
+  whole file durable. On Windows the flush uses a file object of its own (a second
+  open of the take, which therefore shares writing): a duplicated handle shares the
+  writer's file object, whose operations Windows runs one at a time, so the writer
+  would wait for the flush.
+- The ring of a take is `5 * sessionRate` frames rounded up to a power of two:
+  262,144 at 44.1 and 48 kHz, 524,288 at 96 kHz, 1,048,576 at 192 kHz. The playback
+  engine sizes the capture bank with it unless `Recorder::Options::ringFrames` is
+  set; 16 stereo slots preallocate 32 MiB at 48 kHz and 128 MiB at 192 kHz.
 - Punch, pre-roll and count-in (M5b, m5b-engine-punch-count-in):
   (a) punch `{in, out}`, pre-roll `{enabled, bars}` and count-in `{enabled, bars}`
   are engine state; the punch range is the document's locators and nothing else;
@@ -2021,16 +2038,20 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
   `--seconds` it runs until SIGINT / Ctrl+C. Then it stops and commits the take as
   one revision. A recorder overflow ends the take early (see Recording): the run
   stops, `overflows` is reported, and the take, shorter than `--seconds`, is still
-  committed. With `--fake-speed N` the recorder ring holds N times its default, so the writer keeps
-  the wall-time headroom it has at real time. M6b (m6b-writer-stall) adds
-  `--ring-frames N` (tests only, with `--device fake`), which sets the recorder ring,
-  and `ringFrames` in the result.
+  committed. With `--fake-speed N` the recorder ring holds N times its default (5 s at
+  the session rate), at most 16 times, so the writer keeps the wall-time headroom it
+  has at real time. `--ring-frames N` (m6b-writer-stall; tests only, at most 2^26, a
+  usage error without `--device fake`) sets the ring instead, not scaled by the
+  speed. The result's `ringFrames` (a decimal string) is the ring's capacity, the
+  frames asked for rounded up to a power of two.
   `--ready-file P` is a readiness signal for tests and supervisors: P is replaced
-  atomically with `{takeId, startPosition, durableFrames}` (M6b, m6b-writer-stall:
-  without a flush to stable storage, and with `overflows`) (decimal strings;
-  `startPosition` null until known) when the take start is marked and after every
-  checkpoint, from the recorder's writer thread; after the final checkpoint
-  `durableFrames` equals the take's `frames`. A failed write is retried at the next
+  atomically with `{takeId, startPosition, durableFrames, overflows}` (decimal
+  strings; `startPosition` null until known) when the take start is marked (from the
+  recorder's writer thread) and after every checkpoint (from its flush thread);
+  after the final checkpoint `durableFrames` equals the take's `frames`, and
+  `overflows` above 0 says the take ended on an overflow. The file is not flushed to
+  stable storage (`io::replaceFile`), so writing it cannot hold the recorder up, and
+  a reader may hold it open meanwhile. A failed write is retried at the next
   checkpoint and never stops the recording.
 - `info` lists pending takes; `recover <bundle> <takeId>` commits a pending take
   (the same operation as the commit after recording).

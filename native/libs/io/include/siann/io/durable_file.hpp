@@ -2,7 +2,8 @@
 
 // Durable file primitives (architecture spec, "Journal as write-ahead log").
 // Non-realtime code only. Every function either completes durably or throws
-// IoError; a throw leaves earlier durable content intact.
+// IoError; a throw leaves earlier durable content intact. replaceFile is the one
+// that is atomic but not durable.
 
 #include <filesystem>
 #include <stdexcept>
@@ -32,7 +33,13 @@ void appendDurable(const std::filesystem::path& path, std::string_view data);
 // write-through on Windows, rename plus a directory flush on POSIX).
 void writeFileAtomic(const std::filesystem::path& path, std::string_view data);
 
-// Suffix used for the temporary file of writeFileAtomic.
+// Replaces a file as atomically as writeFileAtomic but flushes nothing to stable
+// storage, so it never waits for the disk: for a file that only signals other
+// processes (record --ready-file). A reader may hold the target open; on Windows
+// it must share delete. A power cut may lose the file.
+void replaceFile(const std::filesystem::path& path, std::string_view data);
+
+// Suffix used for the temporary file of writeFileAtomic and replaceFile.
 inline constexpr std::string_view kTempSuffix = ".tmp";
 
 // Flushes a directory entry table on POSIX; no-op on Windows, where metadata

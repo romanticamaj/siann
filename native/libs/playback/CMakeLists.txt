@@ -20,6 +20,7 @@ if(SIANN_BUILD_TESTS)
     tests/audition_test.cpp
     tests/plugin_instances_test.cpp
     tests/cycle_test.cpp
+    tests/capture_ring_test.cpp
     tests/click_test.cpp
     tests/punch_test.cpp
     tests/write_pass_test.cpp

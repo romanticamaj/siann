@@ -560,9 +560,22 @@ graph::MonitorGate& PlaybackEngine::monitorGate(const std::string& trackId) {
     return *gate;
 }
 
+namespace {
+
+// The capture bank's rings hold 5 s at the session rate unless the options say
+// otherwise (m6b-writer-stall; spec, "Recording").
+PlaybackOptions withCaptureRing(PlaybackOptions options, std::int64_t sampleRate) {
+    if (options.capture.recorder.ringFrames == 0) {
+        options.capture.recorder.ringFrames = realtime::defaultRingFrames(sampleRate);
+    }
+    return options;
+}
+
+}  // namespace
+
 PlaybackEngine::PlaybackEngine(session::Session& session, PlaybackOptions options)
     : session_(session),
-      options_(std::move(options)),
+      options_(withCaptureRing(std::move(options), session.history().head().document.root().sampleRate)),
       plugins_(options_.pluginHosts, options_.pluginRegistry, session.bundlePath(),
                session.history().head().document.root().sampleRate,
                options_.maxBlockFrames, options_.pluginEventCapacity),

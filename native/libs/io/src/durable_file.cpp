@@ -1,9 +1,12 @@
 #include "siann/io/durable_file.hpp"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <system_error>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -15,7 +18,6 @@
 #include <windows.h>
 #else
 #include <cerrno>
-#include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
 #endif
@@ -63,13 +65,13 @@ void writeAll(HANDLE h, std::string_view data, const fs::path& path) {
     }
 }
 
-void writeAndFlush(const fs::path& path, std::string_view data, DWORD access, DWORD disposition) {
+void writeFile(const fs::path& path, std::string_view data, DWORD access, DWORD disposition, bool flush) {
     Handle h(CreateFileW(path.c_str(), access, FILE_SHARE_READ, nullptr, disposition, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (h.get() == INVALID_HANDLE_VALUE) {
         throw IoError(path, "open failed (" + lastErrorText() + ")");
     }
     writeAll(h.get(), data, path);
-    if (!FlushFileBuffers(h.get())) {
+    if (flush && !FlushFileBuffers(h.get())) {
         throw IoError(path, "flush failed (" + lastErrorText() + ")");
     }
 }
@@ -159,7 +161,7 @@ void flushDirectory(const fs::path& directory) {
 void appendDurable(const fs::path& path, std::string_view data) {
     const bool existed = fs::exists(path);
 #if defined(_WIN32)
-    writeAndFlush(path, data, FILE_APPEND_DATA, OPEN_ALWAYS);
+    writeFile(path, data, FILE_APPEND_DATA, OPEN_ALWAYS, true);
 #else
     Fd fd(::open(path.c_str(), O_WRONLY | O_APPEND | O_CREAT, 0644));
     if (fd.get() < 0) {
@@ -173,12 +175,42 @@ void appendDurable(const fs::path& path, std::string_view data) {
     }
 }
 
-void writeFileAtomic(const fs::path& path, std::string_view data) {
+namespace {
+
+#if defined(_WIN32)
+
+// Renames `from` over `to` with POSIX semantics, which also works while a reader
+// that shares delete holds `to` open (MoveFileExW answers access denied then).
+// False where the file system does not support it.
+bool renameOver(const fs::path& from, const fs::path& to) {
+    const Handle h(CreateFileW(from.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (h.get() == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    const std::wstring target = fs::absolute(to).wstring();
+    const std::size_t nameBytes = target.size() * sizeof(wchar_t);
+    std::vector<std::byte> buffer(sizeof(FILE_RENAME_INFO) + nameBytes);
+    auto* info = reinterpret_cast<FILE_RENAME_INFO*>(buffer.data());
+    info->Flags = FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
+    info->FileNameLength = static_cast<DWORD>(nameBytes);
+    std::memcpy(info->FileName, target.data(), nameBytes);
+    return SetFileInformationByHandle(h.get(), FileRenameInfoEx, info, static_cast<DWORD>(buffer.size())) != 0;
+}
+
+#endif
+
+// Temporary file and rename; `durable` also flushes both to stable storage.
+void replaceAtomically(const fs::path& path, std::string_view data, bool durable) {
     fs::path temp = path;
     temp += std::string(kTempSuffix);
 #if defined(_WIN32)
-    writeAndFlush(temp, data, GENERIC_WRITE, CREATE_ALWAYS);
-    if (!MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    writeFile(temp, data, GENERIC_WRITE, CREATE_ALWAYS, durable);
+    if (!durable && renameOver(temp, path)) {
+        return;
+    }
+    const DWORD flags = MOVEFILE_REPLACE_EXISTING | (durable ? MOVEFILE_WRITE_THROUGH : 0u);
+    if (!MoveFileExW(temp.c_str(), path.c_str(), flags)) {
         throw IoError(path, "replace failed (" + lastErrorText() + ")");
     }
 #else
@@ -188,13 +220,27 @@ void writeFileAtomic(const fs::path& path, std::string_view data) {
             throw IoError(temp, "open failed (" + lastErrorText() + ")");
         }
         writeAll(fd.get(), data, temp);
-        syncFd(fd.get(), temp);
+        if (durable) {
+            syncFd(fd.get(), temp);
+        }
     }
     if (::rename(temp.c_str(), path.c_str()) != 0) {
         throw IoError(path, "rename failed (" + lastErrorText() + ")");
     }
-    flushDirectory(path.parent_path());
+    if (durable) {
+        flushDirectory(path.parent_path());
+    }
 #endif
+}
+
+}  // namespace
+
+void writeFileAtomic(const fs::path& path, std::string_view data) {
+    replaceAtomically(path, data, true);
+}
+
+void replaceFile(const fs::path& path, std::string_view data) {
+    replaceAtomically(path, data, false);
 }
 
 void createDirectoriesDurable(const fs::path& directory) {
