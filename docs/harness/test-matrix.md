@@ -940,6 +940,29 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 `precision-docs` (the table in `protocol-plugins-v0.md` against
 `native/libs/host_api/include/siann/host/precision.hpp`).
 
+### M6b Recording (landed features)
+
+| Feature | N | R | D | B | Platforms | Gaps |
+|---|---|---|---|---|---|---|
+| m6b-writer-stall | Y (`recording_test` `[flush]`, `capture_bank_test` `[ring]`, `capture_ring_test`, `wav_writer_test` `[flush]`, `durable_file_test` `[replace]`, `cli_realtime_test` `[overflow]`, `cli_kill_test` `[overflow]`) | Y (`recording_test` `[flush]` with `siann_rt_alloc_guard`) | | | 3 | - (no new method, so no MCP tool (rule 2); that a real flush does not hold a real write up is not asserted, because the time depends on the disk; tour states changed: none) |
+
+Per acceptance item (`m6b-writer-stall`): 1 `recording_test` "drain keeps
+appending and rewriting the header while a flush is held", "a failed flush ends
+the take as disk", "stop reports the final checkpoint after an in-flight flush";
+`wav_writer_test` "writeHeader names the appended frames for a reader without a
+sync", "sync from another thread while the writer appends keeps every frame"
+(also under A, nightly). 2 `recording_test` "the checkpoint period is 500 ms on
+an injected clock". 3 `capture_bank_test` "the default ring holds five seconds
+at every session rate", `capture_ring_test` "the capture bank's ring holds five
+seconds at the session rate" and "an explicit capture ring wins over the session
+rate". 4 `cli_realtime_test` "record ends the take on an overflow, reports it
+and commits a contiguous take", "record scales the default ring with
+--fake-speed up to the cap", "The fake device options need --device fake". 5
+`durable_file_test` `[replace]`, `cli_realtime_test` "record --fake-input
+counter ..." (`overflows` in the ready file), `cli_kill_test` "The kill tests'
+wait names an overflow that ended the recording" (and L, whose kill test uses
+the same wait). 6 the architecture spec, the follow-ups and this row.
+
 ### M6b, M6c, M7 (not started), with the counts of M5b and M6a
 
 No code, so no tests. What matters now is whether each acceptance item says how
