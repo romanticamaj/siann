@@ -279,6 +279,10 @@ test('the menu by keyboard: Shift+F10 on a focused header, the arrows, Enter, Es
   await page.keyboard.press('Shift+F10');
   await expect(menu()).toBeVisible();
   await expect(page.getByTestId('track-menu-rename')).toBeFocused();
+  // The key labels are in the bundled number font, not the browser's monospace.
+  const key = page.getByTestId('track-menu-rename').locator('kbd');
+  await expect(key).toHaveCSS('font-family', /^"JetBrains Mono"/);
+  await expect(key).toHaveCSS('font-weight', '500');
   await page.keyboard.press('ArrowDown');
   await expect(page.getByTestId('track-menu-addBelow')).toBeFocused();
   await page.keyboard.press('ArrowUp');
