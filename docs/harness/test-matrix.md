@@ -983,6 +983,7 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 | m6b-loop-takes (`loop`, `pass`, `features.loopRecording`) | Y (`[loop]` in `takes_test`, `capture_bank_test`, `monitoring_test`, `cycle_test`, `write_pass_test`, `engine_record_test`, `record_methods_test`, `engine_launch_test`; `mcp_adapter_test`) | Y (`capture_bank_test`, `monitoring_test`, `engine_record_test` with `siann_rt_alloc_guard`) | - (the app reads `loop` and `pass` from `m6b-ui-loop-record` on) | Y (`protocol-parity`) | 3 | - (no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
 | m6b-hour-run (`scripts/long-record-run.js`, `siann.long_record_report.v1`) | - (no native change) | - | - | Y (`long-record-verdict`, `long-record-run`, `runtime-client` kill, `ci-long-tests`), G (`long-record-engine`) | 3, and L on ubuntu and windows | - (the hour itself is the maintainer's, 3.2; no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
 | m6b-midi-graph (MIDI clips play an instrument, `features.midiPlayback`, `midiEventsDropped`) | Y (`[midi]` in graph `midi_source_test`, engine `plugin_graph_test` and `offline_test`, `clap_plugin_host_test`, playback `midi_playback_test`, realtime `midi_notes_test`, `midi_methods_test`, `transport_methods_test`, `mcp_adapter_test`, engine `engine_plugins_test`) | Y (graph, playback and realtime tests with `siann_rt_alloc_guard`) | Y (`juce_plugin_host_test`: VST3 on all three; `juce_plugin_host_mac_test`: AU) | Y (`midi-fixtures` against `scripts/generate-midi-fixtures.js`, `protocol-parity`; app unit `capabilities`) | 3; AU macOS only (3.1) | - (no new method, so no MCP tool (rule 2); JUCE's growth of the VST3 input list is read, not measured (ADR-0018, Amendment 4); no MIDI UI and no part of the mockup; tour states changed: none) |
+| m6b-midi-input (`engine.midi_inputs`, `engine.select_midi_inputs`, `midiInbox`, thru, `features.midiInput`) | Y (`[midi]` in `fake_midi_device_test`, realtime `midi_inbox_test` and `midi_input_test`, graph `midi_input_node_test`, playback `midi_thru_test`, `midi_input_methods_test`, `transport_methods_test`, `mcp_adapter_test`, `engine_midi_input_test`, `engine_launch_test`) | Y (realtime, graph, playback and engine host tests with `siann_rt_alloc_guard`; SiannNoLocks) | Y (`juce_midi_device_test` with a MIDI system of the test's own) | Y (`midi-input-fixtures` against `scripts/generate-midi-input-fixtures.js`, `protocol-parity`; app unit `capabilities`) | 3 | - (a real keyboard is the maintainer's, 3.2; opening a real `juce::MidiInput` runs nowhere else; no UI and no part of the mockup; tour states changed: none) |
 
 Per acceptance item (`m6b-writer-stall`): 1 `recording_test` "drain keeps
 appending and rewriting the header while a flush is held", "a failed flush ends
@@ -1197,6 +1198,32 @@ of `m4-clap-host` and `m4-juce-formats`, unchanged. 7 `midi_methods_test`
 instrument plugin plays the MIDI clips of its track" (from `midi_clip.place` to the
 plugin, and `midiEventsDropped`), `protocol-parity`, app unit `capabilities`.
 
+Per acceptance item (`m6b-midi-input`): 1 `fake_midi_device_test` "FakeMidiDevice
+delivers its scripted events ...", "losing the fake device calls the lost handler
+once"; `juce_midi_device_test` (desktop) "the JUCE callback turns a message's
+timestamp into steady-clock nanos and pushes it", "a JuceMidiDevice opens, delivers,
+closes and says once that it is gone"; `midi_inbox_test` "a device callback only
+pushes ..."; SiannNoLocks over `midi_inbox.hpp`, `midi_inbox.cpp` and
+`midi_input_node.cpp`. 2 `midi_input_methods_test` (every case), `mcp_adapter_test`
+(`list_midi_inputs`, `select_midi_inputs` and their scopes), `engine_midi_input_test`
+"the host lists its MIDI inputs ...", "an unknown MIDI input is not_found ...", "open
+MIDI inputs outlive session.open"; `engine_launch_test` "--midi-device fake lists the
+scripted input ..." and the usage errors; `protocol_parity_test`, Node
+`protocol-parity`, app unit `capabilities`. 3 `midi_input_test` "an event's host time
+becomes its sample offset ..." (blocks of 64, 256 and 1024 against
+`midi_input_offsets.json`; `midi-input-fixtures`: the fixture is what its generator
+writes), "an event older than the block lands at offset 0 and is counted late", "an
+event at or after the callback's time waits ...", "through device-side SRC ...", "each
+open device has its own preallocated inbox". 4 `midi_thru_test` (`thru:` cases: the
+impulses' offsets, the channel filter, the merge with the clips, the three monitor
+modes), `midi_input_node_test`, `engine_midi_input_test` "a MIDI input's keys reach the
+instrument track of its port". 5 `midi_input_test` `[overflow]`, "closing or losing a
+device ends all its channels ..."; `midi_thru_test` "thru: a full inbox, a closed and a
+lost device leave no note sounding ..."; `engine_midi_input_test` "engine.status counts
+a MIDI input's drops and late events", "a lost MIDI input is closed ...". 6 the
+`[rt]`, `[graph]` and `[playback]` cases under `siann_rt_alloc_guard`, and SiannNoLocks
+as in 1. 7 manual: the row in 3.2.
+
 ### The rest of M6b, M6c, M7 (not started), with the counts of M5b and M6a
 
 No code, so no tests. What matters now is whether each acceptance item says how
@@ -1310,6 +1337,7 @@ onto session.create, media.import, plans, session.save and render.start.
 | `inserts.spec.ts` block B (a slot's `e` opens and closes the CLAP editor) | `SIANN_DESKTOP_ENGINE_EXE` and `SIANN_TEST_PLUGIN_CLAP`, Windows only (the core engine answers `editor_failed`; editor ownership as `editor.spec.ts`) | the desktop job on Windows, and `check-all.js --app` when the desktop preset is built |
 | `bridge-cli-run-flags.test.js` `G:` cases (each `--run` subcommand, and rollback keeping media, renders and peaks, against siann-engine) | `SIANN_RUN_ENGINE_TESTS=1` (layer G) | **In CI**: the `bridge-engine` job on the three OSes; locally `node scripts/check-all.js --only bridge`. Gated because they need a built `siann-engine`, which the `node` job does not build; their ungated halves (the fake engine) run in `npm test` |
 | a real device plugged in and out is one `engine.devices_changed` (m5c-engine-device-info) | real hardware on Windows and macOS: no runner can plug one (3.1) | maintainer, in M5c's `interface-hands-on` gate, after wave 4 |
+| a real MIDI keyboard plays an instrument plugin through an armed or monitoring instrument track (m6b-midi-input) | real hardware and a human gate (`midi-hardware`) | **owner: the maintainer**, once on Windows after m6b-midi-input lands; the result is recorded |
 | `[.][hostile-crash-child]` | hidden helper | run by its parent test; fine |
 | M2 device bench, M0 macOS bundle signing, M4 JUCE `processBlock` audit, DAWproject into Cubase (L4) | human gates | maintainer, per milestone exit / release |
 
@@ -1327,12 +1355,12 @@ Pf), and `long-tests.yml` (03:17 UTC) layer L.
 
 ## 4. Parity: protocol method x MCP tool x clients
 
-Closed by `m5b-protocol-parity` (gap 2). The engine serves 55 methods
-(`kMethods`, `protocol_server.cpp`, in `engine.capabilities` order); 36 are MCP
-tools (`kTools`, `mcp_adapter.cpp`) and the other 19 have a reasoned entry in
+Closed by `m5b-protocol-parity` (gap 2). The engine serves 62 methods
+(`kMethods`, `protocol_server.cpp`, in `engine.capabilities` order); 41 are MCP
+tools (`kTools`, `mcp_adapter.cpp`) and the other 21 have a reasoned entry in
 `kNotMcp` beside the tool table (`engine.about`, the five `gesture.*`, six
 `plugin.*`, `session.sync`, `session.fetch`, `record.recover_take`,
-`meter.reset_loudness`, and the user's side of agent requests: `agent.request`,
+`meter.reset_loudness`, the two `automation.*`, and the user's side of agent requests: `agent.request`,
 `agent.cancel_request`, `agent.requests`). Every method
 has a native test. What the parity tests assert:
 

@@ -255,8 +255,8 @@ years. Milestones are designed so that something useful exists at every stage.
   ticks. It is started as
   `siann-engine --session <bundle> [--host 127.0.0.1] [--port 0] [--mcp-trusted]
   [--owner-window <handle>] [--device <id>]
-  [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>] [--fake-callback-nanos N]
-  [--fake-open-failures N] [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
+  [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>] [--midi-device <fake|system>]
+  [--fake-callback-nanos N] [--fake-open-failures N] [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
   [--record-ring-frames N] [--test-writer-stall-millis M] [--test-hold-commit <file>]`
   and announces itself with the launcher handshake (siann-protocol, Protocol v0
   item 17). `--plugin-dir` (repeatable) adds a directory to the platform's
@@ -2284,7 +2284,7 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
     not document data: they outlive `session.open` and an audio device change, and a
     new engine process has none open. An open input sits on a port, its index in the
     last selection, and `Track.midiInput.port` names that port. At most 8 ports
-    (`kMidiInputPorts`) are open at once; a track on another port hears nothing, which
+    (`kMaxMidiInputs`) are open at once; a track on another port hears nothing, which
     is no error and no count. A device that disappears is closed and its port stays
     empty, the other ports keep theirs; plugged in again, it is opened by a new
     selection.
@@ -4222,7 +4222,7 @@ Protocol v0, launcher (decided with m0-electron-shell):
 17. Launcher handshake. `siann-engine --session <bundle> [--host 127.0.0.1]
     [--port 0] [--mcp-trusted] [--owner-window <handle>]
     [--device <id>] [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>]
-    [--fake-callback-nanos N] [--fake-open-failures N]
+    [--midi-device <fake|system>] [--fake-callback-nanos N] [--fake-open-failures N]
     [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
     [--record-ring-frames N] [--test-writer-stall-millis M] [--test-hold-commit <file>]`
     (`--test-wedge`: test-only, serves with no stop flag so stdin EOF and SIGTERM
