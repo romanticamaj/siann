@@ -69,23 +69,32 @@ public:
         watch_ = midiSystem().watch([this] { listChanged(); });
     }
     void close() override {
-        watch_.reset();
+        if (!notifying_) {
+            watch_.reset();
+        }
         input_.reset();  // returns once its callback has exited
         forwarder_.reset();
     }
     void setOnLost(std::function<void()> handler) override { onLost_ = std::move(handler); }
 
 private:
+    // JUCE calls the function the connection holds by reference, so the connection must
+    // outlive this call: a close() in here leaves it to the next open() or close() or the
+    // destructor. The lost handler must not open or destroy the device for that reason
+    // (EngineHost keeps a lost device until later).
     void listChanged() {
         if (input_ == nullptr || listed(id_)) {
             return;
         }
+        notifying_ = true;
         close();
         if (onLost_) {
             onLost_();
         }
+        notifying_ = false;
     }
 
+    bool notifying_ = false;
     juce::String id_;
     std::unique_ptr<desktop::MidiInputForwarder> forwarder_;
     std::shared_ptr<void> input_;

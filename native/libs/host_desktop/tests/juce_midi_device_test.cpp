@@ -34,6 +34,8 @@ struct System {
     juce::MidiInputCallback* listening = nullptr;
     std::function<void()> changed;
     bool refuse = false;
+    bool notifying = false;
+    bool releasedInCallback = false;
 
     System() {
         host::desktop::setMidiSystem(std::make_shared<host::desktop::MidiSystem>(host::desktop::MidiSystem{
@@ -47,10 +49,23 @@ struct System {
             },
             [this](std::function<void()> onChange) -> std::shared_ptr<void> {
                 changed = std::move(onChange);
-                return std::shared_ptr<void>(this, [this](void*) { changed = nullptr; });
+                return std::shared_ptr<void>(this, [this](void*) {
+                    if (notifying) {
+                        releasedInCallback = true;  // JUCE would destroy what it is calling
+                        return;
+                    }
+                    changed = nullptr;
+                });
             }}));
     }
     ~System() { host::desktop::setMidiSystem(nullptr); }
+
+    // As JUCE does: the stored function, called by reference.
+    void notify() {
+        notifying = true;
+        changed();
+        notifying = false;
+    }
 };
 
 std::int64_t steady() noexcept {
@@ -122,16 +137,17 @@ TEST_CASE("a JuceMidiDevice opens, delivers, closes and says once that it is gon
     }
     SECTION("unplugged") {
         system.plugged.remove(1);
-        system.changed();  // the other one went
+        system.notify();  // the other one went
         CHECK(lost == 0);
         system.plugged.clear();
-        const auto notify = system.changed;
-        notify();
+        system.notify();
         CHECK(lost == 1);
         CHECK(system.listening == nullptr);
-        if (system.changed) {
-            system.changed();
-        }
+        CHECK_FALSE(system.releasedInCallback);
+        REQUIRE(system.changed);
+        system.notify();
         CHECK(lost == 1);
+        device->close();
+        CHECK_FALSE(system.changed);
     }
 }
