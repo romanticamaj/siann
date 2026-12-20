@@ -5,15 +5,15 @@
   "goal": "Production recording on top of M5b's recording path: loop record with takes in lanes, RF64/BWF, the writer and commit work the one-hour 16-track criterion needs and the script that runs it, and MIDI in the engine (instrument tracks, MIDI clips, input, MIDI takes).",
   "specSections": ["Recording", "Cycle", "MIDI", "Latency model", "Production-level criteria", "Milestones"],
   "status": "in_progress",
-  "done": ["Write-through recording and crash-safe takes (#21)."],
+  "done": ["Write-through recording and crash-safe takes (#21).", "m6b-writer-stall and m6b-clip-lane (#199)."],
   "prerequisites": [
-    "M2 is done.",
+    "M2: every feature is merged (playback engine, device SRC, realtime PDC, write-through recording and crash-safe takes). M2's own exit is still open: the device bench runs m2-exit-xruns and the device half of m2-exit-src are owed by the maintainer and are neither met nor waived. They block M2's status done, the judgement of M2's kill criterion and M6b's exit check; they block no M6b feature. (Decided by Fable, delegated by the maintainer, 2026-12-20; the prerequisite read \"M2 is done.\")",
     "M4: the CLAP host and the plugin node are merged (an instrument is a hosted plugin).",
     "M5b: m5b-engine-record, m5b-engine-monitoring and m5b-engine-punch-count-in are merged. Recording through the protocol, the monitoring modes, punch, pre-roll and count-in moved there on 2026-11-14 because the usable release (GitHub #83) needs them; this milestone keeps what production recording adds.",
     "M6a: m6a-engine-clip-mute is merged (a pass take that is not heard is a muted clip)."
   ],
   "humanGates": [
-    {"id": "long-run", "text": "Allow a one-hour 16-track recording run with a random kill on the maintainer's machine and device.", "how": "The maintainer starts the run and leaves the machine idle; results are recorded."},
+    {"id": "long-run", "text": "Allow a one-hour 16-track recording run with a random kill on the maintainer's machine and device.", "how": "The maintainer starts the run and leaves the machine idle; results are recorded. Run the two M2 device benches (architecture spec, M2 exit check 2026-11-04) in the same sitting, before the hour run."},
     {"id": "take-lanes-ui", "text": "Decide how takes in lanes look and open in the app.", "how": "Settled. The pull request's screenshots still go to the maintainer before it is merged.", "resolution": "Decided by the maintainer, 2026-12-20: choosing a whole take only, no Quick Swipe comping, drawn as 11A of the UX review (docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/mockup.html, section takes-a; UI redesign 3.5 and 11.1)."},
     {"id": "midi-hardware", "text": "Play a real MIDI keyboard through an instrument plugin on the maintainer's machine.", "how": "The maintainer runs it once after m6b-midi-input lands; the result is recorded."}
   ],

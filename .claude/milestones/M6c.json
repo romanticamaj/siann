@@ -7,7 +7,7 @@
   "status": "not_started",
   "done": ["Graph-level PDC across send, aux and sidechain paths (M1)."],
   "prerequisites": [
-    "M2, M4, M6a.",
+    "M2, M4, M6a: their features are merged (M2's owed device benches block exits only: M6b, prerequisites).",
     "M5b: m5b-engine-master and m5b-engine-buses-sends are merged. Buses and sends in the document moved there on 2026-11-14 (they were m6c-buses-sends) because the usable release (GitHub #83) needs sends and bus faders in the MixConsole."
   ],
   "humanGates": [
