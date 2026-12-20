@@ -78,6 +78,8 @@ public:
     // std::invalid_argument for a port that is none. An inbox keeps its events when it
     // moves to another port.
     void set(int port, std::shared_ptr<MidiInbox> inbox);
+    // The last inbox set for a port; nullptr: none.
+    const MidiInbox* wanted(int port) const { return ports_.at(static_cast<std::size_t>(port)).wanted.load(); }
     // Frees the inboxes the audio thread has let go of.
     void reclaim();
     // Before the callbacks start (none runs): everything that waited is discarded, its

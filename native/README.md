@@ -25,13 +25,13 @@ CLAP SDK 1.2.10 (commit `195b42a004144fab0b3cf95e9c067187d15365b7`, MIT per its
 | `libs/io` (`siann-io`) | `siann::io` | Durable file primitives: append with flush, atomic replace, directory flush |
 | `libs/media` (`siann-media`) | `siann::media` | WAV and FLAC decoding (dr_wav, dr_flac), streaming WAV reader, write-through WAV recorder with crash repair, 32-bit float WAV encoding, offline sample-rate conversion (r8brain) |
 | `libs/session` (`siann-session`) | `siann::session` | Session bundle, journal records with checksums (write-ahead log), checkpoints, crash recovery, the `media.import` job, recorded takes (manifest, commit, recovery, discard), the session's in-memory plan store (an applied plan is journaled as one plan revision) |
-| `libs/host_api` (`siann-host-api`) | `siann::host_api` | Buffer views, block events, and the draft `AudioDevice`, `MidiDevice`, `PluginHost` and `MediaReader` interfaces (no implementation) |
+| `libs/host_api` (`siann-host-api`) | `siann::host_api` | Buffer views, block events, and the draft `AudioDevice`, `MidiDevices`, `MidiDevice`, `PluginHost` and `MediaReader` interfaces (no implementation) |
 | `libs/host_common` (`siann-host-common`) | `siann::host_common` | What every plugin host shares with no format in it: `PluginError`, the `SIANNPS1` state envelope, and the hosting tests' common checks |
 | `libs/host_clap` (`siann-host-clap`) | `siann::host_clap` | CLAP plugins behind `PluginHost`, in every preset and with no JUCE: loading and scanning (`.clap` modules, macOS bundles, `CLAP_PATH`), sample-accurate parameter events, latency through restarts, state in the common envelope, `runMainThreadCallbacks` for what plugins ask of the main thread; `siann_test_plugin` as a hand-written CLAP, and `siann_hostile_plugin` beside it (allocates, throws, flaps latency, sleeps, calls back, crashes, each behind an off-by-default parameter; tests load it from `SIANN_HOSTILE_PLUGIN_CLAP`), against which a plugin that throws fails only its own instance. Editors wait for a window from the desktop target |
 | `libs/graph` (`siann-graph`) | `siann::graph` | Graph builder and compiler with per-edge plugin delay compensation, allocation-free processing, a realtime outbox for node latency changes, recompile with state migration (shared node instances and unchanged delay lines, affected edges marked), clip player, track fader, bus and `FakeLatency` (runtime latency changes) nodes |
 | `libs/engine` (`siann-engine`) | `siann::engine` | Media loading with hash checks, document-to-graph compilation, latency-aligned offline render of a document or of any compiled graph (`renderGraph`) |
 | `libs/rt` (`siann-rt`) | `siann::rt` | Lock-free SPSC and MPSC queues, realtime thread marker, allocation guard for tests |
-| `libs/host_fake` (`siann-host-fake`) | `siann::host_fake` | Software audio device for tests: realtime thread, stop contract, unplug, stall, loopback, a fixed device rate |
+| `libs/host_fake` (`siann-host-fake`) | `siann::host_fake` | Software audio device for tests: realtime thread, stop contract, unplug, stall, loopback, a fixed device rate; scripted MIDI inputs |
 | `libs/realtime` (`siann-realtime`) | `siann::realtime` | Graph driver (ownership states, duck-and-swap, retirement on acknowledgement, watchdog, latency changes answered by a recompile that ramps only the affected paths), realtime PDC null and offline/realtime parity tests, parameter channel and control dispatcher, transport (`transport.hpp`: play, stop and locate through the butler handshake with a ready timeout, on the driver's `transportInbox`), disk streaming (butler, two-slot rings, streaming player), recorder (input capture, write-through), device-side SRC (r8brain streaming resampler, one-block FIFO, resampling state and latency report) |
 | `libs/playback` (`siann-playback`) | `siann::playback` | Playback assembly above `siann-engine` and `siann-realtime`: session document to streaming graph (streaming player and track fader per track, master bus) with the entity-to-slot map, playback engine owning the driver, dispatcher and butler, fader gestures committed as one revision; in-memory `MediaReader` for FLAC |
 | `libs/protocol` (`siann-protocol`) | `siann::protocol` | Protocol server v0 (spec "siann-protocol"): per-launch token handshake in the first message, Origin allow list with the app scheme `siann://app`, request envelope with `sessionId` and idempotency `requestId`, one response per request with stable error codes, bounded inbox to the command thread, idempotency cache; the transport is a thin adapter interface with one IXWebSocket implementation (`127.0.0.1`, `GET /v0/health` with a bearer token); events v1 (`docs/schemas/protocol-events-v1.md`): one event sequence per session with bounded per-connection outboxes (drops show as seq gaps), `session.changed` with changed IDs, chunked `session.sync` pinned at one revision, `session.fetch`, `session.undo`/`redo`, binary latest-wins meter frames on `/v1/realtime` (`MeterPublisher` reads the `ControlDispatcher`), and the build's source URL and commit in the auth reply and `engine.about` (`cmake/SiannBuildInfo.cmake`, ADR-0017) |
@@ -93,6 +93,7 @@ It is built by the core-only configuration too.
 siann-engine --session Song.siann [--host 127.0.0.1] [--port 0] [--mcp-trusted]
             [--owner-window <handle>]
             [--device <id>] [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>]
+            [--midi-device <fake|system>]
             [--fake-callback-nanos N] [--fake-open-failures N]
 ```
 
@@ -100,6 +101,7 @@ The engine loads the session into a playback graph and runs the graph driver on 
 device. `--device` takes what `siann-cli play` takes: `fake` (paced, every build),
 `<type>/<name>` of a `SIANN_WITH_JUCE` build, or nothing for that build's default
 output device. A core-only build without `--device fake` has no device.
+`--midi-device fake` offers one scripted MIDI input instead of the system's.
 `--fake-callback-nanos N` needs `--device fake` and makes every callback last N ns
 on the driver's clock, a known deadline miss (or none); `--fake-open-failures N` makes
 the fake device refuse its first N opens. A device that cannot open never fails the

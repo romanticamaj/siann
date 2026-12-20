@@ -453,6 +453,7 @@ public:
     void setMidiInput(int port, std::shared_ptr<realtime::MidiInbox> inbox) {
         driver_.setMidiInput(port, std::move(inbox));
     }
+    const realtime::MidiInbox* midiInput(int port) const { return driver_.midiInput(port); }
     // The stream of a track in the most recently published graph, or nullptr.
     const realtime::DiskStream* streamFor(const std::string& trackId) const noexcept;
 

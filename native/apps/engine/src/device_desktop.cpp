@@ -5,6 +5,7 @@
 #include "siann/engine_app/device_list.hpp"
 #include "siann/host/juce_audio_device.hpp"
 #include "siann/host/juce_device_list_watcher.hpp"
+#include "siann/host/juce_midi_device.hpp"
 
 namespace siann::engine_app {
 
@@ -39,6 +40,10 @@ std::unique_ptr<DeviceListWatch> watchHardwareDevices(std::function<void()> onCh
         return nullptr;
     }
     return std::make_unique<HardwareWatch>(std::move(onChange));
+}
+
+std::shared_ptr<host::MidiDevices> hardwareMidiDevices() {
+    return std::make_shared<host::JuceMidiDevices>();
 }
 
 }  // namespace siann::engine_app

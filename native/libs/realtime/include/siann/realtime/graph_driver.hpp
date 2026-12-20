@@ -609,6 +609,7 @@ public:
     // and is released by a later poll(). Kept over a stop: what waited in it while no
     // callback ran is discarded by start(), its channels ended.
     void setMidiInput(int port, std::shared_ptr<MidiInbox> inbox) { midiInputs_.set(port, std::move(inbox)); }
+    const MidiInbox* midiInput(int port) const { return midiInputs_.wanted(port); }
 
     // MIDI events left out of full blocks since start() (m6b-midi-graph;
     // PreparedGraph::takeDroppedMidi), reported as `midiEventsDropped`.

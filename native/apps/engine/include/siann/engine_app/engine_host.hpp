@@ -28,6 +28,7 @@
 // this thread, as a reopen does: stopped at the playhead, counters from zero, and
 // on a failure retried under the backoff with its count from zero.
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -50,6 +51,7 @@
 #include "siann/protocol/plugin_port.hpp"
 #include "siann/protocol/realtime_channel.hpp"
 #include "siann/protocol/record_port.hpp"
+#include "siann/realtime/midi_inbox.hpp"
 #include "siann/realtime/recorder.hpp"
 #include "siann/protocol/transport_port.hpp"
 #include "siann/session/session.hpp"
@@ -91,6 +93,11 @@ struct EngineHostOptions {
     // notification that the device list changed (Protocol v0 item 39). Empty, or a
     // nullptr result: the list is not watched.
     std::function<std::unique_ptr<DeviceListWatch>(std::function<void()>)> watchDeviceList;
+    // The MIDI inputs a client can open (m6b-midi-input); nullptr: none. The host makes,
+    // uses and destroys the devices on its own thread.
+    std::shared_ptr<host::MidiDevices> midiDevices;
+    // The events each open MIDI input's inbox holds. Tests.
+    std::size_t midiInboxCapacity = realtime::MidiInbox::kDefaultCapacity;
     int bufferFrames = 256;
     DeviceBackoff backoff{};
     // What the backoff and the device list's coalescing read; empty is the steady
@@ -218,6 +225,10 @@ public:
     protocol::DeviceInfo selectDevice(const std::string& id) override;
     protocol::DeviceInfo selectDeviceWithInput(const std::string& id,
                                                const std::optional<std::string>& inputId) override;
+    // Protocol v0 item 42 (m6b-midi-input): the open inputs outlive a device change and
+    // rebind(). One that is lost leaves its port at once; the rest keep theirs.
+    std::vector<protocol::MidiInputDescription> midiInputs() const override;
+    std::vector<protocol::MidiInputDescription> selectMidiInputs(const std::vector<std::string>& ids) override;
     // meter.reset_loudness (Protocol v0 item 31): restarts the integrated value of
     // the engine's master loudness meter, with or without a device.
     void resetLoudness() override;
@@ -294,6 +305,15 @@ private:
     void report(protocol::DeviceProblem problem);
     void requireDevice() const;
     void deviceListChanged();
+    struct MidiInput {
+        std::string id;
+        std::string name;
+        std::shared_ptr<realtime::MidiInbox> inbox;
+        std::unique_ptr<host::MidiDevice> device;
+    };
+    MidiInput openMidiInput(const host::MidiDeviceInfo& info);
+    void midiInputLost(const std::string& id);
+    void attachMidiInputs();
     host::PluginInstance& requireInstance(const std::string& slotId) const;
     void fillRegistry(const std::vector<std::string>& pluginDirs);
     void keepRegistry() const;
@@ -362,6 +382,12 @@ private:
     std::function<std::unique_ptr<host::AudioDevice>(const std::string&)> deviceFactory_;
     // What status() reports while no device was given.
     protocol::DeviceProblem missingDevice_;
+    std::shared_ptr<host::MidiDevices> midiDevices_;
+    std::size_t midiInboxCapacity_ = 0;
+    // The open MIDI inputs by port; a lost one leaves its port empty.
+    std::array<std::optional<MidiInput>, protocol::kMaxMidiInputs> midiInputs_;
+    // Lost ones, destroyed by the next tick(): not inside their own notification.
+    std::vector<std::unique_ptr<host::MidiDevice>> lostMidiInputs_;
     playback::PlaybackOptions playbackOptions_;
     std::function<void(const std::string&)> diagnostic_;
     std::optional<protocol::DeviceProblem> problem_;

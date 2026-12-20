@@ -26,4 +26,8 @@ std::vector<protocol::DeviceDescription> listHardwareDevices();
 // core-only build, Linux.
 std::unique_ptr<DeviceListWatch> watchHardwareDevices(std::function<void()> onChange);
 
+// The system's MIDI inputs (m6b-midi-input), for the main thread inside MainThread's
+// life; nullptr in a core-only build.
+std::shared_ptr<host::MidiDevices> hardwareMidiDevices();
+
 }  // namespace siann::engine_app
