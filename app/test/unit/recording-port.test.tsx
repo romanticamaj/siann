@@ -116,7 +116,7 @@ interface Options {
   heard?: string;
 }
 
-const ARMED: RecordState = { recording: false, armed: ['trk_a'], takes: [] };
+const ARMED: RecordState = { recording: false, committing: false, armed: ['trk_a'], loop: null, takes: [] };
 
 function renderZones(options: Options = {}): { headers: Element; mixer: Element; inspector: Element } {
   const caps = options.caps ?? FULL;
@@ -337,13 +337,13 @@ test('transport-record is the mockup\'s .tbtn.rec holding ic(\'rec\'), fifth in 
   // Armed with an input: enabled; its tooltip names it.
   assert.ok(!('disabled' in record.attrs) && !('aria-disabled' in record.attrs));
   // Recording: pressed.
-  const recording = elements(find(renderTransport({ state: { recording: true, armed: ['trk_a'], takes: [] } }), byAttr('data-part', 'transport-buttons')))[4]!;
+  const recording = elements(find(renderTransport({ state: { recording: true, committing: false, armed: ['trk_a'], loop: null, takes: [] } }), byAttr('data-part', 'transport-buttons')))[4]!;
   assert.equal(recording.attrs['aria-pressed'], 'true');
 });
 
 test('Record is aria-disabled with the reason: nothing armed; no input open (with the Studio Setup hint); no device', () => {
   const t = translator('en');
-  const nothing = find(renderTransport({ state: { recording: false, armed: [], takes: [] } }), byAttr('data-part', 'transport-record'));
+  const nothing = find(renderTransport({ state: { recording: false, committing: false, armed: [], loop: null, takes: [] } }), byAttr('data-part', 'transport-record'));
   assert.equal(nothing.attrs['aria-disabled'], 'true');
   assert.equal(nothing.attrs.title, t('record.reason.nothingArmed'));
   const noInput = find(renderTransport({ status: parseEngineStatus({ device: { ...DEVICE, input: null } }) }), byAttr('data-part', 'transport-record'));
@@ -405,7 +405,7 @@ test('while a proposal is heard Record, the In selector, the monitor and Keep ar
   }
   assert.ok(!('aria-disabled' in find(inspector, byAttr('data-part', 'inspector-record')).attrs), 'inspector');
   // A recording that runs can be stopped.
-  const running = find(renderTransport({ heard: 'prop_1', state: { recording: true, armed: ['trk_a'], takes: [] } }), byAttr('data-part', 'transport-record'));
+  const running = find(renderTransport({ heard: 'prop_1', state: { recording: true, committing: false, armed: ['trk_a'], loop: null, takes: [] } }), byAttr('data-part', 'transport-record'));
   assert.ok(!('aria-disabled' in running.attrs) && !('disabled' in running.attrs));
   assert.equal(running.attrs['aria-pressed'], 'true');
   // With main heard nothing is held.
@@ -418,7 +418,7 @@ test('while a proposal is heard Record, the In selector, the monitor and Keep ar
   const pending: PendingTake[] = [{ takeId: 'take_a1', trackId: 'trk_a', channels: 1, sampleRate: 48000, startFrame: '0', endedBy: 'device', overflows: '0' }];
   const snap = snapshotOf(['trk_a'], [vox()], [], []);
   const renderPending = (heard: string) => {
-    const recordHost = host(snap, FULL, { recording: false, armed: [], takes: [] }, WITH_INPUT, () => structuralBlocked(heard), pending);
+    const recordHost = host(snap, FULL, { recording: false, committing: false, armed: [], loop: null, takes: [] }, WITH_INPUT, () => structuralBlocked(heard), pending);
     const client = { model: { getSnapshot: () => snap }, getState: () => ({ connections: 1 }), subscribe: () => () => undefined } as unknown as SessionClient;
     return parse(
       renderToStaticMarkup(
@@ -434,4 +434,28 @@ test('while a proposal is heard Record, the In selector, the monitor and Keep ar
   assert.equal(keep.attrs.title, reason);
   assert.ok(!('disabled' in find(held, byTestId('pending-take-discard-take_a1')).attrs), 'Discard');
   assert.ok(!('disabled' in find(renderPending('main'), byTestId('pending-take-keep-take_a1')).attrs), 'Keep with main heard');
+});
+
+test('while a recording commits Record and the In selector of its track are aria-disabled with the reason, and enabled after (m6b-ui-loop-record; 3.0)', () => {
+  const t = translator('en');
+  const take = { takeId: 'take_1', trackId: 'trk_a', startFrame: '0', durableFrames: '48000', pass: 1, firstPass: 1, endedBy: 'stop', overflows: '0' };
+  const committing: RecordState = { recording: false, committing: true, armed: ['trk_a'], loop: null, takes: [take] };
+  const record = find(renderTransport({ state: committing }), byAttr('data-part', 'transport-record'));
+  assert.equal(record.attrs['aria-disabled'], 'true');
+  assert.ok(!('disabled' in record.attrs), 'it works in this build, not in this state');
+  assert.equal(record.attrs.title, t('record.reason.committing'));
+  const select = find(renderZones({ state: committing }).inspector, byTestId('inspector-input'));
+  assert.equal(select.attrs['aria-disabled'], 'true');
+  assert.ok(!('disabled' in select.attrs));
+  assert.equal(select.attrs.title, t('input.reason.committing'));
+  // Record enable stays free.
+  assert.ok(!('aria-disabled' in find(renderZones({ state: committing }).headers, byTestId('track-record-trk_a')).attrs));
+  // Another track's take does not hold this one's input.
+  const other = find(renderZones({ state: { ...committing, takes: [{ ...take, trackId: 'trk_b' }] } }).inspector, byTestId('inspector-input'));
+  assert.ok(!('aria-disabled' in other.attrs) && !('title' in other.attrs));
+  // The revision arrived.
+  const done: RecordState = { ...committing, committing: false };
+  assert.ok(!('aria-disabled' in find(renderTransport({ state: done }), byAttr('data-part', 'transport-record')).attrs));
+  const after = find(renderZones({ state: done }).inspector, byTestId('inspector-input'));
+  assert.ok(!('aria-disabled' in after.attrs) && !('title' in after.attrs));
 });

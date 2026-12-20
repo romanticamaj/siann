@@ -27,6 +27,11 @@
 //   keys send nothing; record enable still arms.
 // - Against capabilities without features.recording none of the controls
 //   exists.
+// - A loop recording (m6b-ui-loop-record): the red clip is the running pass, its
+//   passes are clips with the heard one on top, Record and the In selector wait
+//   for the commit (the engine's --test-hold-commit), a recording that went on
+//   after an overflow (--record-ring-frames, --test-writer-stall-millis) is one
+//   toast when it ends; without features.loopRecording the app is M5b's.
 //
 // Waits are condition polls, never sleeps.
 
@@ -491,4 +496,207 @@ test('against capabilities without features.recording none of the recording cont
   await page.keyboard.press('ControlOrMeta+Shift+KeyR');
   await page.keyboard.press('KeyI');
   expect((await sent()).filter((r) => /^record\.|^transport\.(record|set_punch)/.test(r.method))).toEqual([]);
+});
+
+// ---- loop recording (m6b-ui-loop-record)
+
+interface TakeState {
+  readonly takeId: string;
+  readonly startFrame: string | null;
+  readonly durableFrames: string;
+  readonly pass: number;
+  readonly endedBy?: string;
+}
+
+const NO_LOOP = { SIANN_TEST_CAPABILITIES: path.join(FIXTURES, 'capabilities-no-loop-recording.json') };
+const engineArgs = (...args: string[]) => ({ SIANN_ENGINE_TEST_ARGS: JSON.stringify(['--device', 'fake', ...args]) });
+// The writer of the first take sleeps 1.2 s over a ring of 0.7 s: one overflow.
+const OVERFLOW = ['--record-ring-frames', '32768', '--test-writer-stall-millis', '1200'];
+
+const LEFT = 1 * BAR;
+const RIGHT = 3 * BAR;
+
+async function cycleOn(): Promise<void> {
+  await engine!.call('command.execute', { commands: [{ op: 'session.set_locators', left: String(LEFT), right: String(RIGHT) }] });
+  await engine!.call('transport.set_cycle', { enabled: true });
+}
+
+async function arm(id: string): Promise<void> {
+  await page.getByTestId(`track-record-${id}`).click();
+  await expect(page.getByTestId(`track-record-${id}`)).toHaveAttribute('aria-pressed', 'true');
+}
+
+const recordState = (watcher: EngineClient) => watcher.ofType('record.changed').at(-1) as unknown as { recording: boolean; committing: boolean; takes: TakeState[] } | undefined;
+const redClips = () => hook<RecordingClip[]>('recordingClips');
+
+// Every toast raised from now on, dismissed or not.
+async function logToasts(): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __siannToasts: { subscribe(fn: () => void): void; getSnapshot(): ReadonlyArray<{ id: number; text: string }> }; __toastLog: Map<number, string> };
+    w.__toastLog = new Map();
+    w.__siannToasts.subscribe(() => w.__siannToasts.getSnapshot().forEach((toast) => w.__toastLog.set(toast.id, toast.text)));
+  });
+  return () => page.evaluate(() => [...(window as unknown as { __toastLog: Map<number, string> }).__toastLog.values()]);
+}
+
+test('a loop recording: the red clip is the running pass; three passes become three clips in one revision, the heard one is the one clicked, and one undo removes them all', async () => {
+  await launch();
+  const watcher = await engineClient(page, { events: true });
+  await cycleOn();
+  await arm('trk_rec');
+  await page.getByTestId('transport-record').click();
+  // Pass 1 runs from the recording's start, before the left locator.
+  await expect.poll(async () => Number((await redClips())[0]?.end ?? 0)).toBeGreaterThan(LEFT);
+  const first = (await redClips())[0]!;
+  expect(first.trackId).toBe('trk_rec');
+  expect(Number(first.start)).toBeLessThan(LEFT);
+  // After the wrap it starts at the left locator, its waveform anew.
+  await expect.poll(async () => (await redClips())[0]?.start, { timeout: 15_000 }).toBe(String(LEFT));
+  const second = (await redClips())[0]!;
+  expect(recordState(watcher)!.takes).toHaveLength(1);
+  expect(second.columns).toBeLessThanOrEqual((RIGHT - LEFT) / 1200 + 1);
+  // Half a second into the third pass, or a later one on a slow machine.
+  await expect.poll(() => recordState(watcher)?.takes[0]?.pass ?? 0, { timeout: 15_000 }).toBeGreaterThanOrEqual(3);
+  await expect.poll(async () => Number((await redClips())[0]?.end ?? 0), { timeout: 15_000 }).toBeGreaterThan(LEFT + BAR / 2);
+  expect((await redClips())[0]!.start).toBe(String(LEFT));
+  expect((await redClips())[0]!.columns).toBeGreaterThan(0);
+  await page.getByTestId('transport-stop').click();
+  await expect.poll(async () => (await clips()).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(3);
+
+  // One clip per pass, all from one revision; the last pass that reached the right locator is heard.
+  const take = recordState(watcher)!.takes[0]!;
+  const passes = take.pass;
+  expect(passes).toBeGreaterThanOrEqual(3);
+  const placed = (await clips()) as Array<Clip & { muted?: boolean }>;
+  expect(placed.map((c) => c.id).sort()).toEqual([`clp_${take.takeId}`, ...Array.from({ length: passes - 1 }, (_, i) => `clp_${take.takeId}_${i + 2}`)].sort());
+  const heard = placed.filter((c) => c.muted !== true);
+  expect(heard).toHaveLength(1);
+  expect(Number(heard[0]!.position.value) + Number(heard[0]!.length)).toBe(RIGHT);
+  await expect.poll(async () => (await redClips()).length).toBe(0);
+
+  // In the range every pass shares, a click takes the heard one.
+  const rects = await expect
+    .poll(async () => (await hook<Array<{ clipId: string }>>('clips')).filter((r) => r.clipId.startsWith('clp_take_')).length)
+    .toBe(passes)
+    .then(() => hook<Array<{ clipId: string; x: number; y: number; width: number; height: number; length: string }>>('clips'));
+  const rect = rects.find((r) => r.clipId === heard[0]!.id)!;
+  const x = rect.x + (rect.width * (BAR / 4)) / Number(rect.length);
+  const under = rects.filter((r) => r.clipId.startsWith('clp_take_') && x >= r.x && x < r.x + r.width);
+  expect(under).toHaveLength(passes);
+  const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
+  await page.mouse.click(canvas.x + x, canvas.y + rect.y + rect.height / 2);
+  await expect.poll(() => hook<string[]>('selectedClips')).toEqual([heard[0]!.id]);
+
+  await focusProject();
+  await page.keyboard.press('ControlOrMeta+KeyZ');
+  await expect.poll(async () => (await clips()).length).toBe(0);
+  watcher.close();
+});
+
+test('while a recording commits Record and the In selector of its track are disabled with the reason and send nothing, and the red clip stays; the revision enables them', async () => {
+  const gate = path.join(scratch, 'commit-now');
+  await launch(engineArgs('--test-hold-commit', gate));
+  const watcher = await engineClient(page, { events: true });
+  await arm('trk_rec');
+  await selectTrack('trk_rec');
+  const record = page.getByTestId('transport-record');
+  const select = page.getByTestId('inspector-input');
+  await record.click();
+  await expect.poll(async () => Number((await redClips())[0]?.end ?? 0)).toBeGreaterThan(BAR / 2);
+  await page.getByTestId('transport-stop').click();
+  await expect.poll(() => recordState(watcher)?.committing ?? false).toBe(true);
+  const ended = recordState(watcher)!.takes[0]!;
+
+  await expect(record).toHaveAttribute('aria-disabled', 'true');
+  await expect(record).toHaveAttribute('title', en['record.reason.committing']);
+  expect(await recordColor()).toBe(await tokenColor('--tx-4'));
+  await expect(select).toHaveAttribute('aria-disabled', 'true');
+  await expect(select).toHaveAttribute('title', en['input.reason.committing']);
+  // The red clip stands as the take ended, until its clip is there.
+  const frozen = (await redClips())[0]!;
+  expect(frozen.start).toBe(ended.startFrame);
+  expect(Number(frozen.end) - Number(frozen.start)).toBe(Number(ended.durableFrames));
+  expect(frozen.columns).toBeGreaterThan(0);
+  // aria-disabled: Playwright's actionability check refuses it, a person's click does not.
+  const before = (await sent()).length;
+  await record.click({ force: true });
+  await select.click({ force: true });
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await focusProject();
+  await page.keyboard.press('NumpadMultiply');
+  await engine!.call('session.inspect');
+  expect((await sent()).slice(before).filter((r) => r.method === 'transport.record' || r.method === 'command.execute')).toEqual([]);
+  // Another track's input is free, and so is record enable.
+  await selectTrack('trk_rec2');
+  await expect(select).not.toHaveAttribute('aria-disabled', 'true');
+  await selectTrack('trk_rec');
+  await expect(page.getByTestId('track-record-trk_rec2')).not.toHaveAttribute('aria-disabled', 'true');
+  expect(await clips()).toEqual([]);
+
+  fs.writeFileSync(gate, '');
+  await expect.poll(async () => (await clips()).map((c) => c.id)).toEqual([`clp_${ended.takeId}`]);
+  await expect(record).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(select).not.toHaveAttribute('aria-disabled', 'true');
+  await expect.poll(async () => (await redClips()).length).toBe(0);
+  await select.selectOption({ label: 'Mono In 2' });
+  await expect.poll(async () => (await commands('track.set_input')).length).toBe(1);
+  watcher.close();
+});
+
+test('a recording that goes on after an overflow is one toast when it ends, naming the track and the gap', async () => {
+  await launch(engineArgs(...OVERFLOW));
+  const watcher = await engineClient(page, { events: true });
+  const toasts = await logToasts();
+  await arm('trk_rec');
+  await page.getByTestId('transport-record').click();
+  // The take that goes on has its first frames.
+  await expect
+    .poll(() => {
+      const takes = recordState(watcher)?.takes ?? [];
+      return takes[0]?.endedBy === 'overflow' && Number(takes.at(-1)!.durableFrames) > 0 && takes.length > 1;
+    }, { timeout: 20_000 })
+    .toBe(true);
+  expect(recordState(watcher)!.recording).toBe(true);
+  await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'true');
+  expect(await toasts()).toEqual([]);
+  await page.getByTestId('transport-stop').click();
+  await expect.poll(async () => (await toasts()).length).toBe(1);
+  // The sum of the gaps between one take's last frame and the next one's first.
+  await expect.poll(() => recordState(watcher)!.committing).toBe(false);
+  const takes = recordState(watcher)!.takes.filter((t) => t.startFrame !== null && Number(t.durableFrames) > 0);
+  const gap = takes.slice(1).reduce((sum, t, i) => sum + Number(t.startFrame) - Number(takes[i]!.startFrame) - Number(takes[i]!.durableFrames), 0);
+  expect(gap).toBeGreaterThan(0);
+  expect(await toasts()).toEqual([en['record.continued'].replace('{track}', 'Vox').replace('{time}', `${Math.round((gap * 1000) / RATE)} ms`)]);
+  await expect.poll(async () => (await clips()).length).toBe(takes.length);
+  watcher.close();
+});
+
+test('against capabilities without features.loopRecording the app is M5b\'s: the red clip keeps its start over the wrap, a commit blocks nothing, an overflow is an early end at once', async () => {
+  const gate = path.join(scratch, 'commit-now');
+  await launch({ ...NO_LOOP, ...engineArgs(...OVERFLOW, '--test-hold-commit', gate) });
+  const watcher = await engineClient(page, { events: true });
+  const toasts = await logToasts();
+  await cycleOn();
+  await arm('trk_rec');
+  await selectTrack('trk_rec');
+  await page.getByTestId('transport-record').click();
+  await expect.poll(async () => (await toasts()).length, { timeout: 20_000 }).toBe(1);
+  expect((await toasts())[0]).toBe(en['record.ended.overflow'].replace('{track}', 'Vox').replace('{frames}', recordState(watcher)!.takes[0]!['overflows' as keyof TakeState] as string));
+  await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'true');
+  // Two wraps on, the red clip still starts where its take does.
+  await expect.poll(() => recordState(watcher)?.takes.at(-1)?.pass ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(3);
+  const running = recordState(watcher)!.takes.at(-1)!;
+  await expect.poll(async () => (await redClips())[0]?.start).toBe(running.startFrame);
+  expect(running.startFrame).not.toBe(String(LEFT));
+  await page.getByTestId('transport-stop').click();
+  await expect.poll(() => recordState(watcher)!.committing).toBe(true);
+  await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByTestId('transport-record')).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByTestId('inspector-input')).not.toHaveAttribute('aria-disabled', 'true');
+  expect(await redClips()).toEqual([]);
+  fs.writeFileSync(gate, '');
+  await expect.poll(async () => (await clips()).length).toBeGreaterThan(0);
+  expect((await toasts()).length).toBe(1);
+  watcher.close();
 });

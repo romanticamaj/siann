@@ -17,6 +17,12 @@
 //   disabled (no device, no input, nothing armed, recording) and sends nothing
 //   then; a refusal becomes one toast.
 //
+// - A loop recording (m6b-ui-loop-record): the state carries committing, loop and
+//   each take's pass; while committing Record and the In selector of a track
+//   whose take commits are blocked; a recording that went on after an overflow
+//   is reported once per track when it ends, with the length of the gap, and is
+//   no early end. Without features.loopRecording none of it is read.
+//
 // Runs the real SessionClient against a fake socket for the store, and a fake
 // client for the controller.
 
@@ -40,6 +46,8 @@ import {
   nextMonitor,
   parseRecordState,
   recordGates,
+  continuedLine,
+  type ContinuedGap,
 } from '../../src/renderer/model/record';
 import { ProtocolError, SessionClient, type ClientState, type EventMessage } from '../../src/renderer/model/session-client';
 import { FakeScheduler, FakeSocket, settle, until, type Message } from './support/fakes';
@@ -115,11 +123,20 @@ test('parses the record state of record.arm, a transport result, engine.status a
   const take = { takeId: 'take_1', trackId: 'trk_1', startFrame: null, durableFrames: '0' };
   assert.deepEqual(parseRecordState({ recording: true, armed: ['trk_1'], takes: [take] }), {
     recording: true,
+    committing: false,
     armed: ['trk_1'],
-    takes: [{ ...take, endedBy: null, overflows: null }],
+    loop: null,
+    takes: [{ ...take, pass: 1, firstPass: 1, endedBy: null, overflows: null }],
   });
   // A transport result and engine.status carry no takes: null, kept by the store.
-  assert.deepEqual(parseRecordState({ playing: true, position: '0', cycle: false, recording: false, armed: [] }), { recording: false, armed: [], takes: null });
+  assert.deepEqual(parseRecordState({ playing: true, position: '0', cycle: false, recording: false, armed: [] }), { recording: false, committing: false, armed: [], loop: null, takes: null });
+  // A loop recording's fields (protocol-events-v1.md, record.changed in the third pass).
+  const loop = { left: '96000', right: '288000' };
+  const third = parseRecordState({ recording: true, committing: false, armed: ['trk_1'], loop, takes: [{ takeId: 'take_3f2a', trackId: 'trk_1', startFrame: '96000', durableFrames: '408000', pass: 3 }] });
+  assert.deepEqual(third?.loop, loop);
+  assert.equal(third?.takes?.[0]?.pass, 3);
+  assert.equal(parseRecordState({ recording: false, committing: true, armed: [], takes: [] })?.committing, true);
+  assert.equal(parseRecordState({ recording: true, armed: [], loop: { left: 96000, right: 'x' }, takes: [] })?.loop, null, 'a malformed loop is none');
   assert.equal(parseRecordState({ playing: true, cycle: false }), null);
   assert.equal(parseRecordState({ recording: 'yes', armed: [] }), null);
   assert.equal(parseRecordState({ recording: true, armed: [3] }), null);
@@ -140,7 +157,7 @@ test('seeded from engine.status at connect, then kept by record.changed and by r
   const t = connect(engine);
   assert.equal(t.store.getSnapshot(), null);
   await until(() => t.store.getSnapshot() !== null, 'the first engine.status');
-  assert.deepEqual(t.store.getSnapshot(), { recording: false, armed: ['trk_2'], takes: [] });
+  assert.deepEqual(t.store.getSnapshot(), { recording: false, committing: false, armed: ['trk_2'], loop: null, takes: [] });
   // Another connection arms trk_1: the event says so.
   t.socket().deliver(changed(1, { armed: ['trk_1', 'trk_2'] }));
   await until(() => t.store.getSnapshot()?.armed.length === 2, 'record.changed');
@@ -195,7 +212,7 @@ test('an early end is reported once per take, with its reason; a stop is not', a
   // Each reason has its line, in every locale.
   for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
     const t2 = translator(locale);
-    const lines = ['overflow', 'disk', 'device'].map((reason) => earlyEndLine({ takeId: 'take_9', trackId: 'trk_1', startFrame: '0', durableFrames: '0', endedBy: reason, overflows: '3' }, 'Vox', t2));
+    const lines = ['overflow', 'disk', 'device'].map((reason) => earlyEndLine({ takeId: 'take_9', trackId: 'trk_1', startFrame: '0', durableFrames: '0', pass: 1, firstPass: 1, endedBy: reason, overflows: '3' }, 'Vox', t2));
     assert.equal(new Set(lines).size, 3, `${locale}: three reasons`);
     for (const line of lines) assert.ok(line.includes('Vox'), `${locale}: names the track: ${line}`);
   }
@@ -225,6 +242,8 @@ const DEVICE = { id: 'fake', sampleRate: 48000, bufferFrames: 256, inputLatencyF
 function rig(options: { tracks?: TrackEntity[]; status?: EngineStatus | null; caps?: Capabilities; answer?: (method: string, params: Record<string, unknown>) => unknown; pending?: unknown; blocked?: () => boolean } = {}) {
   const sent: Sent[] = [];
   const toasts: string[] = [];
+  const early: string[] = [];
+  const continued: ContinuedGap[] = [];
   const tracks = options.tracks ?? [{ ...track('trk_1'), input: { port: 0, channels: 1 } }, track('trk_2')];
   const snapshot = snapshotOf(tracks.map((t) => t.id), tracks, [], []);
   const listeners = new Set<() => void>();
@@ -266,7 +285,7 @@ function rig(options: { tracks?: TrackEntity[]; status?: EngineStatus | null; ca
   };
   const scheduler = new FakeScheduler();
   const status = options.status === undefined ? parseEngineStatus({ device: DEVICE }) : options.status;
-  const store = new RecordStore(client);
+  const store = new RecordStore(client, { onEarlyEnd: (take) => early.push(`${take.takeId}:${take.endedBy}`), onContinued: (gap) => continued.push(gap) });
   const controller = new RecordController({
     client,
     model: { getSnapshot: () => snapshot },
@@ -281,6 +300,8 @@ function rig(options: { tracks?: TrackEntity[]; status?: EngineStatus | null; ca
   return {
     sent,
     toasts,
+    early,
+    continued,
     scheduler,
     store,
     controller,
@@ -549,4 +570,164 @@ test('R arms the selected track (project scope) and Num * / Ctrl+Shift+R toggle 
   assert.deepEqual(r.sent.at(-1), { method: 'transport.record', params: { enabled: true } });
   off();
   assert.equal(commands.run('window', 'transport.record'), false);
+});
+
+// ---- loop recording in the app (m6b-ui-loop-record).
+
+const LOOP = { left: '96000', right: '288000' };
+const NO_LOOP_CAPS = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'capabilities-no-loop-recording.json'), 'utf8')) as Capabilities;
+const wireTake = (takeId: string, trackId: string, startFrame: string | null, durableFrames: string, more: Record<string, unknown> = {}) => ({ takeId, trackId, startFrame, durableFrames, pass: 1, ...more });
+const over = { endedBy: 'overflow', overflows: '12' };
+const stop = { endedBy: 'stop', overflows: '0' };
+
+test('the store carries committing, loop and pass; a transport result keeps them, and the ended loop stays known while committing', () => {
+  const r = rig();
+  r.emit('record.changed', { recording: true, committing: false, armed: ['trk_1'], loop: LOOP, takes: [wireTake('take_1', 'trk_1', '96000', '0', { pass: 3 })] });
+  assert.deepEqual(r.store.getSnapshot()?.loop, LOOP);
+  assert.equal(r.store.getSnapshot()?.takes[0]?.pass, 3);
+  r.store.apply({ playing: true, position: '0', cycle: true, recording: true, armed: ['trk_1'] });
+  assert.deepEqual(r.store.getSnapshot()?.loop, LOOP, 'a transport result names no loop');
+  r.emit('record.changed', { recording: false, committing: true, armed: ['trk_1'], loop: null, takes: [wireTake('take_1', 'trk_1', '96000', '400000', { pass: 3, ...stop })] });
+  assert.equal(r.store.getSnapshot()?.committing, true);
+  assert.deepEqual(r.store.getSnapshot()?.loop, LOOP, 'the takes that commit were cut by it');
+  r.store.apply({ playing: false, position: '0', cycle: true, recording: false, armed: ['trk_1'] });
+  assert.equal(r.store.getSnapshot()?.committing, true, 'a transport result does not say it ended');
+  r.emit('record.changed', { recording: false, committing: false, armed: ['trk_1'], loop: null, takes: [] });
+  assert.equal(r.store.getSnapshot()?.committing, false);
+  assert.equal(r.store.getSnapshot()?.loop, null);
+});
+
+test('a take\'s first pass: 1 for a track\'s first take, the pass a continuation take is first seen in', () => {
+  const r = rig();
+  const first = () => r.store.getSnapshot()?.takes.map((t) => t.firstPass);
+  const changed = (takes: unknown[]) => r.emit('record.changed', { recording: true, committing: false, armed: ['trk_1'], loop: LOOP, takes });
+  // This window saw the recording only from its third pass on.
+  changed([wireTake('take_1', 'trk_1', '96000', '0', { pass: 3 })]);
+  assert.deepEqual(first(), [1]);
+  const ended = wireTake('take_1', 'trk_1', '96000', '390000', { pass: 3, ...over });
+  // Its first frame is not in yet: neither is the pass it begins in.
+  changed([ended, wireTake('take_2', 'trk_1', null, '0', { pass: 3 })]);
+  changed([ended, wireTake('take_2', 'trk_1', '99000', '0', { pass: 4 })]);
+  assert.deepEqual(first(), [1, 4]);
+  changed([ended, wireTake('take_2', 'trk_1', '99000', '0', { pass: 5 })]);
+  assert.deepEqual(first(), [1, 4]);
+});
+
+test('while a recording commits Record and the input of its tracks are blocked and send nothing; record enable is free; all go again when it ends', async () => {
+  const r = rig({ tracks: [{ ...track('trk_1'), input: { port: 0, channels: 1 } }, { ...track('trk_2'), input: { port: 1, channels: 1 } }] });
+  const state = (committing: boolean) => ({ recording: false, committing, armed: ['trk_1'], loop: null, takes: [wireTake('take_1', 'trk_1', '0', '48000', stop)] });
+  r.emit('record.changed', state(true));
+  assert.equal(r.controller.recordBlock(), 'committing');
+  assert.equal(r.controller.inputBlock('trk_1'), 'committing');
+  assert.equal(r.controller.inputBlock('trk_2'), null, 'no take of it commits');
+  assert.equal(r.controller.armBlock('trk_1'), null);
+  assert.equal(r.controller.armBlock('trk_2'), null);
+  assert.equal(r.controller.toggleRecord(), false);
+  assert.equal(r.controller.setInput('trk_1', null), false);
+  await settle();
+  assert.equal(r.sent.length, 0);
+  assert.equal(r.toasts.length, 0);
+  r.emit('record.changed', state(false));
+  assert.equal(r.controller.recordBlock(), null);
+  assert.equal(r.controller.inputBlock('trk_1'), null);
+  assert.equal(r.controller.toggleRecord(), true);
+  assert.equal(r.controller.setInput('trk_1', null), true);
+  await settle();
+  assert.deepEqual(r.sent.map((s) => s.method), ['transport.record', 'command.execute']);
+});
+
+test('a recording that went on after an overflow is reported once, when it ends, with its gap (protocol-engine-v0.md\'s example)', () => {
+  const r = rig();
+  const ended = wireTake('take_3f2a', 'trk_1', '96000', '240128', over);
+  r.emit('record.changed', { recording: true, committing: false, armed: ['trk_1'], loop: null, takes: [ended, wireTake('take_9c41', 'trk_1', null, '0')] });
+  r.emit('record.changed', { recording: true, committing: false, armed: ['trk_1'], loop: null, takes: [ended, wireTake('take_9c41', 'trk_1', '339200', '48000')] });
+  assert.deepEqual([r.early, r.continued], [[], []], 'nothing at the overflow');
+  // A transport result ends it without its takes; record.changed has them.
+  r.store.apply({ playing: true, position: '400000', cycle: false, recording: false, armed: ['trk_1'] });
+  assert.deepEqual(r.continued, []);
+  const done = { recording: false, committing: true, armed: ['trk_1'], loop: null, takes: [ended, wireTake('take_9c41', 'trk_1', '339200', '60000', stop)] };
+  r.emit('record.changed', done);
+  // 96000 + 240128 = 336128; the new take begins at 339200.
+  assert.deepEqual(r.continued, [{ trackId: 'trk_1', gapFrames: '3072', gaps: 1 }]);
+  r.emit('record.changed', done);
+  r.emit('record.changed', { ...done, committing: false });
+  assert.equal(r.continued.length, 1, 'once');
+  assert.deepEqual(r.early, []);
+});
+
+// [96000, 288000): L = 192000. The place a take ends at, the pass it ends in and
+// the pass the next one begins in are counted by hand from the spec's cut rule
+// (architecture, "Loop recording").
+test('the gaps of a loop recording count the passes between a take\'s end and the next one\'s start, summed per track', () => {
+  const r = rig();
+  const takes = (last: Record<string, unknown>) => [
+    // Pass 1 is 192000 frames, 48000 more end at 144000 in pass 2.
+    wireTake('take_a', 'trk_1', '96000', '240000', { pass: 2, ...over }),
+    // From 147072 in pass 2 (a gap of 3072) to 286000 in the same pass.
+    wireTake('take_b', 'trk_1', '147072', '138928', { pass: 2, ...over }),
+    // From 98000 in pass 3: 2000 to the right locator and 2000 past the left one,
+    // a gap of 4000. 300000 frames from there cross one wrap and end in pass 4.
+    wireTake('take_c', 'trk_1', '98000', '300000', { pass: 4, ...last }),
+    // The other track's take ends exactly at the right locator, its next begins 500 into pass 2.
+    wireTake('take_d', 'trk_2', '100000', '188000', { pass: 1, ...over }),
+    wireTake('take_e', 'trk_2', '96500', '1000', { pass: 2, ...last }),
+  ];
+  r.emit('record.changed', { recording: true, committing: false, armed: ['trk_1', 'trk_2'], loop: LOOP, takes: takes({}) });
+  r.emit('record.changed', { recording: false, committing: true, armed: ['trk_1', 'trk_2'], loop: null, takes: takes(stop) });
+  assert.deepEqual(r.continued, [
+    { trackId: 'trk_1', gapFrames: '7072', gaps: 2 },
+    { trackId: 'trk_2', gapFrames: '500', gaps: 1 },
+  ]);
+  assert.deepEqual(r.early, []);
+});
+
+test('an overflow nothing follows is an early end, as disk and device are: at the take limit, and when the take that went on captured nothing', () => {
+  const r = rig();
+  const first = wireTake('take_1', 'trk_1', '0', '48000', over);
+  r.emit('record.changed', { recording: true, committing: false, armed: ['trk_1'], loop: null, takes: [first, wireTake('take_2', 'trk_1', '50000', '1000', over)] });
+  assert.deepEqual(r.early, ['take_2:overflow'], 'the last take of the track overflowed and none follows');
+  r.emit('record.changed', { recording: false, committing: true, armed: ['trk_1'], loop: null, takes: [first, wireTake('take_2', 'trk_1', '50000', '1000', over)] });
+  assert.deepEqual(r.early, ['take_2:overflow']);
+  assert.deepEqual(r.continued, [{ trackId: 'trk_1', gapFrames: '2000', gaps: 1 }]);
+
+  const empty = rig();
+  empty.emit('record.changed', { recording: true, committing: false, armed: ['trk_1'], loop: null, takes: [first, wireTake('take_2', 'trk_1', null, '0')] });
+  assert.deepEqual(empty.early, []);
+  empty.emit('record.changed', { recording: false, committing: true, armed: ['trk_1'], loop: null, takes: [first, wireTake('take_2', 'trk_1', null, '0', stop)] });
+  assert.deepEqual([empty.early, empty.continued], [['take_1:overflow'], []]);
+
+  const disk = rig();
+  disk.emit('record.changed', { recording: true, committing: false, armed: ['trk_1'], loop: null, takes: [first, wireTake('take_2', 'trk_1', '50000', '0')] });
+  disk.emit('record.changed', { recording: false, committing: true, armed: ['trk_1'], loop: null, takes: [first, wireTake('take_2', 'trk_1', '50000', '4800', { endedBy: 'disk', overflows: '0' })] });
+  assert.deepEqual(disk.early, ['take_2:disk']);
+  assert.equal(disk.continued.length, 1);
+});
+
+test('a recording whose end this window did not see is not reported as continued', () => {
+  const r = rig();
+  r.emit('record.changed', { recording: false, committing: false, armed: [], loop: null, takes: [wireTake('take_1', 'trk_1', '0', '48000', over), wireTake('take_2', 'trk_1', '50000', '1000', stop)] });
+  assert.deepEqual([r.early, r.continued], [[], []]);
+});
+
+test('the line of a continued recording names the track and the length of the gap in every locale', () => {
+  for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+    const line = continuedLine('Vox', { trackId: 'trk_1', gapFrames: '3072', gaps: 1 }, 48000, translator(locale));
+    assert.ok(line.includes('Vox'), `${locale}: ${line}`);
+    // 3072 frames at 48 kHz.
+    assert.ok(line.includes('64 ms'), `${locale}: ${line}`);
+  }
+});
+
+test('without features.loopRecording the state is M5b\'s: no committing, no loop, pass 1, and an overflow is an early end at once', () => {
+  const r = rig({ caps: NO_LOOP_CAPS });
+  const takes = [wireTake('take_1', 'trk_1', '96000', '240128', { pass: 2, ...over }), wireTake('take_2', 'trk_1', '147072', '0', { pass: 2 })];
+  r.emit('record.changed', { recording: true, committing: false, armed: ['trk_1'], loop: LOOP, takes });
+  assert.equal(r.store.getSnapshot()?.loop, null);
+  assert.deepEqual(r.store.getSnapshot()?.takes.map((t) => [t.pass, t.firstPass]), [[1, 1], [1, 1]]);
+  assert.deepEqual(r.early, ['take_1:overflow']);
+  r.emit('record.changed', { recording: false, committing: true, armed: ['trk_1'], loop: null, takes: [takes[0], { ...takes[1], ...stop, durableFrames: '4800' }] });
+  assert.equal(r.store.getSnapshot()?.committing, false);
+  assert.equal(r.controller.recordBlock(), null);
+  assert.equal(r.controller.inputBlock('trk_1'), null);
+  assert.deepEqual([r.early, r.continued], [['take_1:overflow'], []]);
 });

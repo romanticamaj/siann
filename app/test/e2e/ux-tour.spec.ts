@@ -1537,3 +1537,92 @@ test('Automation tour (m6a-ui-automation)', async () => {
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: automation states to ${number - 1} in ${OUT}`);
 });
+
+// Loop recording with the parts M5b built (m6b-ui-loop-record; UI redesign
+// 3.5): states appended after the automation tour's. The mockup shows no
+// recording, so the review reads these states alone.
+const LOOP_FEATURE = 'm6b-ui-loop-record';
+
+test('Loop recording tour (m6b-ui-loop-record)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== LOOP_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(53, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  const next = () => number++;
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-loop-'));
+  const gate = path.join(scratch, 'commit-now');
+  let engine: EngineClient | undefined;
+  interface LoopState {
+    readonly recording: boolean;
+    readonly committing: boolean;
+    readonly takes: ReadonlyArray<{ takeId: string; pass: number; durableFrames: string }>;
+  }
+  const state = () => engine!.ofType('record.changed').at(-1) as unknown as LoopState | undefined;
+  const redEnd = () =>
+    page.evaluate(() => Number((window as unknown as { __siannTimeline: { recordingClips(): Array<{ end: string }> } }).__siannTimeline.recordingClips()[0]?.end ?? 0));
+  // An empty track under the song's, its input the loopback of the song.
+  const ready = async (extra: readonly string[]) => {
+    await launch(path.join(scratch, 'sessions'), { SIANN_ENGINE_TEST_ARGS: JSON.stringify(['--device', 'fake', ...extra]) });
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    engine = await engineClient(page, { events: true });
+    await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
+    await expect.poll(async () => ((await engine!.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
+    await page.getByTestId('track-header-trk_take').locator('.name').click();
+    await page.getByTestId('track-record-trk_take').click();
+    await expect(page.getByTestId('track-record-trk_take')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('transport-record')).not.toHaveAttribute('aria-disabled', 'true');
+  };
+  try {
+    const bundle = prepareBundle();
+    cliExec(bundle, { op: 'track.add', trackId: 'trk_take', name: 'Take', channels: 1 });
+    cliExec(bundle, { op: 'track.set_input', trackId: 'trk_take', input: { port: 0, channels: 1 } });
+    cliExec(bundle, { op: 'track.set_solo', trackId: 'trk_voxlead', solo: false });
+    cliExec(bundle, { op: 'session.set_locators', left: String(RATE / 2), right: String(2 * RATE + RATE / 2) });
+    await ready(['--test-hold-commit', gate]);
+    await engine!.call('transport.set_cycle', { enabled: true });
+    await page.getByTestId('transport-record').click();
+    await expect.poll(() => state()?.takes[0]?.pass ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(3);
+    await expect.poll(redEnd, { timeout: 20_000 }).toBeGreaterThan(RATE * 1.25);
+    await shoot(page, 'Loop recording: a later pass', 'Cycle is on over the locators and the recording is in its third pass: the red clip on the armed track starts at the left locator and grows to the cursor, its live waveform begun again at the wrap. App-only state: the mockup shows no recording.', { number: next(), feature: LOOP_FEATURE });
+    await page.getByTestId('transport-stop').click();
+    await expect.poll(() => state()?.committing ?? false).toBe(true);
+    await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-disabled', 'true');
+    await page.getByTestId('transport-record').hover({ force: true });
+    await shoot(page, 'Loop recording: saving the takes', 'The recording ended and its takes are being saved (the commit held by a test gate): Record is dimmed, aria-disabled with the reason in its tooltip, and so is the In selector of the recorded track; the red clip stands as the last pass ended. App-only state: the mockup shows no recording.', { number: next(), feature: LOOP_FEATURE });
+    const passes = state()!.takes[0]!.pass;
+    fs.writeFileSync(gate, '');
+    const recorded = () =>
+      page.evaluate(() => (window as unknown as { __siannTimeline: { clips(): Array<{ clipId: string; x: number; y: number; width: number; height: number }> } }).__siannTimeline.clips().filter((c) => c.clipId.startsWith('clp_take_')));
+    await expect.poll(async () => (await recorded()).length).toBe(passes);
+    await expect(page.getByTestId('transport-record')).not.toHaveAttribute('aria-disabled', 'true');
+    const heard = (await recorded()).at(-1)!;
+    const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
+    await page.mouse.click(canvas.x + heard.x + heard.width / 2, canvas.y + heard.y + heard.height / 2);
+    await shoot(page, 'Loop recording: the takes with the heard one on top', `The ${passes} passes are ${passes} clips on the track, one revision: the last complete one is heard, drawn over the muted ones (50 %) and selected by a click where they all lie. Takes in lanes are m6b-ui-take-lanes'. App-only state: the mockup shows no recording.`, { number: next(), feature: LOOP_FEATURE });
+    engine!.close();
+    engine = undefined;
+    await app!.close();
+    app = undefined;
+    // A writer held for 1.2 s over a 0.7 s ring: the take overflows and the track records on.
+    await ready(['--record-ring-frames', '32768', '--test-writer-stall-millis', '1200']);
+    await page.getByTestId('transport-record').click();
+    await expect.poll(() => (state()?.takes.length ?? 0) > 1 && Number(state()!.takes.at(-1)!.durableFrames) > 0, { timeout: 20_000 }).toBe(true);
+    await page.getByTestId('transport-stop').click();
+    await expect(page.getByTestId('toast')).toHaveCount(1);
+    await shoot(page, 'Loop recording: a recording that went on after an overflow', 'The disk stalled during the recording and the track recorded on in a new take: one toast when the recording ended, naming the track and the length of the gap. App-only state: the mockup shows no recording.', { number: next(), feature: LOOP_FEATURE });
+  } finally {
+    engine?.close();
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: loop recording states to ${number - 1} in ${OUT}`);
+});
