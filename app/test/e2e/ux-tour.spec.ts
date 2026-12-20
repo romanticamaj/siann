@@ -32,7 +32,7 @@ import { translator } from '../../src/renderer/i18n/t';
 import { RULER_UPPER } from '../../src/renderer/timeline/geometry';
 import { snappedMoveDelta, snapperFor } from '../../src/renderer/timeline/snap';
 import { engineClient, type EngineClient } from './support/engine-client';
-import { launchElectron } from './support/launch';
+import { FAKE_INPUT, launchElectron, type AudioChoice } from './support/launch';
 import { routeDevices } from './support/device-route';
 import { launchApp, seedBundle, selectPlan } from './support/seed';
 import { Walkthrough, type Criterion } from './support/walkthrough';
@@ -268,11 +268,12 @@ let scratch = '';
 let app: ElectronApplication | undefined;
 let page: Page;
 
-async function launch(sessionDir: string, extraEnv: Record<string, string> = {}): Promise<void> {
+async function launch(sessionDir: string, extraEnv: Record<string, string> = {}, audio?: AudioChoice): Promise<void> {
   if (!fs.existsSync(MAIN)) throw new Error(`${MAIN} is missing: run npm run build first`);
   app = await launchElectron({
     args: [MAIN],
     languages: LANGUAGES,
+    audio,
     cwd: APP_DIR,
     env: {
       ...process.env,
@@ -1647,11 +1648,10 @@ test('Add track tour (m5c-ui-add-track)', async () => {
   let engine: EngineClient | undefined;
   try {
     const bundle = prepareBundle();
-    await launch(path.dirname(bundle));
+    await launch(path.dirname(bundle), {}, FAKE_INPUT);
     await resize(WIDE);
     await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
     engine = await engineClient(page);
-    await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
     await page.getByTestId('track-header-trk_kick').locator('.name').click();
     await page.keyboard.press('KeyT');
     const panel = page.getByTestId('add-track-panel');

@@ -71,7 +71,7 @@ async function openExport(name: string): Promise<void> {
   await page.getByTestId('export-name').fill(name);
 }
 
-const done = () => expect(page.getByTestId('export-go')).toHaveText(en['export.show'], { timeout: 30_000 });
+const done = () => expect(page.getByTestId('export-go')).toHaveText(en[process.platform === 'darwin' ? 'export.showFinder' : 'export.show'], { timeout: 30_000 });
 const startsSent = () => page.evaluate(() => window.__siannClient!.sent().filter((r) => r.method === 'render.start').length);
 
 // The WAV's format and length, from its fmt and data chunks.

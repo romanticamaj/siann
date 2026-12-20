@@ -37,6 +37,7 @@ import * as path from 'node:path';
 
 import { en } from '../../src/renderer/i18n/en';
 import { engineClient, type EngineClient } from './support/engine-client';
+import { FAKE_INPUT } from './support/launch';
 import { agentFor, launchApp, seedBundle, selectPlan } from './support/seed';
 
 const RATE = 48000;
@@ -97,17 +98,21 @@ test.afterEach(async () => {
 });
 
 async function launch(env: Record<string, string> = {}, options: { input?: boolean } = {}): Promise<void> {
-  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], env });
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], env, ...(options.input === false ? {} : { audio: FAKE_INPUT }) });
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   engine = await engineClient(page);
   await expect(page.getByTestId('clip-count')).toHaveText('12');
-  if (options.input !== false) await openInput();
+  if (options.input !== false) await inputOpen();
 }
 
 // The fake device with its input: the outputs loop back to the inputs.
 async function openInput(): Promise<void> {
   await engine!.call('engine.select_device', { id: 'fake', inputId: 'fake' });
+  await inputOpen();
+}
+
+async function inputOpen(): Promise<void> {
   await expect.poll(async () => ((await engine!.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
   // The window's engine.status poll has seen the input.
   await expect(page.getByTestId('transport-record')).not.toHaveAttribute('title', new RegExp(en['record.reason.noInput']));

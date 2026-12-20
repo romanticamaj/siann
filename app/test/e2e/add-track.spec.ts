@@ -13,6 +13,7 @@ import * as path from 'node:path';
 
 import { en } from '../../src/renderer/i18n/en';
 import { engineClient, type EngineClient } from './support/engine-client';
+import { FAKE_INPUT } from './support/launch';
 import { APP_DIR, launchApp, seedBundle } from './support/seed';
 
 interface Track {
@@ -45,13 +46,12 @@ test.afterEach(async () => {
 });
 
 async function launch(options: { env?: Record<string, string>; input?: boolean } = {}): Promise<void> {
-  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], env: options.env });
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], env: options.env, ...(options.input === false ? {} : { audio: FAKE_INPUT }) });
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   engine = await engineClient(page);
   await expect(page.getByTestId('about-track-count')).toHaveText('2');
   if (options.input === false) return;
-  await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
   // The window's engine.status poll has seen the input.
   await expect(page.getByTestId('transport-record')).not.toHaveAttribute('title', new RegExp(en['record.reason.noInput']));
 }

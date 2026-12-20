@@ -25,7 +25,9 @@
 // device, and a first start would open its input (a loopback of the outputs)
 // in every spec. So an app launched on the fake device whose user data holds no
 // <userData>/audio-device.json gets one that keeps "fake" without an input;
-// `audio` gives another choice, null none (the first start).
+// `audio` gives another choice, null none (the first start). A spec that needs
+// the input from the start passes FAKE_INPUT: an engine.select_device of its own
+// right after the launch races the window's, which selects the kept choice.
 //
 // Specs pass their own args (the main script included) and env as before.
 
@@ -37,6 +39,9 @@ export interface AudioChoice {
   readonly output: string;
   readonly input: string | null;
 }
+
+// The fake device with its input (a loopback of its outputs).
+export const FAKE_INPUT: AudioChoice = { output: 'fake', input: 'fake' };
 
 export function audioChoicePath(userData: string): string {
   return path.join(userData, 'audio-device.json');

@@ -18,6 +18,7 @@ import type { Locale } from '../../src/renderer/i18n/locale';
 import { planArrivedMessage } from '../../src/renderer/i18n/messages';
 import { routeDevices } from './support/device-route';
 import { engineClient } from './support/engine-client';
+import { FAKE_INPUT } from './support/launch';
 import { Agent, agentFor, launchApp, seedBundle, selectPlan } from './support/seed';
 
 const SIZES = [
@@ -937,11 +938,10 @@ test('the record options panel, Record and the In row fit in every locale at eit
   test.setTimeout(150_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-record-'));
   const sessionDir = seedBundle(scratch, [{ id: 'trk_vox', name: 'Vox Lead', input: { port: 0, channels: 1 } }]);
-  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'] });
+  app = await launchApp({ audio: FAKE_INPUT, sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'] });
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   const engine = await engineClient(page);
-  await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
   await expect.poll(async () => ((await engine.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
   await page.getByTestId('track-header-trk_vox').locator('.name').click();
   await page.getByTestId('track-record-trk_vox').click();
@@ -1192,11 +1192,11 @@ test('the add track panel and the track menu fit in every locale at either windo
   test.setTimeout(150_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-add-track-'));
   const sessionDir = seedBundle(scratch, TRACKS);
-  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], hook: true });
+  app = await launchApp({ audio: FAKE_INPUT, sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], hook: true });
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   const engine = await engineClient(page);
-  await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
+  await expect.poll(async () => ((await engine.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
   engine.close();
   const PANEL = '[data-testid=add-track-panel] .frow > span, [data-testid=add-track-panel] button, [data-testid=add-track-panel] .hint';
   const MENU = '[data-testid=track-menu] .mi, [data-testid=track-menu] .mh';
@@ -1246,11 +1246,10 @@ test('the pending takes dialog fits in every locale at either window size', asyn
   test.setTimeout(150_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-takes-'));
   const sessionDir = seedBundle(scratch, [{ id: 'trk_vox', name: 'Vox Lead', input: { port: 0, channels: 1 } }]);
-  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], hook: true });
+  app = await launchApp({ audio: FAKE_INPUT, sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], hook: true });
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   const engine = await engineClient(page, { events: true });
-  await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
   await expect.poll(async () => ((await engine.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
   await page.getByTestId('track-header-trk_vox').locator('.name').click();
   await page.getByTestId('track-record-trk_vox').click();
