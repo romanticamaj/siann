@@ -98,7 +98,8 @@ TEST_CASE("command.list returns commands, still a string array, and cascades", "
         {"plugin.remove", Value(Array{Value("automation_lane")})},  // m6a-precision
         {"send.remove", Value(Array{Value("automation_lane")})},
         {"track.remove",
-         Value(Array{Value("automation_lane"), Value("clip"), Value("plugin_slot"), Value("root"), Value("send")})},
+         Value(Array{Value("automation_lane"), Value("clip"), Value("midi_clip"), Value("plugin_slot"), Value("root"),
+                     Value("send")})},  // midi_clip from m6b-midi-model
     });
     CHECK(canonical(at(listed, "cascades")) == canonical(expected));
 }

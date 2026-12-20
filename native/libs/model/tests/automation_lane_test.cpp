@@ -115,8 +115,10 @@ TEST_CASE("The automation lanes fixture gives the Node bridge's hashes and round
     CHECK(laneLeaves == 6);
     CHECK(formatHash(doc.documentHash()) == fixture.find("documentHash")->asString());
     CHECK(siann::model::entityTypeName(EntityType::automation_lane) == "automation_lane");
-    // toJson writes v5 and the same JCS text.
-    CHECK(siann::jcs::canonicalize(doc.toJson()) == siann::jcs::canonicalize(original));
+    // toJson writes v6 (m6b-midi-model) and otherwise the same JCS text.
+    std::string current = siann::jcs::canonicalize(original);
+    current.replace(current.find("siann.session_document.v5"), 25, "siann.session_document.v6");
+    CHECK(siann::jcs::canonicalize(doc.toJson()) == current);
     CHECK(Document::fromJson(doc.toJson()).documentHash() == doc.documentHash());
 
     // The shapes.
@@ -142,13 +144,13 @@ TEST_CASE("The automation lanes fixture gives the Node bridge's hashes and round
     CHECK(doc.allAutomationLanes().size() == 6);
 }
 
-TEST_CASE("A document without lanes keeps its v4 hashes and writes v5 without an automationLanes table",
+TEST_CASE("A document without lanes keeps its v4 hashes and writes no automationLanes table",
           "[model][automation]") {
     const Value fixture = readFixture("model/session-document-v4-markers.json");
     const Document doc = Document::fromJson(*fixture.find("document"));
     CHECK(formatHash(doc.documentHash()) == fixture.find("documentHash")->asString());
     const Value written = doc.toJson();
-    CHECK(written.find("schemaVersion")->asString() == "siann.session_document.v5");
+    CHECK(written.find("schemaVersion")->asString() == "siann.session_document.v6");  // since m6b-midi-model
     CHECK(written.find("automationLanes") == nullptr);
     CHECK(Document::fromJson(written).documentHash() == doc.documentHash());
     // Adding a lane and removing it again gives the document hash back.

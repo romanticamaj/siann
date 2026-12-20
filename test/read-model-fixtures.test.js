@@ -333,3 +333,36 @@ test('the marker steps add, move, rename and remove marker:mk_cyc and hash with 
   const keys = Object.keys(sync[sync.length - 1].chunk);
   assert.equal(keys[keys.length - 1], 'markers');
 });
+
+// m6b-midi-model: the MIDI part continues the marker steps in format v6; removing
+// the instrument track takes its MIDI clips with it and returns the hash.
+test('the MIDI steps add, edit and remove an instrument track and its MIDI clips and hash with src/hash', () => {
+  const { steps, before, sync } = fixture.midi;
+  const markersEnd = fixture.markers.steps[fixture.markers.steps.length - 1];
+  assert.equal(before.documentHash, markersEnd.documentHash);
+  assert.deepEqual(steps.map((s) => s.event.changedIds.map((c) => `${c.ref}/${c.change}`)), [
+    ['root:root/modified', 'track:trk_keys/added'],
+    ['track:trk_keys/modified'],
+    ['midi_clip:mcl_1/added'],
+    ['midi_clip:mcl_2/added'],
+    ['midi_clip:mcl_1/modified'],
+    ['midi_clip:mcl_2/removed'],
+    ['root:root/modified', 'track:trk_keys/removed', 'midi_clip:mcl_1/removed'],
+  ]);
+  for (const step of steps) {
+    assert.equal(step.document.schemaVersion, 'siann.session_document.v6');
+    assert.equal(hashDocument(step.document), step.documentHash);
+    assert.equal(step.event.documentHash, step.documentHash);
+  }
+  const keys = (step) => step.document.tracks.find((t) => t.id === 'trk_keys');
+  assert.equal(keys(steps[0]).kind, 'instrument');
+  assert.equal('midiInput' in keys(steps[0]), false);
+  assert.deepEqual(keys(steps[1]).midiInput, { port: 1, channel: 10 });
+  assert.ok(steps[1].document.tracks.filter((t) => t.id !== 'trk_keys').every((t) => t.kind === 'audio'));
+  assert.equal(steps[6].documentHash, before.documentHash);
+  // The sync lists the MIDI clips last, in id order.
+  const rows = sync.flatMap((chunk) => chunk.chunk.midiClips ?? []);
+  assert.deepEqual(rows, steps[4].document.midiClips);
+  assert.ok(sync[sync.length - 1].chunk.midiClips);
+  assert.ok(sync.every((chunk) => !('midiClips' in chunk.chunk) || chunk.chunk.midiClips.length > 0));
+});

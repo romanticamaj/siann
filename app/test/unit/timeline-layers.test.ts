@@ -28,7 +28,7 @@ import type { ClipEntity, LocatorsEntity } from '../../src/renderer/model/docume
 import { CLIP_DIMMED_ALPHA } from '../../src/renderer/timeline/dimming';
 import { clearFrames, fakeSurface, type Call, flushFrames, installSurfaceGlobals, setDevicePixelRatio } from './support/surface';
 import { settle, until } from './support/fakes';
-import { clip, lane, marker, media, sampleSnapshot, snapshotOf, track, withLanes, withMarkers } from './support/timeline';
+import { clip, lane, marker, instrument, media, midiClip, sampleSnapshot, snapshotOf, track, withLanes, withMarkers, withMidiClips } from './support/timeline';
 import { markerColourVar } from '../../src/renderer/timeline/markers';
 
 installSurfaceGlobals();
@@ -1977,4 +1977,21 @@ test('a lane that does not read is drawn at 45 %, and the selection follows the 
   r.m.set(sampleSnapshot());
   assert.deepEqual(r.hooks.selectedPoints(), []);
   r.canvas.destroy();
+});
+
+// m6b-midi-model: the app holds MIDI clips and draws none (a later feature
+// does): the instrument track's row is drawn as a track without clips is.
+test('an instrument track has its row and its MIDI clips are not drawn', () => {
+  withNamedTokens(() => {
+    const base = sampleSnapshot();
+    const tracks = [...base.tracks, instrument('trk_c')];
+    const plain = snapshotOf(['trk_b', 'trk_a', 'trk_c'], tracks, base.media, base.clips);
+    const bare = drawRig(plain);
+    const r = drawRig(withMidiClips(plain, [midiClip('mcl_1', 'trk_c', '0', '3840'), midiClip('mcl_2', 'trk_c', '960', '960')]));
+    assert.deepEqual(r.surface.contentCalls.calls, bare.surface.contentCalls.calls);
+    assert.deepEqual(r.hooks.clips().map((c) => c.clipId).sort(), ['clp_1', 'clp_2', 'clp_3']);
+    assert.deepEqual(r.hooks.parts(), bare.hooks.parts());
+    bare.canvas.destroy();
+    r.canvas.destroy();
+  });
 });

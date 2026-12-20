@@ -125,6 +125,13 @@ test('has(method) and feature(name) over the full and the reduced capabilities',
   assert.equal(reduced.feature('clipLanes'), false);
   assert.equal(full.command('clip.set_lane'), true);
   assert.equal(reduced.command('clip.set_lane'), false);
+  // m6b-midi-model: instrument tracks and MIDI clips (no method of their own).
+  assert.equal(full.feature('midiClips'), true);
+  assert.equal(reduced.feature('midiClips'), false);
+  for (const name of ['midi_clip.move', 'midi_clip.place', 'midi_clip.remove', 'midi_clip.set_events', 'midi_clip.set_mute', 'track.set_midi_input']) {
+    assert.equal(full.command(name), true, name);
+    assert.equal(reduced.command(name), false, name);
+  }
   // m5b-engine-track-notes: the notes command, listed in commands (no feature flag).
   assert.equal(full.command('track.set_notes'), true);
   assert.equal(reduced.command('track.set_notes'), false);

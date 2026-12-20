@@ -1,5 +1,5 @@
 // m6a-lanes: automation lanes through the bundle (journal, checkpoint, replay),
-// format v5 written, and a plan's rollback restoring a lane.
+// the current format written, and a plan's rollback restoring a lane.
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -88,7 +88,7 @@ TEST_CASE("Lanes survive a checkpoint and reopen, and journal-only replay, with 
     const auto scan = scanJournal(journal);
     REQUIRE(scan.records.size() == hashes.size() + 1);
     const Value checkpoint = siann::json::parse(siann::io::readFile(dir.bundle() / "session.json"));
-    CHECK(checkpoint.find("document")->find("schemaVersion")->asString() == "siann.session_document.v5");
+    CHECK(checkpoint.find("document")->find("schemaVersion")->asString() == "siann.session_document.v6");
     REQUIRE(checkpoint.find("document")->find("automationLanes") != nullptr);
     CHECK(checkpoint.find("document")->find("automationLanes")->asArray().size() == 1);
 

@@ -50,7 +50,7 @@ import { createLayoutStore } from '../../src/renderer/shell/layout-store';
 import { trackColourVar } from '../../src/renderer/timeline/track-colour';
 import { TrackHeaderView, TrackList } from '../../src/renderer/timeline/TrackList';
 import { byAttr, byClass, classes, elements, find, findAll, loadMockup, parse, sig, styleOf, text, type Element } from './support/mockup';
-import { clip, lane, media, snapshotOf, track, withLanes } from './support/timeline';
+import { clip, instrument, lane, media, snapshotOf, track, withLanes } from './support/timeline';
 
 const FIXTURES = path.resolve(__dirname, '..', '..', '..', 'test', 'unit', 'fixtures');
 const FULL = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'capabilities-full.json'), 'utf8')) as Capabilities;
@@ -599,4 +599,12 @@ test('without the lanes neither R, W, the arrow nor a lane row is in the DOM and
   const noWrite = elements(find(render([track('trk_a')], { caps: withoutAutomation(FULL, 'writePasses') }), byClass('r1')));
   assert.equal(noWrite[4]!.attrs['data-part-of'], 'read');
   assertEmptyBox(noWrite[5]!, 'W');
+});
+
+// m6b-midi-model: no MIDI UI yet, so an instrument track's header is a track's.
+test('an instrument track has the header of any track', () => {
+  const rendered = (t: TrackEntity) => headers(render([track('trk_a'), t]))[1]!;
+  const keys = rendered(instrument('trk_b'));
+  assert.deepEqual(keys, rendered(track('trk_b')));
+  assert.equal(text(find(keys, byClass('name'))), 'trk_b');
 });
