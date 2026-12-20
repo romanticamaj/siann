@@ -72,9 +72,43 @@ test('the long tests run on ubuntu, windows and macos', () => {
   assert.deepEqual(matrix[1].split(',').map((s) => s.trim()).sort(), ['macos-latest', 'ubuntu-latest', 'windows-latest']);
 });
 
+// The lines of one job under `jobs:`.
+function job(text, name) {
+  const block = topLevelBlock(text, 'jobs');
+  const start = block.findIndex((line) => line === `  ${name}:`);
+  assert.ok(start >= 0, `job ${name}`);
+  const rest = block.slice(start + 1);
+  const end = rest.findIndex((line) => /^ {2}\S/.test(line));
+  return rest.slice(0, end < 0 ? undefined : end).join('\n');
+}
+
+// m6b-hour-run (acceptance item 4): the Node long run, 16 tracks for 10 minutes at
+// real time with a kill seeded by the run, on ubuntu and windows.
+test('the long-tests workflow runs the 16-track recording run and uploads its report', () => {
+  const text = read(LONG);
+  assert.deepEqual(childKeys(topLevelBlock(text, 'jobs')), ['long', 'long-record']);
+  const run = job(text, 'long-record');
+  const matrix = /os:\s*\[([^\]]*)\]/.exec(run);
+  assert.deepEqual(matrix[1].split(',').map((s) => s.trim()).sort(), ['ubuntu-latest', 'windows-latest']);
+  assert.match(run, /uses: actions\/setup-node@/);
+  assert.match(run, /cmake --build [^\n]*--target siann-engine/);
+  assert.match(run, /SIANN_ENGINE_EXE=/);
+  const [command] = /node scripts\/long-record-run\.js(?:[^\n]*\\\n)*[^\n]*/.exec(run);
+  assert.match(command, /--device fake /);
+  assert.match(command, /--tracks 16 /);
+  assert.match(command, /--seconds 600 /);
+  assert.match(command, /--seed "?\$\{?GITHUB_RUN_ID/, 'a seed of its own for every run');
+  assert.doesNotMatch(command, /--no-kill|--kill-at/);
+  assert.match(run, /if: always\(\)\s+uses: actions\/upload-artifact@/, 'the report is uploaded after a failure too');
+  assert.match(run, /if-no-files-found: error/);
+  assert.ok(Number(/timeout-minutes:\s*(\d+)/.exec(run)[1]) >= 30, 'room for the build and 10 minutes');
+  assert.doesNotMatch(run, /continue-on-error/);
+});
+
 test('the default CI does not select the long tests', () => {
   const text = read(CI);
   assert.ok(!text.includes('[long]'), 'ci.yml never mentions [long]');
+  assert.ok(!text.includes('long-record-run'), 'ci.yml never runs the 10-minute recording run');
   const triggers = childKeys(topLevelBlock(text, 'on'));
   assert.ok(triggers.includes('pull_request'), 'ci.yml still runs on pull requests');
 });
