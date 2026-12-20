@@ -2080,6 +2080,17 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
     while the take's accept job runs.
   - Recover jobs run on the jobs worker and are cancelled with the imports by
     `session.open`, `session.create` and the server's stop; their takes stay pending.
+- The long-run criterion ("Production-level criteria") is checked by
+  `scripts/long-record-run.js` (M6b, m6b-hour-run): it records 16 tracks through the
+  protocol, commits an edit every 10 s, kills `siann-engine` at a seeded random time,
+  restarts it on the bundle, accepts the pending takes and writes a report
+  (`siann.long_record_report.v1`, `docs/schemas/long-record-report-v1.md`). Its
+  verdict is a pure function of that report with the criterion's numbers as
+  constants: 16 takes recovered, each losing at most one second of frames at its
+  rate, every acknowledged revision in main's history, every recovered clip readable
+  to its last frame. An overflow ends a take and begins another, so it makes more
+  than 16 takes and fails the run. The hour itself is the maintainer's (gate
+  `long-run`); CI runs the same script for shorter times on the fake device.
 
 ### siann-cli realtime commands (M2)
 
@@ -5277,7 +5288,12 @@ Not used: Taskflow (allocates at runtime).
   leaves them out (a ctest guard checks that), and run by the scheduled or
   manually triggered `long-tests` workflow (`siann_cli_tests "[long]"`) on
   ubuntu-latest, windows-latest and macos-latest. M2's 10-minute recording and
-  kill test is the first.
+  kill test is the first. The same workflow also runs the Node long run (M6b,
+  m6b-hour-run) on ubuntu-latest and windows-latest: `scripts/long-record-run.js`
+  against `siann-engine`, 16 tracks for 10 minutes at real time on the fake device
+  with a random kill seeded by the run, its report uploaded as an artifact. Its
+  20-second form is an engine-gated Node test (`test/long-record-engine.test.js`)
+  and runs in the bridge job on the three OSes.
 - The pull request path lists of `stepsForPath` send `native/libs/playback`,
   `native/libs/graph` and `native/libs/realtime` to the desktop (JUCE) step as
   well as native and gcc: the desktop engine links them, so a JUCE-only
