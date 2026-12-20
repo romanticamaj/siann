@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <set>
 #include <utility>
 
@@ -49,6 +50,32 @@ std::string clipIdOf(const std::string& takeId) {
     return "clp_" + takeId;
 }
 
+// A loop take's clip ids are clp_<takeId>_<n>, within the 64 of an entity id.
+constexpr std::size_t kMaxLoopTakeId = 48;
+
+void checkLoop(const TakeLoop& loop) {
+    if (loop.left < 0 || loop.right <= loop.left || loop.pass < 1) {
+        throw SessionError("invalid_take", "a take's loop needs 0 <= left < right and a pass from 1");
+    }
+}
+
+// Mutes every pass but the one heard: the last that reached the right locator, or
+// the last one when none did. A pass an overflow cut in two keeps both its clips.
+void chooseHeard(const std::vector<PassClip*>& clips) {
+    std::int64_t heard = 0;
+    std::int64_t last = 0;
+    for (const PassClip* clip : clips) {
+        last = std::max(last, clip->pass);
+        if (clip->complete) {
+            heard = std::max(heard, clip->pass);
+        }
+    }
+    heard = heard > 0 ? heard : last;
+    for (PassClip* clip : clips) {
+        clip->muted = clip->pass != heard;
+    }
+}
+
 void writeManifest(const fs::path& bundle, const TakeManifest& m) {
     Object o{
         {"schema", Value(std::string(kManifestSchema))},
@@ -66,6 +93,11 @@ void writeManifest(const fs::path& bundle, const TakeManifest& m) {
     }
     if (m.overflows) {
         o.emplace_back("overflows", Value(std::to_string(*m.overflows)));
+    }
+    if (m.loop) {
+        o.emplace_back("loop", Value(Object{{"left", Value(std::to_string(m.loop->left))},
+                                            {"right", Value(std::to_string(m.loop->right))},
+                                            {"pass", Value(std::to_string(m.loop->pass))}}));
     }
     io::writeFileAtomic(takeManifestPath(bundle, m.takeId), jcs::canonicalize(Value(std::move(o))) + "\n");
 }
@@ -188,6 +220,16 @@ TakeManifest readTakeManifest(const fs::path& file) {
             }
             m.overflows = static_cast<std::uint64_t>(overflows);
         }
+        if (const Value* loop = r.optional("loop")) {
+            model::detail::FieldReader l(*loop, "take.loop");
+            TakeLoop range;
+            range.left = l.int64String("left");
+            range.right = l.int64String("right");
+            range.pass = l.int64String("pass");
+            l.finish();
+            checkLoop(range);
+            m.loop = range;
+        }
         r.finish();
         return m;
     } catch (const model::ModelError& error) {
@@ -209,6 +251,12 @@ fs::path beginTake(const Session& session, const TakeManifest& manifest) {
     if (fs::exists(takeManifestPath(session.bundlePath(), manifest.takeId))) {
         throw SessionError("invalid_take", "take " + manifest.takeId + " already exists");
     }
+    if (manifest.loop) {
+        checkLoop(*manifest.loop);
+        if (manifest.takeId.size() > kMaxLoopTakeId) {
+            throw SessionError("invalid_take", "the ID of a loop recording's take has at most 48 characters");
+        }
+    }
     io::createDirectoriesDurable(recordingDir(session.bundlePath()));
     TakeManifest m = manifest;
     m.startPosition.reset();  // known only once the first frame is captured
@@ -218,9 +266,48 @@ fs::path beginTake(const Session& session, const TakeManifest& manifest) {
     return takeAudioPath(session.bundlePath(), manifest.takeId);
 }
 
-void markTakeStart(const fs::path& bundle, const std::string& takeId, std::int64_t startPosition) {
+std::vector<PassClip> passClips(const TakeManifest& manifest, std::int64_t frames) {
+    std::vector<PassClip> clips;
+    if (frames <= 0 || !manifest.startPosition) {
+        return clips;
+    }
+    const std::int64_t start = *manifest.startPosition - manifest.recordOffset;
+    if (!manifest.loop) {
+        clips.push_back(PassClip{clipIdOf(manifest.takeId), 1, start, 0, frames, 0, false, false});
+        return clips;
+    }
+    const TakeLoop& loop = *manifest.loop;
+    std::int64_t position = start;
+    std::int64_t source = 0;
+    for (std::int64_t n = 1; source < frames; ++n) {
+        const std::int64_t room = std::max<std::int64_t>(loop.right - position, 0);
+        const std::int64_t length = std::min(room, frames - source);
+        if (length > 0) {
+            const std::int64_t pass = loop.pass + n - 1;
+            clips.push_back(PassClip{n == 1 ? clipIdOf(manifest.takeId)
+                                            : clipIdOf(manifest.takeId) + "_" + std::to_string(n),
+                                     pass, position, source, length,
+                                     static_cast<int>(std::min<std::int64_t>(pass - 1, model::kMaxClipLane)),
+                                     length == room, false});
+        }
+        source += length;
+        position = loop.left;
+    }
+    std::vector<PassClip*> all;
+    for (PassClip& clip : clips) {
+        all.push_back(&clip);
+    }
+    chooseHeard(all);
+    return clips;
+}
+
+void markTakeStart(const fs::path& bundle, const std::string& takeId, std::int64_t startPosition,
+                   std::int64_t pass) {
     TakeManifest m = readTakeManifest(takeManifestPath(bundle, takeId));
     m.startPosition = startPosition;
+    if (m.loop) {
+        m.loop->pass = pass;
+    }
     writeManifest(bundle, m);
 }
 
@@ -361,6 +448,27 @@ const command::Revision& commitStaged(Session& session, const std::vector<Prepar
         throw SessionError("not_found", "no track with id " + *placement.trackId);
     }
 
+    // The clips of every take, and which pass each track plays (one over all the
+    // takes a loop recording made on it).
+    const auto trackOf = [&placement](const TakeManifest& m) {
+        return placement.newTrack ? "trk_" + m.takeId : placement.trackId.value_or(m.trackId);
+    };
+    std::vector<std::vector<PassClip>> clipsOf;
+    for (const PreparedTake& take : takes) {
+        clipsOf.push_back(passClips(take.manifest, take.frames));
+    }
+    std::map<std::string, std::vector<PassClip*>> passesOn;
+    for (std::size_t i = 0; i < takes.size(); ++i) {
+        if (takes[i].manifest.loop) {
+            for (PassClip& clip : clipsOf[i]) {
+                passesOn[trackOf(takes[i].manifest)].push_back(&clip);
+            }
+        }
+    }
+    for (const auto& [trackId, passes] : passesOn) {
+        chooseHeard(passes);
+    }
+
     std::vector<Staged> staged;
     std::vector<command::Command> commands;
     const auto moveBack = [&staged] {
@@ -372,7 +480,8 @@ const command::Revision& commitStaged(Session& session, const std::vector<Prepar
         }
     };
     try {
-        for (const PreparedTake& take : takes) {
+        for (std::size_t i = 0; i < takes.size(); ++i) {
+            const PreparedTake& take = takes[i];
             const TakeManifest& m = take.manifest;
             Staged one{m.takeId, takeManifestPath(bundle, m.takeId), take.audio, {}, false};
             one.target = mediaPath(bundle, take.contentHash);
@@ -381,9 +490,8 @@ const command::Revision& commitStaged(Session& session, const std::vector<Prepar
                 fs::rename(one.audio, one.target);  // durable before the journal record (commit order)
             }
             staged.push_back(one);
-            std::string trackId = placement.trackId.value_or(m.trackId);
+            const std::string trackId = trackOf(m);
             if (placement.newTrack) {
-                trackId = "trk_" + m.takeId;
                 commands.push_back(command::Command::fromJson(Value(Object{
                     {"op", Value(std::string("track.add"))},
                     {"trackId", Value(trackId)},
@@ -400,16 +508,29 @@ const command::Revision& commitStaged(Session& session, const std::vector<Prepar
                 {"sampleRate", Value(static_cast<double>(m.sampleRate))},
                 {"frames", Value(std::to_string(take.frames))},
             })));
-            commands.push_back(command::Command::fromJson(Value(Object{
-                {"op", Value(std::string("clip.place"))},
-                {"clipId", Value(clipIdOf(m.takeId))},
-                {"trackId", Value(trackId)},
-                {"mediaId", Value(mediaIdOf(m.takeId))},
-                {"position", Value(Object{{"domain", Value(std::string("audio"))},
-                                          {"value", Value(std::to_string(*m.startPosition - m.recordOffset))}})},
-                {"sourceStart", Value(std::string("0"))},
-                {"length", Value(std::to_string(take.frames))},
-            })));
+            for (const PassClip& clip : clipsOf[i]) {
+                Object place{
+                    {"op", Value(std::string("clip.place"))},
+                    {"clipId", Value(clip.clipId)},
+                    {"trackId", Value(trackId)},
+                    {"mediaId", Value(mediaIdOf(m.takeId))},
+                    {"position", Value(Object{{"domain", Value(std::string("audio"))},
+                                              {"value", Value(std::to_string(clip.position))}})},
+                    {"sourceStart", Value(std::to_string(clip.sourceStart))},
+                    {"length", Value(std::to_string(clip.length))},
+                };
+                if (clip.lane > 0) {
+                    place.emplace_back("lane", Value(clip.lane));
+                }
+                commands.push_back(command::Command::fromJson(Value(std::move(place))));
+                if (clip.muted) {
+                    commands.push_back(command::Command::fromJson(Value(Object{
+                        {"op", Value(std::string("clip.set_mute"))},
+                        {"clipId", Value(clip.clipId)},
+                        {"muted", Value(true)},
+                    })));
+                }
+            }
         }
         io::flushDirectory(bundle / "media");
         io::flushDirectory(recordingDir(bundle));
