@@ -183,9 +183,8 @@ test('--no-kill fails takes that end before the stop, though the engine counts t
 
   const disk = await run(t, { options,
     engine: { stopTake: (take) => (take.trackId === 'trk_long_03' ? { frames: 3000, endedBy: 'disk' } : {}) } });
-  assert.equal(disk.report.verdict.reasons.length, 2);
+  assert.equal(disk.report.verdict.reasons.length, 1);
   assert.match(disk.report.verdict.reasons[0], /take_trk_long_03 .*ended by disk/);
-  assert.match(disk.report.verdict.reasons[1], /take_trk_long_03 .*clips of 3000 frames.*25000/);
 });
 
 test('a recording that ends by itself, or an engine that dies, is a failed report and not a crash', async (t) => {

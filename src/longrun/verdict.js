@@ -8,15 +8,24 @@
 const REQUIRED_TAKES = 16;
 const MAX_LOST_SECONDS = 1;
 
+// Without a kill: the stop ended the take, its clips hold every frame the engine
+// wrote, and they reach the transport position read before the stop. The last is the
+// only number that does not come from the take itself.
+function stoppedReason(take, name) {
+  const { capturedAtKill: position, recovered, durableFrames } = take;
+  if (take.endedBy !== 'stop') return `${name} was ended by ${take.endedBy || 'nothing'}, not by the stop`;
+  if (!Number.isFinite(durableFrames)) return `${name} has no frame counts`;
+  if (recovered !== durableFrames) return `${name} has clips of ${recovered} frames, the engine wrote ${durableFrames}`;
+  return recovered >= position ? null : `${name} has clips of ${recovered} frames, stopped at position ${position}`;
+}
+
 function takeReason(take, stopped) {
   const name = `take ${take.takeId} (track ${take.trackId})`;
   const { capturedAtKill: captured, recovered, sampleRate } = take;
   if (![captured, recovered, sampleRate].every(Number.isFinite) || sampleRate <= 0) {
     return `${name} has no frame counts${take.error ? `: ${take.error}` : ''}`;
   }
-  if (stopped) {
-    return recovered === captured ? null : `${name} has clips of ${recovered} frames, recorded ${captured}`;
-  }
+  if (stopped) return stoppedReason(take, name);
   const lost = Math.max(0, captured - recovered);
   return lost <= MAX_LOST_SECONDS * sampleRate
     ? null

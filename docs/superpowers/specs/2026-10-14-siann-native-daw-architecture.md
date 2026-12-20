@@ -2089,7 +2089,9 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   constants: 16 takes recovered, each losing at most one second of frames at its
   rate, every acknowledged revision in main's history, every recovered clip readable
   to its last frame. An overflow ends a take and begins another, so it makes more
-  than 16 takes and fails the run. The hour itself is the maintainer's (gate
+  than 16 takes and fails the run. Run without a kill, it stops the recording and
+  asks that the stop ended every take and that its clips reach the transport
+  position read just before the stop. The hour itself is the maintainer's (gate
   `long-run`); CI runs the same script for shorter times on the fake device.
 
 ### siann-cli realtime commands (M2)

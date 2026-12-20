@@ -1155,15 +1155,17 @@ Per acceptance item (`m6b-hour-run`): 1 `long-record-run` (a fake recording engi
 a virtual clock): "the run sets 16 tracks up, records, edits, kills and recovers, in
 that order", "an edit is committed every 10 s ...", "the status is pinged every 100 ms
 ...", "the report holds the machine, the device, the kill and each take", "an overflow
-leaves 17 takes ...", "a recording that ends by itself, or an engine that dies ...",
+leaves 17 takes ...", "--no-kill fails takes that end before the stop ...", "a recording that ends by itself, or an engine that dies ...",
 the options and the exit codes, and the WAV check on `fixtures/wav`; `runtime-client`
 "kill ends the engine at once ...". 2 `long-record-verdict` (0.9 s, 1.0 s and 1.1 s
-lost, 15 and 17 takes, a missing revision, an unreadable take, several faults; the
+lost, 15 and 17 takes, a missing revision, an unreadable take, several faults; without
+a kill a short take and one the stop did not end; the
 published splitmix64 vectors). 3 `long-record-engine` (G) "a seeded kill of a 16-track
 recording loses at most a second ...", "without a kill the recording commits 16 clips
 of the recorded length". 4 `ci-long-tests` "the long-tests workflow runs the 16-track
 recording run and uploads its report", and the nightly run itself. 5 the runbook, "The
-M6b one-hour run", and its row in 3.2 (manual, the maintainer).
+M6b one-hour run", and its row in 3.2 (manual, the maintainer); `ci-long-tests` "the
+runbook runs the two M2 device benches on the default device ...".
 
 ### The rest of M6b, M6c, M7 (not started), with the counts of M5b and M6a
 

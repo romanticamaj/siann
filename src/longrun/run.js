@@ -115,8 +115,8 @@ async function keepBusy(client, { trackIds, start, endMs, clock, report }) {
   return () => Promise.all(out).then(() => { if (failure) throw failure; });
 }
 
-// Records, then kills or stops. Returns what is known of the takes: the position at
-// the kill, or after a stop the takes as the record state lists them.
+// Records, then kills or stops. Returns the position just before either, and after a
+// stop the takes as the record state lists them.
 async function record(client, options, { clock, log, report, trackIds }) {
   const started = await client.request('transport.record', { enabled: true });
   if (!started.recording) throw new RuntimeError('not_recording', 'transport.record began no recording');
@@ -125,28 +125,30 @@ async function record(client, options, { clock, log, report, trackIds }) {
   log(`recording ${trackIds.length} tracks`);
   const settle = await keepBusy(client, { trackIds, start, endMs: (killing ? options.killAt : options.seconds) * 1000, clock, report });
 
+  if (!killing) await settle();
+  // While recording this changes nothing and answers the position; the kill, or the
+  // stop, is sent in the turn the reply arrives in.
+  const askedAt = clock.now();
+  const position = Number((await client.request('transport.record', { enabled: true })).position);
   if (killing) {
-    // While recording this changes nothing and answers the position; the kill is sent
-    // in the turn the reply arrives in.
-    const askedAt = clock.now();
-    const { position } = await client.request('transport.record', { enabled: true });
     const gone = client.kill();
     const killedAt = clock.now();
     report.killReplyMs = round(killedAt - askedAt, 3);
     report.recordedSeconds = round((killedAt - start) / 1000, 3);
     await gone;
     log(`killed the engine at ${report.recordedSeconds} s`);
-    return { position: Number(position) };
+    return { position };
   }
 
-  await settle();
-  await client.request('transport.record', { enabled: false });
+  // The position this answers is past the recording's end: the engine closes the takes
+  // one after the other first, and playback goes on.
   report.recordedSeconds = round((clock.now() - start) / 1000, 3);
+  await client.request('transport.record', { enabled: false });
   log('stopped; waiting for the commit');
   for (;;) {
     // Arming an armed track changes nothing and answers the record state.
     const state = await client.request('record.arm', { trackId: trackIds[0], armed: true });
-    if (!state.recording && !state.committing) return { stopped: state.takes };
+    if (!state.recording && !state.committing) return { position, stopped: state.takes };
     await clock.sleep(PING_EVERY_MS);
   }
 }
@@ -210,6 +212,7 @@ function takeReport(take, { captured, sampleRate, accepted, head, bundle }) {
   const recovered = clips.reduce((sum, clip) => sum + Number(clip.length), 0);
   const out = { takeId: take.takeId, trackId: take.trackId, sampleRate, startFrame: Number(take.startFrame),
     capturedAtKill: captured, recovered, lost: Math.max(0, captured - recovered), readable: false, ...accepted };
+  if (take.durableFrames !== undefined) out.durableFrames = Number(take.durableFrames);
   if (take.endedBy !== undefined) out.endedBy = take.endedBy;
   if (take.overflows !== undefined) out.overflows = Number(take.overflows);
   if (out.error) return out;
@@ -233,8 +236,9 @@ async function inspect(client, options, { report, recorded, log }) {
   await probeRevisions(client, bundle, head.revision, report.acknowledged);
 
   if (recorded.stopped) {
+    // The session is new, so the recording began at frame 0 and the position is its length.
     report.takes = recorded.stopped.map((take) => takeReport(take,
-      { captured: Number(take.durableFrames), sampleRate: head.root.sampleRate, head, bundle }));
+      { captured: recorded.position, sampleRate: head.root.sampleRate, head, bundle }));
   } else {
     const accepted = new Map();
     for (const take of head.pendingTakes) accepted.set(take, await acceptTake(client, take));
