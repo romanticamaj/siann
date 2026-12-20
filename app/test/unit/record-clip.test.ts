@@ -39,6 +39,23 @@ test('one clip per take from its startFrame to the playhead while recording', ()
   assert.deepEqual(recordingClips(s, 90000n, () => false).map((c) => c.end - c.start), [0n, 0n]);
 });
 
+// A recording from the project start, its latency compensated: the engine
+// names the take's start a few frames before 0 and trims the clip at 0.
+test('a take that starts before the timeline is drawn from 0', () => {
+  const early = take('take_1', 'trk_1', '-512');
+  assert.deepEqual(recordingClips(state(true, [early]), 48000n, () => false), [{ takeId: 'take_1', trackId: 'trk_1', start: 0n, end: 48000n }]);
+  const loop = { left: '48000', right: '144000' };
+  assert.equal(recordingClips(state(true, [{ ...early, pass: 2 }], { loop }), 60000n, () => false)[0]!.start, 48000n);
+  const ended = { ...early, endedBy: 'stop', durableFrames: '24512' };
+  assert.deepEqual(recordingClips(state(false, [ended], { committing: true }), null, () => false), [{ takeId: 'take_1', trackId: 'trk_1', start: 0n, end: 24000n }]);
+  // 512 + 144000 frames to the right locator, then half a pass.
+  const wrapped = { ...early, endedBy: 'stop', durableFrames: String(512 + 144000 + 48000), pass: 2 };
+  assert.deepEqual(recordingClips(state(false, [wrapped], { committing: true, loop }), null, () => false), [{ takeId: 'take_1', trackId: 'trk_1', start: 48000n, end: 96000n }]);
+  const feed = feedOf(state(true, [early]));
+  feed.frame(WAVE_FRAMES + 5, 0.5);
+  assert.equal(feed.feed.columns('take_1').length, 2);
+});
+
 test('no clip during the count-in (startFrame null), without a playhead, or when not recording', () => {
   assert.deepEqual(recordingClips(state(true, [take('take_1', 'trk_1', null)]), 1000n, () => false), []);
   assert.deepEqual(recordingClips(state(true, [take('take_1', 'trk_1', '0')]), null, () => false), []);
@@ -215,7 +232,7 @@ test('the feed keeps the last pass and its waveform while the recording commits,
   assert.deepEqual(t.feed.clips(null), []);
   // The next recording counts its passes from 1 again.
   t.state(state(false, []));
-  t.state(running(1));
+  t.state(state(true, [take('take_2', 'trk_1', '120000')], { loop: LOOP }));
   t.frame(130000, 0.5);
   assert.deepEqual(t.feed.clips(140000n).map((c) => c.start), [120000n]);
 });
