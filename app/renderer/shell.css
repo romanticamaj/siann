@@ -1212,7 +1212,9 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 
 /* ---- adding a track (m5c-ui-add-track; UI redesign 11.1, 5A), ported from
    arrange/mockup.html, section add-track-a, over the shared .pop, .menu and
-   .segc (ui/base.css). Both open at client coordinates (timeline/popup.ts). */
+   .segc (ui/base.css). Both open at client coordinates (timeline/popup.ts).
+   What the mockup draws and its report does not list as shared (.frow, .hint,
+   .input, .pick, the buttons) is styled under the panel only (11.1). */
 .add-track-pop, .track-menu { position: fixed; outline: none; }
 /* The labels' column is the widest label's, so a longer language widens the panel;
    a long bus name in a list does not. */
@@ -1220,9 +1222,9 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 .track-menu { max-width: calc(var(--space) * 80); }
 .track-menu .mh { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .track-menu .mi:disabled { color: var(--tx-4); background: none; }
-.segc > button { white-space: nowrap; }
-.frow { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; margin: 0 0 var(--space-2); font-size: var(--fs-body); color: var(--tx-2); }
-.hint { color: var(--tx-hint); font-size: var(--fs-small); white-space: nowrap; }
+.add-track-pop .segc > button { white-space: nowrap; }
+.add-track-pop .frow { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; margin: 0 0 var(--space-2); font-size: var(--fs-body); color: var(--tx-2); }
+.add-track-pop .hint { color: var(--tx-hint); font-size: var(--fs-small); white-space: nowrap; }
 .add-track-pop .input, .add-track-pop .pick { width: 0; min-width: 100%; height: calc(var(--space) * 6.5); padding: 0 var(--space-2); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-m); color: var(--tx-1); font-size: var(--fs-body); }
 .add-track-pop .input { background: var(--bg-slot); }
 .add-track-pop .pick {
@@ -1238,14 +1240,14 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 .add-track-count > .input { width: calc(var(--space) * 16); min-width: 0; flex: none; }
 .add-track-foot { display: flex; grid-column: 1 / -1; align-items: center; gap: var(--space-2); margin-top: var(--space-3); }
 .add-track-foot > .hint { margin-right: auto; }
-.pop-btn { height: calc(var(--space) * 6.5); padding: 0 var(--space-3); border-radius: var(--radius-m); }
-.pop-btn:not(.lit-btn) { background: transparent; border-color: transparent; color: var(--tx-2); font-weight: 400; }
-.pop-btn:not(.lit-btn):hover { background: var(--bg-3); color: var(--tx-1); }
+.add-track-pop .pop-btn { height: calc(var(--space) * 6.5); padding: 0 var(--space-3); border-radius: var(--radius-m); }
+.add-track-pop .pop-btn:not(.lit-btn) { background: transparent; border-color: transparent; color: var(--tx-2); font-weight: 400; }
+.add-track-pop .pop-btn:not(.lit-btn):hover { background: var(--bg-3); color: var(--tx-1); }
 /* The ordinary main button: lit, not violet (violet is the assistant's). */
-.lit-btn { background: linear-gradient(var(--lit-0), var(--lit-1)); border-color: var(--lit-line); color: var(--bg-well); }
+.add-track-pop .lit-btn { background: linear-gradient(var(--lit-0), var(--lit-1)); border-color: var(--lit-line); color: var(--bg-well); }
 /* A header's mono or stereo label, and the flash of a track just added. */
 .th .r2 .cfg { flex: none; padding: 0 var(--space-3q); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-s); color: var(--tx-hint); font-size: var(--fs-micro); }
 :lang(zh) .th .r2 .cfg { font-size: var(--fs-small); }
-.th-new { animation: th-new 1.2s ease-out; }
+.th.new { animation: th-new 1.2s ease-out; }
 @keyframes th-new { from { background: var(--bg-5); } }
-@media (prefers-reduced-motion: reduce) { .th-new { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .th.new { animation: none; } }

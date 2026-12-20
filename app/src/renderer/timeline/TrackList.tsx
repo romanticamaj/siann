@@ -485,7 +485,7 @@ export function TrackHeaderView({ track, number, height, dimmed, selected, canRe
     onMenu(id, box.left, box.bottom);
   };
 
-  const classes = ['th', dimmed ? 'muted' : '', selected ? 'sel' : '', ghosts.remove ? 'ghost-removed' : '', fresh ? 'th-new' : ''].filter(Boolean).join(' ');
+  const classes = ['th', dimmed ? 'muted' : '', selected ? 'sel' : '', ghosts.remove ? 'ghost-removed' : '', fresh ? 'new' : ''].filter(Boolean).join(' ');
   const style = { '--c': `var(${trackColourVar(id)})`, height: `${height}px`, ...(laneRows > 0 ? { marginBottom: `${laneRows * DEFAULT_LANE_HEIGHT}px` } : {}) } as CSSProperties;
   const gain = ghosts.gain.at(-1);
   const rename = ghosts.rename.at(-1);

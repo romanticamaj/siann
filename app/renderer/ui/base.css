@@ -25,7 +25,7 @@ svg.i.s{width:var(--icon-s);height:var(--icon-s)}
 .menu{position:absolute;z-index:30;min-width:calc(var(--space) * 47.5);background:var(--bg-2);border:var(--hairline) solid var(--line-2);border-radius:var(--radius-6);box-shadow:var(--menu-shadow);padding:var(--space);font-size:var(--fs-body)}
 .menu .mi{display:flex;align-items:center;gap:var(--space-2);height:var(--field-h);padding:0 var(--space-2) 0 calc(var(--space) * 6);border-radius:var(--radius-4);color:var(--tx-1);width:100%;text-align:left;white-space:nowrap;position:relative}
 .menu .mi:hover{background:var(--bg-5)}
-.menu .mi kbd{margin-left:auto;border:0;background:none;color:var(--tx-hint);font-size:var(--fs-10h)}
+.menu .mi kbd{margin-left:auto;border:0;padding:0 var(--space-3q);background:none;color:var(--tx-hint);font:var(--fw-ui) var(--fs-10h) var(--font-num)}
 .menu .mi.chk::before{content:"";position:absolute;left:var(--space-9q);top:var(--space-7q);width:var(--space-7q);height:var(--space);border-left:var(--hairline-1h) solid var(--tx-1);border-bottom:var(--hairline-1h) solid var(--tx-1);transform:rotate(-45deg)}
 .menu hr{border:0;border-top:var(--hairline) solid var(--line);margin:var(--space) 0}
 .menu .mh{padding:var(--space) var(--space-2) var(--space-half);color:var(--tx-hint);font-size:var(--fs-10h)}
