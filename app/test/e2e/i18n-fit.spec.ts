@@ -1184,6 +1184,61 @@ test('the Key Commands list fits in every locale at either window size', async (
   expect(failures).toEqual([]);
 });
 
+// The add track panel and a header's menu (m5c-ui-add-track): the panel with
+// several stereo tracks, which shows the longest line and button, and as a
+// bus; the menu with its keys. Their controls fit, stand on one line and stay
+// in the window.
+test('the add track panel and the track menu fit in every locale at either window size', async () => {
+  test.setTimeout(150_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-add-track-'));
+  const sessionDir = seedBundle(scratch, TRACKS);
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], hook: true });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const engine = await engineClient(page);
+  await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
+  engine.close();
+  const PANEL = '[data-testid=add-track-panel] .frow > span, [data-testid=add-track-panel] button, [data-testid=add-track-panel] .hint';
+  const MENU = '[data-testid=track-menu] .mi, [data-testid=track-menu] .mh';
+  const failures: string[] = [];
+  const check = async (what: string, selector: string, box: string) => {
+    for (const entry of [...(await overflowing(selector)), ...(await wrapped(selector))]) failures.push(`${what}: ${entry}`);
+    const inside = await page.getByTestId(box).evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5 && el.scrollWidth <= el.clientWidth;
+    });
+    if (!inside) failures.push(`${what}: it leaves the window or its box`);
+  };
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    for (const size of SIZES) {
+      const where = `${locale} ${size.width}x${size.height}`;
+      await layOut(size);
+      await page.getByTestId('track-add').click();
+      await expect(page.getByTestId('add-track-panel')).toBeVisible();
+      await page.getByTestId('add-track-channels-2').click();
+      await expect(page.getByTestId('add-track-input')).toHaveValue('s0', { timeout: 15_000 });
+      await page.getByTestId('add-track-count').fill('16');
+      await expect(page.getByTestId('add-track-hint')).toHaveText(/\S/);
+      await check(`${where} (panel, 16 stereo tracks)`, PANEL, 'add-track-panel');
+      await page.getByTestId('add-track-channels-1').click();
+      await check(`${where} (panel, 16 mono tracks)`, PANEL, 'add-track-panel');
+      await page.getByTestId('add-track-kind-bus').click();
+      await check(`${where} (panel, bus)`, PANEL, 'add-track-panel');
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('add-track-panel')).toBeHidden();
+      await page.getByTestId('track-header-trk_kick').click({ button: 'right', position: { x: 60, y: 12 } });
+      await expect(page.getByTestId('track-menu')).toBeVisible();
+      await check(`${where} (menu)`, MENU, 'track-menu');
+      for (const entry of [...(await overflowing('.th .cfg')), ...(await wrapped('.th .cfg'))]) failures.push(`${where} (label): ${entry}`);
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('track-menu')).toBeHidden();
+    }
+  }
+  expect(failures).toEqual([]);
+});
+
 // The pending takes dialog (m5b-ui-recording): a take recorded with a durable
 // second when the engine is killed; the restarted engine lists it, and the
 // dialog with Keep, Discard and Later fits in every locale at both sizes.

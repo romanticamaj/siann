@@ -53,6 +53,7 @@ const SENTINELS: Partial<Record<Key, Record<string, string | number>>> = {
   'plans.count': { count: 7 },
   'toast.planArrived': { steps: 7 },
   'confirm.removeTracks': { count: 7 },
+  'addTrack.add': { count: 7 },
   'tracklist.count': { tracks: 7, clips: 17 },
   'media.inUse': { count: 7 },
 };

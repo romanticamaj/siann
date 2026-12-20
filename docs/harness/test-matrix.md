@@ -964,11 +964,36 @@ counter ..." (`overflows` in the ready file), `cli_kill_test` "The kill tests'
 wait names an overflow that ended the recording" (and L, whose kill test uses
 the same wait). 6 the architecture spec, the follow-ups and this row.
 
+Per acceptance item (`m6b-clip-lane`): 1 `document_test` "The lane fixture
+round-trips with the Node bridge's hashes"
+(`fixtures/model/session-document-v5-clip-lane.json`, Node `fixture-parity`), "A
+clip on lane 0 writes no lane and keeps its literal hash", "A stored lane of 0,
+out of range or not an integer is rejected when the clip is read", "A v1 to v5
+document may carry a lane; take lanes add no format". 2 `commands_test` "clip.set_lane
+sets the lane and declares exactly clip:<id>", "clip.place takes an optional
+lane", "clip.set_lane and clip.place refuse a lane that is not an integer from 0
+to 255", "Every other clip command keeps the lane" and the catalog (`cli_test`);
+`history_test` "clip.set_lane is one revision; undo, redo and rollback restore
+the hashes"; `plan_hash_test` and Node `plan-hash` over `clip_set_lane_step`;
+`plan_methods_test` "plan.preview of a clip.set_lane step ...", "command.execute
+of a bad lane ...". 3 (the offline half is in siann-engine, where the offline
+renderer's tests live) `offline_test` "Lanes change no sample of the offline
+render and overlapping clips still sum"; `live_recompile_test` "A lane edit during
+playback does not recompile and changes no sample"; `playback_test` "A session
+with lanes plays bit-identically to the same session without". 4 `session_test`
+"A lane survives save and reopen, replays to the same hash, undoes and rolls
+back". 5 `plan_methods_test` "engine.capabilities lists clip.set_lane and
+features.clipLanes; command.list lists it", "session.fetch carries a clip's lane";
+`mcp_adapter_test` "execute carries clip.set_lane and list_commands names it";
+`protocol_parity_test` and Node `protocol-parity`; Node `read-model-fixtures` and
+app unit `read-model` (the lane steps); app unit `capabilities`.
+
 ### M5c Interface redesign (landed features)
 
 | Feature | N | D | U | E | F | M (tour) | Platforms | Gaps |
 |---|---|---|---|---|---|---|---|---|
 | m5c-ui-device-choice | | | Y (`device-groups`, `device-choice`, `studio-setup`, `audio-choice`, `record-store`, `engine-status`, `toasts`, `i18n-catalogs`) | Y (`studio-setup`, `i18n-fit`, `shell`: the preload surface) | - (the accepted mockup is the UX review's, not the fidelity gate's) | Y (30 retaken, 61 to 67 appended in a full run) | 3 | a real device is never opened: a Windows computer's list is answered by `support/device-route.ts`; the macOS microphone prompt is the gate `macos-microphone` |
+| m5c-ui-add-track (UI redesign 11.1, 5A) | | | Y (`ui-tokens`: the two new tokens and the shared rules; app unit `add-track-commands`: the first free input, the inputs of several tracks and their hint, one command list at the right index, the default and the numbered names, buses, the remembered choice, the duplicate; `track-menu`: the items, their keys and what is absent; `add-track-panel`, `track-menu-port`: the mockup's markup; `track-list-port`: the mono or stereo label; `layout`: the stored choice; `key-audit`, `key-preset`: F2 and Alt+F2; `i18n-catalogs`) | Y (`add-track.spec`, `arrange.spec`, `audition.spec`, `cubase-walkthrough.spec`, `i18n-fit.spec`) | - (the accepted mockup is the UX review's; a report against the old one) | Y (the panel, several stereo tracks, the menu and the header labels, appended) | 3 | move, colour: no engine command |
 
 Per acceptance item (`m5c-ui-device-choice`): 1 `device-groups` (the Windows,
 ASIO, macOS and fake lists), `studio-setup` "the classes are setupHTML()'s, in
@@ -993,31 +1018,13 @@ in the mockup's words", e2e `i18n-fit`, `ui-tokens`, the tour's states 61 to 67 
 Every other spec on the fake device starts with a kept `fake` without an input
 (`support/launch.ts`), so a first start's input changes none of them.
 
-### M6b, M6c, M7 (not started), with the counts of M5b and M6a
+Per acceptance item (`m5c-ui-add-track`): 1 `add-track-commands`, `add-track-panel`,
+`layout`, e2e `add-track.spec` (T and Enter twice, Escape); 2 `add-track-commands`,
+e2e `add-track.spec` (three stereo tracks, one revision, one undo); 3 `track-menu`,
+`track-menu-port`, e2e `add-track.spec` (mouse, keyboard, reduced capabilities);
+4 `i18n-catalogs`, `ui-tokens`, e2e `i18n-fit.spec` (the panel and the menu), `ux-tour.spec`.
 
-Per acceptance item (`m6b-clip-lane`): 1 `document_test` "The lane fixture
-round-trips with the Node bridge's hashes"
-(`fixtures/model/session-document-v5-clip-lane.json`, Node `fixture-parity`), "A
-clip on lane 0 writes no lane and keeps its literal hash", "A stored lane of 0,
-out of range or not an integer is rejected when the clip is read", "A v1 to v5
-document may carry a lane; take lanes add no format". 2 `commands_test` "clip.set_lane
-sets the lane and declares exactly clip:<id>", "clip.place takes an optional
-lane", "clip.set_lane and clip.place refuse a lane that is not an integer from 0
-to 255", "Every other clip command keeps the lane" and the catalog (`cli_test`);
-`history_test` "clip.set_lane is one revision; undo, redo and rollback restore
-the hashes"; `plan_hash_test` and Node `plan-hash` over `clip_set_lane_step`;
-`plan_methods_test` "plan.preview of a clip.set_lane step ...", "command.execute
-of a bad lane ...". 3 (the offline half is in siann-engine, where the offline
-renderer's tests live) `offline_test` "Lanes change no sample of the offline
-render and overlapping clips still sum"; `live_recompile_test` "A lane edit during
-playback does not recompile and changes no sample"; `playback_test` "A session
-with lanes plays bit-identically to the same session without". 4 `session_test`
-"A lane survives save and reopen, replays to the same hash, undoes and rolls
-back". 5 `plan_methods_test` "engine.capabilities lists clip.set_lane and
-features.clipLanes; command.list lists it", "session.fetch carries a clip's lane";
-`mcp_adapter_test` "execute carries clip.set_lane and list_commands names it";
-`protocol_parity_test` and Node `protocol-parity`; Node `read-model-fixtures` and
-app unit `read-model` (the lane steps); app unit `capabilities`.
+### M6b, M6c, M7 (not started), with the counts of M5b and M6a
 
 ### The rest of M6b, M6c, M7 (not started), with the counts of M5b and M6a
 

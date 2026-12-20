@@ -396,8 +396,9 @@ A release is one `command.execute` with the revision the drag began on: one revi
 | Header: colour, number, name, M, S, gain and pan readout, mini meter | M and S cannot be removed | P1-3 |
 | `M` / `S` act on the selected track | No modifier | P1-8 |
 | Exclusive solo; Solo Defeat | `Ctrl`-click S; `Alt`-click S | Exclusive phase 3 (one `command.execute`); defeat E-17 |
-| Rename | Double-click the name; `Return` confirms | P1-3 (`track.rename`) |
-| Add track | `T`; `+` above the list; double-click empty space | P1-3 |
+| Rename | Double-click the name, `F2` (`Alt+F2`) on the selected track, or the header's menu; `Return` confirms | P1-3 (`track.rename`); keys and menu `m5c-ui-add-track` |
+| Add track | `T`, `+` above the list or a double-click on empty space opens the panel: type, channels, input, output, name, count; `Return` adds, `Escape` closes | `m5c-ui-add-track` (11.1) |
+| Track menu | Right-click a header, or `Shift+F10` or the menu key on a focused one: rename, add below, duplicate, show automation, remove | `m5c-ui-add-track` (11.1) |
 | Remove selected tracks | `Shift+Delete` | P1-8, with confirmation |
 | Select / toggle / range-select tracks | Click / `Ctrl`-click / `Shift`-click | P1-8 |
 | Reorder by drag | Green insertion line | E-3 |
@@ -1657,6 +1658,18 @@ Decided by the main session within those recommendations, 2026-12-20; the mainta
 - The source link stays visible in the status bar, because ADR-0017, point 4, has the UI show it. The engine's version and the licence move into About.
 - Names kept on this computer are not seen by the agent. The document stores channel numbers, as today.
 - Choosing which output pair the main output uses is in M5c but not in its first wave. The maintainer has not said which outputs the speakers are on.
+
+Adding a track (`m5c-ui-add-track`), where 5A left a point open:
+
+- A bus is always stereo and has no input, so the panel shows neither row for a bus.
+- The input offered first is the first port of the chosen width that shares no channel with any track's input; when every port is in use, the first port. With several tracks the ports go up by one (mono) or two (stereo); the tracks past the open input get none.
+- The tracks of one add are one `command.execute`, so one revision and one undo. They go below the selected track, or at the end without one. The last of them becomes the selected track, so `T` and `Return` again continue below it.
+- The panel remembers type, channels, output and "No input" in `siann.layout.v1`, per user. The name is empty and the count is 1 each time it opens, and the input is worked out again. An output bus the open project does not have falls back to the master.
+- The menu leaves out move up and down and colour (the engine has neither) and "split by channel", which is not planned. `Ctrl+D` stays the clip duplicate, so Duplicate Track has no key although the mockup draws one.
+- `F2` and `Alt+F2` rename the selected track. Cubase's `F2` is the transport panel or the event's name; clip names wait for E-4, which decides then what `F2` does with a clip selected.
+- Duplicate Track copies the mix settings, the input, the output, the sends, the notes and the clips. It copies no plugin and no automation; when the track has either, a message says so.
+- Styles: the rules the report lists (`.menu`, `.mi`, `.pop`, `.segc`) are shared, in `app/renderer/ui/base.css`; `.menu .mi kbd` there also carries the font and padding of the mockup's base `kbd` rule, which the app does not link. The other classes of the panel (`.frow`, `.hint`, `.input`, the buttons, and its look for `.pick`) are not listed, so `shell.css` styles them under `.add-track-pop` only. Every module of M5c does the same with a class no report lists: its rule goes in `shell.css` under the module's own root class, never alone.
+- The mockup's `.btn.quiet` and `.btn.primary` are `.pop-btn` and `.pop-btn.lit-btn` in the panel, because the app's `.btn.primary` is the assistant's violet button.
 
 ### 11.2 Rules for building it
 

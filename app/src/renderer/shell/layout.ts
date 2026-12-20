@@ -114,7 +114,20 @@ export interface Layout {
   // 3.4; m6a-ui-automation, 3.5): whether the Notepad and the Automation
   // section are open; shut by default, as the mockup draws them.
   readonly inspector: InspectorSections;
+  // What the add track panel was last used for (m5c-ui-add-track, 11.1).
+  readonly addTrack: RememberedAddTrack;
 }
+
+// The add panel's choice as it is kept: no name, count or input port, which
+// start again each time (timeline/add-track.ts).
+export interface RememberedAddTrack {
+  readonly kind: 'audio' | 'bus';
+  readonly channels: 1 | 2;
+  // A bus id, read as the master in a project without it; null for the master.
+  readonly output: string | null;
+  readonly noInput: boolean;
+}
+const DEFAULT_ADD_TRACK: RememberedAddTrack = Object.freeze({ kind: 'audio', channels: 1, output: null, noInput: false });
 
 export interface InspectorSections {
   readonly notepad: boolean;
@@ -172,7 +185,9 @@ export type ViewAction =
   // A rack switch pressed: lit alone, or off when it was lit; or set with `visible`.
   | { readonly type: 'rack'; readonly rack: Rack; readonly visible?: boolean }
   // An Inspector section's head (m5b-ui-notepad): flipped, or set with `open`.
-  | { readonly type: 'section'; readonly section: InspectorSection; readonly open?: boolean };
+  | { readonly type: 'section'; readonly section: InspectorSection; readonly open?: boolean }
+  // The add track panel added with this choice (m5c-ui-add-track).
+  | { readonly type: 'rememberAddTrack'; readonly choice: RememberedAddTrack };
 
 // The track list boundary and the lane heights (m5-ui-arrange): no zone, no viewport.
 export type TrackListAction =
@@ -251,6 +266,7 @@ export const DEFAULT_LAYOUT: Layout = Object.freeze({
   snap: DEFAULT_SNAP,
   racks: DEFAULT_RACKS,
   inspector: DEFAULT_SECTIONS,
+  addTrack: DEFAULT_ADD_TRACK,
 });
 
 function isZone(zone: unknown): zone is Zone {
@@ -383,7 +399,7 @@ function reduceTrackList(state: ShellState, action: TrackListAction): ShellState
 }
 
 function isViewAction(action: ShellAction): action is ViewAction {
-  return action.type === 'autoScroll' || action.type === 'exchangeFormats' || action.type === 'rack' || action.type === 'section';
+  return action.type === 'autoScroll' || action.type === 'exchangeFormats' || action.type === 'rack' || action.type === 'section' || action.type === 'rememberAddTrack';
 }
 
 function reduceView(state: ShellState, action: ViewAction): ShellState {
@@ -405,6 +421,12 @@ function reduceView(state: ShellState, action: ViewAction): ShellState {
       if (!SECTIONS.includes(action.section)) return state;
       const open = action.open ?? !state.layout.inspector[action.section];
       return open === state.layout.inspector[action.section] ? state : withLayout(state, { inspector: { ...state.layout.inspector, [action.section]: open } });
+    }
+    case 'rememberAddTrack': {
+      const { kind, channels, output, noInput } = action.choice;
+      const last = state.layout.addTrack;
+      if (last.kind === kind && last.channels === channels && last.output === output && last.noInput === noInput) return state;
+      return withLayout(state, { addTrack: { kind, channels, output, noInput } });
     }
   }
 }
@@ -517,6 +539,7 @@ export function serializeLayout(layout: Layout): string {
     snap: layout.snap,
     racks: layout.racks,
     inspector: layout.inspector,
+    addTrack: layout.addTrack,
   });
 }
 
@@ -524,7 +547,6 @@ function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
-// The snap state: each field falls back to its default on its own.
 // The rack switches: racks.shown, or m5b-ui-inserts-master's racks.inserts
 // (true reads as Inserts lit, false as none); anything else the default.
 function parseRacks(value: unknown): RackSwitches {
@@ -541,6 +563,18 @@ function parseSections(value: unknown): InspectorSections {
   if (!sections) return DEFAULT_SECTIONS;
   const open = (name: InspectorSection) => (typeof sections[name] === 'boolean' ? sections[name] : DEFAULT_SECTIONS[name]);
   return { notepad: open('notepad'), automation: open('automation') };
+}
+
+// The add panel's last choice, then the snap state: each field falls back to its default on its own.
+function parseAddTrack(value: unknown): RememberedAddTrack {
+  const choice = record(value);
+  if (!choice) return DEFAULT_ADD_TRACK;
+  return {
+    kind: choice.kind === 'bus' ? 'bus' : 'audio',
+    channels: choice.channels === 2 ? 2 : 1,
+    output: typeof choice.output === 'string' ? choice.output : null,
+    noInput: choice.noInput === true,
+  };
 }
 
 function parseSnap(value: unknown): SnapSettings {
@@ -607,6 +641,7 @@ export function parseLayout(text: string | null): Layout {
     snap: parseSnap(object.snap),
     racks: parseRacks(object.racks),
     inspector: parseSections(object.inspector),
+    addTrack: parseAddTrack(object.addTrack),
   };
 }
 
@@ -628,6 +663,7 @@ export function viewFor(
     snap: layout.snap,
     racks: layout.racks,
     inspector: layout.inspector,
+    addTrack: layout.addTrack,
     trackHeights: (sessionId !== null ? layout.trackHeights[sessionId] : undefined) ?? {},
     automationLanes: (sessionId !== null ? layout.automationLanes[sessionId] : undefined) ?? NO_TRACKS,
   };

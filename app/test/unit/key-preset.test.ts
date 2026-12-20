@@ -99,6 +99,17 @@ test('the project zone\'s zoom keys of Cubase and T to add a track (m5-ui-arrang
   }
 });
 
+// m5c-ui-add-track (UI redesign 11.1): F2, and Cubase's Alt+F2, rename the
+// selected track; Duplicate Track has no key, and Ctrl+D stays the clip's.
+test('F2 and Alt+F2 rename the selected track; Duplicate Track is unbound and Ctrl+D is still edit.duplicate', () => {
+  for (const chord of ['F2', 'Alt+F2']) {
+    assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === chord), [{ chord, commandId: 'track.rename', scope: 'project' }], chord);
+  }
+  assert.ok((COMMAND_IDS as readonly string[]).includes('track.duplicate'));
+  assert.deepEqual(CUBASE_PRESET.filter((b) => (b.commandId as string) === 'track.duplicate'), []);
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'Mod+D').map((b) => b.commandId), ['edit.duplicate']);
+});
+
 // m5b-ui-editor-channel (UI redesign 2.1, 3.6, 5.2): Ctrl+Alt+C shows and hides
 // the Channel zone, Ctrl+Alt+Left and Right step the focused zone's tabs, and
 // H and G zoom the sample editor while the lower zone has the focus.

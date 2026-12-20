@@ -88,7 +88,7 @@ export function carryLane(clip: Pick<ClipEntity, 'lane'>): { lane?: number } {
 }
 
 // A copy of the clip under a new id, with its fades, its mute and its take lane.
-function placeCopy(clip: ClipContent, clipId: string, trackId: string, position: bigint): Command[] {
+export function placeCopy(clip: ClipContent, clipId: string, trackId: string, position: bigint): Command[] {
   const place: Command = {
     op: 'clip.place',
     clipId,

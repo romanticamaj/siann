@@ -162,10 +162,11 @@ function isZoneScope(value: string | undefined): value is ZoneScope {
 
 // Where the focus is: a zone itself, a control inside one (its boundary
 // included), the page, a modal dialog, or elsewhere (top bar, status bar).
+// A panel or menu that keeps its own keys (timeline/popup.ts) counts as a dialog.
 function placeOf(target: EventTarget | null): FocusPlace {
   // A control can be an svg (the MixConsole's pan knob).
   if (!(target instanceof HTMLElement || target instanceof SVGElement) || target === document.body || target === document.documentElement) return { kind: 'page' };
-  if (target.closest('dialog[open]')) return { kind: 'dialog' };
+  if (target.closest('dialog[open], [data-popup]')) return { kind: 'dialog' };
   const divider = target.dataset.dividerZone;
   if (isZoneScope(divider)) return { kind: 'control', zone: divider };
   const section = target.closest<HTMLElement>('[data-zone]');
