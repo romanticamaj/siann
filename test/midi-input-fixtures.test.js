@@ -1,5 +1,5 @@
-// The MIDI input timing fixture (native/libs/realtime/tests/fixtures/
-// midi_input_offsets.json, m6b-midi-input; architecture spec, "MIDI", MIDI input)
+// The MIDI input timing fixture (fixtures/midi/input-offsets.json,
+// m6b-midi-input; architecture spec, "MIDI", MIDI input)
 // that siann-realtime's midi_input_test reproduces must stay what its generator
 // writes, and the generator must keep the rules a hand can check.
 const assert = require('node:assert/strict');

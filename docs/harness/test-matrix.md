@@ -1211,7 +1211,7 @@ MIDI inputs outlive session.open"; `engine_launch_test` "a launch with --midi-de
 scripted input ..." and the usage errors; `protocol_parity_test`, Node
 `protocol-parity`, app unit `capabilities`. 3 `midi_input_test` "an event's host time
 becomes its sample offset ..." (blocks of 64, 256 and 1024 against
-`midi_input_offsets.json`; `midi-input-fixtures`: the fixture is what its generator
+`fixtures/midi/input-offsets.json`; `midi-input-fixtures`: the fixture is what its generator
 writes), "an event older than the block lands at offset 0 and is counted late", "an
 event at or after the callback's time waits ...", "through device-side SRC ...", "each
 open device has its own preallocated inbox". 4 `midi_thru_test` (`thru:` cases: the

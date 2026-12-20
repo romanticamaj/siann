@@ -132,7 +132,7 @@ void push(MidiInbox& inbox, const MidiInputEvent& event) {
 }
 
 json::Value fixture() {
-    std::ifstream in(SIANN_REALTIME_FIXTURES_DIR "/midi_input_offsets.json", std::ios::binary);
+    std::ifstream in(SIANN_FIXTURES_DIR "/midi/input-offsets.json", std::ios::binary);
     REQUIRE(in.good());
     return json::parse(std::string(std::istreambuf_iterator<char>(in), {}));
 }

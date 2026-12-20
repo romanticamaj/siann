@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Regenerates native/libs/realtime/tests/fixtures/midi_input_offsets.json
+// Regenerates fixtures/midi/input-offsets.json
 // (m6b-midi-input).
 //
 // Reference implementation of where a MIDI input event lands (architecture spec,
@@ -9,7 +9,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const FIXTURE_FILE = path.join(__dirname, '..', 'native', 'libs', 'realtime', 'tests', 'fixtures', 'midi_input_offsets.json');
+const FIXTURE_FILE = path.join(__dirname, '..', 'fixtures', 'midi', 'input-offsets.json');
 const ROWS = [[48000, 64], [48000, 256], [48000, 1024], [44100, 256]];
 const CALLBACKS = 12;
 const SECOND = 1000000000n;
