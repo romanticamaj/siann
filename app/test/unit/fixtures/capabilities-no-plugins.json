@@ -53,6 +53,7 @@
     "clipMute": true,
     "clipLanes": true,
     "midiClips": true,
+    "midiPlayback": true,
     "planMetadata": true,
     "agents": true,
     "agentRequests": true,
