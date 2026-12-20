@@ -601,7 +601,7 @@ open on that parameter (Write modes, item 5).
 | `clickRetire` | audio → command | SPSC, capacity 8 | the replaced `const ClickTempo*` | cannot overflow: bounded by the same 8 lent tables; the control side destroys each on `setClickTempo` and every `poll()` |
 | `controlInbox` | protocol (M5: none yet, gestures arrive from command), main, command, butler → dispatcher | MPSC, mutex | gestures, editor edits, committed values, locate, seek-ready | bounded; never waited on: coalesce per key or reply `queue_full` |
 | `commandInbox` | protocol, main, compiler, butler, dispatcher → command | MPSC, mutex | requests, completions, gesture commits | bounded; never waited on: reply `queue_full`; gesture commits are coalesced per target |
-| `midiInbox[device]` | MIDI driver thread → audio | SPSC per device | timestamped MIDI 1.0 events | drop and count; the audio thread then sends all-notes-off on the affected channels |
+| `midiInbox[device]` | MIDI driver thread → audio | SPSC per device | timestamped MIDI 1.0 events | capacity 1024; drop and count; the audio thread then sends all-notes-off on the affected channels ("MIDI", MIDI input) |
 | `diskRing[track][2]` | butler → audio | two SPSC rings per playing track: the current and the pending slot | audio frames of one seek generation per slot | underrun outputs silence and counts a disk underrun (not an xrun) |
 | `butlerRequest` | audio → butler | SPSC | refill hints (track, consumed position); slot releases after a locate | latest-wins per track for hints; releases are never coalesced; the butler also polls |
 | `butlerControl` | command → butler | MPSC, mutex | add stream (with start position and the locate generation it was read under), remove stream | bounded; never waited on; completions (stream ready, stream released) are atomics read by the command thread on its tick; if a new stream is not ready within 1 s the graph is published anyway, and the player outputs silence and counts underruns until the butler has taken it |
@@ -1173,8 +1173,12 @@ PDC determines graph structure, so it is part of compilation, not a post-pass.
   not cover, monitors silence: in input mode its clips are silent on playback. The
   coverage check (`port < channels` and `inputChannels <= channels - port`) cannot
   overflow for any port the document allows (0 to INT32_MAX). The record offset
-  does not change with the mode.
-- A stopped engine (m5b-engine-monitoring): a live graph with a monitoring node is
+  does not change with the mode. An instrument track's `monitor` follows the same
+  three modes for its MIDI input (m6b-midi-input, "MIDI"): its `MidiInputNode` is
+  part of the strip, its edges keep their compensation, and it is no term of
+  `monitorRoundTripFrames`.
+- A stopped engine (m5b-engine-monitoring): a live graph with a monitoring node (a
+  `MonitorInputNode`, or a `MidiInputNode`, m6b-midi-input) is
   processed while the transport is stopped, with `ProcessContext::rolling` false:
   players output silence and keep their position, the playhead does not move, the
   meters publish and the click stays off, except a count-in ("Click"). A graph
@@ -2261,7 +2265,7 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
     the fader like any track. The events are handed over only when that slot is not
     bypassed and its instance reports `midiInput`. A track with no slot, or whose
     first slot is bypassed, missing or takes no MIDI, is silent: no error and no count.
-    An instrument track has no disk stream and, until `m6b-midi-input`, no monitoring.
+    An instrument track has no disk stream; what it monitors is its MIDI input (below).
   - A block holds at most `kMaxBlockOutputEvents` (2048) MIDI events. When it would
     hold more, the rest are dropped and counted (`engine.status` `midiEventsDropped`,
     since the device started). Note-offs are kept before other events: a note-on is
@@ -2273,6 +2277,59 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
     included.
   - What a plugin outputs as MIDI is counted and dropped, as before
     (`midiOutputOverflows`, `midiOutputSysex`); it reaches no other node.
+- MIDI input (m6b-midi-input):
+  - Devices. `MidiDevices` lists the inputs as `{id, name}` and makes a `MidiDevice`
+    for one of them; the id is the platform's (JUCE's identifier), stable while the
+    device stays plugged in, and the name is for display. Open inputs are engine state,
+    not document data: they outlive `session.open` and an audio device change, and a
+    new engine process has none open. An open input sits on a port, its index in the
+    last selection, and `Track.midiInput.port` names that port. At most 8 ports
+    (`kMidiInputPorts`) are open at once; a track on another port hears nothing, which
+    is no error and no count. A device that disappears is closed and its port stays
+    empty, the other ports keep theirs; plugged in again, it is opened by a new
+    selection.
+  - Delivery. The driver's callback thread pushes `{host time, 1 to 3 bytes}` into its
+    device's `midiInbox` (1024 events, allocated when the device opens) and does
+    nothing else; only channel voice messages enter (no sysex, no clock). The audio
+    thread adopts and gives back an inbox through atomics, never waiting, and the
+    control side frees one only after that.
+  - Time. A callback that starts at `now` takes the events with a host time in
+    `[prev, now)`, `prev` being the start of the callback before it, and puts each at
+    the session frame `round((time - prev) * rate)` of its own block, at most the last
+    frame. So an event sounds one block after it arrived, at a constant delay, instead
+    of being quantised to blocks. An event at or after `now` waits in the inbox; one
+    before `prev` lands at offset 0 and is counted (`midiLateEvents`). The first
+    callback after a start takes `prev = now - frames / rate`. What waited in an inbox
+    while no callback ran is discarded at the start, its channels ended as below. With
+    device-side SRC the callback's frames are counted at the session rate and the event
+    waits one SRC step (`block + 2` session frames) more, so its delay stays constant
+    although a callback renders a varying number of steps. The event's timeline sample
+    is the rendered block's start plus its offset, where a recording places it
+    (m6b-midi-record).
+  - Thru. A live instrument track with a `midiInput` and a `monitor` other than off has a
+    `MidiInputNode` between its `MidiSourceNode` and its first slot. The node passes its
+    port's events of its channel (0: all) by the rules of audio monitoring
+    ("Recording"): always in input mode; in auto while the transport is stopped on an
+    armed track, and while the track captures, for the frames of the capture window.
+    `PluginNode` merges one block's events by offset; at one offset the parameter values
+    come first, then the clips' events, then the input's. The limit of 2048 events holds
+    for the merged list, note-offs kept first, the rest counted in `midiEventsDropped`.
+    A render builds no such node.
+  - The keys held from an input are kept apart from the clips' keys, in the plugin
+    instance's entry like them. A stop, a locate, a cycle wrap and a graph swap end the
+    clips' keys only: a key under the performer's finger sounds on. The input's keys
+    get their note-offs at offset 0 when the node stops passing input, when the track's
+    port or channel changed, and when the track has no such node any more. The plugin
+    sees one stream, so a clip that ends the same key on the same channel ends it for
+    both.
+  - Overflow and loss. A push into a full inbox drops the event, counts it
+    (`midiInboxDrops`, per device) and marks its channel. The next callback takes
+    everything that waited and then sends all-notes-off (CC 123, value 0) on the marked
+    channels. A closed or lost device does it at offset 0 on all 16 channels. Each track
+    that hears the port gets, for its channels, the note-offs of the keys held from the
+    input and then the CC 123, so a plugin that ignores the controller holds no note
+    either; a plugin that follows it also ends the clips' notes on that channel. CC 120
+    and 123 to 127 from a device do the same.
 
 ## Channels and I/O
 
@@ -3545,7 +3602,8 @@ The interfaces below are defined in `siann-host-api`.
 ```text
 <<interface>> AudioDevice   open(config) / close / setCallback; reports
                             input/output latency, sample rate, buffer size
-<<interface>> MidiDevice    open / close; timestamped input; output
+<<interface>> MidiDevices   list the inputs {id, name}; create one by id
+<<interface>> MidiDevice    open / close; timestamped input; lost; output
 <<interface>> PluginHost    scan, instantiate (async), capabilities, process,
                             params + metadata, state get/set (blob), latency,
                             tail, bus layout negotiation, bypass, editor
@@ -3554,7 +3612,13 @@ The interfaces below are defined in `siann-host-api`.
 
 `siann-host-desktop` (JUCE):
 
-- `JuceAudioDevice` (ASIO*, WASAPI, CoreAudio, ALSA, JACK), `JuceMidiDevice`.
+- `JuceAudioDevice` (ASIO*, WASAPI, CoreAudio, ALSA, JACK).
+- `JuceMidiDevices` and `JuceMidiDevice` (m6b-midi-input) over `juce::MidiInput`. The
+  callback turns JUCE's time stamp (seconds on its millisecond counter) into
+  steady-clock nanoseconds, the clock the graph driver reads. JUCE's device list
+  notification, on the main thread, finds a lost device. The other implementation,
+  `FakeMidiDevices` (`siann-host-fake`, in every build), delivers scripted events with
+  their host times.
 - `JucePluginHost` for VST3 and AU. LV2 through JUCE stays off (ADR-0018, Amendment 2).
 - Plugin editor windows (needs `juce_gui_basics`).
 - Owns process startup: the main thread runs the JUCE message loop.
@@ -5011,6 +5075,25 @@ Protocol v0, MIDI playback (m6b-midi-graph, under the same delegation):
     an engine whose instrument tracks sound from one that only stores them.
     `engine.status` adds `midiEventsDropped`, a decimal string since the device
     started: the MIDI events of clips a block had no room for ("MIDI").
+
+Protocol v0, MIDI input (m6b-midi-input, under the same delegation):
+
+42. `engine.midi_inputs {}` returns `{inputs: [{id, name, open, port}]}`, `port` null
+    while the input is closed. `engine.select_midi_inputs {ids}` makes `ids` the open
+    inputs: the first on port 0 and so on, every other input closed, an empty list
+    closing all; an input that stays open keeps its events whatever its new port. It
+    answers as `engine.midi_inputs` does. `ids` not a list of distinct strings, or more
+    than 8 of them, is `invalid_params`; an id the list does not hold is `not_found`;
+    one that does not open is `device_open_failed`. Each refusal changes nothing.
+    Neither makes a revision or an event, or needs an audio device; without a port both
+    are `not_supported`. `engine.capabilities` lists both and adds `features.midiInput`
+    (with a transport port). `engine.status` adds `midiInputs: [{id, name, port,
+    midiInboxDrops, midiLateEvents}]`, one per open input, its counts decimal strings
+    since it was opened; `midiEventsDropped` (item 41) covers the input's events too.
+    MCP: `list_midi_inputs` (propose) and `select_midi_inputs` (trusted, as
+    `select_device`: it decides what reaches the user's instruments). The launch option
+    `--midi-device fake|system` chooses the inputs: `system`, the default, is the
+    platform's and none in a core-only build; `fake` is one scripted input, id `fake`.
 
 ## Plugin editor windows
 
