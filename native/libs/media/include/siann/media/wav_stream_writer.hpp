@@ -11,7 +11,7 @@
 // this one appends; on Windows it flushes through a file object of its own,
 // because Windows serialises the operations on one file object (a duplicated
 // handle included), so a flush on the writer's would hold every write up.
-// Non-realtime; M1/M2 limit: 4 GiB (RF64 follows).
+// Non-realtime. Takes are BWF, and RF64 above 4 GiB (m6b-rf64).
 
 #include <cstdint>
 #include <filesystem>
