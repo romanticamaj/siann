@@ -1041,7 +1041,7 @@ TEST_CASE("the running device's entry carries its details, read without a second
           "[engine][host][devices][device_info]") {
     DetailRig rig;
     const std::vector<protocol::DeviceDescription> listed = rig.host->devices();
-    const protocol::DeviceDescription& out = entryOf(listed, "test/out");
+    const protocol::DeviceDescription out = entryOf(listed, "test/out");
     REQUIRE(out.current);
     CHECK(out.sampleRates == std::optional(someDetails().sampleRates));
     CHECK(out.bufferSizes == std::optional(someDetails().bufferSizes));

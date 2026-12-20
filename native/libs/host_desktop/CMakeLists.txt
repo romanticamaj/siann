@@ -66,8 +66,9 @@ if(SIANN_BUILD_TESTS)
   siann_apply_compile_options(siann_host_desktop_tests)
   # juce_device_info_test.cpp derives from JUCE's device classes: JUCE's headers with
   # exactly the library's definitions, and the modules compiled once, in the library.
+  target_include_directories(siann_host_desktop_tests SYSTEM PRIVATE
+    "$<TARGET_PROPERTY:juce::juce_audio_devices,INTERFACE_INCLUDE_DIRECTORIES>")
   set_source_files_properties(tests/juce_device_info_test.cpp PROPERTIES
-    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/src;$<TARGET_PROPERTY:siann_host_desktop,INCLUDE_DIRECTORIES>"
     COMPILE_DEFINITIONS "$<TARGET_PROPERTY:siann_host_desktop,COMPILE_DEFINITIONS>")
   # The plugin is hosted from its build location, so these tests never skip.
   add_dependencies(siann_host_desktop_tests siann_test_plugin_VST3 siann_test_plugin_CLAP)

@@ -11,7 +11,7 @@
 #include <thread>
 #include <vector>
 
-#include "juce_device_types.hpp"
+#include "../src/juce_device_types.hpp"
 #include "siann/host/juce_audio_device.hpp"
 #include "siann/host/juce_device_list_watcher.hpp"
 #include "siann/host/juce_plugin_host.hpp"
