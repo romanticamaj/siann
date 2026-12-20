@@ -1682,3 +1682,62 @@ test('Add track tour (m5c-ui-add-track)', async () => {
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: add track states to ${number - 1} in ${OUT}`);
 });
+
+// Export and the File menu (m5c-ui-export; UI redesign 11.1): states appended
+// after the automation tour's.
+const EXPORT_FEATURE = 'm5c-ui-export';
+
+test('Export tour (m5c-ui-export)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== EXPORT_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(53, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  const next = () => number++;
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-export-'));
+  try {
+    const bundle = prepareBundle();
+    await launch(path.dirname(bundle));
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    const menu = async (item: string, dialog: string) => {
+      await expect.poll(() => app!.evaluate(({ Menu }, id) => Menu.getApplicationMenu()?.getMenuItemById(id)?.enabled ?? false, item)).toBe(true);
+      await app!.evaluate(({ Menu }, id) => Menu.getApplicationMenu()!.getMenuItemById(id)!.click(), item);
+      await expect(page.getByTestId(dialog)).toBeVisible();
+    };
+    shots.push({
+      file: null,
+      state: 'Export: the File menu (not captured)',
+      notes: 'File > Save, Rename Project, Show in File Manager; Export Audio Mixdown: a native menu, which a page screenshot does not show.',
+      feature: EXPORT_FEATURE,
+    });
+    await menu('project.exportAudio', 'export-dialog');
+    await shoot(page, 'Export: the dialog', 'File > Export Audio Mixdown: the name proposed from the project\'s, the whole project or between the locators with from, to and length, the fixed format and where the file goes.', { number: next(), feature: EXPORT_FEATURE });
+    await page.getByTestId('export-name').fill('夜車 mix');
+    await shoot(page, 'Export: a refused name', 'A name the engine does not accept is explained while it is typed, its field is marked and Export is disabled.', { number: next(), feature: EXPORT_FEATURE });
+    await page.getByTestId('export-name').fill('tour-mix');
+    await page.getByTestId('export-go').click();
+    await expect(page.getByTestId('export-dialog')).toHaveAttribute('data-state', 'done', { timeout: 60_000 });
+    await shoot(page, 'Export: done', 'The bar is full, the line gives the length and the size, and the primary button shows the file in the file manager. While the job runs the bar has no percentage, since a render reports none.', { number: next(), feature: EXPORT_FEATURE });
+    await page.getByTestId('export-name').fill('tour-mix-1');
+    await page.getByTestId('export-name').fill('tour-mix');
+    await page.getByTestId('export-go').click();
+    await expect(page.getByTestId('export-exists')).toBeVisible();
+    await shoot(page, 'Export: the file exists', 'Asked before anything is written: Cancel, the next free name (the default) or Replace.', { number: next(), feature: EXPORT_FEATURE });
+    await page.getByTestId('export-exists-cancel').click();
+    await page.getByTestId('export-cancel').click();
+    await menu('project.rename', 'rename-dialog');
+    await shoot(page, 'Rename Project', 'File > Rename Project: the session\'s name, one revision; the folder keeps its name.', { number: next(), feature: EXPORT_FEATURE });
+  } finally {
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: export states to ${number - 1} in ${OUT}`);
+});

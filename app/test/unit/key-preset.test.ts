@@ -239,7 +239,8 @@ test('New, Open and Save are Cubase\'s keys; Studio Setup and Open Recent are un
     assert.deepEqual(CUBASE_PRESET.filter((b) => b.commandId === commandId).map((b) => b.chord), [chord], commandId);
   }
   // Add Bus and Remove Bus (m5b-ui-sends-buses; UI redesign 3.6): Cubase gives neither a key.
-  const unbound = ['studio.setup', 'mixer.bus.add', 'mixer.bus.remove', ...Array.from({ length: 10 }, (_, i) => `project.openRecent.${i + 1}`)];
+  // Rename, show and export (m5c-ui-export; 11.1): Cubase's export has none, and Ctrl+Shift+E is Insert Silence.
+  const unbound = ['project.rename', 'project.showInFolder', 'project.exportAudio', 'studio.setup', 'mixer.bus.add', 'mixer.bus.remove', ...Array.from({ length: 10 }, (_, i) => `project.openRecent.${i + 1}`)];
   for (const id of unbound) {
     assert.ok((COMMAND_IDS as readonly string[]).includes(id), `${id} is a command`);
     assert.deepEqual(CUBASE_PRESET.filter((b) => b.commandId === id), [], `${id} has no key`);

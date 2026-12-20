@@ -61,6 +61,7 @@ import {
   powerSaveBlocker,
   protocol,
   session,
+  shell,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
 } from 'electron';
@@ -71,6 +72,7 @@ import * as path from 'node:path';
 
 import { isDevtoolsOrReloadKey } from './blocked-keys';
 import { engineArgs, engineTestArgs, fidelityEnvironmentArgs, pluginRegistryFile, testCapabilitiesArgs } from './engine-args';
+import { renderExists, showTarget, type ExportsFs } from './exports';
 import { focusFirstWindow } from './focus';
 import { chosenPaths, mediaDialogOptions, mediaFormats, mediaLabel } from './media';
 import { menuTemplate, parseMenuModel, type MenuModel } from './menu';
@@ -94,6 +96,8 @@ const IPC_PROJECT_CHANGED = 'siann:project:changed';
 const IPC_MEDIA_CHOOSE = 'siann:media:choose';
 const IPC_AUDIO_CHOICE = 'siann:audio:choice';
 const IPC_AUDIO_KEEP = 'siann:audio:keep';
+const IPC_EXPORT_EXISTS = 'siann:export:exists';
+const IPC_SHELL_SHOW = 'siann:shell:show';
 const IPC_MENU_SET = 'siann:menu:set';
 const IPC_MENU_COMMAND = 'siann:menu:command';
 const IPC_MENU_TEXT_FOCUS = 'siann:menu:text-focus';
@@ -343,6 +347,15 @@ ipcMain.handle(IPC_MEDIA_CHOOSE, async (event, request: unknown) => {
   const options = mediaDialogOptions(mediaFormats(asked.formats), mediaLabel(asked.label));
   const result = await dialog.showOpenDialog(mainWindow, { properties: [...options.properties], filters: options.filters });
   return chosenPaths(result);
+});
+
+// Exports (m5c-ui-export): the renderer names a render, the path is made from the open bundle (exports.ts).
+const exportsFs: ExportsFs = { exists: (file) => fs.existsSync(file) };
+ipcMain.handle(IPC_EXPORT_EXISTS, (event, name: unknown) => (fromApp(event) ? renderExists(projectState().current, name, exportsFs) : null));
+ipcMain.handle(IPC_SHELL_SHOW, (event, target: unknown) => {
+  const file = fromApp(event) ? showTarget(projectState().current, target, exportsFs) : null;
+  if (file !== null) shell.showItemInFolder(file);
+  return file !== null;
 });
 
 // The engine created or opened the bundle: it is the current one (an engine

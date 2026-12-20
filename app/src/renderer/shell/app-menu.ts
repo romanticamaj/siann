@@ -19,7 +19,8 @@
 // cycle, click, record and punch on their features, the buses on
 // features.buses and their commands, markers on features.markers, Media on
 // media.import, the tempo on session.set_tempo; New, Open and the recent list
-// only with the shell's port. Remove Bus is disabled while no bus is
+// only with the shell's port, and so are Show in File Manager and Export Audio
+// Mixdown (m5c-ui-export), which like Rename Project also need an open project. Remove Bus is disabled while no bus is
 // selected. While a proposal is heard (the edit guard, 4.5 C5) the
 // structural items are disabled with the guard's reason in their label,
 // since a native menu item has no tooltip on Windows or Linux; the renderer
@@ -37,6 +38,7 @@ import type { CapabilitySelector } from '../model/capabilities';
 import { loopClickGates, recordOptionGates } from '../model/loop-click';
 import { RECENT_COMMANDS, type RecentProject } from '../model/project';
 import { recordGates } from '../model/record';
+import { exportAvailable } from '../model/export-controller';
 import { studioSetupAvailable } from '../model/studio-setup';
 import { busesListed } from '../mixer/routing';
 import { markersEnabled } from '../timeline/markers';
@@ -75,6 +77,8 @@ export interface AppMenuOptions {
   readonly recent: readonly RecentProject[];
   // The shell's port exists (New, Open and the recent list need it).
   readonly shell: boolean;
+  // The start view shows: no project to rename, show or export (m5c-ui-export).
+  readonly startView?: boolean;
   readonly can: CapabilitySelector;
   readonly preset?: readonly Binding[];
   // A bus is selected (Remove Bus acts on it).
@@ -105,10 +109,12 @@ export function runMenuCommand(registry: CommandRegistry, command: CommandId): b
 }
 
 // The menu labels the File menu and the bus items had before the menus were completed.
-const MENU_LABELS: Readonly<Partial<Record<CommandId, 'menu.newProject' | 'menu.open' | 'menu.save' | 'menu.studioSetup' | 'menu.addBus' | 'menu.removeBus'>>> = {
+const MENU_LABELS: Readonly<Partial<Record<CommandId, 'menu.newProject' | 'menu.open' | 'menu.save' | 'menu.studioSetup' | 'menu.addBus' | 'menu.removeBus' | 'menu.renameProject' | 'menu.exportAudio'>>> = {
   'project.new': 'menu.newProject',
   'project.open': 'menu.open',
   'project.save': 'menu.save',
+  'project.rename': 'menu.renameProject',
+  'project.exportAudio': 'menu.exportAudio',
   'studio.setup': 'menu.studioSetup',
   'mixer.bus.add': 'menu.addBus',
   'mixer.bus.remove': 'menu.removeBus',
@@ -125,6 +131,7 @@ const TEXT_ACTIONS: Readonly<Partial<Record<CommandId, TextAction>>> = {
 
 // The items the edit guard disables while a proposal is heard.
 const STRUCTURAL: ReadonlySet<CommandId> = new Set<CommandId>([
+  'project.rename',
   'edit.cut',
   'edit.paste',
   'edit.pasteAtOrigin',
@@ -165,7 +172,7 @@ const MENU_TITLES: Readonly<Record<MenuId, 'menu.file' | 'menu.edit' | 'menu.pro
 // Menu groups: commands, with a separator between groups that have items.
 type Group = ReadonlyArray<readonly [CommandId, boolean]>;
 
-export function appMenuModel({ t, recent, shell, can, preset = CUBASE_PRESET, busSelected = false, guard = null, platform = 'other' }: AppMenuOptions): MenuModel {
+export function appMenuModel({ t, recent, shell, startView = false, can, preset = CUBASE_PRESET, busSelected = false, guard = null, platform = 'other' }: AppMenuOptions): MenuModel {
   const item = (command: CommandId, label?: string, enabled = true): MenuCommandItem => {
     const key = chordsOf(command, preset)[0];
     const name = label ?? (MENU_LABELS[command] ? t(MENU_LABELS[command]!) : commandName(t, command));
@@ -185,7 +192,9 @@ export function appMenuModel({ t, recent, shell, can, preset = CUBASE_PRESET, bu
     return out;
   };
 
-  // File: New, Open, Open Recent, Save; then Quit or Close.
+  // File: New, Open, Open Recent; Save, Rename, Show; Export; then Quit or
+  // Close. No Save As, Export DAWproject or Close Project until the app can do
+  // them (UI redesign 11.1).
   const file: MenuItemModel[] = [];
   if (shell && can.has('session.create')) file.push(item('project.new'));
   if (shell && can.has('session.open')) {
@@ -193,9 +202,14 @@ export function appMenuModel({ t, recent, shell, can, preset = CUBASE_PRESET, bu
     const entries = recent.slice(0, RECENT_COMMANDS.length).map((entry, i) => item(RECENT_COMMANDS[i]!, entry.path));
     file.push({ type: 'submenu', label: t('menu.openRecent'), items: entries });
   }
-  if (can.has('session.save')) {
+  const open: MenuItemModel[] = [];
+  if (can.has('session.save')) open.push(item('project.save'));
+  if (!startView && can.command('session.rename')) open.push(item('project.rename'));
+  if (!startView && shell) open.push(item('project.showInFolder', platform === 'mac' ? t('menu.showInFinder') : undefined));
+  for (const block of [open, !startView && shell && exportAvailable(can) ? [item('project.exportAudio')] : []]) {
+    if (block.length === 0) continue;
     if (file.length > 0) file.push({ type: 'separator' });
-    file.push(item('project.save'));
+    file.push(...block);
   }
   if (file.length > 0) file.push({ type: 'separator' });
   file.push(platform === 'mac' ? { type: 'role', role: 'close', label: t('menu.close') } : { type: 'role', role: 'quit', label: t('menu.quit') });

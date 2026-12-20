@@ -994,6 +994,7 @@ app unit `read-model` (the lane steps); app unit `capabilities`.
 |---|---|---|---|---|---|---|---|---|
 | m5c-ui-device-choice | | | Y (`device-groups`, `device-choice`, `studio-setup`, `audio-choice`, `record-store`, `engine-status`, `toasts`, `i18n-catalogs`) | Y (`studio-setup`, `i18n-fit`, `shell`: the preload surface) | - (the accepted mockup is the UX review's, not the fidelity gate's) | Y (30 retaken, 61 to 67 appended in a full run) | 3 | a real device is never opened: a Windows computer's list is answered by `support/device-route.ts`; the macOS microphone prompt is the gate `macos-microphone` |
 | m5c-ui-add-track (UI redesign 11.1, 5A) | | | Y (`ui-tokens`: the two new tokens and the shared rules; app unit `add-track-commands`: the first free input, the inputs of several tracks and their hint, one command list at the right index, the default and the numbered names, buses, the remembered choice, the duplicate; `track-menu`: the items, their keys and what is absent; `add-track-panel`, `track-menu-port`: the mockup's markup; `track-list-port`: the mono or stereo label; `layout`: the stored choice; `key-audit`, `key-preset`: F2 and Alt+F2; `i18n-catalogs`) | Y (`add-track.spec`, `arrange.spec`, `audition.spec`, `cubase-walkthrough.spec`, `i18n-fit.spec`) | - (the accepted mockup is the UX review's; a report against the old one) | Y (the panel, several stereo tracks, the menu and the header labels, appended) | 3 | move, colour: no engine command |
+| m5c-ui-export (Export Audio Mixdown, Rename Project, Show in File Manager) | | | Y (`export-model`: the name rule, the proposed and the next free name, the two ranges, `render.start`'s params; `export-job`: the job polled on an injected scheduler, its states, a failure and a refusal, no command sent; `export-dialog` and `rename-dialog`: the markup against the accepted mockup's, and the keys, an input method's composition among them; `export-shell`: the shell's path from a name; `app-menu`, `key-preset`, `project-controller`, `edit-guard`, `i18n-catalogs`); Node `spec-docs`: the specs' sections once each, the name rule, the preload bridge in the architecture spec, the dialog rules in UI redesign 11.2 | Y (`export.spec`, real engine, with a composition in the rename field; `i18n-fit`) | report | Y (`ux-tour`: the export dialog, a refused name, an existing file, done, rename) | 3 OS | A render reports no progress and cannot be cancelled (UI redesign 11.1); the native menu is not in a screenshot |
 
 Per acceptance item (`m5c-ui-device-choice`): 1 `device-groups` (the Windows,
 ASIO, macOS and fake lists), `studio-setup` "the classes are setupHTML()'s, in
@@ -1023,6 +1024,16 @@ Per acceptance item (`m5c-ui-add-track`): 1 `add-track-commands`, `add-track-pan
 e2e `add-track.spec` (three stereo tracks, one revision, one undo); 3 `track-menu`,
 `track-menu-port`, e2e `add-track.spec` (mouse, keyboard, reduced capabilities);
 4 `i18n-catalogs`, `ui-tokens`, e2e `i18n-fit.spec` (the panel and the menu), `ux-tour.spec`.
+
+Per acceptance item (`m5c-ui-export`): 1 `export-model`, `export-job`,
+`export-dialog`, e2e `export.spec` (the WAV's frames for both ranges, the
+file shown); 2 `export-model`, `export-dialog`, `export-shell`, e2e
+`export.spec` (an existing file, a refused name, a missing media file, the
+revision and the document hash unchanged); 3 `app-menu`, `key-preset`,
+`rename-dialog`, e2e `export.spec` (rename and undo, the project shown) and
+`project.spec` (the menus per locale); 4 `i18n-catalogs`, `ui-tokens`,
+`mockup-fidelity`, e2e `i18n-fit`, `ux-tour`, and the side-by-side
+screenshots by eye.
 
 ### M6b, M6c, M7 (not started), with the counts of M5b and M6a
 

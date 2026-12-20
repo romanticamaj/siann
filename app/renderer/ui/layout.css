@@ -14,3 +14,42 @@
 .center{display:grid;grid-template-rows:minmax(0,1fr) var(--lower-zone-h);grid-template-columns:minmax(0,1fr);min-width:0;min-height:0;overflow:hidden}
 .plans{background:var(--bg-1);border-left:var(--hairline) solid var(--divider);display:flex;flex-direction:column;min-height:0}
 .statusbar{grid-column:1/-1;background:var(--bg-status);border-top:var(--hairline) solid var(--divider);display:flex;align-items:center;gap:var(--space-3h);padding:0 var(--space-2h);font-size:var(--fs-small);color:var(--tx-3)}
+
+/* Dialogs: the accepted design's (docs/superpowers/specs/2026-12-20-siann-ux-review,
+   arrange/mockup.html, menu-export and dialogs; m5c-ui-export; UI redesign 11.2).
+   Its buttons, fields and rows are scoped here, since .btn is the Plans tab's. */
+.dlg{width:calc(var(--space)*115);background:var(--bg-2);border:var(--hairline) solid var(--line-2);border-radius:var(--radius-l);box-shadow:var(--menu-shadow);overflow:hidden;font-size:var(--fs-body)}
+.dlg.ask{width:calc(var(--space)*100)}
+.dlg h3{margin:0;padding:var(--space-3) var(--space-4);font-size:var(--fs-session);border-bottom:var(--hairline) solid var(--divider);overflow-wrap:anywhere}
+.dlg .bd{padding:var(--space-4)}
+.dlg .ft{display:flex;justify-content:flex-end;gap:var(--space-2);padding:var(--space-3) var(--space-4);border-top:var(--hairline) solid var(--divider);background:var(--bg-1);align-items:center}
+.dlg p{margin:0 0 var(--space-2);color:var(--tx-2);line-height:1.6}
+.dlg .hint{color:var(--tx-hint);font-size:var(--fs-small)}
+.dlg .hint[role=alert]{color:var(--err-2)}
+.dlg .frow{display:grid;grid-template-columns:minmax(calc(var(--space)*21),max-content) 1fr;align-items:center;gap:var(--space-2);margin:0 0 var(--space-2);color:var(--tx-2)}
+.dlg .frow>span{white-space:nowrap}
+.dlg .frow>div:has(>.input){display:flex;gap:var(--space-1h);align-items:center}
+.dlg .frow:has(>.radio){align-items:start}
+.dlg .frow:has(>.radio)>span{padding-top:var(--space-half)}
+.dlg .ro{display:flex;flex-wrap:wrap;white-space:nowrap;column-gap:var(--space-2);align-items:center;color:var(--tx-1)}
+.dlg .frow>.hint{overflow-wrap:anywhere}
+.dlg .frow>.hint b{color:var(--tx-1)}
+.dlg .input{height:calc(var(--space)*6.5);border-radius:var(--radius-m);background:var(--bg-slot);border:var(--hairline) solid var(--line-2);color:var(--tx-1);padding:0 var(--space-2);font-size:var(--fs-body);width:100%}
+.dlg .input:focus{outline:none;border-color:var(--lit-line)}
+.dlg .input.bad{border-color:var(--err)}
+.dlg .radio{display:flex;flex-direction:column;gap:var(--space-1h)}
+.dlg .radio label{display:flex;flex-wrap:wrap;white-space:nowrap;column-gap:var(--space-2);align-items:center;color:var(--tx-1)}
+.dlg .radio small{color:var(--tx-hint);margin-left:auto;font-family:var(--font-num);font-size:var(--fs-small)}
+.dlg .btn{display:inline-flex;height:calc(var(--space)*6.5);padding:0 var(--space-3);border-radius:var(--radius-m);font-weight:500}
+.dlg .btn:hover{background:var(--bg-5)}
+.dlg .btn.primary{background:linear-gradient(var(--lit-0),var(--lit-1));border-color:var(--lit-line);color:var(--bg-well);font-weight:600;box-shadow:none}
+.dlg .btn.quiet{background:transparent;border-color:transparent;color:var(--tx-2)}
+.dlg .btn.quiet:hover{background:var(--bg-3);color:var(--tx-1)}
+.dlg .btn.danger{background:var(--err-a140);border-color:var(--err);color:var(--err-2)}
+.dlg .btn[disabled]{opacity:.45;cursor:default}
+.dlg.ask .btn.quiet{margin-right:auto}
+.dlg.ask .ft{flex-wrap:wrap}
+.dlg.ask .btn.primary{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.dlg .prog{height:var(--space-1h);border-radius:var(--radius-s);background:var(--bg-slot);border:var(--hairline) solid var(--divider);overflow:hidden;flex:1;visibility:hidden}
+.dlg .prog.on{visibility:visible}
+.dlg .prog i{display:block;height:100%;width:0;background:var(--play)}

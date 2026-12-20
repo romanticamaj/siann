@@ -190,6 +190,11 @@ export const COMMAND_IDS = [
   'edit.deleteTime',
   'edit.insertSilence',
   'edit.crop',
+  // Export Audio Mixdown, Rename Project and Show in File Manager
+  // (m5c-ui-export; spec 11.1): no key, reached from the File menu.
+  'project.exportAudio',
+  'project.rename',
+  'project.showInFolder',
 ] as const;
 export type CommandId = (typeof COMMAND_IDS)[number];
 

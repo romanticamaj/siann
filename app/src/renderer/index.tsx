@@ -97,6 +97,9 @@ import { createFrameRecorder, installFrameMarks, readyLineAt, type FrameTestHook
 import type { TimelineTestHooks } from './timeline/TimelineCanvas';
 import type { MediaBridge } from './model/media-bridge';
 import { GUARD_REASON, structuralBlocked } from './model/edit-guard';
+import { Exporter } from './model/export-job';
+import { ExportController } from './model/export-controller';
+import { RenameController } from './model/rename';
 import { MediaImporter, type ImportResult } from './model/media-import';
 import type { MediaHost } from './media/MediaTab';
 
@@ -118,6 +121,10 @@ declare global {
       };
       // Importing audio (m5b-ui-media): the shell's file dialog and a dropped file's path.
       media?: MediaBridge;
+      // Exports (m5c-ui-export): whether a render's file exists (null: the shell
+      // cannot tell), and the project or a render in the file manager; names only.
+      exports?: { exists(name: string): Promise<boolean | null> };
+      shell?: { show(target: { kind: 'project' } | { kind: 'render'; name: string }): Promise<boolean> };
       // The power-save blocker while recording (m5b-ui-recording).
       power?: { recording(on: boolean): void };
       // The kept audio device (m5c-ui-device-choice).
@@ -390,6 +397,7 @@ const layout = createLayoutStore({ storage: localStorageOrNull() });
 
 // Projects (m5b-ui-project).
 const projectBridge = bridge?.project;
+const showBridge = bridge?.shell;
 const EMPTY_PROJECTS: ShellProjectState = { current: null, startView: false, recent: [] };
 const shellPort: ShellPort | null = projectBridge
   ? {
@@ -398,11 +406,29 @@ const shellPort: ShellPort | null = projectBridge
       chooseOpen: () => projectBridge.chooseOpen(),
       opened: (path) => projectBridge.opened(path),
       onChange: (listener) => projectBridge.onChange(listener),
+      ...(showBridge ? { showProject: () => showBridge.show({ kind: 'project' }) } : {}),
     }
   : null;
 const saved = new SavedMark(client);
 const project = new ProjectController({ client, shell: shellPort, locale: () => locales.getSnapshot(), toasts, saved });
 void project.start();
+// Export Audio Mixdown and Rename Project (m5c-ui-export). The export needs the shell to look at the project's folder.
+const exportsBridge = bridge?.exports;
+const exporting =
+  exportsBridge && showBridge
+    ? new ExportController({
+        exporter: new Exporter({ client, schedule }),
+        shell: { exists: (name) => exportsBridge.exists(name), show: (target) => showBridge.show(target) },
+        snapshot: () => client.model.getSnapshot(),
+        projectOpen: () => project.projectOpen(),
+      })
+    : null;
+const renaming = new RenameController({
+  execute: (commands, expectedRevision) => client.execute(commands, expectedRevision),
+  snapshot: () => client.model.getSnapshot(),
+  blocked: () => structuralBlocked(plans.getSnapshot().heard),
+  projectOpen: () => project.projectOpen(),
+});
 
 // The selected bus (m5b-ui-sends-buses): the strips set it, the menu's Remove Bus follows it.
 const busSelection = new BusSelection();
@@ -415,6 +441,7 @@ if (menuBridge) {
       t: translator(locales.getSnapshot()),
       recent: project.getSnapshot().recent,
       shell: shellPort !== null,
+      startView: shellPort !== null && !project.projectOpen(),
       can: capabilitySelector(client.getState().capabilities),
       busSelected: busSelection.getSnapshot() !== null,
       // The edit guard (4.5 C5): Add Bus and Remove Bus are disabled with its reason while a proposal is heard.
@@ -558,6 +585,8 @@ const app = (
     onEditorHooks={onEditorHooks}
     project={project}
     saved={saved}
+    exporting={exporting}
+    renaming={renaming}
     studioSetup={studioSetup}
     inserts={inserts}
     media={media}

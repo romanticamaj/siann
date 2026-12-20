@@ -52,6 +52,8 @@ export interface ShellPort {
   chooseOpen(): Promise<string | null>;
   // The engine created or opened `path`.
   opened(path: string): void;
+  // Shows the open bundle in the file manager (m5c-ui-export); false when it is not there.
+  showProject?(): Promise<boolean>;
   onChange(listener: (state: ShellProjectState) => void): void;
 }
 
@@ -170,6 +172,18 @@ export class ProjectController {
     }
   }
 
+  // Show in File Manager (m5c-ui-export): a folder that is gone is a toast with its path.
+  async showInFolder(): Promise<void> {
+    const path = this.#view.current;
+    const shown = await this.#options.shell?.showProject?.().catch(() => false);
+    if (!shown) this.#options.toasts?.push(translator(this.#options.locale())('project.notFound', { path: path ?? '' }));
+  }
+
+  // A project is open: not the start view over the scratch bundle.
+  projectOpen(): boolean {
+    return !this.#view.startView;
+  }
+
   // The key commands and menu items: Save always (with session.save); New,
   // Open and the recent entries only with a shell port, each declining when
   // the engine does not list its method.
@@ -191,6 +205,11 @@ export class ProjectController {
         commands.register('window', 'project.open', () => {
           if (!can().has('session.open') || this.#view.busy) return false;
           void this.open();
+          return true;
+        }),
+        commands.register('window', 'project.showInFolder', () => {
+          if (!this.#options.shell?.showProject || this.#view.startView || this.#view.current === null) return false;
+          void this.showInFolder();
           return true;
         }),
         ...RECENT_COMMANDS.map((id, i) =>

@@ -2,9 +2,10 @@
 // engine's {port, token} and change notifications, the shell's project
 // record and folder dialogs, and the application menu's two directions
 // (m5b-ui-project), the audio file dialog and a dropped file's path
-// (m5b-ui-media), a recording's start and end for the power-save
-// blocker (m5b-ui-recording), and the kept audio device
-// (m5c-ui-device-choice), nothing else. The MCP token never leaves the
+// (m5b-ui-media), a recording's start and end for the power-save blocker
+// (m5b-ui-recording), the kept audio device (m5c-ui-device-choice), and
+// whether a render exists and showing it or the project in the file manager
+// (m5c-ui-export; a name goes out, never a path), nothing else. The MCP token never leaves the
 // main process.
 
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
@@ -112,6 +113,16 @@ contextBridge.exposeInMainWorld('siann', {
         return '';
       }
     },
+  },
+  // Exports (m5c-ui-export): the shell makes the path from the render's name.
+  exports: {
+    exists: async (name: string): Promise<boolean | null> => {
+      const exists: unknown = await ipcRenderer.invoke('siann:export:exists', name);
+      return typeof exists === 'boolean' ? exists : null;
+    },
+  },
+  shell: {
+    show: async (target: { kind: 'project' } | { kind: 'render'; name: string }): Promise<boolean> => (await ipcRenderer.invoke('siann:shell:show', target)) === true,
   },
   // The power-save blocker while recording (m5b-ui-recording): the renderer
   // says when a recording starts and ends.

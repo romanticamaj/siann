@@ -22,7 +22,7 @@
 /* The app's overlays, which the mockup does not draw, keep the plain text
    styles of the page before the port: every zone takes base.css's body text,
    as the mockup does. */
-.toasts, .about-panel, .confirm-dialog, .studio-setup, .start-view, .time-format-menu, .grid-type-menu, .event-display-menu, .click-level, .record-options, .pending-takes, .key-commands, .track-menu, .add-track-pop {
+.toasts, .about-panel, .confirm-dialog, .studio-setup, .start-view, .time-format-menu, .grid-type-menu, .event-display-menu, .click-level, .record-options, .pending-takes, .key-commands, .track-menu, .add-track-pop, dialog.dlg {
   line-height: var(--line-height);
   letter-spacing: normal;
   font-variant-numeric: tabular-nums;
@@ -997,6 +997,30 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .setup-f .big.warn { color: var(--warn-2); }
 .setup-f .done { margin-left: auto; align-self: center; min-height: calc(var(--space) * 7); padding: 0 calc(var(--space) * 4.5); }
 .setup-confirm { display: contents; }
+
+/* The accepted design's dialogs (m5c-ui-export): the shared rules draw the
+   panel; what is here is the window's, the browser's dialog rules undone, the
+   scrim, the small window, the focus rings, and the bar of a job that reports
+   no progress (the mockup draws only a known one), which stands still under
+   prefers-reduced-motion. */
+dialog.dlg {
+  max-width: calc(100vw - var(--dialog-margin));
+  max-height: calc(100vh - var(--dialog-margin));
+  padding: 0;
+  color: var(--tx-1);
+  white-space: normal;
+}
+dialog.dlg:focus { outline: none; }
+.dlg::backdrop { background: var(--scrim); }
+.dlg .btn:focus-visible, .dlg .radio input:focus-visible { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
+.dlg .prog.wait i { width: 30%; animation: dlg-wait 1.2s linear infinite; }
+@keyframes dlg-wait {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(334%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dlg .prog.wait i { animation: none; width: 100%; opacity: var(--offline-opacity); }
+}
 
 /* The Key Commands list (m5b-ui-keymap; UI redesign 3.6): the About panel's
    dialog chrome (above) as a column: the title, the search field, the list

@@ -153,6 +153,17 @@ test('Studio Setup has its strings in the three catalogs, in the mockup\'s words
   }
 });
 
+// m5c-ui-export: the mockup's own words (UX review, arrange, menu-export).
+test('the export dialog and the File items have the accepted Chinese wording', () => {
+  const said = { 'export.title': '匯出音訊混音', 'export.name': '檔名', 'export.range': '範圍', 'export.whole': '整個專案', 'export.locators': '左右定位點之間', 'export.format': '格式', 'export.formatFixed': '此版本固定', 'export.saveTo': '儲存到', 'export.go': '匯出', 'export.show': '在檔案總管中顯示', 'menu.renameProject': '重新命名專案…' } as const;
+  for (const [key, words] of Object.entries(said)) assert.equal(zhHant[key as keyof typeof said], words, key);
+  // The glossary (UI redesign 6.5): a locator is 定位點 in zh-Hant and 定位器 in zh-Hans.
+  for (const key of ['export.locators', 'export.noLocators'] as const) {
+    assert.match(String(zhHant[key]), /左右定位點/, `zh-Hant ${key}`);
+    assert.match(String(zhHans[key]), /左右定位器/, `zh-Hans ${key}`);
+  }
+});
+
 test('no catalog value is empty', () => {
   for (const [name, catalog] of [['en', en] as const, ...CHINESE]) {
     for (const key of KEYS) assert.notEqual(rendered(catalog, key).trim(), '', `${name} ${key}`);
