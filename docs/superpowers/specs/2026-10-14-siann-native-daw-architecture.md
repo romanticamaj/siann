@@ -3607,7 +3607,8 @@ The interfaces below are defined in `siann-host-api`.
 <<interface>> AudioDevice   open(config) / close / setCallback; reports
                             input/output latency, sample rate, buffer size
 <<interface>> MidiDevices   list the inputs {id, name}; create one by id
-<<interface>> MidiDevice    open / close; timestamped input; lost; output
+<<interface>> MidiDevice    open / close; timestamped input; lost (input only:
+                            MIDI output to a device is later, not M6b)
 <<interface>> PluginHost    scan, instantiate (async), capabilities, process,
                             params + metadata, state get/set (blob), latency,
                             tail, bus layout negotiation, bypass, editor
