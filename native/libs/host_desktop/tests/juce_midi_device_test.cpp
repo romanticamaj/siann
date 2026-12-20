@@ -1,6 +1,7 @@
-// JuceMidiDevices (m6b-midi-input; spec, "siann-host"): the list, the refusal of an
-// unknown id, the time stamp and the lost device, on a MIDI system of the test's own.
-// No real device: that is M6b's midi-hardware gate.
+// JuceMidiDevices (m6b-midi-input; spec, "siann-host"): the list and the refusal of an
+// unknown id on this machine's own MIDI system, with or without devices; the time stamp
+// and the lost device on a MIDI system of the test's own. No real device is opened:
+// that is M6b's midi-hardware gate.
 
 #include <catch2/catch_test_macros.hpp>
 
