@@ -15,9 +15,12 @@ if(SIANN_BUILD_TESTS)
   add_executable(siann_graph_tests
     tests/automation_test.cpp
     tests/graph_test.cpp
+    tests/midi_source_test.cpp
     tests/plugin_node_test.cpp
   )
-  target_link_libraries(siann_graph_tests PRIVATE siann::graph siann_rt_alloc_guard Catch2::Catch2WithMain)
+  # siann-hash reads the shared JSON fixture (tests only).
+  target_link_libraries(siann_graph_tests PRIVATE siann::graph siann::hash siann_rt_alloc_guard Catch2::Catch2WithMain)
+  target_compile_definitions(siann_graph_tests PRIVATE SIANN_FIXTURES_DIR="${SIANN_FIXTURES_DIR}")
   siann_apply_compile_options(siann_graph_tests)
   catch_discover_tests(siann_graph_tests)
 

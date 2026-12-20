@@ -1001,20 +1001,65 @@ TEST_CASE("Lanes change no sample of the offline render and overlapping clips st
     CHECK(renderOffline(f.doc(), f.library()).samples == sum);
 }
 
-// m6b-midi-model: nothing plays a MIDI clip yet (m6b-midi-graph does): an
-// instrument track with clips renders silence and does not move the end.
-TEST_CASE("An instrument track with MIDI clips renders silence and leaves the end alone", "[engine][midi]") {
+// m6b-midi-graph: without an instrument a MIDI clip is silent, and it moves the end as
+// an audio clip does, muted or not.
+TEST_CASE("An instrument track without an instrument renders silence up to the end of its clips", "[engine][midi]") {
     Fixture f;
     f.exec(kPlaceA);
-    const AudioBuffer before = renderOffline(f.doc(), f.library());
+    const RenderOptions range{0, 4'800, 512};
+    const AudioBuffer before = renderOffline(f.doc(), f.library(), range);
     f.exec(R"({"op":"track.add","trackId":"trk_i","name":"I","channels":2,"kind":"instrument"})");
     f.exec(R"({"op":"midi_clip.place","clipId":"mcl_1","trackId":"trk_i","position":{"domain":"music","value":"960"},
-               "length":"96000","events":[["0",144,60,127],["96000",128,60,0]]})");
-    CHECK(documentEnd(f.doc()) == 1'100);
-    CHECK(renderOffline(f.doc(), f.library()).samples == before.samples);
+               "length":"1920","events":[["0",144,60,127],["1920",128,60,0]]})");
+    CHECK(documentEnd(f.doc()) == 36'000);  // beat 1.5 at 120 BPM
+    CHECK(renderOffline(f.doc(), f.library(), range).samples == before.samples);
+    f.exec(R"({"op":"midi_clip.set_mute","clipId":"mcl_1","muted":true})");
+    CHECK(documentEnd(f.doc()) == 36'000);
     f.exec(R"({"op":"clip.remove","clipId":"clp_a"})");
-    CHECK(documentEnd(f.doc()) == 0);
-    const AudioBuffer alone = renderOffline(f.doc(), f.library(), RenderOptions{0, 4'800, 512});
-    CHECK(alone.samples.size() == 9'600);
+    const AudioBuffer alone = renderOffline(f.doc(), f.library());
+    CHECK(alone.samples.size() == 72'000);
     CHECK(nonZero(alone) == 0);
+}
+
+TEST_CASE("flattenMidi gives a track's events at the reference's samples", "[engine][midi]") {
+    // fixtures/midi/playback.json: tempo steps, a repeated note, notes cut by a clip's
+    // end, a muted clip (m6b-midi-graph).
+    const siann::json::Value file =
+        siann::json::parse(siann::io::readFile(fs::path(SIANN_FIXTURES_DIR) / "midi" / "playback.json"));
+    const auto whole = [](const siann::json::Value& value) { return static_cast<std::int64_t>(value.asNumber()); };
+    const auto byte = [](const siann::json::Value& value) { return static_cast<std::uint8_t>(value.asNumber()); };
+    Document doc = Document::create("Keys", whole(*file.find("sampleRate")));
+    siann::model::Root root = doc.root();
+    root.tempo.clear();
+    for (const siann::json::Value& point : file.find("tempoPoints")->asArray()) {
+        root.tempo.push_back(siann::time::TempoPoint{siann::time::MusicTime{std::stoll(point.find("ticks")->asString())},
+                                                     static_cast<std::int32_t>(whole(*point.find("milliBpm")))});
+    }
+    doc = doc.withRoot(root);
+    for (const siann::json::Value& clip : file.find("clips")->asArray()) {
+        siann::model::MidiClip entity;
+        entity.id = clip.find("id")->asString();
+        entity.trackId = "trk_k";
+        entity.position.ticks = whole(*clip.find("position"));
+        entity.length = whole(*clip.find("length"));
+        entity.muted = clip.find("muted")->asBool();
+        for (const siann::json::Value& row : clip.find("events")->asArray()) {
+            const siann::json::Array& e = row.asArray();
+            entity.events.push_back(siann::model::MidiEvent{whole(e[0]), byte(e[1]), byte(e[2]), byte(e[3])});
+        }
+        doc = doc.withMidiClip(std::move(entity));
+    }
+    std::vector<siann::graph::FlatMidiEvent> expected;
+    for (const siann::json::Value& row : file.find("events")->asArray()) {
+        const siann::json::Array& e = row.asArray();
+        expected.push_back({whole(e[0]), byte(e[1]), byte(e[2]), byte(e[3])});
+    }
+    siann::model::Track track;
+    track.id = "trk_k";
+    track.kind = siann::model::TrackKind::instrument;
+    CHECK(siann::engine::flattenMidi(doc, track) == expected);
+    track.id = "trk_other";
+    CHECK(siann::engine::flattenMidi(doc, track).empty());
+    // The end of the last clip, clp_late: its length stands after its last event.
+    CHECK(documentEnd(doc) == siann::time::TempoMap(root.tempo).toAudio(siann::time::MusicTime{3'960}, root.sampleRate).samples);
 }

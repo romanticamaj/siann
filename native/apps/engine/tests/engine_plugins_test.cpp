@@ -274,6 +274,43 @@ TEST_CASE("a plugin that holds its block is an xrun of the driver and of its own
     CHECK(at(*rig.plugin(status, fast), "xruns").asString() == "0");
 }
 
+// m6b-midi-graph: the whole way from midi_clip.place to the plugin, and the events a
+// full block lost in engine.status.
+TEST_CASE("an instrument plugin plays the MIDI clips of its track", "[engine][plugin][midi]") {
+    ManualRig rig;
+    const ScopedEnvironment layout("SIANN_TEST_PLUGIN_LAYOUT", "instrument");
+    json::Array flood;
+    for (int i = 0; i < 2'100; ++i) {
+        flood.push_back(Value(json::Array{Value("40"), Value(176), Value(1), Value(i % 128)}));
+    }
+    rig.ok("command.execute",
+           Value(Object{{"commands",
+                         Value(json::Array{json::parse(R"({"op":"track.add","trackId":"trk_keys","name":"Keys",
+                                                           "channels":2,"kind":"instrument"})"),
+                                           json::parse(R"({"op":"midi_clip.place","clipId":"mcl_1","trackId":"trk_keys",
+                                                           "position":{"domain":"music","value":"0"},"length":"19200",
+                                                           "events":[["20",144,60,100],["19200",128,60,0]]})"),
+                                           Value(Object{{"op", Value("midi_clip.place")},
+                                                        {"clipId", Value("mcl_2")},
+                                                        {"trackId", Value("trk_keys")},
+                                                        {"position", json::parse(R"({"domain":"music","value":"0"})")},
+                                                        {"length", Value("19200")},
+                                                        {"events", Value(std::move(flood))}})})}}));
+    const Value loaded = rig.ok("plugin.instantiate", instantiateParams("trk_keys", "clap", SIANN_TEST_PLUGIN_CLAP));
+    REQUIRE(at(loaded, "state").asString() == "done");
+    CHECK(at(at(at(loaded, "result"), "capabilities"), "midiInput").asBool());
+    const std::string slotId = at(at(loaded, "result"), "slotId").asString();
+    rig.pump(8);
+    CHECK(at(rig.ok("engine.status"), "midiEventsDropped").asString() == "0");
+    rig.host->play();
+    rig.pump(8);
+    host::PluginInstance* instance = rig.host->playback().plugins().instance(slotId);
+    REQUIRE(instance != nullptr);
+    CHECK(instance->control().getParameter(parameterIndex(*instance, "heldNotes")) * 2'048.0 == Approx(1.0));
+    // 2100 controllers on one sample (tick 40), a block after the note-on.
+    CHECK(at(rig.ok("engine.status"), "midiEventsDropped").asString() == "52");
+}
+
 #if !defined(SIANN_ENGINE_WITH_JUCE)
 TEST_CASE("a core build has no VST3 or AU host", "[engine][plugin]") {
     ManualRig rig;

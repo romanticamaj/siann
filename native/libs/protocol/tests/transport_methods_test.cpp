@@ -244,12 +244,14 @@ TEST_CASE("engine.status carries the device and the driver's timing, counts as d
         port.reported.unmeasuredCallbacks = 3;
         port.reported.underruns = 18'446'744'073'709'551'615U;
         port.reported.srcUnderruns = 5;
+        port.reported.midiEventsDropped = 9'007'199'254'740'993U;
 
         const Value status = f.ok(c, "engine.status");
         CHECK(keysOf(status) == std::set<std::string>{"device", "playing", "cycle", "click", "recording", "armed",
                                                       "punch", "preroll", "countIn", "xruns",
                                                       "maxCallbackMicros", "unmeasuredCallbacks", "underruns",
-                                                      "srcUnderruns", "monitorRoundTripFrames", "load", "agents"});
+                                                      "srcUnderruns", "midiEventsDropped", "monitorRoundTripFrames",
+                                                      "load", "agents"});
         CHECK(at(status, "agents").asArray().empty());  // m5b-engine-plan-metadata: no MCP session yet
         CHECK(at(status, "monitorRoundTripFrames").isNull());  // m5b-engine-monitoring: no input open
         const Value& device = at(status, "device");
@@ -266,6 +268,7 @@ TEST_CASE("engine.status carries the device and the driver's timing, counts as d
         CHECK(at(status, "unmeasuredCallbacks").asString() == "3");
         CHECK(at(status, "underruns").asString() == "18446744073709551615");
         CHECK(at(status, "srcUnderruns").asString() == "5");
+        CHECK(at(status, "midiEventsDropped").asString() == "9007199254740993");  // m6b-midi-graph
     }
     SECTION("without a device") {
         port.reported.deviceError = protocol::DeviceProblem{"no_device", "no output device"};

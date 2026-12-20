@@ -63,6 +63,7 @@ public:
     host::PluginCapabilities capabilities() const override {
         host::PluginCapabilities out;
         out.sampleAccurateParameters = sampleAccurate;
+        out.midiInput = midiInput;
         return out;
     }
     int latencyFrames() const override { return latency_.load(); }
@@ -108,6 +109,8 @@ public:
     std::array<host::BlockEvent, 4096> received{};
     // What capabilities() reports (m6a-precision): CLAP's true, JUCE's false.
     bool sampleAccurate = false;
+    // Before a node is built around the instance (m6b-midi-graph).
+    bool midiInput = false;
     std::size_t receivedCount = 0;
     std::atomic<std::int64_t> processNanos{0};
     float gain = 1.0f;

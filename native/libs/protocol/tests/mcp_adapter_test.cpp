@@ -407,6 +407,14 @@ TEST_CASE("describe_capabilities carries features.automation.precision", "[proto
     CHECK(canonical(at(at(at(capabilities, "features"), "automation"), "precision")) == R"({"builtin":"sample"})");
 }
 
+// m6b-midi-graph: agents see that instrument tracks sound.
+TEST_CASE("describe_capabilities carries features.midiPlayback", "[protocol][mcp][midi]") {
+    Fixture f;
+    Mcp mcp(f);
+    mcp.initialize();
+    CHECK(at(at(mcp.ok("describe_capabilities"), "features"), "midiPlayback").asBool());
+}
+
 TEST_CASE("a trusted tool under the default propose scope is scope_denied and runs nothing", "[protocol][mcp]") {
     Fixture f;
     Mcp mcp(f);

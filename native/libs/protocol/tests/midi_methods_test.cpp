@@ -1,7 +1,7 @@
 // Instrument tracks and MIDI clips through the protocol (m6b-midi-model): the
 // MIDI commands through command.execute, their session.changed seen by a second
 // connection, session.sync and session.fetch, plan.preview, command.list and
-// engine.capabilities (features.midiClips; no new method).
+// engine.capabilities (features.midiClips, midiPlayback; no new method).
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -192,11 +192,12 @@ TEST_CASE("session.sync lists MIDI clips after the lanes; session.fetch returns 
     CHECK(at(empty, "chunk").find("midiClips") == nullptr);
 }
 
-TEST_CASE("engine.capabilities lists the MIDI commands and features.midiClips; no MIDI method", "[protocol][midi]") {
+TEST_CASE("engine.capabilities lists the MIDI commands and features.midiClips and midiPlayback; no MIDI method", "[protocol][midi]") {
     Fixture f;
     const ConnectionId c = f.authed();
     const Value capabilities = f.ok(c, "engine.capabilities");
     CHECK(at(at(capabilities, "features"), "midiClips").asBool());
+    CHECK(at(at(capabilities, "features"), "midiPlayback").asBool());  // m6b-midi-graph
     CHECK(listsAll(at(capabilities, "commands")));
     for (const Value& method : at(capabilities, "methods").asArray()) {
         CHECK(method.asString().find("midi") == std::string::npos);
