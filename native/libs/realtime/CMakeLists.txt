@@ -4,6 +4,7 @@ add_library(siann_realtime
   src/disk_stream.cpp
   src/recorder.cpp
   src/capture_bank.cpp
+  src/midi_inbox.cpp
   src/transport.cpp
   src/stream_resampler.cpp
   src/click.cpp
