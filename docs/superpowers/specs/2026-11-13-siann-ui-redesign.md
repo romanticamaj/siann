@@ -1662,6 +1662,8 @@ Adding a track (`m5c-ui-add-track`), where 5A left a point open:
 - The menu leaves out move up and down and colour (the engine has neither) and "split by channel", which is not planned. `Ctrl+D` stays the clip duplicate, so Duplicate Track has no key although the mockup draws one.
 - `F2` and `Alt+F2` rename the selected track. Cubase's `F2` is the transport panel or the event's name; clip names wait for E-4, which decides then what `F2` does with a clip selected.
 - Duplicate Track copies the mix settings, the input, the output, the sends, the notes and the clips. It copies no plugin and no automation; when the track has either, a message says so.
+- Styles: the rules the report lists (`.menu`, `.mi`, `.pop`, `.segc`) are shared, in `app/renderer/ui/base.css`; `.menu .mi kbd` there also carries the font and padding of the mockup's base `kbd` rule, which the app does not link. The other classes of the panel (`.frow`, `.hint`, `.input`, the buttons, and its look for `.pick`) are not listed, so `shell.css` styles them under `.add-track-pop` only. Every module of M5c does the same with a class no report lists: its rule goes in `shell.css` under the module's own root class, never alone.
+- The mockup's `.btn.quiet` and `.btn.primary` are `.pop-btn` and `.pop-btn.lit-btn` in the panel, because the app's `.btn.primary` is the assistant's violet button.
 
 ### 11.2 Rules for building it
 
