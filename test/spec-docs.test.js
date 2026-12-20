@@ -59,3 +59,34 @@ test('UI redesign 11.2 names every class the shared dialog rules style', () => {
   const text = section(read(SPECS, REDESIGN), '### 11.2 ');
   assert.deepEqual([...classes].filter((name) => !text.includes(`\`${name}\``)), []);
 });
+
+// The declarations of a stylesheet by selector, with the `.dlg` scope removed
+// so that the shared rules and the mockup's unscoped ones can be compared.
+function declarations(css) {
+  const bySelector = new Map();
+  for (const [, selectors, body] of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    for (const raw of selectors.split(',')) {
+      const selector = raw.trim().replace(/^\.dlg /, '');
+      const properties = bySelector.get(selector) ?? new Set();
+      for (const declaration of body.split(';')) if (declaration.includes(':')) properties.add(declaration.split(':')[0].trim());
+      bySelector.set(selector, properties);
+    }
+  }
+  return bySelector;
+}
+
+test('UI redesign 11.2 names every property the dialog rules add to the mockup\'s or drop from them', () => {
+  const rules = read(ROOT, 'app', 'renderer', 'ui', 'layout.css').split('\n').filter((line) => line.startsWith('.dlg')).join('\n');
+  const html = read(SPECS, '2026-12-20-siann-ux-review', 'arrange', 'mockup.html');
+  const ours = declarations(rules);
+  const theirs = declarations(html.match(/<style>([\s\S]*?)<\/style>/)[1]);
+  const differing = new Set();
+  for (const [selector, properties] of ours) {
+    const drawn = theirs.get(selector) ?? new Set();
+    for (const property of properties) if (!drawn.has(property)) differing.add(property);
+    for (const property of drawn) if (!properties.has(property)) differing.add(property);
+  }
+  assert.ok(differing.has('text-overflow') && differing.has('transition'), [...differing].join(' '));
+  const text = section(read(SPECS, REDESIGN), '### 11.2 ');
+  assert.deepEqual([...differing].filter((property) => !text.includes(`\`${property}`)), []);
+});
