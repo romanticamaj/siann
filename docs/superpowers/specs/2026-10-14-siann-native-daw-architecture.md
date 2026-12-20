@@ -4633,6 +4633,52 @@ m6b-clip-lane; the wire details are in `docs/schemas/protocol-engine-v0.md`):
     otherwise. A `lane` that is not an integer from 0 to 255 answers
     `invalid_params` with the step index, an unknown clip `not_found`.
 
+Protocol v0, device details and list changes (decided with m5c-engine-device-info;
+UI redesign 11.3, E1, E2 and E8 of the UX review's audio setup report; item 38 is
+M6b's take lanes):
+
+39. Every `engine.devices` entry (item 22) gains six fields. A client that does not
+    know them ignores them; nothing item 22 says changes.
+    - `isDefaultInput` (bool): the entry is its type's default input, as JUCE
+      reports it; false for `fake`. `isDefault` still means the default output, so it
+      stays false on an input-only entry and `current` is chosen as before.
+    - `sampleRates` and `bufferSizes` (integers), `outputChannelNames` (strings) and
+      `hasControlPanel` (bool): on the entry of the device the engine has open and
+      running; null on every other entry, and on all of them while no device runs.
+    - `inputChannelNames` (strings): on the entry of the open input (`inputId`, which
+      may be the same entry); null elsewhere, and everywhere while no input is open.
+
+    The name lists hold every channel the device has, in device order, so they may
+    be longer than `inputChannels` and `outputChannels`, which count the channels
+    opened. A running device that does not say (a host without the information)
+    leaves the five null. All five are read once, on the main thread, from the one
+    device instance `open` made: the listing creates no driver instance for them
+    (ASIO allows one), and the audio callback is not involved.
+
+    The event `engine.devices_changed` has no payload beyond the envelope and goes to
+    every subscribed connection: the client calls `engine.devices` again, as it does
+    after a gap in `seq`. The engine host watches the list through one set of JUCE
+    device types it keeps for that (a type is an enumerator, not a driver instance),
+    whose listeners run on the main thread's message loop. Notifications are collected
+    until 250 ms pass without another, at most 1 s after the first, and are then one
+    event, published by the command thread's pump. The engine never polls the list. An
+    event says that something about the devices changed, not that the listing differs.
+    On macOS JUCE reports devices that come, go or change their streams, but not a
+    change of the default device alone. On Windows the event comes from the types
+    whose JUCE backend notifies; whether the ASIO type does is not proven, so a driver
+    that appears only in the ASIO list may need the list to be read again (checked at
+    the `interface-hands-on` gate).
+    `engine.capabilities` reports `features.deviceInfo` (true with a transport port)
+    and `features.deviceListEvents` (true only while the host watches the list: a
+    `SIANN_WITH_JUCE` build on Windows and macOS). It is false in the core-only build
+    and on Linux, where JUCE's ALSA backend reports no changes; a client then lists
+    the devices again when it needs to. Neither event nor fields add a method; the
+    event is not forwarded to MCP clients.
+
+    Not here: whether a type's inputs and outputs are selected separately (the other
+    half of E1), and reading the details again after the driver's control panel
+    changed them (E4); both belong to `m5c-engine-device-config`.
+
 ## Plugin editor windows
 
 1. Every plugin gets a generic parameter UI in the web frontend; agents use the same

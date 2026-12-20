@@ -12,12 +12,16 @@ import { currentDevice, defaultInput, deviceKinds, deviceName, firstOfKind, kind
 import { EXCLUSIVE, FAKE, LOW, MAC, ONLY_FAKE, row, SHARED, WINDOWS } from './support/devices';
 
 test('the devices parse with their channel counts, null where unknown', () => {
-  const devices = parseDevices({ devices: [FAKE({ current: true }), row(SHARED, 'Speakers'), row(SHARED, 'Microphone', { outputChannels: 0 })] });
+  const listed = [FAKE({ current: true }), row(SHARED, 'Speakers'), row(SHARED, 'Microphone', { outputChannels: 0 })];
+  const devices = parseDevices({ devices: listed });
   assert.deepEqual(devices.map((d) => [d.id, d.inputChannels, d.outputChannels, d.current]), [
     ['fake', 2, 2, true],
     ['Windows Audio/Speakers', null, null, false],
     ['Windows Audio/Microphone', null, 0, false],
   ]);
+  // m5c-engine-device-info: a client of the older listing ignores the new fields.
+  const details = { isDefaultInput: true, sampleRates: [48000], bufferSizes: [256], inputChannelNames: null, outputChannelNames: ['L', 'R'], hasControlPanel: true };
+  assert.deepEqual(parseDevices({ devices: listed.map((device) => ({ ...device, ...details })) }), devices);
   assert.deepEqual(parseDevices({ devices: [{ id: 7 }, null, 'x'] }), []);
   assert.deepEqual(parseDevices(null), []);
 });

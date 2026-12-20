@@ -344,6 +344,24 @@ Recording. `endedBy` and `overflows` are present once the recording ended; an ea
 end (`overflow`, `disk`, `device`) is never silent. The commit that follows is
 announced by `session.changed`.
 
+### `engine.devices_changed` (m5c-engine-device-info)
+
+Published to every subscribed connection when the system reported that audio
+devices came, went or changed (spec, Protocol v0 item 39):
+
+```json
+{"type": "engine.devices_changed"}
+```
+
+There is no payload: the client calls `engine.devices` again
+([Protocol engine v0](protocol-engine-v0.md)), as it does after a gap in `seq`. A
+burst of notifications is one event, sent once 250 ms pass without another, at
+most 1 s after the first. The listing may turn out the same. On macOS a change of
+the default device alone is not reported. The event comes only where
+`engine.capabilities` has `features.deviceListEvents` true (a `SIANN_WITH_JUCE`
+build on Windows and macOS). It is never a revision: the read model only advances
+`lastSeq`.
+
 ### `agent.changed` (m5b-engine-plan-metadata)
 
 An MCP client (an agent, spec Protocol v0 item 29) connected, disconnected,

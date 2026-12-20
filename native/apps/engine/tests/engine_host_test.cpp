@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "live_rig.hpp"
+#include "siann/engine_app/device_list.hpp"
 #include "siann/engine_app/engine.hpp"
 #include "siann/engine_app/engine_host.hpp"
 #include "siann/host/fake_audio_device.hpp"
@@ -929,6 +930,263 @@ TEST_CASE("a selection while the session did not load is kept and answers its de
         CHECK(one.current == (one.id == "b"));
     }
     CHECK(codeOf([&] { host.selectDevice("nope"); }) == "not_found");
+}
+
+// ---- device details and list changes (Protocol v0 item 39, m5c-engine-device-info) ---
+
+namespace {
+
+host::AudioDeviceDetails someDetails() {
+    host::AudioDeviceDetails details;
+    details.sampleRates = {44'100, 48'000, 192'000};
+    details.bufferSizes = {32, 256};
+    details.inputChannelNames = {"Mic 1", "Mic 2", "Line 1", "Line 2"};
+    details.outputChannelNames = {"Main L", "Main R", "Phones L", "Phones R"};
+    details.hasControlPanel = true;
+    return details;
+}
+
+// Never asked for audio by hand: its thread runs, paced, with someDetails().
+host::FakeAudioDevice::Options detailedFake() {
+    host::FakeAudioDevice::Options options;
+    options.paced = true;
+    options.details = someDetails();
+    return options;
+}
+
+// An output, an input-only entry of the same type (its default input) and one more.
+std::vector<protocol::DeviceDescription> detailedList() {
+    protocol::DeviceDescription out{"test/out", "test", "out", true, false};
+    protocol::DeviceDescription mic{"test/mic", "test", "mic", false, false};
+    mic.inputChannels = 2;
+    mic.outputChannels = 0;
+    mic.isDefaultInput = true;
+    protocol::DeviceDescription other{"test/other", "test", "other", false, false};
+    return {out, mic, other};
+}
+
+const protocol::DeviceDescription& entryOf(const std::vector<protocol::DeviceDescription>& listed,
+                                           const std::string& id) {
+    const auto found = std::find_if(listed.begin(), listed.end(),
+                                    [&](const protocol::DeviceDescription& one) { return one.id == id; });
+    REQUIRE(found != listed.end());
+    return *found;
+}
+
+bool hasOutputDetails(const protocol::DeviceDescription& one) {
+    return one.sampleRates || one.bufferSizes || one.outputChannelNames || one.hasControlPanel;
+}
+
+struct DetailRig {
+    Fixture fixture;
+    host::FakeAudioDevice* device = nullptr;
+    int factoryCalls = 0;
+    std::unique_ptr<EngineHost> host;
+
+    explicit DetailRig(bool withDetails = true) {
+        host::FakeAudioDevice::Options fake = detailedFake();
+        if (!withDetails) {
+            fake.details.reset();
+        }
+        auto first = std::make_unique<host::FakeAudioDevice>(fake);
+        device = first.get();
+        EngineHostOptions options = manualOptions(std::move(first));
+        options.deviceId = "test/out";
+        options.listDevices = detailedList;
+        options.deviceFactory = [this, fake](const std::string&) -> std::unique_ptr<host::AudioDevice> {
+            ++factoryCalls;
+            auto one = std::make_unique<host::FakeAudioDevice>(fake);
+            device = one.get();
+            return one;
+        };
+        host = std::make_unique<EngineHost>(fixture.session, std::move(options));
+    }
+};
+
+// A host whose device list watch the test fires by hand.
+struct WatchRig {
+    Fixture fixture;
+    Clock::time_point now{};
+    int listings = 0;
+    int watches = 0;
+    std::function<void()> changed;
+    std::unique_ptr<EngineHost> host;
+
+    struct Watch final : engine_app::DeviceListWatch {
+        explicit Watch(int& count) : count_(count) { ++count_; }
+        ~Watch() override { --count_; }
+        int& count_;
+    };
+
+    WatchRig() {
+        EngineHostOptions options = manualOptions(std::make_unique<ManualAudioDevice>());
+        options.clock = [this] { return now; };
+        options.listDevices = [this] {
+            ++listings;
+            return rigDevices();
+        };
+        options.watchDeviceList = [this](std::function<void()> onChange) {
+            changed = std::move(onChange);
+            return std::make_unique<Watch>(watches);
+        };
+        host = std::make_unique<EngineHost>(fixture.session, std::move(options));
+    }
+
+    bool takenAfter(Clock::duration by) {
+        now += by;
+        host->tick();
+        return host->takeDevicesChanged();
+    }
+};
+
+}  // namespace
+
+TEST_CASE("the running device's entry carries its details, read without a second instance",
+          "[engine][host][devices][device_info]") {
+    DetailRig rig;
+    const std::vector<protocol::DeviceDescription> listed = rig.host->devices();
+    const protocol::DeviceDescription out = entryOf(listed, "test/out");
+    REQUIRE(out.current);
+    CHECK(out.sampleRates == std::optional(someDetails().sampleRates));
+    CHECK(out.bufferSizes == std::optional(someDetails().bufferSizes));
+    CHECK(out.outputChannelNames == std::optional(someDetails().outputChannelNames));
+    CHECK(out.hasControlPanel == std::optional(true));
+    CHECK_FALSE(out.inputChannelNames.has_value());  // no input is open
+    for (const char* id : {"test/mic", "test/other"}) {
+        INFO(id);
+        CHECK_FALSE(hasOutputDetails(entryOf(listed, id)));
+        CHECK_FALSE(entryOf(listed, id).inputChannelNames.has_value());
+    }
+    // The default input is the list's word, on an entry that is no default output.
+    CHECK(entryOf(listed, "test/mic").isDefaultInput);
+    CHECK_FALSE(entryOf(listed, "test/mic").isDefault);
+    CHECK_FALSE(out.isDefaultInput);
+    CHECK(rig.factoryCalls == 0);
+}
+
+TEST_CASE("the open input's channel names are on the input's entry", "[engine][host][devices][device_info]") {
+    DetailRig rig;
+    rig.host->selectDeviceWithInput("test/out", std::string("test/mic"));
+    CHECK(rig.factoryCalls == 1);
+    std::vector<protocol::DeviceDescription> listed = rig.host->devices();
+    CHECK(entryOf(listed, "test/mic").inputChannelNames == std::optional(someDetails().inputChannelNames));
+    CHECK_FALSE(hasOutputDetails(entryOf(listed, "test/mic")));
+    CHECK(hasOutputDetails(entryOf(listed, "test/out")));
+    CHECK_FALSE(entryOf(listed, "test/out").inputChannelNames.has_value());
+
+    // The same device as output and input: all five on its one entry.
+    rig.host->selectDeviceWithInput("test/out", std::string("test/out"));
+    listed = rig.host->devices();
+    CHECK(entryOf(listed, "test/out").inputChannelNames == std::optional(someDetails().inputChannelNames));
+    CHECK(hasOutputDetails(entryOf(listed, "test/out")));
+    CHECK_FALSE(entryOf(listed, "test/mic").inputChannelNames.has_value());
+    CHECK(rig.factoryCalls == 2);  // the selections, never the listings
+}
+
+TEST_CASE("a running device that does not say leaves its details null", "[engine][host][devices][device_info]") {
+    DetailRig rig(false);
+    rig.host->selectDeviceWithInput("test/out", std::string("test/mic"));
+    const std::vector<protocol::DeviceDescription> listed = rig.host->devices();
+    REQUIRE(entryOf(listed, "test/out").current);
+    for (const protocol::DeviceDescription& one : listed) {
+        INFO(one.id);
+        CHECK_FALSE(hasOutputDetails(one));
+        CHECK_FALSE(one.inputChannelNames.has_value());
+    }
+}
+
+TEST_CASE("a device that is lost reports no details", "[engine][host][devices][device_info]") {
+    DetailRig rig;
+    REQUIRE(hasOutputDetails(entryOf(rig.host->devices(), "test/out")));
+    rig.device->simulateUnplug();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (rig.host->status().device && std::chrono::steady_clock::now() < deadline) {
+        rig.host->tick();
+        std::this_thread::yield();
+    }
+    REQUIRE_FALSE(rig.host->status().device.has_value());
+    for (const protocol::DeviceDescription& one : rig.host->devices()) {
+        INFO(one.id);
+        CHECK_FALSE(hasOutputDetails(one));
+        CHECK_FALSE(one.inputChannelNames.has_value());
+    }
+}
+
+TEST_CASE("device list notifications are one change once they stop for 250 ms",
+          "[engine][host][devices][device_info]") {
+    WatchRig rig;
+    REQUIRE(rig.changed);
+    CHECK(rig.host->watchesDeviceList());
+    CHECK_FALSE(rig.takenAfter(10s));  // nothing was notified
+    rig.changed();
+    CHECK_FALSE(rig.takenAfter(100ms));
+    rig.changed();
+    CHECK_FALSE(rig.takenAfter(100ms));
+    rig.changed();
+    CHECK_FALSE(rig.takenAfter(249ms));
+    CHECK(rig.takenAfter(1ms));
+    CHECK_FALSE(rig.takenAfter(0ms));  // taken once
+    CHECK_FALSE(rig.takenAfter(10s));
+    // A later change is another one.
+    rig.changed();
+    CHECK(rig.takenAfter(250ms));
+    CHECK(rig.listings == 0);  // the host never scans to find a change
+}
+
+TEST_CASE("device list notifications that keep coming are a change after one second",
+          "[engine][host][devices][device_info]") {
+    WatchRig rig;
+    rig.changed();
+    for (int i = 0; i < 9; ++i) {
+        CHECK_FALSE(rig.takenAfter(100ms));
+        rig.changed();
+    }
+    CHECK_FALSE(rig.takenAfter(99ms));
+    CHECK(rig.takenAfter(1ms));
+    CHECK_FALSE(rig.takenAfter(250ms));  // the second starts over at the next notification
+}
+
+TEST_CASE("a host watches the device list only where a watch exists", "[engine][host][devices][device_info]") {
+    Rig none;
+    CHECK_FALSE(none.host->watchesDeviceList());
+    CHECK_FALSE(none.host->takeDevicesChanged());
+
+    Fixture fixture;
+    EngineHostOptions options = manualOptions(std::make_unique<ManualAudioDevice>());
+    options.watchDeviceList = [](std::function<void()>) { return std::unique_ptr<engine_app::DeviceListWatch>(); };
+    EngineHost host(fixture.session, std::move(options));
+    CHECK_FALSE(host.watchesDeviceList());
+
+    WatchRig rig;
+    CHECK(rig.watches == 1);
+    rig.host->shutdown();
+    CHECK(rig.watches == 0);  // gone with the device, before the message loop
+}
+
+TEST_CASE("the merged device list marks default outputs and default inputs", "[engine][devices][device_info]") {
+    using engine_app::ListedDevice;
+    const std::vector<ListedDevice> outputs{{"Core", "Speakers", false}, {"Core", "Box", true}, {"ASIO", "Box", false}};
+    const std::vector<ListedDevice> inputs{{"Core", "Microphone", false}, {"Core", "Box", true}, {"ASIO", "Box", false},
+                                           {"Other", "Line", true}};
+    const std::vector<protocol::DeviceDescription> merged = engine_app::mergeDeviceLists(outputs, inputs);
+    REQUIRE(merged.size() == 5);
+    CHECK(merged[0].id == "Core/Speakers");
+    CHECK(merged[1].id == "Core/Box");
+    CHECK(merged[2].id == "ASIO/Box");
+    CHECK(merged[3].id == "Core/Microphone");
+    CHECK(merged[4].id == "Other/Line");
+    CHECK(merged[4].type == "Other");
+    CHECK(merged[4].name == "Line");
+    const std::vector<bool> defaultOutputs{false, true, false, false, false};
+    const std::vector<bool> defaultInputs{false, true, false, false, true};
+    for (std::size_t i = 0; i < merged.size(); ++i) {
+        INFO(merged[i].id);
+        CHECK(merged[i].isDefault == defaultOutputs[i]);
+        CHECK(merged[i].isDefaultInput == defaultInputs[i]);
+        CHECK_FALSE(merged[i].current);
+        CHECK(merged[i].outputChannels == (i < 3 ? std::optional<int>() : std::optional<int>(0)));
+        CHECK_FALSE(merged[i].inputChannels.has_value());
+    }
 }
 
 // ---- session.open's rebind and the media retry (Protocol v0 item 22) -----------------

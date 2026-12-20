@@ -12,4 +12,8 @@ std::vector<protocol::DeviceDescription> listHardwareDevices() {
     return {};
 }
 
+std::unique_ptr<DeviceListWatch> watchHardwareDevices(std::function<void()>) {
+    return nullptr;
+}
+
 }  // namespace siann::engine_app

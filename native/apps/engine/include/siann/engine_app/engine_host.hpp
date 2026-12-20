@@ -66,6 +66,12 @@ struct DeviceBackoff {
     std::chrono::milliseconds resetAfter{30'000};
 };
 
+// Watches the system's device list while it lives (watchHardwareDevices).
+class DeviceListWatch {
+public:
+    virtual ~DeviceListWatch() = default;
+};
+
 struct EngineHostOptions {
     // Opened and started by the constructor; nullptr: no device.
     std::unique_ptr<host::AudioDevice> device;
@@ -80,9 +86,14 @@ struct EngineHostOptions {
     // throw host::DeviceError (no_audio_backend). Empty: selection is
     // not_supported.
     std::function<std::unique_ptr<host::AudioDevice>(const std::string& id)> deviceFactory;
+    // Starts a watch that calls its argument, on the host's thread, for every
+    // notification that the device list changed (Protocol v0 item 39). Empty, or a
+    // nullptr result: the list is not watched.
+    std::function<std::unique_ptr<DeviceListWatch>(std::function<void()>)> watchDeviceList;
     int bufferFrames = 256;
     DeviceBackoff backoff{};
-    // What the backoff reads; empty is the steady clock. Tests.
+    // What the backoff and the device list's coalescing read; empty is the steady
+    // clock. Tests.
     std::function<std::chrono::steady_clock::time_point()> clock;
     // playOnStart is ignored: only a client starts the transport.
     playback::PlaybackOptions playback{};
@@ -187,6 +198,10 @@ public:
     protocol::TransportState setCountIn(bool enabled, std::optional<std::int32_t> bars) override;
     protocol::EngineStatus status() const override;
     std::vector<protocol::DeviceDescription> devices() const override;
+    // Protocol v0 item 39: the watch's notifications, as one change once
+    // kDeviceListQuiet passed without another or kDeviceListLongest since the first.
+    bool takeDevicesChanged() override;
+    bool watchesDeviceList() const override { return deviceListWatch_ != nullptr; }
     protocol::DeviceInfo selectDevice(const std::string& id) override;
     protocol::DeviceInfo selectDeviceWithInput(const std::string& id,
                                                const std::optional<std::string>& inputId) override;
@@ -262,6 +277,7 @@ private:
     void say(const std::string& line) const;
     void report(protocol::DeviceProblem problem);
     void requireDevice() const;
+    void deviceListChanged();
     host::PluginInstance& requireInstance(const std::string& slotId) const;
     void fillRegistry(const std::vector<std::string>& pluginDirs);
     void keepRegistry() const;
@@ -350,6 +366,12 @@ private:
     std::vector<protocol::RecordTakeState> lastTakes_;  // the last one's, once it ended
     std::string actor_;
     std::function<std::string()> timestamp_;
+
+    // Device list notifications since the last change taken, and when.
+    std::optional<std::chrono::steady_clock::time_point> listChangedFirst_;
+    std::chrono::steady_clock::time_point listChangedLast_{};
+    // Last: it calls into the host until it is gone.
+    std::unique_ptr<DeviceListWatch> deviceListWatch_;
 };
 
 }  // namespace siann::engine_app

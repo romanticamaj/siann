@@ -92,6 +92,16 @@ struct DeviceDescription {
     // input-only device has 0 outputs and serves only as an inputId.
     std::optional<int> inputChannels{};
     std::optional<int> outputChannels{};
+    // Protocol v0 item 39 (m5c-engine-device-info). isDefault is the default
+    // output, this the default input of the type.
+    bool isDefaultInput = false;
+    // What the running device said of itself: the names of its inputs on the open
+    // input's entry, the rest on the output's; empty on every other entry.
+    std::optional<std::vector<std::int64_t>> sampleRates{};
+    std::optional<std::vector<int>> bufferSizes{};
+    std::optional<std::vector<std::string>> inputChannelNames{};
+    std::optional<std::vector<std::string>> outputChannelNames{};
+    std::optional<bool> hasControlPanel{};
 };
 
 // Why there is no running device.
@@ -188,6 +198,11 @@ public:
 
     // engine.devices: every device --device could name, `current` marking one.
     virtual std::vector<DeviceDescription> devices() const = 0;
+    // Protocol v0 item 39: whether the device list changed since the last call, asked
+    // by every pump; true is one engine.devices_changed. The port coalesces.
+    virtual bool takeDevicesChanged() { return false; }
+    // Whether the port watches the list at all (features.deviceListEvents).
+    virtual bool watchesDeviceList() const { return false; }
     // engine.select_device: closes the running device and opens `id`, returning
     // what status().device then reports. Throws not_found for an id devices()
     // does not list (the current device keeps running) and device_open_failed

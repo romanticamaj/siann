@@ -909,6 +909,25 @@ TEST_CASE("engine.devices lists fake on every build, and what siann-cli devices 
         CHECK(at(fake, "name").asString() == "fake");
         CHECK_FALSE(at(fake, "isDefault").asBool());
         CHECK(at(fake, "current").asBool());  // launched with --device fake
+        // Protocol v0 item 39: the open device's details; no input is open.
+        CHECK_FALSE(at(fake, "isDefaultInput").asBool());
+        CHECK(jcs::canonicalize(at(fake, "sampleRates")) == "[44100,48000,96000]");
+        CHECK(jcs::canonicalize(at(fake, "bufferSizes")) == "[64,128,256,512,1024]");
+        CHECK(jcs::canonicalize(at(fake, "outputChannelNames")) == R"(["Fake Out 1","Fake Out 2"])");
+        CHECK(at(fake, "inputChannelNames").isNull());
+        CHECK_FALSE(at(fake, "hasControlPanel").asBool());
+        const Value capabilities = client.ok("engine.capabilities");
+        CHECK(at(at(capabilities, "features"), "deviceInfo").asBool());
+#if defined(SIANN_ENGINE_WITH_JUCE) && (defined(_WIN32) || defined(__APPLE__))
+        CHECK(at(at(capabilities, "features"), "deviceListEvents").asBool());
+#else
+        CHECK_FALSE(at(at(capabilities, "features"), "deviceListEvents").asBool());
+#endif
+        // Opened as its own input, it names its two inputs as well.
+        client.ok("engine.select_device", Value(Object{{"id", Value("fake")}, {"inputId", Value("fake")}}));
+        const Value withInput = client.ok("engine.devices");
+        CHECK(jcs::canonicalize(at(at(withInput, "devices").asArray()[0], "inputChannelNames")) ==
+              R"(["Fake In 1","Fake In 2"])");
         int current = 0;
         std::set<std::string> ids;
         for (const Value& device : devices) {
