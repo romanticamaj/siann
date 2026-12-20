@@ -2,7 +2,7 @@
 # spec, "Process model"; Protocol v0 items 17 and 18). Built by the core-only
 # configuration too, whose only device is the fake one; with JUCE it opens real
 # devices, runs the message loop and can host a plugin editor.
-add_library(siann_engine_app src/engine.cpp src/engine_host.cpp)
+add_library(siann_engine_app src/device_list.cpp src/engine.cpp src/engine_host.cpp)
 target_include_directories(siann_engine_app PUBLIC include)
 target_link_libraries(siann_engine_app PUBLIC siann::session siann::protocol siann::playback siann::host_fake
   siann_host_clap)

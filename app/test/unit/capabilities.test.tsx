@@ -188,6 +188,11 @@ test('has(method) and feature(name) over the full and the reduced capabilities',
     assert.equal(full.has(method), true, method);
     assert.equal(reduced.has(method), false, method);
   }
+  // m5c-engine-device-info: the open device's details and the list event.
+  for (const name of ['deviceInfo', 'deviceListEvents']) {
+    assert.equal(full.feature(name), true, name);
+    assert.equal(reduced.feature(name), false, name);
+  }
   const none = capabilitySelector(null);
   assert.equal(none.has('engine.about'), false);
   assert.equal(none.feature('plans'), false);

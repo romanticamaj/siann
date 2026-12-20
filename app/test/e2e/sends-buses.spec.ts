@@ -214,6 +214,8 @@ test('(b) a bus routed into a loop is refused with routing_cycle at its selector
   // A to B.
   await oneRevision(() => page.getByTestId(`output-${a}`).selectOption(b));
   expect((await entity(`bus:${a}`))?.output).toEqual({ busId: b });
+  // The window has that revision too, or its next command is refused as revision_mismatch.
+  await expect(busStrip(a).locator('.ins .slot-name')).toHaveText('Bus 2');
   // B to A is offered, and refused.
   const before = await revisions();
   const selector = page.getByTestId(`output-${b}`);

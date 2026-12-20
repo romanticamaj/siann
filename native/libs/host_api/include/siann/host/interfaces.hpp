@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -56,6 +57,16 @@ struct AudioDeviceStatus {
     int outputChannels = 0;
 };
 
+// What an open device can do (Protocol v0 item 39, m5c-engine-device-info). The
+// channel names are every channel the device has, opened or not.
+struct AudioDeviceDetails {
+    std::vector<std::int64_t> sampleRates;
+    std::vector<int> bufferSizes;
+    std::vector<std::string> inputChannelNames;
+    std::vector<std::string> outputChannelNames;
+    bool hasControlPanel = false;
+};
+
 // A device that cannot be had.
 class DeviceError : public std::runtime_error {
 public:
@@ -83,6 +94,9 @@ public:
     // Returns only after the callback has exited and will not run again.
     virtual void stop() = 0;
     virtual void close() = 0;
+    // What the open device said of itself; nullopt while it is closed, and from a
+    // device that does not say. Control side only.
+    virtual std::optional<AudioDeviceDetails> details() const { return std::nullopt; }
 };
 
 struct MidiInputEvent {

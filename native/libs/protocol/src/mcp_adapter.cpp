@@ -97,8 +97,9 @@ const std::vector<McpTool> kTools = {
      "instances.",
      kEmpty},
     {"list_devices", "engine.devices", McpScope::propose,
-     "Lists the audio devices the engine can open: {id, type, name, isDefault, current, inputChannels, "
-     "outputChannels}.",
+     "Lists the audio devices the engine can open: {id, type, name, isDefault, isDefaultInput, current, "
+     "inputChannels, outputChannels}; the running device also has sampleRates, bufferSizes, inputChannelNames, "
+     "outputChannelNames and hasControlPanel, null on the others.",
      kEmpty},
     {"select_device", "engine.select_device", McpScope::trusted,
      "Closes the running audio device and opens another one, with an input when inputId names one; returns the "

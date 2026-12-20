@@ -804,3 +804,17 @@ test('the write-pass methods and events are served, documented and excluded from
   }
   assert.ok(world.docs.some((doc) => doc.file.endsWith('protocol-automation-v0.md')), 'protocol-automation-v0.md exists');
 });
+
+// m5c-engine-device-info: the device list event has its heading, the client
+// fixture lists the two features, and the engine doc names every new field.
+test('the device details and the device list event are documented and in the fixture', () => {
+  const world = realWorld();
+  assert.ok(world.events.includes('engine.devices_changed'), `engine.devices_changed has a heading in ${EVENTS_DOC}`);
+  const { features } = JSON.parse(read(FULL));
+  assert.equal(features.deviceInfo, true, 'features.deviceInfo');
+  assert.equal(features.deviceListEvents, true, 'features.deviceListEvents');
+  const [section] = sectionBodies(world.docs, 'engine.devices');
+  for (const field of ['isDefaultInput', 'sampleRates', 'bufferSizes', 'inputChannelNames', 'outputChannelNames', 'hasControlPanel']) {
+    assert.ok(section.includes(`\`${field}\``), `engine.devices documents ${field}`);
+  }
+});

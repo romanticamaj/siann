@@ -127,7 +127,7 @@
       ],
       "acceptance": [
         "The device segment is a button that opens Studio Setup and shows the states of status-bar (UX review audio-setup/report.md, module 4): running, no input, converting the rate, dropouts, lost, cannot open, none. No error code is shown outside Details (one unit test per state, e2e for three).",
-        "Studio Setup shows lost, busy and no device as setup-lost, setup-busy and setup-none do, with retry or another device; a device that returns clears the message. The device lists follow the engine's event without reopening the window (e2e on the fake device).",
+        "Studio Setup shows lost, busy and no device as setup-lost, setup-busy and setup-none do, with retry or another device; a device that returns clears the message. The device lists follow the engine's event without reopening the window (e2e on the fake device, whose list a test-only launch option of the engine changes, since nothing raises engine.devices_changed without hardware today).",
         "The start view names the output and input in use and offers an ASIO driver that was found, without switching to it. On macOS a refused microphone permission is shown with a button to System Settings, and the bundle carries the usage text (unit tests; checked on a Mac before the exit).",
         "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
       ]
@@ -148,6 +148,7 @@
       "acceptance": [
         "engine.select_device takes an optional sample rate and buffer size. Omitted, it behaves as today. A value the device refuses is answered with an error and the device that ran before runs again; what the device really opened with is reported (tests on the fake device, with a refusing one).",
         "Latency compensation, recording alignment and the monitoring figure follow the new buffer size (tests that record through the loopback at two sizes). Changing it while recording follows the rule for changing the device.",
+        "engine.devices says whether a device type selects its input and output separately (the other half of E1; tests with a type of each kind).",
         "A method opens the driver's control panel where the device has one and answers not_supported elsewhere; a size changed in the panel is reported. No audio thread waits on the panel. Protocol documents, capabilities, parity and fixtures agree."
       ]
     },

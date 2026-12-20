@@ -58,6 +58,9 @@ namespace {
 constexpr int kOutputChannels = 2;
 // render.start renders in blocks of 512 (Jobs v0).
 constexpr int kRenderBlockFrames = 512;
+// Protocol v0 item 39: one unplugged device is a burst of notifications.
+constexpr std::chrono::milliseconds kDeviceListQuiet{250};
+constexpr std::chrono::milliseconds kDeviceListLongest{1'000};
 
 playback::PlaybackOptions withoutAutoPlay(playback::PlaybackOptions options, PluginHostSet& hosts,
                                           const host::PluginRegistry& registry) {
@@ -207,6 +210,9 @@ EngineHost::EngineHost(session::Session& session, EngineHostOptions options)
     playbackOptions_.clock = [this] { return timestamp(); };
     fillRegistry(options.pluginDirs);  // before the first load resolves through it
     bind(session);
+    if (options.watchDeviceList) {
+        deviceListWatch_ = options.watchDeviceList([this] { deviceListChanged(); });
+    }
 }
 
 void EngineHost::bind(session::Session& session) {
@@ -424,6 +430,7 @@ void EngineHost::finishPasses() {
 }
 
 void EngineHost::shutdown() {
+    deviceListWatch_.reset();
     abandonRecording();  // its takes stay pending for record.recover_take
     running_ = false;
     reopenAt_.reset();
@@ -901,8 +908,31 @@ void EngineHost::resetLoudness() {
     engine_->driver().requestLoudnessReset();
 }
 
+void EngineHost::deviceListChanged() {
+    listChangedLast_ = now();
+    if (!listChangedFirst_) {
+        listChangedFirst_ = listChangedLast_;
+    }
+}
+
+bool EngineHost::takeDevicesChanged() {
+    if (!listChangedFirst_) {
+        return false;
+    }
+    const auto at = now();
+    if (at - listChangedLast_ < kDeviceListQuiet && at - *listChangedFirst_ < kDeviceListLongest) {
+        return false;
+    }
+    listChangedFirst_.reset();
+    return true;
+}
+
 std::vector<protocol::DeviceDescription> EngineHost::devices() const {
     std::vector<protocol::DeviceDescription> listed = listDevices_ ? listDevices_() : std::vector<protocol::DeviceDescription>{};
+    // Protocol v0 item 39: what the open device said of itself as it opened.
+    const std::optional<host::AudioDeviceDetails> details =
+        running_ && device_ ? device_->details() : std::nullopt;
+    const bool inputOpen = openInputChannels() > 0;
     // Without an id the engine runs the default device: the first one so marked.
     bool marked = false;
     for (protocol::DeviceDescription& one : listed) {
@@ -919,6 +949,15 @@ std::vector<protocol::DeviceDescription> EngineHost::devices() const {
                 // What the device opened of up to kMaxInputChannels: all it has.
                 one.inputChannels = device.inputChannels;
             }
+        }
+        if (one.current && details) {
+            one.sampleRates = details->sampleRates;
+            one.bufferSizes = details->bufferSizes;
+            one.outputChannelNames = details->outputChannelNames;
+            one.hasControlPanel = details->hasControlPanel;
+        }
+        if (inputOpen && details && one.id == *inputId_) {
+            one.inputChannelNames = details->inputChannelNames;
         }
     }
     return listed;

@@ -248,6 +248,14 @@ EngineHostOptions hostOptions(const Options& options, std::ostream& err) {
     // One budget for every fake handle: a selection makes a new one, and the device
     // stays held for N opens in all, whichever handle tries.
     fake.sharedRefusals = std::make_shared<std::atomic<int>>(options.fakeOpenFailures.value_or(0));
+    // What engine.devices says of it while it is open (Protocol v0 item 39).
+    host::AudioDeviceDetails fakeDetails;
+    fakeDetails.sampleRates = {44'100, 48'000, 96'000};
+    fakeDetails.bufferSizes = {64, 128, 256, 512, 1'024};
+    fakeDetails.inputChannelNames = {"Fake In 1", "Fake In 2"};
+    fakeDetails.outputChannelNames = {"Fake Out 1", "Fake Out 2"};
+    fake.details = std::move(fakeDetails);
+    chosen.watchDeviceList = watchHardwareDevices;
     chosen.listDevices = [] {
         // The fake device loops its two outputs back to two inputs (m5b-engine-record),
         // so engine.select_device {id: "fake", inputId: "fake"} records on CI.

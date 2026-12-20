@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -68,6 +69,10 @@ public:
     void stop() override;
     void close() override;
     void setOnStopped(std::function<void(bool lost)> handler) override;
+
+    // Read from the one device instance by open(), on the thread that opened it;
+    // nothing is asked of the driver here.
+    std::optional<AudioDeviceDetails> details() const override;
 
     // The device's current sample rates, for choosing a session rate.
     std::vector<double> availableSampleRates() const;
