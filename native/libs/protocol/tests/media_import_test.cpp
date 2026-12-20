@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "support/failing_audition_port.hpp"
 #include "support/paced_source.hpp"
 #include "support/flac_test_encoder.hpp"
 #include "support/protocol_fixture.hpp"
@@ -199,6 +200,25 @@ TEST_CASE("A failed import ends failed, commits nothing and leaves no file under
         CHECK(filesUnder(f.dir.bundle() / "media").empty());
         CHECK(filesUnder(f.dir.bundle() / "peaks").empty());
     }
+}
+
+TEST_CASE("An import whose revision exists is done and keeps its files, whatever fails after the commit",
+          "[protocol][media]") {
+    test::FailingAuditionPort port;
+    ServerOptions options = manualJobs();
+    options.auditionPort = &port;
+    Fixture f(options);
+    const ConnectionId c = f.authed();
+    const fs::path file = writeSine(f.dir.bundle().parent_path() / "kick.wav", 1, 48'000, 4'800);
+    const std::string jobId = at(f.ok(c, "media.import", importParams(file, "imp-1")), "jobId").asString();
+    const Value done = finish(f, c, jobId);
+    INFO(canonical(done));
+    CHECK(port.calls == 1);
+    REQUIRE(at(done, "state").asString() == "done");
+    CHECK(at(at(done, "result"), "revision").asString() == f.head().envelope.id);
+    const model::Media* added = f.head().document.media("med_1");
+    REQUIRE(added != nullptr);
+    CHECK(fs::exists(session::mediaPath(f.dir.bundle(), added->contentHash)));
 }
 
 TEST_CASE("media.import refuses a relative or UNC path and a missing clientImportId with no job",

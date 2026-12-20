@@ -1985,8 +1985,10 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   `transport.stop`, `transport.locate` (before it moves the playhead), a lost device
   and a write failure end every take of the recording at once (an overflow ends one
   take and the recording goes on, above) and commit them as one revision
-  (`commitTakes`: a `media.add` and a `clip.place` per take with audio, each clip at
-  `startPosition - recordOffset`): this is the `record.stop` above. A take that
+  (a `media.add` and a `clip.place` per take with audio, each clip at
+  `startPosition - recordOffset`): this is the `record.stop` above. The engine
+  prepares them on a worker (`prepareTakes`) and commits in a later tick
+  (`commitPrepared`, below); `siann-cli` does both in one call (`commitTakes`). A take that
   captured nothing moves to `trash/`.
 - Every end is named: `endedBy` is `stop` (asked for, `maxFrames` reached, or the
   capture window's end passed at a punch-out),
@@ -2001,7 +2003,8 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   `record.changed` repeat them. The writer thread never lets an exception escape: a
   failed append, checkpoint, close or `onStart` ends the take with `disk`, and the
   audio thread captures nothing more for it.
-- Pending takes are the takes in `media/recording/` that are not being recorded.
+- Pending takes are the takes in `media/recording/` that are neither being recorded
+  nor committing.
   `session.sync` and the auth reply list them (`pendingTakes`); `record.recover_take
   {takeId, accept, trackId?}` commits one in the same revision shape or moves it to
   `trash/`, both idempotent: an accept is a job whose result carries the revision, a
@@ -2916,9 +2919,24 @@ Jobs v0, import (m5b-engine-project-media, UI redesign UR-2 and E-5):
   `path`), `unsupported_media` (neither WAV nor FLAC), `decode_failed` (a truncated
   or damaged file), `too_large`, `io_error`, `cancelled`, and the `CommandError`
   code of a rejected `media.add`. `session.open`, `session.create` and stopping the server
-  cancel every queued and running import (a running one stops at its next chunk;
+  cancel every queued and running import and recover job (a running one stops at its next chunk;
   a blocked decoder is interrupted through the seam), which ends `failed` with
   `cancelled`; neither the old nor the new session gets a revision.
+
+Jobs v0, recover (m6b-commit-off-thread; "Recording"):
+
+- `record.recover_take {takeId, accept: true, trackId?}` queues a job of kind
+  `record.recover_take` on the jobs worker, which prepares the take; the command
+  thread commits it. `job.status` has no `progress`; the result is `{revision,
+  takeId}`, `revision` as `command.execute` answers it. A take committed before
+  answers a job that is already `done`.
+- A failure commits nothing and the take stays pending. Codes: `cancelled`
+  (`session.open`, `session.create`, the server's stop), `io_error`, the codes of
+  `record.recover_take` in Protocol v0 item 28, and the `CommandError` code of a
+  refused commit.
+- For both kinds of job that commit, what fails after the revision is journaled
+  (telling subscribers, following it in the sound) does not fail the job, and no
+  file the revision names is removed.
 
 Jobs v0, plugins (m4-plugin-node; decided by Fable, delegated by the maintainer, 2026-11-08):
 
@@ -4467,7 +4485,7 @@ Protocol v0, recording (decided with m5b-engine-record, M5b; the wire details ar
       needs a running device (`no_device`), an input (`no_input`) and an armed track
       (`nothing_armed`, a new stable code); while recording it changes nothing, and
       while the last recording commits it is `invalid_state` (m6b-commit-off-thread).
-      `enabled: false` ends the recording and commits it ("Recording"); playback
+      `enabled: false` ends the recording, whose revision follows ("Recording"); playback
       continues; with nothing recording it changes nothing. `transport.stop` ends a
       recording the same way, then stops. `transport.locate` ends it the same way
       (`endedBy` `stop`), then locates and playback continues: a take is one
@@ -4506,8 +4524,9 @@ Protocol v0, recording (decided with m5b-engine-record, M5b; the wire details ar
       end) is published as `session.changed` the same way.
     - `session.sync` chunks and the auth reply carry `pendingTakes: [{takeId,
       trackId, channels, sampleRate, startFrame, endedBy?, overflows?}]` as part of
-      the stream position, refreshed when a recording ends, after
-      `record.recover_take` and after `session.open`.
+      the stream position, refreshed when a recording ends and when `committing`
+      turns false, when a recover job commits, after a reject and after
+      `session.open`.
     - `engine.capabilities` adds `features.recording` (true with a record port) and
       lists `track.set_input` in `commands`. MCP `record_arm` (`record.arm`) and
       `record` (`transport.record`) are trusted-scope tools: recording writes to the

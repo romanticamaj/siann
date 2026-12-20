@@ -1418,6 +1418,21 @@ struct ProtocolServer::Impl {
         return Value(Object{{"revision", revisionJson(revision)}, {"takeId", Value(takeId)}});
     }
 
+    // What follows a job's commit: subscribers and the sound hear of it. The
+    // revision is journaled, so a failure here neither fails the job nor takes back
+    // a file the revision names.
+    template <class Publish>
+    void followJobCommit(const Publish& publish) {
+        try {
+            publish();
+            if (options.auditionPort != nullptr) {
+                options.auditionPort->mainCommitted();
+            }
+        } catch (const std::exception&) {
+            // The sound follows at main's next commit.
+        }
+    }
+
     // Command thread: commits the takes the worker prepared, each as a revision. A
     // refused one stays pending.
     void finishRecovers() {
@@ -1431,16 +1446,11 @@ struct ProtocolServer::Impl {
                 session::discardPrepared(finished.prepared);
                 jobs.fail(finished.jobId, std::move(code), error.what());
             };
+            // A pointer, not a reference: GCC's -Wdangling-reference.
+            const command::Revision* committed = nullptr;
             try {
-                // A pointer, not a reference: GCC's -Wdangling-reference.
-                const command::Revision* committed = &options.recordPort->commitRecovered(
-                    finished.prepared, finished.trackId, options.actor, options.clock());
-                publishHeadIfMoved();
-                if (options.auditionPort != nullptr) {
-                    options.auditionPort->mainCommitted();
-                }
-                refreshPendingTakes();
-                jobs.complete(finished.jobId, recoverResult(finished.prepared.manifest.takeId, *committed));
+                committed = &options.recordPort->commitRecovered(finished.prepared, finished.trackId, options.actor,
+                                                                 options.clock());
             } catch (const command::CommandError& e) {
                 refuse(e.code(), e);
             } catch (const session::SessionError& e) {
@@ -1449,6 +1459,11 @@ struct ProtocolServer::Impl {
                 refuse(e.code(), e);
             } catch (const std::exception& e) {
                 refuse("internal_error", e);
+            }
+            if (committed != nullptr) {
+                followJobCommit([&] { publishHeadIfMoved(); });
+                refreshPendingTakes();
+                jobs.complete(finished.jobId, recoverResult(finished.prepared.manifest.takeId, *committed));
             }
         }
     }
@@ -2909,22 +2924,11 @@ struct ProtocolServer::Impl {
                 jobs.complete(finished.jobId, std::move(result));
                 continue;
             }
+            // A pointer, not a reference: GCC's -Wdangling-reference.
+            const command::Revision* committed = nullptr;
             try {
-                // A pointer, not a reference: GCC's -Wdangling-reference.
-                const command::Revision* committed = &session::commitImport(
-                    *session, finished.prepared, nextMediaId(session->history()), options.actor, options.clock());
-                const command::Revision& revision = *committed;
-                events.publishRevision(revision);
-                if (options.auditionPort != nullptr) {
-                    options.auditionPort->mainCommitted();
-                }
-                const model::Media* added = nullptr;
-                for (const model::Media* entity : revision.document.allMedia()) {
-                    if (entity->contentHash == finished.prepared.contentHash) {
-                        added = entity;
-                    }
-                }
-                jobs.complete(finished.jobId, importResult(*added, revision.envelope.id, false));
+                committed = &session::commitImport(*session, finished.prepared, nextMediaId(session->history()),
+                                                   options.actor, options.clock());
             } catch (const command::CommandError& e) {
                 session::discardImport(finished.prepared);
                 jobs.fail(finished.jobId, e.code(), e.what());
@@ -2934,6 +2938,16 @@ struct ProtocolServer::Impl {
             } catch (const std::exception& e) {
                 session::discardImport(finished.prepared);
                 jobs.fail(finished.jobId, "internal_error", e.what());
+            }
+            if (committed == nullptr) {
+                continue;
+            }
+            followJobCommit([&] { events.publishRevision(*committed); });
+            for (const model::Media* entity : committed->document.allMedia()) {
+                if (entity->contentHash == finished.prepared.contentHash) {
+                    jobs.complete(finished.jobId, importResult(*entity, committed->envelope.id, false));
+                    break;
+                }
             }
         }
     }

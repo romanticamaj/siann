@@ -2812,6 +2812,8 @@ TEST_CASE("a kill while a recording's commit is held leaves its takes pending", 
         CHECK_FALSE(at(client.ok("engine.status"), "recording").asBool());
         client.ok("command.execute", commands({R"({"op":"track.set_gain","trackId":"trk_a","gainMilliDb":-3000})"}));
         CHECK(client.errorOf("transport.record", Value(Object{{"enabled", Value(true)}})) == "invalid_state");
+        CHECK(client.errorOf("command.execute", commands({R"({"op":"track.remove","trackId":"trk_a"})"})) ==
+              "track_recording");
         for (const auto& [takeId, track] : trackOf) {
             CHECK(fetchOne(client, "clip:clp_" + takeId).find("missing") != nullptr);
         }

@@ -17,7 +17,7 @@ The transport, status and device methods of the native protocol server, and what
 
 `position` is a decimal string of session frames, `cycle` a boolean and `click` `{enabled, gainMilliDb}`. A locate reports its target at once; the playhead reaches it when the butler is ready. Without a running device each answers `no_device` with the reason as the message. A `frames` that is missing or not a non-negative decimal string is `invalid_params`.
 
-Since m5b-engine-record every transport result also carries `recording` (a boolean) and `armed` (the armed track ids, in id order), and `transport.stop` ends a recording and commits it before it stops (see [Recording](#recording)). Since m5b-engine-punch-count-in every transport result also carries `punch: {in, out}`, `preroll: {enabled, bars}` and `countIn: {enabled, bars}` ([Punch, pre-roll and count-in](#punch-pre-roll-and-count-in-m5b-engine-punch-count-in-protocol-v0-item-34)).
+Since m5b-engine-record every transport result also carries `recording` (a boolean) and `armed` (the armed track ids, in id order), and `transport.stop` ends a recording before it stops; its revision follows a moment later, with `committing` true until then (see [Recording](#recording)). Since m5b-engine-punch-count-in every transport result also carries `punch: {in, out}`, `preroll: {enabled, bars}` and `countIn: {enabled, bars}` ([Punch, pre-roll and count-in](#punch-pre-roll-and-count-in-m5b-engine-punch-count-in-protocol-v0-item-34)).
 
 ### Cycle and click (m5-ui-engine-loop-click, Protocol v0 item 26)
 

@@ -31,6 +31,7 @@
 #include "siann/protocol/transport_port.hpp"
 #include "siann/session/media_import.hpp"
 #include "siann/session/takes.hpp"
+#include "support/failing_audition_port.hpp"
 #include "support/protocol_fixture.hpp"
 
 using namespace siann;
@@ -834,6 +835,22 @@ TEST_CASE("record.recover_take accept is a job that holds no request up", "[prot
     CHECK(at(f.harness.ok(other, "session.sync"), "pendingTakes").asArray().empty());
     CHECK(f.accept(other, "take_held") == jobId);
     CHECK(session::pendingTakes(f.session.bundlePath()).empty());
+}
+
+TEST_CASE("an accept whose revision exists is done and keeps its peaks, whatever fails after the commit",
+          "[protocol][record][recover][commit]") {
+    test::FailingAuditionPort audition;
+    RecordFixture f(true, {"take_kept"}, [&](ServerOptions& options) { options.auditionPort = &audition; });
+    const ConnectionId c = f.harness.authed();
+    const Value done = f.finish(c, f.accept(c, "take_kept"));
+    INFO(canonical(done));
+    CHECK(audition.calls == 1);
+    REQUIRE(at(done, "state").asString() == "done");
+    CHECK(at(at(at(done, "result"), "revision"), "id").asString() == f.session.history().head().envelope.id);
+    const model::Media* media = f.session.history().head().document.media("med_take_kept");
+    REQUIRE(media != nullptr);
+    CHECK(std::filesystem::exists(f.session.bundlePath() / "peaks" / (hash::toHex(media->contentHash) + ".peaks")));
+    CHECK(at(f.harness.ok(c, "session.sync"), "pendingTakes").asArray().empty());
 }
 
 TEST_CASE("accepting a take committed before answers a done job with its revision",
