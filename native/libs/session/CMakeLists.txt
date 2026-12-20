@@ -25,6 +25,8 @@ if(SIANN_BUILD_TESTS)
     tests/takes_test.cpp
   )
   target_link_libraries(siann_session_tests PRIVATE siann::session Catch2::Catch2WithMain)
+  # takes_test checks that takes.cpp reads no take into memory (m6b-commit-off-thread).
+  target_compile_definitions(siann_session_tests PRIVATE SIANN_SESSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   target_include_directories(siann_session_tests PRIVATE "${PROJECT_SOURCE_DIR}/libs/media/tests")
   siann_apply_compile_options(siann_session_tests)
   catch_discover_tests(siann_session_tests)
