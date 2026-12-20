@@ -83,8 +83,10 @@ public:
     // an overflow ended and the next one on the same track).
     void holdCapture(std::size_t slot, bool held) noexcept;
 
-    // Audio thread: one input block stamped with its timeline position.
-    void process(const host::AudioBufferView& input, std::int64_t timelinePosition, bool playing) noexcept;
+    // Audio thread: one input block stamped with its timeline position; `looping`
+    // while a loop recording runs, whose stamps run on over the wraps.
+    void process(const host::AudioBufferView& input, std::int64_t timelinePosition, bool playing,
+                 bool looping = false) noexcept;
 
 private:
     struct Slot {

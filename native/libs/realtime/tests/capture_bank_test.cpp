@@ -326,7 +326,6 @@ struct LoopTake {
 LoopTake recordOver(const fs::path& file, std::optional<realtime::CaptureLoop> loop, realtime::CaptureWindow window,
                     int block, int callbacks, std::int64_t sessionRate, std::int64_t deviceRate) {
     GraphDriver::Options options = withBank(1);
-    options.sessionRate = sessionRate;
     GraphDriver driver(options);
     CaptureBank& bank = *driver.captureBank();
     graph::GraphBuilder b;
