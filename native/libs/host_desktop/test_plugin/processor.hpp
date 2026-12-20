@@ -50,7 +50,9 @@
 // it is an instrument, as the CLAP's "instrument" layout: it takes MIDI, has no
 // latency with "latency" off, adds 1 to its input at the sample of each note-on,
 // before the delay and "gain", and has one more parameter, "heldNotes" (0 to 2048):
-// the keys that are down, so a test sees a note left hanging.
+// the keys that are down, so a test sees a note left hanging. In an AU a timer on the
+// main thread sets it: a JUCE host learns an AU's values from its notifications only,
+// and the notification allocates.
 //
 // State blob: magic "SIANNTP1", version u32, gain f32, latency u8, tail u8, little
 // endian.
@@ -69,7 +71,8 @@ namespace siann::test_plugin {
 
 class Processor final : public juce::AudioProcessor,
                         private juce::AudioProcessorParameter::Listener,
-                        private juce::AsyncUpdater {
+                        private juce::AsyncUpdater,
+                        private juce::Timer {
 public:
 #if SIANN_TEST_INSTRUMENT
     static constexpr bool instrument = true;
@@ -120,6 +123,7 @@ private:
     void parameterValueChanged(int parameterIndex, float newValue) override;
     void parameterGestureChanged(int, bool) override {}
     void handleAsyncUpdate() override;
+    void timerCallback() override;
     void applyLatency();
     void watchForProcessBlock();
     void watchRestart();
@@ -154,6 +158,7 @@ private:
     std::array<std::array<float, ringFrames>, 2> ring_{};
     std::array<bool, noteKeys> held_{};
     int heldCount_ = 0;
+    std::atomic<int> heldShown_{0};  // heldCount_ for the timer of an AU
 };
 
 }  // namespace siann::test_plugin
