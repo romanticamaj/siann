@@ -4689,7 +4689,8 @@ MySong.siann/                    a directory
   row to the event display places a clip (`clip.place`, one revision), a
   double-click renames (`media.rename`) and Remove (`media.remove`) is enabled
   only for media no clip uses. Files dropped from the OS on the event display,
-  or chosen by the tab's Import (the shell's file dialog), each start one
+  or chosen by the tab's Import (the shell's file dialog,
+  `window.siann.media.choose`), each start one
   `media.import {path, clientImportId}` job, polled with `job.status`, the
   path coming from the preload bridge (`webUtils.getPathForFile`), never from
   the renderer; a file whose extension `features.mediaImport.formats` does not
@@ -4745,11 +4746,34 @@ MySong.siann/                    a directory
   (`endedBy` overflow, disk, device) is a toast. The shell holds
   `powerSaveBlocker('prevent-app-suspension')` from the start of a recording
   to its end, the window's close or the engine's loss (`main/power-save.ts`,
-  told by the renderer over the preload bridge; a plain browser tab holds
+  told by the renderer over the preload bridge, `window.siann.power`; a plain
+  browser tab holds
   none). Pending takes (`pendingTakes` of the auth reply and `session.sync`)
   are listed in a dialog with Keep (`record.recover_take {accept: true}`) and
   Discard (`accept: false`). Without `features.recording` none of it is in
   the DOM and the boxes stay empty (UI redesign 3.0).
+- Export, rename and the file manager (m5c-ui-export; UI redesign 3.6, 11.1):
+  three items of the File menu, each only while a project is open (not over the
+  start view's scratch bundle). Export Audio Mixdown opens a dialog over
+  `render.start {name, start?, frames?}` and `job.status`, polled until the job
+  is `done` or `failed`; it exists only while the engine lists both and
+  `features.render`, and only with the preload bridge. It commits no revision.
+  The protocol has no `job.cancel`, so the dialog waits for the job. Before
+  `render.start` is sent it asks the shell whether the file exists
+  (`window.siann.exports.exists(name)`: true, false, or null when the shell
+  cannot tell, which ends the export with an error), and an existing file is
+  asked about. Rename Project sends one `command.execute [session.rename
+  {name}]` with `expectedRevision`: a structural command, which the edit guard
+  holds while a proposal is heard (UI redesign 4.5 C5); the bundle's folder
+  keeps its name. Show in File Manager, and the finished export's button, call
+  `window.siann.shell.show({kind: 'project'} | {kind: 'render', name})`, which
+  answers whether something was shown (`shell.showItemInFolder`). The renderer
+  sends a name, never a path: the shell (`main/exports.ts`) makes
+  `<bundle>/renders/<name>.wav` under the bundle it holds as the current one,
+  only for a name that matches the engine's rule (`render.start`: 1 to 64 of
+  `A-Z a-z 0-9 . _ -`, not `.` or `..`), and shows only what exists, so neither
+  entry reaches outside the open bundle. Both handlers check the sender as
+  every IPC handler does ("Process model").
 - The frontend holds a read model keyed by revision; it never owns session truth.
 - Plan review is a first-class UI (m5-plan-review, presented by m5-ui-plan-panel
   as the Plans tab of the right zone; UI redesign spec section 4 and P1-5 give
