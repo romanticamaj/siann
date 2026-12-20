@@ -72,7 +72,7 @@ A clip's mute is document data, set with the command `clip.set_mute {clipId, mut
 {"method": "command.execute", "params": {"commands": [{"op": "clip.set_mute", "clipId": "clp_1", "muted": true}]}}
 ```
 
-The clip entity (`siann.entity.clip.v1`) carries `muted` only as `true`; a clip that is not muted omits it, so it hashes as before, and a stored `muted: false` or non-boolean is refused when the document is read (`invalid_field`). Clip mute adds no document format: any version may carry it, and the engine writes the current one (`siann.session_document.v5` since m6a-lanes). A muted clip is silent in realtime playback and in an offline render, and the two null; it still counts for the render's default length. A mute edit during playback rebuilds the track's stream through the duck-and-swap recompile, without stopping the transport (architecture spec, "siann-graph and siann-engine"). `engine.capabilities` lists `clip.set_mute` in `commands` and reports `features.clipMute: true`; `command.list` lists it.
+The clip entity (`siann.entity.clip.v1`) carries `muted` only as `true`; a clip that is not muted omits it, so it hashes as before, and a stored `muted: false` or non-boolean is refused when the document is read (`invalid_field`). Clip mute adds no document format: any version may carry it, and the engine writes the current one (`siann.session_document.v6` since m6b-midi-model). A muted clip is silent in realtime playback and in an offline render, and the two null; it still counts for the render's default length. A mute edit during playback rebuilds the track's stream through the duck-and-swap recompile, without stopping the transport (architecture spec, "siann-graph and siann-engine"). `engine.capabilities` lists `clip.set_mute` in `commands` and reports `features.clipMute: true`; `command.list` lists it.
 
 ### Take lanes (m6b-clip-lane, Protocol v0 item 38)
 
@@ -83,6 +83,32 @@ A clip's take lane is document data, an integer from 0 to 255, set with `clip.se
 ```
 
 The clip entity (`siann.entity.clip.v1`) carries `lane` as a number only while it is not 0, so a clip on lane 0 hashes as before, and a stored `lane` of 0, outside 1 to 255 or not an integer is refused when the document is read (`invalid_field`). Take lanes add no document format: any version may carry the field. A lane changes no sound: overlapping clips are summed whatever their lanes, the take that is heard is the unmuted one, and a lane edit during playback does not recompile the graph (architecture spec, "siann-graph and siann-engine"). `engine.capabilities` lists `clip.set_lane` in `commands` and reports `features.clipLanes: true`; `command.list` lists it.
+
+### Instrument tracks and MIDI clips (m6b-midi-model, Protocol v0 item 39)
+
+Instrument tracks and MIDI clips are document data, changed with commands through `command.execute`, a plan or MCP `execute`; there is no method and no MCP tool of their own. A track's `kind` is `"audio"` or `"instrument"`, always in its JSON. An instrument track holds MIDI clips and no audio clips; it may carry `midiInput: {port, channel}` (omitted while absent), `port` an integer from 0, an index into the engine's open MIDI inputs, `channel` 0 for every channel or 1 to 16.
+
+The entity (architecture spec, "siann-model", M6b MIDI in the document) is `{schema: "siann.entity.midi_clip.v1", id, trackId, position, length, events, lane?, muted?}`, ref `midi_clip:<id>`: `position` `{domain: "music", value}` and `length`, ticks as decimal strings with `0 <= value`, `1 <= length` and `value + length <= 2^42`; `lane` 1 to 255, omitted while 0; `muted` only as `true`. `events` is a list of at most 65,536 `["<tick>", status, data1, data2]`: the tick a decimal string relative to the clip's start, non-decreasing, `0 <= tick <= length`; `status` 128 to 239 (0x80 to 0xEF); `data1` and `data2` 0 to 127, `data2` 0 for a program change (0xC0) and a channel pressure (0xD0). The pairing of note-ons and note-offs is not checked. The document's `midiClips` table is sorted by id and omitted while empty; the document format is `siann.session_document.v6` and every earlier bundle reads unchanged.
+
+| Command | Params | Declares |
+|---|---|---|
+| `track.add` | `{trackId, name, channels, index?, kind?}`, `kind` `"audio"` (the default) or `"instrument"` | the root, the track |
+| `track.set_midi_input` | `{trackId, input: {port, channel} \| null}` | the track |
+| `midi_clip.place` | `{clipId, trackId, position, length, events, lane?, muted?}` | the MIDI clip |
+| `midi_clip.remove` | `{clipId}` | the MIDI clip |
+| `midi_clip.move` | `{clipId, position, trackId?}` | the MIDI clip |
+| `midi_clip.set_events` | `{clipId, events}` (replaces the whole list) | the MIDI clip |
+| `midi_clip.set_mute` | `{clipId, muted}` | the MIDI clip |
+
+```json
+{"method": "command.execute", "params": {"commands": [
+  {"op": "track.add", "trackId": "trk_keys", "name": "Keys", "channels": 2, "kind": "instrument"},
+  {"op": "midi_clip.place", "clipId": "mcl_1", "trackId": "trk_keys",
+   "position": {"domain": "music", "value": "0"}, "length": "3840",
+   "events": [["0", 144, 60, 100], ["3840", 128, 60, 0]]}]}}
+```
+
+A used clip id is `already_exists`, an unknown clip or track `not_found`; anything else the rules refuse is `invalid_params`. So are `clip.place`, `clip.move` and `track.set_input` (null included) naming an instrument track, and `midi_clip.place`, `midi_clip.move` and `track.set_midi_input` (null included) naming an audio track. Each command is one revision, journaled and undoable. No command changes a MIDI clip's length (remove it and place it again) or a track's kind. `track.remove` removes the track's MIDI clips and declares them. A stored value of another shape is refused when the document is read (`invalid_field`), a range or a mix of kinds by its validation (`invalid_midi_events`, `too_many_events`, `invalid_track_kind`, ...). Until m6b-midi-graph a MIDI clip makes no sound, and `record.arm` on an instrument track is `no_input` until m6b-midi-record. `engine.capabilities` lists the commands in `commands` and reports `features.midiClips: true`; `command.list` lists them.
 
 ### Track notes (m5b-engine-track-notes, UI redesign UR-17)
 
@@ -346,7 +372,7 @@ Buses and sends are document data, changed with commands through `command.execut
 
 An unknown track, bus or send is `not_found`, a used id `already_exists`, another field `invalid_params`, a gain or level out of range `invalid_gain` and a pan `invalid_pan`. A `bus.set_output` that would make a bus reach itself, directly or through a chain of buses, is `routing_cycle` and changes nothing. `plugin.insert` and `plugin.instantiate` take exactly one of `trackId` or `busId` ([Protocol plugins v0](protocol-plugins-v0.md)).
 
-`command.list {}` answers `{commands, cascades}`: `commands` is the sorted string array of `command::commandNames()`, as before, and `cascades` maps a command to the sorted entity types it may remove or change besides its target, `{"bus.remove": ["automation_lane", "bus", "plugin_slot", "root", "send", "track"], "send.remove": ["automation_lane"], "track.remove": ["automation_lane", "clip", "plugin_slot", "root", "send"]}` (`automation_lane` and the `send.remove` row from m6a-lanes); a command without cascades is absent. `engine.capabilities` lists the fourteen commands in `commands` and reports `features.buses: true` and `features.sends: true`.
+`command.list {}` answers `{commands, cascades}`: `commands` is the sorted string array of `command::commandNames()`, as before, and `cascades` maps a command to the sorted entity types it may remove or change besides its target, `{"bus.remove": ["automation_lane", "bus", "plugin_slot", "root", "send", "track"], "send.remove": ["automation_lane"], "track.remove": ["automation_lane", "clip", "midi_clip", "plugin_slot", "root", "send"]}` (`automation_lane` and the `send.remove` row from m6a-lanes, `midi_clip` from m6b-midi-model); a command without cascades is absent. `engine.capabilities` lists the fourteen commands in `commands` and reports `features.buses: true` and `features.sends: true`.
 
 A bus meters under the key `bus:<id>` ([Protocol events v1](protocol-events-v1.md), `meters.legend`). Bus gain and send level are gesture targets ([Protocol gestures v0](protocol-gestures-v0.md)).
 
@@ -365,7 +391,7 @@ Position markers and cycle markers are document data, changed with commands thro
 
 ### Automation lanes (m6a-lanes)
 
-Automation lanes are document data, changed with commands through `command.execute`, a plan or MCP `execute`; no method or port is dedicated to them. The entity (architecture spec, "siann-model", M6a `automation_lane`) is `{schema: "siann.entity.automation_lane.v1", id, target: {ref, param}, read?, points: [{position, value}]}`, ref `automation_lane:<id>`. `target` is one of `{ref: "track:<id>", param: "gain" | "pan"}`, `{ref: "bus:<id>", param: "gain" | "pan"}`, `{ref: "send:<id>", param: "level"}`, `{ref: "master:master", param: "gain"}` or, since m6a-precision, `{ref: "plugin_slot:<id>", param: "<the instance's parameter id>"}` (a slot on a track or a bus; `param` 1 to 256 bytes, the id `plugin.set_parameter` takes). Each point's `position` is audio-domain frames as a decimal string with `0 <= position <= 2^42`, strictly increasing in the lane; its `value` is an integer in the target's unit: milli-dB from -144000 to 24000, or -2147483648 for minus infinity, for `gain` and `level`; -10000 to 10000 for `pan`; 0 to 1000000 for a plugin parameter (the normalized value in millionths, interpolated linearly). A lane holds at most 65,536 points, and may hold none. `read` is omitted while true. One lane per target. The document's `automationLanes` table is sorted by id and omitted while empty, so the document format is `siann.session_document.v5` and every earlier bundle reads unchanged.
+Automation lanes are document data, changed with commands through `command.execute`, a plan or MCP `execute`; no method or port is dedicated to them. The entity (architecture spec, "siann-model", M6a `automation_lane`) is `{schema: "siann.entity.automation_lane.v1", id, target: {ref, param}, read?, points: [{position, value}]}`, ref `automation_lane:<id>`. `target` is one of `{ref: "track:<id>", param: "gain" | "pan"}`, `{ref: "bus:<id>", param: "gain" | "pan"}`, `{ref: "send:<id>", param: "level"}`, `{ref: "master:master", param: "gain"}` or, since m6a-precision, `{ref: "plugin_slot:<id>", param: "<the instance's parameter id>"}` (a slot on a track or a bus; `param` 1 to 256 bytes, the id `plugin.set_parameter` takes). Each point's `position` is audio-domain frames as a decimal string with `0 <= position <= 2^42`, strictly increasing in the lane; its `value` is an integer in the target's unit: milli-dB from -144000 to 24000, or -2147483648 for minus infinity, for `gain` and `level`; -10000 to 10000 for `pan`; 0 to 1000000 for a plugin parameter (the normalized value in millionths, interpolated linearly). A lane holds at most 65,536 points, and may hold none. `read` is omitted while true. One lane per target. The document's `automationLanes` table is sorted by id and omitted while empty, so the document format became `siann.session_document.v5` and every earlier bundle reads unchanged.
 
 | Command | Params | Declares |
 |---|---|---|

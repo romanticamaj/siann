@@ -223,6 +223,9 @@ A clip's mute (m6a-engine-clip-mute) is the same: `clip.set_mute` runs
 through `execute` or a plan step, and `list_commands` lists it.
 A clip's take lane (m6b-clip-lane) too: `clip.set_lane`, and `clip.place` with a
 `lane`, run through `execute` or a plan step; no tool is added.
+Instrument tracks and MIDI clips (m6b-midi-model) too: `track.add` with a `kind`,
+`track.set_midi_input`, `midi_clip.place`, `midi_clip.remove`, `midi_clip.move`,
+`midi_clip.set_events` and `midi_clip.set_mute`.
 
 `engine_status` carries `load {average, peak}` (m5b-engine-load-loudness, Protocol
 v0 item 31) like the method it wraps. No tool wraps `meter.reset_loudness`, by
