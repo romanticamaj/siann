@@ -125,7 +125,7 @@ TEST_CASE("A take interrupted by a crash is reported and recovered", "[takes][re
         // The process died after this point: the header lags and a frame is torn.
         std::string bytes = siann::io::readFile(audio);
         bytes.resize(bytes.size() - 2);
-        for (int i = 52; i < 56; ++i) {
+        for (int i = 698; i < 702; ++i) {  // the data size (m6b-rf64)
             bytes[static_cast<std::size_t>(i)] = 0;
         }
         std::ofstream(audio, std::ios::binary | std::ios::trunc).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));

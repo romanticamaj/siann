@@ -1,7 +1,8 @@
 name: Long tests
 
 # Native tests tagged [long] (hidden from the default ctest run): M2's
-# 10-minute recording on the fake device at 4x and the kill at 9 minutes.
+# 10-minute recording on the fake device at 4x, the kill at 9 minutes, and
+# M6b's take past 4 GiB (RF64; about 4.4 GiB of temporary disk).
 # Nightly and on demand; never on pull requests or pushes.
 on:
   schedule:

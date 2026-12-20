@@ -31,6 +31,10 @@
 // A tenth part (m6b-clip-lane), also after the master steps, moves clp_1 to take
 // lane 2 and back to 0 (clip.set_lane; `lane` is written only while it is not 0),
 // so the clip and document hashes return to their values before.
+// An eleventh part (m6b-midi-model), after the marker steps and in format v6: an
+// instrument track is added, gets a MIDI input, two MIDI clips are placed on it and
+// one gets other events; then one clip is removed, and track.remove takes the track
+// and the other clip with it, so the document hash returns to its value before.
 // Hashes come from the bridge's fixture-verified src/hash (RFC 8785 and RFC 6962), independent
 // of the renderer code the fixture tests.
 const fs = require('node:fs');
@@ -134,8 +138,9 @@ function entitiesOf(document) {
   if (document.locators) out.push({ type: 'locators', entity: document.locators });
   if (document.master) out.push({ type: 'master', entity: document.master });
   // Buses and sends after the master, each in id order (m5b-engine-buses-sends).
-  // Markers after the sends, in id order (m5b-engine-markers).
-  for (const [table, type] of [['buses', 'bus'], ['sends', 'send'], ['markers', 'marker']]) {
+  // Markers after the sends, in id order (m5b-engine-markers); MIDI clips last
+  // (m6b-midi-model; no document here has automation lanes, which come between).
+  for (const [table, type] of [['buses', 'bus'], ['sends', 'send'], ['markers', 'marker'], ['midiClips', 'midi_clip']]) {
     const rows = [...(document[table] || [])].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     for (const entity of rows) out.push({ type, entity });
   }
@@ -194,8 +199,9 @@ function syncChunks(document, revision, seq) {
     const masterEntry = slice.find((e) => e.type === 'master');
     if (masterEntry) chunk.master = masterEntry.entity;
     // Buses and sends only in a chunk that holds rows (m5b-engine-buses-sends).
-    // Markers likewise (m5b-engine-markers), after the sends.
-    for (const [table, type] of [['buses', 'bus'], ['sends', 'send'], ['markers', 'marker']]) {
+    // Markers likewise (m5b-engine-markers), after the sends, and MIDI clips
+    // (m6b-midi-model) last.
+    for (const [table, type] of [['buses', 'bus'], ['sends', 'send'], ['markers', 'marker'], ['midiClips', 'midi_clip']]) {
       const rows = slice.filter((e) => e.type === type).map((e) => e.entity);
       if (rows.length > 0) chunk[table] = rows;
     }
@@ -408,6 +414,56 @@ function buildMarkerSteps(after) {
   });
 }
 
+function midiClip(id, trackId, events, overrides = {}) {
+  return {
+    schema: 'siann.entity.midi_clip.v1',
+    id,
+    trackId,
+    position: { domain: 'music', value: '0' },
+    length: '3840',
+    events,
+    ...overrides,
+  };
+}
+
+// After the marker steps, in format v6 (m6b-midi-model): track.add of an instrument
+// track, track.set_midi_input, midi_clip.place twice, midi_clip.set_events,
+// midi_clip.remove, then track.remove with its cascade.
+function buildMidiSteps(after) {
+  const start = clone(after.document);
+  start.schemaVersion = 'siann.session_document.v6';
+  return recordSteps(start, Number(after.event.seq), Number(after.event.revision.slice(1)), (commit) => {
+    commit((d) => {
+      d.tracks.push(track('trk_keys', 'Keys', { kind: 'instrument' }));
+      d.root.trackOrder.push('trk_keys');
+    }, [{ ref: 'root:root', change: 'modified' }, { ref: 'track:trk_keys', change: 'added' }]);
+    commit((d) => {
+      d.tracks.find((x) => x.id === 'trk_keys').midiInput = { port: 1, channel: 10 };
+    }, [{ ref: 'track:trk_keys', change: 'modified' }]);
+    commit((d) => {
+      d.midiClips = [midiClip('mcl_1', 'trk_keys', [['0', 144, 60, 100], ['3840', 128, 60, 0]])];
+    }, [{ ref: 'midi_clip:mcl_1', change: 'added' }]);
+    commit((d) => {
+      d.midiClips.push(midiClip('mcl_2', 'trk_keys', [], { position: { domain: 'music', value: '3840' }, lane: 1, muted: true }));
+    }, [{ ref: 'midi_clip:mcl_2', change: 'added' }]);
+    commit((d) => {
+      d.midiClips[0].events = [['0', 144, 60, 100], ['0', 144, 64, 100], ['960', 128, 60, 0], ['960', 128, 64, 0]];
+    }, [{ ref: 'midi_clip:mcl_1', change: 'modified' }]);
+    commit((d) => {
+      d.midiClips = d.midiClips.filter((c) => c.id !== 'mcl_2');
+    }, [{ ref: 'midi_clip:mcl_2', change: 'removed' }]);
+    commit((d) => {
+      delete d.midiClips;
+      d.tracks = d.tracks.filter((x) => x.id !== 'trk_keys');
+      d.root.trackOrder = d.root.trackOrder.filter((id) => id !== 'trk_keys');
+    }, [
+      { ref: 'root:root', change: 'modified' },
+      { ref: 'track:trk_keys', change: 'removed' },
+      { ref: 'midi_clip:mcl_1', change: 'removed' },
+    ]);
+  });
+}
+
 function recordSteps(initial, firstSeq, firstRevision, run) {
   const steps = [];
   let document = initial;
@@ -509,6 +565,9 @@ function buildFixture() {
   const clipLaneSteps = buildClipLaneSteps(masterEnd);
   const markerSteps = buildMarkerSteps(busSteps[busSteps.length - 1]);
   const withMarkers = markerSteps[1];
+  const markersEnd = markerSteps[markerSteps.length - 1];
+  const midiSteps = buildMidiSteps(markersEnd);
+  const withMidi = midiSteps[4];
   return {
     schemaVersion: 'siann.protocol_fixtures.v1',
     description:
@@ -562,6 +621,13 @@ function buildFixture() {
       // The document hash before clip.set_lane; lane 0 returns to it.
       before: { revision: masterEnd.event.revision, documentHash: masterEnd.documentHash },
       steps: clipLaneSteps,
+    },
+    midi: {
+      // The document hash before the instrument track; its removal returns to it.
+      before: { revision: markersEnd.event.revision, documentHash: markersEnd.documentHash },
+      steps: midiSteps,
+      // A sync pinned at the revision that holds the track and both MIDI clips.
+      sync: syncChunks(withMidi.document, withMidi.event.revision, withMidi.event.seq),
     },
   };
 }

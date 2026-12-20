@@ -109,6 +109,22 @@ TEST_CASE("record commits a take on a track", "[cli][realtime][record]") {
     CHECK(runJson({"verify", bundle}).exitCode == 0);
 }
 
+// m6b-midi-model: a take on an instrument track could not be placed by the
+// commit or by `recover`, so nothing is recorded.
+TEST_CASE("record refuses an instrument track before it records", "[cli][realtime][record][midi]") {
+    TempDir dir;
+    const std::string bundle = dir.str("Song.siann");
+    createDemoBundle(dir, bundle);
+    REQUIRE(runJson({"exec", bundle, R"({"op":"track.add","trackId":"ti","name":"Keys","channels":2,"kind":"instrument"})"})
+                .exitCode == 0);
+    const CliResult refused = runJson({"record", bundle, "--track", "ti", "--device", "fake", "--seconds", "1"});
+    INFO(siann::jcs::canonicalize(refused.json));
+    CHECK(refused.exitCode == 1);
+    CHECK(refused.json.find("error")->find("code")->asString() == "invalid_params");
+    const CliResult info = runJson({"info", bundle});
+    CHECK(info.json.find("pendingTakes")->asArray().empty());
+}
+
 TEST_CASE("record --seconds records exactly that many session frames from the transport start",
           "[cli][realtime][record]") {
     TempDir dir;
@@ -124,6 +140,18 @@ TEST_CASE("record --seconds records exactly that many session frames from the tr
     const siann::model::Clip* clip = session.history().head().document.clip("clp_" + takeId);
     REQUIRE(clip != nullptr);
     CHECK(clip->length == 48'000);
+    // m6b-rf64: `record` starts at 0, so the clip lies before 0 by the record offset
+    // and the take's bext TimeReference, which cannot be negative, is 0.
+    CHECK(clip->position.value < 0);
+    const siann::model::Media* media = session.history().head().document.media(clip->mediaId);
+    REQUIRE(media != nullptr);
+    const std::string bytes = siann::io::readFile(siann::session::mediaPath(session.bundlePath(), media->contentHash));
+    REQUIRE(bytes.size() > 702);
+    std::int64_t timeReference = 0;
+    for (std::size_t i = 8; i-- > 0;) {
+        timeReference = timeReference * 256 + static_cast<unsigned char>(bytes[56 + 338 + i]);
+    }
+    CHECK(timeReference == 0);
 }
 
 // The device run's upper bound is in device frames: a device that reports no

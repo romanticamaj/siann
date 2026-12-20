@@ -166,3 +166,18 @@ test('an automation_lane ref is accepted in the entity sets and sorts before bus
   const outOfOrder = { ...base, writeSet: [...sorted.writeSet].reverse() };
   assert.throws(() => planHash(outOfOrder), (error) => error.code === 'invalid_entity_set');
 });
+
+// m6b-midi-model: the MIDI commands are ordinary steps and midi_clip an entity type
+// of the read and write sets; an event's order, tick and bytes are part of the hash.
+test('the MIDI steps, their events and the midi_clip entries are part of the plan hash', () => {
+  const c = byName.midi_clip_steps;
+  assert.ok(c, 'the fixture has midi_clip_steps');
+  assert.deepEqual(c.plan.steps.map((s) => s.op), ['track.add', 'track.set_midi_input', 'midi_clip.place', 'midi_clip.set_events']);
+  assert.deepEqual(c.plan.writeSet.map((e) => e.type), ['midi_clip', 'root', 'track']);
+  assert.equal(planHash(c.plan), c.planHash);
+  const withEvents = (events) => ({ ...c.plan, steps: [...c.plan.steps.slice(0, 3), { ...c.plan.steps[3], events }] });
+  const [first, second] = c.plan.steps[3].events;
+  assert.equal(planHash(withEvents([first, second])), c.planHash);
+  assert.notEqual(planHash(withEvents([second, first])), c.planHash);
+  assert.notEqual(planHash(withEvents([first, [second[0], 144, 62, 2]])), c.planHash);
+});

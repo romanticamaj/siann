@@ -213,6 +213,17 @@ A step that moves a clip to a take lane (m6b-clip-lane) previews the clip withou
     "after": {"length": "48000", "gainMilliDb": 0, "lane": 2, ...}}
 ```
 
+The MIDI commands (m6b-midi-model) are steps like any other; their entity is
+`{type: "midi_clip", id}` in the read and write sets and `midi_clip:<id>` in a
+preview. `midi_clip.place` has `before: null`, `midi_clip.remove` `after: null`, and the
+others show the whole clip on both sides, its events included:
+
+```json
+{"op": "midi_clip.set_events", "clipId": "mcl_1", "events": [["0", 144, 60, 100], ["960", 128, 60, 0]]}
+-> {"ref": "midi_clip:mcl_1", "before": {"length": "3840", "events": [], ...},
+    "after": {"length": "3840", "events": [["0", 144, 60, 100], ["960", 128, 60, 0]], ...}}
+```
+
 A `track.set_notes` step (m5b-engine-track-notes) previews the track without
 `notes` before and with them after; `notes: ""` removes the field from `after`.
 

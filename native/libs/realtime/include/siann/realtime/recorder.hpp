@@ -65,6 +65,9 @@ std::string_view endedByName(EndedBy endedBy) noexcept;
 class TakeWriter {
 public:
     virtual ~TakeWriter() = default;
+    // The take's timeline position in samples, never negative. Called once, after
+    // onStart and before the first append().
+    virtual void setTimeReference(std::int64_t /*samples*/) {}
     virtual void append(const host::AudioBufferView& source, int frames) = 0;
     // Makes the file name every appended frame and hands it to the operating
     // system, without waiting for stable storage. Returns the frames it names.
@@ -110,6 +113,8 @@ public:
         std::int64_t maxFrames = -1;
         // Makes each take's writer; empty is a WavStreamWriter.
         TakeWriterFactory writerFactory;
+        // The size limit and the wall clock of those WavStreamWriters.
+        media::WavStreamWriter::Options file;
     };
 
     struct Result {
@@ -143,10 +148,12 @@ public:
     // reports its final checkpoint too (on the calling thread, after both
     // threads have ended). takeChannels (0: all) records the first that many
     // channels of each captured block, and `window` the stamps it keeps.
+    // `recordOffset` is what the owner takes off a stamp to place the take: the
+    // file's time reference is startPosition - recordOffset, 0 when negative.
     void start(const std::filesystem::path& file, std::int64_t sampleRate,
                std::function<void(std::int64_t startPosition)> onStart = {},
                std::function<void(std::int64_t durableFrames)> onCheckpoint = {}, int takeChannels = 0,
-               CaptureWindow window = {});
+               CaptureWindow window = {}, std::int64_t recordOffset = 0);
 
     // Control side. Stops capturing, waits until the audio thread has left
     // capture() (at most one block), writes the rest, waits for a flush in
@@ -209,6 +216,7 @@ private:
 
     int channels_;
     int takeChannels_;
+    std::int64_t recordOffset_ = 0;
     Options options_;
     FrameRing ring_;
     std::unique_ptr<TakeWriter> writer_;

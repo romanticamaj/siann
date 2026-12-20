@@ -74,7 +74,15 @@ inline constexpr std::size_t kMaxMediaNameBytes = 255;
 // True for well-formed UTF-8 of 1 to kMaxMediaNameBytes bytes.
 bool isValidMediaName(std::string_view name) noexcept;
 
-enum class TrackKind { audio };
+// An audio track holds clips; an instrument track (m6b-midi-model, spec
+// "siann-model", M6b MIDI in the document) holds MIDI clips and takes a midiInput
+// instead of an input. Everything else is the same on both. No command changes it.
+enum class TrackKind { audio, instrument };
+
+// "audio" or "instrument".
+std::string_view trackKindName(TrackKind kind) noexcept;
+// The kind a name stands for; empty for any other text.
+std::optional<TrackKind> trackKindFromName(std::string_view name) noexcept;
 
 // A track's input (m5b-engine-record): an IoPort of "Channels and I/O", the
 // first device input channel (0-based) and 1 or 2 channels from it. It indexes
@@ -85,6 +93,18 @@ struct TrackInput {
 
     friend bool operator==(const TrackInput&, const TrackInput&) = default;
 };
+
+// An instrument track's MIDI input (m6b-midi-model): an index into the engine's
+// open MIDI inputs (the document never names a device) and a channel, 0 for every
+// channel, else 1 to kMaxMidiChannel.
+struct TrackMidiInput {
+    std::int32_t port = 0;
+    std::int32_t channel = 0;
+
+    friend bool operator==(const TrackMidiInput&, const TrackMidiInput&) = default;
+};
+
+inline constexpr std::int32_t kMaxMidiChannel = 16;
 
 // A track's monitoring mode (m5b-engine-monitoring; spec, "Recording"): off
 // never passes the track's input, input always does, automatic ("auto") does
@@ -123,6 +143,8 @@ struct Track {
     // (m5b-engine-track-notes, UI redesign UR-17). Omitted from the JSON while
     // absent, so a track without notes keeps its earlier hash.
     std::optional<std::string> notes;
+    // On an instrument track only; omitted from the JSON while absent (m6b-midi-model).
+    std::optional<TrackMidiInput> midiInput;
 
     friend bool operator==(const Track&, const Track&) = default;
 };
@@ -312,5 +334,43 @@ struct Clip {
 
     friend bool operator==(const Clip&, const Clip&) = default;
 };
+
+// One channel voice message of a MIDI clip (m6b-midi-model), JSON ["<tick>",
+// status, data1, data2]: the tick from the clip's start, a status of 0x80 to 0xEF,
+// data of 0 to 127, and data2 0 for the two messages with one data byte (program
+// change 0xC0, channel pressure 0xD0).
+struct MidiEvent {
+    std::int64_t tick = 0;
+    std::uint8_t status = 0;
+    std::uint8_t data1 = 0;
+    std::uint8_t data2 = 0;
+
+    friend bool operator==(const MidiEvent&, const MidiEvent&) = default;
+};
+
+// A clip of MIDI events on an instrument track (m6b-midi-model): an entity of type
+// midi_clip, ref midi_clip:<id>. position >= 0, length >= 1 and position + length
+// <= kMaxPositionMagnitude, in ticks. Events are in non-decreasing ticks (a chord
+// shares one; events on one tick keep their order) from 0 to the length, the end
+// included, at most kMaxMidiClipEvents. Whether notes are paired is not checked.
+struct MidiClip {
+    std::string id;
+    std::string trackId;
+    time::MusicTime position;
+    std::int64_t length = 0;  // ticks
+    std::vector<MidiEvent> events;
+    // As on Clip: the take lane omitted while 0, muted written only as true.
+    std::uint8_t lane = 0;
+    bool muted = false;
+
+    friend bool operator==(const MidiClip&, const MidiClip&) = default;
+};
+
+inline constexpr std::size_t kMaxMidiClipEvents = 65'536;
+
+// The first of a MIDI clip's own rules that it breaks, as the code validate()
+// reports (invalid_clip_length, position_out_of_range, too_many_events or
+// invalid_midi_events), or an empty text.
+std::string_view midiClipFault(const MidiClip& clip) noexcept;
 
 }  // namespace siann::model

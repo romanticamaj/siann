@@ -14,8 +14,10 @@ constexpr std::int64_t kRingSeconds = 5;
 // The default take writer: the WAV file of the take.
 class WavTakeWriter final : public TakeWriter {
 public:
-    WavTakeWriter(const std::filesystem::path& file, int channels, std::int64_t sampleRate)
-        : writer_(file, channels, sampleRate) {}
+    WavTakeWriter(const std::filesystem::path& file, int channels, std::int64_t sampleRate,
+                  const media::WavStreamWriter::Options& options)
+        : writer_(file, channels, sampleRate, options) {}
+    void setTimeReference(std::int64_t samples) override { writer_.setTimeReference(samples); }
     void append(const host::AudioBufferView& source, int frames) override { writer_.append(source, frames); }
     std::int64_t checkpoint() override { return writer_.writeHeader(); }
     void flush() override { writer_.sync(); }
@@ -65,7 +67,7 @@ Recorder::~Recorder() {
 
 void Recorder::start(const std::filesystem::path& file, std::int64_t sampleRate,
                      std::function<void(std::int64_t)> onStart, std::function<void(std::int64_t)> onCheckpoint,
-                     int takeChannels, CaptureWindow window) {
+                     int takeChannels, CaptureWindow window, std::int64_t recordOffset) {
     if (writer_) {
         throw std::logic_error("the recorder is already recording");
     }
@@ -74,7 +76,7 @@ void Recorder::start(const std::filesystem::path& file, std::int64_t sampleRate,
     }
     takeChannels_ = takeChannels == 0 ? channels_ : takeChannels;
     writer_ = options_.writerFactory ? options_.writerFactory(file, takeChannels_, sampleRate)
-                                     : std::make_unique<WavTakeWriter>(file, takeChannels_, sampleRate);
+                                     : std::make_unique<WavTakeWriter>(file, takeChannels_, sampleRate, options_.file);
     if (!writer_) {
         throw std::logic_error("the take writer factory made no writer");
     }
@@ -82,6 +84,7 @@ void Recorder::start(const std::filesystem::path& file, std::int64_t sampleRate,
     onStart_ = std::move(onStart);
     onCheckpoint_ = std::move(onCheckpoint);
     startReported_ = false;
+    recordOffset_ = recordOffset;
     ring_.reset();  // the audio thread is not capturing: armed_ is false
     startPosition_.store(kNoStart, std::memory_order_relaxed);
     overflows_.store(0, std::memory_order_relaxed);
@@ -182,9 +185,11 @@ void Recorder::appendRing() {
         }
         if (!startReported_) {
             // Data in the ring means the start is known (stored before the data).
+            const std::int64_t start = startPosition_.load(std::memory_order_acquire);
             if (onStart_) {
-                onStart_(startPosition_.load(std::memory_order_acquire));
+                onStart_(start);
             }
+            writer_->setTimeReference(std::max<std::int64_t>(start - recordOffset_, 0));
             startReported_ = true;
         }
         const std::size_t n = std::min(available, kChunk);

@@ -1399,3 +1399,93 @@ TEST_CASE("clip.set_lane is one revision; undo, redo and rollback restore the ha
     CHECK(back.envelope.documentHash == before);
     CHECK(back.document.clip("clp_1")->lane == 0);
 }
+
+// ---- m6b-midi-model ----------------------------------------------------------
+
+namespace {
+
+Command addInstrument(const std::string& id) {
+    return cmd(R"({"op":"track.add","trackId":")" + id + R"(","name":"Keys","channels":2,"kind":"instrument"})");
+}
+
+Command placeMidi(const std::string& clipId, const std::string& trackId) {
+    return cmd(R"({"op":"midi_clip.place","clipId":")" + clipId + R"(","trackId":")" + trackId +
+               R"(","position":{"domain":"music","value":"0"},"length":"960",)"
+               R"("events":[["0",144,60,100],["960",128,60,0]]})");
+}
+
+EntityRef midiRef(const std::string& id) {
+    return EntityRef{EntityType::midi_clip, id};
+}
+
+}  // namespace
+
+TEST_CASE("Every MIDI command is one revision; undo, redo and rollback restore the hashes", "[history][midi]") {
+    History history = fresh();
+    history.commit({addInstrument("trk_i"), addInstrument("trk_j"), placeMidi("mcl_0", "trk_i")}, "a", "t");
+    struct Edit {
+        Command command;
+        EntityRef ref;
+    };
+    const std::vector<Edit> edits{
+        {cmd(R"({"op":"track.set_midi_input","trackId":"trk_i","input":{"port":1,"channel":2}})"), trackRef("trk_i")},
+        {placeMidi("mcl_1", "trk_i"), midiRef("mcl_1")},
+        {cmd(R"({"op":"midi_clip.move","clipId":"mcl_0","trackId":"trk_j","position":{"domain":"music","value":"7"}})"),
+         midiRef("mcl_0")},
+        {cmd(R"({"op":"midi_clip.set_events","clipId":"mcl_0","events":[["3",224,0,64]]})"), midiRef("mcl_0")},
+        {cmd(R"({"op":"midi_clip.set_mute","clipId":"mcl_0","muted":true})"), midiRef("mcl_0")},
+        {cmd(R"({"op":"midi_clip.remove","clipId":"mcl_0"})"), midiRef("mcl_0")},
+    };
+    for (const Edit& edit : edits) {
+        INFO(edit.command.op());
+        const auto before = history.head().envelope.documentHash;
+        const std::size_t count = history.revisions().size();
+        const Revision done = history.commit({edit.command}, "a", "t");
+        CHECK(history.revisions().size() == count + 1);
+        CHECK(refsOf(done.diff) == std::vector<EntityRef>{edit.ref});
+        CHECK(done.envelope.documentHash != before);
+        CHECK(history.undo("a", "t").envelope.documentHash == before);
+        CHECK(history.redo("a", "t").envelope.documentHash == done.envelope.documentHash);
+        CHECK(history.undo("a", "t").envelope.documentHash == before);
+        const std::string plan = history.commit({edit.command}, "agent", "t", Cause::plan).envelope.id;
+        CHECK(history.rollback(plan, "user", "t").envelope.documentHash == before);
+    }
+    // track.remove takes the clips with it and one undo brings them back.
+    const auto before = history.head().envelope.documentHash;
+    const Revision removed = history.commit({removeTrack("trk_i")}, "a", "t");
+    CHECK(removed.diff.size() == 3);
+    CHECK(contains(refsOf(removed.diff), midiRef("mcl_0")));
+    CHECK(history.undo("a", "t").envelope.documentHash == before);
+    CHECK(history.head().document.midiClip("mcl_0") != nullptr);
+}
+
+TEST_CASE("A rollback that meets a track of another kind names the track", "[history][midi]") {
+    {
+        // A plan removed a MIDI clip; its track went and came back as an audio one.
+        History history = fresh();
+        history.commit({addInstrument("trk_i"), placeMidi("mcl_0", "trk_i")}, "a", "t");
+        const std::string plan =
+            history.commit({cmd(R"({"op":"midi_clip.remove","clipId":"mcl_0"})")}, "agent", "t", Cause::plan)
+                .envelope.id;
+        history.commit({removeTrack("trk_i")}, "a", "t");
+        CHECK(rollbackConflicts(history, plan) == std::vector<EntityRef>{trackRef("trk_i")});
+        history.commit({addTrack("trk_i")}, "a", "t");
+        CHECK(rollbackConflicts(history, plan) == std::vector<EntityRef>{trackRef("trk_i")});
+    }
+    {
+        // The same for an audio clip whose track came back as an instrument one.
+        History history = fresh();
+        history.commit({addTrack("trk_a"), addMedia("med_1"), placeClip("clp_1", "trk_a", "med_1")}, "a", "t");
+        const std::string plan =
+            history.commit({cmd(R"({"op":"clip.remove","clipId":"clp_1"})")}, "agent", "t", Cause::plan).envelope.id;
+        history.commit({removeTrack("trk_a"), addInstrument("trk_a")}, "a", "t");
+        CHECK(rollbackConflicts(history, plan) == std::vector<EntityRef>{trackRef("trk_a")});
+    }
+    {
+        // A plan added the instrument track; later MIDI clips stand on it.
+        History history = fresh();
+        const std::string plan = history.commit({addInstrument("trk_i")}, "agent", "t", Cause::plan).envelope.id;
+        history.commit({placeMidi("mcl_0", "trk_i"), placeMidi("mcl_1", "trk_i")}, "a", "t");
+        CHECK(rollbackConflicts(history, plan) == std::vector<EntityRef>{trackRef("trk_i")});
+    }
+}

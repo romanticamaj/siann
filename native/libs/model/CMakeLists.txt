@@ -13,6 +13,7 @@ if(SIANN_BUILD_TESTS)
     tests/document_test.cpp
     tests/automation_lane_test.cpp
     tests/marker_test.cpp
+    tests/midi_clip_test.cpp
     tests/plugin_slot_test.cpp
   )
   target_link_libraries(siann_model_tests PRIVATE siann::model Catch2::Catch2WithMain)

@@ -454,6 +454,9 @@ Value cmdRecord(const Args& args, const std::atomic<bool>* interrupt) {
     if (track == nullptr) {
         throw session::SessionError("track_not_found", "no track with id " + trackId);
     }
+    if (track->kind != model::TrackKind::audio) {  // its take could never be placed as a clip
+        throw session::SessionError("invalid_params", "record needs an audio track; " + trackId + " is an instrument track");
+    }
     const int channels = track->channels;
     const std::int64_t sessionRate = document.root().sampleRate;
 
@@ -510,7 +513,8 @@ Value cmdRecord(const Args& args, const std::atomic<bool>* interrupt) {
         },
         [&ready, &recorder](std::int64_t durableFrames) {
             ready.checkpointed(durableFrames, recorder.overflows());
-        });
+        },
+        0, {}, manifest.recordOffset);
 
     // 4. Play; 5. run until the recorder holds --seconds of session frames, an
     //    overflow has ended the take, or until interrupted. The device run is

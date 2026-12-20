@@ -3,7 +3,7 @@
 // Built as a plain frozen object (the read model's Snapshot shape); the
 // geometry and command modules read only these fields.
 
-import type { AutomationLaneEntity, ClipEntity, Entity, MarkerEntity, MediaEntity, RootEntity, TrackEntity } from '../../../src/renderer/model/document';
+import type { AutomationLaneEntity, ClipEntity, Entity, MarkerEntity, MediaEntity, MidiClipEntity, RootEntity, TrackEntity } from '../../../src/renderer/model/document';
 import type { Snapshot } from '../../../src/renderer/model/read-model';
 
 export function track(id: string): TrackEntity {
@@ -58,6 +58,7 @@ export function snapshotOf(
     busOrder: [],
     markers: [],
     automationLanes: [],
+    midiClips: [],
     trackOrder,
   });
 }
@@ -95,6 +96,24 @@ export function withLanes(snapshot: Snapshot, lanes: readonly AutomationLaneEnti
   const entities: Record<string, Entity> = Object.fromEntries(Object.entries(snapshot.entities).filter(([ref]) => !ref.startsWith('automation_lane:')));
   for (const l of lanes) entities[`automation_lane:${l.id}`] = l;
   return Object.freeze({ ...snapshot, entities, automationLanes: [...lanes].sort((a, b) => (a.id < b.id ? -1 : 1)) });
+}
+
+// An instrument track (m6b-midi-model): an ordinary track of kind instrument.
+export function instrument(id: string): TrackEntity {
+  return { ...track(id), kind: 'instrument', midiInput: { port: 0, channel: 0 } };
+}
+
+// A MIDI clip of one note over its whole length; position and length in ticks.
+export function midiClip(id: string, trackId: string, position: string, length: string): MidiClipEntity {
+  return { schema: 'siann.entity.midi_clip.v1', id, trackId, position: { domain: 'music', value: position }, length, events: [['0', 144, 60, 100], [length, 128, 60, 0]] };
+}
+
+// The snapshot with these MIDI clips: the table in id order, as the read model
+// keeps it, and each one under midi_clip:<id>.
+export function withMidiClips(snapshot: Snapshot, clips: readonly MidiClipEntity[]): Snapshot {
+  const entities: Record<string, Entity> = { ...snapshot.entities };
+  for (const c of clips) entities[`midi_clip:${c.id}`] = c;
+  return Object.freeze({ ...snapshot, entities, midiClips: [...clips].sort((a, b) => (a.id < b.id ? -1 : 1)) });
 }
 
 // A lane on ref/param with [position, value] points; reading unless read is false.

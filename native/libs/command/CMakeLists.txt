@@ -15,6 +15,7 @@ if(SIANN_BUILD_TESTS)
     tests/automation_commands_test.cpp
     tests/commands_test.cpp
     tests/history_test.cpp
+    tests/midi_commands_test.cpp
     tests/plan_hash_test.cpp
     tests/plan_test.cpp
     tests/write_pass_test.cpp

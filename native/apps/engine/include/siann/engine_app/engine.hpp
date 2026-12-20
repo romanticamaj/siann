@@ -8,6 +8,7 @@
 //                [--device <id>] [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>]
 //                [--fake-callback-nanos N] [--fake-open-failures N]
 //                [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
+//                [--record-ring-frames N] [--test-writer-stall-millis N]
 //
 // --plugin-dir adds a directory the plugin registry is filled from, beside the
 // standard ones (one on a UNC path or inside the bundle is a usage error);
@@ -16,7 +17,8 @@
 //
 // --test-wedge is test-only: the engine serves with no stop flag, so it ignores
 // stdin EOF and SIGTERM as a wedged engine does (the shell's bounded-quit e2e). It
-// is a usage error unless the environment has SIANN_SHELL_TEST=1.
+// is a usage error unless the environment has SIANN_SHELL_TEST=1. The last two,
+// test-only as well, make a recording overflow (m6b-overflow-continue).
 //
 // Opens the bundle, or creates a new empty session there when the directory
 // does not exist, loads it into the playback graph on a device (EngineHost; a

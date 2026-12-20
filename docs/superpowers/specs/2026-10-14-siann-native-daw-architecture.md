@@ -256,7 +256,8 @@ years. Milestones are designed so that something useful exists at every stage.
   `siann-engine --session <bundle> [--host 127.0.0.1] [--port 0] [--mcp-trusted]
   [--owner-window <handle>] [--device <id>]
   [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>] [--fake-callback-nanos N]
-  [--fake-open-failures N] [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]`
+  [--fake-open-failures N] [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
+  [--record-ring-frames N] [--test-writer-stall-millis M]`
   and announces itself with the launcher handshake (siann-protocol, Protocol v0
   item 17). `--plugin-dir` (repeatable) adds a directory to the platform's
   standard plugin directories the registry is filled from; one on a UNC path or
@@ -269,6 +270,8 @@ years. Milestones are designed so that something useful exists at every stage.
   does, and the shell's e2e proves the bounded quit against it. It is a usage error
   unless the engine's environment has `SIANN_SHELL_TEST=1` (inherited from the
   shell under test; the launch test sets it), so a shipped shell cannot pass it.
+  `--record-ring-frames` and `--test-writer-stall-millis` (m6b-overflow-continue,
+  "Recording") are test-only under the same rule.
 - The engine runs the graph driver on a device (m4-engine-device). M4 interim note:
   the process's main thread is both the command thread and the control thread. The
   protocol server runs without a pump thread, and the main thread calls one tick at
@@ -1875,22 +1878,38 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   and `record.changed` is sent at each wrap.
 - Disk full or write failure stops recording, keeps everything written so far, and
   reports an error.
-- A `recordOutbox` overflow (the writer fell behind the audio thread) is treated
-  the same way: the audio thread captures nothing more for that take, so the take
-  ends at the last frame before the block that did not fit and stays one
-  contiguous run of the input. The take is never resumed after the gap, and the gap is never filled with silence. The
-  recording is (M6b, m6b-overflow-continue; decided by Fable, delegated by the
-  maintainer, 2026-12-20): under `transport.record` the engine host's tick ends the
-  overflowed take (`endedBy` overflow) and begins a new take on the same track and
-  slot, its manifest durable first, while the transport plays and the other tracks
-  record on; the new take's start position gives the gap. After 8 continuation takes
-  on one track in one recording that track captures nothing more. Every take of the
-  recording commits in its one revision. `siann-cli record` still ends at the
-  overflow. The dropped blocks are counted
-  (`Recorder::Result::overflows`, `Recorder::overflowed()`), and the owner stops
-  the take once `Recorder::captureEnded()` is true. The ring is sized for the
-  writer's worst stall in wall time, so a device paced faster than real time needs
-  a proportionally larger ring.
+- A `recordOutbox` overflow (the writer fell behind the audio thread) ends the take:
+  the audio thread captures nothing more for it, so the take ends at the last frame
+  before the block that did not fit and stays one contiguous run of the input. A
+  take is never resumed after the gap, and the gap is never filled with silence; the
+  recording goes on in a new take (M6b, m6b-overflow-continue; decided by Fable,
+  delegated by the maintainer, 2026-12-20): under `transport.record` the engine
+  host's tick ends the overflowed take (`endedBy` overflow) and begins a new take on
+  the same track and slot, its manifest durable first, while the transport plays and
+  the other tracks record on; the new take's start position gives the gap. It keeps
+  the `recordOffset` the recording started with, also when an edit changed the live
+  graph's latency meanwhile: the punch window is expressed with that offset, and one
+  offset keeps the gap exact. After 8
+  continuation takes on one track in one recording that track captures nothing more
+  and the recording goes on for the others; when no track captures any more, the
+  recording ends as at any early end. Every take of the recording commits in its one
+  revision. A failure to begin the new take is a write failure and ends the whole
+  recording: the overflowed take keeps `overflow`, and the takes it cuts short are
+  `disk`. `siann-cli record` still ends at the overflow. The dropped blocks are
+  counted (`Recorder::Result::overflows`, `Recorder::overflowed()`), and the owner
+  stops the take once `Recorder::captureEnded()` is true.
+- Across that restart (m6b-overflow-continue): auto monitoring keeps passing the
+  input. The engine host holds the slot's monitor gate on
+  (`CaptureBank::holdCapture`, one atomic the audio thread reads) from the start of
+  the recording until it ends or the track has used its 8 continuation takes, so the
+  track does not flip to its clips between the overflow and the new take. The new
+  take's capture window is [the default, the recording's `until`): it begins at the
+  next block, whatever the punch in was, and a punch-out still ends it at its frame.
+  `siann-engine`'s `--record-ring-frames N` (each capture ring's frames) and
+  `--test-writer-stall-millis M` (the writer of the first take sleeps once for M ms)
+  are test-only, as `--test-wedge`, and force an overflow in the launch test.
+- The ring is sized for the writer's worst stall in wall time, so a device paced
+  faster than real time needs a proportionally larger ring.
 - Before the first sample is written, the engine durably writes a take manifest
   (`media/recording/<takeId>.json`: session, track, start position, sample rate,
   channels, record offset, generation) and records into
@@ -1907,12 +1926,28 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   and recovery are the same operation: repair the file, move it into
   content-addressed media (durable before the journal record), then commit
   `media.add` and `clip.place` as one revision; if the commit fails, the file moves
-  back and the take stays pending. Opening a session lists pending takes. Takes are 32-bit float BWF (M6b, m6b-rf64): RIFF/WAVE with a `JUNK` chunk reserved for
-  `ds64`, a `bext` chunk whose TimeReference is the take's timeline position
-  (`startPosition - recordOffset`, in samples), `fmt `, `fact` and `data`. When the
-  data passes 4 GiB the next header rewrite makes the file RF64 (EBU Tech 3306):
-  `JUNK` becomes `ds64` and the 32-bit sizes hold 0xFFFFFFFF. `repairWav` handles both
-  layouts, a file killed between the limit and the switch, and the M2 layout.
+  back and the take stays pending. Opening a session lists pending takes.
+- Take files are 32-bit float BWF (M6b, m6b-rf64): RIFF/WAVE with a fixed 702-byte
+  header, then the audio. The chunks, in order: `JUNK` (28 bytes at 12, reserved for
+  `ds64`), `bext` (602 bytes at 48, EBU Tech 3285 version 1: Originator `SIANN`, the
+  local date and time the file was made, the rest zero, no coding history), `fmt ` (at
+  658), `fact` (at 682) and `data` (at 694). The TimeReference of `bext` is the take's
+  timeline position in samples (`startPosition - recordOffset`, 0 when negative),
+  written before the first audio frame.
+  The switch (EBU Tech 3306): a header rewrite writes RF64 when the file's bytes less
+  8 pass the limit of a 32-bit size, 0xFFFFFFFF. The magic is then `RF64`, `JUNK`
+  becomes `ds64` with the 64-bit RIFF size, data size and sample count and an empty
+  table, and the RIFF size, the data size and `fact` hold 0xFFFFFFFF. Until that
+  rewrite the file keeps its last valid RIFF header.
+  `repairWav` takes the frames from the file's size and rewrites the size fields only,
+  so `bext` is kept. It repairs this layout below the limit, as RF64 (which stays
+  RF64) and killed between the limit and the switch (the repair writes `ds64`), and
+  the M2 layout (a 56-byte header: `fmt `, `fact`, `data`), which is never written
+  for a new take. An M2 file whose sizes would pass the limit is refused
+  (`decode_failed`): its header has no room for `ds64`, and the M2 writer never made one.
+  Two limits stay for a take above 4 GiB: the commit still reads the whole file into
+  memory to hash it (m6b-commit-off-thread), and the DAWproject exporter cannot
+  package it (its zip writer has no ZIP64).
 - A take can be capped at a number of frames (`Recorder::Options::maxFrames`):
   the audio thread stops capturing after exactly that many frames, mid-block if
   needed, without allocating. After each checkpoint has been flushed, the
@@ -1945,18 +1980,21 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   device and the live graph, so a latent insert on the master path counts),
   starts their recorders, then the transport, so capture starts at the
   playhead with the first playing block. `transport.record {enabled: false}`,
-  `transport.stop`, `transport.locate` (before it moves the playhead), a lost device and a write failure end every take
-  of the recording at once (an overflow ends one take and the recording goes on, above) and commit them as one revision (`commitTakes`: a
-  `media.add` and a `clip.place` per take with audio, each clip at
+  `transport.stop`, `transport.locate` (before it moves the playhead), a lost device
+  and a write failure end every take of the recording at once (an overflow ends one
+  take and the recording goes on, above) and commit them as one revision
+  (`commitTakes`: a `media.add` and a `clip.place` per take with audio, each clip at
   `startPosition - recordOffset`): this is the `record.stop` above. A take that
   captured nothing moves to `trash/`.
 - Every end is named: `endedBy` is `stop` (asked for, `maxFrames` reached, or the
   capture window's end passed at a punch-out),
   `overflow` (a block did not fit the ring; `overflows` > 0), `disk` (the writer
   thread caught a failure of the WAV writer or of the manifest; what was written so
-  far is kept and repaired at commit) or `device` (the device stopped while
+  far is kept and repaired at commit; also a take that a write failure elsewhere in
+  the recording cut short: another take's, or a continuation take that could not
+  begin) or `device` (the device stopped while
   recording). The recorder reports `stop`, `overflow` and `disk` itself; the engine
-  host sets `device`. The manifest keeps `endedBy` and `overflows` (optional, so a
+  host sets `device`, and `disk` on the takes cut short. The manifest keeps `endedBy` and `overflows` (optional, so a
   manifest written before M5b still reads), and the commit result and
   `record.changed` repeat them. The writer thread never lets an exception escape: a
   failed append, checkpoint, close or `onStart` ends the take with `disk`, and the
@@ -2067,9 +2105,12 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
 ## MIDI
 
 - `siann-midi` (pure C++): event types with sample offsets inside a block and
-  `MusicTime` positions in the document. Internal event format is MIDI 1.0 in v1 with
-  a representation that can carry UMP (MIDI 2.0) later without changing command
-  schemas.
+  `MusicTime` positions in the document. Internal event format is MIDI 1.0 in v1.
+  The document stores its own form of the same channel voice messages
+  (`model::MidiEvent`, "siann-model"; `siann-model` does not link `siann-midi`), and
+  the graph converts (m6b-midi-graph). Corrected with m6b-midi-model: UMP (MIDI 2.0)
+  values do not fit the stored event (7-bit data), so they would need a second event
+  form beside it, which is an addition to the command schemas and the document format.
 - Graph nodes carry both audio and MIDI buffers. Node types: `MidiSourceNode` (clip
   playback), `MidiInputNode` (device input), `MidiFxNode`, `InstrumentNode`.
 - `MidiDevice` interface in the host layer (CoreMIDI, WinMM/Windows MIDI Services,
@@ -2194,6 +2235,7 @@ SessionDocument
  |- master (singleton entity, M5b; present only while its gain is not 0 dB)
  |- markers (table of marker entities, M5b; omitted while empty)
  |- automationLanes (table of automation_lane entities, M6a; omitted while empty)
+ |- midiClips (table of midi_clip entities, M6b; omitted while empty)
  `- media: MediaPool (MediaSource by MediaId, content hash)
 
 Track
@@ -2202,7 +2244,7 @@ Track
  |- channelLayout
  |- playlists (track alternatives; after M6b. Take lanes are Clip.lane, M6b)
  |- inserts: PluginSlot[]; sends: Send[]
- |- input, output: RouteTarget
+ |- input, output: RouteTarget; midiInput {port, channel} (instrument, M6b)
  `- fader: gain, pan (PanLaw), mute, solo, solo-safe, phase, trim
     (its automation lanes are automation_lane entities that name it, below)
 
@@ -2410,7 +2452,7 @@ Rules:
   state, as a fade of length `"0"`). The schema stays `siann.entity.clip.v1` and
   clip mute adds no document format (the version rule below: an optional
   field omitted at its default does not move the version; the engine writes
-  the current format, `siann.session_document.v5` since m6a-lanes), and any
+  the current format, `siann.session_document.v6` since m6b-midi-model), and any
   document version may carry it, as `fadeIn` and `fadeOut`. Command
   `clip.set_mute {clipId, muted}`: `muted` is a required boolean (missing, not a
   boolean, or an extra field: `invalid_params`), an unknown clip `not_found`; it
@@ -2523,7 +2565,9 @@ Rules:
   neither claims a number without checking origin/main. An optional field of an
   existing entity type that is omitted at its default (the clip fades, a track's
   notes, a clip's `muted` or `lane`) does not raise the version: every earlier document
-  reads as before, and any version may carry the field.
+  reads as before, and any version may carry the field. m6b-midi-model adds the
+  entity type `midi_clip`, so it takes v6, and the track kind `instrument` and
+  `Track.midiInput`, which mean nothing without it, are v6's too.
 - M5b `marker` (m5b-engine-markers, UI redesign E-8 / UR-9): a marker is a
   document entity of its own, `{schema: "siann.entity.marker.v1", id, number,
   name, position, length?}`, ref `marker:<id>`, with its own Merkle leaf. `id` is
@@ -2663,9 +2707,86 @@ Rules:
 - The document format is `siann.session_document.v5` from m6a-lanes: v5 may hold
   `automationLanes`. v1 to v4 are read through migrations that add nothing
   (every entity and document hash is kept); a v1 to v4 document that carries
-  `automationLanes` is rejected (`unknown_field`). The engine always writes v5,
-  and an earlier bundle is rewritten as v5 at its next checkpoint while its
-  journal records stay as written.
+  `automationLanes` is rejected (`unknown_field`). From m6a-lanes to
+  m6b-midi-model, which brings v6 (below), the engine wrote v5, and an earlier
+  bundle was rewritten at its next checkpoint while its journal records stayed as
+  written.
+- M6b MIDI in the document (m6b-midi-model; decided by Fable, delegated by the
+  maintainer, 2026-12-20):
+  - Track kind. `Track.kind` is `audio` or `instrument`. `kind` stays in the
+    track's JSON as it always was: `"audio"` for an audio track, so earlier
+    documents and their hashes are unchanged, and `"instrument"` for an instrument
+    track. An instrument track holds MIDI clips and no audio clips, and has the
+    fader, inserts, sends, output, monitor mode, notes and automation lanes of any
+    track. `track.add` takes an optional `kind` (absent is `audio`; anything else is
+    `invalid_params`). No command changes a track's kind.
+  - `Track.midiInput` `{port, channel}`, on an instrument track only, omitted while
+    absent: `port` an integer >= 0, an index into the engine's open MIDI inputs
+    (the document never names a device), `channel` 0 for every channel, else 1 to
+    16. Command `track.set_midi_input {trackId, input: {port, channel} | null}` is
+    one undoable revision declaring exactly `{track:<id>}`.
+  - `midi_clip` is a document entity of its own, `{schema:
+    "siann.entity.midi_clip.v1", id, trackId, position, length, events, lane?,
+    muted?}`, ref `midi_clip:<id>`, with its own Merkle leaf. `position` is `{domain:
+    "music", value: "<ticks>"}`, `length` ticks as a decimal string, with
+    `position.value >= 0`, `length >= 1` and `position.value + length <= 2^42`.
+    `lane` (0 to 255, omitted while 0) and `muted` (written only as `true`) are as
+    on `Clip`.
+  - An event is `["<tick>", status, data1, data2]`: the tick a decimal string
+    relative to the clip's start, the other three JSON integers. Ticks are
+    non-decreasing (a chord shares one) with `0 <= tick <= length`, the end
+    included, where a take that ends on a sounding note gets its note-off. `status`
+    is a channel voice status, 0x80 to 0xEF; `data1` and `data2` are 0 to 127, and
+    `data2` is 0 for a program change (0xC0) and a channel pressure (0xD0), which
+    have one data byte, so a message has one encoding. At most 65,536 events; a clip
+    may have none. Events on one tick keep their list order. The pairing of note-ons
+    and note-offs is not validated.
+  - The `midiClips` table is sorted by id and omitted from the JSON while empty, so a
+    document without MIDI clips keeps its hash.
+  - Commands, each one revision, undoable, usable as a plan step with a preview and
+    listed by `command.list`, declaring exactly `{midi_clip:<id>}`:
+    `midi_clip.place {clipId, trackId, position, length, events, lane?, muted?}`,
+    `midi_clip.remove {clipId}`, `midi_clip.move {clipId, position, trackId?}`,
+    `midi_clip.set_events {clipId, events}` (replaces the whole list) and
+    `midi_clip.set_mute {clipId, muted}`. A used id is `already_exists`, an unknown
+    clip or track `not_found`, and everything else the rules above refuse (a position
+    in the audio domain, a range, an event, a 65,537th event, a missing, mistyped or
+    extra field) `invalid_params`. No command changes a MIDI clip's length: remove it
+    and place it again.
+  - Kinds do not mix, and a refused command commits nothing. On an instrument track
+    `clip.place`, `clip.move` with its `trackId` and `track.set_input` (null
+    included) are `invalid_params`; on an audio track `midi_clip.place`,
+    `midi_clip.move` with its `trackId` and `track.set_midi_input` (null included)
+    are. `track.set_monitor` stays valid on both (thru uses it, m6b-midi-input).
+    `record.arm` on an instrument track answers what it answers for an audio track
+    without an input (`no_input`) until m6b-midi-record; `siann-cli record` refuses
+    one with `invalid_params` before it records.
+  - `track.remove` removes the track's MIDI clips in the same revision and declares
+    them (`midi_clip` in its `command.list` cascades).
+  - `Document::validate` codes: `invalid_track_kind` (an instrument track with
+    `input`, an audio track with `midiInput`, an audio clip on an instrument track, a
+    MIDI clip on an audio track), `invalid_midi_input`, and for a MIDI clip
+    `unknown_track`, `position_out_of_range`, `invalid_clip_length`,
+    `invalid_midi_events` and `too_many_events`. A value that is not of the shape
+    above (an audio domain, `lane: 0`, `muted: false`, an event that is not four
+    values, a status or data value that does not fit a byte) is `invalid_field` when
+    the entity is read. A rollback that would put back a clip whose track was removed
+    or added again with the other kind is `rollback_conflict` naming the track.
+  - Until m6b-midi-graph a MIDI clip makes no sound: an instrument track compiles as a
+    track without audio clips and is silent, offline and in realtime, and the default
+    render length counts audio clips only. An edit of one takes the ordinary
+    recompile, like an audio clip's.
+  - The document format is `siann.session_document.v6`: v6 may hold `midiClips`, a
+    track of kind `instrument` and `Track.midiInput`. v1 to v5 are read through
+    migrations that add nothing (every entity and document hash is kept) and are
+    rejected when they carry any of the three (`unknown_field` for `midiClips` and
+    `midiInput`, `invalid_field` for the kind). The engine always writes v6, and an
+    earlier bundle is rewritten as v6 at its next checkpoint while its journal
+    records stay as written.
+  - The app holds the clips in its read model and draws none (no MIDI UI is in M6b,
+    "MIDI"); an instrument track has its header and its strip like any track.
+    Their audio input and record enable are there too, and the engine refuses them
+    (`invalid_params`, `no_input`); the feature that brings the MIDI UI replaces them.
 
 ### siann-command (pure C++) — the core of SIANN
 
@@ -2710,6 +2831,12 @@ Rules:
 - Take lanes (m6b-clip-lane): `clip.set_lane {clipId, lane}` is one revision
   declaring exactly `{clip:<id>}`, and `clip.place` takes an optional `lane`; the
   rules and codes are in "siann-model" (M6b take lanes).
+- MIDI (m6b-midi-model): `track.add` takes an optional `kind`;
+  `track.set_midi_input` declares exactly `{track:<id>}`, and `midi_clip.place`,
+  `midi_clip.remove`, `midi_clip.move`, `midi_clip.set_events` and
+  `midi_clip.set_mute` exactly `{midi_clip:<id>}`; `track.remove` cascades to the
+  track's MIDI clips. The rules and codes are in "siann-model" (M6b MIDI in the
+  document).
 
 Jobs v0 (m3-mcp). The first job is the offline render behind the protocol's
 `render.start` and the MCP `render` tool:
@@ -3137,7 +3264,10 @@ Decisions of 2026-11-15 (m5b-engine-agent-requests; human gate
     field of its own. Root settings (sample rate, tempo map, meter map, top-level
     ID lists) form one entity with ID `root`. A marker is an entity of type
     `marker` with ref `marker:<id>` and its own Merkle leaf (m5b-engine-markers),
-    so a marker edit changes neither the root's hash nor any other entity's. The left and right locators
+    so a marker edit changes neither the root's hash nor any other entity's. A MIDI
+    clip is an entity of type `midi_clip` with ref `midi_clip:<id>` and its own leaf
+    likewise; the ticks of its events are decimal strings, their status and data
+    bytes JSON integers (m6b-midi-model). The left and right locators
     are a singleton entity of type `locators` with ID `locators`:
     `{schema: "siann.entity.locators.v1", id: "locators", left, right}`, both
     audio-domain frames as decimal strings, `0 <= left < right <= 2^42`
@@ -3855,9 +3985,11 @@ Protocol v0, launcher (decided with m0-electron-shell):
     [--port 0] [--mcp-trusted] [--owner-window <handle>]
     [--device <id>] [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>]
     [--fake-callback-nanos N] [--fake-open-failures N]
-    [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]`
+    [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
+    [--record-ring-frames N] [--test-writer-stall-millis M]`
     (`--test-wedge`: test-only, serves with no stop flag so stdin EOF and SIGTERM
-    are ignored; a usage error unless the environment has `SIANN_SHELL_TEST=1`)
+    are ignored; the last two: test-only, force a recording overflow; each is a
+    usage error unless the environment has `SIANN_SHELL_TEST=1`)
     writes exactly one line to stdout once it is
     listening,
     `{"schema":"siann.engine.ready.v0","port":<n>,"token":"<64 hex>","mcpToken":"<64 hex>","sessionId":"ses_<hex>","pid":<n>,"about":{...aboutJson()}}`,
@@ -4334,8 +4466,11 @@ Protocol v0, recording (decided with m5b-engine-record, M5b; the wire details ar
     - `record.changed {recording, armed, takes: [{takeId, trackId, startFrame,
       durableFrames, endedBy?, overflows?}]}` goes to every subscribed connection
       whenever that state changes: arming, a take's first frame, each
-      `durableFrames` advance (the take's checkpoint, every 500 ms) and the
-      end, which carries `endedBy` and `overflows`. `startFrame` is where the take
+      `durableFrames` advance (the take's checkpoint, every 500 ms) and a take's
+      end, which carries `endedBy` and `overflows`. A take can end before the
+      recording does: after an overflow `takes` lists the ended take and the new one
+      on the same track while `recording` stays true (m6b-overflow-continue).
+      `startFrame` is where the take
       lands (`startPosition - recordOffset`), null until its first frame; 64-bit
       values are decimal strings. The server compares the port's record state after
       every request it runs and once per pump, so the engine host's tick needs no
@@ -4670,6 +4805,20 @@ M6b's take lanes):
     half of E1), and reading the details again after the driver's control panel
     changed them (E4); both belong to `m5c-engine-device-config`.
 
+Protocol v0, MIDI in the document (decided 2026-12-20 by Fable, delegated by the
+maintainer; m6b-midi-model; the wire details are in
+`docs/schemas/protocol-engine-v0.md`):
+
+40. Instrument tracks and MIDI clips are document data and need no method of their
+    own: `track.add` with a `kind`, `track.set_midi_input` and the five
+    `midi_clip.*` commands go through `command.execute`, a plan step or MCP
+    `execute`, so no MCP tool is added (as items 36 and 38). `engine.capabilities`
+    adds `features.midiClips: true` and lists the commands in `commands`;
+    `command.list` lists them, and `midi_clip` in the cascades of `track.remove`.
+    `session.sync` carries `midiClips` after `automationLanes`, only in a chunk that
+    holds some; `session.fetch`, `changedIds` and `plan.preview` name a clip
+    `midi_clip:<id>`. A track shows `kind` always and `midiInput` while it has one.
+
 ## Plugin editor windows
 
 1. Every plugin gets a generic parameter UI in the web frontend; agents use the same
@@ -4749,11 +4898,12 @@ MySong.siann/                    a directory
   `session_locked` too. A reused pid keeps a stale lock alive until that process
   ends; the user removes the file by hand then.
 - Atomic writes everywhere (temp + rename). Version field and migration functions
-  for every format change. The checkpoint's document is `siann.session_document.v5`
-  since m6a-lanes (v2 from m5-ui-engine-loop-click, v3 from
-  m5b-engine-buses-sends, v4 from m5b-engine-markers); a v1 to v4 checkpoint and
-  journal records of those versions are read through the migrations of
-  "siann-model", the checkpoint is rewritten as v5 at the next checkpoint, and
+  for every format change. The checkpoint's document is `siann.session_document.v6`
+  since m6b-midi-model (v2 from m5-ui-engine-loop-click, v3 from
+  m5b-engine-buses-sends, v4 from m5b-engine-markers, v5 from m6a-lanes); a v1 to
+  v5 checkpoint and journal records of those versions are read through the
+  migrations of "siann-model", the checkpoint is rewritten as v6 at the next
+  checkpoint, and
   the journal records stay as written.
 - The checkpoint may carry `transport: {cycle: <bool>, punch: {in: <bool>, out:
   <bool>}}` (each absent means false; the schema stays `siann.checkpoint.v1`, whose
