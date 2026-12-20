@@ -11,23 +11,54 @@
 // this one appends; on Windows it flushes through a file object of its own,
 // because Windows serialises the operations on one file object (a duplicated
 // handle included), so a flush on the writer's would hold every write up.
-// Non-realtime; M1/M2 limit: 4 GiB (RF64 follows).
+// Non-realtime.
+//
+// m6b-rf64: a take is BWF with a fixed 702-byte header (JUNK, bext, fmt, fact,
+// data). The header rewrite that finds the file past the limit of a 32-bit size
+// makes it RF64: JUNK becomes ds64, which holds the sizes.
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 
 #include "siann/host/buffer.hpp"
 
 namespace siann::media {
 
+// The largest RIFF size (the file's bytes less 8) a header names in 32 bits.
+inline constexpr std::uint64_t kRiffLimit = 0xFFFF'FFFFu;
+
+// A date and time of day, as bext writes them.
+struct WallTime {
+    int year = 0;
+    int month = 1;
+    int day = 1;
+    int hour = 0;
+    int minute = 0;
+    int second = 0;
+};
+
+struct WavStreamOptions {
+    std::uint64_t riffLimit = kRiffLimit;  // a header past it is RF64 (tests lower it)
+    std::function<WallTime()> clock;       // the origination date and time; empty is the local time
+};
+
 class WavStreamWriter {
 public:
+    using Options = WavStreamOptions;
+
     // Creates (or truncates) the file and writes a header for 0 frames.
-    WavStreamWriter(const std::filesystem::path& path, int channels, std::int64_t sampleRate);
+    WavStreamWriter(const std::filesystem::path& path, int channels, std::int64_t sampleRate, Options options = {});
     ~WavStreamWriter();
     WavStreamWriter(const WavStreamWriter&) = delete;
     WavStreamWriter& operator=(const WavStreamWriter&) = delete;
+
+    // The take's timeline position in samples (bext TimeReference, 0 when
+    // negative). Rewrites the header as writeHeader() does, so called before the
+    // first append() the position is in the file before any audio.
+    // Throws MediaError (write_failed).
+    void setTimeReference(std::int64_t samples);
 
     // Appends planar frames (source.channelCount must equal channels).
     void append(const host::AudioBufferView& source, int frames);
@@ -65,8 +96,10 @@ struct RepairResult {
 
 // Makes a float WAV written by WavStreamWriter consistent after a crash: keeps
 // every complete frame in the data chunk, drops a trailing partial frame and
-// rewrites the header sizes. Throws MediaError (decode_failed) if the file is
-// not such a WAV.
-RepairResult repairWav(const std::filesystem::path& path);
+// rewrites the header's sizes and nothing else (bext is kept). A file past
+// riffLimit becomes RF64, and an RF64 file stays one. A take in the layout of M2
+// (a 56-byte header without JUNK and bext) keeps that layout. Throws MediaError
+// (decode_failed) if the file is not such a WAV.
+RepairResult repairWav(const std::filesystem::path& path, std::uint64_t riffLimit = kRiffLimit);
 
 }  // namespace siann::media

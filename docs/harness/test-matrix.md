@@ -976,6 +976,7 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 |---|---|---|---|---|---|---|
 | m6b-writer-stall | Y (`recording_test` `[flush]`, `capture_bank_test` `[ring]`, `capture_ring_test`, `wav_writer_test` `[flush]`, `durable_file_test` `[replace]`, `cli_realtime_test` `[overflow]`, `cli_kill_test` `[overflow]`) | Y (`recording_test` `[flush]` with `siann_rt_alloc_guard`) | | | 3 | - (no new method, so no MCP tool (rule 2); that a real flush does not hold a real write up is not asserted, because the time depends on the disk; tour states changed: none). That the CLI's ready file is replaced without a flush has no test of its own: `[replace]` covers the function only |
 | m6b-clip-lane (`Clip.lane`, `clip.set_lane`) | Y (`[lane]` in `document_test`, `commands_test`, `history_test`, `plan_hash_test`, `offline_test`, `playback_test`, `live_recompile_test`, `session_test`, `plan_methods_test`, `mcp_adapter_test`; `cli_test` catalog) | Y (`live_recompile_test`: no recompile, no underrun) | Y (`read-model`, `capabilities`, `edit-commands`, `range-commands` lane) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the command goes through `execute` and plans; 3: no UI, tour states changed: none) |
+| m6b-rf64 | Y (`wav_writer_test` `[rf64]`, `wav_reader_test` `[rf64]`, `recording_test` `[rf64]`, `engine_record_test` `[rf64]`, `takes_test` `[recovery]`) | Y (the same) | | Y (`wav-take-fixtures`, `dawproject-export`) | 3, and L (`cli_long_rf64_test`, nightly) | 16, 17 (no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
 
 Per acceptance item (`m6b-writer-stall`): 1 `recording_test` "drain keeps
 appending and rewriting the header while a flush is held", "a failed flush ends
@@ -993,6 +994,27 @@ and commits a contiguous take", "record scales the default ring with
 counter ..." (`overflows` in the ready file), `cli_kill_test` "The kill tests'
 wait names an overflow that ended the recording" (and L, whose kill test uses
 the same wait). 6 the architecture spec, the follow-ups and this row.
+
+Per acceptance item (`m6b-rf64`): 1 `wav_writer_test` "A take's header is the
+fixture's: RIFF below the limit, RF64 past it", "The switch is at the byte: a RIFF
+size equal to the limit still fits" and Node `wav-take-fixtures` (the fixtures are
+the output of `scripts/create-wav-take-fixtures.js`, read at literal offsets). 2
+`wav_writer_test` "The bext time reference is in the file before the first frame",
+"Without a clock the origination date and time are the local ones"; `recording_test`
+"The time reference is the take's timeline position, set before the first frame", "A
+recorded file carries its time reference and clock, and turns RF64 at the limit";
+`engine_record_test` "a committed take's bext TimeReference is its clip's position".
+3 `wav_writer_test` "Repair fixes the sizes of a take cut below the limit and keeps
+bext", "Repair keeps an RF64 take RF64 and takes its frames from the file", "Repair
+writes ds64 for a take killed past the limit before its header switched", "Repair
+fixes a take in the layout of M2 and leaves it in that layout", "Repair refuses a
+take cut inside its header and leaves it alone". 4 `wav_reader_test` "WavFileReader
+and decodeWav read an RF64 take's frames from ds64", "A take past the size limit
+streams its last frames"; L `cli_long_rf64_test` "A take past 4 GiB becomes RF64,
+repairs and streams its last frames". 5 Node `dawproject-export` "readWavInfo takes
+the length of an RF64 take from its ds64 chunk", "siann export dawproject
+--copy-media copies an RF64 take byte for byte". 6 the architecture spec and this
+row.
 
 ### M6b, M6c, M7 (not started), with the counts of M5b and M6a
 
@@ -1024,7 +1046,7 @@ app unit `read-model` (the lane steps); app unit `capabilities`.
 
 No code, so no tests. What matters now is whether each acceptance item says how
 it will be tested. Share of acceptance items that name a test (unit, e2e,
-ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features (`m6b-clip-lane`, 5/5, is in the table above) whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3. Weakest in M5b:
+ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features (`m6b-clip-lane`, 5/5, and `m6b-rf64`, 6/6, are in the table above) whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3. Weakest in M5b:
 none is at 0/4 any more (`m5b-engine-buses-sends`, `m5b-engine-punch-count-in` and `m5b-ui-edit-more`, 10/10 since its plan, and `m5b-engine-markers`, 4/4, moved to the table above).
 
 Added on 2026-11-15, with the maintainer's decision that no part of the mockup
@@ -1106,6 +1128,7 @@ onto session.create, media.import, plans, session.save and render.start.
 
 | Test | Gate | Who runs it, when |
 |---|---|---|
+| `cli_long_rf64_test` "A take past 4 GiB becomes RF64, repairs and streams its last frames" | `[.][long]` (layer L): hidden because it writes about 4.4 GiB to the temporary directory | **nightly in CI** on the three OSes (`long-tests.yml`); a change to the take writer, its repair or the WAV reader dispatches the workflow on its branch. Locally `siann_cli_tests "[long][rf64]"` |
 | `juce_plugin_host_test` "the maintainer's VST3 ...", `engine_launch_test` third-party VST3 crash/restart | `SIANN_TEST_VST3` | maintainer, at M0/M4 exits and before a JUCE pin move |
 | "the maintainer's AU ..." | `SIANN_TEST_AU` (macOS) | maintainer on the Mac, at M0/M4 exits |
 | "the maintainer's CLAP opens its editor" (Surge XT) | `SIANN_TEST_CLAP` | maintainer, at M5 exit |
@@ -1236,6 +1259,8 @@ Playwright, which is not measured. The `bin/siann.js` branch figure, 42 % before
 | 13 | m4-crash-recovery 3, m4-engine-device 3: ordering / link not asserted | Low | ctest: `siann-engine --print-error-mode` (test-only flag) before any plugin; CMake check that `siann_engine_*_tests` link `siann_rt_alloc_guard` | M4 follow-up |
 | 14 | No TSAN build | Low-medium: data races in the command/protocol thread handoff | a nightly `-fsanitize=thread` job over the protocol and realtime suites | M7 hardening |
 | 15 | The media decoders (the WAV and FLAC readers of `native/libs/media`) are not fuzzed: gap 6 named them, `m5b-nightly-quality` fuzzes the protocol input and command JSON | Low: a hostile media file reaches them only through an import the user asked for | a libFuzzer target and a seeded smoke case over `media::` decoding beside `native/fuzz/`, seeded from `fixtures/` WAV and FLAC files | M7 hardening |
+| 16 | Committing a take above 4 GiB through the session is not tested: `commitTakes` reads the whole file into memory to hash it | Low-medium: the commit needs more than the take's size in free memory; when it fails the take stays pending and can be retried | hash the file in chunks, and commit the `[long]` take | M6b follow-up |
+| 17 | A DAWproject export of a file above 2 GiB: the exporter reads each file whole and its zip writer has no ZIP64, so only small RF64 files are copied | Low: such a take is hours long | stream the media into the zip with ZIP64 records | M7 hardening |
 
 ## 7. CI changes
 

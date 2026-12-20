@@ -1907,12 +1907,24 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   and recovery are the same operation: repair the file, move it into
   content-addressed media (durable before the journal record), then commit
   `media.add` and `clip.place` as one revision; if the commit fails, the file moves
-  back and the take stays pending. Opening a session lists pending takes. Takes are 32-bit float BWF (M6b, m6b-rf64): RIFF/WAVE with a `JUNK` chunk reserved for
-  `ds64`, a `bext` chunk whose TimeReference is the take's timeline position
-  (`startPosition - recordOffset`, in samples), `fmt `, `fact` and `data`. When the
-  data passes 4 GiB the next header rewrite makes the file RF64 (EBU Tech 3306):
-  `JUNK` becomes `ds64` and the 32-bit sizes hold 0xFFFFFFFF. `repairWav` handles both
-  layouts, a file killed between the limit and the switch, and the M2 layout.
+  back and the take stays pending. Opening a session lists pending takes.
+- Take files are 32-bit float BWF (M6b, m6b-rf64): RIFF/WAVE with a fixed 702-byte
+  header, then the audio. The chunks, in order: `JUNK` (28 bytes at 12, reserved for
+  `ds64`), `bext` (602 bytes at 48, EBU Tech 3285 version 1: Originator `SIANN`, the
+  local date and time the file was made, the rest zero, no coding history), `fmt ` (at
+  658), `fact` (at 682) and `data` (at 694). The TimeReference of `bext` is the take's
+  timeline position in samples (`startPosition - recordOffset`, 0 when negative),
+  written before the first audio frame.
+  The switch (EBU Tech 3306): a header rewrite writes RF64 when the file's bytes less
+  8 pass the limit of a 32-bit size, 0xFFFFFFFF. The magic is then `RF64`, `JUNK`
+  becomes `ds64` with the 64-bit RIFF size, data size and sample count and an empty
+  table, and the RIFF size, the data size and `fact` hold 0xFFFFFFFF. Until that
+  rewrite the file keeps its last valid RIFF header.
+  `repairWav` takes the frames from the file's size and rewrites the size fields only,
+  so `bext` is kept. It repairs this layout below the limit, as RF64 (which stays
+  RF64) and killed between the limit and the switch (the repair writes `ds64`), and
+  the M2 layout (a 56-byte header: `fmt `, `fact`, `data`), which is never written
+  for a new take.
 - A take can be capped at a number of frames (`Recorder::Options::maxFrames`):
   the audio thread stops capturing after exactly that many frames, mid-block if
   needed, without allocating. After each checkpoint has been flushed, the
