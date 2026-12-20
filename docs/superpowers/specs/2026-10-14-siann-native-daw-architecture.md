@@ -1891,7 +1891,8 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   and the recording goes on for the others; when no track captures any more, the
   recording ends as at any early end. Every take of the recording commits in its one
   revision. A failure to begin the new take is a write failure and ends the whole
-  recording. `siann-cli record` still ends at the overflow. The dropped blocks are
+  recording: the overflowed take keeps `overflow`, and the takes it cuts short are
+  `disk`. `siann-cli record` still ends at the overflow. The dropped blocks are
   counted (`Recorder::Result::overflows`, `Recorder::overflowed()`), and the owner
   stops the take once `Recorder::captureEnded()` is true.
 - Across that restart (m6b-overflow-continue): auto monitoring keeps passing the
@@ -1970,9 +1971,11 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   capture window's end passed at a punch-out),
   `overflow` (a block did not fit the ring; `overflows` > 0), `disk` (the writer
   thread caught a failure of the WAV writer or of the manifest; what was written so
-  far is kept and repaired at commit) or `device` (the device stopped while
+  far is kept and repaired at commit; also a take that a write failure elsewhere in
+  the recording cut short: another take's, or a continuation take that could not
+  begin) or `device` (the device stopped while
   recording). The recorder reports `stop`, `overflow` and `disk` itself; the engine
-  host sets `device`. The manifest keeps `endedBy` and `overflows` (optional, so a
+  host sets `device`, and `disk` on the takes cut short. The manifest keeps `endedBy` and `overflows` (optional, so a
   manifest written before M5b still reads), and the commit result and
   `record.changed` repeat them. The writer thread never lets an exception escape: a
   failed append, checkpoint, close or `onStart` ends the take with `disk`, and the
