@@ -219,7 +219,7 @@ This is how the main session drives a milestone, as practised through M5 and M5b
 
 | Milestone | Gates |
 |---|---|
-| M2 | Exit runs on your audio interface (xrun bench at 256 samples). The 10-minute record + kill runs on the fake device in the `long-tests` workflow (`siann_cli_tests "[long]"`, scheduled or `workflow_dispatch`); trigger it once after merge and check it is green |
+| M2 | Exit runs on your audio interface (xrun bench at 256 samples). The 10-minute record + kill runs on the fake device in the `long-tests` workflow (`siann_cli_tests "[long]"`, scheduled or `workflow_dispatch`); trigger it once after merge and check it is green. Later milestones build on M2's merged features; the bench runs block only exits |
 | M3 | — |
 | M0 | Apple Developer ID and notarization key (asked before storing secrets), macOS hands-on (since M4 the editor opens through the protocol: `command.execute` `track.add`, `plugin.instantiate`, then `plugin.open_editor`; the engine's `--open-editor` flag and the shell's `SIANN_OPEN_EDITOR` are gone), choice of test plugins |
 | M4 | Choice of third-party plugins; exit: `node scripts/pluginval.js --compat` passed on Windows and, for TDR Nova, on the Mac on 2026-11-11; still owed: the Mac's Surge XT entries (install Surge XT VST3 + AU there, then rerun `--compat` in the Aqua session); on macOS run AU tests in the logged-in Aqua session |
