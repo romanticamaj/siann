@@ -510,7 +510,8 @@ Value cmdRecord(const Args& args, const std::atomic<bool>* interrupt) {
         },
         [&ready, &recorder](std::int64_t durableFrames) {
             ready.checkpointed(durableFrames, recorder.overflows());
-        });
+        },
+        0, {}, manifest.recordOffset);
 
     // 4. Play; 5. run until the recorder holds --seconds of session frames, an
     //    overflow has ended the take, or until interrupted. The device run is

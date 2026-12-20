@@ -1295,7 +1295,7 @@ void EngineHost::startRecording() {
             // position is durable before any of its audio.
             bank.recorder(slot).start(
                 audio, rate, [bundle, takeId](std::int64_t start) { session::markTakeStart(bundle, takeId, start); },
-                {}, input.channels, window);
+                {}, input.channels, window, offset);
         }
     } catch (...) {
         for (const Take& take : takes) {
