@@ -944,7 +944,7 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 
 | Feature | N | D | U | E | F | M (tour) | Platforms | Gaps |
 |---|---|---|---|---|---|---|---|---|
-| m5c-ui-device-choice | | | Y (`device-groups`, `device-choice`, `studio-setup`, `audio-choice`, `record-store`, `engine-status`, `toasts`, `i18n-catalogs`) | Y (`studio-setup`, `i18n-fit`, `shell`: the preload surface) | - (the accepted mockup is the UX review's, not the fidelity gate's) | Y (30 retaken, 54 to 60 appended) | 3 | a real device is never opened: a Windows computer's list is answered by `support/device-route.ts`; the macOS microphone prompt is the gate `macos-microphone` |
+| m5c-ui-device-choice | | | Y (`device-groups`, `device-choice`, `studio-setup`, `audio-choice`, `record-store`, `engine-status`, `toasts`, `i18n-catalogs`) | Y (`studio-setup`, `i18n-fit`, `shell`: the preload surface) | - (the accepted mockup is the UX review's, not the fidelity gate's) | Y (30 retaken, 61 to 67 appended in a full run) | 3 | a real device is never opened: a Windows computer's list is answered by `support/device-route.ts`; the macOS microphone prompt is the gate `macos-microphone` |
 
 Per acceptance item (`m5c-ui-device-choice`): 1 `device-groups` (the Windows,
 ASIO, macOS and fake lists), `studio-setup` "the classes are setupHTML()'s, in
@@ -965,7 +965,7 @@ once, when it is asked for", "a refused input leaves the output running: one
 more selection without it, and it is said", `record-store` "a deferred input:
 the first record enable opens it, then arms; a second click while it opens sends
 nothing"; 5 `i18n-catalogs` "Studio Setup has its strings in the three catalogs,
-in the mockup's words", e2e `i18n-fit`, `ui-tokens`, the tour's states 54 to 60.
+in the mockup's words", e2e `i18n-fit`, `ui-tokens`, the tour's states 61 to 67 (a full run).
 Every other spec on the fake device starts with a kept `fake` without an input
 (`support/launch.ts`), so a first start's input changes none of them.
 
