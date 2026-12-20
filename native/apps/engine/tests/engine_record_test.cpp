@@ -1983,11 +1983,29 @@ TEST_CASE("a disk failure beside an overflow still ends the whole recording", "[
         rig.service();
         const protocol::RecordState ended = rig.host->recordState();
         CHECK_FALSE(ended.recording);
-        CHECK(ended.takes.size() == 2);
+        REQUIRE(ended.takes.size() == 2);
+        // Nobody asked for this end: the take the failure cut short says so.
+        const protocol::RecordTakeState mono = takesOf(rig, "trk_mono").at(0);
+        const protocol::RecordTakeState stereo = takesOf(rig, "trk_st").at(0);
+        CHECK(mono.endedBy == std::optional<std::string>("overflow"));
+        CHECK(stereo.endedBy == std::optional<std::string>("disk"));
+        CHECK(stereo.overflows == 0);
         CHECK(rig.revisions() == before + 1);
         CHECK(rig.fixture.doc().clipsOnTrack("trk_mono").size() == 1);
         CHECK(rig.fixture.doc().clipsOnTrack("trk_st").size() == 1);
         CHECK(rig.host->pendingTakes().empty());  // the take that never began is in trash/
+    }
+    SECTION("the takes another track's write failure cuts short say disk too") {
+        RecordRig rig(failingTake(1, 4 * kBlock));
+        startCounting(rig, true);
+        const std::size_t before = rig.revisions();
+        for (int i = 0; i < 8 && rig.host->recordState().recording; ++i) {
+            rig.pump(1);
+        }
+        REQUIRE_FALSE(rig.host->recordState().recording);
+        CHECK(takesOf(rig, "trk_mono").at(0).endedBy == std::optional<std::string>("disk"));
+        CHECK(takesOf(rig, "trk_st").at(0).endedBy == std::optional<std::string>("disk"));
+        CHECK(rig.revisions() == before + 1);
     }
 }
 
