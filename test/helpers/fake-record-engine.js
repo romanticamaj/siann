@@ -166,7 +166,7 @@ class FakeRecordClient {
   }
 
   async stop() {
-    this.note('(stop)');
+    if (!this.dead) this.note('(stop)');
     this.dead = true;
   }
 
@@ -195,7 +195,7 @@ class FakeRecordClient {
     const take = engine.pending.find((t) => `job_${t.takeId}` === jobId);
     engine.pending = engine.pending.filter((t) => t !== take);
     engine.place(take);
-    return { jobId, state: 'done', result: { takeId: take.takeId, revision: engine.commit() } };
+    return { jobId, state: 'done', result: { takeId: take.takeId, revision: { id: engine.commit() } } };
   }
 
   'engine.about'() { return { name: 'siann-engine', version: 'fake' }; }
@@ -259,7 +259,7 @@ class FakeRecordClient {
   'session.sync'({ cursor }, engine) {
     const { root, tracks, clips, media } = engine.doc;
     return { revision: engine.revisions.at(-1).id, next: cursor ? null : 'sync_1:1',
-      pendingTakes: engine.pending.map(({ frames, ...take }) => take),
+      pendingTakes: [...engine.pending].reverse().map(({ frames, ...take }) => take),
       chunk: cursor ? { tracks: [], clips, media: [] } : { root, tracks, clips: [], media } };
   }
 

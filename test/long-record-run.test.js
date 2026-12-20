@@ -119,7 +119,7 @@ test('the report holds the machine, the device, the kill and each take', async (
   assert.deepEqual([report.xruns, report.underruns, report.srcUnderruns, report.overflows], [3, 2, 1, 0]);
   // 21.5 s at 1 kHz; the fake's position is 20 frames ahead and the kill costs 300.
   assert.deepEqual(report.takes[0], { takeId: 'take_trk_long_01', trackId: 'trk_long_01', sampleRate: 1000, startFrame: 0,
-    capturedAtKill: 21500, recovered: 21180, lost: 320, readable: true, revision: 'r20' });
+    capturedAtKill: 21500, recovered: 21180, lost: 320, readable: true, revision: 'r35' }, 'by track, whatever order the engine lists them in');
   assert.equal(report.takes.length, 16);
 });
 
