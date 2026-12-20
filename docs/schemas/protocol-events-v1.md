@@ -333,8 +333,9 @@ instrument track with clips, lists them as `{ref: "midi_clip:<id>", change}`.
 
 Published to every subscribed connection whenever the record state changes:
 arming or disarming, the start of a recording, a take's first frame, each advance
-of a take's `durableFrames`, each wrap of a loop recording (m6b-loop-takes: every
-take's `pass` rises by one), the end of a take (an overflow ends one take and begins
+of a take's `durableFrames`, a new pass of a loop recording (m6b-loop-takes: the
+`pass` of every take still running rises, by more than one when several wraps fall
+between two ticks of the engine), the end of a take (an overflow ends one take and begins
 another on the same track), the end of the recording and its commit.
 
 ```json

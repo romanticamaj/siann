@@ -568,7 +568,8 @@ public:
 
     // Any non-realtime thread: while set, a block that reaches the right locator
     // renders straight through it (spec, "Cycle": the wrap is suspended while a
-    // recording captures, so a take stays one contiguous run of the input).
+    // recording captures, so a take stays one contiguous run of the input). A
+    // capture loop (setCaptureLoop) wraps all the same.
     void setCaptureActive(bool active) noexcept { captureActive_.store(active, std::memory_order_release); }
     bool captureActive() const noexcept { return captureActive_.load(std::memory_order_acquire); }
 
@@ -644,8 +645,8 @@ private:
     void renderBlock(const host::AudioBufferView& output, int offset, int frames, bool& playing) noexcept;
     void renderSpan(const host::AudioBufferView& output, int offset, int frames, bool playing) noexcept;
     void wrapTo(std::int64_t left) noexcept;
-    void adoptCaptureLoop() noexcept;
-    void captureBankBlock(const host::AudioBufferView& input, std::int64_t stamp, bool playing) noexcept;  // audio thread, at the start of a callback
+    void adoptCaptureLoop() noexcept;  // audio thread, at the start of a callback
+    void captureBankBlock(const host::AudioBufferView& input, std::int64_t stamp, bool playing) noexcept;
     void publishCapturePass() noexcept;
     // What the recorders are told a playhead is: run on over a loop's wraps.
     std::int64_t captureStamp(std::int64_t position) const noexcept {

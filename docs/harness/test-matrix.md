@@ -201,8 +201,8 @@ first", `engine_launch_test` "a loopback recording over the wire ..."; 4
 stopped"; 5 `engine_record_test` "an early end is named ...", `recording_test`,
 `takes_test`; 6 `engine_launch_test` "a take a kill interrupted ...",
 `engine_record_test` "record.recover_take ..."; 7 `capture_bank_test` "The
-cycle wrap is suspended ...", `engine_record_test` "recording with cycle on
-...", `cycle_test`; 8 `record_methods_test` "engine.capabilities lists ...",
+cycle wrap is suspended ...", `engine_record_test` "a recording from the
+right locator on, or without locators, is no loop", `cycle_test`; 8 `record_methods_test` "engine.capabilities lists ...",
 `mcp_adapter_test`, the alloc guard linked into `siann_engine_host_tests` and
 the realtime tests; 9 none (no UI).
 

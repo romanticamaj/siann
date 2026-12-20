@@ -1876,11 +1876,13 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   The take manifest carries `loop {left, right, pass}`, written with the take's start,
   so a recovered take is cut the same way. Punch in, pre-roll and count-in apply
   before the first pass only. The record state carries `loop` and each take's `pass`,
-  and `record.changed` is sent at each wrap.
+  and `record.changed` is sent when the engine host's tick sees a new pass (wraps
+  between two ticks are one event).
   In detail: the audio thread stamps the input of a loop recording with positions
   that run on over its wraps, so the capture window and the take file know of no
   wrap. The wraps count from the first recorder that runs, so a wrap while the takes'
-  files are still being made (a recording started while cycling) is no pass. The pass a frame belongs to is the one its timeline position (the stamp less
+  files are still being made (a recording started while cycling) is no pass. The pass
+  a frame belongs to is the one its timeline position (the stamp less
   `recordOffset`) lies in, not the one the playhead was in when it arrived: the first
   `recordOffset` frames captured after a wrap are the end of the pass before it. That
   is what makes a complete pass exactly [left, right), also for a range shorter than
@@ -1890,6 +1892,12 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   the pass. A pass an overflow cut in two is two clips on one lane, muted or heard
   together. The `pass` of the record state is the playhead's while the take runs, and
   the pass of its last frame once it ended.
+  The heard pass is chosen per track, over the takes that commit together. Takes
+  recovered one at a time (`record.recover_take`) are each decided alone: when a
+  crash leaves several takes of one track, which needs an overflow in the loop
+  recording before it, each accepted take has its own heard pass, and the user mutes
+  the one not wanted. The ID of a loop recording's take has at most 48 characters, so
+  that `clp_<takeId>_<n>` is an entity ID; other takes keep 60.
 - Disk full or write failure stops recording, keeps everything written so far, and
   reports an error.
 - A `recordOutbox` overflow (the writer fell behind the audio thread) ends the take:
@@ -1997,7 +2005,8 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   and a write failure end every take of the recording at once (an overflow ends one
   take and the recording goes on, above) and commit them as one revision
   (a `media.add` and a `clip.place` per take with audio, each clip at
-  `startPosition - recordOffset`): this is the `record.stop` above. The engine
+  `startPosition - recordOffset`; a loop recording has a clip per pass, "Loop
+  recording" above): this is the `record.stop` above. The engine
   prepares them on a worker (`prepareTakes`) and commits in a later tick
   (`commitPrepared`, below); `siann-cli` does both in one call (`commitTakes`). A take that
   captured nothing moves to `trash/`.
