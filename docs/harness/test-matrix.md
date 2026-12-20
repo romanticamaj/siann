@@ -1221,8 +1221,9 @@ instrument track of its port". 5 `midi_input_test` `[overflow]`, "closing or los
 device ends all its channels ..."; `midi_thru_test` "thru: a full inbox, a closed and a
 lost device leave no note sounding ..."; `engine_midi_input_test` "engine.status counts
 a MIDI input's drops and late events", "a lost MIDI input is closed ...". 6 the
-`[rt]`, `[graph]` and `[playback]` cases under `siann_rt_alloc_guard`, and SiannNoLocks
-as in 1. 7 manual: the row in 3.2.
+`[rt]`, `[graph]` and `[playback]` cases under `siann_rt_alloc_guard`, every
+`engine_midi_input_test` case (its pump checks `rt::allocationViolations()`), and
+SiannNoLocks as in 1. 7 manual: the row in 3.2.
 
 ### The rest of M6b, M6c, M7 (not started), with the counts of M5b and M6a
 

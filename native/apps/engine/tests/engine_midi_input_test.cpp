@@ -21,6 +21,7 @@
 #include "siann/host/fake_midi_device.hpp"
 #include "siann/host/manual_audio_device.hpp"
 #include "siann/protocol/transport_port.hpp"
+#include "siann/rt/realtime_thread.hpp"
 
 using namespace siann;
 using Catch::Approx;
@@ -112,7 +113,9 @@ struct Rig {
     }
 
     static std::int64_t timeOf(int callback) { return kSecond + std::int64_t{callback} * kBlock * kSecond / 48'000; }
+    // siann_rt_alloc_guard: the callbacks allocate nothing.
     void pump(int blocks) {
+        const std::uint64_t violations = rt::allocationViolations();
         for (int b = 0; b < blocks; ++b) {
             hostClock = timeOf(callbacks++);
             device->pump(1);
@@ -120,6 +123,7 @@ struct Rig {
             host->playback().butler().runOnce();
             host->tick();
         }
+        CHECK(rt::allocationViolations() == violations);
     }
     void play(const std::string& id, std::uint8_t status, std::uint8_t key) {
         host::FakeMidiDevice* const from = midi->device(id);
