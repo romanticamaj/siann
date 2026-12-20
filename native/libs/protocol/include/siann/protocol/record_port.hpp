@@ -6,9 +6,10 @@
 // ServerOptions::recordPort. Every call runs on the command thread. Refusals are
 // TransportPortError (no_device, no_input, not_found, nothing_armed,
 // invalid_state) or session::SessionError (take_not_found, take_has_no_audio,
-// not_found), whose codes the server passes through. While recording, a new head
-// of main that removes or re-routes a track being recorded is refused with
-// track_recording (the engine host's session::Session::setHeadGuard).
+// not_found), whose codes the server passes through. While recording, and until
+// its commit, a new head of main that removes or re-routes a track being recorded
+// is refused with track_recording (the engine host's
+// session::Session::setHeadGuard).
 
 #include <cstdint>
 #include <optional>
@@ -18,6 +19,7 @@
 #include "siann/command/history.hpp"
 #include "siann/hash/json.hpp"
 #include "siann/protocol/transport_port.hpp"
+#include "siann/session/takes.hpp"
 
 namespace siann::protocol {
 
@@ -41,14 +43,17 @@ struct RecordTakeState {
 // record.arm's result and record.changed's payload.
 struct RecordState {
     bool recording = false;
+    // The recording has ended and its takes are being prepared for their one
+    // revision, which comes before this turns false (m6b-commit-off-thread).
+    bool committing = false;
     std::vector<std::string> armed{};  // track ids, in id order
     std::vector<RecordTakeState> takes{};
 
     friend bool operator==(const RecordState&, const RecordState&) = default;
 };
 
-// A take in media/recording/ that is not being recorded (left by a crash, or by
-// a commit that failed): what session.sync and the auth reply list.
+// A take in media/recording/ that is neither recorded nor committed now (left by a
+// crash, or by a commit that failed): what session.sync and the auth reply list.
 struct PendingTake {
     std::string takeId;
     std::string trackId;
@@ -59,35 +64,40 @@ struct PendingTake {
     std::optional<std::uint64_t> overflows{};
 };
 
-// record.recover_take: the revision that committed the take (accepted), or
-// trashed (rejected).
-struct RecoverResult {
-    const command::Revision* revision = nullptr;
-    bool trashed = false;
-};
-
 class RecordPort {
 public:
     virtual ~RecordPort() = default;
 
     // record.arm: engine state, never a revision.
     virtual RecordState arm(const std::string& trackId, bool armed) = 0;
-    // transport.record: true begins a take per armed track and plays; false ends
-    // the recording and commits it as one revision.
+    // transport.record: true begins a take per armed track and plays (invalid_state
+    // while the last recording commits); false ends the recording, which then
+    // commits as one revision in a later tick of the host.
     virtual TransportState record(bool enabled) = 0;
     virtual RecordState recordState() const = 0;
     // m5b-engine-monitoring: features.monitoring, true when the engine records
     // input (its driver has a capture bank).
     virtual bool monitoringAvailable() const { return true; }
     virtual std::vector<PendingTake> pendingTakes() const = 0;
-    // record.recover_take, committed with `actor` and `time` when accepted: on
-    // `trackId` when given, else on the take's own track, or on a new track when
-    // its own is gone.
-    virtual RecoverResult recoverTake(const std::string& takeId, bool accept, const std::optional<std::string>& trackId,
-                                      std::string actor, std::string time) = 0;
+    // record.recover_take {accept: false}: moves a pending take to trash/; again, the
+    // same. invalid_state for a take being recorded or committed.
+    virtual void discardPending(const std::string& takeId) = 0;
+    // record.recover_take {accept: true}, what is refused at once: invalid_state for
+    // a take being recorded or committed, take_not_found, take_has_no_audio,
+    // not_found (trackId). Returns the revision that already committed the take, or
+    // nullptr when it is to be prepared (session::prepareTake, on the jobs worker)
+    // and committed with commitRecovered.
+    virtual const command::Revision* checkRecover(const std::string& takeId,
+                                                  const std::optional<std::string>& trackId) = 0;
+    // Commits a prepared take with `actor` and `time`: on `trackId` when given, else
+    // on the take's own track, or on a new track when main's head has lost it.
+    // Throws what session::commitPrepared throws; the take then stays pending.
+    virtual const command::Revision& commitRecovered(const session::PreparedTake& take,
+                                                     const std::optional<std::string>& trackId, std::string actor,
+                                                     std::string time) = 0;
 };
 
-// The record state as JSON: {recording, armed, takes: [{takeId, trackId,
+// The record state as JSON: {recording, committing, armed, takes: [{takeId, trackId,
 // startFrame, durableFrames, endedBy?, overflows?}]}, 64-bit values as decimal
 // strings and startFrame null until known.
 json::Object recordStateJson(const RecordState& state);

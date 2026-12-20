@@ -8,6 +8,7 @@
 #include <ctime>
 #include <exception>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -70,6 +71,41 @@ struct Options {
     // frames, and how long the writer of the first take sleeps, once.
     std::optional<std::int64_t> recordRingFrames;
     std::optional<std::int64_t> testWriterStallMillis;
+    // --test-hold-commit: ended recordings are prepared only once this file exists.
+    std::optional<fs::path> testHoldCommit;
+};
+
+// The take worker of --test-hold-commit: its thread waits for the file before it
+// prepares a recording's takes. Outlives the host, whose shutdown cancels what
+// still waits here.
+class HeldTakeWorker {
+public:
+    HeldTakeWorker() = default;
+    HeldTakeWorker(const HeldTakeWorker&) = delete;
+    HeldTakeWorker& operator=(const HeldTakeWorker&) = delete;
+    ~HeldTakeWorker() {
+        stopping_ = true;
+        join();
+    }
+    void post(const fs::path& until, std::function<void()> work) {
+        join();  // one recording commits at a time: the last work is over
+        thread_ = std::thread([this, until, work = std::move(work)] {
+            std::error_code ec;
+            while (!stopping_ && !fs::exists(until, ec)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            work();
+        });
+    }
+
+private:
+    void join() {
+        if (thread_.joinable()) {
+            thread_.join();
+        }
+    }
+    std::atomic<bool> stopping_{false};
+    std::thread thread_;
 };
 
 // The take writer of --test-writer-stall-millis: the first write sleeps, as a disk
@@ -227,6 +263,8 @@ Options parseOptions(const std::vector<std::string>& args) {
             options.recordRingFrames = parseBounded("--record-ring-frames", value(), std::int64_t{1} << 20);
         } else if (arg == "--test-writer-stall-millis") {
             options.testWriterStallMillis = parseBounded("--test-writer-stall-millis", value(), 60'000);
+        } else if (arg == "--test-hold-commit") {
+            options.testHoldCommit = pathFromUtf8(value());
         } else {
             throw LaunchError("usage", "unknown option " + arg +
                                            "; usage: siann-engine --session <bundle> [--host 127.0.0.1] [--port 0] "
@@ -234,7 +272,8 @@ Options parseOptions(const std::vector<std::string>& args) {
                                            "[--device <id>] [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>] "
                                            "[--fake-callback-nanos N] [--fake-open-failures N] "
                                            "[--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge] "
-                                           "[--record-ring-frames N] [--test-writer-stall-millis M]");
+                                           "[--record-ring-frames N] [--test-writer-stall-millis M] "
+                                           "[--test-hold-commit <file>]");
         }
     }
     if (!haveSession || options.session.empty()) {
@@ -260,10 +299,11 @@ Options parseOptions(const std::vector<std::string>& args) {
         }
     }
     // Only a shell under test (which passes SIANN_SHELL_TEST=1 on) may wedge an
-    // engine or make its recordings overflow.
+    // engine, make its recordings overflow or hold their commits.
     const char* testOnly = options.testWedge              ? "--test-wedge"
                            : options.recordRingFrames      ? "--record-ring-frames"
                            : options.testWriterStallMillis ? "--test-writer-stall-millis"
+                           : options.testHoldCommit        ? "--test-hold-commit"
                                                            : nullptr;
     if (testOnly != nullptr && environmentValue("SIANN_SHELL_TEST") != "1") {
         throw LaunchError("usage", std::string(testOnly) + " needs SIANN_SHELL_TEST=1 in the environment");
@@ -471,7 +511,14 @@ int runEngine(const std::vector<std::string>& args, std::ostream& out, std::ostr
         // Stable while served; session.open replaces it (Protocol v0 item 22).
         auto served = std::make_unique<session::Session>(openOrCreate(options.session));
 
-        EngineHost host(*served, hostOptions(options, err));
+        EngineHostOptions chosen = hostOptions(options, err);
+        HeldTakeWorker heldTakes;
+        if (options.testHoldCommit) {
+            chosen.takeWorker = [&heldTakes, until = *options.testHoldCommit](std::function<void()> work) {
+                heldTakes.post(until, std::move(work));
+            };
+        }
+        EngineHost host(*served, std::move(chosen));
 
         // No pump thread: this thread is the command and control thread.
         protocol::ServerOptions serverOptions;
