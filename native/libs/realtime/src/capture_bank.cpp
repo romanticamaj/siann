@@ -49,6 +49,8 @@ void CaptureBank::bindMonitorGate(std::size_t slot, graph::MonitorGate* gate) no
     }
 }
 
+void CaptureBank::holdCapture(std::size_t, bool) noexcept {}
+
 InputMeterReading CaptureBank::meter(std::size_t slot) const noexcept {
     InputMeterReading out;
     if (slot >= slots_.size()) {

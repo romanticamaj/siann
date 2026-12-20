@@ -76,6 +76,8 @@ public:
     // Control side, any time: the gate this slot writes `capturing` into (nullptr:
     // none). The gate must outlive the binding.
     void bindMonitorGate(std::size_t slot, graph::MonitorGate* gate) noexcept;
+    // Control side, any time.
+    void holdCapture(std::size_t slot, bool held) noexcept;
 
     // Audio thread: one input block stamped with its timeline position.
     void process(const host::AudioBufferView& input, std::int64_t timelinePosition, bool playing) noexcept;

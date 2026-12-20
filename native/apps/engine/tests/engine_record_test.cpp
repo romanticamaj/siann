@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <random>
@@ -593,7 +594,7 @@ TEST_CASE("two armed tracks commit one revision with a media.add and a clip.plac
 }
 
 TEST_CASE("an early end is named and what was captured is still committed", "[engine][record][early]") {
-    SECTION("overflow") {
+    SECTION("overflow: the take ends, the recording goes on") {
         RecordRig rig([](EngineHostOptions& options) { options.playback.capture.recorder.ringFrames = kBlock; });
         rig.openInput();
         rig.host->arm("trk_mono", true);
@@ -602,11 +603,16 @@ TEST_CASE("an early end is named and what was captured is still committed", "[en
         const std::size_t before = rig.revisions();
         rig.device->pump(3);  // nothing drains between these: the second block does not fit
         rig.service();
+        const protocol::RecordState during = rig.host->recordState();
+        CHECK(during.recording);
+        REQUIRE(during.takes.size() == 2);
+        CHECK(during.takes[0].endedBy == std::optional<std::string>("overflow"));
+        CHECK(during.takes[0].overflows > 0);
+        CHECK_FALSE(during.takes[1].endedBy.has_value());
+        CHECK(rig.revisions() == before);
+        rig.host->record(false);
         const protocol::RecordState ended = rig.host->recordState();
-        CHECK_FALSE(ended.recording);
-        REQUIRE(ended.takes.size() == 1);
         CHECK(ended.takes[0].endedBy == std::optional<std::string>("overflow"));
-        CHECK(ended.takes[0].overflows > 0);
         CHECK(rig.revisions() == before + 1);
         const model::Clip* clip = rig.fixture.doc().clip("clp_" + ended.takes[0].takeId);
         REQUIRE(clip != nullptr);
@@ -1574,4 +1580,464 @@ TEST_CASE("pre-roll and count-in apply only from a stopped transport; a stop dur
         CHECK(rig.revisions() == before);
         CHECK(fs::exists(rig.fixture.session.bundlePath() / "trash" / (takeId + ".json")));
     }
+}
+
+// ---- an overflow ends the take, not the recording (m6b-overflow-continue) --------
+//
+// Spec, "Recording": the tick ends the overflowed take and begins a new one on the
+// same track, whose start stamp gives the gap. The ring holds one block and nothing
+// drains it but the tick, so the test picks the block that does not fit; the input
+// is a counter, so every captured sample names its device frame.
+
+namespace {
+
+constexpr std::int64_t kCounterWrap = std::int64_t{1} << 24;
+constexpr std::int64_t kOverflowFrom = 48'000;  // the playhead these recordings start at
+
+// Exact in float, and distinct for 2^24 frames.
+float counter(int, std::int64_t frame) {
+    return static_cast<float>(frame % kCounterWrap) / static_cast<float>(kCounterWrap);
+}
+
+std::int64_t counted(float sample) {
+    return static_cast<std::int64_t>(static_cast<double>(sample) * static_cast<double>(kCounterWrap));
+}
+
+void oneBlockRing(EngineHostOptions& options) {
+    options.playback.capture.recorder.ringFrames = kBlock;
+}
+
+// One device block with no tick after it.
+void pumpUnserviced(RecordRig& rig) {
+    rig.device->pump(1);
+    rig.frames += kBlock;
+}
+
+// Records trk_mono (slot 0) and, when `both`, trk_st (slot 1) from kOverflowFrom;
+// returns the device frame the transport started at.
+std::int64_t startCounting(RecordRig& rig, bool both) {
+    rig.openInput();
+    rig.device->setInputGenerator(&counter);
+    rig.host->arm("trk_mono", true);
+    if (both) {
+        rig.host->arm("trk_st", true);
+    }
+    rig.host->locate(kOverflowFrom);
+    rig.settle();
+    rig.host->record(true);
+    rig.settle();
+    return pumpUntilStarted(rig, kOverflowFrom);
+}
+
+// Two blocks: the first fills trk_mono's ring, the second does not fit. trk_st is
+// drained by hand between them, so only trk_mono overflows. No tick yet.
+void overflowMono(RecordRig& rig, bool both) {
+    pumpUnserviced(rig);
+    if (both) {
+        rig.engine().driver().captureBank()->recorder(1).drain();
+    }
+    pumpUnserviced(rig);
+}
+
+std::vector<protocol::RecordTakeState> takesOf(const RecordRig& rig, const std::string& trackId) {
+    std::vector<protocol::RecordTakeState> out;
+    for (const protocol::RecordTakeState& take : rig.host->recordState().takes) {
+        if (take.trackId == trackId) {
+            out.push_back(take);
+        }
+    }
+    return out;
+}
+
+// The committed take is one contiguous run of the counter, each sample the input
+// at its own place: timeline frame t was captured at stamp t + kOffset.
+void checkContiguous(const RecordRig& rig, const std::string& takeId, std::int64_t started) {
+    INFO("take " << takeId);
+    const model::Clip* clip = rig.fixture.doc().clip("clp_" + takeId);
+    REQUIRE(clip != nullptr);
+    const media::AudioBuffer audio = takeAudio(rig, *clip);
+    REQUIRE(audio.info.frames == clip->length);
+    for (std::int64_t i = 0; i < audio.info.frames; ++i) {
+        const std::int64_t deviceFrame = started + clip->position.value + i + kOffset - kOverflowFrom;
+        const std::int64_t got = counted(audio.samples[static_cast<std::size_t>(i * audio.info.channels)]);
+        if (got != deviceFrame) {
+            FAIL("sample " << i << " is device frame " << got << ", expected " << deviceFrame);
+        }
+    }
+}
+
+}  // namespace
+
+TEST_CASE("an overflow ends the take and the recording goes on in a new take", "[engine][record][overflow]") {
+    const std::uint64_t violations = rt::allocationViolations();
+    RecordRig rig(&oneBlockRing);
+    const std::int64_t started = startCounting(rig, true);
+    rig.pump(5);
+    const std::size_t before = rig.revisions();
+    const std::string first = takesOf(rig, "trk_mono").at(0).takeId;
+
+    overflowMono(rig, true);
+    rig.service();
+    const protocol::RecordState during = rig.host->recordState();
+    CHECK(during.recording);
+    CHECK(rig.host->transportState().playing);
+    CHECK(during.takes.size() == 3);
+    CHECK(rig.revisions() == before);  // nothing committed while recording
+    std::vector<protocol::RecordTakeState> mono = takesOf(rig, "trk_mono");
+    REQUIRE(mono.size() == 2);
+    CHECK(mono[0].takeId == first);
+    CHECK(mono[0].endedBy == std::optional<std::string>("overflow"));
+    CHECK(mono[0].overflows == 1);
+    CHECK(mono[1].takeId != first);
+    CHECK_FALSE(mono[1].endedBy.has_value());
+    CHECK_FALSE(mono[1].startFrame.has_value());
+    REQUIRE(takesOf(rig, "trk_st").size() == 1);
+    CHECK_FALSE(takesOf(rig, "trk_st")[0].endedBy.has_value());
+    // The new take's manifest is there before its first block.
+    const fs::path bundle = rig.fixture.session.bundlePath();
+    const session::TakeManifest manifest = session::readTakeManifest(session::takeManifestPath(bundle, mono[1].takeId));
+    CHECK(manifest.trackId == "trk_mono");
+    CHECK(manifest.recordOffset == kOffset);
+    CHECK_FALSE(manifest.startPosition.has_value());
+    CHECK(session::readTakeManifest(session::takeManifestPath(bundle, first)).endedBy ==
+          std::optional<std::string>("overflow"));
+    // Neither take of the track is pending, nor can be recovered, while it records.
+    CHECK(rig.host->pendingTakes().empty());
+    CHECK(codeOf([&] { rig.host->recoverTake(first, true, std::nullopt, "user", "t"); }) == "invalid_state");
+
+    rig.pump(5);
+    mono = takesOf(rig, "trk_mono");
+    REQUIRE(mono.size() == 2);
+    REQUIRE(mono[0].startFrame.has_value());
+    REQUIRE(mono[1].startFrame.has_value());
+    const std::string second = mono[1].takeId;
+    const std::string other = takesOf(rig, "trk_st")[0].takeId;
+    rig.host->record(false);
+    CHECK_FALSE(rig.host->recordState().recording);
+
+    checkContiguous(rig, first, started);
+    checkContiguous(rig, second, started);
+    checkContiguous(rig, other, started);
+    const model::Clip* a = rig.fixture.doc().clip("clp_" + first);
+    const model::Clip* b = rig.fixture.doc().clip("clp_" + second);
+    const model::Clip* st = rig.fixture.doc().clip("clp_" + other);
+    CHECK(a->position.value == *mono[0].startFrame);
+    CHECK(b->position.value == *mono[1].startFrame);
+    // The one block that did not fit is missing, and the counter says the same.
+    const std::int64_t gap = b->position.value - (a->position.value + a->length);
+    CHECK(gap == kBlock);
+    const media::AudioBuffer lead = takeAudio(rig, *a);
+    const media::AudioBuffer tail = takeAudio(rig, *b);
+    CHECK(counted(tail.samples.front()) - counted(lead.samples.back()) - 1 == gap);
+    CHECK(b->length == 5 * kBlock);
+    // The other track's take ran through it.
+    CHECK(st->position.value == a->position.value);
+    CHECK(st->length == a->length + gap + b->length);
+    CHECK(rt::allocationViolations() == violations);
+}
+
+TEST_CASE("ending a recording with a continuation take commits one revision that one undo removes",
+          "[engine][record][overflow]") {
+    RecordRig rig(&oneBlockRing);
+    startCounting(rig, true);
+    rig.pump(3);
+    overflowMono(rig, true);
+    rig.service();
+    rig.pump(3);
+    const std::vector<protocol::RecordTakeState> takes = rig.host->recordState().takes;
+    REQUIRE(takes.size() == 3);
+    const std::size_t before = rig.revisions();
+    rig.host->record(false);
+    CHECK(rig.revisions() == before + 1);
+    CHECK(opsOf(rig.fixture.session.history().head()) ==
+          std::vector<std::string>{"clip.place", "clip.place", "clip.place", "media.add", "media.add", "media.add"});
+    CHECK(rig.host->recordState().takes.size() == 3);
+    const std::vector<protocol::RecordTakeState> mono = takesOf(rig, "trk_mono");
+    REQUIRE(mono.size() == 2);
+    CHECK(mono[0].endedBy == std::optional<std::string>("overflow"));
+    CHECK(mono[0].overflows == 1);
+    CHECK(mono[1].endedBy == std::optional<std::string>("stop"));
+    CHECK(mono[1].overflows == 0);
+    CHECK(takesOf(rig, "trk_st").at(0).endedBy == std::optional<std::string>("stop"));
+    CHECK(rig.host->pendingTakes().empty());
+
+    // Two clips on the track, apart, with nothing between them.
+    const std::vector<const model::Clip*> clips = rig.fixture.doc().clipsOnTrack("trk_mono");
+    REQUIRE(clips.size() == 2);
+    const std::int64_t firstEnd = std::min(clips[0]->position.value + clips[0]->length,
+                                           clips[1]->position.value + clips[1]->length);
+    CHECK(std::max(clips[0]->position.value, clips[1]->position.value) - firstEnd == kBlock);
+
+    std::vector<fs::path> files;
+    for (const protocol::RecordTakeState& take : takes) {
+        files.push_back(session::mediaPath(rig.fixture.session.bundlePath(),
+                                           rig.fixture.doc().media("med_" + take.takeId)->contentHash));
+    }
+    rig.fixture.session.undo("test", "t");
+    for (std::size_t i = 0; i < takes.size(); ++i) {
+        CHECK(rig.fixture.doc().clip("clp_" + takes[i].takeId) == nullptr);
+        CHECK(rig.fixture.doc().media("med_" + takes[i].takeId) == nullptr);
+        CHECK(fs::exists(files[i]));
+    }
+}
+
+TEST_CASE("a continuation take that captured nothing moves to trash", "[engine][record][overflow]") {
+    RecordRig rig(&oneBlockRing);
+    startCounting(rig, false);
+    overflowMono(rig, false);
+    rig.service();
+    const std::vector<protocol::RecordTakeState> mono = takesOf(rig, "trk_mono");
+    REQUIRE(mono.size() == 2);
+    const std::size_t before = rig.revisions();
+    rig.host->record(false);
+    CHECK(rig.revisions() == before + 1);
+    CHECK(opsOf(rig.fixture.session.history().head()) == std::vector<std::string>{"clip.place", "media.add"});
+    CHECK(rig.fixture.doc().clip("clp_" + mono[0].takeId) != nullptr);
+    CHECK(rig.fixture.doc().clip("clp_" + mono[1].takeId) == nullptr);
+    const fs::path trash = rig.fixture.session.bundlePath() / "trash";
+    CHECK(fs::exists(trash / (mono[1].takeId + ".wav")));
+    CHECK(fs::exists(trash / (mono[1].takeId + ".json")));
+    CHECK_FALSE(fs::exists(trash / (mono[0].takeId + ".json")));
+    CHECK(rig.host->pendingTakes().empty());
+}
+
+TEST_CASE("after 8 continuation takes a track captures nothing more and the others record on",
+          "[engine][record][overflow]") {
+    RecordRig rig(&oneBlockRing);
+    const std::int64_t started = startCounting(rig, true);
+    for (int i = 1; i <= 9; ++i) {
+        INFO("overflow " << i);
+        REQUIRE(takesOf(rig, "trk_mono").size() == static_cast<std::size_t>(i));
+        overflowMono(rig, true);
+        rig.service();
+        REQUIRE(rig.host->recordState().recording);
+    }
+    const auto everyTakeEnded = [&] {
+        const std::vector<protocol::RecordTakeState> mono = takesOf(rig, "trk_mono");
+        return mono.size() == 9 && std::all_of(mono.begin(), mono.end(), [](const protocol::RecordTakeState& take) {
+                   return take.endedBy == std::optional<std::string>("overflow");
+               });
+    };
+    CHECK(everyTakeEnded());  // the first and 8 continuations, no tenth
+    const std::int64_t durable = takesOf(rig, "trk_st").at(0).durableFrames;
+    rig.pump(4);
+    CHECK(rig.host->recordState().recording);
+    CHECK(everyTakeEnded());
+    REQUIRE(takesOf(rig, "trk_st").size() == 1);
+    CHECK(takesOf(rig, "trk_st")[0].durableFrames == durable + 4 * kBlock);
+
+    const std::size_t before = rig.revisions();
+    rig.host->record(false);
+    CHECK(rig.revisions() == before + 1);
+    CHECK(rig.fixture.doc().clipsOnTrack("trk_mono").size() == 9);
+    for (const protocol::RecordTakeState& take : rig.host->recordState().takes) {
+        checkContiguous(rig, take.takeId, started);
+    }
+    // The next recording counts from zero.
+    rig.host->record(true);
+    rig.settle();
+    rig.pump(2);
+    overflowMono(rig, true);
+    rig.service();
+    CHECK(takesOf(rig, "trk_mono").size() == 2);
+    CHECK(rig.host->recordState().recording);
+}
+
+TEST_CASE("when no track captures any more the recording ends", "[engine][record][overflow]") {
+    RecordRig rig(&oneBlockRing);
+    startCounting(rig, false);
+    const std::size_t before = rig.revisions();
+    for (int i = 0; i < 9; ++i) {
+        REQUIRE(rig.host->recordState().recording);
+        overflowMono(rig, false);
+        rig.service();
+    }
+    CHECK_FALSE(rig.host->recordState().recording);
+    CHECK(rig.host->recordState().takes.size() == 9);
+    CHECK(rig.host->transportState().playing);
+    CHECK(rig.revisions() == before + 1);
+    CHECK(rig.fixture.doc().clipsOnTrack("trk_mono").size() == 9);
+}
+
+TEST_CASE("shutdown while a continuation take records leaves both takes pending and each recovers",
+          "[engine][record][overflow][shutdown]") {
+    RecordRig rig(&oneBlockRing);
+    const std::int64_t started = startCounting(rig, true);
+    rig.pump(2);
+    overflowMono(rig, true);
+    rig.service();
+    rig.pump(3);
+    const std::vector<protocol::RecordTakeState> takes = rig.host->recordState().takes;
+    REQUIRE(takes.size() == 3);
+    const std::size_t before = rig.revisions();
+    rig.host->shutdown();
+    CHECK(rig.revisions() == before);
+    std::set<std::string> pending;
+    for (const session::TakeManifest& take : session::pendingTakes(rig.fixture.session.bundlePath())) {
+        pending.insert(take.takeId);
+        CHECK(take.startPosition.has_value());
+    }
+    CHECK(pending == std::set<std::string>{takes[0].takeId, takes[1].takeId, takes[2].takeId});
+    for (const protocol::RecordTakeState& take : takes) {
+        CHECK(rig.host->recoverTake(take.takeId, true, std::nullopt, "user", "t").revision != nullptr);
+        checkContiguous(rig, take.takeId, started);
+    }
+    CHECK(rig.revisions() == before + 3);
+    CHECK(rig.fixture.doc().clipsOnTrack("trk_mono").size() == 2);
+}
+
+TEST_CASE("a punch-out ends the recording at its frame after an overflow", "[engine][record][overflow][punch]") {
+    constexpr std::int64_t kLeft = kOverflowFrom + 1'001;
+    constexpr std::int64_t kRight = 54'003;
+    RecordRig rig(&oneBlockRing);
+    rig.exec(setLocators(kLeft, kRight));
+    rig.host->setPunch(true, true);
+    const std::int64_t started = startCounting(rig, false);
+    rig.pump(8);  // past the punch in
+    overflowMono(rig, false);
+    rig.service();
+    REQUIRE(takesOf(rig, "trk_mono").size() == 2);
+    const std::size_t before = rig.revisions();
+    pumpUntilEnded(rig);
+    CHECK(rig.revisions() == before + 1);
+    const std::vector<protocol::RecordTakeState> mono = takesOf(rig, "trk_mono");
+    REQUIRE(mono.size() == 2);
+    CHECK(mono[0].endedBy == std::optional<std::string>("overflow"));
+    CHECK(mono[1].endedBy == std::optional<std::string>("stop"));
+    const model::Clip* a = rig.fixture.doc().clip("clp_" + mono[0].takeId);
+    const model::Clip* b = rig.fixture.doc().clip("clp_" + mono[1].takeId);
+    REQUIRE(a != nullptr);
+    REQUIRE(b != nullptr);
+    CHECK(a->position.value == kLeft);
+    CHECK(b->position.value + b->length == kRight);
+    checkContiguous(rig, mono[0].takeId, started);
+    checkContiguous(rig, mono[1].takeId, started);
+}
+
+namespace {
+
+// A take's writer that fails past `limit` frames.
+struct LimitedDisk final : realtime::TakeWriter {
+    LimitedDisk(const fs::path& file, int channels, std::int64_t rate, std::int64_t most)
+        : inner(file, channels, rate), limit(most) {}
+    void append(const host::AudioBufferView& source, int frames) override {
+        if (inner.frames() + frames > limit) {
+            throw std::runtime_error("no space left on the device");
+        }
+        inner.append(source, frames);
+    }
+    std::int64_t checkpoint() override { return inner.writeHeader(); }
+    void flush() override { inner.sync(); }
+    void close() override { inner.close(); }
+    std::int64_t frames() const noexcept override { return inner.frames(); }
+    media::WavStreamWriter inner;
+    std::int64_t limit;
+};
+
+// One-block rings, and the writer of take number `failing` (from 0) fails past
+// `limit` frames; with a limit of 0 it cannot even be made.
+std::function<void(EngineHostOptions&)> failingTake(int failing, std::int64_t limit) {
+    return [failing, limit](EngineHostOptions& options) {
+        oneBlockRing(options);
+        options.playback.capture.recorder.writerFactory =
+            [failing, limit, made = std::make_shared<int>(0)](const fs::path& file, int channels,
+                                                              std::int64_t rate) -> std::unique_ptr<realtime::TakeWriter> {
+            const bool fails = (*made)++ == failing;
+            if (fails && limit == 0) {
+                throw std::runtime_error("the file cannot be created");
+            }
+            return std::make_unique<LimitedDisk>(file, channels, rate,
+                                                 fails ? limit : std::numeric_limits<std::int64_t>::max());
+        };
+    };
+}
+
+}  // namespace
+
+TEST_CASE("a disk failure beside an overflow still ends the whole recording", "[engine][record][overflow][early]") {
+    SECTION("on another track in the same tick") {
+        RecordRig rig(failingTake(1, 4 * kBlock));
+        startCounting(rig, true);
+        for (int i = 0; i < 4 && takesOf(rig, "trk_st").at(0).durableFrames < 4 * kBlock; ++i) {
+            rig.pump(1);
+        }
+        REQUIRE(takesOf(rig, "trk_st").at(0).durableFrames == 4 * kBlock);
+        REQUIRE(rig.host->recordState().recording);
+        const std::size_t before = rig.revisions();
+        overflowMono(rig, true);
+        rig.service();
+        const protocol::RecordState ended = rig.host->recordState();
+        CHECK_FALSE(ended.recording);
+        REQUIRE(ended.takes.size() == 2);  // no continuation take
+        CHECK(takesOf(rig, "trk_mono").at(0).endedBy == std::optional<std::string>("overflow"));
+        CHECK(takesOf(rig, "trk_st").at(0).endedBy == std::optional<std::string>("disk"));
+        CHECK(rig.revisions() == before + 1);
+        CHECK(rig.host->pendingTakes().empty());
+    }
+    SECTION("when the new take cannot begin") {
+        RecordRig rig(failingTake(2, 0));
+        startCounting(rig, true);
+        rig.pump(2);
+        const std::size_t before = rig.revisions();
+        overflowMono(rig, true);
+        rig.service();
+        const protocol::RecordState ended = rig.host->recordState();
+        CHECK_FALSE(ended.recording);
+        CHECK(ended.takes.size() == 2);
+        CHECK(rig.revisions() == before + 1);
+        CHECK(rig.fixture.doc().clipsOnTrack("trk_mono").size() == 1);
+        CHECK(rig.fixture.doc().clipsOnTrack("trk_st").size() == 1);
+        CHECK(rig.host->pendingTakes().empty());  // the take that never began is in trash/
+    }
+}
+
+TEST_CASE("a lost device after an overflow keeps how each take ended", "[engine][record][overflow][early]") {
+    RecordRig rig(&oneBlockRing);
+    startCounting(rig, true);
+    rig.pump(2);
+    overflowMono(rig, true);
+    rig.service();
+    rig.pump(2);
+    const std::size_t before = rig.revisions();
+    rig.device->reportLost();
+    rig.service();
+    CHECK_FALSE(rig.host->recordState().recording);
+    const std::vector<protocol::RecordTakeState> mono = takesOf(rig, "trk_mono");
+    REQUIRE(mono.size() == 2);
+    CHECK(mono[0].endedBy == std::optional<std::string>("overflow"));
+    CHECK(mono[1].endedBy == std::optional<std::string>("device"));
+    CHECK(takesOf(rig, "trk_st").at(0).endedBy == std::optional<std::string>("device"));
+    CHECK(rig.revisions() == before + 1);
+}
+
+TEST_CASE("an auto-monitored track keeps its input while it has takes left, then plays its clips",
+          "[engine][record][overflow][monitor]") {
+    RecordRig rig(&oneBlockRing);
+    rig.exec(setMonitor("trk_mono", "auto"));
+    startCounting(rig, true);
+    rig.device->setInputGenerator([](int, std::int64_t) { return 0.5f; });
+    rig.pump(4);
+    const auto peak = [&] {
+        const auto meter = rig.engine().dispatcher().meter("track:trk_mono");
+        REQUIRE(meter.has_value());
+        return meter->reading.peak[0];
+    };
+    for (int i = 1; i <= 8; ++i) {
+        INFO("overflow " << i);
+        overflowMono(rig, true);
+        rig.engine().driver().captureBank()->recorder(1).drain();
+        pumpUnserviced(rig);  // a whole block after the one that did not fit
+        rig.service();
+        REQUIRE(takesOf(rig, "trk_mono").size() == static_cast<std::size_t>(i) + 1);
+        CHECK(peak() > 0.3f);
+        rig.pump(1);
+        CHECK(peak() > 0.3f);
+    }
+    // The last continuation take overflows too: the track captures nothing more.
+    overflowMono(rig, true);
+    rig.service();
+    REQUIRE(rig.host->recordState().recording);
+    rig.pump(4);
+    CHECK(peak() == 0.0f);
+    rig.host->record(false);
 }

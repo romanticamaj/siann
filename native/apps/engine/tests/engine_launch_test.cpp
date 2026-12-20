@@ -31,6 +31,8 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include <ixwebsocket/IXHttpClient.h>
@@ -2537,6 +2539,31 @@ public:
         return Value();
     }
 
+    // The next record.changed in which a track has a take an overflow ended and a
+    // later one with durable frames (m6b-overflow-continue); the two takeIds.
+    std::pair<std::string, std::string> untilContinued() {
+        for (int i = 0; i < kBound; ++i) {
+            const std::optional<Value> event = ws_.next();
+            REQUIRE(event.has_value());
+            if (at(*event, "type").asString() != "record.changed") {
+                continue;
+            }
+            std::map<std::string, std::string> overflowed;  // trackId -> takeId
+            for (const Value& take : at(*event, "takes").asArray()) {
+                const std::string trackId = at(take, "trackId").asString();
+                if (const Value* endedBy = take.find("endedBy")) {
+                    REQUIRE(endedBy->asString() == "overflow");
+                    REQUIRE(at(*event, "recording").asBool());
+                    overflowed[trackId] = at(take, "takeId").asString();
+                } else if (overflowed.count(trackId) > 0 && std::stoll(at(take, "durableFrames").asString()) > 0) {
+                    return {overflowed[trackId], at(take, "takeId").asString()};
+                }
+            }
+        }
+        FAIL("no continuation take with durable frames in " << kBound << " events");
+        return {};
+    }
+
 private:
     static constexpr int kBound = 1'000;
     WsClient ws_;
@@ -2631,6 +2658,92 @@ TEST_CASE("a take a kill interrupted is listed after the relaunch and recovered 
         CHECK(at(client.ok("session.sync"), "pendingTakes").asArray().empty());
     }
     CHECK(stopEngine(relaunched) == 0);
+}
+
+// m6b-overflow-continue: the first take's writer sleeps once for longer than the
+// ring holds, so that take overflows and the recording goes on in another one.
+TEST_CASE("a kill while a continuation take records leaves both takes pending", "[engine][launch][record]") {
+    ix::initNetSystem();
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    writeBundle(bundle, dir.path());
+
+    std::string first;
+    std::string second;
+    {
+        const ScopedEnv env("SIANN_SHELL_TEST", "1");
+        PipedProcess child(SIANN_ENGINE_EXE, withArgs(launchArgs(bundle, true), {"--record-ring-frames", "32768",
+                                                                                 "--test-writer-stall-millis", "1500"}));
+        const Value ready = readyLine(child);
+        EngineClient client(ready);
+        RecordWatcher watcher(ready);
+        client.ok("engine.select_device", Value(Object{{"id", Value("fake")}, {"inputId", Value("fake")}}));
+        client.ok("command.execute", commands({setInputCommand("trk_a", 0, 2), setInputCommand("trk_b", 1, 1)}));
+        client.ok("record.arm", Value(Object{{"trackId", Value("trk_a")}, {"armed", Value(true)}}));
+        client.ok("record.arm", Value(Object{{"trackId", Value("trk_b")}, {"armed", Value(true)}}));
+        REQUIRE(at(client.ok("transport.record", Value(Object{{"enabled", Value(true)}})), "recording").asBool());
+        std::tie(first, second) = watcher.untilContinued();
+        child.kill();
+    }
+    REQUIRE(first != second);
+
+    PipedProcess relaunched(SIANN_ENGINE_EXE, launchArgs(bundle, true));
+    const Value ready = readyLine(relaunched);
+    {
+        EngineClient client(ready);
+        std::map<std::string, std::string> trackOf;
+        std::map<std::string, bool> ended;
+        const Value sync = client.ok("session.sync");
+        for (const Value& take : at(sync, "pendingTakes").asArray()) {
+            const std::string takeId = at(take, "takeId").asString();
+            trackOf[takeId] = at(take, "trackId").asString();
+            ended[takeId] = take.find("endedBy") != nullptr;
+        }
+        REQUIRE(trackOf.count(first) == 1);
+        REQUIRE(trackOf.count(second) == 1);
+        CHECK(trackOf[first] == trackOf[second]);
+        CHECK(ended[first]);
+        CHECK(trackOf.size() >= 3);  // the other track's take too
+
+        client.ok("record.recover_take", recover(first, true));
+        client.ok("record.recover_take", recover(second, true));
+        const Value a = at(fetchOne(client, "clip:clp_" + first), "entity");
+        const Value b = at(fetchOne(client, "clip:clp_" + second), "entity");
+        CHECK(at(a, "trackId").asString() == trackOf[first]);
+        CHECK(at(b, "trackId").asString() == trackOf[first]);
+        const std::int64_t firstEnd =
+            std::stoll(at(at(a, "position"), "value").asString()) + std::stoll(at(a, "length").asString());
+        CHECK(std::stoll(at(at(b, "position"), "value").asString()) > firstEnd);  // the gap
+    }
+    CHECK(stopEngine(relaunched) == 0);
+}
+
+TEST_CASE("the recording fault options are usage errors without SIANN_SHELL_TEST=1 or with bad values",
+          "[engine][launch][record]") {
+    TempDir dir;
+    const auto refused = [&](const std::vector<std::string>& more) {
+        PipedProcess child(SIANN_ENGINE_EXE, withArgs(launchArgs(dir.path() / "Song.siann"), more));
+        CHECK(child.wait() == 1);
+        CHECK(child.stdoutText().empty());
+        const Value error = at(errorLine(child), "error");
+        CHECK(at(error, "code").asString() == "usage");
+        return at(error, "message").asString();
+    };
+    {
+        const ScopedEnv env("SIANN_SHELL_TEST", "");
+        CHECK(refused({"--record-ring-frames", "4096"}) ==
+              "--record-ring-frames needs SIANN_SHELL_TEST=1 in the environment");
+        CHECK(refused({"--test-writer-stall-millis", "10"}) ==
+              "--test-writer-stall-millis needs SIANN_SHELL_TEST=1 in the environment");
+    }
+    const ScopedEnv env("SIANN_SHELL_TEST", "1");
+    for (const char* option : {"--record-ring-frames", "--test-writer-stall-millis"}) {
+        for (const char* value : {"0", "-1", "x", "99999999999"}) {
+            INFO(option << " " << value);
+            CHECK(refused({option, value}).rfind(std::string(option) + " must be an integer", 0) == 0);
+        }
+    }
+    CHECK_FALSE(fs::exists(dir.path() / "Song.siann"));
 }
 
 // m5b-engine-record: while recording, every protocol path to a new head of main
