@@ -341,6 +341,8 @@ TEST_CASE("arming needs an input that covers the track's, and follows the docume
     rig.openInput();
     CHECK(codeOf([&] { rig.host->arm("trk_dry", true); }) == "no_input");  // no input on the track
     CHECK(codeOf([&] { rig.host->arm("trk_missing", true); }) == "not_found");
+    rig.exec(R"({"op":"track.add","trackId":"trk_keys","name":"Keys","channels":2,"kind":"instrument"})");
+    CHECK(codeOf([&] { rig.host->arm("trk_keys", true); }) == "no_input");  // until m6b-midi-record
     rig.exec(setInput("trk_dry", 1, 2));  // channels 1 and 2 of a two-channel input
     CHECK(codeOf([&] { rig.host->arm("trk_dry", true); }) == "no_input");
     // The document allows a port up to INT32_MAX: port + channels must not overflow.
@@ -1582,6 +1584,20 @@ TEST_CASE("pre-roll and count-in apply only from a stopped transport; a stop dur
     }
 }
 
+// The bext TimeReference of a committed clip's media file (m6b-rf64).
+std::int64_t timeReferenceOf(RecordRig& rig, const model::Clip& clip) {
+    const model::Media* media = rig.fixture.doc().media(clip.mediaId);
+    REQUIRE(media != nullptr);
+    const std::string bytes = io::readFile(session::mediaPath(rig.fixture.session.bundlePath(), media->contentHash));
+    REQUIRE(bytes.size() > 702);
+    REQUIRE(bytes.substr(48, 4) == "bext");
+    std::int64_t value = 0;
+    for (std::size_t i = 8; i-- > 0;) {
+        value = value * 256 + static_cast<unsigned char>(bytes[56 + 338 + i]);
+    }
+    return value;
+}
+
 // m6b-rf64: the committed media is BWF and says where the take belongs.
 TEST_CASE("a committed take's bext TimeReference is its clip's position", "[engine][record][rf64]") {
     RecordRig rig([](EngineHostOptions& options) {
@@ -1607,13 +1623,7 @@ TEST_CASE("a committed take's bext TimeReference is its clip's position", "[engi
         REQUIRE(media != nullptr);
         const std::string bytes =
             io::readFile(session::mediaPath(rig.fixture.session.bundlePath(), media->contentHash));
-        REQUIRE(bytes.size() > 702);
-        REQUIRE(bytes.substr(48, 4) == "bext");
-        std::int64_t timeReference = 0;
-        for (std::size_t i = 8; i-- > 0;) {
-            timeReference = timeReference * 256 + static_cast<unsigned char>(bytes[56 + 338 + i]);
-        }
-        CHECK(timeReference == clip->position.value);
+        CHECK(timeReferenceOf(rig, *clip) == clip->position.value);
         CHECK(bytes.substr(56 + 256, 6) == std::string("SIANN\0", 6));
         CHECK(bytes.substr(56 + 320, 18) == "2026-12-2010:11:12");
     }
@@ -1760,6 +1770,7 @@ TEST_CASE("an overflow ends the take and the recording goes on in a new take", "
     const model::Clip* st = rig.fixture.doc().clip("clp_" + other);
     CHECK(a->position.value == *mono[0].startFrame);
     CHECK(b->position.value == *mono[1].startFrame);
+    CHECK(timeReferenceOf(rig, *b) == b->position.value);  // the continuation take's bext too
     // The one block that did not fit is missing, and the counter says the same.
     const std::int64_t gap = b->position.value - (a->position.value + a->length);
     CHECK(gap == kBlock);

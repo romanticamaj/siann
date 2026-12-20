@@ -5,7 +5,7 @@
   "goal": "Production recording on top of M5b's recording path: loop record with takes in lanes, RF64/BWF, the writer and commit work the one-hour 16-track criterion needs and the script that runs it, and MIDI in the engine (instrument tracks, MIDI clips, input, MIDI takes).",
   "specSections": ["Recording", "Cycle", "MIDI", "Latency model", "Production-level criteria", "Milestones"],
   "status": "in_progress",
-  "done": ["Write-through recording and crash-safe takes (#21).", "m6b-writer-stall and m6b-clip-lane (#199)."],
+  "done": ["Write-through recording and crash-safe takes (#21).", "m6b-writer-stall and m6b-clip-lane (#199).", "m6b-rf64, m6b-overflow-continue and m6b-midi-model."],
   "prerequisites": [
     "M2: every feature is merged (playback engine, device SRC, realtime PDC, write-through recording and crash-safe takes). M2's own exit is still open: the device bench runs m2-exit-xruns and the device half of m2-exit-src are owed by the maintainer and are neither met nor waived. They block M2's status done, the judgement of M2's kill criterion and M6b's exit check; they block no M6b feature. (Decided by Fable, delegated by the maintainer, 2026-12-20; the prerequisite read \"M2 is done.\")",
     "M4: the CLAP host and the plugin node are merged (an instrument is a hosted plugin).",

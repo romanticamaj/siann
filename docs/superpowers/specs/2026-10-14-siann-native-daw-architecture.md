@@ -1886,7 +1886,10 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   delegated by the maintainer, 2026-12-20): under `transport.record` the engine
   host's tick ends the overflowed take (`endedBy` overflow) and begins a new take on
   the same track and slot, its manifest durable first, while the transport plays and
-  the other tracks record on; the new take's start position gives the gap. After 8
+  the other tracks record on; the new take's start position gives the gap. It keeps
+  the `recordOffset` the recording started with, also when an edit changed the live
+  graph's latency meanwhile: the punch window is expressed with that offset, and one
+  offset keeps the gap exact. After 8
   continuation takes on one track in one recording that track captures nothing more
   and the recording goes on for the others; when no track captures any more, the
   recording ends as at any early end. Every take of the recording commits in its one
@@ -1940,7 +1943,11 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   so `bext` is kept. It repairs this layout below the limit, as RF64 (which stays
   RF64) and killed between the limit and the switch (the repair writes `ds64`), and
   the M2 layout (a 56-byte header: `fmt `, `fact`, `data`), which is never written
-  for a new take.
+  for a new take. An M2 file whose sizes would pass the limit is refused
+  (`decode_failed`): its header has no room for `ds64`, and the M2 writer never made one.
+  Two limits stay for a take above 4 GiB: the commit still reads the whole file into
+  memory to hash it (m6b-commit-off-thread), and the DAWproject exporter cannot
+  package it (its zip writer has no ZIP64).
 - A take can be capped at a number of frames (`Recorder::Options::maxFrames`):
   the audio thread stops capturing after exactly that many frames, mid-block if
   needed, without allocating. After each checkpoint has been flushed, the
@@ -2098,9 +2105,12 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
 ## MIDI
 
 - `siann-midi` (pure C++): event types with sample offsets inside a block and
-  `MusicTime` positions in the document. Internal event format is MIDI 1.0 in v1 with
-  a representation that can carry UMP (MIDI 2.0) later without changing command
-  schemas.
+  `MusicTime` positions in the document. Internal event format is MIDI 1.0 in v1.
+  The document stores its own form of the same channel voice messages
+  (`model::MidiEvent`, "siann-model"; `siann-model` does not link `siann-midi`), and
+  the graph converts (m6b-midi-graph). Corrected with m6b-midi-model: UMP (MIDI 2.0)
+  values do not fit the stored event (7-bit data), so they would need a second event
+  form beside it, which is an addition to the command schemas and the document format.
 - Graph nodes carry both audio and MIDI buffers. Node types: `MidiSourceNode` (clip
   playback), `MidiInputNode` (device input), `MidiFxNode`, `InstrumentNode`.
 - `MidiDevice` interface in the host layer (CoreMIDI, WinMM/Windows MIDI Services,
@@ -2749,7 +2759,8 @@ Rules:
     `midi_clip.move` with its `trackId` and `track.set_midi_input` (null included)
     are. `track.set_monitor` stays valid on both (thru uses it, m6b-midi-input).
     `record.arm` on an instrument track answers what it answers for an audio track
-    without an input (`no_input`) until m6b-midi-record.
+    without an input (`no_input`) until m6b-midi-record; `siann-cli record` refuses
+    one with `invalid_params` before it records.
   - `track.remove` removes the track's MIDI clips in the same revision and declares
     them (`midi_clip` in its `command.list` cascades).
   - `Document::validate` codes: `invalid_track_kind` (an instrument track with
@@ -2774,6 +2785,8 @@ Rules:
     records stay as written.
   - The app holds the clips in its read model and draws none (no MIDI UI is in M6b,
     "MIDI"); an instrument track has its header and its strip like any track.
+    Their audio input and record enable are there too, and the engine refuses them
+    (`invalid_params`, `no_input`); the feature that brings the MIDI UI replaces them.
 
 ### siann-command (pure C++) — the core of SIANN
 

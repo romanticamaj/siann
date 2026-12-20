@@ -151,6 +151,7 @@ TEST_CASE("session.sync lists MIDI clips after the lanes; session.fetch returns 
     Fixture f;
     const ConnectionId c = f.authed();
     f.commit(c, Array{addInstrument("trk_i"),
+                      parsed(R"({"op":"track.set_midi_input","trackId":"trk_i","input":{"port":1,"channel":3}})"),
                       parsed(R"({"op":"automation.add_lane","laneId":"aut_1",)"
                              R"("target":{"ref":"track:trk_i","param":"gain"}})"),
                       placeMidi("mcl_b"), placeMidi("mcl_a")});
@@ -162,6 +163,9 @@ TEST_CASE("session.sync lists MIDI clips after the lanes; session.fetch returns 
     CHECK(at(clips[0], "id").asString() == "mcl_a");  // id order
     CHECK(at(clips[1], "id").asString() == "mcl_b");
     CHECK(at(at(chunk, "tracks").asArray()[0], "kind").asString() == "instrument");
+    const Value& midiInput = at(at(chunk, "tracks").asArray()[0], "midiInput");
+    CHECK(at(midiInput, "port").asNumber() == 1);
+    CHECK(at(midiInput, "channel").asNumber() == 3);
     // The chunks concatenate to a v6 document with the head's hash.
     const model::Document document = model::Document::fromJson(
         Value(Object{{"schemaVersion", Value("siann.session_document.v6")},
