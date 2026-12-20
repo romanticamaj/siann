@@ -1,20 +1,32 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <optional>
 #include <random>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
+#include "siann/hash/sha256.hpp"
 #include "siann/io/durable_file.hpp"
 #include "siann/media/audio.hpp"
+#include "siann/media/peaks.hpp"
+#include "siann/media/wav_file_reader.hpp"
 #include "siann/media/wav_stream_writer.hpp"
 #include "siann/session/media_import.hpp"
 #include "siann/session/takes.hpp"
+
+// The target defines it; a syntax check (scripts/check-all.js, gcc) does not.
+#ifndef SIANN_SESSION_SOURCE_DIR
+#define SIANN_SESSION_SOURCE_DIR "."
+#endif
 
 namespace fs = std::filesystem;
 using siann::command::Command;
@@ -395,4 +407,168 @@ TEST_CASE("An orphan take is recovered onto another track or a new one", "[takes
     CHECK(siann::session::pendingTakes(dir.bundle()).size() == 1);
     siann::session::discardTake(session, "take_o3");
     CHECK(siann::session::pendingTakes(dir.bundle()).empty());
+}
+
+// ---- m6b-commit-off-thread: a take is prepared off the command thread ----------
+
+namespace {
+
+constexpr std::size_t kMiB = std::size_t{1} << 20;
+
+// Hands out `bytes` as a file would, and records the largest read asked for.
+class CountingSource final : public siann::session::ByteSource {
+public:
+    explicit CountingSource(std::string bytes) : bytes_(std::move(bytes)) {}
+    std::size_t read(std::span<std::uint8_t> into) override {
+        largest = std::max(largest, into.size());
+        const std::size_t count = std::min(into.size(), bytes_.size() - at_);
+        std::memcpy(into.data(), bytes_.data() + at_, count);
+        at_ += count;
+        total += count;
+        return count;
+    }
+    std::size_t largest = 0;
+    std::size_t total = 0;
+
+private:
+    std::string bytes_;
+    std::size_t at_ = 0;
+};
+
+// A closed take of `frames` frames, ready to commit.
+fs::path recorded(const Session& session, const std::string& takeId, int frames) {
+    const fs::path audio = siann::session::beginTake(session, manifest(takeId));
+    siann::session::markTakeStart(session.bundlePath(), takeId, 10'000);
+    siann::media::WavStreamWriter writer(audio, 1, 48'000);
+    writeFrames(writer, frames);
+    writer.close();
+    return audio;
+}
+
+std::size_t mediaFiles(const fs::path& bundle) {
+    std::size_t count = 0;
+    for (const auto& entry : fs::directory_iterator(bundle / "media")) {
+        count += entry.is_regular_file() ? 1 : 0;
+    }
+    return count;
+}
+
+}  // namespace
+
+TEST_CASE("The streamed hash equals sha256 of the bytes and holds one buffer", "[takes][prepare]") {
+    for (const std::size_t size : {std::size_t{0}, std::size_t{1}, kMiB - 1, kMiB, kMiB + 1, 3 * kMiB}) {
+        INFO(size);
+        std::string bytes(size, '\0');
+        for (std::size_t i = 0; i < size; ++i) {
+            bytes[i] = static_cast<char>((i * 31 + i / 251) & 0xffu);
+        }
+        const siann::hash::Digest expected = siann::hash::sha256(bytes);  // pinned by the FIPS vectors
+        CountingSource source(bytes);
+        CHECK(siann::session::hashStream(source) == expected);
+        CHECK(source.total == size);
+        REQUIRE(source.largest <= kMiB);
+    }
+}
+
+TEST_CASE("takes.cpp reads no take into memory", "[takes][prepare]") {
+    const std::string source = siann::io::readFile(fs::path(SIANN_SESSION_SOURCE_DIR) / "src" / "takes.cpp");
+    REQUIRE(source.find("prepareTake") != std::string::npos);
+    CHECK(source.find("sha256(io::readFile") == std::string::npos);
+    CHECK(source.find("readFile(one.audio") == std::string::npos);
+    // The one whole-file read left is the manifest's.
+    const std::size_t first = source.find("readFile(");
+    REQUIRE(first != std::string::npos);
+    CHECK(source.find("readFile(", first + 1) == std::string::npos);
+}
+
+TEST_CASE("prepareTake hashes a take where it is, writes its peaks and commits nothing", "[takes][prepare][peaks]") {
+    TempDir dir;
+    Session session = sessionWithTrack(dir.bundle());
+    const std::string head = session.history().head().envelope.id;
+    const fs::path audio = recorded(session, "take_p1", 800'000);  // past three buffers
+    const siann::session::PreparedTake prepared = siann::session::prepareTake(dir.bundle(), "take_p1");
+    CHECK(prepared.manifest.takeId == "take_p1");
+    CHECK(prepared.frames == 800'000);
+    CHECK(prepared.audio == audio);
+    REQUIRE(fs::exists(audio));
+    CHECK(prepared.contentHash == siann::hash::sha256(siann::io::readFile(audio)));
+    CHECK(mediaFiles(dir.bundle()) == 0);
+    CHECK(session.history().head().envelope.id == head);
+    CHECK(siann::session::pendingTakes(dir.bundle()).size() == 1);
+
+    const std::string hex = siann::hash::toHex(prepared.contentHash);
+    CHECK(prepared.peaksCreated);
+    REQUIRE(prepared.peaksFile == siann::media::peaksPath(dir.bundle(), hex));
+    siann::media::WavFileReader reader(audio);
+    CHECK(siann::media::decodePeaks(siann::io::readFile(prepared.peaksFile)) == siann::media::computePeaks(reader));
+
+    // Dropped instead of committed: the pyramid of a take that is not media goes.
+    siann::session::discardPrepared(prepared);
+    CHECK_FALSE(fs::exists(prepared.peaksFile));
+    CHECK(fs::exists(audio));
+}
+
+TEST_CASE("A cancelled preparation and one without audio leave the take as it was", "[takes][prepare]") {
+    TempDir dir;
+    Session session = sessionWithTrack(dir.bundle());
+    const fs::path audio = recorded(session, "take_p2", 4'800);
+    const std::string before = siann::io::readFile(audio);
+    const std::atomic<bool> cancel{true};
+    CHECK(errorCode([&] { siann::session::prepareTake(dir.bundle(), "take_p2", &cancel); }) == "cancelled");
+    CHECK(siann::io::readFile(audio) == before);
+    CHECK_FALSE(fs::exists(dir.bundle() / "peaks"));
+
+    recorded(session, "take_p3", 0);
+    CHECK(errorCode([&] { siann::session::prepareTake(dir.bundle(), "take_p3"); }) == "take_has_no_audio");
+    CHECK(errorCode([&] { siann::session::prepareTake(dir.bundle(), "take_none"); }) == "take_not_found");
+    CHECK(siann::session::pendingTakes(dir.bundle()).size() == 2);
+}
+
+TEST_CASE("A take whose peaks cannot be written still prepares and commits", "[takes][prepare][peaks]") {
+    TempDir dir;
+    Session session = sessionWithTrack(dir.bundle());
+    recorded(session, "take_p4", 4'800);
+    siann::io::writeFileAtomic(dir.bundle() / "peaks", "a file where the cache directory goes");
+    const siann::session::PreparedTake prepared = siann::session::prepareTake(dir.bundle(), "take_p4");
+    CHECK_FALSE(prepared.peaksCreated);
+    const auto* revision = &siann::session::commitPrepared(session, {prepared}, {}, "test", "t");
+    CHECK(revision->document.clip("clp_take_p4") != nullptr);
+}
+
+TEST_CASE("commitPrepared commits prepared takes as one revision; a failed commit moves every file back",
+          "[takes][prepare][commit-takes]") {
+    TempDir dir;
+    Session session = sessionWithTrack(dir.bundle());
+    recorded(session, "take_q1", 4'800);
+    recorded(session, "take_q2", 2'400);
+    const std::vector<siann::session::PreparedTake> prepared{siann::session::prepareTake(dir.bundle(), "take_q1"),
+                                                             siann::session::prepareTake(dir.bundle(), "take_q2")};
+    const std::size_t before = session.history().revisions().size();
+
+    // A head that refuses: nothing is half moved, both takes stay pending.
+    session.setHeadGuard([](const siann::command::Revision&) {
+        throw siann::command::CommandError("track_recording", "refused by the test");
+    });
+    CHECK_THROWS_AS(siann::session::commitPrepared(session, prepared, {}, "test", "t"), siann::command::CommandError);
+    CHECK(mediaFiles(dir.bundle()) == 0);
+    CHECK(siann::session::pendingTakes(dir.bundle()).size() == 2);
+    CHECK(fs::exists(prepared[0].audio));
+    CHECK(fs::exists(prepared[1].audio));
+    CHECK_FALSE(fs::exists(prepared[0].peaksFile));
+    CHECK(session.history().revisions().size() == before);
+    session.setHeadGuard({});
+
+    const auto* revision = &siann::session::commitPrepared(session, prepared, {}, "test", "t");
+    CHECK(session.history().revisions().size() == before + 1);
+    for (const siann::session::PreparedTake& one : prepared) {
+        const auto* media = revision->document.media("med_" + one.manifest.takeId);
+        REQUIRE(media != nullptr);
+        CHECK(media->contentHash == one.contentHash);
+        CHECK(media->frames == one.frames);
+        CHECK(revision->document.clip("clp_" + one.manifest.takeId) != nullptr);
+        CHECK(fs::exists(siann::session::mediaPath(dir.bundle(), one.contentHash)));
+    }
+    CHECK(siann::session::pendingTakes(dir.bundle()).empty());
+    CHECK(errorCode([&] { siann::session::commitPrepared(session, prepared, {}, "test", "t"); }) == "take_not_found");
+    CHECK(errorCode([&] { siann::session::commitPrepared(session, {}, {}, "test", "t"); }) == "invalid_take");
 }

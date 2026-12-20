@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <ctime>
 #include <exception>
 #include <iterator>
+#include <mutex>
 #include <random>
 #include <set>
 #include <stdexcept>
@@ -202,6 +204,7 @@ EngineHost::EngineHost(session::Session& session, EngineHostOptions options)
       bufferFrames_(options.bufferFrames),
       backoff_(options.backoff),
       clock_(std::move(options.clock)),
+      takeWorker_(std::move(options.takeWorker)),
       actor_(std::move(options.actor)),
       timestamp_(std::move(options.timestamp)) {
     if (playbackOptions_.capture.slots == 0) {
@@ -222,6 +225,7 @@ void EngineHost::bind(session::Session& session) {
     if (recording_) {
         finishRecording(realtime::EndedBy::stop);
     }
+    commitFinished(true);
     finishPasses();  // and so do the write passes; their driver stops the device
     clearArms();
     lastTakes_.clear();
@@ -395,7 +399,7 @@ void EngineHost::tick() {
     }
     if (running_ && engine_->driver().state() != realtime::DriverState::realtime) {
         if (recording_) {
-            finishRecording(realtime::EndedBy::device);  // what was captured is committed
+            finishRecording(realtime::EndedBy::device);  // what was captured is kept
         }
         running_ = false;
         engine_->transport().stop();
@@ -405,6 +409,7 @@ void EngineHost::tick() {
     if (recording_) {
         pollRecording();
     }
+    commitFinished(false);
     followHead();
     if (reopenAt_ && now() >= *reopenAt_) {
         reopenDevice();
@@ -433,6 +438,7 @@ void EngineHost::finishPasses() {
 void EngineHost::shutdown() {
     deviceListWatch_.reset();
     abandonRecording();  // its takes stay pending for record.recover_take
+    abandonCommit();     // and so do those on their way to a commit
     running_ = false;
     reopenAt_.reset();
     finishPasses();
@@ -796,7 +802,7 @@ protocol::TransportState EngineHost::play() {
 protocol::TransportState EngineHost::stop() {
     requireDevice();
     if (recording_) {
-        finishRecording(realtime::EndedBy::stop);  // one revision, then stopped
+        finishRecording(realtime::EndedBy::stop);
     }
     engine_->transport().stop();
     return transportState();
@@ -805,7 +811,7 @@ protocol::TransportState EngineHost::stop() {
 protocol::TransportState EngineHost::locate(std::int64_t frames) {
     requireDevice();
     // A take is one contiguous run at one position: a jump ends the recording
-    // and commits it first, then playback goes on from the new position.
+    // first, then playback goes on from the new position.
     if (recording_) {
         finishRecording(realtime::EndedBy::stop);
     }
@@ -1248,6 +1254,9 @@ protocol::TransportState EngineHost::record(bool enabled) {
     if (armed_.empty()) {
         throw recordError("nothing_armed", "no track is armed; record.arm arms one");
     }
+    if (!committing_.empty()) {
+        throw recordError("invalid_state", "the last recording is still being committed");
+    }
     if (!recording_) {
         startRecording();
     }
@@ -1467,30 +1476,39 @@ void EngineHost::pollRecording() {
     }
 }
 
+struct EngineHost::Preparation {
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::atomic<bool> cancel{false};
+    bool done = false;  // under the mutex, with what follows
+    std::vector<session::PreparedTake> takes;
+    std::string error;  // why there are none
+};
+
+// The takes end here, their files closed; what is left is their revision, which
+// waits for the take worker and commitFinished().
 void EngineHost::finishRecording(std::optional<realtime::EndedBy> forced) {
     if (!recording_) {
         return;
     }
     recording_ = false;
-    session_->setHeadGuard({});
     engine_->driver().setCaptureActive(false);
     realtime::CaptureBank& bank = *engine_->driver().captureBank();
     const model::Document& head = session_->history().head().document;
-    std::vector<std::string> commit;
     std::vector<protocol::RecordTakeState> ended;
     for (Take& take : takes_) {
         if (!take.ended) {
             endTake(take, forced);
         }
         bank.holdCapture(take.slot, false);
-        const protocol::RecordTakeState& state = take.state;
+        const protocol::RecordTakeState state = take.state;
         if (state.durableFrames > 0 && head.track(state.trackId) == nullptr) {
             // Its track went on a path the guard did not see: the take stays
             // pending (record.recover_take places it on another or a new track),
             // and the other takes still commit.
             say("track " + state.trackId + " is gone: take " + state.takeId + " stays pending");
         } else if (state.durableFrames > 0) {
-            commit.push_back(state.takeId);
+            committing_.push_back(std::move(take));
         } else {
             try {
                 session::discardTake(*session_, state.takeId);  // nothing captured: to trash/
@@ -1502,17 +1520,127 @@ void EngineHost::finishRecording(std::optional<realtime::EndedBy> forced) {
     }
     takes_.clear();
     lastTakes_ = std::move(ended);
-    if (!commit.empty()) {
+    armHead_ = session_->history().head().envelope.id;
+    pruneArms();
+    if (committing_.empty()) {
+        session_->setHeadGuard({});
+        return;
+    }
+    postPreparation();
+    commitFinished(false);  // a worker that ran it inline has finished
+}
+
+void EngineHost::postPreparation() {
+    preparation_ = std::make_shared<Preparation>();
+    std::vector<std::string> takeIds;
+    for (const Take& take : committing_) {
+        takeIds.push_back(take.state.takeId);
+    }
+    // Only the takes' files and the shared state: the host may be gone by then.
+    auto work = [state = preparation_, bundle = session_->bundlePath(), takeIds = std::move(takeIds)] {
+        std::vector<session::PreparedTake> takes;
+        std::string error;
         try {
-            session::commitTakes(*session_, commit, actor_, timestamp());
-            audition_.mainCommitted();  // the engine plays the new clips
-        } catch (const std::exception& error) {
-            // The takes stay pending: record.recover_take commits them later.
-            say("cannot commit the recording: " + std::string(error.what()));
+            takes = session::prepareTakes(bundle, takeIds, &state->cancel);
+        } catch (const std::exception& e) {
+            error = e.what();
+        } catch (...) {
+            error = "the preparation threw a non-standard exception";
         }
+        {
+            std::lock_guard lock(state->mutex);
+            if (state->cancel) {  // nobody commits them any more
+                for (const session::PreparedTake& take : std::exchange(takes, {})) {
+                    session::discardPrepared(take);
+                }
+            }
+            state->takes = std::move(takes);
+            state->error = std::move(error);
+            state->done = true;
+        }
+        state->changed.notify_all();
+    };
+    try {
+        if (takeWorker_) {
+            takeWorker_(std::move(work));
+        } else {
+            takeThread_ = std::thread(std::move(work));  // the last one was joined at its commit
+        }
+    } catch (const std::exception& error) {
+        std::lock_guard lock(preparation_->mutex);
+        preparation_->error = error.what();
+        preparation_->done = true;
+    }
+}
+
+void EngineHost::commitFinished(bool wait) {
+    if (committing_.empty()) {
+        return;
+    }
+    std::vector<session::PreparedTake> prepared;
+    std::string error;
+    {
+        std::unique_lock lock(preparation_->mutex);
+        if (wait) {
+            preparation_->changed.wait(lock, [this] { return preparation_->done; });
+        }
+        if (!preparation_->done) {
+            return;
+        }
+        prepared = std::move(preparation_->takes);
+        error = std::move(preparation_->error);
+    }
+    if (takeThread_.joinable()) {
+        takeThread_.join();  // at its last statement
+    }
+    preparation_.reset();
+    committing_.clear();
+    session_->setHeadGuard({});
+    // The guard kept their tracks; one that went on a path it did not see leaves its
+    // take pending, and the others still commit.
+    const model::Document& head = session_->history().head().document;
+    std::erase_if(prepared, [&](const session::PreparedTake& take) {
+        if (head.track(take.manifest.trackId) != nullptr) {
+            return false;
+        }
+        say("track " + take.manifest.trackId + " is gone: take " + take.manifest.takeId + " stays pending");
+        session::discardPrepared(take);
+        return true;
+    });
+    if (error.empty() && !prepared.empty()) {
+        try {
+            session::commitPrepared(*session_, prepared, {}, actor_, timestamp());
+            audition_.mainCommitted();  // the engine plays the new clips
+        } catch (const std::exception& e) {
+            error = e.what();
+        }
+    }
+    if (!error.empty()) {
+        // The takes stay pending: record.recover_take commits them later.
+        say("cannot commit the recording: " + error);
     }
     armHead_ = session_->history().head().envelope.id;
     pruneArms();
+}
+
+// Nothing more commits: the takes stay pending where they are.
+void EngineHost::abandonCommit() {
+    if (committing_.empty()) {
+        return;
+    }
+    {
+        std::lock_guard lock(preparation_->mutex);
+        preparation_->cancel = true;
+        for (const session::PreparedTake& take : std::exchange(preparation_->takes, {})) {
+            session::discardPrepared(take);
+        }
+    }
+    if (takeThread_.joinable()) {
+        takeThread_.join();  // it stops at its next buffer
+    }
+    preparation_.reset();
+    committing_.clear();
+    session_->setHeadGuard({});
 }
 
 void EngineHost::abandonRecording() {
@@ -1532,10 +1660,10 @@ void EngineHost::abandonRecording() {
     takes_.clear();
 }
 
-// The head guard while recording: a track being recorded keeps existing and
-// keeps the input its take began with.
+// The head guard while recording, and until the recording's commit: a track being
+// recorded keeps existing and keeps the input its take began with.
 void EngineHost::guardRecordedTracks(const model::Document& next) const {
-    for (const Take& take : takes_) {
+    for (const Take& take : recording_ ? takes_ : committing_) {
         const std::string& trackId = take.state.trackId;
         const model::Track* track = next.track(trackId);
         if (track == nullptr) {
@@ -1552,6 +1680,7 @@ void EngineHost::guardRecordedTracks(const model::Document& next) const {
 protocol::RecordState EngineHost::recordState() const {
     protocol::RecordState out;
     out.recording = recording_;
+    out.committing = !committing_.empty();
     out.armed = armedTracks();
     if (recording_) {
         for (const Take& take : takes_) {
@@ -1566,10 +1695,9 @@ protocol::RecordState EngineHost::recordState() const {
 std::vector<protocol::PendingTake> EngineHost::pendingTakes() const {
     std::vector<protocol::PendingTake> out;
     for (const session::TakeManifest& manifest : session::pendingTakes(session_->bundlePath())) {
-        const bool beingRecorded = std::any_of(takes_.begin(), takes_.end(), [&](const Take& take) {
-            return take.state.takeId == manifest.takeId;
-        });
-        if (beingRecorded) {
+        const auto isThis = [&](const Take& take) { return take.state.takeId == manifest.takeId; };
+        if (std::any_of(takes_.begin(), takes_.end(), isThis) ||
+            std::any_of(committing_.begin(), committing_.end(), isThis)) {
             continue;
         }
         protocol::PendingTake take;
@@ -1587,38 +1715,56 @@ std::vector<protocol::PendingTake> EngineHost::pendingTakes() const {
     return out;
 }
 
-protocol::RecoverResult EngineHost::recoverTake(const std::string& takeId, bool accept,
-                                                const std::optional<std::string>& trackId, std::string actor,
-                                                std::string time) {
-    const bool beingRecorded =
-        std::any_of(takes_.begin(), takes_.end(), [&](const Take& take) { return take.state.takeId == takeId; });
-    if (beingRecorded) {
+void EngineHost::requireNotRecorded(const std::string& takeId) const {
+    const auto isThis = [&](const Take& take) { return take.state.takeId == takeId; };
+    if (std::any_of(takes_.begin(), takes_.end(), isThis)) {
         throw recordError("invalid_state", "take " + takeId + " is being recorded");
     }
-    if (!accept) {
-        session::discardTake(*session_, takeId);
-        return {nullptr, true};
+    if (std::any_of(committing_.begin(), committing_.end(), isThis)) {
+        throw recordError("invalid_state", "take " + takeId + " is being committed");
     }
+}
+
+void EngineHost::discardPending(const std::string& takeId) {
+    requireNotRecorded(takeId);
+    session::discardTake(*session_, takeId);
+}
+
+const command::Revision* EngineHost::checkRecover(const std::string& takeId,
+                                                  const std::optional<std::string>& trackId) {
+    requireNotRecorded(takeId);
+    if (const command::Revision* committed = session::revisionOfTake(*session_, takeId)) {
+        return committed;
+    }
+    // Looked up among the pending takes: the client's takeId forms no path before it
+    // names one of them.
+    const fs::path bundle = session_->bundlePath();
+    const std::vector<session::TakeManifest> pending = session::pendingTakes(bundle);
+    const auto found = std::find_if(pending.begin(), pending.end(),
+                                    [&](const session::TakeManifest& one) { return one.takeId == takeId; });
+    if (found == pending.end()) {
+        throw session::SessionError("take_not_found", "no pending take " + takeId);
+    }
+    if (!found->startPosition || !fs::exists(session::takeAudioPath(bundle, takeId))) {
+        throw session::SessionError("take_has_no_audio", "take " + takeId + " has no recorded audio");
+    }
+    if (trackId && session_->history().head().document.track(*trackId) == nullptr) {
+        throw recordError("not_found", "no track with id " + *trackId);
+    }
+    return nullptr;
+}
+
+const command::Revision& EngineHost::commitRecovered(const session::PreparedTake& take,
+                                                     const std::optional<std::string>& trackId, std::string actor,
+                                                     std::string time) {
     // On the named track; with none named, on its own track, or on a new one
     // when its own is gone (removed while it was recorded, on a path that did not
     // refuse it).
     session::TakePlacement placement;
     placement.trackId = trackId;
-    if (!trackId) {
-        // Looked up among the pending takes: the client's takeId never forms a path here.
-        for (const session::TakeManifest& pending : session::pendingTakes(session_->bundlePath())) {
-            if (pending.takeId == takeId) {
-                placement.newTrack = session_->history().head().document.track(pending.trackId) == nullptr;
-            }
-        }
-    }
-    const std::string before = session_->history().head().envelope.id;
-    const command::Revision* revision =
-        &session::commitTake(*session_, takeId, std::move(actor), std::move(time), placement);
-    if (session_->history().head().envelope.id != before) {
-        audition_.mainCommitted();
-    }
-    return {revision, false};
+    placement.newTrack =
+        !trackId && session_->history().head().document.track(take.manifest.trackId) == nullptr;
+    return session::commitPrepared(*session_, {take}, placement, std::move(actor), std::move(time));
 }
 
 std::optional<graph::MeterReading> EngineHost::inputMeter(const std::string& trackId) {

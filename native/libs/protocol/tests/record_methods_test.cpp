@@ -6,18 +6,32 @@
 // the engine host's port is tested in apps/engine/tests.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <future>
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "siann/command/command.hpp"
+#include "siann/hash/sha256.hpp"
+#include "siann/media/peaks.hpp"
+#include "siann/media/wav_file_reader.hpp"
+#include "siann/media/wav_stream_writer.hpp"
 #include "siann/protocol/record_port.hpp"
 #include "siann/protocol/transport_port.hpp"
+#include "siann/session/media_import.hpp"
+#include "siann/session/takes.hpp"
+#include "support/failing_audition_port.hpp"
 #include "support/protocol_fixture.hpp"
 
 using namespace siann;
@@ -32,7 +46,9 @@ using protocol::TransportState;
 namespace {
 
 // A transport and record port in one, as the engine host is. Refusals and the
-// record state are set by the test; recording commits through `onCommit`.
+// record state are set by the test. A recording's end commits at once, or, with
+// `holdCommit`, when the test calls commitRecording(), as the host's tick does once
+// its worker has prepared the takes. Recovered takes are real ones (writeTakes).
 class FakeRecorder final : public protocol::TransportPort, public protocol::RecordPort {
 public:
     FakeRecorder(session::Session& served, std::vector<protocol::PendingTake> listed)
@@ -93,6 +109,9 @@ public:
     TransportState record(bool enabled) override {
         ++calls;
         refuseIfAsked();
+        if (enabled && recordState_.committing) {
+            throw TransportPortError("invalid_state", "the last recording is being committed");
+        }
         if (enabled && !recordState_.recording) {
             recordState_.recording = true;
             recordState_.takes.clear();
@@ -107,36 +126,45 @@ public:
     }
     RecordState recordState() const override { return recordState_; }
     std::vector<protocol::PendingTake> pendingTakes() const override { return pending; }
-    protocol::RecoverResult recoverTake(const std::string& takeId, bool accept,
-                                        const std::optional<std::string>& trackId, std::string actor,
-                                        std::string time) override {
+    void discardPending(const std::string& takeId) override {
+        ++calls;
+        refuseIfAsked();
+        session::discardTake(*session, takeId);
+        forget(takeId);
+    }
+    const command::Revision* checkRecover(const std::string& takeId,
+                                          const std::optional<std::string>& trackId) override {
         ++calls;
         recoverTrackIds.push_back(trackId);
         refuseIfAsked();
-        const auto found = std::find_if(pending.begin(), pending.end(),
-                                        [&](const protocol::PendingTake& one) { return one.takeId == takeId; });
-        if (accept) {
-            if (found != pending.end()) {
-                committed = &session->commit({command::Command::fromJson(json::parse(
-                                                 R"({"op":"track.add","trackId":"trk_rec","name":"Rec","channels":1})"))},
-                                             std::move(actor), std::move(time));
-                pending.erase(found);
-            }
-            return {committed, false};
-        }
-        if (found != pending.end()) {
-            pending.erase(found);
-        }
-        return {nullptr, true};
+        return session::revisionOfTake(*session, takeId);
+    }
+    const command::Revision& commitRecovered(const session::PreparedTake& take,
+                                             const std::optional<std::string>& trackId, std::string actor,
+                                             std::string time) override {
+        ++calls;
+        session::TakePlacement placement;
+        placement.trackId = trackId;
+        const command::Revision* revision =
+            &session::commitPrepared(*session, {take}, placement, std::move(actor), std::move(time));
+        forget(take.manifest.takeId);
+        return *revision;
     }
 
-    // Ends the recording as the host does: a commit, then the final state.
+    // Ends the recording as the host does: the takes' ends, then the commit.
     void endRecording() {
-        const std::string trackId = "trk_take" + std::to_string(++recordings);
-        session->commit({command::Command::fromJson(json::parse(R"({"op":"track.add","trackId":")" + trackId +
-                                                                R"(","name":"Take","channels":1})"))},
-                        "siann-engine", "t");
         recordState_.recording = false;
+        recordState_.committing = true;
+        session->setHeadGuard([this](const command::Revision& next) {
+            for (const RecordTakeState& take : recordState_.takes) {
+                if (next.document.track(take.trackId) == nullptr) {
+                    throw command::CommandError("track_recording", "track " + take.trackId + " is being recorded");
+                }
+            }
+        });
+        if (!holdCommit) {
+            commitRecording();
+        }
         for (RecordTakeState& take : recordState_.takes) {
             if (!take.endedBy) {  // a take an overflow ended keeps its own
                 take.endedBy = endedBy;
@@ -145,10 +173,19 @@ public:
         }
     }
 
+    void commitRecording() {
+        session->setHeadGuard({});
+        const std::string trackId = "trk_take" + std::to_string(++recordings);
+        session->commit({command::Command::fromJson(json::parse(R"({"op":"track.add","trackId":")" + trackId +
+                                                                R"(","name":"Take","channels":1})"))},
+                        "siann-engine", "t");
+        recordState_.committing = false;
+    }
+
     session::Session* session;
     RecordState recordState_;
     std::vector<protocol::PendingTake> pending;
-    const command::Revision* committed = nullptr;
+    bool holdCommit = false;
     std::vector<std::pair<std::string, std::optional<std::string>>> selections;
     std::optional<std::string> refusal;
     std::string endedBy = "stop";
@@ -157,10 +194,13 @@ public:
     int calls = 0;
     std::optional<std::int64_t> roundTrip;  // engine.status' monitorRoundTripFrames
     bool monitoring = true;                 // features.monitoring
-    std::vector<std::optional<std::string>> recoverTrackIds;  // each recoverTake's trackId
+    std::vector<std::optional<std::string>> recoverTrackIds;  // each checkRecover's trackId
     int recordings = 0;
 
 private:
+    void forget(const std::string& takeId) {
+        std::erase_if(pending, [&](const protocol::PendingTake& one) { return one.takeId == takeId; });
+    }
     TransportState state() const {
         TransportState out{playing, 0, false, {}};
         out.recording = recordState_.recording;
@@ -174,15 +214,86 @@ private:
     }
 };
 
+// Takes a crash left behind, on a track trk_1 made first: the files as a recorder
+// closes them, 1,000 frames each, and what the host lists of them.
+std::vector<protocol::PendingTake> writeTakes(session::Session& session, const std::vector<std::string>& takeIds) {
+    if (takeIds.empty()) {
+        return {};
+    }
+    session.commit({command::Command::fromJson(trackAdd("trk_1"))}, "tester", "t");
+    std::vector<protocol::PendingTake> out;
+    float level = 0.1f;
+    for (const std::string& takeId : takeIds) {
+        session::TakeManifest manifest;
+        manifest.takeId = takeId;
+        manifest.trackId = "trk_1";
+        const std::filesystem::path audio = session::beginTake(session, manifest);
+        session::markTakeStart(session.bundlePath(), takeId, 4'800);
+        media::WavStreamWriter writer(audio, 1, 48'000);
+        std::vector<float> samples(1'000, level);  // each take its own content
+        level += 0.1f;
+        float* planes[1] = {samples.data()};
+        writer.append(host::AudioBufferView{planes, 1, 1'000}, 1'000);
+        writer.close();
+        protocol::PendingTake one;
+        one.takeId = takeId;
+        one.trackId = "trk_1";
+        one.sampleRate = 48'000;
+        one.startFrame = 4'800;
+        one.endedBy = "device";
+        one.overflows = 0;
+        out.push_back(one);
+    }
+    return out;
+}
+
+// Jobs run by finish(), on the test thread, unless `adjust` gives them a worker.
 struct RecordFixture : SessionHolder {
     FakeRecorder port;
     Harness harness;
 
-    explicit RecordFixture(bool withRecordPort = true, std::vector<protocol::PendingTake> pending = {})
-        : port(session, std::move(pending)), harness(session, options(withRecordPort)) {}
+    // `takeIds` are pending takes the bundle holds from the start; with
+    // `committed`, takes an earlier engine committed.
+    explicit RecordFixture(bool withRecordPort = true, const std::vector<std::string>& takeIds = {},
+                           const std::function<void(ServerOptions&)>& adjust = {}, bool committed = false)
+        : port(session, writeTakes(session, takeIds)),
+          harness(committedFirst(takeIds, committed), options(withRecordPort, adjust)) {}
 
-    ServerOptions options(bool withRecordPort) {
+    session::Session& committedFirst(const std::vector<std::string>& takeIds, bool committed) {
+        if (committed) {
+            session::commitTakes(session, takeIds, "tester", "t");
+            port.pending.clear();
+        }
+        return session;
+    }
+
+    // record.recover_take {accept: true}: the job its reply names.
+    std::string accept(ConnectionId c, const std::string& takeId, const std::optional<std::string>& trackId = {}) {
+        Object params{{"takeId", Value(takeId)}, {"accept", Value(true)}};
+        if (trackId) {
+            params.emplace_back("trackId", Value(*trackId));
+        }
+        const Value reply = harness.ok(c, "record.recover_take", Value(std::move(params)));
+        CHECK(at(reply, "kind").asString() == "record.recover_take");
+        CHECK(at(reply, "state").kind() == Value::Kind::string);
+        return at(reply, "jobId").asString();
+    }
+    Value status(ConnectionId c, const std::string& jobId) {
+        return harness.ok(c, "job.status", Value(Object{{"jobId", Value(jobId)}}));
+    }
+    // Prepares and commits what is queued; the job's status.
+    Value finish(ConnectionId c, const std::string& jobId) {
+        harness.server.runJobs();
+        harness.server.pump();
+        return status(c, jobId);
+    }
+
+    ServerOptions options(bool withRecordPort, const std::function<void(ServerOptions&)>& adjust) {
         ServerOptions out = manualOptions();
+        out.jobs.workerThread = false;
+        if (adjust) {
+            adjust(out);
+        }
         out.transportPort = &port;
         if (withRecordPort) {
             out.recordPort = &port;
@@ -466,15 +577,7 @@ TEST_CASE("transport.record off and transport.stop publish the commit they made"
 }
 
 TEST_CASE("the auth reply and session.sync carry the pending takes", "[protocol][record][sync]") {
-    protocol::PendingTake take;
-    take.takeId = "take_crash";
-    take.trackId = "trk_1";
-    take.channels = 1;
-    take.sampleRate = 48'000;
-    take.startFrame = 4'800;
-    take.endedBy = "device";
-    take.overflows = 0;
-    RecordFixture f(true, {take});  // a take a crash left: listed from the start
+    RecordFixture f(true, {"take_crash"});  // a take a crash left: listed from the start
 
     const ConnectionId c = f.harness.authed(true);
     const Value reply = json::parse(f.harness.transport.sent(c).at(0));
@@ -491,22 +594,18 @@ TEST_CASE("the auth reply and session.sync carry the pending takes", "[protocol]
     REQUIRE(at(sync, "pendingTakes").asArray().size() == 1);
     CHECK(at(at(sync, "pendingTakes").asArray()[0], "takeId").asString() == "take_crash");
 
-    const Value accepted = f.harness.ok(
-        c, "record.recover_take", Value(Object{{"takeId", Value("take_crash")}, {"accept", Value(true)}}));
-    CHECK(at(at(accepted, "revision"), "id").asString() == f.session.history().head().envelope.id);
+    const std::string jobId = f.accept(c, "take_crash");
+    CHECK(at(f.harness.ok(c, "session.sync"), "pendingTakes").asArray().size() == 1);  // until it commits
+    const Value accepted = f.finish(c, jobId);
+    REQUIRE(at(accepted, "state").asString() == "done");
+    CHECK(at(at(at(accepted, "result"), "revision"), "id").asString() == f.session.history().head().envelope.id);
     CHECK(at(f.harness.ok(c, "session.sync"), "pendingTakes").asArray().empty());
     const ConnectionId later = f.harness.authed(false);
     CHECK(at(json::parse(f.harness.transport.sent(later).at(0)), "pendingTakes").asArray().empty());
 }
 
 TEST_CASE("record.recover_take commits or trashes, and a repeat answers the same", "[protocol][record][recover]") {
-    RecordFixture f;
-    protocol::PendingTake keep;
-    keep.takeId = "take_keep";
-    keep.trackId = "trk_1";
-    protocol::PendingTake drop = keep;
-    drop.takeId = "take_drop";
-    f.port.pending = {keep, drop};
+    RecordFixture f(true, {"take_drop", "take_keep"});
     const ConnectionId c = f.harness.authed(true);
 
     CHECK(errorCode(f.harness.call(c, "record.recover_take", Value(Object{{"takeId", Value("take_keep")}}))) ==
@@ -514,13 +613,15 @@ TEST_CASE("record.recover_take commits or trashes, and a repeat answers the same
     CHECK(errorCode(f.harness.call(c, "record.recover_take", Value(Object{{"accept", Value(true)}}))) ==
           "invalid_params");
 
-    const Value first = f.harness.ok(
-        c, "record.recover_take", Value(Object{{"takeId", Value("take_keep")}, {"accept", Value(true)}}));
+    const std::string jobId = f.accept(c, "take_keep");
+    const Value first = f.finish(c, jobId);
+    REQUIRE(at(first, "state").asString() == "done");
+    CHECK(at(at(first, "result"), "takeId").asString() == "take_keep");
+    CHECK(f.session.history().head().document.clip("clp_take_keep") != nullptr);
     const std::size_t changes = eventsOf(f.harness, c, "session.changed").size();
     CHECK(changes == 1);
-    const Value again = f.harness.ok(
-        c, "record.recover_take", Value(Object{{"takeId", Value("take_keep")}, {"accept", Value(true)}}));
-    CHECK(canonical(again) == canonical(first));
+    CHECK(f.accept(c, "take_keep") == jobId);
+    CHECK(canonical(f.finish(c, jobId)) == canonical(first));
     CHECK(eventsOf(f.harness, c, "session.changed").size() == changes);  // nothing new committed
 
     const Value trashed = f.harness.ok(
@@ -587,24 +688,241 @@ TEST_CASE("engine.status carries monitorRoundTripFrames, null without an input",
 // m5b-engine-record: an orphan take (its track removed) is recovered onto the
 // track the client names; trackId is passed through, and is optional.
 TEST_CASE("record.recover_take passes an optional trackId to the record port", "[protocol][record][recover]") {
-    RecordFixture f;
-    protocol::PendingTake one;
-    one.takeId = "take_orphan";
-    one.trackId = "trk_gone";
-    protocol::PendingTake two = one;
-    two.takeId = "take_plain";
-    f.port.pending = {one, two};
+    RecordFixture f(true, {"take_orphan", "take_plain", "take_lost"});
     const ConnectionId c = f.harness.authed(true);
 
     CHECK(errorCode(f.harness.call(c, "record.recover_take",
                                    Value(Object{{"takeId", Value("take_orphan")},
                                                 {"accept", Value(true)},
                                                 {"trackId", Value(42)}}))) == "invalid_params");
-    f.harness.ok(c, "record.recover_take",
-                 Value(Object{{"takeId", Value("take_orphan")}, {"accept", Value(true)}, {"trackId", Value("trk_1")}}));
-    f.harness.ok(c, "record.recover_take",
-                 Value(Object{{"takeId", Value("take_plain")}, {"accept", Value(false)}}));
-    REQUIRE(f.port.recoverTrackIds.size() == 2);
-    CHECK(f.port.recoverTrackIds[0] == std::optional<std::string>("trk_1"));
+    f.harness.commit(c, Array{trackAdd("trk_2")});
+    const std::string moved = f.accept(c, "take_orphan", "trk_2");
+    const std::string plain = f.accept(c, "take_plain");
+    // The track a take is asked onto goes while the job is queued.
+    f.harness.commit(c, Array{trackAdd("trk_3")});
+    const std::string lost = f.accept(c, "take_lost", "trk_3");
+    f.harness.commit(c, Array{Value(Object{{"op", Value("track.remove")}, {"trackId", Value("trk_3")}})});
+    REQUIRE(f.port.recoverTrackIds.size() == 3);
+    CHECK(f.port.recoverTrackIds[0] == std::optional<std::string>("trk_2"));
     CHECK_FALSE(f.port.recoverTrackIds[1].has_value());
+    CHECK(at(f.finish(c, moved), "state").asString() == "done");
+    CHECK(at(f.status(c, plain), "state").asString() == "done");
+    const model::Document& doc = f.session.history().head().document;
+    CHECK(doc.clip("clp_take_orphan")->trackId == "trk_2");
+    CHECK(doc.clip("clp_take_plain")->trackId == "trk_1");
+
+    // Placed against the head at the commit: the job fails, the take stays pending,
+    // and a new accept is a new job.
+    const Value failed = f.status(c, lost);
+    CHECK(at(failed, "state").asString() == "failed");
+    CHECK(at(at(failed, "error"), "code").asString() == "not_found");
+    CHECK(session::pendingTakes(f.session.bundlePath()).size() == 1);
+    const std::string retried = f.accept(c, "take_lost");
+    CHECK(retried != lost);
+    CHECK(at(f.finish(c, retried), "state").asString() == "done");
+}
+
+// ---- m6b-commit-off-thread ------------------------------------------------------
+
+TEST_CASE("record.changed carries committing, and the commit is published when it ends",
+          "[protocol][record][events][commit]") {
+    RecordFixture f;
+    f.port.holdCommit = true;
+    const ConnectionId c = f.harness.authed(true);
+    CHECK_FALSE(at(f.harness.ok(c, "record.arm", armParams("trk_1", true)), "committing").asBool());
+    f.harness.ok(c, "transport.record", enabled(true));
+    CHECK_FALSE(at(eventsOf(f.harness, c, "record.changed").back(), "committing").asBool());
+    const std::size_t revisions = eventsOf(f.harness, c, "session.changed").size();
+
+    CHECK_FALSE(at(f.harness.ok(c, "transport.record", enabled(false)), "recording").asBool());
+    const Value during = eventsOf(f.harness, c, "record.changed").back();
+    CHECK_FALSE(at(during, "recording").asBool());
+    CHECK(at(during, "committing").asBool());
+    CHECK(at(at(during, "takes").asArray().at(0), "endedBy").asString() == "stop");
+    CHECK(eventsOf(f.harness, c, "session.changed").size() == revisions);
+
+    // The host's tick commits; a request that commits too, in the pump that
+    // publishes it, does not overtake it.
+    f.port.commitRecording();
+    const std::string committed = f.session.history().head().envelope.id;
+    f.harness.commit(c, Array{trackAdd("trk_after")});
+    const std::vector<Value> changed = eventsOf(f.harness, c, "session.changed");
+    REQUIRE(changed.size() == revisions + 2);
+    CHECK(at(changed[revisions], "revision").asString() == committed);
+    std::vector<std::string> order;
+    for (const Value& event : f.harness.events(c)) {
+        order.push_back(at(event, "type").asString());
+    }
+    REQUIRE(order.size() >= 3);
+    CHECK(std::vector<std::string>(order.end() - 3, order.end()) ==
+          std::vector<std::string>{"session.changed", "record.changed", "session.changed"});
+    CHECK_FALSE(at(eventsOf(f.harness, c, "record.changed").back(), "committing").asBool());
+}
+
+TEST_CASE("while a recording commits, a new one and its tracks' removal are refused over the wire",
+          "[protocol][record][commit]") {
+    RecordFixture f(true, {"take_any"});  // makes trk_1
+    f.port.holdCommit = true;
+    const ConnectionId c = f.harness.authed();
+    f.harness.ok(c, "record.arm", armParams("trk_1", true));
+    f.harness.ok(c, "transport.record", enabled(true));
+    f.harness.ok(c, "transport.record", enabled(false));
+    const Value removal(Object{
+        {"commands", Value(Array{Value(Object{{"op", Value("track.remove")}, {"trackId", Value("trk_1")}})})}});
+    CHECK(errorCode(f.harness.call(c, "transport.record", enabled(true))) == "invalid_state");
+    CHECK(errorCode(f.harness.call(c, "command.execute", removal)) == "track_recording");
+    f.port.commitRecording();
+    f.harness.ok(c, "command.execute", removal);
+    f.harness.ok(c, "transport.record", enabled(true));
+}
+
+namespace {
+
+// ServerOptions::prepareTake held on the jobs worker until the test lets it go, or
+// until it is cancelled.
+struct HeldPreparation {
+    std::promise<void> reached;
+    std::atomic<bool> released{false};
+
+    void attach(ServerOptions& options) {
+        options.jobs.workerThread = true;
+        options.prepareTake = [this](const std::filesystem::path& bundle, const std::string& takeId,
+                                     const std::atomic<bool>* cancel) {
+            reached.set_value();
+            while (!released && !*cancel) {
+                std::this_thread::yield();
+            }
+            return session::prepareTake(bundle, takeId, cancel);
+        };
+    }
+    void waitReached() {
+        REQUIRE(reached.get_future().wait_for(std::chrono::seconds(60)) == std::future_status::ready);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("record.recover_take accept is a job that holds no request up", "[protocol][record][recover][commit]") {
+    HeldPreparation gate;
+    RecordFixture f(true, {"take_held"}, [&](ServerOptions& options) { gate.attach(options); });
+    const ConnectionId c = f.harness.authed(true);
+    const ConnectionId other = f.harness.authed(true);
+
+    const std::string jobId = f.accept(c, "take_held");
+    gate.waitReached();
+    // Held: the same connection and another are answered.
+    CHECK(at(f.harness.ok(c, "engine.status"), "device").kind() == Value::Kind::object);
+    f.harness.commit(other, Array{trackAdd("trk_2")});
+    CHECK(at(f.status(other, jobId), "state").asString() == "running");
+    CHECK(f.status(c, jobId).find("progress") == nullptr);
+    CHECK(f.accept(other, "take_held") == jobId);
+    CHECK(errorCode(f.harness.call(c, "record.recover_take",
+                                   Value(Object{{"takeId", Value("take_held")}, {"accept", Value(false)}}))) ==
+          "invalid_state");
+    CHECK(session::pendingTakes(f.session.bundlePath()).size() == 1);
+    CHECK(f.session.history().head().document.clip("clp_take_held") == nullptr);
+
+    gate.released = true;
+    while (at(f.status(c, jobId), "state").asString() == "running") {
+        std::this_thread::yield();  // each job.status pumps, and a pump commits
+    }
+    const Value done = f.status(c, jobId);
+    INFO(canonical(done));
+    REQUIRE(at(done, "state").asString() == "done");
+    const std::string revision = at(at(at(done, "result"), "revision"), "id").asString();
+    CHECK(revision == f.session.history().head().envelope.id);
+    CHECK(at(eventsOf(f.harness, other, "session.changed").back(), "revision").asString() == revision);
+    CHECK(at(f.harness.ok(other, "session.sync"), "pendingTakes").asArray().empty());
+    CHECK(f.accept(other, "take_held") == jobId);
+    CHECK(session::pendingTakes(f.session.bundlePath()).empty());
+}
+
+TEST_CASE("an accept whose revision exists is done and keeps its peaks, whatever fails after the commit",
+          "[protocol][record][recover][commit]") {
+    test::FailingAuditionPort audition;
+    RecordFixture f(true, {"take_kept"}, [&](ServerOptions& options) { options.auditionPort = &audition; });
+    const ConnectionId c = f.harness.authed();
+    const Value done = f.finish(c, f.accept(c, "take_kept"));
+    INFO(canonical(done));
+    CHECK(audition.calls == 1);
+    REQUIRE(at(done, "state").asString() == "done");
+    CHECK(at(at(at(done, "result"), "revision"), "id").asString() == f.session.history().head().envelope.id);
+    const model::Media* media = f.session.history().head().document.media("med_take_kept");
+    REQUIRE(media != nullptr);
+    CHECK(std::filesystem::exists(f.session.bundlePath() / "peaks" / (hash::toHex(media->contentHash) + ".peaks")));
+    CHECK(at(f.harness.ok(c, "session.sync"), "pendingTakes").asArray().empty());
+}
+
+TEST_CASE("accepting a take committed before answers a done job with its revision",
+          "[protocol][record][recover][commit]") {
+    RecordFixture f(true, {"take_old"}, {}, true);
+    const std::string committed = f.session.history().head().envelope.id;
+    const ConnectionId c = f.harness.authed();
+    const std::string jobId = f.accept(c, "take_old");
+    const Value status = f.status(c, jobId);
+    REQUIRE(at(status, "state").asString() == "done");
+    CHECK(at(at(at(status, "result"), "revision"), "id").asString() == committed);
+    CHECK(f.accept(c, "take_old") == jobId);
+    CHECK(f.session.history().head().envelope.id == committed);
+}
+
+TEST_CASE("session.open and the server's stop cancel an accept; its take stays pending",
+          "[protocol][record][recover][commit][cancel]") {
+    const bool byOpen = GENERATE(true, false);
+    INFO((byOpen ? "session.open" : "stop"));
+    HeldPreparation gate;
+    std::optional<session::Session> opened;
+    RecordFixture f(true, {"take_first", "take_queued"}, [&](ServerOptions& options) {
+        gate.attach(options);
+        options.openSession = [&](const std::filesystem::path& path) -> session::Session& {
+            opened.emplace(session::Session::open(path));
+            return *opened;
+        };
+    });
+    const std::filesystem::path other = f.dir.bundle().parent_path() / "Other.siann";
+    {
+        session::Session created =
+            session::Session::create(other, model::Document::create("Other", 48'000), "tester", "t");
+    }
+    const ConnectionId c = f.harness.authed();
+    const std::string running = f.accept(c, "take_first");
+    const std::string queued = f.accept(c, "take_queued");
+    gate.waitReached();
+    const std::size_t revisions = f.session.history().revisions().size();
+    if (byOpen) {
+        const std::u8string path = other.u8string();
+        f.harness.ok(c, "session.open", Value(Object{{"path", Value(std::string(path.begin(), path.end()))}}));
+        REQUIRE(f.harness.server.waitJob(running, std::chrono::milliseconds(60'000)));
+        f.harness.server.pump();
+        CHECK(opened->history().revisions().size() == 1);
+    } else {
+        f.harness.server.stop();
+    }
+    for (const std::string& jobId : {running, queued}) {
+        const std::optional<Value> status = f.harness.server.jobStatus(jobId);
+        REQUIRE(status.has_value());
+        CHECK(at(*status, "state").asString() == "failed");
+        CHECK(at(at(*status, "error"), "code").asString() == "cancelled");
+    }
+    CHECK(f.session.history().revisions().size() == revisions);
+    CHECK(session::pendingTakes(f.session.bundlePath()).size() == 2);
+    CHECK_FALSE(std::filesystem::exists(f.session.bundlePath() / "peaks"));
+}
+
+TEST_CASE("the first peaks request for a committed take is answered from the cache",
+          "[protocol][record][peaks][commit]") {
+    RecordFixture f(true, {"take_peaks"});
+    const ConnectionId c = f.harness.authed();
+    REQUIRE(at(f.finish(c, f.accept(c, "take_peaks")), "state").asString() == "done");
+    const model::Media* media = f.session.history().head().document.media("med_take_peaks");
+    REQUIRE(media != nullptr);
+    const protocol::HttpResponse response = f.harness.transport.http(
+        protocol::HttpRequest{"GET",
+                              "/v0/peaks/" + hash::toHex(media->contentHash),
+                              {{"authorization", "Bearer " + f.harness.server.token()}},
+                              {}});
+    CHECK(response.status == 200);
+    media::WavFileReader reader(session::mediaPath(f.session.bundlePath(), media->contentHash));
+    CHECK(media::decodePeaks(response.body) == media::computePeaks(reader));
+    CHECK(f.harness.server.runJobs() == 0);  // nothing to compute
 }

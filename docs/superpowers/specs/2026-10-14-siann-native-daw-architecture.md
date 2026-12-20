@@ -217,7 +217,7 @@ years. Milestones are designed so that something useful exists at every stage.
 |   command thread    the only session mutator; validates, applies, journals         |
 |   compiler worker   builds PreparedGraph from immutable inputs                     |
 |   control dispatcher gestures, parameter dispatch, meters to clients               |
-|   butler thread(s)  disk read-ahead, seek prep, record write-through, peaks        |
+|   butler thread(s)  disk read-ahead, seek prep, record write-through               |
 |   protocol thread   WebSocket/HTTP/MCP I/O                                         |
 +------------------------------------------------------------------------------------+
 ```
@@ -257,7 +257,7 @@ years. Milestones are designed so that something useful exists at every stage.
   [--owner-window <handle>] [--device <id>]
   [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>] [--fake-callback-nanos N]
   [--fake-open-failures N] [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
-  [--record-ring-frames N] [--test-writer-stall-millis M]`
+  [--record-ring-frames N] [--test-writer-stall-millis M] [--test-hold-commit <file>]`
   and announces itself with the launcher handshake (siann-protocol, Protocol v0
   item 17). `--plugin-dir` (repeatable) adds a directory to the platform's
   standard plugin directories the registry is filled from; one on a UNC path or
@@ -271,7 +271,9 @@ years. Milestones are designed so that something useful exists at every stage.
   unless the engine's environment has `SIANN_SHELL_TEST=1` (inherited from the
   shell under test; the launch test sets it), so a shipped shell cannot pass it.
   `--record-ring-frames` and `--test-writer-stall-millis` (m6b-overflow-continue,
-  "Recording") are test-only under the same rule.
+  "Recording") are test-only under the same rule, and so is `--test-hold-commit <file>`
+  (m6b-commit-off-thread): the worker that prepares a recording's takes waits until
+  that file exists, so a test can act between a recording's end and its revision.
 - The engine runs the graph driver on a device (m4-engine-device). M4 interim note:
   the process's main thread is both the command thread and the control thread. The
   protocol server runs without a pump thread, and the main thread calls one tick at
@@ -518,7 +520,8 @@ open on that parameter (Write modes, item 5).
 | command | validates, applies and journals commands; publishes documents; asks for compiles; installs graphs through the driver | journal and checkpoint I/O |
 | compiler | builds `PreparedGraph` from an immutable document and pinned instances | the main thread, for instantiation, with a timeout |
 | control dispatcher | gestures, overlays, `paramInbox`, meters to the protocol | nothing outside its own inbox |
-| butler | disk read-ahead, seek preparation, record write-through, peaks | disk I/O |
+| butler | disk read-ahead, seek preparation, record write-through | disk I/O |
+| take worker | repairs, hashes and writes the peaks of an ended recording's takes ("Recording") | disk I/O |
 | protocol | WebSocket/HTTP/MCP I/O | network I/O; the command thread's answer to an MCP HTTP request (bounded by `ServerOptions::mcpRequestTimeout`, see Protocol v0 item 15) |
 | offline render | drives a graph for bounce and export | disk I/O |
 | MIDI driver | the platform's MIDI input callbacks | nothing (platform owned) |
@@ -1945,9 +1948,8 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   the M2 layout (a 56-byte header: `fmt `, `fact`, `data`), which is never written
   for a new take. An M2 file whose sizes would pass the limit is refused
   (`decode_failed`): its header has no room for `ds64`, and the M2 writer never made one.
-  Two limits stay for a take above 4 GiB: the commit still reads the whole file into
-  memory to hash it (m6b-commit-off-thread), and the DAWproject exporter cannot
-  package it (its zip writer has no ZIP64).
+  One limit stays for a take above 4 GiB: the DAWproject exporter cannot package it
+  (its zip writer has no ZIP64).
 - A take can be capped at a number of frames (`Recorder::Options::maxFrames`):
   the audio thread stops capturing after exactly that many frames, mid-block if
   needed, without allocating. After each checkpoint has been flushed, the
@@ -1983,8 +1985,10 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   `transport.stop`, `transport.locate` (before it moves the playhead), a lost device
   and a write failure end every take of the recording at once (an overflow ends one
   take and the recording goes on, above) and commit them as one revision
-  (`commitTakes`: a `media.add` and a `clip.place` per take with audio, each clip at
-  `startPosition - recordOffset`): this is the `record.stop` above. A take that
+  (a `media.add` and a `clip.place` per take with audio, each clip at
+  `startPosition - recordOffset`): this is the `record.stop` above. The engine
+  prepares them on a worker (`prepareTakes`) and commits in a later tick
+  (`commitPrepared`, below); `siann-cli` does both in one call (`commitTakes`). A take that
   captured nothing moves to `trash/`.
 - Every end is named: `endedBy` is `stop` (asked for, `maxFrames` reached, or the
   capture window's end passed at a punch-out),
@@ -1999,11 +2003,14 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   `record.changed` repeat them. The writer thread never lets an exception escape: a
   failed append, checkpoint, close or `onStart` ends the take with `disk`, and the
   audio thread captures nothing more for it.
-- Pending takes are the takes in `media/recording/` that are not being recorded.
+- Pending takes are the takes in `media/recording/` that are neither being recorded
+  nor committing.
   `session.sync` and the auth reply list them (`pendingTakes`); `record.recover_take
   {takeId, accept, trackId?}` commits one in the same revision shape or moves it to
-  `trash/`, both idempotent: a repeated accept answers the revision that committed
-  the take, a repeated reject finds nothing left to move and answers the same.
+  `trash/`, both idempotent: an accept is a job whose result carries the revision, a
+  repeated accept answers the same job while it runs and afterwards a done one with the
+  revision that committed the take, a repeated reject finds nothing left to move and
+  answers the same.
 - A recording's tracks while it runs (decided with m5b-engine-record, after review):
   the tracks being recorded keep existing and keep the input their takes began
   with. The engine host sets a head guard on the `Session` (`Session::
@@ -2035,6 +2042,24 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   true}` prepares a take the same way, as a job: the protocol server answers every
   request from its handler, so the reply carries a `jobId` at once, as
   `media.import`'s does, and the job's result carries the revision.
+- What follows from that (m6b-commit-off-thread):
+  - Preparing is one sequential pass in buffers of 1 MiB that feeds the SHA-256 and the
+    peak pyramid. The pyramid is a cache: a take longer than a pyramid holds, or a
+    failure to write it, does not stop the commit, and the first peaks request then
+    computes it (or fails) as for any media.
+  - A failed preparation or commit leaves every take of the recording pending and ends
+    `committing`. `shutdown()` cancels the preparation and leaves the takes pending; a
+    pyramid already written for an uncommitted take is removed again.
+  - `session.open` and `session.create` wait for the preparation and commit into the
+    old session before the new one is bound, as they commit a running recording:
+    what was captured is not left behind because another session was opened.
+  - `record.arm` stays allowed while committing: the takes' files are closed and the
+    capture bank is free, and the armed set is not part of the commit.
+  - A take that commits is not pending yet and not recoverable: `record.recover_take`
+    on it is `invalid_state`, as on one being recorded, and so is `{accept: false}`
+    while the take's accept job runs.
+  - Recover jobs run on the jobs worker and are cancelled with the imports by
+    `session.open`, `session.create` and the server's stop; their takes stay pending.
 
 ### siann-cli realtime commands (M2)
 
@@ -2894,9 +2919,24 @@ Jobs v0, import (m5b-engine-project-media, UI redesign UR-2 and E-5):
   `path`), `unsupported_media` (neither WAV nor FLAC), `decode_failed` (a truncated
   or damaged file), `too_large`, `io_error`, `cancelled`, and the `CommandError`
   code of a rejected `media.add`. `session.open`, `session.create` and stopping the server
-  cancel every queued and running import (a running one stops at its next chunk;
+  cancel every queued and running import and recover job (a running one stops at its next chunk;
   a blocked decoder is interrupted through the seam), which ends `failed` with
   `cancelled`; neither the old nor the new session gets a revision.
+
+Jobs v0, recover (m6b-commit-off-thread; "Recording"):
+
+- `record.recover_take {takeId, accept: true, trackId?}` queues a job of kind
+  `record.recover_take` on the jobs worker, which prepares the take; the command
+  thread commits it. `job.status` has no `progress`; the result is `{revision,
+  takeId}`, `revision` as `command.execute` answers it. A take committed before
+  answers a job that is already `done`.
+- A failure commits nothing and the take stays pending. Codes: `cancelled`
+  (`session.open`, `session.create`, the server's stop), `io_error`, the codes of
+  `record.recover_take` in Protocol v0 item 28, and the `CommandError` code of a
+  refused commit.
+- For both kinds of job that commit, what fails after the revision is journaled
+  (telling subscribers, following it in the sound) does not fail the job, and no
+  file the revision names is removed.
 
 Jobs v0, plugins (m4-plugin-node; decided by Fable, delegated by the maintainer, 2026-11-08):
 
@@ -3324,7 +3364,7 @@ Engine
                         concurrently, and it never shares instances with a live
                         realtime graph)
 Transport       play, stop, locate, loop, punch; engine state, not document
-Butler          disk read-ahead, record write-through, peak pyramid
+Butler          disk read-ahead, record write-through
 ```
 
 Clip fades (m5b-engine-clip-fades): for a clip of length `C` frames and the
@@ -3986,9 +4026,10 @@ Protocol v0, launcher (decided with m0-electron-shell):
     [--device <id>] [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>]
     [--fake-callback-nanos N] [--fake-open-failures N]
     [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
-    [--record-ring-frames N] [--test-writer-stall-millis M]`
+    [--record-ring-frames N] [--test-writer-stall-millis M] [--test-hold-commit <file>]`
     (`--test-wedge`: test-only, serves with no stop flag so stdin EOF and SIGTERM
-    are ignored; the last two: test-only, force a recording overflow; each is a
+    are ignored; the last three: test-only, the first two force a recording overflow
+    and the third holds a recording's commit until the file exists; each is a
     usage error unless the environment has `SIANN_SHELL_TEST=1`)
     writes exactly one line to stdout once it is
     listening,
@@ -4427,8 +4468,8 @@ Protocol v0, recording (decided with m5b-engine-record, M5b; the wire details ar
     without one the methods are `not_supported`. Each goes through the command
     thread, honours `expectedRevision` and the idempotency cache, and is in
     `engine.capabilities`' `methods`.
-    - `record.arm {trackId, armed}` returns the record state `{recording, armed:
-      [trackId], takes}`. Arming is engine state, never a revision. Errors:
+    - `record.arm {trackId, armed}` returns the record state `{recording, committing,
+      armed: [trackId], takes}`. Arming is engine state, never a revision. Errors:
       `no_device`, `no_input` (no input open, the track has no `input`, or the open
       input does not cover its channels), `not_found` (no such track on main),
       `invalid_state` (while recording, or a 17th armed track), `invalid_params`.
@@ -4442,28 +4483,33 @@ Protocol v0, recording (decided with m5b-engine-record, M5b; the wire details ar
       track the head no longer arms.
     - `transport.record {enabled}` returns the transport state. `enabled: true`
       needs a running device (`no_device`), an input (`no_input`) and an armed track
-      (`nothing_armed`, a new stable code); while recording it changes nothing.
-      `enabled: false` ends the recording and commits it ("Recording"); playback
+      (`nothing_armed`, a new stable code); while recording it changes nothing, and
+      while the last recording commits it is `invalid_state` (m6b-commit-off-thread).
+      `enabled: false` ends the recording, whose revision follows ("Recording"); playback
       continues; with nothing recording it changes nothing. `transport.stop` ends a
       recording the same way, then stops. `transport.locate` ends it the same way
       (`endedBy` `stop`), then locates and playback continues: a take is one
       contiguous run of the input at one position, so a jump never goes into it.
       The commit's `session.changed` follows.
-    - `record.recover_take {takeId, accept, trackId?}`: accepted, `{revision}` as
-      `command.execute` answers it (also on a repeat, the revision that committed
-      the take), on `trackId` when given, else on the take's own track, or on a new
+    - `record.recover_take {takeId, accept, trackId?}`: accepted, a job (since
+      m6b-commit-off-thread) answered at once with `{jobId, kind:
+      "record.recover_take", state}`; its result is `{revision, takeId}`, `revision`
+      as `command.execute` answers it. A repeat answers the same job, and for a take
+      committed before a done job with the revision that committed it. The clip goes
+      on `trackId` when given, else on the take's own track, or on a new
       track `trk_<takeId>` when its own is gone ("Recording"); rejected, `{takeId,
-      trashed: true}`. `take_not_found` for a take that is neither pending,
+      trashed: true}` at once. `take_not_found` for a take that is neither pending,
       committed nor trashed (or accepted after a reject), `take_has_no_audio`,
       `not_found` for a `trackId` main does not hold, `invalid_state` for a take
-      being recorded.
-    - While recording, a request whose new head of main would remove a track being
+      being recorded or committed. What can be seen without reading the audio is
+      refused at once; the rest fails the job.
+    - While recording, and until the recording's revision, a request whose new head of main would remove a track being
       recorded or change its `input` (`command.execute`, `plan.apply`,
       `plan.rollback`, `proposal.merge`, `session.undo`, `session.redo`) fails with
       `track_recording`, a new stable code, and commits nothing ("Recording").
     - The transport results and `engine.status` add `recording` (a boolean) and
       `armed` (track ids).
-    - `record.changed {recording, armed, takes: [{takeId, trackId, startFrame,
+    - `record.changed {recording, committing, armed, takes: [{takeId, trackId, startFrame,
       durableFrames, endedBy?, overflows?}]}` goes to every subscribed connection
       whenever that state changes: arming, a take's first frame, each
       `durableFrames` advance (the take's checkpoint, every 500 ms) and a take's
@@ -4478,8 +4524,9 @@ Protocol v0, recording (decided with m5b-engine-record, M5b; the wire details ar
       end) is published as `session.changed` the same way.
     - `session.sync` chunks and the auth reply carry `pendingTakes: [{takeId,
       trackId, channels, sampleRate, startFrame, endedBy?, overflows?}]` as part of
-      the stream position, refreshed when a recording ends, after
-      `record.recover_take` and after `session.open`.
+      the stream position, refreshed when a recording ends and when `committing`
+      turns false, when a recover job commits, after a reject and after
+      `session.open`.
     - `engine.capabilities` adds `features.recording` (true with a record port) and
       lists `track.set_input` in `commands`. MCP `record_arm` (`record.arm`) and
       `record` (`transport.record`) are trusted-scope tools: recording writes to the

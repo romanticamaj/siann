@@ -14,7 +14,9 @@
 // - RecordController sends what a button or a key asks: one record.arm per
 //   toggle, one transport.record per Record (on while stopped, off while
 //   recording), one command.execute of track.set_input or track.set_monitor
-//   per choice, record.recover_take for Keep and Discard. Nothing is
+//   per choice, record.recover_take for Keep and Discard. Keep is a job
+//   (m6b-commit-off-thread): its job.status is polled until it ends, and the
+//   take stays listed until then. Nothing is
 //   optimistic. It says why a control is disabled (armBlock, recordBlock,
 //   inputBlock) and sends nothing then; a refusal becomes one toast. While
 //   the edit guard holds (a proposal is heard; UI redesign 4.5 C5; 10.11, 22)
@@ -32,6 +34,7 @@ import type { CapabilitySelector } from './capabilities';
 import type { TrackEntity } from './document';
 import type { EngineStatusSource } from './engine-status';
 import { inputAvailable, inputCommand, sameInput, type InputPort } from './input-ports';
+import { POLL_MS } from './media-import';
 import type { PendingTake } from './pending-takes';
 import type { Snapshot } from './read-model';
 import type { EventMessage, SessionClient } from './session-client';
@@ -253,6 +256,8 @@ export interface RecordControllerOptions {
   readonly capabilities: () => CapabilitySelector;
   readonly toasts: RecordToasts;
   readonly locale: () => Locale;
+  // Runs fn once after ms; returns a cancel (tests inject a fake clock).
+  readonly schedule: (fn: () => void, ms: number) => () => void;
   // A transport method's result, for the transport state (cycle, click, punch ...).
   readonly onTransportResult?: (result: unknown) => void;
   // True while the edit guard holds (a proposal is heard; model/edit-guard.ts):
@@ -398,16 +403,37 @@ export class RecordController {
     };
   }
 
-  // Keep (accept) or Discard a pending take; resolves true when the engine took it.
-  // Keep commits the take onto main, so the edit guard holds it.
+  // Keep (accept) or Discard a pending take; resolves true when the engine took
+  // it, which for Keep is the end of the job it answers with. Keep commits the take onto main, so the edit guard holds it.
   async recoverTake(takeId: string, accept: boolean): Promise<boolean> {
     if (accept && this.guarded()) return false;
-    const ok = await this.#request('record.recover_take', { takeId, accept });
+    let jobId: unknown;
+    let ok = await this.#request('record.recover_take', { takeId, accept }, (result) => {
+      jobId = (result as { jobId?: unknown } | null)?.jobId;
+    });
+    if (ok && typeof jobId === 'string') ok = await this.#jobDone(jobId);
     if (ok) {
       this.#decided.add(takeId);
       for (const listener of [...this.#pendingListeners]) listener();
     }
     return ok;
+  }
+
+  // Polls a job until it ends: true when it is done; a failure becomes one toast.
+  async #jobDone(jobId: string): Promise<boolean> {
+    for (;;) {
+      await new Promise<void>((resolve) => void this.#options.schedule(resolve, POLL_MS));
+      let status: unknown = null;
+      const answered = await this.#request('job.status', { jobId }, (result) => {
+        status = result;
+      });
+      if (!answered) return false;
+      const { state, error } = (status ?? {}) as { state?: unknown; error?: { code?: unknown; message?: unknown } };
+      if (state === 'done') return true;
+      if (state === 'queued' || state === 'running') continue;
+      this.#refused(Object.assign(new Error(String(error?.message ?? '')), { code: error?.code }));
+      return false;
+    }
   }
 
   async #request(method: string, params: Record<string, unknown>, onResult?: (result: unknown) => void): Promise<boolean> {

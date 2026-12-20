@@ -299,6 +299,7 @@ const recordController = new RecordController({
   capabilities: clientCapabilities(client),
   toasts,
   locale: () => locales.getSnapshot(),
+  schedule,
   onTransportResult: (result) => transportState.apply(result),
   // The edit guard (UI redesign 4.5 C5): starting Record, the input, the monitor and Keep wait for main.
   blocked: () => structuralBlocked(plans.getSnapshot().heard),

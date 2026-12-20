@@ -5,8 +5,10 @@
 // <bundle>/peaks/<sha256 hex>.peaks and regenerable. Level k has bins of
 // 256 * 4^k frames holding {min, max} int16 per channel; the last level is the
 // first with at most one bin. Non-realtime code: the protocol's jobs worker
-// computes it, never the command or audio thread.
+// computes it, or for a recorded take the pass that hashes it before its commit
+// (session::prepareTake), never the command or audio thread.
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -47,6 +49,23 @@ std::int16_t peakSample(float x) noexcept;
 // builds every level. Throws MediaError("too_large") above 256 * 4^11 frames or
 // 255 channels.
 PeakPyramid computePeaks(host::MediaReader& reader);
+
+// The same pyramid from interleaved samples pushed in pieces of any size, for a
+// pass that reads the media for another reason too (m6b-commit-off-thread: a
+// take's hash). It holds the bins so far, never the samples. Throws
+// MediaError("too_large") for 0 or over 255 channels and, from the push that
+// passes it, above 256 * 4^11 frames.
+class PeakBuilder {
+public:
+    PeakBuilder(int channels, std::uint32_t sampleRate);
+    void push(const float* interleaved, std::size_t frames);
+    // The pyramid of everything pushed. Further calls are invalid.
+    PeakPyramid finish();
+
+private:
+    PeakPyramid pyramid_;
+    PeakLevel base_;
+};
 
 // The file bytes of a pyramid.
 std::string encodePeaks(const PeakPyramid& pyramid);

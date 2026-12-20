@@ -32,6 +32,7 @@ export function recordHost(snapshot: Snapshot | null, caps: Capabilities | null,
     capabilities: () => capabilitySelector(caps),
     toasts: { push: () => 0 },
     locale: () => 'en',
+    schedule: () => () => undefined,
   });
   return { controller, status: source };
 }

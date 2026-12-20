@@ -235,10 +235,14 @@ Items 1 and 2 are done by `m5b-engine-record` (M5b, 2026-11-14), where recording
    thread of its own (`recording_test` "drain keeps appending and rewriting the
    header while a flush is held"), and the ring holds 5 s at every session rate
    (`capture_ring_test`).
-7. Commit off the command thread: `commitTakes` hashes every take file on the
-   command thread when a recording stops (as `siann-cli record` does), so an hour of
-   16 tracks blocks the command thread for seconds. Hash on the writer thread as the
-   audio is written, or in a job, before M6b's one-hour criterion.
+7. Closed by `m6b-commit-off-thread`. Commit off the command thread: `commitTakes`
+   hashed every take file, read whole, on the command thread when a recording
+   stopped. Each take is now hashed streamed on a worker, and a later tick commits:
+   `takes_test` "The streamed hash equals sha256 of the bytes and holds one buffer",
+   `engine_record_test` "while the commit is held the host answers and edits commit;
+   released, the takes are one revision", `record_methods_test`
+   "record.recover_take accept is a job that holds no request up". `siann-cli` does
+   the same on its one thread.
 8. macOS input permission: no entitlement (`com.apple.security.device.audio-input`)
    or `NSMicrophoneUsageDescription` is tracked in the repository, so opening an
    input on a real Mac will need them once m0-macos-bundle lands. CI uses the fake

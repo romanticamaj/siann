@@ -181,6 +181,11 @@ struct ServerOptions {
     // media.import (Jobs v0, import): opens the file to import, on the jobs worker.
     // Empty: session::openImportSource. Tests pass a paced decoder.
     std::function<session::ImportSource(const std::filesystem::path&)> openImportSource;
+    // record.recover_take: prepares the accepted take, on the jobs worker. Empty:
+    // session::prepareTake. Tests hold it.
+    std::function<session::PreparedTake(const std::filesystem::path& bundle, const std::string& takeId,
+                                        const std::atomic<bool>* cancel)>
+        prepareTake;
     JobOptions jobs{};
 };
 

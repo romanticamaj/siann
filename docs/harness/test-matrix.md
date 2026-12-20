@@ -977,7 +977,8 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 | m6b-writer-stall | Y (`recording_test` `[flush]`, `capture_bank_test` `[ring]`, `capture_ring_test`, `wav_writer_test` `[flush]`, `durable_file_test` `[replace]`, `cli_realtime_test` `[overflow]`, `cli_kill_test` `[overflow]`) | Y (`recording_test` `[flush]` with `siann_rt_alloc_guard`) | | | 3 | - (no new method, so no MCP tool (rule 2); that a real flush does not hold a real write up is not asserted, because the time depends on the disk; tour states changed: none). That the CLI's ready file is replaced without a flush has no test of its own: `[replace]` covers the function only |
 | m6b-overflow-continue | Y (`engine_record_test` `[overflow]`, `monitoring_test` "auto monitoring keeps passing the input across an overflow ...", `record_methods_test` "record.changed lists both takes ...", `engine_launch_test` "a kill while a continuation take records ...") | Y (`monitoring_test`, `engine_record_test` with `siann_rt_alloc_guard`) | | | 3 | - (no new method, so no MCP tool (rule 2); the app's toast for a continued recording is `m6b-ui-loop-record`'s; 3: no UI, tour states changed: none) |
 | m6b-clip-lane (`Clip.lane`, `clip.set_lane`) | Y (`[lane]` in `document_test`, `commands_test`, `history_test`, `plan_hash_test`, `offline_test`, `playback_test`, `live_recompile_test`, `session_test`, `plan_methods_test`, `mcp_adapter_test`; `cli_test` catalog) | Y (`live_recompile_test`: no recompile, no underrun) | Y (`read-model`, `capabilities`, `edit-commands`, `range-commands` lane) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the command goes through `execute` and plans; 3: no UI, tour states changed: none) |
-| m6b-rf64 | Y (`wav_writer_test` `[rf64]`, `wav_reader_test` `[rf64]`, `recording_test` `[rf64]`, `engine_record_test` `[rf64]`, `takes_test` `[recovery]`) | Y (the same) | | Y (`wav-take-fixtures`, `dawproject-export`) | 3, and L (`cli_long_rf64_test`, nightly) | - (section 6, gaps 16 and 17; no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
+| m6b-rf64 | Y (`wav_writer_test` `[rf64]`, `wav_reader_test` `[rf64]`, `recording_test` `[rf64]`, `engine_record_test` `[rf64]`, `takes_test` `[recovery]`) | Y (the same) | | Y (`wav-take-fixtures`, `dawproject-export`) | 3, and L (`cli_long_rf64_test`, nightly) | - (section 6, gap 17; no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
+| m6b-commit-off-thread (`committing`, `record.recover_take` as a job) | Y (`takes_test` `[prepare]`, `peaks_test` PeakBuilder, `engine_record_test` `[commit]`, `record_methods_test` `[commit]`, `engine_launch_test` `[commit]`, `cli_realtime_test`, `cli_kill_test`) | - (nothing on the audio thread changes; `engine_record_test` runs with `siann_rt_alloc_guard`) | Y (`record-store` Keep follows the job; e2e `recording.spec` pending takes) | | 3, and L (`cli_long_rf64_test` commits the 4 GiB take, nightly) | - (no new method, and `record.recover_take` has no MCP tool (Protocol MCP v0), rule 2; the app does not read `committing` until `m6b-ui-loop-record`: a Record pressed or an In changed before the commit is refused with the message of `invalid_state` or `track_recording`; tour states changed: none) |
 | m6b-midi-model (instrument tracks, `MidiClip`, `midi_clip.*`, `track.set_midi_input`, format v6) | Y (`[midi]` in `midi_clip_test`, `midi_commands_test`, `history_test`, `plan_hash_test`, `midi_session_test`, `midi_methods_test`, `mcp_adapter_test`, `offline_test`, `playback_test`; `commands_test` and `cli_test` catalogs) | - (a MIDI clip makes no sound until m6b-midi-graph) | Y (`read-model`, `capabilities`, `track-list-port`, `strip-port`, `timeline-layers` MIDI) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the commands go through `execute` and plans; 3: no MIDI UI and no part of the mockup; e2e `read-model.spec` opens the session; tour states changed: none) |
 
 Per acceptance item (`m6b-writer-stall`): 1 `recording_test` "drain keeps
@@ -1016,7 +1017,7 @@ fixes a take in the layout of M2 and leaves it in that layout", "Repair refuses 
 take cut inside its header and leaves it alone". 4 `wav_reader_test` "WavFileReader
 and decodeWav read an RF64 take's frames from ds64", "A take past the size limit
 streams its last frames"; L `cli_long_rf64_test` "A take past 4 GiB becomes RF64,
-repairs and streams its last frames". 5 Node `dawproject-export` "readWavInfo takes
+repairs, streams its last frames and is committed". 5 Node `dawproject-export` "readWavInfo takes
 the length of an RF64 take from its ds64 chunk", "siann export dawproject
 --copy-media copies an RF64 take byte for byte". 6 the architecture spec and this
 row.
@@ -1041,6 +1042,34 @@ locate cases, `monitoring_test` "auto monitoring keeps passing the input across 
 overflow and the restart of the take", "an auto-monitored track keeps its input while
 it has takes left, then plays its clips". 7 the architecture spec, the follow-ups and
 this row.
+
+Per acceptance item (`m6b-commit-off-thread`): 1 the architecture spec, "Recording".
+2 `takes_test` "The streamed hash equals sha256 of the bytes and holds one buffer",
+"takes.cpp reads no take into memory", "prepareTake hashes a take where it is, writes
+its peaks and commits nothing". 3 `engine_record_test` "while the commit is held the
+host answers and edits commit; released, the takes are one revision", "the host's own
+worker thread prepares the takes of a recording", "a preparation that fails leaves
+every take pending and ends the commit", "session.open while the commit is prepared
+commits into the old session first"; `record_methods_test` "record.changed carries
+committing, and the commit is published when it ends". 4 `engine_record_test` "the
+head guard and the refusal of a new recording last until the commit",
+`record_methods_test` "while a recording commits, a new one and its tracks' removal
+are refused over the wire". 5 `engine_record_test` "shutdown while the commit is
+prepared leaves every take pending and each recovers", `takes_test` "commitPrepared
+commits prepared takes as one revision; a failed commit moves every file back",
+`engine_launch_test` "a kill while a recording's commit is held leaves its takes
+pending" (with the test-only `--test-hold-commit`, whose gate "the recording fault
+options are usage errors ..." covers). 6 `record_methods_test` "record.recover_take
+accept is a job that holds no request up", "accepting a take committed before answers
+a done job with its revision", "session.open and the server's stop cancel an accept;
+its take stays pending", "record.recover_take commits or trashes, and a repeat answers
+the same"; app unit `record-store` "Keep follows the job ...", "a Keep whose job fails
+keeps the take listed ..."; e2e `recording.spec` "after the engine dies while
+recording, the pending takes are listed with Keep and Discard". 7 `record_methods_test`
+"the first peaks request for a committed take is answered from the cache",
+`engine_record_test` "a committed recording has its peak pyramid", `peaks_test`
+"PeakBuilder fed in uneven pieces equals computePeaks". 8 `siann_cli_tests`
+(`[record]`, the kill tests), the schemas, follow-ups item 7 and this row.
 
 Per acceptance item (`m6b-clip-lane`): 1 `document_test` "The lane fixture
 round-trips with the Node bridge's hashes"
@@ -1096,7 +1125,7 @@ such a session compiles and renders silence for the track is `offline_test` and
 
 No code, so no tests. What matters now is whether each acceptance item says how
 it will be tested. Share of acceptance items that name a test (unit, e2e,
-ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features (`m6b-clip-lane`, 5/5, `m6b-rf64`, `m6b-overflow-continue` and `m6b-midi-model` are in the table above) whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3. Weakest in M5b:
+ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features (`m6b-clip-lane`, 5/5, `m6b-rf64`, `m6b-overflow-continue`, `m6b-commit-off-thread` and `m6b-midi-model` are in the table above) whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3. Weakest in M5b:
 none is at 0/4 any more (`m5b-engine-buses-sends`, `m5b-engine-punch-count-in` and `m5b-ui-edit-more`, 10/10 since its plan, and `m5b-engine-markers`, 4/4, moved to the table above).
 
 Added on 2026-11-15, with the maintainer's decision that no part of the mockup
@@ -1178,7 +1207,7 @@ onto session.create, media.import, plans, session.save and render.start.
 
 | Test | Gate | Who runs it, when |
 |---|---|---|
-| `cli_long_rf64_test` "A take past 4 GiB becomes RF64, repairs and streams its last frames" | `[.][long]` (layer L): hidden because it writes about 4.4 GiB to the temporary directory | **nightly in CI** on the three OSes (`long-tests.yml`); a change to the take writer, its repair or the WAV reader dispatches the workflow on its branch. Locally `siann_cli_tests "[long][rf64]"` |
+| `cli_long_rf64_test` "A take past 4 GiB becomes RF64, repairs, streams its last frames and is committed" | `[.][long]` (layer L): hidden because it writes about 4.4 GiB to the temporary directory | **nightly in CI** on the three OSes (`long-tests.yml`); a change to the take writer, its repair or the WAV reader dispatches the workflow on its branch. Locally `siann_cli_tests "[long][rf64]"` |
 | `juce_plugin_host_test` "the maintainer's VST3 ...", `engine_launch_test` third-party VST3 crash/restart | `SIANN_TEST_VST3` | maintainer, at M0/M4 exits and before a JUCE pin move |
 | "the maintainer's AU ..." | `SIANN_TEST_AU` (macOS) | maintainer on the Mac, at M0/M4 exits |
 | "the maintainer's CLAP opens its editor" (Surge XT) | `SIANN_TEST_CLAP` | maintainer, at M5 exit |
@@ -1309,7 +1338,6 @@ Playwright, which is not measured. The `bin/siann.js` branch figure, 42 % before
 | 13 | m4-crash-recovery 3, m4-engine-device 3: ordering / link not asserted | Low | ctest: `siann-engine --print-error-mode` (test-only flag) before any plugin; CMake check that `siann_engine_*_tests` link `siann_rt_alloc_guard` | M4 follow-up |
 | 14 | No TSAN build | Low-medium: data races in the command/protocol thread handoff | a nightly `-fsanitize=thread` job over the protocol and realtime suites | M7 hardening |
 | 15 | The media decoders (the WAV and FLAC readers of `native/libs/media`) are not fuzzed: gap 6 named them, `m5b-nightly-quality` fuzzes the protocol input and command JSON | Low: a hostile media file reaches them only through an import the user asked for | a libFuzzer target and a seeded smoke case over `media::` decoding beside `native/fuzz/`, seeded from `fixtures/` WAV and FLAC files | M7 hardening |
-| 16 | Committing a take above 4 GiB through the session is not tested: `commitTakes` reads the whole file into memory to hash it | Low-medium: the commit needs more than the take's size in free memory; when it fails the take stays pending and can be retried | hash the file in chunks, and commit the `[long]` take | m6b-commit-off-thread |
 | 17 | A DAWproject export of a file above 2 GiB: the exporter reads each file whole and its zip writer has no ZIP64, so only small RF64 files are copied | Low: such a take is hours long | stream the media into the zip with ZIP64 records | M7 hardening |
 
 ## 7. CI changes

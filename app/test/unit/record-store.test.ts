@@ -12,7 +12,8 @@
 //   with each sync's.
 // - RecordController sends one record.arm per toggle, one transport.record per
 //   Record, one track.set_input and one track.set_monitor per choice, and
-//   record.recover_take for Keep and Discard; it says why a control is
+//   record.recover_take for Keep and Discard (Keep is a job, polled until it
+//   ends; m6b-commit-off-thread); it says why a control is
 //   disabled (no device, no input, nothing armed, recording) and sends nothing
 //   then; a refusal becomes one toast.
 //
@@ -263,6 +264,7 @@ function rig(options: { tracks?: TrackEntity[]; status?: EngineStatus | null; ca
       return () => void events.get(type)!.delete(fn);
     },
   };
+  const scheduler = new FakeScheduler();
   const status = options.status === undefined ? parseEngineStatus({ device: DEVICE }) : options.status;
   const store = new RecordStore(client);
   const controller = new RecordController({
@@ -273,11 +275,13 @@ function rig(options: { tracks?: TrackEntity[]; status?: EngineStatus | null; ca
     capabilities: () => capabilitySelector(client.getState().capabilities),
     toasts: { push: (text: string) => toasts.push(text) },
     locale: () => 'en',
+    schedule: scheduler.schedule,
     ...(options.blocked ? { blocked: options.blocked } : {}),
   });
   return {
     sent,
     toasts,
+    scheduler,
     store,
     controller,
     set(patch: Partial<ClientState>) {
@@ -417,6 +421,54 @@ test('pending takes: Keep and Discard are record.recover_take, and a decided tak
   const live = rig({ pending: PENDING });
   live.store.apply({ recording: true, armed: ['trk_1'], takes: [{ takeId: 'take_a1', trackId: 'trk_1', startFrame: null, durableFrames: '0' }] });
   assert.deepEqual(live.controller.pendingTakes(), []);
+});
+
+test('Keep follows the job: the take stays listed while job.status says queued or running, and leaves once it is done', async () => {
+  const states = ['queued', 'running', 'done'];
+  const r = rig({
+    pending: PENDING,
+    answer: (method) => (method === 'record.recover_take' ? { jobId: 'job_4', kind: 'record.recover_take', state: 'queued' } : { jobId: 'job_4', kind: 'record.recover_take', state: states.shift(), result: { revision: { id: 'r9' }, takeId: 'take_a1' } }),
+  });
+  let ended: boolean | null = null;
+  void r.controller.recoverTake('take_a1', true).then((ok) => (ended = ok));
+  await settle();
+  assert.deepEqual(r.sent, [{ method: 'record.recover_take', params: { takeId: 'take_a1', accept: true } }], 'the first poll waits for its timer');
+  for (const left of [2, 1]) {
+    r.scheduler.fire(100);
+    await settle();
+    assert.deepEqual(r.sent.at(-1), { method: 'job.status', params: { jobId: 'job_4' } });
+    assert.equal(states.length, left);
+    assert.equal(ended, null);
+    assert.deepEqual(r.controller.pendingTakes().map((p) => p.takeId), ['take_a1']);
+  }
+  r.scheduler.fire(100);
+  await settle();
+  assert.equal(ended, true);
+  assert.deepEqual(r.controller.pendingTakes(), []);
+  assert.equal(r.scheduler.pending().length, 0);
+  assert.equal(r.toasts.length, 0);
+});
+
+test('a Keep whose job fails keeps the take listed and says why once; so does a job.status that is refused', async () => {
+  const reply = { jobId: 'job_4', kind: 'record.recover_take', state: 'queued' };
+  const failed = rig({
+    pending: PENDING,
+    answer: (method) => (method === 'record.recover_take' ? reply : { ...reply, state: 'failed', error: { code: 'invalid_state', message: 'not now' } }),
+  });
+  const keep = failed.controller.recoverTake('take_a1', true);
+  await settle();
+  failed.scheduler.fire(100);
+  assert.equal(await keep, false);
+  assert.deepEqual(failed.toasts, [refusalLine('invalid_state', 'not now', 'en')]);
+  assert.deepEqual(failed.controller.pendingTakes().map((p) => p.takeId), ['take_a1']);
+
+  const refused = rig({ pending: PENDING, answer: (method) => (method === 'record.recover_take' ? reply : new ProtocolError('not_found', 'no such job')) });
+  const gone = refused.controller.recoverTake('take_a1', true);
+  await settle();
+  refused.scheduler.fire(100);
+  assert.equal(await gone, false);
+  assert.equal(refused.toasts.length, 1);
+  assert.deepEqual(refused.controller.pendingTakes().map((p) => p.takeId), ['take_a1']);
 });
 
 test('the edit guard (4.5 C5; 10.11, 22): while a proposal is heard starting Record, the input, the monitor and Keep send nothing and the keys decline; a stop, record enable and Discard go', async () => {

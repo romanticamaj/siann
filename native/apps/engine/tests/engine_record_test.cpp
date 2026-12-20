@@ -5,17 +5,22 @@
 // this thread; the recorders' writer is drained by the host's tick
 // (writerThread false), so nothing here waits on a clock. The binary links
 // siann_rt_alloc_guard: the capture path is checked for allocations.
+// The takes of a recording are prepared by the fixture's take worker, inline, so
+// a recording has committed when the call that ended it returns; the [commit]
+// cases hold that worker instead (m6b-commit-off-thread).
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -23,6 +28,8 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include "siann/command/command.hpp"
@@ -32,6 +39,8 @@
 #include "siann/host/manual_audio_device.hpp"
 #include "siann/io/durable_file.hpp"
 #include "siann/media/audio.hpp"
+#include "siann/media/peaks.hpp"
+#include "siann/media/wav_file_reader.hpp"
 #include "siann/media/wav_stream_writer.hpp"
 #include "siann/protocol/plugin_port.hpp"
 #include "siann/protocol/record_port.hpp"
@@ -148,6 +157,29 @@ std::vector<protocol::DeviceDescription> listed() {
     return {manual, other, mic, foreign};
 }
 
+// What record.recover_take did with a take.
+struct Recovered {
+    const command::Revision* revision = nullptr;
+    bool trashed = false;
+};
+
+// record.recover_take as the protocol server runs it: its check, the preparation
+// its jobs worker does, and the commit on the command thread.
+Recovered recoverOn(EngineHost& host, const fs::path& bundle, const std::string& takeId, bool accept,
+                    const std::optional<std::string>& trackId = std::nullopt) {
+    if (!accept) {
+        host.discardPending(takeId);
+        return {nullptr, true};
+    }
+    if (const command::Revision* committed = host.checkRecover(takeId, trackId)) {
+        return {committed, false};
+    }
+    const command::Revision* revision =
+        &host.commitRecovered(session::prepareTake(bundle, takeId), trackId, "user", "t");
+    host.auditionPort()->mainCommitted();
+    return {revision, false};
+}
+
 struct RecordRig {
     RecordFixture fixture;
     ManualAudioDevice* device = nullptr;
@@ -181,6 +213,7 @@ struct RecordRig {
             return one;
         };
         options.timestamp = [] { return std::string("2026-11-14T00:00:00Z"); };
+        options.takeWorker = [](std::function<void()> work) { work(); };
         if (adjust) {
             adjust(options);
         }
@@ -229,6 +262,11 @@ struct RecordRig {
         fixture.exec(json);
         host->auditionPort()->mainCommitted();
         service();
+    }
+
+    Recovered recover(const std::string& takeId, bool accept,
+                      const std::optional<std::string>& trackId = std::nullopt) {
+        return recoverOn(*host, fixture.session.bundlePath(), takeId, accept, trackId);
     }
 
     std::size_t revisions() const { return fixture.session.history().revisions().size(); }
@@ -730,22 +768,22 @@ TEST_CASE("record.recover_take commits or trashes a pending take, idempotently",
     }
     CHECK(rig.host->pendingTakes().size() == 2);
     const std::size_t before = rig.revisions();
-    const protocol::RecoverResult kept = rig.host->recoverTake("take_keep", true, std::nullopt, "user", "t");
+    const Recovered kept = rig.recover("take_keep", true);
     REQUIRE(kept.revision != nullptr);
     CHECK(rig.revisions() == before + 1);
     CHECK(rig.fixture.doc().clip("clp_take_keep") != nullptr);
-    const protocol::RecoverResult again = rig.host->recoverTake("take_keep", true, std::nullopt, "user", "t");
+    const Recovered again = rig.recover("take_keep", true);
     REQUIRE(again.revision != nullptr);
     CHECK(again.revision->envelope.id == kept.revision->envelope.id);
     CHECK(rig.revisions() == before + 1);
 
-    const protocol::RecoverResult dropped = rig.host->recoverTake("take_drop", false, std::nullopt, "user", "t");
+    const Recovered dropped = rig.recover("take_drop", false);
     CHECK(dropped.trashed);
     CHECK(dropped.revision == nullptr);
-    CHECK(rig.host->recoverTake("take_drop", false, std::nullopt, "user", "t").trashed);
+    CHECK(rig.recover("take_drop", false).trashed);
     CHECK(fs::exists(rig.fixture.session.bundlePath() / "trash" / "take_drop.wav"));
     CHECK(rig.host->pendingTakes().empty());
-    CHECK(codeOf([&] { rig.host->recoverTake("take_none", true, std::nullopt, "user", "t"); }) == "take_not_found");
+    CHECK(codeOf([&] { rig.recover("take_none", true); }) == "take_not_found");
 }
 
 TEST_CASE("an armed track's input meter is read while stopped", "[engine][record][meters]") {
@@ -1115,7 +1153,7 @@ TEST_CASE("a track removed on a path that did not refuse it: the other takes com
     CHECK(pending[0].trackId == "trk_st");
 
     SECTION("recovered onto a new track when its own is gone and none is named") {
-        const protocol::RecoverResult result = rig.host->recoverTake(orphan, true, std::nullopt, "user", "t");
+        const Recovered result = rig.recover(orphan, true);
         REQUIRE(result.revision != nullptr);
         const model::Track* track = rig.fixture.doc().track("trk_" + orphan);
         REQUIRE(track != nullptr);
@@ -1123,19 +1161,19 @@ TEST_CASE("a track removed on a path that did not refuse it: the other takes com
         CHECK(rig.fixture.doc().clip("clp_" + orphan)->trackId == "trk_" + orphan);
         CHECK(rig.host->pendingTakes().empty());
         // A repeat answers the same revision.
-        CHECK(rig.host->recoverTake(orphan, true, std::nullopt, "user", "t").revision == result.revision);
+        CHECK(rig.recover(orphan, true).revision == result.revision);
     }
     SECTION("recovered onto a track the client names") {
-        CHECK(codeOf([&] { rig.host->recoverTake(orphan, true, std::string("trk_none"), "user", "t"); }) ==
+        CHECK(codeOf([&] { rig.recover(orphan, true, std::string("trk_none")); }) ==
               "not_found");
         CHECK(rig.host->pendingTakes().size() == 1);
-        const protocol::RecoverResult result =
-            rig.host->recoverTake(orphan, true, std::string("trk_dry"), "user", "t");
+        const Recovered result =
+            rig.recover(orphan, true, std::string("trk_dry"));
         REQUIRE(result.revision != nullptr);
         CHECK(rig.fixture.doc().clip("clp_" + orphan)->trackId == "trk_dry");
     }
     SECTION("trashed") {
-        CHECK(rig.host->recoverTake(orphan, false, std::nullopt, "user", "t").trashed);
+        CHECK(rig.recover(orphan, false).trashed);
         CHECK(rig.host->pendingTakes().empty());
     }
 }
@@ -1750,7 +1788,7 @@ TEST_CASE("an overflow ends the take and the recording goes on in a new take", "
           std::optional<std::string>("overflow"));
     // Neither take of the track is pending, nor can be recovered, while it records.
     CHECK(rig.host->pendingTakes().empty());
-    CHECK(codeOf([&] { rig.host->recoverTake(first, true, std::nullopt, "user", "t"); }) == "invalid_state");
+    CHECK(codeOf([&] { rig.recover(first, true); }) == "invalid_state");
 
     rig.pump(5);
     mono = takesOf(rig, "trk_mono");
@@ -1927,7 +1965,7 @@ TEST_CASE("shutdown while a continuation take records leaves both takes pending 
     }
     CHECK(pending == std::set<std::string>{takes[0].takeId, takes[1].takeId, takes[2].takeId});
     for (const protocol::RecordTakeState& take : takes) {
-        CHECK(rig.host->recoverTake(take.takeId, true, std::nullopt, "user", "t").revision != nullptr);
+        CHECK(rig.recover(take.takeId, true).revision != nullptr);
         checkContiguous(rig, take.takeId, started);
     }
     CHECK(rig.revisions() == before + 3);
@@ -2106,4 +2144,247 @@ TEST_CASE("an auto-monitored track keeps its input while it has takes left, then
     rig.pump(4);
     CHECK(peak() == 0.0f);
     rig.host->record(false);
+}
+
+// ---- m6b-commit-off-thread: between a recording's end and its revision ----------
+//
+// Spec, "Recording": the takes are prepared (repaired, hashed, their peaks) off
+// the command thread, and committed on it by the tick that finds them prepared.
+
+namespace {
+
+// A take worker that keeps what it is given until the test releases it.
+struct HeldWorker {
+    std::vector<std::function<void()>> held;
+    void attach(EngineHostOptions& options) {
+        options.takeWorker = [this](std::function<void()> work) { held.push_back(std::move(work)); };
+    }
+    void release() {
+        for (const std::function<void()>& work : std::exchange(held, {})) {
+            work();
+        }
+    }
+};
+
+std::size_t filesIn(const fs::path& dir) {
+    std::size_t count = 0;
+    for (const auto& entry : fs::directory_iterator(dir)) {
+        count += entry.is_regular_file() ? 1 : 0;
+    }
+    return count;
+}
+
+std::set<std::string> pendingIds(const fs::path& bundle) {
+    std::set<std::string> ids;
+    for (const session::TakeManifest& take : session::pendingTakes(bundle)) {
+        ids.insert(take.takeId);
+    }
+    return ids;
+}
+
+}  // namespace
+
+TEST_CASE("while the commit is held the host answers and edits commit; released, the takes are one revision",
+          "[engine][record][commit]") {
+    HeldWorker worker;
+    RecordRig rig([&](EngineHostOptions& options) { worker.attach(options); });
+    const std::vector<protocol::RecordTakeState> takes = startTwoTakes(rig);
+    const std::size_t before = rig.revisions();
+    const protocol::TransportState ended = rig.host->record(false);
+    CHECK_FALSE(ended.recording);
+    CHECK(ended.playing);
+    REQUIRE(worker.held.size() == 1);
+    CHECK(rig.revisions() == before);
+
+    // Held: the status is answered, an edit commits, and ticks change nothing.
+    CHECK_FALSE(rig.host->status().recording);
+    rig.exec(R"({"op":"track.set_gain","trackId":"trk_mono","gainMilliDb":-6000})");
+    rig.pump(4);
+    CHECK(rig.revisions() == before + 1);
+    const protocol::RecordState during = rig.host->recordState();
+    CHECK_FALSE(during.recording);
+    CHECK(during.committing);
+    REQUIRE(during.takes.size() == 2);
+    for (const protocol::RecordTakeState& take : during.takes) {
+        CHECK(take.endedBy == std::optional<std::string>("stop"));
+        CHECK(rig.fixture.doc().clip("clp_" + take.takeId) == nullptr);
+        // Not pending, and neither kept nor discarded while it commits.
+        CHECK(codeOf([&] { rig.recover(take.takeId, true); }) == "invalid_state");
+        CHECK(codeOf([&] { rig.recover(take.takeId, false); }) == "invalid_state");
+    }
+    CHECK(rig.host->pendingTakes().empty());
+    // Arming is free: the files are closed.
+    CHECK(rig.host->arm("trk_mono", false).armed == std::vector<std::string>{"trk_st"});
+    CHECK(rig.host->arm("trk_mono", true).committing);
+
+    worker.release();
+    CHECK(rig.revisions() == before + 1);  // prepared; the command thread commits it
+    rig.service();
+    CHECK(rig.revisions() == before + 2);
+    CHECK_FALSE(rig.host->recordState().committing);
+    CHECK(opsOf(rig.fixture.session.history().head()) ==
+          std::vector<std::string>{"clip.place", "clip.place", "media.add", "media.add"});
+    for (const protocol::RecordTakeState& take : takes) {
+        CHECK(rig.fixture.doc().clip("clp_" + take.takeId) != nullptr);
+    }
+    CHECK(rig.fixture.doc().track("trk_mono")->gain.milliDb == -6'000);
+    CHECK(session::pendingTakes(rig.fixture.session.bundlePath()).empty());
+
+    rig.fixture.session.undo("test", "t");
+    for (const protocol::RecordTakeState& take : takes) {
+        CHECK(rig.fixture.doc().clip("clp_" + take.takeId) == nullptr);
+        CHECK(rig.fixture.doc().media("med_" + take.takeId) == nullptr);
+    }
+    CHECK(rig.fixture.doc().track("trk_mono")->gain.milliDb == -6'000);
+}
+
+TEST_CASE("the head guard and the refusal of a new recording last until the commit",
+          "[engine][record][guard][commit]") {
+    HeldWorker worker;
+    RecordRig rig([&](EngineHostOptions& options) { worker.attach(options); });
+    startTwoTakes(rig);
+    rig.host->record(false);
+    const std::size_t before = rig.revisions();
+    const std::string remove = R"({"op":"track.remove","trackId":"trk_st"})";
+    CHECK(codeOf([&] { rig.fixture.exec(remove); }) == "track_recording");
+    CHECK(codeOf([&] { rig.fixture.exec(setInput("trk_mono", 1, 1)); }) == "track_recording");
+    CHECK(codeOf([&] { rig.host->record(true); }) == "invalid_state");
+    CHECK_FALSE(rig.host->record(false).recording);  // nothing records: still a no-op
+    CHECK(rig.revisions() == before);
+
+    worker.release();
+    rig.service();
+    CHECK(rig.revisions() == before + 1);
+    rig.exec(remove);
+    CHECK(rig.fixture.doc().track("trk_st") == nullptr);
+    rig.exec(setInput("trk_mono", 1, 1));
+    CHECK(rig.host->record(true).recording);
+}
+
+TEST_CASE("shutdown while the commit is prepared leaves every take pending and each recovers",
+          "[engine][record][shutdown][commit]") {
+    // The shutdown comes before the preparation ran, or after it and before its commit.
+    const bool prepared = GENERATE(false, true);
+    INFO("prepared " << prepared);
+    HeldWorker worker;
+    RecordRig rig([&](EngineHostOptions& options) { worker.attach(options); });
+    const fs::path bundle = rig.fixture.session.bundlePath();
+    const std::vector<protocol::RecordTakeState> takes = startTwoTakes(rig);
+    rig.host->record(false);
+    const std::size_t before = rig.revisions();
+    const std::size_t media = filesIn(bundle / "media");
+    if (prepared) {
+        worker.release();
+        CHECK(filesIn(bundle / "peaks") == takes.size());
+    }
+    rig.host->shutdown();
+    worker.release();  // a worker that gets to it late finds it cancelled
+    CHECK(rig.revisions() == before);
+    CHECK(pendingIds(bundle) == std::set<std::string>{takes[0].takeId, takes[1].takeId});
+    CHECK(filesIn(bundle / "media") == media);
+    CHECK((!fs::exists(bundle / "peaks") || filesIn(bundle / "peaks") == 0));  // no cache of what is not media
+    for (const protocol::RecordTakeState& take : takes) {
+        CHECK(fs::exists(session::takeAudioPath(bundle, take.takeId)));
+    }
+
+    // A new host, as a relaunch makes it: the head is free and each take recovers.
+    rig.host.reset();
+    EngineHostOptions options;
+    options.playback.butlerThread = false;
+    EngineHost next(rig.fixture.session, std::move(options));
+    CHECK(next.pendingTakes().size() == 2);
+    CHECK_FALSE(next.recordState().committing);
+    for (const protocol::RecordTakeState& take : takes) {
+        CHECK(recoverOn(next, bundle, take.takeId, true).revision != nullptr);
+        CHECK(rig.fixture.doc().clip("clp_" + take.takeId) != nullptr);
+    }
+    CHECK(rig.revisions() == before + 2);
+}
+
+TEST_CASE("a preparation that fails leaves every take pending and ends the commit", "[engine][record][commit]") {
+    HeldWorker worker;
+    std::vector<std::string> said;
+    RecordRig rig([&](EngineHostOptions& options) {
+        worker.attach(options);
+        options.diagnostic = [&](const std::string& line) { said.push_back(line); };
+    });
+    const fs::path bundle = rig.fixture.session.bundlePath();
+    const std::vector<protocol::RecordTakeState> takes = startTwoTakes(rig);
+    rig.host->record(false);
+    const std::size_t before = rig.revisions();
+    io::writeFileAtomic(session::takeAudioPath(bundle, takes[1].takeId), "not a recording");
+    worker.release();
+    rig.service();
+    CHECK(rig.revisions() == before);
+    CHECK_FALSE(rig.host->recordState().committing);
+    CHECK(pendingIds(bundle) == std::set<std::string>{takes[0].takeId, takes[1].takeId});
+    CHECK(rig.host->pendingTakes().size() == 2);
+    CHECK(std::any_of(said.begin(), said.end(),
+                      [](const std::string& line) { return line.find("cannot commit the recording") == 0; }));
+    CHECK(rig.recover(takes[0].takeId, true).revision != nullptr);  // the good one can be kept
+    CHECK(rig.host->record(true).recording);                        // and recording goes on
+}
+
+TEST_CASE("a committed recording has its peak pyramid", "[engine][record][commit][peaks]") {
+    RecordRig rig;
+    const std::vector<protocol::RecordTakeState> takes = startTwoTakes(rig);
+    rig.host->record(false);
+    const fs::path bundle = rig.fixture.session.bundlePath();
+    for (const protocol::RecordTakeState& take : takes) {
+        const model::Media* media = rig.fixture.doc().media("med_" + take.takeId);
+        REQUIRE(media != nullptr);
+        const fs::path peaks = media::peaksPath(bundle, hash::toHex(media->contentHash));
+        REQUIRE(fs::exists(peaks));
+        media::WavFileReader reader(session::mediaPath(bundle, media->contentHash));
+        CHECK(media::decodePeaks(io::readFile(peaks)) == media::computePeaks(reader));
+    }
+}
+
+TEST_CASE("session.open while the commit is prepared commits into the old session first",
+          "[engine][record][commit][rebind]") {
+    std::promise<void> gate;
+    std::thread worker;
+    RecordRig rig([&](EngineHostOptions& options) {
+        options.takeWorker = [&, opened = gate.get_future().share()](std::function<void()> work) {
+            worker = std::thread([opened, work = std::move(work)] {
+                opened.wait();
+                work();
+            });
+        };
+    });
+    const std::vector<protocol::RecordTakeState> takes = startTwoTakes(rig);
+    rig.host->record(false);
+    CHECK(rig.host->recordState().committing);
+    const std::size_t before = rig.revisions();
+    session::Session other = session::Session::create(rig.fixture.dir.path() / "Other.siann",
+                                                      model::Document::create("Other", 48'000), "test", "t0");
+    std::thread opener([&] { gate.set_value(); });  // rebind waits for the preparation
+    rig.host->rebind(other);
+    opener.join();
+    worker.join();
+    CHECK(rig.revisions() == before + 1);
+    for (const protocol::RecordTakeState& take : takes) {
+        CHECK(rig.fixture.doc().clip("clp_" + take.takeId) != nullptr);
+    }
+    CHECK(other.history().revisions().size() == 1);
+    CHECK_FALSE(rig.host->recordState().committing);
+    rig.fixture.exec(R"({"op":"track.remove","trackId":"trk_st"})");  // the old session's guard is gone
+    rig.host.reset();  // before `other`, which it plays
+}
+
+TEST_CASE("the host's own worker thread prepares the takes of a recording", "[engine][record][commit][threads]") {
+    RecordRig rig([](EngineHostOptions& options) { options.takeWorker = {}; });
+    const std::vector<protocol::RecordTakeState> takes = startTwoTakes(rig);
+    const std::size_t before = rig.revisions();
+    rig.host->record(false);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (rig.host->recordState().committing && std::chrono::steady_clock::now() < deadline) {
+        rig.host->tick();
+        std::this_thread::yield();
+    }
+    CHECK_FALSE(rig.host->recordState().committing);
+    CHECK(rig.revisions() == before + 1);
+    for (const protocol::RecordTakeState& take : takes) {
+        CHECK(rig.fixture.doc().clip("clp_" + take.takeId) != nullptr);
+    }
 }

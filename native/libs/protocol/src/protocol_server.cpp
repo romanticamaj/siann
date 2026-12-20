@@ -891,6 +891,9 @@ struct ProtocolServer::Impl {
     std::vector<ConnectionId> closedOverflow;
     // media.import's clientImportId -> jobId for the served session; command thread.
     std::map<std::string, std::string, std::less<>> importIds;
+    // record.recover_take {accept: true}: takeId to its last job, for the served
+    // session.
+    std::map<std::string, std::string, std::less<>> recoverJobs;
 
     bool started = false;
     std::atomic<bool> running{false};
@@ -1369,24 +1372,100 @@ struct ProtocolServer::Impl {
         return *options.recordPort;
     }
 
-    // record.recover_take {takeId, accept, trackId?}: the revision that committed
-    // the take (on trackId when given), or the take in trash/; a repeat answers
-    // the same.
+    // record.recover_take {takeId, accept, trackId?}: accepted, a job whose result is
+    // the revision that committed the take (on trackId when given), queued here,
+    // prepared on the jobs worker and committed by finishRecovers(); rejected, the
+    // take in trash/. A repeat answers the same: the job until it failed.
     std::string recordRecoverTake(const Pending& request) {
         const std::string_view method = "record.recover_take";
         RecordPort& recordPort = requireRecordPort();
         const std::string& takeId = requireString(request.params, "takeId", method);
         const bool accept = requireBool(request.params, "accept", method);
         const std::optional<std::string> trackId = optionalString(request.params, "trackId", method);
-        const RecoverResult result = recordPort.recoverTake(takeId, accept, trackId, options.actor, options.clock());
-        refreshPendingTakes();
-        if (accept) {
-            if (result.revision == nullptr) {
-                throw ProtocolError("internal_error", "the take was accepted without a revision");
+        const auto known = recoverJobs.find(takeId);
+        const std::optional<detail::JobState> state =
+            known != recoverJobs.end() ? jobs.state(known->second) : std::nullopt;
+        if (!accept) {
+            if (state == detail::JobState::queued || state == detail::JobState::running) {
+                throw ProtocolError("invalid_state", "take " + takeId + " is being recovered");
             }
-            return success(request.requestId, Value(Object{{"revision", revisionJson(*result.revision)}}));
+            recordPort.discardPending(takeId);
+            refreshPendingTakes();
+            return success(request.requestId, Value(Object{{"takeId", Value(takeId)}, {"trashed", Value(true)}}));
         }
-        return success(request.requestId, Value(Object{{"takeId", Value(takeId)}, {"trashed", Value(true)}}));
+        std::string jobId;
+        if (state && *state != detail::JobState::failed) {
+            jobId = known->second;
+        } else if (const command::Revision* committed = recordPort.checkRecover(takeId, trackId)) {
+            jobId = jobs.recordDone(std::string(method), recoverResult(takeId, *committed));
+        } else {
+            detail::RecoverRequest job;
+            job.bundle = session->bundlePath();
+            job.takeId = takeId;
+            job.trackId = trackId;
+            job.prepare = options.prepareTake;
+            job.owner = session;
+            jobId = jobs.startRecover(std::move(job));
+        }
+        recoverJobs.insert_or_assign(takeId, jobId);
+        const std::optional<Value> status = jobs.status(jobId);
+        return success(request.requestId, Value(Object{{"jobId", Value(jobId)},
+                                                       {"kind", Value(std::string(method))},
+                                                       {"state", *status->find("state")}}));
+    }
+
+    static Value recoverResult(const std::string& takeId, const command::Revision& revision) {
+        return Value(Object{{"revision", revisionJson(revision)}, {"takeId", Value(takeId)}});
+    }
+
+    // What follows a job's commit: subscribers and the sound hear of it. The
+    // revision is journaled, so a failure here neither fails the job nor takes back
+    // a file the revision names.
+    template <class Publish>
+    void followJobCommit(const Publish& publish) {
+        try {
+            publish();
+            if (options.auditionPort != nullptr) {
+                options.auditionPort->mainCommitted();
+            }
+        } catch (const std::exception&) {
+            // The sound follows at main's next commit.
+        }
+    }
+
+    // Command thread: commits the takes the worker prepared, each as a revision. A
+    // refused one stays pending.
+    void finishRecovers() {
+        for (detail::FinishedRecover& finished : jobs.takeFinishedRecovers()) {
+            if (finished.owner != session || options.recordPort == nullptr) {
+                session::discardPrepared(finished.prepared);
+                jobs.fail(finished.jobId, "cancelled", "the session changed before the take's commit");
+                continue;
+            }
+            const auto refuse = [&](std::string code, const std::exception& error) {
+                session::discardPrepared(finished.prepared);
+                jobs.fail(finished.jobId, std::move(code), error.what());
+            };
+            // A pointer, not a reference: GCC's -Wdangling-reference.
+            const command::Revision* committed = nullptr;
+            try {
+                committed = &options.recordPort->commitRecovered(finished.prepared, finished.trackId, options.actor,
+                                                                 options.clock());
+            } catch (const command::CommandError& e) {
+                refuse(e.code(), e);
+            } catch (const session::SessionError& e) {
+                refuse(e.code(), e);
+            } catch (const TransportPortError& e) {
+                refuse(e.code(), e);
+            } catch (const std::exception& e) {
+                refuse("internal_error", e);
+            }
+            if (committed != nullptr) {
+                followJobCommit([&] { publishHeadIfMoved(); });
+                refreshPendingTakes();
+                jobs.complete(finished.jobId, recoverResult(finished.prepared.manifest.takeId, *committed));
+            }
+        }
     }
 
     // The pending takes the auth reply and session.sync list: the record
@@ -1431,9 +1510,10 @@ struct ProtocolServer::Impl {
     // The record state as last published (nothing before the first look).
     std::optional<RecordState> publishedRecord_;
 
-    // Command thread, after every request and once per pump: record.changed when
-    // the port's record state differs from what was last published. A recording
-    // that ended published its commit first, and the pending takes are read again.
+    // Command thread, after every request and around them in every pump:
+    // record.changed when the port's record state differs from what was last
+    // published. A recording that ended or committed has its commit published
+    // first, and the pending takes are read again.
     void syncRecordState() {
         if (options.recordPort == nullptr) {
             return;
@@ -1446,7 +1526,8 @@ struct ProtocolServer::Impl {
         if (now == *publishedRecord_) {
             return;
         }
-        const bool ended = publishedRecord_->recording && !now.recording;
+        const bool ended =
+            (publishedRecord_->recording && !now.recording) || (publishedRecord_->committing && !now.committing);
         publishedRecord_ = now;
         if (ended) {
             publishHeadIfMoved();
@@ -2732,12 +2813,13 @@ struct ProtocolServer::Impl {
     }
 
     // After session.open or session.create: serves `next` under a new sessionId
-    // (Protocol v0 item 16). Imports into the old session are cancelled.
+    // (Protocol v0 item 16). Imports and recoveries into the old session are cancelled.
     std::string serveNew(const Pending& request, session::Session& next) {
         session = &next;
         dropLeases();
-        jobs.cancelImports();
+        jobs.cancelUncommitted();
         importIds.clear();
+        recoverJobs.clear();
         const command::Revision& head = next.history().head();
         const std::string nextId = "ses_" + randomHex(16);
         {
@@ -2821,7 +2903,7 @@ struct ProtocolServer::Impl {
         for (detail::FinishedImport& finished : jobs.takeFinishedImports()) {
             if (finished.owner != session) {
                 session::discardImport(finished.prepared);
-                jobs.failImport(finished.jobId, "cancelled", "the session changed before the import's commit");
+                jobs.fail(finished.jobId, "cancelled", "the session changed before the import's commit");
                 continue;
             }
             const command::Revision& head = session->history().head();
@@ -2839,34 +2921,33 @@ struct ProtocolServer::Impl {
                     fields.emplace_back("name", Value(finished.prepared.name));
                     result = Value(std::move(fields));
                 }
-                jobs.completeImport(finished.jobId, std::move(result));
+                jobs.complete(finished.jobId, std::move(result));
                 continue;
             }
+            // A pointer, not a reference: GCC's -Wdangling-reference.
+            const command::Revision* committed = nullptr;
             try {
-                // A pointer, not a reference: GCC's -Wdangling-reference.
-                const command::Revision* committed = &session::commitImport(
-                    *session, finished.prepared, nextMediaId(session->history()), options.actor, options.clock());
-                const command::Revision& revision = *committed;
-                events.publishRevision(revision);
-                if (options.auditionPort != nullptr) {
-                    options.auditionPort->mainCommitted();
-                }
-                const model::Media* added = nullptr;
-                for (const model::Media* entity : revision.document.allMedia()) {
-                    if (entity->contentHash == finished.prepared.contentHash) {
-                        added = entity;
-                    }
-                }
-                jobs.completeImport(finished.jobId, importResult(*added, revision.envelope.id, false));
+                committed = &session::commitImport(*session, finished.prepared, nextMediaId(session->history()),
+                                                   options.actor, options.clock());
             } catch (const command::CommandError& e) {
                 session::discardImport(finished.prepared);
-                jobs.failImport(finished.jobId, e.code(), e.what());
+                jobs.fail(finished.jobId, e.code(), e.what());
             } catch (const session::SessionError& e) {
                 session::discardImport(finished.prepared);
-                jobs.failImport(finished.jobId, e.code(), e.what());
+                jobs.fail(finished.jobId, e.code(), e.what());
             } catch (const std::exception& e) {
                 session::discardImport(finished.prepared);
-                jobs.failImport(finished.jobId, "internal_error", e.what());
+                jobs.fail(finished.jobId, "internal_error", e.what());
+            }
+            if (committed == nullptr) {
+                continue;
+            }
+            followJobCommit([&] { events.publishRevision(*committed); });
+            for (const model::Media* entity : committed->document.allMedia()) {
+                if (entity->contentHash == finished.prepared.contentHash) {
+                    jobs.complete(finished.jobId, importResult(*entity, committed->envelope.id, false));
+                    break;
+                }
             }
         }
     }
@@ -3364,8 +3445,9 @@ struct ProtocolServer::Impl {
     }
 
     void handle(std::vector<Pending> requests) {
-        // Passes the engine host committed since the last pump come first: no
-        // request's session.changed may overtake theirs.
+        // The recording and the passes the engine host committed since the last pump
+        // come first: no request's session.changed may overtake theirs.
+        syncRecordState();
         publishEndedPasses();
         expireLeases();
         // A parked next_request keeps its agent connected (Protocol v0 item 32).
@@ -3432,6 +3514,7 @@ struct ProtocolServer::Impl {
         publishEndedPasses();
         syncArmState();
         finishImports();
+        finishRecovers();
         refreshMediaTable();
         // A DELETE that arrived during the pump, and the parked calls the
         // requests (or the clock) answered.
@@ -3512,8 +3595,9 @@ void ProtocolServer::stop() {
         impl_->transport.stop();
         impl_->started = false;
     }
-    // A running import is interrupted and ends cancelled before the worker joins.
-    impl_->jobs.cancelImports();
+    // A running import or recovery is interrupted and ends cancelled before the
+    // worker joins.
+    impl_->jobs.cancelUncommitted();
     impl_->jobs.stop();
 }
 
