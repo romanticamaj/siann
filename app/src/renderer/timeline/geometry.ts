@@ -279,13 +279,18 @@ export function trackAt(snapshot: Snapshot, y: number, view: Viewport): string |
 
 // Every audio-domain clip of a track in trackOrder, in that order. A clip in
 // the music domain needs the tempo map and is not drawn by this timeline yet.
-export function clipRects(snapshot: Snapshot, view: Viewport): ClipRect[] {
+// A track's clips go by position, the later one over the earlier; with
+// `mutedUnder` (m6b-ui-loop-record) its muted ones come first, so the heard
+// pass of a loop recording is the one drawn on top and hit.
+export function clipRects(snapshot: Snapshot, view: Viewport, options: { readonly mutedUnder?: boolean } = {}): ClipRect[] {
   const lanes = new Map(snapshot.trackOrder.map((id, index) => [id, index]));
   const tops = laneTops(snapshot.trackOrder, view);
   const rects: ClipRect[] = [];
+  const over = new Set<string>();
   for (const clip of snapshot.clips) {
     const lane = lanes.get(clip.trackId);
     if (lane === undefined || clip.position.domain !== 'audio') continue;
+    if (options.mutedUnder && clip.muted !== true) over.add(clip.id);
     rects.push({
       clipId: clip.id,
       trackId: clip.trackId,
@@ -301,7 +306,7 @@ export function clipRects(snapshot: Snapshot, view: Viewport): ClipRect[] {
       ...(clip.fadeOut ? { fadeOut: clip.fadeOut } : {}),
     });
   }
-  rects.sort((a, b) => (lanes.get(a.trackId)! - lanes.get(b.trackId)!) || (a.x - b.x));
+  rects.sort((a, b) => lanes.get(a.trackId)! - lanes.get(b.trackId)! || Number(over.has(a.clipId)) - Number(over.has(b.clipId)) || a.x - b.x);
   return rects;
 }
 

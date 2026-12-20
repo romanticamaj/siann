@@ -614,8 +614,9 @@ test('while a recording commits Record and the In selector of its track are disa
   await expect(select).toHaveAttribute('title', en['input.reason.committing']);
   // The red clip stands as the take ended, until its clip is there.
   const frozen = (await redClips())[0]!;
-  expect(frozen.start).toBe(ended.startFrame);
-  expect(Number(frozen.end) - Number(frozen.start)).toBe(Number(ended.durableFrames));
+  // Compensated for the latency, a take of a recording from 0 starts before it: the clip is trimmed there.
+  expect(Number(frozen.start)).toBe(Math.max(0, Number(ended.startFrame)));
+  expect(Number(frozen.end)).toBe(Number(ended.startFrame) + Number(ended.durableFrames));
   expect(frozen.columns).toBeGreaterThan(0);
   // aria-disabled: Playwright's actionability check refuses it, a person's click does not.
   const before = (await sent()).length;

@@ -509,6 +509,13 @@ export const zhHans: Catalog = {
   'error.agent_not_connected': '代理未连接',
   'error.invalid_request_text': '文字为空、太长，或包含无法发送的字符',
   'error.invalid_notes': '记事太长，或包含无法保存的字符',
+  // The codes of "Recording" in protocol-engine-v0.md (m6b-ui-loop-record).
+  'error.nothing_armed': '没有录音启用的音轨',
+  'error.track_recording': '音轨正在录音，或其录音正在保存',
+  'error.no_input': '没有可录音的音频输入',
+  'error.take_not_found': '该录音片段已不存在',
+  'error.take_has_no_audio': '该录音片段没有音频',
+  'error.scope_denied': '此客户端无权执行',
 
   // Projects and audio setup (m5b-ui-project): the application menu, the
   // start view, the refusals of New and Open, the saved mark, the transport's
@@ -619,6 +626,7 @@ export const zhHans: Catalog = {
   'record.reason.noDevice': '没有正在运行的音频设备，因此无法录音',
   'record.reason.noInput': '没有打开的音频输入，因此无法录音',
   'record.reason.nothingArmed': '没有录音启用的音轨',
+  'record.reason.committing': '上一次录音仍在保存',
   'record.reason.recording': '录音时无法更改录音启用',
   'record.reason.noTrackInput': '{track} 没有输入：请在检查器中选择',
   'record.reason.inputUnavailable': '{track} 的输入未打开',
@@ -635,6 +643,7 @@ export const zhHans: Catalog = {
   'record.ended.overflow': '{track} 的录音已停止：输入溢出（丢失 {frames} 个采样）',
   'record.ended.disk': '{track} 的录音已停止：录音片段无法写入磁盘',
   'record.ended.device': '{track} 的录音已停止：音频设备已停止',
+  'record.continued': '{track} 的录音在输入溢出后继续：缺少 {time}',
   'monitor.label': '监听 {track}',
   'monitor.tooltip': '监听：{mode}',
   'monitor.mode.off': '关闭',
@@ -647,6 +656,7 @@ export const zhHans: Catalog = {
   'input.none': '无输入',
   'input.unavailable': '{input}（未打开）',
   'input.reason.recording': '正在录音的音轨无法更改输入',
+  'input.reason.committing': '音轨的录音正在保存，无法更改输入',
   'pending.title': '恢复的录音片段',
   'pending.intro': '引擎停止时这些片段正在录音。保留片段会将它放到所属音轨，或将其丢弃。',
   'pending.take': '{track} · 从 {position}',

@@ -500,6 +500,8 @@ export function Timeline({
       allows: allowed,
       // m5b-ui-fades: the handles while the engine lists the feature and the command.
       fadesEnabled: () => canRef.current.feature('clipFades') && canRef.current.command('clip.set_fade'),
+      // m6b-ui-loop-record: the heard pass of a loop recording over the others.
+      mutedUnder: () => canRef.current.feature('loopRecording'),
       // m5b-ui-markers: the marker track while the engine lists features.markers and the marker commands.
       markersEnabled: () => markersEnabled(canRef.current),
       playhead: realtime ?? undefined,
