@@ -325,6 +325,9 @@ private:
     Take beginTrackTake(const std::string& trackId, std::size_t slot, const model::TrackInput& input,
                         std::int64_t offset, realtime::CaptureWindow window, int continuation);
     void endTake(Take& take, std::optional<realtime::EndedBy> forced);
+    void setRecordLoop(std::optional<realtime::CaptureLoop> loop);
+    // Where a take whose first frame has this stamp lands on the timeline.
+    std::int64_t landsAt(std::int64_t stamp, std::int64_t offset) const;
     // Stops the engine and commits the write passes that were running into the
     // session they were written in. No event: a refused commit is a log line.
     void finishPasses();
@@ -394,6 +397,8 @@ private:
     // The head the armed set was last checked against.
     std::string armHead_;
     bool recording_ = false;
+    // The range of the loop recording that runs (m6b-loop-takes), fixed at its start.
+    std::optional<realtime::CaptureLoop> recordLoop_;
     std::vector<Take> takes_;  // the current recording's, ended ones included, as they began
     std::vector<protocol::RecordTakeState> lastTakes_;  // the last one's, once it ended
     std::vector<Take> committing_;  // the last recording's, from its end to its commit

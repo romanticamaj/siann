@@ -2613,6 +2613,36 @@ TEST_CASE("a change of cycle or of the locators during a loop recording applies 
     CHECK(rig.engine().underruns() == 0);
 }
 
+TEST_CASE("a loop recording started while cycling takes over the wrap, and its passes count from its start",
+          "[engine][record][loop][cycle]") {
+    constexpr Range range{2'003, 6'050};
+    constexpr std::int64_t kFrom = 1'000;
+    RecordRig rig;
+    rig.openInput();
+    rig.device->setInputGenerator(&counter);
+    rig.exec(setLocators(range.left, range.right));
+    rig.host->setCycle(true);
+    rig.host->arm("trk_mono", true);
+    rig.host->locate(kFrom);
+    rig.settle();
+    rig.host->play();
+    rig.settle();
+    const std::int64_t started = pumpUntilStarted(rig, kFrom);
+    pumpUntilWraps(rig, 2);
+    const std::int64_t at = rig.engine().driver().playhead();
+    const std::int64_t wrapped = kFrom + rig.frames - started - at;  // the two ranges before it
+    rig.host->record(true);
+    const std::string takeId = rig.host->recordState().takes[0].takeId;
+    rig.pump(1);
+    CHECK(rig.host->recordState().takes[0].pass == 1);
+    pumpUntilWraps(rig, 4);
+    CHECK(rig.host->recordState().takes[0].pass == 3);
+    rig.pump(3);
+    rig.host->record(false);
+    checkLoopTake(rig, takeId, range, at - kOffset, kFrom, started + wrapped, 2);
+    CHECK(rig.engine().underruns() == 0);
+}
+
 TEST_CASE("a recording from the right locator on, or without locators, is no loop", "[engine][record][loop][cycle]") {
     const bool locators = GENERATE(true, false);
     RecordRig rig;

@@ -36,8 +36,19 @@ struct RecordTakeState {
     // after it (m6b-overflow-continue); every other end is the whole recording's.
     std::optional<std::string> endedBy{};
     std::uint64_t overflows = 0;
+    // m6b-loop-takes: the pass of a loop recording the playhead is in, from 1; once
+    // the take ended, the pass of its last frame. 1 in any other recording.
+    std::int64_t pass = 1;
 
     friend bool operator==(const RecordTakeState&, const RecordTakeState&) = default;
+};
+
+// The range a loop recording repeats, [left, right) in session frames.
+struct RecordLoop {
+    std::int64_t left = 0;
+    std::int64_t right = 0;
+
+    friend bool operator==(const RecordLoop&, const RecordLoop&) = default;
 };
 
 // record.arm's result and record.changed's payload.
@@ -48,6 +59,8 @@ struct RecordState {
     bool committing = false;
     std::vector<std::string> armed{};  // track ids, in id order
     std::vector<RecordTakeState> takes{};
+    // Set while a loop recording runs (m6b-loop-takes).
+    std::optional<RecordLoop> loop{};
 
     friend bool operator==(const RecordState&, const RecordState&) = default;
 };
@@ -97,9 +110,10 @@ public:
                                                      std::string time) = 0;
 };
 
-// The record state as JSON: {recording, committing, armed, takes: [{takeId, trackId,
-// startFrame, durableFrames, endedBy?, overflows?}]}, 64-bit values as decimal
-// strings and startFrame null until known.
+// The record state as JSON: {recording, committing, armed, loop, takes: [{takeId,
+// trackId, startFrame, durableFrames, pass, endedBy?, overflows?}]}, 64-bit values as
+// decimal strings, startFrame null until known, loop {left, right} or null, and pass
+// a number.
 json::Object recordStateJson(const RecordState& state);
 
 // The pending takes as JSON: [{takeId, trackId, channels, sampleRate,
