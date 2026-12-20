@@ -188,6 +188,8 @@ private:
         // The keys the instance has down (m6b-midi-graph), shared the same way: the
         // next graph ends what this one started. The audio thread's.
         host::HeldNotes heldNotes;
+        // The ones it has down from a MIDI input (m6b-midi-input).
+        graph::MidiInputKeys inputKeys;
         // Last: destroyed first, so no sink runs into a destroyed entry.
         std::unique_ptr<host::PluginInstance> instance;
     };
