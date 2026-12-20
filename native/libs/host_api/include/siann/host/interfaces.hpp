@@ -74,7 +74,7 @@ public:
     DeviceError(std::string code, const std::string& message)
         : std::runtime_error(message), code_(std::move(code)) {}
 
-    // One of: no_device, device_open_failed, no_audio_backend.
+    // One of: no_device, device_open_failed, no_audio_backend, not_found.
     const std::string& code() const noexcept { return code_; }
 
 private:
@@ -106,11 +106,36 @@ struct MidiInputEvent {
     int length = 0;
 };
 
+// One MIDI input (m6b-midi-input; spec, "MIDI", MIDI input). Control side only, apart
+// from onInput.
 class MidiDevice {
 public:
-    virtual ~MidiDevice() = default;
+    virtual ~MidiDevice() = default;  // closes it
+    // `onInput` runs on the driver's callback thread for every message, its host time
+    // on the clock the graph driver reads: it must not block. Throws
+    // DeviceError("device_open_failed").
     virtual void open(const std::string& deviceId, std::function<void(const MidiInputEvent&)> onInput) = 0;
+    // Returns once onInput has exited and will not run again.
     virtual void close() = 0;
+    // Set before open(): called once, off the audio thread, when the open device
+    // disappeared and is closed. The handler must not destroy the device.
+    virtual void setOnLost(std::function<void()> handler) = 0;
+};
+
+struct MidiDeviceInfo {
+    std::string id;    // stable while the device stays plugged in
+    std::string name;  // for display
+
+    friend bool operator==(const MidiDeviceInfo&, const MidiDeviceInfo&) = default;
+};
+
+// The MIDI inputs of a system. Control side only.
+class MidiDevices {
+public:
+    virtual ~MidiDevices() = default;
+    virtual std::vector<MidiDeviceInfo> list() = 0;
+    // A closed device for `id`, which list() names; else throws DeviceError("not_found").
+    virtual std::unique_ptr<MidiDevice> create(const std::string& id) = 0;
 };
 
 // Steinberg's limit on events in one block, which SIANN applies to every format.
