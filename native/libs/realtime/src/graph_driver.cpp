@@ -226,6 +226,7 @@ void GraphDriver::start(host::AudioDevice& device, const host::AudioDeviceConfig
     setUpResampling(config);
     srcUnderruns_.store(0, std::memory_order_relaxed);
     srcMonitorUnderruns_.store(0, std::memory_order_relaxed);
+    midiEventsDropped_.store(0, std::memory_order_relaxed);
     renderInput_ = {};
     timing_.reset();
     load_.reset();
@@ -1347,6 +1348,15 @@ void GraphDriver::renderBlock(const host::AudioBufferView& output, int offset, i
     }
 }
 
+// The one block a graph that does not monitor gets after a stop: its MIDI sources end
+// every sounding note. Nothing of it is heard or metered and the playhead stays.
+void GraphDriver::releaseNotes(std::int64_t position, int frames) noexcept {
+    graph::ProcessContext context{position, frames};
+    context.rolling = false;
+    current_->process(context);
+    notesMaySound_ = false;
+}
+
 void GraphDriver::wrapTo(std::int64_t left) noexcept {
     // A locate of the armed generation without a duck: the streams claim the
     // slot the butler prefilled from the left locator. A generation already
@@ -1534,11 +1544,17 @@ void GraphDriver::renderSpan(const host::AudioBufferView& output, int offset, in
         context.rolling = playing;
         context.input = spanInput.channels != nullptr ? &spanInput : nullptr;
         current_->process(context, ramp);
+        notesMaySound_ = playing && (notesMaySound_ || current_->holdsMidi());
+        if (const std::uint64_t dropped = current_->takeDroppedMidi(); dropped != 0) {
+            midiEventsDropped_.fetch_add(dropped, std::memory_order_release);
+        }
         pushMeters(position, frames);
         source = &current_->output();
         if (playing) {
             playhead_.store(position + frames, std::memory_order_release);
         }
+    } else if (current_ != nullptr && notesMaySound_) {
+        releaseNotes(position, frames);
     }
     if (pathDuck_) {
         duckRemaining_ = std::max(duckRemaining_ - frames, 0);

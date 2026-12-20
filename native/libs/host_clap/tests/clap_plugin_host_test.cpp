@@ -25,6 +25,8 @@
 
 #include <clap/clap.h>
 
+#include <catch2/generators/catch_generators.hpp>
+
 #include "clap_library.hpp"
 #include "hosting_checks.hpp"
 #include "siann/host/clap_plugin_host.hpp"
@@ -333,8 +335,8 @@ TEST_CASE("clap host: parameters are listed and normalized", "[clap][plugin]") {
     CHECK(instance->control().getParameter(gain) == Approx(1.0));
 
     // The 21 probes and settings of M4, and "editorSize", "editorSizeHints" and
-    // "editorSizeWorker" (m5-clap-editor-window).
-    CHECK(parameters.size() == 24);
+    // "editorSizeWorker" (m5-clap-editor-window); "heldNotes" (m6b-midi-graph).
+    CHECK(parameters.size() == 25);
     for (const char* name : {"editorSize", "editorSizeHints", "editorSizeWorker"}) {
         CHECK(parameters[static_cast<std::size_t>(parameterIndex(*instance, name))].defaultValue == Approx(0.0));
     }
@@ -1056,4 +1058,34 @@ TEST_CASE("clap host: concurrentProcess reads 1 when one thread processes", "[cl
     runBlocks(*instance);
     // Normalized over 0 to 4 entries.
     CHECK(instance->control().getParameter(concurrent) * 4.0 == Approx(1.0));
+}
+
+// m6b-midi-graph: MIDI input. One check for every format (hosting_checks.hpp), here
+// for a port of the MIDI dialect and one of the CLAP dialect alone.
+TEST_CASE("clap host: an instrument gets each note-on at its offset", "[clap][plugin][midi]") {
+    host::ClapPluginHost host;
+    const char* layout = GENERATE("instrument", "instrumentNotes");
+    INFO(layout);
+    const ScopedEnvironment environment("SIANN_TEST_PLUGIN_LAYOUT", layout);
+    auto instance = loadTestPlugin(host);
+    checkInstrument(*instance);
+    CHECK(instance->control().getParameter(parameterIndex(*instance, "wrongThread")) == 0.0);
+}
+
+TEST_CASE("clap host: a note-off during a restore reaches the instrument after it", "[clap][plugin][midi]") {
+    host::ClapPluginHost host;
+    const ScopedEnvironment environment("SIANN_TEST_PLUGIN_LAYOUT", "instrument");
+    auto instance = loadTestPlugin(host);
+    checkNoteOffSurvivesPause(*instance);
+}
+
+TEST_CASE("clap host: a plugin without a note input gets no MIDI", "[clap][plugin][midi]") {
+    host::ClapPluginHost host;
+    auto instance = loadTestPlugin(host);
+    CHECK_FALSE(instance->capabilities().midiInput);
+    Audio input(2, blockFrames);
+    Audio output(2, blockFrames);
+    const std::array<host::BlockEvent, 1> note{host::midiEvent(0, 0x90, 60, 100)};
+    instance->process(input.view(), output.view(), note);
+    CHECK(heldNotes(*instance) == 0.0);
 }

@@ -232,6 +232,26 @@ test('stop with requests in flight rejects them, closes stdin, and kills after t
   await assert.rejects(client.request('engine.status'), { code: 'engine_stopped' });
 });
 
+// m6b-hour-run: the long recording run's forced kill.
+test('kill ends the engine at once with SIGKILL and resolves when it is gone', async (t) => {
+  const { child, client, timers } = await fixture(t, { engine: { handlers: { 'engine.about': () => undefined } } });
+  await client.start();
+  const inFlight = client.request('engine.about');
+  const rejected = assert.rejects(inFlight, { code: 'engine_exited' });
+  let gone = false;
+  const killed = client.kill().then(() => { gone = true; });
+  assert.deepEqual(child.kills, ['SIGKILL'], 'in the caller\'s turn');
+  assert.equal(child.stdinEnded, false, 'no request to stop first');
+  await new Promise((resolve) => { setImmediate(resolve); });
+  assert.equal(gone, false);
+  child.exit(null, 'SIGKILL');
+  await killed;
+  await rejected;
+  await client.kill();
+  assert.deepEqual(child.kills, ['SIGKILL'], 'a second kill does nothing');
+  assert.ok(timers.timers.every((timer) => timer.ms !== 5000), 'no grace period');
+});
+
 test('stop resolves after SIGKILL and the kill grace even when the child never exits', async (t) => {
   const { client, child, timers } = await fixture(t);
   await client.start();

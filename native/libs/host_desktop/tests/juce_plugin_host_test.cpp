@@ -364,6 +364,23 @@ TEST_CASE("plugin host: the CI-built VST3 passes the whole hosting check", "[juc
     checkBuiltTestPlugin(pumpOf(loop), host, testPlugin(host));
 }
 
+// m6b-midi-graph: the AU half of this is in juce_plugin_host_mac_test.mm (macOS only).
+TEST_CASE("plugin host: a VST3 instrument gets each note-on at its offset", "[juce][plugin][midi]") {
+    host::MainThreadLoop loop;
+    host::JucePluginHost host;
+    const auto descriptors = host.scanPath(SIANN_TEST_INSTRUMENT_VST3);
+    REQUIRE(descriptors.size() == 1);
+    auto instance = host.instantiate(descriptors.front(), sampleRate, blockFrames);
+    checkInstrument(*instance);
+}
+
+TEST_CASE("plugin host: a note-off during a restore reaches the instrument after it", "[juce][plugin][midi]") {
+    host::MainThreadLoop loop;
+    host::JucePluginHost host;
+    auto instance = host.instantiate(host.scanPath(SIANN_TEST_INSTRUMENT_VST3).at(0), sampleRate, blockFrames);
+    checkNoteOffSurvivesPause(*instance);
+}
+
 // The desktop half of ClapPluginHost's acceptance: one process holds both hosts, and
 // their plugins run on the audio thread together.
 TEST_CASE("plugin host: a CLAP and a VST3 instance process side by side", "[juce][clap][plugin]") {

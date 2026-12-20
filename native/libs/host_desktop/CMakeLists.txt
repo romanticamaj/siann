@@ -71,14 +71,17 @@ if(SIANN_BUILD_TESTS)
   set_source_files_properties(tests/juce_device_info_test.cpp PROPERTIES
     COMPILE_DEFINITIONS "$<TARGET_PROPERTY:siann_host_desktop,COMPILE_DEFINITIONS>")
   # The plugin is hosted from its build location, so these tests never skip.
-  add_dependencies(siann_host_desktop_tests siann_test_plugin_VST3 siann_test_plugin_CLAP)
+  add_dependencies(siann_host_desktop_tests siann_test_plugin_VST3 siann_test_instrument_VST3
+                   siann_test_plugin_CLAP)
   target_compile_definitions(siann_host_desktop_tests PRIVATE
     SIANN_TEST_PLUGIN_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:siann_test_plugin_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>"
+    SIANN_TEST_INSTRUMENT_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:siann_test_instrument_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>"
     SIANN_TEST_PLUGIN_CLAP="$<GENEX_EVAL:$<TARGET_PROPERTY:siann_test_plugin_CLAP,SIANN_PLUGIN_FILE>>")
   if(APPLE)
-    add_dependencies(siann_host_desktop_tests siann_test_plugin_AU)
+    add_dependencies(siann_host_desktop_tests siann_test_plugin_AU siann_test_instrument_AU)
     target_compile_definitions(siann_host_desktop_tests PRIVATE
-      SIANN_TEST_PLUGIN_AU="$<GENEX_EVAL:$<TARGET_PROPERTY:siann_test_plugin_AU,JUCE_PLUGIN_ARTEFACT_FILE>>")
+      SIANN_TEST_PLUGIN_AU="$<GENEX_EVAL:$<TARGET_PROPERTY:siann_test_plugin_AU,JUCE_PLUGIN_ARTEFACT_FILE>>"
+      SIANN_TEST_INSTRUMENT_AU="$<GENEX_EVAL:$<TARGET_PROPERTY:siann_test_instrument_AU,JUCE_PLUGIN_ARTEFACT_FILE>>")
   endif()
   # A hang fails the test instead of holding the job until the runner gives up.
   catch_discover_tests(siann_host_desktop_tests PROPERTIES TIMEOUT 120)

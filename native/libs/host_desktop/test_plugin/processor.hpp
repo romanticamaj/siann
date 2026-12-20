@@ -46,6 +46,14 @@
 // reads it, gives instances created after it is set 16 stereo output buses (32
 // channels), one more than a host processes.
 //
+// Built with SIANN_TEST_INSTRUMENT (the target siann_test_instrument, m6b-midi-graph)
+// it is an instrument, as the CLAP's "instrument" layout: it takes MIDI, has no
+// latency with "latency" off, adds 1 to its input at the sample of each note-on,
+// before the delay and "gain", and has one more parameter, "heldNotes" (0 to 2048):
+// the keys that are down, so a test sees a note left hanging. In an AU a timer on the
+// main thread sets it: a JUCE host learns an AU's values from its notifications only,
+// and the notification allocates.
+//
 // State blob: magic "SIANNTP1", version u32, gain f32, latency u8, tail u8, little
 // endian.
 
@@ -63,9 +71,17 @@ namespace siann::test_plugin {
 
 class Processor final : public juce::AudioProcessor,
                         private juce::AudioProcessorParameter::Listener,
-                        private juce::AsyncUpdater {
+                        private juce::AsyncUpdater,
+                        private juce::Timer {
 public:
+#if SIANN_TEST_INSTRUMENT
+    static constexpr bool instrument = true;
+    static constexpr int shortLatency = 0;
+#else
+    static constexpr bool instrument = false;
     static constexpr int shortLatency = 64;
+#endif
+    static constexpr int noteKeys = 16 * 128;
     static constexpr int longLatency = 512;
     static constexpr float nudgedGain = 0.5f;
     static constexpr auto restartWatch = std::chrono::milliseconds(20);
@@ -75,14 +91,14 @@ public:
     Processor();
     ~Processor() override;
 
-    const juce::String getName() const override { return "SIANN Test Plugin"; }
+    const juce::String getName() const override { return instrument ? "SIANN Test Instrument" : "SIANN Test Plugin"; }
     void prepareToPlay(double sampleRate, int maximumExpectedSamplesPerBlock) override;
     void releaseResources() override;
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override;
     using juce::AudioProcessor::processBlock;
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     double getTailLengthSeconds() const override;
-    bool acceptsMidi() const override { return false; }
+    bool acceptsMidi() const override { return instrument; }
     bool producesMidi() const override { return true; }
 
     juce::AudioProcessorEditor* createEditor() override;
@@ -107,9 +123,11 @@ private:
     void parameterValueChanged(int parameterIndex, float newValue) override;
     void parameterGestureChanged(int, bool) override {}
     void handleAsyncUpdate() override;
+    void timerCallback() override;
     void applyLatency();
     void watchForProcessBlock();
     void watchRestart();
+    void takeNotes(const juce::MidiBuffer& midi, juce::AudioBuffer<float>& buffer);
 
     juce::AudioParameterBool* latency_;
     juce::AudioParameterFloat* gain_;
@@ -124,6 +142,7 @@ private:
     juce::AudioParameterBool* tail_;
     juce::AudioParameterBool* midiFlood_;
     juce::AudioParameterBool* midiSysex_;
+    juce::AudioParameterInt* heldNotes_ = nullptr;  // the instrument build's
     Vst3Restarter restarter_;
     std::thread::id homeThread_ = std::this_thread::get_id();
     std::atomic<bool> nudgePending_{false};
@@ -137,6 +156,9 @@ private:
     int activeDelay_ = shortLatency;
     int writeIndex_ = 0;
     std::array<std::array<float, ringFrames>, 2> ring_{};
+    std::array<bool, noteKeys> held_{};
+    int heldCount_ = 0;
+    std::atomic<int> heldShown_{0};  // heldCount_ for the timer of an AU
 };
 
 }  // namespace siann::test_plugin

@@ -141,6 +141,8 @@ struct EngineStatus {
     std::uint64_t unmeasuredCallbacks = 0;
     std::uint64_t underruns = 0;
     std::uint64_t srcUnderruns = 0;
+    // MIDI events of clips a full block left out (m6b-midi-graph).
+    std::uint64_t midiEventsDropped = 0;
     // m5b-engine-monitoring (Protocol v0 item 33): what a monitored input takes
     // from the device input to the device output, in session frames; empty
     // while no input is open.

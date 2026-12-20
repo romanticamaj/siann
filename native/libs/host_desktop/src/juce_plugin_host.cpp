@@ -14,6 +14,7 @@
 #include "au_parameters.hpp"
 #include "editor_platform.hpp"
 #include "juce_editor_window_impl.hpp"
+#include "siann/host/held_notes.hpp"
 #include "siann/host/state_envelope.hpp"
 
 namespace siann::host {
@@ -85,6 +86,7 @@ public:
         scratch_.assign(static_cast<std::size_t>(channels_) * static_cast<std::size_t>(maxBlockFrames_), 0.0f);
         // Steinberg's limit, so a plugin within it never grows the buffer.
         midi_.ensureSize(static_cast<std::size_t>(kMaxBlockOutputEvents * midiEventBytes));
+        spareMidi_.ensureSize(static_cast<std::size_t>(kMaxBlockOutputEvents * midiEventBytes));
 
         // JUCE hands parameters over per block: a lane's values are applied before
         // the block (m6a-precision), so the format is block-accurate.
@@ -135,19 +137,19 @@ public:
                 std::memcpy(channel, source, bytes);
             }
         }
-        midi_.clear();  // the plugin gets no MIDI input until MIDI tracks (M6b)
         juce::AudioBuffer<float> buffer(pointers_.data(), channels_, frames);
         // setState's half of this is in ProcessingPause. Skipped, the block passes
         // its input through and keeps its parameter values for the next one.
         processing_.store(true);
         if (paused_.load() == 0) {
             applyParameterEvents();
+            fillMidi(events, frames);
             // SIANN takes no lock here; JUCE's wrapper does inside processBlock
             // (processMutex, the MIDI lists' lock, a parameter's listenerLock around
             // the sink): the audited exception under "Realtime rules and
             // enforcement" (ADR-0018).
             plugin_->processBlock(buffer, midi_);
-            // The plugin's MIDI output, dropped until MIDI tracks exist (M6b). JUCE's
+            // The plugin's MIDI output, counted and dropped. JUCE's
             // VST3 wrapper passes at most kMaxBlockOutputEvents on, so a block that
             // reached it is where events were lost.
             if (midi_.getNumEvents() >= kMaxBlockOutputEvents) {
@@ -164,6 +166,14 @@ public:
             if (sysex > 0) {
                 midiOutputSysex_.fetch_add(sysex, std::memory_order_relaxed);
             }
+            // JUCE's AU wrapper swaps midi_ with a buffer of its own that has no room
+            // yet, so after the first block a second one with room takes its place.
+            if (!spareMidiUsed_) {
+                spareMidiUsed_ = true;
+                midi_.swapWith(spareMidi_);
+            }
+        } else {
+            oweNoteOffs(owedNoteOffs_, events);
         }
         processing_.store(false);
         for (int c = outputChannels_; c < output.channelCount; ++c) {
@@ -183,6 +193,34 @@ public:
     void reportChange(const ChangeDetails& details) { plugin_->updateHostDisplay(details); }
 
 private:
+    // The block's MIDI into midi_ (m6b-midi-graph), after the note-offs the plugin
+    // missed while it was held out of processing; at most kMaxBlockOutputEvents in all,
+    // which midi_ has room for.
+    void fillMidi(EventList events, int frames) noexcept {
+        midi_.clear();
+        if (!capabilities_.midiInput) {
+            return;
+        }
+        const auto isMidi = [](const BlockEvent& event) { return event.kind == BlockEventKind::midi; };
+        auto room = static_cast<std::ptrdiff_t>(kMaxBlockOutputEvents);
+        const auto add = [this, frames, &room](const BlockEvent& event) {
+            const std::uint8_t message[3] = {midiStatus(event), midiData1(event), midiData2(event)};
+            // Program change and channel pressure are two bytes long.
+            const bool two = (message[0] & 0xE0) == 0xC0;
+            midi_.addEvent(message, two ? 2 : 3, std::clamp(event.sampleOffset, 0, frames - 1));
+            --room;
+        };
+        if (owedNoteOffs_.any()) {
+            const std::ptrdiff_t own = std::count_if(events.begin(), events.end(), isMidi);
+            owedNoteOffs_.releaseAll(0, static_cast<std::uint32_t>(std::max<std::ptrdiff_t>(0, room - own)), add);
+        }
+        for (const BlockEvent& event : events) {
+            if (isMidi(event) && room > 0) {
+                add(event);
+            }
+        }
+    }
+
     // m6a-precision (architecture spec, "Precision contract", M6a amendments 3):
     // a block's parameterValue events (a lane's) are applied before processBlock,
     // the last per parameter winning, offsets ignored: block-accurate. The audio
@@ -446,6 +484,9 @@ private:
     std::vector<float*> pointers_;
     std::vector<float> scratch_;
     juce::MidiBuffer midi_;
+    juce::MidiBuffer spareMidi_;
+    bool spareMidiUsed_ = false;
+    HeldNotes owedNoteOffs_;
     std::vector<std::unique_ptr<EventSink>> sinks_;
     std::atomic<const EventSink*> sink_{nullptr};
     std::atomic<int> tailFrames_{0};
