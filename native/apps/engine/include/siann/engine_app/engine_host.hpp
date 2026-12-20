@@ -122,9 +122,12 @@ struct PluginHostSet;
 // track (beginTake, recordOffset = the driver's recordOffsetFrames: the running
 // device's terms plus the live graph's latency, read as the take begins),
 // starts their recorders and the transport, and suspends the cycle wrap.
-// record(false), stop(), a lost device, an overflow and a write failure end
-// every take at once and commit them as one revision (commitTakes); a take that
-// captured nothing goes to trash/. tick() polls the recorders' atomics (and,
+// record(false), stop(), a lost device and a write failure end every take at
+// once and commit them as one revision (commitTakes); a take that captured
+// nothing goes to trash/. An overflow ends that take only (m6b-overflow-continue):
+// tick() begins a new one on the same track and slot, at most
+// kMaxContinuationTakes times per track and recording; then the track captures
+// nothing more, and the recording ends once no track does. tick() polls the recorders' atomics (and,
 // with the recorder's writerThread off, drains them: tests). shutdown() stops
 // the recorders and leaves the takes pending.
 //
@@ -279,6 +282,20 @@ private:
     void startRecording();
     void pollRecording();
     void finishRecording(std::optional<realtime::EndedBy> forced);
+    // A take that overflowed is followed by at most this many on its track.
+    static constexpr int kMaxContinuationTakes = 8;
+    struct Take {
+        std::size_t slot = 0;
+        std::int64_t recordOffset = 0;
+        model::TrackInput input;  // the track's input when the take began
+        protocol::RecordTakeState state;
+        std::int64_t until = 0;   // its capture window's end, the recording's
+        int continuation = 0;     // how many takes of this recording came before it on the track
+        bool ended = false;       // its recorder has stopped and `state` is final
+    };
+    Take beginTrackTake(const std::string& trackId, std::size_t slot, const model::TrackInput& input,
+                        std::int64_t offset, realtime::CaptureWindow window, int continuation);
+    void endTake(Take& take, std::optional<realtime::EndedBy> forced);
     // Stops the engine and commits the write passes that were running into the
     // session they were written in. No event: a refused commit is a log line.
     void finishPasses();
@@ -339,14 +356,8 @@ private:
     std::map<std::string, std::size_t> armed_;
     // The head the armed set was last checked against.
     std::string armHead_;
-    struct Take {
-        std::size_t slot = 0;
-        std::int64_t recordOffset = 0;
-        model::TrackInput input;  // the track's input when the take began
-        protocol::RecordTakeState state;
-    };
     bool recording_ = false;
-    std::vector<Take> takes_;  // the current recording's
+    std::vector<Take> takes_;  // the current recording's, ended ones included, as they began
     std::vector<protocol::RecordTakeState> lastTakes_;  // the last one's, once it ended
     std::string actor_;
     std::function<std::string()> timestamp_;
