@@ -46,7 +46,9 @@ function safeFileName(name, fallback) {
 
 function readWavInfo(file) {
   const buffer = fs.readFileSync(file);
-  if (buffer.length < 44 || buffer.toString('ascii', 0, 4) !== 'RIFF' || buffer.toString('ascii', 8, 12) !== 'WAVE') {
+  // RF64 is RIFF with its 64-bit sizes in a ds64 chunk (EBU Tech 3306): a recorded take above 4 GiB.
+  const rf64 = buffer.length >= 44 && buffer.toString('ascii', 0, 4) === 'RF64';
+  if (buffer.length < 44 || (!rf64 && buffer.toString('ascii', 0, 4) !== 'RIFF') || buffer.toString('ascii', 8, 12) !== 'WAVE') {
     throw new Error(`only WAV media is supported by DAWproject export v0: ${file}`);
   }
 
@@ -55,16 +57,20 @@ function readWavInfo(file) {
   let channels = null;
   let bitsPerSample = null;
   let dataBytes = null;
+  let ds64DataBytes = null;
   while (offset + 8 <= buffer.length) {
     const chunkId = buffer.toString('ascii', offset, offset + 4);
     const chunkSize = buffer.readUInt32LE(offset + 4);
     const chunkStart = offset + 8;
-    if (chunkId === 'fmt ') {
+    if (rf64 && chunkId === 'ds64') {
+      ds64DataBytes = Number(buffer.readBigUInt64LE(chunkStart + 8));
+    } else if (chunkId === 'fmt ') {
       channels = buffer.readUInt16LE(chunkStart + 2);
       sampleRate = buffer.readUInt32LE(chunkStart + 4);
       bitsPerSample = buffer.readUInt16LE(chunkStart + 14);
     } else if (chunkId === 'data') {
-      dataBytes = chunkSize;
+      dataBytes = rf64 && chunkSize === 0xffffffff ? ds64DataBytes : chunkSize;
+      break;
     }
     offset = chunkStart + chunkSize + (chunkSize % 2);
   }
