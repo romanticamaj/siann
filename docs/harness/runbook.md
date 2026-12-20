@@ -235,13 +235,13 @@ Gate `long-run`, exit `m6b-exit-hour`: one hour of 16 tracks on the maintainer's
    node -e "const {EngineClient,resolveEngineExe}=require('./src/runtime/client');(async()=>{const c=new EngineClient({exe:resolveEngineExe(),args:['--device','fake']});await c.start();for(const d of (await c.request('engine.devices')).devices)console.log(d.id);await c.stop()})()"
    ```
 
-3. **Run the two M2 device benches first**, in the same sitting (architecture spec, "M2 exit check (2026-11-04)"), with the monitors muted: the bench plays full-scale sines. Keep the JSON of both.
+3. **Run the two M2 device benches first**, in the same sitting (architecture spec, "M2 exit check (2026-11-04)"), with the monitors muted: the bench plays full-scale sines. Both run on the default device, so they take no `--device`: make the interface the default output in Windows' sound settings, at 48000 Hz. Do not name the ASIO device here: ASIO is opened at the session's rate, so the 44.1 kHz bench would switch the interface and run without the sample rate conversion it is there to test. Keep the JSON of both: `bufferFrames` must be 256, `deviceRate` 48000, `sessionRate` 48000 and then 44100, `xruns` `"0"`. Any other `bufferFrames` or rate means the bench did not run as the spec asks; send the JSON all the same.
 
    ```powershell
    New-Item -ItemType Directory -Force D:\siann-run
    $cli = "native\build\desktop-release\apps\cli\siann-cli.exe"
-   & $cli bench D:\siann-run\bench48.siann --tracks 32 --buffer 256 --seconds 60 --device "ASIO/SSL ASIO Driver 1"
-   & $cli bench D:\siann-run\bench44.siann --tracks 32 --buffer 256 --seconds 60 --rate 44100 --device "ASIO/SSL ASIO Driver 1"
+   & $cli bench D:\siann-run\bench48.siann --tracks 32 --buffer 256 --seconds 60
+   & $cli bench D:\siann-run\bench44.siann --tracks 32 --buffer 256 --seconds 60 --rate 44100
    ```
 
 4. **Try one minute, then the hour.** The minute shows that the device opens and 16 tracks arm; it proves nothing about the criterion.
