@@ -239,7 +239,9 @@ preallocation as it is since m4-plugin-node (`kMaxBlockOutputEvents` events of
 
 Until now SIANN handed every plugin an empty MIDI input, so the audit did not cover
 the input side of the wrappers. m6b-midi-graph plays MIDI clips through instruments,
-so it does. Read in the pinned sources (JUCE 9.0.3):
+so it does. This re-audit is of the input side only; the pin has not moved since
+Amendment 3, whose audit of the rest stands. Read in the pinned sources (JUCE 9.0.3,
+`be29c81`):
 
 - VST3: `MidiEventList::toEventList` adds each note, polyphonic pressure and program
   change to `MidiEventList::events`, an `Array<Vst::Event, CriticalSection>`: one

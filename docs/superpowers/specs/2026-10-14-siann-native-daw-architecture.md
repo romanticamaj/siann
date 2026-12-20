@@ -3595,8 +3595,10 @@ Shared by both targets:
   that port takes the MIDI dialect (or MIDI MPE), else note on and off events of the
   CLAP dialect, the other messages being dropped; a plugin whose port 0 takes neither
   reports no `midiInput`. An event outside the block is delivered at its nearest
-  sample. While an instance is held out of processing (a `setState`) its events are
-  lost with the block: the plugin starts from the restored state.
+  sample. While an instance is held out of processing (a `setState`, a CLAP restart)
+  its events are lost with the block, except the note-offs: the host remembers their
+  keys and sends them at offset 0 of the next block the plugin processes, so a note
+  that ended meanwhile does not hang.
 - Each method states its thread: `process` on the audio thread or the offline render
   thread, never both at once; `instantiate`,
   `setState`, `openEditor` on the main thread; `getState` on the main thread with
