@@ -818,3 +818,20 @@ test('the device details and the device list event are documented and in the fix
     assert.ok(section.includes(`\`${field}\``), `engine.devices documents ${field}`);
   }
 });
+
+// m6b-loop-takes: the feature in every fixture that records, and the fields of the
+// record state and of the take manifest in the docs.
+test('loop recording is documented and in the fixtures', () => {
+  for (const file of [FULL, ...SUBSETS]) {
+    const { features } = JSON.parse(read(file));
+    assert.equal(features.loopRecording, features.recording, `features.loopRecording in ${file}`);
+  }
+  const world = realWorld();
+  const [section] = sectionBodies(world.docs, 'record.arm');
+  for (const field of ['loop', 'pass']) {
+    assert.ok(section.includes(`\`${field}\``), `record.arm documents ${field}`);
+  }
+  assert.match(read('docs/schemas/protocol-engine-v0.md'), /clp_<takeId>_<n>/);
+  assert.match(read('docs/schemas/protocol-core-v0.md'), /`loopRecording`/);
+  assert.match(read(EVENTS_DOC), /"loop": \{"left": "\d+", "right": "\d+"\}/);
+});

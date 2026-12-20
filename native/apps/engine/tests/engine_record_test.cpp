@@ -711,25 +711,6 @@ TEST_CASE("an early end is named and what was captured is still committed", "[en
     }
 }
 
-TEST_CASE("recording with cycle on runs straight through the right locator", "[engine][record][cycle]") {
-    RecordRig rig;
-    rig.openInput();
-    rig.exec(R"({"op":"session.set_locators","left":"2000","right":"6000"})");
-    rig.host->setCycle(true);
-    rig.host->arm("trk_mono", true);
-    rig.host->locate(1'000);
-    rig.settle();
-    rig.host->record(true);
-    rig.settle();
-    rig.pumpUntil(12'000);
-    CHECK(rig.engine().driver().cycleWraps() == 0);
-    const std::string takeId = rig.host->recordState().takes[0].takeId;
-    rig.host->record(false);
-    const model::Clip* clip = rig.fixture.doc().clip("clp_" + takeId);
-    REQUIRE(clip != nullptr);
-    CHECK(clip->length >= 12'000 - 1'000 - kBlock);
-    CHECK_FALSE(rig.engine().driver().captureActive());
-}
 
 TEST_CASE("shutdown during a recording leaves its takes pending", "[engine][record][shutdown]") {
     RecordRig rig;
@@ -2387,4 +2368,338 @@ TEST_CASE("the host's own worker thread prepares the takes of a recording", "[en
     for (const protocol::RecordTakeState& take : takes) {
         CHECK(rig.fixture.doc().clip("clp_" + take.takeId) != nullptr);
     }
+}
+
+// ---- loop recording (m6b-loop-takes) ---------------------------------------------
+//
+// Spec, "Recording", Loop recording. The input is a counter and playback starts at
+// `playFrom` at device frame `started`, so device frame d lands at the unwrapped
+// position playFrom + (d - started) - kOffset: the position playback would have
+// reached without wrapping, less the record offset. Pass 1 is everything before the
+// right locator, pass n the n-1st length of the range after it.
+
+namespace {
+
+struct Range {
+    std::int64_t left;
+    std::int64_t right;
+    std::int64_t length() const { return right - left; }
+};
+
+// Starts a loop recording of the armed tracks from `from` (stopped there first)
+// and returns the device frame playback started at.
+std::int64_t startLoop(RecordRig& rig, Range range, std::int64_t from, const std::vector<std::string>& tracks,
+                       std::int64_t playFrom) {
+    rig.openInput();
+    rig.device->setInputGenerator(&counter);
+    rig.exec(setLocators(range.left, range.right));
+    rig.host->setCycle(true);
+    for (const std::string& track : tracks) {
+        rig.host->arm(track, true);
+    }
+    rig.host->locate(from);
+    rig.settle();
+    rig.pump(1);
+    CHECK(rig.host->record(true).recording);
+    rig.settle();
+    return pumpUntilStarted(rig, playFrom);
+}
+
+void pumpUntilWraps(RecordRig& rig, std::uint64_t wraps, int limit = 4'000) {
+    for (int i = 0; i < limit && rig.engine().driver().cycleWraps() < wraps; ++i) {
+        rig.pump(1);
+    }
+    REQUIRE(rig.engine().driver().cycleWraps() == wraps);
+}
+
+std::vector<model::Clip> clipsOfTake(const RecordRig& rig, const std::string& takeId) {
+    std::vector<model::Clip> clips;
+    for (int n = 1;; ++n) {
+        const model::Clip* clip =
+            rig.fixture.doc().clip("clp_" + takeId + (n == 1 ? std::string() : "_" + std::to_string(n)));
+        if (clip == nullptr) {
+            return clips;
+        }
+        clips.push_back(*clip);
+    }
+}
+
+// The clips of one take against the formula: `start` is the unwrapped position of
+// its first frame. Every frame of the take is the input at its own place.
+void checkLoopTake(const RecordRig& rig, const std::string& takeId, Range range, std::int64_t start,
+                   std::int64_t playFrom, std::int64_t started, std::int64_t heard) {
+    INFO("take " << takeId << " from " << start);
+    const std::vector<model::Clip> clips = clipsOfTake(rig, takeId);
+    REQUIRE_FALSE(clips.empty());
+    const media::AudioBuffer audio = takeAudio(rig, clips[0]);
+    for (std::int64_t i = 0; i < audio.info.frames; ++i) {
+        const std::int64_t deviceFrame = started + start + i + kOffset - playFrom;
+        if (counted(audio.samples[static_cast<std::size_t>(i * audio.info.channels)]) != deviceFrame) {
+            FAIL("take frame " << i << " is not the input at device frame " << deviceFrame);
+        }
+    }
+    const std::int64_t firstPass = start < range.right ? 1 : 2 + (start - range.right) / range.length();
+    const std::int64_t c0 = start - (firstPass - 1) * range.length();  // its place in the range
+    const std::int64_t head = range.right - c0;                        // frames of its first pass
+    const std::int64_t frames = audio.info.frames;
+    const std::int64_t count = frames <= head ? 1 : 1 + (frames - head + range.length() - 1) / range.length();
+    REQUIRE(static_cast<std::int64_t>(clips.size()) == count);
+    for (std::int64_t n = 1; n <= count; ++n) {
+        INFO("clip " << n);
+        const model::Clip& clip = clips[static_cast<std::size_t>(n - 1)];
+        const std::int64_t source = n == 1 ? 0 : head + (n - 2) * range.length();
+        CHECK(clip.mediaId == "med_" + takeId);
+        CHECK(clip.position.value == (n == 1 ? c0 : range.left));
+        CHECK(clip.sourceStart == source);
+        CHECK(clip.length == std::min(n == 1 ? head : range.length(), frames - source));
+        CHECK(clip.lane == firstPass + n - 2);
+        CHECK(clip.muted == (firstPass + n - 1 != heard));
+    }
+}
+
+}  // namespace
+
+TEST_CASE("a loop recording commits a clip per pass on its own lane, every track in one revision",
+          "[engine][record][loop]") {
+    const std::uint64_t violations = rt::allocationViolations();
+    constexpr Range range{2'003, 6'050};
+    constexpr std::int64_t kFrom = 1'000;
+    RecordRig rig;
+    const std::int64_t started = startLoop(rig, range, kFrom, {"trk_mono", "trk_st"}, kFrom);
+    protocol::RecordState during = rig.host->recordState();
+    CHECK(during.loop == std::optional<protocol::RecordLoop>(protocol::RecordLoop{range.left, range.right}));
+    REQUIRE(during.takes.size() == 2);
+    const std::string mono = takesOf(rig, "trk_mono").at(0).takeId;
+    const std::string stereo = takesOf(rig, "trk_st").at(0).takeId;
+    for (std::uint64_t wrap = 1; wrap <= 3; ++wrap) {
+        pumpUntilWraps(rig, wrap);
+        during = rig.host->recordState();
+        CHECK(during.recording);
+        for (const protocol::RecordTakeState& take : during.takes) {
+            CHECK(take.pass == static_cast<std::int64_t>(wrap) + 1);
+            CHECK(take.startFrame == std::optional<std::int64_t>(kFrom - kOffset));
+        }
+    }
+    const session::TakeManifest manifest =
+        session::readTakeManifest(session::takeManifestPath(rig.fixture.session.bundlePath(), mono));
+    CHECK(manifest.loop == std::optional<session::TakeLoop>(session::TakeLoop{range.left, range.right, 1}));
+    CHECK(manifest.startPosition == std::optional<std::int64_t>(kFrom));
+    rig.pump(8);  // into pass 4
+
+    const std::size_t before = rig.revisions();
+    REQUIRE(rig.fixture.doc().clipsOnTrack("trk_mono").empty());
+    rig.host->record(false);
+    CHECK(rig.host->transportState().playing);
+    CHECK(rig.revisions() == before + 1);
+    CHECK_FALSE(rig.host->recordState().loop.has_value());
+    for (const protocol::RecordTakeState& take : rig.host->recordState().takes) {
+        CHECK(take.pass == 4);
+        CHECK(take.endedBy == std::optional<std::string>("stop"));
+    }
+    CHECK(clipsOfTake(rig, mono).size() == 4);
+    checkLoopTake(rig, mono, range, kFrom - kOffset, kFrom, started, 3);
+    checkLoopTake(rig, stereo, range, kFrom - kOffset, kFrom, started, 3);
+    CHECK(rig.engine().underruns() == 0);
+    CHECK(rt::allocationViolations() == violations);
+
+    // Cycle is still on, so playback goes on over the range.
+    pumpUntilWraps(rig, 4);
+    // One undo removes all of it.
+    rig.fixture.session.undo("test", "t");
+    CHECK(rig.fixture.doc().clipsOnTrack("trk_mono").empty());
+    CHECK(rig.fixture.doc().clipsOnTrack("trk_st").empty());
+    CHECK(rig.fixture.doc().media("med_" + mono) == nullptr);
+    CHECK(rig.fixture.doc().media("med_" + stereo) == nullptr);
+}
+
+TEST_CASE("punched in, every complete pass of a loop recording is exactly the range", "[engine][record][loop][punch]") {
+    // The second range is shorter than the record offset, the third than a block.
+    const Range range = GENERATE(Range{4'003, 8'050}, Range{4'003, 4'303}, Range{4'003, 4'103});
+    INFO("range of " << range.length());
+    constexpr std::int64_t kFrom = 2'000;
+    RecordRig rig;
+    rig.host->setPunch(true, false);
+    const std::int64_t started = startLoop(rig, range, kFrom, {"trk_mono"}, kFrom);
+    const std::string takeId = rig.host->recordState().takes[0].takeId;
+    rig.pump(static_cast<int>((range.left + 2 * range.length() + 1'000) / kBlock) + 4);
+    rig.host->record(false);
+    const std::vector<model::Clip> clips = clipsOfTake(rig, takeId);
+    REQUIRE(clips.size() >= 3);
+    for (std::size_t i = 0; i + 1 < clips.size(); ++i) {
+        CHECK(clips[i].position.value == range.left);
+        CHECK(clips[i].length == range.length());
+    }
+    const bool lastComplete = clips.back().length == range.length();
+    checkLoopTake(rig, takeId, range, range.left, kFrom, started,
+                  static_cast<std::int64_t>(clips.size()) - (lastComplete ? 0 : 1));
+}
+
+TEST_CASE("pre-roll and the count-in of a loop recording run once", "[engine][record][loop][preroll][countin]") {
+    constexpr Range range{100'000, 104'100};
+    constexpr std::int64_t kPlayFrom = range.left - kBar;
+    RecordRig rig;
+    rig.host->setPunch(true, false);
+    rig.host->setPreroll(true, 1);
+    rig.host->setCountIn(true, 1);
+    const std::int64_t started = startLoop(rig, range, 50'000, {"trk_mono"}, kPlayFrom);
+    CHECK(started == kBlock + kBar);  // one bar of count-in after the block pumped before
+    const std::string takeId = rig.host->recordState().takes[0].takeId;
+    CHECK_FALSE(rig.host->recordState().takes[0].startFrame.has_value());
+    pumpUntilWraps(rig, 3);
+    rig.pump(4);
+    // Nothing but the range since it was reached: no bar before a later pass.
+    const std::int64_t played = rig.frames - started;
+    CHECK(rig.engine().driver().playhead() == kPlayFrom + played - 3 * range.length());
+    CHECK_FALSE(rig.engine().driver().countingIn());
+    rig.host->record(false);
+    checkLoopTake(rig, takeId, range, range.left, kPlayFrom, started, 3);
+}
+
+TEST_CASE("an impulse in the range comes back in every complete pass where it was played",
+          "[engine][record][loop][latency]") {
+    const bool punchIn = GENERATE(false, true);
+    INFO("punch in " << punchIn);
+    constexpr Range range{8'003, 12'105};  // around kImpulseAt
+    RecordRig rig;
+    rig.openInput();  // loopback: what is played comes back
+    rig.exec(setLocators(range.left, range.right));
+    rig.host->setCycle(true);
+    rig.host->setPunch(punchIn, false);
+    rig.host->arm("trk_mono", true);
+    rig.host->locate(6'000);
+    rig.settle();
+    rig.host->record(true);
+    rig.settle();
+    const std::string takeId = rig.host->recordState().takes[0].takeId;
+    pumpUntilWraps(rig, 4);
+    rig.pump(3);
+    rig.host->record(false);
+    const std::vector<model::Clip> clips = clipsOfTake(rig, takeId);
+    REQUIRE(clips.size() == 5);
+    const media::AudioBuffer audio = takeAudio(rig, clips[0]);
+    for (std::size_t i = 0; i < 4; ++i) {
+        INFO("pass " << i + 1);
+        const auto first = audio.samples.begin() + static_cast<std::ptrdiff_t>(clips[i].sourceStart);
+        const auto loudest = std::max_element(first, first + static_cast<std::ptrdiff_t>(clips[i].length),
+                                              [](float a, float b) { return std::abs(a) < std::abs(b); });
+        CHECK(std::abs(*loudest) > 0.1f);
+        CHECK(std::llabs(clips[i].position.value + (loudest - first) - kImpulseAt) <= 1);
+    }
+}
+
+TEST_CASE("a change of cycle or of the locators during a loop recording applies when it ends",
+          "[engine][record][loop][cycle]") {
+    constexpr Range range{2'003, 6'050};
+    constexpr std::int64_t kFrom = 2'500;
+    RecordRig rig;
+    const std::int64_t started = startLoop(rig, range, kFrom, {"trk_mono"}, kFrom);
+    const std::string takeId = rig.host->recordState().takes[0].takeId;
+    pumpUntilWraps(rig, 1);
+    rig.host->setCycle(false);
+    pumpUntilWraps(rig, 2);
+    rig.exec(setLocators(3'000, 5'000));
+    CHECK(rig.host->recordState().loop ==
+          std::optional<protocol::RecordLoop>(protocol::RecordLoop{range.left, range.right}));
+    pumpUntilWraps(rig, 3);
+    rig.host->setCycle(true);
+    pumpUntilWraps(rig, 4);
+    rig.pump(2);
+    rig.host->record(false);
+    checkLoopTake(rig, takeId, range, kFrom - kOffset, kFrom, started, 4);
+    // From here the document's locators rule, with cycle on.
+    pumpUntilWraps(rig, 5);
+    CHECK(rig.engine().driver().playhead() >= 3'000);
+    CHECK(rig.engine().driver().playhead() < 3'000 + kBlock);
+    CHECK(rig.engine().underruns() == 0);
+}
+
+TEST_CASE("a recording from the right locator on, or without locators, is no loop", "[engine][record][loop][cycle]") {
+    const bool locators = GENERATE(true, false);
+    RecordRig rig;
+    rig.openInput();
+    if (locators) {
+        rig.exec(setLocators(2'000, 6'000));
+    }
+    rig.host->setCycle(true);
+    rig.host->arm("trk_mono", true);
+    rig.host->locate(6'000);
+    rig.settle();
+    rig.host->record(true);
+    rig.settle();
+    CHECK_FALSE(rig.host->recordState().loop.has_value());
+    rig.pumpUntil(12'000);
+    CHECK(rig.engine().driver().cycleWraps() == 0);
+    const std::string takeId = rig.host->recordState().takes[0].takeId;
+    CHECK(rig.host->recordState().takes[0].pass == 1);
+    CHECK_FALSE(session::readTakeManifest(session::takeManifestPath(rig.fixture.session.bundlePath(), takeId))
+                    .loop.has_value());
+    rig.host->record(false);
+    const std::vector<model::Clip> clips = clipsOfTake(rig, takeId);
+    REQUIRE(clips.size() == 1);
+    CHECK(clips[0].position.value == 6'000 - kOffset);
+    CHECK(clips[0].length >= 6'000 - kBlock);
+    CHECK(clips[0].lane == 0);
+    CHECK_FALSE(clips[0].muted);
+    CHECK_FALSE(rig.engine().driver().captureActive());
+}
+
+// m6b-overflow-continue in a loop: the new take starts somewhere around the wrap;
+// its pass is the one its first frame lands in, and its lanes go on from there.
+TEST_CASE("a continuation take in a loop recording carries its pass and is cut by its own start",
+          "[engine][record][loop][overflow]") {
+    const int blocks = GENERATE(0, 1, 2, 3, 4, 5);  // pumped after the last tick before the wrap's
+    INFO("overflow " << blocks << " blocks from the right locator");
+    constexpr Range range{2'003, 6'050};
+    constexpr std::int64_t kFrom = 1'000;
+    RecordRig rig(&oneBlockRing);
+    const std::int64_t started = startLoop(rig, range, kFrom, {"trk_mono"}, kFrom);
+    const std::string first = rig.host->recordState().takes[0].takeId;
+    pumpUntilWraps(rig, 1);
+    while (rig.engine().driver().playhead() + (blocks + 1) * kBlock < range.right) {
+        rig.pump(1);
+    }
+    overflowMono(rig, false);
+    rig.service();
+    std::vector<protocol::RecordTakeState> takes = rig.host->recordState().takes;
+    REQUIRE(takes.size() == 2);
+    const std::string second = takes[1].takeId;
+    // The unwrapped position the next block's first frame lands at.
+    const std::int64_t start = kFrom + rig.frames - started - kOffset;
+    const std::int64_t pass = 2 + (start - range.right) / range.length();
+    const std::int64_t place = start - (pass - 1) * range.length();
+    REQUIRE((pass == 2 || pass == 3));
+    rig.pump(1);
+    const session::TakeManifest manifest =
+        session::readTakeManifest(session::takeManifestPath(rig.fixture.session.bundlePath(), second));
+    CHECK(manifest.loop == std::optional<session::TakeLoop>(session::TakeLoop{range.left, range.right, pass}));
+    CHECK(manifest.startPosition == std::optional<std::int64_t>(place + kOffset));
+    CHECK(rig.host->recordState().takes.at(1).startFrame == std::optional<std::int64_t>(place));
+    pumpUntilWraps(rig, 4);
+    rig.pump(3);
+
+    const std::size_t before = rig.revisions();
+    rig.host->record(false);
+    CHECK(rig.revisions() == before + 1);
+    checkLoopTake(rig, first, range, kFrom - kOffset, kFrom, started, 4);
+    checkLoopTake(rig, second, range, start, kFrom, started, 4);
+    CHECK(timeReferenceOf(rig, clipsOfTake(rig, second).at(0)) == place);
+}
+
+TEST_CASE("a loop recording a shutdown interrupts is recovered as its passes", "[engine][record][loop][recover]") {
+    constexpr Range range{2'003, 6'050};
+    constexpr std::int64_t kFrom = 1'000;
+    RecordRig rig;
+    const std::int64_t started = startLoop(rig, range, kFrom, {"trk_mono"}, kFrom);
+    const std::string takeId = rig.host->recordState().takes[0].takeId;
+    pumpUntilWraps(rig, 2);
+    rig.pump(4);
+    const std::size_t before = rig.revisions();
+    rig.host->shutdown();
+    CHECK(rig.revisions() == before);
+    REQUIRE(rig.host->pendingTakes().size() == 1);
+    const Recovered recovered = rig.recover(takeId, true);
+    REQUIRE(recovered.revision != nullptr);
+    CHECK(rig.revisions() == before + 1);
+    checkLoopTake(rig, takeId, range, kFrom - kOffset, kFrom, started, 2);
+    CHECK(rig.recover(takeId, true).revision == recovered.revision);
 }
