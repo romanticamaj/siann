@@ -403,10 +403,11 @@ TEST_CASE("The command catalog is listed", "[command]") {
                        "bus.set_pan", "bus.set_solo",
                        "clip.move", "clip.place", "clip.remove", "clip.set_fade", "clip.set_gain", "clip.set_lane", "clip.set_mute",
                        "clip.trim", "marker.add", "marker.move", "marker.remove", "marker.rename", "master.set_gain", "media.add",
-                       "media.remove", "media.rename", "plugin.insert", "plugin.remove", "plugin.set_bypass",
+                       "media.remove", "media.rename", "midi_clip.move", "midi_clip.place", "midi_clip.remove",
+                       "midi_clip.set_events", "midi_clip.set_mute", "plugin.insert", "plugin.remove", "plugin.set_bypass",
                        "send.add", "send.remove", "send.set_enabled", "send.set_level", "send.set_pre", "session.rename",
                        "session.set_locators", "session.set_tempo", "track.add", "track.remove",
-                       "track.rename", "track.set_gain", "track.set_input", "track.set_monitor", "track.set_mute",
+                       "track.rename", "track.set_gain", "track.set_input", "track.set_midi_input", "track.set_monitor", "track.set_mute",
                        "track.set_notes", "track.set_output", "track.set_pan", "track.set_solo"});
 }
 
@@ -918,7 +919,7 @@ TEST_CASE("commandCascades lists what a command may remove or change besides its
         {"bus.remove", {"automation_lane", "bus", "plugin_slot", "root", "send", "track"}},
         {"plugin.remove", {"automation_lane"}},  // the lanes on its slot (m6a-precision)
         {"send.remove", {"automation_lane"}},
-        {"track.remove", {"automation_lane", "clip", "plugin_slot", "root", "send"}},
+        {"track.remove", {"automation_lane", "clip", "midi_clip", "plugin_slot", "root", "send"}},
     };
     CHECK(cascades == expected);
 }

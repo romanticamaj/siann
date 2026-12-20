@@ -1000,3 +1000,21 @@ TEST_CASE("Lanes change no sample of the offline render and overlapping clips st
     setLanes(2, 0);
     CHECK(renderOffline(f.doc(), f.library()).samples == sum);
 }
+
+// m6b-midi-model: nothing plays a MIDI clip yet (m6b-midi-graph does): an
+// instrument track with clips renders silence and does not move the end.
+TEST_CASE("An instrument track with MIDI clips renders silence and leaves the end alone", "[engine][midi]") {
+    Fixture f;
+    f.exec(kPlaceA);
+    const AudioBuffer before = renderOffline(f.doc(), f.library());
+    f.exec(R"({"op":"track.add","trackId":"trk_i","name":"I","channels":2,"kind":"instrument"})");
+    f.exec(R"({"op":"midi_clip.place","clipId":"mcl_1","trackId":"trk_i","position":{"domain":"music","value":"960"},
+               "length":"96000","events":[["0",144,60,127],["96000",128,60,0]]})");
+    CHECK(documentEnd(f.doc()) == 1'100);
+    CHECK(renderOffline(f.doc(), f.library()).samples == before.samples);
+    f.exec(R"({"op":"clip.remove","clipId":"clp_a"})");
+    CHECK(documentEnd(f.doc()) == 0);
+    const AudioBuffer alone = renderOffline(f.doc(), f.library(), RenderOptions{0, 4'800, 512});
+    CHECK(alone.samples.size() == 9'600);
+    CHECK(nonZero(alone) == 0);
+}

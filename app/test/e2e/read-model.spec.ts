@@ -151,6 +151,31 @@ test('a commit by another client reaches the renderer as a delta, without a relo
   expect(await page.evaluate(() => (window as unknown as { __noReload?: boolean }).__noReload)).toBe(true);
 });
 
+// m6b-midi-model: the app has no MIDI UI yet; a session with an instrument track
+// and a MIDI clip opens, lists the track and draws no clip for it.
+test('a session with an instrument track and a MIDI clip opens, shows the track and draws no clip', async () => {
+  await synced();
+  await execute({ op: 'track.add', trackId: 'trk_keys', name: 'Keys', channels: 2, kind: 'instrument' });
+  await execute({ op: 'track.set_midi_input', trackId: 'trk_keys', input: { port: 0, channel: 0 } });
+  const placed = await execute({
+    op: 'midi_clip.place', clipId: 'mcl_e2e', trackId: 'trk_keys', position: { domain: 'music', value: '0' }, length: '3840',
+    events: [['0', 144, 60, 100], ['3840', 128, 60, 0]],
+  });
+  const shown = async () => {
+    await expect(page.getByTestId('revision')).toHaveText(placed);
+    await expect(page.getByTestId('about-track-count')).toHaveText('1');
+    await expect(page.getByTestId('track-header-trk_keys')).toBeVisible();
+    await expect(page.getByTestId('mixer-strip-trk_keys')).toBeVisible();
+    await expect(page.getByTestId('toast')).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as { __siannTimeline?: { clips(): unknown[] } }).__siannTimeline?.clips().length)).toBe(0);
+  };
+  await shown();
+  // The same from a full sync (the reload) as from the deltas.
+  await page.reload();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  await shown();
+});
+
 test('a restarted engine is recovered through session.sync against the durable journal', async () => {
   await synced();
   const added = await execute(ADD_TRACK);

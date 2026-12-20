@@ -1170,6 +1170,33 @@ TEST_CASE("execute runs automation.add_lane; list_commands names the automation 
     }
 }
 
+// m6b-midi-model: instrument tracks and MIDI clips need no tool of their own;
+// execute (trusted) runs the commands and list_commands names them.
+TEST_CASE("execute carries the MIDI commands; list_commands names them", "[protocol][mcp][midi]") {
+    Fixture f(trusted());
+    Mcp mcp(f);
+    mcp.initialize();
+    const Value add = json::parse(
+        R"({"op":"track.add","trackId":"trk_i","name":"Keys","channels":2,"kind":"instrument"})");
+    const Value place = json::parse(
+        R"({"op":"midi_clip.place","clipId":"mcl_1","trackId":"trk_i","position":{"domain":"music","value":"0"},)"
+        R"("length":"960","events":[["0",144,60,100],["960",128,60,0]]})");
+    const Value executed = mcp.ok("execute", Value(Object{{"commands", Value(Array{add, place})}}));
+    CHECK(at(at(executed, "revision"), "diff").asArray().size() == 3);
+    REQUIRE(f.head().document.midiClip("mcl_1") != nullptr);
+    CHECK(f.head().document.midiClip("mcl_1")->events.size() == 2);
+
+    std::vector<std::string> names;
+    const Value commands = mcp.tool("list_commands");  // kept: the loop reads into it
+    for (const Value& name : at(at(commands, "structuredContent"), "commands").asArray()) {
+        names.push_back(name.asString());
+    }
+    for (const char* name : {"midi_clip.move", "midi_clip.place", "midi_clip.remove", "midi_clip.set_events",
+                             "midi_clip.set_mute", "track.set_midi_input"}) {
+        CHECK(std::find(names.begin(), names.end(), name) != names.end());
+    }
+}
+
 // m5b-engine-plan-metadata (spec, "Plans", decisions of 2026-11-15; Protocol v0
 // items 15 and 29; docs/schemas/protocol-mcp-v0.md): submit_plan's title and
 // intent, the actor from initialize's clientInfo.name, and DELETE /v0/mcp.
@@ -1382,8 +1409,8 @@ TEST_CASE("list_commands passes the cascades through", "[protocol][mcp][buses]")
           canonical(Value(Array{Value("automation_lane"), Value("bus"), Value("plugin_slot"), Value("root"),
                                 Value("send"), Value("track")})));
     CHECK(canonical(at(cascades, "track.remove")) ==
-          canonical(Value(Array{Value("automation_lane"), Value("clip"), Value("plugin_slot"), Value("root"),
-                                Value("send")})));
+          canonical(Value(Array{Value("automation_lane"), Value("clip"), Value("midi_clip"), Value("plugin_slot"),
+                                Value("root"), Value("send")})));
     // m6a-lanes: send.remove takes the lanes on the send.
     CHECK(canonical(at(cascades, "send.remove")) == canonical(Value(Array{Value("automation_lane")})));
     // m6a-precision: plugin.remove takes the lanes on the slot.

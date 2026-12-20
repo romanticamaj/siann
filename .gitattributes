@@ -3,3 +3,5 @@
 *.peaks binary
 # Fuzz seeds are bytes: the same on every OS, never line-ending converted.
 native/fuzz/corpus/** binary
+# Take fixtures (scripts/create-wav-take-fixtures.js): headers and small synthetic takes.
+fixtures/wav/** binary

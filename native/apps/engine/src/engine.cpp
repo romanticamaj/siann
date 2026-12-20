@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -22,10 +23,12 @@
 #include "siann/hash/json.hpp"
 #include "siann/host/fake_audio_device.hpp"
 #include "siann/host/fake_callback_clock.hpp"
+#include "siann/media/wav_stream_writer.hpp"
 #include "siann/model/document.hpp"
 #include "siann/protocol/about.hpp"
 #include "siann/protocol/ix_transport.hpp"
 #include "siann/protocol/protocol_server.hpp"
+#include "siann/realtime/recorder.hpp"
 #include "siann/session/journal.hpp"
 #include "siann/session/session.hpp"
 
@@ -63,6 +66,30 @@ struct Options {
     fs::path pluginRegistry;
     // Test-only: serve with no stop flag (spec, "Process model"; m5-shell-hardening).
     bool testWedge = false;
+    // Test-only (m6b-overflow-continue; spec, "Recording"): each capture ring's
+    // frames, and how long the writer of the first take sleeps, once.
+    std::optional<std::int64_t> recordRingFrames;
+    std::optional<std::int64_t> testWriterStallMillis;
+};
+
+// The take writer of --test-writer-stall-millis: the first write sleeps, as a disk
+// that does not answer for that long.
+class StallingWriter final : public realtime::TakeWriter {
+public:
+    StallingWriter(const fs::path& file, int channels, std::int64_t sampleRate, std::chrono::milliseconds stall)
+        : writer_(file, channels, sampleRate), stall_(stall) {}
+    void append(const host::AudioBufferView& source, int frames) override {
+        std::this_thread::sleep_for(std::exchange(stall_, std::chrono::milliseconds(0)));
+        writer_.append(source, frames);
+    }
+    std::int64_t checkpoint() override { return writer_.writeHeader(); }
+    void flush() override { writer_.sync(); }
+    void close() override { writer_.close(); }
+    std::int64_t frames() const noexcept override { return writer_.frames(); }
+
+private:
+    media::WavStreamWriter writer_;
+    std::chrono::milliseconds stall_;
 };
 
 std::string environmentValue(const char* name) {
@@ -93,6 +120,16 @@ std::int64_t parseCallbackNanos(const std::string& text) {
     if (error != std::errc() || next != end || parsed <= 0 || parsed > host::kMaxFakeCallbackNanos) {
         throw LaunchError("usage", "--fake-callback-nanos must be an integer from 1 to " +
                                        std::to_string(host::kMaxFakeCallbackNanos));
+    }
+    return parsed;
+}
+
+std::int64_t parseBounded(const std::string& option, const std::string& text, std::int64_t most) {
+    std::int64_t parsed = 0;
+    const char* end = text.data() + text.size();
+    const auto [next, error] = std::from_chars(text.data(), end, parsed);
+    if (error != std::errc() || next != end || parsed < 1 || parsed > most) {
+        throw LaunchError("usage", option + " must be an integer from 1 to " + std::to_string(most));
     }
     return parsed;
 }
@@ -186,13 +223,18 @@ Options parseOptions(const std::vector<std::string>& args) {
             options.pluginRegistry = pathFromUtf8(value());
         } else if (arg == "--test-wedge") {
             options.testWedge = true;
+        } else if (arg == "--record-ring-frames") {
+            options.recordRingFrames = parseBounded("--record-ring-frames", value(), std::int64_t{1} << 20);
+        } else if (arg == "--test-writer-stall-millis") {
+            options.testWriterStallMillis = parseBounded("--test-writer-stall-millis", value(), 60'000);
         } else {
             throw LaunchError("usage", "unknown option " + arg +
                                            "; usage: siann-engine --session <bundle> [--host 127.0.0.1] [--port 0] "
                                            "[--mcp-trusted] [--owner-window <handle>] "
                                            "[--device <id>] [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>] "
                                            "[--fake-callback-nanos N] [--fake-open-failures N] "
-                                           "[--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]");
+                                           "[--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge] "
+                                           "[--record-ring-frames N] [--test-writer-stall-millis M]");
         }
     }
     if (!haveSession || options.session.empty()) {
@@ -217,9 +259,14 @@ Options parseOptions(const std::vector<std::string>& args) {
             dir.assign(text.begin(), text.end());
         }
     }
-    // Only a shell under test (which passes SIANN_SHELL_TEST=1 on) may wedge an engine.
-    if (options.testWedge && environmentValue("SIANN_SHELL_TEST") != "1") {
-        throw LaunchError("usage", "--test-wedge needs SIANN_SHELL_TEST=1 in the environment");
+    // Only a shell under test (which passes SIANN_SHELL_TEST=1 on) may wedge an
+    // engine or make its recordings overflow.
+    const char* testOnly = options.testWedge              ? "--test-wedge"
+                           : options.recordRingFrames      ? "--record-ring-frames"
+                           : options.testWriterStallMillis ? "--test-writer-stall-millis"
+                                                           : nullptr;
+    if (testOnly != nullptr && environmentValue("SIANN_SHELL_TEST") != "1") {
+        throw LaunchError("usage", std::string(testOnly) + " needs SIANN_SHELL_TEST=1 in the environment");
     }
     return options;
 }
@@ -240,6 +287,19 @@ EngineHostOptions hostOptions(const Options& options, std::ostream& err) {
         err << "siann-engine: " << line << "\n";
         err.flush();
     };
+    if (options.recordRingFrames) {
+        chosen.playback.capture.recorder.ringFrames = static_cast<std::size_t>(*options.recordRingFrames);
+    }
+    if (options.testWriterStallMillis) {
+        chosen.playback.capture.recorder.writerFactory =
+            [stall = std::chrono::milliseconds(*options.testWriterStallMillis),
+             made = std::make_shared<std::atomic<bool>>(false)](
+                const fs::path& file, int channels, std::int64_t sampleRate) -> std::unique_ptr<realtime::TakeWriter> {
+            const bool first = !made->exchange(true);
+            return std::make_unique<StallingWriter>(file, channels, sampleRate,
+                                                    first ? stall : std::chrono::milliseconds(0));
+        };
+    }
     host::FakeAudioDevice::Options fake;
     fake.paced = true;
     fake.loopback = true;

@@ -120,6 +120,48 @@ test('writeDawprojectExport writes a Cubase-importable package shape', () => {
   assert.equal(readWavInfo(path.join(tmp, 'audio', 'riser.wav')).duration, 0.5);
 });
 
+// m6b-rf64: a recorded take is BWF, and RF64 once it passes 4 GiB.
+const SMALL_RF64 = path.join(__dirname, '..', 'fixtures', 'wav', 'take-small-rf64.wav');
+
+test('readWavInfo takes the length of an RF64 take from its ds64 chunk', () => {
+  assert.deepEqual(readWavInfo(SMALL_RF64), { sampleRate: 48000, channels: 2, duration: 480 / 48000 });
+});
+
+test('readWavInfo refuses an RF64 file whose data size is in no ds64 chunk', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-dawproject-ds64-'));
+  const bytes = fs.readFileSync(SMALL_RF64);
+  bytes.write('JUNK', 12, 'latin1');
+  const file = path.join(tmp, 'no-ds64.wav');
+  fs.writeFileSync(file, bytes);
+  assert.throws(() => readWavInfo(file), /invalid WAV media/);
+});
+
+test('readWavInfo reads a RIFF take past its JUNK and bext chunks', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-dawproject-bwf-'));
+  const header = fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'wav', 'take-header-riff.bin'));
+  const file = path.join(tmp, 'take.wav');
+  fs.writeFileSync(file, Buffer.concat([header, Buffer.alloc(100000 * 8)]));
+  assert.deepEqual(readWavInfo(file), { sampleRate: 48000, channels: 2, duration: 100000 / 48000 });
+});
+
+test('siann export dawproject --copy-media copies an RF64 take byte for byte', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-dawproject-rf64-'));
+  const data = manifest(tmp);
+  data.assets = [{ id: 'take_01', path: path.join(tmp, 'audio', 'take.wav'), trackName: 'Impacts', regionName: 'Take', start: '1' }];
+  fs.mkdirSync(path.join(tmp, 'audio'));
+  fs.copyFileSync(SMALL_RF64, data.assets[0].path);
+  const manifestFile = path.join(tmp, 'manifest.json');
+  const outFile = path.join(tmp, 'session.dawproject');
+  writeJson(manifestFile, data);
+  const result = spawnSync(process.execPath, [
+    path.join(__dirname, '..', 'bin', 'siann.js'), 'export', 'dawproject', manifestFile, '--out', outFile, '--copy-media', '--json',
+  ], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const zip = readStoreZip(fs.readFileSync(outFile));
+  assert.ok(zip.get('audio/take_01.wav').equals(fs.readFileSync(SMALL_RF64)));
+  assert.match(zip.get('project.xml').toString('utf8'), /<Clip time="1" duration="0.01"/);
+});
+
 test('siann export dawproject writes a machine-readable summary', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-dawproject-cli-'));
   createDemoAudio(path.join(tmp, 'audio'));

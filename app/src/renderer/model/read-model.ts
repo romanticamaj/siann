@@ -35,6 +35,7 @@ import {
   type MarkerEntity,
   type MasterEntity,
   type MediaEntity,
+  type MidiClipEntity,
   type PluginSlotEntity,
   type RootEntity,
   type SendEntity,
@@ -80,6 +81,8 @@ export interface Snapshot {
   readonly markers: readonly MarkerEntity[];
   // Automation lanes in id order (m6a-lanes).
   readonly automationLanes: readonly AutomationLaneEntity[];
+  // MIDI clips in id order (m6b-midi-model); nothing draws them yet.
+  readonly midiClips: readonly MidiClipEntity[];
   // The user-visible track order (root.trackOrder).
   readonly trackOrder: readonly string[];
 }
@@ -175,6 +178,7 @@ function buildSnapshot(
     send: [],
     marker: [],
     automation_lane: [],
+    midi_clip: [],
   };
   let root: RootEntity | null = null;
   let locators: LocatorsEntity | null = null;
@@ -205,6 +209,7 @@ function buildSnapshot(
     busOrder: root?.busOrder ?? Object.freeze([]),
     markers: Object.freeze(tables.marker as MarkerEntity[]),
     automationLanes: Object.freeze(tables.automation_lane as AutomationLaneEntity[]),
+    midiClips: Object.freeze(tables.midi_clip as MidiClipEntity[]),
     trackOrder: root ? root.trackOrder : Object.freeze([]),
   });
 }

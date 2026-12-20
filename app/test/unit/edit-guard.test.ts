@@ -78,6 +78,13 @@ test('the table of structural ops', () => {
     'automation.set_points',
     'automation.set_read',
     'automation.remove_lane',
+    // m6b-midi-model: a MIDI clip and a track's MIDI input commit onto main, as clip.* and track.set_input do.
+    'midi_clip.place',
+    'midi_clip.move',
+    'midi_clip.remove',
+    'midi_clip.set_events',
+    'midi_clip.set_mute',
+    'track.set_midi_input',
   ];
   // A plugin's editor window, the registry and an approval change no session.
   for (const op of ['plugin.open_editor', 'plugin.close_editor', 'plugin.registry', 'plugin.approve', 'master.set_gain']) assert.equal(isStructural(op), false, op);

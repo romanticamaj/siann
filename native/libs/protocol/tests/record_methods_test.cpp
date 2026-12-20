@@ -138,8 +138,10 @@ public:
                         "siann-engine", "t");
         recordState_.recording = false;
         for (RecordTakeState& take : recordState_.takes) {
-            take.endedBy = endedBy;
-            take.overflows = overflows;
+            if (!take.endedBy) {  // a take an overflow ended keeps its own
+                take.endedBy = endedBy;
+                take.overflows = overflows;
+            }
         }
     }
 
@@ -387,6 +389,61 @@ TEST_CASE("record.changed reaches every subscribed connection whenever the recor
     REQUIRE_FALSE(changed.empty());
     CHECK(at(changed.back(), "revision").asString() == f.session.history().head().envelope.id);
     CHECK(at(changed.back(), "revision").asString() != headBefore);
+}
+
+// m6b-overflow-continue: a track has several takes in one recording.
+TEST_CASE("record.changed lists both takes of a track after an overflow", "[protocol][record][events]") {
+    RecordFixture f;
+    const ConnectionId c = f.harness.authed(true);
+    f.harness.ok(c, "record.arm", armParams("trk_1", true));
+    f.harness.ok(c, "transport.record", enabled(true));
+    f.port.recordState_.takes[0].startFrame = 96'000;
+    f.harness.server.pump();
+    const std::size_t before = eventsOf(f.harness, c, "record.changed").size();
+    const std::size_t revisions = eventsOf(f.harness, c, "session.changed").size();
+
+    // What the host's tick leaves after an overflow.
+    f.port.recordState_.takes[0].durableFrames = 4'096;
+    f.port.recordState_.takes[0].endedBy = "overflow";
+    f.port.recordState_.takes[0].overflows = 12;
+    f.port.recordState_.takes.push_back(RecordTakeState{"take_next", "trk_1", std::nullopt, 0, {}, 0});
+    f.harness.server.pump();
+    f.port.recordState_.takes[1].startFrame = 103'168;
+    f.port.recordState_.takes[1].durableFrames = 24'000;
+    f.harness.server.pump();
+    auto events = eventsOf(f.harness, c, "record.changed");
+    REQUIRE(events.size() == before + 2);
+    for (std::size_t i = before; i < events.size(); ++i) {
+        CHECK(at(events[i], "recording").asBool());
+        const auto& takes = at(events[i], "takes").asArray();
+        REQUIRE(takes.size() == 2);
+        CHECK(at(takes[0], "takeId").asString() == "take_trk_1");
+        CHECK(at(takes[0], "trackId").asString() == "trk_1");
+        CHECK(at(takes[0], "endedBy").asString() == "overflow");
+        CHECK(at(takes[0], "overflows").asString() == "12");
+        CHECK(at(takes[1], "takeId").asString() == "take_next");
+        CHECK(at(takes[1], "trackId").asString() == "trk_1");
+        CHECK(takes[1].find("endedBy") == nullptr);
+        CHECK(takes[1].find("overflows") == nullptr);
+    }
+    CHECK(at(at(events[before], "takes").asArray()[1], "startFrame").isNull());
+    CHECK(at(at(events.back(), "takes").asArray()[1], "startFrame").asString() == "103168");
+    CHECK(at(f.harness.ok(c, "engine.status"), "recording").asBool());
+    CHECK(eventsOf(f.harness, c, "session.changed").size() == revisions);  // nothing committed yet
+
+    // The end: the event, engine.status and session.sync say the same.
+    const Value ended = f.harness.ok(c, "transport.record", enabled(false));
+    CHECK_FALSE(at(ended, "recording").asBool());
+    events = eventsOf(f.harness, c, "record.changed");
+    CHECK_FALSE(at(events.back(), "recording").asBool());
+    const auto& last = at(events.back(), "takes").asArray();
+    REQUIRE(last.size() == 2);
+    CHECK(at(last[0], "endedBy").asString() == "overflow");
+    CHECK(at(last[0], "overflows").asString() == "12");
+    CHECK(at(last[1], "endedBy").asString() == "stop");
+    CHECK_FALSE(at(f.harness.ok(c, "engine.status"), "recording").asBool());
+    CHECK(eventsOf(f.harness, c, "session.changed").size() == revisions + 1);
+    CHECK(at(f.harness.ok(c, "session.sync"), "pendingTakes").asArray().empty());
 }
 
 TEST_CASE("transport.record off and transport.stop publish the commit they made", "[protocol][record][events]") {

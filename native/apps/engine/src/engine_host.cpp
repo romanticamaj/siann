@@ -4,6 +4,7 @@
 #include <chrono>
 #include <ctime>
 #include <exception>
+#include <iterator>
 #include <random>
 #include <set>
 #include <stdexcept>
@@ -1271,12 +1272,76 @@ std::string EngineHost::newTakeId() const {
     }
 }
 
+// A take on `trackId`: its manifest is durable, then its recorder starts. Leaves
+// nothing in media/recording/ when either fails.
+EngineHost::Take EngineHost::beginTrackTake(const std::string& trackId, std::size_t slot,
+                                            const model::TrackInput& input, std::int64_t offset,
+                                            realtime::CaptureWindow window, int continuation) {
+    const std::int64_t rate = session_->history().head().document.root().sampleRate;
+    const fs::path bundle = session_->bundlePath();
+    session::TakeManifest manifest;
+    manifest.takeId = newTakeId();
+    manifest.trackId = trackId;
+    manifest.channels = input.channels;
+    manifest.sampleRate = rate;
+    manifest.recordOffset = offset;
+    const fs::path audio = session::beginTake(*session_, manifest);
+    Take take;
+    take.slot = slot;
+    take.recordOffset = offset;
+    take.input = input;
+    take.state.takeId = manifest.takeId;
+    take.state.trackId = trackId;
+    take.until = window.until;
+    take.continuation = continuation;
+    try {
+        const std::string takeId = manifest.takeId;
+        // On the writer thread, before the first frame is written: the take's
+        // position is durable before any of its audio.
+        engine_->driver().captureBank()->recorder(slot).start(
+            audio, rate, [bundle, takeId](std::int64_t start) { session::markTakeStart(bundle, takeId, start); }, {},
+            input.channels, window, offset);
+    } catch (...) {
+        try {
+            session::discardTake(*session_, manifest.takeId);
+        } catch (...) {
+        }
+        throw;
+    }
+    return take;
+}
+
+// Stops the take's recorder and notes how it ended, in its state and its manifest.
+// A forced `device` is every take's end. A forced `disk` (a write failure that was
+// not this take's own) names only a take it cut short: one that overflowed, or
+// whose punch-out had passed, keeps its own end.
+void EngineHost::endTake(Take& take, std::optional<realtime::EndedBy> forced) {
+    realtime::Recorder& recorder = engine_->driver().captureBank()->recorder(take.slot);
+    const realtime::Recorder::Result result = recorder.stop();
+    realtime::EndedBy endedBy = result.endedBy;
+    if (forced == realtime::EndedBy::device ||
+        (forced == realtime::EndedBy::disk && endedBy == realtime::EndedBy::stop && !recorder.windowPassed())) {
+        endedBy = *forced;
+    }
+    take.ended = true;
+    take.state.endedBy = std::string(realtime::endedByName(endedBy));
+    take.state.overflows = result.overflows;
+    take.state.durableFrames = result.frames;
+    if (result.frames > 0) {
+        take.state.startFrame = result.startPosition - take.recordOffset;
+    }
+    try {
+        session::markTakeEnd(session_->bundlePath(), take.state.takeId, *take.state.endedBy, result.overflows);
+    } catch (const std::exception& error) {
+        say("cannot note how take " + take.state.takeId + " ended: " + error.what());
+    }
+}
+
 void EngineHost::startRecording() {
     realtime::CaptureBank& bank = *engine_->driver().captureBank();
     const model::Document& doc = session_->history().head().document;
     const std::int64_t rate = doc.root().sampleRate;
     const std::int64_t offset = engine_->driver().latency().recordOffsetFrames;
-    const fs::path bundle = session_->bundlePath();
 
     // Punch, pre-roll and count-in (spec, "Recording"): the record position R, the
     // capture window in stamps, and where and how playback starts.
@@ -1314,40 +1379,20 @@ void EngineHost::startRecording() {
             if (track == nullptr || !track->input) {  // followHead pruned it; never read through
                 throw recordError("invalid_state", "track " + trackId + " is armed without an input");
             }
-            const model::TrackInput input = *track->input;
-            session::TakeManifest manifest;
-            manifest.takeId = newTakeId();
-            manifest.trackId = trackId;
-            manifest.channels = input.channels;
-            manifest.sampleRate = rate;
-            manifest.recordOffset = offset;
-            const fs::path audio = session::beginTake(*session_, manifest);
-            Take take;
-            take.slot = slot;
-            take.recordOffset = offset;
-            take.input = input;
-            take.state.takeId = manifest.takeId;
-            take.state.trackId = trackId;
-            takes.push_back(take);
-            const std::string takeId = manifest.takeId;
-            // On the writer thread, before the first frame is written: the take's
-            // position is durable before any of its audio.
-            bank.recorder(slot).start(
-                audio, rate, [bundle, takeId](std::int64_t start) { session::markTakeStart(bundle, takeId, start); },
-                {}, input.channels, window);
+            takes.push_back(beginTrackTake(trackId, slot, *track->input, offset, window, 0));
         }
     } catch (...) {
         for (const Take& take : takes) {
-            realtime::Recorder& recorder = bank.recorder(take.slot);
-            if (recorder.recording()) {
-                recorder.stop();
-            }
+            bank.recorder(take.slot).stop();
             try {
                 session::discardTake(*session_, take.state.takeId);
             } catch (...) {
             }
         }
         throw;
+    }
+    for (const Take& take : takes) {
+        bank.holdCapture(take.slot, true);  // auto monitoring runs on over an overflow
     }
     takes_ = std::move(takes);
     lastTakes_.clear();
@@ -1363,8 +1408,12 @@ void EngineHost::startRecording() {
 
 void EngineHost::pollRecording() {
     realtime::CaptureBank& bank = *engine_->driver().captureBank();
-    bool ended = false;
+    bool endAll = false;
+    std::optional<realtime::EndedBy> cause;  // `disk` once a write failure ends the recording
     for (Take& take : takes_) {
+        if (take.ended) {
+            continue;
+        }
         realtime::Recorder& recorder = bank.recorder(take.slot);
         if (!playbackOptions_.capture.recorder.writerThread) {
             recorder.drain();  // no writer thread: the tick writes (tests)
@@ -1375,10 +1424,46 @@ void EngineHost::pollRecording() {
         }
         take.state.durableFrames = recorder.durableFrames();
         // A punch-out: the window's end has passed (m5b-engine-punch-count-in).
-        ended = ended || recorder.overflowed() || recorder.diskFailed() || recorder.windowPassed();
+        endAll = endAll || recorder.windowPassed();
+        if (recorder.diskFailed()) {
+            cause = realtime::EndedBy::disk;
+        }
     }
-    if (ended) {
-        finishRecording(std::nullopt);  // each take says how it ended
+    if (endAll || cause) {
+        finishRecording(cause);  // each take says how it ended
+        return;
+    }
+
+    // An overflow ends its take; the track records on in a new one, whose start
+    // gives the gap (m6b-overflow-continue).
+    std::vector<Take> continued;
+    for (Take& take : takes_) {
+        if (take.ended || !bank.recorder(take.slot).overflowed()) {
+            continue;
+        }
+        endTake(take, std::nullopt);
+        if (take.state.endedBy != realtime::endedByName(realtime::EndedBy::overflow)) {
+            cause = realtime::EndedBy::disk;  // writing the rest of it failed
+            continue;
+        }
+        if (take.continuation >= kMaxContinuationTakes) {
+            bank.holdCapture(take.slot, false);
+            say("track " + take.state.trackId + " records nothing more: its takes keep overflowing");
+            continue;
+        }
+        realtime::CaptureWindow window;  // from the next block on
+        window.until = take.until;
+        try {
+            continued.push_back(beginTrackTake(take.state.trackId, take.slot, take.input, take.recordOffset, window,
+                                               take.continuation + 1));
+        } catch (const std::exception& error) {
+            say("cannot record on after the overflow of take " + take.state.takeId + ": " + error.what());
+            cause = realtime::EndedBy::disk;
+        }
+    }
+    takes_.insert(takes_.end(), std::make_move_iterator(continued.begin()), std::make_move_iterator(continued.end()));
+    if (cause || std::all_of(takes_.begin(), takes_.end(), [](const Take& take) { return take.ended; })) {
+        finishRecording(cause);
     }
 }
 
@@ -1390,33 +1475,21 @@ void EngineHost::finishRecording(std::optional<realtime::EndedBy> forced) {
     session_->setHeadGuard({});
     engine_->driver().setCaptureActive(false);
     realtime::CaptureBank& bank = *engine_->driver().captureBank();
-    const fs::path bundle = session_->bundlePath();
     const model::Document& head = session_->history().head().document;
     std::vector<std::string> commit;
     std::vector<protocol::RecordTakeState> ended;
     for (Take& take : takes_) {
-        const realtime::Recorder::Result result = bank.recorder(take.slot).stop();
-        const realtime::EndedBy endedBy = forced.value_or(result.endedBy) == realtime::EndedBy::device
-                                              ? realtime::EndedBy::device
-                                              : result.endedBy;
-        protocol::RecordTakeState state = take.state;
-        state.endedBy = std::string(realtime::endedByName(endedBy));
-        state.overflows = result.overflows;
-        state.durableFrames = result.frames;
-        if (result.frames > 0) {
-            state.startFrame = result.startPosition - take.recordOffset;
+        if (!take.ended) {
+            endTake(take, forced);
         }
-        try {
-            session::markTakeEnd(bundle, state.takeId, *state.endedBy, result.overflows);
-        } catch (const std::exception& error) {
-            say("cannot note how take " + state.takeId + " ended: " + error.what());
-        }
-        if (result.frames > 0 && head.track(state.trackId) == nullptr) {
+        bank.holdCapture(take.slot, false);
+        const protocol::RecordTakeState& state = take.state;
+        if (state.durableFrames > 0 && head.track(state.trackId) == nullptr) {
             // Its track went on a path the guard did not see: the take stays
             // pending (record.recover_take places it on another or a new track),
             // and the other takes still commit.
             say("track " + state.trackId + " is gone: take " + state.takeId + " stays pending");
-        } else if (result.frames > 0) {
+        } else if (state.durableFrames > 0) {
             commit.push_back(state.takeId);
         } else {
             try {
@@ -1425,7 +1498,7 @@ void EngineHost::finishRecording(std::optional<realtime::EndedBy> forced) {
                 say("cannot move the empty take " + state.takeId + " to trash: " + error.what());
             }
         }
-        ended.push_back(std::move(state));
+        ended.push_back(state);
     }
     takes_.clear();
     lastTakes_ = std::move(ended);
@@ -1451,7 +1524,10 @@ void EngineHost::abandonRecording() {
     engine_->driver().setCaptureActive(false);
     realtime::CaptureBank& bank = *engine_->driver().captureBank();
     for (const Take& take : takes_) {
-        bank.recorder(take.slot).stop();  // the file is closed and stays pending
+        if (!take.ended) {
+            bank.recorder(take.slot).stop();  // the file is closed and stays pending
+        }
+        bank.holdCapture(take.slot, false);
     }
     takes_.clear();
 }

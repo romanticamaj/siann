@@ -20,7 +20,8 @@ std::optional<model::EntityType> typeFromName(std::string_view name) {
     for (const auto type : {model::EntityType::root, model::EntityType::media, model::EntityType::track,
                             model::EntityType::clip, model::EntityType::plugin_slot, model::EntityType::locators,
                             model::EntityType::master, model::EntityType::bus, model::EntityType::send,
-                            model::EntityType::marker, model::EntityType::automation_lane}) {
+                            model::EntityType::marker, model::EntityType::automation_lane,
+                            model::EntityType::midi_clip}) {
         if (model::entityTypeName(type) == name) {
             return type;
         }
@@ -102,6 +103,10 @@ std::vector<model::EntityRef> syncOrder(const model::Document& document) {
     for (const model::AutomationLane* lane : document.allAutomationLanes()) {
         out.push_back({model::EntityType::automation_lane, lane->id});
     }
+    // MIDI clips in id order, after the lanes (m6b-midi-model).
+    for (const model::MidiClip* clip : document.allMidiClips()) {
+        out.push_back({model::EntityType::midi_clip, clip->id});
+    }
     return out;
 }
 
@@ -162,6 +167,11 @@ std::optional<json::Value> entityJson(const model::Document& document, const mod
                 return model::toJson(*lane);
             }
             return std::nullopt;
+        case model::EntityType::midi_clip:
+            if (const auto* clip = document.midiClip(ref.id)) {
+                return model::toJson(*clip);
+            }
+            return std::nullopt;
     }
     return std::nullopt;
 }
@@ -211,6 +221,7 @@ json::Value ReadModel::sync(ConnectionId connection, const json::Value& params, 
     Array sends;
     Array markers;
     Array lanes;
+    Array midiClips;
     for (std::size_t i = offset; i < end; ++i) {
         const auto& ref = pin.order[i];
         Value entity = *entityJson(pin.document, ref);
@@ -226,6 +237,7 @@ json::Value ReadModel::sync(ConnectionId connection, const json::Value& params, 
             case model::EntityType::send: sends.push_back(std::move(entity)); break;
             case model::EntityType::marker: markers.push_back(std::move(entity)); break;
             case model::EntityType::automation_lane: lanes.push_back(std::move(entity)); break;
+            case model::EntityType::midi_clip: midiClips.push_back(std::move(entity)); break;
         }
     }
     Object chunk;
@@ -261,6 +273,10 @@ json::Value ReadModel::sync(ConnectionId connection, const json::Value& params, 
     // The automation lanes likewise, after the markers (m6a-lanes).
     if (!lanes.empty()) {
         chunk.emplace_back("automationLanes", Value(std::move(lanes)));
+    }
+    // The MIDI clips likewise, after the lanes (m6b-midi-model).
+    if (!midiClips.empty()) {
+        chunk.emplace_back("midiClips", Value(std::move(midiClips)));
     }
     const Value next = end < pin.order.size() ? Value(pin.syncId + ":" + std::to_string(end)) : Value(nullptr);
     return Value(Object{{"revision", Value(pin.envelope.id)},

@@ -868,6 +868,64 @@ test('the automation lanes model fixture syncs with its document hash', async ()
   assert.deepEqual(parseRef('automation_lane:aut_master'), { type: 'automation_lane', id: 'aut_master' });
 });
 
+// m6b-midi-model: the v6 model fixture hashes as the bridge says, so a session
+// with an instrument track and MIDI clips syncs (nothing draws the clips yet).
+test('a session with an instrument track and MIDI clips syncs', async () => {
+  const fixture = readFixture<{ document: Record<string, unknown>; entityHashes: readonly unknown[]; documentHash: string }>(
+    'model',
+    'session-document-v6-midi.json',
+  );
+  const chunk = {
+    revision: 'r9',
+    seq: '0',
+    documentHash: fixture.documentHash,
+    entities: fixture.entityHashes.length,
+    meters: null,
+    chunk: fixture.document as unknown as SyncChunk['chunk'],
+    next: null,
+  } as unknown as SyncChunk;
+  const snapshot = await new ReadModel().fromSync([chunk]);
+  assert.equal(snapshot.documentHash, fixture.documentHash);
+  assert.deepEqual(snapshot.midiClips.map((c) => [c.id, c.trackId, c.lane, c.muted, c.events.length]), [
+    ['mcl-take', 'trk_keys', 2, true, 0],
+    ['mcl_chords', 'trk_keys', undefined, undefined, 9],
+  ]);
+  assert.equal(snapshot.entities['midi_clip:mcl_chords'], snapshot.midiClips[1]);
+  // The instrument track is listed with the others; its MIDI clips are no audio clips.
+  assert.equal(snapshot.trackOrder.at(-1), 'trk_keys');
+  assert.equal(track(snapshot, 'trk_keys').kind, 'instrument');
+  assert.deepEqual(track(snapshot, 'trk_keys').midiInput, { port: 0, channel: 0 });
+  assert.ok(snapshot.tracks.filter((t) => t.id !== 'trk_keys').every((t) => t.kind === 'audio'));
+  assert.ok(snapshot.clips.every((c) => c.trackId !== 'trk_keys'));
+  assert.deepEqual(parseRef('midi_clip:mcl-take'), { type: 'midi_clip', id: 'mcl-take' });
+});
+
+test('MIDI clips and an instrument track follow session.changed', async () => {
+  const model = new ReadModel();
+  await model.fromSync(chunks);
+  for (let i = 0; i < seq.steps.length; i += 1) await model.applyChanged(step(i).event, step(i).fetched);
+  for (const s of [...seq.locators.steps, ...seq.master.steps, ...seq.buses.steps, ...seq.markers.steps]) {
+    await model.applyChanged(s.event as unknown as SessionChanged, s.fetch.result.entities as unknown as FetchedEntity[]);
+  }
+  assert.equal(model.getSnapshot()!.documentHash, seq.midi.before.documentHash);
+  const expected: string[][] = [[], [], ['mcl_1'], ['mcl_1', 'mcl_2'], ['mcl_1', 'mcl_2'], ['mcl_1'], []];
+  assert.equal(seq.midi.steps.length, expected.length);
+  for (let i = 0; i < seq.midi.steps.length; i += 1) {
+    const s = seq.midi.steps[i]!;
+    const snapshot = await model.applyChanged(
+      s.event as unknown as SessionChanged,
+      s.fetch.result.entities as unknown as FetchedEntity[],
+    );
+    assert.equal(snapshot.documentHash, s.documentHash, `step ${i}`);
+    assert.deepEqual(ids(snapshot.midiClips), expected[i], `step ${i}`);
+  }
+  assert.equal(model.getSnapshot()!.entities['track:trk_keys'], undefined);
+  assert.equal(model.getSnapshot()!.documentHash, seq.midi.before.documentHash);
+  const synced = await new ReadModel().fromSync(seq.midi.sync as unknown as SyncChunk[]);
+  assert.equal(synced.documentHash, seq.midi.steps[4]!.documentHash);
+  assert.deepEqual(ids(synced.midiClips), ['mcl_1', 'mcl_2']);
+});
+
 // m5b-ui-sends-buses (protocol-gestures-v0.md): a bus fader's gain and a
 // send's level take a gesture overlay, as a track's gain does, and a bus's pan
 // since m6a-write-passes; no send field but the level does.

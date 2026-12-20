@@ -325,13 +325,16 @@ Markers are document entities too (m5b-engine-markers): each `marker.add`,
 
 Automation lanes likewise (m6a-lanes): each `automation.*` revision, and a
 `track.remove`, `bus.remove` or `send.remove` that removes lanes, lists them in
-`changedIds` as `{ref: "automation_lane:<id>", change}`.
+`changedIds` as `{ref: "automation_lane:<id>", change}`. MIDI clips too
+(m6b-midi-model): each `midi_clip.*` revision, and a `track.remove` of an
+instrument track with clips, lists them as `{ref: "midi_clip:<id>", change}`.
 
 ### `record.changed` (m5b-engine-record)
 
 Published to every subscribed connection whenever the record state changes:
 arming or disarming, the start of a recording, a take's first frame, each advance
-of a take's `durableFrames` and the end of the recording.
+of a take's `durableFrames`, the end of a take (an overflow ends one take and begins
+another on the same track) and the end of the recording.
 
 ```json
 {"type": "record.changed", "recording": false, "armed": ["trk_1"],
@@ -340,8 +343,19 @@ of a take's `durableFrames` and the end of the recording.
 ```
 
 The payload is the record state of [Protocol engine v0](protocol-engine-v0.md),
-Recording. `endedBy` and `overflows` are present once the recording ended; an early
-end (`overflow`, `disk`, `device`) is never silent. The commit that follows is
+Recording. `endedBy` and `overflows` are present on each take that has ended. A track
+can have several takes in one recording (m6b-overflow-continue): after a ring
+overflow the ended take carries `endedBy` `overflow` while `recording` stays true, and
+the take that goes on is listed after it without `endedBy`:
+
+```json
+{"type": "record.changed", "recording": true, "armed": ["trk_1"],
+ "takes": [{"takeId": "take_3f2a...", "trackId": "trk_1", "startFrame": "96000", "durableFrames": "240128",
+            "endedBy": "overflow", "overflows": "12"},
+           {"takeId": "take_9c41...", "trackId": "trk_1", "startFrame": null, "durableFrames": "0"}]}
+```
+
+An early end (`overflow`, `disk`, `device`) is never silent. The commit that follows is
 announced by `session.changed`.
 
 ### `engine.devices_changed` (m5c-engine-device-info)
@@ -441,7 +455,7 @@ happen in between.
 ```
 
 - Entities are listed root, media, tracks, clips, plugin slots, locators, master, buses, sends, markers,
-  automation lanes, each
+  automation lanes, MIDI clips, each
   table in id order, which is the order of `Document::toJson()`. A chunk holds at
   most `syncChunkEntities` entities (server option, default 500); `entities` is the
   total. `pluginSlots` is present only in a chunk that holds slots (M4, see
@@ -456,11 +470,14 @@ happen in between.
   `send:<id>`. `markers` (m5b-engine-markers) is a table listed after `sends`,
   present only in a chunk that holds markers; its ref is `marker:<id>`.
   `automationLanes` (m6a-lanes) is a table listed after `markers`, present only
-  in a chunk that holds lanes; its ref is `automation_lane:<id>`.
+  in a chunk that holds lanes; its ref is `automation_lane:<id>`. `midiClips`
+  (m6b-midi-model) is a table listed after `automationLanes`, present only in a
+  chunk that holds MIDI clips; its ref is `midi_clip:<id>`.
 - Entity JSON is the hashed form, so a client recomputes entity and document
   hashes from the chunks. Concatenating the chunks gives
-  `{schemaVersion: "siann.session_document.v5", root, media, tracks, clips,
-  pluginSlots?, locators?, master?, buses?, sends?, markers?, automationLanes?}`.
+  `{schemaVersion: "siann.session_document.v6", root, media, tracks, clips,
+  pluginSlots?, locators?, master?, buses?, sends?, markers?, automationLanes?,
+  midiClips?}`.
 - `next` is `null` on the last chunk. A cursor that does not belong to the
   connection's current sync (stale, forged, or after a newer sync started) is
   `sync_cursor_invalid`; a cursor that is not a string is `invalid_params`.
@@ -476,7 +493,7 @@ Params `{refs: ["<type>:<id>", ...], revision?: "rN"}` (`refs` non-empty; `type`
 is `root`, `media`, `track`, `clip` or `plugin_slot`, the last as
 `plugin_slot:<id>`; the root is `root:root`, and the singletons `locators:locators`
 and `master:master`, m5b-engine-master; `bus:<id>`, `send:<id>` and `marker:<id>`,
-m5b-engine-buses-sends and m5b-engine-markers; `automation_lane:<id>`, m6a-lanes).
+m5b-engine-buses-sends and m5b-engine-markers; `automation_lane:<id>`, m6a-lanes; `midi_clip:<id>`, m6b-midi-model).
 Result at
 `revision`, or at the head without it:
 
