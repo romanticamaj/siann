@@ -25,6 +25,7 @@ function report({ sampleRate = 48000, lostFrames = 0, takes = 16, mode = 'kill' 
       recovered: captured - lostFrames,
       lost: lostFrames,
       readable: true,
+      ...(mode === 'stop' ? { durableFrames: captured - lostFrames, endedBy: 'stop' } : {}),
     })),
     acknowledged: [{ id: 'r1', kind: 'setup', found: true }, { id: 'r2', kind: 'edit', found: true }],
   };
@@ -119,7 +120,27 @@ test('without a kill nothing may be lost, added or left pending', () => {
   failsOnce({ ...report({ mode: 'stop' }), pendingTakes: 2 }, /2 takes are still pending/);
   const shorter = report({ mode: 'stop' });
   shorter.takes[0].recovered -= 1;
-  failsOnce(shorter, /take_1 .*1919999 frames.*recorded 1920000/);
+  shorter.takes[0].durableFrames -= 1;
+  failsOnce(shorter, /take_1 .*1919999 frames.*position 1920000/);
+});
+
+test('without a kill a clip is as long as its take, which may run past the position of the stop', () => {
+  const value = report({ mode: 'stop' });
+  value.takes[3].recovered += 5000;
+  value.takes[3].durableFrames += 5000;
+  assert.deepEqual(verdict(value), PASS);
+  value.takes[3].durableFrames += 1;
+  failsOnce(value, /take_4 .*clips of 1925000 frames.*wrote 1925001/);
+  delete value.takes[3].durableFrames;
+  failsOnce(value, /take_4 .*no frame counts/);
+});
+
+test('without a kill only the stop may end a take', () => {
+  for (const endedBy of ['disk', 'device', 'overflow', undefined]) {
+    const value = report({ mode: 'stop' });
+    value.takes[8].endedBy = endedBy;
+    failsOnce(value, new RegExp(`take_9 .*ended by ${endedBy || 'nothing'}, not by the stop`));
+  }
 });
 
 // Published splitmix64 vectors: the seed 1234567 of Rosetta Code ("Pseudo-random

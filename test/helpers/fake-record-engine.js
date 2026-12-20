@@ -55,7 +55,8 @@ function floatWav(sampleRate, frames, claimed = frames) {
 }
 
 // options: sampleRate, channels (the input's), lost (frames the kill costs a take),
-// recordOffset (how far the position is ahead of the last captured frame),
+// recordOffset (a take begins at the playhead, 0, and lands this far before it),
+// stopTake(take) (what a clean stop changes of a take: its frames, its endedBy),
 // statusDelay(n) (ms the n-th engine.status takes), overflowOn (a track whose take an
 // overflow ended and continued), endAfter (ms after which the recording ends by
 // itself), dieAfter (ms after which the engine is gone), dropLastRevision and
@@ -64,7 +65,7 @@ function floatWav(sampleRate, frames, claimed = frames) {
 class FakeRecordEngine {
   constructor(clock, options = {}) {
     this.clock = clock;
-    this.options = { sampleRate: 1000, channels: 2, lost: 300, recordOffset: 20, statusDelay: () => 1, ...options };
+    this.options = { sampleRate: 1000, channels: 2, lost: 300, recordOffset: 20, statusDelay: () => 1, stopTake: () => ({}), ...options };
     this.log = []; // {at, client, method, params}; launches, kills and stops too
     this.revisions = [];
     this.doc = { root: {}, tracks: [], clips: [], media: [] };
@@ -104,13 +105,13 @@ class FakeRecordEngine {
 
   // The takes of the recording with the frames each holds on disk.
   endRecording(frames) {
-    const { overflowOn, sampleRate } = this.options;
+    const { overflowOn, recordOffset, sampleRate } = this.options;
     const takes = [];
     for (const trackId of this.armed) {
-      const take = { takeId: `take_${trackId}`, trackId, channels: 1, sampleRate, startFrame: '0', frames };
+      const take = { takeId: `take_${trackId}`, trackId, channels: 1, sampleRate, startFrame: String(-recordOffset), frames };
       if (trackId === overflowOn) {
         takes.push({ ...take, frames: 4000, endedBy: 'overflow', overflows: '12' });
-        takes.push({ ...take, takeId: `${take.takeId}_b`, startFrame: '5000', frames: frames - 5000 });
+        takes.push({ ...take, takeId: `${take.takeId}_b`, startFrame: String(5000 - recordOffset), frames: frames - 5000 });
       } else {
         takes.push(take);
       }
@@ -134,7 +135,7 @@ class FakeRecordEngine {
 
   onKill() {
     if (this.recordingSince !== null) {
-      this.pending = this.endRecording(this.position() - this.options.recordOffset - this.options.lost);
+      this.pending = this.endRecording(this.position() - this.options.lost);
     }
     this.armed = [];
     if (this.options.dropLastRevision) { this.revisions.pop(); this.writeJournal(); }
@@ -249,7 +250,7 @@ class FakeRecordClient {
     if (enabled && engine.recordingSince === null) engine.recordingSince = engine.clock.now();
     const position = String(engine.recordingSince === null ? 0 : engine.position());
     if (!enabled) {
-      engine.takes = engine.endRecording(Number(position) - engine.options.recordOffset);
+      engine.takes = engine.endRecording(Number(position)).map((take) => ({ ...take, ...engine.options.stopTake(take) }));
       engine.committingPolls = 3;
     }
     return { playing: true, recording: engine.recordingSince !== null, position, armed: engine.armed };

@@ -117,9 +117,10 @@ test('the report holds the machine, the device, the kill and each take', async (
   assert.deepEqual({ mode, seed, killAt, seconds, tracks, recordedSeconds, pendingTakes, bundle: report.bundle },
     { mode: 'kill', seed: '7', killAt: 21.5, seconds: 25, tracks: 16, recordedSeconds: 21.5, pendingTakes: 16, bundle });
   assert.deepEqual([report.xruns, report.underruns, report.srcUnderruns, report.overflows], [3, 2, 1, 0]);
-  // 21.5 s at 1 kHz; the fake's position is 20 frames ahead and the kill costs 300.
-  assert.deepEqual(report.takes[0], { takeId: 'take_trk_long_01', trackId: 'trk_long_01', sampleRate: 1000, startFrame: 0,
-    capturedAtKill: 21500, recovered: 21180, lost: 320, readable: true, revision: 'r35' }, 'by track, whatever order the engine lists them in');
+  // 21.5 s at 1 kHz; the take lands 20 frames before the playhead it began at, which
+  // overstates the loss, and the kill costs 300.
+  assert.deepEqual(report.takes[0], { takeId: 'take_trk_long_01', trackId: 'trk_long_01', sampleRate: 1000, startFrame: -20,
+    capturedAtKill: 21520, recovered: 21200, lost: 320, readable: true, revision: 'r35' }, 'by track, whatever order the engine lists them in');
   assert.equal(report.takes.length, 16);
 });
 
@@ -153,7 +154,7 @@ test('a take whose file ends early is unreadable', async (t) => {
   const { report } = await run(t, { engine: { truncate: 'take_trk_long_05' } });
   const take = report.takes.find((one) => one.readable === false);
   assert.equal(take.takeId, 'take_trk_long_05');
-  assert.match(take.error, /21170 frames.*21180/);
+  assert.match(take.error, /21190 frames.*21200/);
   assert.equal(report.verdict.pass, false);
 });
 
@@ -162,13 +163,29 @@ test('--no-kill stops, waits for the commit and compares the clips with what was
   assert.deepEqual(report.verdict, { pass: true, reasons: [] });
   assert.equal(engine.calls('(kill)').length, 0);
   const records = engine.calls('transport.record');
-  assert.deepEqual(records.map((entry) => entry.params.enabled), [true, false]);
-  assert.equal(records[1].at - records[0].at, 25000);
+  // The second reads the position, right before the stop.
+  assert.deepEqual(records.map((entry) => entry.params.enabled), [true, true, false]);
+  assert.deepEqual(records.slice(1).map((entry) => entry.at - records[0].at), [25000, 25000]);
   assert.equal(engine.calls('record.arm').length, 16 + 4, 'the record state is read until it stops committing');
   assert.equal(engine.calls('record.recover_take').length, 0);
   assert.equal(report.pendingTakes, 0);
   assert.equal(report.takes.length, 16);
-  assert.deepEqual([report.takes[0].capturedAtKill, report.takes[0].recovered, report.takes[0].lost], [24980, 24980, 0]);
+  assert.deepEqual(report.takes[0], { takeId: 'take_trk_long_01', trackId: 'trk_long_01', sampleRate: 1000, startFrame: -20,
+    capturedAtKill: 25000, recovered: 25000, lost: 0, readable: true, durableFrames: 25000, endedBy: 'stop', overflows: 0 });
+});
+
+test('--no-kill fails takes that end before the stop, though the engine counts them complete', async (t) => {
+  const options = { mode: 'stop', killAt: null, seed: null };
+  const cut = await run(t, { options, engine: { stopTake: (take) => ({ frames: Math.floor(take.frames / 5) }) } });
+  assert.deepEqual(cut.report.takes.map((take) => take.lost), Array(16).fill(20000));
+  assert.equal(cut.report.verdict.reasons.length, 16);
+  assert.match(cut.report.verdict.reasons[0], /take_trk_long_01 .*clips of 5000 frames.*25000/);
+
+  const disk = await run(t, { options,
+    engine: { stopTake: (take) => (take.trackId === 'trk_long_03' ? { frames: 3000, endedBy: 'disk' } : {}) } });
+  assert.equal(disk.report.verdict.reasons.length, 2);
+  assert.match(disk.report.verdict.reasons[0], /take_trk_long_03 .*ended by disk/);
+  assert.match(disk.report.verdict.reasons[1], /take_trk_long_03 .*clips of 3000 frames.*25000/);
 });
 
 test('a recording that ends by itself, or an engine that dies, is a failed report and not a crash', async (t) => {

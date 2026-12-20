@@ -112,3 +112,17 @@ test('the default CI does not select the long tests', () => {
   const triggers = childKeys(topLevelBlock(text, 'on'));
   assert.ok(triggers.includes('pull_request'), 'ci.yml still runs on pull requests');
 });
+
+// The spec's "M2 exit check" asks for both on the default device, the second through
+// the SRC. An ASIO device is opened at the session's rate and would run without it.
+test('the runbook runs the two M2 device benches on the default device, the second at 44.1 kHz', () => {
+  const runbook = read(path.join(ROOT, 'docs', 'harness', 'runbook.md'));
+  const benches = runbook.split('\n').filter((line) => /^\s*& \$cli bench /.test(line));
+  assert.equal(benches.length, 2);
+  for (const bench of benches) {
+    assert.match(bench, /--tracks 32 --buffer 256 --seconds 60/);
+    assert.doesNotMatch(bench, /--device/);
+  }
+  assert.doesNotMatch(benches[0], /--rate/);
+  assert.match(benches[1], /--rate 44100/);
+});

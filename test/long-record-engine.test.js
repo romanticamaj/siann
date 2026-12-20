@@ -60,8 +60,11 @@ test('without a kill the recording commits 16 clips of the recorded length', { s
   const report = await longRecord(t, ['--no-kill']);
   assert.equal(report.pendingTakes, 0);
   for (const take of report.takes) {
-    assert.ok(take.recovered >= 10 * take.sampleRate, JSON.stringify(take));
-    assert.equal(take.recovered, take.capturedAtKill, JSON.stringify(take));
+    // capturedAtKill is the transport position at the stop: the length of the recording.
+    assert.ok(take.capturedAtKill >= 10 * take.sampleRate, JSON.stringify(take));
+    assert.ok(take.recovered >= take.capturedAtKill, JSON.stringify(take));
+    assert.equal(take.recovered, take.durableFrames, JSON.stringify(take));
+    assert.equal(take.endedBy, 'stop');
     assert.equal(take.readable, true);
   }
 });
