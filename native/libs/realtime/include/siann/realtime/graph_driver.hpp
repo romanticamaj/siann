@@ -601,6 +601,10 @@ public:
     // Session frames the monitoring FIFO could not give a step (fed as silence).
     std::uint64_t srcMonitorUnderruns() const noexcept { return srcMonitorUnderruns_.load(std::memory_order_acquire); }
 
+    // MIDI events left out of full blocks since start() (m6b-midi-graph;
+    // graph::MidiSourceNode), reported as `midiEventsDropped`.
+    std::uint64_t midiEventsDropped() const noexcept { return midiEventsDropped_.load(std::memory_order_acquire); }
+
     // Every device callback since start(), timed around process(): callbacks,
     // deadline misses (the spec's xruns, reported as `xruns`) and the longest
     // callback. Written on the audio thread with atomics only; read anywhere.
@@ -644,6 +648,7 @@ private:
     // `playing` turns true where a count-in ends inside the block.
     void renderBlock(const host::AudioBufferView& output, int offset, int frames, bool& playing) noexcept;
     void renderSpan(const host::AudioBufferView& output, int offset, int frames, bool playing) noexcept;
+    void releaseNotes(std::int64_t position, int frames) noexcept;
     void wrapTo(std::int64_t left) noexcept;
     void adoptCaptureLoop() noexcept;  // audio thread, at the start of a callback
     void captureBankBlock(const host::AudioBufferView& input, std::int64_t stamp, bool playing) noexcept;
@@ -724,6 +729,10 @@ private:
     std::unique_ptr<SrcPath> src_;  // built by start() when the rates differ
     std::atomic<std::uint64_t> srcUnderruns_{0};
     std::atomic<std::uint64_t> srcMonitorUnderruns_{0};
+    std::atomic<std::uint64_t> midiEventsDropped_{0};
+    // Audio side: a graph with MIDI rolled since its last block with rolling false,
+    // so notes may sound (m6b-midi-graph).
+    bool notesMaySound_ = false;
     // Audio side: the input aligned with the buffer renderBlock() fills (no
     // channels without one), and the per-span view of it.
     static constexpr int kMaxRenderInputChannels = 64;

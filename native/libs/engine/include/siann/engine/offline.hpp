@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "siann/graph/graph.hpp"
+#include "siann/graph/midi_source.hpp"
 #include "siann/graph/nodes.hpp"
 #include "siann/hash/sha256.hpp"
 #include "siann/media/audio.hpp"
@@ -77,6 +78,12 @@ struct FlatTrack {
 };
 
 std::vector<FlatTrack> flattenClips(const model::Document& document);
+
+// What an instrument track plays (m6b-midi-graph; spec, "MIDI", MIDI playback): the
+// events of its unmuted MIDI clips at their samples, every position converted through
+// the tempo map once. A key a clip still holds at its end gets a note-off there. In
+// playing order: by sample, at one sample the clip that starts first, then clip id.
+std::vector<graph::FlatMidiEvent> flattenMidi(const model::Document& document, const model::Track& track);
 
 // The solo-silence set of "Channels and I/O" (m5b-engine-buses-sends), as refs
 // "track:<id>" and "bus:<id>". A solo exists when any track or bus is soloed. X
@@ -146,6 +153,13 @@ const std::vector<SlotLane>& slotLanes(const std::map<std::string, TargetCurves>
 // The fader lanes of a target key (empty curves without a lane).
 graph::FaderLanes faderLanes(const std::map<std::string, TargetCurves>& automation, const std::string& key);
 
+// Gives `source`, the first node of an instrument track's strip, what the track plays
+// and joins it to `node`, the node of `slot`; both compilers call it for each slot of
+// an instrument track. Does nothing, with false returned and the track silent, unless
+// the slot is the track's first, not bypassed, and its plugin takes MIDI.
+bool playInstrument(const model::Document& document, const model::Track& track, const model::PluginSlot& slot,
+                    graph::MidiSourceNode& source, graph::Node& node);
+
 // The two taps of a track the mix wiring needs (graph nodes of the caller's builder).
 struct TrackTaps {
     graph::NodeId preFader = 0;   // the last insert, or the player without inserts (the track's channels)
@@ -179,13 +193,13 @@ MixWiring wireMix(graph::GraphBuilder& builder, const model::Document& document,
                   const std::vector<FlatTrack>& flat, const std::map<std::string, TrackTaps>& tracks,
                   const PluginNodeSource* plugins, const MixHooks& hooks = {});
 
-// Per track: clip player, the track's inserts in order (with a source), fader,
-// into its output (the master bus or a bus, see wireMix). Without a source every
-// slot passes audio through.
+// Per track: clip player (an instrument track: MidiSourceNode), the track's inserts in
+// order (with a source), fader, into its output (the master bus or a bus, see wireMix).
+// Without a source every slot passes audio through and an instrument track is silent.
 std::unique_ptr<graph::PreparedGraph> compileDocument(const model::Document& document, const MediaLibrary& library,
                                                       int maxBlockFrames, const PluginNodeSource* plugins = nullptr);
 
-// End of the last clip, in samples; 0 for an empty session.
+// End of the last clip, audio or MIDI, in samples; 0 for an empty session.
 std::int64_t documentEnd(const model::Document& document);
 
 struct RenderOptions {
