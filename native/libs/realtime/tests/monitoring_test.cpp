@@ -397,6 +397,46 @@ TEST_CASE("the monitor gate follows the capture window to the frame", "[monitor]
     driver.stop();
 }
 
+// m6b-loop-takes (spec, "Recording", Loop recording): after a wrap the playhead is
+// before the punch-in frame again, and the recording still captures.
+TEST_CASE("auto monitoring passes the input across the wraps of a loop recording",
+          "[monitor][record][loop][rt]") {
+    TempDir dir;
+    GraphDriver driver(options(1));
+    realtime::CaptureBank& bank = *driver.captureBank();
+    MonitorGate gate;
+    gate.armed.store(true);
+    driver.publish(monitorOnlyGraph(&gate));
+    host::ManualAudioDevice device;
+    device.setInputGenerator(&inputValue);
+    bank.arm(0, 1, 1);
+    bank.bindMonitorGate(0, &gate);
+    constexpr realtime::CaptureLoop loop{2 * kBlock + 5, 7 * kBlock + 21};
+    driver.setCaptureLoop(loop);
+    driver.setCaptureActive(true);
+    driver.pushCycle(realtime::CycleCommand{true, loop.left, loop.right, 1});
+    driver.play();
+    driver.start(device, config());
+
+    constexpr std::int64_t kFrom = loop.left + 100;  // punched in, with a record offset of 100
+    bank.recorder(0).start(dir.path() / "take.wav", 48'000, {}, {}, 1, realtime::CaptureWindow{kFrom});
+    const auto before = rt::allocationViolations();
+    std::vector<float> out;
+    device.pump(30, &out);
+    CHECK(rt::allocationViolations() == before);
+    CHECK(driver.cycleWraps() == 5);
+    for (std::int64_t i = 0; i < static_cast<std::int64_t>(out.size()); ++i) {
+        const auto position = static_cast<float>(std::clamp<std::int64_t>(i - kFrom + 1, 0, kFade));
+        const float expected = inputValue(1, i) * (position / static_cast<float>(kFade));
+        if (std::fabs(out[static_cast<std::size_t>(i)] - expected) > 1e-6f) {
+            FAIL("frame " << i << ": " << out[static_cast<std::size_t>(i)] << ", expected " << expected);
+        }
+    }
+    bank.recorder(0).drain();
+    CHECK(bank.recorder(0).stop().frames == 30 * kBlock - kFrom);
+    driver.stop();
+}
+
 // m6b-overflow-continue (spec, "Recording"): an overflow ends the take and the
 // engine host begins another on the same slot. The slot is held meanwhile, so auto
 // monitoring does not flip to the clips (silence here) between the two.
