@@ -178,6 +178,12 @@ TEST_CASE("plugin host: an AU instrument gets each note-on at its offset", "[juc
     const auto descriptors = host.scanPath(SIANN_TEST_INSTRUMENT_AU);
     REQUIRE(descriptors.size() == 1);
     auto instance = host.instantiate(descriptors.front(), hosting_test::sampleRate, hosting_test::blockFrames);
-    hosting_test::checkInstrument(*instance);
-    hosting_test::checkNoteOffSurvivesPause(*instance);
+    // The host's copy of an AU's value follows the plugin's notification, on the main
+    // thread. What is on its way arrives first, so an old value does not pass.
+    const auto pump = [&loop](const std::function<bool()>& predicate) {
+        loop.runUntil([] { return false; }, std::chrono::milliseconds(200));
+        return loop.runUntil(predicate, hosting_test::eventTimeout);
+    };
+    hosting_test::checkInstrument(*instance, pump, 1);  // the allocation of the precision test above
+    hosting_test::checkNoteOffSurvivesPause(*instance, pump);
 }

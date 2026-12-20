@@ -378,7 +378,15 @@ inline double heldNotes(host::PluginInstance& instance) {
                       static_cast<double>(host::HeldNotes::kKeys));
 }
 
-inline void checkInstrument(host::PluginInstance& instance) {
+// For a format whose values are read as they are: no main thread's work to wait for.
+inline bool readDirectly(const std::function<bool()>& predicate) {
+    return predicate();
+}
+
+// `parameterAllocations` is what the plugin itself may allocate in the run with the
+// parameter event (the first set from a thread; see the AU tests).
+inline void checkInstrument(host::PluginInstance& instance, const Pump& pump = readDirectly,
+                            std::uint64_t parameterAllocations = 0) {
     CHECK(instance.capabilities().midiInput);
     CHECK(instance.latencyFrames() == 0);
     const auto gain = static_cast<std::uint32_t>(parameterIndex(instance, "gain"));
@@ -422,8 +430,8 @@ inline void checkInstrument(host::PluginInstance& instance) {
     Audio input(2, blockFrames);
     Audio output(2, blockFrames);
     std::vector<std::vector<float>> heard(plan.size(), std::vector<float>(static_cast<std::size_t>(blockFrames)));
-    const auto run = [&](std::size_t from, std::size_t to) {
-        std::uint64_t allocations = 1;
+    const auto run = [&](std::size_t from, std::size_t to, std::uint64_t allowed = 0) {
+        std::uint64_t allocations = allowed + 1;
         std::thread audio([&] {
             const rt::ScopedRealtimeThread realtime;
             const auto before = rt::allocationViolations();
@@ -434,29 +442,34 @@ inline void checkInstrument(host::PluginInstance& instance) {
             allocations = rt::allocationViolations() - before;
         });
         audio.join();
-        CHECK(allocations == 0);
+        CHECK(allocations <= allowed);
+    };
+    const auto holds = [&](double keys) {
+        const bool held = pump([&] { return heldNotes(instance) == keys; });
+        INFO("held " << heldNotes(instance) << ", not " << keys);
+        CHECK(held);
     };
     const std::vector<float> silence(static_cast<std::size_t>(blockFrames), 0.0f);
     run(0, 3);
     CHECK(heard[0] == silence);
     CHECK(heard[1] == heardNotes);
     CHECK(heard[2] == silence);
-    CHECK(heldNotes(instance) == 3.0);  // 62, 63 and the last one
-    run(3, 4);
+    holds(3.0);  // 62, 63 and the last one
+    run(3, 4, parameterAllocations);
     CHECK(heard[3][50] == 0.5f);  // the gain of its own block
     CHECK(std::count(heard[3].begin(), heard[3].end(), 0.0f) == blockFrames - 1);
-    CHECK(heldNotes(instance) == 3.0);
+    holds(3.0);
     run(4, 7);
     CHECK(heard[4] == silence);
     CHECK(heard[5][static_cast<std::size_t>(blockFrames - 1)] == 512.0f);  // 1024 notes at gain 0.5
-    CHECK(heldNotes(instance) == 0.0);
+    holds(0.0);
 }
 
 // The note-off of a block the plugin is held out of (a setState) is not lost: it goes
 // with the next block. A restore takes restartWatch with "watchRestore" on, and a block
 // it holds out passes its input through dry, which "gain" at 0.5 tells from a processed
 // one.
-inline void checkNoteOffSurvivesPause(host::PluginInstance& instance) {
+inline void checkNoteOffSurvivesPause(host::PluginInstance& instance, const Pump& pump = readDirectly) {
     instance.control().setParameter(parameterIndex(instance, "watchRestore"), 1.0);
     instance.control().setParameter(parameterIndex(instance, "gain"), 0.5);
     runBlocks(instance);
@@ -489,7 +502,7 @@ inline void checkNoteOffSurvivesPause(host::PluginInstance& instance) {
     audio.join();
     REQUIRE(lost.load());
     runBlocks(instance);
-    CHECK(heldNotes(instance) == 0.0);
+    CHECK(pump([&] { return heldNotes(instance) == 0.0; }));
 }
 
 }  // namespace siann::hosting_test

@@ -66,8 +66,11 @@ jobs:
           echo "SIANN_ENGINE_EXE=$GITHUB_WORKSPACE/$exe" >> "$GITHUB_ENV"
       - name: Record 16 tracks, kill the engine, recover
         run: |
+          # RUNNER_TEMP, not the system's temp directory: on Windows that one is on C:,
+          # whose writes stalled for 12 s and overflowed every take.
           node scripts/long-record-run.js --device fake --tracks 16 --seconds 600 \
-            --seed "$GITHUB_RUN_ID" --report long-record/report.json
+            --seed "$GITHUB_RUN_ID" --bundle "$RUNNER_TEMP/long-record/Long.siann" \
+            --report long-record/report.json
       - name: Upload the report
         if: always()
         uses: actions/upload-artifact@v4

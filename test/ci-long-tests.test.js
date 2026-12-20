@@ -98,6 +98,7 @@ test('the long-tests workflow runs the 16-track recording run and uploads its re
   assert.match(command, /--tracks 16 /);
   assert.match(command, /--seconds 600 /);
   assert.match(command, /--seed "?\$\{?GITHUB_RUN_ID/, 'a seed of its own for every run');
+  assert.match(command, /--bundle "\$RUNNER_TEMP\//, 'on the disk of the workspace');
   assert.doesNotMatch(command, /--no-kill|--kill-at/);
   assert.match(run, /if: always\(\)\s+uses: actions\/upload-artifact@/, 'the report is uploaded after a failure too');
   assert.match(run, /if-no-files-found: error/);

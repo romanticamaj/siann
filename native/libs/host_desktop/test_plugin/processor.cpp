@@ -89,6 +89,9 @@ Processor::Processor() : juce::AudioProcessor(busesFromEnvironment()) {
         heldNotes_ = new juce::AudioParameterInt(juce::ParameterID{"heldNotes", 1}, "heldNotes", 0, noteKeys, 0,
                                                  juce::AudioParameterIntAttributes().withAutomatable(false));
         addParameter(heldNotes_);
+        if (wrapperType == wrapperType_AudioUnit) {
+            startTimer(10);
+        }
     }
     latency_->addListener(this);
     nudgeGain_->addListener(this);
@@ -100,10 +103,18 @@ Processor::Processor() : juce::AudioProcessor(busesFromEnvironment()) {
 }
 
 Processor::~Processor() {
+    stopTimer();
     cancelPendingUpdate();
     requestRestart_->removeListener(this);
     nudgeGain_->removeListener(this);
     latency_->removeListener(this);
+}
+
+void Processor::timerCallback() {
+    const int held = heldShown_.load();
+    if (heldNotes_->get() != held) {
+        heldNotes_->setValueNotifyingHost(heldNotes_->convertTo0to1(static_cast<float>(held)));
+    }
 }
 
 void Processor::applyLatency() {
@@ -183,6 +194,7 @@ void Processor::prepareToPlay(double, int) {
     writeIndex_ = 0;
     held_.fill(false);
     heldCount_ = 0;
+    heldShown_.store(0);
     activeDelay_ = delayFrames_.load(std::memory_order_acquire);
     applyLatency();
 }
@@ -219,15 +231,9 @@ void Processor::takeNotes(const juce::MidiBuffer& midi, juce::AudioBuffer<float>
             down = false;
         }
     }
-    if (heldNotes_->get() != heldCount_) {
-        const float value = heldNotes_->convertTo0to1(static_cast<float>(heldCount_));
-        if (wrapperType == wrapperType_AudioUnit) {
-            // The AU wrapper's notification allocates on a thread's first one; its host
-            // reads the value itself.
-            static_cast<juce::AudioProcessorParameter*>(heldNotes_)->setValue(value);
-        } else {
-            heldNotes_->setValueNotifyingHost(value);
-        }
+    heldShown_.store(heldCount_);
+    if (wrapperType != wrapperType_AudioUnit && heldNotes_->get() != heldCount_) {
+        heldNotes_->setValueNotifyingHost(heldNotes_->convertTo0to1(static_cast<float>(heldCount_)));
     }
 }
 
