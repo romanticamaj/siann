@@ -286,7 +286,7 @@ Params `{ids}`. Makes `ids` the open inputs, the first on port 0, the second on 
 
 An input that stays open loses no event, also on a new port. The selection is engine state: no revision and no event, kept over `session.open` and `engine.select_device`, gone with the engine process. It needs no audio device.
 
-An instrument track with a `midiInput` and a `monitor` other than `off` plays what arrives on its port, on its channel (0: all), through its first slot, together with its clips: always with `monitor` `input`; with `auto` while the track is armed and the transport stopped, or while it records. Each event sounds one block after it arrived, at its own sample. When an input is closed or lost, the notes held from it end; after an overflow those of the channels that lost an event do. A lost input leaves its port empty, the others keep theirs; once it is back, select it again.
+An instrument track with a `midiInput` and a `monitor` other than `off` plays what arrives on its port, on its channel (0: all), through its first slot, together with its clips: always with `monitor` `input`; with `auto` while the track is armed and the transport stopped, or while it records. Until m6b-midi-record `record.arm` refuses an instrument track (`no_input`), so until then `auto` passes nothing on one and only `input` plays a keyboard through. Each event sounds one block after it arrived, at its own sample. When an input is closed or lost, the notes held from it end; after an overflow those of the channels that lost an event do. A lost input leaves its port empty, the others keep theirs; once it is back, select it again.
 
 ## Recording
 

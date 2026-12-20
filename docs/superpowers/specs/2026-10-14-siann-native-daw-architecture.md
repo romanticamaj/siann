@@ -1838,7 +1838,9 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   A mode change is structural (duck-and-swap, one transition in flight). Offline
   rendering (`compileDocument`) ignores `monitor` and renders the clips. The head
   guard of a recording does not cover `monitor`: only a removal and `input` are
-  refused.
+  refused. An instrument track cannot be armed until m6b-midi-record (`record.arm`
+  answers `no_input`), so until then auto passes nothing on one, and only input plays a
+  MIDI keyboard through it ("MIDI", Thru).
 - During recording the audio thread pushes input blocks into `recordOutbox`; a writer
   thread writes them through to disk as BWF (RF64 above 4 GiB) and rewrites the header
   every 500 ms by default, so a crash leaves a readable file and loses less than the
@@ -2311,6 +2313,8 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
     port's events of its channel (0: all) by the rules of audio monitoring
     ("Recording"): always in input mode; in auto while the transport is stopped on an
     armed track, and while the track captures, for the frames of the capture window.
+    Until m6b-midi-record `record.arm` refuses an instrument track (`no_input`), so
+    auto passes nothing through the engine and only input plays a keyboard through.
     `PluginNode` merges one block's events by offset; at one offset the parameter values
     come first, then the clips' events, then the input's. The limit of 2048 events holds
     for the merged list, note-offs kept first, the rest counted in `midiEventsDropped`.
