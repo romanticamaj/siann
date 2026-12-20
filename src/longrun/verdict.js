@@ -54,6 +54,7 @@ function verdict(report) {
 
   if (acknowledged.length === 0) reasons.push('no acknowledged revision to check');
   for (const revision of acknowledged) {
+    if (report.error && revision.found === null) continue; // the run ended before it looked
     if (revision.found !== true) reasons.push(`acknowledged revision ${revision.id} (${revision.kind}) is not in main's history`);
   }
   return { pass: reasons.length === 0, reasons };

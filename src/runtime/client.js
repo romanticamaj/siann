@@ -388,6 +388,18 @@ class EngineClient {
     return this.terminating;
   }
 
+  // Kills the engine at once, as a crash would end it (the long recording run,
+  // m6b-hour-run): SIGKILL in the caller's turn, no stop and no grace. Requests in
+  // flight reject with engine_exited; resolves once the process is gone.
+  async kill() {
+    if (this.child && !this.exited) {
+      const gone = new Promise((resolve) => { this.exitWaiters.push(resolve); });
+      this.child.kill('SIGKILL');
+      await gone;
+    }
+    await this.stop();
+  }
+
   // Stops the engine: requests in flight reject with engine_stopped; resolves
   // once the engine has exited (or outlived SIGKILL). Removes the scratch bundle.
   stop() {
