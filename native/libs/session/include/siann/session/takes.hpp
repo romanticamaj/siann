@@ -7,10 +7,15 @@
 //   markTakeStart   records the timeline position of the first frame, before
 //                   the first audio is written (Recorder's onStart)
 //   markTakeEnd     records why the take ended (endedBy) and its overflows
-//   commitTakes     repairs every file of one recording, moves them into
+//   prepareTake     repairs a closed take's file, hashes it streamed and writes
+//                   its peak pyramid, in one pass of bounded memory; any thread,
+//                   it touches that take's files only (m6b-commit-off-thread)
+//   commitPrepared  moves the prepared files of one recording into
 //                   content-addressed media and commits a media.add and a
 //                   clip.place per take as ONE revision; if the commit fails,
 //                   every file moves back and every take stays pending
+//   commitTakes     prepareTake for each take, then commitPrepared, all on the
+//                   calling thread (siann-cli)
 //   commitTake      the same for one take; after a crash it recovers a pending
 //                   take, and a repeat answers the revision that committed it.
 //                   A TakePlacement puts it on another track or on a new one
@@ -21,13 +26,18 @@
 // The clip is placed at startPosition - recordOffset (spec, "Latency model").
 // A committed take's media id is med_<takeId> and its clip id clp_<takeId>.
 
+#include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "siann/command/history.hpp"
+#include "siann/hash/sha256.hpp"
 #include "siann/session/session.hpp"
 
 namespace siann::session {
@@ -65,13 +75,51 @@ void markTakeEnd(const std::filesystem::path& bundle, const std::string& takeId,
 // Takes in media/recording that were never committed or discarded.
 std::vector<TakeManifest> pendingTakes(const std::filesystem::path& bundle);
 
-// One revision for every take of a recording. Throws SessionError:
-// invalid_take (no take, or one named twice), take_not_found,
-// take_has_no_audio; and whatever the commit throws, after moving every file back.
-const command::Revision& commitTakes(Session& session, const std::vector<std::string>& takeIds, std::string actor,
-                                     std::string time);
+// Bytes read in order, so a hash needs no whole file in memory.
+class ByteSource {
+public:
+    virtual ~ByteSource() = default;
+    // Fills `into` from its start and returns the bytes read; 0 at the end.
+    virtual std::size_t read(std::span<std::uint8_t> into) = 0;
+};
 
-// Where commitTake places a take (m5b-engine-record). By default on the track
+inline constexpr std::size_t kHashBufferBytes = std::size_t{1} << 20;
+
+// SHA-256 of everything the source yields, read into one buffer of bufferBytes.
+// `tap` sees each piece after it was hashed; what it throws ends the pass.
+hash::Digest hashStream(ByteSource& source, std::size_t bufferBytes = kHashBufferBytes,
+                        const std::function<void(std::span<const std::uint8_t>)>& tap = {});
+
+// A closed take, ready for the command thread to commit.
+struct PreparedTake {
+    TakeManifest manifest;
+    std::int64_t frames = 0;  // complete frames the repair kept
+    hash::Digest contentHash{};
+    std::filesystem::path audio;      // still in media/recording/
+    std::filesystem::path peaksFile;  // peaks/<hash hex>.peaks
+    bool peaksCreated = false;        // this preparation made peaksFile
+};
+
+// Any thread, for a take whose recorder has closed its file; never touches the
+// Session. Repairs the file, then reads it once, in pieces of kHashBufferBytes,
+// for the content hash and the peak pyramid, and writes the pyramid to peaks/.
+// The pyramid is a cache: one that cannot be made or written (a take longer than a
+// pyramid holds, a full disk) is left out, and the take still prepares. `cancel`
+// is checked between pieces. Throws SessionError: take_not_found,
+// take_has_no_audio, cancelled; media::MediaError (the repair), io::IoError.
+PreparedTake prepareTake(const std::filesystem::path& bundle, const std::string& takeId,
+                         const std::atomic<bool>* cancel = nullptr);
+
+// prepareTake for every take of a recording, in order; when one fails, the ones
+// before it are discarded (discardPrepared).
+std::vector<PreparedTake> prepareTakes(const std::filesystem::path& bundle, const std::vector<std::string>& takeIds,
+                                       const std::atomic<bool>* cancel = nullptr);
+
+// Removes the pyramid a preparation wrote when its take is not committed after
+// all; the take stays pending. Never throws.
+void discardPrepared(const PreparedTake& prepared) noexcept;
+
+// Where a take is placed (m5b-engine-record). By default on the track
 // its manifest names. `trackId`: on that existing track instead. `newTrack`: on
 // a new track trk_<takeId> with the take's channels, named after the take and
 // added last, in the same revision (for a take whose own track was removed).
@@ -79,6 +127,23 @@ struct TakePlacement {
     std::optional<std::string> trackId;
     bool newTrack = false;
 };
+
+// Command thread: one revision for every take of a recording, on one placement.
+// Throws SessionError: invalid_take (no take, or one named twice; trackId and
+// newTrack both given), take_not_found, take_has_no_audio, not_found
+// (placement.trackId); and whatever the commit throws, after moving every file
+// back. A failure discards the preparations (discardPrepared).
+const command::Revision& commitPrepared(Session& session, const std::vector<PreparedTake>& takes,
+                                        const TakePlacement& placement, std::string actor, std::string time);
+
+// prepareTake for each take and commitPrepared on the takes' own tracks. Throws
+// what they throw.
+const command::Revision& commitTakes(Session& session, const std::vector<std::string>& takeIds, std::string actor,
+                                     std::string time);
+
+// The revision that committed a take (the first to hold its media entity), or
+// nullptr.
+const command::Revision* revisionOfTake(const Session& session, const std::string& takeId);
 
 // Throws SessionError: take_not_found (also for a take that was discarded),
 // take_has_no_audio, not_found (placement.trackId names no track on main's

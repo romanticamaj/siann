@@ -63,6 +63,33 @@ std::uint64_t get(std::string_view bytes, std::size_t at, int count) {
     throw MediaError("decode_failed", "not a peak pyramid: " + why);
 }
 
+// Each level past the first merges four bins of the one below.
+void addCoarserLevels(PeakPyramid& pyramid, const std::vector<std::uint32_t>& counts) {
+    const auto channels = static_cast<std::size_t>(pyramid.channels);
+    for (std::size_t level = 1; level < counts.size(); ++level) {
+        const PeakLevel& below = pyramid.levels.back();
+        PeakLevel next;
+        next.binFrames = static_cast<std::uint32_t>(binFramesOf(static_cast<int>(level)));
+        next.binCount = counts[level];
+        next.values.resize(static_cast<std::size_t>(next.binCount) * channels * 2);
+        for (std::size_t bin = 0; bin < next.binCount; ++bin) {
+            const std::size_t first = bin * 4;
+            const std::size_t last = std::min<std::size_t>(first + 4, below.binCount);
+            for (std::size_t c = 0; c < channels; ++c) {
+                std::int16_t low = std::numeric_limits<std::int16_t>::max();
+                std::int16_t high = std::numeric_limits<std::int16_t>::min();
+                for (std::size_t i = first; i < last; ++i) {
+                    low = std::min(low, below.values[(i * channels + c) * 2]);
+                    high = std::max(high, below.values[(i * channels + c) * 2 + 1]);
+                }
+                next.values[(bin * channels + c) * 2] = low;
+                next.values[(bin * channels + c) * 2 + 1] = high;
+            }
+        }
+        pyramid.levels.push_back(std::move(next));
+    }
+}
+
 bool isLowerHex64(std::string_view text) noexcept {
     return text.size() == 64 && std::all_of(text.begin(), text.end(), [](char c) {
                return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
@@ -139,31 +166,45 @@ PeakPyramid computePeaks(host::MediaReader& reader) {
         }
     }
     pyramid.levels.push_back(std::move(base));
-
-    // Each further level merges four bins of the one below.
-    for (std::size_t level = 1; level < counts.size(); ++level) {
-        const PeakLevel& below = pyramid.levels.back();
-        PeakLevel next;
-        next.binFrames = static_cast<std::uint32_t>(binFramesOf(static_cast<int>(level)));
-        next.binCount = counts[level];
-        next.values.resize(static_cast<std::size_t>(next.binCount) * channels * 2);
-        for (std::size_t bin = 0; bin < next.binCount; ++bin) {
-            const std::size_t first = bin * 4;
-            const std::size_t last = std::min<std::size_t>(first + 4, below.binCount);
-            for (std::size_t c = 0; c < channels; ++c) {
-                std::int16_t low = std::numeric_limits<std::int16_t>::max();
-                std::int16_t high = std::numeric_limits<std::int16_t>::min();
-                for (std::size_t i = first; i < last; ++i) {
-                    low = std::min(low, below.values[(i * channels + c) * 2]);
-                    high = std::max(high, below.values[(i * channels + c) * 2 + 1]);
-                }
-                next.values[(bin * channels + c) * 2] = low;
-                next.values[(bin * channels + c) * 2 + 1] = high;
-            }
-        }
-        pyramid.levels.push_back(std::move(next));
-    }
+    addCoarserLevels(pyramid, counts);
     return pyramid;
+}
+
+PeakBuilder::PeakBuilder(int channels, std::uint32_t sampleRate) {
+    if (channels < 1 || channels > kPeakMaxChannels) {
+        throw MediaError("too_large", "a peak pyramid holds 1 to 255 channels, not " + std::to_string(channels));
+    }
+    pyramid_.channels = channels;
+    pyramid_.sampleRate = sampleRate;
+    base_.binFrames = kPeakBaseBinFrames;
+}
+
+void PeakBuilder::push(const float* interleaved, std::size_t frames) {
+    if (frames > kMaxFrames - pyramid_.frames) {
+        throw MediaError("too_large", "the media is longer than a peak pyramid holds");
+    }
+    const auto channels = static_cast<std::size_t>(pyramid_.channels);
+    for (std::size_t i = 0; i < frames; ++i, ++pyramid_.frames) {
+        if (pyramid_.frames % kPeakBaseBinFrames == 0) {  // a new bin
+            for (std::size_t c = 0; c < channels; ++c) {
+                base_.values.push_back(std::numeric_limits<std::int16_t>::max());
+                base_.values.push_back(std::numeric_limits<std::int16_t>::min());
+            }
+            ++base_.binCount;
+        }
+        std::int16_t* bin = base_.values.data() + base_.values.size() - channels * 2;
+        for (std::size_t c = 0; c < channels; ++c) {
+            const std::int16_t q = peakSample(interleaved[i * channels + c]);
+            bin[c * 2] = std::min(bin[c * 2], q);
+            bin[c * 2 + 1] = std::max(bin[c * 2 + 1], q);
+        }
+    }
+}
+
+PeakPyramid PeakBuilder::finish() {
+    pyramid_.levels.push_back(std::move(base_));
+    addCoarserLevels(pyramid_, binCounts(pyramid_.frames));
+    return std::move(pyramid_);
 }
 
 std::string encodePeaks(const PeakPyramid& pyramid) {
