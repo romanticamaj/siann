@@ -1,6 +1,7 @@
 add_library(siann_graph
   src/automation.cpp
   src/graph.cpp
+  src/midi_source.cpp
   src/nodes.cpp
   src/plugin_node.cpp
 )
@@ -28,6 +29,9 @@ if(SIANN_BUILD_TESTS)
   # in every preset: the JUCE adapter's source is checked even where it is not built.
   set(siann_plugin_path_sources
     "${CMAKE_CURRENT_SOURCE_DIR}/src/plugin_node.cpp"
+    # A track's MIDI clips, and the keys that sound (m6b-midi-graph).
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/midi_source.cpp"
+    "${PROJECT_SOURCE_DIR}/libs/host_api/include/siann/host/held_notes.hpp"
     "${PROJECT_SOURCE_DIR}/libs/host_desktop/src/juce_plugin_host.cpp"
     # An AU's lane values, set before processBlock (m6a-precision).
     "${PROJECT_SOURCE_DIR}/libs/host_desktop/src/au_parameters_mac.mm"
