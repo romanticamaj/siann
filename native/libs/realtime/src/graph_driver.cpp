@@ -773,7 +773,17 @@ void GraphDriver::adoptCaptureLoop() noexcept {
     looping_ = set;
     loop_ = range;
     loopPass_ = 0;
+    loopBegun_ = false;
     publishCapturePass();
+}
+
+// Asked after the block: what a recorder took of it already counts. It stays set
+// while none runs, between an overflow and the next take.
+void GraphDriver::captureBankBlock(const host::AudioBufferView& input, std::int64_t stamp, bool playing) noexcept {
+    bank_->process(input, stamp, playing, looping_);
+    if (looping_ && !loopBegun_) {
+        loopBegun_ = bank_->anyRecording();
+    }
 }
 
 void GraphDriver::publishCapturePass() noexcept {
@@ -1241,7 +1251,7 @@ void GraphDriver::processResampled(const host::AudioBufferView& input, const hos
                 recorder_->capture(resampled, stamp, playing);
             }
             if (bank_) {
-                bank_->process(resampled, stamp, playing, looping_);
+                captureBankBlock(resampled, stamp, playing);
             }
             pushMonitor(resampled);
         }
@@ -1350,7 +1360,7 @@ void GraphDriver::wrapTo(std::int64_t left) noexcept {
         }
         appliedLocate_.store(cycle_.generation, std::memory_order_release);
     }
-    if (looping_) {
+    if (looping_ && loopBegun_) {
         ++loopPass_;
         publishCapturePass();
     }
@@ -1433,7 +1443,7 @@ void GraphDriver::captureDirect(const host::AudioBufferView& input, int offset, 
         recorder_->capture(view, stamp, playing);
     }
     if (bank_) {
-        bank_->process(view, stamp, playing, looping_);
+        captureBankBlock(view, stamp, playing);
     }
 }
 

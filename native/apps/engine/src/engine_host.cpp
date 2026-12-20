@@ -1412,8 +1412,8 @@ void EngineHost::startRecording() {
         counted.beatFrames = playback::beatFramesAt(doc.root().tempo, rate, playFrom);
     }
 
-    // Before the first recorder starts, so that every take's stamps count the passes
-    // from the same wrap.
+    // Before the first recorder starts, so that every take's stamps run on over the
+    // same wraps; the passes count from that recorder on.
     setRecordLoop(loop);
     std::vector<Take> takes;
     try {

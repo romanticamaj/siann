@@ -580,7 +580,9 @@ public:
     // wrap applies the cycle command's generation when that prepared the same left
     // locator; without one the streams count underruns, as after a late locate.
     void setCaptureLoop(std::optional<CaptureLoop> loop) noexcept;
-    // Any thread: the wraps since the loop was set (0 without one).
+    // Any thread: the wraps of the loop since the bank's first recorder ran in it (0
+    // without one): the recorders start after the loop is set, and a wrap before
+    // them is no pass.
     std::int64_t capturePass() const noexcept;
 
     // What the device reported when it was opened by start().
@@ -642,7 +644,8 @@ private:
     void renderBlock(const host::AudioBufferView& output, int offset, int frames, bool& playing) noexcept;
     void renderSpan(const host::AudioBufferView& output, int offset, int frames, bool playing) noexcept;
     void wrapTo(std::int64_t left) noexcept;
-    void adoptCaptureLoop() noexcept;  // audio thread, at the start of a callback
+    void adoptCaptureLoop() noexcept;
+    void captureBankBlock(const host::AudioBufferView& input, std::int64_t stamp, bool playing) noexcept;  // audio thread, at the start of a callback
     void publishCapturePass() noexcept;
     // What the recorders are told a playhead is: run on over a loop's wraps.
     std::int64_t captureStamp(std::int64_t position) const noexcept {
@@ -714,6 +717,7 @@ private:
     bool looping_ = false;
     CaptureLoop loop_{};
     std::int64_t loopPass_ = 0;
+    bool loopBegun_ = false;  // a recorder has run in this loop, so its wraps count
     ResamplingState resampling_{};
     LatencyReport latency_{};
     std::unique_ptr<SrcPath> src_;  // built by start() when the rates differ

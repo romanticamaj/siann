@@ -138,4 +138,9 @@ void CaptureBank::process(const host::AudioBufferView& input, std::int64_t timel
     }
 }
 
+bool CaptureBank::anyRecording() const noexcept {
+    return std::any_of(slots_.begin(), slots_.end(),
+                       [](const std::unique_ptr<Slot>& slot) { return slot->recorder.recording(); });
+}
+
 }  // namespace siann::realtime

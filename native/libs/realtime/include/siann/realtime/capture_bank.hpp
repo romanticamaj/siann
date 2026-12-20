@@ -87,6 +87,8 @@ public:
     // while a loop recording runs, whose stamps run on over the wraps.
     void process(const host::AudioBufferView& input, std::int64_t timelinePosition, bool playing,
                  bool looping = false) noexcept;
+    // Any thread: whether a slot's recorder captures or waits for its window.
+    bool anyRecording() const noexcept;
 
 private:
     struct Slot {

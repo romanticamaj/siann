@@ -1879,7 +1879,8 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   and `record.changed` is sent at each wrap.
   In detail: the audio thread stamps the input of a loop recording with positions
   that run on over its wraps, so the capture window and the take file know of no
-  wrap. The pass a frame belongs to is the one its timeline position (the stamp less
+  wrap. The wraps count from the first recorder that runs, so a wrap while the takes'
+  files are still being made (a recording started while cycling) is no pass. The pass a frame belongs to is the one its timeline position (the stamp less
   `recordOffset`) lies in, not the one the playhead was in when it arrived: the first
   `recordOffset` frames captured after a wrap are the end of the pass before it. That
   is what makes a complete pass exactly [left, right), also for a range shorter than
