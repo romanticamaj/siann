@@ -9,7 +9,9 @@
 //   record.changed (published to every connection, whoever armed) and by the
 //   result of each transport and record method. An engine.status asked
 //   before a newer event or result is dropped; a result without takes keeps
-//   the takes. Null while the engine is away. An early end of a take (endedBy
+//   the takes. With features.loopRecording a result that says the recording
+//   ended does not end it here: the record.changed that follows does, with the
+//   takes as they ended and committing. Null while the engine is away. An early end of a take (endedBy
 //   overflow, disk or device) is reported once (onEarlyEnd).
 // - Loop recording (m6b-ui-loop-record; the architecture spec, "Loop
 //   recording"), while the engine lists features.loopRecording: the state also
@@ -232,7 +234,11 @@ export class RecordStore implements RecordStateSource {
     const next = parseRecordState(value);
     if (!next) return;
     this.#version += 1;
-    this.#set(next);
+    // A result comes before the record.changed of what it did and does not say
+    // whether the takes commit: the recording stands until that event (or, when
+    // a gap lost it, the engine.status after the sync).
+    const ending = next.takes === null && !next.recording && this.#snapshot?.recording === true && this.#loopRecording();
+    this.#set(ending ? { ...next, recording: true } : next);
   }
 
   destroy(): void {

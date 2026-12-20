@@ -1161,7 +1161,10 @@ waveform at the wrap it sees ..."; e2e "a loop recording: the red clip is the ru
 pass; ...". 3 `timeline-geometry` "a track's unmuted clips are drawn over its muted
 ones and hit first ..."; the same e2e (one clip per pass, the click, one undo). 4
 `recording-port` "while a recording commits Record and the In selector ..."; e2e
-"while a recording commits ..." (the engine's `--test-hold-commit`). 5 `record-store`
+"while a recording commits ..." (the engine's `--test-hold-commit`); stopped with
+Record, whose result comes before `record.changed`: `record-store` "a result that says
+the recording ended waits for the state with its takes ...", e2e "a recording stopped
+with Record keeps its red clip ...". 5 `record-store`
 "the gaps of a loop recording count the passes ...", "an overflow nothing follows is
 an early end ..."; e2e "a recording that goes on after an overflow is one toast ..."
 (`--record-ring-frames`, `--test-writer-stall-millis`). 6 Node `record-error-codes`
