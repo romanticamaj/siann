@@ -645,6 +645,41 @@ test('while a recording commits Record and the In selector of its track are disa
   watcher.close();
 });
 
+// The engine finishes the commit while it opens the other session, so the
+// record.changed that ends it is covered by the window's sync.
+test('a project created while a recording commits leaves Record and the In selector enabled', async () => {
+  const gate = path.join(scratch, 'commit-now');
+  await launch(engineArgs('--test-hold-commit', gate));
+  const watcher = await engineClient(page, { events: true });
+  await arm('trk_rec');
+  const record = page.getByTestId('transport-record');
+  await record.click();
+  await expect.poll(async () => Number((await redClips())[0]?.end ?? 0)).toBeGreaterThan(BAR / 2);
+  await page.getByTestId('transport-stop').click();
+  await expect(record).toHaveAttribute('title', en['record.reason.committing']);
+
+  const other = path.join(scratch, 'Other.siann');
+  const created = engine!.call('session.create', { path: other });
+  // The engine is in session.create once the new bundle is there: it waits for the commit then.
+  await expect.poll(() => fs.existsSync(path.join(other, 'session.json'))).toBe(true);
+  fs.writeFileSync(gate, '');
+  await created;
+  await expect.poll(() => recordState(watcher)!.committing).toBe(false);
+  watcher.close();
+  engine!.close();
+  // The same track id in the new session: the old takes name it.
+  engine = await engineClient(page);
+  await engine.call('command.execute', { commands: [{ op: 'track.add', trackId: 'trk_rec', name: 'New', channels: 2 }, { op: 'track.set_input', trackId: 'trk_rec', input: { port: 0, channels: 1 } }] });
+  await expect(header('trk_rec').locator('.name')).toHaveText('New');
+  await arm('trk_rec');
+  await expect(record).not.toHaveAttribute('aria-disabled', 'true');
+  await selectTrack('trk_rec');
+  await expect(page.getByTestId('inspector-input')).not.toHaveAttribute('aria-disabled', 'true');
+  expect(await redClips()).toEqual([]);
+  await record.click();
+  await expect(record).toHaveAttribute('aria-pressed', 'true');
+});
+
 // transport.record's result comes before record.changed and names no takes (a
 // stop by transport-stop never reaches the record state with one).
 test('a recording stopped with Record keeps its red clip and the live waveform while it commits', async () => {

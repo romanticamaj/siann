@@ -75,7 +75,7 @@ interface Engine {
   hold: boolean;
 }
 
-function connect(engine: Engine, onEarlyEnd?: (takeId: string, endedBy: string) => void) {
+function connect(engine: Engine, onEarlyEnd?: (takeId: string, endedBy: string) => void, caps: unknown = CAPS) {
   const sockets: FakeSocket[] = [];
   const scheduler = new FakeScheduler();
   const client = new SessionClient({
@@ -87,7 +87,7 @@ function connect(engine: Engine, onEarlyEnd?: (takeId: string, endedBy: string) 
           return;
         }
         const reply = (result: unknown) => socket.deliver({ requestId: message.requestId, ok: true, result });
-        if (message.method === 'engine.capabilities') reply(CAPS);
+        if (message.method === 'engine.capabilities') reply(caps);
         else if (message.method === 'session.sync') {
           const cursor = message.params?.cursor;
           const chunk = cursor === undefined ? SYNC[0] : SYNC[SYNC.findIndex((c) => c.next === cursor) + 1];
@@ -634,6 +634,45 @@ test('an engine.status after a sync ends a recording whose record.changed was mi
   r.set({ syncCount: 2 });
   await settle();
   assert.equal(r.store.getSnapshot()?.recording, false);
+});
+
+// The events a sync covers are never handed over and engine.status has no
+// committing, so a commit that ended under a sync is told by nothing.
+test('a sync ends committing: the record.changed it covers is never seen, and Record and the input are free again', async () => {
+  const committing = { recording: false, committing: true, armed: ['trk_1'], loop: null, takes: [wireTake('take_1', 'trk_1', '0', '48000', stop)] };
+  const r = rig({ engineStatus: { recording: false, armed: ['trk_1'] } });
+  await settle();
+  r.emit('record.changed', { ...committing, recording: true, committing: false, loop: LOOP, takes: [wireTake('take_1', 'trk_1', '0', '0')] });
+  r.emit('record.changed', committing);
+  assert.equal(r.controller.recordBlock(), 'committing');
+  // Not a sync: a new revision of the same model.
+  r.set({ revision: 'r2' });
+  assert.equal(r.controller.recordBlock(), 'committing');
+  r.set({ syncCount: 2 });
+  // A transport result before the engine.status answer drops that answer, and not the end of the commit.
+  r.store.apply({ playing: false, position: '0', cycle: false, recording: false, armed: ['trk_1'] });
+  await settle();
+  assert.equal(r.store.getSnapshot()?.committing, false);
+  assert.equal(r.store.getSnapshot()?.loop, null);
+  assert.equal(r.controller.recordBlock(), null);
+  assert.equal(r.controller.inputBlock('trk_1'), null);
+  assert.deepEqual([r.early, r.continued], [[], []]);
+  // An engine that still commits says so with its next record.changed.
+  r.emit('record.changed', committing);
+  assert.equal(r.controller.recordBlock(), 'committing');
+});
+
+test('a gap over the record.changed that ends a commit, through the real client', async () => {
+  const engine: Engine = { status: { recording: false, armed: ['trk_1'] }, pendingAuth: [], pendingSync: [], held: [], hold: false };
+  const t = connect(engine, undefined, { ...CAPS, features: { recording: true, loopRecording: true } });
+  await until(() => t.store.getSnapshot() !== null, 'engine.status');
+  t.socket().deliver(changed(1, { committing: true, armed: ['trk_1'], takes: [wireTake('take_1', 'trk_1', '0', '48000', stop)] }));
+  await until(() => t.store.getSnapshot()?.committing === true, 'the commit');
+  const syncs = t.client.getState().syncCount;
+  t.socket().deliver({ schema: 'siann.event.v1', seq: String(BASE + 5), sessionId: SESSION, type: 'plan.changed' });
+  await until(() => t.client.getState().syncCount === syncs + 1, 'the sync');
+  await settle();
+  assert.equal(t.store.getSnapshot()?.committing, false);
 });
 
 test('a take\'s first pass: 1 for a track\'s first take, the pass a continuation take is first seen in', () => {
