@@ -1273,10 +1273,17 @@ EngineHost::Take EngineHost::beginTrackTake(const std::string& trackId, std::siz
 }
 
 // Stops the take's recorder and notes how it ended, in its state and its manifest.
+// A forced `device` is every take's end. A forced `disk` (a write failure that was
+// not this take's own) names only a take it cut short: one that overflowed, or
+// whose punch-out had passed, keeps its own end.
 void EngineHost::endTake(Take& take, std::optional<realtime::EndedBy> forced) {
-    const realtime::Recorder::Result result = engine_->driver().captureBank()->recorder(take.slot).stop();
-    const realtime::EndedBy endedBy =
-        forced == realtime::EndedBy::device ? realtime::EndedBy::device : result.endedBy;
+    realtime::Recorder& recorder = engine_->driver().captureBank()->recorder(take.slot);
+    const realtime::Recorder::Result result = recorder.stop();
+    realtime::EndedBy endedBy = result.endedBy;
+    if (forced == realtime::EndedBy::device ||
+        (forced == realtime::EndedBy::disk && endedBy == realtime::EndedBy::stop && !recorder.windowPassed())) {
+        endedBy = *forced;
+    }
     take.ended = true;
     take.state.endedBy = std::string(realtime::endedByName(endedBy));
     take.state.overflows = result.overflows;
@@ -1363,6 +1370,7 @@ void EngineHost::startRecording() {
 void EngineHost::pollRecording() {
     realtime::CaptureBank& bank = *engine_->driver().captureBank();
     bool endAll = false;
+    std::optional<realtime::EndedBy> cause;  // `disk` once a write failure ends the recording
     for (Take& take : takes_) {
         if (take.ended) {
             continue;
@@ -1377,10 +1385,13 @@ void EngineHost::pollRecording() {
         }
         take.state.durableFrames = recorder.durableFrames();
         // A punch-out: the window's end has passed (m5b-engine-punch-count-in).
-        endAll = endAll || recorder.diskFailed() || recorder.windowPassed();
+        endAll = endAll || recorder.windowPassed();
+        if (recorder.diskFailed()) {
+            cause = realtime::EndedBy::disk;
+        }
     }
-    if (endAll) {
-        finishRecording(std::nullopt);  // each take says how it ended
+    if (endAll || cause) {
+        finishRecording(cause);  // each take says how it ended
         return;
     }
 
@@ -1393,7 +1404,7 @@ void EngineHost::pollRecording() {
         }
         endTake(take, std::nullopt);
         if (take.state.endedBy != realtime::endedByName(realtime::EndedBy::overflow)) {
-            endAll = true;  // writing the rest of it failed
+            cause = realtime::EndedBy::disk;  // writing the rest of it failed
             continue;
         }
         if (take.continuation >= kMaxContinuationTakes) {
@@ -1408,12 +1419,12 @@ void EngineHost::pollRecording() {
                                                take.continuation + 1));
         } catch (const std::exception& error) {
             say("cannot record on after the overflow of take " + take.state.takeId + ": " + error.what());
-            endAll = true;
+            cause = realtime::EndedBy::disk;
         }
     }
     takes_.insert(takes_.end(), std::make_move_iterator(continued.begin()), std::make_move_iterator(continued.end()));
-    if (endAll || std::all_of(takes_.begin(), takes_.end(), [](const Take& take) { return take.ended; })) {
-        finishRecording(std::nullopt);
+    if (cause || std::all_of(takes_.begin(), takes_.end(), [](const Take& take) { return take.ended; })) {
+        finishRecording(cause);
     }
 }
 
