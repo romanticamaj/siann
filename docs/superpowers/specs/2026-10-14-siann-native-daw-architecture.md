@@ -5074,7 +5074,14 @@ MySong.siann/                    a directory
   playhead with a waveform from the `input:<trackId>` meter frames, outside
   React; the meters of armed tracks read `input:<trackId>`; the committed
   clip `clp_<takeId>` replaces it on `session.changed`, and an early end
-  (`endedBy` overflow, disk, device) is a toast. The shell holds
+  (`endedBy` overflow, disk, device) is a toast. Since m6b-ui-loop-record, with
+  `features.loopRecording`: in a loop recording the red clip is the running pass
+  (from the left locator in every pass after the one the take began in), and it
+  stays while the record state says `committing`; Record and the In selector of a
+  track whose take commits are disabled then; the display draws and hit-tests a
+  track's unmuted clips over its muted ones; and an overflow after which the track
+  went on in a new take is no early end but one toast per track when the recording
+  ends, with the length of the gap. The shell holds
   `powerSaveBlocker('prevent-app-suspension')` from the start of a recording
   to its end, the window's close or the engine's loss (`main/power-save.ts`,
   told by the renderer over the preload bridge; a plain browser tab holds
