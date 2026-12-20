@@ -192,7 +192,7 @@ TEST_CASE("session.sync lists MIDI clips after the lanes; session.fetch returns 
     CHECK(at(empty, "chunk").find("midiClips") == nullptr);
 }
 
-TEST_CASE("engine.capabilities lists the MIDI commands and features.midiClips and midiPlayback; no MIDI method", "[protocol][midi]") {
+TEST_CASE("engine.capabilities lists the MIDI commands and features.midiClips and midiPlayback; no MIDI clip method", "[protocol][midi]") {
     Fixture f;
     const ConnectionId c = f.authed();
     const Value capabilities = f.ok(c, "engine.capabilities");
@@ -200,7 +200,7 @@ TEST_CASE("engine.capabilities lists the MIDI commands and features.midiClips an
     CHECK(at(at(capabilities, "features"), "midiPlayback").asBool());  // m6b-midi-graph
     CHECK(listsAll(at(capabilities, "commands")));
     for (const Value& method : at(capabilities, "methods").asArray()) {
-        CHECK(method.asString().find("midi") == std::string::npos);
+        CHECK(method.asString().find("midi_clip") == std::string::npos);
     }
     const Value listed = f.ok(c, "command.list");
     CHECK(listsAll(at(listed, "commands")));

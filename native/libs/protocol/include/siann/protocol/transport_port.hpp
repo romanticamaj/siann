@@ -1,7 +1,7 @@
 #pragma once
 
 // The protocol server's way to the transport and the device (architecture spec,
-// "siann-protocol", Protocol v0 items 18, 22, 26 and 34). siann-protocol does not link the
+// "siann-protocol", Protocol v0 items 18, 22, 26, 34 and 42). siann-protocol does not link the
 // playback engine; the engine host implements this interface and hands it to
 // the server in ServerOptions. Every call runs on the command thread.
 
@@ -104,6 +104,26 @@ struct DeviceDescription {
     std::optional<bool> hasControlPanel{};
 };
 
+// The MIDI inputs (Protocol v0 item 42, m6b-midi-input): one the system has, and on
+// which port it is open, which Track.midiInput.port names.
+inline constexpr int kMaxMidiInputs = 8;
+struct MidiInputDescription {
+    std::string id;
+    std::string name;
+    std::optional<int> port{};  // empty while it is closed
+
+    friend bool operator==(const MidiInputDescription&, const MidiInputDescription&) = default;
+};
+
+// An open MIDI input in engine.status; the counts are since it was opened.
+struct MidiInputStatus {
+    std::string id;
+    std::string name;
+    int port = 0;
+    std::uint64_t midiInboxDrops = 0;
+    std::uint64_t midiLateEvents = 0;
+};
+
 // Why there is no running device.
 struct DeviceProblem {
     std::string code;
@@ -141,8 +161,9 @@ struct EngineStatus {
     std::uint64_t unmeasuredCallbacks = 0;
     std::uint64_t underruns = 0;
     std::uint64_t srcUnderruns = 0;
-    // MIDI events of clips a full block left out (m6b-midi-graph).
+    // MIDI events of clips and inputs a full block left out (m6b-midi-graph).
     std::uint64_t midiEventsDropped = 0;
+    std::vector<MidiInputStatus> midiInputs{};  // the open ones, by port
     // m5b-engine-monitoring (Protocol v0 item 33): what a monitored input takes
     // from the device input to the device output, in session frames; empty
     // while no input is open.
@@ -219,6 +240,18 @@ public:
             throw TransportPortError("not_supported", "this engine host opens no device inputs");
         }
         return selectDevice(id);
+    }
+    // engine.midi_inputs and engine.select_midi_inputs (Protocol v0 item 42): every
+    // MIDI input of the system, after the call. `ids` are distinct and at most
+    // kMaxMidiInputs; they become the open ones, the first on port 0. Throws not_found
+    // for an id that is not listed and device_open_failed for one that does not open,
+    // with nothing changed. Needs no audio device.
+    virtual std::vector<MidiInputDescription> midiInputs() const {
+        throw TransportPortError("not_supported", "this engine host has no MIDI inputs");
+    }
+    virtual std::vector<MidiInputDescription> selectMidiInputs(const std::vector<std::string>& ids) {
+        (void)ids;
+        throw TransportPortError("not_supported", "this engine host has no MIDI inputs");
     }
     // meter.reset_loudness (Protocol v0 item 31): restarts the integrated value of
     // the master loudness meter. Engine state, no revision; it never answers

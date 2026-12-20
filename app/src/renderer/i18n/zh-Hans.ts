@@ -337,6 +337,8 @@ export const zhHans: Catalog = {
   'agent.tool.engine_status': '读取了引擎状态',
   'agent.tool.list_devices': '列出了音频设备',
   'agent.tool.select_device': '选择了音频设备',
+  'agent.tool.list_midi_inputs': '列出了 MIDI 输入',
+  'agent.tool.select_midi_inputs': '选择了 MIDI 输入',
   'agent.tool.record_arm': '设置了录音启用',
   'agent.tool.record': '开始或停止了录音',
   'agent.tool.create_session': '创建了工程',
