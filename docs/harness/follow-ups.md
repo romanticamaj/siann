@@ -215,8 +215,14 @@ Items 1 and 2 are done by `m5b-engine-record` (M5b, 2026-11-14), where recording
    next to `overflows` in the `record` result.
 2. Record `overflows` and `endedBy` in the take manifest as an optional field, and
    surface it as a protocol event when recording reaches the protocol.
-3. After an overflow, start a new take at the next block, so the rest of the
-   performance is captured with a known gap.
+3. Closed by `m6b-overflow-continue`. After an overflow, start a new take at the next
+   block, so the rest of the performance is captured with a known gap:
+   `engine_record_test` "an overflow ends the take and the recording goes on in a new
+   take" and the `[overflow]` cases after it, `monitoring_test` "auto monitoring keeps
+   passing the input across an overflow and the restart of the take",
+   `record_methods_test` "record.changed lists both takes of a track after an
+   overflow", `engine_launch_test` "a kill while a continuation take records leaves
+   both takes pending".
 4. Closed by `m6b-writer-stall`. Add an end-to-end CLI overflow test with a test-only
    `--ring-frames`, and cover the `--fake-speed` ring scaling: `cli_realtime_test`
    "record ends the take on an overflow, reports it and commits a contiguous take"

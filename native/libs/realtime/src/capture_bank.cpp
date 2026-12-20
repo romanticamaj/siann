@@ -49,6 +49,12 @@ void CaptureBank::bindMonitorGate(std::size_t slot, graph::MonitorGate* gate) no
     }
 }
 
+void CaptureBank::holdCapture(std::size_t slot, bool held) noexcept {
+    if (slot < slots_.size()) {
+        slots_[slot]->captureHold.store(held, std::memory_order_release);
+    }
+}
+
 InputMeterReading CaptureBank::meter(std::size_t slot) const noexcept {
     InputMeterReading out;
     if (slot >= slots_.size()) {
@@ -97,8 +103,10 @@ void CaptureBank::process(const host::AudioBufferView& input, std::int64_t timel
             // The window first: a node that sees `capturing` sees the take's window.
             gate->captureFrom.store(slot.recorder.captureFrom(), std::memory_order_relaxed);
             gate->captureUntil.store(slot.recorder.captureUntil(), std::memory_order_relaxed);
-            gate->capturing.store(playing && slot.recorder.recording() && !slot.recorder.captureEnded(),
-                                  std::memory_order_release);
+            const bool capturing = slot.captureHold.load(std::memory_order_acquire)
+                                       ? !slot.recorder.windowPassed()
+                                       : slot.recorder.recording() && !slot.recorder.captureEnded();
+            gate->capturing.store(playing && capturing, std::memory_order_release);
         }
         const host::AudioBufferView view{input.channels + port, channels, input.frames};
         for (int c = 0; c < channels; ++c) {

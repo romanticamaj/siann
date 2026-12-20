@@ -397,6 +397,79 @@ TEST_CASE("the monitor gate follows the capture window to the frame", "[monitor]
     driver.stop();
 }
 
+// m6b-overflow-continue (spec, "Recording"): an overflow ends the take and the
+// engine host begins another on the same slot. The slot is held meanwhile, so auto
+// monitoring does not flip to the clips (silence here) between the two.
+TEST_CASE("auto monitoring keeps passing the input across an overflow and the restart of the take",
+          "[monitor][record][rt]") {
+    TempDir dir;
+    GraphDriver::Options driverOptions = options(1);
+    driverOptions.capture.recorder.ringFrames = kBlock;
+    GraphDriver driver(driverOptions);
+    realtime::CaptureBank& bank = *driver.captureBank();
+    realtime::Recorder& recorder = bank.recorder(0);
+    MonitorGate gate;
+    gate.armed.store(true);
+    driver.publish(trackGraph(MonitorInputMode::automatic, &gate));
+    host::ManualAudioDevice device;
+    device.setInputGenerator(&inputValue);
+    bank.arm(0, 1, 1);
+    bank.bindMonitorGate(0, &gate);
+    recorder.start(dir.path() / "a.wav", 48'000, {}, {}, 1);
+    bank.holdCapture(0, true);
+    driver.play();
+    driver.start(device, config());
+
+    const auto before = rt::allocationViolations();
+    std::vector<float> out;
+    device.pump(1, &out);
+    recorder.drain();
+    device.pump(1, &out);
+    REQUIRE_FALSE(recorder.overflowed());
+    device.pump(1, &out);  // does not fit
+    REQUIRE(recorder.overflowed());
+    device.pump(1, &out);  // the overflow is known, no tick has come yet
+    CHECK(recorder.stop().frames == 2 * kBlock);
+    device.pump(1, &out);  // between the two takes
+    recorder.start(dir.path() / "b.wav", 48'000, {}, {}, 1);
+    for (int i = 0; i < 3; ++i) {
+        device.pump(1, &out);
+        recorder.drain();
+    }
+    CHECK(gate.capturing.load());
+    CHECK(passesInput(out, kBlock));  // after the rise of the first block, every frame
+
+    // Let go with a take running: the gate follows the recorder, as without a hold.
+    bank.holdCapture(0, false);
+    std::vector<float> tail;
+    device.pump(1, &tail);
+    CHECK(passesInput(tail, 0, 8 * kBlock));
+    device.pump(2);  // overflows again, and nothing holds the gate
+    REQUIRE(recorder.overflowed());
+    CHECK_FALSE(gate.capturing.load());
+    tail.clear();
+    device.pump(2, &tail);
+    CHECK(silent(tail, kFade));
+    recorder.stop();
+
+    // A hold passes nothing while the transport stands still, nor past the end of
+    // the take's capture window.
+    bank.holdCapture(0, true);
+    driver.pause();
+    device.pump(2);
+    CHECK_FALSE(gate.capturing.load());
+    const std::int64_t at = driver.playhead();
+    recorder.start(dir.path() / "c.wav", 48'000, {}, {}, 1, realtime::CaptureWindow{at, at + kBlock});
+    driver.play();
+    device.pump(1);
+    CHECK(gate.capturing.load());
+    device.pump(1);
+    CHECK_FALSE(gate.capturing.load());
+    recorder.stop();
+    CHECK(rt::allocationViolations() == before);
+    driver.stop();
+}
+
 TEST_CASE("Gate flips and a publish while monitoring allocate nothing on the audio thread", "[monitor][rt]") {
     GraphDriver driver(options(1));
     realtime::CaptureBank& bank = *driver.captureBank();

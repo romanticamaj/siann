@@ -18,8 +18,9 @@
 // gate; every block the bank writes the gate's `capturing` (the slot's recorder
 // records, the transport plays and the map reaches the input) and, beside it, the
 // recorder's capture window (m5b-engine-punch-count-in), so auto monitoring
-// follows the capture to the frame it starts and ends at. The gate's `armed` is
-// the engine host's.
+// follows the capture to the frame it starts and ends at. A held slot
+// (holdCapture) stays `capturing` over an overflow and the restart of the take
+// that follows it. The gate's `armed` is the engine host's.
 
 #include <array>
 #include <atomic>
@@ -76,6 +77,11 @@ public:
     // Control side, any time: the gate this slot writes `capturing` into (nullptr:
     // none). The gate must outlive the binding.
     void bindMonitorGate(std::size_t slot, graph::MonitorGate* gate) noexcept;
+    // Control side, any time: while held, the slot's gate counts as capturing
+    // whenever the transport plays, up to the end of the recorder's capture window,
+    // though its take overflowed or none runs (m6b-overflow-continue: between a take
+    // an overflow ended and the next one on the same track).
+    void holdCapture(std::size_t slot, bool held) noexcept;
 
     // Audio thread: one input block stamped with its timeline position.
     void process(const host::AudioBufferView& input, std::int64_t timelinePosition, bool playing) noexcept;
@@ -94,6 +100,7 @@ private:
         std::array<std::atomic<float>, kMaxChannels> held{};
         std::atomic<std::uint64_t> blocks{0};
         std::atomic<graph::MonitorGate*> gate{nullptr};
+        std::atomic<bool> captureHold{false};  // holdCapture
     };
 
     std::vector<std::unique_ptr<Slot>> slots_;

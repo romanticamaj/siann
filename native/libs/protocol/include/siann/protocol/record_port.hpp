@@ -29,7 +29,9 @@ struct RecordTakeState {
     // empty until that frame is captured.
     std::optional<std::int64_t> startFrame{};
     std::int64_t durableFrames = 0;
-    // Set once the recording ended: stop, overflow, disk or device.
+    // Set once the take ended: stop, overflow, disk or device. An overflow ends a
+    // take while the recording goes on in another take of the same track, listed
+    // after it (m6b-overflow-continue); every other end is the whole recording's.
     std::optional<std::string> endedBy{};
     std::uint64_t overflows = 0;
 

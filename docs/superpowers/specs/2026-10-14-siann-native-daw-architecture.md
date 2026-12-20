@@ -256,7 +256,8 @@ years. Milestones are designed so that something useful exists at every stage.
   `siann-engine --session <bundle> [--host 127.0.0.1] [--port 0] [--mcp-trusted]
   [--owner-window <handle>] [--device <id>]
   [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>] [--fake-callback-nanos N]
-  [--fake-open-failures N] [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]`
+  [--fake-open-failures N] [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
+  [--record-ring-frames N] [--test-writer-stall-millis M]`
   and announces itself with the launcher handshake (siann-protocol, Protocol v0
   item 17). `--plugin-dir` (repeatable) adds a directory to the platform's
   standard plugin directories the registry is filled from; one on a UNC path or
@@ -269,6 +270,8 @@ years. Milestones are designed so that something useful exists at every stage.
   does, and the shell's e2e proves the bounded quit against it. It is a usage error
   unless the engine's environment has `SIANN_SHELL_TEST=1` (inherited from the
   shell under test; the launch test sets it), so a shipped shell cannot pass it.
+  `--record-ring-frames` and `--test-writer-stall-millis` (m6b-overflow-continue,
+  "Recording") are test-only under the same rule.
 - The engine runs the graph driver on a device (m4-engine-device). M4 interim note:
   the process's main thread is both the command thread and the control thread. The
   protocol server runs without a pump thread, and the main thread calls one tick at
@@ -1875,22 +1878,35 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   and `record.changed` is sent at each wrap.
 - Disk full or write failure stops recording, keeps everything written so far, and
   reports an error.
-- A `recordOutbox` overflow (the writer fell behind the audio thread) is treated
-  the same way: the audio thread captures nothing more for that take, so the take
-  ends at the last frame before the block that did not fit and stays one
-  contiguous run of the input. The take is never resumed after the gap, and the gap is never filled with silence. The
-  recording is (M6b, m6b-overflow-continue; decided by Fable, delegated by the
-  maintainer, 2026-12-20): under `transport.record` the engine host's tick ends the
-  overflowed take (`endedBy` overflow) and begins a new take on the same track and
-  slot, its manifest durable first, while the transport plays and the other tracks
-  record on; the new take's start position gives the gap. After 8 continuation takes
-  on one track in one recording that track captures nothing more. Every take of the
-  recording commits in its one revision. `siann-cli record` still ends at the
-  overflow. The dropped blocks are counted
-  (`Recorder::Result::overflows`, `Recorder::overflowed()`), and the owner stops
-  the take once `Recorder::captureEnded()` is true. The ring is sized for the
-  writer's worst stall in wall time, so a device paced faster than real time needs
-  a proportionally larger ring.
+- A `recordOutbox` overflow (the writer fell behind the audio thread) ends the take:
+  the audio thread captures nothing more for it, so the take ends at the last frame
+  before the block that did not fit and stays one contiguous run of the input. A
+  take is never resumed after the gap, and the gap is never filled with silence; the
+  recording goes on in a new take (M6b, m6b-overflow-continue; decided by Fable,
+  delegated by the maintainer, 2026-12-20): under `transport.record` the engine
+  host's tick ends the overflowed take (`endedBy` overflow) and begins a new take on
+  the same track and slot, its manifest durable first, while the transport plays and
+  the other tracks record on; the new take's start position gives the gap. After 8
+  continuation takes on one track in one recording that track captures nothing more
+  and the recording goes on for the others; when no track captures any more, the
+  recording ends as at any early end. Every take of the recording commits in its one
+  revision. A failure to begin the new take is a write failure and ends the whole
+  recording: the overflowed take keeps `overflow`, and the takes it cuts short are
+  `disk`. `siann-cli record` still ends at the overflow. The dropped blocks are
+  counted (`Recorder::Result::overflows`, `Recorder::overflowed()`), and the owner
+  stops the take once `Recorder::captureEnded()` is true.
+- Across that restart (m6b-overflow-continue): auto monitoring keeps passing the
+  input. The engine host holds the slot's monitor gate on
+  (`CaptureBank::holdCapture`, one atomic the audio thread reads) from the start of
+  the recording until it ends or the track has used its 8 continuation takes, so the
+  track does not flip to its clips between the overflow and the new take. The new
+  take's capture window is [the default, the recording's `until`): it begins at the
+  next block, whatever the punch in was, and a punch-out still ends it at its frame.
+  `siann-engine`'s `--record-ring-frames N` (each capture ring's frames) and
+  `--test-writer-stall-millis M` (the writer of the first take sleeps once for M ms)
+  are test-only, as `--test-wedge`, and force an overflow in the launch test.
+- The ring is sized for the writer's worst stall in wall time, so a device paced
+  faster than real time needs a proportionally larger ring.
 - Before the first sample is written, the engine durably writes a take manifest
   (`media/recording/<takeId>.json`: session, track, start position, sample rate,
   channels, record offset, generation) and records into
@@ -1957,18 +1973,21 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   device and the live graph, so a latent insert on the master path counts),
   starts their recorders, then the transport, so capture starts at the
   playhead with the first playing block. `transport.record {enabled: false}`,
-  `transport.stop`, `transport.locate` (before it moves the playhead), a lost device and a write failure end every take
-  of the recording at once (an overflow ends one take and the recording goes on, above) and commit them as one revision (`commitTakes`: a
-  `media.add` and a `clip.place` per take with audio, each clip at
+  `transport.stop`, `transport.locate` (before it moves the playhead), a lost device
+  and a write failure end every take of the recording at once (an overflow ends one
+  take and the recording goes on, above) and commit them as one revision
+  (`commitTakes`: a `media.add` and a `clip.place` per take with audio, each clip at
   `startPosition - recordOffset`): this is the `record.stop` above. A take that
   captured nothing moves to `trash/`.
 - Every end is named: `endedBy` is `stop` (asked for, `maxFrames` reached, or the
   capture window's end passed at a punch-out),
   `overflow` (a block did not fit the ring; `overflows` > 0), `disk` (the writer
   thread caught a failure of the WAV writer or of the manifest; what was written so
-  far is kept and repaired at commit) or `device` (the device stopped while
+  far is kept and repaired at commit; also a take that a write failure elsewhere in
+  the recording cut short: another take's, or a continuation take that could not
+  begin) or `device` (the device stopped while
   recording). The recorder reports `stop`, `overflow` and `disk` itself; the engine
-  host sets `device`. The manifest keeps `endedBy` and `overflows` (optional, so a
+  host sets `device`, and `disk` on the takes cut short. The manifest keeps `endedBy` and `overflows` (optional, so a
   manifest written before M5b still reads), and the commit result and
   `record.changed` repeat them. The writer thread never lets an exception escape: a
   failed append, checkpoint, close or `onStart` ends the take with `disk`, and the
@@ -3867,9 +3886,11 @@ Protocol v0, launcher (decided with m0-electron-shell):
     [--port 0] [--mcp-trusted] [--owner-window <handle>]
     [--device <id>] [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>]
     [--fake-callback-nanos N] [--fake-open-failures N]
-    [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]`
+    [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
+    [--record-ring-frames N] [--test-writer-stall-millis M]`
     (`--test-wedge`: test-only, serves with no stop flag so stdin EOF and SIGTERM
-    are ignored; a usage error unless the environment has `SIANN_SHELL_TEST=1`)
+    are ignored; the last two: test-only, force a recording overflow; each is a
+    usage error unless the environment has `SIANN_SHELL_TEST=1`)
     writes exactly one line to stdout once it is
     listening,
     `{"schema":"siann.engine.ready.v0","port":<n>,"token":"<64 hex>","mcpToken":"<64 hex>","sessionId":"ses_<hex>","pid":<n>,"about":{...aboutJson()}}`,
@@ -4346,8 +4367,11 @@ Protocol v0, recording (decided with m5b-engine-record, M5b; the wire details ar
     - `record.changed {recording, armed, takes: [{takeId, trackId, startFrame,
       durableFrames, endedBy?, overflows?}]}` goes to every subscribed connection
       whenever that state changes: arming, a take's first frame, each
-      `durableFrames` advance (the take's checkpoint, every 500 ms) and the
-      end, which carries `endedBy` and `overflows`. `startFrame` is where the take
+      `durableFrames` advance (the take's checkpoint, every 500 ms) and a take's
+      end, which carries `endedBy` and `overflows`. A take can end before the
+      recording does: after an overflow `takes` lists the ended take and the new one
+      on the same track while `recording` stays true (m6b-overflow-continue).
+      `startFrame` is where the take
       lands (`startPosition - recordOffset`), null until its first frame; 64-bit
       values are decimal strings. The server compares the port's record state after
       every request it runs and once per pump, so the engine host's tick needs no
