@@ -978,6 +978,7 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 | m6b-overflow-continue | Y (`engine_record_test` `[overflow]`, `monitoring_test` "auto monitoring keeps passing the input across an overflow ...", `record_methods_test` "record.changed lists both takes ...", `engine_launch_test` "a kill while a continuation take records ...") | Y (`monitoring_test`, `engine_record_test` with `siann_rt_alloc_guard`) | | | 3 | - (no new method, so no MCP tool (rule 2); the app's toast for a continued recording is `m6b-ui-loop-record`'s; 3: no UI, tour states changed: none) |
 | m6b-clip-lane (`Clip.lane`, `clip.set_lane`) | Y (`[lane]` in `document_test`, `commands_test`, `history_test`, `plan_hash_test`, `offline_test`, `playback_test`, `live_recompile_test`, `session_test`, `plan_methods_test`, `mcp_adapter_test`; `cli_test` catalog) | Y (`live_recompile_test`: no recompile, no underrun) | Y (`read-model`, `capabilities`, `edit-commands`, `range-commands` lane) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the command goes through `execute` and plans; 3: no UI, tour states changed: none) |
 | m6b-rf64 | Y (`wav_writer_test` `[rf64]`, `wav_reader_test` `[rf64]`, `recording_test` `[rf64]`, `engine_record_test` `[rf64]`, `takes_test` `[recovery]`) | Y (the same) | | Y (`wav-take-fixtures`, `dawproject-export`) | 3, and L (`cli_long_rf64_test`, nightly) | 16, 17 (no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
+| m6b-midi-model (instrument tracks, `MidiClip`, `midi_clip.*`, `track.set_midi_input`, format v6) | Y (`[midi]` in `midi_clip_test`, `midi_commands_test`, `history_test`, `plan_hash_test`, `midi_session_test`, `midi_methods_test`, `mcp_adapter_test`, `offline_test`, `playback_test`; `commands_test` and `cli_test` catalogs) | - (a MIDI clip makes no sound until m6b-midi-graph) | Y (`read-model`, `capabilities`, `track-list-port`, `strip-port`, `timeline-layers` MIDI) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the commands go through `execute` and plans; 3: no MIDI UI and no part of the mockup; e2e `read-model.spec` opens the session; tour states changed: none) |
 
 Per acceptance item (`m6b-writer-stall`): 1 `recording_test` "drain keeps
 appending and rewriting the header while a flush is held", "a failed flush ends
@@ -1038,8 +1039,6 @@ overflow and the restart of the take", "an auto-monitored track keeps its input 
 it has takes left, then plays its clips". 7 the architecture spec, the follow-ups and
 this row.
 
-### M6b, M6c, M7 (not started), with the counts of M5b and M6a
-
 Per acceptance item (`m6b-clip-lane`): 1 `document_test` "The lane fixture
 round-trips with the Node bridge's hashes"
 (`fixtures/model/session-document-v5-clip-lane.json`, Node `fixture-parity`), "A
@@ -1064,11 +1063,37 @@ features.clipLanes; command.list lists it", "session.fetch carries a clip's lane
 `protocol_parity_test` and Node `protocol-parity`; Node `read-model-fixtures` and
 app unit `read-model` (the lane steps); app unit `capabilities`.
 
+Per acceptance item (`m6b-midi-model`): 1 `midi_clip_test` "An audio track's
+JSON still says kind audio and keeps its literal hash", "The v5 lanes fixture
+reads and is written as v6 with every hash kept"; `midi_commands_test` "track.add
+takes an optional kind". 2 `midi_commands_test` "The kinds do not mix: refused
+commands commit nothing", "track.set_midi_input sets, replaces and clears the
+input". 3 `midi_commands_test` (each `midi_clip.*` command, every refusal, the
+65,536th and the 65,537th event) and the catalog (`commands_test`, `cli_test`);
+`history_test` "Every MIDI command is one revision; undo, redo and rollback
+restore the hashes" and "A rollback that meets a track of another kind names the
+track"; `plan_hash_test` and Node `plan-hash` over `midi_clip_steps`;
+`midi_methods_test` "plan.preview of MIDI steps ...". 4 `midi_clip_test` against
+`fixtures/model/session-document-v6-midi.json` (Node `fixture-parity`): round
+trip, hashes, a v1 to v5 document that carries any of the three refused, every
+validation code and every non-canonical encoding; `midi_session_test` (save and
+reopen, replay without the checkpoint, undo, rollback, a v5 bundle);
+`midi_commands_test` "track.remove removes the track's MIDI clips ...". 5
+`midi_methods_test` (execute, sync, fetch, `command.list`, capabilities),
+`mcp_adapter_test` "execute carries the MIDI commands ...", `protocol_parity_test`
+and Node `protocol-parity`; Node `read-model-fixtures` and app unit `read-model`
+(the MIDI steps); app unit `capabilities`. 6 app unit `read-model` "a session with
+an instrument track and MIDI clips syncs", `track-list-port` and
+`strip-port` (header and strip), `timeline-layers` (no clip is drawn); e2e
+`read-model.spec` "a session with an instrument track and a MIDI clip ...". That
+such a session compiles and renders silence for the track is `offline_test` and
+`playback_test` `[midi]`.
+
 ### The rest of M6b, M6c, M7 (not started), with the counts of M5b and M6a
 
 No code, so no tests. What matters now is whether each acceptance item says how
 it will be tested. Share of acceptance items that name a test (unit, e2e,
-ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features (`m6b-clip-lane`, 5/5, and `m6b-rf64`, 6/6, are in the table above) whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3. Weakest in M5b:
+ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features (`m6b-clip-lane`, 5/5, `m6b-rf64`, `m6b-overflow-continue` and `m6b-midi-model` are in the table above) whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3. Weakest in M5b:
 none is at 0/4 any more (`m5b-engine-buses-sends`, `m5b-engine-punch-count-in` and `m5b-ui-edit-more`, 10/10 since its plan, and `m5b-engine-markers`, 4/4, moved to the table above).
 
 Added on 2026-11-15, with the maintainer's decision that no part of the mockup

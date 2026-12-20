@@ -1220,7 +1220,7 @@ TEST_CASE("A lane survives save and reopen, replays to the same hash, undoes and
         session.checkpoint();
         const std::string checkpoint = siann::io::readFile(dir.bundle() / "session.json");
         CHECK(checkpoint.find(R"("lane":2)") != std::string::npos);
-        CHECK(checkpoint.find("siann.session_document.v5") != std::string::npos);
+        CHECK(checkpoint.find("siann.session_document.v6") != std::string::npos);
     }
     {
         OpenReport report;

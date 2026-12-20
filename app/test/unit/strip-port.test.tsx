@@ -45,7 +45,7 @@ import { recordHost } from './support/record-host';
 import { GhostContext, type GhostView } from '../../src/renderer/plans/ghost-context';
 import type { Ghost } from '../../src/renderer/plans/ghosts';
 import { byAttr, byClass, classes, elements, find, findAll, loadMockup, parse, sig, styleOf, text, type Element } from './support/mockup';
-import { lane, snapshotOf, track, withLanes } from './support/timeline';
+import { instrument, lane, snapshotOf, track, withLanes } from './support/timeline';
 import { bus, busSnapshot, send } from './support/buses';
 import { BusSelection } from '../../src/renderer/mixer/bus-selection';
 import { trackColourVar } from '../../src/renderer/timeline/track-colour';
@@ -979,4 +979,12 @@ test('R follows the channel\'s lanes and W its armed targets, on a track and on 
   assert.equal(at('strip-write-trk_a')['aria-pressed'], 'false');
   assert.ok(at('strip-read-trk_a')['aria-label']!.includes('Kick'));
   assertEmptyBox(elements(find(render([kick()], { caps: withoutAutomation(FULL, 'lanes') }), (el) => classes(el).includes('master')))[5]!, 'the master\'s row without the lanes');
+});
+
+// m6b-midi-model: no MIDI UI yet, so an instrument track's strip is a track's.
+test('an instrument track has the strip of any track', () => {
+  const rendered = (t: TrackEntity) => strips(render([kick(), t]))[1]!;
+  const keys = rendered(instrument('trk_b'));
+  assert.deepEqual(keys, rendered(track('trk_b')));
+  assert.equal(text(find(keys, byClass('nametag'))), 'trk_b');
 });

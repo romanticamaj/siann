@@ -2225,6 +2225,7 @@ SessionDocument
  |- master (singleton entity, M5b; present only while its gain is not 0 dB)
  |- markers (table of marker entities, M5b; omitted while empty)
  |- automationLanes (table of automation_lane entities, M6a; omitted while empty)
+ |- midiClips (table of midi_clip entities, M6b; omitted while empty)
  `- media: MediaPool (MediaSource by MediaId, content hash)
 
 Track
@@ -2233,7 +2234,7 @@ Track
  |- channelLayout
  |- playlists (track alternatives; after M6b. Take lanes are Clip.lane, M6b)
  |- inserts: PluginSlot[]; sends: Send[]
- |- input, output: RouteTarget
+ |- input, output: RouteTarget; midiInput {port, channel} (instrument, M6b)
  `- fader: gain, pan (PanLaw), mute, solo, solo-safe, phase, trim
     (its automation lanes are automation_lane entities that name it, below)
 
@@ -2441,7 +2442,7 @@ Rules:
   state, as a fade of length `"0"`). The schema stays `siann.entity.clip.v1` and
   clip mute adds no document format (the version rule below: an optional
   field omitted at its default does not move the version; the engine writes
-  the current format, `siann.session_document.v5` since m6a-lanes), and any
+  the current format, `siann.session_document.v6` since m6b-midi-model), and any
   document version may carry it, as `fadeIn` and `fadeOut`. Command
   `clip.set_mute {clipId, muted}`: `muted` is a required boolean (missing, not a
   boolean, or an extra field: `invalid_params`), an unknown clip `not_found`; it
@@ -2554,7 +2555,9 @@ Rules:
   neither claims a number without checking origin/main. An optional field of an
   existing entity type that is omitted at its default (the clip fades, a track's
   notes, a clip's `muted` or `lane`) does not raise the version: every earlier document
-  reads as before, and any version may carry the field.
+  reads as before, and any version may carry the field. m6b-midi-model adds the
+  entity type `midi_clip`, so it takes v6, and the track kind `instrument` and
+  `Track.midiInput`, which mean nothing without it, are v6's too.
 - M5b `marker` (m5b-engine-markers, UI redesign E-8 / UR-9): a marker is a
   document entity of its own, `{schema: "siann.entity.marker.v1", id, number,
   name, position, length?}`, ref `marker:<id>`, with its own Merkle leaf. `id` is
@@ -2694,9 +2697,83 @@ Rules:
 - The document format is `siann.session_document.v5` from m6a-lanes: v5 may hold
   `automationLanes`. v1 to v4 are read through migrations that add nothing
   (every entity and document hash is kept); a v1 to v4 document that carries
-  `automationLanes` is rejected (`unknown_field`). The engine always writes v5,
-  and an earlier bundle is rewritten as v5 at its next checkpoint while its
-  journal records stay as written.
+  `automationLanes` is rejected (`unknown_field`). From m6a-lanes to
+  m6b-midi-model, which brings v6 (below), the engine wrote v5, and an earlier
+  bundle was rewritten at its next checkpoint while its journal records stayed as
+  written.
+- M6b MIDI in the document (m6b-midi-model; decided by Fable, delegated by the
+  maintainer, 2026-12-20):
+  - Track kind. `Track.kind` is `audio` or `instrument`. `kind` stays in the
+    track's JSON as it always was: `"audio"` for an audio track, so earlier
+    documents and their hashes are unchanged, and `"instrument"` for an instrument
+    track. An instrument track holds MIDI clips and no audio clips, and has the
+    fader, inserts, sends, output, monitor mode, notes and automation lanes of any
+    track. `track.add` takes an optional `kind` (absent is `audio`; anything else is
+    `invalid_params`). No command changes a track's kind.
+  - `Track.midiInput` `{port, channel}`, on an instrument track only, omitted while
+    absent: `port` an integer >= 0, an index into the engine's open MIDI inputs
+    (the document never names a device), `channel` 0 for every channel, else 1 to
+    16. Command `track.set_midi_input {trackId, input: {port, channel} | null}` is
+    one undoable revision declaring exactly `{track:<id>}`.
+  - `midi_clip` is a document entity of its own, `{schema:
+    "siann.entity.midi_clip.v1", id, trackId, position, length, events, lane?,
+    muted?}`, ref `midi_clip:<id>`, with its own Merkle leaf. `position` is `{domain:
+    "music", value: "<ticks>"}`, `length` ticks as a decimal string, with
+    `position.value >= 0`, `length >= 1` and `position.value + length <= 2^42`.
+    `lane` (0 to 255, omitted while 0) and `muted` (written only as `true`) are as
+    on `Clip`.
+  - An event is `["<tick>", status, data1, data2]`: the tick a decimal string
+    relative to the clip's start, the other three JSON integers. Ticks are
+    non-decreasing (a chord shares one) with `0 <= tick <= length`, the end
+    included, where a take that ends on a sounding note gets its note-off. `status`
+    is a channel voice status, 0x80 to 0xEF; `data1` and `data2` are 0 to 127, and
+    `data2` is 0 for a program change (0xC0) and a channel pressure (0xD0), which
+    have one data byte, so a message has one encoding. At most 65,536 events; a clip
+    may have none. Events on one tick keep their list order. The pairing of note-ons
+    and note-offs is not validated.
+  - The `midiClips` table is sorted by id and omitted from the JSON while empty, so a
+    document without MIDI clips keeps its hash.
+  - Commands, each one revision, undoable, usable as a plan step with a preview and
+    listed by `command.list`, declaring exactly `{midi_clip:<id>}`:
+    `midi_clip.place {clipId, trackId, position, length, events, lane?, muted?}`,
+    `midi_clip.remove {clipId}`, `midi_clip.move {clipId, position, trackId?}`,
+    `midi_clip.set_events {clipId, events}` (replaces the whole list) and
+    `midi_clip.set_mute {clipId, muted}`. A used id is `already_exists`, an unknown
+    clip or track `not_found`, and everything else the rules above refuse (a position
+    in the audio domain, a range, an event, a 65,537th event, a missing, mistyped or
+    extra field) `invalid_params`. No command changes a MIDI clip's length: remove it
+    and place it again.
+  - Kinds do not mix, and a refused command commits nothing. On an instrument track
+    `clip.place`, `clip.move` with its `trackId` and `track.set_input` (null
+    included) are `invalid_params`; on an audio track `midi_clip.place`,
+    `midi_clip.move` with its `trackId` and `track.set_midi_input` (null included)
+    are. `track.set_monitor` stays valid on both (thru uses it, m6b-midi-input).
+    `record.arm` on an instrument track answers what it answers for an audio track
+    without an input (`no_input`) until m6b-midi-record.
+  - `track.remove` removes the track's MIDI clips in the same revision and declares
+    them (`midi_clip` in its `command.list` cascades).
+  - `Document::validate` codes: `invalid_track_kind` (an instrument track with
+    `input`, an audio track with `midiInput`, an audio clip on an instrument track, a
+    MIDI clip on an audio track), `invalid_midi_input`, and for a MIDI clip
+    `unknown_track`, `position_out_of_range`, `invalid_clip_length`,
+    `invalid_midi_events` and `too_many_events`. A value that is not of the shape
+    above (an audio domain, `lane: 0`, `muted: false`, an event that is not four
+    values, a status or data value that does not fit a byte) is `invalid_field` when
+    the entity is read. A rollback that would put back a clip whose track was removed
+    or added again with the other kind is `rollback_conflict` naming the track.
+  - Until m6b-midi-graph a MIDI clip makes no sound: an instrument track compiles as a
+    track without audio clips and is silent, offline and in realtime, and the default
+    render length counts audio clips only. An edit of one takes the ordinary
+    recompile, like an audio clip's.
+  - The document format is `siann.session_document.v6`: v6 may hold `midiClips`, a
+    track of kind `instrument` and `Track.midiInput`. v1 to v5 are read through
+    migrations that add nothing (every entity and document hash is kept) and are
+    rejected when they carry any of the three (`unknown_field` for `midiClips` and
+    `midiInput`, `invalid_field` for the kind). The engine always writes v6, and an
+    earlier bundle is rewritten as v6 at its next checkpoint while its journal
+    records stay as written.
+  - The app holds the clips in its read model and draws none (no MIDI UI is in M6b,
+    "MIDI"); an instrument track has its header and its strip like any track.
 
 ### siann-command (pure C++) — the core of SIANN
 
@@ -2741,6 +2818,12 @@ Rules:
 - Take lanes (m6b-clip-lane): `clip.set_lane {clipId, lane}` is one revision
   declaring exactly `{clip:<id>}`, and `clip.place` takes an optional `lane`; the
   rules and codes are in "siann-model" (M6b take lanes).
+- MIDI (m6b-midi-model): `track.add` takes an optional `kind`;
+  `track.set_midi_input` declares exactly `{track:<id>}`, and `midi_clip.place`,
+  `midi_clip.remove`, `midi_clip.move`, `midi_clip.set_events` and
+  `midi_clip.set_mute` exactly `{midi_clip:<id>}`; `track.remove` cascades to the
+  track's MIDI clips. The rules and codes are in "siann-model" (M6b MIDI in the
+  document).
 
 Jobs v0 (m3-mcp). The first job is the offline render behind the protocol's
 `render.start` and the MCP `render` tool:
@@ -3168,7 +3251,10 @@ Decisions of 2026-11-15 (m5b-engine-agent-requests; human gate
     field of its own. Root settings (sample rate, tempo map, meter map, top-level
     ID lists) form one entity with ID `root`. A marker is an entity of type
     `marker` with ref `marker:<id>` and its own Merkle leaf (m5b-engine-markers),
-    so a marker edit changes neither the root's hash nor any other entity's. The left and right locators
+    so a marker edit changes neither the root's hash nor any other entity's. A MIDI
+    clip is an entity of type `midi_clip` with ref `midi_clip:<id>` and its own leaf
+    likewise; the ticks of its events are decimal strings, their status and data
+    bytes JSON integers (m6b-midi-model). The left and right locators
     are a singleton entity of type `locators` with ID `locators`:
     `{schema: "siann.entity.locators.v1", id: "locators", left, right}`, both
     audio-domain frames as decimal strings, `0 <= left < right <= 2^42`
@@ -4706,6 +4792,20 @@ M6b's take lanes):
     half of E1), and reading the details again after the driver's control panel
     changed them (E4); both belong to `m5c-engine-device-config`.
 
+Protocol v0, MIDI in the document (decided 2026-12-20 by Fable, delegated by the
+maintainer; m6b-midi-model; the wire details are in
+`docs/schemas/protocol-engine-v0.md`):
+
+40. Instrument tracks and MIDI clips are document data and need no method of their
+    own: `track.add` with a `kind`, `track.set_midi_input` and the five
+    `midi_clip.*` commands go through `command.execute`, a plan step or MCP
+    `execute`, so no MCP tool is added (as items 36 and 38). `engine.capabilities`
+    adds `features.midiClips: true` and lists the commands in `commands`;
+    `command.list` lists them, and `midi_clip` in the cascades of `track.remove`.
+    `session.sync` carries `midiClips` after `automationLanes`, only in a chunk that
+    holds some; `session.fetch`, `changedIds` and `plan.preview` name a clip
+    `midi_clip:<id>`. A track shows `kind` always and `midiInput` while it has one.
+
 ## Plugin editor windows
 
 1. Every plugin gets a generic parameter UI in the web frontend; agents use the same
@@ -4785,11 +4885,12 @@ MySong.siann/                    a directory
   `session_locked` too. A reused pid keeps a stale lock alive until that process
   ends; the user removes the file by hand then.
 - Atomic writes everywhere (temp + rename). Version field and migration functions
-  for every format change. The checkpoint's document is `siann.session_document.v5`
-  since m6a-lanes (v2 from m5-ui-engine-loop-click, v3 from
-  m5b-engine-buses-sends, v4 from m5b-engine-markers); a v1 to v4 checkpoint and
-  journal records of those versions are read through the migrations of
-  "siann-model", the checkpoint is rewritten as v5 at the next checkpoint, and
+  for every format change. The checkpoint's document is `siann.session_document.v6`
+  since m6b-midi-model (v2 from m5-ui-engine-loop-click, v3 from
+  m5b-engine-buses-sends, v4 from m5b-engine-markers, v5 from m6a-lanes); a v1 to
+  v5 checkpoint and journal records of those versions are read through the
+  migrations of "siann-model", the checkpoint is rewritten as v6 at the next
+  checkpoint, and
   the journal records stay as written.
 - The checkpoint may carry `transport: {cycle: <bool>, punch: {in: <bool>, out:
   <bool>}}` (each absent means false; the schema stays `siann.checkpoint.v1`, whose

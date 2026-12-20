@@ -95,6 +95,14 @@ export interface Sequence {
     before: { revision: string; documentHash: string };
     steps: SequenceStep[];
   };
+  // m6b-midi-model: after the marker steps, an instrument track and MIDI clips
+  // (add, input, place, place, set_events, remove, track.remove) in format v6, and
+  // a sync at the set_events step that holds both clips.
+  midi: {
+    before: { revision: string; documentHash: string };
+    steps: SequenceStep[];
+    sync: Sequence['sync'];
+  };
 }
 
 export function sequence(): Sequence {

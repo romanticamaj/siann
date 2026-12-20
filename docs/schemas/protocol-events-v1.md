@@ -325,7 +325,9 @@ Markers are document entities too (m5b-engine-markers): each `marker.add`,
 
 Automation lanes likewise (m6a-lanes): each `automation.*` revision, and a
 `track.remove`, `bus.remove` or `send.remove` that removes lanes, lists them in
-`changedIds` as `{ref: "automation_lane:<id>", change}`.
+`changedIds` as `{ref: "automation_lane:<id>", change}`. MIDI clips too
+(m6b-midi-model): each `midi_clip.*` revision, and a `track.remove` of an
+instrument track with clips, lists them as `{ref: "midi_clip:<id>", change}`.
 
 ### `record.changed` (m5b-engine-record)
 
@@ -453,7 +455,7 @@ happen in between.
 ```
 
 - Entities are listed root, media, tracks, clips, plugin slots, locators, master, buses, sends, markers,
-  automation lanes, each
+  automation lanes, MIDI clips, each
   table in id order, which is the order of `Document::toJson()`. A chunk holds at
   most `syncChunkEntities` entities (server option, default 500); `entities` is the
   total. `pluginSlots` is present only in a chunk that holds slots (M4, see
@@ -468,11 +470,14 @@ happen in between.
   `send:<id>`. `markers` (m5b-engine-markers) is a table listed after `sends`,
   present only in a chunk that holds markers; its ref is `marker:<id>`.
   `automationLanes` (m6a-lanes) is a table listed after `markers`, present only
-  in a chunk that holds lanes; its ref is `automation_lane:<id>`.
+  in a chunk that holds lanes; its ref is `automation_lane:<id>`. `midiClips`
+  (m6b-midi-model) is a table listed after `automationLanes`, present only in a
+  chunk that holds MIDI clips; its ref is `midi_clip:<id>`.
 - Entity JSON is the hashed form, so a client recomputes entity and document
   hashes from the chunks. Concatenating the chunks gives
-  `{schemaVersion: "siann.session_document.v5", root, media, tracks, clips,
-  pluginSlots?, locators?, master?, buses?, sends?, markers?, automationLanes?}`.
+  `{schemaVersion: "siann.session_document.v6", root, media, tracks, clips,
+  pluginSlots?, locators?, master?, buses?, sends?, markers?, automationLanes?,
+  midiClips?}`.
 - `next` is `null` on the last chunk. A cursor that does not belong to the
   connection's current sync (stale, forged, or after a newer sync started) is
   `sync_cursor_invalid`; a cursor that is not a string is `invalid_params`.
@@ -488,7 +493,7 @@ Params `{refs: ["<type>:<id>", ...], revision?: "rN"}` (`refs` non-empty; `type`
 is `root`, `media`, `track`, `clip` or `plugin_slot`, the last as
 `plugin_slot:<id>`; the root is `root:root`, and the singletons `locators:locators`
 and `master:master`, m5b-engine-master; `bus:<id>`, `send:<id>` and `marker:<id>`,
-m5b-engine-buses-sends and m5b-engine-markers; `automation_lane:<id>`, m6a-lanes).
+m5b-engine-buses-sends and m5b-engine-markers; `automation_lane:<id>`, m6a-lanes; `midi_clip:<id>`, m6b-midi-model).
 Result at
 `revision`, or at the head without it:
 

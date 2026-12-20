@@ -1510,3 +1510,36 @@ TEST_CASE("A session with lanes plays bit-identically to the same session withou
     CHECK_FALSE(silent(plain[0]));
     CHECK(taken == plain);
 }
+
+// m6b-midi-model: an instrument track compiles as a track with no audio clips,
+// and an edit of its input or MIDI clips is an ordinary recompile that leaves
+// the other tracks' sound as it is.
+TEST_CASE("An instrument track plays silence and its edits recompile during playback", "[playback][midi]") {
+    Fixture f;
+    f.importWav("med_st", 2, 50'000);
+    f.exec(addTrack("trk_a"));
+    f.exec(place("clp_a", "trk_a", "med_st", 0, 0, 50'000));
+    f.exec(R"({"op":"track.add","trackId":"trk_i","name":"I","channels":2,"kind":"instrument"})");
+    Player p(f.session);
+    p.pump(2);
+    for (const char* json :
+         {R"({"op":"track.set_midi_input","trackId":"trk_i","input":{"port":0,"channel":1}})",
+          R"({"op":"midi_clip.place","clipId":"mcl_1","trackId":"trk_i","position":{"domain":"music","value":"0"},
+              "length":"960","events":[["0",144,60,127],["960",128,60,0]]})",
+          R"({"op":"midi_clip.set_events","clipId":"mcl_1","events":[]})",
+          R"({"op":"midi_clip.remove","clipId":"mcl_1"})"}) {
+        INFO(json);
+        const std::size_t compiles = p.engine.compileCount();
+        f.exec(json);
+        p.engine.update(f.doc());
+        p.pump(4);
+        CHECK(p.engine.compileCount() == compiles + 1);
+    }
+    const int n = static_cast<int>(p.out[0].size()) / kBlock;
+    const auto reference = offline(f.doc(), f.bundle(), static_cast<std::int64_t>(n) * kBlock);
+    CHECK(blocks(p.out[0], n - 1, n) == blocks(reference[0], n - 1, n));
+    CHECK_FALSE(silent(blocks(p.out[0], n - 1, n)));
+    // Alone, the instrument track is silent.
+    const Document alone = withCommand(f.doc(), R"({"op":"clip.remove","clipId":"clp_a"})");
+    CHECK(silent(offline(alone, f.bundle(), 4 * kBlock)[0]));
+}

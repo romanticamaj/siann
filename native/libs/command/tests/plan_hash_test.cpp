@@ -306,3 +306,28 @@ TEST_CASE("A clip.set_lane step hashes as the fixture says and prepares against 
     REQUIRE(clip != nullptr);
     CHECK(clip->lane == 2);
 }
+
+// m6b-midi-model: midi_clip is an entity type of the sets and the MIDI commands
+// are steps. The fixture's plan hashes as Node says and its steps prepare.
+TEST_CASE("The MIDI steps hash as the fixture says and prepare against a document", "[plan][fixtures][midi]") {
+    using siann::model::EntityRef;
+    using siann::model::EntityType;
+    const Value* c = &validCase("midi_clip_steps");  // a pointer: GCC's -Wdangling-reference
+    const Plan plan = Plan::fromJson(*c->find("plan"));
+    REQUIRE(plan.steps.size() == 4);
+    CHECK(formatHash(planHash(plan)) == c->find("planHash")->asString());
+    REQUIRE(plan.writeSet.size() == 3);
+    CHECK(plan.writeSet[0].ref == EntityRef{EntityType::midi_clip, "mcl_1"});
+    CHECK_FALSE(plan.writeSet[0].entityHash.has_value());
+    siann::model::Document doc = siann::model::Document::create("Song", 48'000);
+    for (const auto& step : plan.steps) {
+        doc = siann::command::prepare(doc, step).result;
+    }
+    const auto* clip = doc.midiClip("mcl_1");
+    REQUIRE(clip != nullptr);
+    REQUIRE(clip->events.size() == 2);
+    CHECK(clip->events[0] == siann::model::MidiEvent{0, 192, 5, 0});
+    CHECK(clip->events[1] == siann::model::MidiEvent{0, 144, 62, 1});
+    CHECK(doc.track("trk_4")->kind == siann::model::TrackKind::instrument);
+    CHECK(doc.track("trk_4")->midiInput == siann::model::TrackMidiInput{0, 10});
+}

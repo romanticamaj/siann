@@ -70,6 +70,10 @@ EntityRef laneRef(std::string id) {
     return {EntityType::automation_lane, std::move(id)};
 }
 
+EntityRef midiClipRef(std::string id) {
+    return {EntityType::midi_clip, std::move(id)};
+}
+
 // Removes every lane whose target ref is `ref` from `result` and declares it
 // (m6a-lanes: the cascades of track.remove, bus.remove and send.remove).
 void removeLanesOn(const Document& doc, const std::string& ref, Document& result, DeclaredEffects& effects) {
@@ -144,6 +148,16 @@ const Track& requireTrack(const Document& doc, const std::string& id) {
     return *t;
 }
 
+// Audio and MIDI do not mix (m6b-midi-model): an audio clip and an input belong to
+// an audio track, a MIDI clip and a MIDI input to an instrument track.
+void requireKind(const Track& track, model::TrackKind kind, std::string_view op) {
+    if (track.kind != kind) {
+        throw CommandError("invalid_params", std::string(op) + " needs an " + std::string(model::trackKindName(kind)) +
+                                                 " track; " + track.id + " is an " +
+                                                 std::string(model::trackKindName(track.kind)) + " track");
+    }
+}
+
 const Clip& requireClip(const Document& doc, const std::string& id) {
     const Clip* c = doc.clip(id);
     if (c == nullptr) {
@@ -177,6 +191,13 @@ Prepared trackAdd(const Document& doc, const Command& command) {
     t.id = p->string("trackId");
     t.name = nameParam(*p);
     t.channels = static_cast<std::int32_t>(p->integer("channels", INT32_MIN, INT32_MAX));
+    if (p->optional("kind") != nullptr) {
+        const std::optional<model::TrackKind> kind = model::trackKindFromName(p->string("kind"));
+        if (!kind) {
+            p->fail("kind", "must be audio or instrument");
+        }
+        t.kind = *kind;
+    }
     auto root = doc.root();
     std::size_t index = root.trackOrder.size();
     if (p->optional("index") != nullptr) {
@@ -201,6 +222,10 @@ Prepared trackRemove(const Document& doc, const Command& command) {
     for (const Clip* c : doc.clipsOnTrack(id)) {
         effects.insert(clipRef(c->id));
         result = result.withoutClip(c->id);
+    }
+    for (const model::MidiClip* c : doc.midiClipsOnTrack(id)) {
+        effects.insert(midiClipRef(c->id));
+        result = result.withoutMidiClip(c->id);
     }
     for (const model::PluginSlot* s : doc.slotsOnTrack(id)) {
         effects.insert(slotRef(s->id));
@@ -309,7 +334,7 @@ Prepared clipPlace(const Document& doc, const Command& command) {
     if (doc.clip(c.id) != nullptr) {
         throw CommandError("already_exists", "a clip with id " + c.id + " already exists");
     }
-    requireTrack(doc, c.trackId);
+    requireKind(requireTrack(doc, c.trackId), model::TrackKind::audio, command.op());
     if (doc.media(c.mediaId) == nullptr) {
         throw CommandError("not_found", "no media with id " + c.mediaId);
     }
@@ -322,7 +347,7 @@ Prepared clipMove(const Document& doc, const Command& command) {
         c.position = positionParam(r, "position");
         if (r.optional("trackId") != nullptr) {
             c.trackId = r.string("trackId");
-            requireTrack(doc, c.trackId);
+            requireKind(requireTrack(doc, c.trackId), model::TrackKind::audio, command.op());
         }
     });
 }
@@ -524,7 +549,8 @@ Prepared masterSetGain(const Document& doc, const Command& command) {
 // the track. A negative port, channels other than 1 or 2, a missing or extra
 // field are invalid_params (the field reader's ModelError).
 Prepared trackSetInput(const Document& doc, const Command& command) {
-    return editTrack(doc, command, [](Track& t, FieldReader& r) {
+    return editTrack(doc, command, [&command](Track& t, FieldReader& r) {
+        requireKind(t, model::TrackKind::audio, command.op());
         const json::Value& input = r.require("input");
         if (input.isNull()) {
             t.input.reset();
@@ -537,6 +563,107 @@ Prepared trackSetInput(const Document& doc, const Command& command) {
         in.finish();
         t.input = value;
     });
+}
+
+// An instrument track's MIDI input (m6b-midi-model): {port, channel} or null, as
+// one edit of the track; invalid_params as track.set_input, and on an audio track.
+Prepared trackSetMidiInput(const Document& doc, const Command& command) {
+    return editTrack(doc, command, [&command](Track& t, FieldReader& r) {
+        requireKind(t, model::TrackKind::instrument, command.op());
+        const json::Value& input = r.require("input");
+        if (input.isNull()) {
+            t.midiInput.reset();
+            return;
+        }
+        FieldReader in(input, "input");
+        model::TrackMidiInput value;
+        value.port = static_cast<std::int32_t>(in.integer("port", 0, INT32_MAX));
+        value.channel = static_cast<std::int32_t>(in.integer("channel", 0, model::kMaxMidiChannel));
+        in.finish();
+        t.midiInput = value;
+    });
+}
+
+// ---- MIDI clips (m6b-midi-model) --------------------------------------------
+
+// A MIDI clip's position: the music domain only.
+time::MusicTime midiPositionParam(FieldReader& r) {
+    const time::Position position = positionParam(r, "position");
+    if (position.domain != time::Domain::music) {
+        r.fail("position", "must be in the music domain");
+    }
+    return time::MusicTime{position.value};
+}
+
+// A range or an event the model refuses is a bad parameter here, whatever the
+// code validate() has for it.
+void requireMidiClipParams(const model::MidiClip& clip) {
+    if (const std::string_view fault = model::midiClipFault(clip); !fault.empty()) {
+        throw CommandError("invalid_params",
+                           std::string(fault) +
+                               ": a MIDI clip has position >= 0, length >= 1 and position + length <= 2^42 ticks, and "
+                               "at most 65536 channel voice messages in non-decreasing ticks from 0 to its length");
+    }
+}
+
+// One edit of one MIDI clip, declaring exactly the clip.
+Prepared editMidiClip(const Document& doc, const Command& command,
+                      const std::function<void(model::MidiClip&, FieldReader&)>& edit) {
+    Params p(command);
+    const std::string id = p->string("clipId");
+    const model::MidiClip* found = doc.midiClip(id);
+    if (found == nullptr) {
+        throw CommandError("not_found", "no MIDI clip with id " + id);
+    }
+    model::MidiClip c = *found;
+    edit(c, *p);
+    p.finish();
+    requireMidiClipParams(c);
+    return {{midiClipRef(id)}, doc.withMidiClip(std::move(c))};
+}
+
+Prepared midiClipPlace(const Document& doc, const Command& command) {
+    Params p(command);
+    model::MidiClip c;
+    c.id = p->string("clipId");
+    c.trackId = p->string("trackId");
+    c.position = midiPositionParam(*p);
+    c.length = p->int64String("length");
+    c.events = model::detail::midiEvents(*p, "events");
+    if (p->optional("lane") != nullptr) {
+        c.lane = laneParam(*p);
+    }
+    if (p->optional("muted") != nullptr) {
+        c.muted = p->boolean("muted");
+    }
+    p.finish();
+    requireMidiClipParams(c);
+    if (doc.midiClip(c.id) != nullptr) {
+        throw CommandError("already_exists", "a MIDI clip with id " + c.id + " already exists");
+    }
+    requireKind(requireTrack(doc, c.trackId), model::TrackKind::instrument, command.op());
+    const std::string id = c.id;
+    return {{midiClipRef(id)}, doc.withMidiClip(std::move(c))};
+}
+
+Prepared midiClipMove(const Document& doc, const Command& command) {
+    return editMidiClip(doc, command, [&](model::MidiClip& c, FieldReader& r) {
+        c.position = midiPositionParam(r);
+        if (r.optional("trackId") != nullptr) {
+            c.trackId = r.string("trackId");
+            requireKind(requireTrack(doc, c.trackId), model::TrackKind::instrument, command.op());
+        }
+    });
+}
+
+Prepared midiClipRemove(const Document& doc, const Command& command) {
+    Params p(command);
+    const std::string id = p->string("clipId");
+    p.finish();
+    if (doc.midiClip(id) == nullptr) {
+        throw CommandError("not_found", "no MIDI clip with id " + id);
+    }
+    return {{midiClipRef(id)}, doc.withoutMidiClip(id)};
 }
 
 // A track's notes (m5b-engine-track-notes): plain text stored byte for byte;
@@ -1143,6 +1270,20 @@ const std::map<std::string, Handler, std::less<>>& registry() {
         {"media.add", &mediaAdd},
         {"media.remove", &mediaRemove},
         {"media.rename", &mediaRename},
+        {"midi_clip.move", &midiClipMove},
+        {"midi_clip.place", &midiClipPlace},
+        {"midi_clip.remove", &midiClipRemove},
+        {"midi_clip.set_events",
+         [](const Document& d, const Command& c) {
+             return editMidiClip(d, c, [](model::MidiClip& clip, FieldReader& r) {
+                 clip.events = model::detail::midiEvents(r, "events");
+             });
+         }},
+        {"midi_clip.set_mute",
+         [](const Document& d, const Command& c) {
+             return editMidiClip(d, c,
+                                 [](model::MidiClip& clip, FieldReader& r) { clip.muted = r.boolean("muted"); });
+         }},
         {"plugin.insert", &pluginInsert},
         {"plugin.remove", &pluginRemove},
         {"plugin.set_bypass", &pluginSetBypass},
@@ -1174,6 +1315,7 @@ const std::map<std::string, Handler, std::less<>>& registry() {
              return editTrack(d, c, [](Track& t, FieldReader& r) { t.gain = gainParam(r, "gainMilliDb"); });
          }},
         {"track.set_input", &trackSetInput},
+        {"track.set_midi_input", &trackSetMidiInput},
         {"track.set_monitor", &trackSetMonitor},
         {"track.set_output",
          [](const Document& d, const Command& c) {
@@ -1263,7 +1405,7 @@ std::map<std::string, std::vector<std::string>> commandCascades() {
         {"bus.remove", {"automation_lane", "bus", "plugin_slot", "root", "send", "track"}},
         {"plugin.remove", {"automation_lane"}},
         {"send.remove", {"automation_lane"}},
-        {"track.remove", {"automation_lane", "clip", "plugin_slot", "root", "send"}},
+        {"track.remove", {"automation_lane", "clip", "midi_clip", "plugin_slot", "root", "send"}},
     };
 }
 

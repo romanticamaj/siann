@@ -5233,5 +5233,1674 @@
         "documentHash": "sha256:90539256468ed62ea033f9747d2e562f768b07faae25df7d907bec42c7377aa0"
       }
     ]
+  },
+  "midi": {
+    "before": {
+      "revision": "r20",
+      "documentHash": "sha256:daa46c9a4e4688b7e8995a0754936e6e68ab364105c2c276d0d4974fc6b14445"
+    },
+    "steps": [
+      {
+        "event": {
+          "schema": "siann.event.v1",
+          "seq": "25",
+          "sessionId": "ses_00c0ffee00c0ffee",
+          "revision": "r21",
+          "type": "session.changed",
+          "parents": [
+            "r20"
+          ],
+          "cause": "command",
+          "actor": "protocol",
+          "time": "2026-11-09T00:00:021Z",
+          "documentHash": "sha256:0cefd15c7c9fcf6ccf86f6def34b5753ff877c3cbcfcabaaba9b6e39a95fe37f",
+          "changedIds": [
+            {
+              "ref": "root:root",
+              "change": "modified"
+            },
+            {
+              "ref": "track:trk_keys",
+              "change": "added"
+            }
+          ]
+        },
+        "fetch": {
+          "params": {
+            "refs": [
+              "root:root",
+              "track:trk_keys"
+            ],
+            "revision": "r21"
+          },
+          "result": {
+            "revision": "r21",
+            "documentHash": "sha256:0cefd15c7c9fcf6ccf86f6def34b5753ff877c3cbcfcabaaba9b6e39a95fe37f",
+            "entities": [
+              {
+                "ref": "root:root",
+                "entity": {
+                  "schema": "siann.entity.root.v1",
+                  "id": "root",
+                  "name": "Read Model Song",
+                  "sampleRate": 48000,
+                  "tempo": [
+                    {
+                      "ticks": "0",
+                      "milliBpm": 120000
+                    }
+                  ],
+                  "trackOrder": [
+                    "trk_2",
+                    "trk_1",
+                    "trk_keys"
+                  ]
+                }
+              },
+              {
+                "ref": "track:trk_keys",
+                "entity": {
+                  "schema": "siann.entity.track.v1",
+                  "id": "trk_keys",
+                  "name": "Keys",
+                  "kind": "instrument",
+                  "channels": 2,
+                  "gainMilliDb": 0,
+                  "pan": 0,
+                  "mute": false,
+                  "solo": false
+                }
+              }
+            ]
+          }
+        },
+        "document": {
+          "schemaVersion": "siann.session_document.v6",
+          "root": {
+            "schema": "siann.entity.root.v1",
+            "id": "root",
+            "name": "Read Model Song",
+            "sampleRate": 48000,
+            "tempo": [
+              {
+                "ticks": "0",
+                "milliBpm": 120000
+              }
+            ],
+            "trackOrder": [
+              "trk_2",
+              "trk_1",
+              "trk_keys"
+            ]
+          },
+          "media": [
+            {
+              "schema": "siann.entity.media.v1",
+              "id": "med_1",
+              "contentHash": "sha256:b2fbb166c6de43e5d9d93681cff364f042a133e450c4231cf7a20348447c5e0c",
+              "format": "wav",
+              "channels": 2,
+              "sampleRate": 48000,
+              "frames": "96000"
+            }
+          ],
+          "tracks": [
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_1",
+              "name": "Drums",
+              "kind": "audio",
+              "channels": 2,
+              "gainMilliDb": 0,
+              "pan": 0,
+              "mute": false,
+              "solo": false
+            },
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_2",
+              "name": "Bass",
+              "kind": "audio",
+              "channels": 2,
+              "gainMilliDb": -3000,
+              "pan": 0,
+              "mute": false,
+              "solo": false,
+              "inserts": [
+                "slt_1"
+              ]
+            },
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_keys",
+              "name": "Keys",
+              "kind": "instrument",
+              "channels": 2,
+              "gainMilliDb": 0,
+              "pan": 0,
+              "mute": false,
+              "solo": false
+            }
+          ],
+          "clips": [
+            {
+              "schema": "siann.entity.clip.v1",
+              "id": "clp_1",
+              "trackId": "trk_1",
+              "mediaId": "med_1",
+              "position": {
+                "domain": "audio",
+                "value": "0"
+              },
+              "sourceStart": "0",
+              "length": "48000",
+              "gainMilliDb": -6000
+            },
+            {
+              "schema": "siann.entity.clip.v1",
+              "id": "clp_2",
+              "trackId": "trk_2",
+              "mediaId": "med_1",
+              "position": {
+                "domain": "music",
+                "value": "3840"
+              },
+              "sourceStart": "24000",
+              "length": "24000",
+              "gainMilliDb": 0
+            }
+          ],
+          "pluginSlots": [
+            {
+              "schema": "siann.entity.plugin_slot.v1",
+              "id": "slt_1",
+              "trackId": "trk_2",
+              "format": "clap",
+              "uid": "com.siann.test-plugin",
+              "name": "SIANN Test Plugin",
+              "path": "/plugins/siann_test_plugin.clap",
+              "bypass": false
+            }
+          ],
+          "markers": [
+            {
+              "schema": "siann.entity.marker.v1",
+              "id": "mk_pos",
+              "number": 1,
+              "name": "Intro",
+              "position": "0"
+            }
+          ]
+        },
+        "documentHash": "sha256:0cefd15c7c9fcf6ccf86f6def34b5753ff877c3cbcfcabaaba9b6e39a95fe37f"
+      },
+      {
+        "event": {
+          "schema": "siann.event.v1",
+          "seq": "26",
+          "sessionId": "ses_00c0ffee00c0ffee",
+          "revision": "r22",
+          "type": "session.changed",
+          "parents": [
+            "r21"
+          ],
+          "cause": "command",
+          "actor": "protocol",
+          "time": "2026-11-09T00:00:022Z",
+          "documentHash": "sha256:90ff5c5bf610d829cd41dced760f117a852c2f5c109455deee64f9aca04bc265",
+          "changedIds": [
+            {
+              "ref": "track:trk_keys",
+              "change": "modified"
+            }
+          ]
+        },
+        "fetch": {
+          "params": {
+            "refs": [
+              "track:trk_keys"
+            ],
+            "revision": "r22"
+          },
+          "result": {
+            "revision": "r22",
+            "documentHash": "sha256:90ff5c5bf610d829cd41dced760f117a852c2f5c109455deee64f9aca04bc265",
+            "entities": [
+              {
+                "ref": "track:trk_keys",
+                "entity": {
+                  "schema": "siann.entity.track.v1",
+                  "id": "trk_keys",
+                  "name": "Keys",
+                  "kind": "instrument",
+                  "channels": 2,
+                  "gainMilliDb": 0,
+                  "pan": 0,
+                  "mute": false,
+                  "solo": false,
+                  "midiInput": {
+                    "port": 1,
+                    "channel": 10
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "document": {
+          "schemaVersion": "siann.session_document.v6",
+          "root": {
+            "schema": "siann.entity.root.v1",
+            "id": "root",
+            "name": "Read Model Song",
+            "sampleRate": 48000,
+            "tempo": [
+              {
+                "ticks": "0",
+                "milliBpm": 120000
+              }
+            ],
+            "trackOrder": [
+              "trk_2",
+              "trk_1",
+              "trk_keys"
+            ]
+          },
+          "media": [
+            {
+              "schema": "siann.entity.media.v1",
+              "id": "med_1",
+              "contentHash": "sha256:b2fbb166c6de43e5d9d93681cff364f042a133e450c4231cf7a20348447c5e0c",
+              "format": "wav",
+              "channels": 2,
+              "sampleRate": 48000,
+              "frames": "96000"
+            }
+          ],
+          "tracks": [
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_1",
+              "name": "Drums",
+              "kind": "audio",
+              "channels": 2,
+              "gainMilliDb": 0,
+              "pan": 0,
+              "mute": false,
+              "solo": false
+            },
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_2",
+              "name": "Bass",
+              "kind": "audio",
+              "channels": 2,
+              "gainMilliDb": -3000,
+              "pan": 0,
+              "mute": false,
+              "solo": false,
+              "inserts": [
+                "slt_1"
+              ]
+            },
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_keys",
+              "name": "Keys",
+              "kind": "instrument",
+              "channels": 2,
+              "gainMilliDb": 0,
+              "pan": 0,
+              "mute": false,
+              "solo": false,
+              "midiInput": {
+                "port": 1,
+                "channel": 10
+              }
+            }
+          ],
+          "clips": [
+            {
+              "schema": "siann.entity.clip.v1",
+              "id": "clp_1",
+              "trackId": "trk_1",
+              "mediaId": "med_1",
+              "position": {
+                "domain": "audio",
+                "value": "0"
+              },
+              "sourceStart": "0",
+              "length": "48000",
+              "gainMilliDb": -6000
+            },
+            {
+              "schema": "siann.entity.clip.v1",
+              "id": "clp_2",
+              "trackId": "trk_2",
+              "mediaId": "med_1",
+              "position": {
+                "domain": "music",
+                "value": "3840"
+              },
+              "sourceStart": "24000",
+              "length": "24000",
+              "gainMilliDb": 0
+            }
+          ],
+          "pluginSlots": [
+            {
+              "schema": "siann.entity.plugin_slot.v1",
+              "id": "slt_1",
+              "trackId": "trk_2",
+              "format": "clap",
+              "uid": "com.siann.test-plugin",
+              "name": "SIANN Test Plugin",
+              "path": "/plugins/siann_test_plugin.clap",
+              "bypass": false
+            }
+          ],
+          "markers": [
+            {
+              "schema": "siann.entity.marker.v1",
+              "id": "mk_pos",
+              "number": 1,
+              "name": "Intro",
+              "position": "0"
+            }
+          ]
+        },
+        "documentHash": "sha256:90ff5c5bf610d829cd41dced760f117a852c2f5c109455deee64f9aca04bc265"
+      },
+      {
+        "event": {
+          "schema": "siann.event.v1",
+          "seq": "27",
+          "sessionId": "ses_00c0ffee00c0ffee",
+          "revision": "r23",
+          "type": "session.changed",
+          "parents": [
+            "r22"
+          ],
+          "cause": "command",
+          "actor": "protocol",
+          "time": "2026-11-09T00:00:023Z",
+          "documentHash": "sha256:ad10a7b0d95c445d1a96a0715f612d57827de8d760686e02b706c67ee2682128",
+          "changedIds": [
+            {
+              "ref": "midi_clip:mcl_1",
+              "change": "added"
+            }
+          ]
+        },
+        "fetch": {
+          "params": {
+            "refs": [
+              "midi_clip:mcl_1"
+            ],
+            "revision": "r23"
+          },
+          "result": {
+            "revision": "r23",
+            "documentHash": "sha256:ad10a7b0d95c445d1a96a0715f612d57827de8d760686e02b706c67ee2682128",
+            "entities": [
+              {
+                "ref": "midi_clip:mcl_1",
+                "entity": {
+                  "schema": "siann.entity.midi_clip.v1",
+                  "id": "mcl_1",
+                  "trackId": "trk_keys",
+                  "position": {
+                    "domain": "music",
+                    "value": "0"
+                  },
+                  "length": "3840",
+                  "events": [
+                    [
+                      "0",
+                      144,
+                      60,
+                      100
+                    ],
+                    [
+                      "3840",
+                      128,
+                      60,
+                      0
+                    ]
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "document": {
+          "schemaVersion": "siann.session_document.v6",
+          "root": {
+            "schema": "siann.entity.root.v1",
+            "id": "root",
+            "name": "Read Model Song",
+            "sampleRate": 48000,
+            "tempo": [
+              {
+                "ticks": "0",
+                "milliBpm": 120000
+              }
+            ],
+            "trackOrder": [
+              "trk_2",
+              "trk_1",
+              "trk_keys"
+            ]
+          },
+          "media": [
+            {
+              "schema": "siann.entity.media.v1",
+              "id": "med_1",
+              "contentHash": "sha256:b2fbb166c6de43e5d9d93681cff364f042a133e450c4231cf7a20348447c5e0c",
+              "format": "wav",
+              "channels": 2,
+              "sampleRate": 48000,
+              "frames": "96000"
+            }
+          ],
+          "tracks": [
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_1",
+              "name": "Drums",
+              "kind": "audio",
+              "channels": 2,
+              "gainMilliDb": 0,
+              "pan": 0,
+              "mute": false,
+              "solo": false
+            },
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_2",
+              "name": "Bass",
+              "kind": "audio",
+              "channels": 2,
+              "gainMilliDb": -3000,
+              "pan": 0,
+              "mute": false,
+              "solo": false,
+              "inserts": [
+                "slt_1"
+              ]
+            },
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_keys",
+              "name": "Keys",
+              "kind": "instrument",
+              "channels": 2,
+              "gainMilliDb": 0,
+              "pan": 0,
+              "mute": false,
+              "solo": false,
+              "midiInput": {
+                "port": 1,
+                "channel": 10
+              }
+            }
+          ],
+          "clips": [
+            {
+              "schema": "siann.entity.clip.v1",
+              "id": "clp_1",
+              "trackId": "trk_1",
+              "mediaId": "med_1",
+              "position": {
+                "domain": "audio",
+                "value": "0"
+              },
+              "sourceStart": "0",
+              "length": "48000",
+              "gainMilliDb": -6000
+            },
+            {
+              "schema": "siann.entity.clip.v1",
+              "id": "clp_2",
+              "trackId": "trk_2",
+              "mediaId": "med_1",
+              "position": {
+                "domain": "music",
+                "value": "3840"
+              },
+              "sourceStart": "24000",
+              "length": "24000",
+              "gainMilliDb": 0
+            }
+          ],
+          "pluginSlots": [
+            {
+              "schema": "siann.entity.plugin_slot.v1",
+              "id": "slt_1",
+              "trackId": "trk_2",
+              "format": "clap",
+              "uid": "com.siann.test-plugin",
+              "name": "SIANN Test Plugin",
+              "path": "/plugins/siann_test_plugin.clap",
+              "bypass": false
+            }
+          ],
+          "markers": [
+            {
+              "schema": "siann.entity.marker.v1",
+              "id": "mk_pos",
+              "number": 1,
+              "name": "Intro",
+              "position": "0"
+            }
+          ],
+          "midiClips": [
+            {
+              "schema": "siann.entity.midi_clip.v1",
+              "id": "mcl_1",
+              "trackId": "trk_keys",
+              "position": {
+                "domain": "music",
+                "value": "0"
+              },
+              "length": "3840",
+              "events": [
+                [
+                  "0",
+                  144,
+                  60,
+                  100
+                ],
+                [
+                  "3840",
+                  128,
+                  60,
+                  0
+                ]
+              ]
+            }
+          ]
+        },
+        "documentHash": "sha256:ad10a7b0d95c445d1a96a0715f612d57827de8d760686e02b706c67ee2682128"
+      },
+      {
+        "event": {
+          "schema": "siann.event.v1",
+          "seq": "28",
+          "sessionId": "ses_00c0ffee00c0ffee",
+          "revision": "r24",
+          "type": "session.changed",
+          "parents": [
+            "r23"
+          ],
+          "cause": "command",
+          "actor": "protocol",
+          "time": "2026-11-09T00:00:024Z",
+          "documentHash": "sha256:d2e7aa8d817426341313e573eef347a3e0c507e6447d1ffec0cc620c29184c37",
+          "changedIds": [
+            {
+              "ref": "midi_clip:mcl_2",
+              "change": "added"
+            }
+          ]
+        },
+        "fetch": {
+          "params": {
+            "refs": [
+              "midi_clip:mcl_2"
+            ],
+            "revision": "r24"
+          },
+          "result": {
+            "revision": "r24",
+            "documentHash": "sha256:d2e7aa8d817426341313e573eef347a3e0c507e6447d1ffec0cc620c29184c37",
+            "entities": [
+              {
+                "ref": "midi_clip:mcl_2",
+                "entity": {
+                  "schema": "siann.entity.midi_clip.v1",
+                  "id": "mcl_2",
+                  "trackId": "trk_keys",
+                  "position": {
+                    "domain": "music",
+                    "value": "3840"
+                  },
+                  "length": "3840",
+                  "events": [],
+                  "lane": 1,
+                  "muted": true
+                }
+              }
+            ]
+          }
+        },
+        "document": {
+          "schemaVersion": "siann.session_document.v6",
+          "root": {
+            "schema": "siann.entity.root.v1",
+            "id": "root",
+            "name": "Read Model Song",
+            "sampleRate": 48000,
+            "tempo": [
+              {
+                "ticks": "0",
+                "milliBpm": 120000
+              }
+            ],
+            "trackOrder": [
+              "trk_2",
+              "trk_1",
+              "trk_keys"
+            ]
+          },
+          "media": [
+            {
+              "schema": "siann.entity.media.v1",
+              "id": "med_1",
+              "contentHash": "sha256:b2fbb166c6de43e5d9d93681cff364f042a133e450c4231cf7a20348447c5e0c",
+              "format": "wav",
+              "channels": 2,
+              "sampleRate": 48000,
+              "frames": "96000"
+            }
+          ],
+          "tracks": [
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_1",
+              "name": "Drums",
+              "kind": "audio",
+              "channels": 2,
+              "gainMilliDb": 0,
+              "pan": 0,
+              "mute": false,
+              "solo": false
+            },
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_2",
+              "name": "Bass",
+              "kind": "audio",
+              "channels": 2,
+              "gainMilliDb": -3000,
+              "pan": 0,
+              "mute": false,
+              "solo": false,
+              "inserts": [
+                "slt_1"
+              ]
+            },
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_keys",
+              "name": "Keys",
+              "kind": "instrument",
+              "channels": 2,
+              "gainMilliDb": 0,
+              "pan": 0,
+              "mute": false,
+              "solo": false,
+              "midiInput": {
+                "port": 1,
+                "channel": 10
+              }
+            }
+          ],
+          "clips": [
+            {
+              "schema": "siann.entity.clip.v1",
+              "id": "clp_1",
+              "trackId": "trk_1",
+              "mediaId": "med_1",
+              "position": {
+                "domain": "audio",
+                "value": "0"
+              },
+              "sourceStart": "0",
+              "length": "48000",
+              "gainMilliDb": -6000
+            },
+            {
+              "schema": "siann.entity.clip.v1",
+              "id": "clp_2",
+              "trackId": "trk_2",
+              "mediaId": "med_1",
+              "position": {
+                "domain": "music",
+                "value": "3840"
+              },
+              "sourceStart": "24000",
+              "length": "24000",
+              "gainMilliDb": 0
+            }
+          ],
+          "pluginSlots": [
+            {
+              "schema": "siann.entity.plugin_slot.v1",
+              "id": "slt_1",
+              "trackId": "trk_2",
+              "format": "clap",
+              "uid": "com.siann.test-plugin",
+              "name": "SIANN Test Plugin",
+              "path": "/plugins/siann_test_plugin.clap",
+              "bypass": false
+            }
+          ],
+          "markers": [
+            {
+              "schema": "siann.entity.marker.v1",
+              "id": "mk_pos",
+              "number": 1,
+              "name": "Intro",
+              "position": "0"
+            }
+          ],
+          "midiClips": [
+            {
+              "schema": "siann.entity.midi_clip.v1",
+              "id": "mcl_1",
+              "trackId": "trk_keys",
+              "position": {
+                "domain": "music",
+                "value": "0"
+              },
+              "length": "3840",
+              "events": [
+                [
+                  "0",
+                  144,
+                  60,
+                  100
+                ],
+                [
+                  "3840",
+                  128,
+                  60,
+                  0
+                ]
+              ]
+            },
+            {
+              "schema": "siann.entity.midi_clip.v1",
+              "id": "mcl_2",
+              "trackId": "trk_keys",
+              "position": {
+                "domain": "music",
+                "value": "3840"
+              },
+              "length": "3840",
+              "events": [],
+              "lane": 1,
+              "muted": true
+            }
+          ]
+        },
+        "documentHash": "sha256:d2e7aa8d817426341313e573eef347a3e0c507e6447d1ffec0cc620c29184c37"
+      },
+      {
+        "event": {
+          "schema": "siann.event.v1",
+          "seq": "29",
+          "sessionId": "ses_00c0ffee00c0ffee",
+          "revision": "r25",
+          "type": "session.changed",
+          "parents": [
+            "r24"
+          ],
+          "cause": "command",
+          "actor": "protocol",
+          "time": "2026-11-09T00:00:025Z",
+          "documentHash": "sha256:31c680f39ec49cd708642c0b29e3bcc894b7e263641c6edf1aefc936415fff8c",
+          "changedIds": [
+            {
+              "ref": "midi_clip:mcl_1",
+              "change": "modified"
+            }
+          ]
+        },
+        "fetch": {
+          "params": {
+            "refs": [
+              "midi_clip:mcl_1"
+            ],
+            "revision": "r25"
+          },
+          "result": {
+            "revision": "r25",
+            "documentHash": "sha256:31c680f39ec49cd708642c0b29e3bcc894b7e263641c6edf1aefc936415fff8c",
+            "entities": [
+              {
+                "ref": "midi_clip:mcl_1",
+                "entity": {
+                  "schema": "siann.entity.midi_clip.v1",
+                  "id": "mcl_1",
+                  "trackId": "trk_keys",
+                  "position": {
+                    "domain": "music",
+                    "value": "0"
+                  },
+                  "length": "3840",
+                  "events": [
+                    [
+                      "0",
+                      144,
+                      60,
+                      100
+                    ],
+                    [
+                      "0",
+                      144,
+                      64,
+                      100
+                    ],
+                    [
+                      "960",
+                      128,
+                      60,
+                      0
+                    ],
+                    [
+                      "960",
+                      128,
+                      64,
+                      0
+                    ]
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "document": {
+          "schemaVersion": "siann.session_document.v6",
+          "root": {
+            "schema": "siann.entity.root.v1",
+            "id": "root",
+            "name": "Read Model Song",
+            "sampleRate": 48000,
+            "tempo": [
+              {
+                "ticks": "0",
+                "milliBpm": 120000
+              }
+            ],
+            "trackOrder": [
+              "trk_2",
+              "trk_1",
+              "trk_keys"
+            ]
+          },
+          "media": [
+            {
+              "schema": "siann.entity.media.v1",
+              "id": "med_1",
+              "contentHash": "sha256:b2fbb166c6de43e5d9d93681cff364f042a133e450c4231cf7a20348447c5e0c",
+              "format": "wav",
+              "channels": 2,
+              "sampleRate": 48000,
+              "frames": "96000"
+            }
+          ],
+          "tracks": [
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_1",
+              "name": "Drums",
+              "kind": "audio",
+              "channels": 2,
+              "gainMilliDb": 0,
+              "pan": 0,
+              "mute": false,
+              "solo": false
+            },
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_2",
+              "name": "Bass",
+              "kind": "audio",
+              "channels": 2,
+              "gainMilliDb": -3000,
+              "pan": 0,
+              "mute": false,
+              "solo": false,
+              "inserts": [
+                "slt_1"
+              ]
+            },
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_keys",
+              "name": "Keys",
+              "kind": "instrument",
+              "channels": 2,
+              "gainMilliDb": 0,
+              "pan": 0,
+              "mute": false,
+              "solo": false,
+              "midiInput": {
+                "port": 1,
+                "channel": 10
+              }
+            }
+          ],
+          "clips": [
+            {
+              "schema": "siann.entity.clip.v1",
+              "id": "clp_1",
+              "trackId": "trk_1",
+              "mediaId": "med_1",
+              "position": {
+                "domain": "audio",
+                "value": "0"
+              },
+              "sourceStart": "0",
+              "length": "48000",
+              "gainMilliDb": -6000
+            },
+            {
+              "schema": "siann.entity.clip.v1",
+              "id": "clp_2",
+              "trackId": "trk_2",
+              "mediaId": "med_1",
+              "position": {
+                "domain": "music",
+                "value": "3840"
+              },
+              "sourceStart": "24000",
+              "length": "24000",
+              "gainMilliDb": 0
+            }
+          ],
+          "pluginSlots": [
+            {
+              "schema": "siann.entity.plugin_slot.v1",
+              "id": "slt_1",
+              "trackId": "trk_2",
+              "format": "clap",
+              "uid": "com.siann.test-plugin",
+              "name": "SIANN Test Plugin",
+              "path": "/plugins/siann_test_plugin.clap",
+              "bypass": false
+            }
+          ],
+          "markers": [
+            {
+              "schema": "siann.entity.marker.v1",
+              "id": "mk_pos",
+              "number": 1,
+              "name": "Intro",
+              "position": "0"
+            }
+          ],
+          "midiClips": [
+            {
+              "schema": "siann.entity.midi_clip.v1",
+              "id": "mcl_1",
+              "trackId": "trk_keys",
+              "position": {
+                "domain": "music",
+                "value": "0"
+              },
+              "length": "3840",
+              "events": [
+                [
+                  "0",
+                  144,
+                  60,
+                  100
+                ],
+                [
+                  "0",
+                  144,
+                  64,
+                  100
+                ],
+                [
+                  "960",
+                  128,
+                  60,
+                  0
+                ],
+                [
+                  "960",
+                  128,
+                  64,
+                  0
+                ]
+              ]
+            },
+            {
+              "schema": "siann.entity.midi_clip.v1",
+              "id": "mcl_2",
+              "trackId": "trk_keys",
+              "position": {
+                "domain": "music",
+                "value": "3840"
+              },
+              "length": "3840",
+              "events": [],
+              "lane": 1,
+              "muted": true
+            }
+          ]
+        },
+        "documentHash": "sha256:31c680f39ec49cd708642c0b29e3bcc894b7e263641c6edf1aefc936415fff8c"
+      },
+      {
+        "event": {
+          "schema": "siann.event.v1",
+          "seq": "30",
+          "sessionId": "ses_00c0ffee00c0ffee",
+          "revision": "r26",
+          "type": "session.changed",
+          "parents": [
+            "r25"
+          ],
+          "cause": "command",
+          "actor": "protocol",
+          "time": "2026-11-09T00:00:026Z",
+          "documentHash": "sha256:87d5871ba16855a220b2243a5c8d05d6d7c4bbc06491c5df9355b1ebf3b30abe",
+          "changedIds": [
+            {
+              "ref": "midi_clip:mcl_2",
+              "change": "removed"
+            }
+          ]
+        },
+        "fetch": {
+          "params": {
+            "refs": [],
+            "revision": "r26"
+          },
+          "result": {
+            "revision": "r26",
+            "documentHash": "sha256:87d5871ba16855a220b2243a5c8d05d6d7c4bbc06491c5df9355b1ebf3b30abe",
+            "entities": []
+          }
+        },
+        "document": {
+          "schemaVersion": "siann.session_document.v6",
+          "root": {
+            "schema": "siann.entity.root.v1",
+            "id": "root",
+            "name": "Read Model Song",
+            "sampleRate": 48000,
+            "tempo": [
+              {
+                "ticks": "0",
+                "milliBpm": 120000
+              }
+            ],
+            "trackOrder": [
+              "trk_2",
+              "trk_1",
+              "trk_keys"
+            ]
+          },
+          "media": [
+            {
+              "schema": "siann.entity.media.v1",
+              "id": "med_1",
+              "contentHash": "sha256:b2fbb166c6de43e5d9d93681cff364f042a133e450c4231cf7a20348447c5e0c",
+              "format": "wav",
+              "channels": 2,
+              "sampleRate": 48000,
+              "frames": "96000"
+            }
+          ],
+          "tracks": [
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_1",
+              "name": "Drums",
+              "kind": "audio",
+              "channels": 2,
+              "gainMilliDb": 0,
+              "pan": 0,
+              "mute": false,
+              "solo": false
+            },
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_2",
+              "name": "Bass",
+              "kind": "audio",
+              "channels": 2,
+              "gainMilliDb": -3000,
+              "pan": 0,
+              "mute": false,
+              "solo": false,
+              "inserts": [
+                "slt_1"
+              ]
+            },
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_keys",
+              "name": "Keys",
+              "kind": "instrument",
+              "channels": 2,
+              "gainMilliDb": 0,
+              "pan": 0,
+              "mute": false,
+              "solo": false,
+              "midiInput": {
+                "port": 1,
+                "channel": 10
+              }
+            }
+          ],
+          "clips": [
+            {
+              "schema": "siann.entity.clip.v1",
+              "id": "clp_1",
+              "trackId": "trk_1",
+              "mediaId": "med_1",
+              "position": {
+                "domain": "audio",
+                "value": "0"
+              },
+              "sourceStart": "0",
+              "length": "48000",
+              "gainMilliDb": -6000
+            },
+            {
+              "schema": "siann.entity.clip.v1",
+              "id": "clp_2",
+              "trackId": "trk_2",
+              "mediaId": "med_1",
+              "position": {
+                "domain": "music",
+                "value": "3840"
+              },
+              "sourceStart": "24000",
+              "length": "24000",
+              "gainMilliDb": 0
+            }
+          ],
+          "pluginSlots": [
+            {
+              "schema": "siann.entity.plugin_slot.v1",
+              "id": "slt_1",
+              "trackId": "trk_2",
+              "format": "clap",
+              "uid": "com.siann.test-plugin",
+              "name": "SIANN Test Plugin",
+              "path": "/plugins/siann_test_plugin.clap",
+              "bypass": false
+            }
+          ],
+          "markers": [
+            {
+              "schema": "siann.entity.marker.v1",
+              "id": "mk_pos",
+              "number": 1,
+              "name": "Intro",
+              "position": "0"
+            }
+          ],
+          "midiClips": [
+            {
+              "schema": "siann.entity.midi_clip.v1",
+              "id": "mcl_1",
+              "trackId": "trk_keys",
+              "position": {
+                "domain": "music",
+                "value": "0"
+              },
+              "length": "3840",
+              "events": [
+                [
+                  "0",
+                  144,
+                  60,
+                  100
+                ],
+                [
+                  "0",
+                  144,
+                  64,
+                  100
+                ],
+                [
+                  "960",
+                  128,
+                  60,
+                  0
+                ],
+                [
+                  "960",
+                  128,
+                  64,
+                  0
+                ]
+              ]
+            }
+          ]
+        },
+        "documentHash": "sha256:87d5871ba16855a220b2243a5c8d05d6d7c4bbc06491c5df9355b1ebf3b30abe"
+      },
+      {
+        "event": {
+          "schema": "siann.event.v1",
+          "seq": "31",
+          "sessionId": "ses_00c0ffee00c0ffee",
+          "revision": "r27",
+          "type": "session.changed",
+          "parents": [
+            "r26"
+          ],
+          "cause": "command",
+          "actor": "protocol",
+          "time": "2026-11-09T00:00:027Z",
+          "documentHash": "sha256:daa46c9a4e4688b7e8995a0754936e6e68ab364105c2c276d0d4974fc6b14445",
+          "changedIds": [
+            {
+              "ref": "root:root",
+              "change": "modified"
+            },
+            {
+              "ref": "track:trk_keys",
+              "change": "removed"
+            },
+            {
+              "ref": "midi_clip:mcl_1",
+              "change": "removed"
+            }
+          ]
+        },
+        "fetch": {
+          "params": {
+            "refs": [
+              "root:root"
+            ],
+            "revision": "r27"
+          },
+          "result": {
+            "revision": "r27",
+            "documentHash": "sha256:daa46c9a4e4688b7e8995a0754936e6e68ab364105c2c276d0d4974fc6b14445",
+            "entities": [
+              {
+                "ref": "root:root",
+                "entity": {
+                  "schema": "siann.entity.root.v1",
+                  "id": "root",
+                  "name": "Read Model Song",
+                  "sampleRate": 48000,
+                  "tempo": [
+                    {
+                      "ticks": "0",
+                      "milliBpm": 120000
+                    }
+                  ],
+                  "trackOrder": [
+                    "trk_2",
+                    "trk_1"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "document": {
+          "schemaVersion": "siann.session_document.v6",
+          "root": {
+            "schema": "siann.entity.root.v1",
+            "id": "root",
+            "name": "Read Model Song",
+            "sampleRate": 48000,
+            "tempo": [
+              {
+                "ticks": "0",
+                "milliBpm": 120000
+              }
+            ],
+            "trackOrder": [
+              "trk_2",
+              "trk_1"
+            ]
+          },
+          "media": [
+            {
+              "schema": "siann.entity.media.v1",
+              "id": "med_1",
+              "contentHash": "sha256:b2fbb166c6de43e5d9d93681cff364f042a133e450c4231cf7a20348447c5e0c",
+              "format": "wav",
+              "channels": 2,
+              "sampleRate": 48000,
+              "frames": "96000"
+            }
+          ],
+          "tracks": [
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_1",
+              "name": "Drums",
+              "kind": "audio",
+              "channels": 2,
+              "gainMilliDb": 0,
+              "pan": 0,
+              "mute": false,
+              "solo": false
+            },
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_2",
+              "name": "Bass",
+              "kind": "audio",
+              "channels": 2,
+              "gainMilliDb": -3000,
+              "pan": 0,
+              "mute": false,
+              "solo": false,
+              "inserts": [
+                "slt_1"
+              ]
+            }
+          ],
+          "clips": [
+            {
+              "schema": "siann.entity.clip.v1",
+              "id": "clp_1",
+              "trackId": "trk_1",
+              "mediaId": "med_1",
+              "position": {
+                "domain": "audio",
+                "value": "0"
+              },
+              "sourceStart": "0",
+              "length": "48000",
+              "gainMilliDb": -6000
+            },
+            {
+              "schema": "siann.entity.clip.v1",
+              "id": "clp_2",
+              "trackId": "trk_2",
+              "mediaId": "med_1",
+              "position": {
+                "domain": "music",
+                "value": "3840"
+              },
+              "sourceStart": "24000",
+              "length": "24000",
+              "gainMilliDb": 0
+            }
+          ],
+          "pluginSlots": [
+            {
+              "schema": "siann.entity.plugin_slot.v1",
+              "id": "slt_1",
+              "trackId": "trk_2",
+              "format": "clap",
+              "uid": "com.siann.test-plugin",
+              "name": "SIANN Test Plugin",
+              "path": "/plugins/siann_test_plugin.clap",
+              "bypass": false
+            }
+          ],
+          "markers": [
+            {
+              "schema": "siann.entity.marker.v1",
+              "id": "mk_pos",
+              "number": 1,
+              "name": "Intro",
+              "position": "0"
+            }
+          ]
+        },
+        "documentHash": "sha256:daa46c9a4e4688b7e8995a0754936e6e68ab364105c2c276d0d4974fc6b14445"
+      }
+    ],
+    "sync": [
+      {
+        "revision": "r25",
+        "seq": "29",
+        "meters": null,
+        "documentHash": "sha256:31c680f39ec49cd708642c0b29e3bcc894b7e263641c6edf1aefc936415fff8c",
+        "entities": 11,
+        "chunk": {
+          "root": {
+            "schema": "siann.entity.root.v1",
+            "id": "root",
+            "name": "Read Model Song",
+            "sampleRate": 48000,
+            "tempo": [
+              {
+                "ticks": "0",
+                "milliBpm": 120000
+              }
+            ],
+            "trackOrder": [
+              "trk_2",
+              "trk_1",
+              "trk_keys"
+            ]
+          },
+          "media": [
+            {
+              "schema": "siann.entity.media.v1",
+              "id": "med_1",
+              "contentHash": "sha256:b2fbb166c6de43e5d9d93681cff364f042a133e450c4231cf7a20348447c5e0c",
+              "format": "wav",
+              "channels": 2,
+              "sampleRate": 48000,
+              "frames": "96000"
+            }
+          ],
+          "tracks": [],
+          "clips": []
+        },
+        "next": "sync_1:2"
+      },
+      {
+        "revision": "r25",
+        "seq": "29",
+        "meters": null,
+        "documentHash": "sha256:31c680f39ec49cd708642c0b29e3bcc894b7e263641c6edf1aefc936415fff8c",
+        "entities": 11,
+        "chunk": {
+          "media": [],
+          "tracks": [
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_1",
+              "name": "Drums",
+              "kind": "audio",
+              "channels": 2,
+              "gainMilliDb": 0,
+              "pan": 0,
+              "mute": false,
+              "solo": false
+            },
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_2",
+              "name": "Bass",
+              "kind": "audio",
+              "channels": 2,
+              "gainMilliDb": -3000,
+              "pan": 0,
+              "mute": false,
+              "solo": false,
+              "inserts": [
+                "slt_1"
+              ]
+            }
+          ],
+          "clips": []
+        },
+        "next": "sync_1:4"
+      },
+      {
+        "revision": "r25",
+        "seq": "29",
+        "meters": null,
+        "documentHash": "sha256:31c680f39ec49cd708642c0b29e3bcc894b7e263641c6edf1aefc936415fff8c",
+        "entities": 11,
+        "chunk": {
+          "media": [],
+          "tracks": [
+            {
+              "schema": "siann.entity.track.v1",
+              "id": "trk_keys",
+              "name": "Keys",
+              "kind": "instrument",
+              "channels": 2,
+              "gainMilliDb": 0,
+              "pan": 0,
+              "mute": false,
+              "solo": false,
+              "midiInput": {
+                "port": 1,
+                "channel": 10
+              }
+            }
+          ],
+          "clips": [
+            {
+              "schema": "siann.entity.clip.v1",
+              "id": "clp_1",
+              "trackId": "trk_1",
+              "mediaId": "med_1",
+              "position": {
+                "domain": "audio",
+                "value": "0"
+              },
+              "sourceStart": "0",
+              "length": "48000",
+              "gainMilliDb": -6000
+            }
+          ]
+        },
+        "next": "sync_1:6"
+      },
+      {
+        "revision": "r25",
+        "seq": "29",
+        "meters": null,
+        "documentHash": "sha256:31c680f39ec49cd708642c0b29e3bcc894b7e263641c6edf1aefc936415fff8c",
+        "entities": 11,
+        "chunk": {
+          "media": [],
+          "tracks": [],
+          "clips": [
+            {
+              "schema": "siann.entity.clip.v1",
+              "id": "clp_2",
+              "trackId": "trk_2",
+              "mediaId": "med_1",
+              "position": {
+                "domain": "music",
+                "value": "3840"
+              },
+              "sourceStart": "24000",
+              "length": "24000",
+              "gainMilliDb": 0
+            }
+          ],
+          "pluginSlots": [
+            {
+              "schema": "siann.entity.plugin_slot.v1",
+              "id": "slt_1",
+              "trackId": "trk_2",
+              "format": "clap",
+              "uid": "com.siann.test-plugin",
+              "name": "SIANN Test Plugin",
+              "path": "/plugins/siann_test_plugin.clap",
+              "bypass": false
+            }
+          ]
+        },
+        "next": "sync_1:8"
+      },
+      {
+        "revision": "r25",
+        "seq": "29",
+        "meters": null,
+        "documentHash": "sha256:31c680f39ec49cd708642c0b29e3bcc894b7e263641c6edf1aefc936415fff8c",
+        "entities": 11,
+        "chunk": {
+          "media": [],
+          "tracks": [],
+          "clips": [],
+          "markers": [
+            {
+              "schema": "siann.entity.marker.v1",
+              "id": "mk_pos",
+              "number": 1,
+              "name": "Intro",
+              "position": "0"
+            }
+          ],
+          "midiClips": [
+            {
+              "schema": "siann.entity.midi_clip.v1",
+              "id": "mcl_1",
+              "trackId": "trk_keys",
+              "position": {
+                "domain": "music",
+                "value": "0"
+              },
+              "length": "3840",
+              "events": [
+                [
+                  "0",
+                  144,
+                  60,
+                  100
+                ],
+                [
+                  "0",
+                  144,
+                  64,
+                  100
+                ],
+                [
+                  "960",
+                  128,
+                  60,
+                  0
+                ],
+                [
+                  "960",
+                  128,
+                  64,
+                  0
+                ]
+              ]
+            }
+          ]
+        },
+        "next": "sync_1:10"
+      },
+      {
+        "revision": "r25",
+        "seq": "29",
+        "meters": null,
+        "documentHash": "sha256:31c680f39ec49cd708642c0b29e3bcc894b7e263641c6edf1aefc936415fff8c",
+        "entities": 11,
+        "chunk": {
+          "media": [],
+          "tracks": [],
+          "clips": [],
+          "midiClips": [
+            {
+              "schema": "siann.entity.midi_clip.v1",
+              "id": "mcl_2",
+              "trackId": "trk_keys",
+              "position": {
+                "domain": "music",
+                "value": "3840"
+              },
+              "length": "3840",
+              "events": [],
+              "lane": 1,
+              "muted": true
+            }
+          ]
+        },
+        "next": null
+      }
+    ]
   }
 }

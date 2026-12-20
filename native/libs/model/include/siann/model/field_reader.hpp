@@ -12,6 +12,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "siann/hash/json.hpp"
 #include "siann/hash/sha256.hpp"
@@ -135,5 +136,10 @@ private:
     std::string context_;
     std::set<std::string, std::less<>> used_;
 };
+
+// The events of a MIDI clip or of a MIDI command (m6b-midi-model): an array of
+// ["<tick>", status, data1, data2], the last three integers that fit a byte, else
+// invalid_field. What a message may hold is midiClipFault's.
+std::vector<MidiEvent> midiEvents(FieldReader& reader, std::string_view key);
 
 }  // namespace siann::model::detail

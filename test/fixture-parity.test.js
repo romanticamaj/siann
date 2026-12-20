@@ -348,3 +348,38 @@ test('the clip lane model fixture matches its Node generator and changes the cli
   assert.equal(documentHash(committed.entityHashes), committed.documentHash);
   assert.notEqual(committed.documentHash, v5.documentHash);
 });
+
+// m6b-midi-model: format v6 adds an instrument track (with its trackOrder entry)
+// and the midiClips table, so every v5 entity but the root keeps its hash.
+test('the MIDI model fixture matches its Node generator and keeps every earlier entity hash', () => {
+  const { FIXTURE_FILE_V6_MIDI, buildFixtureV6Midi, FIXTURE_FILE_V5_LANES } = generators.model;
+  const committed = JSON.parse(fs.readFileSync(FIXTURE_FILE_V6_MIDI, 'utf8'));
+  assert.deepEqual(committed, buildFixtureV6Midi());
+  assert.equal(committed.document.schemaVersion, 'siann.session_document.v6');
+  const v5 = JSON.parse(fs.readFileSync(FIXTURE_FILE_V5_LANES, 'utf8'));
+  const byRef = (leaves) => new Map(leaves.map((leaf) => [`${leaf.type}:${leaf.id}`, leaf.entityHash]));
+  const before = byRef(v5.entityHashes);
+  const after = byRef(committed.entityHashes);
+  assert.deepEqual([...before.keys()].filter((ref) => before.get(ref) !== after.get(ref)), ['root:root']);
+  assert.deepEqual([...after.keys()].filter((ref) => !before.has(ref)), ['track:trk_keys', 'midi_clip:mcl-take', 'midi_clip:mcl_chords']);
+  const { document } = committed;
+  assert.equal(after.get('root:root'), sha256Jcs(document.root));
+  for (const clip of document.midiClips) assert.equal(after.get(`midi_clip:${clip.id}`), sha256Jcs(clip));
+  assert.equal(documentHash(committed.entityHashes), committed.documentHash);
+  // kind is written on every track: "audio" as always, "instrument" on the new one.
+  assert.deepEqual(document.tracks.map((t) => [t.id, t.kind, 'midiInput' in t]), [
+    ['trk-vox', 'audio', false], ['trk_bass', 'audio', false], ['trk_drums', 'audio', false], ['trk_keys', 'instrument', true],
+  ]);
+  // An event is ["<tick>", status, data1, data2], non-decreasing, the end included.
+  const chords = document.midiClips.find((c) => c.id === 'mcl_chords');
+  const ticks = chords.events.map((event) => {
+    assert.equal(event.length, 4);
+    assert.match(event[0], /^(0|[1-9][0-9]*)$/);
+    assert.ok(event.slice(1).every(Number.isInteger));
+    return BigInt(event[0]);
+  });
+  assert.ok(ticks.every((tick, i) => i === 0 || tick >= ticks[i - 1]));
+  assert.ok(new Set(ticks).size < ticks.length, 'a chord shares a tick');
+  assert.equal(String(ticks[ticks.length - 1]), chords.length);
+  assert.equal('lane' in chords || 'muted' in chords, false);
+});
