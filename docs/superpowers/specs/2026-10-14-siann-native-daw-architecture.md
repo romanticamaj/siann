@@ -217,7 +217,7 @@ years. Milestones are designed so that something useful exists at every stage.
 |   command thread    the only session mutator; validates, applies, journals         |
 |   compiler worker   builds PreparedGraph from immutable inputs                     |
 |   control dispatcher gestures, parameter dispatch, meters to clients               |
-|   butler thread(s)  disk read-ahead, seek prep, record write-through, peaks        |
+|   butler thread(s)  disk read-ahead, seek prep, record write-through               |
 |   protocol thread   WebSocket/HTTP/MCP I/O                                         |
 +------------------------------------------------------------------------------------+
 ```
@@ -520,7 +520,8 @@ open on that parameter (Write modes, item 5).
 | command | validates, applies and journals commands; publishes documents; asks for compiles; installs graphs through the driver | journal and checkpoint I/O |
 | compiler | builds `PreparedGraph` from an immutable document and pinned instances | the main thread, for instantiation, with a timeout |
 | control dispatcher | gestures, overlays, `paramInbox`, meters to the protocol | nothing outside its own inbox |
-| butler | disk read-ahead, seek preparation, record write-through, peaks | disk I/O |
+| butler | disk read-ahead, seek preparation, record write-through | disk I/O |
+| take worker | repairs, hashes and writes the peaks of an ended recording's takes ("Recording") | disk I/O |
 | protocol | WebSocket/HTTP/MCP I/O | network I/O; the command thread's answer to an MCP HTTP request (bounded by `ServerOptions::mcpRequestTimeout`, see Protocol v0 item 15) |
 | offline render | drives a graph for bounce and export | disk I/O |
 | MIDI driver | the platform's MIDI input callbacks | nothing (platform owned) |
@@ -3345,7 +3346,7 @@ Engine
                         concurrently, and it never shares instances with a live
                         realtime graph)
 Transport       play, stop, locate, loop, punch; engine state, not document
-Butler          disk read-ahead, record write-through, peak pyramid
+Butler          disk read-ahead, record write-through
 ```
 
 Clip fades (m5b-engine-clip-fades): for a clip of length `C` frames and the
