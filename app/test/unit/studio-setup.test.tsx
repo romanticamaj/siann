@@ -76,6 +76,11 @@ test('the devices parse with their channel counts, null where unknown', () => {
     ['Windows Audio/Speakers', null, null, false],
     ['Windows Audio/Microphone', null, 0, false],
   ]);
+  // m5c-engine-device-info: a client of the older listing ignores the new fields.
+  const detailed = DEVICES.devices.map((device) => ({
+    ...device, isDefaultInput: true, sampleRates: [48000], bufferSizes: [256], inputChannelNames: null, outputChannelNames: ['L', 'R'], hasControlPanel: true,
+  }));
+  assert.deepEqual(parseDevices({ devices: detailed }), devices);
   assert.deepEqual(parseDevices({ devices: [{ id: 7 }, null, 'x'] }), []);
   assert.deepEqual(parseDevices(null), []);
 });

@@ -18,6 +18,7 @@
 #include <random>
 #include <set>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -624,6 +625,23 @@ Value countOrNull(const std::optional<int>& count) {
     return count ? Value(*count) : Value(nullptr);
 }
 
+// null for a list the port does not give.
+template <typename T>
+Value listOrNull(const std::optional<std::vector<T>>& list) {
+    if (!list) {
+        return Value(nullptr);
+    }
+    Array out;
+    for (const T& one : *list) {
+        if constexpr (std::is_arithmetic_v<T>) {
+            out.push_back(Value(static_cast<double>(one)));
+        } else {
+            out.push_back(Value(one));
+        }
+    }
+    return Value(std::move(out));
+}
+
 Value devicesJson(const std::vector<DeviceDescription>& devices) {
     Array out;
     for (const DeviceDescription& device : devices) {
@@ -633,7 +651,15 @@ Value devicesJson(const std::vector<DeviceDescription>& devices) {
                                    {"isDefault", Value(device.isDefault)},
                                    {"current", Value(device.current)},
                                    {"inputChannels", countOrNull(device.inputChannels)},
-                                   {"outputChannels", countOrNull(device.outputChannels)}}));
+                                   {"outputChannels", countOrNull(device.outputChannels)},
+                                   // Protocol v0 item 39.
+                                   {"isDefaultInput", Value(device.isDefaultInput)},
+                                   {"sampleRates", listOrNull(device.sampleRates)},
+                                   {"bufferSizes", listOrNull(device.bufferSizes)},
+                                   {"inputChannelNames", listOrNull(device.inputChannelNames)},
+                                   {"outputChannelNames", listOrNull(device.outputChannelNames)},
+                                   {"hasControlPanel", device.hasControlPanel ? Value(*device.hasControlPanel)
+                                                                              : Value(nullptr)}}));
     }
     return Value(Object{{"devices", Value(std::move(out))}});
 }
@@ -1429,6 +1455,13 @@ struct ProtocolServer::Impl {
         events.publish("record.changed", recordStateJson(now));
     }
 
+    // Command thread, in every pump (Protocol v0 item 39): the client lists again.
+    void syncDeviceList() {
+        if (options.transportPort != nullptr && options.transportPort->takeDevicesChanged()) {
+            events.publish("engine.devices_changed", Object{});
+        }
+    }
+
     // The propose-scope methods that end a running recording (and commit it).
     static bool endsRecording(const std::string& method) {
         return method == "transport.stop" || method == "transport.locate";
@@ -2055,7 +2088,11 @@ struct ProtocolServer::Impl {
                                       // Protocol v0 item 31: engine.status load, the SLUD frame and its reset.
                                       {"load", Value(options.transportPort != nullptr)},
                                       {"loudness", Value(options.transportPort != nullptr)},
-                                      {"agentRequests", Value(options.transportPort != nullptr)}})},
+                                      {"agentRequests", Value(options.transportPort != nullptr)},
+                                      // Protocol v0 item 39: engine.devices' details, engine.devices_changed.
+                                      {"deviceInfo", Value(options.transportPort != nullptr)},
+                                      {"deviceListEvents", Value(options.transportPort != nullptr &&
+                                                                 options.transportPort->watchesDeviceList())}})},
             {"limits", Value(Object{{"syncChunkEntities", Value(static_cast<double>(options.syncChunkEntities))},
                                     {"inboxCapacity", Value(static_cast<double>(options.inboxCapacity))},
                                     {"idempotencyCapacity", Value(static_cast<double>(options.idempotencyCapacity))},
@@ -3389,6 +3426,7 @@ struct ProtocolServer::Impl {
         // frames, an early end and its commit (m5b-engine-record); passes and
         // the arm state (m6a-write-passes).
         syncRecordState();
+        syncDeviceList();
         publishEndedPasses();
         syncArmState();
         finishImports();

@@ -361,3 +361,31 @@ TEST_CASE("fake devices sharing a refusal budget refuse that many opens between 
     FakeAudioDevice third(options);
     CHECK(third.open(config()).sampleRate == 48'000);
 }
+
+TEST_CASE("the fake device reports its configured details while it is open", "[host][fake][device_info]") {
+    FakeAudioDevice::Options options;
+    siann::host::AudioDeviceDetails details;
+    details.sampleRates = {44'100, 96'000};
+    details.bufferSizes = {64, 512};
+    details.inputChannelNames = {"Mic 1", "Mic 2", "Line"};
+    details.outputChannelNames = {"Main L", "Main R"};
+    details.hasControlPanel = true;
+    options.details = details;
+    FakeAudioDevice device(options);
+    CHECK_FALSE(device.details().has_value());
+    device.open(config());
+    const auto reported = device.details();
+    REQUIRE(reported.has_value());
+    CHECK(reported->sampleRates == details.sampleRates);
+    CHECK(reported->bufferSizes == details.bufferSizes);
+    CHECK(reported->inputChannelNames == details.inputChannelNames);
+    CHECK(reported->outputChannelNames == details.outputChannelNames);
+    CHECK(reported->hasControlPanel);
+    device.close();
+    CHECK_FALSE(device.details().has_value());
+
+    // A device given none says none, open or not.
+    FakeAudioDevice silent({});
+    silent.open(config());
+    CHECK_FALSE(silent.details().has_value());
+}

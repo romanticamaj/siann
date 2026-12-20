@@ -16,6 +16,7 @@ FakeAudioDevice::~FakeAudioDevice() {
 
 AudioDeviceStatus FakeAudioDevice::open(const AudioDeviceConfig& config) {
     std::lock_guard lock(controlMutex_);
+    open_ = false;
     bool refused = false;
     if (options_.sharedRefusals) {
         int left = options_.sharedRefusals->load(std::memory_order_acquire);
@@ -64,6 +65,7 @@ AudioDeviceStatus FakeAudioDevice::open(const AudioDeviceConfig& config) {
     loopPosition_ = 0;
     pacePeriod_ = std::chrono::nanoseconds(static_cast<std::int64_t>(
         1e9 * static_cast<double>(config_.bufferFrames) / (static_cast<double>(config_.sampleRate) * options_.speed)));
+    open_ = true;
     return AudioDeviceStatus{options_.reportNoSampleRate ? 0 : config_.sampleRate, config.bufferFrames,
                              options_.inputLatencyFrames, options_.outputLatencyFrames, config.inputChannels,
                              config.outputChannels};
@@ -104,6 +106,11 @@ void FakeAudioDevice::stop() {
 
 void FakeAudioDevice::close() {
     stop();
+    open_ = false;
+}
+
+std::optional<AudioDeviceDetails> FakeAudioDevice::details() const {
+    return open_ ? options_.details : std::nullopt;
 }
 
 void FakeAudioDevice::run() {
