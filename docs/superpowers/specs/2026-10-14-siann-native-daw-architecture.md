@@ -257,7 +257,7 @@ years. Milestones are designed so that something useful exists at every stage.
   [--owner-window <handle>] [--device <id>]
   [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>] [--fake-callback-nanos N]
   [--fake-open-failures N] [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
-  [--record-ring-frames N] [--test-writer-stall-millis M]`
+  [--record-ring-frames N] [--test-writer-stall-millis M] [--test-hold-commit <file>]`
   and announces itself with the launcher handshake (siann-protocol, Protocol v0
   item 17). `--plugin-dir` (repeatable) adds a directory to the platform's
   standard plugin directories the registry is filled from; one on a UNC path or
@@ -271,7 +271,9 @@ years. Milestones are designed so that something useful exists at every stage.
   unless the engine's environment has `SIANN_SHELL_TEST=1` (inherited from the
   shell under test; the launch test sets it), so a shipped shell cannot pass it.
   `--record-ring-frames` and `--test-writer-stall-millis` (m6b-overflow-continue,
-  "Recording") are test-only under the same rule.
+  "Recording") are test-only under the same rule, and so is `--test-hold-commit <file>`
+  (m6b-commit-off-thread): the worker that prepares a recording's takes waits until
+  that file exists, so a test can act between a recording's end and its revision.
 - The engine runs the graph driver on a device (m4-engine-device). M4 interim note:
   the process's main thread is both the command thread and the control thread. The
   protocol server runs without a pump thread, and the main thread calls one tick at
@@ -1945,9 +1947,8 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   the M2 layout (a 56-byte header: `fmt `, `fact`, `data`), which is never written
   for a new take. An M2 file whose sizes would pass the limit is refused
   (`decode_failed`): its header has no room for `ds64`, and the M2 writer never made one.
-  Two limits stay for a take above 4 GiB: the commit still reads the whole file into
-  memory to hash it (m6b-commit-off-thread), and the DAWproject exporter cannot
-  package it (its zip writer has no ZIP64).
+  One limit stays for a take above 4 GiB: the DAWproject exporter cannot package it
+  (its zip writer has no ZIP64).
 - A take can be capped at a number of frames (`Recorder::Options::maxFrames`):
   the audio thread stops capturing after exactly that many frames, mid-block if
   needed, without allocating. After each checkpoint has been flushed, the
@@ -2002,8 +2003,10 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
 - Pending takes are the takes in `media/recording/` that are not being recorded.
   `session.sync` and the auth reply list them (`pendingTakes`); `record.recover_take
   {takeId, accept, trackId?}` commits one in the same revision shape or moves it to
-  `trash/`, both idempotent: a repeated accept answers the revision that committed
-  the take, a repeated reject finds nothing left to move and answers the same.
+  `trash/`, both idempotent: an accept is a job whose result carries the revision, a
+  repeated accept answers the same job while it runs and afterwards a done one with the
+  revision that committed the take, a repeated reject finds nothing left to move and
+  answers the same.
 - A recording's tracks while it runs (decided with m5b-engine-record, after review):
   the tracks being recorded keep existing and keep the input their takes began
   with. The engine host sets a head guard on the `Session` (`Session::
@@ -2035,6 +2038,24 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   true}` prepares a take the same way, as a job: the protocol server answers every
   request from its handler, so the reply carries a `jobId` at once, as
   `media.import`'s does, and the job's result carries the revision.
+- What follows from that (m6b-commit-off-thread):
+  - Preparing is one sequential pass in buffers of 1 MiB that feeds the SHA-256 and the
+    peak pyramid. The pyramid is a cache: a take longer than a pyramid holds, or a
+    failure to write it, does not stop the commit, and the first peaks request then
+    computes it (or fails) as for any media.
+  - A failed preparation or commit leaves every take of the recording pending and ends
+    `committing`. `shutdown()` cancels the preparation and leaves the takes pending; a
+    pyramid already written for an uncommitted take is removed again.
+  - `session.open` and `session.create` wait for the preparation and commit into the
+    old session before the new one is bound, as they commit a running recording:
+    what was captured is not left behind because another session was opened.
+  - `record.arm` stays allowed while committing: the takes' files are closed and the
+    capture bank is free, and the armed set is not part of the commit.
+  - A take that commits is not pending yet and not recoverable: `record.recover_take`
+    on it is `invalid_state`, as on one being recorded, and so is `{accept: false}`
+    while the take's accept job runs.
+  - Recover jobs run on the jobs worker and are cancelled with the imports by
+    `session.open`, `session.create` and the server's stop; their takes stay pending.
 
 ### siann-cli realtime commands (M2)
 
@@ -3986,9 +4007,10 @@ Protocol v0, launcher (decided with m0-electron-shell):
     [--device <id>] [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>]
     [--fake-callback-nanos N] [--fake-open-failures N]
     [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
-    [--record-ring-frames N] [--test-writer-stall-millis M]`
+    [--record-ring-frames N] [--test-writer-stall-millis M] [--test-hold-commit <file>]`
     (`--test-wedge`: test-only, serves with no stop flag so stdin EOF and SIGTERM
-    are ignored; the last two: test-only, force a recording overflow; each is a
+    are ignored; the last three: test-only, the first two force a recording overflow
+    and the third holds a recording's commit until the file exists; each is a
     usage error unless the environment has `SIANN_SHELL_TEST=1`)
     writes exactly one line to stdout once it is
     listening,
@@ -4427,8 +4449,8 @@ Protocol v0, recording (decided with m5b-engine-record, M5b; the wire details ar
     without one the methods are `not_supported`. Each goes through the command
     thread, honours `expectedRevision` and the idempotency cache, and is in
     `engine.capabilities`' `methods`.
-    - `record.arm {trackId, armed}` returns the record state `{recording, armed:
-      [trackId], takes}`. Arming is engine state, never a revision. Errors:
+    - `record.arm {trackId, armed}` returns the record state `{recording, committing,
+      armed: [trackId], takes}`. Arming is engine state, never a revision. Errors:
       `no_device`, `no_input` (no input open, the track has no `input`, or the open
       input does not cover its channels), `not_found` (no such track on main),
       `invalid_state` (while recording, or a 17th armed track), `invalid_params`.
@@ -4442,28 +4464,33 @@ Protocol v0, recording (decided with m5b-engine-record, M5b; the wire details ar
       track the head no longer arms.
     - `transport.record {enabled}` returns the transport state. `enabled: true`
       needs a running device (`no_device`), an input (`no_input`) and an armed track
-      (`nothing_armed`, a new stable code); while recording it changes nothing.
+      (`nothing_armed`, a new stable code); while recording it changes nothing, and
+      while the last recording commits it is `invalid_state` (m6b-commit-off-thread).
       `enabled: false` ends the recording and commits it ("Recording"); playback
       continues; with nothing recording it changes nothing. `transport.stop` ends a
       recording the same way, then stops. `transport.locate` ends it the same way
       (`endedBy` `stop`), then locates and playback continues: a take is one
       contiguous run of the input at one position, so a jump never goes into it.
       The commit's `session.changed` follows.
-    - `record.recover_take {takeId, accept, trackId?}`: accepted, `{revision}` as
-      `command.execute` answers it (also on a repeat, the revision that committed
-      the take), on `trackId` when given, else on the take's own track, or on a new
+    - `record.recover_take {takeId, accept, trackId?}`: accepted, a job (since
+      m6b-commit-off-thread) answered at once with `{jobId, kind:
+      "record.recover_take", state}`; its result is `{revision, takeId}`, `revision`
+      as `command.execute` answers it. A repeat answers the same job, and for a take
+      committed before a done job with the revision that committed it. The clip goes
+      on `trackId` when given, else on the take's own track, or on a new
       track `trk_<takeId>` when its own is gone ("Recording"); rejected, `{takeId,
-      trashed: true}`. `take_not_found` for a take that is neither pending,
+      trashed: true}` at once. `take_not_found` for a take that is neither pending,
       committed nor trashed (or accepted after a reject), `take_has_no_audio`,
       `not_found` for a `trackId` main does not hold, `invalid_state` for a take
-      being recorded.
-    - While recording, a request whose new head of main would remove a track being
+      being recorded or committed. What can be seen without reading the audio is
+      refused at once; the rest fails the job.
+    - While recording, and until the recording's revision, a request whose new head of main would remove a track being
       recorded or change its `input` (`command.execute`, `plan.apply`,
       `plan.rollback`, `proposal.merge`, `session.undo`, `session.redo`) fails with
       `track_recording`, a new stable code, and commits nothing ("Recording").
     - The transport results and `engine.status` add `recording` (a boolean) and
       `armed` (track ids).
-    - `record.changed {recording, armed, takes: [{takeId, trackId, startFrame,
+    - `record.changed {recording, committing, armed, takes: [{takeId, trackId, startFrame,
       durableFrames, endedBy?, overflows?}]}` goes to every subscribed connection
       whenever that state changes: arming, a take's first frame, each
       `durableFrames` advance (the take's checkpoint, every 500 ms) and a take's
