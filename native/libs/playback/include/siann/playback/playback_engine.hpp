@@ -420,6 +420,10 @@ public:
     // Cycle playback from the right locator to the left (transport state).
     void setCycle(bool enabled);
     bool cycle() const;
+    // The range a loop recording wraps at, set before its recorders start and
+    // cleared when it ends (m6b-loop-takes; spec, "Recording", Loop recording):
+    // meanwhile a change of the cycle flag or of the locators moves nothing.
+    void setRecordingLoop(std::optional<realtime::CaptureLoop> loop);
     // The metronome: on or off, gain in milli-dB (ClickSettings' range).
     // Throws std::invalid_argument for a gain out of range.
     void setClick(bool enabled, std::int32_t gainMilliDb);
