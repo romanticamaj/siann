@@ -67,6 +67,21 @@ test('a toast dismisses itself when its time is up', () => {
   assert.deepEqual(store.getSnapshot(), []);
 });
 
+// m5c-ui-device-choice: the start-up notice's way into Studio Setup.
+test('a toast can carry one action, which runs and dismisses it', () => {
+  const scheduler = new FakeScheduler();
+  const store = new ToastStore({ schedule: scheduler.schedule });
+  let ran = 0;
+  store.push('plain');
+  const id = store.push('missing', undefined, { label: () => 'Studio Setup', run: () => (ran += 1) });
+  assert.deepEqual(store.getSnapshot().map((t) => t.action?.label('en')), [undefined, 'Studio Setup']);
+  store.act(id);
+  assert.equal(ran, 1);
+  assert.deepEqual(store.getSnapshot().map((t) => t.text), ['plain']);
+  store.act(id);
+  assert.equal(ran, 1, 'a toast that went runs nothing');
+});
+
 class FakePhases {
   state: PhaseState = { phase: 'starting', connectedBefore: false, pending: null, reconnect: null };
   readonly listeners = new Set<() => void>();

@@ -30,9 +30,10 @@ const SAME_AS_ENGLISH: ReadonlySet<Key> = new Set<Key>([
   'status.latencyValue',
   // The branch chip's "main", the mockup's in every locale (m5b-ui-audition).
   'chip.main',
-  // The saved mark, a bullet, and Studio Setup's sample rate in Hz (m5b-ui-project).
+  // The saved mark, a bullet (m5b-ui-project).
   'session.unsavedMark',
-  'setup.rateValue',
+  // The driver kind's own name (m5c-ui-device-choice).
+  'setup.kind.asio',
   // The Media tab's sample rate in kHz (m5b-ui-media).
   'media.rate',
   // The agent's transport is the protocol's name, MCP in every locale (the mockup's).
@@ -113,6 +114,42 @@ test('the DSP load, the loudness row and the Meter tab have their strings in the
   assert.equal(en['tab.meter'], 'Meter');
   assert.equal(zhHant['tab.meter'], '電平表');
   assert.deepEqual(placeholders(en['topbar.dspPeak']), ['percent']);
+});
+
+// m5c-ui-device-choice (acceptance 5): the mockup's words, and the strings of
+// the dialog it replaces gone.
+test('Studio Setup has its strings in the three catalogs, in the mockup\'s words', () => {
+  const words: Record<string, string> = {
+    'setup.title': '工作室設定',
+    'setup.sub': '音訊',
+    'setup.driver': '驅動程式',
+    'setup.device': '裝置',
+    'setup.output': '輸出裝置',
+    'setup.input': '輸入裝置',
+    'setup.noInput': '無（只播放，不能錄音）',
+    'setup.kind.shared': 'Windows 音訊',
+    'setup.kind.exclusive': '獨佔模式',
+    'setup.kind.lowLatency': '低延遲模式',
+    'setup.hint.asio': '音訊介面原廠驅動程式，延遲最低。錄音建議使用。',
+    'setup.state.running': '執行中',
+    'setup.state.opening': '正在開啟…',
+    'setup.state.failed': '無法開啟',
+    'setup.state.none': '沒有裝置',
+    'setup.refused.title': '無法開啟「{device}」',
+    'setup.details': '詳細資訊',
+    'setup.retry': '重試',
+    'setup.sampleRate': '取樣率',
+    'setup.buffer': '緩衝區大小',
+    'setup.roundTrip': '往返延遲',
+    'setup.done': '完成',
+  };
+  for (const [key, text] of Object.entries(words)) {
+    assert.equal(zhHant[key as Key], text, key);
+    assert.ok(key in en && key in zhHans, key);
+  }
+  for (const [name, catalog] of [['en', en] as const, ...CHINESE]) {
+    for (const gone of ['setup.apply', 'setup.devices', 'setup.type', 'setup.inputs', 'setup.latencyValue', 'setup.srcActive']) assert.ok(!(gone in catalog), `${name} ${gone}`);
+  }
 });
 
 test('no catalog value is empty', () => {

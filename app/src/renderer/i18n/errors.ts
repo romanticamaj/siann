@@ -62,6 +62,12 @@ function isKnown(code: string): code is KnownCode {
   return Object.prototype.hasOwnProperty.call(ERROR_KEYS, code);
 }
 
+// The catalog's text of a code, where only words are wanted (Studio Setup's
+// reason, m5c-ui-device-choice); null for a code it does not know.
+export function errorKey(code: string): MessageKey | null {
+  return isKnown(code) ? ERROR_KEYS[code] : null;
+}
+
 export function errorText(code: string, engineMessage: string, locale: Locale): string {
   if (!isKnown(code)) return engineMessage;
   const t = translator(locale);

@@ -323,6 +323,7 @@ export const TOKENS = {
   "toast-shadow-y": "6px",
   "toast-shadow-blur": "18px",
   "dialog-w": "560px",
+  "dialog-wide-w": "880px",
   "dialog-margin": "32px",
   "drawer-shadow-blur": "24px",
 } as const;

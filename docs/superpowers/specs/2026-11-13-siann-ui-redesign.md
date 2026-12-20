@@ -1647,7 +1647,13 @@ Decided by the main session within those recommendations, 2026-12-20; the mainta
 
 - The window keeps its name, Studio Setup ("工作室設定"), as its mockup draws it, and every button that opens it uses that name.
 - On macOS the input opens at the first record enable or monitor, not at launch, so the system's microphone question comes when the user wants to record, as `first-run` says. Windows opens the default input at the first start.
+- Linux follows Windows: the input opens at the first start.
 - An ASIO driver found at the first start is offered, never switched to.
+- Studio Setup keeps only what the user chose and the engine accepted. A selection SIANN made itself (the first start, a fallback) is never kept, so a missing device is selected again at a later start.
+- A missing or refused device at a start is said in two places: a toast with a Studio Setup button, and a banner in Studio Setup that stays until the next choice succeeds.
+- The lists of Studio Setup show `device.name`. The driver kinds are in the order ASIO, Windows audio, exclusive mode, low latency mode, then any other kind by its own name; with one kind there is no driver row. ASIO has one device list. Any other kind has an output list, and an input list that starts with "None (playback only, no recording)", then the devices that only record, then the outputs that may have inputs as well (the engine does not know before it opens them). The engine's `fake` test device is listed only when nothing else is, or when it runs.
+- Choosing a driver kind opens that kind's default output, or its first, with its first input-only device.
+- While no device runs the output list shows "Choose a device", so any device can be chosen, the one that failed included.
 - The source link stays visible in the status bar, because ADR-0017, point 4, has the UI show it. The engine's version and the licence move into About.
 - Names kept on this computer are not seen by the agent. The document stores channel numbers, as today.
 - Choosing which output pair the main output uses is in M5c but not in its first wave. The maintainer has not said which outputs the speakers are on.

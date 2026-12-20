@@ -16,7 +16,9 @@
 // The folder dialogs are the shell's, behind the preload bridge. The
 // application menu is built from the renderer's model (menu.ts): labels from
 // its catalogs, accelerators shown and not registered, clicks sent back as
-// command ids. Every IPC handler checks that the sender is the window's
+// command ids. The kept audio device (m5c-ui-device-choice; audio-choice.ts)
+// is read and written for the renderer in <userData>/audio-device.json. Every
+// IPC handler checks that the sender is the window's
 // siann://app page, and a path that it is an absolute string.
 //
 // Environment:
@@ -62,6 +64,7 @@ import {
   type IpcMainEvent,
   type IpcMainInvokeEvent,
 } from 'electron';
+import { readAudioChoice, writeAudioChoice, type AudioChoiceFs } from './audio-choice';
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -89,6 +92,8 @@ const IPC_PROJECT_CHOOSE_OPEN = 'siann:project:choose-open';
 const IPC_PROJECT_OPENED = 'siann:project:opened';
 const IPC_PROJECT_CHANGED = 'siann:project:changed';
 const IPC_MEDIA_CHOOSE = 'siann:media:choose';
+const IPC_AUDIO_CHOICE = 'siann:audio:choice';
+const IPC_AUDIO_KEEP = 'siann:audio:keep';
 const IPC_MENU_SET = 'siann:menu:set';
 const IPC_MENU_COMMAND = 'siann:menu:command';
 const IPC_MENU_TEXT_FOCUS = 'siann:menu:text-focus';
@@ -301,6 +306,13 @@ function notifyProject(): void {
 }
 
 ipcMain.handle(IPC_PROJECT_STATE, (event) => (fromApp(event) ? projectState() : null));
+
+// The kept audio device (m5c-ui-device-choice): this computer's, in user data.
+const audioFs: AudioChoiceFs = { readText: projectsFs.readText, writeText: projectsFs.writeText, rename: (from, to) => fs.renameSync(from, to) };
+ipcMain.handle(IPC_AUDIO_CHOICE, (event) => (fromApp(event) ? readAudioChoice(app.getPath('userData'), audioFs) : null));
+ipcMain.on(IPC_AUDIO_KEEP, (event, choice: unknown) => {
+  if (fromApp(event)) writeAudioChoice(app.getPath('userData'), choice, audioFs);
+});
 
 // New: a folder that does not exist yet, named <name>.siann unless the user gave an extension.
 ipcMain.handle(IPC_PROJECT_CHOOSE_NEW, async (event) => {

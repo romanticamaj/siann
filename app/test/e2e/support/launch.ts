@@ -21,9 +21,35 @@
 // --force-device-scale-factor, to run the specs at a display scale other than
 // the machine's (canvas backing stores are CSS px x devicePixelRatio).
 //
+// The kept audio device (m5c-ui-device-choice): a test engine runs on the fake
+// device, and a first start would open its input (a loopback of the outputs)
+// in every spec. So an app launched on the fake device whose user data holds no
+// <userData>/audio-device.json gets one that keeps "fake" without an input;
+// `audio` gives another choice, null none (the first start).
+//
 // Specs pass their own args (the main script included) and env as before.
 
 import { _electron as electron, type ElectronApplication } from '@playwright/test';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+export interface AudioChoice {
+  readonly output: string;
+  readonly input: string | null;
+}
+
+export function audioChoicePath(userData: string): string {
+  return path.join(userData, 'audio-device.json');
+}
+
+function seedAudioChoice(env: Record<string, string>, audio: AudioChoice | null | undefined): void {
+  const userData = env.SIANN_USER_DATA;
+  if (!userData || audio === null || !/\bfake\b/.test(env.SIANN_ENGINE_TEST_ARGS ?? '')) return;
+  const file = audioChoicePath(userData);
+  if (audio === undefined && fs.existsSync(file)) return;
+  fs.mkdirSync(userData, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ schema: 'siann.audio-device.v1', ...(audio ?? { output: 'fake', input: null }) }));
+}
 
 export const DEFAULT_LANGUAGES: readonly string[] = ['en-US'];
 export const DEFAULT_VIEWPORT = { width: 1440, height: 900 } as const;
@@ -42,6 +68,8 @@ export interface LaunchOptions {
   // A packaged app's executable (packaged.spec.ts) instead of the electron
   // binary from node_modules; `args` then holds no main script.
   readonly executablePath?: string;
+  // The kept audio device (above): undefined the specs' default, null none.
+  readonly audio?: AudioChoice | null;
 }
 
 export async function launchElectron(options: LaunchOptions): Promise<ElectronApplication> {
@@ -50,6 +78,7 @@ export async function launchElectron(options: LaunchOptions): Promise<ElectronAp
   for (const [key, value] of Object.entries(options.env ?? process.env)) if (value !== undefined) env[key] = value;
   if (options.hook === false) delete env.SIANN_TEST_LANGS;
   else env.SIANN_TEST_LANGS = languages.join(',');
+  seedAudioChoice(env, options.audio);
   const factor = process.env.SIANN_E2E_DEVICE_SCALE;
   const scale = factor ? [`--force-device-scale-factor=${factor}`] : [];
   const app = await electron.launch({

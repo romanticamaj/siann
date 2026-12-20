@@ -2,8 +2,9 @@
 // engine's {port, token} and change notifications, the shell's project
 // record and folder dialogs, and the application menu's two directions
 // (m5b-ui-project), the audio file dialog and a dropped file's path
-// (m5b-ui-media), and a recording's start and end for the power-save
-// blocker (m5b-ui-recording), nothing else. The MCP token never leaves the
+// (m5b-ui-media), a recording's start and end for the power-save
+// blocker (m5b-ui-recording), and the kept audio device
+// (m5c-ui-device-choice), nothing else. The MCP token never leaves the
 // main process.
 
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
@@ -117,6 +118,19 @@ contextBridge.exposeInMainWorld('siann', {
   power: {
     recording: (on: boolean): void => {
       if (typeof on === 'boolean') ipcRenderer.send('siann:power:recording', on);
+    },
+  },
+  // The kept audio device (m5c-ui-device-choice): the shell's record in user
+  // data, {output, input | null} or null; the main process checks what is kept.
+  audio: {
+    choice: async (): Promise<{ output: string; input: string | null } | null> => {
+      const value: unknown = await ipcRenderer.invoke('siann:audio:choice');
+      if (typeof value !== 'object' || value === null) return null;
+      const { output, input } = value as Record<string, unknown>;
+      return typeof output === 'string' && (input === null || typeof input === 'string') ? { output, input } : null;
+    },
+    keep: (choice: { output: string; input: string | null }): void => {
+      ipcRenderer.send('siann:audio:keep', { output: choice.output, input: choice.input });
     },
   },
   // The application menu (m5b-ui-project): the renderer's model out, the

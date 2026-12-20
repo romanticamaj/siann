@@ -594,13 +594,13 @@ export class Walkthrough {
     // Save, then quit and relaunch: the shell reopens the bundle, with the same document.
     await this.save();
     this.savedHash = await this.hash();
-    await this.#state('B', 'walkthrough B new project with imported clips', 'Criterion B: a new project (Ctrl+N), Studio Setup opened from a click on the disabled Record (output and input fake), two files dropped from the OS on the event display (two tracks, two clips titled with their names), a third imported in the Media tab (Ctrl+P, Import) and dragged to the first track at bar 5, a track added with T, saved with Ctrl+S, and the app relaunched on the same bundle: the document hash is unchanged.');
+    await this.#state('B', 'walkthrough B new project with imported clips', 'Criterion B: a new project (Ctrl+N), Studio Setup opened from a click on the disabled Record (the fake input chosen), two files dropped from the OS on the event display (two tracks, two clips titled with their names), a third imported in the Media tab (Ctrl+P, Import) and dragged to the first track at bar 5, a track added with T, saved with Ctrl+S, and the app relaunched on the same bundle: the document hash is unchanged.');
     await this.relaunch();
     await expect.poll(async () => (await this.hook<Rect[]>('clips')).length).toBe(3);
     expect(await this.hash()).toBe(this.savedHash);
   }
 
-  // A click on Record while no input is open opens Studio Setup; output and input fake, Apply, close.
+  // A click on Record while no input is open opens Studio Setup; the input fake (the output already runs), Done.
   async openStudioSetupFromRecord(): Promise<void> {
     const { page } = this;
     const record = page.getByTestId('transport-record');
@@ -609,11 +609,11 @@ export class Walkthrough {
     await record.click({ force: true });
     const setup = page.getByTestId('studio-setup');
     await expect(setup).toBeVisible();
-    await page.getByTestId('setup-output').selectOption('fake');
+    await expect(page.getByTestId('setup-output')).toHaveValue('fake');
     await page.getByTestId('setup-input').selectOption('fake');
-    await page.getByTestId('setup-apply').click();
     await expect.poll(async () => ((await this.status()).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
     await expect(page.getByTestId('setup-input')).toHaveValue('fake');
+    await expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', 'running');
     await page.getByTestId('setup-close').click();
     await expect(setup).toBeHidden();
   }
