@@ -18,7 +18,8 @@
 //   has `committing`, the `loop` that repeats and each take's `pass`. An
 //   overflow after which the track records on in a new take is no early end:
 //   it is reported once per track when the recording ends (onContinued), with
-//   the length of what is missing. Without the feature the store says no
+//   the length of what is missing. A session.sync ends committing: the
+//   record.changed that said so may be one it covers. Without the feature the store says no
 //   committing, no loop and pass 1 whatever the engine sends, so everything
 //   over it behaves as it did after M5b.
 // - RecordController sends what a button or a key asks: one record.arm per
@@ -260,6 +261,10 @@ export class RecordStore implements RecordStateSource {
     const connection = this.#read === null || this.#read.split(':')[0] !== String(state.connections);
     this.#read = key;
     if (connection) this.#set(null);
+    // The sync may cover the record.changed that ended the commit, and
+    // engine.status has no committing: it is not kept, or nothing would end it.
+    // While the engine still commits it refuses Record itself.
+    else if (this.#snapshot?.committing) this.#set({ ...this.#snapshot, committing: false, loop: null });
     const asked = this.#version;
     this.#client.request('engine.status', {}).then(
       (result) => {

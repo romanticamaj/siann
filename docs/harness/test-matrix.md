@@ -1164,7 +1164,9 @@ ones and hit first ..."; the same e2e (one clip per pass, the click, one undo). 
 "while a recording commits ..." (the engine's `--test-hold-commit`); stopped with
 Record, whose result comes before `record.changed`: `record-store` "a result that says
 the recording ended waits for the state with its takes ...", e2e "a recording stopped
-with Record keeps its red clip ...". 5 `record-store`
+with Record keeps its red clip ..."; a sync that covers the commit's end:
+`record-store` "a sync ends committing ...", "a gap over the record.changed that ends
+a commit ...", e2e "a project created while a recording commits ...". 5 `record-store`
 "the gaps of a loop recording count the passes ...", "an overflow nothing follows is
 an early end ..."; e2e "a recording that goes on after an overflow is one toast ..."
 (`--record-ring-frames`, `--test-writer-stall-millis`). 6 Node `record-error-codes`

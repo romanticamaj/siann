@@ -264,7 +264,10 @@ Items 1 and 2 are done by `m5b-engine-record` (M5b, 2026-11-14), where recording
 11. From `m6b-ui-loop-record`, no owner yet: `engine.status` carries no `committing`,
    so a window that connects while a recording commits learns it from the next
    `record.changed` only. Until then Record looks enabled, and the engine refuses
-   it as `invalid_state`, which the app shows as a toast.
+   it as `invalid_state`, which the app shows as a toast. The same holds after a
+   `session.sync` (a gap, another session) during a commit: the app drops
+   `committing` then, since the `record.changed` that ends it may be one the sync
+   covers.
 
 ## Later: from the plan phase of M5b (2026-11-18)
 
