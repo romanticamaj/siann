@@ -29,6 +29,13 @@ void MidiInbox::push(const host::MidiInputEvent& event) noexcept {
     }
 }
 
+MidiInputBank::MidiInputBank() {
+    for (Port& port : ports_) {
+        port.pending.resize(kPendingRoom);
+        port.block.resize(kPendingRoom);
+    }
+}
+
 void MidiInputBank::set(int port, std::shared_ptr<MidiInbox> inbox) {
     if (port < 0 || port >= kPorts) {
         throw std::invalid_argument("no MIDI input port " + std::to_string(port));
@@ -36,11 +43,6 @@ void MidiInputBank::set(int port, std::shared_ptr<MidiInbox> inbox) {
     Port& p = ports_[static_cast<std::size_t>(port)];
     MidiInbox* const wanted = inbox.get();
     if (wanted != nullptr) {
-        if (p.pending.empty()) {
-            // No callback reads these before it has adopted an inbox.
-            p.pending.resize(kPendingRoom);
-            p.block.resize(kPendingRoom);
-        }
         if (std::find(owned_.begin(), owned_.end(), inbox) == owned_.end()) {
             owned_.push_back(std::move(inbox));
         }

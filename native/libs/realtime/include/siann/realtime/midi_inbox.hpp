@@ -73,6 +73,10 @@ class MidiInputBank {
 public:
     static constexpr int kPorts = graph::MidiInputBlock::kPorts;
 
+    // Allocates every port's buffers, so that nothing allocates them while a callback
+    // runs.
+    MidiInputBank();
+
     // ---- control side ----
     // What `port` hears from the next callback on; nullptr: nothing. Throws
     // std::invalid_argument for a port that is none. An inbox keeps its events when it
@@ -116,7 +120,8 @@ private:
         std::int64_t lastAt = 0;
         std::size_t first = 0;
         std::size_t count = 0;
-        // Allocated by the port's first set(), before it wants an inbox.
+        // Allocated by the constructor and never resized: the audio thread reads them
+        // in every callback.
         std::vector<Pending> pending;
         std::vector<host::BlockEvent> block;
     };
