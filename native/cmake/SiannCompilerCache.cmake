@@ -89,8 +89,20 @@ if(NOT _siann_cache_off AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
     if(_siann_rejected)
       # The warning above says why.
     elseif(_siann_launcher)
-      set(CMAKE_C_COMPILER_LAUNCHER "${_siann_launcher}")
-      set(CMAKE_CXX_COMPILER_LAUNCHER "${_siann_launcher}")
+      set(_siann_command "${_siann_launcher}")
+      # A hit replays the /showIncludes lines of the build that filled the cache, with that
+      # build's absolute paths. Shared between worktrees, Ninja then watches another tree's
+      # headers: a header changed here rebuilds nothing, and objects that disagree on a
+      # class's size are linked together. So each build directory has its own cache entries
+      # (the build directory, not the source tree: about.cpp includes a header generated
+      # there). sccache ignores -D in its key, hence its environment variable.
+      if(MSVC AND _siann_launcher MATCHES "sccache")
+        string(SHA256 _siann_tree "${CMAKE_BINARY_DIR}")
+        set(_siann_command
+          "${CMAKE_COMMAND}" -E env "SCCACHE_C_CUSTOM_CACHE_BUSTER=${_siann_tree}" "${_siann_launcher}")
+      endif()
+      set(CMAKE_C_COMPILER_LAUNCHER "${_siann_command}")
+      set(CMAKE_CXX_COMPILER_LAUNCHER "${_siann_command}")
       message(STATUS "SIANN compiler cache: ${_siann_launcher}")
     else()
       message(STATUS "SIANN compiler cache: none found (install sccache or ccache, or set SIANN_SCCACHE)")

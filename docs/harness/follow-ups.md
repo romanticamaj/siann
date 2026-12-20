@@ -173,6 +173,9 @@ Deferred:
 - MSVC's localized `/showIncludes` is not parsed, so a changed commit header does not
   rebuild `about.cpp` locally. `VSLANG=1033` had no effect on this machine's compiler.
   Workaround: delete `about.cpp.obj`. CI is not affected.
+  Fixed for sccache builds on 2026-12-20: one cause was sccache replaying another build
+  directory's header paths; each build directory now has its own entries
+  (`native/cmake/SiannCompilerCache.cmake`).
 
 - `startInBackground` registers every engine launch with LaunchServices about 110 ms
   after spawn. Measure engine ready time with and without it on `siann-macos`; it

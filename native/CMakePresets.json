@@ -83,6 +83,9 @@
       "configurePreset": "dev",
       "output": {
         "outputOnFailure": true
+      },
+      "execution": {
+        "timeout": 300
       }
     },
     {
@@ -90,6 +93,9 @@
       "configurePreset": "release",
       "output": {
         "outputOnFailure": true
+      },
+      "execution": {
+        "timeout": 300
       }
     },
     {
@@ -97,6 +103,9 @@
       "configurePreset": "desktop",
       "output": {
         "outputOnFailure": true
+      },
+      "execution": {
+        "timeout": 300
       }
     },
     {
@@ -104,6 +113,9 @@
       "configurePreset": "desktop-release",
       "output": {
         "outputOnFailure": true
+      },
+      "execution": {
+        "timeout": 300
       }
     },
     {
