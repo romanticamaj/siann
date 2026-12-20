@@ -23,6 +23,11 @@
 #include "siann/session/media_import.hpp"
 #include "siann/session/takes.hpp"
 
+// The target defines it; a syntax check (scripts/check-all.js, gcc) does not.
+#ifndef SIANN_SESSION_SOURCE_DIR
+#define SIANN_SESSION_SOURCE_DIR "."
+#endif
+
 namespace fs = std::filesystem;
 using siann::command::Command;
 using siann::host::AudioBufferView;
