@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -854,4 +855,110 @@ TEST_CASE("stop reports the final checkpoint after an in-flight flush", "[record
     CHECK(result.endedBy == realtime::EndedBy::stop);
     CHECK(rig.recorder.durableFrames() == result.frames);
     CHECK(rig.reports() == std::vector<std::int64_t>{4 * kBlock, 7 * kBlock});
+}
+
+// m6b-rf64: a take's bext names its place on the timeline before its first frame.
+namespace {
+
+// Writes down what a recorder asks of its take writer, in order.
+class SpyWriter final : public realtime::TakeWriter {
+public:
+    explicit SpyWriter(std::shared_ptr<std::vector<std::string>> calls) : calls_(std::move(calls)) {}
+    void setTimeReference(std::int64_t samples) override { calls_->push_back("time " + std::to_string(samples)); }
+    void append(const host::AudioBufferView&, int frames) override {
+        calls_->push_back("append " + std::to_string(frames));
+        frames_ += frames;
+    }
+    std::int64_t checkpoint() override { return frames_; }
+    void flush() override {}
+    void close() override {}
+    std::int64_t frames() const noexcept override { return frames_; }
+
+private:
+    std::shared_ptr<std::vector<std::string>> calls_;
+    std::int64_t frames_ = 0;
+};
+
+// The bext TimeReference of a take in the layout of the spec ("Recording").
+std::uint64_t timeReferenceOf(const std::string& bytes) {
+    REQUIRE(bytes.size() >= 702);
+    REQUIRE(bytes.substr(48, 4) == "bext");
+    std::uint64_t v = 0;
+    for (std::size_t i = 8; i-- > 0;) {
+        v = (v << 8) | static_cast<unsigned char>(bytes[56 + 338 + i]);
+    }
+    return v;
+}
+
+std::string bytesOf(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+}  // namespace
+
+TEST_CASE("The time reference is the take's timeline position, set before the first frame", "[record][rf64]") {
+    struct Case {
+        std::int64_t start;
+        std::int64_t offset;
+        std::int64_t expected;
+    };
+    const Case c = GENERATE(Case{48'000, 300, 47'700}, Case{300, 300, 0}, Case{100, 300, 0}, Case{100, 0, 100});
+    CAPTURE(c.start, c.offset);
+    const auto calls = std::make_shared<std::vector<std::string>>();
+    Recorder::Options options;
+    options.writerThread = false;
+    options.flushThread = false;
+    options.writerFactory = [calls](const fs::path&, int, std::int64_t) { return std::make_unique<SpyWriter>(calls); };
+    Recorder recorder(1, options);
+    recorder.start(
+        "unused.wav", 48'000, [calls](std::int64_t start) { calls->push_back("start " + std::to_string(start)); }, {}, 0,
+        {}, c.offset);
+    std::vector<float> block(kBlock, 0.5f);
+    float* channels[1] = {block.data()};
+    recorder.capture(host::AudioBufferView{channels, 1, kBlock}, c.start, true);
+    recorder.drain();
+    recorder.capture(host::AudioBufferView{channels, 1, kBlock}, c.start + kBlock, true);
+    recorder.drain();
+    recorder.stop();
+    CHECK(*calls == std::vector<std::string>{"start " + std::to_string(c.start), "time " + std::to_string(c.expected),
+                                             "append 64", "append 64"});
+}
+
+TEST_CASE("A recorded file carries its time reference and clock, and turns RF64 at the limit", "[record][rf64]") {
+    TempDir dir;
+    const std::int64_t start = GENERATE(std::int64_t{5'000}, std::int64_t{100});
+    const std::uint64_t expected = start == 5'000 ? 4'700u : 0u;
+    CAPTURE(start);
+    Recorder::Options options;
+    options.writerThread = false;
+    options.flushThread = false;
+    options.checkpointInterval = std::chrono::milliseconds(0);
+    options.file.riffLimit = 702 - 8 + 2 * kBlock * 4;  // two mono blocks
+    options.file.clock = [] { return media::WallTime{2026, 12, 20, 10, 11, 12}; };
+    Recorder recorder(1, options);
+    const fs::path file = dir.path() / "take.wav";
+    std::string atStart;  // the file when onStart runs
+    recorder.start(
+        file, 48'000, [&](std::int64_t) { atStart = bytesOf(file); }, {}, 0, {}, 300);
+    std::vector<float> block(kBlock, 0.5f);
+    float* channels[1] = {block.data()};
+    const auto capture = [&](std::int64_t position) {
+        recorder.capture(host::AudioBufferView{channels, 1, kBlock}, position, true);
+        recorder.drain();
+    };
+    capture(start);
+    CHECK(atStart.size() == 702);  // a header and no audio
+    CHECK(timeReferenceOf(bytesOf(file)) == expected);
+    capture(start + kBlock);
+    CHECK(bytesOf(file).substr(0, 4) == "RIFF");
+    capture(start + 2 * kBlock);
+    CHECK(bytesOf(file).substr(0, 4) == "RF64");
+    const Recorder::Result result = recorder.stop();
+    CHECK(result.endedBy == realtime::EndedBy::stop);
+    const std::string bytes = bytesOf(file);
+    CHECK(timeReferenceOf(bytes) == expected);
+    CHECK(bytes.substr(56 + 256, 6) == std::string("SIANN\0", 6));
+    CHECK(bytes.substr(56 + 320, 18) == "2026-12-2010:11:12");
+    CHECK(readWav(file).info.frames == 3 * kBlock);
 }

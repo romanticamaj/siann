@@ -8,6 +8,7 @@
 
 #include "siann/media/audio.hpp"
 #include "siann/media/wav_file_reader.hpp"
+#include "siann/media/wav_stream_writer.hpp"
 
 namespace fs = std::filesystem;
 using siann::host::AudioBufferView;
@@ -254,4 +255,58 @@ TEST_CASE("Non-ASCII paths and bad files", "[media][stream]") {
     writeBytes(text, "this is not a wav file");
     CHECK_THROWS_AS(WavFileReader(text), MediaError);
     CHECK_THROWS_AS(WavFileReader(dir.path() / "missing.wav"), MediaError);
+}
+
+// m6b-rf64: takes above the 32-bit limit are RF64, their length in ds64.
+TEST_CASE("WavFileReader and decodeWav read an RF64 take's frames from ds64", "[media][stream][rf64]") {
+    const fs::path file = fs::path(SIANN_FIXTURES_DIR) / "wav" / "take-small-rf64.wav";
+    WavFileReader reader(file, 100);
+    CHECK(reader.info().channels == 2);
+    CHECK(reader.info().sampleRate == 48'000);
+    REQUIRE(reader.info().frames == 480);
+    Planar out(2, 480);
+    REQUIRE(reader.read(0, out.view()) == 480);
+
+    std::ifstream in(file, std::ios::binary);
+    const AudioBuffer decoded = siann::media::decodeWav(std::string(std::istreambuf_iterator<char>(in), {}));
+    REQUIRE(decoded.info.frames == 480);
+    for (std::size_t i = 0; i < 480; ++i) {
+        const float v = static_cast<float>(i) / 100'000.0f;
+        REQUIRE(out.data[0][i] == v);
+        REQUIRE(out.data[1][i] == -v);
+        REQUIRE(decoded.samples[i * 2] == v);
+        REQUIRE(decoded.samples[i * 2 + 1] == -v);
+    }
+}
+
+TEST_CASE("A take past the size limit streams its last frames", "[media][stream][rf64]") {
+    TempDir dir;
+    const fs::path file = dir.path() / "take.wav";
+    constexpr int kChunk = 10'000;
+    constexpr int kChunks = 20;  // 1.6 MB of stereo float
+    const auto value = [](std::int64_t frame) { return static_cast<float>(frame) / 1'048'576.0f; };
+    {
+        siann::media::WavStreamWriter::Options options;
+        options.riffLimit = 1u << 20;
+        siann::media::WavStreamWriter writer(file, 2, 48'000, options);
+        Planar block(2, kChunk);
+        for (int c = 0; c < kChunks; ++c) {
+            for (int i = 0; i < kChunk; ++i) {
+                const float v = value(std::int64_t{c} * kChunk + i);
+                block.data[0][static_cast<std::size_t>(i)] = v;
+                block.data[1][static_cast<std::size_t>(i)] = -v;
+            }
+            writer.append(block.view(), kChunk);
+        }
+        writer.close();
+    }
+    WavFileReader reader(file);
+    constexpr std::int64_t kFrames = std::int64_t{kChunk} * kChunks;
+    REQUIRE(reader.info().frames == kFrames);
+    Planar out(2, 64);
+    REQUIRE(reader.read(kFrames - 64, out.view()) == 64);
+    for (int i = 0; i < 64; ++i) {
+        REQUIRE(out.data[0][static_cast<std::size_t>(i)] == value(kFrames - 64 + i));
+        REQUIRE(out.data[1][static_cast<std::size_t>(i)] == -value(kFrames - 64 + i));
+    }
 }

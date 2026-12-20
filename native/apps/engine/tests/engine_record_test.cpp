@@ -1575,3 +1575,40 @@ TEST_CASE("pre-roll and count-in apply only from a stopped transport; a stop dur
         CHECK(fs::exists(rig.fixture.session.bundlePath() / "trash" / (takeId + ".json")));
     }
 }
+
+// m6b-rf64: the committed media is BWF and says where the take belongs.
+TEST_CASE("a committed take's bext TimeReference is its clip's position", "[engine][record][rf64]") {
+    RecordRig rig([](EngineHostOptions& options) {
+        options.playback.capture.recorder.file.clock = [] { return media::WallTime{2026, 12, 20, 10, 11, 12}; };
+    });
+    rig.openInput();
+    rig.host->arm("trk_mono", true);
+    rig.host->arm("trk_st", true);
+    rig.host->locate(20'000);
+    rig.settle();
+    rig.host->record(true);
+    rig.settle();
+    rig.pumpUntil(24'000);
+    const std::vector<protocol::RecordTakeState> takes = rig.host->recordState().takes;
+    rig.host->record(false);
+    REQUIRE(takes.size() == 2);
+    for (const protocol::RecordTakeState& take : takes) {
+        CAPTURE(take.takeId);
+        const model::Clip* clip = rig.fixture.doc().clip("clp_" + take.takeId);
+        REQUIRE(clip != nullptr);
+        CHECK(clip->position.value > 10'000);  // not the clamp at 0
+        const model::Media* media = rig.fixture.doc().media(clip->mediaId);
+        REQUIRE(media != nullptr);
+        const std::string bytes =
+            io::readFile(session::mediaPath(rig.fixture.session.bundlePath(), media->contentHash));
+        REQUIRE(bytes.size() > 702);
+        REQUIRE(bytes.substr(48, 4) == "bext");
+        std::int64_t timeReference = 0;
+        for (std::size_t i = 8; i-- > 0;) {
+            timeReference = timeReference * 256 + static_cast<unsigned char>(bytes[56 + 338 + i]);
+        }
+        CHECK(timeReference == clip->position.value);
+        CHECK(bytes.substr(56 + 256, 6) == std::string("SIANN\0", 6));
+        CHECK(bytes.substr(56 + 320, 18) == "2026-12-2010:11:12");
+    }
+}
