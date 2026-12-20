@@ -2558,6 +2558,21 @@ public:
         return Value();
     }
 
+    // The next record.changed of an ended recording: with `committing` before its
+    // commit, else once its takes are a revision (m6b-commit-off-thread).
+    Value untilEnded(bool committing) {
+        for (int i = 0; i < kBound; ++i) {
+            const std::optional<Value> event = ws_.next();
+            REQUIRE(event.has_value());
+            if (at(*event, "type").asString() == "record.changed" && !at(*event, "recording").asBool() &&
+                !at(*event, "takes").asArray().empty() && at(*event, "committing").asBool() == committing) {
+                return *event;
+            }
+        }
+        FAIL("no record.changed of an ended recording in " << kBound << " events");
+        return Value();
+    }
+
     // The next record.changed in which a track has a take an overflow ended and a
     // later one with durable frames (m6b-overflow-continue); the two takeIds.
     std::pair<std::string, std::string> untilContinued() {
@@ -2603,6 +2618,23 @@ std::string setInputCommand(const std::string& trackId, int port, int channels) 
 
 Value recover(const std::string& takeId, bool accept) {
     return Value(Object{{"takeId", Value(takeId)}, {"accept", Value(accept)}});
+}
+
+// Accepts a take and follows its job; the job's final status.
+Value recoverJob(EngineClient& client, const std::string& takeId) {
+    const Value started = client.ok("record.recover_take", recover(takeId, true));
+    CHECK(at(started, "kind").asString() == "record.recover_take");
+    const std::string jobId = at(started, "jobId").asString();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    for (;;) {
+        const Value status = client.ok("job.status", Value(Object{{"jobId", Value(jobId)}}));
+        const std::string state = at(status, "state").asString();
+        if ((state != "queued" && state != "running") || std::chrono::steady_clock::now() > deadline) {
+            INFO(jcs::canonicalize(status));
+            REQUIRE(state == "done");
+            return status;
+        }
+    }
 }
 
 Value fetchOne(EngineClient& client, const std::string& ref) {
@@ -2664,11 +2696,11 @@ TEST_CASE("a take a kill interrupted is listed after the relaunch and recovered 
         CHECK(listed == std::set<std::string>{keep, drop});
         CHECK(fetchOne(client, "clip:clp_" + keep).find("missing") != nullptr);
 
-        const Value accepted = client.ok("record.recover_take", recover(keep, true));
+        const Value accepted = recoverJob(client, keep);
         const Value clip = at(fetchOne(client, "clip:clp_" + keep), "entity");
         CHECK(at(clip, "trackId").asString() == "trk_a");
         CHECK(std::stoll(at(clip, "length").asString()) >= durable[keep]);
-        CHECK(jcs::canonicalize(client.ok("record.recover_take", recover(keep, true))) == jcs::canonicalize(accepted));
+        CHECK(jcs::canonicalize(recoverJob(client, keep)) == jcs::canonicalize(accepted));
 
         const Value trashed = client.ok("record.recover_take", recover(drop, false));
         CHECK(at(trashed, "trashed").asBool());
@@ -2724,8 +2756,8 @@ TEST_CASE("a kill while a continuation take records leaves both takes pending", 
         CHECK(ended[first]);
         CHECK(trackOf.size() >= 3);  // the other track's take too
 
-        client.ok("record.recover_take", recover(first, true));
-        client.ok("record.recover_take", recover(second, true));
+        recoverJob(client, first);
+        recoverJob(client, second);
         const Value a = at(fetchOne(client, "clip:clp_" + first), "entity");
         const Value b = at(fetchOne(client, "clip:clp_" + second), "entity");
         CHECK(at(a, "trackId").asString() == trackOf[first]);
@@ -2733,6 +2765,79 @@ TEST_CASE("a kill while a continuation take records leaves both takes pending", 
         const std::int64_t firstEnd =
             std::stoll(at(at(a, "position"), "value").asString()) + std::stoll(at(a, "length").asString());
         CHECK(std::stoll(at(at(b, "position"), "value").asString()) > firstEnd);  // the gap
+    }
+    CHECK(stopEngine(relaunched) == 0);
+}
+
+// m6b-commit-off-thread: the recording has ended and its takes are closed, but the
+// take worker waits for a file that never comes, so the kill falls between the end
+// and the revision.
+TEST_CASE("a kill while a recording's commit is held leaves its takes pending", "[engine][launch][record][commit]") {
+    ix::initNetSystem();
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    writeBundle(bundle, dir.path());
+    const auto mediaFiles = [&] {
+        std::set<std::string> names;
+        for (const auto& entry : fs::directory_iterator(bundle / "media")) {
+            if (entry.is_regular_file()) {
+                names.insert(entry.path().filename().string());
+            }
+        }
+        return names;
+    };
+    const std::set<std::string> before = mediaFiles();
+
+    std::map<std::string, std::string> trackOf;
+    {
+        const ScopedEnv env("SIANN_SHELL_TEST", "1");
+        PipedProcess child(SIANN_ENGINE_EXE, withArgs(launchArgs(bundle, true),
+                                                      {"--test-hold-commit", (dir.path() / "never").string()}));
+        const Value ready = readyLine(child);
+        EngineClient client(ready);
+        RecordWatcher watcher(ready);
+        client.ok("engine.select_device", Value(Object{{"id", Value("fake")}, {"inputId", Value("fake")}}));
+        client.ok("command.execute", commands({setInputCommand("trk_a", 0, 2), setInputCommand("trk_b", 1, 1)}));
+        client.ok("record.arm", Value(Object{{"trackId", Value("trk_a")}, {"armed", Value(true)}}));
+        client.ok("record.arm", Value(Object{{"trackId", Value("trk_b")}, {"armed", Value(true)}}));
+        REQUIRE(at(client.ok("transport.record", Value(Object{{"enabled", Value(true)}})), "recording").asBool());
+        watcher.untilDurable(2);
+        CHECK_FALSE(at(client.ok("transport.record", Value(Object{{"enabled", Value(false)}})), "recording").asBool());
+        const Value held = watcher.untilEnded(true);
+        for (const Value& take : at(held, "takes").asArray()) {
+            CHECK(at(take, "endedBy").asString() == "stop");
+            trackOf[at(take, "takeId").asString()] = at(take, "trackId").asString();
+        }
+        // The engine serves on, and nothing of the recording is in the document.
+        CHECK_FALSE(at(client.ok("engine.status"), "recording").asBool());
+        client.ok("command.execute", commands({R"({"op":"track.set_gain","trackId":"trk_a","gainMilliDb":-3000})"}));
+        CHECK(client.errorOf("transport.record", Value(Object{{"enabled", Value(true)}})) == "invalid_state");
+        for (const auto& [takeId, track] : trackOf) {
+            CHECK(fetchOne(client, "clip:clp_" + takeId).find("missing") != nullptr);
+        }
+        child.kill();
+    }
+    REQUIRE(trackOf.size() == 2);
+    CHECK(mediaFiles() == before);  // nothing moved, nothing half moved
+
+    PipedProcess relaunched(SIANN_ENGINE_EXE, launchArgs(bundle, true));
+    const Value ready = readyLine(relaunched);
+    {
+        EngineClient client(ready);
+        std::set<std::string> listed;
+        const Value sync = client.ok("session.sync");
+        for (const Value& take : at(sync, "pendingTakes").asArray()) {
+            listed.insert(at(take, "takeId").asString());
+        }
+        std::set<std::string> expected;
+        for (const auto& [takeId, track] : trackOf) {
+            expected.insert(takeId);
+        }
+        CHECK(listed == expected);
+        const std::string keep = trackOf.begin()->first;
+        recoverJob(client, keep);
+        CHECK(at(at(fetchOne(client, "clip:clp_" + keep), "entity"), "trackId").asString() == trackOf[keep]);
+        CHECK(at(client.ok("session.sync"), "pendingTakes").asArray().size() == 1);
     }
     CHECK(stopEngine(relaunched) == 0);
 }
@@ -2754,6 +2859,8 @@ TEST_CASE("the recording fault options are usage errors without SIANN_SHELL_TEST
               "--record-ring-frames needs SIANN_SHELL_TEST=1 in the environment");
         CHECK(refused({"--test-writer-stall-millis", "10"}) ==
               "--test-writer-stall-millis needs SIANN_SHELL_TEST=1 in the environment");
+        CHECK(refused({"--test-hold-commit", "gate"}) ==
+              "--test-hold-commit needs SIANN_SHELL_TEST=1 in the environment");
     }
     const ScopedEnv env("SIANN_SHELL_TEST", "1");
     for (const char* option : {"--record-ring-frames", "--test-writer-stall-millis"}) {
@@ -2803,6 +2910,7 @@ TEST_CASE("while recording, command.execute, plan.apply and session.undo may not
         client.ok("command.execute", commands({R"({"op":"track.rename","trackId":"trk_b","name":"B"})"}));
 
         client.ok("transport.record", Value(Object{{"enabled", Value(false)}}));
+        watcher.untilEnded(false);  // its takes are a revision now
         const Value clip = at(fetchOne(client, "clip:clp_" + takeId), "entity");
         CHECK(at(clip, "trackId").asString() == "trk_a");
         CHECK(at(client.ok("session.sync"), "pendingTakes").asArray().empty());
@@ -2849,6 +2957,7 @@ TEST_CASE("over the wire, a propose MCP agent's stop and locate are scope_denied
         // The UI ends it, and the take commits.
         const Value stopped = client.ok("transport.stop");
         CHECK_FALSE(at(stopped, "recording").asBool());
+        watcher.untilEnded(false);
         CHECK(at(at(fetchOne(client, "clip:clp_" + takeId), "entity"), "trackId").asString() == "trk_a");
         // Stopped, the agent's stop runs again.
         CHECK_FALSE(at(mcp.ok("stop"), "playing").asBool());
@@ -2883,6 +2992,7 @@ TEST_CASE("a loopback recording over the wire places the played impulse within o
     const Value ready = readyLine(child);
     {
         EngineClient client(ready);
+        RecordWatcher watcher(ready);
         client.ok("engine.select_device", Value(Object{{"id", Value("fake")}, {"inputId", Value("fake")}}));
         client.ok("record.arm", Value(Object{{"trackId", Value("trk_rec")}, {"armed", Value(true)}}));
         client.ok("transport.record", Value(Object{{"enabled", Value(true)}}));
@@ -2891,6 +3001,7 @@ TEST_CASE("a loopback recording over the wire places the played impulse within o
         CHECK_FALSE(at(ended, "recording").asBool());
         const Value status = client.ok("engine.status");
         CHECK_FALSE(at(status, "recording").asBool());
+        watcher.untilEnded(false);
 
         // The committed clip on trk_rec, and its media file in the bundle.
         const Value sync = client.ok("session.sync");

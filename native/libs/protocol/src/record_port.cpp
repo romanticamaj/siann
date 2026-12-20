@@ -38,6 +38,7 @@ json::Object recordStateJson(const RecordState& state) {
         takes.push_back(json::Value(std::move(one)));
     }
     return json::Object{{"recording", json::Value(state.recording)},
+                        {"committing", json::Value(state.committing)},
                         {"armed", json::Value(std::move(armed))},
                         {"takes", json::Value(std::move(takes))}};
 }

@@ -92,6 +92,7 @@ function host(snapshot: Snapshot, caps: Capabilities | null, state: RecordState 
     capabilities: () => capabilitySelector(caps),
     toasts: { push: () => 0 },
     locale: () => 'en',
+    schedule: () => () => undefined,
     ...(blocked ? { blocked } : {}),
   });
   return { controller, status: statusSource };

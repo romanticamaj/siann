@@ -1,13 +1,18 @@
 #include "siann/session/takes.hpp"
 
 #include <algorithm>
+#include <cstring>
+#include <fstream>
 #include <set>
+#include <utility>
 
 #include "siann/hash/jcs.hpp"
 #include "siann/hash/merkle.hpp"
 #include "siann/hash/sha256.hpp"
 #include "siann/io/durable_file.hpp"
 #include "siann/media/audio.hpp"
+#include "siann/media/peaks.hpp"
+#include "siann/media/wav_file_reader.hpp"
 #include "siann/media/wav_stream_writer.hpp"
 #include "siann/model/field_reader.hpp"
 #include "siann/session/media_import.hpp"
@@ -65,16 +70,80 @@ void writeManifest(const fs::path& bundle, const TakeManifest& m) {
     io::writeFileAtomic(takeManifestPath(bundle, m.takeId), jcs::canonicalize(Value(std::move(o))) + "\n");
 }
 
-// The revision that committed a take: the first to hold its media entity.
-const command::Revision* committedBy(const Session& session, const std::string& takeId) {
-    const std::string mediaId = mediaIdOf(takeId);
-    for (const command::Revision& revision : session.history().revisions()) {
-        if (revision.document.media(mediaId) != nullptr) {
-            return &revision;
+// The manifest of a pending take that has audio to commit.
+TakeManifest committableManifest(const fs::path& bundle, const std::string& takeId) {
+    checkTakeId(takeId);
+    const fs::path manifestFile = takeManifestPath(bundle, takeId);
+    if (!fs::exists(manifestFile)) {
+        throw SessionError("take_not_found", "no pending take " + takeId);
+    }
+    TakeManifest m = readTakeManifest(manifestFile);
+    if (!m.startPosition || !fs::exists(takeAudioPath(bundle, takeId))) {
+        throw SessionError("take_has_no_audio", "take " + takeId + " has no recorded audio");
+    }
+    return m;
+}
+
+class FileSource final : public ByteSource {
+public:
+    explicit FileSource(const fs::path& path) : path_(path), in_(path, std::ios::binary) {
+        if (!in_) {
+            throw io::IoError(path, "cannot open the take");
         }
     }
-    return nullptr;
-}
+    std::size_t read(std::span<std::uint8_t> into) override {
+        in_.read(reinterpret_cast<char*>(into.data()), static_cast<std::streamsize>(into.size()));
+        if (in_.bad()) {
+            throw io::IoError(path_, "cannot read the take");
+        }
+        return static_cast<std::size_t>(in_.gcount());
+    }
+
+private:
+    fs::path path_;
+    std::ifstream in_;
+};
+
+// The samples of a take, out of the byte pieces of the pass that hashes it, into a
+// peak pyramid. The audio is the file's tail (repairWav), float32 little endian.
+class PeakTap {
+public:
+    PeakTap(int channels, std::uint32_t sampleRate, std::uint64_t headerBytes)
+        : builder_(channels, sampleRate),
+          channels_(static_cast<std::size_t>(channels)),
+          skip_(headerBytes),
+          samples_(channels_ * 1'024) {}
+
+    void push(std::span<const std::uint8_t> bytes) {
+        const auto header = static_cast<std::size_t>(std::min<std::uint64_t>(skip_, bytes.size()));
+        skip_ -= header;
+        bytes = bytes.subspan(header);
+        const std::size_t room = samples_.size() * sizeof(float);
+        while (!bytes.empty()) {
+            // A piece may end inside a sample: frames go on once they are whole.
+            const std::size_t count = std::min(bytes.size(), room - filled_);
+            std::memcpy(reinterpret_cast<std::uint8_t*>(samples_.data()) + filled_, bytes.data(), count);
+            filled_ += count;
+            bytes = bytes.subspan(count);
+            if (filled_ == room) {
+                builder_.push(samples_.data(), samples_.size() / channels_);
+                filled_ = 0;
+            }
+        }
+    }
+
+    media::PeakPyramid finish() {
+        builder_.push(samples_.data(), filled_ / (channels_ * sizeof(float)));
+        return builder_.finish();
+    }
+
+private:
+    media::PeakBuilder builder_;
+    std::size_t channels_;
+    std::uint64_t skip_;
+    std::vector<float> samples_;
+    std::size_t filled_ = 0;  // bytes of samples_
+};
 
 // A take's files moved into content-addressed media, ready to commit.
 struct Staged {
@@ -178,30 +247,111 @@ std::vector<TakeManifest> pendingTakes(const fs::path& bundle) {
     return out;
 }
 
+const command::Revision* revisionOfTake(const Session& session, const std::string& takeId) {
+    const std::string mediaId = mediaIdOf(takeId);
+    for (const command::Revision& revision : session.history().revisions()) {
+        if (revision.document.media(mediaId) != nullptr) {
+            return &revision;
+        }
+    }
+    return nullptr;
+}
+
+hash::Digest hashStream(ByteSource& source, std::size_t bufferBytes,
+                        const std::function<void(std::span<const std::uint8_t>)>& tap) {
+    std::vector<std::uint8_t> buffer(bufferBytes);
+    hash::Sha256 sha;
+    while (const std::size_t count = source.read(buffer)) {
+        const std::span<const std::uint8_t> piece(buffer.data(), count);
+        sha.update(piece);
+        if (tap) {
+            tap(piece);
+        }
+    }
+    return sha.finish();
+}
+
+PreparedTake prepareTake(const fs::path& bundle, const std::string& takeId, const std::atomic<bool>* cancel) {
+    const auto stopIfCancelled = [&] {
+        if (cancel != nullptr && cancel->load()) {
+            throw SessionError("cancelled", "the preparation of take " + takeId + " was cancelled");
+        }
+    };
+    PreparedTake out;
+    out.manifest = committableManifest(bundle, takeId);
+    out.audio = takeAudioPath(bundle, takeId);
+    stopIfCancelled();
+    // Idempotent for a finished file; recovers a file whose writer died.
+    out.frames = media::repairWav(out.audio).frames;
+    if (out.frames == 0) {
+        throw SessionError("take_has_no_audio", "take " + takeId + " has no complete frames");
+    }
+    const std::uintmax_t size = fs::file_size(out.audio);
+
+    // The peaks are a cache: whatever stops them does not stop the take.
+    std::optional<PeakTap> peaks;
+    const auto withPeaks = [&peaks](const auto& step) {
+        try {
+            step();
+        } catch (const std::exception&) {
+            peaks.reset();
+        }
+    };
+    withPeaks([&] {
+        const host::MediaInfo info = media::WavFileReader(out.audio).info();
+        const auto audioBytes = static_cast<std::uintmax_t>(out.frames) * static_cast<std::uintmax_t>(info.channels) * 4;
+        if (info.frames == out.frames && audioBytes < size) {
+            peaks.emplace(info.channels, static_cast<std::uint32_t>(info.sampleRate), size - audioBytes);
+        }
+    });
+
+    FileSource source(out.audio);
+    std::uintmax_t hashed = 0;
+    out.contentHash = hashStream(source, kHashBufferBytes, [&](std::span<const std::uint8_t> piece) {
+        stopIfCancelled();
+        hashed += piece.size();
+        if (peaks) {
+            withPeaks([&] { peaks->push(piece); });
+        }
+    });
+    if (hashed != size) {
+        throw io::IoError(out.audio, "the take could not be read to its end");
+    }
+    stopIfCancelled();
+    const std::string hex = hash::toHex(out.contentHash);
+    out.peaksFile = media::peaksPath(bundle, hex);
+    if (peaks) {
+        withPeaks([&] {
+            const bool existed = fs::exists(out.peaksFile);
+            media::writePeaks(bundle, hex, peaks->finish());
+            out.peaksCreated = !existed;
+        });
+    }
+    return out;
+}
+
+void discardPrepared(const PreparedTake& prepared) noexcept {
+    if (prepared.peaksCreated) {
+        std::error_code ec;
+        fs::remove(prepared.peaksFile, ec);
+    }
+}
+
 namespace {
 
-const command::Revision& commitPlaced(Session& session, const std::vector<std::string>& takeIds,
+const command::Revision& commitStaged(Session& session, const std::vector<PreparedTake>& takes,
                                       const TakePlacement& placement, std::string actor, std::string time) {
-    if (takeIds.empty()) {
+    if (takes.empty()) {
         throw SessionError("invalid_take", "a recording commits at least one take");
-    }
-    if (std::set<std::string>(takeIds.begin(), takeIds.end()).size() != takeIds.size()) {
-        throw SessionError("invalid_take", "a take is named twice");
     }
     const fs::path bundle = session.bundlePath();
     // Everything is checked before the first file moves.
-    std::vector<TakeManifest> manifests;
-    for (const std::string& takeId : takeIds) {
-        checkTakeId(takeId);
-        const fs::path manifestFile = takeManifestPath(bundle, takeId);
-        if (!fs::exists(manifestFile)) {
-            throw SessionError("take_not_found", "no pending take " + takeId);
+    std::set<std::string> ids;
+    for (const PreparedTake& take : takes) {
+        if (!ids.insert(take.manifest.takeId).second) {
+            throw SessionError("invalid_take", "a take is named twice");
         }
-        TakeManifest m = readTakeManifest(manifestFile);
-        if (!m.startPosition || !fs::exists(takeAudioPath(bundle, takeId))) {
-            throw SessionError("take_has_no_audio", "take " + takeId + " has no recorded audio");
-        }
-        manifests.push_back(std::move(m));
+        committableManifest(bundle, take.manifest.takeId);
     }
 
     if (placement.trackId && placement.newTrack) {
@@ -222,15 +372,10 @@ const command::Revision& commitPlaced(Session& session, const std::vector<std::s
         }
     };
     try {
-        for (const TakeManifest& m : manifests) {
-            Staged one{m.takeId, takeManifestPath(bundle, m.takeId), takeAudioPath(bundle, m.takeId), {}, false};
-            // Idempotent for a finished file; recovers a file whose writer died.
-            const media::RepairResult repaired = media::repairWav(one.audio);
-            if (repaired.frames == 0) {
-                throw SessionError("take_has_no_audio", "take " + m.takeId + " has no complete frames");
-            }
-            const hash::Digest contentHash = hash::sha256(io::readFile(one.audio));
-            one.target = mediaPath(bundle, contentHash);
+        for (const PreparedTake& take : takes) {
+            const TakeManifest& m = take.manifest;
+            Staged one{m.takeId, takeManifestPath(bundle, m.takeId), take.audio, {}, false};
+            one.target = mediaPath(bundle, take.contentHash);
             one.moved = !fs::exists(one.target);
             if (one.moved) {
                 fs::rename(one.audio, one.target);  // durable before the journal record (commit order)
@@ -249,11 +394,11 @@ const command::Revision& commitPlaced(Session& session, const std::vector<std::s
             commands.push_back(command::Command::fromJson(Value(Object{
                 {"op", Value(std::string("media.add"))},
                 {"mediaId", Value(mediaIdOf(m.takeId))},
-                {"contentHash", Value(hash::formatHash(contentHash))},
+                {"contentHash", Value(hash::formatHash(take.contentHash))},
                 {"format", Value(std::string("wav"))},
                 {"channels", Value(static_cast<double>(m.channels))},
                 {"sampleRate", Value(static_cast<double>(m.sampleRate))},
-                {"frames", Value(std::to_string(repaired.frames))},
+                {"frames", Value(std::to_string(take.frames))},
             })));
             commands.push_back(command::Command::fromJson(Value(Object{
                 {"op", Value(std::string("clip.place"))},
@@ -263,7 +408,7 @@ const command::Revision& commitPlaced(Session& session, const std::vector<std::s
                 {"position", Value(Object{{"domain", Value(std::string("audio"))},
                                           {"value", Value(std::to_string(*m.startPosition - m.recordOffset))}})},
                 {"sourceStart", Value(std::string("0"))},
-                {"length", Value(std::to_string(repaired.frames))},
+                {"length", Value(std::to_string(take.frames))},
             })));
         }
         io::flushDirectory(bundle / "media");
@@ -285,9 +430,37 @@ const command::Revision& commitPlaced(Session& session, const std::vector<std::s
 
 }  // namespace
 
+const command::Revision& commitPrepared(Session& session, const std::vector<PreparedTake>& takes,
+                                        const TakePlacement& placement, std::string actor, std::string time) {
+    try {
+        return commitStaged(session, takes, placement, std::move(actor), std::move(time));
+    } catch (...) {
+        for (const PreparedTake& take : takes) {
+            discardPrepared(take);
+        }
+        throw;
+    }
+}
+
+std::vector<PreparedTake> prepareTakes(const fs::path& bundle, const std::vector<std::string>& takeIds,
+                                       const std::atomic<bool>* cancel) {
+    std::vector<PreparedTake> prepared;
+    try {
+        for (const std::string& takeId : takeIds) {
+            prepared.push_back(prepareTake(bundle, takeId, cancel));
+        }
+    } catch (...) {
+        for (const PreparedTake& take : prepared) {
+            discardPrepared(take);
+        }
+        throw;
+    }
+    return prepared;
+}
+
 const command::Revision& commitTakes(Session& session, const std::vector<std::string>& takeIds, std::string actor,
                                      std::string time) {
-    return commitPlaced(session, takeIds, {}, std::move(actor), std::move(time));
+    return commitPrepared(session, prepareTakes(session.bundlePath(), takeIds), {}, std::move(actor), std::move(time));
 }
 
 const command::Revision& commitTake(Session& session, const std::string& takeId, std::string actor,
@@ -295,12 +468,13 @@ const command::Revision& commitTake(Session& session, const std::string& takeId,
     checkTakeId(takeId);
     if (!fs::exists(takeManifestPath(session.bundlePath(), takeId))) {
         // Committed already: the same answer, nothing committed again.
-        if (const command::Revision* revision = committedBy(session, takeId)) {
+        if (const command::Revision* revision = revisionOfTake(session, takeId)) {
             return *revision;
         }
         throw SessionError("take_not_found", "no pending take " + takeId);
     }
-    return commitPlaced(session, {takeId}, placement, std::move(actor), std::move(time));
+    return commitPrepared(session, {prepareTake(session.bundlePath(), takeId)}, placement, std::move(actor),
+                          std::move(time));
 }
 
 void discardTake(const Session& session, const std::string& takeId) {

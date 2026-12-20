@@ -152,7 +152,29 @@ std::vector<FinishedImport> JobRunner::takeFinishedImports() {
     return std::exchange(finishedImports_, {});
 }
 
-void JobRunner::completeImport(const std::string& jobId, json::Value result) {
+std::string JobRunner::startRecover(RecoverRequest request) {
+    std::string id;
+    {
+        std::lock_guard lock(mutex_);
+        id = "job_" + std::to_string(next_++);
+        Job job;
+        job.id = id;
+        job.kind = "record.recover_take";
+        job.recover = std::move(request);
+        job.cancel = std::make_shared<std::atomic<bool>>(false);
+        jobs_.emplace(id, std::move(job));
+        queue_.push_back(id);
+    }
+    changed_.notify_all();
+    return id;
+}
+
+std::vector<FinishedRecover> JobRunner::takeFinishedRecovers() {
+    std::lock_guard lock(mutex_);
+    return std::exchange(finishedRecovers_, {});
+}
+
+void JobRunner::complete(const std::string& jobId, json::Value result) {
     {
         std::lock_guard lock(mutex_);
         auto it = jobs_.find(jobId);
@@ -165,53 +187,68 @@ void JobRunner::completeImport(const std::string& jobId, json::Value result) {
     changed_.notify_all();
 }
 
-void JobRunner::failImport(const std::string& jobId, std::string code, std::string message) {
+void JobRunner::fail(const std::string& jobId, std::string code, std::string message) {
     {
         std::lock_guard lock(mutex_);
         auto it = jobs_.find(jobId);
         if (it == jobs_.end()) {
             return;
         }
-        fail(it->second, std::move(code), std::move(message));
+        setFailed(it->second, std::move(code), std::move(message));
     }
     changed_.notify_all();
 }
 
-void JobRunner::fail(Job& job, std::string code, std::string message) {
+void JobRunner::setFailed(Job& job, std::string code, std::string message) {
     job.state = JobState::failed;
     job.errorCode = std::move(code);
     job.errorMessage = std::move(message);
 }
 
-void JobRunner::cancelImports() {
-    std::vector<FinishedImport> prepared;
+void JobRunner::cancelUncommitted() {
+    std::vector<FinishedImport> imports;
+    std::vector<FinishedRecover> recovers;
     {
         std::lock_guard lock(mutex_);
         for (auto it = queue_.begin(); it != queue_.end();) {
             Job& job = jobs_.at(*it);
-            if (job.kind != "media.import") {
+            if (!job.import && !job.recover) {
                 ++it;
                 continue;
             }
             job.import.reset();
-            fail(job, "cancelled", "the import was cancelled before it started");
+            job.recover.reset();
+            setFailed(job, "cancelled", "the job was cancelled before it started");
             it = queue_.erase(it);
         }
         for (auto& [id, job] : jobs_) {
-            if (job.kind == "media.import" && job.state == JobState::running && job.progress) {
+            if (job.state != JobState::running) {
+                continue;
+            }
+            if (job.progress) {
                 job.progress->cancel = true;
                 if (job.liveSource != nullptr) {
                     job.liveSource->interrupt();
                 }
             }
+            if (job.cancel) {
+                *job.cancel = true;
+            }
         }
-        prepared = std::exchange(finishedImports_, {});
-        for (const FinishedImport& finished : prepared) {
-            fail(jobs_.at(finished.jobId), "cancelled", "the import was cancelled before its commit");
+        imports = std::exchange(finishedImports_, {});
+        recovers = std::exchange(finishedRecovers_, {});
+        for (const FinishedImport& finished : imports) {
+            setFailed(jobs_.at(finished.jobId), "cancelled", "the import was cancelled before its commit");
+        }
+        for (const FinishedRecover& finished : recovers) {
+            setFailed(jobs_.at(finished.jobId), "cancelled", "the recovery was cancelled before its commit");
         }
     }
-    for (const FinishedImport& finished : prepared) {
+    for (const FinishedImport& finished : imports) {
         session::discardImport(finished.prepared);
+    }
+    for (const FinishedRecover& finished : recovers) {
+        session::discardPrepared(finished.prepared);
     }
     changed_.notify_all();
 }
@@ -300,6 +337,12 @@ bool JobRunner::runOne(std::unique_lock<std::mutex>& lock) {
         runImport(lock, job, std::move(request));
         return true;
     }
+    if (job.recover) {
+        RecoverRequest request = std::move(*job.recover);
+        job.recover.reset();
+        runRecover(lock, job, std::move(request));
+        return true;
+    }
     std::optional<RenderRequest> renderRequest = std::move(job.request);
     std::optional<PeaksRequest> peaksRequest = std::move(job.peaks);
     job.request.reset();
@@ -382,22 +425,69 @@ void JobRunner::runImport(std::unique_lock<std::mutex>& lock, Job& job, ImportRe
     }
 
     lock.lock();
-    bool ready = false;
     if (!code.empty()) {
-        fail(job, std::move(code), std::move(message));
+        setFailed(job, std::move(code), std::move(message));
+        changed_.notify_all();
     } else if (progress->cancel) {
         // Cancelled after the last block: nothing of it may stay.
         session::discardImport(*prepared);
-        fail(job, "cancelled", "the import was cancelled");
+        setFailed(job, "cancelled", "the import was cancelled");
+        changed_.notify_all();
     } else {
         finishedImports_.push_back(FinishedImport{job.id, request.owner, std::move(*prepared)});
-        ready = true;
+        announceReady(lock);
     }
+}
+
+void JobRunner::announceReady(std::unique_lock<std::mutex>& lock) {
     changed_.notify_all();
-    if (ready && wake_) {
+    if (wake_) {
         lock.unlock();
         wake_();
         lock.lock();
+    }
+}
+
+// As runImport: called and returns with the lock held.
+void JobRunner::runRecover(std::unique_lock<std::mutex>& lock, Job& job, RecoverRequest request) {
+    const std::shared_ptr<std::atomic<bool>> cancel = job.cancel;
+    lock.unlock();
+
+    std::optional<session::PreparedTake> prepared;
+    std::string code;
+    std::string message;
+    try {
+        prepared = request.prepare ? request.prepare(request.bundle, request.takeId, cancel.get())
+                                   : session::prepareTake(request.bundle, request.takeId, cancel.get());
+    } catch (const session::SessionError& e) {
+        code = e.code();
+        message = e.what();
+    } catch (const media::MediaError& e) {
+        code = e.code();
+        message = e.what();
+    } catch (const io::IoError& e) {
+        code = "io_error";
+        message = e.what();
+    } catch (const std::exception& e) {
+        code = "internal_error";
+        message = e.what();
+    } catch (...) {
+        code = "internal_error";
+        message = "the recovery threw a non-standard exception";
+    }
+
+    lock.lock();
+    if (!code.empty()) {
+        setFailed(job, std::move(code), std::move(message));
+        changed_.notify_all();
+    } else if (*cancel) {
+        session::discardPrepared(*prepared);
+        setFailed(job, "cancelled", "the recovery was cancelled");
+        changed_.notify_all();
+    } else {
+        finishedRecovers_.push_back(
+            FinishedRecover{job.id, request.owner, std::move(request.trackId), std::move(*prepared)});
+        announceReady(lock);
     }
 }
 
