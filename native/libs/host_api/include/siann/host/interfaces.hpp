@@ -6,7 +6,8 @@
 // engine executables. The M1 draft, refined by the M0 plugin-hosting spike; M2
 // and M4 extend it. The one body is setBlocksComing's.
 //
-// kMaxBlockOutputEvents is the per-block output limit midiOutputOverflows counts against.
+// kMaxBlockOutputEvents is the per-block output limit midiOutputOverflows counts against,
+// and the most MIDI events a block hands an instance.
 //
 // Thread contract, as the spec states it: process() runs on the audio thread
 // only and must not allocate, lock, log, throw or do I/O, with one exception the
@@ -213,9 +214,14 @@ public:
     virtual int tailFrames() const = 0;
     // The audio thread, or the offline render thread during bounce and export;
     // never both at once (the graph moves between the drivers, spec "Realtime
-    // data flow"). CLAP delivers `events` at their offsets. JUCE's formats apply the
-    // `parameterValue` events before processBlock, the last per parameter winning and
-    // offsets ignored (spec "Precision contract", M6a amendments 3), and drop the rest.
+    // data flow"). `events` is in non-decreasing sampleOffset. CLAP delivers
+    // `parameterValue` events at their offsets; JUCE's formats apply them before
+    // processBlock, the last per parameter winning and offsets ignored (spec "Precision
+    // contract", M6a amendments 3). Every format delivers `midi` events at their
+    // offsets to an instance that reports midiInput (a CLAP whose note port takes only
+    // the CLAP dialect gets the notes among them) and to no other. A block the
+    // instance is held out of loses its events, but not its note-offs: those go at
+    // offset 0 of the next block it processes.
     virtual void process(const AudioBufferView& input, const AudioBufferView& output, EventList events) noexcept = 0;
     // Main thread, from the driver that calls process(): true when its callback
     // source starts, false once it has stopped. A format that waits for a block to
@@ -225,8 +231,8 @@ public:
     virtual void setBlocksComing(bool /*coming*/) {}
     // Any thread. Blocks whose MIDI or note output exceeded what the instance takes
     // in one block (2048 events, Steinberg's limit, for every format); the events
-    // past it are lost. Counted once per block. Until MIDI tracks exist (M6b) the
-    // graph drops the rest of the output too.
+    // past it are lost. Counted once per block. The graph drops the rest of the
+    // output too.
     virtual std::uint64_t midiOutputOverflows() const noexcept = 0;
     // Any thread. The sysex events in the plugin's output since the instance was
     // created, one by one: what the plugin emitted, whether or not the block's list

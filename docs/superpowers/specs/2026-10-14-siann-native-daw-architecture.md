@@ -886,8 +886,22 @@ records who that is:
     frees a `HeapBlock` of the event's size (`juce_MidiMessage.cpp:694`) and, for a
     message over 8 bytes, mallocs again in `MidiMessage::allocateSpace` (`:349`),
     freed once `addEvent` has copied the bytes. Notes and controllers fit the
-    8-byte inline store and allocate nothing. SIANN hands the plugin an empty MIDI
-    input, so the input side never adds.
+    8-byte inline store and allocate nothing.
+  - VST3, per MIDI event SIANN hands an instrument (m6b-midi-graph; ADR-0018,
+    Amendment 4): `MidiEventList::toEventList` takes at most 2048 events of the
+    `juce::MidiBuffer`. A note, a polyphonic pressure or a program change is
+    `events.add`: one uncontended lock each, and the array grows on the audio
+    thread until it holds the largest block the instance has seen, at most 2048
+    events; `clearQuick` keeps the storage, so a size costs once. SIANN's input
+    causes that growth and SIANN cannot size the array beforehand (it is private to
+    the wrapper, with no call that reserves it). A controller, a pitch bend and a
+    channel pressure go to the parameter the plugin maps them to
+    (`processMidiMessage`): the mapping is an array read, one without a parameter is
+    dropped, and one with a parameter takes a node from a storage of 8192 made in
+    `prepareToPlay` (it allocates only past 8192 points in one block, all queues
+    together), sets two atomics and runs `setValueWithoutUpdatingProcessor` with
+    that parameter's `listenerLock`, as the output side below. `getMessage` keeps
+    the three bytes inline.
   - VST3, per output parameter change: `outputParameterChanges->forEach` calls
     `VST3Parameter::setValueWithoutUpdatingProcessor`, which for a changed value
     runs `AudioProcessorParameter::sendValueChangedMessageToListeners` with that
@@ -932,6 +946,12 @@ records who that is:
     `juce_MidiMessage.cpp:349`). The byte-stream extractor in front of it holds
     fixed-size state. `AudioUnitRender` itself runs under no JUCE lock; the AU
     wrapper's `lock` guards parameter calls on the main thread, not the render.
+  - AU, per MIDI event SIANN hands an instrument (m6b-midi-graph): one
+    `MusicDeviceMIDIEvent` before the render
+    (`juce_AudioUnitPluginFormatImpl.h:1442` to `:1461`), no JUCE lock and no
+    allocation. An AU that also outputs MIDI swaps SIANN's `MidiBuffer` with JUCE's
+    under `midiInLock`, so the adapter puts a second preallocated buffer into that
+    exchange and neither of the two grows below 2048 events.
   - Before `processBlock`, the calls SIANN's adapter makes for automation lanes
     (m6a-precision, "Precision contract" amendment 3), each taking no lock:
     VST3, the hosted parameter's `setValue` (`CachedParamValues::set` and
@@ -1076,8 +1096,13 @@ PDC determines graph structure, so it is part of compilation, not a post-pass.
   inputs, master). For each summing node, the compiler computes the accumulated
   latency of each incoming edge and inserts `compensationDelay = max - edge` on that
   edge. Pre-fader and post-fader sends are separate edges with their own latency.
-- MIDI to instruments is scheduled earlier by the downstream compensation of the
-  instrument's path, so instrument tracks line up with audio tracks.
+- An instrument track is compensated like an audio track: its `MidiSourceNode` is a
+  source (arrival latency 0) that emits the events of `[blockStart, blockStart +
+  frames)`, the instrument's latency is its `PluginNode`'s reported latency, and the
+  strip's edges get their compensation delay at the summing inputs. There is no
+  lookahead reading of MIDI. (Corrected with m6b-midi-graph: the former text had MIDI
+  scheduled earlier by the downstream compensation, which would have compensated the
+  path twice.)
 - Input monitoring uses a low-latency path that bypasses compensation delays (the
   monitoring path below says which edges).
 - Recording offset: realtime playback is not latency-shifted, so what the performer
@@ -1165,6 +1190,12 @@ PDC determines graph structure, so it is part of compilation, not a post-pass.
   stopped, its plugin inserts run on stopped blocks too, so a plugin parameter set
   while stopped (and a hostile plugin's crash parameter) lands at the next
   processed block, and `xruns` and `maxCallbackMicros` cover that work.
+  In the first callback that finds the transport stopped after a rolling block, a
+  live graph that holds a MIDI source is processed for one more block with
+  `rolling` false and its output discarded; in it each MIDI source sends the
+  note-offs of its sounding notes at offset 0 (m6b-midi-graph). That block pushes no
+  meters and moves no playhead. A graph that also monitors is processed while stopped
+  anyway, and its first stopped block does the same.
 - Latency change at runtime (VST3 `restartComponent(kLatencyChanged)`, CLAP
   `latency.changed`, AU property notifications) arrives on any thread, is forwarded
   to the command thread through `pluginEventRt` or `pluginEventAny`, and triggers a recompile with
@@ -2169,8 +2200,10 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
   the graph converts (m6b-midi-graph). Corrected with m6b-midi-model: UMP (MIDI 2.0)
   values do not fit the stored event (7-bit data), so they would need a second event
   form beside it, which is an addition to the command schemas and the document format.
-- Graph nodes carry both audio and MIDI buffers. Node types: `MidiSourceNode` (clip
-  playback), `MidiInputNode` (device input), `MidiFxNode`, `InstrumentNode`.
+- MIDI reaches a plugin in its block's event list (m6b-midi-graph); edges carry audio
+  only. Node types: `MidiSourceNode` (clip playback), `MidiInputNode` (device input),
+  `MidiFxNode`. An instrument is a `PluginNode` with an event source, not a node type
+  of its own (corrected with m6b-midi-graph).
 - `MidiDevice` interface in the host layer (CoreMIDI, WinMM/Windows MIDI Services,
   ALSA sequencer). Device input reaches the audio thread through a lock-free queue
   with timestamps converted to sample offsets.
@@ -2181,14 +2214,60 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
   receives the track's MIDI and gives it its audio; `MidiClip`; `Track.midiInput
   {port, channel}`, an index into the engine's open MIDI inputs); playback
   (`m6b-midi-graph`: MIDI events in a block's event list, `MidiSourceNode`, the
-  instrument scheduled earlier by its path's compensation, note-offs at every stop,
-  locate, wrap and graph swap); input (`m6b-midi-input`: a scripted fake device and
+  instrument track compensated at the summing inputs like an audio track, note-offs at
+  every stop, locate, wrap and graph swap); input (`m6b-midi-input`: a scripted fake device and
   the desktop host's, one `midiInbox` per open device, thru by the monitoring modes,
   all-notes-off after a drop); and recording (`m6b-midi-record`: MIDI takes written
   through to disk, committed as `MidiClip`s in the recording's one revision, one per
   pass in a loop recording). The track kind `midi`, `MidiFxNode`, MIDI output to
   devices and MPE are not in M6b. No MIDI UI is in M6b: the mockup draws none, and
   that is a question for the maintainer.
+- MIDI playback (m6b-midi-graph, decided with the feature under the same delegation):
+  - A block's event list carries a second kind, `BlockEventKind::midi`, beside
+    `parameterValue`: `data0` is `status | data1 << 8 | data2 << 16`. Events are in
+    non-decreasing `sampleOffset`; at one offset parameter values come before MIDI.
+  - Flattening (`flattenMidi`, `siann-engine`, one function for the offline and the
+    live graph): an event of an unmuted clip is at `toAudio(position + tick)`, the
+    tempo map's own rounding, never at a sum of rounded parts. A key the clip still
+    holds at its end gets a note-off at the sample of `position + length`. Clips go in
+    the order of (start sample, id) and the list is sorted stably by sample, so stored
+    order is kept within a clip and, where one clip ends on the sample the next
+    starts, the first one's note-offs come first. A muted or removed clip is absent.
+    Clips of one track share its keys: overlapping clips are merged event by event, as
+    if one player played both.
+  - What is played: `MidiSourceNode` emits the events of
+    `[blockStart, blockStart + frames)`. A start inside a note does not sound it, and
+    no controller before the start position is chased.
+  - The keys that sound (`HeldNotes`, one bit per channel and key) live in the plugin
+    instance's entry of the instance table, beside its pending parameters and timer,
+    not in the node, so they outlive a graph: a note-off ends a key however many
+    note-ons it had, and a note-on of velocity 0 is a note-off. The node sends the
+    note-offs of every sounding key at offset 0, before any other event, in the first
+    block it processes in a graph, in the first block after a locate or a cycle wrap
+    and whenever a block does not start where the last one ended, and in the block
+    processed after a stop ("Latency model", A stopped engine). So after a graph swap
+    the new graph's node ends what the old one started, and a note is not started
+    again in its middle; a recompile for a latency, whose nodes are shared with the old
+    graph, does the same (the graph tells its MIDI sources when it processes its first
+    block). A plugin that stops being its track's instrument while it holds keys gets
+    their note-offs from its own `PluginNode` at its next processed block.
+  - The strip of an instrument track is `MidiSourceNode` (silent audio), the plugin of
+    the first slot in document order with the source's events, the other slots, then
+    the fader like any track. The events are handed over only when that slot is not
+    bypassed and its instance reports `midiInput`. A track with no slot, or whose
+    first slot is bypassed, missing or takes no MIDI, is silent: no error and no count.
+    An instrument track has no disk stream and, until `m6b-midi-input`, no monitoring.
+  - A block holds at most `kMaxBlockOutputEvents` (2048) MIDI events. When it would
+    hold more, the rest are dropped and counted (`engine.status` `midiEventsDropped`,
+    since the device started). Note-offs are kept before other events: a note-on is
+    taken only while there is room left for the note-off of every key that ends inside
+    the block, so a drop never leaves a note sounding. Which events a too full block
+    loses depends on the block size, so only such a session can render differently
+    offline and live.
+  - The default render length counts MIDI clips as it counts audio clips, muted ones
+    included.
+  - What a plugin outputs as MIDI is counted and dropped, as before
+    (`midiOutputOverflows`, `midiOutputSysex`); it reaches no other node.
 
 ## Channels and I/O
 
@@ -2830,10 +2909,8 @@ Rules:
     values, a status or data value that does not fit a byte) is `invalid_field` when
     the entity is read. A rollback that would put back a clip whose track was removed
     or added again with the other kind is `rollback_conflict` naming the track.
-  - Until m6b-midi-graph a MIDI clip makes no sound: an instrument track compiles as a
-    track without audio clips and is silent, offline and in realtime, and the default
-    render length counts audio clips only. An edit of one takes the ordinary
-    recompile, like an audio clip's.
+  - A MIDI clip plays the instrument in its track's first slot since m6b-midi-graph
+    ("MIDI"). An edit of one takes the ordinary recompile, like an audio clip's.
   - The document format is `siann.session_document.v6`: v6 may hold `midiClips`, a
     track of kind `instrument` and `Track.midiInput`. v1 to v5 are read through
     migrations that add nothing (every entity and document hash is kept) and are
@@ -3381,7 +3458,7 @@ GraphCompiler
    - state migration by entity ID
    - flattened clip lists, automation segments, tempo lookup
 
-PreparedGraph   nodes (TrackNode, ClipPlayerNode, MidiSourceNode, InstrumentNode,
+PreparedGraph   nodes (TrackNode, ClipPlayerNode, MidiSourceNode,
                 PluginNode, BusNode, SendNode, SidechainNode, InputNode,
                 DiskWriterTap, MeterNode, FakeLatency in test builds), schedule,
                 epoch
@@ -3431,6 +3508,15 @@ overlapping clips are summed does not depend on it. During playback a revision
 that changes nothing but lanes compiles no graph and sets no parameter
 (`onlyFaderChanges` treats it like a notes edit): no duck, and the output is
 bit-identical to the offline render before and after it.
+
+MIDI playback (m6b-midi-graph, "MIDI"): `flattenMidi(document, track)` gives a
+track's events as `{sample, status, data1, data2}`, and the compilers
+(`compileDocument` and `compileWith`) build `MidiSourceNode` with it as the first node
+of an instrument track's strip. The track's first slot is an ordinary `PluginNode`
+given that source's event list: the two are joined by an audio edge, so the source
+has run when the plugin reads its block. `PluginNode` merges the list with its
+pending parameters and lanes into a preallocated one. `PreparedGraph::holdsMidi()`
+tells the graph driver that a stop needs one more block.
 
 ### siann-dsp (pure C++)
 
@@ -3515,7 +3601,17 @@ Shared by both targets:
 `PluginHost` contract:
 
 - The core passes SIANN-owned buffer views (`float* const* channels, int frames`)
-  and SIANN event lists; adapters wrap them without copying.
+  and SIANN event lists; adapters wrap the audio without copying.
+- Every host delivers a block's MIDI events at their offsets to an instance that
+  reports `midiInput` (m6b-midi-graph), and to no other. JUCE formats get them in the
+  `juce::MidiBuffer` of `processBlock`. CLAP gets `CLAP_EVENT_MIDI` on note port 0 when
+  that port takes the MIDI dialect (or MIDI MPE), else note on and off events of the
+  CLAP dialect, the other messages being dropped; a plugin whose port 0 takes neither
+  reports no `midiInput`. An event outside the block is delivered at its nearest
+  sample. While an instance is held out of processing (a `setState`, a CLAP restart)
+  its events are lost with the block, except the note-offs: the host remembers their
+  keys and sends them at offset 0 of the next block the plugin processes, so a note
+  that ended meanwhile does not hang.
 - Each method states its thread: `process` on the audio thread or the offline render
   thread, never both at once; `instantiate`,
   `setState`, `openEditor` on the main thread; `getState` on the main thread with
@@ -4105,7 +4201,8 @@ Protocol v0, transport and engine status (decided with m4-engine-device):
     `Transport::playing` and `position`: a locate reports its target at once, and the playhead
     reaches it when the butler is ready ("Locate"). `engine.status {}` returns
     `{device, deviceError?, playing, cycle, click, xruns, maxCallbackMicros,
-    unmeasuredCallbacks, underruns, srcUnderruns}` (`cycle` and `click` as in item 26). `device` is null or `{id, sampleRate, bufferFrames,
+    unmeasuredCallbacks, underruns, srcUnderruns}` (`cycle` and `click` as in item 26;
+    item 41 adds `midiEventsDropped`). `device` is null or `{id, sampleRate, bufferFrames,
     inputLatencyFrames, outputLatencyFrames}` as the device reported them, `id` being
     `fake`, `<type>/<name>`, or `default` for the default device. `deviceError
     {code, message}` is there when `device` is null and says why ("Process model").
@@ -4902,6 +4999,14 @@ maintainer; m6b-midi-model; the wire details are in
     holds some; `session.fetch`, `changedIds` and `plan.preview` name a clip
     `midi_clip:<id>`. A track shows `kind` always and `midiInput` while it has one.
 
+Protocol v0, MIDI playback (m6b-midi-graph, under the same delegation):
+
+41. MIDI clips play without a method of their own. `engine.capabilities` adds
+    `features.midiPlayback: true` (MCP: `describe_capabilities`), so a client can tell
+    an engine whose instrument tracks sound from one that only stores them.
+    `engine.status` adds `midiEventsDropped`, a decimal string since the device
+    started: the MIDI events of clips a block had no room for ("MIDI").
+
 ## Plugin editor windows
 
 1. Every plugin gets a generic parameter UI in the web frontend; agents use the same
@@ -5619,9 +5724,9 @@ M0 interim (plugin hosting, m0-plugin-hosting): `JucePluginHost` in
 `siann-host-desktop` implements `PluginHost` for VST3, and AU on macOS (ADR-0018, Amendment 2); LV2 stays
 off until a milestone needs it. What the audio thread may call stays on
 `PluginInstance`: `process` and the any-thread reads of capabilities, latency and
-tail. In M0 `process` discards its `EventList`: the plugin gets an empty MIDI
-input, and MIDI it produces is dropped with the block (the M4 plugin node decides
-how MIDI output is carried). The tail and the latency are values kept by the
+tail. In M0 `process` discarded its `EventList`: the plugin got an empty MIDI
+input (until m6b-midi-graph), and MIDI it produces is dropped with the block (the M4
+plugin node decides how MIDI output is carried). The tail and the latency are values kept by the
 instance: the formats allow the call behind the tail on the UI thread only (VST3
 `getTailSamples`), and JUCE's latency is a plain int written on the message
 thread, so the main thread reads both at load, after `setState` and when the

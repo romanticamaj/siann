@@ -679,6 +679,7 @@ Value engineStatusJson(const EngineStatus& status) {
                {"unmeasuredCallbacks", decimal(status.unmeasuredCallbacks)},
                {"underruns", decimal(status.underruns)},
                {"srcUnderruns", decimal(status.srcUnderruns)},
+               {"midiEventsDropped", decimal(status.midiEventsDropped)},
                {"monitorRoundTripFrames", status.monitorRoundTripFrames
                                               ? Value(static_cast<double>(*status.monitorRoundTripFrames))
                                               : Value(nullptr)},
@@ -2162,6 +2163,8 @@ struct ProtocolServer::Impl {
                                       {"clipLanes", Value(true)},
                                       // Protocol v0 item 40 (m6b-midi-model).
                                       {"midiClips", Value(true)},
+                                      // Protocol v0 item 41 (m6b-midi-graph).
+                                      {"midiPlayback", Value(true)},
                                       {"markers", Value(true)},
                                       {"automationLanes", Value(true)},  // m6a-lanes
                                       // m6a-write-passes: automation.arm, automation.arm_state.

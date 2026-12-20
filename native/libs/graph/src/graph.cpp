@@ -5,6 +5,7 @@
 #include <queue>
 #include <utility>
 
+#include "siann/graph/midi_source.hpp"
 #include "siann/graph/nodes.hpp"
 
 #include "siann/rt/spsc_queue.hpp"
@@ -89,6 +90,8 @@ struct PreparedGraph::Impl {
     std::int64_t compensationLimit = 0;
     AudioBufferView outputView;
     std::vector<NodeId> meters;  // MeterNodes in schedule order
+    std::vector<MidiSourceNode*> midiSources;  // m6b-midi-graph
+    bool processed = false;  // a block ran: the MIDI sources released what an earlier graph left sounding
     bool monitoring = false;     // a node is a MonitorInputNode
     // Set by recompile() only.
     const PreparedGraph* recompiledFrom = nullptr;
@@ -149,6 +152,12 @@ struct PreparedGraph::Impl {
     // the edges leaving a source.
     void listMeters() {
         meters.clear();
+        midiSources.clear();
+        for (auto& state : nodes) {
+            if (auto* source = dynamic_cast<MidiSourceNode*>(state.node.get())) {
+                midiSources.push_back(source);
+            }
+        }
         monitoring = false;
         for (const std::size_t n : order) {
             auto& state = nodes[n];
@@ -339,6 +348,12 @@ void PreparedGraph::process(const ProcessContext& context, const EdgeRamp& ramp)
     if (block.input != nullptr && (block.input->channels == nullptr || block.input->frames < frames)) {
         block.input = nullptr;  // too short for this block: no input
     }
+    if (!impl_->processed) {
+        impl_->processed = true;
+        for (MidiSourceNode* source : impl_->midiSources) {
+            source->restart();
+        }
+    }
     const bool ramping = ramp.fadeFrames > 0 && ramp.edges.size() == impl_->edges.size();
 
     for (const std::size_t n : impl_->order) {
@@ -433,6 +448,18 @@ std::int64_t PreparedGraph::totalLatency() const noexcept {
 
 bool PreparedGraph::monitors() const noexcept {
     return impl_->monitoring;
+}
+
+bool PreparedGraph::holdsMidi() const noexcept {
+    return !impl_->midiSources.empty();
+}
+
+std::uint64_t PreparedGraph::takeDroppedMidi() noexcept {
+    std::uint64_t dropped = 0;
+    for (MidiSourceNode* source : impl_->midiSources) {
+        dropped += source->takeDropped();
+    }
+    return dropped;
 }
 
 std::span<const std::uint8_t> PreparedGraph::startEdges() const noexcept {

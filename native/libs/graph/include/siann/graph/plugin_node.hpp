@@ -6,9 +6,9 @@
 // PluginNode wraps a PluginInstance it does not own: the instance table of
 // siann-playback (or a render's own instance set) owns it and outlives every
 // graph that holds the node. process() calls PluginInstance::process once per
-// block, with SIANN's buffer views and an empty event list (no MIDI tracks
-// before M6b; a plugin's output events are counted by its host adapter and
-// dropped). The node is processed by one driver at a time: the graph driver's
+// block, with SIANN's buffer views and the block's events: parameter values and,
+// for the plugin of an instrument track's first slot, MIDI (below). A plugin's
+// output events are counted by its host adapter and dropped. The node is processed by one driver at a time: the graph driver's
 // callback, or the offline render thread for the render's own instances.
 //
 // Timing: a timed node (the realtime path) measures each process() call with
@@ -35,6 +35,14 @@
 // in, so values not yet delivered survive a recompile that builds a new node around
 // the instance (the instance table keeps one per instance, like the timer).
 //
+// MIDI (m6b-midi-graph; spec, "MIDI", MIDI playback): setMidiSource() gives the node
+// the MidiSourceNode before it, whose events go to the instance in the same block,
+// after the parameter values of the same offset. The keys that sound are kept in a
+// host::HeldNotes, the node's own or, as the timer, one passed in that outlives it.
+// A node that has sounding keys and no source (its plugin was an instrument in an
+// earlier graph and is none now) sends their note-offs at offset 0 of its next
+// processed block.
+//
 // Nothing here takes a lock or allocates after construction; a ctest check
 // (SiannNoLocks.cmake) keeps lock names out of this file's source.
 
@@ -46,6 +54,8 @@
 
 #include "siann/graph/automation.hpp"
 #include "siann/graph/graph.hpp"
+#include "siann/graph/midi_source.hpp"
+#include "siann/host/held_notes.hpp"
 #include "siann/host/interfaces.hpp"
 #include "siann/rt/callback_timer.hpp"
 
@@ -99,7 +109,7 @@ class PluginNode final : public Node {
 public:
     PluginNode(host::PluginInstance& instance, int channels, std::int64_t sampleRate, bool timed,
                NowNanos now = &steadyNowNanos, rt::CallbackTimer* sharedTimer = nullptr,
-               PendingParameters* sharedParameters = nullptr);
+               PendingParameters* sharedParameters = nullptr, host::HeldNotes* sharedHeldNotes = nullptr);
 
     std::vector<int> inputPorts() const override { return {channels_}; }
     int outputChannels() const override { return channels_; }
@@ -129,6 +139,12 @@ public:
     // allocated here.
     void setLanes(std::vector<ParameterLane> lanes);
 
+    // Control thread, before the node is processed: the source whose events the
+    // instance gets, in the same graph and with an edge into this node (not owned).
+    // It follows this node's keys from here on. Ignored, with false returned, for an
+    // instance that takes no MIDI.
+    bool setMidiSource(MidiSourceNode& source);
+
     // Any thread; takes effect at the next block.
     void setBypass(bool bypass) noexcept { bypass_.store(bypass, std::memory_order_release); }
     bool bypassed() const noexcept { return bypass_.load(std::memory_order_acquire); }
@@ -141,6 +157,9 @@ private:
     // The block's events with the lanes': `laneEvents_`, filled and sorted here.
     host::EventList laneBlockEvents(const ProcessContext& context) noexcept;
     bool laned(std::uint32_t index) const noexcept;
+    // `parameters` and the block's MIDI in one list, by offset.
+    host::EventList withMidi(host::EventList parameters) noexcept;
+    void reserveEvents();
 
     host::PluginInstance* instance_;  // not owned
     std::vector<ParameterLane> lanes_;
@@ -154,6 +173,13 @@ private:
     rt::CallbackTimer* timer_;
     PendingParameters ownParameters_;
     PendingParameters* parameters_;
+    host::HeldNotes ownHeldNotes_;
+    host::HeldNotes* heldNotes_;
+    bool takesMidi_;
+    const MidiSourceNode* midiSource_ = nullptr;  // not owned: a node of the same graph
+    // For an instance that takes MIDI: the merged list, then room for the note-offs
+    // of a node without a source.
+    std::vector<host::BlockEvent> events_;
     std::atomic<bool> bypass_{false};
 };
 

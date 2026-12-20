@@ -14,6 +14,7 @@ if(SIANN_BUILD_TESTS)
     tests/plugin_graph_test.cpp
   )
   target_link_libraries(siann_engine_tests PRIVATE siann::engine Catch2::Catch2WithMain)
+  target_compile_definitions(siann_engine_tests PRIVATE SIANN_FIXTURES_DIR="${SIANN_FIXTURES_DIR}")
   target_include_directories(siann_engine_tests PRIVATE "${PROJECT_SOURCE_DIR}/libs/media/tests"
                              "${PROJECT_SOURCE_DIR}/libs/graph/tests")
   siann_apply_compile_options(siann_engine_tests)

@@ -982,6 +982,7 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 | m6b-midi-model (instrument tracks, `MidiClip`, `midi_clip.*`, `track.set_midi_input`, format v6) | Y (`[midi]` in `midi_clip_test`, `midi_commands_test`, `history_test`, `plan_hash_test`, `midi_session_test`, `midi_methods_test`, `mcp_adapter_test`, `offline_test`, `playback_test`; `commands_test` and `cli_test` catalogs) | - (a MIDI clip makes no sound until m6b-midi-graph) | Y (`read-model`, `capabilities`, `track-list-port`, `strip-port`, `timeline-layers` MIDI) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the commands go through `execute` and plans; 3: no MIDI UI and no part of the mockup; e2e `read-model.spec` opens the session; tour states changed: none) |
 | m6b-loop-takes (`loop`, `pass`, `features.loopRecording`) | Y (`[loop]` in `takes_test`, `capture_bank_test`, `monitoring_test`, `cycle_test`, `write_pass_test`, `engine_record_test`, `record_methods_test`, `engine_launch_test`; `mcp_adapter_test`) | Y (`capture_bank_test`, `monitoring_test`, `engine_record_test` with `siann_rt_alloc_guard`) | - (the app reads `loop` and `pass` from `m6b-ui-loop-record` on) | Y (`protocol-parity`) | 3 | - (no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
 | m6b-hour-run (`scripts/long-record-run.js`, `siann.long_record_report.v1`) | - (no native change) | - | - | Y (`long-record-verdict`, `long-record-run`, `runtime-client` kill, `ci-long-tests`), G (`long-record-engine`) | 3, and L on ubuntu and windows | - (the hour itself is the maintainer's, 3.2; no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
+| m6b-midi-graph (MIDI clips play an instrument, `features.midiPlayback`, `midiEventsDropped`) | Y (`[midi]` in graph `midi_source_test`, engine `plugin_graph_test` and `offline_test`, `clap_plugin_host_test`, playback `midi_playback_test`, realtime `midi_notes_test`, `midi_methods_test`, `transport_methods_test`, `mcp_adapter_test`, engine `engine_plugins_test`) | Y (graph, playback and realtime tests with `siann_rt_alloc_guard`) | Y (`juce_plugin_host_test`: VST3 on all three; `juce_plugin_host_mac_test`: AU) | Y (`midi-fixtures` against `scripts/generate-midi-fixtures.js`, `protocol-parity`; app unit `capabilities`) | 3; AU macOS only (3.1) | - (no new method, so no MCP tool (rule 2); JUCE's growth of the VST3 input list is read, not measured (ADR-0018, Amendment 4); no MIDI UI and no part of the mockup; tour states changed: none) |
 
 Per acceptance item (`m6b-writer-stall`): 1 `recording_test` "drain keeps
 appending and rewriting the header while a flush is held", "a failed flush ends
@@ -1167,11 +1168,40 @@ recording run and uploads its report", and the nightly run itself. 5 the runbook
 M6b one-hour run", and its row in 3.2 (manual, the maintainer); `ci-long-tests` "the
 runbook runs the two M2 device benches on the default device ...".
 
+Per acceptance item (`m6b-midi-graph`): 1 `midi_source_test` "MidiSourceNode gives
+every event at its offset, as the reference does" (blocks of 64, 256 and 1024 against
+`fixtures/midi/playback.json`), "The next graph ends what a muted or removed clip left
+sounding", "A block that does not continue the last one ends the sounding notes
+first"; `offline_test` "flattenMidi gives a track's events at the reference's
+samples"; `midi-fixtures` (the fixture is what its generator writes). 2
+`clap_plugin_host_test` "an instrument gets each note-on at its offset" (a port of the
+MIDI dialect and one of the CLAP dialect alone), `juce_plugin_host_test` "a VST3
+instrument gets each note-on at its offset", `juce_plugin_host_mac_test` "an AU
+instrument gets each note-on at its offset" (macOS only), and in each "a note-off
+during a restore reaches the instrument after it"; `plugin_graph_test` "An instrument
+track's first slot gets its MIDI clips, the others none", "An instrument track without
+an instrument is silent and counts no error". 3 `midi_playback_test` "an instrument
+track is compensated like an audio track". 4 `midi_playback_test` "the offline render
+equals the live graph bit for bit". 5 `midi_notes_test` "No note hangs after a stop, a
+locate, a cycle wrap or a graph swap", "A stopped graph with MIDI processes one more
+block, an audio graph none"; `midi_playback_test` "editing a sounding clip ends its
+note". 6 every block of `midi_source_test` and `midi_notes_test` and of the shared
+instrument check under `siann_rt_alloc_guard`, `siann_no_locks_on_plugin_path` (with
+`midi_source.cpp` and `held_notes.hpp`), `midi_source_test` "A block with too many
+events loses the rest, counted, and no note-off", `midi_notes_test` "The driver counts
+the MIDI events full blocks lost since the device started", and the MIDI output cases
+of `m4-clap-host` and `m4-juce-formats`, unchanged. 7 `midi_methods_test`
+"engine.capabilities lists the MIDI commands and features.midiClips and midiPlayback",
+`transport_methods_test` (the keys of `engine.status`), `mcp_adapter_test`
+"describe_capabilities carries features.midiPlayback", `engine_plugins_test` "an
+instrument plugin plays the MIDI clips of its track" (from `midi_clip.place` to the
+plugin, and `midiEventsDropped`), `protocol-parity`, app unit `capabilities`.
+
 ### The rest of M6b, M6c, M7 (not started), with the counts of M5b and M6a
 
 No code, so no tests. What matters now is whether each acceptance item says how
 it will be tested. Share of acceptance items that name a test (unit, e2e,
-ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features (`m6b-clip-lane`, 5/5, `m6b-rf64`, `m6b-overflow-continue`, `m6b-commit-off-thread`, `m6b-midi-model`, `m6b-loop-takes` and `m6b-hour-run` are in the table above) whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3. Weakest in M5b:
+ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features (`m6b-clip-lane`, 5/5, `m6b-rf64`, `m6b-overflow-continue`, `m6b-commit-off-thread`, `m6b-midi-model`, `m6b-loop-takes`, `m6b-hour-run` and `m6b-midi-graph` are in the table above) whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3. Weakest in M5b:
 none is at 0/4 any more (`m5b-engine-buses-sends`, `m5b-engine-punch-count-in` and `m5b-ui-edit-more`, 10/10 since its plan, and `m5b-engine-markers`, 4/4, moved to the table above).
 
 Added on 2026-11-15, with the maintainer's decision that no part of the mockup
@@ -1233,7 +1263,8 @@ onto session.create, media.import, plans, session.save and render.start.
 - **macOS only**: AU hosting (`juce_plugin_host_mac_test.mm`, pluginval on the
   `.component`; since m6a-precision also an AU's lane values through
   `AudioUnitSetParameter`, "a parameter event reaches an AU at its block's
-  first sample"), "the engine activates itself while an editor is open", AU sysex.
+  first sample", and since m6b-midi-graph an AU instrument, "an AU instrument gets each
+  note-on at its offset"), "the engine activates itself while an editor is open", AU sysex.
   `i18n.spec.ts`'s `navigator.languages` test is **skipped** on macOS.
 - **Windows and macOS only**: the system's notification that the device list
   changed (`engine.devices_changed`, m5c-engine-device-info). JUCE's ALSA backend

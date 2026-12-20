@@ -291,30 +291,39 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
     std::map<std::string, engine::TrackTaps> taps;
     for (const engine::FlatTrack& flat : flatTracks) {
         const model::Track& track = *flat.track;
-        detail::StreamKey key = streamKey(flat);
-        realtime::DiskStream* stream = reuse ? reuse(track.id, key) : nullptr;
-        if (stream == nullptr) {
-            std::vector<realtime::StreamClip> clips;
-            for (const engine::FlatClip& clip : flat.clips) {
-                if (clip.muted) {
-                    continue;  // m6a-engine-clip-mute: before the reader is opened
+        // An instrument track streams nothing: its first slot plays its MIDI clips
+        // (m6b-midi-graph), which the source holds in memory.
+        graph::MidiSourceNode* midi = nullptr;
+        graph::NodeId player = 0;
+        if (track.kind == model::TrackKind::instrument) {
+            auto source = std::make_unique<graph::MidiSourceNode>(track.channels);
+            midi = source.get();
+            player = builder.add(std::move(source), track.id + ".midi");
+        } else {
+            detail::StreamKey key = streamKey(flat);
+            realtime::DiskStream* stream = reuse ? reuse(track.id, key) : nullptr;
+            if (stream == nullptr) {
+                std::vector<realtime::StreamClip> clips;
+                for (const engine::FlatClip& clip : flat.clips) {
+                    if (clip.muted) {
+                        continue;  // m6a-engine-clip-mute: before the reader is opened
+                    }
+                    auto found = readers.find(clip.media->contentHash);
+                    if (found == readers.end()) {
+                        found = readers.emplace(clip.media->contentHash, openReader(*clip.media, bundle)).first;
+                    }
+                    clips.push_back(realtime::StreamClip{clip.timelineStart, clip.sourceStart, clip.length, clip.gain,
+                                                         found->second, clip.fade});
                 }
-                auto found = readers.find(clip.media->contentHash);
-                if (found == readers.end()) {
-                    found = readers.emplace(clip.media->contentHash, openReader(*clip.media, bundle)).first;
-                }
-                clips.push_back(realtime::StreamClip{clip.timelineStart, clip.sourceStart, clip.length, clip.gain,
-                                                     found->second, clip.fade});
+                compiled.streams.push_back(
+                    std::make_unique<realtime::DiskStream>(track.channels, std::move(clips), options.ringFrames));
+                stream = compiled.streams.back().get();
             }
-            compiled.streams.push_back(
-                std::make_unique<realtime::DiskStream>(track.channels, std::move(clips), options.ringFrames));
-            stream = compiled.streams.back().get();
+            if (tracks != nullptr) {
+                tracks->insert_or_assign(track.id, detail::TrackStream{stream, std::move(key)});
+            }
+            player = builder.add(std::make_unique<realtime::StreamingPlayerNode>(*stream), track.id + ".stream");
         }
-        if (tracks != nullptr) {
-            tracks->insert_or_assign(track.id, detail::TrackStream{stream, std::move(key)});
-        }
-        const graph::NodeId player =
-            builder.add(std::make_unique<realtime::StreamingPlayerNode>(*stream), track.id + ".stream");
         // The fader's kMute is the track's own mute, the value a mute gesture
         // writes; solo silence stays separate so no gesture can lift it.
         const graph::NodeId fader = builder.add(
@@ -324,9 +333,10 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
             track.id + ".fader");
         const graph::NodeId meter = builder.add(std::make_unique<graph::MeterNode>(2), track.id + ".meter");
         // m5b-engine-monitoring: the strip of a monitored track starts with its
-        // monitor input (the clips or the device input, decided per block).
+        // monitor input (the clips or the device input, decided per block). An
+        // instrument track has no audio input to monitor.
         std::optional<graph::NodeId> monitor;
-        if (track.monitor != model::MonitorMode::off) {
+        if (track.monitor != model::MonitorMode::off && midi == nullptr) {
             const graph::MonitorInputMode mode = track.monitor == model::MonitorMode::input
                                                      ? graph::MonitorInputMode::input
                                                      : graph::MonitorInputMode::automatic;
@@ -344,6 +354,9 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
             for (const model::PluginSlot* slot : document.slotsOnTrack(track.id)) {
                 if (auto node =
                         plugins->lanedPluginNode(*slot, track.channels, engine::slotLanes(automation, slot->id))) {
+                    if (midi != nullptr) {
+                        engine::playInstrument(document, track, *slot, *midi, *node);
+                    }
                     const graph::NodeId insert = builder.add(std::move(node), track.id + ".insert." + slot->id);
                     compiled.slots.emplace(pluginSlotKey(slot->id), insert);
                     builder.connect(previous, insert);
@@ -1035,6 +1048,9 @@ AuditionCost PlaybackEngine::estimateCost(const model::Document& document) const
     }
     const std::vector<engine::FlatTrack> flat = engine::flattenClips(document);
     for (const engine::FlatTrack& track : flat) {
+        if (track.track->kind == model::TrackKind::instrument) {
+            continue;  // no stream
+        }
         const auto live = liveTracks_.find(track.track->id);
         if (live != liveTracks_.end() && live->second.key == streamKey(track)) {
             continue;
@@ -1048,7 +1064,7 @@ AuditionCost PlaybackEngine::estimateCost(const model::Document& document) const
     cost.nodes = 3 + 3 * flat.size() + 3 * document.allBuses().size() + document.allSends().size() +
                  document.allPluginSlots().size();
     for (const engine::FlatTrack& track : flat) {
-        if (track.track->monitor != model::MonitorMode::off) {
+        if (track.track->monitor != model::MonitorMode::off && track.track->kind == model::TrackKind::audio) {
             ++cost.nodes;
         }
     }
