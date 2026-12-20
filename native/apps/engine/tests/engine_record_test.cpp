@@ -2227,7 +2227,7 @@ TEST_CASE("while the commit is held the host answers and edits commit; released,
     for (const protocol::RecordTakeState& take : takes) {
         CHECK(rig.fixture.doc().clip("clp_" + take.takeId) != nullptr);
     }
-    CHECK(rig.fixture.doc().track("trk_mono")->gainMilliDb == -6'000);
+    CHECK(rig.fixture.doc().track("trk_mono")->gain.milliDb == -6'000);
     CHECK(session::pendingTakes(rig.fixture.session.bundlePath()).empty());
 
     rig.fixture.session.undo("test", "t");
@@ -2235,7 +2235,7 @@ TEST_CASE("while the commit is held the host answers and edits commit; released,
         CHECK(rig.fixture.doc().clip("clp_" + take.takeId) == nullptr);
         CHECK(rig.fixture.doc().media("med_" + take.takeId) == nullptr);
     }
-    CHECK(rig.fixture.doc().track("trk_mono")->gainMilliDb == -6'000);
+    CHECK(rig.fixture.doc().track("trk_mono")->gain.milliDb == -6'000);
 }
 
 TEST_CASE("the head guard and the refusal of a new recording last until the commit",
