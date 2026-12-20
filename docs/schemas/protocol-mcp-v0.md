@@ -244,7 +244,10 @@ render, not from the live meter. The adapter lists the method in `kNotMcp`
 
 `record_arm` and `record` (m5b-engine-record, Protocol v0 item 28) wrap the
 recording methods of [Protocol engine v0](protocol-engine-v0.md) in the trusted
-scope: recording writes to the user's disk and commits a revision. No tool wraps
+scope: recording writes to the user's disk and commits a revision. They return the
+record state as the methods do, each take with its `kind` (`audio` or `midi`,
+m6b-midi-record); `record_arm` arms an instrument track on its MIDI input, and no
+tool is added for MIDI takes. No tool wraps
 `record.recover_take`: accepting or trashing a take a crash left is the user's
 decision about files on their disk, and the UI offers it from `pendingTakes`
 (below). The propose scope's tools are unchanged, but `stop` and
