@@ -945,6 +945,7 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 | Feature | N | R | D | B | Platforms | Gaps |
 |---|---|---|---|---|---|---|
 | m6b-writer-stall | Y (`recording_test` `[flush]`, `capture_bank_test` `[ring]`, `capture_ring_test`, `wav_writer_test` `[flush]`, `durable_file_test` `[replace]`, `cli_realtime_test` `[overflow]`, `cli_kill_test` `[overflow]`) | Y (`recording_test` `[flush]` with `siann_rt_alloc_guard`) | | | 3 | - (no new method, so no MCP tool (rule 2); that a real flush does not hold a real write up is not asserted, because the time depends on the disk; tour states changed: none). That the CLI's ready file is replaced without a flush has no test of its own: `[replace]` covers the function only |
+| m6b-overflow-continue | Y (`engine_record_test` `[overflow]`, `monitoring_test` "auto monitoring keeps passing the input across an overflow ...", `record_methods_test` "record.changed lists both takes ...", `engine_launch_test` "a kill while a continuation take records ...") | Y (`monitoring_test`, `engine_record_test` with `siann_rt_alloc_guard`) | | | 3 | - (no new method, so no MCP tool (rule 2); the app's toast for a continued recording is `m6b-ui-loop-record`'s; 3: no UI, tour states changed: none) |
 | m6b-clip-lane (`Clip.lane`, `clip.set_lane`) | Y (`[lane]` in `document_test`, `commands_test`, `history_test`, `plan_hash_test`, `offline_test`, `playback_test`, `live_recompile_test`, `session_test`, `plan_methods_test`, `mcp_adapter_test`; `cli_test` catalog) | Y (`live_recompile_test`: no recompile, no underrun) | Y (`read-model`, `capabilities`, `edit-commands`, `range-commands` lane) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the command goes through `execute` and plans; 3: no UI, tour states changed: none) |
 
 Per acceptance item (`m6b-writer-stall`): 1 `recording_test` "drain keeps
@@ -963,6 +964,27 @@ and commits a contiguous take", "record scales the default ring with
 counter ..." (`overflows` in the ready file), `cli_kill_test` "The kill tests'
 wait names an overflow that ended the recording" (and L, whose kill test uses
 the same wait). 6 the architecture spec, the follow-ups and this row.
+
+Per acceptance item (`m6b-overflow-continue`; `engine_record_test` unless another
+file is named): 1 "an overflow ends the take and the recording goes on in a new
+take", "after 8 continuation takes a track captures nothing more and the others
+record on", "when no track captures any more the recording ends", and
+`cli_realtime_test` `[overflow]` (unchanged: `siann-cli record` ends at the
+overflow). 2 the first of those (counter input, the gap, the second track). 3
+"ending a recording with a continuation take commits one revision that one undo
+removes", "a continuation take that captured nothing moves to trash". 4
+`record_methods_test` "record.changed lists both takes of a track after an
+overflow", `protocol-engine-v0.md`, `protocol-events-v1.md`. 5 "shutdown while a
+continuation take records leaves both takes pending and each recovers",
+`engine_launch_test` "a kill while a continuation take records leaves both takes
+pending" (with "the recording fault options are usage errors ..." for the test-only
+options it uses). 6 "an early end is named ...", "a disk failure beside an overflow
+still ends the whole recording", "a lost device after an overflow keeps how each take
+ended", "a punch-out ends the recording at its frame after an overflow", the stop and
+locate cases, `monitoring_test` "auto monitoring keeps passing the input across an
+overflow and the restart of the take", "an auto-monitored track keeps its input while
+it has takes left, then plays its clips". 7 the architecture spec, the follow-ups and
+this row.
 
 ### M6b, M6c, M7 (not started), with the counts of M5b and M6a
 
