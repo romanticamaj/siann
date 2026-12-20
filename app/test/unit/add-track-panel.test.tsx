@@ -12,6 +12,7 @@ import * as path from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import { translator } from '../../src/renderer/i18n/t';
+import { COMMIT_CHORD, currentPlatform, formatChord } from '../../src/renderer/keys/chord-label';
 import type { BusEntity } from '../../src/renderer/model/document';
 import type { Snapshot } from '../../src/renderer/model/read-model';
 import { AddTrackPanelView, type AddTrackGates } from '../../src/renderer/timeline/AddTrackPanel';
@@ -78,7 +79,8 @@ test('the panel is the mockup\'s .pop dialog with its six rows in order and thei
 test('the foot: the keys, Cancel and the add button, in the mockup\'s words', () => {
   const foot = render().children.filter((c): c is Element => typeof c !== 'string').at(-1)!;
   const theirs = elements(MOCKUP).at(-1)!;
-  assert.equal(text(find(foot, byClass('hint'))), text(find(theirs, byClass('hint'))));
+  // The mockup writes Windows' Enter; a Mac has its own sign for it.
+  assert.equal(text(find(foot, byClass('hint'))), text(find(theirs, byClass('hint'))).replace('Enter', formatChord(COMMIT_CHORD, currentPlatform())));
   assert.deepEqual(buttons(foot).map(text), buttons(theirs).map(text));
   assert.ok(buttons(foot).every((b) => !classes(b).includes('primary')), 'the shared .btn.primary is violet, the agent\'s colour');
 });
