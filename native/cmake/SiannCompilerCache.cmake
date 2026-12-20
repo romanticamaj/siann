@@ -98,6 +98,7 @@ if(NOT _siann_cache_off AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
       # there). sccache ignores -D in its key, hence its environment variable.
       if(MSVC AND _siann_launcher MATCHES "sccache")
         string(SHA256 _siann_tree "${CMAKE_BINARY_DIR}")
+        set(SIANN_JUCE_LAUNCHER "${_siann_launcher}")  # SiannJuce.cmake
         set(_siann_command
           "${CMAKE_COMMAND}" -E env "SCCACHE_C_CUSTOM_CACHE_BUSTER=${_siann_tree}" "${_siann_launcher}")
       endif()

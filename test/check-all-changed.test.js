@@ -287,6 +287,8 @@ test('the compiler cache: sccache, then ccache, an opt-out, and /Z7 for MSVC', (
   // build directories, Ninja would watch another worktree's headers and miss changes here.
   assert.match(text, /string\(SHA256 _siann_tree "\$\{CMAKE_BINARY_DIR\}"\)/);
   assert.match(text, /-E env "SCCACHE_C_CUSTOM_CACHE_BUSTER=\$\{_siann_tree\}" "\$\{_siann_launcher\}"/);
+  // JUCE's juceaide configure splits a launcher with arguments: it gets sccache alone.
+  assert.match(read('cmake/SiannJuce.cmake'), /set\(CMAKE_CXX_COMPILER_LAUNCHER "\$\{SIANN_JUCE_LAUNCHER\}"\)[\s\S]*FetchContent_MakeAvailable\(juce\)[\s\S]*set\(CMAKE_CXX_COMPILER_LAUNCHER "\$\{_siann_cxx_launcher\}"\)/);
   assert.match(read('CMakeLists.txt'), /include\("\$\{CMAKE_CURRENT_SOURCE_DIR\}\/cmake\/SiannCompilerCache\.cmake"\)/);
 });
 
