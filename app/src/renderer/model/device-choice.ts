@@ -46,6 +46,8 @@ export interface DeviceChoiceOptions {
   readonly store: DeviceChoiceStore;
   readonly platform: 'mac' | 'other';
   readonly onNotice: (notice: DeviceNotice) => void;
+  // A connection's check begins: a notice of an earlier one no longer holds.
+  readonly onCheck: () => void;
   // True while a selection of this class is under way.
   readonly onOpening: (opening: boolean) => void;
   // Reads engine.status again for the window, after a selection.
@@ -141,7 +143,8 @@ export class DeviceChoice {
   }
 
   async #run(connection: number): Promise<void> {
-    const { client, store, onNotice } = this.#options;
+    const { client, store, onNotice, onCheck } = this.#options;
+    onCheck();
     const kept = await store.load();
     const [list, answer] = await Promise.all([client.request('engine.devices', {}), client.request('engine.status', {})]);
     const state = client.getState();

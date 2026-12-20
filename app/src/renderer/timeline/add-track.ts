@@ -101,9 +101,10 @@ export interface NewIds {
 }
 export const NEW_IDS: NewIds = { trackId: newTrackId, busId: newBusId, clipId: newClipId, sendId: newSendId };
 
-export function addTracksCommand(snapshot: Snapshot, choice: AddTrackChoice, open: number | null, ids: Pick<NewIds, 'trackId' | 'busId'>, t: T): TimelineCommand {
+// `canOutput`: the engine lists the kind's set_output; without it a remembered bus is left out, as the panel's row is.
+export function addTracksCommand(snapshot: Snapshot, choice: AddTrackChoice, open: number | null, ids: Pick<NewIds, 'trackId' | 'busId'>, t: T, canOutput = true): TimelineCommand {
   const names = newNames(snapshot, choice, t);
-  const output = choice.output === null ? null : { busId: choice.output };
+  const output = choice.output === null || !canOutput ? null : { busId: choice.output };
   const commands: Command[] = [];
   if (choice.kind === 'bus') {
     for (const name of names) {

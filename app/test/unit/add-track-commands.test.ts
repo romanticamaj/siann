@@ -192,7 +192,7 @@ function rich(): Snapshot {
     inserts: ['slt_1'],
   };
   const send = (id: string, patch: Partial<SendEntity>): SendEntity => ({ schema: 'siann.entity.send.v1', id, trackId: 'trk_a', busId: 'bus_1', levelMilliDb: 0, pre: false, enabled: true, ...patch }) as SendEntity;
-  const faded: ClipEntity = { ...clip('clp_1', 'trk_a', 'med_sq', '4800', '10', '24000'), gainMilliDb: -600, fadeIn: { length: '480', curve: 'linear' }, muted: true } as ClipEntity;
+  const faded: ClipEntity = { ...clip('clp_1', 'trk_a', 'med_sq', '4800', '10', '24000'), gainMilliDb: -600, fadeIn: { length: '480', curve: 'linear' }, muted: true, lane: 2 } as ClipEntity;
   const slot: PluginSlotEntity = { schema: 'siann.entity.plugin_slot.v1', id: 'slt_1', trackId: 'trk_a', format: 'clap', uid: 'x', name: 'X', path: '/x', bypass: false };
   return session([source, track('trk_b')], {
     buses: [bus('bus_1', 'Drums')],
@@ -201,6 +201,13 @@ function rich(): Snapshot {
     slots: [slot],
   });
 }
+
+test('an engine that cannot set an output: a remembered bus is left out of the command list', () => {
+  const choice = { kind: 'audio', channels: 1, output: 'bus_1', name: 'A', count: 1, after: null, input: null } as const;
+  const ops = (canOutput: boolean) => addTracksCommand(rich(), choice, null, ids(), en, canOutput).commands.map((c) => c.op);
+  assert.deepEqual(ops(true), ['track.add', 'track.set_output']);
+  assert.deepEqual(ops(false), ['track.add']);
+});
 
 test('duplicate: the track below its source with its settings, clips and sends, in one command list', () => {
   const command = duplicateTrackCommand(rich(), 'trk_a', ids(), 'Vox copy')!;
@@ -215,7 +222,7 @@ test('duplicate: the track below its source with its settings, clips and sends, 
     { op: 'track.set_monitor', trackId: 'trk_n1', monitor: 'auto' },
     { op: 'track.set_output', trackId: 'trk_n1', output: { busId: 'bus_1' } },
     { op: 'track.set_notes', trackId: 'trk_n1', notes: 'take 2' },
-    { op: 'clip.place', clipId: 'clp_n1', trackId: 'trk_n1', mediaId: 'med_sq', position: { domain: 'audio', value: '4800' }, sourceStart: '10', length: '24000', gainMilliDb: -600 },
+    { op: 'clip.place', clipId: 'clp_n1', trackId: 'trk_n1', mediaId: 'med_sq', position: { domain: 'audio', value: '4800' }, sourceStart: '10', length: '24000', gainMilliDb: -600, lane: 2 },
     { op: 'clip.set_fade', clipId: 'clp_n1', fadeIn: { length: '480', curve: 'linear' } },
     { op: 'clip.set_mute', clipId: 'clp_n1', muted: true },
     { op: 'send.add', sendId: 'snd_n1', trackId: 'trk_n1', busId: 'bus_1', levelMilliDb: -6000, pre: true },

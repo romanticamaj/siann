@@ -64,11 +64,13 @@ function rig(options: Options = {}) {
       return () => void listeners.delete(fn);
     },
   };
+  let checks = 0;
   const choice = new DeviceChoice({
     client: client as never,
     store: { load: async () => options.kept ?? null, save: (next) => void saved.push(next) },
     platform: options.platform ?? 'other',
     onNotice: (notice) => notices.push(notice),
+    onCheck: () => void (checks += 1),
     onOpening: (on) => opening.push(on),
     refresh: async () => void (refreshed += 1),
   });
@@ -79,6 +81,7 @@ function rig(options: Options = {}) {
     notices,
     opening,
     refreshed: () => refreshed,
+    checks: () => checks,
     running: () => (status as { device: { id: string } | null }).device?.id ?? null,
     // The engine restarted: its default runs again.
     restart() {
@@ -91,6 +94,16 @@ function rig(options: Options = {}) {
     },
   };
 }
+
+test('each connection clears the notice of the one before, once', async () => {
+  const r = rig({ kept: { output: ASIO, input: ASIO } });
+  r.choice.start();
+  await r.choice.settled();
+  assert.equal(r.checks(), 1);
+  r.set({ connections: 2 });
+  await r.choice.settled();
+  assert.equal(r.checks(), 2);
+});
 
 const refused = (code = 'device_open_failed') => new ProtocolError(code, 'held by another application');
 

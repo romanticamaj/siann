@@ -995,7 +995,7 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .setup-f .fig, .setup-f .big { font: var(--fw-ui) var(--fs-session) var(--font-num); line-height: calc(var(--space) * 5.5); color: var(--tx-1); }
 .setup-f .big { font-size: calc(var(--fs-plan) + var(--hairline)); color: var(--tx-0); }
 .setup-f .big.warn { color: var(--warn-2); }
-.setup-f .done { margin-left: auto; align-self: center; min-height: calc(var(--space) * 7); padding: 0 calc(var(--space) * 4.5); }
+.setup-f .done { margin-left: auto; border-color: var(--tx-3); align-self: center; min-height: calc(var(--space) * 7); padding: 0 calc(var(--space) * 4.5); }
 .setup-confirm { display: contents; }
 
 /* The accepted design's dialogs (m5c-ui-export): the shared rules draw the

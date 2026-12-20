@@ -162,6 +162,11 @@ export class StudioSetupController {
     this.#set({ banner: { kind: 'notice', notice } });
   }
 
+  // A new engine connection says again what is wrong, if anything still is.
+  clearNotice(): void {
+    if (this.#view.banner?.kind === 'notice') this.#set({ banner: null });
+  }
+
   async choose(choice: DeviceSelection): Promise<boolean> {
     if (this.#view.opening || this.#view.held) return false;
     if (this.#options.recording()) {

@@ -247,6 +247,10 @@ test('a start-up selection locks the dialog, and its notice stays until a choice
   assert.equal(noticeLine(notice, t), '“Scarlett 4i4” is not connected. Using “Speakers (Realtek)” instead.');
   await r.controller.choose({ output: MONITOR, input: MIC });
   assert.equal(r.controller.getSnapshot().banner, null);
+  // A new engine connection starts without the old notice.
+  r.controller.notice(notice);
+  r.controller.clearNotice();
+  assert.equal(r.controller.getSnapshot().banner, null);
 });
 
 // ---- the rendered structure against the mockup's setupHTML()
@@ -327,6 +331,8 @@ test('while a device opens every control is disabled and the state says so; Done
   const controls = [...html.matchAll(/<(?:select|button)[^>]*>/g)].map((m) => m[0]);
   assert.ok(controls.length >= 8);
   for (const control of controls) assert.equal(/ disabled=""/.test(control), !/setup-close|setup-x/.test(control), control);
+  // The figures would be the previous device's.
+  assert.equal([...html.matchAll(/class="(?:fig|big)">—</g)].length, 3);
   // The choice is shown while it opens.
   assert.match(html, new RegExp(`<option value="${escaped(MONITOR)}" selected="">`));
   release();

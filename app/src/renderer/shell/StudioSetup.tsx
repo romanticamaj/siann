@@ -159,7 +159,8 @@ function StudioSetupDialog({ open, controller, engineStatus, sessionRate, onClos
     const next = kinds[(index + step + kinds.length) % kinds.length]!;
     choose('kind', () => controller.chooseKind(next.type));
   };
-  const fields = setupFields(status, sessionRate, t);
+  // While a device opens, engine.status still describes the one before it.
+  const fields = busy ? null : setupFields(status, sessionRate, t);
   const state = (
     <span className="state" data-testid="setup-state" data-phase={phase} role="status">
       <span className={DOTS[phase]} />

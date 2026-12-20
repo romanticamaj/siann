@@ -320,6 +320,7 @@ const deviceChoice = audioBridge
       platform: platformOf(navigator.platform),
       refresh: () => engineStatus.refresh(),
       onOpening: (opening) => studioSetup.hold(opening),
+      onCheck: () => studioSetup.clearNotice(),
       onNotice: (notice) => {
         studioSetup.notice(notice);
         const line = (locale: Locale) => noticeLine(notice, translator(locale));

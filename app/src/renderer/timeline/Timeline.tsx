@@ -701,7 +701,7 @@ export function Timeline({
     setAdding(null);
     const current = client.model.getSnapshot();
     if (!current || !allowed(choice.kind === 'bus' ? 'bus.add' : 'track.add')) return;
-    const command = addTracksCommand(current, choice, can.command('track.set_input') ? inputChannels : null, NEW_IDS, t);
+    const command = addTracksCommand(current, choice, can.command('track.set_input') ? inputChannels : null, NEW_IDS, t, can.command(choice.kind === 'bus' ? 'bus.set_output' : 'track.set_output'));
     pendingTracks.current = addedTrackIds(command);
     layout.dispatch({ type: 'rememberAddTrack', choice: rememberChoice(choice) });
     send(client, command);
