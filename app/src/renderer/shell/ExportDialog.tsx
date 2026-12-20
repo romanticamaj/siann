@@ -78,10 +78,9 @@ export function ExportDialogView({ view, bundle, sampleRate, tempo, ranges, loca
         onCancel();
       }}
       onKeyDown={(event) => {
-        dialogKeyDown(event, onCancel);
-        if (event.key !== 'Enter' || (event.target as Element).tagName === 'BUTTON') return;
-        event.preventDefault();
-        if (!done) act();
+        dialogKeyDown(event, onCancel, () => {
+          if (!done) act();
+        });
       }}
     >
       <h3 id="export-title">{t('export.title')}</h3>

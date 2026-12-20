@@ -223,3 +223,33 @@ test('(g) Rename Project is one revision that one undo takes back; Show in File 
   await clickMenu('project.showInFolder');
   await expect.poll(shown).toEqual([bundle]);
 });
+
+test('(h) an Enter or Escape that belongs to an input-method composition neither renames nor closes the dialog', async () => {
+  await launch();
+  const before = await head();
+  await clickMenu('project.rename');
+  const field = page.getByTestId('rename-name');
+  await expect(field).toBeFocused();
+  // A composition as an input method makes it: the keys pressed while it is open are isComposing.
+  const cdp = await page.context().newCDPSession(page);
+  const keys = await page.evaluateHandle(() => {
+    const seen: string[] = [];
+    window.addEventListener('keydown', (event) => seen.push(`${event.key} ${event.isComposing}`), true);
+    return seen;
+  });
+  for (const [key, code] of [['Enter', 13], ['Escape', 27]] as const) {
+    await cdp.send('Input.imeSetComposition', { text: '夜車', selectionStart: 2, selectionEnd: 2 });
+    await expect(field).toHaveValue('夜車');
+    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code: key, windowsVirtualKeyCode: code });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: code });
+  }
+  expect(await keys.jsonValue()).toEqual(['Enter true', 'Escape true']);
+  await expect(page.getByTestId('rename-dialog')).toBeVisible();
+  expect(await head()).toEqual(before);
+
+  await cdp.send('Input.insertText', { text: '夜車' });
+  await expect(field).toHaveValue('夜車');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('rename-dialog')).toBeHidden();
+  await expect(page.getByTestId('session-name')).toHaveAttribute('title', /^夜車/);
+});

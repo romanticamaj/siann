@@ -50,6 +50,13 @@ function dialog(view: Partial<Omit<ExportView, 'job'>> & { job?: Job } = {}, opt
   );
 }
 
+// What the dialogs' key handler does with a key, in order.
+function dialogKey(key: string, nativeEvent: { isComposing?: boolean; keyCode?: number } = {}, tagName = 'INPUT'): string[] {
+  const did: string[] = [];
+  dialogKeyDown({ key, nativeEvent, target: { tagName }, stopPropagation: () => did.push('stop'), preventDefault: () => did.push('prevent') }, () => did.push('cancel'), () => did.push('confirm'));
+  return did;
+}
+
 const only = (root: Element): Element => find(root, byClass('dlg'));
 const button = (root: Element, kind: string) => find(root, (el) => el.tag === 'button' && byClass(kind)(el));
 const disabled = (el: Element) => 'disabled' in el.attrs;
@@ -160,11 +167,32 @@ test('an existing file: the mockup\'s question, Cancel, the next free name as th
 });
 
 test('the dialogs keep every key from the window\'s commands, and Escape cancels', () => {
-  const run = (key: string) => {
-    const did: string[] = [];
-    dialogKeyDown({ key, stopPropagation: () => did.push('stop'), preventDefault: () => did.push('prevent') }, () => did.push('cancel'));
-    return did;
-  };
-  assert.deepEqual(run('Escape'), ['stop', 'prevent', 'cancel']);
-  assert.deepEqual(run('Delete'), ['stop']);
+  assert.deepEqual(dialogKey('Escape'), ['stop', 'prevent', 'cancel']);
+  assert.deepEqual(dialogKey('Delete'), ['stop']);
+});
+
+test('Enter is the primary button, unless a button has the focus', () => {
+  assert.deepEqual(dialogKey('Enter'), ['stop', 'prevent', 'confirm']);
+  assert.deepEqual(dialogKey('Enter', {}, 'BUTTON'), ['stop']);
+});
+
+// The Escape is taken from the browser too, or it would close the <dialog> itself.
+test('the Enter and the Escape of an input-method composition neither confirm nor cancel', () => {
+  for (const native of [{ isComposing: true }, { keyCode: 229 }]) {
+    assert.deepEqual(dialogKey('Enter', native), ['stop']);
+    assert.deepEqual(dialogKey('Escape', native), ['stop', 'prevent']);
+  }
+});
+
+test('the export dialog leaves a composition\'s keys to the input method', () => {
+  const did: string[] = [];
+  const nothing = () => undefined;
+  const element = ExportDialogView({ view: IDLE, ...PROJECT, locale: 'en', t: translator('en'), platform: 'other', onName: nothing, onChoice: nothing, onConfirm: () => did.push('confirm'), onCancel: () => did.push('cancel'), onShow: nothing });
+  const press = (key: string, isComposing: boolean) => element.props.onKeyDown({ key, target: { tagName: 'INPUT' }, nativeEvent: { isComposing }, stopPropagation: nothing, preventDefault: nothing });
+  press('Enter', true);
+  press('Escape', true);
+  assert.deepEqual(did, []);
+  press('Enter', false);
+  press('Escape', false);
+  assert.deepEqual(did, ['confirm', 'cancel']);
 });

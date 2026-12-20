@@ -87,6 +87,19 @@ test('while a proposal is heard nothing is sent and the dialog gives the guard\'
   assert.match(html, /<button[^>]*class="btn primary"[^>]*disabled=""/);
 });
 
+test('the Enter that confirms Chinese text does not rename, and the Escape that cancels it does not close', () => {
+  const did: string[] = [];
+  const nothing = () => undefined;
+  const element = RenameDialogView({ view: { open: true, name: '夜車', busy: false, error: null }, guard: null, locale: 'zh-Hant', t: translator('zh-Hant'), onName: nothing, onConfirm: () => did.push('confirm'), onCancel: () => did.push('cancel') });
+  const press = (key: string, isComposing: boolean) => element.props.onKeyDown({ key, target: { tagName: 'INPUT' }, nativeEvent: { isComposing }, stopPropagation: nothing, preventDefault: nothing });
+  press('Enter', true);
+  press('Escape', true);
+  assert.deepEqual(did, []);
+  press('Enter', false);
+  press('Escape', false);
+  assert.deepEqual(did, ['confirm', 'cancel']);
+});
+
 test('the command needs session.rename, a project and no heard proposal', () => {
   const { controller, hear } = setUp();
   const commands = new CommandRegistry();

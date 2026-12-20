@@ -39,10 +39,9 @@ export function RenameDialogView({ view, guard, locale, t, onName, onConfirm, on
         onCancel();
       }}
       onKeyDown={(event) => {
-        dialogKeyDown(event, onCancel);
-        if (event.key !== 'Enter' || (event.target as Element).tagName === 'BUTTON') return;
-        event.preventDefault();
-        if (ready) onConfirm();
+        dialogKeyDown(event, onCancel, () => {
+          if (ready) onConfirm();
+        });
       }}
     >
       <h3 id="rename-title">{t('rename.title')}</h3>
