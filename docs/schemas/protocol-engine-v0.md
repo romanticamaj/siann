@@ -272,7 +272,7 @@ m6b-midi-input, Protocol v0 item 42 (architecture spec, "MIDI", MIDI input). Par
 {"inputs": [{"id": "fake", "name": "Fake MIDI input", "open": true, "port": 0}]}
 ```
 
-Every MIDI input of the system, open or not. `port` is null while the input is closed; open, it is what `Track.midiInput.port` names (`track.set_midi_input`). With `--midi-device fake` the list is the one scripted input above, which plays nothing by itself; with `system`, the default, it is the platform's, empty in a core-only build. `engine.capabilities` reports `features.midiInput` true with a transport port; without one both methods are `not_supported`. No event announces a change of the list: list the inputs again when they are shown.
+Every MIDI input of the system, open or not. `port` is null while the input is closed; open, it is what `Track.midiInput.port` names (`track.set_midi_input`). With `--midi-device fake` the list is the one fake input above, which the executable gives no script, so it plays nothing (tests that deliver events build the engine host in process); with `system`, the default, it is the platform's, empty in a core-only build. `engine.capabilities` reports `features.midiInput` true with a transport port; without one both methods are `not_supported`. No event announces a change of the list: list the inputs again when they are shown.
 
 ## engine.select_midi_inputs
 

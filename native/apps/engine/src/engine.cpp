@@ -364,7 +364,8 @@ EngineHostOptions hostOptions(const Options& options, std::ostream& err) {
     fakeDetails.inputChannelNames = {"Fake In 1", "Fake In 2"};
     fakeDetails.outputChannelNames = {"Fake Out 1", "Fake Out 2"};
     fake.details = std::move(fakeDetails);
-    // m6b-midi-input: one input that plays nothing by itself, or the system's.
+    // m6b-midi-input: one fake input without a script, which plays nothing, or the
+    // system's. Tests that deliver events build an EngineHost in process.
     chosen.midiDevices = options.fakeMidi ? std::make_shared<host::FakeMidiDevices>() : hardwareMidiDevices();
     chosen.watchDeviceList = watchHardwareDevices;
     chosen.listDevices = [] {

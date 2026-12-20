@@ -5098,7 +5098,9 @@ Protocol v0, MIDI input (m6b-midi-input, under the same delegation):
     MCP: `list_midi_inputs` (propose) and `select_midi_inputs` (trusted, as
     `select_device`: it decides what reaches the user's instruments). The launch option
     `--midi-device fake|system` chooses the inputs: `system`, the default, is the
-    platform's and none in a core-only build; `fake` is one scripted input, id `fake`.
+    platform's and none in a core-only build; `fake` is one input, id `fake`, which the
+    executable gives no script, so it plays nothing. Tests that deliver events build an
+    `EngineHost` in process with a scripted `FakeMidiDevices`.
 
 ## Plugin editor windows
 
