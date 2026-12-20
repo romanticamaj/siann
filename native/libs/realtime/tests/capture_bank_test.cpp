@@ -421,8 +421,44 @@ TEST_CASE("A loop recording wraps at the right locator and its take is one conti
     }
 }
 
+// The recorders start after the loop is set, once their manifests are on disk; the
+// transport may play over the right locator meanwhile.
+TEST_CASE("The passes of a loop recording count from its first recorder, not from the loop",
+          "[record][bank][cycle][loop]") {
+    TempDir dir;
+    GraphDriver driver(withBank(2));
+    CaptureBank& bank = *driver.captureBank();
+    driver.publish(silentGraph());
+    host::ManualAudioDevice device;
+    device.setInputGenerator(&counter);
+    bank.arm(0, 0, 1);
+    bank.arm(1, 0, 1);
+    driver.setCaptureLoop(realtime::CaptureLoop{100, 300});
+    driver.play();
+    driver.start(device, config());
+    device.pump(6);  // 384: wrapped at 300
+    CHECK(driver.playhead() == 184);
+    CHECK(driver.capturePass() == 0);
+    bank.recorder(0).start(dir.path() / "a.wav", 48'000, {}, {}, 1);
+    device.pump(2);  // 512: wrapped at 500
+    CHECK(driver.playhead() == 112);
+    CHECK(driver.capturePass() == 1);
+    // A later one starts in the pass the recording is in.
+    bank.recorder(1).start(dir.path() / "b.wav", 48'000, {}, {}, 1);
+    device.pump(1);
+    CHECK(bank.recorder(0).stop().startPosition == 184);
+    CHECK(bank.recorder(1).stop().startPosition == 112 + 200);
+    // None captures now, as between an overflow and the next take: still counted.
+    device.pump(3);  // 768: wrapped at 700
+    CHECK(driver.capturePass() == 2);
+    driver.stop();
+}
+
 TEST_CASE("A loop recording wraps at its own range until the loop is cleared", "[record][bank][cycle][loop]") {
+    TempDir dir;
     GraphDriver driver(withBank(1));
+    driver.captureBank()->arm(0, 0, 1);
+    driver.captureBank()->recorder(0).start(dir.path() / "a.wav", 48'000, {}, {}, 1);
     driver.publish(silentGraph());
     host::ManualAudioDevice device;
     device.setInputGenerator(&inputValue);
