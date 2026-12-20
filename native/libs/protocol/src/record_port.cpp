@@ -30,16 +30,22 @@ json::Object recordStateJson(const RecordState& state) {
         json::Object one{{"takeId", json::Value(take.takeId)},
                          {"trackId", json::Value(take.trackId)},
                          {"startFrame", decimalOrNull(take.startFrame)},
-                         {"durableFrames", decimal(take.durableFrames)}};
+                         {"durableFrames", decimal(take.durableFrames)},
+                         {"pass", json::Value(static_cast<double>(take.pass))}};
         if (take.endedBy) {
             one.emplace_back("endedBy", json::Value(*take.endedBy));
             one.emplace_back("overflows", decimal(take.overflows));
         }
         takes.push_back(json::Value(std::move(one)));
     }
+    json::Value loop(nullptr);
+    if (state.loop) {
+        loop = json::Value(json::Object{{"left", decimal(state.loop->left)}, {"right", decimal(state.loop->right)}});
+    }
     return json::Object{{"recording", json::Value(state.recording)},
                         {"committing", json::Value(state.committing)},
                         {"armed", json::Value(std::move(armed))},
+                        {"loop", std::move(loop)},
                         {"takes", json::Value(std::move(takes))}};
 }
 

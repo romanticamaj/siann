@@ -23,7 +23,8 @@
 // thread has applied that wrap, the next tick arms the next one, so the butler
 // prepares it in the slot the wrap freed. A user locate (or a play from stop)
 // disarms the wrap until it has been applied; its generation is newer, so it
-// cancels a prepared wrap at the butler too.
+// cancels a prepared wrap at the butler too. A loop recording's range stands in
+// for both the flag and the region while it runs (setLoopOverride).
 //
 // locate(), play(), stop(), setCycle(), setRegion() and the getters may be
 // called from any non-realtime thread; tick() runs on the control dispatcher's
@@ -80,6 +81,9 @@ public:
     bool cycle() const;
     // The cycle range, [left, right) in session frames, or none.
     void setRegion(std::optional<std::pair<std::int64_t, std::int64_t>> region);
+    // The range of a loop recording (m6b-loop-takes): while set, the wrap is armed
+    // for it whatever setCycle and setRegion say; cleared, they rule again.
+    void setLoopOverride(std::optional<std::pair<std::int64_t, std::int64_t>> range);
 
     // Dispatcher thread. Sends the pending locate when the butler is ready or
     // the timeout (counted from the first tick that saw it) has passed.
@@ -135,6 +139,7 @@ private:
     std::uint64_t lateLocates_ = 0;
     bool cycle_ = false;
     std::optional<std::pair<std::int64_t, std::int64_t>> region_;
+    std::optional<std::pair<std::int64_t, std::int64_t>> loopOverride_;
     std::optional<Armed> armed_;  // the wrap the driver was last told about
 };
 

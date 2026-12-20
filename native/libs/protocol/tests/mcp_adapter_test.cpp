@@ -759,6 +759,16 @@ TEST_CASE("record_arm and record need the trusted scope", "[protocol][mcp][recor
         mcp.initialize();
         const Value armed = mcp.ok("record_arm", Value(Object{{"trackId", Value("trk_1")}, {"armed", Value(true)}}));
         CHECK(at(armed, "armed").asArray().size() == 1);
+        CHECK(at(armed, "loop").isNull());
+        // m6b-loop-takes: an agent reads the loop and the passes as a client does.
+        port.state.loop = protocol::RecordLoop{48'000, 96'000};
+        port.state.takes.push_back(protocol::RecordTakeState{"take_1", "trk_1"});
+        port.state.takes[0].pass = 3;
+        const Value looped = mcp.ok("record_arm", Value(Object{{"trackId", Value("trk_1")}, {"armed", Value(true)}}));
+        CHECK(at(at(looped, "loop"), "left").asString() == "48000");
+        CHECK(at(at(looped, "loop"), "right").asString() == "96000");
+        CHECK(at(at(looped, "takes").asArray().at(0), "pass").asNumber() == 3);
+        port.calls = {"arm"};
         const Value recording = mcp.ok("record", Value(Object{{"enabled", Value(true)}}));
         CHECK(at(recording, "recording").asBool());
         CHECK(port.calls == std::vector<std::string>{"arm", "record"});

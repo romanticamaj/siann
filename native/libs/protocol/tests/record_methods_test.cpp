@@ -557,6 +557,45 @@ TEST_CASE("record.changed lists both takes of a track after an overflow", "[prot
     CHECK(at(f.harness.ok(c, "session.sync"), "pendingTakes").asArray().empty());
 }
 
+// m6b-loop-takes: the range of a loop recording, and the pass each take is in.
+TEST_CASE("the record state carries the loop and each take's pass, and a wrap is published",
+          "[protocol][record][events][loop]") {
+    RecordFixture f;
+    const ConnectionId c = f.harness.authed(true);
+    const Value idle = f.harness.ok(c, "record.arm", armParams("trk_1", true));
+    CHECK(at(idle, "loop").isNull());  // always there, null outside a loop recording
+    f.harness.ok(c, "transport.record", enabled(true));
+    const Value straight = eventsOf(f.harness, c, "record.changed").back();
+    CHECK(at(straight, "loop").isNull());
+    CHECK(at(at(straight, "takes").asArray().at(0), "pass").asNumber() == 1);
+    f.harness.ok(c, "transport.record", enabled(false));
+
+    f.harness.ok(c, "transport.record", enabled(true));
+    f.port.recordState_.loop = protocol::RecordLoop{96'000, 192'000};
+    f.port.recordState_.takes[0].startFrame = 96'000;
+    f.harness.server.pump();
+    const std::size_t before = eventsOf(f.harness, c, "record.changed").size();
+    for (const int pass : {2, 3}) {
+        f.port.recordState_.takes[0].pass = pass;  // the host's tick after a wrap
+        f.harness.server.pump();
+        f.harness.server.pump();  // nothing new, nothing sent
+        const auto events = eventsOf(f.harness, c, "record.changed");
+        REQUIRE(events.size() == before + static_cast<std::size_t>(pass) - 1);
+        CHECK(at(at(events.back(), "loop"), "left").asString() == "96000");
+        CHECK(at(at(events.back(), "loop"), "right").asString() == "192000");
+        CHECK(at(at(events.back(), "takes").asArray().at(0), "pass").asNumber() == pass);
+        CHECK(at(events.back(), "recording").asBool());
+    }
+}
+
+TEST_CASE("engine.capabilities reports features.loopRecording with a record port", "[protocol][record][loop]") {
+    RecordFixture f;
+    CHECK(at(at(f.harness.ok(f.harness.authed(), "engine.capabilities"), "features"), "loopRecording").asBool());
+    RecordFixture without(false);
+    CHECK_FALSE(
+        at(at(without.harness.ok(without.harness.authed(), "engine.capabilities"), "features"), "loopRecording").asBool());
+}
+
 TEST_CASE("transport.record off and transport.stop publish the commit they made", "[protocol][record][events]") {
     RecordFixture f;
     const ConnectionId c = f.harness.authed(true);

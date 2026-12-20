@@ -50,6 +50,7 @@
 #include "siann/protocol/realtime_channel.hpp"
 #include "siann/session/media_import.hpp"
 #include "siann/session/session.hpp"
+#include "siann/session/takes.hpp"
 #if defined(SIANN_ENGINE_WITH_JUCE)
 #include "siann/host/juce_audio_device.hpp"
 #endif
@@ -2573,6 +2574,30 @@ public:
         return Value();
     }
 
+    // The next record.changed of a loop recording whose one take is in `pass` with
+    // more than `frames` durable frames (m6b-loop-takes). The pass rises by one from
+    // event to event.
+    Value untilPass(int pass, std::int64_t frames) {
+        double last = 1;
+        for (int i = 0; i < kBound; ++i) {
+            const std::optional<Value> event = ws_.next();
+            REQUIRE(event.has_value());
+            if (at(*event, "type").asString() != "record.changed" || !at(*event, "recording").asBool()) {
+                continue;
+            }
+            CHECK_FALSE(at(*event, "loop").isNull());
+            const Value& take = at(*event, "takes").asArray().at(0);
+            const double now = at(take, "pass").asNumber();
+            CHECK((now == last || now == last + 1));
+            last = now;
+            if (now == pass && std::stoll(at(take, "durableFrames").asString()) > frames) {
+                return *event;
+            }
+        }
+        FAIL("no record.changed in pass " << pass << " in " << kBound << " events");
+        return Value();
+    }
+
     // The next record.changed in which a track has a take an overflow ended and a
     // later one with durable frames (m6b-overflow-continue); the two takeIds.
     std::pair<std::string, std::string> untilContinued() {
@@ -2765,6 +2790,71 @@ TEST_CASE("a kill while a continuation take records leaves both takes pending", 
         const std::int64_t firstEnd =
             std::stoll(at(at(a, "position"), "value").asString()) + std::stoll(at(a, "length").asString());
         CHECK(std::stoll(at(at(b, "position"), "value").asString()) > firstEnd);  // the gap
+    }
+    CHECK(stopEngine(relaunched) == 0);
+}
+
+// m6b-loop-takes: the take manifest carries the loop, so what a crash in the third
+// pass leaves is cut into the same passes.
+TEST_CASE("a kill in the third pass of a loop recording leaves a take its passes are recovered from",
+          "[engine][launch][record][loop]") {
+    ix::initNetSystem();
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    writeBundle(bundle, dir.path());
+    constexpr std::int64_t kLeft = 24'000;
+    constexpr std::int64_t kRight = 120'000;
+
+    std::string takeId;
+    std::int64_t durable = 0;
+    {
+        PipedProcess child(SIANN_ENGINE_EXE, launchArgs(bundle, true));
+        const Value ready = readyLine(child);
+        EngineClient client(ready);
+        RecordWatcher watcher(ready);
+        client.ok("engine.select_device", Value(Object{{"id", Value("fake")}, {"inputId", Value("fake")}}));
+        client.ok("command.execute",
+                  commands({setInputCommand("trk_a", 0, 2),
+                            R"({"op":"session.set_locators","left":"24000","right":"120000"})"}));
+        client.ok("transport.set_cycle", Value(Object{{"enabled", Value(true)}}));
+        client.ok("transport.set_punch", Value(Object{{"in", Value(true)}, {"out", Value(false)}}));
+        client.ok("record.arm", Value(Object{{"trackId", Value("trk_a")}, {"armed", Value(true)}}));
+        REQUIRE(at(client.ok("transport.record", Value(Object{{"enabled", Value(true)}})), "recording").asBool());
+        const Value event = watcher.untilPass(3, 2 * (kRight - kLeft));
+        CHECK(at(at(event, "loop"), "left").asString() == "24000");
+        CHECK(at(at(event, "loop"), "right").asString() == "120000");
+        const Value& take = at(event, "takes").asArray().at(0);
+        takeId = at(take, "takeId").asString();
+        durable = std::stoll(at(take, "durableFrames").asString());
+        child.kill();
+    }
+
+    PipedProcess relaunched(SIANN_ENGINE_EXE, launchArgs(bundle, true));
+    const Value ready = readyLine(relaunched);
+    CHECK(session::readTakeManifest(session::takeManifestPath(bundle, takeId)).loop ==
+          std::optional<session::TakeLoop>(session::TakeLoop{kLeft, kRight, 1}));
+    {
+        EngineClient client(ready);
+        const Value sync = client.ok("session.sync");
+        REQUIRE(at(sync, "pendingTakes").asArray().size() == 1);
+        CHECK(at(at(sync, "pendingTakes").asArray()[0], "startFrame").asString() == "24000");
+        const Value accepted = recoverJob(client, takeId);
+        std::int64_t frames = 0;
+        for (int pass = 1; pass <= 3; ++pass) {
+            INFO("pass " << pass);
+            const std::string ref = "clip:clp_" + takeId + (pass == 1 ? "" : "_" + std::to_string(pass));
+            const Value clip = at(fetchOne(client, ref), "entity");
+            CHECK(at(at(clip, "position"), "value").asString() == "24000");
+            CHECK(at(clip, "sourceStart").asString() == std::to_string((pass - 1) * (kRight - kLeft)));
+            CHECK((clip.find("muted") == nullptr) == (pass == 2));  // the last complete one is heard
+            CHECK((pass == 1 ? clip.find("lane") == nullptr : at(clip, "lane").asNumber() == pass - 1));
+            const std::int64_t length = std::stoll(at(clip, "length").asString());
+            CHECK((pass == 3 ? length < kRight - kLeft : length == kRight - kLeft));
+            frames += length;
+        }
+        CHECK(frames >= durable);
+        CHECK(fetchOne(client, "clip:clp_" + takeId + "_4").find("missing") != nullptr);
+        CHECK(jcs::canonicalize(recoverJob(client, takeId)) == jcs::canonicalize(accepted));
     }
     CHECK(stopEngine(relaunched) == 0);
 }

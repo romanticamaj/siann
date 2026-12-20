@@ -296,7 +296,7 @@ and set_count_in wrap their methods one to one under propose" and the propose
 tool list; `protocol_parity_test` and Node `protocol-parity` (the tables, the
 three schema docs and `capabilities-full.json`); `engine_launch_test` "punch,
 pre-roll and count-in set on the wire read back in engine.status". 5 none
-(loop takes stay `m6b-loop-takes`; no UI, tour states changed: none). Under
+(loop takes are `m6b-loop-takes`, below; no UI, tour states changed: none). Under
 device-side SRC the count-in is exact in session frames and the punch switches
 within one graph block (spec, "Click", "Latency model"); the exact cases run on
 the non-SRC manual device.
@@ -980,6 +980,7 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 | m6b-rf64 | Y (`wav_writer_test` `[rf64]`, `wav_reader_test` `[rf64]`, `recording_test` `[rf64]`, `engine_record_test` `[rf64]`, `takes_test` `[recovery]`) | Y (the same) | | Y (`wav-take-fixtures`, `dawproject-export`) | 3, and L (`cli_long_rf64_test`, nightly) | - (section 6, gap 17; no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
 | m6b-commit-off-thread (`committing`, `record.recover_take` as a job) | Y (`takes_test` `[prepare]`, `peaks_test` PeakBuilder, `engine_record_test` `[commit]`, `record_methods_test` `[commit]`, `engine_launch_test` `[commit]`, `cli_realtime_test`, `cli_kill_test`) | - (nothing on the audio thread changes; `engine_record_test` runs with `siann_rt_alloc_guard`) | Y (`record-store` Keep follows the job; e2e `recording.spec` pending takes) | | 3, and L (`cli_long_rf64_test` commits the 4 GiB take, nightly) | - (no new method, and `record.recover_take` has no MCP tool (Protocol MCP v0), rule 2; the app does not read `committing` until `m6b-ui-loop-record`: a Record pressed or an In changed before the commit is refused with the message of `invalid_state` or `track_recording`; tour states changed: none) |
 | m6b-midi-model (instrument tracks, `MidiClip`, `midi_clip.*`, `track.set_midi_input`, format v6) | Y (`[midi]` in `midi_clip_test`, `midi_commands_test`, `history_test`, `plan_hash_test`, `midi_session_test`, `midi_methods_test`, `mcp_adapter_test`, `offline_test`, `playback_test`; `commands_test` and `cli_test` catalogs) | - (a MIDI clip makes no sound until m6b-midi-graph) | Y (`read-model`, `capabilities`, `track-list-port`, `strip-port`, `timeline-layers` MIDI) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the commands go through `execute` and plans; 3: no MIDI UI and no part of the mockup; e2e `read-model.spec` opens the session; tour states changed: none) |
+| m6b-loop-takes (`loop`, `pass`, `features.loopRecording`) | Y (`[loop]` in `takes_test`, `capture_bank_test`, `monitoring_test`, `cycle_test`, `write_pass_test`, `engine_record_test`, `record_methods_test`, `engine_launch_test`; `mcp_adapter_test`) | Y (`capture_bank_test`, `monitoring_test`, `engine_record_test` with `siann_rt_alloc_guard`) | - (the app reads `loop` and `pass` from `m6b-ui-loop-record` on) | Y (`protocol-parity`) | 3 | - (no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
 
 Per acceptance item (`m6b-writer-stall`): 1 `recording_test` "drain keeps
 appending and rewriting the header while a flush is held", "a failed flush ends
@@ -1121,11 +1122,39 @@ an instrument track and MIDI clips syncs", `track-list-port` and
 such a session compiles and renders silence for the track is `offline_test` and
 `playback_test` `[midi]`.
 
+Per acceptance item (`m6b-loop-takes`; `engine_record_test` unless another test is
+named): 1 "a loop recording commits a clip per pass on its own lane ...", "a
+recording from the right locator on, or without locators, is no loop", "a change of
+cycle or of the locators during a loop recording applies when it ends", "a loop
+recording started while cycling takes over the wrap ...", and the cycle with
+punch-out cases of `m5b-engine-punch-count-in`, unchanged. 2 `capture_bank_test`
+"A loop recording wraps at the right locator and its take is one contiguous run of
+the input" (blocks of 64, 256 and 1024, and through SRC), "A loop recording wraps at
+its own range until the loop is cleared". 3 `cycle_test` "A loop recording nulls
+against its range laid end to end ..."; `write_pass_test` "The wrap of a loop
+recording ends the write pass at the right locator". 4 `takes_test` "The passes of a
+loop take are cut by the formula", "Passes past 256 share the last lane", "A loop
+take commits a clip per pass in one revision that one undo removes", "The heard pass
+is decided per track ..."; "a loop recording commits a clip per pass ...". 5 "an
+impulse in the range comes back in every complete pass where it was played" (with and
+without punch in). 6 "punched in, every complete pass of a loop recording is exactly
+the range" (also ranges shorter than the record offset and than a block), "pre-roll
+and the count-in of a loop recording run once". 7 `takes_test` "The take manifest
+carries the loop ...", "A loop take whose writer died ..."; "a loop recording a
+shutdown interrupts is recovered as its passes"; `engine_launch_test` "a kill in the
+third pass of a loop recording ...". 8 "a continuation take in a loop recording
+carries its pass and is cut by its own start" (an overflow at each of six blocks
+around a wrap); `takes_test` "The two parts of one pass ...". 9 `monitoring_test`
+"auto monitoring passes the input across the wraps of a loop recording". 10
+`record_methods_test` "the record state carries the loop and each take's pass ...",
+"engine.capabilities reports features.loopRecording ..."; `mcp_adapter_test`; Node
+`protocol-parity` "loop recording is documented and in the fixtures".
+
 ### The rest of M6b, M6c, M7 (not started), with the counts of M5b and M6a
 
 No code, so no tests. What matters now is whether each acceptance item says how
 it will be tested. Share of acceptance items that name a test (unit, e2e,
-ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features (`m6b-clip-lane`, 5/5, `m6b-rf64`, `m6b-overflow-continue`, `m6b-commit-off-thread` and `m6b-midi-model` are in the table above) whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3. Weakest in M5b:
+ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features (`m6b-clip-lane`, 5/5, `m6b-rf64`, `m6b-overflow-continue`, `m6b-commit-off-thread`, `m6b-midi-model` and `m6b-loop-takes` are in the table above) whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3. Weakest in M5b:
 none is at 0/4 any more (`m5b-engine-buses-sends`, `m5b-engine-punch-count-in` and `m5b-ui-edit-more`, 10/10 since its plan, and `m5b-engine-markers`, 4/4, moved to the table above).
 
 Added on 2026-11-15, with the maintainer's decision that no part of the mockup

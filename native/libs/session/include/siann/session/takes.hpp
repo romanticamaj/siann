@@ -25,6 +25,9 @@
 //
 // The clip is placed at startPosition - recordOffset (spec, "Latency model").
 // A committed take's media id is med_<takeId> and its clip id clp_<takeId>.
+//
+// A take of a loop recording (m6b-loop-takes) is one file too; its passes are
+// clips cut from it (passClips), each on its own lane, with one pass heard.
 
 #include <atomic>
 #include <cstddef>
@@ -42,6 +45,16 @@
 
 namespace siann::session {
 
+// The range of a loop recording, [left, right), and the pass (from 1) the take's
+// first frame belongs to: 1, or later for a take that continues after an overflow.
+struct TakeLoop {
+    std::int64_t left = 0;
+    std::int64_t right = 0;
+    std::int64_t pass = 1;
+
+    friend bool operator==(const TakeLoop&, const TakeLoop&) = default;
+};
+
 struct TakeManifest {
     std::string takeId;   // entity ID rules, at most 60 characters
     std::string trackId;
@@ -54,7 +67,31 @@ struct TakeManifest {
     // before has neither.
     std::optional<std::string> endedBy;
     std::optional<std::uint64_t> overflows;
+    // m6b-loop-takes, optional: set for a take of a loop recording.
+    std::optional<TakeLoop> loop;
 };
+
+// A clip cut from a take.
+struct PassClip {
+    std::string clipId;
+    std::int64_t pass = 1;         // of the recording
+    std::int64_t position = 0;     // timeline frames
+    std::int64_t sourceStart = 0;  // frames of the take
+    std::int64_t length = 0;
+    int lane = 0;
+    bool complete = false;  // it reached the right locator
+    bool muted = false;
+};
+
+// The clips of a take that has a start and holds `frames` frames. Without a loop:
+// one, clp_<takeId>, unmuted on lane 0. With one, C0 = startPosition - recordOffset
+// and L = right - left: clp_<takeId> is [C0, right), then clp_<takeId>_<n> (n from
+// 2) starts at left with L frames, the last one shorter; none has no frames. The
+// n-th is pass loop.pass + n - 1 of the recording, on lane pass - 1 (kMaxClipLane
+// at most). Heard (not muted) is the last pass that reached the right locator, or
+// the last one when none did; commitPrepared decides that over all the takes of a
+// track.
+std::vector<PassClip> passClips(const TakeManifest& manifest, std::int64_t frames);
 
 std::filesystem::path takeAudioPath(const std::filesystem::path& bundle, const std::string& takeId);
 std::filesystem::path takeManifestPath(const std::filesystem::path& bundle, const std::string& takeId);
@@ -62,11 +99,14 @@ std::filesystem::path takeManifestPath(const std::filesystem::path& bundle, cons
 TakeManifest readTakeManifest(const std::filesystem::path& file);
 
 // Validates the take against the session (track exists, rate matches) and
-// writes its manifest. Returns the WAV path the recorder should write.
+// writes its manifest. Returns the WAV path the recorder should write. A take with
+// a loop has an id of at most 48 characters (its clips add "_<n>").
 std::filesystem::path beginTake(const Session& session, const TakeManifest& manifest);
 
-// Safe from any thread: touches only the take's manifest file.
-void markTakeStart(const std::filesystem::path& bundle, const std::string& takeId, std::int64_t startPosition);
+// Safe from any thread: touches only the take's manifest file. `pass` is the pass
+// that start belongs to; a manifest without a loop ignores it.
+void markTakeStart(const std::filesystem::path& bundle, const std::string& takeId, std::int64_t startPosition,
+                   std::int64_t pass = 1);
 
 // Safe from any thread: touches only the take's manifest file.
 void markTakeEnd(const std::filesystem::path& bundle, const std::string& takeId, const std::string& endedBy,
@@ -128,7 +168,9 @@ struct TakePlacement {
     bool newTrack = false;
 };
 
-// Command thread: one revision for every take of a recording, on one placement.
+// Command thread: one revision for every take of a recording, on one placement: a
+// media.add per take and a clip.place per clip of passClips, with a clip.set_mute
+// for each pass that is not heard.
 // Throws SessionError: invalid_take (no take, or one named twice; trackId and
 // newTrack both given), take_not_found, take_has_no_audio, not_found
 // (placement.trackId); and whatever the commit throws, after moving every file
