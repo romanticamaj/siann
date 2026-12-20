@@ -893,6 +893,7 @@ protocol::EngineStatus EngineHost::status() const {
         out.unmeasuredCallbacks = timing.unmeasured();
         out.underruns = engine_->underruns();
         out.srcUnderruns = engine_->driver().srcUnderruns();
+        out.midiEventsDropped = engine_->driver().midiEventsDropped();
     }
     // m5b-engine-monitoring: what a monitored input takes, while an input is open.
     if (running_ && loaded_ && openInputChannels() > 0) {
