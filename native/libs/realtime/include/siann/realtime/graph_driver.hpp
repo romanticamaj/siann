@@ -119,6 +119,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "siann/dsp/loudness.hpp"
@@ -127,6 +128,7 @@
 #include "siann/realtime/capture_bank.hpp"
 #include "siann/realtime/capture_loop.hpp"
 #include "siann/realtime/click.hpp"
+#include "siann/realtime/midi_inbox.hpp"
 #include "siann/rt/callback_timer.hpp"
 #include "siann/rt/latest_mailbox.hpp"
 #include "siann/rt/load_window.hpp"
@@ -601,8 +603,16 @@ public:
     // Session frames the monitoring FIFO could not give a step (fed as silence).
     std::uint64_t srcMonitorUnderruns() const noexcept { return srcMonitorUnderruns_.load(std::memory_order_acquire); }
 
+    // Control side (m6b-midi-input; MidiInputBank): what MIDI input port `port` (0 to
+    // MidiInputBank::kPorts - 1) hears from the next callback on; nullptr: nothing.
+    // Replaced or taken away, an inbox leaves an all-notes-off on every channel behind,
+    // and is released by a later poll(). Kept over a stop: what waited in it while no
+    // callback ran is discarded by start(), its channels ended.
+    void setMidiInput(int port, std::shared_ptr<MidiInbox> inbox) { midiInputs_.set(port, std::move(inbox)); }
+    const MidiInbox* midiInput(int port) const { return midiInputs_.wanted(port); }
+
     // MIDI events left out of full blocks since start() (m6b-midi-graph;
-    // graph::MidiSourceNode), reported as `midiEventsDropped`.
+    // PreparedGraph::takeDroppedMidi), reported as `midiEventsDropped`.
     std::uint64_t midiEventsDropped() const noexcept { return midiEventsDropped_.load(std::memory_order_acquire); }
 
     // Every device callback since start(), timed around process(): callbacks,
@@ -730,8 +740,10 @@ private:
     std::atomic<std::uint64_t> srcUnderruns_{0};
     std::atomic<std::uint64_t> srcMonitorUnderruns_{0};
     std::atomic<std::uint64_t> midiEventsDropped_{0};
-    // Audio side: a graph with MIDI rolled since its last block with rolling false,
-    // so notes may sound (m6b-midi-graph).
+    MidiInputBank midiInputs_;
+    // Audio side: a graph with MIDI rolled since its last block with rolling false, or
+    // one with a MIDI input was processed, so notes may sound (m6b-midi-graph,
+    // m6b-midi-input).
     bool notesMaySound_ = false;
     // Audio side: the input aligned with the buffer renderBlock() fills (no
     // channels without one), and the per-span view of it.

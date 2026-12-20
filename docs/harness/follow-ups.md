@@ -355,6 +355,12 @@ None of these blocks M5b; each has no owner yet unless it names one.
 5. Cubase's Draw tool also draws a clip's volume curve. Here key 8 edits automation
    points only; the clip curve has no milestone yet.
 
+## Before m6b-midi-record: feeding the fake MIDI input (from m6b-midi-input)
+
+1. `--midi-device fake` opens one input without a script, so it plays nothing. The
+   end-to-end launch test that records MIDI and kills the engine needs a way to feed it,
+   for example a launch option that names a file of scripted events.
+
 ## Where tests run
 
 - GitHub Actions is the required gate. It has no audio device and no third-party

@@ -41,6 +41,13 @@ namespace siann::graph {
 
 using host::AudioBufferView;
 
+// The MIDI inputs of one block (m6b-midi-input; spec, "MIDI", MIDI input): each port's
+// events at their offsets in it, in order.
+struct MidiInputBlock {
+    static constexpr int kPorts = 8;
+    std::array<host::EventList, static_cast<std::size_t>(kPorts)> ports{};
+};
+
 struct ProcessContext {
     std::int64_t blockStart = 0;  // timeline position of the first frame, in samples
     int frames = 0;
@@ -50,6 +57,8 @@ struct ProcessContext {
     // The block's device input at the session rate, at least `frames` long, or
     // nullptr without one. MonitorInputNode reads it.
     const AudioBufferView* input = nullptr;
+    // m6b-midi-input: the block's MIDI input, or nullptr. MidiInputNode reads it.
+    const MidiInputBlock* midiInput = nullptr;
     // m6a-lanes (spec, "Latency model"): the node's compiled arrival latency,
     // set per node by PreparedGraph::process. Frame i of the block carries the
     // audio of timeline position blockStart + i - arrivalLatency, where a node
@@ -229,14 +238,18 @@ public:
     // Output latency of the output node: how far its signal trails the timeline.
     std::int64_t totalLatency() const noexcept;
 
-    // m5b-engine-monitoring: true when a node is a MonitorInputNode (the driver
-    // then runs the graph while the transport is stopped).
+    // m5b-engine-monitoring: true when a node is a MonitorInputNode, or a
+    // MidiInputNode (m6b-midi-input): the driver then runs the graph while the
+    // transport is stopped.
     bool monitors() const noexcept;
     // m6b-midi-graph: true when a node is a MidiSourceNode (the driver then processes
     // the graph for one more block after a stop, which sends the note-offs).
     bool holdsMidi() const noexcept;
-    // After process(), on its thread: the MIDI events its sources dropped since the
-    // last call (MidiSourceNode::takeDropped).
+    // m6b-midi-input: true when a node is a MidiInputNode (the driver then processes
+    // the graph after this one for at least a block, which ends the input's keys).
+    bool hearsMidiInput() const noexcept;
+    // After process(), on its thread: the MIDI events its sources, inputs and plugin
+    // nodes dropped since the last call.
     std::uint64_t takeDroppedMidi() noexcept;
     // Per edge, 1 when it leaves a source (a node without input ports: a clip
     // player, a disk stream). A transport start of a graph that monitors raises

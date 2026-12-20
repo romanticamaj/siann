@@ -16,4 +16,8 @@ std::unique_ptr<DeviceListWatch> watchHardwareDevices(std::function<void()>) {
     return nullptr;
 }
 
+std::shared_ptr<host::MidiDevices> hardwareMidiDevices() {
+    return nullptr;
+}
+
 }  // namespace siann::engine_app

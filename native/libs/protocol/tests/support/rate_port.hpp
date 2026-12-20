@@ -15,7 +15,7 @@
 
 namespace siann::protocol::testing {
 
-class RatePort final : public TransportPort {
+class RatePort : public TransportPort {
 public:
     explicit RatePort(std::optional<std::int64_t> rate) : deviceRate(rate) {}
 

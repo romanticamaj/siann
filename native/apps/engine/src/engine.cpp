@@ -24,6 +24,7 @@
 #include "siann/hash/json.hpp"
 #include "siann/host/fake_audio_device.hpp"
 #include "siann/host/fake_callback_clock.hpp"
+#include "siann/host/fake_midi_device.hpp"
 #include "siann/media/wav_stream_writer.hpp"
 #include "siann/model/document.hpp"
 #include "siann/protocol/about.hpp"
@@ -60,6 +61,7 @@ struct Options {
     bool mcpTrusted = false;
     std::uintptr_t ownerWindow = 0;
     std::optional<std::string> device;
+    bool fakeMidi = false;  // --midi-device fake; system otherwise
     std::optional<std::int64_t> fakeCallbackNanos;
     std::optional<int> fakeOpenFailures;
     std::optional<DeviceBackoff> deviceBackoff;
@@ -247,6 +249,12 @@ Options parseOptions(const std::vector<std::string>& args) {
             options.ownerWindow = static_cast<std::uintptr_t>(parsed);
         } else if (arg == "--device") {
             options.device = value();
+        } else if (arg == "--midi-device") {
+            const std::string& kind = value();
+            if (kind != kFakeDevice && kind != "system") {
+                throw LaunchError("usage", "--midi-device must be fake or system");
+            }
+            options.fakeMidi = kind == kFakeDevice;
         } else if (arg == "--fake-callback-nanos") {
             options.fakeCallbackNanos = parseCallbackNanos(value());
         } else if (arg == "--fake-open-failures") {
@@ -270,6 +278,7 @@ Options parseOptions(const std::vector<std::string>& args) {
                                            "; usage: siann-engine --session <bundle> [--host 127.0.0.1] [--port 0] "
                                            "[--mcp-trusted] [--owner-window <handle>] "
                                            "[--device <id>] [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>] "
+                                           "[--midi-device <fake|system>] "
                                            "[--fake-callback-nanos N] [--fake-open-failures N] "
                                            "[--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge] "
                                            "[--record-ring-frames N] [--test-writer-stall-millis M] "
@@ -355,6 +364,9 @@ EngineHostOptions hostOptions(const Options& options, std::ostream& err) {
     fakeDetails.inputChannelNames = {"Fake In 1", "Fake In 2"};
     fakeDetails.outputChannelNames = {"Fake Out 1", "Fake Out 2"};
     fake.details = std::move(fakeDetails);
+    // m6b-midi-input: one fake input without a script, which plays nothing, or the
+    // system's. Tests that deliver events build an EngineHost in process.
+    chosen.midiDevices = options.fakeMidi ? std::make_shared<host::FakeMidiDevices>() : hardwareMidiDevices();
     chosen.watchDeviceList = watchHardwareDevices;
     chosen.listDevices = [] {
         // The fake device loops its two outputs back to two inputs (m5b-engine-record),

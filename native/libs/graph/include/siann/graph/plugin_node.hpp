@@ -43,6 +43,12 @@
 // earlier graph and is none now) sends their note-offs at offset 0 of its next
 // processed block.
 //
+// MIDI input (m6b-midi-input): setMidiInput() adds the track's MidiInputNode, whose
+// events follow the source's at the same offset, and whose held keys are a
+// MidiInputKeys handled like the clips'. The two lists together hold at most
+// host::kMaxBlockOutputEvents events, every note-off before anything else; the rest
+// are dropped and counted (takeDroppedMidi()).
+//
 // Nothing here takes a lock or allocates after construction; a ctest check
 // (SiannNoLocks.cmake) keeps lock names out of this file's source.
 
@@ -54,6 +60,7 @@
 
 #include "siann/graph/automation.hpp"
 #include "siann/graph/graph.hpp"
+#include "siann/graph/midi_input_node.hpp"
 #include "siann/graph/midi_source.hpp"
 #include "siann/host/held_notes.hpp"
 #include "siann/host/interfaces.hpp"
@@ -109,7 +116,8 @@ class PluginNode final : public Node {
 public:
     PluginNode(host::PluginInstance& instance, int channels, std::int64_t sampleRate, bool timed,
                NowNanos now = &steadyNowNanos, rt::CallbackTimer* sharedTimer = nullptr,
-               PendingParameters* sharedParameters = nullptr, host::HeldNotes* sharedHeldNotes = nullptr);
+               PendingParameters* sharedParameters = nullptr, host::HeldNotes* sharedHeldNotes = nullptr,
+               MidiInputKeys* sharedInputKeys = nullptr);
 
     std::vector<int> inputPorts() const override { return {channels_}; }
     int outputChannels() const override { return channels_; }
@@ -144,6 +152,10 @@ public:
     // It follows this node's keys from here on. Ignored, with false returned, for an
     // instance that takes no MIDI.
     bool setMidiSource(MidiSourceNode& source);
+    // The same for the track's MIDI input, between the source and this node.
+    bool setMidiInput(MidiInputNode& input);
+    // The thread that processes the node: the events dropped since the last call.
+    std::uint64_t takeDroppedMidi() noexcept;
 
     // Any thread; takes effect at the next block.
     void setBypass(bool bypass) noexcept { bypass_.store(bypass, std::memory_order_release); }
@@ -157,7 +169,8 @@ private:
     // The block's events with the lanes': `laneEvents_`, filled and sorted here.
     host::EventList laneBlockEvents(const ProcessContext& context) noexcept;
     bool laned(std::uint32_t index) const noexcept;
-    // `parameters` and the block's MIDI in one list, by offset.
+    // `parameters` and the block's MIDI, the clips' and then the input's, in one list
+    // by offset.
     host::EventList withMidi(host::EventList parameters) noexcept;
     void reserveEvents();
 
@@ -177,8 +190,12 @@ private:
     host::HeldNotes* heldNotes_;
     bool takesMidi_;
     const MidiSourceNode* midiSource_ = nullptr;  // not owned: a node of the same graph
+    MidiInputKeys ownInputKeys_;
+    MidiInputKeys* inputKeys_;
+    const MidiInputNode* midiInput_ = nullptr;  // not owned: a node of the same graph
+    std::uint64_t droppedMidi_ = 0;
     // For an instance that takes MIDI: the merged list, then room for the note-offs
-    // of a node without a source.
+    // of a node without a source and of one without an input.
     std::vector<host::BlockEvent> events_;
     std::atomic<bool> bypass_{false};
 };

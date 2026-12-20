@@ -377,6 +377,8 @@ export const en = {
   'agent.tool.engine_status': 'read the engine status',
   'agent.tool.list_devices': 'listed the audio devices',
   'agent.tool.select_device': 'selected an audio device',
+  'agent.tool.list_midi_inputs': 'listed the MIDI inputs',
+  'agent.tool.select_midi_inputs': 'selected the MIDI inputs',
   'agent.tool.record_arm': 'set a track to record',
   'agent.tool.record': 'started or stopped recording',
   'agent.tool.create_session': 'created a session',

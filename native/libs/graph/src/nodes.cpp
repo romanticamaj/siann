@@ -515,6 +515,34 @@ void FakeLatencyNode::process(const ProcessContext& context, std::span<const Aud
     position_ = (position_ + static_cast<std::size_t>(context.frames)) % length;
 }
 
+MonitorWindow monitorWindow(MonitorInputMode mode, const MonitorGate* gate, const ProcessContext& context,
+                            int frames) noexcept {
+    if (mode == MonitorInputMode::input) {
+        return {true, 0, frames};
+    }
+    if (gate == nullptr) {
+        return {false, 0, frames};
+    }
+    if (!context.rolling) {
+        return {gate->armed.load(std::memory_order_acquire), 0, frames};
+    }
+    MonitorWindow window{gate->capturing.load(std::memory_order_acquire), 0, frames};
+    if (window.wanted) {
+        // While capturing it follows the capture window frame by frame
+        // (m5b-engine-punch-count-in).
+        const std::int64_t from = gate->captureFrom.load(std::memory_order_acquire);
+        const std::int64_t until = gate->captureUntil.load(std::memory_order_acquire);
+        const std::int64_t start = context.blockStart;
+        if (from > start) {
+            window.start = static_cast<int>(std::min<std::int64_t>(from - start, frames));
+        }
+        if (until < start + frames) {
+            window.end = static_cast<int>(std::max<std::int64_t>(until - start, 0));
+        }
+    }
+    return window;
+}
+
 MonitorInputNode::MonitorInputNode(int channels, MonitorInputMode mode, int inputPort, int inputChannels,
                                    const MonitorGate* gate, int fadeFrames)
     : channels_(channels),
@@ -532,35 +560,10 @@ void MonitorInputNode::prepare(int maxBlockFrames) {
     blend_.assign(static_cast<std::size_t>(std::max(maxBlockFrames, 0)), 0.0f);
 }
 
-bool MonitorInputNode::wantsInput(bool rolling) const noexcept {
-    if (mode_ == MonitorInputMode::input) {
-        return true;
-    }
-    if (gate_ == nullptr) {
-        return false;
-    }
-    return rolling ? gate_->capturing.load(std::memory_order_acquire) : gate_->armed.load(std::memory_order_acquire);
-}
-
 void MonitorInputNode::process(const ProcessContext& context, std::span<const AudioBufferView> inputs,
                                const AudioBufferView& output) noexcept {
     const int frames = std::min(context.frames, static_cast<int>(blend_.size()));
-    const bool wanted = wantsInput(context.rolling);
-    // Auto monitoring while capturing follows the capture window frame by frame
-    // (m5b-engine-punch-count-in): [windowStart, windowEnd) in this block's frames.
-    int windowStart = 0;
-    int windowEnd = frames;
-    if (wanted && context.rolling && mode_ == MonitorInputMode::automatic && gate_ != nullptr) {
-        const std::int64_t from = gate_->captureFrom.load(std::memory_order_acquire);
-        const std::int64_t until = gate_->captureUntil.load(std::memory_order_acquire);
-        const std::int64_t start = context.blockStart;
-        if (from > start) {
-            windowStart = static_cast<int>(std::min<std::int64_t>(from - start, frames));
-        }
-        if (until < start + frames) {
-            windowEnd = static_cast<int>(std::max<std::int64_t>(until - start, 0));
-        }
-    }
+    const auto [wanted, windowStart, windowEnd] = monitorWindow(mode_, gate_, context, frames);
     const int target = wanted ? fadeFrames_ : 0;
     if (!primed_) {
         // The first block starts where it is: the graph's own rise covers it.

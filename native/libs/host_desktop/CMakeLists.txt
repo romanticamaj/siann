@@ -3,6 +3,7 @@
 add_library(siann_host_desktop STATIC
   src/juce_audio_device.cpp
   src/juce_editor_window.cpp
+  src/juce_midi_device.cpp
   src/juce_plugin_host.cpp
 )
 add_library(siann::host_desktop ALIAS siann_host_desktop)
@@ -46,7 +47,8 @@ target_compile_definitions(siann_host_desktop PRIVATE
 if(MSVC)
   target_compile_options(siann_host_desktop PRIVATE /utf-8)  # JUCE sources are UTF-8
 endif()
-siann_apply_source_options(src/juce_audio_device.cpp src/juce_editor_window.cpp src/juce_plugin_host.cpp)
+siann_apply_source_options(src/juce_audio_device.cpp src/juce_editor_window.cpp src/juce_midi_device.cpp
+                           src/juce_plugin_host.cpp)
 
 if(SIANN_BUILD_TESTS)
   add_subdirectory(test_plugin)
@@ -54,6 +56,7 @@ if(SIANN_BUILD_TESTS)
   add_executable(siann_host_desktop_tests
     tests/juce_device_info_test.cpp
     tests/juce_device_test.cpp
+    tests/juce_midi_device_test.cpp
     tests/juce_plugin_host_test.cpp
   )
   if(APPLE)
@@ -64,11 +67,11 @@ if(SIANN_BUILD_TESTS)
   target_link_libraries(siann_host_desktop_tests PRIVATE siann::host_desktop siann::host_clap siann::realtime
                         siann_rt_alloc_guard Catch2::Catch2WithMain)
   siann_apply_compile_options(siann_host_desktop_tests)
-  # juce_device_info_test.cpp derives from JUCE's device classes: JUCE's headers with
+  # These derive from or call JUCE's device classes: JUCE's headers with
   # exactly the library's definitions, and the modules compiled once, in the library.
   target_include_directories(siann_host_desktop_tests SYSTEM PRIVATE
     "$<TARGET_PROPERTY:juce::juce_audio_devices,INTERFACE_INCLUDE_DIRECTORIES>")
-  set_source_files_properties(tests/juce_device_info_test.cpp PROPERTIES
+  set_source_files_properties(tests/juce_device_info_test.cpp tests/juce_midi_device_test.cpp PROPERTIES
     COMPILE_DEFINITIONS "$<TARGET_PROPERTY:siann_host_desktop,COMPILE_DEFINITIONS>")
   # The plugin is hosted from its build location, so these tests never skip.
   add_dependencies(siann_host_desktop_tests siann_test_plugin_VST3 siann_test_instrument_VST3

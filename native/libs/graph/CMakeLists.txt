@@ -1,6 +1,7 @@
 add_library(siann_graph
   src/automation.cpp
   src/graph.cpp
+  src/midi_input_node.cpp
   src/midi_source.cpp
   src/nodes.cpp
   src/plugin_node.cpp
@@ -17,6 +18,7 @@ if(SIANN_BUILD_TESTS)
     tests/automation_test.cpp
     tests/graph_test.cpp
     tests/midi_source_test.cpp
+    tests/midi_input_node_test.cpp
     tests/plugin_node_test.cpp
   )
   # siann-hash reads the shared JSON fixture (tests only).
@@ -32,6 +34,10 @@ if(SIANN_BUILD_TESTS)
     # A track's MIDI clips, and the keys that sound (m6b-midi-graph).
     "${CMAKE_CURRENT_SOURCE_DIR}/src/midi_source.cpp"
     "${PROJECT_SOURCE_DIR}/libs/host_api/include/siann/host/held_notes.hpp"
+    # A MIDI input's way from its device to the track (m6b-midi-input).
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/midi_input_node.cpp"
+    "${PROJECT_SOURCE_DIR}/libs/realtime/include/siann/realtime/midi_inbox.hpp"
+    "${PROJECT_SOURCE_DIR}/libs/realtime/src/midi_inbox.cpp"
     "${PROJECT_SOURCE_DIR}/libs/host_desktop/src/juce_plugin_host.cpp"
     # An AU's lane values, set before processBlock (m6a-precision).
     "${PROJECT_SOURCE_DIR}/libs/host_desktop/src/au_parameters_mac.mm"

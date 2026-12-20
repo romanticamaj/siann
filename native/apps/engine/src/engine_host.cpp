@@ -199,6 +199,8 @@ EngineHost::EngineHost(session::Session& session, EngineHostOptions options)
       listDevices_(std::move(options.listDevices)),
       deviceFactory_(std::move(options.deviceFactory)),
       missingDevice_(options.deviceError.value_or(protocol::DeviceProblem{"no_device", "no audio device was given"})),
+      midiDevices_(std::move(options.midiDevices)),
+      midiInboxCapacity_(options.midiInboxCapacity),
       playbackOptions_(withoutAutoPlay(std::move(options.playback), *pluginHosts_, registry_)),
       diagnostic_(std::move(options.diagnostic)),
       bufferFrames_(options.bufferFrames),
@@ -249,6 +251,7 @@ void EngineHost::bind(session::Session& session) {
     // Cycle and click are engine state, not the graph's: every engine gets them.
     engine_->setCycle(session.cycle());
     engine_->setClick(click_.enabled, click_.gainMilliDb);
+    attachMidiInputs();  // and the open MIDI inputs (m6b-midi-input)
     loadAttemptHead_ = session.history().head().envelope.id;
     if (auto problem = graphProblem([this] { engine_->load(); })) {
         say("cannot load the session (" + problem->code + "): " + problem->message);
@@ -386,6 +389,7 @@ void EngineHost::tick() {
     // CLAP's main-thread callbacks (restarts, flushes) first, so the engine's tick
     // drains what they reported.
     pluginHosts_->clap.runMainThreadCallbacks();
+    lostMidiInputs_.clear();
     if (!loaded_) {
         // The first graph could not be built: again once main has a new head.
         if (session_->history().head().envelope.id != loadAttemptHead_) {
@@ -445,6 +449,10 @@ void EngineHost::shutdown() {
     if (device_) {
         device_->close();
     }
+    for (std::optional<MidiInput>& input : midiInputs_) {
+        input.reset();
+    }
+    lostMidiInputs_.clear();
 }
 
 // ---- the plugin registry (m5-plugin-registry, Protocol v0 item 21) ---------------
@@ -895,6 +903,12 @@ protocol::EngineStatus EngineHost::status() const {
         out.srcUnderruns = engine_->driver().srcUnderruns();
         out.midiEventsDropped = engine_->driver().midiEventsDropped();
     }
+    for (std::size_t port = 0; port < midiInputs_.size(); ++port) {
+        if (const std::optional<MidiInput>& input = midiInputs_[port]) {
+            out.midiInputs.push_back({input->id, input->name, static_cast<int>(port), input->inbox->drops(),
+                                      input->inbox->lateEvents()});
+        }
+    }
     // m5b-engine-monitoring: what a monitored input takes, while an input is open.
     if (running_ && loaded_ && openInputChannels() > 0) {
         out.monitorRoundTripFrames = engine_->driver().latency().monitorRoundTripFrames;
@@ -969,6 +983,105 @@ std::vector<protocol::DeviceDescription> EngineHost::devices() const {
         }
     }
     return listed;
+}
+
+// ---- MIDI inputs (m6b-midi-input, Protocol v0 item 42) ---------------------------
+
+static_assert(protocol::kMaxMidiInputs == realtime::MidiInputBank::kPorts);
+
+std::vector<protocol::MidiInputDescription> EngineHost::midiInputs() const {
+    std::vector<protocol::MidiInputDescription> out;
+    if (midiDevices_ == nullptr) {
+        return out;
+    }
+    for (const host::MidiDeviceInfo& listed : midiDevices_->list()) {
+        protocol::MidiInputDescription& one = out.emplace_back();
+        one.id = listed.id;
+        one.name = listed.name;
+        for (std::size_t port = 0; port < midiInputs_.size(); ++port) {
+            if (midiInputs_[port] && midiInputs_[port]->id == listed.id) {
+                one.port = static_cast<int>(port);
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<protocol::MidiInputDescription> EngineHost::selectMidiInputs(const std::vector<std::string>& ids) {
+    const std::vector<host::MidiDeviceInfo> listed =
+        midiDevices_ ? midiDevices_->list() : std::vector<host::MidiDeviceInfo>{};
+    std::vector<host::MidiDeviceInfo> wanted;
+    for (const std::string& id : ids) {
+        const auto found = std::find_if(listed.begin(), listed.end(),
+                                        [&id](const host::MidiDeviceInfo& one) { return one.id == id; });
+        if (found == listed.end()) {
+            throw protocol::TransportPortError("not_found", "no MIDI input " + id + "; engine.midi_inputs lists them");
+        }
+        wanted.push_back(*found);
+    }
+    if (wanted.size() > midiInputs_.size()) {
+        throw protocol::TransportPortError("invalid_params", "at most " + std::to_string(midiInputs_.size()) +
+                                                                 " MIDI inputs can be open");
+    }
+    const auto openPort = [this](const std::string& id) {
+        return std::find_if(midiInputs_.begin(), midiInputs_.end(),
+                            [&id](const std::optional<MidiInput>& one) { return one && one->id == id; });
+    };
+    // The new ones first: when one does not open, the others close and nothing changed.
+    std::array<std::optional<MidiInput>, protocol::kMaxMidiInputs> next;
+    for (std::size_t port = 0; port < wanted.size(); ++port) {
+        if (openPort(wanted[port].id) == midiInputs_.end()) {
+            next[port] = openMidiInput(wanted[port]);
+        }
+    }
+    for (std::size_t port = 0; port < wanted.size(); ++port) {
+        if (!next[port]) {
+            std::swap(next[port], *openPort(wanted[port].id));
+        }
+    }
+    // `midiInputs_` now holds what closes. An inbox has one port at a time: every old
+    // port lets go before a new one takes it.
+    std::swap(midiInputs_, next);
+    attachMidiInputs();
+    return midiInputs();
+}
+
+EngineHost::MidiInput EngineHost::openMidiInput(const host::MidiDeviceInfo& info) {
+    MidiInput input{info.id, info.name, std::make_shared<realtime::MidiInbox>(midiInboxCapacity_), nullptr};
+    try {
+        input.device = midiDevices_->create(info.id);
+        input.device->setOnLost([this, id = info.id] { midiInputLost(id); });
+        // The device's own thread from here on: it only pushes.
+        input.device->open(info.id, [inbox = input.inbox](const host::MidiInputEvent& event) { inbox->push(event); });
+    } catch (const host::DeviceError& error) {
+        throw protocol::TransportPortError(error.code(), error.what());
+    }
+    return input;
+}
+
+void EngineHost::midiInputLost(const std::string& id) {
+    for (std::optional<MidiInput>& input : midiInputs_) {
+        if (input && input->id == id) {
+            say("the MIDI input " + input->name + " is gone");
+            lostMidiInputs_.push_back(std::move(input->device));
+            input.reset();
+            attachMidiInputs();
+        }
+    }
+}
+
+// What each port of the engine hears becomes what is open on it; the driver leaves a
+// port alone whose inbox stays.
+void EngineHost::attachMidiInputs() {
+    for (const bool attach : {false, true}) {
+        for (std::size_t port = 0; port < midiInputs_.size(); ++port) {
+            const std::shared_ptr<realtime::MidiInbox> inbox =
+                midiInputs_[port] ? midiInputs_[port]->inbox : nullptr;
+            if (attach || engine_->midiInput(static_cast<int>(port)) != inbox.get()) {
+                engine_->setMidiInput(static_cast<int>(port), attach ? inbox : nullptr);
+            }
+        }
+    }
 }
 
 protocol::DeviceInfo EngineHost::selectDevice(const std::string& id) {

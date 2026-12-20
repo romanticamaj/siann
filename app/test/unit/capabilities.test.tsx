@@ -131,6 +131,13 @@ test('has(method) and feature(name) over the full and the reduced capabilities',
   // m6b-midi-graph: instrument tracks sound (no method of its own).
   assert.equal(full.feature('midiPlayback'), true);
   assert.equal(reduced.feature('midiPlayback'), false);
+  // m6b-midi-input: the MIDI inputs and their selection.
+  assert.equal(full.feature('midiInput'), true);
+  assert.equal(reduced.feature('midiInput'), false);
+  for (const method of ['engine.midi_inputs', 'engine.select_midi_inputs']) {
+    assert.equal(full.has(method), true, method);
+    assert.equal(reduced.has(method), false, method);
+  }
   for (const name of ['midi_clip.move', 'midi_clip.place', 'midi_clip.remove', 'midi_clip.set_events', 'midi_clip.set_mute', 'track.set_midi_input']) {
     assert.equal(full.command(name), true, name);
     assert.equal(reduced.command(name), false, name);

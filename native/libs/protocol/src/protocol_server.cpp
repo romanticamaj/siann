@@ -402,6 +402,7 @@ const std::vector<std::string_view> kMethods = {
     "audition.hear",   "render.start",    "job.status",      "transport.play",    "transport.stop",
     "transport.locate", "engine.status", "plugin.instantiate", "plugin.open_editor", "plugin.close_editor",
     "plugin.set_parameter", "plugin.registry", "plugin.approve", "engine.devices", "engine.select_device",
+    "engine.midi_inputs", "engine.select_midi_inputs",
     "gesture.begin",   "gesture.update",  "gesture.hold",    "gesture.end",       "gesture.cancel",
     "plan.list",       "plan.preview",    "transport.set_cycle", "transport.set_click",
     "transport.set_punch", "transport.set_preroll", "transport.set_count_in",
@@ -501,6 +502,26 @@ std::optional<std::string> optionalString(const Value& params, std::string_view 
         throw ProtocolError("invalid_params", std::string(method) + ": " + std::string(key) + " must be a string");
     }
     return member->asString();
+}
+
+// engine.select_midi_inputs' ids (Protocol v0 item 42).
+std::vector<std::string> midiInputIds(const Value& params, std::string_view method) {
+    const auto refuse = [method]() -> ProtocolError {
+        return {"invalid_params", std::string(method) + " needs an array ids of at most " +
+                                      std::to_string(kMaxMidiInputs) + " distinct strings"};
+    };
+    const Value* list = params.find("ids");
+    if (list == nullptr || list->kind() != Value::Kind::array || list->asArray().size() > kMaxMidiInputs) {
+        throw refuse();
+    }
+    std::vector<std::string> ids;
+    for (const Value& id : list->asArray()) {
+        if (id.kind() != Value::Kind::string || std::find(ids.begin(), ids.end(), id.asString()) != ids.end()) {
+            throw refuse();
+        }
+        ids.push_back(id.asString());
+    }
+    return ids;
 }
 
 // A non-negative decimal integer in a string (sample positions are strings).
@@ -664,6 +685,30 @@ Value devicesJson(const std::vector<DeviceDescription>& devices) {
     return Value(Object{{"devices", Value(std::move(out))}});
 }
 
+// engine.midi_inputs (Protocol v0 item 42).
+Value midiInputsJson(const std::vector<MidiInputDescription>& inputs) {
+    Array out;
+    for (const MidiInputDescription& input : inputs) {
+        out.push_back(Value(Object{{"id", Value(input.id)},
+                                   {"name", Value(input.name)},
+                                   {"open", Value(input.port.has_value())},
+                                   {"port", countOrNull(input.port)}}));
+    }
+    return Value(Object{{"inputs", Value(std::move(out))}});
+}
+
+Value midiInputStatusJson(const std::vector<MidiInputStatus>& inputs) {
+    Array out;
+    for (const MidiInputStatus& input : inputs) {
+        out.push_back(Value(Object{{"id", Value(input.id)},
+                                   {"name", Value(input.name)},
+                                   {"port", Value(input.port)},
+                                   {"midiInboxDrops", decimal(input.midiInboxDrops)},
+                                   {"midiLateEvents", decimal(input.midiLateEvents)}}));
+    }
+    return Value(std::move(out));
+}
+
 Value engineStatusJson(const EngineStatus& status) {
     Object out{{"device", deviceJson(status.device)},
                {"playing", Value(status.playing)},
@@ -680,6 +725,7 @@ Value engineStatusJson(const EngineStatus& status) {
                {"underruns", decimal(status.underruns)},
                {"srcUnderruns", decimal(status.srcUnderruns)},
                {"midiEventsDropped", decimal(status.midiEventsDropped)},
+               {"midiInputs", midiInputStatusJson(status.midiInputs)},
                {"monitorRoundTripFrames", status.monitorRoundTripFrames
                                               ? Value(static_cast<double>(*status.monitorRoundTripFrames))
                                               : Value(nullptr)},
@@ -2165,6 +2211,8 @@ struct ProtocolServer::Impl {
                                       {"midiClips", Value(true)},
                                       // Protocol v0 item 41 (m6b-midi-graph).
                                       {"midiPlayback", Value(true)},
+                                      // Protocol v0 item 42 (m6b-midi-input).
+                                      {"midiInput", Value(options.transportPort != nullptr)},
                                       {"markers", Value(true)},
                                       {"automationLanes", Value(true)},  // m6a-lanes
                                       // m6a-write-passes: automation.arm, automation.arm_state.
@@ -3113,6 +3161,14 @@ struct ProtocolServer::Impl {
             const std::optional<std::string> inputId = optionalString(request.params, "inputId", method);
             return success(request.requestId, deviceJson(inputId ? transportPort.selectDeviceWithInput(id, inputId)
                                                                  : transportPort.selectDevice(id)));
+        }
+        if (method == "engine.midi_inputs") {
+            return success(request.requestId, midiInputsJson(requireTransport().midiInputs()));
+        }
+        if (method == "engine.select_midi_inputs") {
+            TransportPort& transportPort = requireTransport();
+            return success(request.requestId,
+                           midiInputsJson(transportPort.selectMidiInputs(midiInputIds(request.params, method))));
         }
         if (method == "record.arm") {
             RecordPort& recordPort = requireRecordPort();

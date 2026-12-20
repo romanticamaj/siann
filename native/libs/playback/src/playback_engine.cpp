@@ -272,6 +272,12 @@ using StreamReuse = std::function<realtime::DiskStream*(const std::string& track
 // Returns a monitored track's gate (m5b-engine-monitoring), or nullptr for none.
 using GateFor = std::function<const graph::MonitorGate*(const std::string& trackId)>;
 
+// Whether the live strip of an instrument track has a MidiInputNode (m6b-midi-input).
+bool hearsMidiInput(const model::Track& track) {
+    return track.kind == model::TrackKind::instrument && track.monitor != model::MonitorMode::off &&
+           track.midiInput.has_value();
+}
+
 // compileForPlayback() with stream reuse. `tracks` receives every track's
 // stream (reused or new); compiled.streams holds only the new ones.
 CompiledPlayback compileWith(const model::Document& document, const std::filesystem::path& bundle,
@@ -334,12 +340,21 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
         const graph::NodeId meter = builder.add(std::make_unique<graph::MeterNode>(2), track.id + ".meter");
         // m5b-engine-monitoring: the strip of a monitored track starts with its
         // monitor input (the clips or the device input, decided per block). An
-        // instrument track has no audio input to monitor.
+        // instrument track monitors its MIDI input, if it has one (m6b-midi-input).
         std::optional<graph::NodeId> monitor;
-        if (track.monitor != model::MonitorMode::off && midi == nullptr) {
-            const graph::MonitorInputMode mode = track.monitor == model::MonitorMode::input
-                                                     ? graph::MonitorInputMode::input
-                                                     : graph::MonitorInputMode::automatic;
+        graph::MidiInputNode* midiInput = nullptr;
+        const graph::MonitorInputMode mode = track.monitor == model::MonitorMode::input
+                                                 ? graph::MonitorInputMode::input
+                                                 : graph::MonitorInputMode::automatic;
+        if (hearsMidiInput(track)) {
+            auto input = std::make_unique<graph::MidiInputNode>(track.channels, track.midiInput->port,
+                                                                track.midiInput->channel, mode,
+                                                                gateFor ? gateFor(track.id) : nullptr);
+            midiInput = input.get();
+            const graph::NodeId thru = builder.add(std::move(input), track.id + ".midi-input");
+            builder.connect(player, thru);
+            player = thru;
+        } else if (track.monitor != model::MonitorMode::off && midi == nullptr) {
             const int port = track.input ? track.input->port : 0;
             const int inputChannels = track.input ? track.input->channels : 0;
             monitor = builder.add(std::make_unique<graph::MonitorInputNode>(track.channels, mode, port, inputChannels,
@@ -354,8 +369,9 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
             for (const model::PluginSlot* slot : document.slotsOnTrack(track.id)) {
                 if (auto node =
                         plugins->lanedPluginNode(*slot, track.channels, engine::slotLanes(automation, slot->id))) {
-                    if (midi != nullptr) {
-                        engine::playInstrument(document, track, *slot, *midi, *node);
+                    if (midi != nullptr && engine::playInstrument(document, track, *slot, *midi, *node) &&
+                        midiInput != nullptr) {
+                        static_cast<graph::PluginNode&>(*node).setMidiInput(*midiInput);
                     }
                     const graph::NodeId insert = builder.add(std::move(node), track.id + ".insert." + slot->id);
                     compiled.slots.emplace(pluginSlotKey(slot->id), insert);
@@ -1064,7 +1080,8 @@ AuditionCost PlaybackEngine::estimateCost(const model::Document& document) const
     cost.nodes = 3 + 3 * flat.size() + 3 * document.allBuses().size() + document.allSends().size() +
                  document.allPluginSlots().size();
     for (const engine::FlatTrack& track : flat) {
-        if (track.track->monitor != model::MonitorMode::off && track.track->kind == model::TrackKind::audio) {
+        if (hearsMidiInput(*track.track) ||
+            (track.track->monitor != model::MonitorMode::off && track.track->kind == model::TrackKind::audio)) {
             ++cost.nodes;
         }
     }

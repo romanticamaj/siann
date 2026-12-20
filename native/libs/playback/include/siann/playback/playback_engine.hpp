@@ -320,6 +320,9 @@ struct WaitingEntry {
 // and reaches its output (the master or a bus) and, through each send, its
 // send buses over low-latency edges (engine::wireMix). compileForPlayback gives it no
 // gate (auto never sees an arm); the PlaybackEngine gives it the track's gate.
+//
+// m6b-midi-input: an instrument track with a midiInput, its monitor not off, has a
+// MidiInputNode (the same mode and gate) between its MIDI clips and its first slot.
 CompiledPlayback compileForPlayback(const model::Document& document, const std::filesystem::path& bundle,
                                     const PlaybackOptions& options, PluginInstanceTable* plugins = nullptr);
 
@@ -445,6 +448,12 @@ public:
     // the track's MonitorInputNode; the engine host arms it and binds it to the
     // track's capture bank slot.
     graph::MonitorGate& monitorGate(const std::string& trackId);
+    // m6b-midi-input, control side: what the instrument tracks on a MIDI input port
+    // hear (GraphDriver::setMidiInput).
+    void setMidiInput(int port, std::shared_ptr<realtime::MidiInbox> inbox) {
+        driver_.setMidiInput(port, std::move(inbox));
+    }
+    const realtime::MidiInbox* midiInput(int port) const { return driver_.midiInput(port); }
     // The stream of a track in the most recently published graph, or nullptr.
     const realtime::DiskStream* streamFor(const std::string& trackId) const noexcept;
 

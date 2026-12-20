@@ -724,6 +724,8 @@ TEST_CASE("a fake callback time needs the fake device and sane bounds", "[engine
         {"--session", utf8(bundle), "--device-backoff", "1:2:99999999999"},
         {"--session", utf8(bundle), "--device-backoff"},
         {"--session", utf8(bundle), "--device", "fake", "--test-wedge"},
+        {"--session", utf8(bundle), "--midi-device", "real"},  // m6b-midi-input
+        {"--session", utf8(bundle), "--midi-device"},
     };
     const ScopedEnv notUnderTest("SIANN_SHELL_TEST", "");
     for (const auto& args : launches) {
@@ -950,6 +952,44 @@ TEST_CASE("engine.devices lists fake on every build, and what siann-cli devices 
     }
     CHECK(stopEngine(child) == 0);
 }
+
+// m6b-midi-input, Protocol v0 item 42.
+TEST_CASE("a launch with --midi-device fake lists the scripted input and select_midi_inputs opens it", "[engine][launch][midi]") {
+    ix::initNetSystem();
+    TempDir dir;
+    PipedProcess child(SIANN_ENGINE_EXE, withArgs(launchArgs(dir.path() / "Song.siann"), {"--midi-device", "fake"}));
+    const Value ready = readyLine(child);
+    {
+        EngineClient client(ready);
+        CHECK(jcs::canonicalize(client.ok("engine.midi_inputs")) ==
+              R"({"inputs":[{"id":"fake","name":"Fake MIDI input","open":false,"port":null}]})");
+        const auto select = [](json::Array ids) { return Value(Object{{"ids", Value(std::move(ids))}}); };
+        CHECK(jcs::canonicalize(client.ok("engine.select_midi_inputs", select({Value("fake")}))) ==
+              R"({"inputs":[{"id":"fake","name":"Fake MIDI input","open":true,"port":0}]})");
+        CHECK(jcs::canonicalize(at(client.ok("engine.status"), "midiInputs")) ==
+              R"([{"id":"fake","midiInboxDrops":"0","midiLateEvents":"0","name":"Fake MIDI input","port":0}])");
+        CHECK(client.errorOf("engine.select_midi_inputs", select({Value("nope")})) == "not_found");
+        CHECK(at(at(client.ok("engine.midi_inputs"), "inputs").asArray()[0], "open").asBool());
+        CHECK(at(at(client.ok("engine.capabilities"), "features"), "midiInput").asBool());
+        CHECK_FALSE(
+            at(at(client.ok("engine.select_midi_inputs", select({})), "inputs").asArray()[0], "open").asBool());
+    }
+    CHECK(stopEngine(child) == 0);
+}
+
+#if !defined(SIANN_ENGINE_WITH_JUCE)
+TEST_CASE("a core build's system has no MIDI input", "[engine][launch][midi]") {
+    ix::initNetSystem();
+    TempDir dir;
+    PipedProcess child(SIANN_ENGINE_EXE, launchArgs(dir.path() / "Song.siann"));
+    const Value ready = readyLine(child);
+    {
+        EngineClient client(ready);
+        CHECK(at(client.ok("engine.midi_inputs"), "inputs").asArray().empty());
+    }
+    CHECK(stopEngine(child) == 0);
+}
+#endif
 
 TEST_CASE("an engine launched without a device plays once fake is selected", "[engine][launch][devices]") {
     ix::initNetSystem();

@@ -228,6 +228,9 @@ void GraphDriver::start(host::AudioDevice& device, const host::AudioDeviceConfig
     srcMonitorUnderruns_.store(0, std::memory_order_relaxed);
     midiEventsDropped_.store(0, std::memory_order_relaxed);
     renderInput_ = {};
+    // Through SRC a step renders up to a block ahead of the device's frames (and a
+    // frame or two of rounding).
+    midiInputs_.start(latency_.sessionRate, latency_.deviceRate, src_ != nullptr ? src_->block + 2 : 0);
     timing_.reset();
     load_.reset();
     deviceLost_.store(false, std::memory_order_release);
@@ -240,6 +243,7 @@ void GraphDriver::start(host::AudioDevice& device, const host::AudioDeviceConfig
     // never acted on here) and, from the same two clock reads, into load_.
     device.start([this](const host::AudioBufferView& in, const host::AudioBufferView& out) {
         const std::int64_t begin = nowNanos();
+        midiInputs_.begin(begin, out.frames);
         process(in, out);
         const std::int64_t duration = nowNanos() - begin;
         timing_.record(out.frames, deviceStatus_.sampleRate, duration);
@@ -318,6 +322,8 @@ void GraphDriver::poll() {
     lendClickTempo();  // reclaims retired tables, then lends a waiting one
     reclaimLanes();
     if (state_ == DriverState::stopped) {
+        midiInputs_.adopt();
+        midiInputs_.reclaim();
         drainPasses();  // nobody else drives the graph; apply changes here
         drainParams();
         drainCycle();
@@ -337,6 +343,7 @@ void GraphDriver::poll() {
         stop();
         return;
     }
+    midiInputs_.reclaim();
     drainRetired();
     handleLatencyChanges();
     if (inFlight_ && std::chrono::steady_clock::now() - sentAt_ > options_.ackTimeout) {
@@ -1348,8 +1355,8 @@ void GraphDriver::renderBlock(const host::AudioBufferView& output, int offset, i
     }
 }
 
-// The one block a graph that does not monitor gets after a stop: its MIDI sources end
-// every sounding note. Nothing of it is heard or metered and the playhead stays.
+// The one block a graph that does not monitor gets after a stop, or after a graph with
+// a MIDI input: its MIDI sources and plugins end every sounding note. Nothing of it is heard or metered and the playhead stays.
 void GraphDriver::releaseNotes(std::int64_t position, int frames) noexcept {
     graph::ProcessContext context{position, frames};
     context.rolling = false;
@@ -1509,6 +1516,7 @@ host::AudioBufferView GraphDriver::takeMonitorBlock() noexcept {
 
 void GraphDriver::renderSpan(const host::AudioBufferView& output, int offset, int frames, bool playing) noexcept {
     const std::int64_t position = playhead_.load(std::memory_order_relaxed);
+    const graph::MidiInputBlock* const midiInput = midiInputs_.span(frames);  // processed or not
     const host::AudioBufferView* source = nullptr;
     // Path ramps run inside the graph on the affected edges only: the duck in
     // the old graph (with the recompiled graph's mask; the edges are the same)
@@ -1543,8 +1551,9 @@ void GraphDriver::renderSpan(const host::AudioBufferView& output, int offset, in
         graph::ProcessContext context{position, frames};
         context.rolling = playing;
         context.input = spanInput.channels != nullptr ? &spanInput : nullptr;
+        context.midiInput = midiInput;
         current_->process(context, ramp);
-        notesMaySound_ = playing && (notesMaySound_ || current_->holdsMidi());
+        notesMaySound_ = (playing && (notesMaySound_ || current_->holdsMidi())) || current_->hearsMidiInput();
         if (const std::uint64_t dropped = current_->takeDroppedMidi(); dropped != 0) {
             midiEventsDropped_.fetch_add(dropped, std::memory_order_release);
         }
