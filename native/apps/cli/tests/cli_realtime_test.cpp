@@ -140,7 +140,9 @@ TEST_CASE("record --seconds records exactly that many session frames from the tr
     const siann::model::Clip* clip = session.history().head().document.clip("clp_" + takeId);
     REQUIRE(clip != nullptr);
     CHECK(clip->length == 48'000);
-    // m6b-rf64: the take's bext TimeReference is its clip's position.
+    // m6b-rf64: `record` starts at 0, so the clip lies before 0 by the record offset
+    // and the take's bext TimeReference, which cannot be negative, is 0.
+    CHECK(clip->position.value < 0);
     const siann::model::Media* media = session.history().head().document.media(clip->mediaId);
     REQUIRE(media != nullptr);
     const std::string bytes = siann::io::readFile(siann::session::mediaPath(session.bundlePath(), media->contentHash));
@@ -149,7 +151,7 @@ TEST_CASE("record --seconds records exactly that many session frames from the tr
     for (std::size_t i = 8; i-- > 0;) {
         timeReference = timeReference * 256 + static_cast<unsigned char>(bytes[56 + 338 + i]);
     }
-    CHECK(timeReference == clip->position.value);
+    CHECK(timeReference == 0);
 }
 
 // The device run's upper bound is in device frames: a device that reports no

@@ -1007,7 +1007,8 @@ the output of `scripts/create-wav-take-fixtures.js`, read at literal offsets). 2
 recorded file carries its time reference and clock, and turns RF64 at the limit";
 `engine_record_test` "a committed take's bext TimeReference is its clip's position"
 (a continuation take's: "an overflow ends the take and the recording goes on in a new
-take"), `cli_realtime_test` "record --seconds records exactly ...".
+take"), `cli_realtime_test` "record --seconds records exactly ..." (0 for a take that
+starts at 0).
 3 `wav_writer_test` "Repair fixes the sizes of a take cut below the limit and keeps
 bext", "Repair keeps an RF64 take RF64 and takes its frames from the file", "Repair
 writes ds64 for a take killed past the limit before its header switched", "Repair
