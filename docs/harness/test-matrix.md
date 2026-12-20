@@ -45,8 +45,8 @@ gaps here when it lands.
 | **Ew** | `editor.spec.ts` against the JUCE engine (editor owned by the Electron window) | `desktop` job | windows only | as D |
 | **F** | Mockup fidelity run (`docs/harness/agent-rules.md`, "UI fidelity"). Blocking: tokens and the manifest, `test/ui-tokens.test.js`, `test/mockup-fidelity.test.js` (in B). A report, never blocking (decided by the maintainer, 2026-11-17): geometry against 1 px, computed styles and chrome pixels per region, `app/test/e2e/mockup-fidelity.spec.ts`, the mockup in Chromium against the app in Electron at 1440x900 and device scale factor 1, en and zh-TW; its region images are the side-by-side screenshots a UI pull request attaches | `node` job (tokens, manifest); `app` job (the spec, `SIANN_FIDELITY=1`) | tokens: ubuntu, windows, macos; the spec: ubuntu (xvfb), windows; not macos | tokens: every PR. The spec: PR when `app/` or the mockup's directory changes; push to main; nightly. **A report for good** (`continue-on-error`, report uploaded as `fidelity-<os>`): no gate is `enforce` and the step never fails the job |
 | **B** | Node bridge, scripts and fixture tests (`test/*.js`, `npm test`) | `node` job | ubuntu, windows, macos (**since this PR**; ubuntu only before) | every PR |
-| **L** | `[.][long]` Catch2 tests (`siann_cli_tests "[long]"`) | `long-tests.yml` | ubuntu, windows, macos | nightly + manual; never on PRs |
-| **G** | Engine-gated Node tests (`SIANN_RUN_ENGINE_TESTS=1`): `test/runtime-engine.test.js`, the engine case of `test/live-import-pack.test.js`, the `G:` cases of `test/bridge-cli-run-flags.test.js`, against the core-only `siann-engine` with `--device fake` | `bridge-engine` job (`npm test` with the gate on; locally `node scripts/check-all.js --only bridge`) | ubuntu, windows, macos | PR when `src/`, `bin/`, `test/`, `native/libs/protocol` or `native/apps/engine` change (the `bridge` step of `stepsForPath`); push to main; nightly |
+| **L** | `[.][long]` Catch2 tests (`siann_cli_tests "[long]"`), and the 10-minute 16-track recording with a kill (`scripts/long-record-run.js`, its report uploaded as `long-record-<os>`) | `long-tests.yml` | Catch2: ubuntu, windows, macos; the recording run: ubuntu, windows (3.2) | nightly + manual; never on PRs |
+| **G** | Engine-gated Node tests (`SIANN_RUN_ENGINE_TESTS=1`): `test/runtime-engine.test.js`, `test/long-record-engine.test.js`, the engine case of `test/live-import-pack.test.js`, the `G:` cases of `test/bridge-cli-run-flags.test.js`, against the core-only `siann-engine` with `--device fake` | `bridge-engine` job (`npm test` with the gate on; locally `node scripts/check-all.js --only bridge`) | ubuntu, windows, macos | PR when `src/`, `bin/`, `test/`, `native/libs/protocol` or `native/apps/engine` change (the `bridge` step of `stepsForPath`); push to main; nightly |
 | **T** | UX screenshot tour (`app/test/e2e/ux-tour.spec.ts`, `SIANN_UX_TOUR=1`) against the core-only `siann-engine` and `siann-cli`, one run per `SIANN_UX_LOCALE` (en, zh-Hant, zh-Hans); PNGs and `index.json` notes uploaded as `tour-<os>-<locale>`; then `scripts/check-tour-output.js` (an `index.json` per locale, every listed PNG there and not empty, the same states in every locale; `test/tour-output.test.js` in B) | `nightly.yml` `tour` job | ubuntu (xvfb, `fonts-noto-cjk`), windows | nightly + manual (`workflow_dispatch`); never on PRs; a state that fails to render fails the job |
 | **Fn** | The fidelity run of F (`mockup-fidelity.spec.ts`, `SIANN_FIDELITY=1`, `--project fidelity`) in the tour job, before the CJK fonts are installed so the measurement is the app job's; `continue-on-error`, report uploaded as `fidelity-<os>`, no threshold of its own | `nightly.yml` `tour` job | ubuntu (xvfb), windows | nightly + manual; a report, never failing the job |
 | **A** | Native suite under Clang 20 ASAN + UBSAN (`-DSIANN_ASAN_UBSAN=ON`, `-fno-sanitize-recover=undefined`, `ASAN_OPTIONS` and `UBSAN_OPTIONS` with `halt_on_error=1`), the whole ctest; `ASAN_OPTIONS`, `UBSAN_OPTIONS` and `LSAN_OPTIONS` pass `native/tools/sanitizer-suppressions/` (`asan.supp`, `ubsan.supp`, `lsan.supp`), comments only so far, every suppression with its reason (`test/native-quality-options.test.js`) | `nightly.yml` `asan-ubsan` job | ubuntu only (Clang) | nightly + manual |
@@ -981,6 +981,7 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 | m6b-commit-off-thread (`committing`, `record.recover_take` as a job) | Y (`takes_test` `[prepare]`, `peaks_test` PeakBuilder, `engine_record_test` `[commit]`, `record_methods_test` `[commit]`, `engine_launch_test` `[commit]`, `cli_realtime_test`, `cli_kill_test`) | - (nothing on the audio thread changes; `engine_record_test` runs with `siann_rt_alloc_guard`) | Y (`record-store` Keep follows the job; e2e `recording.spec` pending takes) | | 3, and L (`cli_long_rf64_test` commits the 4 GiB take, nightly) | - (no new method, and `record.recover_take` has no MCP tool (Protocol MCP v0), rule 2; the app does not read `committing` until `m6b-ui-loop-record`: a Record pressed or an In changed before the commit is refused with the message of `invalid_state` or `track_recording`; tour states changed: none) |
 | m6b-midi-model (instrument tracks, `MidiClip`, `midi_clip.*`, `track.set_midi_input`, format v6) | Y (`[midi]` in `midi_clip_test`, `midi_commands_test`, `history_test`, `plan_hash_test`, `midi_session_test`, `midi_methods_test`, `mcp_adapter_test`, `offline_test`, `playback_test`; `commands_test` and `cli_test` catalogs) | - (a MIDI clip makes no sound until m6b-midi-graph) | Y (`read-model`, `capabilities`, `track-list-port`, `strip-port`, `timeline-layers` MIDI) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the commands go through `execute` and plans; 3: no MIDI UI and no part of the mockup; e2e `read-model.spec` opens the session; tour states changed: none) |
 | m6b-loop-takes (`loop`, `pass`, `features.loopRecording`) | Y (`[loop]` in `takes_test`, `capture_bank_test`, `monitoring_test`, `cycle_test`, `write_pass_test`, `engine_record_test`, `record_methods_test`, `engine_launch_test`; `mcp_adapter_test`) | Y (`capture_bank_test`, `monitoring_test`, `engine_record_test` with `siann_rt_alloc_guard`) | - (the app reads `loop` and `pass` from `m6b-ui-loop-record` on) | Y (`protocol-parity`) | 3 | - (no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
+| m6b-hour-run (`scripts/long-record-run.js`, `siann.long_record_report.v1`) | - (no native change) | - | - | Y (`long-record-verdict`, `long-record-run`, `runtime-client` kill, `ci-long-tests`), G (`long-record-engine`) | 3, and L on ubuntu and windows | - (the hour itself is the maintainer's, 3.2; no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
 
 Per acceptance item (`m6b-writer-stall`): 1 `recording_test` "drain keeps
 appending and rewriting the header while a flush is held", "a failed flush ends
@@ -1150,11 +1151,25 @@ around a wrap); `takes_test` "The two parts of one pass ...". 9 `monitoring_test
 "engine.capabilities reports features.loopRecording ..."; `mcp_adapter_test`; Node
 `protocol-parity` "loop recording is documented and in the fixtures".
 
+Per acceptance item (`m6b-hour-run`): 1 `long-record-run` (a fake recording engine on
+a virtual clock): "the run sets 16 tracks up, records, edits, kills and recovers, in
+that order", "an edit is committed every 10 s ...", "the status is pinged every 100 ms
+...", "the report holds the machine, the device, the kill and each take", "an overflow
+leaves 17 takes ...", "a recording that ends by itself, or an engine that dies ...",
+the options and the exit codes, and the WAV check on `fixtures/wav`; `runtime-client`
+"kill ends the engine at once ...". 2 `long-record-verdict` (0.9 s, 1.0 s and 1.1 s
+lost, 15 and 17 takes, a missing revision, an unreadable take, several faults; the
+published splitmix64 vectors). 3 `long-record-engine` (G) "a seeded kill of a 16-track
+recording loses at most a second ...", "without a kill the recording commits 16 clips
+of the recorded length". 4 `ci-long-tests` "the long-tests workflow runs the 16-track
+recording run and uploads its report", and the nightly run itself. 5 the runbook, "The
+M6b one-hour run", and its row in 3.2 (manual, the maintainer).
+
 ### The rest of M6b, M6c, M7 (not started), with the counts of M5b and M6a
 
 No code, so no tests. What matters now is whether each acceptance item says how
 it will be tested. Share of acceptance items that name a test (unit, e2e,
-ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features (`m6b-clip-lane`, 5/5, `m6b-rf64`, `m6b-overflow-continue`, `m6b-commit-off-thread`, `m6b-midi-model` and `m6b-loop-takes` are in the table above) whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3. Weakest in M5b:
+ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features (`m6b-clip-lane`, 5/5, `m6b-rf64`, `m6b-overflow-continue`, `m6b-commit-off-thread`, `m6b-midi-model`, `m6b-loop-takes` and `m6b-hour-run` are in the table above) whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3. Weakest in M5b:
 none is at 0/4 any more (`m5b-engine-buses-sends`, `m5b-engine-punch-count-in` and `m5b-ui-edit-more`, 10/10 since its plan, and `m5b-engine-markers`, 4/4, moved to the table above).
 
 Added on 2026-11-15, with the maintainer's decision that no part of the mockup
@@ -1176,8 +1191,10 @@ is unowned (UI redesign 10.5); not in the counts above:
 
 `m5b-ui-keymap` (landed, see the table above) waited for `m5b-ui-signature`, `m5b-ui-meter`,
 `m5b-ui-composer`, `m5b-ui-notepad` and `m5b-ui-editor-channel`, and the
-walkthrough's tour states start at 46. M6b's one-hour 16-track criterion and M7's arm64
-board run cannot run on hosted runners and need a named owner (rule 6).
+walkthrough's tour states start at 46. M6b's one-hour 16-track criterion cannot run on
+hosted runners: its owner is the maintainer (rule 6; the row in 3.2), and
+`m6b-hour-run` runs the same script there for 20 seconds and 10 minutes. M7's arm64
+board run still needs a named owner.
 
 ### Node bridge (`bin/siann.js`)
 
@@ -1237,6 +1254,9 @@ onto session.create, media.import, plans, session.save and render.start.
 | Test | Gate | Who runs it, when |
 |---|---|---|
 | `cli_long_rf64_test` "A take past 4 GiB becomes RF64, repairs, streams its last frames and is committed" | `[.][long]` (layer L): hidden because it writes about 4.4 GiB to the temporary directory | **nightly in CI** on the three OSes (`long-tests.yml`); a change to the take writer, its repair or the WAV reader dispatches the workflow on its branch. Locally `siann_cli_tests "[long][rf64]"` |
+| `long-record-engine.test.js` (a 16-track recording of 20 s, killed and stopped) | `SIANN_RUN_ENGINE_TESTS=1` (layer G) | **In CI**: the `bridge-engine` job on the three OSes; locally `node scripts/check-all.js --only bridge` |
+| `scripts/long-record-run.js --device fake --seconds 600` (16 tracks, 10 minutes at real time, a kill seeded by the run) | layer L: hidden from pull requests because it takes 10 minutes and about 1.8 GiB of temporary disk | **nightly in CI** on ubuntu and windows (`long-tests.yml`, job `long-record`); a change to the take writer, recovery or the script dispatches the workflow on its branch. Not on macOS: the 20-second run covers the same path there, and `[long]` covers 10 minutes of the writer |
+| `scripts/long-record-run.js` for one hour on the maintainer's interface (`m6b-exit-hour`) | real hardware and a human gate (`long-run`) | **owner: the maintainer**, once for M6b's exit, with the two M2 device benches just before it (runbook, "The M6b one-hour run"); the report's verdict is recorded in the architecture spec |
 | `juce_plugin_host_test` "the maintainer's VST3 ...", `engine_launch_test` third-party VST3 crash/restart | `SIANN_TEST_VST3` | maintainer, at M0/M4 exits and before a JUCE pin move |
 | "the maintainer's AU ..." | `SIANN_TEST_AU` (macOS) | maintainer on the Mac, at M0/M4 exits |
 | "the maintainer's CLAP opens its editor" (Surge XT) | `SIANN_TEST_CLAP` | maintainer, at M5 exit |
