@@ -2148,6 +2148,8 @@ struct ProtocolServer::Impl {
                                       {"punch", Value(options.recordPort != nullptr)},
                                       {"preroll", Value(options.recordPort != nullptr)},
                                       {"countIn", Value(options.recordPort != nullptr)},
+                                      // m6b-loop-takes: with features.recording.
+                                      {"loopRecording", Value(options.recordPort != nullptr)},
                                       {"monitoring", Value(options.recordPort != nullptr &&
                                                            options.recordPort->monitoringAvailable())},
                                       {"masterGain", Value(true)},

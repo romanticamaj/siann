@@ -173,6 +173,9 @@ Deferred:
 - MSVC's localized `/showIncludes` is not parsed, so a changed commit header does not
   rebuild `about.cpp` locally. `VSLANG=1033` had no effect on this machine's compiler.
   Workaround: delete `about.cpp.obj`. CI is not affected.
+  Fixed for sccache builds on 2026-12-20: one cause was sccache replaying another build
+  directory's header paths; each build directory now has its own entries
+  (`native/cmake/SiannCompilerCache.cmake`).
 
 - `startInBackground` registers every engine launch with LaunchServices about 110 ms
   after spawn. Measure engine ready time with and without it on `siann-macos`; it
@@ -251,6 +254,12 @@ Items 1 and 2 are done by `m5b-engine-record` (M5b, 2026-11-14), where recording
    `nothing_armed` or `track_recording` yet: until the record UI lands, a refused
    edit while recording shows the engine's English message in every locale. Add
    both codes with the record UI, in en, zh-Hant and zh-Hans.
+10. From `m6b-loop-takes`, no owner yet: a loop recording's commit places one clip per
+   pass on the command thread, and each command copies the clip table, so the time
+   grows with the square of the clips. Measured on 2026-12-20 in a release build, one
+   take: 300 passes 12 ms, 1,200 passes 96 ms, 2,400 passes 333 ms, 4,800 passes
+   1.3 s. Placing a take's clips in one step would make it linear. Audio is not held
+   up.
 
 ## Later: from the plan phase of M5b (2026-11-18)
 

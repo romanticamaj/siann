@@ -49,6 +49,7 @@
     "punch": true,
     "preroll": true,
     "countIn": true,
+    "loopRecording": true,
     "masterGain": true,
     "clipFades": true,
     "clipMute": true,

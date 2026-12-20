@@ -83,7 +83,8 @@ InputMeterReading CaptureBank::takeMeter(std::size_t slot) noexcept {
     return out;
 }
 
-void CaptureBank::process(const host::AudioBufferView& input, std::int64_t timelinePosition, bool playing) noexcept {
+void CaptureBank::process(const host::AudioBufferView& input, std::int64_t timelinePosition, bool playing,
+                          bool looping) noexcept {
     for (const std::unique_ptr<Slot>& owned : slots_) {
         Slot& slot = *owned;
         const std::uint32_t map = slot.map.load(std::memory_order_acquire);
@@ -101,7 +102,12 @@ void CaptureBank::process(const host::AudioBufferView& input, std::int64_t timel
         }
         if (gate != nullptr) {
             // The window first: a node that sees `capturing` sees the take's window.
-            gate->captureFrom.store(slot.recorder.captureFrom(), std::memory_order_relaxed);
+            // The node compares it with the playhead, which a loop recording's wrap
+            // puts before the punch-in frame again: once the take runs, no frame is
+            // before it (m6b-loop-takes).
+            const bool begun = looping && slot.recorder.startPosition() != Recorder::kNoStart;
+            gate->captureFrom.store(begun ? CaptureWindow{}.from : slot.recorder.captureFrom(),
+                                    std::memory_order_relaxed);
             gate->captureUntil.store(slot.recorder.captureUntil(), std::memory_order_relaxed);
             const bool capturing = slot.captureHold.load(std::memory_order_acquire)
                                        ? !slot.recorder.windowPassed()
@@ -130,6 +136,11 @@ void CaptureBank::process(const host::AudioBufferView& input, std::int64_t timel
         slot.blocks.fetch_add(1, std::memory_order_release);
         slot.recorder.capture(view, timelinePosition, playing);
     }
+}
+
+bool CaptureBank::anyRecording() const noexcept {
+    return std::any_of(slots_.begin(), slots_.end(),
+                       [](const std::unique_ptr<Slot>& slot) { return slot->recorder.recording(); });
 }
 
 }  // namespace siann::realtime

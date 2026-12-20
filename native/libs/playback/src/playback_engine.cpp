@@ -633,6 +633,11 @@ bool PlaybackEngine::cycle() const {
     return transport_.cycle();
 }
 
+void PlaybackEngine::setRecordingLoop(std::optional<realtime::CaptureLoop> loop) {
+    transport_.setLoopOverride(loop ? std::optional{std::pair{loop->left, loop->right}} : std::nullopt);
+    driver_.setCaptureLoop(loop);
+}
+
 void PlaybackEngine::setClick(bool enabled, std::int32_t gainMilliDb) {
     if (gainMilliDb < realtime::ClickSettings::kMinGainMilliDb || gainMilliDb > realtime::ClickSettings::kMaxGainMilliDb) {
         throw std::invalid_argument("the click gain must be in [-60000, 0] milli-dB");

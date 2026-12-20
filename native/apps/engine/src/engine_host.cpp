@@ -1281,6 +1281,17 @@ std::string EngineHost::newTakeId() const {
     }
 }
 
+// The range the wrap, the recorders' stamps and the takes of the recording follow.
+void EngineHost::setRecordLoop(std::optional<realtime::CaptureLoop> loop) {
+    recordLoop_ = loop;
+    engine_->setRecordingLoop(loop);
+}
+
+// The stamps of a loop recording run on over its wraps; the timeline does not.
+std::int64_t EngineHost::landsAt(std::int64_t stamp, std::int64_t offset) const {
+    return recordLoop_ ? recordLoop_->placeAt(stamp - offset) : stamp - offset;
+}
+
 // A take on `trackId`: its manifest is durable, then its recorder starts. Leaves
 // nothing in media/recording/ when either fails.
 EngineHost::Take EngineHost::beginTrackTake(const std::string& trackId, std::size_t slot,
@@ -1294,6 +1305,9 @@ EngineHost::Take EngineHost::beginTrackTake(const std::string& trackId, std::siz
     manifest.channels = input.channels;
     manifest.sampleRate = rate;
     manifest.recordOffset = offset;
+    if (recordLoop_) {
+        manifest.loop = session::TakeLoop{recordLoop_->left, recordLoop_->right, 1};
+    }
     const fs::path audio = session::beginTake(*session_, manifest);
     Take take;
     take.slot = slot;
@@ -1306,10 +1320,19 @@ EngineHost::Take EngineHost::beginTrackTake(const std::string& trackId, std::siz
     try {
         const std::string takeId = manifest.takeId;
         // On the writer thread, before the first frame is written: the take's
-        // position is durable before any of its audio.
-        engine_->driver().captureBank()->recorder(slot).start(
-            audio, rate, [bundle, takeId](std::int64_t start) { session::markTakeStart(bundle, takeId, start); }, {},
-            input.channels, window, offset);
+        // position is durable before any of its audio. In a loop recording that is
+        // its place in the range and the pass it lands in, from the stamp the audio
+        // thread gave that frame.
+        const auto onStart = [bundle, takeId, offset, loop = recordLoop_](std::int64_t start) {
+            if (loop) {
+                const std::int64_t lands = start - offset;
+                session::markTakeStart(bundle, takeId, loop->placeAt(lands) + offset, loop->passAt(lands));
+            } else {
+                session::markTakeStart(bundle, takeId, start);
+            }
+        };
+        engine_->driver().captureBank()->recorder(slot).start(audio, rate, onStart, {}, input.channels, window, offset,
+                                                              recordLoop_);
     } catch (...) {
         try {
             session::discardTake(*session_, manifest.takeId);
@@ -1337,7 +1360,10 @@ void EngineHost::endTake(Take& take, std::optional<realtime::EndedBy> forced) {
     take.state.overflows = result.overflows;
     take.state.durableFrames = result.frames;
     if (result.frames > 0) {
-        take.state.startFrame = result.startPosition - take.recordOffset;
+        take.state.startFrame = landsAt(result.startPosition, take.recordOffset);
+        if (recordLoop_) {
+            take.state.pass = recordLoop_->passAt(result.startPosition + result.frames - 1 - take.recordOffset);
+        }
     }
     try {
         session::markTakeEnd(session_->bundlePath(), take.state.takeId, *take.state.endedBy, result.overflows);
@@ -1365,6 +1391,11 @@ void EngineHost::startRecording() {
         recordAt = locators->left;
     }
     const bool punchOut = locators != nullptr && punch.out && recordAt < locators->right;
+    // Loop recording (m6b-loop-takes): over the locators as they are now.
+    std::optional<realtime::CaptureLoop> loop;
+    if (session_->cycle() && locators != nullptr && recordAt < locators->right && !punchOut) {
+        loop = realtime::CaptureLoop{locators->left, locators->right};
+    }
     const bool preroll = fromStop && preroll_.enabled;
     const bool countIn = fromStop && countIn_.enabled;
     const std::int64_t playFrom = preroll ? playback::prerollStart(doc.root().tempo, rate, recordAt, preroll_.bars) : playhead;
@@ -1381,6 +1412,9 @@ void EngineHost::startRecording() {
         counted.beatFrames = playback::beatFramesAt(doc.root().tempo, rate, playFrom);
     }
 
+    // Before the first recorder starts, so that every take's stamps run on over the
+    // same wraps; the passes count from that recorder on.
+    setRecordLoop(loop);
     std::vector<Take> takes;
     try {
         for (const auto& [trackId, slot] : armed_) {
@@ -1398,6 +1432,7 @@ void EngineHost::startRecording() {
             } catch (...) {
             }
         }
+        setRecordLoop(std::nullopt);
         throw;
     }
     for (const Take& take : takes) {
@@ -1409,7 +1444,7 @@ void EngineHost::startRecording() {
     // No new head of main may remove or re-route a track being recorded, whatever
     // path it comes by (command, plan, merge, undo, redo, rollback).
     session_->setHeadGuard([this](const command::Revision& next) { guardRecordedTracks(next.document); });
-    engine_->driver().setCaptureActive(true);  // the cycle records straight through
+    engine_->driver().setCaptureActive(true);  // without a loop the cycle records straight through
     if (fromStop) {
         transport.play(playFrom, counted);  // one locate carrying the start and the count-in
     }
@@ -1429,7 +1464,10 @@ void EngineHost::pollRecording() {
         }
         const std::int64_t start = recorder.startPosition();
         if (start != realtime::Recorder::kNoStart) {
-            take.state.startFrame = start - take.recordOffset;
+            take.state.startFrame = landsAt(start, take.recordOffset);
+        }
+        if (recordLoop_) {
+            take.state.pass = engine_->driver().capturePass() + 1;  // a wrap is a change of the record state
         }
         take.state.durableFrames = recorder.durableFrames();
         // A punch-out: the window's end has passed (m5b-engine-punch-count-in).
@@ -1518,6 +1556,7 @@ void EngineHost::finishRecording(std::optional<realtime::EndedBy> forced) {
         }
         ended.push_back(state);
     }
+    setRecordLoop(std::nullopt);  // the cycle flag and the locators rule again
     takes_.clear();
     lastTakes_ = std::move(ended);
     armHead_ = session_->history().head().envelope.id;
@@ -1657,6 +1696,7 @@ void EngineHost::abandonRecording() {
         }
         bank.holdCapture(take.slot, false);
     }
+    setRecordLoop(std::nullopt);
     takes_.clear();
 }
 
@@ -1682,6 +1722,9 @@ protocol::RecordState EngineHost::recordState() const {
     out.recording = recording_;
     out.committing = !committing_.empty();
     out.armed = armedTracks();
+    if (recordLoop_) {
+        out.loop = protocol::RecordLoop{recordLoop_->left, recordLoop_->right};
+    }
     if (recording_) {
         for (const Take& take : takes_) {
             out.takes.push_back(take.state);

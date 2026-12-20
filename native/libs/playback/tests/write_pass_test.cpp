@@ -310,6 +310,31 @@ TEST_CASE("A locate and a cycle wrap end the pass; each cycle pass is its own re
     CHECK(frameField(*passes[0], "end") == 4'095);
 }
 
+// m6b-loop-takes: a loop recording's wrap ends an open pass as cycle's does.
+TEST_CASE("The wrap of a loop recording ends the write pass at the right locator",
+          "[playback][automation][write_pass][loop]") {
+    Fixture f;
+    Live live(f.session);
+    live.engine.setRecordingLoop(realtime::CaptureLoop{2'048, 4'096});  // cycle itself is off
+    live.engine.driver().setCaptureActive(true);
+    live.pump(4);
+    const std::size_t before = revisionCount(f);
+    live.engine.arm({target("track:trk_a", "gain")}, PassMode::write, false, "tester");
+    live.engine.transport().locate(2'048);
+    live.pump(2);
+    const std::size_t started = revisionCount(f);  // the locate's own pass, if it had one
+    live.pump(20);
+    live.engine.transport().stop();
+    live.pump(6);
+    const auto passes = passesSince(f, started);
+    REQUIRE(passes.size() == 3);  // two wraps and the stop
+    CHECK(started >= before);
+    CHECK(frameField(*passes[0], "end") == 4'095);
+    CHECK(frameField(*passes[1], "start") == 2'048);
+    CHECK(frameField(*passes[1], "end") == 4'095);
+    CHECK(frameField(*passes[2], "start") == 2'048);
+}
+
 TEST_CASE("The override is heard over a reading lane and holds until the pass's lanes are live",
           "[playback][automation][write_pass]") {
     Fixture f;

@@ -282,6 +282,110 @@ TEST_CASE("Cycle on while capturing records straight through the right locator",
     (void)reference;
 }
 
+// m6b-loop-takes (spec, "Cycle" and "Recording", Loop recording): a loop recording
+// wraps at the range it started with, as cycle does without a recording, while its
+// take stays one contiguous run of the input.
+TEST_CASE("A loop recording nulls against its range laid end to end, whatever cycle and the locators become",
+          "[playback][cycle][record][loop][null]") {
+    CycleFixture f;
+    constexpr std::int64_t left = 10'003;
+    constexpr std::int64_t right = 30'007;
+    f.exec(setLocators(left, right));
+    const auto reference = offline(f.doc(), f.bundle(), 120'000);
+
+    PlaybackOptions options = stoppedOptions();
+    options.capture.slots = 1;
+    options.capture.recorder.writerThread = false;
+    PlaybackEngine engine(f.session, options);
+    engine.load();
+    host::ManualAudioDevice device;
+    device.setInputGenerator([](int, std::int64_t frame) { return static_cast<float>(frame) / 16'777'216.0f; });
+    host::AudioDeviceConfig config = deviceConfig();
+    config.inputChannels = 1;
+    engine.start(device, config);
+    realtime::CaptureBank& bank = *engine.driver().captureBank();
+    bank.arm(0, 0, 1);
+    const fs::path take = f.dir.path() / "take.wav";
+    engine.setCycle(true);
+    engine.setRecordingLoop(realtime::CaptureLoop{left, right});
+    bank.recorder(0).start(take, 48'000, {}, {}, 1);
+    engine.driver().setCaptureActive(true);
+    engine.transport().locate(left - 5'000);
+    engine.transport().play();
+
+    std::vector<std::vector<float>> out{2};
+    const auto step = [&]() -> const std::vector<std::vector<float>>& {
+        out[0].clear();
+        out[1].clear();
+        device.pumpAll(1, out);
+        engine.tick();
+        engine.butler().runOnce();
+        engine.tick();
+        bank.recorder(0).drain();
+        return out;
+    };
+    for (int i = 0; i < 64 && !engine.driver().playing(); ++i) {
+        step();
+    }
+    REQUIRE(engine.driver().playing());
+    Expected expected{reference, left - 5'000, left, right};
+    expected.skip(kBlock);  // the start-up rise
+    std::size_t mismatches = 0;
+    const auto before = rt::allocationViolations();
+    while (expected.wraps < 3) {
+        mismatches += expected.compare(step());
+    }
+    CHECK(engine.driver().capturePass() == 3);
+    // Cycle off and other locators: the recording keeps its range.
+    engine.setCycle(false);
+    while (expected.wraps < 5) {
+        mismatches += expected.compare(step());
+    }
+    f.exec(setLocators(12'000, 20'000));
+    engine.update(f.doc());
+    while (expected.wraps < 8) {
+        mismatches += expected.compare(step());
+    }
+    CHECK(mismatches == 0);
+    CHECK(engine.driver().cycleWraps() == 8);
+    CHECK(engine.underruns() == 0);
+    CHECK(engine.transport().lateLocates() == 0);
+    CHECK(rt::allocationViolations() == before);
+
+    // Over: cycle is off, so playback runs on past both right locators.
+    const realtime::Recorder::Result result = bank.recorder(0).stop();
+    engine.driver().setCaptureActive(false);
+    engine.setRecordingLoop(std::nullopt);
+    engine.tick();
+    expected.cycle = false;
+    while (expected.position < 60'000) {
+        mismatches += expected.compare(step());
+    }
+    CHECK(mismatches == 0);
+    CHECK(engine.driver().cycleWraps() == 8);
+    // And with cycle on again, the new locators rule.
+    engine.setCycle(true);
+    engine.transport().locate(19'000);
+    for (int i = 0; i < 64 && engine.driver().cycleWraps() == 8; ++i) {
+        step();
+    }
+    CHECK(engine.driver().cycleWraps() == 9);
+    CHECK(engine.driver().playhead() >= 12'000);
+    CHECK(engine.driver().playhead() < 12'000 + kBlock);
+
+    std::ifstream in(take, std::ios::binary);
+    const media::AudioBuffer recorded = media::decodeWav(std::string(std::istreambuf_iterator<char>(in), {}));
+    REQUIRE(recorded.info.frames == result.frames);
+    CHECK(result.frames > 8 * (right - left));
+    for (std::int64_t i = 1; i < recorded.info.frames; ++i) {
+        const auto at = static_cast<std::size_t>(i);
+        if (recorded.samples[at] - recorded.samples[at - 1] != 1.0f / 16'777'216.0f) {
+            FAIL("the take is not one contiguous run of the input at frame " << i);
+        }
+    }
+    engine.stop();
+}
+
 TEST_CASE("Cycle without locators has no effect", "[playback][cycle]") {
     CycleFixture f;
     const auto reference = offline(f.doc(), f.bundle(), 120'000);

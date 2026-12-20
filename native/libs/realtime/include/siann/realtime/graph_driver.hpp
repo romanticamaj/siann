@@ -36,7 +36,9 @@
 // reaches `right` the audio thread renders up to it, moves the playhead to
 // `left` as a locate of that generation (the streams claim the prepared slot)
 // and renders the rest of the block from there: no duck, no flush. A playhead
-// already at or past `right` plays on. The offline driver never cycles.
+// already at or past `right` plays on. The offline driver never cycles. A loop
+// recording (setCaptureLoop, m6b-loop-takes) wraps at its own range instead, while
+// its recorders capture on, stamped with unwrapped positions.
 //
 // Click (spec, "Click"): while playing, a metronome from the tempo table handed
 // over with setClickTempo() is added to each rendered span after the graph's
@@ -123,6 +125,7 @@
 #include "siann/graph/graph.hpp"
 #include "siann/host/interfaces.hpp"
 #include "siann/realtime/capture_bank.hpp"
+#include "siann/realtime/capture_loop.hpp"
 #include "siann/realtime/click.hpp"
 #include "siann/rt/callback_timer.hpp"
 #include "siann/rt/latest_mailbox.hpp"
@@ -565,9 +568,23 @@ public:
 
     // Any non-realtime thread: while set, a block that reaches the right locator
     // renders straight through it (spec, "Cycle": the wrap is suspended while a
-    // recording captures, so a take stays one contiguous run of the input).
+    // recording captures, so a take stays one contiguous run of the input). A
+    // capture loop (setCaptureLoop) wraps all the same.
     void setCaptureActive(bool active) noexcept { captureActive_.store(active, std::memory_order_release); }
     bool captureActive() const noexcept { return captureActive_.load(std::memory_order_acquire); }
+
+    // Control side, one thread: the range of the loop recording about to start, or
+    // none once it has ended (m6b-loop-takes; spec, "Recording", Loop recording).
+    // From the next callback on, a block that reaches its right locator wraps to its
+    // left one, whatever the armed cycle says and although capture is active, and
+    // the recorders and the bank are fed stamps that run on over the wraps. The
+    // wrap applies the cycle command's generation when that prepared the same left
+    // locator; without one the streams count underruns, as after a late locate.
+    void setCaptureLoop(std::optional<CaptureLoop> loop) noexcept;
+    // Any thread: the wraps of the loop since the bank's first recorder ran in it (0
+    // without one): the recorders start after the loop is set, and a wrap before
+    // them is no pass.
+    std::int64_t capturePass() const noexcept;
 
     // What the device reported when it was opened by start().
     const host::AudioDeviceStatus& deviceStatus() const noexcept { return deviceStatus_; }
@@ -627,7 +644,14 @@ private:
     // `playing` turns true where a count-in ends inside the block.
     void renderBlock(const host::AudioBufferView& output, int offset, int frames, bool& playing) noexcept;
     void renderSpan(const host::AudioBufferView& output, int offset, int frames, bool playing) noexcept;
-    void wrapToLeft() noexcept;
+    void wrapTo(std::int64_t left) noexcept;
+    void adoptCaptureLoop() noexcept;  // audio thread, at the start of a callback
+    void captureBankBlock(const host::AudioBufferView& input, std::int64_t stamp, bool playing) noexcept;
+    void publishCapturePass() noexcept;
+    // What the recorders are told a playhead is: run on over a loop's wraps.
+    std::int64_t captureStamp(std::int64_t position) const noexcept {
+        return looping_ ? position + loopPass_ * loop_.length() : position;
+    }
     void addClick(const host::AudioBufferView& output, int offset, int frames, std::int64_t position) noexcept;
     void addCountIn(const host::AudioBufferView& output, int offset, int frames) noexcept;
     void startRolling(std::uint64_t generation) noexcept;
@@ -682,6 +706,19 @@ private:
     Recorder* recorder_ = nullptr;
     std::unique_ptr<CaptureBank> bank_;
     std::atomic<bool> captureActive_{false};
+    // The loop recording's range: written by the control side under an odd
+    // captureLoopTurn_, so the audio thread never adopts half of one.
+    std::atomic<std::uint32_t> captureLoopTurn_{0};
+    std::atomic<bool> captureLoopSet_{false};
+    std::atomic<std::int64_t> captureLoopLeft_{0};
+    std::atomic<std::int64_t> captureLoopRight_{0};
+    std::atomic<std::uint64_t> capturePass_{0};  // the turn adopted, then 32 bits of loopPass_
+    // Audio side.
+    std::uint32_t loopTurn_ = 0;
+    bool looping_ = false;
+    CaptureLoop loop_{};
+    std::int64_t loopPass_ = 0;
+    bool loopBegun_ = false;  // a recorder has run in this loop, so its wraps count
     ResamplingState resampling_{};
     LatencyReport latency_{};
     std::unique_ptr<SrcPath> src_;  // built by start() when the rates differ
