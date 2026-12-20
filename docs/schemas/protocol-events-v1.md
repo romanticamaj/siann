@@ -333,13 +333,23 @@ instrument track with clips, lists them as `{ref: "midi_clip:<id>", change}`.
 
 Published to every subscribed connection whenever the record state changes:
 arming or disarming, the start of a recording, a take's first frame, each advance
-of a take's `durableFrames`, the end of a take (an overflow ends one take and begins
+of a take's `durableFrames`, each wrap of a loop recording (m6b-loop-takes: every
+take's `pass` rises by one), the end of a take (an overflow ends one take and begins
 another on the same track), the end of the recording and its commit.
 
 ```json
-{"type": "record.changed", "recording": false, "committing": true, "armed": ["trk_1"],
+{"type": "record.changed", "recording": false, "committing": true, "armed": ["trk_1"], "loop": null,
  "takes": [{"takeId": "take_3f2a...", "trackId": "trk_1", "startFrame": "96000", "durableFrames": "480000",
-            "endedBy": "overflow", "overflows": "12"}]}
+            "pass": 1, "endedBy": "overflow", "overflows": "12"}]}
+```
+
+In the third pass of a loop recording:
+
+```json
+{"type": "record.changed", "recording": true, "committing": false, "armed": ["trk_1"],
+ "loop": {"left": "96000", "right": "288000"},
+ "takes": [{"takeId": "take_3f2a...", "trackId": "trk_1", "startFrame": "96000", "durableFrames": "408000",
+            "pass": 3}]}
 ```
 
 The payload is the record state of [Protocol engine v0](protocol-engine-v0.md),
@@ -349,10 +359,10 @@ overflow the ended take carries `endedBy` `overflow` while `recording` stays tru
 the take that goes on is listed after it without `endedBy`:
 
 ```json
-{"type": "record.changed", "recording": true, "committing": false, "armed": ["trk_1"],
+{"type": "record.changed", "recording": true, "committing": false, "armed": ["trk_1"], "loop": null,
  "takes": [{"takeId": "take_3f2a...", "trackId": "trk_1", "startFrame": "96000", "durableFrames": "240128",
-            "endedBy": "overflow", "overflows": "12"},
-           {"takeId": "take_9c41...", "trackId": "trk_1", "startFrame": null, "durableFrames": "0"}]}
+            "pass": 1, "endedBy": "overflow", "overflows": "12"},
+           {"takeId": "take_9c41...", "trackId": "trk_1", "startFrame": null, "durableFrames": "0", "pass": 1}]}
 ```
 
 An early end (`overflow`, `disk`, `device`) is never silent. `committing`

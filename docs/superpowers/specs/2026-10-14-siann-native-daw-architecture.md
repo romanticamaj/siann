@@ -745,9 +745,7 @@ records who that is:
   locators, R at or past the right locator, or punch out applying) renders straight
   through the right locator as m5b-engine-record decided. The graph driver reads the
   recording's mode and range, set by the engine host for the life of the recording;
-  once it ends, the document's locators and the cycle flag rule again. Until
-  m6b-loop-takes lands, every recording renders straight through (the `captureActive`
-  flag).
+  once it ends, the document's locators and the cycle flag rule again.
 
 ### Master path
 
@@ -1847,8 +1845,8 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   (d) At the punch-out the recording ends as `transport.record {enabled: false}`
   does (`endedBy` stop, one revision, committed on the engine host's tick) and
   playback runs on; the cycle wrap stays suspended until `captureActive` clears,
-  as m5b-engine-record decided, so a recording with cycle on runs through once
-  and makes no second take.
+  as m5b-engine-record decided, so a punched-out recording with cycle on runs
+  through once and makes no second take.
   (e) Pre-roll and count-in apply only when the recording starts from a stopped
   transport; started while playing, capture begins at once as today.
   (f) Pre-roll starts playback at S = the frame of tick(R) - bars x 4 x 1920 on the
@@ -1879,6 +1877,18 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   so a recovered take is cut the same way. Punch in, pre-roll and count-in apply
   before the first pass only. The record state carries `loop` and each take's `pass`,
   and `record.changed` is sent at each wrap.
+  In detail: the audio thread stamps the input of a loop recording with positions
+  that run on over its wraps, so the capture window and the take file know of no
+  wrap. The pass a frame belongs to is the one its timeline position (the stamp less
+  `recordOffset`) lies in, not the one the playhead was in when it arrived: the first
+  `recordOffset` frames captured after a wrap are the end of the pass before it. That
+  is what makes a complete pass exactly [left, right), also for a range shorter than
+  the offset. The manifest's `startPosition` is that place plus `recordOffset`, and
+  the take's TimeReference that place. A take that goes on after an overflow has its
+  own `loop.pass`; its clip ids count from its own first pass and its lanes go on from
+  the pass. A pass an overflow cut in two is two clips on one lane, muted or heard
+  together. The `pass` of the record state is the playhead's while the take runs, and
+  the pass of its last frame once it ended.
 - Disk full or write failure stops recording, keeps everything written so far, and
   reports an error.
 - A `recordOutbox` overflow (the writer fell behind the audio thread) ends the take:
@@ -4509,11 +4519,13 @@ Protocol v0, recording (decided with m5b-engine-record, M5b; the wire details ar
       `track_recording`, a new stable code, and commits nothing ("Recording").
     - The transport results and `engine.status` add `recording` (a boolean) and
       `armed` (track ids).
-    - `record.changed {recording, committing, armed, takes: [{takeId, trackId, startFrame,
-      durableFrames, endedBy?, overflows?}]}` goes to every subscribed connection
-      whenever that state changes: arming, a take's first frame, each
-      `durableFrames` advance (the take's checkpoint, every 500 ms) and a take's
-      end, which carries `endedBy` and `overflows`. A take can end before the
+    - `record.changed {recording, committing, armed, loop, takes: [{takeId, trackId,
+      startFrame, durableFrames, pass, endedBy?, overflows?}]}` goes to every
+      subscribed connection whenever that state changes: arming, a take's first
+      frame, each `durableFrames` advance (the take's checkpoint, every 500 ms), each
+      wrap of a loop recording (m6b-loop-takes: `loop` is its `{left, right}`,
+      otherwise null; `pass` counts from 1) and a take's end, which carries
+      `endedBy` and `overflows`. A take can end before the
       recording does: after an overflow `takes` lists the ended take and the new one
       on the same track while `recording` stays true (m6b-overflow-continue).
       `startFrame` is where the take
@@ -4527,7 +4539,8 @@ Protocol v0, recording (decided with m5b-engine-record, M5b; the wire details ar
       the stream position, refreshed when a recording ends and when `committing`
       turns false, when a recover job commits, after a reject and after
       `session.open`.
-    - `engine.capabilities` adds `features.recording` (true with a record port) and
+    - `engine.capabilities` adds `features.recording` (true with a record port;
+      `features.loopRecording`, m6b-loop-takes, is true with it) and
       lists `track.set_input` in `commands`. MCP `record_arm` (`record.arm`) and
       `record` (`transport.record`) are trusted-scope tools: recording writes to the
       user's disk and commits a revision. `stop` (`transport.stop`) and `locate`
