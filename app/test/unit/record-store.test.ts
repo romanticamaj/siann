@@ -49,6 +49,7 @@ import {
   continuedLine,
   type ContinuedGap,
 } from '../../src/renderer/model/record';
+import { RecordingFeed } from '../../src/renderer/model/record-clip';
 import { ProtocolError, SessionClient, type ClientState, type EventMessage } from '../../src/renderer/model/session-client';
 import { FakeScheduler, FakeSocket, settle, until, type Message } from './support/fakes';
 import { sequence } from './support/sequence';
@@ -239,7 +240,7 @@ interface Sent {
 
 const DEVICE = { id: 'fake', sampleRate: 48000, bufferFrames: 256, inputLatencyFrames: 256, outputLatencyFrames: 256, input: { id: 'fake', channels: 2, latencyFrames: 256 } };
 
-function rig(options: { tracks?: TrackEntity[]; status?: EngineStatus | null; caps?: Capabilities; answer?: (method: string, params: Record<string, unknown>) => unknown; pending?: unknown; blocked?: () => boolean } = {}) {
+function rig(options: { tracks?: TrackEntity[]; status?: EngineStatus | null; caps?: Capabilities; answer?: (method: string, params: Record<string, unknown>) => unknown; pending?: unknown; blocked?: () => boolean; engineStatus?: unknown } = {}) {
   const sent: Sent[] = [];
   const toasts: string[] = [];
   const early: string[] = [];
@@ -265,7 +266,7 @@ function rig(options: { tracks?: TrackEntity[]; status?: EngineStatus | null; ca
   const request = async (method: string, params: Record<string, unknown>) => {
     // The store's own engine.status reads are not the controller's requests.
     if (method !== 'engine.status') sent.push({ method, params });
-    const result = method === 'engine.status' ? {} : (options.answer?.(method, params) ?? {});
+    const result = method === 'engine.status' ? (options.engineStatus ?? {}) : (options.answer?.(method, params) ?? {});
     if (result instanceof Error) throw result;
     return result;
   };
@@ -595,6 +596,44 @@ test('the store carries committing, loop and pass; a transport result keeps them
   r.emit('record.changed', { recording: false, committing: false, armed: ['trk_1'], loop: null, takes: [] });
   assert.equal(r.store.getSnapshot()?.committing, false);
   assert.equal(r.store.getSnapshot()?.loop, null);
+});
+
+// The engine answers transport.record before it publishes record.changed
+// (protocol_server.cpp, syncRecordState): the result names neither the takes
+// nor committing.
+test('a result that says the recording ended waits for the state with its takes: no state between them is neither recording nor committing', async () => {
+  const r = rig({ answer: (method) => (method === 'transport.record' ? { playing: true, position: '140000', cycle: true, recording: false, armed: ['trk_1'] } : {}) });
+  const feed = new RecordingFeed(r.store, null, { getSnapshot: () => ({ entities: {} }), subscribe: () => () => undefined });
+  r.emit('record.changed', { recording: true, committing: false, armed: ['trk_1'], loop: LOOP, takes: [wireTake('take_1', 'trk_1', '96000', '0')] });
+  const seen: Array<{ busy: boolean; clips: number }> = [];
+  const off = r.store.subscribe(() => seen.push({ busy: r.store.getSnapshot()!.recording || r.store.getSnapshot()!.committing, clips: feed.clips(140000n).length }));
+  assert.equal(r.controller.toggleRecord(), true);
+  await settle();
+  assert.equal(feed.clips(140000n).length, 1, 'the red clip stays');
+  assert.equal(r.controller.inputBlock('trk_1'), 'recording', 'the input waits too');
+  // A second press in between starts nothing.
+  r.controller.toggleRecord();
+  await settle();
+  assert.deepEqual(r.sent.map((s) => s.params), [{ enabled: false }, { enabled: false }]);
+  r.emit('record.changed', { recording: false, committing: true, armed: ['trk_1'], loop: null, takes: [wireTake('take_1', 'trk_1', '96000', '44000', stop)] });
+  assert.deepEqual([r.store.getSnapshot()?.recording, r.store.getSnapshot()?.committing], [false, true]);
+  assert.deepEqual(feed.clips(150000n), [{ takeId: 'take_1', trackId: 'trk_1', start: 96000n, end: 140000n }]);
+  assert.ok(seen.length > 0 && seen.every((s) => s.busy && s.clips === 1), JSON.stringify(seen));
+  off();
+  r.emit('record.changed', { recording: false, committing: false, armed: ['trk_1'], loop: null, takes: [wireTake('take_1', 'trk_1', '96000', '44000', stop)] });
+  assert.deepEqual([r.store.getSnapshot()?.recording, r.store.getSnapshot()?.committing], [false, false]);
+  feed.destroy();
+});
+
+test('an engine.status after a sync ends a recording whose record.changed was missed', async () => {
+  const r = rig({ engineStatus: { recording: false, armed: ['trk_1'] } });
+  await settle();
+  r.emit('record.changed', { recording: true, committing: false, armed: ['trk_1'], loop: null, takes: [wireTake('take_1', 'trk_1', '0', '0')] });
+  r.store.apply({ playing: true, cycle: false, recording: false, armed: ['trk_1'] });
+  assert.equal(r.store.getSnapshot()?.recording, true);
+  r.set({ syncCount: 2 });
+  await settle();
+  assert.equal(r.store.getSnapshot()?.recording, false);
 });
 
 test('a take\'s first pass: 1 for a track\'s first take, the pass a continuation take is first seen in', () => {

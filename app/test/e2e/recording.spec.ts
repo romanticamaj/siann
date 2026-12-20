@@ -645,6 +645,32 @@ test('while a recording commits Record and the In selector of its track are disa
   watcher.close();
 });
 
+// transport.record's result comes before record.changed and names no takes (a
+// stop by transport-stop never reaches the record state with one).
+test('a recording stopped with Record keeps its red clip and the live waveform while it commits', async () => {
+  const gate = path.join(scratch, 'commit-now');
+  await launch(engineArgs('--test-hold-commit', gate));
+  const watcher = await engineClient(page, { events: true });
+  await arm('trk_rec');
+  const record = page.getByTestId('transport-record');
+  await record.click();
+  await expect.poll(async () => Number((await redClips())[0]?.end ?? 0)).toBeGreaterThan(BAR / 2);
+  const before = (await redClips())[0]!;
+  expect(before.columns).toBeGreaterThan(0);
+  await record.click();
+  await expect.poll(() => recordState(watcher)?.committing ?? false).toBe(true);
+  await expect(record).toHaveAttribute('title', en['record.reason.committing']);
+  const ended = recordState(watcher)!.takes[0]!;
+  const frozen = (await redClips())[0]!;
+  expect(Number(frozen.end)).toBe(Number(ended.startFrame) + Number(ended.durableFrames));
+  expect(frozen.columns).toBeGreaterThanOrEqual(before.columns);
+  fs.writeFileSync(gate, '');
+  await expect.poll(async () => (await clips()).map((c) => c.id)).toEqual([`clp_${ended.takeId}`]);
+  await expect.poll(async () => (await redClips()).length).toBe(0);
+  await expect(record).not.toHaveAttribute('aria-disabled', 'true');
+  watcher.close();
+});
+
 test('a recording that goes on after an overflow is one toast when it ends, naming the track and the gap', async () => {
   await launch(engineArgs(...OVERFLOW));
   const watcher = await engineClient(page, { events: true });
