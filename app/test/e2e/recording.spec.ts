@@ -671,11 +671,13 @@ test('a project created while a recording commits leaves Record and the In selec
   engine = await engineClient(page);
   await engine.call('command.execute', { commands: [{ op: 'track.add', trackId: 'trk_rec', name: 'New', channels: 2 }, { op: 'track.set_input', trackId: 'trk_rec', input: { port: 0, channels: 1 } }] });
   await expect(header('trk_rec').locator('.name')).toHaveText('New');
-  await arm('trk_rec');
-  await expect(record).not.toHaveAttribute('aria-disabled', 'true');
+  // Before anything is armed: record.arm's result would tell the window that the commit is over.
+  await expect(record).toHaveAttribute('title', en['record.reason.nothingArmed']);
   await selectTrack('trk_rec');
   await expect(page.getByTestId('inspector-input')).not.toHaveAttribute('aria-disabled', 'true');
   expect(await redClips()).toEqual([]);
+  await arm('trk_rec');
+  await expect(record).not.toHaveAttribute('aria-disabled', 'true');
   await record.click();
   await expect(record).toHaveAttribute('aria-pressed', 'true');
 });
