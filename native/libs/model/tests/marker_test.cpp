@@ -199,7 +199,7 @@ TEST_CASE("A v1, v2 or v3 document that carries markers is unknown_field", "[mod
     CHECK(errorCode(fixtureWith("model/session-document-v3-buses.json", "siann.session_document.v3",
                                 "siann.session_document.v4")) == "no error");
     CHECK(errorCode(markersWith("siann.session_document.v4", "siann.session_document.v9")) == "unsupported_version");
-    CHECK(errorCode(markersWith("siann.session_document.v4", "siann.session_document.v6")) == "unsupported_version");
+    CHECK(errorCode(markersWith("siann.session_document.v4", "siann.session_document.v7")) == "unsupported_version");
 }
 
 TEST_CASE("Marker JSON rejects a wrong schema, unknown fields and wrong types", "[model][markers]") {

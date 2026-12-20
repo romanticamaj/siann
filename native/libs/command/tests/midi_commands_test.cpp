@@ -35,7 +35,7 @@ std::string errorCode(const Document& doc, const std::string& json) {
     return "no error";
 }
 
-Document apply(const Document& doc, const std::string& json) {
+Document applied(const Document& doc, const std::string& json) {
     return prepare(doc, cmd(json)).result;
 }
 
@@ -60,7 +60,7 @@ Document base() {
         place("mcl_1", "trk_i", R"([["0",144,60,100],["960",128,60,0]])", R"(,"lane":3)")};
     Document doc = Document::create("Song", 48'000);
     for (const std::string& json : edits) {
-        doc = apply(doc, json);
+        doc = applied(doc, json);
     }
     return doc;
 }
@@ -169,8 +169,8 @@ TEST_CASE("midi_clip.place declares exactly the clip and stores its events", "[c
     CHECK(take.result.midiClip("mcl_2")->lane == 255);
     CHECK(take.result.midiClip("mcl_2")->muted);
     // The defaults written out are the clip without them.
-    CHECK(apply(doc, place("mcl_2", "trk_j", "[]", R"(,"lane":0,"muted":false)")).documentHash() ==
-          apply(doc, place("mcl_2", "trk_j", "[]")).documentHash());
+    CHECK(applied(doc, place("mcl_2", "trk_j", "[]", R"(,"lane":0,"muted":false)")).documentHash() ==
+          applied(doc, place("mcl_2", "trk_j", "[]")).documentHash());
 
     CHECK(errorCode(doc, place("mcl_1", "trk_j", "[]")) == "already_exists");
     CHECK(errorCode(doc, place("mcl_2", "trk_9", "[]")) == "not_found");
@@ -205,7 +205,7 @@ TEST_CASE("midi_clip.set_events replaces the list and refuses a bad event", "[co
     CHECK(changed.effects == DeclaredEffects{midiRef("mcl_1")});
     CHECK(changed.result.midiClip("mcl_1")->events == std::vector<MidiEvent>{{1, 0xB0, 64, 127}});
     CHECK(changed.result.midiClip("mcl_1")->lane == 3);
-    CHECK(apply(doc, set("[]")).midiClip("mcl_1")->events.empty());
+    CHECK(applied(doc, set("[]")).midiClip("mcl_1")->events.empty());
 
     const auto before = doc.documentHash();
     for (const char* events :
@@ -251,7 +251,7 @@ TEST_CASE("midi_clip.move, set_mute and remove edit exactly the clip", "[command
     const auto muted = prepare(doc, cmd(R"({"op":"midi_clip.set_mute","clipId":"mcl_1","muted":true})"));
     CHECK(muted.effects == DeclaredEffects{midiRef("mcl_1")});
     CHECK(muted.result.midiClip("mcl_1")->muted);
-    CHECK(apply(muted.result, R"({"op":"midi_clip.set_mute","clipId":"mcl_1","muted":false})").documentHash() ==
+    CHECK(applied(muted.result, R"({"op":"midi_clip.set_mute","clipId":"mcl_1","muted":false})").documentHash() ==
           doc.documentHash());
     CHECK(errorCode(doc, R"({"op":"midi_clip.set_mute","clipId":"mcl_1","muted":1})") == "invalid_params");
     CHECK(errorCode(doc, R"({"op":"midi_clip.set_mute","clipId":"mcl_1"})") == "invalid_params");
@@ -271,7 +271,7 @@ TEST_CASE("midi_clip.move, set_mute and remove edit exactly the clip", "[command
 }
 
 TEST_CASE("track.remove removes the track's MIDI clips in the same revision and declares them", "[command][midi]") {
-    const Document doc = apply(base(), place("mcl_2", "trk_j", "[]"));
+    const Document doc = applied(base(), place("mcl_2", "trk_j", "[]"));
     const auto removed = prepare(doc, cmd(R"({"op":"track.remove","trackId":"trk_i"})"));
     CHECK(removed.effects ==
           DeclaredEffects{EntityRef{EntityType::root, "root"}, trackRef("trk_i"), midiRef("mcl_1")});

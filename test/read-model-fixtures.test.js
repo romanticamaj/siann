@@ -26,6 +26,7 @@ function hashDocument(document) {
   for (const entity of document.buses || []) entities.push({ type: 'bus', id: entity.id, entityHash: sha256Jcs(entity) });
   for (const entity of document.sends || []) entities.push({ type: 'send', id: entity.id, entityHash: sha256Jcs(entity) });
   for (const entity of document.markers || []) entities.push({ type: 'marker', id: entity.id, entityHash: sha256Jcs(entity) });
+  for (const entity of document.midiClips || []) entities.push({ type: 'midi_clip', id: entity.id, entityHash: sha256Jcs(entity) });
   return documentHash(entities);
 }
 

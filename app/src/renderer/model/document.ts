@@ -15,10 +15,11 @@ export type EntityType =
   | 'bus'
   | 'send'
   | 'marker'
-  | 'automation_lane';
+  | 'automation_lane'
+  | 'midi_clip';
 
 export const ENTITY_TYPES: readonly EntityType[] = [
-  'root', 'media', 'track', 'clip', 'plugin_slot', 'locators', 'master', 'bus', 'send', 'marker', 'automation_lane',
+  'root', 'media', 'track', 'clip', 'plugin_slot', 'locators', 'master', 'bus', 'send', 'marker', 'automation_lane', 'midi_clip',
 ];
 
 export interface TempoPoint {
@@ -55,7 +56,8 @@ export interface TrackEntity {
   readonly schema: 'siann.entity.track.v1';
   readonly id: string;
   readonly name: string;
-  readonly kind: 'audio';
+  // An instrument track holds MIDI clips, an audio track clips (m6b-midi-model).
+  readonly kind: 'audio' | 'instrument';
   readonly channels: number;
   // Integer milli-dB; -2147483648 is minus infinity (the fader minimum).
   readonly gainMilliDb: number;
@@ -77,6 +79,9 @@ export interface TrackEntity {
   // Plain text, 1 to 16,384 UTF-8 bytes (m5b-engine-track-notes); absent while
   // the track has none (track.set_notes with "" removes it).
   readonly notes?: string;
+  // An instrument track's MIDI input: an index into the engine's open MIDI inputs
+  // and a channel, 0 for every one, else 1 to 16; absent while none is set.
+  readonly midiInput?: { readonly port: number; readonly channel: number };
 }
 
 export interface ClipPosition {
@@ -193,7 +198,26 @@ export interface AutomationLaneEntity {
   readonly points: ReadonlyArray<{ readonly position: string; readonly value: number }>;
 }
 
+// One channel voice message: the tick from the clip's start, the status and its data bytes.
+export type MidiEvent = readonly [tick: string, status: number, data1: number, data2: number];
+
+// A clip of MIDI events on an instrument track (m6b-midi-model;
+// protocol-engine-v0.md): position and length in ticks as decimal strings. Nothing
+// draws it yet.
+export interface MidiClipEntity {
+  readonly schema: 'siann.entity.midi_clip.v1';
+  readonly id: string;
+  readonly trackId: string;
+  readonly position: { readonly domain: 'music'; readonly value: string };
+  readonly length: string;
+  readonly events: readonly MidiEvent[];
+  // As on ClipEntity: 1 to 255, absent on lane 0; present (true) only while muted.
+  readonly lane?: number;
+  readonly muted?: true;
+}
+
 export type Entity =
+  | MidiClipEntity
   | AutomationLaneEntity
   | MarkerEntity
   | BusEntity
@@ -211,7 +235,7 @@ export interface EntityRef {
   readonly id: string;
 }
 
-const REF_RE = /^(root|media|track|clip|plugin_slot|locators|master|bus|send|marker|automation_lane):([A-Za-z0-9_-]{1,64})$/;
+const REF_RE = /^(root|media|track|clip|plugin_slot|locators|master|bus|send|marker|automation_lane|midi_clip):([A-Za-z0-9_-]{1,64})$/;
 
 // "<type>:<id>" as session.fetch and changedIds name an entity; null for
 // anything else.
@@ -234,6 +258,8 @@ export const TABLES = [
   ['markers', 'marker'],
   // After the markers (m6a-lanes); only in a chunk that holds lanes.
   ['automationLanes', 'automation_lane'],
+  // After the lanes (m6b-midi-model); only in a chunk that holds MIDI clips.
+  ['midiClips', 'midi_clip'],
 ] as const;
 
 export interface SyncChunk {
@@ -257,6 +283,7 @@ export interface SyncChunk {
     readonly sends?: readonly SendEntity[];
     readonly markers?: readonly MarkerEntity[];
     readonly automationLanes?: readonly AutomationLaneEntity[];
+    readonly midiClips?: readonly MidiClipEntity[];
   };
   readonly next: string | null;
 }

@@ -41,6 +41,42 @@ std::optional<MonitorMode> monitorModeFromName(std::string_view name) noexcept {
     return std::nullopt;
 }
 
+std::string_view trackKindName(TrackKind kind) noexcept {
+    return kind == TrackKind::instrument ? "instrument" : "audio";
+}
+
+std::optional<TrackKind> trackKindFromName(std::string_view name) noexcept {
+    for (const TrackKind kind : {TrackKind::audio, TrackKind::instrument}) {
+        if (trackKindName(kind) == name) {
+            return kind;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string_view midiClipFault(const MidiClip& clip) noexcept {
+    if (clip.length < 1) {
+        return "invalid_clip_length";
+    }
+    if (clip.position.ticks < 0 || clip.position.ticks > time::kMaxPositionMagnitude - clip.length) {
+        return "position_out_of_range";
+    }
+    if (clip.events.size() > kMaxMidiClipEvents) {
+        return "too_many_events";
+    }
+    std::int64_t last = 0;
+    for (const MidiEvent& event : clip.events) {
+        const int message = event.status & 0xF0;
+        const bool oneDataByte = message == 0xC0 || message == 0xD0;
+        if (event.tick < last || event.tick > clip.length || message < 0x80 || message > 0xE0 || event.data1 > 127 ||
+            event.data2 > (oneDataByte ? 0 : 127)) {
+            return "invalid_midi_events";
+        }
+        last = event.tick;
+    }
+    return {};
+}
+
 std::string_view fadeCurveName(FadeCurve curve) noexcept {
     return curve == FadeCurve::equal_power ? "equal_power" : "linear";
 }
@@ -83,13 +119,15 @@ std::string_view entityTypeName(EntityType type) noexcept {
         case EntityType::send: return "send";
         case EntityType::marker: return "marker";
         case EntityType::automation_lane: return "automation_lane";
+        case EntityType::midi_clip: return "midi_clip";
     }
     return "unknown";
 }
 
 namespace {
 
-constexpr std::string_view kDocumentSchema = "siann.session_document.v5";
+constexpr std::string_view kDocumentSchema = "siann.session_document.v6";
+constexpr std::string_view kDocumentSchemaV5 = "siann.session_document.v5";
 constexpr std::string_view kDocumentSchemaV4 = "siann.session_document.v4";
 constexpr std::string_view kDocumentSchemaV3 = "siann.session_document.v3";
 constexpr std::string_view kDocumentSchemaV2 = "siann.session_document.v2";
@@ -98,6 +136,7 @@ constexpr std::string_view kBusSchema = "siann.entity.bus.v1";
 constexpr std::string_view kSendSchema = "siann.entity.send.v1";
 constexpr std::string_view kMarkerSchema = "siann.entity.marker.v1";
 constexpr std::string_view kAutomationLaneSchema = "siann.entity.automation_lane.v1";
+constexpr std::string_view kMidiClipSchema = "siann.entity.midi_clip.v1";
 constexpr std::string_view kLocatorsSchema = "siann.entity.locators.v1";
 constexpr std::string_view kMasterSchema = "siann.entity.master.v1";
 constexpr std::string_view kRootSchema = "siann.entity.root.v1";
@@ -120,7 +159,7 @@ Value number(std::int64_t v) {
 }
 
 // The format version a document was read in; later fields are unknown in earlier ones.
-enum class Format { v1 = 1, v2 = 2, v3 = 3, v4 = 4, v5 = 5 };
+enum class Format { v1 = 1, v2 = 2, v3 = 3, v4 = 4, v5 = 5, v6 = 6 };
 
 std::vector<std::string> idList(detail::FieldReader& r, const Value& list, std::string_view key) {
     if (list.kind() != Value::Kind::array) {
@@ -231,9 +270,12 @@ Track trackFromJson(const Value& value, Format format) {
     Track t;
     t.id = r.string("id");
     t.name = r.string("name");
-    if (r.string("kind") != "audio") {
-        r.fail("kind", "must be audio");
+    const std::optional<TrackKind> kind = trackKindFromName(r.string("kind"));
+    // An instrument track is v6's (m6b-midi-model).
+    if (!kind || (*kind != TrackKind::audio && format < Format::v6)) {
+        r.fail("kind", format < Format::v6 ? "must be audio" : "must be audio or instrument");
     }
+    t.kind = *kind;
     t.channels = static_cast<std::int32_t>(r.integer("channels", INT32_MIN, INT32_MAX));
     t.gain = Gain{static_cast<std::int32_t>(r.integer("gainMilliDb", INT32_MIN, INT32_MAX))};
     t.pan = static_cast<std::int32_t>(r.integer("pan", INT32_MIN, INT32_MAX));
@@ -281,6 +323,17 @@ Track trackFromJson(const Value& value, Format format) {
         }
         if (const Value* output = r.optional("output")) {
             t.output = outputFromJson(*output, "track.output");
+        }
+    }
+    if (format >= Format::v6) {
+        if (const Value* midiInput = r.optional("midiInput")) {
+            // The shape here; the ranges are validate()'s invalid_midi_input.
+            detail::FieldReader in(*midiInput, "track.midiInput");
+            TrackMidiInput port;
+            port.port = static_cast<std::int32_t>(in.integer("port", INT32_MIN, INT32_MAX));
+            port.channel = static_cast<std::int32_t>(in.integer("channel", INT32_MIN, INT32_MAX));
+            in.finish();
+            t.midiInput = port;
         }
     }
     r.finish();
@@ -475,6 +528,37 @@ AutomationLane automationLaneFromJson(const Value& value) {
     return lane;
 }
 
+// A MIDI clip (m6b-midi-model). Only the shape is checked here, the canonical one
+// (no lane of 0, no muted false); the ranges and the messages are validate()'s.
+MidiClip midiClipFromJson(const Value& value) {
+    detail::FieldReader r(value, "midi_clip");
+    r.expectSchema(kMidiClipSchema);
+    MidiClip c;
+    c.id = r.string("id");
+    c.trackId = r.string("trackId");
+    {
+        detail::FieldReader p(r.require("position"), "midi_clip.position");
+        if (p.string("domain") != "music") {
+            p.fail("domain", "must be music");
+        }
+        c.position = time::MusicTime{p.int64String("value")};
+        p.finish();
+    }
+    c.length = r.int64String("length");
+    c.events = detail::midiEvents(r, "events");
+    if (r.optional("lane") != nullptr) {
+        c.lane = static_cast<std::uint8_t>(r.integer("lane", 1, kMaxClipLane));
+    }
+    if (r.optional("muted") != nullptr) {
+        c.muted = r.boolean("muted");
+        if (!c.muted) {
+            r.fail("muted", "must be true when present (a clip that is not muted omits it)");
+        }
+    }
+    r.finish();
+    return c;
+}
+
 Locators locatorsFromJson(const Value& value) {
     detail::FieldReader r(value, "locators");
     r.expectSchema(kLocatorsSchema);
@@ -625,6 +709,26 @@ bool validPosition(std::int64_t value) {
 
 }  // namespace
 
+std::vector<MidiEvent> detail::midiEvents(FieldReader& reader, std::string_view key) {
+    const Value& list = reader.require(key);
+    if (list.kind() != Value::Kind::array) {
+        reader.fail(key, "must be an array");
+    }
+    std::vector<MidiEvent> out;
+    out.reserve(list.asArray().size());
+    for (const Value& item : list.asArray()) {
+        if (item.kind() != Value::Kind::array || item.asArray().size() != 4) {
+            reader.fail(key, "must contain [\"<tick>\", status, data1, data2]");
+        }
+        const Array& parts = item.asArray();
+        const auto byte = [&reader, key](const Value& part) {
+            return static_cast<std::uint8_t>(reader.integerValue(part, key, 0, UINT8_MAX));
+        };
+        out.push_back(MidiEvent{reader.int64StringValue(parts[0], key), byte(parts[1]), byte(parts[2]), byte(parts[3])});
+    }
+    return out;
+}
+
 // ---- entity JSON (public) -------------------------------------------------
 
 Value toJson(const Root& root) {
@@ -676,7 +780,7 @@ Value toJson(const Track& track) {
         {"schema", str(kTrackSchema)},
         {"id", Value(track.id)},
         {"name", Value(track.name)},
-        {"kind", str("audio")},
+        {"kind", str(trackKindName(track.kind))},
         {"channels", number(track.channels)},
         {"gainMilliDb", number(track.gain.milliDb)},
         {"pan", number(track.pan)},
@@ -711,6 +815,11 @@ Value toJson(const Track& track) {
     }
     if (track.output) {
         out.emplace_back("output", Value(Object{{"busId", Value(*track.output)}}));
+    }
+    // Only an instrument track has one; omitted while absent (m6b-midi-model).
+    if (track.midiInput) {
+        out.emplace_back("midiInput", Value(Object{{"port", number(track.midiInput->port)},
+                                                   {"channel", number(track.midiInput->channel)}}));
     }
     return Value(std::move(out));
 }
@@ -903,6 +1012,31 @@ Value toJson(const AutomationLane& value) {
     return Value(std::move(out));
 }
 
+Value toJson(const MidiClip& value) {
+    Array events;
+    events.reserve(value.events.size());
+    for (const MidiEvent& event : value.events) {
+        events.push_back(
+            Value(Array{int64String(event.tick), number(event.status), number(event.data1), number(event.data2)}));
+    }
+    Object out{
+        {"schema", str(kMidiClipSchema)},
+        {"id", Value(value.id)},
+        {"trackId", Value(value.trackId)},
+        {"position", Value(Object{{"domain", str("music")}, {"value", int64String(value.position.ticks)}})},
+        {"length", int64String(value.length)},
+        {"events", Value(std::move(events))},
+    };
+    // The defaults are omitted, as on Clip.
+    if (value.lane != 0) {
+        out.emplace_back("lane", number(value.lane));
+    }
+    if (value.muted) {
+        out.emplace_back("muted", Value(true));
+    }
+    return Value(std::move(out));
+}
+
 Value toJson(const Locators& value) {
     return Value(Object{
         {"schema", str(kLocatorsSchema)},
@@ -969,6 +1103,7 @@ Document Document::create(std::string name, std::int64_t sampleRate, std::int32_
     doc.sends_ = std::make_shared<const TableVec<Send>>();
     doc.markers_ = std::make_shared<const TableVec<Marker>>();
     doc.lanes_ = std::make_shared<const TableVec<AutomationLane>>();
+    doc.midiClips_ = std::make_shared<const TableVec<MidiClip>>();
     const auto issues = doc.validate();
     if (!issues.empty()) {
         throw ModelError("invalid_document", issues.front().message);
@@ -998,8 +1133,14 @@ namespace {
 // omitted when empty, so a v4 document reads unchanged with no lanes. An
 // earlier document that carries automationLanes fails the field check as
 // unknown_field.
+//
+// v5 to v6 (m6b-midi-model): v6 only adds the optional midiClips table (omitted
+// when empty), the track kind instrument and the optional Track.midiInput, so a v5
+// document reads unchanged with audio tracks only. An earlier document that carries
+// midiClips or midiInput fails as unknown_field, an instrument track as invalid_field.
 std::optional<Format> formatOf(std::string_view version) {
-    if (version == kDocumentSchema) return Format::v5;
+    if (version == kDocumentSchema) return Format::v6;
+    if (version == kDocumentSchemaV5) return Format::v5;
     if (version == kDocumentSchemaV4) return Format::v4;
     if (version == kDocumentSchemaV3) return Format::v3;
     if (version == kDocumentSchemaV2) return Format::v2;
@@ -1036,6 +1177,9 @@ Document Document::fromJson(const Value& value) {
     if (format >= Format::v5) {
         (void)r.optional("automationLanes");
     }
+    if (format >= Format::v6) {
+        (void)r.optional("midiClips");
+    }
     r.finish();
 
     Document doc;
@@ -1050,6 +1194,7 @@ Document Document::fromJson(const Value& value) {
     doc.sends_ = tableFromJson<Send>(value, "sends", &sendFromJson, true);
     doc.markers_ = tableFromJson<Marker>(value, "markers", &markerFromJson, true);
     doc.lanes_ = tableFromJson<AutomationLane>(value, "automationLanes", &automationLaneFromJson, true);
+    doc.midiClips_ = tableFromJson<MidiClip>(value, "midiClips", &midiClipFromJson, true);
     if (locatorsJson != nullptr) {
         doc.locators_ = makeStored(locatorsFromJson(*locatorsJson));
     }
@@ -1098,6 +1243,10 @@ Value Document::toJson() const {
     // Omitted when empty (m6a-lanes), so a document without lanes keeps its hash.
     if (!lanes_->empty()) {
         out.emplace_back("automationLanes", tableToJson(*lanes_));
+    }
+    // Likewise (m6b-midi-model).
+    if (!midiClips_->empty()) {
+        out.emplace_back("midiClips", tableToJson(*midiClips_));
     }
     return Value(std::move(out));
 }
@@ -1233,6 +1382,41 @@ Document Document::withAutomationLane(AutomationLane value) const {
 Document Document::withoutAutomationLane(std::string_view id) const {
     Document doc = *this;
     doc.lanes_ = remove(*lanes_, id);
+    return doc;
+}
+
+const MidiClip* Document::midiClip(std::string_view id) const noexcept {
+    const auto* s = findStored(*midiClips_, id);
+    return s ? &s->value : nullptr;
+}
+
+std::vector<const MidiClip*> Document::allMidiClips() const {
+    std::vector<const MidiClip*> out;
+    for (const auto& item : *midiClips_) {
+        out.push_back(&item->value);
+    }
+    return out;
+}
+
+std::vector<const MidiClip*> Document::midiClipsOnTrack(std::string_view trackId) const {
+    std::vector<const MidiClip*> out;
+    for (const auto& item : *midiClips_) {
+        if (item->value.trackId == trackId) {
+            out.push_back(&item->value);
+        }
+    }
+    return out;
+}
+
+Document Document::withMidiClip(MidiClip value) const {
+    Document doc = *this;
+    doc.midiClips_ = upsert(*midiClips_, std::move(value));
+    return doc;
+}
+
+Document Document::withoutMidiClip(std::string_view id) const {
+    Document doc = *this;
+    doc.midiClips_ = remove(*midiClips_, id);
     return doc;
 }
 
@@ -1528,8 +1712,10 @@ std::vector<ValidationIssue> Document::validate() const {
         if (!hash::isValidEntityId(c.id)) {
             issue(out, "invalid_id", EntityType::clip, c.id, "invalid clip id");
         }
-        if (track(c.trackId) == nullptr) {
+        if (const Track* owner = track(c.trackId); owner == nullptr) {
             issue(out, "unknown_track", EntityType::clip, c.id, "clip references a missing track");
+        } else if (owner->kind != TrackKind::audio) {
+            issue(out, "invalid_track_kind", EntityType::clip, c.id, "an audio clip stands on an audio track");
         }
         const Media* m = media(c.mediaId);
         if (m == nullptr) {
@@ -1610,6 +1796,7 @@ std::vector<ValidationIssue> Document::validate() const {
     validateRouting(out);
     validateMarkers(out);
     validateAutomation(out);
+    validateMidi(out);
     if (master_) {
         const Gain& gain = master_->value.gain;
         if (!gain.isValid()) {
@@ -1798,6 +1985,41 @@ void Document::validateAutomation(std::vector<ValidationIssue>& out) const {
     }
 }
 
+// Track kinds, MIDI inputs and MIDI clips (m6b-midi-model). An audio clip on an
+// instrument track is reported with the clips.
+void Document::validateMidi(std::vector<ValidationIssue>& out) const {
+    for (const auto& item : *tracks_) {
+        const Track& t = item->value;
+        const bool instrument = t.kind == TrackKind::instrument;
+        if (instrument ? t.input.has_value() : t.midiInput.has_value()) {
+            issue(out, "invalid_track_kind", EntityType::track, t.id,
+                  instrument ? "an instrument track has a MIDI input, not an input"
+                             : "an audio track has an input, not a MIDI input");
+        }
+        if (t.midiInput &&
+            (t.midiInput->port < 0 || t.midiInput->channel < 0 || t.midiInput->channel > kMaxMidiChannel)) {
+            issue(out, "invalid_midi_input", EntityType::track, t.id,
+                  "a MIDI input is a port >= 0 and a channel of 0 (all) to 16");
+        }
+    }
+    for (const auto& item : *midiClips_) {
+        const MidiClip& c = item->value;
+        if (!hash::isValidEntityId(c.id)) {
+            issue(out, "invalid_id", EntityType::midi_clip, c.id, "invalid MIDI clip id");
+        }
+        if (const Track* owner = track(c.trackId); owner == nullptr) {
+            issue(out, "unknown_track", EntityType::midi_clip, c.id, "MIDI clip references a missing track");
+        } else if (owner->kind != TrackKind::instrument) {
+            issue(out, "invalid_track_kind", EntityType::midi_clip, c.id, "a MIDI clip stands on an instrument track");
+        }
+        if (const std::string_view fault = midiClipFault(c); !fault.empty()) {
+            issue(out, std::string(fault), EntityType::midi_clip, c.id,
+                  "a MIDI clip has position >= 0, length >= 1 and position + length <= 2^42 ticks, and at most 65536 "
+                  "channel voice messages in non-decreasing ticks from 0 to its length");
+        }
+    }
+}
+
 hash::Digest Document::entityHash(const EntityRef& ref) const {
     const std::optional<hash::Digest> found = findEntityHash(ref);
     if (!found) {
@@ -1845,6 +2067,9 @@ std::optional<hash::Digest> Document::findEntityHash(const EntityRef& ref) const
         case EntityType::automation_lane:
             if (const auto* s = findStored(*lanes_, ref.id)) found = &s->hash;
             break;
+        case EntityType::midi_clip:
+            if (const auto* s = findStored(*midiClips_, ref.id)) found = &s->hash;
+            break;
     }
     if (found == nullptr) {
         return std::nullopt;
@@ -1870,6 +2095,7 @@ hash::Digest Document::documentHash() const {
     collectLeaves(EntityType::send, *sends_, leaves);
     collectLeaves(EntityType::marker, *markers_, leaves);
     collectLeaves(EntityType::automation_lane, *lanes_, leaves);
+    collectLeaves(EntityType::midi_clip, *midiClips_, leaves);
     try {
         return hash::documentHash(std::move(leaves));
     } catch (const hash::DocumentHashError& error) {
@@ -1917,6 +2143,10 @@ bool Document::sharesEntity(const Document& other, const EntityRef& ref) const n
             const auto* a = findStored(*lanes_, ref.id);
             return a != nullptr && a == findStored(*other.lanes_, ref.id);
         }
+        case EntityType::midi_clip: {
+            const auto* a = findStored(*midiClips_, ref.id);
+            return a != nullptr && a == findStored(*other.midiClips_, ref.id);
+        }
     }
     return false;
 }
@@ -1954,6 +2184,7 @@ std::vector<DiffEntry> diff(const Document& before, const Document& after) {
     diffTables(EntityType::send, *before.sends_, *after.sends_, out);
     diffTables(EntityType::marker, *before.markers_, *after.markers_, out);
     diffTables(EntityType::automation_lane, *before.lanes_, *after.lanes_, out);
+    diffTables(EntityType::midi_clip, *before.midiClips_, *after.midiClips_, out);
     return out;
 }
 

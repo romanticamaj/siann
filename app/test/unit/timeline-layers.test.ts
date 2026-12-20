@@ -1987,11 +1987,14 @@ test('an instrument track has its row and its MIDI clips are not drawn', () => {
     const tracks = [...base.tracks, instrument('trk_c')];
     const plain = snapshotOf(['trk_b', 'trk_a', 'trk_c'], tracks, base.media, base.clips);
     const bare = drawRig(plain);
-    const r = drawRig(withMidiClips(plain, [midiClip('mcl_1', 'trk_c', '0', '3840'), midiClip('mcl_2', 'trk_c', '960', '960')]));
-    assert.deepEqual(r.surface.contentCalls.calls, bare.surface.contentCalls.calls);
-    assert.deepEqual(r.hooks.clips().map((c) => c.clipId).sort(), ['clp_1', 'clp_2', 'clp_3']);
-    assert.deepEqual(r.hooks.parts(), bare.hooks.parts());
+    const bareCalls = [...bare.surface.contentCalls.calls];
+    const bareParts = bare.hooks.parts();
     bare.canvas.destroy();
+    const r = drawRig(withMidiClips(plain, [midiClip('mcl_1', 'trk_c', '0', '3840'), midiClip('mcl_2', 'trk_c', '960', '960')]));
+    assert.deepEqual(r.surface.contentCalls.calls, bareCalls);
+    assert.deepEqual(r.hooks.clips().map((c) => c.clipId).sort(), ['clp_1', 'clp_2', 'clp_3']);
+    assert.deepEqual(r.hooks.parts(), bareParts);
+    assert.ok(bareCalls.length > 0);
     r.canvas.destroy();
   });
 });

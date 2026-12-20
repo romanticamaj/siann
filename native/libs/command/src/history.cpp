@@ -226,6 +226,11 @@ model::Document restoreEntity(const model::Document& document, const model::Docu
                 return document.withAutomationLane(*value);
             }
             return document.withoutAutomationLane(ref.id);
+        case EntityType::midi_clip:
+            if (const model::MidiClip* value = source.midiClip(ref.id)) {
+                return document.withMidiClip(*value);
+            }
+            return document.withoutMidiClip(ref.id);
     }
     return document;
 }
@@ -602,7 +607,9 @@ const Revision& History::rollback(std::string_view planRevisionId, std::string a
         inverse = restoreEntity(inverse, before, entry.entity, change);
     }
     // A later revision may reference an entity the plan added (a clip on a
-    // plan-added track or media): that entity is the conflict. A restored
+    // plan-added track or media), and a restored clip may find its track removed or
+    // added again with the other kind (m6b-midi-model): that entity is the
+    // conflict. A restored
     // marker whose number a later marker took (m5b-engine-markers): the marker
     // that holds the number is the conflict.
     std::set<EntityRef> restored;
@@ -613,8 +620,14 @@ const Revision& History::rollback(std::string_view planRevisionId, std::string a
         const model::Clip* clip = issue.entity.type == EntityType::clip ? inverse.clip(issue.entity.id) : nullptr;
         const model::Marker* taken =
             issue.entity.type == EntityType::marker ? inverse.marker(issue.entity.id) : nullptr;
-        if (issue.code == "unknown_track" && clip != nullptr) {
-            conflicts.push_back(EntityRef{EntityType::track, clip->trackId});
+        const model::MidiClip* midi =
+            issue.entity.type == EntityType::midi_clip ? inverse.midiClip(issue.entity.id) : nullptr;
+        if ((issue.code == "unknown_track" || issue.code == "invalid_track_kind") &&
+            (clip != nullptr || midi != nullptr)) {
+            const EntityRef ref{EntityType::track, clip != nullptr ? clip->trackId : midi->trackId};
+            if (std::find(conflicts.begin(), conflicts.end(), ref) == conflicts.end()) {
+                conflicts.push_back(ref);
+            }
         } else if (issue.code == "unknown_media" && clip != nullptr) {
             conflicts.push_back(EntityRef{EntityType::media, clip->mediaId});
         } else if (issue.code == "marker_number_taken" && taken != nullptr) {
