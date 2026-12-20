@@ -1618,6 +1618,9 @@ test('Loop recording tour (m6b-ui-loop-record)', async () => {
       .poll(() => page.evaluate(() => (window as unknown as { __siannTimeline: { selectedClips(): string[] } }).__siannTimeline.selectedClips()))
       .toEqual([heard.clipId]);
     await shoot(page, 'Loop recording: the takes with the heard one on top', `The ${passes} passes are ${passes} clips on the track, one revision: the last complete one is heard, drawn over the muted ones (50 %) and selected by a click where they all lie. Takes in lanes are m6b-ui-take-lanes'. App-only state: the mockup shows no recording.`, { number: next(), feature: LOOP_FEATURE });
+    // One undo takes every pass away, so the next recording's gap is not covered.
+    await page.keyboard.press('ControlOrMeta+KeyZ');
+    await expect.poll(async () => (await recorded()).length).toBe(0);
     engine!.close();
     engine = undefined;
     await app!.close();
@@ -1629,6 +1632,7 @@ test('Loop recording tour (m6b-ui-loop-record)', async () => {
     await page.getByTestId('transport-stop').click();
     await expect(page.getByTestId('transport-play')).toHaveAttribute('aria-pressed', 'false');
     await expect(page.getByTestId('toast')).toHaveCount(1);
+    await expect(page.getByTestId('toast')).toHaveCSS('opacity', '1');
     await shoot(page, 'Loop recording: a recording that went on after an overflow', 'The disk stalled during the recording and the track recorded on in a new take: one toast when the recording ended, naming the track and the length of the gap. App-only state: the mockup shows no recording.', { number: next(), feature: LOOP_FEATURE });
   } finally {
     engine?.close();

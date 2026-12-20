@@ -1590,13 +1590,13 @@ export class TimelineCanvas {
   }
 
   // ... and hit with the Object Selection tool only (10.11, 23).
+  #fadeHits(): boolean {
+    return this.#fadesOn() && this.#state.tool === 'select';
+  }
+
   // The clips in the one order they are drawn and hit in.
   #clipRects(snapshot: Snapshot): ClipRect[] {
     return clipRects(snapshot, this.#view, { mutedUnder: this.#options.mutedUnder?.() === true });
-  }
-
-  #fadeHits(): boolean {
-    return this.#fadesOn() && this.#state.tool === 'select';
   }
 
   // A double-click on a fade handle or inside a fade's shaded area switches
