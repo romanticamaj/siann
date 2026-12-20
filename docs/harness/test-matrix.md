@@ -1207,7 +1207,7 @@ pushes ..."; SiannNoLocks over `midi_inbox.hpp`, `midi_inbox.cpp` and
 `midi_input_node.cpp`. 2 `midi_input_methods_test` (every case), `mcp_adapter_test`
 (`list_midi_inputs`, `select_midi_inputs` and their scopes), `engine_midi_input_test`
 "the host lists its MIDI inputs ...", "an unknown MIDI input is not_found ...", "open
-MIDI inputs outlive session.open"; `engine_launch_test` "--midi-device fake lists the
+MIDI inputs outlive session.open"; `engine_launch_test` "a launch with --midi-device fake lists the
 scripted input ..." and the usage errors; `protocol_parity_test`, Node
 `protocol-parity`, app unit `capabilities`. 3 `midi_input_test` "an event's host time
 becomes its sample offset ..." (blocks of 64, 256 and 1024 against

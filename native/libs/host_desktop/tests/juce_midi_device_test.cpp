@@ -29,7 +29,8 @@ std::string codeOf(const std::function<void()>& call) {
 
 // The system's part: what is plugged in, who listens, and the notification.
 struct System {
-    juce::Array<juce::MidiDeviceInfo> plugged{{"Keys", "id-keys"}, {"Pads", "id-pads"}};
+    juce::Array<juce::MidiDeviceInfo> plugged{juce::MidiDeviceInfo{"Keys", "id-keys"},
+                                              juce::MidiDeviceInfo{"Pads", "id-pads"}};
     juce::MidiInputCallback* listening = nullptr;
     std::function<void()> changed;
     bool refuse = false;

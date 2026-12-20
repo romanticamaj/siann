@@ -954,7 +954,7 @@ TEST_CASE("engine.devices lists fake on every build, and what siann-cli devices 
 }
 
 // m6b-midi-input, Protocol v0 item 42.
-TEST_CASE("--midi-device fake lists the scripted input and select_midi_inputs opens it", "[engine][launch][midi]") {
+TEST_CASE("a launch with --midi-device fake lists the scripted input and select_midi_inputs opens it", "[engine][launch][midi]") {
     ix::initNetSystem();
     TempDir dir;
     PipedProcess child(SIANN_ENGINE_EXE, withArgs(launchArgs(dir.path() / "Song.siann"), {"--midi-device", "fake"}));
