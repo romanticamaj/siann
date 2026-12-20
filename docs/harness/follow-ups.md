@@ -250,16 +250,21 @@ Items 1 and 2 are done by `m5b-engine-record` (M5b, 2026-11-14), where recording
    or `NSMicrophoneUsageDescription` is tracked in the repository, so opening an
    input on a real Mac will need them once m0-macos-bundle lands. CI uses the fake
    device only; this belongs to the audio-hardware and macos-run gates.
-9. The app's error catalog (`app/src/renderer/i18n/errors.ts`) has no entry for
-   `nothing_armed` or `track_recording` yet: until the record UI lands, a refused
-   edit while recording shows the engine's English message in every locale. Add
-   both codes with the record UI, in en, zh-Hant and zh-Hans.
+9. Closed by `m6b-ui-loop-record`. The app's error catalog
+   (`app/src/renderer/i18n/errors.ts`) had no entry for `nothing_armed` or
+   `track_recording`: the codes of "Recording" in protocol-engine-v0.md are in en,
+   zh-Hant and zh-Hans, and `test/record-error-codes.test.js` fails for a code
+   the doc names without one.
 10. From `m6b-loop-takes`, no owner yet: a loop recording's commit places one clip per
    pass on the command thread, and each command copies the clip table, so the time
    grows with the square of the clips. Measured on 2026-12-20 in a release build, one
    take: 300 passes 12 ms, 1,200 passes 96 ms, 2,400 passes 333 ms, 4,800 passes
    1.3 s. Placing a take's clips in one step would make it linear. Audio is not held
    up.
+11. From `m6b-ui-loop-record`, no owner yet: `engine.status` carries no `committing`,
+   so a window that connects while a recording commits learns it from the next
+   `record.changed` only. Until then Record looks enabled, and the engine refuses
+   it as `invalid_state`, which the app shows as a toast.
 
 ## Later: from the plan phase of M5b (2026-11-18)
 
