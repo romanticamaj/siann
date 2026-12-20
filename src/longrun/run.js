@@ -21,10 +21,16 @@ const REPORT_SCHEMA = 'siann.long_record_report.v1';
 const JOURNAL_SCHEMA = 'siann.journal_record.v1';
 const EDIT_EVERY_MS = 10000;
 const PING_EVERY_MS = 100;
+const POSITION_TIMEOUT_MS = 30000;
 
 const realClock = {
   now: () => performance.now(),
   sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
+  timer: (ms) => {
+    let handle;
+    const done = new Promise((resolve) => { handle = setTimeout(resolve, ms); });
+    return { done, cancel: () => clearTimeout(handle) };
+  },
 };
 
 const round = (value, digits) => Number(value.toFixed(digits));
@@ -67,9 +73,11 @@ async function recordingEnded(client, trackId) {
 
 // Pings and edits until endMs after `start`. A ping is skipped while one is out, so a
 // late reply is one long reply and not a queue of them. Throws the first failure.
+// Resolves with settle(), which awaits what is still out, and countPing(), which counts
+// a reply still out with the time it has waited.
 async function keepBusy(client, { trackIds, start, endMs, clock, report }) {
   let failure = null;
-  let pinging = false;
+  let pingSentAt = null; // while a reply is out
   let ended = false;
   let nextPing = 0;
   let nextEdit = EDIT_EVERY_MS;
@@ -79,13 +87,15 @@ async function keepBusy(client, { trackIds, start, endMs, clock, report }) {
     const sent = work().catch((error) => { failure = failure || error; }).finally(() => out.delete(sent));
     out.add(sent);
   };
+  const countPing = () => {
+    if (pingSentAt !== null) report.maxStatusReplyMs = Math.max(report.maxStatusReplyMs, round(clock.now() - pingSentAt, 3));
+  };
   const ping = async () => {
-    pinging = true;
-    const sentAt = clock.now();
+    pingSentAt = clock.now();
     const status = await client.request('engine.status');
-    pinging = false;
+    countPing();
+    pingSentAt = null;
     report.statusPings += 1;
-    report.maxStatusReplyMs = Math.max(report.maxStatusReplyMs, round(clock.now() - sentAt, 3));
     for (const counter of ['xruns', 'underruns', 'srcUnderruns']) report[counter] = Number(status[counter]);
     if (!status.recording && !ended) throw await recordingEnded(client, trackIds[0]);
   };
@@ -105,14 +115,31 @@ async function keepBusy(client, { trackIds, start, endMs, clock, report }) {
       nextEdit = (n + 1) * EDIT_EVERY_MS;
     }
     if (elapsed >= nextPing) {
-      if (!pinging) send(ping);
+      if (pingSentAt === null) send(ping);
       nextPing = (Math.floor(elapsed / PING_EVERY_MS) + 1) * PING_EVERY_MS;
     }
     await clock.sleep(Math.max(0, Math.min(nextPing, nextEdit, endMs) - (clock.now() - start)));
   }
   ended = true;
-  // The caller awaits this before a clean stop; a kill does not wait.
-  return () => Promise.all(out).then(() => { if (failure) throw failure; });
+  // The caller settles before a clean stop; a kill does not wait.
+  return { settle: () => Promise.all(out).then(() => { if (failure) throw failure; }), countPing };
+}
+
+// The transport position. While recording, the request changes nothing. An engine that
+// is alive but does not answer ends the run instead of hanging it.
+async function readPosition(client, clock) {
+  const timeout = clock.timer(POSITION_TIMEOUT_MS);
+  try {
+    const reply = await Promise.race([
+      client.request('transport.record', { enabled: true }),
+      timeout.done.then(() => {
+        throw new RuntimeError('engine_stalled', `the engine did not answer the position within ${POSITION_TIMEOUT_MS / 1000} s`);
+      }),
+    ]);
+    return Number(reply.position);
+  } finally {
+    timeout.cancel();
+  }
 }
 
 // Records, then kills or stops. Returns the position just before either, and after a
@@ -123,16 +150,16 @@ async function record(client, options, { clock, log, report, trackIds }) {
   const start = clock.now();
   const killing = options.mode === 'kill';
   log(`recording ${trackIds.length} tracks`);
-  const settle = await keepBusy(client, { trackIds, start, endMs: (killing ? options.killAt : options.seconds) * 1000, clock, report });
+  const { settle, countPing } = await keepBusy(client, { trackIds, start, endMs: (killing ? options.killAt : options.seconds) * 1000, clock, report });
 
   if (!killing) await settle();
-  // While recording this changes nothing and answers the position; the kill, or the
-  // stop, is sent in the turn the reply arrives in.
+  // The kill, or the stop, follows the reply with nothing in between.
   const askedAt = clock.now();
-  const position = Number((await client.request('transport.record', { enabled: true })).position);
+  const position = await readPosition(client, clock);
   if (killing) {
     const gone = client.kill();
     const killedAt = clock.now();
+    countPing();
     report.killReplyMs = round(killedAt - askedAt, 3);
     report.recordedSeconds = round((killedAt - start) / 1000, 3);
     await gone;

@@ -38,11 +38,11 @@ Frames and counters are JSON numbers.
  "verdict": {"pass": true, "reasons": []}}
 ```
 
-- `capturedAtKill` is the transport position read just before the kill minus the take's `startFrame`. The position is ahead of the last captured frame by the record offset, so the loss is overstated by it. `killReplyMs` is the time from that request to the kill: audio captured in it is not counted. With `mode` `stop` it is the transport position read just before the stop: the session is new, so the recording began at frame 0 and the position is its length. `recordedSeconds` is the clock's time to the same moment.
+- `capturedAtKill` is the transport position read just before the kill minus the take's `startFrame`. The position is ahead of the last captured frame by the record offset, so the loss is overstated by it. `killReplyMs` is the time from that request to the kill: `lost` does not hold the audio captured in it, and the verdict adds it to each take's loss. With `mode` `stop` it is the transport position read just before the stop: the session is new, so the recording began at frame 0 and the position is its length. `recordedSeconds` is the clock's time to the same moment.
 - `recovered` is the length of the take's clips in the document after its `record.recover_take` job (with `stop`, after the recording's commit), and `lost` is the difference, at least 0.
 - `readable` is true when the media file holds every frame the clips name and the last frame of each clip can be read. Otherwise `error` says what is wrong. `durableFrames` (with `stop`: the frames the engine says it wrote for the take), `endedBy` and `overflows` are there when the engine reports them for the take.
 - `acknowledged` are the revisions the engine answered a commit with: the setup (`setup`) and one edit every 10 s (`edit`). `found` is true when the restarted engine still has the revision and it is on the parent chain of main's head in `journal.ndjson`.
-- The counters are the last `engine.status` before the kill; `maxStatusReplyMs` is the longest reply to the status ping sent every 100 ms. `overflows` is the sum over the takes. They are reported, not judged.
+- The counters are the last `engine.status` before the kill; `maxStatusReplyMs` is the longest reply to the status ping sent every 100 ms, a reply still out at the kill counted with the time it had waited. `overflows` is the sum over the takes. They are reported, not judged.
 - A run that could not finish has `error {code, message}` and every field it got to, and its verdict fails.
 
 ## The verdict

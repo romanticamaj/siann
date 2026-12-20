@@ -1033,8 +1033,7 @@ records who that is:
     allocates nothing; `ClapPluginHost`'s output event list is
     host-owned and bounded, its `try_push` refuses past capacity and the refusal
     is counted the same way, as are its `CLAP_EVENT_MIDI_SYSEX` pushes, so the
-    field means the same for every format. Until MIDI tracks exist (M6b) the node
-    drops the events after counting. Worker processes remain the remedy; (4) the
+    field means the same for every format. The node drops the events after counting. Worker processes remain the remedy; (4) the
     protocol carries `xruns`, `maxCallbackMicros` and `unmeasuredCallbacks` in the
     engine's status once the engine process runs a device.
   - Visibility: the graph driver counts, on the audio thread with atomics only,
@@ -1194,7 +1193,9 @@ PDC determines graph structure, so it is part of compilation, not a post-pass.
   live graph that holds a MIDI source is processed for one more block with
   `rolling` false and its output discarded; in it each MIDI source sends the
   note-offs of its sounding notes at offset 0 (m6b-midi-graph). That block pushes no
-  meters and moves no playhead. A graph that also monitors is processed while stopped
+  meters and moves no playhead. It does advance the compensation delay lines and the
+  inserts by a block, so after a stop in a session with plugin latency the first
+  latency's worth of frames played again misses a block, as in a monitoring graph. A graph that also monitors is processed while stopped
   anyway, and its first stopped block does the same.
 - Latency change at runtime (VST3 `restartComponent(kLatencyChanged)`, CLAP
   `latency.changed`, AU property notifications) arrives on any thread, is forwarded
@@ -2113,8 +2114,9 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
     `session.open`, `session.create` and the server's stop; their takes stay pending.
 - The long-run criterion ("Production-level criteria") is checked by
   `scripts/long-record-run.js` (M6b, m6b-hour-run): it records 16 tracks through the
-  protocol, commits an edit every 10 s, kills `siann-engine` at a seeded random time,
-  restarts it on the bundle, accepts the pending takes and writes a report
+  protocol, commits an edit every 10 s, kills `siann-engine` at a seeded random time
+  (between `--kill-after`, 10 s by default, and the run's length; the recording ends
+  there, so the gate's run passes a `--kill-after` near the hour), restarts it on the bundle, accepts the pending takes and writes a report
   (`siann.long_record_report.v1`, `docs/schemas/long-record-report-v1.md`). Its
   verdict is a pure function of that report with the criterion's numbers as
   constants: 16 takes recovered, each losing at most one second of frames at its
@@ -2122,7 +2124,8 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   to its last frame. An overflow ends a take and begins another, so it makes more
   than 16 takes and fails the run. Run without a kill, it stops the recording and
   asks that the stop ended every take and that its clips reach the transport
-  position read just before the stop. The hour itself is the maintainer's (gate
+  position read just before the stop. The verdict does not judge the run's length or
+  device: the gate's evidence states them from the report. The hour itself is the maintainer's (gate
   `long-run`); CI runs the same script for shorter times on the fake device.
 
 ### siann-cli realtime commands (M2)
@@ -2250,7 +2253,9 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
     again in its middle; a recompile for a latency, whose nodes are shared with the old
     graph, does the same (the graph tells its MIDI sources when it processes its first
     block). A plugin that stops being its track's instrument while it holds keys gets
-    their note-offs from its own `PluginNode` at its next processed block.
+    their note-offs from its own `PluginNode` at its next processed block. A bypassed
+    plugin processes none, so a bypass while keys sound silences them at once and
+    their note-offs arrive in the first block after the bypass is taken off.
   - The strip of an instrument track is `MidiSourceNode` (silent audio), the plugin of
     the first slot in document order with the source's events, the other slots, then
     the fader like any track. The events are handed over only when that slot is not
@@ -2263,7 +2268,7 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
     taken only while there is room left for the note-off of every key that ends inside
     the block, so a drop never leaves a note sounding. Which events a too full block
     loses depends on the block size, so only such a session can render differently
-    offline and live.
+    offline and live. The count is the live device's: a render does not report its own.
   - The default render length counts MIDI clips as it counts audio clips, muted ones
     included.
   - What a plugin outputs as MIDI is counted and dropped, as before

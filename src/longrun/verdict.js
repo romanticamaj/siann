@@ -19,17 +19,20 @@ function stoppedReason(take, name) {
   return recovered >= position ? null : `${name} has clips of ${recovered} frames, stopped at position ${position}`;
 }
 
-function takeReason(take, stopped) {
+function takeReason(take, stopped, killReplyMs) {
   const name = `take ${take.takeId} (track ${take.trackId})`;
   const { capturedAtKill: captured, recovered, sampleRate } = take;
   if (![captured, recovered, sampleRate].every(Number.isFinite) || sampleRate <= 0) {
     return `${name} has no frame counts${take.error ? `: ${take.error}` : ''}`;
   }
   if (stopped) return stoppedReason(take, name);
-  const lost = Math.max(0, captured - recovered);
+  // The take went on capturing between the position read and the kill.
+  const late = Math.ceil((killReplyMs / 1000) * sampleRate);
+  const lost = Math.max(0, captured - recovered) + late;
+  const of = late > 0 ? `, ${killReplyMs} ms of it between the position read and the kill` : '';
   return lost <= MAX_LOST_SECONDS * sampleRate
     ? null
-    : `${name} lost ${lost} frames (${(lost / sampleRate).toFixed(3)} s), more than ${MAX_LOST_SECONDS} s`;
+    : `${name} lost ${lost} frames (${(lost / sampleRate).toFixed(3)} s${of}), more than ${MAX_LOST_SECONDS} s`;
 }
 
 // {pass, reasons}: every fault is a reason, and no reason is a pass.
@@ -53,7 +56,7 @@ function verdict(report) {
     reasons.push(`${report.pendingTakes} takes are still pending after the recording was stopped`);
   }
   for (const take of takes) {
-    const reason = takeReason(take, stopped);
+    const reason = takeReason(take, stopped, report.killReplyMs || 0);
     if (reason) reasons.push(reason);
     if (take.readable !== true) {
       reasons.push(`take ${take.takeId} (track ${take.trackId}) is not readable to its last frame`

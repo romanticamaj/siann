@@ -106,6 +106,19 @@ test('the status is pinged every 100 ms and the longest reply is reported', asyn
   assert.equal(report.statusPings, pings.length);
 });
 
+test('a status reply still out at the kill counts with the time it has waited', async (t) => {
+  // The 101st status, 10 s into the recording, never comes back; the kill is at 21.5 s.
+  const { report } = await run(t, { engine: { statusDelay: (n) => (n === 102 ? 1e6 : 2) } });
+  assert.equal(report.maxStatusReplyMs, 11500);
+});
+
+test('an engine that no longer answers is stopped and the report says so', async (t) => {
+  const { engine, report } = await run(t, { engine: { stallAfter: 15000 } });
+  assert.deepEqual(report.error, { code: 'engine_stalled', message: 'the engine did not answer the position within 30 s' });
+  assert.equal(report.verdict.pass, false);
+  assert.equal(engine.log.at(-1).method, '(stop)');
+});
+
 test('the report holds the machine, the device, the kill and each take', async (t) => {
   const { report, bundle } = await run(t);
   assert.equal(report.schema, 'siann.long_record_report.v1');

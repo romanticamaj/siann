@@ -1,6 +1,6 @@
 // The MIDI playback fixture (fixtures/midi/playback.json, m6b-midi-graph;
 // architecture spec, "MIDI", MIDI playback) that siann-graph's midi_source_test and
-// siann-engine's plugin_graph_test reproduce must stay what its generator writes,
+// siann-engine's offline_test reproduce must stay what its generator writes,
 // and the generator must keep the rules a hand can check.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

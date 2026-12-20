@@ -33,6 +33,17 @@ function virtualClock() {
       timers.push({ at: now + ms, order, resolve });
       if (!running) { running = true; setImmediate(pump); }
     }),
+    // A cancelled timer is gone: it does not move the clock.
+    timer: (ms) => {
+      const entry = {};
+      const done = new Promise((resolve) => {
+        order += 1;
+        Object.assign(entry, { at: now + ms, order, resolve });
+        timers.push(entry);
+        if (!running) { running = true; setImmediate(pump); }
+      });
+      return { done, cancel: () => { const i = timers.indexOf(entry); if (i >= 0) timers.splice(i, 1); } };
+    },
   };
 }
 
@@ -59,7 +70,8 @@ function floatWav(sampleRate, frames, claimed = frames) {
 // stopTake(take) (what a clean stop changes of a take: its frames, its endedBy),
 // statusDelay(n) (ms the n-th engine.status takes), overflowOn (a track whose take an
 // overflow ended and continued), endAfter (ms after which the recording ends by
-// itself), dieAfter (ms after which the engine is gone), dropLastRevision and
+// itself), dieAfter (ms after which the engine is gone), stallAfter (ms after which it
+// answers no transport.record), dropLastRevision and
 // offMain (what the restart finds of the last edit), truncate (a take whose file is
 // short).
 class FakeRecordEngine {
@@ -173,7 +185,7 @@ class FakeRecordClient {
 
   async request(method, params = {}) {
     const { engine } = this;
-    const { dieAfter, endAfter, statusDelay } = engine.options;
+    const { dieAfter, endAfter, stallAfter, statusDelay } = engine.options;
     if (dieAfter !== undefined && engine.clock.now() >= dieAfter) this.dead = true;
     if (this.dead) throw new RuntimeError('engine_exited', 'the fake engine is gone');
     this.note(method, params);
@@ -185,6 +197,8 @@ class FakeRecordClient {
     if (endAfter !== undefined && engine.recordingSince !== null && engine.position() >= endAfter) {
       engine.takes = engine.endRecording(endAfter).map((take) => ({ ...take, endedBy: 'device' }));
     }
+    if (method === 'transport.record' && stallAfter !== undefined && engine.recordingSince !== null
+      && engine.position() >= stallAfter) await new Promise(() => {});
     const handler = this[method];
     if (!handler) throw new RuntimeError('unknown_method', method);
     return handler.call(this, params, engine);

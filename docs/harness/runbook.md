@@ -248,10 +248,10 @@ Gate `long-run`, exit `m6b-exit-hour`: one hour of 16 tracks on the maintainer's
 
    ```powershell
    node scripts/long-record-run.js --device "ASIO/SSL ASIO Driver 1" --seconds 60 --bundle D:\siann-run\minute.siann --report D:\siann-run\minute.json
-   node scripts/long-record-run.js --device "ASIO/SSL ASIO Driver 1" --bundle D:\siann-run\hour.siann --report D:\siann-run\hour.json
+   node scripts/long-record-run.js --device "ASIO/SSL ASIO Driver 1" --kill-after 3000 --bundle D:\siann-run\hour.siann --report D:\siann-run\hour.json
    ```
 
-   The second line takes the defaults: 3600 s, 16 tracks, a random seed. It prints the seed and the kill time first, and stops at the kill, so it can end well before the hour. It needs about 0.7 GiB of free disk per track and hour at 48 kHz, 11 GiB in all, twice that at 96 kHz.
+   The second line takes the defaults: 3600 s, 16 tracks, a random seed. `--kill-after 3000` draws the kill from the last ten minutes, so the run lasts at least 50; without it the kill can come after 10 s. It prints the seed and the kill time first, and stops at the kill. It needs about 0.7 GiB of free disk per track and hour at 48 kHz, 11 GiB in all, twice that at 96 kHz.
 
 **Leave alone until the verdict is printed:** the machine itself (no other audio program, game or build), the interface (its cable, sample rate, buffer size and control panel), the terminal window and the bundle directory. Turn off sleep first (`powercfg /change standby-timeout-ac 0`) and put off Windows updates. Nothing has to play into the inputs: silence is recorded as well.
 

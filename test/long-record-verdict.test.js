@@ -52,6 +52,13 @@ test('exactly one second lost passes, one frame more fails', () => {
   }
 });
 
+test('the time from the position read to the kill counts as lost', () => {
+  assert.deepEqual(verdict({ ...report({ lostFrames: 43200 }), killReplyMs: 100 }), PASS);
+  const late = verdict({ ...report({ lostFrames: 43200 }), killReplyMs: 100.1 });
+  assert.equal(late.reasons.length, 16);
+  assert.match(late.reasons[0], /lost 48005 frames \(1\.000 s, 100\.1 ms of it between the position read and the kill\), more than 1 s/);
+});
+
 test('1.1 s lost fails and names the take', () => {
   const value = report();
   value.takes[4].recovered -= 52800;
