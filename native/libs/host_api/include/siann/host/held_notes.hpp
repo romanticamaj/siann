@@ -74,6 +74,18 @@ public:
         }
     }
 
+    // The same for every held key of `channel` (0 to 15).
+    template <typename Emit>
+    void releaseChannel(std::uint32_t channel, int sampleOffset, Emit&& emit) noexcept {
+        for (std::uint32_t key = channel * 128; key < (channel + 1) * 128 && count_ > 0; ++key) {
+            if (held(key)) {
+                release(key);
+                emit(midiEvent(sampleOffset, static_cast<std::uint8_t>(0x80u | channel), static_cast<std::uint8_t>(key % 128),
+                               0));
+            }
+        }
+    }
+
 private:
     std::array<std::uint64_t, kKeys / 64> bits_{};
     std::uint32_t count_ = 0;

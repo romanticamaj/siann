@@ -5,7 +5,9 @@
 #include <queue>
 #include <utility>
 
+#include "siann/graph/midi_input_node.hpp"
 #include "siann/graph/midi_source.hpp"
+#include "siann/graph/plugin_node.hpp"
 #include "siann/graph/nodes.hpp"
 
 #include "siann/rt/spsc_queue.hpp"
@@ -91,8 +93,10 @@ struct PreparedGraph::Impl {
     AudioBufferView outputView;
     std::vector<NodeId> meters;  // MeterNodes in schedule order
     std::vector<MidiSourceNode*> midiSources;  // m6b-midi-graph
+    std::vector<MidiInputNode*> midiInputs;    // m6b-midi-input
+    std::vector<PluginNode*> plugins;
     bool processed = false;  // a block ran: the MIDI sources released what an earlier graph left sounding
-    bool monitoring = false;     // a node is a MonitorInputNode
+    bool monitoring = false;     // a node is a MonitorInputNode or a MidiInputNode
     // Set by recompile() only.
     const PreparedGraph* recompiledFrom = nullptr;
     std::vector<std::uint8_t> ramped;
@@ -153,12 +157,18 @@ struct PreparedGraph::Impl {
     void listMeters() {
         meters.clear();
         midiSources.clear();
+        midiInputs.clear();
+        plugins.clear();
         for (auto& state : nodes) {
             if (auto* source = dynamic_cast<MidiSourceNode*>(state.node.get())) {
                 midiSources.push_back(source);
+            } else if (auto* input = dynamic_cast<MidiInputNode*>(state.node.get())) {
+                midiInputs.push_back(input);
+            } else if (auto* plugin = dynamic_cast<PluginNode*>(state.node.get())) {
+                plugins.push_back(plugin);
             }
         }
-        monitoring = false;
+        monitoring = !midiInputs.empty();
         for (const std::size_t n : order) {
             auto& state = nodes[n];
             state.meter = dynamic_cast<const MeterNode*>(state.node.get());
@@ -454,10 +464,20 @@ bool PreparedGraph::holdsMidi() const noexcept {
     return !impl_->midiSources.empty();
 }
 
+bool PreparedGraph::hearsMidiInput() const noexcept {
+    return !impl_->midiInputs.empty();
+}
+
 std::uint64_t PreparedGraph::takeDroppedMidi() noexcept {
     std::uint64_t dropped = 0;
     for (MidiSourceNode* source : impl_->midiSources) {
         dropped += source->takeDropped();
+    }
+    for (MidiInputNode* input : impl_->midiInputs) {
+        dropped += input->takeDropped();
+    }
+    for (PluginNode* plugin : impl_->plugins) {
+        dropped += plugin->takeDroppedMidi();
     }
     return dropped;
 }

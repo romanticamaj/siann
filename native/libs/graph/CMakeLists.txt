@@ -1,6 +1,7 @@
 add_library(siann_graph
   src/automation.cpp
   src/graph.cpp
+  src/midi_input_node.cpp
   src/midi_source.cpp
   src/nodes.cpp
   src/plugin_node.cpp
