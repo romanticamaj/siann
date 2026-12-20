@@ -331,7 +331,8 @@ Automation lanes likewise (m6a-lanes): each `automation.*` revision, and a
 
 Published to every subscribed connection whenever the record state changes:
 arming or disarming, the start of a recording, a take's first frame, each advance
-of a take's `durableFrames` and the end of the recording.
+of a take's `durableFrames`, the end of a take (an overflow ends one take and begins
+another on the same track) and the end of the recording.
 
 ```json
 {"type": "record.changed", "recording": false, "armed": ["trk_1"],
@@ -340,8 +341,19 @@ of a take's `durableFrames` and the end of the recording.
 ```
 
 The payload is the record state of [Protocol engine v0](protocol-engine-v0.md),
-Recording. `endedBy` and `overflows` are present once the recording ended; an early
-end (`overflow`, `disk`, `device`) is never silent. The commit that follows is
+Recording. `endedBy` and `overflows` are present on each take that has ended. A track
+can have several takes in one recording (m6b-overflow-continue): after a ring
+overflow the ended take carries `endedBy` `overflow` while `recording` stays true, and
+the take that goes on is listed after it without `endedBy`:
+
+```json
+{"type": "record.changed", "recording": true, "armed": ["trk_1"],
+ "takes": [{"takeId": "take_3f2a...", "trackId": "trk_1", "startFrame": "96000", "durableFrames": "240128",
+            "endedBy": "overflow", "overflows": "12"},
+           {"takeId": "take_9c41...", "trackId": "trk_1", "startFrame": null, "durableFrames": "0"}]}
+```
+
+An early end (`overflow`, `disk`, `device`) is never silent. The commit that follows is
 announced by `session.changed`.
 
 ### `agent.changed` (m5b-engine-plan-metadata)
