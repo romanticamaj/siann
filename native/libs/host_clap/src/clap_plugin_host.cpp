@@ -21,6 +21,7 @@
 
 #include "clap_library.hpp"
 #include "siann/host/editor_window.hpp"
+#include "siann/host/held_notes.hpp"
 #include "siann/host/state_envelope.hpp"
 
 namespace fs = std::filesystem;
@@ -210,7 +211,7 @@ public:
                     runPlugin(input, output, events, frames);
                     blocksRun_.fetch_add(1);
                 } else {
-                    passThrough(input, output, frames);
+                    skipBlock(input, output, events, frames);
                 }
             } catch (...) {
                 if (counted) {
@@ -220,7 +221,7 @@ public:
                 fail();
             }
         } else {
-            passThrough(input, output, frames);
+            skipBlock(input, output, events, frames);
         }
         processCalls_.fetch_add(1);
         processing_.store(false);
@@ -272,6 +273,13 @@ public:
     }
 
 private:
+    enum class NoteInput { none, midi, notes };
+    union MidiInputEvent {
+        clap_event_header_t header;
+        clap_event_midi_t midi;
+        clap_event_note_t note;
+    };
+
     struct ParameterSlot {
         clap_id id = CLAP_INVALID_ID;
         void* cookie = nullptr;
@@ -471,18 +479,18 @@ private:
     }
 
     static std::uint32_t inputEventsSize(const clap_input_events_t* list) {
-        return static_cast<ClapInstance*>(list->ctx)->eventCount_;
+        return static_cast<ClapInstance*>(list->ctx)->blockEventCount_;
     }
 
     static const clap_event_header_t* inputEventsGet(const clap_input_events_t* list, std::uint32_t index) {
         const auto& self = *static_cast<ClapInstance*>(list->ctx);
-        return index < self.eventCount_ ? &self.events_[index].header : nullptr;
+        return index < self.blockEventCount_ ? self.blockEvents_[index] : nullptr;
     }
 
     // Parameter values take their own path (pluginEvent). Every other output event
     // (notes, MIDI) counts against the block's bounded list: past
     // kMaxBlockOutputEvents it is refused, and the block counts once in
-    // midiOutputOverflows. The events themselves are dropped: no MIDI tracks before M6b.
+    // midiOutputOverflows. The events themselves are dropped.
     // A CLAP_EVENT_MIDI_SYSEX counts in midiOutputSysex before the list's bound, so
     // a refused one counts too: what the plugin emitted, as the JUCE formats count it.
     static bool outputEventsTryPush(const clap_output_events_t* list, const clap_event_header_t* event) {
@@ -520,11 +528,27 @@ private:
         const auto* notePorts = extension<clap_plugin_note_ports_t>(CLAP_EXT_NOTE_PORTS);
         capabilities_.sampleAccurateParameters = true;  // events carry their offsets
         capabilities_.variableLatency = true;           // any plugin can restart with another
-        capabilities_.midiInput = notePorts != nullptr && notePorts->count(plugin_, true) > 0;
+        readNoteInput(notePorts);
+        capabilities_.midiInput = noteInput_ != NoteInput::none;
         capabilities_.midiOutput = notePorts != nullptr && notePorts->count(plugin_, false) > 0;
         gui_ = extension<clap_plugin_gui_t>(CLAP_EXT_GUI);
         // A window to embed into, and a gui that embeds with the platform's API.
         capabilities_.editor = shared_->editorWindows != nullptr && embedsOnPlatform(plugin_, gui_);
+    }
+
+    // How note port 0 takes MIDI: as MIDI 1.0 messages where it can, else its notes as
+    // the CLAP dialect's events.
+    void readNoteInput(const clap_plugin_note_ports_t* ports) {
+        noteInput_ = NoteInput::none;
+        clap_note_port_info_t info{};
+        if (ports == nullptr || ports->count(plugin_, true) == 0 || !ports->get(plugin_, 0, true, &info)) {
+            return;
+        }
+        if ((info.supported_dialects & (CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_MIDI_MPE)) != 0) {
+            noteInput_ = NoteInput::midi;
+        } else if ((info.supported_dialects & CLAP_NOTE_DIALECT_CLAP) != 0) {
+            noteInput_ = NoteInput::notes;
+        }
     }
 
     // Buffers for each port, and one flat array of channel pointers behind them. Ports
@@ -591,6 +615,8 @@ private:
         }
         std::sort(slotsById_.begin(), slotsById_.end());
         events_.resize(count + maxBlockEvents);
+        midiEvents_.resize(noteInput_ == NoteInput::none ? 0 : kMaxBlockOutputEvents);
+        blockEvents_.assign(events_.size() + midiEvents_.size(), nullptr);
         refreshValues();
     }
 
@@ -717,6 +743,7 @@ private:
     // a pause. Values the main thread set go first, at offset 0.
     void collectEvents(EventList blockEvents, int frames) noexcept {
         eventCount_ = 0;
+        blockEventCount_ = 0;
         if (anyDirty_.exchange(false)) {
             for (std::uint32_t i = 0; i < slotCount_; ++i) {
                 auto& slot = slots_[i];
@@ -751,6 +778,66 @@ private:
                 slot->value.store(slot->normalized(events_[i].value), std::memory_order_relaxed);
             }
         }
+        collectMidi(blockEvents, frames);
+        // One list by time, a parameter's value before the MIDI of its sample.
+        std::uint32_t parameter = 0;
+        for (std::uint32_t i = 0; i < midiCount_; ++i) {
+            while (parameter < eventCount_ && events_[parameter].header.time <= midiEvents_[i].header.time) {
+                blockEvents_[blockEventCount_++] = &events_[parameter++].header;
+            }
+            blockEvents_[blockEventCount_++] = &midiEvents_[i].header;
+        }
+        while (parameter < eventCount_) {
+            blockEvents_[blockEventCount_++] = &events_[parameter++].header;
+        }
+    }
+
+    // The block's MIDI (m6b-midi-graph), after the note-offs the plugin missed while
+    // it was held out of processing; at most kMaxBlockOutputEvents in all.
+    void collectMidi(EventList blockEvents, int frames) noexcept {
+        midiCount_ = 0;
+        if (noteInput_ == NoteInput::none) {
+            return;
+        }
+        if (owedNoteOffs_.any()) {
+            const auto own = std::count_if(blockEvents.begin(), blockEvents.end(),
+                                           [](const BlockEvent& event) { return event.kind == BlockEventKind::midi; });
+            const auto room = static_cast<std::uint32_t>(std::max<std::ptrdiff_t>(0, kMaxBlockOutputEvents - own));
+            owedNoteOffs_.releaseAll(0, room, [this, frames](const BlockEvent& off) { pushMidi(off, frames); });
+        }
+        for (const BlockEvent& event : blockEvents) {
+            if (event.kind == BlockEventKind::midi) {
+                pushMidi(event, frames);
+            }
+        }
+    }
+
+    void pushMidi(const BlockEvent& event, int frames) noexcept {
+        if (midiCount_ == midiEvents_.size()) {
+            return;
+        }
+        const std::uint8_t status = midiStatus(event);
+        const std::uint8_t data1 = midiData1(event);
+        const std::uint8_t data2 = midiData2(event);
+        MidiInputEvent& out = midiEvents_[midiCount_];
+        clap_event_header_t header{};
+        header.time = static_cast<std::uint32_t>(std::clamp(event.sampleOffset, 0, frames - 1));
+        header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+        if (noteInput_ == NoteInput::midi) {
+            header.size = sizeof(clap_event_midi_t);
+            header.type = static_cast<std::uint16_t>(CLAP_EVENT_MIDI);
+            out.midi = clap_event_midi_t{header, 0, {status, data1, data2}};
+        } else {
+            const bool on = isNoteOn(status, data2);
+            if (!on && !isNoteOff(status, data2)) {
+                return;  // the CLAP dialect has notes only
+            }
+            header.size = sizeof(clap_event_note_t);
+            header.type = static_cast<std::uint16_t>(on ? CLAP_EVENT_NOTE_ON : CLAP_EVENT_NOTE_OFF);
+            out.note = clap_event_note_t{header, -1, 0, static_cast<std::int16_t>(status & 0x0F),
+                                         static_cast<std::int16_t>(data1), data2 / 127.0};
+        }
+        ++midiCount_;
     }
 
     // From the plugin, in process() or flush: what it says goes to the sink at once.
@@ -795,6 +882,12 @@ private:
                 std::memcpy(output.channels[c], source, bytes);
             }
         }
+    }
+
+    // A block the plugin does not process: its notes' ends go with the next one.
+    void skipBlock(const AudioBufferView& input, const AudioBufferView& output, EventList events, int frames) noexcept {
+        oweNoteOffs(owedNoteOffs_, events);
+        passThrough(input, output, frames);
     }
 
     bool isOutputChannel(const float* channel) const noexcept {
@@ -1181,6 +1274,12 @@ private:
     std::vector<std::pair<clap_id, std::uint32_t>> slotsById_;
     std::vector<clap_event_param_value_t> events_;
     std::uint32_t eventCount_ = 0;
+    NoteInput noteInput_ = NoteInput::none;
+    std::vector<MidiInputEvent> midiEvents_;
+    std::uint32_t midiCount_ = 0;
+    HeldNotes owedNoteOffs_;
+    std::vector<const clap_event_header_t*> blockEvents_;  // both lists, as the plugin reads them
+    std::uint32_t blockEventCount_ = 0;
     clap_input_events_t inputEvents_{};
     clap_output_events_t outputEvents_{};
     std::vector<clap_audio_buffer_t> inputBuffers_;

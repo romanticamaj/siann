@@ -48,6 +48,7 @@
 
 #include "siann/engine/offline.hpp"
 #include "siann/graph/plugin_node.hpp"
+#include "siann/host/held_notes.hpp"
 #include "siann/host/interfaces.hpp"
 #include "siann/host/plugin_registry.hpp"
 #include "siann/model/document.hpp"
@@ -184,6 +185,9 @@ private:
         // it, so a recompile does not lose one before its block. Sized at install to
         // the instance's parameter count, so none set while stopped is dropped.
         graph::PendingParameters parameters;
+        // The keys the instance has down (m6b-midi-graph), shared the same way: the
+        // next graph ends what this one started. The audio thread's.
+        host::HeldNotes heldNotes;
         // Last: destroyed first, so no sink runs into a destroyed entry.
         std::unique_ptr<host::PluginInstance> instance;
     };

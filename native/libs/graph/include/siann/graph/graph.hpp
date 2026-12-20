@@ -232,6 +232,12 @@ public:
     // m5b-engine-monitoring: true when a node is a MonitorInputNode (the driver
     // then runs the graph while the transport is stopped).
     bool monitors() const noexcept;
+    // m6b-midi-graph: true when a node is a MidiSourceNode (the driver then processes
+    // the graph for one more block after a stop, which sends the note-offs).
+    bool holdsMidi() const noexcept;
+    // After process(), on its thread: the MIDI events its sources dropped since the
+    // last call (MidiSourceNode::takeDropped).
+    std::uint64_t takeDroppedMidi() noexcept;
     // Per edge, 1 when it leaves a source (a node without input ports: a clip
     // player, a disk stream). A transport start of a graph that monitors raises
     // only these edges, since such a graph is audible while stopped: the

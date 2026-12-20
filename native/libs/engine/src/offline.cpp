@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "siann/graph/plugin_node.hpp"
 #include "siann/io/durable_file.hpp"
 #include "siann/session/media_import.hpp"
 #include "siann/time/tempo_map.hpp"
@@ -316,12 +317,66 @@ std::vector<FlatTrack> flattenClips(const model::Document& document) {
     return flat;
 }
 
+std::vector<graph::FlatMidiEvent> flattenMidi(const model::Document& document, const model::Track& track) {
+    const auto& root = document.root();
+    const time::TempoMap tempo(root.tempo);
+    const auto sampleAt = [&](const model::MidiClip& clip, std::int64_t tick) {
+        return tempo.toAudio(time::MusicTime{clip.position.ticks + tick}, root.sampleRate).samples;
+    };
+    std::vector<std::pair<std::int64_t, const model::MidiClip*>> clips;
+    for (const model::MidiClip* clip : document.midiClipsOnTrack(track.id)) {
+        if (!clip->muted) {
+            clips.emplace_back(sampleAt(*clip, 0), clip);
+        }
+    }
+    // midiClipsOnTrack is in id order.
+    std::stable_sort(clips.begin(), clips.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<graph::FlatMidiEvent> out;
+    for (const auto& [start, clip] : clips) {
+        host::HeldNotes held;
+        for (const model::MidiEvent& event : clip->events) {
+            out.push_back(graph::FlatMidiEvent{sampleAt(*clip, event.tick), event.status, event.data1, event.data2});
+            if (host::isNoteOn(event.status, event.data2)) {
+                held.press(host::noteKey(event.status, event.data1));
+            } else if (host::isNoteOff(event.status, event.data2)) {
+                held.release(host::noteKey(event.status, event.data1));
+            }
+        }
+        const std::int64_t end = sampleAt(*clip, clip->length);
+        held.releaseAll(0, host::HeldNotes::kKeys, [&](const host::BlockEvent& off) {
+            out.push_back(graph::FlatMidiEvent{end, host::midiStatus(off), host::midiData1(off), host::midiData2(off)});
+        });
+    }
+    std::stable_sort(out.begin(), out.end(), [](const graph::FlatMidiEvent& a, const graph::FlatMidiEvent& b) {
+        return a.sample < b.sample;
+    });
+    return out;
+}
+
+bool playInstrument(const model::Document& document, const model::Track& track, const model::PluginSlot& slot,
+                    graph::MidiSourceNode& source, graph::Node& node) {
+    if (slot.bypass || document.slotsOnTrack(track.id).front()->id != slot.id) {
+        return false;
+    }
+    auto* const plugin = dynamic_cast<graph::PluginNode*>(&node);
+    if (plugin == nullptr || !plugin->setMidiSource(source)) {
+        return false;
+    }
+    source.setEvents(flattenMidi(document, track));
+    return true;
+}
+
 std::int64_t documentEnd(const model::Document& document) {
     std::int64_t end = 0;
     for (const FlatTrack& track : flattenClips(document)) {
         for (const FlatClip& clip : track.clips) {
             end = std::max(end, clip.timelineStart + clip.length);
         }
+    }
+    const time::TempoMap tempo(document.root().tempo);
+    for (const model::MidiClip* clip : document.allMidiClips()) {
+        const time::MusicTime clipEnd{clip->position.ticks + clip->length};
+        end = std::max(end, tempo.toAudio(clipEnd, document.root().sampleRate).samples);
     }
     return end;
 }
@@ -347,8 +402,16 @@ std::unique_ptr<graph::PreparedGraph> compileDocument(const model::Document& doc
             clips.push_back(ClipPlayerNode::Clip{clip.timelineStart, clip.sourceStart, clip.length, clip.gain,
                                                  found->second, clip.fade});
         }
-        const NodeId player =
-            builder.add(std::make_unique<ClipPlayerNode>(track.channels, std::move(clips)), track.id + ".clips");
+        // An instrument track has no audio clips: its first slot plays its MIDI clips.
+        graph::MidiSourceNode* midi = nullptr;
+        NodeId player = 0;
+        if (track.kind == model::TrackKind::instrument) {
+            auto source = std::make_unique<graph::MidiSourceNode>(track.channels);
+            midi = source.get();
+            player = builder.add(std::move(source), track.id + ".midi");
+        } else {
+            player = builder.add(std::make_unique<ClipPlayerNode>(track.channels, std::move(clips)), track.id + ".clips");
+        }
         const NodeId fader = builder.add(
             std::make_unique<TrackFaderNode>(track.channels, track.gain.milliDb, track.pan, track.mute,
                                              flat.soloSilenced, faderLanes(automation, "track:" + track.id)),
@@ -358,6 +421,9 @@ std::unique_ptr<graph::PreparedGraph> compileDocument(const model::Document& doc
         if (plugins != nullptr) {
             for (const model::PluginSlot* slot : document.slotsOnTrack(track.id)) {
                 if (auto node = plugins->lanedPluginNode(*slot, track.channels, slotLanes(automation, slot->id))) {
+                    if (midi != nullptr) {
+                        playInstrument(document, track, *slot, *midi, *node);
+                    }
                     const NodeId insert = builder.add(std::move(node), track.id + ".insert." + slot->id);
                     builder.connect(previous, insert);
                     previous = insert;

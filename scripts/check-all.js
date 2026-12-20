@@ -417,7 +417,7 @@ async function gcc(options) {
       '-isystem', toPosix(juce),
       '-isystem', toPosix(path.join(juce, 'juce_audio_processors_headless', 'format_types', 'VST3_SDK')),
       '-DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1', '-DJUCE_STANDALONE_APPLICATION=0', '-DJUCE_PLUGINHOST_VST3=1',
-      '-DJUCE_MODAL_LOOPS_PERMITTED=1', '-DSIANN_ENGINE_WITH_JUCE=1', '-DSIANN_TEST_PLUGIN_VST3="x"',
+      '-DJUCE_MODAL_LOOPS_PERMITTED=1', '-DSIANN_ENGINE_WITH_JUCE=1', '-DSIANN_TEST_PLUGIN_VST3="x"', '-DSIANN_TEST_INSTRUMENT_VST3="x"',
       ...buildTypeDefines(presetBuildType('desktop'))];
     for (const file of desktopSources()) jobs.push([file, desktopFlags]);
   }

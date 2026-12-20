@@ -40,17 +40,58 @@ void PendingParameters::clear() noexcept {
 }
 
 PluginNode::PluginNode(host::PluginInstance& instance, int channels, std::int64_t sampleRate, bool timed,
-                       NowNanos now, rt::CallbackTimer* sharedTimer, PendingParameters* sharedParameters)
+                       NowNanos now, rt::CallbackTimer* sharedTimer, PendingParameters* sharedParameters,
+                       host::HeldNotes* sharedHeldNotes)
     : instance_(&instance),
       channels_(channels),
       sampleRate_(sampleRate),
       timed_(timed),
       now_(now != nullptr ? now : &steadyNowNanos),
       timer_(sharedTimer != nullptr ? sharedTimer : &ownTimer_),
-      parameters_(sharedParameters != nullptr ? sharedParameters : &ownParameters_) {
+      parameters_(sharedParameters != nullptr ? sharedParameters : &ownParameters_),
+      heldNotes_(sharedHeldNotes != nullptr ? sharedHeldNotes : &ownHeldNotes_),
+      takesMidi_(instance.capabilities().midiInput) {
     if (sharedParameters == nullptr) {
         ownParameters_.resize(instance.control().parameters().size());
     }
+    reserveEvents();
+}
+
+void PluginNode::reserveEvents() {
+    if (takesMidi_) {
+        const std::size_t parameterEvents = std::max(parameters_->capacity(), laneEvents_.size());
+        events_.assign(parameterEvents + 2 * static_cast<std::size_t>(host::kMaxBlockOutputEvents), host::BlockEvent{});
+    }
+}
+
+bool PluginNode::setMidiSource(MidiSourceNode& source) {
+    if (!takesMidi_) {
+        return false;
+    }
+    midiSource_ = &source;
+    source.setHeldNotes(*heldNotes_);
+    return true;
+}
+
+host::EventList PluginNode::withMidi(host::EventList parameters) noexcept {
+    host::EventList midi;
+    if (midiSource_ != nullptr) {
+        midi = midiSource_->events();
+    } else if (heldNotes_->any()) {
+        constexpr std::uint32_t limit = static_cast<std::uint32_t>(host::kMaxBlockOutputEvents);
+        host::BlockEvent* const offs = events_.data() + (events_.size() - limit);
+        std::size_t count = 0;
+        heldNotes_->releaseAll(0, limit, [&](const host::BlockEvent& off) { offs[count++] = off; });
+        midi = {offs, count};
+    }
+    if (midi.empty()) {
+        return parameters;
+    }
+    const auto end = std::merge(parameters.begin(), parameters.end(), midi.begin(), midi.end(), events_.begin(),
+                                [](const host::BlockEvent& a, const host::BlockEvent& b) {
+                                    return a.sampleOffset < b.sampleOffset;
+                                });
+    return {events_.data(), static_cast<std::size_t>(end - events_.begin())};
 }
 
 void PluginNode::setParameter(std::uint32_t paramId, double value, int rampFrames) noexcept {
@@ -68,6 +109,7 @@ void PluginNode::setLanes(std::vector<ParameterLane> lanes) {
     }
     sampleAccurate_ = instance_->capabilities().sampleAccurateParameters;
     laneEvents_.assign(parameterCount + lanes_.size() + kMaxLanePointEventsPerBlock, host::BlockEvent{});
+    reserveEvents();
 }
 
 bool PluginNode::laned(std::uint32_t index) const noexcept {
@@ -144,7 +186,8 @@ void PluginNode::process(const ProcessContext& context, std::span<const AudioBuf
     // The views the graph hands over cover maxBlockFrames; the instance sees this block.
     const AudioBufferView in{input.channels, input.channelCount, context.frames};
     const AudioBufferView out{output.channels, output.channelCount, context.frames};
-    const host::EventList events = lanes_.empty() ? parameters_->events() : laneBlockEvents(context);
+    const host::EventList parameters = lanes_.empty() ? parameters_->events() : laneBlockEvents(context);
+    const host::EventList events = takesMidi_ ? withMidi(parameters) : parameters;
     if (!timed_) {
         instance_->process(in, out, events);
         parameters_->clear();
