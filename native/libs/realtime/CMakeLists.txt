@@ -32,13 +32,17 @@ if(SIANN_BUILD_TESTS)
     tests/count_in_test.cpp
     tests/automation_capture_test.cpp
     tests/midi_notes_test.cpp
+    tests/midi_inbox_test.cpp
+    tests/midi_input_test.cpp
   )
   # siann_host_clap and its test plugin are defined later (libs/host_clap): the held
   # notes are a plugin's own count (m6b-midi-graph).
   target_link_libraries(siann_realtime_tests PRIVATE siann::realtime siann::host_fake siann::media siann_rt_alloc_guard
-                        siann::engine siann_host_clap Catch2::Catch2WithMain)
+                        siann::engine siann::hash siann_host_clap Catch2::Catch2WithMain)
   add_dependencies(siann_realtime_tests siann_test_plugin_CLAP)
   target_compile_definitions(siann_realtime_tests PRIVATE
+    # midi_input_offsets.json, by scripts/generate-midi-input-fixtures.js.
+    SIANN_REALTIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
     SIANN_TEST_PLUGIN_CLAP="$<GENEX_EVAL:$<TARGET_PROPERTY:siann_test_plugin_CLAP,SIANN_PLUGIN_FILE>>")
   # The PDC fixtures are shared with siann-graph's tests; siann-engine is for the
   # offline/realtime parity test only (no library dependency).

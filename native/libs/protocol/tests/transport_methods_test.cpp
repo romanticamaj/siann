@@ -250,7 +250,8 @@ TEST_CASE("engine.status carries the device and the driver's timing, counts as d
         CHECK(keysOf(status) == std::set<std::string>{"device", "playing", "cycle", "click", "recording", "armed",
                                                       "punch", "preroll", "countIn", "xruns",
                                                       "maxCallbackMicros", "unmeasuredCallbacks", "underruns",
-                                                      "srcUnderruns", "midiEventsDropped", "monitorRoundTripFrames",
+                                                      "srcUnderruns", "midiEventsDropped", "midiInputs",
+                                                      "monitorRoundTripFrames",
                                                       "load", "agents"});
         CHECK(at(status, "agents").asArray().empty());  // m5b-engine-plan-metadata: no MCP session yet
         CHECK(at(status, "monitorRoundTripFrames").isNull());  // m5b-engine-monitoring: no input open

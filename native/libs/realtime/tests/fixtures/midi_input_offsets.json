@@ -1,0 +1,533 @@
+{
+  "generator": "scripts/generate-midi-input-fixtures.js",
+  "rows": [
+    {
+      "sampleRate": 48000,
+      "blockFrames": 64,
+      "callbackTimes": [
+        "0",
+        "1333333",
+        "2666666",
+        "4000000",
+        "5333333",
+        "6666666",
+        "8000000",
+        "9333333",
+        "10666666",
+        "12000000",
+        "13333333",
+        "14666666"
+      ],
+      "events": [
+        {
+          "time": "-104166",
+          "pushed": 0,
+          "data1": 1,
+          "callback": 0,
+          "offset": 59,
+          "late": false
+        },
+        {
+          "time": "-1",
+          "pushed": 0,
+          "data1": 2,
+          "callback": 0,
+          "offset": 63,
+          "late": false
+        },
+        {
+          "time": "1333333",
+          "pushed": 1,
+          "data1": 3,
+          "callback": 2,
+          "offset": 0,
+          "late": false
+        },
+        {
+          "time": "1354166",
+          "pushed": 2,
+          "data1": 4,
+          "callback": 2,
+          "offset": 1,
+          "late": false
+        },
+        {
+          "time": "2000002",
+          "pushed": 2,
+          "data1": 5,
+          "callback": 2,
+          "offset": 32,
+          "late": false
+        },
+        {
+          "time": "2666665",
+          "pushed": 2,
+          "data1": 6,
+          "callback": 2,
+          "offset": 63,
+          "late": false
+        },
+        {
+          "time": "2822913",
+          "pushed": 3,
+          "data1": 7,
+          "callback": 3,
+          "offset": 7,
+          "late": false
+        },
+        {
+          "time": "2822917",
+          "pushed": 3,
+          "data1": 8,
+          "callback": 3,
+          "offset": 8,
+          "late": false
+        },
+        {
+          "time": "3937500",
+          "pushed": 5,
+          "data1": 9,
+          "callback": 5,
+          "offset": 0,
+          "late": true
+        },
+        {
+          "time": "5562499",
+          "pushed": 5,
+          "data1": 10,
+          "callback": 5,
+          "offset": 11,
+          "late": false
+        },
+        {
+          "time": "8041666",
+          "pushed": 5,
+          "data1": 11,
+          "callback": 7,
+          "offset": 2,
+          "late": false
+        },
+        {
+          "time": "9333293",
+          "pushed": 8,
+          "data1": 12,
+          "callback": 8,
+          "offset": 0,
+          "late": true
+        },
+        {
+          "time": "10645833",
+          "pushed": 8,
+          "data1": 13,
+          "callback": 8,
+          "offset": 63,
+          "late": false
+        },
+        {
+          "time": "14645833",
+          "pushed": 11,
+          "data1": 14,
+          "callback": 11,
+          "offset": 63,
+          "late": false
+        }
+      ]
+    },
+    {
+      "sampleRate": 48000,
+      "blockFrames": 256,
+      "callbackTimes": [
+        "0",
+        "5333333",
+        "10666666",
+        "16000000",
+        "21333333",
+        "26666666",
+        "32000000",
+        "37333333",
+        "42666666",
+        "48000000",
+        "53333333",
+        "58666666"
+      ],
+      "events": [
+        {
+          "time": "-104166",
+          "pushed": 0,
+          "data1": 1,
+          "callback": 0,
+          "offset": 251,
+          "late": false
+        },
+        {
+          "time": "-1",
+          "pushed": 0,
+          "data1": 2,
+          "callback": 0,
+          "offset": 255,
+          "late": false
+        },
+        {
+          "time": "5333333",
+          "pushed": 1,
+          "data1": 3,
+          "callback": 2,
+          "offset": 0,
+          "late": false
+        },
+        {
+          "time": "5354166",
+          "pushed": 2,
+          "data1": 4,
+          "callback": 2,
+          "offset": 1,
+          "late": false
+        },
+        {
+          "time": "8000002",
+          "pushed": 2,
+          "data1": 5,
+          "callback": 2,
+          "offset": 128,
+          "late": false
+        },
+        {
+          "time": "10666665",
+          "pushed": 2,
+          "data1": 6,
+          "callback": 2,
+          "offset": 255,
+          "late": false
+        },
+        {
+          "time": "10822913",
+          "pushed": 3,
+          "data1": 7,
+          "callback": 3,
+          "offset": 7,
+          "late": false
+        },
+        {
+          "time": "10822917",
+          "pushed": 3,
+          "data1": 8,
+          "callback": 3,
+          "offset": 8,
+          "late": false
+        },
+        {
+          "time": "15937500",
+          "pushed": 5,
+          "data1": 9,
+          "callback": 5,
+          "offset": 0,
+          "late": true
+        },
+        {
+          "time": "21562499",
+          "pushed": 5,
+          "data1": 10,
+          "callback": 5,
+          "offset": 11,
+          "late": false
+        },
+        {
+          "time": "32041666",
+          "pushed": 5,
+          "data1": 11,
+          "callback": 7,
+          "offset": 2,
+          "late": false
+        },
+        {
+          "time": "37333293",
+          "pushed": 8,
+          "data1": 12,
+          "callback": 8,
+          "offset": 0,
+          "late": true
+        },
+        {
+          "time": "42645833",
+          "pushed": 8,
+          "data1": 13,
+          "callback": 8,
+          "offset": 255,
+          "late": false
+        },
+        {
+          "time": "58645833",
+          "pushed": 11,
+          "data1": 14,
+          "callback": 11,
+          "offset": 255,
+          "late": false
+        }
+      ]
+    },
+    {
+      "sampleRate": 48000,
+      "blockFrames": 1024,
+      "callbackTimes": [
+        "0",
+        "21333333",
+        "42666666",
+        "64000000",
+        "85333333",
+        "106666666",
+        "128000000",
+        "149333333",
+        "170666666",
+        "192000000",
+        "213333333",
+        "234666666"
+      ],
+      "events": [
+        {
+          "time": "-104166",
+          "pushed": 0,
+          "data1": 1,
+          "callback": 0,
+          "offset": 1019,
+          "late": false
+        },
+        {
+          "time": "-1",
+          "pushed": 0,
+          "data1": 2,
+          "callback": 0,
+          "offset": 1023,
+          "late": false
+        },
+        {
+          "time": "21333333",
+          "pushed": 1,
+          "data1": 3,
+          "callback": 2,
+          "offset": 0,
+          "late": false
+        },
+        {
+          "time": "21354166",
+          "pushed": 2,
+          "data1": 4,
+          "callback": 2,
+          "offset": 1,
+          "late": false
+        },
+        {
+          "time": "32000002",
+          "pushed": 2,
+          "data1": 5,
+          "callback": 2,
+          "offset": 512,
+          "late": false
+        },
+        {
+          "time": "42666665",
+          "pushed": 2,
+          "data1": 6,
+          "callback": 2,
+          "offset": 1023,
+          "late": false
+        },
+        {
+          "time": "42822913",
+          "pushed": 3,
+          "data1": 7,
+          "callback": 3,
+          "offset": 7,
+          "late": false
+        },
+        {
+          "time": "42822917",
+          "pushed": 3,
+          "data1": 8,
+          "callback": 3,
+          "offset": 8,
+          "late": false
+        },
+        {
+          "time": "63937500",
+          "pushed": 5,
+          "data1": 9,
+          "callback": 5,
+          "offset": 0,
+          "late": true
+        },
+        {
+          "time": "85562499",
+          "pushed": 5,
+          "data1": 10,
+          "callback": 5,
+          "offset": 11,
+          "late": false
+        },
+        {
+          "time": "128041666",
+          "pushed": 5,
+          "data1": 11,
+          "callback": 7,
+          "offset": 2,
+          "late": false
+        },
+        {
+          "time": "149333293",
+          "pushed": 8,
+          "data1": 12,
+          "callback": 8,
+          "offset": 0,
+          "late": true
+        },
+        {
+          "time": "170645833",
+          "pushed": 8,
+          "data1": 13,
+          "callback": 8,
+          "offset": 1023,
+          "late": false
+        },
+        {
+          "time": "234645833",
+          "pushed": 11,
+          "data1": 14,
+          "callback": 11,
+          "offset": 1023,
+          "late": false
+        }
+      ]
+    },
+    {
+      "sampleRate": 44100,
+      "blockFrames": 256,
+      "callbackTimes": [
+        "0",
+        "5804988",
+        "11609977",
+        "17414965",
+        "23219954",
+        "29024943",
+        "34829931",
+        "40634920",
+        "46439909",
+        "52244897",
+        "58049886",
+        "63854875"
+      ],
+      "events": [
+        {
+          "time": "-113378",
+          "pushed": 0,
+          "data1": 1,
+          "callback": 0,
+          "offset": 251,
+          "late": false
+        },
+        {
+          "time": "-1",
+          "pushed": 0,
+          "data1": 2,
+          "callback": 0,
+          "offset": 255,
+          "late": false
+        },
+        {
+          "time": "5804988",
+          "pushed": 1,
+          "data1": 3,
+          "callback": 2,
+          "offset": 0,
+          "late": false
+        },
+        {
+          "time": "5827663",
+          "pushed": 2,
+          "data1": 4,
+          "callback": 2,
+          "offset": 1,
+          "late": false
+        },
+        {
+          "time": "8707485",
+          "pushed": 2,
+          "data1": 5,
+          "callback": 2,
+          "offset": 128,
+          "late": false
+        },
+        {
+          "time": "11609976",
+          "pushed": 2,
+          "data1": 6,
+          "callback": 2,
+          "offset": 255,
+          "late": false
+        },
+        {
+          "time": "11780042",
+          "pushed": 3,
+          "data1": 7,
+          "callback": 3,
+          "offset": 7,
+          "late": false
+        },
+        {
+          "time": "11780046",
+          "pushed": 3,
+          "data1": 8,
+          "callback": 3,
+          "offset": 8,
+          "late": false
+        },
+        {
+          "time": "17346938",
+          "pushed": 5,
+          "data1": 9,
+          "callback": 5,
+          "offset": 0,
+          "late": true
+        },
+        {
+          "time": "23469387",
+          "pushed": 5,
+          "data1": 10,
+          "callback": 5,
+          "offset": 11,
+          "late": false
+        },
+        {
+          "time": "34875282",
+          "pushed": 5,
+          "data1": 11,
+          "callback": 7,
+          "offset": 2,
+          "late": false
+        },
+        {
+          "time": "40634881",
+          "pushed": 8,
+          "data1": 12,
+          "callback": 8,
+          "offset": 0,
+          "late": true
+        },
+        {
+          "time": "46417234",
+          "pushed": 8,
+          "data1": 13,
+          "callback": 8,
+          "offset": 255,
+          "late": false
+        },
+        {
+          "time": "63832198",
+          "pushed": 11,
+          "data1": 14,
+          "callback": 11,
+          "offset": 255,
+          "late": false
+        }
+      ]
+    }
+  ]
+}

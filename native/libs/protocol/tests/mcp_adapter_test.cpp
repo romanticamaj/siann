@@ -39,7 +39,7 @@ const std::vector<std::string> kTools = {
     "render",         "open_session",          "save_session",    "play",          "stop",
     "locate",         "set_cycle",             "set_click",       "set_punch",     "set_preroll",
     "set_count_in",   "engine_status",         "list_devices",
-    "select_device",  "record_arm",            "record",          "create_session", "import_media",
+    "select_device",  "list_midi_inputs",      "select_midi_inputs", "record_arm",  "record",          "create_session", "import_media",
     "list_plans",     "preview_plan",          "undo",            "redo",
     "next_request",   "answer_request",
 };
@@ -53,7 +53,7 @@ const std::vector<std::string> kProposeTools = {
     "propose_plan",  "audition",              "discard_proposal", "job_status", "render",     "save_session",
     "play",          "stop",                  "locate",           "set_cycle",  "set_click",  "set_punch",
     "set_preroll",   "set_count_in",          "engine_status",
-    "list_devices",  "list_plans",            "preview_plan",     "next_request", "answer_request",
+    "list_devices",  "list_midi_inputs",      "list_plans",         "preview_plan",     "next_request", "answer_request",
 };
 
 // A transport port that records what each tool reached.
@@ -109,6 +109,13 @@ public:
     std::vector<protocol::DeviceDescription> devices() const override {
         return {{"fake", "fake", "fake", false, true}};
     }
+    // m6b-midi-input.
+    std::vector<protocol::MidiInputDescription> midiInputs() const override { return {{"keys", "Keys", midiPort}}; }
+    std::vector<protocol::MidiInputDescription> selectMidiInputs(const std::vector<std::string>& ids) override {
+        calls.push_back("select_midi");
+        midiPort = ids.empty() ? std::nullopt : std::optional<int>(0);
+        return midiInputs();
+    }
     protocol::DeviceInfo selectDevice(const std::string& id) override {
         selected.push_back(id);
         calls.push_back("select");
@@ -120,6 +127,7 @@ public:
 
     std::vector<std::string> calls;
     std::vector<std::string> selected;
+    std::optional<int> midiPort;
     std::optional<std::string> refusal;
     std::int64_t position = 0;
     bool cycle = false;
@@ -365,7 +373,7 @@ TEST_CASE("plugin.registry and plugin.approve are not MCP tools", "[protocol][mc
     }
 }
 
-TEST_CASE("tools/list returns the 36 tools with input schemas", "[protocol][mcp]") {
+TEST_CASE("tools/list returns the tools with input schemas", "[protocol][mcp]") {
     Fixture f;
     Mcp mcp(f);
     mcp.initialize();
@@ -687,6 +695,28 @@ TEST_CASE("play under propose is allowed and a port's no_device is the tool's er
     }
     CHECK(at(mcp.error("locate", Value(Object{{"frames", Value("0")}})), "code").asString() == "no_device");
     CHECK(port.calls == std::vector<std::string>{"play", "stop", "locate"});
+}
+
+// m6b-midi-input: which keyboard reaches the instruments is the user's choice.
+TEST_CASE("list_midi_inputs is a propose tool and select_midi_inputs a trusted one", "[protocol][mcp][midi]") {
+    const Value keys(Object{{"ids", Value(Array{Value("keys")})}});
+    for (const McpScope scope : {McpScope::propose, McpScope::trusted}) {
+        RecordingPort port;
+        Fixture f(withTransport(port, scope));
+        Mcp mcp(f);
+        mcp.initialize();
+        CHECK(canonical(mcp.ok("list_midi_inputs")) ==
+              R"({"inputs":[{"id":"keys","name":"Keys","open":false,"port":null}]})");
+        if (scope == McpScope::propose) {
+            CHECK(at(mcp.error("select_midi_inputs", keys), "code").asString() == "scope_denied");
+            CHECK(port.calls.empty());
+        } else {
+            CHECK(canonical(mcp.ok("select_midi_inputs", keys)) ==
+                  R"({"inputs":[{"id":"keys","name":"Keys","open":true,"port":0}]})");
+            CHECK(at(mcp.error("select_midi_inputs"), "code").asString() == "invalid_params");
+            CHECK(port.calls == std::vector<std::string>{"select_midi"});
+        }
+    }
 }
 
 TEST_CASE("a propose client's select_device is scope_denied and runs nothing", "[protocol][mcp][transport]") {
