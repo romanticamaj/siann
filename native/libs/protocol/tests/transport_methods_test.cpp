@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -927,9 +928,13 @@ public:
     TransportState record(bool) override { return {}; }
     protocol::RecordState recordState() const override { return {}; }
     std::vector<protocol::PendingTake> pendingTakes() const override { return {}; }
-    protocol::RecoverResult recoverTake(const std::string&, bool, const std::optional<std::string>&, std::string,
-                                        std::string) override {
-        return {};
+    void discardPending(const std::string&) override {}
+    const command::Revision* checkRecover(const std::string&, const std::optional<std::string>&) override {
+        return nullptr;
+    }
+    const command::Revision& commitRecovered(const session::PreparedTake&, const std::optional<std::string>&,
+                                             std::string, std::string) override {
+        throw std::logic_error("no take is recovered here");
     }
 };
 

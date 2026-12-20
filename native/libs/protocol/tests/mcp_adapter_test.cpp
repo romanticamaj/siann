@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -719,10 +720,14 @@ public:
     }
     protocol::RecordState recordState() const override { return state; }
     std::vector<protocol::PendingTake> pendingTakes() const override { return {}; }
-    protocol::RecoverResult recoverTake(const std::string&, bool, const std::optional<std::string>&, std::string,
-                                        std::string) override {
+    void discardPending(const std::string&) override { calls.push_back("recover"); }
+    const command::Revision* checkRecover(const std::string&, const std::optional<std::string>&) override {
         calls.push_back("recover");
-        return {};
+        return nullptr;
+    }
+    const command::Revision& commitRecovered(const session::PreparedTake&, const std::optional<std::string>&,
+                                             std::string, std::string) override {
+        throw std::logic_error("no take is recovered here");
     }
     protocol::RecordState state;
     std::vector<std::string> calls;
