@@ -1662,7 +1662,7 @@ test('Add track tour (m5c-ui-add-track)', async () => {
     await page.getByTestId('add-track-name').fill('Gtr');
     await page.getByTestId('add-track-count').fill('3');
     await expect(page.getByTestId('add-track-add')).toBeVisible();
-    await shoot(page, 'Add track: several stereo tracks', 'Stereo, the name Gtr and the count 3: the line beside the count names the inputs they take and the button their number. Reference: arrange/shots/add-track-a-state1.png.', { number: next(), feature: ADD_TRACK_FEATURE });
+    await shoot(page, 'Add track: several stereo tracks', 'Stereo, the name Gtr and the count 3: the line beside the count names the inputs they take and the button their number.', { number: next(), feature: ADD_TRACK_FEATURE });
     await page.getByTestId('add-track-add').click();
     await expect(panel).toBeHidden();
     const added = page.locator('.track-list-column > .th', { hasText: 'Gtr 3' });
@@ -1671,7 +1671,7 @@ test('Add track tour (m5c-ui-add-track)', async () => {
     await shoot(page, 'Add track: the new tracks below the selected one', 'One revision added Gtr 1 to 3 below the selected first track; the last is selected. Each header\'s second row starts with its mono or stereo label.', { number: next(), feature: ADD_TRACK_FEATURE });
     await page.getByTestId('track-header-trk_kick').click({ button: 'right', position: { x: 80, y: 20 } });
     await expect(page.getByTestId('track-menu')).toBeVisible();
-    await shoot(page, 'Add track: a header\'s menu', 'Right-click (or Shift+F10 on a focused header): rename, add below, duplicate, show automation and remove, with their keys. Moving, colour and splitting are absent. Reference: arrange/shots/add-track-a-state2.png.', { number: next(), feature: ADD_TRACK_FEATURE });
+    await shoot(page, 'Add track: a header\'s menu', 'Right-click (or Shift+F10 on a focused header): rename, add below, duplicate, show automation and remove, with their keys. Moving, colour and splitting are absent. Reference: arrange/shots/add-track-a-state1.png.', { number: next(), feature: ADD_TRACK_FEATURE });
     await page.keyboard.press('Escape');
   } finally {
     engine?.close();
