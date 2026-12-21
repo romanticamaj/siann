@@ -407,7 +407,7 @@ the default device alone is not reported. The event comes only where
 build on Windows and macOS), with one exception (m5c-engine-device-config,
 Protocol v0 item 44): after a driver's control panel changed what the running
 device runs at (or the driver restarted itself) and the engine reopened it, the
-event comes once in any build, so a client lists the device's new buffer size. It is never a revision: the read model only advances
+event comes once in any build, so a client lists the device's new buffer size and rate. It is never a revision: the read model only advances
 `lastSeq`.
 
 ### `agent.changed` (m5b-engine-plan-metadata)

@@ -300,6 +300,7 @@ void EngineHost::startDevice() {
     // Protocol v0 item 44: the device's own rate and size where a selection chose them.
     config.bufferFrames = deviceBuffer_.value_or(bufferFrames_);
     config.deviceSampleRate = deviceRate_.value_or(0);
+    config.driverRate = deviceRate_ == 0;  // the driver's own rate, after its panel
     config.outputChannels = kOutputChannels;
     if (inputId_) {
         // The input selected with the device (m5b-engine-record): its own device
@@ -317,6 +318,10 @@ void EngineHost::startDevice() {
         if (deviceBuffer_ == 0) {
             // The driver's own size (after its panel): the size selected from now on.
             deviceBuffer_ = engine_->driver().deviceStatus().bufferFrames;
+        }
+        if (deviceRate_ == 0) {
+            // And its own rate, the rate selected from now on.
+            deviceRate_ = engine_->driver().deviceStatus().sampleRate;
         }
         // A driver that restarts itself (ASIO's reset request): reopened from tick().
         device_->setOnReconfigured([flag = reconfigured_] { flag->store(true, std::memory_order_release); });
@@ -1175,7 +1180,8 @@ void EngineHost::restartDevice() {
     reopenAt_.reset();
     startedAt_.reset();
     device_->close();
-    deviceBuffer_ = 0;  // what the driver now runs at
+    deviceBuffer_ = 0;  // what the driver now runs at: its size and its rate
+    deviceRate_ = 0;
     reopenFailures_ = 0;
     devicesReconfigured_ = true;
     if (!loaded_) {

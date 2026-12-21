@@ -335,7 +335,7 @@ years. Milestones are designed so that something useful exists at every stage.
   device and opens the named one through this same path, its retry count from zero.
   A selection with its own rate or buffer size that is refused goes back to the
   selection that ran before, and a restart the driver's control panel asks for
-  reopens the same selection at the driver's size (Protocol v0 item 44).
+  reopens the same selection at the driver's size and rate (Protocol v0 item 44).
   Each new reason goes to stderr once, and
   `engine.status` shows the latest in `deviceError`. A reopened device starts stopped
   at the playhead, its counters from zero. An open runs on the main thread, so a slow
@@ -5305,8 +5305,9 @@ review's audio setup report):
       closes; the audio callback runs on the driver's thread and never waits for it.
       When the panel returns asking for a restart, or the device restarts itself
       (ASIO's reset request), the host stops the driver, reopens the same selection
-      at the driver's own buffer size, remembers the size it reports as the selected
-      one, and raises `engine.devices_changed` (sent for this reason whether or not
+      at the driver's own buffer size and rate (the panel's changes win: no session
+      rate and no rate the selection chose is asked first), remembers the size and
+      the rate it reports as the selected ones, and raises `engine.devices_changed` (sent for this reason whether or not
       the list is watched); `engine.status` and the entry's details then show the new
       values. A recording running then ends as at a device change. The method goes
       through the command thread, honours `expectedRevision` and the idempotency

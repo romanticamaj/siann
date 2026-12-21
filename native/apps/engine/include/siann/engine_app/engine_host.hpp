@@ -458,7 +458,8 @@ private:
     int inputRequest_ = 0;
     // The device's own rate and buffer size a selection asked for (Protocol v0 item
     // 44); empty: the session rate with the backend's fallback, the launch size. A
-    // size of 0 is the driver's own, replaced by what it opens at.
+    // rate or a size of 0 is the driver's own (after its control panel or its own
+    // restart), replaced by what it opens at.
     std::optional<std::int64_t> deviceRate_;
     std::optional<int> deviceBuffer_;
     bool controlPanels_ = false;

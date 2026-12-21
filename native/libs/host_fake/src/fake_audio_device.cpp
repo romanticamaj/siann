@@ -11,7 +11,9 @@
 namespace siann::host {
 
 FakeAudioDevice::FakeAudioDevice(Options options)
-    : options_(std::move(options)), driverBufferFrames_(options_.driverBufferFrames) {}
+    : options_(std::move(options)),
+      driverBufferFrames_(options_.driverBufferFrames),
+      driverSampleRate_(options_.driverSampleRate) {}
 
 FakeAudioDevice::~FakeAudioDevice() {
     stop();
@@ -43,7 +45,7 @@ AudioDeviceStatus FakeAudioDevice::open(const AudioDeviceConfig& config) {
     if (options_.enforceDetails && options_.details) {
         const auto& rates = options_.details->sampleRates;
         const auto& sizes = options_.details->bufferSizes;
-        if (config.deviceSampleRate > 0 && std::find(rates.begin(), rates.end(), config.deviceSampleRate) == rates.end()) {
+        if (!config.driverRate && config.deviceSampleRate > 0 && std::find(rates.begin(), rates.end(), config.deviceSampleRate) == rates.end()) {
             throw DeviceError("device_open_failed",
                               "the fake device cannot run at " + std::to_string(config.deviceSampleRate) + " Hz");
         }
@@ -60,7 +62,11 @@ AudioDeviceStatus FakeAudioDevice::open(const AudioDeviceConfig& config) {
     }
     config_ = config;
     config_.bufferFrames = options_.fixedBufferFrames > 0 ? options_.fixedBufferFrames : asked;
-    if (config.deviceSampleRate > 0) {
+    if (config.driverRate) {
+        if (driverSampleRate() > 0) {
+            config_.sampleRate = driverSampleRate();  // the driver's own rate
+        }
+    } else if (config.deviceSampleRate > 0) {
         config_.sampleRate = config.deviceSampleRate;
     }
     if (options_.fixedSampleRate > 0) {

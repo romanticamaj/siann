@@ -1529,6 +1529,11 @@ struct PanelRig {
         options.deviceId = "test/out";
         options.listDevices = detailedList;
         options.controlPanels = shows;
+        options.deviceFactory = [this, fake](const std::string&) -> std::unique_ptr<host::AudioDevice> {
+            auto one = std::make_unique<host::FakeAudioDevice>(fake);
+            device = one.get();
+            return one;
+        };
         host = std::make_unique<EngineHost>(fixture.session, std::move(options));
     }
 };
@@ -1615,6 +1620,63 @@ TEST_CASE("a size changed in the control panel reopens the device at it and is r
     CHECK(rig.panels == 2);
     checkRunning(*rig.host, "test/out", 48'000, 128);
     CHECK_FALSE(rig.host->takeDevicesChanged());
+}
+
+namespace {
+
+// Ticks the host until its device is gone (want false) or runs again (want true).
+void untilDevice(EngineHost& host, bool want) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (host.status().device.has_value() != want && std::chrono::steady_clock::now() < deadline) {
+        host.tick();
+        std::this_thread::yield();
+    }
+    REQUIRE(host.status().device.has_value() == want);
+}
+
+}  // namespace
+
+TEST_CASE("after the control panel the device reopens at the driver's rate, an explicit one included",
+          "[engine][host][devices][device_config][panel]") {
+    SECTION("a rate the selection chose") {
+        PanelRig rig;
+        rig.host->selectDeviceWithConfig("test/out", std::nullopt, configOf(96'000, std::nullopt));
+        checkRunning(*rig.host, "test/out", 96'000, kBlock);
+        rig.panel = [](host::FakeAudioDevice& shown) {
+            shown.setDriverSampleRate(44'100);
+            return true;
+        };
+        rig.host->openControlPanel();
+        rig.host->tick();
+        checkRunning(*rig.host, "test/out", 44'100, kBlock);
+        CHECK(rig.host->takeDevicesChanged());
+
+        // Remembered as the selected rate: a reopen keeps it.
+        rig.device->simulateUnplug();
+        untilDevice(*rig.host, false);
+        rig.device->setDriverSampleRate(48'000);  // the driver's own rate changed meanwhile
+        untilDevice(*rig.host, true);
+        checkRunning(*rig.host, "test/out", 44'100, kBlock);
+    }
+    SECTION("the session rate") {
+        PanelRig rig;
+        checkRunning(*rig.host, "test/out", 48'000, kBlock);
+        rig.panel = [](host::FakeAudioDevice& shown) {
+            shown.setDriverSampleRate(96'000);
+            return true;
+        };
+        rig.host->openControlPanel();
+        rig.host->tick();
+        checkRunning(*rig.host, "test/out", 96'000, kBlock);
+    }
+    SECTION("a driver that restarts itself") {
+        PanelRig rig;
+        rig.host->selectDeviceWithConfig("test/out", std::nullopt, configOf(96'000, std::nullopt));
+        rig.device->setDriverSampleRate(44'100);
+        rig.device->simulateReconfigure();
+        rig.host->tick();
+        checkRunning(*rig.host, "test/out", 44'100, kBlock);
+    }
 }
 
 TEST_CASE("the audio callback runs on while the control panel holds the control thread",

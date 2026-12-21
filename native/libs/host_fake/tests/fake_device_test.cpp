@@ -510,6 +510,36 @@ TEST_CASE("a size of 0 opens at the driver's own size, which the fake panel can 
     CHECK_THROWS_AS(plain.showControlPanel(), siann::host::DeviceError);
 }
 
+TEST_CASE("driverRate opens at the driver's own rate, which the fake panel can change", "[host][fake][device_config]") {
+    FakeAudioDevice::Options options;
+    options.details = configDetails();
+    options.enforceDetails = true;
+    options.driverSampleRate = 96'000;
+    options.controlPanel = [](FakeAudioDevice& shown) {
+        shown.setDriverSampleRate(44'100);
+        return true;
+    };
+    FakeAudioDevice device(options);
+    AudioDeviceConfig asked = config(128);
+    asked.driverRate = true;
+    asked.deviceSampleRate = 48'000;  // ignored
+    CHECK(device.open(asked).sampleRate == 96'000);
+    CHECK(device.showControlPanel());
+    device.close();
+    CHECK(device.open(asked).sampleRate == 44'100);
+    device.close();
+    asked.driverRate = false;
+    CHECK(device.open(asked).sampleRate == 48'000);  // an explicit rate still wins
+    device.close();
+
+    // No driver rate set: the session rate.
+    FakeAudioDevice plain({});
+    AudioDeviceConfig own = config(128);
+    own.driverRate = true;
+    own.sampleRate = 32'000;
+    CHECK(plain.open(own).sampleRate == 32'000);
+}
+
 TEST_CASE("a fake device that restarts itself reports it once through its handler", "[host][fake][device_config]") {
     FakeAudioDevice device({});
     int reconfigured = 0;

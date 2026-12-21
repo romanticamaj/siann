@@ -279,14 +279,16 @@ AudioDeviceStatus JuceAudioDevice::open(const AudioDeviceConfig& config) {
     }
     outputs.setRange(0, config.outputChannels, true);
     try {
+        // driverRate: the driver's own current rate (0 to JUCE), with no session rate
+        // asked first (Protocol v0 item 44: its control panel's changes win).
         openWithRateFallback(
-            type->getTypeName().toStdString(), config.sampleRate,
+            type->getTypeName().toStdString(), config.driverRate ? 0 : config.sampleRate,
             [&](double rate) {
                 impl_->device->close();  // a no-op unless a refused attempt left it half open
                 // 0 frames: the driver's own (preferred) size.
                 return impl_->device->open(inputs, outputs, rate, config.bufferFrames).toStdString();
             },
-            config.deviceSampleRate);
+            config.driverRate ? 0 : config.deviceSampleRate);
     } catch (const DeviceError&) {
         impl_->device.reset();
         throw;

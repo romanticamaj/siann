@@ -53,6 +53,10 @@ struct AudioDeviceConfig {
     // refuses it opens at its own rate. Either way the device reports the rate it
     // runs at, and device-side SRC bridges it to the session's.
     std::int64_t deviceSampleRate = 0;
+    // True: the driver's own current rate, with no session rate asked first and
+    // deviceSampleRate ignored (Protocol v0 item 44: the reopen after the driver's
+    // control panel or its own restart, whose changes win).
+    bool driverRate = false;
 };
 
 struct AudioDeviceStatus {
