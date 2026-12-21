@@ -219,11 +219,14 @@ Params `{}`. Result:
 ```json
 {"devices": [{"id": "fake", "type": "fake", "name": "fake", "isDefault": false, "current": true, "inputChannels": 2, "outputChannels": 2,
               "isDefaultInput": false, "sampleRates": [44100, 48000, 96000], "bufferSizes": [64, 128, 256, 512, 1024],
-              "inputChannelNames": null, "outputChannelNames": ["Fake Out 1", "Fake Out 2"], "hasControlPanel": false},
+              "inputChannelNames": null, "outputChannelNames": ["Fake Out 1", "Fake Out 2"], "hasControlPanel": false,
+              "separateInputOutput": false},
              {"id": "Windows Audio/Speakers", "type": "Windows Audio", "name": "Speakers", "isDefault": true, "current": false, "inputChannels": null, "outputChannels": null,
-              "isDefaultInput": false, "sampleRates": null, "bufferSizes": null, "inputChannelNames": null, "outputChannelNames": null, "hasControlPanel": null},
+              "isDefaultInput": false, "sampleRates": null, "bufferSizes": null, "inputChannelNames": null, "outputChannelNames": null, "hasControlPanel": null,
+              "separateInputOutput": true},
              {"id": "Windows Audio/Microphone", "type": "Windows Audio", "name": "Microphone", "isDefault": false, "current": false, "inputChannels": null, "outputChannels": 0,
-              "isDefaultInput": true, "sampleRates": null, "bufferSizes": null, "inputChannelNames": null, "outputChannelNames": null, "hasControlPanel": null}]}
+              "isDefaultInput": true, "sampleRates": null, "bufferSizes": null, "inputChannelNames": null, "outputChannelNames": null, "hasControlPanel": null,
+              "separateInputOutput": true}]}
 ```
 
 `fake` is listed by every build. A `SIANN_WITH_JUCE` build adds every output device `JuceAudioDevice::listOutputDevices()` reports, as `siann-cli devices` prints them, `id` being `<type>/<name>`, the form `--device` takes. `current` marks the device the engine runs or is trying to open: the entry whose `id` was selected (or given with `--device`), or the first `isDefault` entry when the engine was launched without `--device` and nothing was selected since. At most one entry is current.
