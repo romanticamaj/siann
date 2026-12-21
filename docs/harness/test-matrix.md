@@ -803,8 +803,9 @@ byte-equal, `session.inspect` unchanged, no `plan.changed` or `session.changed`,
 applying those steps on main plays, sample for sample" (a second session where the
 steps are applied on main, the same device script, for a subset, a subset with a
 clip and the whole plan, after an unrelated main commit since the base), `plan_test`
-"previewing a step that needs an unticked one is audition_step_dependency with the
-original index", `audition_methods_test` "audition.preview refusals change nothing
+""previewing a step that needs an unticked one is audition_step_dependency with the
+original index", "a preview of a plan that does not apply on the head answers the
+command's own error", `audition_methods_test` "audition.preview refusals change nothing
 and carry their data", "a plan preview ends with its connection, and with the plan's
 approval or rejection", "a plan preview ends with session.open", "a plan preview
 ended by a commit outside a request publishes audition.changed main", `audition_test` "A

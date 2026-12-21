@@ -665,6 +665,13 @@ model::Document PlanStore::previewDocument(const History& history, std::string_v
     try {
         return prepareTransaction(history.head().document, ticked).result;
     } catch (const CommandError& error) {
+        // A dependency on a step left out only when one is, and the whole plan
+        // applies on the head; otherwise the command's own error, as apply's
+        // commit would answer it (with the plan's own step index).
+        if (indexes.size() == plan->steps.size()) {
+            throw;
+        }
+        (void)prepareTransaction(history.head().document, plan->steps);
         const std::size_t original = indexes[std::min(error.step(), indexes.size() - 1)];
         throw StepDependencyError(original, error.code(),
                                   "step " + std::to_string(original) +

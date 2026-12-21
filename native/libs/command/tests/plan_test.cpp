@@ -1177,6 +1177,37 @@ TEST_CASE("previewing a step that needs an unticked one is audition_step_depende
     CHECK(store.previewDocument(history, hash, {1, 2}).track("t5") != nullptr);
 }
 
+// A plan that does not apply on the head as a whole (a media.remove of media a
+// clip placed since the base uses, which no read or write set records) is not a
+// dependency on a step left out: the preview answers the command's own error,
+// as apply's commit would.
+TEST_CASE("a preview of a plan that does not apply on the head answers the command's own error", "[plan][preview]") {
+    History history = base();
+    PlanStore store;
+    const std::string hash =
+        *store.submit(history, {setGain("t1", -600), cmd(R"({"op":"media.remove","mediaId":"m1"})")}, {}, "r2")
+             .hashText;
+    history.commit({placeClip("c9", "t2")}, "user", "t");
+    REQUIRE(store.validate(history, hash).empty());  // fresh: nothing it read or writes moved
+
+    SECTION("every step, by index") {
+        CHECK(errorCode([&] { (void)store.previewDocument(history, hash, {0, 1}); }) == "media_in_use");
+    }
+    SECTION("a step left out, and the whole plan fails too") {
+        try {
+            (void)store.previewDocument(history, hash, {1});
+            FAIL("expected media_in_use");
+        } catch (const siann::command::StepDependencyError&) {
+            FAIL("not a dependency on the step left out");
+        } catch (const siann::command::CommandError& error) {
+            CHECK(error.code() == "media_in_use");
+            CHECK(error.step() == 1);  // the plan's own index
+        }
+    }
+    // What does not need the failing step still previews.
+    CHECK(store.previewDocument(history, hash, {0}).track("t1")->gain.milliDb == -600);
+}
+
 TEST_CASE("previewDocument refuses a stale plan, a plan not validated and bad step indexes", "[plan][preview]") {
     History history = base();
     PlanStore store;

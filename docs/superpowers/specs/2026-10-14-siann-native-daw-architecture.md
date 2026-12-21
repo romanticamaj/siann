@@ -5408,8 +5408,11 @@ steps before approval (UI redesign spec, 11.3).
 - A ticked step that does not apply without an unticked one (a `clip.place` on a
   track an unticked `track.add` creates) is refused with
   `audition_step_dependency`: `step` and `data.step` are the original index of
-  the first ticked step that fails, `data.error` that step's command code. The
-  other refusals: `not_found` (unknown plan), `invalid_state` (the plan is not
+  the first ticked step that fails, `data.error` that step's command code. It is
+  only that when a step is left out and the whole plan applies on the head;
+  otherwise (every step ticked, or a plan that does not apply on the head as a
+  whole) the preview answers the command's own error with the plan's step index,
+  as `plan.apply`'s commit would. The other refusals: `not_found` (unknown plan), `invalid_state` (the plan is not
   `validated`), `invalid_params` (steps empty, repeated, out of range or not
   integers) and `audition_budget_exceeded`, as for a branch. A refusal changes
   nothing, the side heard included.
