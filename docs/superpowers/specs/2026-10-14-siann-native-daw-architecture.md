@@ -1236,6 +1236,9 @@ PDC determines graph structure, so it is part of compilation, not a post-pass.
   another bus (m5b-engine-buses-sends), alignment happens at each bus input of a
   chain in turn: a three-level chain (track -> bus -> bus -> bus -> master) with a
   latent insert on each level nulls against a direct copy offline and in realtime.
+- The main output pair, the test tone and the device-input meters (m5c-engine-io,
+  Protocol v0 item 46) change no latency term: the pair shares the device's output
+  latency, and the tone and the meters are outside the graph and PDC.
 
 ## Automation
 
@@ -2506,6 +2509,13 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
   always structural. The solo-silence set is computed from the document alone
   (offline and realtime agree): a solo exists when any track or bus has `solo`,
   a muted channel still counts for reach, and the master is never in the set.
+- The main output (m5c-engine-io, Protocol v0 item 46) is an adjacent pair of the
+  running device's outputs, `first, first + 1`, chosen per engine and kept with the
+  device selection, never in the document; the default is the first two, and a pair
+  the device lacks falls back to them and is reported. The master stays stereo: the
+  graph renders two channels and the driver maps them to the pair, writing silence to
+  every other output. The device inputs can be metered without arming a track
+  (`engine.input_meters`), outside the graph.
 
 ## Modules
 
@@ -5339,6 +5349,65 @@ audition (A/B)", decisions of 2026-12-21):
     port) and lists the method. The MCP tool is `audition_plan`, `trusted`
     (Scopes v0). The method changes no plan and no revision: no `plan.changed`, no
     `session.changed`.
+
+Protocol v0, input levels, test tone and main output pair (decided with
+m5c-engine-io within its acceptance; UI redesign 11.3, E5, E6 and E7 of the UX
+review's audio setup report; the numbers below are the engine's constants, which the
+maintainer may change without a protocol change):
+
+46. Three methods of engine state: none is a revision, none is in the document, the
+    bundle or the journal, and each goes through the command thread like
+    `transport.set_click`.
+    - `engine.set_main_output {first}` -> `{mainOutput: {first, wanted}}` (E7). `first`
+      is a 0-based device output channel and the main pair is `first, first + 1`; a
+      non-integer or negative `first`, or another field, is `invalid_params`, and
+      without a running device the method is `no_device`. `wanted` is what was asked
+      (default 0) and is kept, as the click is, across device selection, a reopen or
+      the backoff and `session.open`. The host opens every output the device has (it
+      asks up to 32, as it does inputs; a backend opens the ones it has), and the
+      effective pair is `wanted` when `wanted + 1` is below the outputs opened, else
+      0: `first != wanted` is the reported fallback. A fallback that appears or
+      clears on a (re)open raises one `engine.devices_changed`. `engine.status.device`
+      and `engine.select_device`'s result gain `mainOutput {first, wanted}` and
+      `outputChannels` (the outputs opened). The graph still renders two channels;
+      the driver writes them to the pair and silence to every other output channel.
+      A change while the device runs reaches the audio thread through an atomic and
+      fades the old pair out and the new one in (the driver's `fadeFrames` each), so
+      it never clicks. The click and the count-in follow the pair (they are added
+      to the rendered pair).
+    - `engine.test_tone {first}` -> `{first, durationMs}` (E6). A sine of
+      `kTestToneHz` 440 Hz at `kTestToneDbfs` -20 dBFS peak on both channels of the pair
+      `first, first + 1`, `kTestToneMs` 1000 ms long at the device rate, with a
+      linear fade of `kTestToneFadeMs` 10 ms at each end. The graph driver adds it
+      to the device output buffer after the master (after device-side SRC, at the
+      device rate) and stops it by itself, so it never passes the graph, the
+      capture bank or a recorder, a write pass or the offline renderer; nothing of
+      it is in a render. Refused with `no_device` without a running device,
+      `invalid_params` for a pair the device did not open (and for a bad
+      `first`), and `invalid_state` (the record methods' code) while a recording
+      runs or its takes are being committed. A recording that starts while a tone
+      sounds ends the tone first (its fade-out, at most `kTestToneFadeMs`). A
+      second request while one sounds fades the first out and starts again on the
+      new pair.
+    - `engine.input_meters {enabled}` -> `{enabled, channels}` (E5). Asked per
+      connection; the server counts the connections that asked, and a connection's
+      close counts as `enabled: false`. While one has asked and an input is open,
+      `meters.legend` carries `device_input:<n>` for every open input channel (`n`
+      0-based, the index into the input entry's `inputChannelNames`), one mono entry
+      each, after the `input:<trackId>` entries and published again with the same
+      epoch, so the graph's and the armed tracks' indexes do not move. Each frame
+      carries the peak (the loudest since the previous frame) and the RMS (the newest
+      device block) at the device input, as item 28's input meters; an armed track's
+      own meter is unchanged by it. When the last asker leaves, the entities leave the
+      legend and the audio thread stops metering. A device change or `session.open`
+      keeps the askers and publishes the legend for the new channel count. Without an
+      open input the request is accepted with `channels: 0`. `enabled` is a boolean;
+      another field is `invalid_params`; it needs no running device.
+    - `engine.capabilities` lists the three methods and adds `features.mainOutput`,
+      `features.testTone` and `features.inputMeters` (true with a transport port that
+      serves them). MCP has no tool for any of them (`kNotMcp`): the input levels
+      are a display aid of a UI, the tone is an audible check for the person at the
+      speakers, and which sockets the speakers are on is the user's hardware.
 
 ## Plugin editor windows
 
