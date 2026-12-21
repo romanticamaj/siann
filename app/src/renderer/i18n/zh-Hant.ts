@@ -511,6 +511,13 @@ export const zhHant: Catalog = {
   'error.agent_not_connected': '代理未連線',
   'error.invalid_request_text': '文字是空的、太長，或包含無法傳送的字元',
   'error.invalid_notes': '記事太長，或包含無法儲存的字元',
+  // The codes of "Recording" in protocol-engine-v0.md (m6b-ui-loop-record).
+  'error.nothing_armed': '沒有啟用錄音的音軌',
+  'error.track_recording': '音軌正在錄音，或其錄音正在儲存',
+  'error.no_input': '沒有可錄音的音訊輸入',
+  'error.take_not_found': '該錄音片段已不存在',
+  'error.take_has_no_audio': '該錄音片段沒有音訊',
+  'error.scope_denied': '此用戶端無權執行',
 
   // Projects and audio setup (m5b-ui-project): the application menu, the
   // start view, the refusals of New and Open, the saved mark, the transport's
@@ -621,6 +628,7 @@ export const zhHant: Catalog = {
   'record.reason.noDevice': '沒有正在執行的音訊裝置，因此無法錄音',
   'record.reason.noInput': '沒有開啟的音訊輸入，因此無法錄音',
   'record.reason.nothingArmed': '沒有啟用錄音的音軌',
+  'record.reason.committing': '上一次錄音仍在儲存',
   'record.reason.recording': '錄音時無法變更啟用錄音',
   'record.reason.noTrackInput': '{track} 沒有輸入：請在檢閱器中選擇',
   'record.reason.inputUnavailable': '{track} 的輸入未開啟',
@@ -637,6 +645,7 @@ export const zhHant: Catalog = {
   'record.ended.overflow': '{track} 的錄音已停止：輸入溢位（遺失 {frames} 個取樣）',
   'record.ended.disk': '{track} 的錄音已停止：錄音片段無法寫入磁碟',
   'record.ended.device': '{track} 的錄音已停止：音訊裝置已停止',
+  'record.continued': '{track} 的錄音在輸入溢位後繼續：缺少 {time}',
   'monitor.label': '監聽 {track}',
   'monitor.tooltip': '監聽：{mode}',
   'monitor.mode.off': '關閉',
@@ -649,6 +658,7 @@ export const zhHant: Catalog = {
   'input.none': '無輸入',
   'input.unavailable': '{input}（未開啟）',
   'input.reason.recording': '正在錄音的音軌無法變更輸入',
+  'input.reason.committing': '音軌的錄音正在儲存，無法變更輸入',
   'pending.title': '復原的錄音片段',
   'pending.intro': '引擎停止時這些片段正在錄音。保留片段會將它放到所屬音軌，或將它捨棄。',
   'pending.take': '{track} · 從 {position}',

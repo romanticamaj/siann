@@ -9,8 +9,19 @@
 //   record.changed (published to every connection, whoever armed) and by the
 //   result of each transport and record method. An engine.status asked
 //   before a newer event or result is dropped; a result without takes keeps
-//   the takes. Null while the engine is away. An early end of a take (endedBy
+//   the takes. With features.loopRecording a result that says the recording
+//   ended does not end it here: the record.changed that follows does, with the
+//   takes as they ended and committing. Null while the engine is away. An early end of a take (endedBy
 //   overflow, disk or device) is reported once (onEarlyEnd).
+// - Loop recording (m6b-ui-loop-record; the architecture spec, "Loop
+//   recording"), while the engine lists features.loopRecording: the state also
+//   has `committing`, the `loop` that repeats and each take's `pass`. An
+//   overflow after which the track records on in a new take is no early end:
+//   it is reported once per track when the recording ends (onContinued), with
+//   the length of what is missing. A session.sync ends committing: the
+//   record.changed that said so may be one it covers. Without the feature the store says no
+//   committing, no loop and pass 1 whatever the engine sends, so everything
+//   over it behaves as it did after M5b.
 // - RecordController sends what a button or a key asks: one record.arm per
 //   toggle, one transport.record per Record (on while stopped, off while
 //   recording), one command.execute of track.set_input or track.set_monitor
@@ -30,7 +41,8 @@ import { refusalLine } from '../i18n/errors';
 import type { Locale } from '../i18n/locale';
 import type { T } from '../i18n/t';
 import type { CommandRegistry } from '../keys/commands';
-import type { CapabilitySelector } from './capabilities';
+import { formatMs } from '../timeline/fades';
+import { capabilitySelector, type CapabilitySelector } from './capabilities';
 import type { TrackEntity } from './document';
 import type { EngineStatusSource } from './engine-status';
 import { inputAvailable, inputCommand, sameInput, type InputPort } from './input-ports';
@@ -45,20 +57,48 @@ export interface Take {
   // The timeline frame it lands on (a decimal string), null until its first captured frame.
   readonly startFrame: string | null;
   readonly durableFrames: string;
+  // The pass of a loop recording the playhead is in, from 1; once the take
+  // ended, the pass of its last frame. 1 in any other recording.
+  readonly pass: number;
+  // The pass it began in: 1 for a track's first take, the one it was first
+  // seen in for a take that went on after an overflow (the store's, not on the wire).
+  readonly firstPass: number;
   // Present once the recording ended: stop, overflow, disk or device.
   readonly endedBy: string | null;
   readonly overflows: string | null;
 }
 
+// The range a loop recording repeats, decimal frames.
+export interface RecordLoop {
+  readonly left: string;
+  readonly right: string;
+}
+
 export interface RecordState {
   readonly recording: boolean;
+  // From a recording's end until its takes are one revision.
+  readonly committing: boolean;
   readonly armed: readonly string[];
+  // Of the running recording, and of the one that commits; null without one.
+  readonly loop: RecordLoop | null;
   readonly takes: readonly Take[];
 }
 
 export const EARLY_ENDS: readonly string[] = ['overflow', 'disk', 'device'];
 
 const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+
+const passOf = (value: unknown): number => (typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : 1);
+
+const FRAME = /^\d+$/;
+// Where a take starts, in frames: before 0 by the latency it was compensated
+// for when the recording started at 0; the engine trims its clip there.
+export const TAKE_START = /^-?\d+$/;
+
+function parseLoop(value: unknown): RecordLoop | null {
+  const { left, right } = (value ?? {}) as { left?: unknown; right?: unknown };
+  return typeof left === 'string' && FRAME.test(left) && typeof right === 'string' && FRAME.test(right) ? Object.freeze({ left, right }) : null;
+}
 
 function parseTakes(value: unknown): Take[] | null {
   if (!Array.isArray(value)) return null;
@@ -73,6 +113,8 @@ function parseTakes(value: unknown): Take[] | null {
         trackId: r.trackId,
         startFrame: text(r.startFrame),
         durableFrames: text(r.durableFrames) ?? '0',
+        pass: passOf(r.pass),
+        firstPass: passOf(r.pass),
         endedBy: text(r.endedBy),
         overflows: text(r.overflows),
       }),
@@ -81,15 +123,62 @@ function parseTakes(value: unknown): Take[] | null {
   return out;
 }
 
-// {recording, armed, takes} out of record.arm's result, record.changed, a
-// transport method's result or engine.status; takes is null where the
-// answer has none (a transport result, engine.status). Null without both
-// `recording` and `armed`.
-export function parseRecordState(value: unknown): { readonly recording: boolean; readonly armed: readonly string[]; readonly takes: readonly Take[] | null } | null {
+type ParsedState = Omit<RecordState, 'takes'> & { readonly takes: readonly Take[] | null };
+
+// The record state out of record.arm's result, record.changed, a transport
+// method's result or engine.status; takes is null where the answer has none (a
+// transport result, engine.status), and committing and loop then say nothing.
+// Null without both `recording` and `armed`.
+export function parseRecordState(value: unknown): ParsedState | null {
   if (value === null || typeof value !== 'object') return null;
   const raw = value as Record<string, unknown>;
   if (typeof raw.recording !== 'boolean' || !Array.isArray(raw.armed) || !raw.armed.every((id) => typeof id === 'string')) return null;
-  return { recording: raw.recording, armed: [...(raw.armed as string[])], takes: parseTakes(raw.takes) };
+  return { recording: raw.recording, committing: raw.committing === true, armed: [...(raw.armed as string[])], loop: parseLoop(raw.loop), takes: parseTakes(raw.takes) };
+}
+
+// A take's captured frames on the timeline: where its last pass begins and
+// ends, and the wraps its frames crossed (the architecture spec, "Loop
+// recording": its first pass runs from its start to the right locator, every
+// later one from the left). Null for a take without a frame.
+export function takeSpan(take: Take, loop: RecordLoop | null): { readonly start: bigint; readonly end: bigint; readonly wraps: number } | null {
+  if (take.startFrame === null || !TAKE_START.test(take.startFrame) || !FRAME.test(take.durableFrames)) return null;
+  const start = BigInt(take.startFrame);
+  const frames = BigInt(take.durableFrames);
+  if (frames === 0n) return null;
+  const whole = { start, end: start + frames, wraps: 0 };
+  if (!loop) return whole;
+  const left = BigInt(loop.left);
+  const right = BigInt(loop.right);
+  const length = right - left;
+  const rest = frames - (right - start);
+  if (length <= 0n || start >= right || rest <= 0n) return whole;
+  const wraps = (rest + length - 1n) / length;
+  return { start: left, end: left + rest - (wraps - 1n) * length, wraps: Number(wraps) };
+}
+
+// What is missing from a track whose recording went on after an overflow:
+// the frames between each of its takes and the next, summed.
+export interface ContinuedGap {
+  readonly trackId: string;
+  readonly gapFrames: string;
+  readonly gaps: number;
+}
+
+function continuedGaps(takes: readonly Take[], loop: RecordLoop | null): ContinuedGap[] {
+  const length = loop ? BigInt(loop.right) - BigInt(loop.left) : 0n;
+  const found = new Map<string, { last: { end: bigint; pass: number } | null; gap: bigint; gaps: number }>();
+  for (const take of takes) {
+    const span = takeSpan(take, loop);
+    if (!span) continue;
+    const track = found.get(take.trackId) ?? { last: null, gap: 0n, gaps: 0 };
+    if (track.last) {
+      track.gap += BigInt(take.startFrame!) - track.last.end + BigInt(take.pass - span.wraps - track.last.pass) * length;
+      track.gaps += 1;
+    }
+    track.last = { end: span.end, pass: take.pass };
+    found.set(take.trackId, track);
+  }
+  return [...found].filter(([, t]) => t.gaps > 0).map(([trackId, t]) => ({ trackId, gapFrames: String(t.gap > 0n ? t.gap : 0n), gaps: t.gaps }));
 }
 
 export interface RecordStateSource {
@@ -102,6 +191,8 @@ type StoreClient = Pick<SessionClient, 'request' | 'subscribe' | 'getState' | 'o
 export interface RecordStoreOptions {
   // A take ended early (endedBy overflow, disk or device), once per take.
   readonly onEarlyEnd?: (take: Take) => void;
+  // A recording whose end the store saw went on after an overflow, once per track.
+  readonly onContinued?: (gap: ContinuedGap) => void;
 }
 
 const sameState = (a: RecordState, b: RecordState) => JSON.stringify(a) === JSON.stringify(b);
@@ -115,6 +206,10 @@ export class RecordStore implements RecordStateSource {
   #snapshot: RecordState | null = null;
   #version = 0;
   #read: string | null = null;
+  // A recording was seen running and its end has not been told yet.
+  #live = false;
+  // The loop of the last recording: its ended state no longer names it.
+  #loop: RecordLoop | null = null;
 
   constructor(client: StoreClient, options: RecordStoreOptions = {}) {
     this.#client = client;
@@ -140,7 +235,11 @@ export class RecordStore implements RecordStateSource {
     const next = parseRecordState(value);
     if (!next) return;
     this.#version += 1;
-    this.#set(next);
+    // A result comes before the record.changed of what it did and does not say
+    // whether the takes commit: the recording stands until that event (or, when
+    // a gap lost it, the engine.status after the sync).
+    const ending = next.takes === null && !next.recording && this.#snapshot?.recording === true && this.#loopRecording();
+    this.#set(ending ? { ...next, recording: true } : next);
   }
 
   destroy(): void {
@@ -162,6 +261,10 @@ export class RecordStore implements RecordStateSource {
     const connection = this.#read === null || this.#read.split(':')[0] !== String(state.connections);
     this.#read = key;
     if (connection) this.#set(null);
+    // The sync may cover the record.changed that ended the commit, and
+    // engine.status has no committing: it is not kept, or nothing would end it.
+    // While the engine still commits it refuses Record itself.
+    else if (this.#snapshot?.committing) this.#set({ ...this.#snapshot, committing: false, loop: null });
     const asked = this.#version;
     this.#client.request('engine.status', {}).then(
       (result) => {
@@ -172,17 +275,46 @@ export class RecordStore implements RecordStateSource {
   }
 
   #set(next: ReturnType<typeof parseRecordState>): void {
-    const merged: RecordState | null = next ? Object.freeze({ recording: next.recording, armed: Object.freeze([...next.armed]), takes: Object.freeze(next.takes ?? this.#snapshot?.takes ?? []) }) : null;
+    const merged = next ? this.#merge(next) : null;
+    if (!merged) this.#live = false;
+    else if (merged.recording) this.#live = true;
+    // An answer without takes cannot end a recording for the report below.
+    const ended = this.#live && merged !== null && !merged.recording && next?.takes != null;
+    if (ended) this.#live = false;
     if (merged === this.#snapshot || (merged && this.#snapshot && sameState(merged, this.#snapshot))) return;
     this.#snapshot = merged;
     if (merged) {
-      for (const take of merged.takes) {
+      const loopRecording = this.#loopRecording();
+      for (const [index, take] of merged.takes.entries()) {
         if (take.endedBy === null || !EARLY_ENDS.includes(take.endedBy) || this.#reported.has(take.takeId)) continue;
+        // The track records on: a take follows, which once all is over must have a frame.
+        if (loopRecording && take.endedBy === 'overflow' && merged.takes.slice(index + 1).some((t) => t.trackId === take.trackId && (merged.recording || takeSpan(t, null) !== null))) continue;
         this.#reported.add(take.takeId);
         this.#options.onEarlyEnd?.(take);
       }
+      if (loopRecording && ended) for (const gap of continuedGaps(merged.takes, this.#loop)) this.#options.onContinued?.(gap);
     }
     for (const listener of [...this.#listeners]) listener();
+  }
+
+  #loopRecording(): boolean {
+    return capabilitySelector(this.#client.getState().capabilities).feature('loopRecording');
+  }
+
+  // The state with what the answer does not say kept from the last one.
+  #merge(next: ParsedState): RecordState {
+    const before = this.#snapshot;
+    const on = this.#loopRecording();
+    if (next.takes && next.recording) this.#loop = on ? next.loop : null;
+    const committing = on && (next.takes ? next.committing : before?.committing === true);
+    const loop = next.takes ? (next.recording || committing ? this.#loop : null) : (before?.loop ?? null);
+    const takes = next.takes?.map((take, index, all) => {
+      if (!on) return Object.freeze({ ...take, pass: 1, firstPass: 1 });
+      const known = before?.takes.find((t) => t.takeId === take.takeId);
+      const first = !all.slice(0, index).some((t) => t.trackId === take.trackId);
+      return Object.freeze({ ...take, firstPass: first ? 1 : known && known.startFrame !== null ? known.firstPass : take.pass });
+    });
+    return Object.freeze({ recording: next.recording, committing, armed: Object.freeze([...next.armed]), loop, takes: Object.freeze(takes ?? before?.takes ?? []) });
   }
 }
 
@@ -190,6 +322,11 @@ export class RecordStore implements RecordStateSource {
 export function earlyEndLine(take: Take, trackName: string, t: T): string {
   const key = take.endedBy === 'overflow' ? 'record.ended.overflow' : take.endedBy === 'disk' ? 'record.ended.disk' : 'record.ended.device';
   return t(key, { track: trackName, frames: take.overflows ?? '0' });
+}
+
+// The toast of a recording that went on after an overflow: the track and what is missing.
+export function continuedLine(trackName: string, gap: ContinuedGap, sampleRate: number, t: T): string {
+  return t('record.continued', { track: trackName, time: formatMs(gap.gapFrames, sampleRate) });
 }
 
 // The meter a slot of `ref` reads: an armed track's input while the legend has it.
@@ -241,8 +378,9 @@ export function recordGates(can: CapabilitySelector): RecordGates {
 
 export type ArmBlock = 'disconnected' | 'noDevice' | 'noInput' | 'noTrackInput' | 'inputUnavailable' | 'recording';
 // `guard`: a proposal is heard (the edit guard, UI redesign 4.5 C5; 10.11, 22).
-export type RecordBlock = 'disconnected' | 'guard' | 'noDevice' | 'noInput' | 'nothingArmed';
-export type InputBlock = 'recording' | 'guard';
+// `committing`: the last recording is not a revision yet (m6b-ui-loop-record).
+export type RecordBlock = 'disconnected' | 'guard' | 'committing' | 'noDevice' | 'noInput' | 'nothingArmed';
+export type InputBlock = 'recording' | 'committing' | 'guard';
 
 export interface RecordToasts {
   push(text: string, reword?: (locale: Locale) => string): number;
@@ -343,16 +481,18 @@ export class RecordController {
     if (this.#options.client.getState().status !== 'connected') return 'disconnected';
     if (this.recording()) return null;
     if (this.guarded()) return 'guard';
+    if (this.store.getSnapshot()?.committing) return 'committing';
     const device = this.#deviceBlock();
     if (device) return device;
     if ((this.store.getSnapshot()?.armed.length ?? 0) === 0) return 'nothingArmed';
     return null;
   }
 
-  // Why the input cannot change now (a track being recorded keeps it: track_recording; the edit guard).
+  // Why the input cannot change now (a track being recorded, or whose take commits, keeps it: track_recording; the edit guard).
   inputBlock(trackId: string): InputBlock | null {
     const state = this.store.getSnapshot();
     if (state?.recording && (state.armed.includes(trackId) || state.takes.some((t) => t.trackId === trackId && t.endedBy === null))) return 'recording';
+    if (state?.committing && state.takes.some((t) => t.trackId === trackId)) return 'committing';
     if (this.guarded()) return 'guard';
     return null;
   }
