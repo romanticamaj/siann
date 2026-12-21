@@ -2377,7 +2377,10 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
     recordOffset`, also without punch in, pre-roll or count-in, since an event placed
     before R was played to what preceded the record position. Its start position
     (the manifest's `startPosition`) is the first captured span's stamp, that window
-    start at the earliest.
+    start at the earliest. Under a punch-out its window ends at `right +
+    recordOffset`, its own offset, so an audio take's and a MIDI take's windows end
+    apart; the recording ends at the punch-out once every take's window has passed,
+    and no take is cut short of `right` by another's.
   - The take file. A MIDI take is `media/recording/<takeId>.json` (the take manifest,
     `kind: "midi"`, `channels` 0) and `<takeId>.midi`, `siann.midi_take.v1`
     (`docs/schemas/midi-take-v1.md`): a 16-byte header (`SIANNMID`, version 1 as a

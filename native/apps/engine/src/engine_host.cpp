@@ -1764,7 +1764,11 @@ void EngineHost::startRecording() {
 
 void EngineHost::pollRecording() {
     realtime::CaptureBank& bank = *engine_->driver().captureBank();
-    bool endAll = false;
+    // A punch-out ends the recording once every running take's window has passed:
+    // an audio take's and a MIDI take's end their record offsets apart, so neither
+    // may cut the other short of the right locator (m6b-midi-record).
+    bool running = false;
+    bool allPassed = true;
     std::optional<realtime::EndedBy> cause;  // `disk` once a write failure ends the recording
     for (Take& take : takes_) {
         if (take.ended) {
@@ -1788,7 +1792,8 @@ void EngineHost::pollRecording() {
                                            ? std::max<std::int64_t>(durable - start, 0)
                                            : 0;
             take.state.overflows = recorder.overflows();  // a MIDI take goes on over them
-            endAll = endAll || recorder.windowPassed();
+            running = true;
+            allPassed = allPassed && recorder.windowPassed();
             if (recorder.diskFailed()) {
                 cause = realtime::EndedBy::disk;
             }
@@ -1807,12 +1812,13 @@ void EngineHost::pollRecording() {
         }
         take.state.durableFrames = recorder.durableFrames();
         // A punch-out: the window's end has passed (m5b-engine-punch-count-in).
-        endAll = endAll || recorder.windowPassed();
+        running = true;
+        allPassed = allPassed && recorder.windowPassed();
         if (recorder.diskFailed()) {
             cause = realtime::EndedBy::disk;
         }
     }
-    if (endAll || cause) {
+    if ((running && allPassed) || cause) {
         finishRecording(cause);  // each take says how it ended
         return;
     }
