@@ -3,12 +3,15 @@
 #include <algorithm>
 #include <chrono>
 #include <stdexcept>
+#include <string>
+#include <utility>
 
 #include "siann/rt/realtime_thread.hpp"
 
 namespace siann::host {
 
-FakeAudioDevice::FakeAudioDevice(Options options) : options_(options) {}
+FakeAudioDevice::FakeAudioDevice(Options options)
+    : options_(std::move(options)), driverBufferFrames_(options_.driverBufferFrames) {}
 
 FakeAudioDevice::~FakeAudioDevice() {
     stop();
@@ -30,9 +33,24 @@ AudioDeviceStatus FakeAudioDevice::open(const AudioDeviceConfig& config) {
     if (refused) {
         throw DeviceError("device_open_failed", "the fake device is held by another application");
     }
-    if (config.bufferFrames <= 0 || config.sampleRate <= 0 || config.outputChannels <= 0 ||
+    // m5c-engine-device-config: 0 frames is the driver's own size; a rate asked of
+    // the device is the one it runs at.
+    const int asked = config.bufferFrames == 0 ? driverBufferFrames() : config.bufferFrames;
+    if (asked <= 0 || config.sampleRate <= 0 || config.deviceSampleRate < 0 || config.outputChannels <= 0 ||
         config.inputChannels < 0) {
         throw std::invalid_argument("invalid fake device configuration");
+    }
+    if (options_.enforceDetails && options_.details) {
+        const auto& rates = options_.details->sampleRates;
+        const auto& sizes = options_.details->bufferSizes;
+        if (config.deviceSampleRate > 0 && std::find(rates.begin(), rates.end(), config.deviceSampleRate) == rates.end()) {
+            throw DeviceError("device_open_failed",
+                              "the fake device cannot run at " + std::to_string(config.deviceSampleRate) + " Hz");
+        }
+        if (options_.fixedBufferFrames <= 0 && std::find(sizes.begin(), sizes.end(), asked) == sizes.end()) {
+            throw DeviceError("device_open_failed",
+                              "the fake device cannot run at " + std::to_string(asked) + " frames per buffer");
+        }
     }
     if (!(options_.speed > 0.0)) {
         throw std::invalid_argument("fake device speed must be positive");
@@ -41,10 +59,16 @@ AudioDeviceStatus FakeAudioDevice::open(const AudioDeviceConfig& config) {
         throw std::invalid_argument("a counter input excludes loopback");
     }
     config_ = config;
+    config_.bufferFrames = options_.fixedBufferFrames > 0 ? options_.fixedBufferFrames : asked;
+    if (config.deviceSampleRate > 0) {
+        config_.sampleRate = config.deviceSampleRate;
+    }
     if (options_.fixedSampleRate > 0) {
         config_.sampleRate = options_.fixedSampleRate;  // blocks run (and are paced) at the device rate
     }
-    const auto frames = static_cast<std::size_t>(config.bufferFrames);
+    inputLatency_ = options_.latencyFollowsBuffer ? config_.bufferFrames : options_.inputLatencyFrames;
+    outputLatency_ = options_.latencyFollowsBuffer ? config_.bufferFrames : options_.outputLatencyFrames;
+    const auto frames = static_cast<std::size_t>(config_.bufferFrames);
     input_.assign(static_cast<std::size_t>(config.inputChannels), std::vector<float>(frames, 0.0f));
     output_.assign(static_cast<std::size_t>(config.outputChannels), std::vector<float>(frames, 0.0f));
     inputPointers_.clear();
@@ -55,8 +79,7 @@ AudioDeviceStatus FakeAudioDevice::open(const AudioDeviceConfig& config) {
     for (auto& channel : output_) {
         outputPointers_.push_back(channel.data());
     }
-    const auto loopLength =
-        static_cast<std::size_t>(options_.inputLatencyFrames) + static_cast<std::size_t>(options_.outputLatencyFrames);
+    const auto loopLength = static_cast<std::size_t>(inputLatency_) + static_cast<std::size_t>(outputLatency_);
     if (options_.loopback && loopLength < frames) {
         // Input for a block may only depend on output of earlier blocks.
         throw std::invalid_argument("loopback latency must be at least one buffer");
@@ -66,8 +89,11 @@ AudioDeviceStatus FakeAudioDevice::open(const AudioDeviceConfig& config) {
     pacePeriod_ = std::chrono::nanoseconds(static_cast<std::int64_t>(
         1e9 * static_cast<double>(config_.bufferFrames) / (static_cast<double>(config_.sampleRate) * options_.speed)));
     open_ = true;
-    return AudioDeviceStatus{options_.reportNoSampleRate ? 0 : config_.sampleRate, config.bufferFrames,
-                             options_.inputLatencyFrames, options_.outputLatencyFrames, config.inputChannels,
+    return AudioDeviceStatus{options_.reportNoSampleRate ? 0 : config_.sampleRate,
+                             config_.bufferFrames,
+                             inputLatency_,
+                             outputLatency_,
+                             config.inputChannels,
                              config.outputChannels};
 }
 
@@ -111,6 +137,30 @@ void FakeAudioDevice::close() {
 
 std::optional<AudioDeviceDetails> FakeAudioDevice::details() const {
     return open_ ? options_.details : std::nullopt;
+}
+
+bool FakeAudioDevice::showControlPanel() {
+    if (!open_ || !options_.details || !options_.details->hasControlPanel) {
+        throw DeviceError("not_supported", "the fake device shows no control panel");
+    }
+    // The caller's thread, as a modal panel holds it; the device thread runs on.
+    return options_.controlPanel ? options_.controlPanel(*this) : false;
+}
+
+void FakeAudioDevice::setOnReconfigured(std::function<void()> handler) {
+    std::lock_guard lock(controlMutex_);
+    onReconfigured_ = std::move(handler);
+}
+
+void FakeAudioDevice::simulateReconfigure() {
+    std::function<void()> handler;
+    {
+        std::lock_guard lock(controlMutex_);
+        handler = onReconfigured_;
+    }
+    if (handler) {
+        handler();
+    }
 }
 
 void FakeAudioDevice::run() {

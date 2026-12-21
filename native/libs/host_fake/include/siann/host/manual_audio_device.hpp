@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <vector>
 
 #include "siann/host/interfaces.hpp"
@@ -28,6 +29,13 @@ public:
         // the ones it opened, as a backend without that many inputs does (an
         // output-only device opens 0).
         int maxInputChannels = -1;
+        // m5c-engine-device-config (Protocol v0 item 44), as FakeAudioDevice: the
+        // latencies are one opened buffer each way, details() reports `details` while
+        // open, and with enforceDetails open() refuses a deviceSampleRate or a buffer
+        // size they do not list. A deviceSampleRate is the rate it reports.
+        bool latencyFollowsBuffer = false;
+        std::optional<AudioDeviceDetails> details = std::nullopt;
+        bool enforceDetails = false;
     };
 
     ManualAudioDevice() = default;
@@ -37,7 +45,13 @@ public:
     void start(AudioCallback callback) override { callback_ = std::move(callback); }
     // pump() is synchronous, so the callback has always exited when stop() runs.
     void stop() override { callback_ = nullptr; }
-    void close() override { stop(); }
+    void close() override {
+        stop();
+        open_ = false;
+    }
+    std::optional<AudioDeviceDetails> details() const override {
+        return open_ ? options_.details : std::nullopt;
+    }
     void setOnStopped(std::function<void(bool lost)> handler) override { onStopped_ = std::move(handler); }
 
     // Fills each input sample before its block runs: generator(channel, frame),
@@ -74,6 +88,7 @@ private:
     std::vector<float*> outputPointers_;
     std::vector<std::vector<float>> loop_;  // per output channel, input + output latency long
     std::size_t loopPosition_ = 0;
+    bool open_ = false;
 };
 
 }  // namespace siann::host
