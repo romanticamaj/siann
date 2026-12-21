@@ -2799,7 +2799,7 @@ TEST_CASE("a main output pair above channel 255, up to the top of int, is refuse
         CHECK_FALSE(sounds(out[1]));
         CHECK(sounds(out[2]));
         CHECK(sounds(out[3]));
-        CHECK(codeOf([&] { rig.host->testTone(first); }) == "invalid_params");  // not no_device: the device runs
+        CHECK(codeOf([&] { rig.host->testTone(first, 2); }) == "invalid_params");  // not no_device: the device runs
     }
     // The last first channel taken: wanted, and a fallback on four outputs.
     Rig rig;
@@ -2815,9 +2815,9 @@ TEST_CASE("the test tone plays on a pair the device has and is refused otherwise
     const std::uint64_t violations = rt::allocationViolations();
     Rig rig;
     onFourOutputs(rig);
-    CHECK(codeOf([&] { rig.host->testTone(3); }) == "invalid_params");  // 3, 4 on four outputs
-    CHECK(codeOf([&] { rig.host->testTone(-2); }) == "invalid_params");
-    const protocol::TestTone tone = rig.host->testTone(2);
+    CHECK(codeOf([&] { rig.host->testTone(3, 2); }) == "invalid_params");  // 3, 4 on four outputs
+    CHECK(codeOf([&] { rig.host->testTone(-2, 2); }) == "invalid_params");
+    const protocol::TestTone tone = rig.host->testTone(2, 2);
     CHECK(tone.first == 2);
     CHECK(tone.durationMs == 1'000);
     std::vector<std::vector<float>> out;
@@ -2832,5 +2832,32 @@ TEST_CASE("the test tone plays on a pair the device has and is refused otherwise
 
     rig.device->reportLost();
     rig.host->tick();
-    CHECK(codeOf([&] { rig.host->testTone(0); }) == "no_device");
+    CHECK(codeOf([&] { rig.host->testTone(0, 2); }) == "no_device");
+}
+
+TEST_CASE("the test tone plays on one channel alone when asked, the last of the device included",
+          "[engine][host][io]") {
+    Rig rig;
+    onFourOutputs(rig);
+    for (const int channels : {0, 3, -1, std::numeric_limits<int>::max()}) {
+        CAPTURE(channels);
+        CHECK(codeOf([&] { rig.host->testTone(0, channels); }) == "invalid_params");
+    }
+    CHECK(codeOf([&] { rig.host->testTone(4, 1); }) == "invalid_params");  // four outputs: 0 to 3
+    CHECK(codeOf([&] { rig.host->testTone(256, 1); }) == "invalid_params");
+    CHECK(codeOf([&] { rig.host->testTone(std::numeric_limits<int>::max(), 1); }) == "invalid_params");
+    CHECK_FALSE(rig.engine().driver().testToneSounding());
+    const protocol::TestTone tone = rig.host->testTone(3, 1);  // 3, 4 is no pair; 3 alone is there
+    CHECK(tone.first == 3);
+    CHECK(tone.channels == 1);
+    CHECK(tone.durationMs == 1'000);
+    std::vector<std::vector<float>> out;
+    for (int b = 0; b < 10; ++b) {
+        rig.device->pumpAll(1, out);
+        rig.service();
+    }
+    CHECK(sounds(out[3]));
+    CHECK_FALSE(sounds(out[2]));
+    CHECK_FALSE(sounds(out[0]));
+    CHECK(rig.host->testTone(2, 2).channels == 2);
 }

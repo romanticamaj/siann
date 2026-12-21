@@ -3509,14 +3509,14 @@ TEST_CASE("a test tone is refused while recording and while its takes are commit
     rig.host->record(true);
     rig.settle();
     rig.pump(4);
-    CHECK(codeOf([&] { rig.host->testTone(0); }) == "invalid_state");
+    CHECK(codeOf([&] { rig.host->testTone(0, 2); }) == "invalid_state");
     rig.host->record(false);
     REQUIRE(rig.host->recordState().committing);
-    CHECK(codeOf([&] { rig.host->testTone(0); }) == "invalid_state");
+    CHECK(codeOf([&] { rig.host->testTone(0, 2); }) == "invalid_state");
     worker.release();
     rig.service();
     CHECK_FALSE(rig.host->recordState().committing);
-    CHECK(rig.host->testTone(0).first == 0);
+    CHECK(rig.host->testTone(0, 2).first == 0);
 }
 
 TEST_CASE("a recording that starts while a test tone sounds ends the tone with its fade-out",
@@ -3526,7 +3526,7 @@ TEST_CASE("a recording that starts while a test tone sounds ends the tone with i
         armedWithoutMonitor(rig);
         rig.pump(4);
         if (tone) {
-            rig.host->testTone(0);
+            rig.host->testTone(0, 2);
         }
         std::vector<float> out;
         rig.pump(20, &out);
@@ -3563,7 +3563,7 @@ TEST_CASE("a take recorded right after a refused test tone holds no tone", "[eng
     rig.pump(1);
     rig.host->record(true);
     rig.settle();
-    CHECK(codeOf([&] { rig.host->testTone(0); }) == "invalid_state");
+    CHECK(codeOf([&] { rig.host->testTone(0, 2); }) == "invalid_state");
     std::vector<float> out;
     rig.pump(60, &out);
     const std::string takeId = rig.host->recordState().takes[0].takeId;
@@ -3583,7 +3583,7 @@ TEST_CASE("an offline render made while a test tone sounds is bit-identical to o
     const model::Document& doc = rig.fixture.doc();
     const engine::RenderOptions range{0, 20'000, kBlock};
     const media::AudioBuffer plain = engine::renderOffline(doc, engine::loadMedia(doc, bundle), range);
-    rig.host->testTone(0);
+    rig.host->testTone(0, 2);
     rig.pump(2);
     REQUIRE(rig.engine().driver().testToneSounding());
     const media::AudioBuffer during = engine::renderOffline(doc, engine::loadMedia(doc, bundle), range);

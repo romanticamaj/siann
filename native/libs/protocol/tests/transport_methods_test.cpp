@@ -149,14 +149,15 @@ public:
         mainOutput = protocol::MainOutput{first < outputs - 1 ? first : 0, first};
         return mainOutput;
     }
-    protocol::TestTone testTone(int first) override {
+    protocol::TestTone testTone(int first, int channels) override {
         ++calls;
         if (!io) {
-            return TransportPort::testTone(first);
+            return TransportPort::testTone(first, channels);
         }
         toneCalls.push_back(first);
+        toneChannels.push_back(channels);
         refuseIfAsked();
-        return protocol::TestTone{first, 1'000};
+        return protocol::TestTone{first, channels, 1'000};
     }
     int setInputMeters(bool enabled) override {
         ++calls;
@@ -186,6 +187,7 @@ public:
     protocol::MainOutput mainOutput{};
     std::vector<int> mainCalls;
     std::vector<int> toneCalls;
+    std::vector<int> toneChannels;
     std::vector<bool> meterCalls;
     struct Configured {
         std::string id;
@@ -1445,13 +1447,39 @@ TEST_CASE("engine.test_tone answers its pair and its length, or the port's refus
     FakePort port;
     Fixture f(withPort(port));
     const ConnectionId c = f.authed();
-    CHECK(canonical(f.ok(c, "engine.test_tone", firstOf(Value(2)))) == R"({"durationMs":1000,"first":2})");
+    CHECK(canonical(f.ok(c, "engine.test_tone", firstOf(Value(2)))) ==
+          R"({"channels":2,"durationMs":1000,"first":2})");
     CHECK(port.toneCalls == std::vector<int>{2});
+    CHECK(port.toneChannels == std::vector<int>{2});  // a pair unless asked otherwise
     for (const std::string code : {"no_device", "invalid_params", "invalid_state"}) {
         INFO(code);
         port.refusal = code;
         CHECK(errorCode(f.call(c, "engine.test_tone", firstOf(Value(0)))) == code);
     }
+}
+
+TEST_CASE("engine.test_tone takes channels 1 or 2 and answers it", "[protocol][transport][io]") {
+    FakePort port;
+    Fixture f(withPort(port));
+    const ConnectionId c = f.authed();
+    const auto tone = [](Value first, Value channels) {
+        return Value(Object{{"first", std::move(first)}, {"channels", std::move(channels)}});
+    };
+    CHECK(canonical(f.ok(c, "engine.test_tone", tone(Value(3), Value(1)))) ==
+          R"({"channels":1,"durationMs":1000,"first":3})");
+    CHECK(canonical(f.ok(c, "engine.test_tone", tone(Value(2), Value(2)))) ==
+          R"({"channels":2,"durationMs":1000,"first":2})");
+    CHECK(port.toneCalls == std::vector<int>{3, 2});
+    CHECK(port.toneChannels == std::vector<int>{1, 2});
+    const int served = port.calls;
+    for (const Value& bad : {Value(0), Value(3), Value(-1), Value(1.5), Value("1"), Value(true), Value(nullptr),
+                             Value(2147483648.0), Value(1e300)}) {
+        CHECK(errorCode(f.call(c, "engine.test_tone", tone(Value(0), bad))) == "invalid_params");
+    }
+    CHECK(errorCode(f.call(c, "engine.test_tone", tone(Value(256), Value(1)))) == "invalid_params");
+    CHECK(port.calls == served);  // refused before the port
+    // The main output is a pair: it takes no channels.
+    CHECK(errorCode(f.call(c, "engine.set_main_output", tone(Value(0), Value(2)))) == "invalid_params");
 }
 
 TEST_CASE("the three methods are not_supported without a port and on a port that does not serve them",

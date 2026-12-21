@@ -918,8 +918,13 @@ test('the main output pair, the test tone and the input meters are documented an
     assert.ok(status.includes(`\`${field}\``), `engine.status documents ${field}`);
   }
   const [tone] = sectionBodies(world.docs, 'engine.test_tone');
-  for (const field of ['first', 'durationMs']) {
+  for (const field of ['first', 'channels', 'durationMs']) {
     assert.ok(tone.includes(`\`${field}\``), `engine.test_tone documents ${field}`);
+  }
+  // The security review's bound on `first`, in both sections.
+  for (const method of ['engine.set_main_output', 'engine.test_tone']) {
+    const [body] = sectionBodies(world.docs, method);
+    assert.match(body, /from 0 to 255/, `${method} documents the bound on first`);
   }
   assert.match(read(EVENTS_DOC), /device_input:<n>/);
   for (const feature of ['mainOutput', 'testTone', 'inputMeters']) {

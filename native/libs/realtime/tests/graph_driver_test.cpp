@@ -1244,3 +1244,80 @@ TEST_CASE("device input meters start from silence on a newly started device", "[
     CHECK(reading.rms == 0.0f);
     driver.stop();
 }
+
+// engine.test_tone's `channels` (UX review E6: a Test button per output row, a mono
+// row included): one channel alone, so the last output of an odd count can be heard.
+TEST_CASE("the test tone on one channel sounds there only, the last of an odd count included",
+          "[driver][io][alloc]") {
+    GraphDriver driver({});
+    driver.publish(constantGraph(0.25f));
+    host::ManualAudioDevice device(outputsOf(3));
+    driver.start(device, ioConfig(32));
+    driver.play();
+    std::vector<std::vector<float>> out;
+    for (int b = 0; b < 200; ++b) {
+        device.pumpAll(1, out);
+        driver.poll();
+    }
+    REQUIRE(out.size() == 3);
+    REQUIRE(out[0].back() == 0.25f);
+    CHECK_FALSE(driver.startTestTone(2));  // 2, 3 of three outputs: no pair
+    CHECK_FALSE(driver.startTestTone(2, 2));
+    CHECK_FALSE(driver.startTestTone(3, 1));
+    for (const int channels : {0, 3, -1, 256, std::numeric_limits<int>::max(), std::numeric_limits<int>::min()}) {
+        CAPTURE(channels);
+        CHECK_FALSE(driver.startTestTone(0, channels));
+    }
+    CHECK_FALSE(driver.startTestTone(std::numeric_limits<int>::max(), 1));
+    CHECK_FALSE(driver.testToneSounding());
+
+    const int blocks = 48'000 / kIoBlock + 40;
+    const auto before = rt::allocationViolations();
+    std::size_t from = out[0].size();
+    REQUIRE(driver.startTestTone(2, 1));
+    for (int b = 0; b < blocks; ++b) {
+        device.pumpAll(1, out);
+    }
+    driver.poll();
+    CHECK_FALSE(driver.testToneSounding());
+    checkTone(out[2], from, 48'000.0, 0.0f);
+    for (const int c : {0, 1}) {  // the master only
+        const auto& channel = out[static_cast<std::size_t>(c)];
+        CHECK(std::all_of(channel.begin() + static_cast<std::ptrdiff_t>(from), channel.end(),
+                          [](float v) { return v == 0.25f; }));
+    }
+
+    // One channel of the main pair: added to the master there, the other untouched.
+    from = out[0].size();
+    REQUIRE(driver.startTestTone(1, 1));
+    for (int b = 0; b < blocks; ++b) {
+        device.pumpAll(1, out);
+    }
+    CHECK(rt::allocationViolations() == before);
+    driver.stop();
+    checkTone(out[1], from, 48'000.0, 0.25f);
+    CHECK(std::all_of(out[0].begin() + static_cast<std::ptrdiff_t>(from), out[0].end(),
+                      [](float v) { return v == 0.25f; }));
+    CHECK(std::all_of(out[2].begin() + static_cast<std::ptrdiff_t>(from), out[2].end(),
+                      [](float v) { return v == 0.0f; }));
+}
+
+TEST_CASE("a one-channel test tone after a pair's fades the pair out and sounds alone", "[driver][io]") {
+    GraphDriver driver({});
+    driver.publish(constantGraph(0.0f));
+    host::ManualAudioDevice device(outputsOf(4));
+    driver.start(device, ioConfig(32));
+    REQUIRE(driver.startTestTone(0));
+    std::vector<std::vector<float>> out;
+    device.pumpAll(10, out);
+    const std::size_t switchAt = out[0].size();
+    REQUIRE(driver.startTestTone(1, 1));
+    device.pumpAll(800, out);
+    driver.stop();
+    const auto fade = static_cast<std::size_t>(std::lround(48'000 * 0.010));
+    CHECK(std::all_of(out[0].begin() + static_cast<std::ptrdiff_t>(switchAt + fade + kIoBlock), out[0].end(),
+                      [](float v) { return v == 0.0f; }));
+    CHECK(std::any_of(out[1].begin() + static_cast<std::ptrdiff_t>(switchAt + fade + kIoBlock), out[1].end(),
+                      [](float v) { return v != 0.0f; }));
+    CHECK(silent(out[2]));
+}
