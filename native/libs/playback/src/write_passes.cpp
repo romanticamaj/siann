@@ -289,7 +289,9 @@ void PlaybackEngine::openWaiting() {
 }
 
 void PlaybackEngine::openBinding(const LaneTargetRef& target, PassMode mode, bool trim, const std::string& actor) {
-    const model::Document& document = gestureDocument();
+    // The values heard: a heard plan preview's, as a gesture starts from them
+    // (m5c-engine-audition-ticked); the pass still commits where gestures do.
+    const model::Document& document = gestureValueDocument();
     const double start = staticValue(document, target).value_or(0.0);
     // Trim needs a reading lane with points and a start above minus infinity
     // (spec, Write modes, item 4); otherwise the entry runs untrimmed.
@@ -508,6 +510,8 @@ std::optional<model::Document> PlaybackEngine::commitPass(detail::PassBinding& b
     }
     const LaneTargetRef& target = binding.target;
     const bool gain = gainLike(target);
+    // Where the pass commits (main while a preview is heard): its lane and its
+    // target are that document's; the Trim reference came from the values heard.
     const model::Document& document = gestureDocument();
     const model::AutomationTarget lane = modelTarget(target);
     PassEnded ended;

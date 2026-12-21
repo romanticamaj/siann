@@ -93,7 +93,9 @@ not MCP tools: an agent changes a fader through commands and plans.
   target must exist on main: one that only the previewed steps create is
   `not_found` at `gesture.begin`. A cancelled gesture, or one whose commit is
   refused, returns to the preview's value, so what is heard stays what applying the
-  ticked steps gives.
+  ticked steps gives. A write pass opened while a preview is heard starts from the
+  preview's values too and commits onto main
+  ([Protocol automation v0](protocol-automation-v0.md)).
 - While a write pass is open on the target (m6a-write-passes,
   [Protocol automation v0](protocol-automation-v0.md)) `gesture.end` commits nothing
   and returns `revision: null` with `writing: true`; the pass commits one

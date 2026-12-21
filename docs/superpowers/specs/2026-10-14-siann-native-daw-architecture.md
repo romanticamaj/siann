@@ -1462,7 +1462,9 @@ after the independent review of the feature.
      difference from its start value, in the target's unit, and what is heard
      is the entry's reference plus that difference, clamped to the target's
      range. The reference is the target's lane on the heard branch when the
-     entry opens; it does not change while the entry is open, so the passes of
+     entry opens (while a plan preview is heard, the preview's lane, and the start
+     value the preview's, as a gesture's: m5c-engine-audition-ticked; the pass
+     still commits onto main, where its target must exist); it does not change while the entry is open, so the passes of
      one entry over a cycle do not add up: each writes reference plus
      difference. A new entry takes a new reference, which holds the earlier
      entries' committed passes; one begun while an earlier entry on the target
@@ -5429,7 +5431,9 @@ steps before approval (UI redesign spec, 11.3).
   main (there is no branch to commit onto), and the preview follows that commit.
   A gesture starts from the preview's value, and a cancelled gesture or one whose
   commit is refused returns to it, so what is heard stays what applying the
-  ticked steps gives; its target must exist on main.
+  ticked steps gives; its target must exist on main. A write pass opened while a
+  preview is heard takes its start value and its Trim reference from the
+  preview too, and commits onto main ("Automation", Write modes, item 4).
 - Who may start it: the person's client, by the rule that governs approval. The
   UI token may; the MCP tool `audition_plan` is `trusted`, as `approve_plan`
   is, and `scope_denied` under `propose`. `audition.hear` stays `propose`, so an

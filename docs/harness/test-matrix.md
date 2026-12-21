@@ -789,7 +789,7 @@ moved the start there from the client's first connection), all within 5.6.
 | Feature | N (ctest) | R | U (app unit) | B (Node) | OS | Gaps |
 |---|---|---|---|---|---|---|
 | m5c-engine-device-info (E1, E2, E8 of the audio setup review; spec Protocol v0 item 39) | Y (`fake_device_test`, `engine_host_test`, `transport_methods_test` and `mcp_adapter_test` `[device_info]` or `[devices]`, `engine_launch_test` `[devices]`; layer D: `juce_device_info_test`) | - (nothing on the audio thread) | Y (`capabilities`, `studio-setup`) | Y (`protocol-parity`) | 3 | - (no new method, so no MCP tool (rule 2); no UI, tour states changed: none; a device really plugged in or out is Windows' and macOS', by hand, 3.1 and 3.2) |
-| m5c-engine-audition-ticked (UI redesign 11.3; spec Protocol v0 item 45, "Proposal audition (A/B)", decisions of 2026-12-21) | Y (`plan_test` `[preview]`, `audition_test` `[preview]`, `audition_methods_test` `[preview]`, `mcp_adapter_test`, `engine_host_test` `[preview]`, `protocol_parity_test`) | Y (`audition_test` `[preview]` and `audition_methods_test` link `siann_rt_alloc_guard` around the switch) | - (no app change: the Audition button is `m5c-ui-plans`; the app reads an unknown `heard` as an unnamed proposal meanwhile) | Y (`protocol-parity`) | 3 | - (the button, the banner, their e2e and tour states arrive with `m5c-ui-plans`) |
+| m5c-engine-audition-ticked (UI redesign 11.3; spec Protocol v0 item 45, "Proposal audition (A/B)", decisions of 2026-12-21) | Y (`plan_test` `[preview]`, `audition_test` `[preview]`, `write_pass_test` `[preview]`, `audition_methods_test` `[preview]`, `mcp_adapter_test`, `engine_host_test` `[preview]`, `protocol_parity_test`) | Y (`audition_test` `[preview]` and `audition_methods_test` link `siann_rt_alloc_guard` around the switch) | - (no app change: the Audition button is `m5c-ui-plans`; the app reads an unknown `heard` as an unnamed proposal meanwhile) | Y (`protocol-parity`) | 3 | - (the button, the banner, their e2e and tour states arrive with `m5c-ui-plans`) |
 
 Per acceptance item (`m5c-engine-audition-ticked`): 1 `plan_test` "previewDocument
 is the head with the ticked steps applied and changes no plan" (hash, state,
@@ -812,8 +812,10 @@ ended by a commit outside a request publishes audition.changed main", `audition_
 main commit while previewing keeps the preview on an unrelated entity and ends it on
 a written one", "A gesture ended while a preview is heard commits onto main and the
 preview follows it", "A gesture cancelled or refused while a preview is heard returns
-the sound to the preview's value", `engine_host_test` "a gesture begun while a
-preview is heard starts from the preview's value", `engine_host_test` "audition.preview reaches the live graph and
+the sound to the preview's value", `write_pass_test` "A Trim pass opened while a
+plan preview is heard trims the preview's lane and commits on main",
+`engine_host_test` "a gesture begun while a preview is heard starts from the
+preview's value", `engine_host_test` "audition.preview reaches the live graph and
 leaves the bundle as it was" (the host stopped while previewing; `journal.ndjson`
 and `session.json` byte-equal; the reopened bundle hears main), "rebind ends a plan
 preview"; 3 `audition_methods_test` "audition_plan is scope_denied under propose and
