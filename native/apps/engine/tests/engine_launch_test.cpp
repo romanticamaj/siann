@@ -3255,7 +3255,7 @@ TEST_CASE("a MIDI take a kill interrupted is recovered with the events its last 
     CHECK(stopEngine(relaunched) == 0);
 }
 
-TEST_CASE("--test-midi-script needs SIANN_SHELL_TEST=1, the fake MIDI input and a script it can read",
+TEST_CASE("the test MIDI script needs SIANN_SHELL_TEST=1, the fake MIDI input and a script it can read",
           "[engine][launch][midi]") {
     TempDir dir;
     const auto refused = [&](const std::vector<std::string>& more) {
