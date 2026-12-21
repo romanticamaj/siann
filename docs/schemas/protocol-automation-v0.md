@@ -126,7 +126,9 @@ and stays a ramp.
 While a pass is open its value is heard in place of the lane's, and it holds
 until the lanes of its commit are live; the two change over in one block. A pass commits exactly one
 `automation.write_pass` (one revision, one journal entry) on the side heard (the
-auditioned proposal, else main), with the actor of the connection that holds the
+auditioned proposal, else main; main while a plan preview is heard, whose values
+the pass starts from: its start value and its Trim reference are the preview's,
+m5c-engine-audition-ticked), with the actor of the connection that holds the
 gesture, else of the one that armed the target. Its `laneId` is the lane that
 holds the target, or `lane_` and the first 16 lower-case hex digits of the
 SHA-256 of `<ref>/<param>` (with `#<n>` appended for the first free `n` from 1

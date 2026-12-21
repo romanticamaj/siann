@@ -78,6 +78,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        # macOS runs nightly and by hand, not for pull requests or pushes: the
+        # maintainer tests on Windows for now (2026-12-21), and macOS runners queued
+        # for 15 minutes and blocked merges.
+        exclude:
+          - os: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'macos-latest' || 'none' }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -101,6 +106,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        # macOS runs nightly and by hand, not for pull requests or pushes: the
+        # maintainer tests on Windows for now (2026-12-21), and macOS runners queued
+        # for 15 minutes and blocked merges.
+        exclude:
+          - os: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'macos-latest' || 'none' }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -166,6 +176,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        # macOS runs nightly and by hand, not for pull requests or pushes: the
+        # maintainer tests on Windows for now (2026-12-21), and macOS runners queued
+        # for 15 minutes and blocked merges.
+        exclude:
+          - os: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'macos-latest' || 'none' }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -322,6 +337,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        # macOS runs nightly and by hand, not for pull requests or pushes: the
+        # maintainer tests on Windows for now (2026-12-21), and macOS runners queued
+        # for 15 minutes and blocked merges.
+        exclude:
+          - os: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'macos-latest' || 'none' }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -365,6 +385,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
+        # macOS runs nightly and by hand, not for pull requests or pushes: the
+        # maintainer tests on Windows for now (2026-12-21), and macOS runners queued
+        # for 15 minutes and blocked merges.
+        exclude:
+          - os: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'macos-latest' || 'none' }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:

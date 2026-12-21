@@ -1041,6 +1041,58 @@ TEST_CASE("selecting an unknown device is not_found and the fake device plays on
     CHECK(stopEngine(child) == 0);
 }
 
+// m5c-engine-device-config (Protocol v0 item 44): the fake device's own rate and size,
+// a size it does not list, and its control panel, over the real WebSocket.
+TEST_CASE("select_device opens the fake device at a rate and a size, and a size it refuses brings the earlier back",
+          "[engine][launch][devices][device_config]") {
+    ix::initNetSystem();
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    writeBundle(bundle, dir.path());
+    PipedProcess child(SIANN_ENGINE_EXE, launchArgs(bundle));
+    const Value ready = readyLine(child);
+    {
+        EngineClient client(ready);
+        const Value selected = client.ok(
+            "engine.select_device",
+            Value(Object{{"id", Value("fake")}, {"bufferFrames", Value(512)}, {"sampleRate", Value(44'100)}}));
+        CHECK(at(selected, "bufferFrames").asNumber() == 512);
+        CHECK(at(selected, "sampleRate").asNumber() == 44'100);
+        CHECK(at(selected, "inputLatencyFrames").asNumber() == 512);  // one opened buffer
+        const auto checkEarlier = [&client] {
+            const Value status = client.ok("engine.status");
+            REQUIRE(at(status, "device").kind() == Value::Kind::object);
+            CHECK(at(at(status, "device"), "id").asString() == "fake");
+            CHECK(at(at(status, "device"), "bufferFrames").asNumber() == 512);
+            CHECK(at(at(status, "device"), "sampleRate").asNumber() == 44'100);
+            CHECK(status.find("deviceError") == nullptr);
+        };
+        checkEarlier();
+        CHECK(at(client.ok("transport.play"), "playing").asBool());
+        client.waitAdvancing();
+
+        // 100 is not in the fake's list (64 to 1024).
+        CHECK(client.errorOf("engine.select_device",
+                             Value(Object{{"id", Value("fake")}, {"bufferFrames", Value(100)}})) == "device_open_failed");
+        checkEarlier();
+        CHECK(client.errorOf("engine.select_device",
+                             Value(Object{{"id", Value("fake")}, {"bufferFrames", Value(0)}})) == "invalid_params");
+        checkEarlier();
+
+        // The fake device has no control panel.
+        CHECK(client.errorOf("engine.open_control_panel") == "not_supported");
+        const Value capabilities = client.ok("engine.capabilities");
+        CHECK(at(at(capabilities, "features"), "deviceConfig").asBool());
+#if defined(SIANN_ENGINE_WITH_JUCE) && defined(_WIN32)
+        CHECK(at(at(capabilities, "features"), "deviceControlPanel").asBool());
+#else
+        CHECK_FALSE(at(at(capabilities, "features"), "deviceControlPanel").asBool());
+#endif
+        CHECK_FALSE(at(at(client.ok("engine.devices"), "devices").asArray()[0], "separateInputOutput").asBool());
+    }
+    CHECK(stopEngine(child) == 0);
+}
+
 // No wall-clock race: the backoff is a minute, so the engine never retries on its own
 // while the test looks, and the refusals are the fake device's, whichever handle the
 // engine makes for it (the backoff's own timing is engine_host_test's, on a manual clock).

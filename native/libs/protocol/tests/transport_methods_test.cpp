@@ -15,6 +15,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -111,6 +112,23 @@ public:
         refuseIfAsked();
         return protocol::DeviceInfo{id, 44'100, 128, 128, 64};
     }
+    // m5c-engine-device-config: a selection with the device's own rate or size.
+    protocol::DeviceInfo selectDeviceWithConfig(const std::string& id, const std::optional<std::string>& inputId,
+                                                const protocol::DeviceConfigRequest& request) override {
+        ++calls;
+        configured.push_back({id, inputId, request.sampleRate, request.bufferFrames});
+        refuseIfAsked();
+        return protocol::DeviceInfo{id, request.sampleRate.value_or(44'100), request.bufferFrames.value_or(128), 128, 64};
+    }
+    void openControlPanel() override {
+        ++calls;
+        ++panels;
+        if (!panelsShown) {
+            TransportPort::openControlPanel();  // the port's default
+        }
+        refuseIfAsked();
+    }
+    bool controlPanels() const override { return panelsShown; }
     // m5c-engine-device-info: one change per set flag, as the engine host gives it.
     bool takeDevicesChanged() override { return std::exchange(devicesChanged, false); }
     bool watchesDeviceList() const override { return watchesList; }
@@ -122,6 +140,15 @@ public:
 
     int calls = 0;
     int loudnessResets = 0;
+    struct Configured {
+        std::string id;
+        std::optional<std::string> inputId;
+        std::optional<std::int64_t> sampleRate;
+        std::optional<int> bufferFrames;
+    };
+    std::vector<Configured> configured;
+    int panels = 0;
+    bool panelsShown = false;
     bool devicesChanged = false;
     bool watchesList = false;
     mutable int deviceListings = 0;
@@ -405,7 +432,8 @@ TEST_CASE("engine.devices carries the default input and the open device's detail
     for (const Value& device : devices) {
         CHECK(keysOf(device) == std::set<std::string>{"id", "type", "name", "isDefault", "current", "inputChannels",
                                                       "outputChannels", "isDefaultInput", "sampleRates", "bufferSizes",
-                                                      "inputChannelNames", "outputChannelNames", "hasControlPanel"});
+                                                      "inputChannelNames", "outputChannelNames", "hasControlPanel",
+                                                      "separateInputOutput"});
     }
     CHECK_FALSE(at(devices[0], "isDefaultInput").asBool());
     CHECK(canonical(at(devices[0], "sampleRates")) == "[44100,192000]");
@@ -1126,4 +1154,171 @@ TEST_CASE("engine.capabilities lists set_punch, set_preroll and set_count_in wit
         CHECK(at(features, "preroll").asBool() == recording);
         CHECK(at(features, "countIn").asBool() == recording);
     }
+}
+
+// ---- m5c-engine-device-config (Protocol v0 item 44) -------------------------------
+
+TEST_CASE("engine.select_device passes a rate and a buffer size to the port and returns what opened",
+          "[protocol][transport][devices][device_config]") {
+    FakePort port;
+    Fixture f(withPort(port));
+    const ConnectionId c = f.authed();
+
+    const Value device = f.ok(c, "engine.select_device",
+                              Value(Object{{"id", Value("fake")}, {"sampleRate", Value(96'000)}, {"bufferFrames", Value(512)}}));
+    CHECK(keysOf(device) ==
+          std::set<std::string>{"id", "sampleRate", "bufferFrames", "inputLatencyFrames", "outputLatencyFrames", "input"});
+    CHECK(at(device, "sampleRate").asNumber() == 96'000);
+    CHECK(at(device, "bufferFrames").asNumber() == 512);
+    REQUIRE(port.configured.size() == 1);
+    CHECK(port.configured[0].id == "fake");
+    CHECK_FALSE(port.configured[0].inputId.has_value());
+    CHECK(port.configured[0].sampleRate == std::optional<std::int64_t>(96'000));
+    CHECK(port.configured[0].bufferFrames == std::optional<int>(512));
+
+    // Either one alone, with an input.
+    f.ok(c, "engine.select_device",
+         Value(Object{{"id", Value("fake")}, {"inputId", Value("fake")}, {"bufferFrames", Value(128)}}));
+    REQUIRE(port.configured.size() == 2);
+    CHECK(port.configured[1].inputId == std::optional<std::string>("fake"));
+    CHECK_FALSE(port.configured[1].sampleRate.has_value());
+    CHECK(port.configured[1].bufferFrames == std::optional<int>(128));
+    f.ok(c, "engine.select_device", Value(Object{{"id", Value("fake")}, {"sampleRate", Value(44'100)}}));
+    REQUIRE(port.configured.size() == 3);
+    CHECK_FALSE(port.configured[2].bufferFrames.has_value());
+
+    // Neither: the selection of item 22, as before.
+    f.ok(c, "engine.select_device", Value(Object{{"id", Value("fake")}}));
+    CHECK(port.configured.size() == 3);
+    CHECK(port.selected == std::vector<std::string>{"fake"});
+}
+
+TEST_CASE("engine.select_device refuses a rate or a size that is no positive integer before the port",
+          "[protocol][transport][devices][device_config]") {
+    FakePort port;
+    Fixture f(withPort(port));
+    const ConnectionId c = f.authed();
+    for (const char* key : {"sampleRate", "bufferFrames"}) {
+        for (const Value& bad : {Value(44'100.5), Value(0), Value(-256), Value("512"), Value(nullptr), Value(true),
+                                 Value(Array{})}) {
+            INFO(key << " " << canonical(bad));
+            CHECK(errorCode(f.call(c, "engine.select_device", Value(Object{{"id", Value("fake")}, {key, bad}}))) ==
+                  "invalid_params");
+        }
+    }
+    CHECK(port.calls == 0);
+    CHECK(port.configured.empty());
+    CHECK(port.selected.empty());
+}
+
+TEST_CASE("a refused configuration is engine.select_device's error code", "[protocol][transport][devices][device_config]") {
+    FakePort port;
+    port.refusal = "device_open_failed";
+    Fixture f(withPort(port));
+    const Value refused = f.call(f.authed(), "engine.select_device",
+                                 Value(Object{{"id", Value("fake")}, {"bufferFrames", Value(100)}}));
+    CHECK(errorCode(refused) == "device_open_failed");
+    CHECK(port.configured.size() == 1);
+}
+
+TEST_CASE("engine.devices says whether each entry's type selects input and output separately",
+          "[protocol][transport][devices][device_config]") {
+    FakePort port;
+    protocol::DeviceDescription asio{"ASIO/Box", "ASIO", "Box", false, true};
+    protocol::DeviceDescription wasapi{"Windows Audio/Speakers", "Windows Audio", "Speakers", true, false};
+    wasapi.separateInputOutput = true;
+    port.listed = {asio, wasapi};
+    Fixture f(withPort(port));
+    const Value result = f.ok(f.authed(), "engine.devices");
+    const auto& devices = at(result, "devices").asArray();
+    REQUIRE(devices.size() == 2);
+    CHECK(at(devices[0], "separateInputOutput").kind() == Value::Kind::boolean);
+    CHECK_FALSE(at(devices[0], "separateInputOutput").asBool());
+    CHECK(at(devices[1], "separateInputOutput").asBool());
+}
+
+TEST_CASE("engine.open_control_panel answers opened, or the port's refusal", "[protocol][transport][devices][device_config]") {
+    SECTION("without a port") {
+        Fixture f;
+        CHECK(errorCode(f.call(f.authed(), "engine.open_control_panel")) == "not_supported");
+    }
+    SECTION("a port that shows no panel") {
+        FakePort port;
+        Fixture f(withPort(port));
+        CHECK(errorCode(f.call(f.authed(), "engine.open_control_panel")) == "not_supported");
+        CHECK(port.panels == 1);
+    }
+    SECTION("the port's own codes") {
+        for (const std::string& code : {std::string("not_supported"), std::string("no_device")}) {
+            INFO(code);
+            FakePort port;
+            port.panelsShown = true;
+            port.refusal = code;
+            Fixture f(withPort(port));
+            CHECK(errorCode(f.call(f.authed(), "engine.open_control_panel")) == code);
+        }
+    }
+    SECTION("opened") {
+        FakePort port;
+        port.panelsShown = true;
+        Fixture f(withPort(port));
+        CHECK(canonical(f.ok(f.authed(), "engine.open_control_panel")) == R"({"opened":true})");
+        CHECK(port.panels == 1);
+    }
+}
+
+TEST_CASE("engine.capabilities lists engine.open_control_panel with features deviceConfig and deviceControlPanel",
+          "[protocol][transport][devices][device_config]") {
+    const auto capabilities = [](Fixture& f) { return f.ok(f.authed(), "engine.capabilities"); };
+    {
+        Fixture f;
+        const Value none = capabilities(f);
+        const auto& methods = at(none, "methods").asArray();
+        CHECK(std::any_of(methods.begin(), methods.end(),
+                          [](const Value& m) { return m.asString() == "engine.open_control_panel"; }));
+        CHECK_FALSE(at(at(none, "features"), "deviceConfig").asBool());
+        CHECK_FALSE(at(at(none, "features"), "deviceControlPanel").asBool());
+    }
+    FakePort port;
+    Fixture f(withPort(port));
+    CHECK(at(at(capabilities(f), "features"), "deviceConfig").asBool());
+    CHECK_FALSE(at(at(capabilities(f), "features"), "deviceControlPanel").asBool());
+    port.panelsShown = true;
+    CHECK(at(at(capabilities(f), "features"), "deviceControlPanel").asBool());
+}
+
+TEST_CASE("a configured selection and engine.open_control_panel: a duplicate requestId is cached and a stale "
+          "expectedRevision runs nothing",
+          "[protocol][transport][devices][device_config]") {
+    FakePort port;
+    port.panelsShown = true;
+    Fixture f(withPort(port));
+    const ConnectionId c = f.authed();
+    const Value configured(Object{{"id", Value("fake")}, {"bufferFrames", Value(512)}});
+
+    for (const auto& [name, method, params] : std::vector<std::tuple<std::string, std::string, Value>>{
+             {"req_cfg", "engine.select_device", configured}, {"req_panel", "engine.open_control_panel", Value(Object{})}}) {
+        INFO(method);
+        const int calls = port.calls;
+        const std::string request = f.request(name, method, params);
+        f.transport.deliver(c, request);
+        f.server.pump();
+        f.transport.deliver(c, request);
+        f.server.pump();
+        CHECK(port.calls == calls + 1);
+        const auto sent = f.transport.sent(c);
+        REQUIRE(sent.size() >= 2);
+        CHECK(sent[sent.size() - 1] == sent[sent.size() - 2]);
+
+        f.transport.deliver(c, jcs::canonicalize(Value(Object{{"requestId", Value("stale_" + name)},
+                                                              {"sessionId", Value(f.server.sessionId())},
+                                                              {"method", Value(method)},
+                                                              {"params", params},
+                                                              {"expectedRevision", Value("rev_not_the_head")}})));
+        f.server.pump();
+        CHECK(errorCode(json::parse(f.transport.sent(c).back())) == "revision_mismatch");
+        CHECK(port.calls == calls + 1);
+    }
+    CHECK(port.configured.size() == 1);
+    CHECK(port.panels == 1);
 }

@@ -131,6 +131,10 @@ public:
                                             std::string approvedBy, std::string time);
     const command::Plan& rejectPlan(std::string_view planHashText, std::string rejectedBy, std::string time,
                                     std::string note);
+    // What hearing these steps of a validated plan plays, on main's head
+    // (PlanStore::previewDocument, m5c-engine-audition-ticked). Const: nothing
+    // is journaled, no revision id is used and the plan does not change.
+    model::Document previewPlan(std::string_view planHashText, const std::vector<std::size_t>& stepIndexes) const;
     const command::Revision& applyPlan(std::string_view planHashText, std::string actor, std::string time);
     // Rolls back an applied plan through rollback(), so the inverse revision
     // is journaled before it is published (PlanStore::rollback).

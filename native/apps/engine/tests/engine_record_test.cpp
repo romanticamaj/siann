@@ -193,6 +193,10 @@ struct RecordRig {
     std::int64_t fixedRate = 0;
     int maxInputs = -1;  // the input channels the devices it makes open at most
     int inputLatency = kInputLatency;  // of the devices it makes
+    // m5c-engine-device-config: the devices it makes report one buffer of latency
+    // each way, and refuse a rate or a size `details` does not list.
+    bool latencyFollowsBuffer = false;
+    std::optional<host::AudioDeviceDetails> details;
 
     explicit RecordRig(const std::function<void(EngineHostOptions&)>& adjust = {}, std::int64_t rate = 0)
         : fixedRate(rate) {
@@ -215,6 +219,10 @@ struct RecordRig {
             ManualAudioDevice::Options deviceOptions = loopback(fixedRate);
             deviceOptions.maxInputChannels = maxInputs;
             deviceOptions.inputLatencyFrames = inputLatency;
+            // m5c-engine-device-config.
+            deviceOptions.latencyFollowsBuffer = latencyFollowsBuffer;
+            deviceOptions.details = details;
+            deviceOptions.enforceDetails = details.has_value();
             auto one = std::make_unique<ManualAudioDevice>(deviceOptions);
             made.push_back(one.get());
             return one;
@@ -3299,4 +3307,177 @@ TEST_CASE("a MIDI loop recording commits a clip per pass on its lane, the heard 
     }
     m.rig.fixture.session.undo("test", "t");
     CHECK(midiClipsOfTake(m.rig, takeId).empty());
+}
+
+// ---- the device's buffer size and rate (Protocol v0 item 44, m5c-engine-device-config) ----
+//
+// The rig's devices report one opened buffer of input and output latency, so the
+// record offset, the MIDI record offset and the monitored round trip all move with
+// the size a selection asks for.
+
+namespace {
+
+protocol::DeviceConfigRequest sized(int frames, std::optional<std::int64_t> rate = std::nullopt) {
+    protocol::DeviceConfigRequest request;
+    request.bufferFrames = frames;
+    request.sampleRate = rate;
+    return request;
+}
+
+// Selects the manual device with its own input at `frames` (and `rate`) and pumps
+// that one from now on.
+void openSized(RecordRig& rig, int frames, std::optional<std::int64_t> rate = std::nullopt) {
+    const protocol::DeviceInfo opened = rig.host->selectDeviceWithConfig("manual", std::string("manual"), sized(frames, rate));
+    REQUIRE(opened.bufferFrames == frames);
+    rig.device = rig.made.back();
+    rig.frames = 0;
+}
+
+// Records the source's impulse on `trackId` from the start and returns the take.
+std::string recordImpulse(RecordRig& rig, const std::string& trackId) {
+    rig.host->locate(0);
+    rig.settle();
+    rig.host->arm(trackId, true);
+    rig.host->record(true);
+    rig.settle();
+    rig.pumpUntil(kImpulseAt + 8'000);
+    const std::string takeId = rig.host->recordState().takes.at(0).takeId;
+    rig.host->record(false);
+    rig.host->arm(trackId, false);
+    return takeId;
+}
+
+// siann_test_plugin (64 frames of latency) on the source's track: what the
+// performer hears plays 64 frames late.
+void insertLatentPlugin(RecordRig& rig) {
+    REQUIRE(rig.host->approve("clap", SIANN_TEST_PLUGIN_CLAP, true).approved);
+    protocol::PluginInstantiateRequest request;
+    request.slotId = "slt_1";
+    request.trackId = "trk_src";
+    request.index = 0;
+    request.descriptor = protocol::PluginDescriptorInfo{"clap", "", "", SIANN_TEST_PLUGIN_CLAP};
+    const protocol::PluginInstantiateResult loaded = rig.host->instantiate(request);
+    REQUIRE(loaded.latencyFrames == 64);
+    json::Object descriptor{{"format", json::Value(loaded.descriptor.format)},
+                            {"uid", json::Value(loaded.descriptor.uid)},
+                            {"name", json::Value(loaded.descriptor.name)},
+                            {"path", json::Value(loaded.descriptor.path)}};
+    const json::Value insert(json::Object{{"op", json::Value("plugin.insert")},
+                                          {"trackId", json::Value("trk_src")},
+                                          {"index", json::Value(0)},
+                                          {"slotId", json::Value("slt_1")},
+                                          {"descriptor", json::Value(std::move(descriptor))},
+                                          {"stateBlob", json::Value(nullptr)}});
+    rig.fixture.session.commit({command::Command::fromJson(insert)}, "test", "t");
+    rig.host->settle(*rig.fixture.doc().pluginSlot("slt_1"), true);
+    rig.host->auditionPort()->mainCommitted();
+    for (int i = 0; i < 200; ++i) {
+        rig.pump(1);
+        const graph::PreparedGraph* live = rig.engine().driver().liveGraph();
+        if (live != nullptr && live->totalLatency() == 64) {
+            break;
+        }
+    }
+    REQUIRE(rig.engine().driver().liveGraph() != nullptr);
+    REQUIRE(rig.engine().driver().liveGraph()->totalLatency() == 64);
+}
+
+}  // namespace
+
+TEST_CASE("takes recorded at two buffer sizes in one host land where they were played",
+          "[engine][record][latency][device_config]") {
+    RecordRig rig;
+    rig.latencyFollowsBuffer = true;
+    std::vector<std::int64_t> roundTrips;
+    for (const auto& [frames, trackId] : {std::pair<int, std::string>{128, "trk_mono"}, {512, "trk_st"}}) {
+        INFO(frames << " frames");
+        openSized(rig, frames);
+        const protocol::EngineStatus status = rig.host->status();
+        REQUIRE(status.device.has_value());
+        CHECK(status.device->bufferFrames == frames);
+        CHECK(status.device->inputLatencyFrames == frames);
+        CHECK(status.device->outputLatencyFrames == frames);
+        const realtime::LatencyReport report = rig.engine().driver().latency();
+        CHECK(report.recordOffsetFrames == 2 * frames);
+        // The output's terms and one callback of the size it opened.
+        CHECK(report.midiRecordOffsetFrames == 2 * frames);
+        REQUIRE(status.monitorRoundTripFrames.has_value());
+        roundTrips.push_back(*status.monitorRoundTripFrames);
+        const std::string takeId = recordImpulse(rig, trackId);
+        CHECK(std::llabs(impulsePlacement(rig, takeId) - kImpulseAt) <= 1);
+    }
+    // Exactly the change of the device's two terms.
+    CHECK(roundTrips[1] - roundTrips[0] == 2 * (512 - 128));
+}
+
+TEST_CASE("a take through a latent insert lands where it was played after the size changed",
+          "[engine][record][latency][device_config][plugin]") {
+    RecordRig rig([](EngineHostOptions& options) {
+        options.pluginDirs = {fs::path(SIANN_TEST_PLUGIN_CLAP).parent_path().string()};
+    });
+    rig.latencyFollowsBuffer = true;
+    openSized(rig, 128);
+    insertLatentPlugin(rig);
+    openSized(rig, 512);
+    REQUIRE(rig.engine().driver().liveGraph() != nullptr);
+    CHECK(rig.engine().driver().liveGraph()->totalLatency() == 64);
+    CHECK(rig.engine().driver().latency().recordOffsetFrames == 2 * 512 + 64);
+    const std::string takeId = recordImpulse(rig, "trk_mono");
+    CHECK(std::llabs(impulsePlacement(rig, takeId) - kImpulseAt) <= 1);
+    rig.host->shutdown();
+}
+
+TEST_CASE("a take recorded at a device rate other than the session's lands where it was played",
+          "[engine][record][latency][device_config][src]") {
+    RecordRig rig;
+    rig.latencyFollowsBuffer = true;
+    openSized(rig, 512, 44'100);
+    REQUIRE(rig.host->status().device.has_value());
+    CHECK(rig.host->status().device->sampleRate == 44'100);
+    CHECK(rig.engine().resampling().active);
+    const std::string takeId = recordImpulse(rig, "trk_mono");
+    CHECK(std::llabs(impulsePlacement(rig, takeId) - kImpulseAt) <= 1);
+}
+
+TEST_CASE("a new buffer size while recording ends the take, commits it and prunes the arms",
+          "[engine][record][device_config]") {
+    RecordRig rig;
+    host::AudioDeviceDetails details;
+    details.sampleRates = {44'100, 48'000};
+    details.bufferSizes = {128, 256, 512};
+    rig.details = details;
+    rig.latencyFollowsBuffer = true;  // a loopback a 512-frame buffer fits in
+    rig.openInput();
+    rig.host->arm("trk_mono", true);
+    rig.host->arm("trk_st", true);
+    rig.host->record(true);
+    rig.settle();
+    rig.pump(16);
+    const std::size_t before = rig.revisions();
+
+    SECTION("an accepted size") {
+        // The one-channel input keeps the mono track armed, not the stereo one.
+        const protocol::DeviceInfo opened =
+            rig.host->selectDeviceWithConfig("manual", std::string("mic"), sized(512));
+        CHECK(opened.bufferFrames == 512);
+        CHECK_FALSE(rig.host->transportState().recording);
+        CHECK(rig.host->transportState().armed == std::vector<std::string>{"trk_mono"});
+    }
+    SECTION("a refused size") {
+        CHECK(codeOf([&] { rig.host->selectDeviceWithConfig("manual", std::string("mic"), sized(100)); }) ==
+              "device_open_failed");
+        CHECK_FALSE(rig.host->transportState().recording);
+        // The device that ran before is back with its two inputs, and so are both arms.
+        REQUIRE(rig.host->status().device.has_value());
+        CHECK(rig.host->status().device->bufferFrames == kBlock);
+        CHECK(rig.host->transportState().armed == std::vector<std::string>{"trk_mono", "trk_st"});
+    }
+    const protocol::RecordState ended = rig.host->recordState();
+    REQUIRE(ended.takes.size() == 2);
+    for (const protocol::RecordTakeState& take : ended.takes) {
+        INFO(take.trackId);
+        CHECK(take.endedBy == std::optional<std::string>("stop"));
+        CHECK(rig.fixture.doc().clip("clp_" + take.takeId) != nullptr);
+    }
+    CHECK(rig.revisions() == before + 1);
 }

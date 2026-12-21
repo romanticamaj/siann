@@ -345,6 +345,7 @@ export const zhHant: Catalog = {
   'agent.tool.rollback_plan': '回復了計畫',
   'agent.tool.propose_plan': '提出了提案',
   'agent.tool.audition': '切換了監聽',
+  'agent.tool.audition_plan': '在核准前試聽了計畫',
   'agent.tool.merge_proposal': '合併了提案',
   'agent.tool.discard_proposal': '捨棄了提案',
   'agent.tool.execute': '執行了指令',

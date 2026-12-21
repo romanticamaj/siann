@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -65,11 +66,23 @@ public:
 
     host::AudioDeviceStatus open(const host::AudioDeviceConfig& config) override {
         ++opens;
+        if (openLog != nullptr) {
+            ++*openLog;  // outlives the device, which the host may destroy
+        }
+        configs.push_back(config);
         if (refusals > 0) {
             --refusals;
             throw host::DeviceError("device_open_failed", "the device is held by another application");
         }
-        return inner.open(config);
+        // m5c-engine-device-config: a rate or a size the driver does not run at.
+        if (refusedBuffers.count(config.bufferFrames) > 0 || refusedRates.count(config.deviceSampleRate) > 0) {
+            throw host::DeviceError("device_open_failed", "the driver cannot run so");
+        }
+        host::AudioDeviceConfig opened = config;
+        if (roundedBuffer > 0) {
+            opened.bufferFrames = roundedBuffer;  // a driver that rounds the size asked for
+        }
+        return inner.open(opened);
     }
     void start(host::AudioCallback callback) override {
         ++starts;
@@ -95,6 +108,12 @@ public:
     int stops = 0;
     int closes = 0;
     int* closeLog = nullptr;
+    int* openLog = nullptr;
+    // m5c-engine-device-config: what each open asked for, and what the driver refuses.
+    std::vector<host::AudioDeviceConfig> configs;
+    std::set<int> refusedBuffers;
+    std::set<std::int64_t> refusedRates;
+    int roundedBuffer = 0;
 };
 
 // What the rig's host lists (engine.devices): the device it starts on, two more
@@ -122,6 +141,8 @@ struct Rig {
     ManualAudioDevice* device = nullptr;
     // What the device factory made, in order (engine.select_device).
     std::vector<HeldDevice*> made;
+    // Sets up each device the factory makes, by the id it was made for.
+    std::function<void(HeldDevice&, const std::string&)> onMade;
     std::vector<std::string> diagnostics;
     Clock::time_point now{};  // what the host's backoff sees: only advance() moves it
     std::unique_ptr<EngineHost> host;
@@ -145,6 +166,9 @@ struct Rig {
         options.listDevices = rigDevices;
         options.deviceFactory = [this](const std::string& id) -> std::unique_ptr<host::AudioDevice> {
             auto one = std::make_unique<HeldDevice>(id == "refusing" ? 1 : 0);
+            if (onMade) {
+                onMade(*one, id);
+            }
             made.push_back(one.get());
             return one;
         };
@@ -1189,6 +1213,505 @@ TEST_CASE("the merged device list marks default outputs and default inputs", "[e
     }
 }
 
+// ---- a device's rate, buffer size and control panel (Protocol v0 item 44, m5c-engine-device-config)
+
+namespace {
+
+protocol::DeviceConfigRequest configOf(std::optional<std::int64_t> rate, std::optional<int> frames) {
+    protocol::DeviceConfigRequest request;
+    request.sampleRate = rate;
+    request.bufferFrames = frames;
+    return request;
+}
+
+void checkRunning(EngineHost& host, const std::string& id, std::int64_t rate, int frames) {
+    const protocol::EngineStatus status = host.status();
+    REQUIRE(status.device.has_value());
+    CHECK(status.device->id == id);
+    CHECK(status.device->sampleRate == rate);
+    CHECK(status.device->bufferFrames == frames);
+    CHECK_FALSE(status.deviceError.has_value());
+    for (const protocol::DeviceDescription& one : host.devices()) {
+        CHECK(one.current == (one.id == id));
+    }
+}
+
+}  // namespace
+
+TEST_CASE("a selection with a rate and a buffer size opens the device with them and reports them",
+          "[engine][host][devices][device_config]") {
+    const std::uint64_t violations = rt::allocationViolations();
+    Rig rig;
+    const protocol::DeviceInfo selected = rig.host->selectDeviceWithConfig("b", std::nullopt, configOf(44'100, 128));
+    CHECK(selected.id == "b");
+    CHECK(selected.sampleRate == 44'100);
+    CHECK(selected.bufferFrames == 128);
+    rig.useMade();
+    REQUIRE(rig.held->configs.size() == 1);
+    CHECK(rig.held->configs[0].deviceSampleRate == 44'100);
+    CHECK(rig.held->configs[0].sampleRate == 48'000);  // the session's rate, which never changes
+    CHECK(rig.held->configs[0].bufferFrames == 128);
+    checkRunning(*rig.host, "b", 44'100, 128);
+    CHECK(rig.engine().resampling().active);  // another rate plays through device-side SRC
+
+    rig.host->play();
+    rig.settle();
+    const std::int64_t start = rig.position();
+    rig.pump(8);
+    CHECK(rig.position() > start);
+    CHECK(rt::allocationViolations() == violations);
+}
+
+TEST_CASE("a selection without a rate or a size is the plain one, and returns to the defaults",
+          "[engine][host][devices][device_config]") {
+    Rig rig;
+    rig.host->selectDeviceWithConfig("b", std::nullopt, configOf(44'100, 128));
+    const protocol::DeviceInfo plain = rig.host->selectDevice("b");
+    CHECK(plain.sampleRate == 48'000);
+    CHECK(plain.bufferFrames == kBlock);  // the launch size
+    REQUIRE(rig.made.size() == 2);
+    rig.useMade();
+    REQUIRE(rig.held->configs.size() == 1);
+    CHECK(rig.held->configs[0].deviceSampleRate == 0);  // the session rate, with the backend's fallback
+    CHECK(rig.held->configs[0].bufferFrames == kBlock);
+    CHECK_FALSE(rig.engine().resampling().active);
+    checkRunning(*rig.host, "b", 48'000, kBlock);
+}
+
+TEST_CASE("a rate or a size the device refuses is answered and the device that ran before runs again",
+          "[engine][host][devices][device_config]") {
+    Rig rig;
+    int closed = 0;  // the refused devices' closes, counted past their destruction
+    rig.onMade = [&closed](HeldDevice& device, const std::string& id) {
+        device.refusedBuffers = {100};
+        device.refusedRates = {22'050};
+        if (id == "manual") {
+            device.closeLog = &closed;
+        }
+    };
+    rig.host->selectDeviceWithConfig("b", std::string("b"), configOf(96'000, 128));
+    rig.useMade();
+    HeldDevice* const earlier = rig.held;
+    rig.host->play();
+    rig.settle();
+    rig.pump(4);
+    const std::int64_t frozen = rig.position();
+    CHECK(frozen > 0);
+
+    for (const protocol::DeviceConfigRequest& refused : {configOf(std::nullopt, 100), configOf(22'050, std::nullopt)}) {
+        const std::size_t made = rig.made.size();
+        const int opens = earlier->opens;
+        const int closes = closed;
+        CHECK(codeOf([&] { rig.host->selectDeviceWithConfig("manual", std::nullopt, refused); }) ==
+              "device_open_failed");
+        REQUIRE(rig.made.size() == made + 1);
+        CHECK(closed > closes);  // the refused device is closed, and not kept
+        // The earlier device object, kept closed, opened again with its whole selection.
+        CHECK(earlier->opens == opens + 1);
+        const host::AudioDeviceConfig& again = earlier->configs.back();
+        CHECK(again.deviceSampleRate == 96'000);
+        CHECK(again.bufferFrames == 128);
+        CHECK(again.inputChannels > 0);
+        CHECK(again.inputDeviceId.empty());  // its own input
+        checkRunning(*rig.host, "b", 96'000, 128);
+        const protocol::EngineStatus status = rig.host->status();
+        REQUIRE(status.device->input.has_value());
+        CHECK(status.device->input->id == "b");
+        CHECK_FALSE(status.playing);  // stopped at the playhead
+        CHECK(rig.position() == frozen);
+    }
+
+    rig.host->play();
+    rig.settle();
+    rig.pump(4);
+    CHECK(rig.position() > frozen);
+}
+
+TEST_CASE("a refusal with no earlier device that runs leaves deviceError and the backoff retries the earlier selection",
+          "[engine][host][devices][device_config][backoff]") {
+    SECTION("nothing ran before") {
+        Rig rig(1);  // the launch's device refuses its first open
+        REQUIRE(rig.host->status().deviceError.has_value());
+        HeldDevice* const earlier = rig.held;
+        rig.onMade = [](HeldDevice& device, const std::string&) { device.refusedBuffers = {100}; };
+        CHECK(codeOf([&] { rig.host->selectDeviceWithConfig("b", std::nullopt, configOf(std::nullopt, 100)); }) ==
+              "device_open_failed");
+        REQUIRE(rig.host->status().deviceError.has_value());
+        CHECK(rig.host->status().deviceError->code == "device_open_failed");
+        for (const protocol::DeviceDescription& one : rig.host->devices()) {
+            CHECK(one.current == (one.id == "manual"));
+        }
+        CHECK(earlier->opens == 1);
+        rig.advance(99ms);  // the count starts over
+        CHECK(earlier->opens == 1);
+        rig.advance(1ms);
+        CHECK(earlier->opens == 2);
+        checkRunning(*rig.host, "manual", 48'000, kBlock);
+    }
+    SECTION("the earlier device no longer opens") {
+        Rig rig;
+        HeldDevice* const earlier = rig.held;
+        rig.onMade = [](HeldDevice& device, const std::string&) { device.refusedBuffers = {100}; };
+        earlier->refusals = 1;
+        const int opens = earlier->opens;
+        CHECK(codeOf([&] { rig.host->selectDeviceWithConfig("b", std::nullopt, configOf(std::nullopt, 100)); }) ==
+              "device_open_failed");
+        CHECK(earlier->opens == opens + 1);  // tried at once, refused
+        REQUIRE(rig.host->status().deviceError.has_value());
+        checkNoTransport(*rig.host);
+        for (const protocol::DeviceDescription& one : rig.host->devices()) {
+            CHECK(one.current == (one.id == "manual"));
+        }
+        rig.advance(100ms);
+        CHECK(earlier->opens == opens + 2);
+        checkRunning(*rig.host, "manual", 48'000, kBlock);
+    }
+}
+
+TEST_CASE("a selection with a rate or a size while the session has no graph changes nothing",
+          "[engine][host][devices][device_config]") {
+    Fixture fixture;
+    const fs::path media = fixture.bundle() / "media";
+    const fs::path kept = fixture.dir.path() / "media-kept";
+    fs::copy(media, kept, fs::copy_options::recursive);
+    fs::remove_all(media);
+    auto launch = std::make_unique<HeldDevice>();
+    HeldDevice* const earlier = launch.get();
+    std::vector<HeldDevice*> made;
+    EngineHostOptions options = manualOptions(std::move(launch));
+    options.listDevices = rigDevices;
+    options.deviceFactory = [&made](const std::string&) -> std::unique_ptr<host::AudioDevice> {
+        auto one = std::make_unique<HeldDevice>();
+        made.push_back(one.get());
+        return one;
+    };
+    EngineHost host(fixture.session, std::move(options));
+    REQUIRE(host.status().deviceError.has_value());
+    CHECK(host.status().deviceError->code == "media_missing");
+
+    CHECK(codeOf([&] { host.selectDeviceWithConfig("b", std::nullopt, configOf(44'100, 128)); }) == "media_missing");
+    for (const protocol::DeviceDescription& one : host.devices()) {
+        CHECK(one.current == (one.id == "manual"));  // the earlier selection stays
+    }
+
+    // The media back and a new head: the graph builds and the earlier selection opens.
+    fs::copy(kept, media, fs::copy_options::recursive);
+    fixture.exec(live_rig::addTrack("trk_z"));
+    host.tick();
+    REQUIRE(host.status().device.has_value());
+    CHECK(host.status().device->id == "manual");
+    REQUIRE(earlier->configs.size() == 1);
+    CHECK(earlier->configs.back().deviceSampleRate == 0);
+    CHECK(earlier->configs.back().bufferFrames == kBlock);
+    for (const HeldDevice* one : made) {
+        CHECK(one->opens == 0);
+    }
+}
+
+TEST_CASE("a refusal with no device object before goes back to the earlier selection and retries nothing",
+          "[engine][host][devices][device_config][backoff]") {
+    Fixture fixture;
+    Clock::time_point now{};
+    int made = 0;
+    int opens = 0;  // the made devices' opens, counted past their destruction
+    EngineHostOptions options = manualOptions(nullptr);  // no device at launch
+    options.backoff = kBackoff;
+    options.clock = [&now] { return now; };
+    options.listDevices = rigDevices;
+    options.deviceFactory = [&made, &opens](const std::string&) -> std::unique_ptr<host::AudioDevice> {
+        auto one = std::make_unique<HeldDevice>();
+        one->refusedBuffers = {100};
+        one->openLog = &opens;
+        ++made;
+        return one;
+    };
+    EngineHost host(fixture.session, std::move(options));
+    REQUIRE(host.status().deviceError.has_value());
+    CHECK(host.status().deviceError->code == "no_device");
+
+    CHECK(codeOf([&] { host.selectDeviceWithConfig("b", std::nullopt, configOf(std::nullopt, 100)); }) ==
+          "device_open_failed");
+    CHECK(made == 1);
+    CHECK(opens == 1);
+    REQUIRE(host.status().deviceError.has_value());
+    CHECK(host.status().deviceError->code == "device_open_failed");
+    for (const protocol::DeviceDescription& one : host.devices()) {
+        CHECK(one.current == (one.id == "manual"));  // the earlier selection, not the refused one
+    }
+    checkNoTransport(host);
+    for (int i = 0; i < 5; ++i) {
+        now += 1'000ms;
+        REQUIRE_NOTHROW(host.tick());
+    }
+    CHECK(opens == 1);  // the refused selection is not retried
+    CHECK(host.status().deviceError.has_value());
+    CHECK(codeOf([&] { host.openControlPanel(); }) == "not_supported");
+
+    // A later selection opens as usual.
+    const protocol::DeviceInfo selected = host.selectDevice("b");
+    CHECK(selected.id == "b");
+}
+
+TEST_CASE("a device that opens with another value than asked has succeeded and says what it opened with",
+          "[engine][host][devices][device_config]") {
+    Rig rig;
+    rig.onMade = [](HeldDevice& device, const std::string&) { device.roundedBuffer = 480; };
+    const protocol::DeviceInfo selected = rig.host->selectDeviceWithConfig("b", std::nullopt, configOf(48'000, 512));
+    CHECK(selected.bufferFrames == 480);
+    checkRunning(*rig.host, "b", 48'000, 480);
+}
+
+TEST_CASE("the selected rate and size are kept across a lost device's reopen and session.open",
+          "[engine][host][devices][device_config][rebind]") {
+    Rig rig;
+    rig.host->selectDeviceWithConfig("b", std::nullopt, configOf(44'100, 128));
+    rig.useMade();
+    rig.device->reportLost();
+    rig.host->tick();
+    REQUIRE(rig.host->status().deviceError.has_value());
+    rig.advance(100ms);
+    REQUIRE(rig.held->configs.size() == 2);
+    CHECK(rig.held->configs.back().deviceSampleRate == 44'100);
+    CHECK(rig.held->configs.back().bufferFrames == 128);
+    checkRunning(*rig.host, "b", 44'100, 128);
+
+    Fixture other;
+    rig.host->rebind(other.session);
+    REQUIRE(rig.held->configs.size() == 3);
+    CHECK(rig.held->configs.back().deviceSampleRate == 44'100);
+    CHECK(rig.held->configs.back().bufferFrames == 128);
+    checkRunning(*rig.host, "b", 44'100, 128);
+}
+
+TEST_CASE("engine.devices carries whether each entry's type selects input and output separately",
+          "[engine][host][devices][device_config]") {
+    Fixture fixture;
+    EngineHostOptions options = manualOptions(std::make_unique<ManualAudioDevice>());
+    options.listDevices = [] {
+        std::vector<protocol::DeviceDescription> listed = rigDevices();
+        listed[1].separateInputOutput = true;
+        listed[3].separateInputOutput = true;
+        return listed;
+    };
+    EngineHost host(fixture.session, std::move(options));
+    const std::vector<protocol::DeviceDescription> listed = host.devices();
+    REQUIRE(listed.size() == 4);
+    const std::vector<bool> separate{false, true, false, true};
+    for (std::size_t i = 0; i < listed.size(); ++i) {
+        INFO(listed[i].id);
+        CHECK(listed[i].separateInputOutput == separate[i]);
+    }
+}
+
+namespace {
+
+// A paced fake device with a control panel: the panel runs `panel` on the host's
+// thread, from its tick.
+struct PanelRig {
+    Fixture fixture;
+    host::FakeAudioDevice* device = nullptr;
+    int panels = 0;
+    std::function<bool(host::FakeAudioDevice&)> panel;
+    std::unique_ptr<EngineHost> host;
+
+    // shows: whether the build shows a driver's panel (features.deviceControlPanel).
+    explicit PanelRig(bool shows = true) {
+        host::FakeAudioDevice::Options fake = detailedFake();
+        fake.details->bufferSizes = {128, 256, 512};
+        fake.driverBufferFrames = kBlock;
+        fake.controlPanel = [this](host::FakeAudioDevice& shown) {
+            ++panels;
+            return panel ? panel(shown) : false;
+        };
+        auto first = std::make_unique<host::FakeAudioDevice>(fake);
+        device = first.get();
+        EngineHostOptions options = manualOptions(std::move(first));
+        options.deviceId = "test/out";
+        options.listDevices = detailedList;
+        options.controlPanels = shows;
+        options.deviceFactory = [this, fake](const std::string&) -> std::unique_ptr<host::AudioDevice> {
+            auto one = std::make_unique<host::FakeAudioDevice>(fake);
+            device = one.get();
+            return one;
+        };
+        host = std::make_unique<EngineHost>(fixture.session, std::move(options));
+    }
+};
+
+}  // namespace
+
+TEST_CASE("engine.open_control_panel is not_supported without a panel and no_device without a device",
+          "[engine][host][devices][device_config][panel]") {
+    SECTION("a device without a panel") {
+        Rig rig;
+        CHECK(codeOf([&] { rig.host->openControlPanel(); }) == "not_supported");  // it says nothing of a panel
+        DetailRig detailed(false);
+        CHECK(codeOf([&] { detailed.host->openControlPanel(); }) == "not_supported");
+    }
+    SECTION("no running device") {
+        Fixture fixture;
+        EngineHostOptions options;
+        options.controlPanels = true;
+        EngineHost host(fixture.session, std::move(options));
+        CHECK(codeOf([&] { host.openControlPanel(); }) == "no_device");
+    }
+    SECTION("a build that shows no panel") {
+        Fixture fixture;
+        EngineHost host(fixture.session, EngineHostOptions{});
+        CHECK_FALSE(host.controlPanels());
+        CHECK(codeOf([&] { host.openControlPanel(); }) == "not_supported");
+    }
+    SECTION("a build that shows no panel, with a running device that has one") {
+        PanelRig rig(false);
+        CHECK_FALSE(rig.host->controlPanels());
+        REQUIRE(rig.host->status().device.has_value());
+        CHECK(codeOf([&] { rig.host->openControlPanel(); }) == "not_supported");
+        rig.host->tick();
+        CHECK(rig.panels == 0);
+    }
+}
+
+TEST_CASE("engine.open_control_panel without a running device answers the deviceError code when one is set",
+          "[engine][host][devices][device_config][panel]") {
+    Fixture fixture;
+    EngineHostOptions options;
+    options.controlPanels = true;
+    options.deviceError = protocol::DeviceProblem{"no_audio_backend", "this build has no audio backend"};
+    EngineHost host(fixture.session, std::move(options));
+    REQUIRE(host.status().deviceError.has_value());
+    CHECK(host.status().deviceError->code == "no_audio_backend");
+    CHECK(codeOf([&] { host.openControlPanel(); }) == "no_audio_backend");
+}
+
+TEST_CASE("a size changed in the control panel reopens the device at it and is reported once",
+          "[engine][host][devices][device_config][panel]") {
+    PanelRig rig;
+    CHECK(rig.host->controlPanels());
+    rig.panel = [](host::FakeAudioDevice& shown) {
+        shown.setDriverBufferFrames(512);
+        return true;  // the driver asks for a restart
+    };
+    CHECK_FALSE(rig.host->takeDevicesChanged());
+    rig.host->openControlPanel();
+    CHECK(rig.panels == 0);  // shown from the next tick, not inside the request
+    rig.host->tick();
+    CHECK(rig.panels == 1);
+    checkRunning(*rig.host, "test/out", 48'000, 512);
+    CHECK(rig.host->takeDevicesChanged());
+    CHECK_FALSE(rig.host->takeDevicesChanged());
+    rig.host->tick();
+    CHECK(rig.panels == 1);
+
+    // Remembered as the selected size: a reopen keeps it.
+    rig.device->simulateUnplug();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (rig.host->status().device && std::chrono::steady_clock::now() < deadline) {
+        rig.host->tick();
+        std::this_thread::yield();
+    }
+    REQUIRE_FALSE(rig.host->status().device.has_value());
+    rig.device->setDriverBufferFrames(128);  // the driver's own size changed meanwhile
+    while (!rig.host->status().device && std::chrono::steady_clock::now() < deadline) {
+        rig.host->tick();
+        std::this_thread::yield();
+    }
+    checkRunning(*rig.host, "test/out", 48'000, 512);
+
+    // A device that restarts itself (ASIO's reset request) is reopened at its size too.
+    rig.device->setDriverBufferFrames(128);
+    rig.device->simulateReconfigure();
+    rig.host->tick();
+    checkRunning(*rig.host, "test/out", 48'000, 128);
+    CHECK(rig.host->takeDevicesChanged());
+    CHECK_FALSE(rig.host->takeDevicesChanged());
+
+    // A panel that asks for nothing changes nothing.
+    rig.panel = {};
+    rig.host->openControlPanel();
+    rig.host->tick();
+    CHECK(rig.panels == 2);
+    checkRunning(*rig.host, "test/out", 48'000, 128);
+    CHECK_FALSE(rig.host->takeDevicesChanged());
+}
+
+namespace {
+
+// Ticks the host until its device is gone (want false) or runs again (want true).
+void untilDevice(EngineHost& host, bool want) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (host.status().device.has_value() != want && std::chrono::steady_clock::now() < deadline) {
+        host.tick();
+        std::this_thread::yield();
+    }
+    REQUIRE(host.status().device.has_value() == want);
+}
+
+}  // namespace
+
+TEST_CASE("after the control panel the device reopens at the driver's rate, an explicit one included",
+          "[engine][host][devices][device_config][panel]") {
+    SECTION("a rate the selection chose") {
+        PanelRig rig;
+        rig.host->selectDeviceWithConfig("test/out", std::nullopt, configOf(96'000, std::nullopt));
+        checkRunning(*rig.host, "test/out", 96'000, kBlock);
+        rig.panel = [](host::FakeAudioDevice& shown) {
+            shown.setDriverSampleRate(44'100);
+            return true;
+        };
+        rig.host->openControlPanel();
+        rig.host->tick();
+        checkRunning(*rig.host, "test/out", 44'100, kBlock);
+        CHECK(rig.host->takeDevicesChanged());
+
+        // Remembered as the selected rate: a reopen keeps it.
+        rig.device->simulateUnplug();
+        untilDevice(*rig.host, false);
+        rig.device->setDriverSampleRate(48'000);  // the driver's own rate changed meanwhile
+        untilDevice(*rig.host, true);
+        checkRunning(*rig.host, "test/out", 44'100, kBlock);
+    }
+    SECTION("the session rate") {
+        PanelRig rig;
+        checkRunning(*rig.host, "test/out", 48'000, kBlock);
+        rig.panel = [](host::FakeAudioDevice& shown) {
+            shown.setDriverSampleRate(96'000);
+            return true;
+        };
+        rig.host->openControlPanel();
+        rig.host->tick();
+        checkRunning(*rig.host, "test/out", 96'000, kBlock);
+    }
+    SECTION("a driver that restarts itself") {
+        PanelRig rig;
+        rig.host->selectDeviceWithConfig("test/out", std::nullopt, configOf(96'000, std::nullopt));
+        rig.device->setDriverSampleRate(44'100);
+        rig.device->simulateReconfigure();
+        rig.host->tick();
+        checkRunning(*rig.host, "test/out", 44'100, kBlock);
+    }
+}
+
+TEST_CASE("the audio callback runs on while the control panel holds the control thread",
+          "[engine][host][devices][device_config][panel]") {
+    PanelRig rig;
+    bool advanced = false;
+    rig.panel = [&advanced](host::FakeAudioDevice& shown) {
+        // A modal panel: this thread waits here; the device's own thread does not.
+        const std::int64_t from = shown.callbacks();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (shown.callbacks() < from + 8 && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::yield();
+        }
+        advanced = shown.callbacks() >= from + 8;
+        return false;
+    };
+    rig.host->openControlPanel();
+    rig.host->tick();
+    CHECK(rig.panels == 1);
+    CHECK(advanced);
+    CHECK(rig.host->status().device.has_value());
+}
+
 // ---- session.open's rebind and the media retry (Protocol v0 item 22) -----------------
 
 namespace {
@@ -2009,4 +2532,125 @@ TEST_CASE("the host's arm state: not_found and too_many_armed change nothing, of
     CHECK(codeOfArm(many) == "none");
     CHECK(rig.host->armState().size() == 64);
     CHECK(rig.host->arm({many[0]}, protocol::ArmMode::off, false, "mixer").size() == 63);
+}
+
+// m5c-engine-audition-ticked: a plan preview reaches the live graph through the
+// port and leaves nothing in the bundle; a reopened bundle hears main.
+TEST_CASE("audition.preview reaches the live graph and leaves the bundle as it was", "[engine][host][preview]") {
+    namespace fs = std::filesystem;
+    const fs::path copy = [] {
+        protocol::testing::TempDir scratch;
+        return scratch.bundle().parent_path() / "Reopened.siann";
+    }();
+    std::string journal;
+    std::string checkpoint;
+    std::size_t revisions = 0;
+    {
+        Rig rig;
+        session::Session& session = rig.fixture.session;
+        const fs::path bundle = rig.fixture.bundle();
+        const std::string hash =
+            *session
+                 .submitPlan({live_rig::cmd(live_rig::addTrack("trk_c")),
+                              live_rig::cmd(live_rig::place("clp_c", "trk_c", "med_st", 0, 0, 40'000))},
+                             {}, session.history().head().envelope.id)
+                 .hashText;
+        journal = io::readFile(bundle / "journal.ndjson");
+        checkpoint = io::readFile(bundle / "session.json");
+        revisions = session.history().revisions().size();
+        protocol::AuditionPort* const port = rig.host->auditionPort();
+        REQUIRE(port != nullptr);
+
+        port->preview(hash, std::nullopt);
+        REQUIRE(port->previewed().has_value());
+        CHECK(port->previewed()->plan == hash);
+        CHECK(port->previewed()->steps == std::vector<std::size_t>{0, 1});
+        CHECK_FALSE(port->heard().has_value());
+        rig.pump(4);
+        CHECK(rig.engine().streamFor("trk_c") != nullptr);
+        CHECK(session.history().revisions().size() == revisions);
+        CHECK(session.history().branches().empty());
+        CHECK(session.plans().find(hash)->state == command::PlanState::validated);
+
+        // Stopped while the preview is heard: nothing of it reached the bundle.
+        rig.host.reset();
+        CHECK(io::readFile(bundle / "journal.ndjson") == journal);
+        CHECK(io::readFile(bundle / "session.json") == checkpoint);
+        fs::create_directories(copy);
+        for (const fs::directory_entry& entry : fs::recursive_directory_iterator(bundle)) {
+            const fs::path relative = fs::relative(entry.path(), bundle);
+            if (relative == "lock") {
+                continue;
+            }
+            if (entry.is_directory()) {
+                fs::create_directories(copy / relative);
+            } else {
+                fs::copy_file(entry.path(), copy / relative);
+            }
+        }
+    }
+    {
+        session::Session reopened = session::Session::open(copy);
+        CHECK(reopened.history().revisions().size() == revisions);
+        CHECK(reopened.history().branches().empty());
+        CHECK(reopened.plans().size() == 0);
+        CHECK(reopened.history().head().document.track("trk_c") == nullptr);
+        EngineHost host(reopened, manualOptions(std::make_unique<ManualAudioDevice>()));
+        REQUIRE(host.auditionPort() != nullptr);
+        CHECK_FALSE(host.auditionPort()->heard().has_value());
+        CHECK_FALSE(host.auditionPort()->previewed().has_value());
+        CHECK(host.playback().streamFor("trk_c") == nullptr);
+    }
+    CHECK(io::readFile(copy / "journal.ndjson") == journal);
+    fs::remove_all(copy.parent_path());
+}
+
+TEST_CASE("rebind ends a plan preview", "[engine][host][preview][rebind]") {
+    Rig rig;
+    session::Session& session = rig.fixture.session;
+    const std::string hash =
+        *session
+             .submitPlan({live_rig::cmd(R"({"op":"track.set_gain","trackId":"trk_a","gainMilliDb":-6000})")}, {},
+                         session.history().head().envelope.id)
+             .hashText;
+    protocol::AuditionPort* const port = rig.host->auditionPort();
+    port->preview(hash, std::vector<std::size_t>{0});
+    REQUIRE(port->previewed().has_value());
+    Fixture other;
+    rig.host->rebind(other.session);
+    CHECK_FALSE(port->previewed().has_value());
+    CHECK_FALSE(port->heard().has_value());
+}
+
+// m5c-engine-audition-ticked, fix round 1: while a preview is heard, a gesture
+// on a parameter the plan writes starts from the preview's value, not main's;
+// a track the preview adds is still not_found (the gesture commits on main).
+TEST_CASE("a gesture begun while a preview is heard starts from the preview's value",
+          "[engine][host][preview][gesture]") {
+    Rig rig;
+    session::Session& session = rig.fixture.session;
+    const std::string hash =
+        *session
+             .submitPlan({live_rig::cmd(R"({"op":"track.set_gain","trackId":"trk_a","gainMilliDb":-6000})"),
+                          live_rig::cmd(live_rig::addTrack("trk_c"))},
+                         {}, session.history().head().envelope.id)
+             .hashText;
+    protocol::AuditionPort* const audition = rig.host->auditionPort();
+    REQUIRE(audition != nullptr);
+    audition->preview(hash, std::nullopt);
+    REQUIRE(audition->previewed().has_value());
+    rig.pump(4);
+    protocol::GesturePort& port = *rig.host;
+    const protocol::GestureTarget gain = protocol::GestureTarget::track("trk_a", "gain");
+    CHECK(port.begin(gain) == -6'000.0);
+    port.cancel(gain);
+    try {
+        port.begin(protocol::GestureTarget::track("trk_c", "gain"));
+        FAIL("a track only the preview holds is not a gesture target");
+    } catch (const protocol::GesturePortError& error) {
+        CHECK(error.code() == "not_found");
+    }
+    audition->hearMain();
+    CHECK(port.begin(gain) == 0.0);
+    port.cancel(gain);
 }

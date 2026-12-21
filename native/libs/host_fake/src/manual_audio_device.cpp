@@ -8,10 +8,23 @@
 namespace siann::host {
 
 AudioDeviceStatus ManualAudioDevice::open(const AudioDeviceConfig& config) {
+    open_ = false;
     if (config.bufferFrames <= 0 || config.outputChannels <= 0 || config.inputChannels < 0) {
         throw std::invalid_argument("invalid manual device configuration");
     }
+    if (options_.enforceDetails && options_.details) {
+        const auto& rates = options_.details->sampleRates;
+        const auto& sizes = options_.details->bufferSizes;
+        if ((config.deviceSampleRate > 0 &&
+             std::find(rates.begin(), rates.end(), config.deviceSampleRate) == rates.end()) ||
+            std::find(sizes.begin(), sizes.end(), config.bufferFrames) == sizes.end()) {
+            throw DeviceError("device_open_failed", "the manual device cannot run so");
+        }
+    }
     config_ = config;
+    if (config.deviceSampleRate > 0) {
+        config_.sampleRate = config.deviceSampleRate;
+    }
     if (options_.fixedSampleRate > 0) {
         config_.sampleRate = options_.fixedSampleRate;
     }
@@ -29,16 +42,19 @@ AudioDeviceStatus ManualAudioDevice::open(const AudioDeviceConfig& config) {
     for (auto& c : output_) {
         outputPointers_.push_back(c.data());
     }
-    const auto loopLength = static_cast<std::size_t>(std::max(options_.inputLatencyFrames, 0)) +
-                            static_cast<std::size_t>(std::max(options_.outputLatencyFrames, 0));
+    const int inputLatency = options_.latencyFollowsBuffer ? config.bufferFrames : options_.inputLatencyFrames;
+    const int outputLatency = options_.latencyFollowsBuffer ? config.bufferFrames : options_.outputLatencyFrames;
+    const auto loopLength = static_cast<std::size_t>(std::max(inputLatency, 0)) +
+                            static_cast<std::size_t>(std::max(outputLatency, 0));
     if (options_.loopback && loopLength < frames) {
         // Input for a block may only depend on output of earlier blocks.
         throw std::invalid_argument("loopback latency must be at least one buffer");
     }
     loop_.assign(options_.loopback ? output_.size() : 0, std::vector<float>(loopLength, 0.0f));
     loopPosition_ = 0;
-    return AudioDeviceStatus{config_.sampleRate,         config.bufferFrames,   options_.inputLatencyFrames,
-                             options_.outputLatencyFrames, config_.inputChannels, config.outputChannels};
+    open_ = true;
+    return AudioDeviceStatus{config_.sampleRate, config.bufferFrames,   inputLatency,
+                             outputLatency,      config_.inputChannels, config.outputChannels};
 }
 
 void ManualAudioDevice::pump(int blocks, std::vector<float>* capture, int channel) {

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "siann/graph/nodes.hpp"
+#include "siann/hash/jcs.hpp"
 #include "siann/playback/audition.hpp"
 #include "siann/rt/realtime_thread.hpp"
 #include "support/live_rig.hpp"
@@ -529,4 +530,273 @@ TEST_CASE("A master gesture ended while a proposal is heard commits one master.s
     const auto ref = offline(branchDoc(f, b), f.bundle(), framesOf(p));
     CHECK(matches(p, ref, from, p.blockCount()));
     CHECK(p.engine.underruns() == 0);
+}
+
+// m5c-engine-audition-ticked (spec, "Proposal audition (A/B)", decisions of
+// 2026-12-21): a validated plan's ticked steps are heard as a transient
+// preview, the ticked steps applied on main's head, without a branch, a
+// revision or a change to the plan.
+namespace {
+
+const std::string kGainA = R"({"op":"track.set_gain","trackId":"trk_a","gainMilliDb":-6000})";
+const std::string kGainB = R"({"op":"track.set_gain","trackId":"trk_b","gainMilliDb":-3000})";
+
+// Adds trk_c with a stereo clip (steps 0 and 1) and turns trk_a down (step 2).
+std::string submitThreeSteps(Fixture& f) {
+    return *f.session
+                .submitPlan({cmd(addTrack("trk_c")), cmd(place("clp_c", "trk_c", "med_st", 2'000, 3'000, 40'000)),
+                             cmd(kGainA)},
+                            {}, f.session.history().head().envelope.id)
+                .hashText;
+}
+
+std::optional<std::vector<std::size_t>> noSteps() {
+    return std::nullopt;
+}
+
+}  // namespace
+
+TEST_CASE("What a plan preview plays equals what applying those steps on main plays, sample for sample",
+          "[playback][audition][preview]") {
+    struct Case {
+        const char* name;
+        std::optional<std::vector<std::size_t>> ticked;
+    };
+    for (const Case& c : {Case{"a subset", std::vector<std::size_t>{0, 2}}, Case{"a subset with a clip", std::vector<std::size_t>{0, 1}},
+                          Case{"the whole plan", noSteps()}}) {
+        INFO(c.name);
+        // The preview: the plan waits, an unrelated main commit lands after its base.
+        Fixture f;
+        Live p(f.session);
+        Auditioner a(p.engine, f.session);
+        p.pump(20);
+        const std::string hash = submitThreeSteps(f);
+        f.exec(kGainB);
+        a.onMainCommitted();
+        p.pump(10);
+        const auto allocations = rt::allocationViolations();
+        a.preview(hash, c.ticked);
+        p.pump(30);
+        CHECK(rt::allocationViolations() == allocations);
+        REQUIRE(a.previewed().has_value());
+        CHECK(a.previewed()->plan == hash);
+        CHECK_FALSE(a.heard().has_value());
+
+        // The same script on a second session where those steps are applied on main.
+        Fixture g;
+        Live q(g.session);
+        Auditioner b(q.engine, g.session);
+        q.pump(20);
+        const std::string other = submitThreeSteps(g);
+        g.exec(kGainB);
+        b.onMainCommitted();
+        q.pump(10);
+        if (c.ticked) {
+            const std::string sub =
+                *g.session.approvePlanPartial(other, *c.ticked, "user", "t").hashText;
+            g.session.applyPlan(sub, "user", "t");
+        } else {
+            g.session.approvePlan(other, "user", "t");
+            g.session.applyPlan(other, "user", "t");
+        }
+        b.onMainCommitted();
+        q.pump(30);
+
+        CHECK(p.out == q.out);
+        CHECK(p.lastDuckBlock() == q.lastDuckBlock());
+        const auto ref = offline(g.doc(), g.bundle(), framesOf(q));
+        CHECK(matches(p, ref, p.lastDuckBlock() + 2, p.blockCount()));
+        CHECK(p.engine.underruns() == 0);
+    }
+}
+
+TEST_CASE("A plan preview and hearing main again leave the history, the journal and the plan as they were",
+          "[playback][audition][preview]") {
+    Fixture f;
+    Live p(f.session);
+    Auditioner a(p.engine, f.session);
+    p.pump(10);
+    const std::string hash = submitThreeSteps(f);
+    const command::History& history = f.session.history();
+    const std::size_t revisions = history.revisions().size();
+    const std::string head = history.head().envelope.id;
+    const auto documentHash = history.head().envelope.documentHash;
+    const std::string journal = io::readFile(f.bundle() / "journal.ndjson");
+    const std::string plan = jcs::canonicalize(f.session.plans().find(hash)->toJson());
+    const std::uint64_t generation = f.session.plans().generation();
+
+    a.preview(hash, std::vector<std::size_t>{0, 1});
+    p.pump(30);
+    CHECK(p.engine.slots().count(playback::trackSlotKey("trk_c")) == 1);  // the preview is heard
+    CHECK(f.doc().track("trk_c") == nullptr);                             // main is untouched
+    a.hear(Auditioner::Side::main);
+    p.pump(30);
+    CHECK_FALSE(a.previewed().has_value());
+    CHECK(p.engine.slots().count(playback::trackSlotKey("trk_c")) == 0);
+
+    CHECK(history.revisions().size() == revisions);
+    CHECK(history.head().envelope.id == head);
+    CHECK(history.head().envelope.documentHash == documentHash);
+    CHECK(history.branches().empty());
+    CHECK(io::readFile(f.bundle() / "journal.ndjson") == journal);
+    CHECK(jcs::canonicalize(f.session.plans().find(hash)->toJson()) == plan);
+    CHECK(f.session.plans().generation() == generation);
+    CHECK(f.session.plans().size() == 1);
+    const auto ref = offline(f.doc(), f.bundle(), framesOf(p));
+    CHECK(matches(p, ref, p.lastDuckBlock() + 2, p.blockCount()));
+    // No revision id was consumed: the next commit takes the id it would have.
+    f.exec(kGainB);
+    CHECK(history.head().envelope.id == "r" + std::to_string(revisions + 1));
+}
+
+TEST_CASE("A main commit while previewing keeps the preview on an unrelated entity and ends it on a written one",
+          "[playback][audition][preview]") {
+    Fixture f;
+    Live p(f.session);
+    Auditioner a(p.engine, f.session);
+    p.pump(10);
+    const std::string hash = submitThreeSteps(f);
+    a.preview(hash, std::vector<std::size_t>{0, 2});
+    p.pump(30);
+
+    // trk_b is outside the plan: the preview stays and the sound follows the new head.
+    f.exec(kGainB);
+    a.onMainCommitted();
+    REQUIRE(a.previewed().has_value());
+    CHECK(a.previewed()->steps == std::vector<std::size_t>{0, 2});
+    int from = p.blockCount() + 1;
+    p.pump(10);
+    const auto previewRef = offline(f.session.previewPlan(hash, {0, 2}), f.bundle(), framesOf(p));
+    CHECK(f.session.previewPlan(hash, {0, 2}).track("trk_b")->gain.milliDb == -3'000);
+    CHECK(matches(p, previewRef, from, p.blockCount()));
+
+    // trk_a is in the write set: the plan is stale, the preview ends and main is heard.
+    f.exec(R"({"op":"track.set_gain","trackId":"trk_a","gainMilliDb":-1000})");
+    a.onMainCommitted();
+    CHECK_FALSE(a.previewed().has_value());
+    CHECK_FALSE(a.heard().has_value());
+    p.pump(30);
+    const auto mainRef = offline(f.doc(), f.bundle(), framesOf(p));
+    CHECK(matches(p, mainRef, p.lastDuckBlock() + 2, p.blockCount()));
+    CHECK(p.engine.slots().count(playback::trackSlotKey("trk_c")) == 0);
+}
+
+TEST_CASE("A plan preview over the budget is refused and changes nothing", "[playback][audition][preview][budget]") {
+    Fixture f;
+    PlaybackOptions options = testOptions();
+    options.auditionBudget.maxBytes = 1'000;
+    Live p(f.session, options);
+    Auditioner a(p.engine, f.session);
+    p.pump(20);
+    const std::string hash = submitThreeSteps(f);
+    const std::uint64_t epoch = p.engine.driver().liveEpoch();
+    const std::size_t compiles = p.engine.compileCount();
+    const std::size_t streams = p.engine.streamCount();
+
+    CHECK(auditionCode([&] { a.preview(hash, std::vector<std::size_t>{0, 1}); }) == "audition_budget_exceeded");
+    p.pump(10);
+    CHECK_FALSE(a.previewed().has_value());
+    CHECK_FALSE(a.heard().has_value());
+    CHECK(p.engine.driver().liveEpoch() == epoch);
+    CHECK(p.engine.compileCount() == compiles);
+    CHECK(p.engine.streamCount() == streams);
+    // Step 2 alone adds no stream: it is under the budget.
+    a.preview(hash, std::vector<std::size_t>{2});
+    CHECK(a.previewed().has_value());
+}
+
+TEST_CASE("A gesture ended while a preview is heard commits onto main and the preview follows it",
+          "[playback][audition][preview]") {
+    Fixture f;
+    Live p(f.session);
+    Auditioner a(p.engine, f.session);
+    p.pump(10);
+    const std::string hash = submitThreeSteps(f);
+    a.preview(hash, std::vector<std::size_t>{0, 2});
+    p.pump(30);
+    const std::size_t revisions = f.session.history().revisions().size();
+
+    constexpr auto kGain = graph::TrackFaderNode::kGainMilliDb;
+    p.engine.beginGesture("trk_b", kGain);
+    p.engine.updateGesture("trk_b", kGain, -9'000, 0);
+    p.pump(2);
+    const command::Revision* revision = p.engine.endGesture("trk_b", kGain, "user", "t");
+    REQUIRE(revision != nullptr);
+    CHECK_FALSE(revision->branch.has_value());
+    CHECK(f.session.history().head().envelope.id == revision->envelope.id);
+    CHECK(f.session.history().revisions().size() == revisions + 1);
+    CHECK(f.doc().track("trk_b")->gain.milliDb == -9'000);
+    a.onMainCommitted();
+    REQUIRE(a.previewed().has_value());
+    const int from = p.blockCount() + 1;
+    p.pump(10);
+    const auto ref = offline(f.session.previewPlan(hash, {0, 2}), f.bundle(), framesOf(p));
+    CHECK(matches(p, ref, from, p.blockCount()));
+}
+
+TEST_CASE("A plan preview ends when the plan leaves validated, and hearing a branch replaces it",
+          "[playback][audition][preview]") {
+    Fixture f;
+    Live p(f.session);
+    Auditioner a(p.engine, f.session);
+    const std::string hash = submitThreeSteps(f);
+    a.preview(hash, noSteps());
+    REQUIRE(a.previewed().has_value());
+    CHECK(a.previewed()->steps == std::vector<std::size_t>{0, 1, 2});
+    a.onPlansChanged();  // nothing moved: the preview stays
+    CHECK(a.previewed().has_value());
+
+    f.session.approvePlan(hash, "user", "t");
+    a.onPlansChanged();
+    CHECK_FALSE(a.previewed().has_value());
+    CHECK_FALSE(a.heard().has_value());
+
+    const std::string again = *f.session
+                                   .submitPlan({cmd(kGainB)}, {}, f.session.history().head().envelope.id)
+                                   .hashText;
+    a.preview(again, std::vector<std::size_t>{0});
+    const command::BranchId b = proposeTrackC(f);
+    a.audition(b);
+    CHECK_FALSE(a.previewed().has_value());
+    CHECK(a.heard() == std::optional<command::BranchId>{b});
+    a.preview(again, noSteps());  // a preview replaces the branch heard
+    CHECK_FALSE(a.heard().has_value());
+    CHECK(a.previewed().has_value());
+}
+
+TEST_CASE("A gesture cancelled or refused while a preview is heard returns the sound to the preview's value",
+          "[playback][audition][preview]") {
+    Fixture f;
+    Live p(f.session);
+    Auditioner a(p.engine, f.session);
+    p.pump(10);
+    const std::string hash = submitThreeSteps(f);
+    a.preview(hash, std::vector<std::size_t>{0, 1, 2});
+    p.pump(30);
+    const std::size_t revisions = f.session.history().revisions().size();
+    constexpr auto kGain = graph::TrackFaderNode::kGainMilliDb;
+
+    // trk_a is written by the plan: the preview holds -6 dB, main 0 dB.
+    REQUIRE(f.session.previewPlan(hash, {0, 1, 2}).track("trk_a")->gain.milliDb == -6'000);
+    p.engine.beginGesture("trk_a", kGain);
+    p.engine.updateGesture("trk_a", kGain, -20'000, 0);
+    p.pump(4);
+    p.engine.cancelGesture("trk_a", kGain);
+    int from = p.blockCount() + 1;
+    p.pump(10);
+    const auto ref = offline(f.session.previewPlan(hash, {0, 1, 2}), f.bundle(), framesOf(p));
+    CHECK(matches(p, ref, from, p.blockCount()));
+
+    // trk_c exists in the preview only: the commit on main is refused and the
+    // sound returns to the preview's value.
+    p.engine.beginGesture("trk_c", kGain);
+    p.engine.updateGesture("trk_c", kGain, -20'000, 0);
+    p.pump(4);
+    CHECK_THROWS(p.engine.endGesture("trk_c", kGain, "user", "t"));
+    from = p.blockCount() + 1;
+    p.pump(10);
+    const auto again = offline(f.session.previewPlan(hash, {0, 1, 2}), f.bundle(), framesOf(p));
+    CHECK(matches(p, again, from, p.blockCount()));
+    CHECK(f.session.history().revisions().size() == revisions);
+    REQUIRE(a.previewed().has_value());
 }

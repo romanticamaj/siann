@@ -857,3 +857,33 @@ test('MIDI recording is documented and in the fixtures', () => {
   assert.match(read('docs/schemas/midi-take-v1.md'), /siann\.midi_take\.v1/);
   assert.match(read('docs/schemas/README.md'), /midi-take-v1\.md/);
 });
+
+// m5c-engine-device-config (Protocol v0 item 44): engine.open_control_panel is served,
+// excluded from MCP with a reason and documented; the client fixture lists the two
+// features; the engine doc names the new params and the new field.
+test('the device rate, buffer size and control panel are documented and in the fixture', () => {
+  const world = realWorld();
+  const method = 'engine.open_control_panel';
+  assert.ok(world.methods.includes(method), `${method} is in kMethods`);
+  assert.ok(world.full.includes(method), `${method} is in capabilities-full.json`);
+  assert.ok(
+    world.exclusions.some((entry) => entry.method === method && /desktop window/.test(entry.reason)),
+    `${method} is in kNotMcp`,
+  );
+  assert.ok(sectionBodies(world.docs, method).length > 0, `${method} has a section`);
+  const { features } = JSON.parse(read(FULL));
+  assert.equal(features.deviceConfig, true, 'features.deviceConfig');
+  assert.equal(features.deviceControlPanel, true, 'features.deviceControlPanel');
+  const [devices] = sectionBodies(world.docs, 'engine.devices');
+  assert.ok(devices.includes('`separateInputOutput`'), 'engine.devices documents separateInputOutput');
+  const [select] = sectionBodies(world.docs, 'engine.select_device');
+  for (const param of ['sampleRate', 'bufferFrames']) {
+    assert.ok(select.includes(`\`${param}\``), `engine.select_device documents ${param}`);
+  }
+  const tool = world.tools.find((entry) => entry.name === 'select_device');
+  assert.ok(tool, 'select_device is a tool');
+  const adapter = read(ADAPTER_CPP);
+  const row = adapter.slice(adapter.indexOf('{"select_device"'), adapter.indexOf('{"list_midi_inputs"'));
+  assert.match(row, /"sampleRate"/, 'the select_device tool takes sampleRate');
+  assert.match(row, /"bufferFrames"/, 'the select_device tool takes bufferFrames');
+});

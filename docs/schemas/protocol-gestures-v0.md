@@ -67,8 +67,9 @@ not MCP tools: an agent changes a fader through commands and plans.
 | `gesture.end` | `{target, value?}` | `{target, startValue, value, revision, writing?}` | yes |
 | `gesture.cancel` | `{target}` | `{}` | yes |
 
-- `gesture.begin` opens the gesture. `startValue` is the head document's value of
-  the parameter; `leaseMs` is how long the lease lasts without a renewal.
+- `gesture.begin` opens the gesture. `startValue` is the parameter's value in the
+  document heard: main's head, the auditioned proposal's, or the plan preview's
+  while one is heard; `leaseMs` is how long the lease lasts without a renewal.
 - `gesture.update` moves the sound (a short ramp) and records the value as the
   gesture's last accepted one. It changes no document and publishes nothing. It is
   not cached: a retry with the same `requestId` runs again, which changes nothing
@@ -83,7 +84,18 @@ not MCP tools: an agent changes a fader through commands and plans.
   revision envelope `command.execute` returns, or `null` when the gesture never
   moved (no update was accepted), in which case nothing is committed.
 - `gesture.cancel` ends the gesture without a commit; the sound returns to the
-  document's value.
+  heard document's value (the plan preview's while one is heard).
+- While a plan preview is heard (m5c-engine-audition-ticked, `audition.preview` in
+  [Protocol core v0](protocol-core-v0.md); spec, "Proposal audition (A/B)",
+  decisions of 2026-12-21) a gesture starts from the preview's value, and
+  `gesture.end` commits onto main, since a preview has no branch: one revision on
+  main's head, with its `session.changed`, and the preview follows that commit. The
+  target must exist on main: one that only the previewed steps create is
+  `not_found` at `gesture.begin`. A cancelled gesture, or one whose commit is
+  refused, returns to the preview's value, so what is heard stays what applying the
+  ticked steps gives. A write pass opened while a preview is heard starts from the
+  preview's values too and commits onto main
+  ([Protocol automation v0](protocol-automation-v0.md)).
 - While a write pass is open on the target (m6a-write-passes,
   [Protocol automation v0](protocol-automation-v0.md)) `gesture.end` commits nothing
   and returns `revision: null` with `writing: true`; the pass commits one
@@ -100,13 +112,14 @@ nothing).
 | `gesture_open` | `gesture.begin` while this connection already holds the target |
 | `no_gesture` | `update`, `hold`, `end` or `cancel` with no open gesture on the target |
 | `invalid_params` | a bad target or value |
-| `not_found` | no such track |
+| `not_found` | no such track (on main while a plan preview is heard) |
 | `invalid_gain`, `invalid_pan`, `invalid_mute` | the commit refused the end value |
 | `audition_not_found` | the heard proposal was closed on the session during the gesture |
 | `not_supported` | no gesture port |
 
-A commit that fails closes the gesture as cancelled: the sound returns to the
-document's value and `gesture.ended` says `cancelled`.
+A commit that fails closes the gesture as cancelled: the sound returns to the heard
+document's value (the plan preview's while one is heard) and `gesture.ended` says
+`cancelled`.
 
 ## Lease
 

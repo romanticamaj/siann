@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <condition_variable>
 #include <cstdint>
 #include <ctime>
@@ -167,7 +168,8 @@ std::string validUtf8(std::string_view text) {
 }
 
 // {code, message, step?, data?}; data carries the structured details of
-// plan_stale, rollback_conflict, branch_conflict and audition_budget_exceeded.
+// plan_stale, rollback_conflict, branch_conflict, audition_budget_exceeded and
+// audition_step_dependency.
 Value errorValue(const std::string& code, const std::string& message, std::optional<std::size_t> step = {},
                  std::optional<Value> data = {}) {
     Object error{{"code", Value(validUtf8(code))}, {"message", Value(validUtf8(message))}};
@@ -399,10 +401,10 @@ const std::vector<std::string_view> kMethods = {
     "session.save",    "session.open",    "command.execute", "command.list",      "engine.about",
     "engine.capabilities", "plan.submit", "plan.status",     "plan.approve",      "plan.reject",
     "plan.apply",      "plan.rollback",   "plan.propose",    "proposal.merge",    "proposal.discard",
-    "audition.hear",   "render.start",    "job.status",      "transport.play",    "transport.stop",
+    "audition.hear",   "audition.preview", "render.start",   "job.status",      "transport.play",    "transport.stop",
     "transport.locate", "engine.status", "plugin.instantiate", "plugin.open_editor", "plugin.close_editor",
     "plugin.set_parameter", "plugin.registry", "plugin.approve", "engine.devices", "engine.select_device",
-    "engine.midi_inputs", "engine.select_midi_inputs",
+    "engine.midi_inputs", "engine.select_midi_inputs", "engine.open_control_panel",
     "gesture.begin",   "gesture.update",  "gesture.hold",    "gesture.end",       "gesture.cancel",
     "plan.list",       "plan.preview",    "transport.set_cycle", "transport.set_click",
     "transport.set_punch", "transport.set_preroll", "transport.set_count_in",
@@ -624,6 +626,21 @@ std::optional<std::int32_t> optionalBars(const Value& params, std::string_view m
     return static_cast<std::int32_t>(value->asNumber());
 }
 
+// engine.select_device's sampleRate and bufferFrames (Protocol v0 item 44): absent,
+// or a positive integer that fits a 32-bit int.
+template <typename T>
+std::optional<T> optionalPositive(const Value& params, std::string_view key, std::string_view method) {
+    const Value* value = params.find(key);
+    if (value == nullptr) {
+        return std::nullopt;
+    }
+    if (value->kind() != Value::Kind::number || std::floor(value->asNumber()) != value->asNumber() ||
+        value->asNumber() < 1 || value->asNumber() > std::numeric_limits<std::int32_t>::max()) {
+        throw ProtocolError("invalid_params", std::string(method) + ": " + std::string(key) + " must be a positive integer");
+    }
+    return static_cast<T>(value->asNumber());
+}
+
 Value deviceJson(const std::optional<DeviceInfo>& device) {
     if (!device) {
         return Value(nullptr);
@@ -680,7 +697,9 @@ Value devicesJson(const std::vector<DeviceDescription>& devices) {
                                    {"inputChannelNames", listOrNull(device.inputChannelNames)},
                                    {"outputChannelNames", listOrNull(device.outputChannelNames)},
                                    {"hasControlPanel", device.hasControlPanel ? Value(*device.hasControlPanel)
-                                                                              : Value(nullptr)}}));
+                                                                              : Value(nullptr)},
+                                   // Protocol v0 item 44.
+                                   {"separateInputOutput", Value(device.separateInputOutput)}}));
     }
     return Value(Object{{"devices", Value(std::move(out))}});
 }
@@ -1611,7 +1630,7 @@ struct ProtocolServer::Impl {
                    {"revisions", Value(static_cast<double>(history.revisions().size()))},
                    {"branches", stringArray(history.branches())}};
         if (options.auditionPort != nullptr) {
-            out.emplace_back("heard", Value(options.auditionPort->heard().value_or("main")));
+            out.emplace_back("heard", Value(heardName(heardSide())));
         }
         return Value(std::move(out));
     }
@@ -1950,8 +1969,12 @@ struct ProtocolServer::Impl {
         }
     }
 
-    // Command thread: a connection closed; its gestures end at once.
+    // Command thread: a connection closed; its gestures end at once, and so
+    // does a plan preview it started (m5c-engine-audition-ticked).
     void endConnection(ConnectionId connection) {
+        if (previewOwner_ && previewOwner_->agentId.empty() && previewOwner_->connection == connection) {
+            endPreview();
+        }
         std::vector<std::string> owned;
         for (const auto& [key, lease] : leases) {
             if (lease.owner == connection) {
@@ -2183,6 +2206,8 @@ struct ProtocolServer::Impl {
             {"features", Value(Object{{"plans", Value(true)},
                                       {"proposals", Value(true)},
                                       {"audition", Value(options.auditionPort != nullptr)},
+                                      // m5c-engine-audition-ticked: audition.preview.
+                                      {"auditionPreview", Value(options.auditionPort != nullptr)},
                                       {"transport", Value(options.transportPort != nullptr)},
                                       {"render", Value(true)},
                                       {"plugins", pluginsFeatureJson()},
@@ -2231,7 +2256,12 @@ struct ProtocolServer::Impl {
                                       // Protocol v0 item 39: engine.devices' details, engine.devices_changed.
                                       {"deviceInfo", Value(options.transportPort != nullptr)},
                                       {"deviceListEvents", Value(options.transportPort != nullptr &&
-                                                                 options.transportPort->watchesDeviceList())}})},
+                                                                 options.transportPort->watchesDeviceList())},
+                                      // Protocol v0 item 44: select_device's sampleRate and
+                                      // bufferFrames, engine.open_control_panel.
+                                      {"deviceConfig", Value(options.transportPort != nullptr)},
+                                      {"deviceControlPanel", Value(options.transportPort != nullptr &&
+                                                                   options.transportPort->controlPanels())}})},
             {"limits", Value(Object{{"syncChunkEntities", Value(static_cast<double>(options.syncChunkEntities))},
                                     {"inboxCapacity", Value(static_cast<double>(options.inboxCapacity))},
                                     {"idempotencyCapacity", Value(static_cast<double>(options.idempotencyCapacity))},
@@ -2341,6 +2371,14 @@ struct ProtocolServer::Impl {
     // proposals of its plans or the ones it proposed (not_plan_actor otherwise).
     std::map<std::string, std::string, std::less<>> planActors_;
     std::map<command::BranchId, std::string, std::less<>> branchProposers_;
+    // Who started the plan preview heard (m5c-engine-audition-ticked): a UI
+    // connection, or an MCP session's agent (agentId set). Its end ends the
+    // preview; cleared once no preview is heard and when another session is served.
+    struct PreviewOwner {
+        ConnectionId connection = 0;
+        std::string agentId;
+    };
+    std::optional<PreviewOwner> previewOwner_;
 
     static bool proposeScoped(const Pending& request) {
         return request.scope.has_value() && *request.scope == McpScope::propose;
@@ -2774,6 +2812,81 @@ struct ProtocolServer::Impl {
         return success(request.requestId, Value(Object{{"heard", Value(auditionPort.heard().value_or("main"))}}));
     }
 
+    // m5c-engine-audition-ticked (Protocol v0 item 45): the ticked steps of a
+    // validated plan, heard without approving or splitting it.
+    std::string auditionPreview(const Pending& request) {
+        const std::string_view method = "audition.preview";
+        AuditionPort& auditionPort = requirePort();
+        onlyParams(request.params, {"plan", "steps"}, method);
+        const std::string& planHash = requireString(request.params, "plan", method);
+        std::optional<std::vector<std::size_t>> steps;
+        if (const Value* given = request.params.find("steps")) {
+            if (given->kind() != Value::Kind::array) {
+                throw ProtocolError("invalid_params", "audition.preview: steps must be an array of step indexes");
+            }
+            steps.emplace();
+            for (const Value& entry : given->asArray()) {
+                const bool index = entry.kind() == Value::Kind::number && entry.asNumber() >= 0 &&
+                                   entry.asNumber() <= 1e9 &&
+                                   entry.asNumber() == static_cast<double>(static_cast<std::size_t>(entry.asNumber()));
+                if (!index) {
+                    throw ProtocolError("invalid_params", "audition.preview: steps are non-negative integers");
+                }
+                steps->push_back(static_cast<std::size_t>(entry.asNumber()));
+            }
+        }
+        auditionPort.preview(planHash, std::move(steps));
+        // The connection (or MCP session) that started it; its end ends the preview.
+        previewOwner_ = PreviewOwner{request.connection, request.agentId};
+        Object out{{"heard", Value("preview")}, {"plan", Value(planHash)}};
+        Array ticked;
+        if (const auto shown = auditionPort.previewed()) {
+            for (const std::size_t index : shown->steps) {
+                ticked.push_back(Value(static_cast<double>(index)));
+            }
+        }
+        out.emplace_back("steps", Value(std::move(ticked)));
+        return success(request.requestId, Value(std::move(out)));
+    }
+
+    // Command thread: ends the plan preview heard outside a request (its
+    // connection or MCP session ended) and says so at once.
+    void endPreview() {
+        previewOwner_.reset();
+        if (options.auditionPort == nullptr || !options.auditionPort->previewed()) {
+            return;
+        }
+        options.auditionPort->hearMain();
+        events.publish("audition.changed", heardJson(heardSide()));
+    }
+
+    // Command thread, around the requests of every pump: a preview that a
+    // commit outside a request ended (the engine host's recording or import
+    // made its plan stale) is announced once; previewOwner_ outlives a
+    // preview only then, since publishLifecycle clears it after a request.
+    void publishPreviewEnded() {
+        if (!previewOwner_ || options.auditionPort == nullptr || options.auditionPort->previewed()) {
+            return;
+        }
+        previewOwner_.reset();
+        events.publish("audition.changed", heardJson(heardSide()));
+    }
+
+    // Command thread: a preview started by an MCP session that ended (DELETE
+    // or idle) ends with it.
+    void endPreviewOfGoneAgent() {
+        if (!previewOwner_ || previewOwner_->agentId.empty()) {
+            return;
+        }
+        const std::vector<detail::AgentView> snapshot = agents.snapshot();
+        const auto it = std::find_if(snapshot.begin(), snapshot.end(), [&](const detail::AgentView& agent) {
+            return agent.id == previewOwner_->agentId;
+        });
+        if (it == snapshot.end() || !it->connected) {
+            endPreview();
+        }
+    }
+
     std::string renderStart(const Pending& request) {
         const std::string_view method = "render.start";
         const std::string& name = requireString(request.params, "name", method);
@@ -2896,6 +3009,7 @@ struct ProtocolServer::Impl {
         planSubmitters_.clear();
         planActors_.clear();
         branchProposers_.clear();
+        previewOwner_.reset();
         return success(request.requestId,
                        Value(Object{{"sessionId", Value(nextId)},
                                     {"revision", Value(head.envelope.id)},
@@ -3093,6 +3207,9 @@ struct ProtocolServer::Impl {
         if (method == "audition.hear") {
             return auditionHear(request);
         }
+        if (method == "audition.preview") {
+            return auditionPreview(request);
+        }
         if (method == "render.start") {
             return renderStart(request);
         }
@@ -3162,8 +3279,20 @@ struct ProtocolServer::Impl {
             TransportPort& transportPort = requireTransport();
             const std::string& id = requireString(request.params, "id", method);
             const std::optional<std::string> inputId = optionalString(request.params, "inputId", method);
+            // Protocol v0 item 44: the device's own rate and size; neither is item 22's selection.
+            DeviceConfigRequest config;
+            config.sampleRate = optionalPositive<std::int64_t>(request.params, "sampleRate", method);
+            config.bufferFrames = optionalPositive<int>(request.params, "bufferFrames", method);
+            if (config.sampleRate || config.bufferFrames) {
+                return success(request.requestId, deviceJson(transportPort.selectDeviceWithConfig(id, inputId, config)));
+            }
             return success(request.requestId, deviceJson(inputId ? transportPort.selectDeviceWithInput(id, inputId)
                                                                  : transportPort.selectDevice(id)));
+        }
+        if (method == "engine.open_control_panel") {
+            // Protocol v0 item 44: shown from the host's next tick; the answer does not wait for it.
+            requireTransport().openControlPanel();
+            return success(request.requestId, Value(Object{{"opened", Value(true)}}));
         }
         if (method == "engine.midi_inputs") {
             return success(request.requestId, midiInputsJson(requireTransport().midiInputs()));
@@ -3273,8 +3402,36 @@ struct ProtocolServer::Impl {
         }
     }
 
-    std::optional<command::BranchId> heardSide() const {
-        return options.auditionPort != nullptr ? options.auditionPort->heard() : std::nullopt;
+    // What is heard: main, a branch, or a plan preview (m5c-engine-audition-ticked).
+    struct HeardMark {
+        std::optional<command::BranchId> branch;
+        std::optional<AuditionPreviewData> preview;
+        friend bool operator==(const HeardMark&, const HeardMark&) = default;
+    };
+
+    HeardMark heardSide() const {
+        if (options.auditionPort == nullptr) {
+            return {};
+        }
+        return HeardMark{options.auditionPort->heard(), options.auditionPort->previewed()};
+    }
+
+    static std::string heardName(const HeardMark& mark) {
+        return mark.preview ? std::string("preview") : mark.branch.value_or("main");
+    }
+
+    // audition.changed's payload: {heard}, or {heard: "preview", plan, steps}.
+    static Object heardJson(const HeardMark& mark) {
+        Object out{{"heard", Value(heardName(mark))}};
+        if (mark.preview) {
+            Array ticked;
+            for (const std::size_t index : mark.preview->steps) {
+                ticked.push_back(Value(static_cast<double>(index)));
+            }
+            out.emplace_back("plan", Value(mark.preview->plan));
+            out.emplace_back("steps", Value(std::move(ticked)));
+        }
+        return out;
     }
 
     // Command thread, after a request (Protocol v0 item 25): plan.changed for
@@ -3284,8 +3441,7 @@ struct ProtocolServer::Impl {
     // only when the store's generation moved; marks_ hold the plans before
     // the request (execute refreshed them). A session.open serves other
     // plans; only the heard side is compared then.
-    void publishLifecycle(const session::Session* servedBefore,
-                          const std::optional<command::BranchId>& heardBefore) {
+    void publishLifecycle(const session::Session* servedBefore, const HeardMark& heardBefore) {
         if (session == servedBefore && session->plans().generation() != marksGeneration_) {
             std::vector<PlanMark> after = planMarks();
             const std::vector<PlanMark>& before = marks_;
@@ -3315,9 +3471,12 @@ struct ProtocolServer::Impl {
             marks_ = std::move(after);
             marksGeneration_ = session->plans().generation();
         }
-        const std::optional<command::BranchId> heardAfter = heardSide();
+        const HeardMark heardAfter = heardSide();
         if (options.auditionPort != nullptr && heardAfter != heardBefore) {
-            events.publish("audition.changed", Object{{"heard", Value(heardAfter.value_or("main"))}});
+            events.publish("audition.changed", heardJson(heardAfter));
+        }
+        if (!heardAfter.preview) {
+            previewOwner_.reset();
         }
     }
 
@@ -3352,10 +3511,15 @@ struct ProtocolServer::Impl {
     std::string execute(const Pending& request) {
         refreshMarks();
         const session::Session* servedBefore = session;
-        const std::optional<command::BranchId> heardBefore = heardSide();
+        const HeardMark heardBefore = heardSide();
         const bool watchFlags = touchesTransportFlags(request.method);
         const std::optional<TransportFlags> flagsBefore = watchFlags ? transportFlags() : std::nullopt;
         std::string response = run(request);
+        // A plan that left validated ends its preview (m5c-engine-audition-ticked).
+        if (options.auditionPort != nullptr && session == servedBefore &&
+            session->plans().generation() != marksGeneration_) {
+            options.auditionPort->plansChanged();
+        }
         publishLifecycle(servedBefore, heardBefore);
         publishRequestChanges();
         if (touchesRecording(request.method) && session == servedBefore) {
@@ -3407,6 +3571,9 @@ struct ProtocolServer::Impl {
                            Value(Object{{"entities", stringArray(e.conflictKeys())}}));
         } catch (const command::BranchConflictError& e) {
             return failure(id, e.code(), e.what(), e.step(), Value(Object{{"entities", stringArray(e.entities())}}));
+        } catch (const command::StepDependencyError& e) {
+            return failure(id, e.code(), e.what(), e.step(),
+                           Value(Object{{"step", Value(static_cast<double>(e.step()))}, {"error", Value(e.cause())}}));
         } catch (const command::CommandError& e) {
             return failure(id, e.code(), e.what(), e.step());
         } catch (const session::SessionError& e) {
@@ -3521,6 +3688,8 @@ struct ProtocolServer::Impl {
         }
         agents.expire(options.agentIdleMs);
         expireRequestsOfGoneAgents();
+        endPreviewOfGoneAgent();
+        publishPreviewEnded();
         for (const auto& request : requests) {
             if (request.closed) {
                 endConnection(request.connection);
@@ -3583,6 +3752,8 @@ struct ProtocolServer::Impl {
         // A DELETE that arrived during the pump, and the parked calls the
         // requests (or the clock) answered.
         expireRequestsOfGoneAgents();
+        endPreviewOfGoneAgent();
+        publishPreviewEnded();
         serveWaiters();
         publishRequestChanges();
         publishAgents();

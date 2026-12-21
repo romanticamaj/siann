@@ -390,6 +390,7 @@ export const en = {
   'agent.tool.rollback_plan': 'rolled back a plan',
   'agent.tool.propose_plan': 'proposed a plan',
   'agent.tool.audition': 'switched what is heard',
+  'agent.tool.audition_plan': 'played a plan before approval',
   'agent.tool.merge_proposal': 'merged a proposal',
   'agent.tool.discard_proposal': 'discarded a proposal',
   'agent.tool.execute': 'ran commands',
