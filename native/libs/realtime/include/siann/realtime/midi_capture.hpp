@@ -191,6 +191,13 @@ public:
     // whenever the transport plays up to the window's end (CaptureBank::holdCapture).
     void bindMonitorGate(std::size_t slot, graph::MonitorGate* gate) noexcept;
     void holdCapture(std::size_t slot, bool held) noexcept;
+    // Control side, before the slot's recorder starts: where the window the slot
+    // writes into its gate starts, when that is not where its capture window does
+    // (kMonitorFollows, what a slot starts with: the capture window's start). A MIDI
+    // take's capture window always starts one MIDI record offset after R; thru waits
+    // for it only when audio monitoring would (spec, "MIDI recording", The window).
+    static constexpr std::int64_t kMonitorFollows = std::numeric_limits<std::int64_t>::max();
+    void monitorFrom(std::size_t slot, std::int64_t from) noexcept;
 
     // Audio thread: one rendered span's MIDI input (nullptr: none), stamped. Before
     // the span's events are captured each armed slot writes its gate.
@@ -207,6 +214,7 @@ private:
         std::atomic<std::uint32_t> map{0};
         std::atomic<graph::MonitorGate*> gate{nullptr};
         std::atomic<bool> captureHold{false};
+        std::atomic<std::int64_t> monitorFrom{kMonitorFollows};
     };
 
     std::vector<std::unique_ptr<Slot>> slots_;

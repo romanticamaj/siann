@@ -318,6 +318,38 @@ TEST_CASE("a MIDI slot writes its monitor gate as the capture runs", "[realtime]
     CHECK_FALSE(gate.capturing.load());
 }
 
+// Thru does not wait for a capture window that starts one MIDI record offset after
+// R (spec, "MIDI recording", The window): the gate's window starts where the slot
+// is told, the capture window where it did.
+TEST_CASE("a MIDI slot's gate window starts where it is told, not where the capture window does",
+          "[realtime][midi][record][monitor]") {
+    Rig rig;
+    graph::MonitorGate gate;
+    rig.bank().bindMonitorGate(0, &gate);
+    rig.bank().arm(0, 0, 0);
+    rig.bank().monitorFrom(0, realtime::CaptureWindow{}.from);
+    rig.recorder().start("take.midi", {}, {}, realtime::CaptureWindow{100, 600});
+    rig.driver.play();
+    rig.pump();
+    CHECK(gate.capturing.load());
+    CHECK(gate.captureFrom.load() == realtime::CaptureWindow{}.from);  // open from the first frame
+    CHECK(gate.captureUntil.load() == 600);
+    CHECK(rig.recorder().captureFrom() == 100);  // the take's start is not moved
+    rig.recorder().stop();
+
+    rig.bank().monitorFrom(0, 40);
+    rig.recorder().start("next.midi", {}, {}, realtime::CaptureWindow{100, 600});
+    rig.pump();
+    CHECK(gate.captureFrom.load() == 40);
+    rig.recorder().stop();
+
+    rig.bank().monitorFrom(0, realtime::MidiCaptureBank::kMonitorFollows);
+    rig.recorder().start("last.midi", {}, {}, realtime::CaptureWindow{100, 600});
+    rig.pump();
+    CHECK(gate.captureFrom.load() == 100);
+    rig.recorder().stop();
+}
+
 TEST_CASE("a recording MIDI slot makes the loop's wraps passes", "[realtime][midi][record][loop]") {
     Rig rig;
     rig.driver.setCaptureLoop(realtime::CaptureLoop{0, kBlock});

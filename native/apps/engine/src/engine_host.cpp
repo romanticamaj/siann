@@ -1548,9 +1548,11 @@ EngineHost::Take EngineHost::beginTrackTake(const std::string& trackId, std::siz
 
 // A MIDI take on `trackId` (m6b-midi-record), as beginTrackTake: its manifest is
 // durable, then its recorder starts; nothing is left behind when either fails.
+// `monitorFrom` is where auto thru starts while the take is captured, which is not
+// always where `window` does.
 EngineHost::Take EngineHost::beginMidiTake(const std::string& trackId, std::size_t slot,
                                            const model::TrackMidiInput& input, std::int64_t offset,
-                                           realtime::CaptureWindow window) {
+                                           realtime::CaptureWindow window, std::int64_t monitorFrom) {
     const fs::path bundle = session_->bundlePath();
     session::TakeManifest manifest;
     manifest.takeId = newTakeId();
@@ -1583,6 +1585,8 @@ EngineHost::Take EngineHost::beginMidiTake(const std::string& trackId, std::size
                 session::markTakeStart(bundle, takeId, start);
             }
         };
+        // Before the recorder starts: no callback sees the take with the last one's.
+        engine_->driver().midiCaptureBank()->monitorFrom(slot, monitorFrom);
         engine_->driver().midiCaptureBank()->recorder(slot).start(events, onStart, {}, window);
     } catch (...) {
         try {
@@ -1707,6 +1711,10 @@ void EngineHost::startRecording() {
     if (punchOut) {
         midiWindow.until = locators->right + midiOffset;
     }
+    // Thru is not gated by that start unless audio monitoring would be: with no
+    // punch-in, pre-roll or count-in it carries on from stopped (or starts at once
+    // while playing), so a held chord is not cut and no key is lost to the offset.
+    const std::int64_t thruFrom = punchIn || preroll || countIn ? midiWindow.from : realtime::CaptureWindow{}.from;
     realtime::CountIn counted;
     if (countIn) {
         counted.beats = countIn_.bars * playback::kBeatsPerBar;
@@ -1730,7 +1738,7 @@ void EngineHost::startRecording() {
             if (track == nullptr || !track->midiInput) {
                 throw recordError("invalid_state", "track " + trackId + " is armed without a MIDI input");
             }
-            takes.push_back(beginMidiTake(trackId, slot, *track->midiInput, midiOffset, midiWindow));
+            takes.push_back(beginMidiTake(trackId, slot, *track->midiInput, midiOffset, midiWindow, thruFrom));
         }
     } catch (...) {
         for (const Take& take : takes) {

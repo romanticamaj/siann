@@ -266,6 +266,12 @@ void MidiCaptureBank::holdCapture(std::size_t slot, bool held) noexcept {
     }
 }
 
+void MidiCaptureBank::monitorFrom(std::size_t slot, std::int64_t from) noexcept {
+    if (slot < slots_.size()) {
+        slots_[slot]->monitorFrom.store(from, std::memory_order_release);
+    }
+}
+
 void MidiCaptureBank::process(const graph::MidiInputBlock* input, std::int64_t stamp, int frames, bool playing,
                               bool looping) noexcept {
     for (const std::unique_ptr<Slot>& owned : slots_) {
@@ -280,7 +286,9 @@ void MidiCaptureBank::process(const graph::MidiInputBlock* input, std::int64_t s
         if (graph::MonitorGate* gate = slot.gate.load(std::memory_order_acquire)) {
             // As an audio slot writes it (CaptureBank::process): the window first.
             const bool begun = looping && recorder.startPosition() != MidiRecorder::kNoStart;
-            gate->captureFrom.store(begun ? CaptureWindow{}.from : recorder.captureFrom(), std::memory_order_relaxed);
+            const std::int64_t monitorFrom = slot.monitorFrom.load(std::memory_order_acquire);
+            const std::int64_t from = monitorFrom == kMonitorFollows ? recorder.captureFrom() : monitorFrom;
+            gate->captureFrom.store(begun ? CaptureWindow{}.from : from, std::memory_order_relaxed);
             gate->captureUntil.store(recorder.captureUntil(), std::memory_order_relaxed);
             const bool capturing = slot.captureHold.load(std::memory_order_acquire)
                                        ? !recorder.windowPassed()
