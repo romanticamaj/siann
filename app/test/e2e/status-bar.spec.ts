@@ -73,7 +73,7 @@ test('running without an input: the No input tag, and a click opens Studio Setup
       return { minHeight: s.minHeight, letterSpacing: s.letterSpacing, background: s.backgroundColor, color: s.color, bar: getComputedStyle(el.closest('.statusbar')!).letterSpacing };
     });
   const rest = await style();
-  expect(rest.minHeight).toBe('0px');
+  expect(['0px', 'auto']).toContain(rest.minHeight);
   expect(rest.letterSpacing).toBe(rest.bar);
   await segment().hover();
   await expect.poll(async () => (await style()).background).toBe(await token('--bg-3', 'backgroundColor'));

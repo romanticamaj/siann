@@ -86,8 +86,19 @@ interface BannerHandlers {
   readonly onMicrophoneSettings: () => void;
 }
 
+// The banner's class, by its tone.
+const BANNER_CLASS: Readonly<Record<'warn' | 'err', string>> = { warn: 'banner warn', err: 'banner err' };
+
+interface BannerParts {
+  readonly tone: 'warn' | 'err';
+  readonly title: string;
+  readonly text: string;
+  readonly details: { readonly code: string; readonly message?: string } | null;
+  readonly acts: readonly BannerAct[];
+}
+
 // The banner's words and buttons, by its kind.
-function bannerParts(banner: ShownBanner, h: BannerHandlers, t: T) {
+function bannerParts(banner: ShownBanner, h: BannerHandlers, t: T): BannerParts {
   const retry = (label: MessageKey): BannerAct => ({ id: 'setup-retry', label: t(label), run: h.onRetry });
   const device = (name: string | null) => name ?? t('status.theDevice');
   switch (banner.kind) {
@@ -131,7 +142,7 @@ function bannerParts(banner: ShownBanner, h: BannerHandlers, t: T) {
         ],
       };
     case 'media':
-      return { tone: 'err', title: t('status.media.title'), text: t(MEDIA_TEXT[banner.code] ?? 'setup.media.load_failed'), details: banner, acts: [] as BannerAct[] };
+      return { tone: 'err', title: t('status.media.title'), text: t(MEDIA_TEXT[banner.code] ?? 'setup.media.load_failed'), details: banner, acts: [] };
   }
 }
 
@@ -139,7 +150,7 @@ function Banner({ banner, ...handlers }: { banner: ShownBanner } & BannerHandler
   const t = useT();
   const parts = bannerParts(banner, handlers, t);
   return (
-    <div className={`banner ${parts.tone}`} role={banner.kind === 'notice' ? 'status' : 'alert'} data-testid="setup-banner" data-kind={banner.kind}>
+    <div className={BANNER_CLASS[parts.tone]} role={banner.kind === 'notice' ? 'status' : 'alert'} data-testid="setup-banner" data-kind={banner.kind}>
       <Icon name="warn" />
       <div>
         <b>{parts.title}</b>

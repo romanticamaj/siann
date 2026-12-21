@@ -268,18 +268,20 @@ function segmentContent(segment: DeviceSegment): ReactNode {
   );
 }
 
+// The segment's class, by its tone.
+const DEVSEG_CLASS: Readonly<Record<'warn' | 'err', string>> = { warn: 'devseg warn', err: 'devseg err' };
+
 // The device segment: a button that opens Studio Setup, or a span without it.
 export function DeviceSegmentView({ segment, onOpen }: { segment: DeviceSegment; onOpen?: (() => void) | undefined }) {
-  const className = segment.tone ? `devseg ${segment.tone}` : 'devseg';
   if (!onOpen) {
     return (
-      <span className={className} data-part="status-device" data-testid="device" data-state={segment.state}>
+      <span className={segment.tone ? DEVSEG_CLASS[segment.tone] : 'devseg'} data-part="status-device" data-testid="device" data-state={segment.state}>
         {segmentContent(segment)}
       </span>
     );
   }
   return (
-    <button type="button" className={className} data-part="status-device" data-testid="device" data-state={segment.state} title={segment.tooltip} onClick={onOpen}>
+    <button type="button" className={segment.tone ? DEVSEG_CLASS[segment.tone] : 'devseg'} data-part="status-device" data-testid="device" data-state={segment.state} title={segment.tooltip} onClick={onOpen}>
       {segmentContent(segment)}
     </button>
   );
