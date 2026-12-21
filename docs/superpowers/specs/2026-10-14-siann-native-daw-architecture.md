@@ -2326,7 +2326,8 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
     `MidiInputNode` between its `MidiSourceNode` and its first slot. The node passes its
     port's events of its channel (0: all) by the rules of audio monitoring
     ("Recording"): always in input mode; in auto while the transport is stopped on an
-    armed track, and while the track captures, for the frames of the capture window.
+    armed track, and while the track captures, for the frames of its monitoring window
+    (MIDI recording, The window: not always the take's capture window).
     `PluginNode` merges one block's events by offset; at one offset the parameter values
     come first, then the clips' events, then the input's. The limit of 2048 events holds
     for the merged list, note-offs kept first, the rest counted in `midiEventsDropped`.
@@ -2369,8 +2370,10 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
     its `midiRecordOutbox` (8192 events, SPSC, preallocated); a full outbox drops the
     event and counts it (`overflows`), and the take goes on. After the span's events
     the slot stores the stamp it has captured up to. A slot writes its gate's
-    `capturing` and capture window as an audio slot does, so auto monitoring of an
-    instrument track follows its capture. The MIDI recorders count for the loop's
+    `capturing` and a window as an audio slot does, so auto monitoring of an
+    instrument track follows its capture; the window's start is the one the host gave
+    the slot (`MidiCaptureBank::monitorFrom`), the capture window's when it gave none.
+    The MIDI recorders count for the loop's
     first wrap (`loopBegun_`) as the audio ones do.
   - The window. A MIDI take keeps the events whose position (stamp less its
     `recordOffset`) lies in `[R, until)`: its window always starts at `R +
@@ -2381,6 +2384,19 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
     recordOffset`, its own offset, so an audio take's and a MIDI take's windows end
     apart; the recording ends at the punch-out once every take's window has passed,
     and no take is cut short of `right` by another's.
+  - Thru across the record start. Auto thru of an armed instrument track is not gated
+    by that start. Without punch in, pre-roll or count-in the track's monitoring
+    window is open from the record start, as an audio track's: thru carries on from
+    stopped into recording (and starts at once when record is pressed while playing),
+    a chord held while record is pressed is not cut, and a key struck in the first
+    `recordOffset` frames sounds. Such a key is placed before R, so it is heard and
+    not recorded; a key held over R is in the take from its note-off on, which the
+    commit drops as a note-off without its note-on. With punch in, pre-roll or count-in
+    the monitoring window starts where the capture window does, `R + recordOffset`,
+    so the track plays its clips up to there, as an audio track does. The capture
+    window is the same in every case. Decided by Fable, delegated by the maintainer,
+    2026-12-21: Cubase never cuts a held note nor mutes the keyboard at a record
+    start.
   - The take file. A MIDI take is `media/recording/<takeId>.json` (the take manifest,
     `kind: "midi"`, `channels` 0) and `<takeId>.midi`, `siann.midi_take.v1`
     (`docs/schemas/midi-take-v1.md`): a 16-byte header (`SIANNMID`, version 1 as a
@@ -2413,6 +2429,16 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
     them. A MIDI take has no media entity: after the revision is journaled its event
     file and manifest move to `trash/` (never deleted), and undo touches no file.
     `revisionOfTake` finds a committed MIDI take by its first clip.
+  - A damaged take. The manifest and the event file are read back after a crash, so
+    their values are checked before any arithmetic: `startPosition`, `recordOffset`,
+    the end position and a loop's `right` within the timeline's range (2^42 frames
+    either way), the sample rate within the conversions' range, and at most 65,536
+    passes, counted from the first pass of the recording (`kMaxMidiTakePasses`). A take
+    that fails a check is `invalid_take` at `prepareTake` and in `midiClips`: nothing
+    is committed, no file moves, and the take stays pending for
+    `record.recover_take` to reject. An event whose stamp lies outside the take is
+    left out, whatever its value. A loop recording of more than 65,536 passes does
+    not commit for the same reason.
   - Loop recording. Passes are cut by position against `[left, right)` after the
     offset, as audio passes are: pass 1 from `tick(R)` to `tick(right)`, pass n at
     `tick(left)` to `tick(right)`, the last to the end; each pass up to the last gets a
