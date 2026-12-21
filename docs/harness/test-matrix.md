@@ -810,7 +810,9 @@ approval or rejection", "a plan preview ends with session.open", "a plan preview
 ended by a commit outside a request publishes audition.changed main", `audition_test` "A
 main commit while previewing keeps the preview on an unrelated entity and ends it on
 a written one", "A gesture ended while a preview is heard commits onto main and the
-preview follows it", `engine_host_test` "audition.preview reaches the live graph and
+preview follows it", "A gesture cancelled or refused while a preview is heard returns
+the sound to the preview's value", `engine_host_test` "a gesture begun while a
+preview is heard starts from the preview's value", `engine_host_test` "audition.preview reaches the live graph and
 leaves the bundle as it was" (the host stopped while previewing; `journal.ndjson`
 and `session.json` byte-equal; the reopened bundle hears main), "rebind ends a plan
 preview"; 3 `audition_methods_test` "audition_plan is scope_denied under propose and

@@ -5352,6 +5352,9 @@ steps before approval (UI redesign spec, 11.3).
   if the plan is then stale, or the ticked steps no longer apply, the preview
   ends and main is heard. Gestures that end while a preview is heard commit onto
   main (there is no branch to commit onto), and the preview follows that commit.
+  A gesture starts from the preview's value, and a cancelled gesture or one whose
+  commit is refused returns to it, so what is heard stays what applying the
+  ticked steps gives; its target must exist on main.
 - Who may start it: the person's client, by the rule that governs approval. The
   UI token may; the MCP tool `audition_plan` is `trusted`, as `approve_plan`
   is, and `scope_denied` under `propose`. `audition.hear` stays `propose`, so an
