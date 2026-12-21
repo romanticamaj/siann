@@ -32,8 +32,11 @@ AudioDeviceStatus ManualAudioDevice::open(const AudioDeviceConfig& config) {
     if (options_.maxInputChannels >= 0) {
         config_.inputChannels = std::min(config_.inputChannels, options_.maxInputChannels);
     }
+    if (options_.maxOutputChannels >= 0) {
+        config_.outputChannels = std::min(config_.outputChannels, options_.maxOutputChannels);
+    }
     input_.assign(static_cast<std::size_t>(config_.inputChannels), std::vector<float>(frames, 0.0f));
-    output_.assign(static_cast<std::size_t>(config.outputChannels), std::vector<float>(frames, 0.0f));
+    output_.assign(static_cast<std::size_t>(config_.outputChannels), std::vector<float>(frames, 0.0f));
     inputPointers_.clear();
     outputPointers_.clear();
     for (auto& c : input_) {
@@ -54,7 +57,7 @@ AudioDeviceStatus ManualAudioDevice::open(const AudioDeviceConfig& config) {
     loopPosition_ = 0;
     open_ = true;
     return AudioDeviceStatus{config_.sampleRate, config.bufferFrames,   inputLatency,
-                             outputLatency,      config_.inputChannels, config.outputChannels};
+                             outputLatency,      config_.inputChannels, config_.outputChannels};
 }
 
 void ManualAudioDevice::pump(int blocks, std::vector<float>* capture, int channel) {

@@ -68,6 +68,11 @@
 
 namespace siann::engine_app {
 
+// Outputs asked of a device (m5c-engine-io): it opens the ones it has, and the
+// master plays on the main output pair of them. Also the most `--fake-outputs` gives
+// the fake device.
+inline constexpr int kMaxOutputChannels = 32;
+
 // How a device that cannot run is tried again: the delay doubles from `initial` up
 // to `max`, and the count resets once a device has run for `resetAfter`. The shell's
 // restart constants (app/src/main/supervisor.ts), which it passes with
@@ -234,6 +239,9 @@ public:
     std::vector<protocol::DeviceDescription> devices() const override;
     // Protocol v0 item 39: the watch's notifications, as one change once
     // kDeviceListQuiet passed without another or kDeviceListLongest since the first.
+    // And at once, watched list or not: a reopen at the driver's own size and rate
+    // (item 44), and a device (re)open that starts or ends the main output's fallback
+    // (item 46; what changed is status().device->mainOutput and outputChannels).
     bool takeDevicesChanged() override;
     bool watchesDeviceList() const override { return deviceListWatch_ != nullptr; }
     protocol::DeviceInfo selectDevice(const std::string& id) override;
@@ -251,6 +259,23 @@ public:
     // meter.reset_loudness (Protocol v0 item 31): restarts the integrated value of
     // the engine's master loudness meter, with or without a device.
     void resetLoudness() override;
+    // Protocol v0 item 46 (m5c-engine-io), engine state never in the document. The
+    // wanted main output pair is kept across device changes and rebind(); a device
+    // that lacks it plays the master on its first two outputs, and a (re)open that
+    // starts or ends that fallback is one engine.devices_changed.
+    protocol::MainOutput setMainOutput(int first) override;
+    // The test tone on `channels` (1 or 2) outputs from `first`: no_device,
+    // invalid_params for channels the device did not open or another count,
+    // invalid_state while recording or committing its takes.
+    protocol::TestTone testTone(int first, int channels) override;
+    // The device input meters: on while asked (the server counts the askers), metered
+    // by the driver while an input is open; returns inputMeterChannels().
+    int setInputMeters(bool enabled) override;
+    int inputMeterChannels() const override;
+    bool deviceIo() const override { return true; }
+    // Device input channel `channel`'s meter for the next meter frame, mono; empty
+    // before a block was metered.
+    std::optional<graph::MeterReading> deviceInputMeter(int channel);
 
     // protocol::RecordPort (Protocol v0 item 28), on the command thread.
     protocol::RecordState arm(const std::string& trackId, bool armed) override;
@@ -347,6 +372,9 @@ private:
     std::optional<std::string> installRefusal(const std::string& path) const;
     // Recording.
     int openInputChannels() const;
+    // m5c-engine-io: the main pair the running device plays, and the driver's metering.
+    int effectiveMainOutput() const;
+    void applyInputMetering();
     bool covers(const model::TrackInput& input) const;
     // Whether a MIDI input is open on the port it hears (m6b-midi-record).
     bool midiCovers(const model::TrackMidiInput& input) const;
@@ -467,8 +495,14 @@ private:
     // Set from any thread by a device that restarted itself; shared with the
     // handler, which a device object kept closed may still hold.
     std::shared_ptr<std::atomic<bool>> reconfigured_ = std::make_shared<std::atomic<bool>>(false);
-    // A restart changed what the device runs at: one engine.devices_changed.
+    // A restart changed what the device runs at, or a (re)open started or ended the
+    // main output's fallback: one engine.devices_changed.
     bool devicesReconfigured_ = false;
+    // Protocol v0 item 46 (m5c-engine-io): the wanted main output pair, whether the
+    // running device lacks it, and whether a client asks for the input meters.
+    int wantedMainOutput_ = 0;
+    bool mainFallback_ = false;
+    bool inputMetersOn_ = false;
     // The armed tracks and their capture bank slots.
     std::map<std::string, std::size_t> armed_;
     // The armed instrument tracks and their MIDI capture bank slots (m6b-midi-record).

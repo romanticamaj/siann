@@ -256,7 +256,7 @@ years. Milestones are designed so that something useful exists at every stage.
   `siann-engine --session <bundle> [--host 127.0.0.1] [--port 0] [--mcp-trusted]
   [--owner-window <handle>] [--device <id>]
   [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>] [--midi-device <fake|system>]
-  [--fake-callback-nanos N] [--fake-open-failures N] [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
+  [--fake-callback-nanos N] [--fake-open-failures N] [--fake-outputs N] [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
   [--record-ring-frames N] [--test-writer-stall-millis M] [--test-hold-commit <file>]
   [--test-midi-script <file>]`
   and announces itself with the launcher handshake (siann-protocol, Protocol v0
@@ -302,7 +302,10 @@ years. Milestones are designed so that something useful exists at every stage.
   (a usage error without `--device fake`), and `--fake-open-failures N` makes the fake
   device refuse its first N opens with `device_open_failed`, as a device another
   application holds does, counted in all across a selection's new handles (the same
-  usage error). A device failure at launch
+  usage error). `--fake-outputs N` (m5c-engine-io; 1 to 32, 2 without it, the same
+  usage error without `--device fake`) gives the fake device N outputs, named
+  `Fake Out 1` to `Fake Out N`, on every handle a selection makes; its two inputs
+  loop the first two back. A device failure at launch
   (`no_device`, `device_open_failed`, a core-only build's `no_audio_backend`) never
   fails the launch: the engine writes one diagnostic line to stderr and serves;
   `engine.status` shows `device: null` with `deviceError {code, message}`, and
@@ -1245,6 +1248,9 @@ PDC determines graph structure, so it is part of compilation, not a post-pass.
   another bus (m5b-engine-buses-sends), alignment happens at each bus input of a
   chain in turn: a three-level chain (track -> bus -> bus -> bus -> master) with a
   latent insert on each level nulls against a direct copy offline and in realtime.
+- The main output pair, the test tone and the device-input meters (m5c-engine-io,
+  Protocol v0 item 46) change no latency term: the pair shares the device's output
+  latency, and the tone and the meters are outside the graph and PDC.
 
 ## Automation
 
@@ -2515,6 +2521,13 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
   always structural. The solo-silence set is computed from the document alone
   (offline and realtime agree): a solo exists when any track or bus has `solo`,
   a muted channel still counts for reach, and the master is never in the set.
+- The main output (m5c-engine-io, Protocol v0 item 46) is an adjacent pair of the
+  running device's outputs, `first, first + 1`, chosen per engine and kept with the
+  device selection, never in the document; the default is the first two, and a pair
+  the device lacks falls back to them and is reported. The master stays stereo: the
+  graph renders two channels and the driver maps them to the pair, writing silence to
+  every other output. The device inputs can be metered without arming a track
+  (`engine.input_meters`), outside the graph.
 
 ## Modules
 
@@ -4369,6 +4382,7 @@ Protocol v0, launcher (decided with m0-electron-shell):
     [--port 0] [--mcp-trusted] [--owner-window <handle>]
     [--device <id>] [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>]
     [--midi-device <fake|system>] [--fake-callback-nanos N] [--fake-open-failures N]
+    [--fake-outputs N]
     [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
     [--record-ring-frames N] [--test-writer-stall-millis M] [--test-hold-commit <file>]
     [--test-midi-script <file>]`
@@ -5201,6 +5215,12 @@ M6b's take lanes):
     and on Linux, where JUCE's ALSA backend reports no changes; a client then lists
     the devices again when it needs to. Neither event nor fields add a method; the
     event is not forwarded to MCP clients.
+    The event has two more reasons, each raised once by the host in any build,
+    watched list or not: the reopen after a driver's control panel or a driver's own
+    restart (item 44), and a main-output fallback that starts or ends as a device
+    (re)opens (item 46). For the second, what changed is in `engine.status`
+    (`device.mainOutput` and `device.outputChannels`), so a client that gets the
+    event reads `engine.status` as well as `engine.devices`.
 
     Not here: whether a type's inputs and outputs are selected separately (the other
     half of E1), and reading the details again after the driver's control panel
@@ -5348,6 +5368,108 @@ audition (A/B)", decisions of 2026-12-21):
     port) and lists the method. The MCP tool is `audition_plan`, `trusted`
     (Scopes v0). The method changes no plan and no revision: no `plan.changed`, no
     `session.changed`.
+
+Protocol v0, input levels, test tone and main output pair (decided with
+m5c-engine-io within its acceptance; UI redesign 11.3, E5, E6 and E7 of the UX
+review's audio setup report; the numbers below are the engine's constants, which the
+maintainer may change without a protocol change):
+
+46. Three methods of engine state: none is a revision, none is in the document, the
+    bundle or the journal, and each goes through the command thread like
+    `transport.set_click`.
+    - `engine.set_main_output {first}` -> `{mainOutput: {first, wanted}}` (E7). `first`
+      is a 0-based device output channel and the main pair is `first, first + 1`; a
+      non-integer or negative `first`, one above 255, or another field, is
+      `invalid_params`, and without a running device the method is `no_device`. 255
+      is the engine's limit on a first channel (`GraphDriver::kMaxOutputFirst`, what
+      a test tone request carries; `protocol::kMaxOutputFirst` is the same number):
+      the server compares the JSON number with it before converting, the host
+      refuses a first above it again, the driver stores one outside 0 to 255 as 0,
+      and every check of a pair against the opened outputs subtracts from the
+      output count and never adds to `first`, so no value from a client can
+      overflow on its way to the audio thread. Decided by Fable, delegated by the
+      maintainer, 2026-12-22 (security review): the bound is the driver's 255 and
+      not the 32 outputs the host asks for, so that the ask can grow without a
+      protocol change; a refused `first` leaves the wanted pair as it was. `wanted`
+      is what was asked
+      (default 0) and is kept, as the click is, across device selection, a reopen or
+      the backoff and `session.open`. The host opens every output the device has (it
+      asks up to 32, as it does inputs; a backend opens the ones it has), and the
+      effective pair is `wanted` when `wanted + 1` is below the outputs opened, else
+      0: `first != wanted` is the reported fallback. A fallback that appears or
+      clears on a (re)open raises one `engine.devices_changed` (item 39's second
+      extra reason: in any build, and the change is in `engine.status`'s
+      `device.mainOutput` and `device.outputChannels`). `engine.status.device`
+      and `engine.select_device`'s result gain `mainOutput {first, wanted}` and
+      `outputChannels` (the outputs opened). The graph still renders two channels;
+      the driver writes them to the pair and silence to every other output channel.
+      A change while the device runs reaches the audio thread through an atomic and
+      fades the old pair out and the new one in (the driver's `fadeFrames` each), so
+      it never clicks. The click and the count-in follow the pair (they are added
+      to the rendered pair).
+    - `engine.test_tone {first, channels?}` -> `{first, channels, durationMs}` (E6).
+      A sine of `kTestToneHz` 440 Hz at `kTestToneDbfs` -20 dBFS peak on `channels`
+      outputs from `first` (`first` bounded as the main output's): `channels` is 1
+      or 2, 2 when left out (the pair `first, first + 1`), and anything else is
+      `invalid_params`. Decided by Fable, delegated by the maintainer, 2026-12-22:
+      the accepted audio setup (E6) has a Test button on every output row, a mono
+      row included, and a pair-only tone could never sound the last output of a
+      device with an odd count; a Cubase user expects each bus, mono or stereo, to
+      be testable, so the tone takes the row's width. A mono tone has the same
+      peak on its one channel. `channels` is part of the method as it first ships,
+      so `features.testTone` covers it and no feature is added. The tone is
+      `kTestToneMs` 1000 ms long at the device rate, with a
+      linear fade of `kTestToneFadeMs` 10 ms at each end. The graph driver adds it
+      to the device output buffer after the master (after device-side SRC, at the
+      device rate) and stops it by itself, so it never passes the graph, the
+      capture bank or a recorder, a write pass or the offline renderer; nothing of
+      it is in a render. Refused with `no_device` without a running device,
+      `invalid_params` for channels the device did not open (and for a bad
+      `first` or `channels`), and `invalid_state` (the record methods' code) while a recording
+      runs or its takes are being committed. A recording that starts while a tone
+      sounds stops the tone, and the tone's fade-out (at most `kTestToneFadeMs`,
+      from the device block after the request) overlaps the first frames of the
+      take at the device output: the capture does not wait for it. The tone is
+      still never in the take's signal path (it is added after the graph, the
+      capture bank and the recorders), so a take holds none of it unless a
+      microphone or a loopback cable brings those last `kTestToneFadeMs` of it back
+      from the device output, as it would any sound in the room. Decided by Fable,
+      delegated by the maintainer, 2026-12-22: the alternative, holding the capture
+      back until the fade has ended, would move the record position, the punch,
+      pre-roll and count-in arithmetic and the take's start by a fade that depends
+      on the device's block size, and would make record wait on the audio thread;
+      a Cubase user expects record to start where it was asked, and cutting the
+      tone without a fade would put a click at the device output instead. The
+      tone is a check made in the audio setup dialog, not a signal of the session. A
+      second request while one sounds fades the first out and starts again on the
+      new channels.
+    - `engine.input_meters {enabled}` -> `{enabled, channels}` (E5). Asked per
+      connection; the server counts the connections that asked, and a connection's
+      close counts as `enabled: false`. While one has asked and an input is open,
+      `meters.legend` carries `device_input:<n>` for every open input channel (`n`
+      0-based, the index into the input entry's `inputChannelNames`), one mono entry
+      each, after the `input:<trackId>` entries and published again with the same
+      epoch, so the graph's and the armed tracks' indexes do not move. Each frame
+      carries the peak (the loudest since the previous frame) and the RMS (the newest
+      device block) at the device input, as item 28's input meters; an armed track's
+      own meter is unchanged by it. When the last asker leaves, the entities leave the
+      legend and the audio thread stops metering. The meters start from silence
+      whenever they are switched on and whenever a device (or another input)
+      starts: no peak or RMS of an earlier run or of the device before is shown
+      again. A device change or `session.open`
+      keeps the askers and publishes the legend for the new channel count. Without an
+      open input the request is accepted with `channels: 0`. `enabled` is a boolean;
+      another field is `invalid_params`; it needs no running device.
+    - `engine.capabilities` lists the three methods and adds `features.mainOutput`,
+      `features.testTone` and `features.inputMeters` (true with a transport port that
+      serves them). MCP has no tool for any of them (`kNotMcp`): the input levels
+      are a display aid of a UI, the tone is an audible check for the person at the
+      speakers, and which sockets the speakers are on is the user's hardware.
+    - The shipped fake device has two outputs, so `--fake-outputs N` (launcher,
+      item 17) gives it up to 32 for tests of a main pair other than the first two
+      and of a tone on one channel. Decided by Fable, delegated by the maintainer,
+      2026-12-22: without it no test against the real engine executable could show
+      a non-default pair working, only its fallback.
 
 ## Plugin editor windows
 

@@ -71,6 +71,29 @@ struct InputInfo {
     int latencyFrames = 0;
 };
 
+// The main output pair (Protocol v0 item 46, m5c-engine-io): the device output
+// channels `first, first + 1` carry the master. `wanted` is what was asked; `first`
+// differs from it when the running device lacks that pair (the first two then).
+struct MainOutput {
+    int first = 0;
+    int wanted = 0;
+
+    friend bool operator==(const MainOutput&, const MainOutput&) = default;
+};
+
+// The last `first` engine.set_main_output and engine.test_tone take (Protocol v0 item
+// 46): the graph driver's own limit (GraphDriver::kMaxOutputFirst). The server
+// refuses a first above it before the port, and a port refuses it again.
+inline constexpr int kMaxOutputFirst = 255;
+
+// engine.test_tone's answer (Protocol v0 item 46): the channels (`channels` of them
+// from `first`: a pair, or one alone) and the tone's length.
+struct TestTone {
+    int first = 0;
+    int channels = 2;
+    int durationMs = 0;
+};
+
 // The running device, as it reported itself.
 struct DeviceInfo {
     std::string id;  // "fake", "<type>/<name>" or "default"
@@ -79,6 +102,10 @@ struct DeviceInfo {
     int inputLatencyFrames = 0;
     int outputLatencyFrames = 0;
     std::optional<InputInfo> input{};  // none open: no recording
+    // Protocol v0 item 46 (m5c-engine-io): the outputs the device opened and the
+    // main output pair.
+    int outputChannels = 0;
+    MainOutput mainOutput{};
 };
 
 // One entry of engine.devices (Protocol v0 item 22).
@@ -233,8 +260,13 @@ public:
 
     // engine.devices: every device --device could name, `current` marking one.
     virtual std::vector<DeviceDescription> devices() const = 0;
-    // Protocol v0 item 39: whether the device list changed since the last call, asked
-    // by every pump; true is one engine.devices_changed. The port coalesces.
+    // Protocol v0 item 39: whether something about the devices changed since the last
+    // call, asked by every pump; true is one engine.devices_changed. The port
+    // coalesces. Three reasons: the system's device list changed (only where
+    // watchesDeviceList()); and, in any build, a reopen changed what the running
+    // device runs at (item 44), or a (re)open started or ended a main-output fallback
+    // (item 46), which shows in status().device's mainOutput and outputChannels, not
+    // in devices().
     virtual bool takeDevicesChanged() { return false; }
     // Whether the port watches the list at all (features.deviceListEvents).
     virtual bool watchesDeviceList() const { return false; }
@@ -292,6 +324,37 @@ public:
     virtual void resetLoudness() {
         throw TransportPortError("not_supported", "this engine host has no loudness meter");
     }
+    // Protocol v0 item 46 (m5c-engine-io): engine state, never a revision, each on the
+    // command thread. A port that does not serve them answers not_supported.
+    // engine.set_main_output: `first` (0 to kMaxOutputFirst, checked by the server) is
+    // the wanted pair, kept across device changes; returns the effective and the
+    // wanted one. Throws no_device without a running device.
+    virtual MainOutput setMainOutput(int first) {
+        (void)first;
+        throw TransportPortError("not_supported", "this engine host has no main output choice");
+    }
+    // engine.test_tone: the tone on `channels` outputs (1 or 2, checked by the server)
+    // from `first`. Throws no_device, invalid_params for channels the device did not
+    // open, invalid_state while recording.
+    virtual TestTone testTone(int first, int channels) {
+        (void)first;
+        (void)channels;
+        throw TransportPortError("not_supported", "this engine host plays no test tone");
+    }
+    // engine.input_meters: the server turns the meters on when the first connection
+    // asks and off when the last one leaves; returns inputMeterChannels() after it.
+    // Needs no running device.
+    virtual int setInputMeters(bool enabled) {
+        (void)enabled;
+        throw TransportPortError("not_supported", "this engine host meters no device input");
+    }
+    // The device_input:<n> entities the legend carries: the open input's channels
+    // while the meters are on, else 0.
+    virtual int inputMeterChannels() const {
+        throw TransportPortError("not_supported", "this engine host meters no device input");
+    }
+    // Whether the port serves the three (features.mainOutput, testTone, inputMeters).
+    virtual bool deviceIo() const { return false; }
 };
 
 }  // namespace siann::protocol

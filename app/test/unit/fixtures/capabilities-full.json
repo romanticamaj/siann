@@ -29,7 +29,8 @@
     "session.create", "media.import", "transport.set_cycle", "transport.set_click", "meter.reset_loudness",
     "transport.set_punch", "transport.set_preroll", "transport.set_count_in",
     "agent.request", "agent.cancel_request", "agent.requests", "agent.next_request", "agent.answer_request",
-    "automation.arm", "automation.arm_state"
+    "automation.arm", "automation.arm_state",
+    "engine.set_main_output", "engine.test_tone", "engine.input_meters"
   ],
   "features": {
     "plans": true,
@@ -70,6 +71,9 @@
     "deviceListEvents": true,
     "deviceConfig": true,
     "deviceControlPanel": true,
+    "mainOutput": true,
+    "testTone": true,
+    "inputMeters": true,
     "markers": true,
     "automationLanes": true,
     "automationWritePasses": true,

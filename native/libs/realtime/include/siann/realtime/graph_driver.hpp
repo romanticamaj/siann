@@ -106,7 +106,20 @@
 // the control side. swapLanes() hands the live graph new lane curves and the
 // parameter values that go with them (a pass's override ending), in one block,
 // without a duck, acknowledged like a retire.
+//
+// Device I/O (m5c-engine-io; spec, Protocol v0 item 46, "Channels and I/O"): the
+// graph renders kRenderChannels (the stereo master) whatever the device opened;
+// the driver writes them to the main output pair `first, first + 1` and silence to
+// every other output channel. setMainOutput() takes effect through an atomic: the
+// old pair fades out over fadeFrames device frames, then the new one fades in. A
+// pair the device lacks plays on the first two. A test tone (startTestTone) is added
+// to the device output after all of that, at the device rate (after device-side
+// SRC), so it never reaches the graph, a meter of it, the capture bank or a
+// recorder. The device inputs are metered per channel, while
+// setDeviceInputMetering() is on, before anything else of the callback sees them.
+// All of it is atomics and preallocated arrays: no queue, allocation or lock.
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -138,6 +151,38 @@
 namespace siann::realtime {
 class Recorder;
 }
+
+namespace siann::realtime {
+
+// The test tone of Protocol v0 item 46 (m5c-engine-io): a sine at kTestToneHz,
+// kTestToneDbfs peak on both channels of its pair (or on its one channel),
+// kTestToneMs long at the device rate with a linear fade of kTestToneFadeMs at each end.
+inline constexpr double kTestToneHz = 440.0;
+inline constexpr double kTestToneDbfs = -20.0;
+inline constexpr int kTestToneMs = 1'000;
+inline constexpr int kTestToneFadeMs = 10;
+
+// One device input channel's meter (m5c-engine-io): the peak the loudest since the
+// previous take, the RMS of the newest block, and the blocks metered since start.
+struct DeviceInputMeter {
+    float peak = 0.0f;
+    float rms = 0.0f;
+    std::uint64_t blocks = 0;
+};
+
+namespace detail {
+// A device input channel's meter, audio side (at namespace scope for GCC, as Handoff).
+struct DeviceMeterSlot {
+    std::atomic<float> peak{0.0f};
+    std::atomic<float> held{0.0f};  // the loudest since the last take
+    std::atomic<float> rms{0.0f};
+};
+// The audio thread stores to the slots: an atomic<float> that took a lock would
+// break the realtime rules.
+static_assert(std::atomic<float>::is_always_lock_free, "a device meter slot must be lock-free");
+}  // namespace detail
+
+}  // namespace siann::realtime
 
 namespace siann::realtime {
 
@@ -605,6 +650,54 @@ public:
     // What the device reported when it was opened by start().
     const host::AudioDeviceStatus& deviceStatus() const noexcept { return deviceStatus_; }
 
+    // ---- device I/O (m5c-engine-io) ----
+    // The channels the graph renders: the master's two.
+    static constexpr int kRenderChannels = 2;
+    static constexpr int kMaxDeviceInputMeters = 64;
+    // Whether `channels` outputs from `first` are among the `outputs` opened. Never
+    // adds to `first`, so a first near the top of int is a pair the device lacks.
+    static constexpr bool pairFits(int first, int channels, int outputs) noexcept {
+        return first >= 0 && channels >= 0 && channels <= outputs && first <= outputs - channels;
+    }
+    // The last first channel a main pair or a test tone can name: what a tone
+    // request carries (eight bits), far above any device the host opens. The
+    // protocol server and the engine host refuse a first above it (their
+    // kMaxOutputFirst), so no count from a client reaches the audio thread unbounded.
+    static constexpr int kMaxOutputFirst = 0xFF;
+    // Any thread: the main output pair's first device channel; one outside 0 to
+    // kMaxOutputFirst is stored as 0. A pair the opened device lacks plays on the
+    // first two. Kept across start().
+    void setMainOutput(int first) noexcept {
+        mainFirst_.store(first < 0 || first > kMaxOutputFirst ? 0 : first, std::memory_order_release);
+    }
+    int mainOutput() const noexcept { return mainFirst_.load(std::memory_order_acquire); }
+    // Control side, while the device runs: starts the test tone on `channels` (1 or
+    // 2) outputs from `first`, or restarts it there (the one sounding fades out
+    // first). False, and nothing sounds, when the device is not running or did not
+    // open those channels, or for another channel count.
+    bool startTestTone(int first, int channels = kRenderChannels) noexcept;
+    // Any thread: the tone fades out (within kTestToneFadeMs) and ends.
+    void stopTestTone() noexcept;
+    // Any thread: a tone was asked for and has not ended.
+    bool testToneSounding() const noexcept;
+    // The tone's length in device frames, as start() set it.
+    std::int64_t testToneFrames() const noexcept { return toneFrames_; }
+    // Control side: whether the audio thread meters every device input channel.
+    // Switched on from off, every channel's meter starts from silence: nothing of an
+    // earlier run of the meters is read again. start() does the same for a newly
+    // opened device (or input), with the metering kept as it was.
+    void setDeviceInputMetering(bool on) noexcept;
+    bool deviceInputMetering() const noexcept { return deviceMetering_.load(std::memory_order_acquire); }
+    // The input channels the running (or last) device opened, at most kMaxDeviceInputMeters.
+    int deviceInputChannels() const noexcept {
+        return std::min(deviceStatus_.inputChannels, kMaxDeviceInputMeters);
+    }
+    // Blocks metered since construction (it stays while metering is off).
+    std::uint64_t deviceInputBlocks() const noexcept { return deviceInputBlocks_.load(std::memory_order_acquire); }
+    // One reader (the meter publisher): the channel's meter, its peak the loudest
+    // since the previous take of it.
+    DeviceInputMeter takeDeviceInputMeter(int channel) noexcept;
+
     // Set by start() and kept after stop() until the next start().
     const ResamplingState& resampling() const noexcept { return resampling_; }
     // Control side: the device's terms as start() set them, with the live graph's
@@ -693,6 +786,12 @@ private:
     void lendClickTempo();            // control side: hands pendingClickTempo_ over if it fits
     void processResampled(const host::AudioBufferView& input, const host::AudioBufferView& output,
                           bool playing) noexcept;
+    // Device I/O (audio thread).
+    host::AudioBufferView mainPair(const host::AudioBufferView& output) noexcept;
+    void finishMainPair(const host::AudioBufferView& output) noexcept;
+    void addTestTone(const host::AudioBufferView& output) noexcept;
+    void meterDeviceInput(const host::AudioBufferView& input) noexcept;
+    void clearDeviceInputMeters() noexcept;
     void srcStep(bool& playing) noexcept;
     void pushMonitor(const host::AudioBufferView& resampled) noexcept;
     host::AudioBufferView takeMonitorBlock() noexcept;
@@ -874,6 +973,37 @@ private:
     rt::LatestMailbox<detail::MeterFrame> meterOutbox_;
     std::size_t meterCursor_ = 0;  // dispatcher side: next entry of meterOutbox_.front()
     std::atomic<std::uint64_t> meterDrops_{0};
+    // Device I/O (m5c-engine-io). The main pair: wanted from any thread; the pair
+    // rendered to and its level (0 to fadeFrames) on the audio side.
+    std::atomic<int> mainFirst_{0};
+    int appliedFirst_ = 0;
+    int pairLevel_ = 0;
+    std::array<float*, kRenderChannels> pairPointers_{};
+    // The test tone: a request (generation << kToneShift | channels << 8 | first) and
+    // the generation a stop covers, from the control side; what the audio thread
+    // adopted and whether it sounds.
+    static constexpr int kToneShift = 16;
+    std::uint64_t toneNext_ = 0;  // control side
+    std::atomic<std::uint64_t> toneRequest_{0};
+    std::atomic<std::uint64_t> toneStop_{0};
+    std::atomic<std::uint64_t> toneAdopted_{0};
+    std::atomic<bool> toneActive_{false};
+    // Set by start() for the device rate, read by the audio thread.
+    std::int64_t toneFrames_ = 0;
+    std::int64_t toneFade_ = 1;
+    double toneStep_ = 0.0;
+    double toneAmplitude_ = 0.0;
+    // Audio side.
+    std::uint64_t toneGeneration_ = 0;
+    bool toneOn_ = false;
+    int toneFirst_ = 0;
+    int toneChannels_ = kRenderChannels;
+    std::int64_t tonePosition_ = 0;
+    std::int64_t toneEnd_ = 0;
+    // The device input meters.
+    std::atomic<bool> deviceMetering_{false};
+    std::atomic<std::uint64_t> deviceInputBlocks_{0};
+    std::array<detail::DeviceMeterSlot, kMaxDeviceInputMeters> deviceMeters_{};
 };
 
 }  // namespace siann::realtime

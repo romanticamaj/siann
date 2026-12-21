@@ -58,7 +58,6 @@ struct PluginHostSet {
 
 namespace {
 
-constexpr int kOutputChannels = 2;
 // render.start renders in blocks of 512 (Jobs v0).
 constexpr int kRenderBlockFrames = 512;
 // Protocol v0 item 39: one unplugged device is a burst of notifications.
@@ -301,7 +300,8 @@ void EngineHost::startDevice() {
     config.bufferFrames = deviceBuffer_.value_or(bufferFrames_);
     config.deviceSampleRate = deviceRate_.value_or(0);
     config.driverRate = deviceRate_ == 0;  // the driver's own rate, after its panel
-    config.outputChannels = kOutputChannels;
+    config.outputChannels = kMaxOutputChannels;
+    engine_->driver().setMainOutput(wantedMainOutput_);  // the driver falls back to 0, 1 where it must
     if (inputId_) {
         // The input selected with the device (m5b-engine-record): its own device
         // where it is another one, which the backend pairs with the output.
@@ -325,6 +325,13 @@ void EngineHost::startDevice() {
         }
         // A driver that restarts itself (ASIO's reset request): reopened from tick().
         device_->setOnReconfigured([flag = reconfigured_] { flag->store(true, std::memory_order_release); });
+        // Protocol v0 item 46: a fallback that starts or ends is one engine.devices_changed.
+        const bool fallback = effectiveMainOutput() != wantedMainOutput_;
+        if (fallback != mainFallback_) {
+            mainFallback_ = fallback;
+            devicesReconfigured_ = true;
+        }
+        applyInputMetering();
     } catch (const host::DeviceError& error) {
         engine_->driver().stop();
         report({error.code(), error.what()});
@@ -393,6 +400,7 @@ void EngineHost::makePublisher() {
     options.playing = [&transport] { return transport.playing(); };
     options.playhead = [&transport] { return transport.position(); };
     options.inputMeter = [this](const std::string& trackId) { return inputMeter(trackId); };
+    options.deviceInputMeter = [this](int channel) { return deviceInputMeter(channel); };
     // Protocol v0 item 31: read only while a realtime client listens.
     const realtime::GraphDriver& driver = engine_->driver();
     options.loudness = [&driver] {
@@ -402,6 +410,7 @@ void EngineHost::makePublisher() {
     publisher_.emplace(engine_->dispatcher(), *channel_, *events_, std::move(options));
     publisher_->graphPublished(engine_->driver().liveEpoch(), engine_->meterSlots());
     publisher_->setInputs(armedTracks());
+    publisher_->setDeviceInputs(inputMeterChannels());
 }
 
 void EngineHost::tick() {
@@ -444,8 +453,10 @@ void EngineHost::tick() {
     if (reopenAt_ && now() >= *reopenAt_) {
         reopenDevice();
     }
+    applyInputMetering();
     if (publisher_) {
         publisher_->setInputs(armedTracks());
+        publisher_->setDeviceInputs(inputMeterChannels());
         if (publisher_->epoch() != engine_->driver().liveEpoch()) {
             publisher_->graphPublished(engine_->driver().liveEpoch(), engine_->meterSlots());
         }
@@ -907,6 +918,8 @@ protocol::EngineStatus EngineHost::status() const {
         if (openInputChannels() > 0) {  // an input that opened no channels is none
             out.device->input = protocol::InputInfo{*inputId_, openInputChannels(), device.inputLatencyFrames};
         }
+        out.device->outputChannels = device.outputChannels;
+        out.device->mainOutput = protocol::MainOutput{effectiveMainOutput(), wantedMainOutput_};
     } else {
         out.deviceError = problem_;
     }
@@ -956,6 +969,92 @@ void EngineHost::resetLoudness() {
     engine_->driver().requestLoudnessReset();
 }
 
+// ---- device I/O (Protocol v0 item 46, m5c-engine-io) ---------------------------
+
+int EngineHost::effectiveMainOutput() const {
+    if (!running_) {
+        return wantedMainOutput_;
+    }
+    const int outputs = engine_->driver().deviceStatus().outputChannels;
+    return realtime::GraphDriver::pairFits(wantedMainOutput_, realtime::GraphDriver::kRenderChannels, outputs)
+               ? wantedMainOutput_
+               : 0;
+}
+
+// The protocol's limit on `first` is the driver's.
+static_assert(protocol::kMaxOutputFirst == realtime::GraphDriver::kMaxOutputFirst);
+
+protocol::MainOutput EngineHost::setMainOutput(int first) {
+    if (first < 0 || first > protocol::kMaxOutputFirst) {
+        throw protocol::TransportPortError("invalid_params", "the main output pair starts at a channel from 0 to " +
+                                                                 std::to_string(protocol::kMaxOutputFirst));
+    }
+    requireDevice();
+    wantedMainOutput_ = first;
+    engine_->driver().setMainOutput(first);
+    // The answer reports a fallback; no event.
+    mainFallback_ = effectiveMainOutput() != wantedMainOutput_;
+    return protocol::MainOutput{effectiveMainOutput(), wantedMainOutput_};
+}
+
+protocol::TestTone EngineHost::testTone(int first, int channels) {
+    if (channels < 1 || channels > realtime::GraphDriver::kRenderChannels) {
+        throw protocol::TransportPortError("invalid_params", "the test tone plays on 1 or 2 channels");
+    }
+    if (first < 0 || first > protocol::kMaxOutputFirst) {
+        throw protocol::TransportPortError("invalid_params", "the test tone's pair starts at a channel from 0 to " +
+                                                                 std::to_string(protocol::kMaxOutputFirst));
+    }
+    requireDevice();
+    if (recording_ || !committing_.empty()) {
+        throw protocol::TransportPortError("invalid_state", "no test tone while recording");
+    }
+    const int outputs = engine_->driver().deviceStatus().outputChannels;
+    if (!realtime::GraphDriver::pairFits(first, channels, outputs)) {
+        throw protocol::TransportPortError(
+            "invalid_params", "the device opened " + std::to_string(outputs) + " outputs, " +
+                                  (channels > 1 ? "no pair from " : "no channel ") + std::to_string(first));
+    }
+    if (!engine_->driver().startTestTone(first, channels)) {
+        throw protocol::TransportPortError("no_device", "the engine has no running audio device");
+    }
+    return protocol::TestTone{first, channels, realtime::kTestToneMs};
+}
+
+int EngineHost::setInputMeters(bool enabled) {
+    inputMetersOn_ = enabled;
+    applyInputMetering();
+    if (publisher_) {
+        publisher_->setDeviceInputs(inputMeterChannels());
+    }
+    return inputMeterChannels();
+}
+
+int EngineHost::inputMeterChannels() const {
+    return inputMetersOn_ ? std::min(openInputChannels(), realtime::GraphDriver::kMaxDeviceInputMeters) : 0;
+}
+
+void EngineHost::applyInputMetering() {
+    if (engine_) {
+        engine_->driver().setDeviceInputMetering(inputMetersOn_ && openInputChannels() > 0);
+    }
+}
+
+std::optional<graph::MeterReading> EngineHost::deviceInputMeter(int channel) {
+    if (!engine_) {
+        return std::nullopt;
+    }
+    const realtime::DeviceInputMeter reading = engine_->driver().takeDeviceInputMeter(channel);
+    if (reading.blocks == 0) {
+        return std::nullopt;
+    }
+    graph::MeterReading out;
+    out.channels = 1;
+    out.peak[0] = reading.peak;
+    out.rms[0] = reading.rms;
+    return out;
+}
+
 void EngineHost::deviceListChanged() {
     listChangedLast_ = now();
     if (!listChangedFirst_) {
@@ -965,7 +1064,8 @@ void EngineHost::deviceListChanged() {
 
 bool EngineHost::takeDevicesChanged() {
     if (devicesReconfigured_) {
-        // Protocol v0 item 44: what the running device opened with changed.
+        // What the running device opened with changed (Protocol v0 item 44), or a
+        // main-output fallback started or ended on a (re)open (item 46).
         devicesReconfigured_ = false;
         listChangedFirst_.reset();
         return true;
@@ -1825,6 +1925,8 @@ void EngineHost::endMidiTake(Take& take, std::optional<realtime::EndedBy> forced
 }
 
 void EngineHost::startRecording() {
+    // Protocol v0 item 46: a test tone ends with its fade as a recording starts.
+    engine_->driver().stopTestTone();
     realtime::CaptureBank& bank = *engine_->driver().captureBank();
     const model::Document& doc = session_->history().head().document;
     const std::int64_t rate = doc.root().sampleRate;

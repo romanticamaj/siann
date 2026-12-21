@@ -203,6 +203,14 @@ const std::vector<McpExclusion> kNotMcp = {
     {"automation.arm_state",
      "arming is session state of the person at the console, like a gesture (Protocol v0 item 37); an agent writes "
      "automation through the lane commands, automation.write_pass included, in a reviewed plan"},
+    // Protocol v0 item 46 (m5c-engine-io).
+    {"engine.set_main_output",
+     "which hardware outputs carry the master is the user's choice about their own audio interface, not session "
+     "state"},
+    {"engine.test_tone", "a tone from the user's speakers to check their wiring, heard by the person at the console"},
+    {"engine.input_meters",
+     "level of the hardware inputs for the person at the console: a display aid on the realtime channel, not "
+     "session state"},
 };
 
 HttpResponse reply(int status, std::string body, Headers headers = {}) {

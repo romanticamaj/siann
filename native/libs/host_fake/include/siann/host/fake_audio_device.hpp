@@ -81,6 +81,9 @@ public:
         // What showControlPanel runs, on the caller's thread, while the device is open
         // and details say hasControlPanel: true asks for a restart. Empty: false.
         std::function<bool(FakeAudioDevice&)> controlPanel = nullptr;
+        // m5c-engine-io: >= 0, opens at most this many of the output channels asked
+        // for and reports the ones it opened, as a device with that many outputs.
+        int maxOutputChannels = -1;
     };
 
     explicit FakeAudioDevice(Options options);

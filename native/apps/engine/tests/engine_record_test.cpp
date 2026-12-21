@@ -55,6 +55,7 @@
 #include "siann/session/session.hpp"
 #include "siann/session/takes.hpp"
 #include "siann/time/tempo_map.hpp"
+#include "support/protocol_fixture.hpp"
 
 using namespace siann;
 using engine_app::EngineHost;
@@ -3480,4 +3481,252 @@ TEST_CASE("a new buffer size while recording ends the take, commits it and prune
         CHECK(rig.fixture.doc().clip("clp_" + take.takeId) != nullptr);
     }
     CHECK(rig.revisions() == before + 1);
+}
+
+// ---- the test tone and the device-input meters around recording (m5c-engine-io) -------
+
+namespace {
+
+// RecordRig's manual device with its input open, monitoring off on the recorded
+// track (so the loopback does not reach the master) and trk_mono armed.
+void armedWithoutMonitor(RecordRig& rig) {
+    rig.openInput();
+    rig.exec(setMonitor("trk_mono", "off"));
+    rig.host->arm("trk_mono", true);
+}
+
+bool anyNonZero(const std::vector<float>& samples, std::size_t from = 0) {
+    return std::any_of(samples.begin() + static_cast<std::ptrdiff_t>(std::min(from, samples.size())), samples.end(),
+                       [](float v) { return v != 0.0f; });
+}
+
+}  // namespace
+
+TEST_CASE("a test tone is refused while recording and while its takes are committed", "[engine][record][io]") {
+    HeldWorker worker;
+    RecordRig rig([&](EngineHostOptions& options) { worker.attach(options); });
+    armedWithoutMonitor(rig);
+    rig.host->record(true);
+    rig.settle();
+    rig.pump(4);
+    CHECK(codeOf([&] { rig.host->testTone(0, 2); }) == "invalid_state");
+    rig.host->record(false);
+    REQUIRE(rig.host->recordState().committing);
+    CHECK(codeOf([&] { rig.host->testTone(0, 2); }) == "invalid_state");
+    worker.release();
+    rig.service();
+    CHECK_FALSE(rig.host->recordState().committing);
+    CHECK(rig.host->testTone(0, 2).first == 0);
+}
+
+TEST_CASE("a recording that starts while a test tone sounds ends the tone with its fade-out",
+          "[engine][record][io]") {
+    const auto run = [](bool tone) {
+        RecordRig rig;
+        armedWithoutMonitor(rig);
+        rig.pump(4);
+        if (tone) {
+            rig.host->testTone(0, 2);
+        }
+        std::vector<float> out;
+        rig.pump(20, &out);
+        const std::size_t recordAt = out.size();
+        rig.host->record(true);
+        rig.settle();
+        rig.pump(40, &out);
+        CHECK_FALSE(rig.engine().driver().testToneSounding());
+        rig.host->record(false);
+        return std::pair{out, recordAt};
+    };
+    const auto [with, at] = run(true);
+    const auto [without, at2] = run(false);
+    REQUIRE(at == at2);
+    REQUIRE(with.size() == without.size());
+    CHECK(anyNonZero(with, at - kBlock));  // the tone sounded until the recording
+    const std::size_t fade = 480;                     // 10 ms at 48 kHz
+    float tail = 0.0f;
+    for (std::size_t i = at; i < at + fade; ++i) {
+        tail = std::max(tail, std::abs(with[i] - without[i]));
+    }
+    CHECK(tail > 0.0f);  // its fade-out
+    for (std::size_t i = at + fade + kBlock; i < with.size(); ++i) {
+        REQUIRE(with[i] == without[i]);  // then the master only
+    }
+}
+
+TEST_CASE("a take recorded right after a refused test tone holds no tone", "[engine][record][io]") {
+    constexpr std::int64_t kFrom = 60'000;  // the source's impulse is long past
+    RecordRig rig;
+    armedWithoutMonitor(rig);
+    rig.host->locate(kFrom);
+    rig.settle();
+    rig.pump(1);
+    rig.host->record(true);
+    rig.settle();
+    CHECK(codeOf([&] { rig.host->testTone(0, 2); }) == "invalid_state");
+    std::vector<float> out;
+    rig.pump(60, &out);
+    const std::string takeId = rig.host->recordState().takes[0].takeId;
+    rig.host->record(false);
+    CHECK_FALSE(anyNonZero(out));  // nothing at the output, so nothing came back in
+    const model::Clip* clip = rig.fixture.doc().clip("clp_" + takeId);
+    REQUIRE(clip != nullptr);
+    const media::AudioBuffer audio = takeAudio(rig, *clip);
+    REQUIRE(audio.info.frames > 0);
+    CHECK_FALSE(anyNonZero(audio.samples));
+}
+
+TEST_CASE("an offline render made while a test tone sounds is bit-identical to one without",
+          "[engine][record][io][render]") {
+    RecordRig rig;
+    const fs::path bundle = rig.fixture.session.bundlePath();
+    const model::Document& doc = rig.fixture.doc();
+    const engine::RenderOptions range{0, 20'000, kBlock};
+    const media::AudioBuffer plain = engine::renderOffline(doc, engine::loadMedia(doc, bundle), range);
+    rig.host->testTone(0, 2);
+    rig.pump(2);
+    REQUIRE(rig.engine().driver().testToneSounding());
+    const media::AudioBuffer during = engine::renderOffline(doc, engine::loadMedia(doc, bundle), range);
+    CHECK(during.samples == plain.samples);
+}
+
+TEST_CASE("the host meters every open input without arming, after the armed tracks' entries",
+          "[engine][record][io][meters]") {
+    const std::uint64_t violations = rt::allocationViolations();
+    RecordRig rig;
+    rig.openInput();
+    rig.device->setInputGenerator([](int channel, std::int64_t) { return 0.2f * static_cast<float>(channel + 1); });
+    protocol::ServerOptions serverOptions = protocol::testing::manualOptions();
+    serverOptions.transportPort = rig.host.get();
+    protocol::testing::Harness harness(rig.fixture.session, serverOptions);
+    const protocol::ConnectionId listener = harness.authed(true);
+    const protocol::ConnectionId realtimeConnection = harness.realtimeAuthed();
+    rig.host->attachPublisher(harness.server.realtime(), harness.server.events());
+
+    const auto legend = [&] {
+        harness.server.pump();
+        std::vector<std::string> entities;
+        std::string epoch;
+        for (const json::Value& event : harness.events(listener)) {
+            if (event.find("type")->asString() == "meters.legend") {
+                epoch = event.find("epoch")->asString();
+                entities.clear();
+                for (const json::Value& entity : event.find("entities")->asArray()) {
+                    entities.push_back(entity.asString());
+                }
+            }
+        }
+        return std::pair{entities, epoch};
+    };
+    // The newest frame's reading of `entity` (peak, rms of channel 0).
+    const auto reading = [&](const std::string& entity) -> std::optional<std::pair<float, float>> {
+        const std::vector<std::string> entities = legend().first;
+        const auto frames = harness.transport.binary(realtimeConnection);
+        for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
+            if (auto decoded = protocol::decodeMeterFrame(*it)) {
+                for (const protocol::MeterFrameEntry& entry : decoded->entries) {
+                    if (entities.at(entry.entityIndex) == entity) {
+                        return std::pair{entry.peak[0], entry.rms[0]};
+                    }
+                }
+                return std::nullopt;
+            }
+        }
+        return std::nullopt;
+    };
+    rig.pump(2);
+    const auto [graphLegend, epoch] = legend();
+
+    // Nothing armed: the two inputs of the open device.
+    CHECK(rig.host->setInputMeters(true) == 2);
+    rig.pump(3);
+    auto [entities, sameEpoch] = legend();
+    CHECK(sameEpoch == epoch);
+    std::vector<std::string> expected = graphLegend;
+    expected.push_back("device_input:0");
+    expected.push_back("device_input:1");
+    CHECK(entities == expected);
+    for (int c = 0; c < 2; ++c) {
+        const auto value = reading("device_input:" + std::to_string(c));
+        REQUIRE(value.has_value());
+        CHECK(std::abs(value->first - 0.2f * static_cast<float>(c + 1)) < 1e-6f);
+        CHECK(std::abs(value->second - 0.2f * static_cast<float>(c + 1)) < 1e-6f);
+    }
+
+    // Armed: the track's entry comes first, its values as without device meters.
+    rig.host->arm("trk_st", true);
+    rig.pump(3);
+    expected = graphLegend;
+    expected.push_back("input:trk_st");
+    expected.push_back("device_input:0");
+    expected.push_back("device_input:1");
+    CHECK(legend().first == expected);
+    const auto withMeters = rig.host->inputMeter("trk_st");
+    CHECK(rig.host->setInputMeters(false) == 0);
+    rig.pump(3);
+    expected.resize(graphLegend.size() + 1);
+    CHECK(legend().first == expected);
+    CHECK_FALSE(rig.engine().driver().deviceInputMetering());
+    const auto withoutMeters = rig.host->inputMeter("trk_st");
+    REQUIRE(withMeters.has_value());
+    REQUIRE(withoutMeters.has_value());
+    CHECK(withMeters->peak == withoutMeters->peak);
+    CHECK(withMeters->rms == withoutMeters->rms);
+    CHECK(rt::allocationViolations() == violations);
+}
+
+TEST_CASE("input meters stay on across a device selection and rebind, and none without an input",
+          "[engine][record][io][meters]") {
+    RecordRig rig;
+    CHECK(rig.host->setInputMeters(true) == 0);  // launched without an input
+    CHECK_FALSE(rig.engine().driver().deviceInputMetering());
+    rig.openInput();
+    CHECK(rig.engine().driver().deviceInputMetering());
+    rig.maxInputs = 1;
+    rig.host->selectDeviceWithInput("manual", std::string("manual"));
+    rig.device = rig.made.back();
+    rig.pump(2);
+    CHECK(rig.engine().driver().deviceInputMetering());
+    CHECK(rig.engine().driver().deviceInputChannels() == 1);
+    RecordFixture other;
+    rig.host->rebind(other.session);
+    CHECK(rig.engine().driver().deviceInputMetering());
+    CHECK(rig.host->setInputMeters(false) == 0);
+    CHECK_FALSE(rig.engine().driver().deviceInputMetering());
+}
+
+TEST_CASE("the host's input meters start from silence when switched on again and on a newly selected input",
+          "[engine][record][io][meters]") {
+    float level = 0.7f;
+    RecordRig rig;
+    rig.openInput();
+    rig.device->setInputGenerator([&level](int, std::int64_t) { return level; });
+    CHECK(rig.host->setInputMeters(true) == 2);
+    rig.pump(3);
+    CHECK(rig.host->setInputMeters(false) == 0);
+    rig.pump(2);
+    level = 0.0f;
+    CHECK(rig.host->setInputMeters(true) == 2);
+    const auto silentOf = [&](int channel) {
+        CAPTURE(channel);
+        const auto reading = rig.host->deviceInputMeter(channel);
+        REQUIRE(reading.has_value());
+        CHECK(reading->peak[0] == 0.0f);
+        CHECK(reading->rms[0] == 0.0f);
+    };
+    silentOf(0);  // before the first block of this run
+    rig.pump(1);
+    silentOf(0);
+    silentOf(1);  // never taken before: no held peak of the earlier run
+
+    // A new input: the loud one's last block and held peak are gone.
+    level = 0.7f;
+    rig.pump(2);
+    rig.host->selectDeviceWithInput("manual", std::string("manual"));
+    rig.device = rig.made.back();  // no generator: silence
+    REQUIRE(rig.engine().driver().deviceInputMetering());
+    silentOf(0);
+    rig.pump(1);
+    silentOf(0);
+    silentOf(1);
 }
