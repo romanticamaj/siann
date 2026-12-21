@@ -619,4 +619,17 @@ void discardTake(const Session& session, const std::string& takeId) {
     io::flushDirectory(trash);
 }
 
+std::string_view takeKindName(TakeKind kind) noexcept {
+    return kind == TakeKind::midi ? "midi" : "audio";
+}
+
+std::filesystem::path takeEventsPath(const std::filesystem::path& bundle, const std::string& takeId) {
+    return bundle / "media" / "recording" / (takeId + ".midi");
+}
+
+std::vector<MidiTakeClip> midiClips(const TakeManifest&, const std::vector<media::MidiTakeRecord>&, std::int64_t,
+                                    const time::TempoMap&) {
+    return {};
+}
+
 }  // namespace siann::session

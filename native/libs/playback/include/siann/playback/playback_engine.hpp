@@ -132,6 +132,8 @@ struct PlaybackOptions {
     std::size_t pluginEventCapacity = 1024;
     // The driver's capture bank (m5b-engine-record): slots 0 builds none.
     realtime::CaptureOptions capture{};
+    // The driver's MIDI capture bank (m6b-midi-record): slots 0 builds none.
+    realtime::MidiCaptureOptions midiCapture{};
     // m6a-write-passes: the time of a pass's revision (ISO 8601 UTC); empty is
     // "1970-01-01T00:00:00Z".
     std::function<std::string()> clock;

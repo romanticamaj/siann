@@ -23,6 +23,7 @@ if(SIANN_BUILD_TESTS)
     tests/session_lock_test.cpp
     tests/media_import_test.cpp
     tests/takes_test.cpp
+    tests/midi_takes_test.cpp
   )
   target_link_libraries(siann_session_tests PRIVATE siann::session Catch2::Catch2WithMain)
   # takes_test checks that takes.cpp reads no take into memory (m6b-commit-off-thread).

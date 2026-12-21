@@ -5,6 +5,7 @@ add_library(siann_realtime
   src/recorder.cpp
   src/capture_bank.cpp
   src/midi_inbox.cpp
+  src/midi_capture.cpp
   src/transport.cpp
   src/stream_resampler.cpp
   src/click.cpp
@@ -35,6 +36,7 @@ if(SIANN_BUILD_TESTS)
     tests/midi_notes_test.cpp
     tests/midi_inbox_test.cpp
     tests/midi_input_test.cpp
+    tests/midi_record_test.cpp
   )
   # siann_host_clap and its test plugin are defined later (libs/host_clap): the held
   # notes are a plugin's own count (m6b-midi-graph).

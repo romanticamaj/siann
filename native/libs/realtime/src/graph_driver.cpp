@@ -96,6 +96,9 @@ GraphDriver::GraphDriver(Options options)
     if (options_.capture.slots > 0) {
         bank_ = std::make_unique<CaptureBank>(options_.capture);
     }
+    if (options_.midiCapture.slots > 0) {
+        midiBank_ = std::make_unique<MidiCaptureBank>(options_.midiCapture);
+    }
 }
 
 GraphDriver::~GraphDriver() {

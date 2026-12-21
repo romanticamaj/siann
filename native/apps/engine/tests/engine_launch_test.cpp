@@ -2599,6 +2599,23 @@ public:
         return Value();
     }
 
+    // The next record.changed whose one take has at least `frames` durable frames.
+    Value untilDurableFrames(std::int64_t frames) {
+        for (int i = 0; i < kBound; ++i) {
+            const std::optional<Value> event = ws_.next();
+            REQUIRE(event.has_value());
+            if (at(*event, "type").asString() != "record.changed") {
+                continue;
+            }
+            const auto& listed = at(*event, "takes").asArray();
+            if (listed.size() == 1 && std::stoll(at(listed[0], "durableFrames").asString()) >= frames) {
+                return *event;
+            }
+        }
+        FAIL("no record.changed with " << frames << " durable frames in " << kBound << " events");
+        return Value();
+    }
+
     // The next record.changed of an ended recording: with `committing` before its
     // commit, else once its takes are a revision (m6b-commit-off-thread).
     Value untilEnded(bool committing) {
@@ -3165,4 +3182,99 @@ TEST_CASE("a loopback recording over the wire places the played impulse within o
         CHECK(std::llabs(placed - impulseAt) <= 1);
     }
     CHECK(stopEngine(child) == 0);
+}
+
+// m6b-midi-record: --test-midi-script plays a script on the fake MIDI input from its
+// open; the take of an instrument track records it, and a kill leaves the take
+// pending with what its last checkpoint flushed.
+TEST_CASE("a MIDI take a kill interrupted is recovered with the events its last checkpoint flushed",
+          "[engine][launch][record][midi]") {
+    ix::initNetSystem();
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    writeBundle(bundle, dir.path());
+    // A note every 50 ms for a minute, from the input's open.
+    json::Array script;
+    for (std::int64_t i = 0; i < 1'200; ++i) {
+        const std::int64_t nanos = i * 50'000'000;
+        const auto key = static_cast<double>(48 + i % 24);
+        script.push_back(Value(Object{{"nanos", Value(std::to_string(nanos))},
+                                      {"bytes", Value(json::Array{Value(144.0), Value(key), Value(100.0)})}}));
+        script.push_back(Value(Object{{"nanos", Value(std::to_string(nanos + 25'000'000))},
+                                      {"bytes", Value(json::Array{Value(128.0), Value(key), Value(0.0)})}}));
+    }
+    const fs::path scriptFile = dir.path() / "keys.json";
+    io::writeFileAtomic(scriptFile, jcs::canonicalize(Value(std::move(script))));
+
+    std::string takeId;
+    std::int64_t durable = 0;
+    {
+        const ScopedEnv env("SIANN_SHELL_TEST", "1");
+        PipedProcess child(SIANN_ENGINE_EXE, withArgs(launchArgs(bundle, true), {"--midi-device", "fake",
+                                                                                 "--test-midi-script", utf8(scriptFile)}));
+        const Value ready = readyLine(child);
+        EngineClient client(ready);
+        RecordWatcher watcher(ready);
+        client.ok("command.execute",
+                  commands({R"({"op":"track.add","trackId":"trk_keys","name":"Keys","channels":2,"kind":"instrument"})",
+                            R"({"op":"track.set_midi_input","trackId":"trk_keys","input":{"port":0,"channel":0}})"}));
+        client.ok("engine.select_midi_inputs", Value(Object{{"ids", Value(json::Array{Value("fake")})}}));
+        const Value armed = client.ok("record.arm", Value(Object{{"trackId", Value("trk_keys")}, {"armed", Value(true)}}));
+        CHECK(at(armed, "armed").asArray().size() == 1);
+        const Value started = client.ok("transport.record", Value(Object{{"enabled", Value(true)}}));
+        REQUIRE(at(started, "recording").asBool());
+        const Value event = watcher.untilDurableFrames(48'000);  // a second of events on disk
+        const Value& take = at(event, "takes").asArray().at(0);
+        CHECK(at(take, "kind").asString() == "midi");
+        takeId = at(take, "takeId").asString();
+        durable = std::stoll(at(take, "durableFrames").asString());
+        child.kill();  // no stop, no commit
+    }
+
+    PipedProcess relaunched(SIANN_ENGINE_EXE, launchArgs(bundle, true));
+    const Value ready = readyLine(relaunched);
+    {
+        EngineClient client(ready);
+        const auto& pending = at(client.ok("session.sync"), "pendingTakes").asArray();
+        REQUIRE(pending.size() == 1);
+        CHECK(at(pending[0], "takeId").asString() == takeId);
+        CHECK(at(pending[0], "kind").asString() == "midi");
+        CHECK(at(pending[0], "channels").asNumber() == 0);
+        recoverJob(client, takeId);
+        const Value clip = at(fetchOne(client, "midi_clip:mclp_" + takeId), "entity");
+        CHECK(at(clip, "trackId").asString() == "trk_keys");
+        const auto& events = at(clip, "events").asArray();
+        // A note every 50 ms over at least the durable second: about 40 events.
+        CHECK(events.size() >= 30);
+        // 120 BPM at 48 kHz: 12.5 frames a tick.
+        CHECK(std::stoll(at(clip, "length").asString()) * 25 >= durable * 2 - 25);
+        CHECK(at(client.ok("session.sync"), "pendingTakes").asArray().empty());
+        CHECK(fs::exists(bundle / "trash" / (takeId + ".midi")));
+    }
+    CHECK(stopEngine(relaunched) == 0);
+}
+
+TEST_CASE("--test-midi-script needs SIANN_SHELL_TEST=1, the fake MIDI input and a script it can read",
+          "[engine][launch][midi]") {
+    TempDir dir;
+    const auto refused = [&](const std::vector<std::string>& more) {
+        PipedProcess child(SIANN_ENGINE_EXE, withArgs(launchArgs(dir.path() / "Song.siann"), more));
+        CHECK(child.wait() == 1);
+        const Value error = at(errorLine(child), "error");
+        CHECK(at(error, "code").asString() == "usage");
+        return at(error, "message").asString();
+    };
+    const fs::path script = dir.path() / "keys.json";
+    io::writeFileAtomic(script, R"([{"nanos":"0","bytes":[144,60,100]}])");
+    {
+        const ScopedEnv env("SIANN_SHELL_TEST", "");
+        CHECK(refused({"--midi-device", "fake", "--test-midi-script", utf8(script)}) ==
+              "--test-midi-script needs SIANN_SHELL_TEST=1 in the environment");
+    }
+    const ScopedEnv env("SIANN_SHELL_TEST", "1");
+    CHECK(refused({"--test-midi-script", utf8(script)}) == "--test-midi-script needs --midi-device fake");
+    io::writeFileAtomic(script, R"({"nanos":"0"})");
+    CHECK(refused({"--midi-device", "fake", "--test-midi-script", utf8(script)})
+              .rfind("--test-midi-script ", 0) == 0);
+    CHECK_FALSE(fs::exists(dir.path() / "Song.siann"));
 }

@@ -806,6 +806,12 @@ TEST_CASE("record_arm and record need the trusted scope", "[protocol][mcp][recor
         CHECK(at(at(looped, "loop"), "left").asString() == "48000");
         CHECK(at(at(looped, "loop"), "right").asString() == "96000");
         CHECK(at(at(looped, "takes").asArray().at(0), "pass").asNumber() == 3);
+        // m6b-midi-record: each take's kind, and no tool of its own.
+        CHECK(at(at(looped, "takes").asArray().at(0), "kind").asString() == "audio");
+        port.state.takes.push_back(protocol::RecordTakeState{"take_2", "trk_keys"});
+        port.state.takes[1].kind = "midi";
+        const Value both = mcp.ok("record_arm", Value(Object{{"trackId", Value("trk_1")}, {"armed", Value(true)}}));
+        CHECK(at(at(both, "takes").asArray().at(1), "kind").asString() == "midi");
         port.calls = {"arm"};
         const Value recording = mcp.ok("record", Value(Object{{"enabled", Value(true)}}));
         CHECK(at(recording, "recording").asBool());
