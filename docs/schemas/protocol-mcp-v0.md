@@ -134,6 +134,7 @@ same JSON-RPC `id` runs against the session served now.
 | `rollback_plan` | `plan.rollback` | trusted | `{plan}` or `{revision}` (exactly one; a revision for a plan an earlier engine process applied) |
 | `propose_plan` | `plan.propose` | propose | `{plan}` |
 | `audition` | `audition.hear` | propose | `{side: "main" \| "<branch>"}` |
+| `audition_plan` | `audition.preview` | trusted | `{plan, steps?: [index]}` |
 | `merge_proposal` | `proposal.merge` | trusted | `{branch}` |
 | `discard_proposal` | `proposal.discard` | propose | `{branch}` |
 | `execute` | `command.execute` | trusted | `{commands: [command]}` |
@@ -312,6 +313,13 @@ the command thread with the agent the request's `Mcp-Session-Id` names:
   branches a plan the user has already approved, and the plan's agent can still
   discard that branch; `audition` changes only what the user hears, like `play`
   and `stop`, and leaves no trace in any plan (see the maintainer note below).
+- `audition_plan` (`audition.preview`, m5c-engine-audition-ticked) hears a plan
+  that waits for review, whole or with some of its steps. Hearing a plan before
+  approval is the reviewer's act, so it follows the rule of approval: `trusted`,
+  like `approve_plan`, and `scope_denied` under `propose` (nothing runs, not
+  cached). `audition {side: "main"}` stays `propose`, so an agent can end a
+  preview the user started but cannot start one. A preview a trusted agent
+  started ends when its MCP session ends (DELETE or idling).
 
 ### Methods without a tool
 

@@ -789,6 +789,39 @@ moved the start there from the client's first connection), all within 5.6.
 | Feature | N (ctest) | R | U (app unit) | B (Node) | OS | Gaps |
 |---|---|---|---|---|---|---|
 | m5c-engine-device-info (E1, E2, E8 of the audio setup review; spec Protocol v0 item 39) | Y (`fake_device_test`, `engine_host_test`, `transport_methods_test` and `mcp_adapter_test` `[device_info]` or `[devices]`, `engine_launch_test` `[devices]`; layer D: `juce_device_info_test`) | - (nothing on the audio thread) | Y (`capabilities`, `studio-setup`) | Y (`protocol-parity`) | 3 | - (no new method, so no MCP tool (rule 2); no UI, tour states changed: none; a device really plugged in or out is Windows' and macOS', by hand, 3.1 and 3.2) |
+| m5c-engine-audition-ticked (UI redesign 11.3; spec Protocol v0 item 44, "Proposal audition (A/B)", decisions of 2026-12-21) | Y (`plan_test` `[preview]`, `audition_test` `[preview]`, `audition_methods_test` `[preview]`, `mcp_adapter_test`, `engine_host_test` `[preview]`, `protocol_parity_test`) | Y (`audition_test` `[preview]` and `audition_methods_test` link `siann_rt_alloc_guard` around the switch) | - (no app change: the Audition button is `m5c-ui-plans`; the app reads an unknown `heard` as an unnamed proposal meanwhile) | Y (`protocol-parity`) | 3 | - (the button, the banner, their e2e and tour states arrive with `m5c-ui-plans`) |
+
+Per acceptance item (`m5c-engine-audition-ticked`): 1 `plan_test` "previewDocument
+is the head with the ticked steps applied and changes no plan" (hash, state,
+fields, generation, list, no sub-plan), `audition_test` "A plan preview and hearing
+main again leave the history, the journal and the plan as they were" (revisions,
+head, document hash, branches, the journal's bytes, no revision id used),
+`audition_methods_test` "audition.preview hears the ticked steps and leaves the
+plan, the plans and the history as they were" (`plan.status` and `plan.list`
+byte-equal, `session.inspect` unchanged, no `plan.changed` or `session.changed`, one
+`audition.changed`); 2 `audition_test` "What a plan preview plays equals what
+applying those steps on main plays, sample for sample" (a second session where the
+steps are applied on main, the same device script, for a subset, a subset with a
+clip and the whole plan, after an unrelated main commit since the base), `plan_test`
+"previewing a step that needs an unticked one is audition_step_dependency with the
+original index", `audition_methods_test` "audition.preview refusals change nothing
+and carry their data", "a plan preview ends with its connection, and with the plan's
+approval or rejection", "a plan preview ends with session.open", `audition_test` "A
+main commit while previewing keeps the preview on an unrelated entity and ends it on
+a written one", "A gesture ended while a preview is heard commits onto main and the
+preview follows it", `engine_host_test` "audition.preview reaches the live graph and
+leaves the bundle as it was" (the host stopped while previewing; `journal.ndjson`
+and `session.json` byte-equal; the reopened bundle hears main), "rebind ends a plan
+preview"; 3 `audition_methods_test` "audition_plan is scope_denied under propose and
+runs under trusted" (not cached; a propose agent's `audition {side: main}` ends a
+preview; the MCP session's end ends the one it started), `mcp_adapter_test` "a
+trusted tool under the default propose scope is scope_denied and runs nothing" and
+"tools/list returns the tools with input schemas", `audition_methods_test`
+"engine.capabilities lists audition.preview and features.auditionPreview with a
+port", "without an audition port audition.preview is audition_unavailable",
+`protocol_parity_test`, Node `protocol-parity` (docs, MCP table and
+`capabilities-full.json`). No ADR forbids it: ADR-0005 and ADR-0006 govern what
+reaches the document, and a preview reaches nothing.
 
 Per acceptance item (`m5c-engine-device-info`): 1 `fake_device_test` "the fake
 device reports its configured details while it is open", `engine_host_test` "the
@@ -1386,8 +1419,9 @@ Pf), and `long-tests.yml` (03:17 UTC) layer L.
 
 ## 4. Parity: protocol method x MCP tool x clients
 
-Closed by `m5b-protocol-parity` (gap 2). The engine serves 62 methods
-(`kMethods`, `protocol_server.cpp`, in `engine.capabilities` order); 41 are MCP
+Closed by `m5b-protocol-parity` (gap 2). The engine serves 63 methods
+(`kMethods`, `protocol_server.cpp`, in `engine.capabilities` order; m5c-engine-audition-ticked
+added `audition.preview`, the tool `audition_plan`); 42 are MCP
 tools (`kTools`, `mcp_adapter.cpp`) and the other 21 have a reasoned entry in
 `kNotMcp` beside the tool table (`engine.about`, the five `gesture.*`, six
 `plugin.*`, `session.sync`, `session.fetch`, `record.recover_take`,

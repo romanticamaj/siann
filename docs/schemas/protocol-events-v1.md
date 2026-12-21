@@ -279,7 +279,8 @@ publishes none. A client that sees an unknown `plan` reads it with `plan.status`
 
 Published when the side heard after a request differs from the side heard before
 it (`audition.hear`, `proposal.merge` or `proposal.discard` of the heard branch,
-the MCP `audition` tool, `session.open`), whoever sent the request:
+the MCP `audition` tool, `audition.preview` and the MCP `audition_plan` tool, a
+request that ends a plan preview, `session.open`), whoever sent the request:
 
 ```json
 {"type": "audition.changed", "heard": "p1"}
@@ -288,6 +289,18 @@ the MCP `audition` tool, `session.open`), whoever sent the request:
 `heard` is `"main"` or the branch id, as `session.inspect` reports it. Hearing the
 side already heard publishes nothing; an engine without an audition port never
 publishes it.
+
+While a plan preview is heard (m5c-engine-audition-ticked, `audition.preview` in
+[Protocol core v0](protocol-core-v0.md)) `heard` is `"preview"` with the plan and
+the ticked steps; a preview of other steps or of another plan is a change:
+
+```json
+{"type": "audition.changed", "heard": "preview", "plan": "sha256:...", "steps": [0, 2]}
+```
+
+A preview that ends outside a request, because the UI connection or the MCP
+session that started it ended, publishes `{"heard": "main"}` at once. A preview
+is not a plan state: it publishes no `plan.changed`.
 
 ### `transport.changed` (m5-ui-engine-loop-click)
 
