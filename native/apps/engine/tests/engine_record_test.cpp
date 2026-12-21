@@ -2998,6 +2998,58 @@ TEST_CASE("a lost MIDI input records nothing more and its take goes on", "[engin
     // The note-on, and the all-notes-off the input's loss ended its channel with.
     REQUIRE_FALSE(clip->events.empty());
     CHECK(clip->events[0].status == 0x90);
+    // The recording's end does not disarm it: it stays armed with its port closed.
+    CHECK(m.rig.host->recordState().armed == std::vector<std::string>{"trk_keys"});
+    m.pump(2);
+    CHECK(m.rig.host->recordState().armed == std::vector<std::string>{"trk_keys"});
+}
+
+// Spec, MIDI recording, Arming: an armed instrument track whose port closes or is
+// lost stays armed and records nothing more, also while stopped.
+TEST_CASE("an armed instrument track whose MIDI input closes while stopped stays armed and records nothing",
+          "[engine][record][midi][early]") {
+    MidiRig m;
+    m.rig.host->arm("trk_keys", true);
+    const bool lose = GENERATE(false, true);
+    if (lose) {
+        m.midi->device("keys")->lose();
+    } else {
+        m.rig.host->selectMidiInputs({});
+    }
+    m.pump(2);
+    CHECK(m.rig.host->recordState().armed == std::vector<std::string>{"trk_keys"});
+    const std::size_t before = m.rig.revisions();
+    m.rig.host->record(true);  // armed: not nothing_armed
+    m.settle();
+    m.pump(4);
+    const protocol::RecordState during = m.rig.host->recordState();
+    CHECK(during.recording);
+    CHECK(during.armed == std::vector<std::string>{"trk_keys"});
+    m.rig.host->record(false);
+    CHECK(m.rig.revisions() == before);  // a take with no event commits nothing
+    m.pump(2);
+    CHECK(m.rig.host->recordState().armed == std::vector<std::string>{"trk_keys"});
+    // Its port opens again: it records again, without a new arm.
+    m.rig.host->selectMidiInputs({"keys"});
+    m.pump(2);
+    m.rig.host->record(true);
+    m.settle();
+    m.pump(2);
+    m.playNow(0x90, 60);
+    m.pump(2);
+    const std::string takeId = takesOfKind(m.rig, "midi").at(0).takeId;
+    m.rig.host->record(false);
+    CHECK(m.rig.fixture.doc().midiClip("mclp_" + takeId) != nullptr);
+}
+
+TEST_CASE("disarming an instrument track whose MIDI input closed disarms it", "[engine][record][midi][early]") {
+    MidiRig m;
+    m.rig.host->arm("trk_keys", true);
+    m.rig.host->selectMidiInputs({});
+    m.pump(2);
+    m.rig.host->arm("trk_keys", false);
+    CHECK(m.rig.host->recordState().armed.empty());
+    CHECK(codeOf([&] { m.rig.host->record(true); }) == "no_input");  // nothing armed, and no audio input
 }
 
 TEST_CASE("a MIDI take whose file cannot be written ends the recording as disk", "[engine][record][midi][early]") {
