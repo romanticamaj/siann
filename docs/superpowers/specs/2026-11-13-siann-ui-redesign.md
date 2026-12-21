@@ -1664,6 +1664,16 @@ Decided by the main session within those recommendations, 2026-12-20; the mainta
 - The protocol has no `job.cancel`, so a render cannot be cancelled. Cancel closes the export dialog before Export is pressed; while the job runs the button is disabled and the dialog stays until the job ends.
 - An exported file's name is the engine's (`^[A-Za-z0-9._-]{1,64}$`) and its folder is the bundle's `renders`. The renderer gives the shell the name only; the shell makes the path.
 
+The status bar and the first start (`m5c-ui-status-first-run`), where the mockups `status-bar`, `first-run` and `setup-*` left points open:
+
+- `no_device` and `no_audio_backend`, or an empty device list, are the state none. A media code (`media_missing`, `media_hash_mismatch`, `media_mismatch`, `unsupported_media`, `decode_failed`, `too_large`, `load_failed`: the session's first graph could not be built) is not the device's fault: the segment says in the error colour that the project's audio cannot start and opens Studio Setup, whose banner gives the catalog's sentence for the code with the engine's code and message behind Details, and no Retry.
+- The "No input" tag is not shown while an input waits for the first record enable or monitor on macOS (`DeviceChoice.pending()`), nor on a joint (ASIO) device, as the mockup's `!joint`.
+- No error code is shown outside Details: the rule covers the device segment, Studio Setup outside Details, the start view and the device toasts in `m5c-ui-status-first-run`; the transport's and the Play tool's tooltips lose the code with `m5c-ui-record-path`.
+- The start view's button reads Studio Setup. The ASIO line shows only without a kept choice, on a computer whose list has an ASIO entry while another kind runs; it names the first ASIO entry. Use it sends that one choice through Studio Setup (which opens, so opening, refusal and return are seen) and a success is kept. On macOS the row says that the system asks for the microphone at the first recording while the input waits.
+- The microphone usage text is `mac.extendInfo.NSMicrophoneUsageDescription` in `app/electron-builder.json`, in English, so the Electron bundle carries it once a macOS package is made; a Node test reads it. The engine helper bundle's Info.plist and the `com.apple.security.device.audio-input` entitlement belong to m0-macos-bundle, which is not built. From source the Electron binary's own Info.plist carries a usage text, which is what the `macos-microphone` gate runs against.
+- The device lists follow `engine.devices_changed` without reopening the window. Nothing raised that event without hardware when the acceptance was written; items 44 and 46 now raise it in any build (control panel reopen, main-output fallback) without changing the list, so the e2e changes the fake device's list with the test-only launch option `--test-device-list` (architecture spec, "Process model").
+- The segment's `.devseg` is a shared rule of `app/renderer/ui/status-bar.css` (the report lists it), from existing tokens; its dot and pulse are `shell.css`'s, under `.devseg`. The start view's audio row (`.audio-row`, not listed) is styled in `shell.css` under `.start-view`.
+
 Adding a track (`m5c-ui-add-track`), where 5A left a point open:
 
 - A bus is always stereo and has no input, so the panel shows neither row for a bus.

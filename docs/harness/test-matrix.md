@@ -857,6 +857,7 @@ and the realtime libraries are unchanged); the allocation-guard tests stay green
 | Feature | N | D | U | E | F | M (tour) | Platforms | Gaps |
 |---|---|---|---|---|---|---|---|---|
 | m5c-ui-device-choice | | | Y (`device-groups`, `device-choice`, `studio-setup`, `audio-choice`, `record-store`, `engine-status`, `toasts`, `i18n-catalogs`) | Y (`studio-setup`, `i18n-fit`, `shell`: the preload surface) | - (the accepted mockup is the UX review's, not the fidelity gate's) | Y (30 retaken, 65 to 71 appended in a full run) | 3 | a real device is never opened: a Windows computer's list is answered by `support/device-route.ts`; the macOS microphone prompt is the gate `macos-microphone` |
+| m5c-ui-status-first-run (UI redesign 11.1, `status-bar`, `first-run`, `setup-*`) | Y (`engine_launch_test` `[devices][test_device_list]`: the option's usage rules, the listed entries, one `engine.devices_changed` per rewrite, a listed id opens the fake device) | | Y (`engine-status`, `device-segment`: one test per state, no engine code in three catalogs; `device-list`; `status-bar`: the `.devseg` button; `studio-setup`: lost, failed, none, microphone banners, live lists, Retry through `choose`; `toasts`; `start-view`: the audio row and the ASIO line; `microphone`; `device-choice`: macOS asks first; `i18n-catalogs`); Node `mac-usage-text` | Y (`status-bar.spec`: running with No input, cannot open, none; `studio-setup.spec`: the list follows the file, the engine's own retry clears the failed banner, none and Rescan, lost over the routed socket; `i18n-fit`; `shell`: the preload surface) | - (the accepted mockup is the UX review's, not the fidelity gate's) | Y (the segment's seven states, Studio Setup lost, busy and none, the start view's audio row with and without ASIO, the macOS refusal, appended) | 3 | the macOS microphone prompt and the usage text in a bundle: the manual gate `macos-microphone` on a Mac before M5c's exit (the siann-macos session or the maintainer); no real device list changes in CI: `--test-device-list` stands in for it |
 | m5c-ui-add-track (UI redesign 11.1, 5A) | | | Y (`ui-tokens`: the two new tokens and the shared rules; app unit `add-track-commands`: the first free input, the inputs of several tracks and their hint, one command list at the right index, the default and the numbered names, buses, the remembered choice, the duplicate; `track-menu`: the items, their keys and what is absent; `add-track-panel`, `track-menu-port`: the mockup's markup; `track-list-port`: the mono or stereo label; `layout`: the stored choice; `key-audit`, `key-preset`: F2 and Alt+F2; `i18n-catalogs`) | Y (`add-track.spec`, `arrange.spec`, `audition.spec`, `cubase-walkthrough.spec`, `i18n-fit.spec`) | - (the accepted mockup is the UX review's; a report against the old one) | Y (the panel, several stereo tracks, the menu and the header labels, appended) | 3 | move, colour: no engine command |
 | m5c-ui-export (Export Audio Mixdown, Rename Project, Show in File Manager) | | | Y (`export-model`: the name rule, the proposed and the next free name, the two ranges, `render.start`'s params; `export-job`: the job polled on an injected scheduler, its states, a failure and a refusal, no command sent; `export-dialog` and `rename-dialog`: the markup against the accepted mockup's, and the keys, an input method's composition among them; `export-shell`: the shell's path from a name; `app-menu`, `key-preset`, `project-controller`, `edit-guard`, `i18n-catalogs`); Node `spec-docs`: the specs' sections once each, the name rule, the preload bridge in the architecture spec, the dialog rules in UI redesign 11.2 | Y (`export.spec`, real engine, with a composition in the rename field; `i18n-fit`) | report | Y (`ux-tour`: the export dialog, a refused name, an existing file, done, rename) | 3 OS | A render reports no progress and cannot be cancelled (UI redesign 11.1); the native menu is not in a screenshot |
 
@@ -1480,7 +1481,16 @@ onto session.create, media.import, plans, session.save and render.start.
   sends none, so on Linux `features.deviceListEvents` is false, which
   `juce_device_info_test` and `engine_launch_test` assert per OS. The path from a
   notification to the event is tested on all three with a device type of the
-  test's own.
+  test's own, and since m5c-ui-status-first-run with the test-only launch option
+  `--test-device-list` (`engine_launch_test` `[test_device_list]`, the app's
+  `studio-setup.spec`), whose file stands in for the system's list on every OS.
+- **macOS only** (m5c-ui-status-first-run): the microphone permission. The
+  shell's `microphone.ts` is unit-tested on every OS with injected
+  `systemPreferences` and platform; Windows and Linux answer `granted` and never
+  ask. The system's question and a refusal on a real Mac are the manual gate
+  `macos-microphone` (3.2), run before M5c's exit by the siann-macos session or
+  the maintainer; the tour shows the refusal through a stubbed bridge under
+  `SIANN_SHELL_TEST`.
 - **Linux only**: RTSan (the whole suite); the nightly ASAN + UBSAN suite (A), the
   libFuzzer targets (Z; the seeded smoke test runs on all three), native coverage
   (C), the UX tour in three locales (T) and the performance scenario (Pf): Clang's
@@ -1523,6 +1533,7 @@ onto session.create, media.import, plans, session.save and render.start.
 | `engine.open_control_panel` in a core-only build, on macOS and on Linux (m5c-engine-device-config) | not a skip: those builds answer `not_supported` and say `features.deviceControlPanel` false, which `engine_launch_test` checks on every OS | in CI on the three OSes |
 | a real MIDI keyboard plays an instrument plugin through an instrument track with `monitor` input (m6b-midi-input; `auto` needs an armed track, which m6b-midi-record brings) | real hardware and a human gate (`midi-hardware`) | **owner: the maintainer**, once on Windows after m6b-midi-input lands; the result is recorded |
 | `[.][hostile-crash-child]` | hidden helper | run by its parent test; fine |
+| the macOS microphone question at the first record enable, a refusal with Open System Settings, and the usage text in the app's Info.plist (m5c-ui-status-first-run) | a Mac and a human at the system's dialog (`macos-microphone`) | the siann-macos session or the maintainer, on a Mac before M5c's exit |
 | M2 device bench, M0 macOS bundle signing, M4 JUCE `processBlock` audit, DAWproject into Cubase (L4) | human gates | maintainer, per milestone exit / release |
 
 ### 3.3 Path gating in pull requests
@@ -1628,7 +1639,7 @@ Playwright, which is not measured. The `bin/siann.js` branch figure, 42 % before
 
 | # | Gap | Risk | Proposed test | Owner |
 |---|---|---|---|---|
-| 8 | macOS-specific behaviour manual only (editor float/level, `m0-macos-bundle`, AU third-party) | Medium | an XCTest-free check in the desktop job: window level of an open editor via `CGWindowListCopyWindowInfo`; bundle `Info.plist` assertions once m0-macos-bundle is built | M0 / M5 exit |
+| 8 | macOS-specific behaviour manual only (editor float/level, `m0-macos-bundle`, AU third-party); the engine helper bundle's Info.plist with its microphone usage text and the `com.apple.security.device.audio-input` entitlement do not exist yet (m5c-ui-status-first-run puts the usage text in `app/electron-builder.json` only) | Medium | an XCTest-free check in the desktop job: window level of an open editor via `CGWindowListCopyWindowInfo`; bundle `Info.plist` assertions (the usage text, the entitlement) once m0-macos-bundle is built | M0 / M5 exit |
 | 11 | `read-model-sequence.json` never checked against the engine | Low-medium | native test that replays the sequence's commands and compares the emitted events | M5 follow-up |
 | 13 | m4-crash-recovery 3, m4-engine-device 3: ordering / link not asserted | Low | ctest: `siann-engine --print-error-mode` (test-only flag) before any plugin; CMake check that `siann_engine_*_tests` link `siann_rt_alloc_guard` | M4 follow-up |
 | 14 | No TSAN build | Low-medium: data races in the command/protocol thread handoff | a nightly `-fsanitize=thread` job over the protocol and realtime suites | M7 hardening |

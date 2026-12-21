@@ -231,6 +231,13 @@ years. Milestones are designed so that something useful exists at every stage.
   to load third-party plugins). It temporarily switches activation policy to
   regular when opening a plugin editor. AU (especially AUv3) requires the host to be
   a bundle, which this satisfies.
+  The microphone usage text (m5c-ui-status-first-run) is
+  `mac.extendInfo.NSMicrophoneUsageDescription` in `app/electron-builder.json`,
+  in English, so the Electron bundle carries it once a macOS package is made; a
+  Node test reads it. The engine helper bundle's Info.plist and the
+  `com.apple.security.device.audio-input` entitlement belong to m0-macos-bundle,
+  which is not built. From source the Electron binary's own Info.plist carries a
+  usage text, which is what the `macos-microphone` gate runs against.
 - Windows: plugin editor windows are owned by the Electron window via
   `GWLP_HWNDPARENT` across processes for z-order. macOS cannot parent windows across
   processes; editors float and the engine activates itself. Float is what stands in
@@ -258,7 +265,7 @@ years. Milestones are designed so that something useful exists at every stage.
   [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>] [--midi-device <fake|system>]
   [--fake-callback-nanos N] [--fake-open-failures N] [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
   [--record-ring-frames N] [--test-writer-stall-millis M] [--test-hold-commit <file>]
-  [--test-midi-script <file>]`
+  [--test-midi-script <file>] [--test-device-list <file>]`
   and announces itself with the launcher handshake (siann-protocol, Protocol v0
   item 17). `--plugin-dir` (repeatable) adds a directory to the platform's
   standard plugin directories the registry is filled from; one on a UNC path or
@@ -279,6 +286,15 @@ years. Milestones are designed so that something useful exists at every stage.
   the fake MIDI input of `--midi-device fake` a script: a JSON list of `{nanos, bytes}`,
   each played at `nanos` after the input opens; it implies nothing without
   `--midi-device fake`.
+  `--test-device-list <file>` (m5c-ui-status-first-run, test-only under the same
+  rule, with `--device fake`) names a JSON array of `{id, name, type,
+  inputChannels, outputChannels, isDefault, isDefaultInput, separateInputOutput}`
+  that `engine.devices` lists in place of the build's own list (an empty array is
+  a computer with no device); every listed id opens the fake device. The main
+  thread's tick reads the file again when its size or write time changed and
+  reports that as a device list notification, so one coalesced
+  `engine.devices_changed` follows (Protocol v0 item 39) and
+  `features.deviceListEvents` is true under the option.
 - The engine runs the graph driver on a device (m4-engine-device). M4 interim note:
   the process's main thread is both the command thread and the control thread. The
   protocol server runs without a pump thread, and the main thread calls one tick at
@@ -391,7 +407,8 @@ years. Milestones are designed so that something useful exists at every stage.
   wrong type reads as no choice. It belongs to this computer: no device id is
   ever written to a session or sent in a `command.execute`. The renderer reads
   and writes it through the preload bridge (`window.siann.audio`: `choice`,
-  `keep`) and does the selecting ("Frontend").
+  `keep`, and since m5c-ui-status-first-run `microphone`, `askMicrophone`,
+  `openMicrophoneSettings`) and does the selecting ("Frontend").
 - Crash-loop backoff: the shell restarts the engine after a delay that doubles from
   250 ms to a 10 s cap; the counter resets once the engine has stayed up 30 s;
   the shell allows 5 consecutive restarts (`SIANN_SHELL_MAX_RESTARTS`), so the exit
@@ -431,6 +448,16 @@ years. Milestones are designed so that something useful exists at every stage.
   microphone, camera, notifications or devices: audio I/O is the engine's.
   The renderer's CSP `connect-src` is `ws://` and `http://` to `127.0.0.1` only
   (the engine's socket and its peaks route, Protocol v0 item 23).
+  The microphone (m5c-ui-status-first-run): the shell, not the renderer, reads
+  and asks macOS through `systemPreferences` (`window.siann.audio.microphone()`
+  answers `granted`, `denied`, `restricted`, `not-determined`, or `granted` off
+  macOS; `askMicrophone()` asks once and answers the same;
+  `openMicrophoneSettings()` opens
+  `x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone`).
+  The renderer's own permission handlers still deny everything. On macOS the
+  renderer asks before it opens an input (the first record enable or monitor,
+  and a choice of input in Studio Setup); a refusal opens no input and is said
+  in a toast and in Studio Setup's banner with an Open System Settings button.
 - No devtools or reload: the shell installs an application menu built from role
   items without `toggleDevTools`, `reload` and `forceReload` (quit and the edit
   roles stay, and the app menu on macOS), the window has `webPreferences.devTools`
@@ -5593,6 +5620,22 @@ MySong.siann/                    a directory
   Only a choice the user made that succeeded is kept; a selection this rule
   makes never is, so a missing device comes back once it is connected again.
   A plain browser tab has no kept choice and sends nothing.
+- The microphone on macOS (m5c-ui-status-first-run): before the renderer opens
+  an input on macOS (the deferred input of the first start, or an input chosen
+  in Studio Setup) it asks the shell for the microphone permission
+  (`window.siann.audio.askMicrophone()`, "Process model", Permissions). A
+  refusal (`denied`, `restricted`) opens no input: the output runs alone, a
+  toast says so with a Studio Setup button, and Studio Setup's banner carries
+  Open System Settings. Windows and Linux never ask.
+- The device list (m5c-ui-status-first-run): the renderer subscribes to
+  `engine.devices_changed` whatever `features.deviceListEvents` says, and then
+  reads `engine.devices` and `engine.status` again (Protocol v0 item 39), so
+  Studio Setup's lists and the status bar follow a device that comes or goes
+  without reopening the window. Where the feature is false (Linux, core-only)
+  the list is read at connect, when Studio Setup opens and on Rescan. The
+  status bar's device segment is a button that opens Studio Setup and says in
+  words what runs or what is wrong (UI redesign 11.1); no engine code is shown
+  outside Details.
 - Recording (m5b-ui-recording; UI redesign UR-8, 3.1, 3.5): record enable on
   the track header, the strip and the Inspector sends one `record.arm`
   (`R` on the selected track); the armed set and `recording` are read from
