@@ -763,3 +763,40 @@ TEST_CASE("A plan preview ends when the plan leaves validated, and hearing a bra
     CHECK_FALSE(a.heard().has_value());
     CHECK(a.previewed().has_value());
 }
+
+TEST_CASE("A gesture cancelled or refused while a preview is heard returns the sound to the preview's value",
+          "[playback][audition][preview]") {
+    Fixture f;
+    Live p(f.session);
+    Auditioner a(p.engine, f.session);
+    p.pump(10);
+    const std::string hash = submitThreeSteps(f);
+    a.preview(hash, std::vector<std::size_t>{0, 1, 2});
+    p.pump(30);
+    const std::size_t revisions = f.session.history().revisions().size();
+    constexpr auto kGain = graph::TrackFaderNode::kGainMilliDb;
+
+    // trk_a is written by the plan: the preview holds -6 dB, main 0 dB.
+    REQUIRE(f.session.previewPlan(hash, {0, 1, 2}).track("trk_a")->gain.milliDb == -6'000);
+    p.engine.beginGesture("trk_a", kGain);
+    p.engine.updateGesture("trk_a", kGain, -20'000, 0);
+    p.pump(4);
+    p.engine.cancelGesture("trk_a", kGain);
+    int from = p.blockCount() + 1;
+    p.pump(10);
+    const auto ref = offline(f.session.previewPlan(hash, {0, 1, 2}), f.bundle(), framesOf(p));
+    CHECK(matches(p, ref, from, p.blockCount()));
+
+    // trk_c exists in the preview only: the commit on main is refused and the
+    // sound returns to the preview's value.
+    p.engine.beginGesture("trk_c", kGain);
+    p.engine.updateGesture("trk_c", kGain, -20'000, 0);
+    p.pump(4);
+    CHECK_THROWS(p.engine.endGesture("trk_c", kGain, "user", "t"));
+    from = p.blockCount() + 1;
+    p.pump(10);
+    const auto again = offline(f.session.previewPlan(hash, {0, 1, 2}), f.bundle(), framesOf(p));
+    CHECK(matches(p, again, from, p.blockCount()));
+    CHECK(f.session.history().revisions().size() == revisions);
+    REQUIRE(a.previewed().has_value());
+}

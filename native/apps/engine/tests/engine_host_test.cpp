@@ -2098,3 +2098,36 @@ TEST_CASE("rebind ends a plan preview", "[engine][host][preview][rebind]") {
     CHECK_FALSE(port->previewed().has_value());
     CHECK_FALSE(port->heard().has_value());
 }
+
+// m5c-engine-audition-ticked, fix round 1: while a preview is heard, a gesture
+// on a parameter the plan writes starts from the preview's value, not main's;
+// a track the preview adds is still not_found (the gesture commits on main).
+TEST_CASE("a gesture begun while a preview is heard starts from the preview's value",
+          "[engine][host][preview][gesture]") {
+    Rig rig;
+    session::Session& session = rig.fixture.session;
+    const std::string hash =
+        *session
+             .submitPlan({live_rig::cmd(R"({"op":"track.set_gain","trackId":"trk_a","gainMilliDb":-6000})"),
+                          live_rig::cmd(live_rig::addTrack("trk_c"))},
+                         {}, session.history().head().envelope.id)
+             .hashText;
+    protocol::AuditionPort* const audition = rig.host->auditionPort();
+    REQUIRE(audition != nullptr);
+    audition->preview(hash, std::nullopt);
+    REQUIRE(audition->previewed().has_value());
+    rig.pump(4);
+    protocol::GesturePort& port = *rig.host;
+    const protocol::GestureTarget gain = protocol::GestureTarget::track("trk_a", "gain");
+    CHECK(port.begin(gain) == -6'000.0);
+    port.cancel(gain);
+    try {
+        port.begin(protocol::GestureTarget::track("trk_c", "gain"));
+        FAIL("a track only the preview holds is not a gesture target");
+    } catch (const protocol::GesturePortError& error) {
+        CHECK(error.code() == "not_found");
+    }
+    audition->hearMain();
+    CHECK(port.begin(gain) == 0.0);
+    port.cancel(gain);
+}
