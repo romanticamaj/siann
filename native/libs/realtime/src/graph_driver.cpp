@@ -122,26 +122,29 @@ void GraphDriver::setUpResampling(const host::AudioDeviceConfig& config) {
         path->sessionRate = sessionRate;
         path->deviceRate = deviceRate;
         path->block = current_ != nullptr ? current_->maxBlockFrames() : kDefaultSrcBlock;
-        path->outputChannels = config.outputChannels;
+        // The channels the graph renders (the master pair), not the device's: the
+        // driver maps them to the main output pair (m5c-engine-io).
+        const int deviceOutputs = deviceStatus_.outputChannels > 0 ? deviceStatus_.outputChannels : config.outputChannels;
+        const int rendered = std::max(std::min(kRenderChannels, deviceOutputs), 1);
+        path->outputChannels = rendered;
         path->output = std::make_unique<StreamResampler>(static_cast<double>(sessionRate),
-                                                         static_cast<double>(deviceRate), config.outputChannels,
-                                                         path->block);
-        path->slots[0].allocate(config.outputChannels, path->block);
-        path->slots[1].allocate(config.outputChannels, path->block);
-        path->carry.allocate(config.outputChannels, 2 * path->output->maxOutputFrames());
+                                                         static_cast<double>(deviceRate), rendered, path->block);
+        path->slots[0].allocate(rendered, path->block);
+        path->slots[1].allocate(rendered, path->block);
+        path->carry.allocate(rendered, 2 * path->output->maxOutputFrames());
 
         // Feed the resampler its lookahead in silence, so the first callback
         // renders only its share and the output delay is exactly the report.
         const int lookahead = path->output->lookaheadFrames();
         PlanarBuffer produced;
-        produced.allocate(config.outputChannels, path->output->maxOutputFrames());
+        produced.allocate(rendered, path->output->maxOutputFrames());
         for (int done = 0; done < lookahead;) {
             const int n = std::min(path->block, lookahead - done);
             const int out = path->output->process(path->slots[0].pointers.data(), n, produced.pointers.data());
             if (path->carryCount + out > 2 * path->output->maxOutputFrames()) {
                 throw std::logic_error("the resampler produced more than its lookahead allows");
             }
-            for (int c = 0; c < config.outputChannels; ++c) {
+            for (int c = 0; c < rendered; ++c) {
                 std::copy_n(produced.data[static_cast<std::size_t>(c)].begin(), out,
                             path->carry.data[static_cast<std::size_t>(c)].begin() + path->carryCount);
             }
@@ -234,6 +237,24 @@ void GraphDriver::start(host::AudioDevice& device, const host::AudioDeviceConfig
     applyLoudnessReset();
     deviceStatus_ = device.open(config);
     setUpResampling(config);
+    // m5c-engine-io: the main pair as wanted, or the first two where the device lacks
+    // it, at full level; the test tone's terms at the device rate, nothing sounding.
+    {
+        const int outputs = deviceStatus_.outputChannels > 0 ? deviceStatus_.outputChannels : config.outputChannels;
+        const int rendered = std::min(kRenderChannels, outputs);
+        const int wanted = mainFirst_.load(std::memory_order_acquire);
+        appliedFirst_ = wanted + rendered <= outputs ? wanted : 0;
+        pairLevel_ = options_.fadeFrames;
+        const double rate = static_cast<double>(latency_.deviceRate > 0 ? latency_.deviceRate : config.sampleRate);
+        toneFrames_ = std::llround(rate * kTestToneMs / 1'000.0);
+        toneFade_ = std::max<std::int64_t>(std::llround(rate * kTestToneFadeMs / 1'000.0), 1);
+        toneStep_ = 2.0 * 3.14159265358979323846 * kTestToneHz / rate;
+        toneAmplitude_ = std::pow(10.0, kTestToneDbfs / 20.0);
+        toneGeneration_ = toneRequest_.load(std::memory_order_acquire) >> 8;  // a request before this start is void
+        toneAdopted_.store(toneGeneration_, std::memory_order_release);
+        toneOn_ = false;
+        toneActive_.store(false, std::memory_order_release);
+    }
     srcUnderruns_.store(0, std::memory_order_relaxed);
     srcMonitorUnderruns_.store(0, std::memory_order_relaxed);
     midiEventsDropped_.store(0, std::memory_order_relaxed);
@@ -726,6 +747,9 @@ void GraphDriver::finishStop() {
     pathRise_ = 0;
     pathEdges_ = {};
     startRise_ = false;
+    toneOn_ = false;  // a device stop ends the test tone, and one still asked for
+    toneActive_.store(false, std::memory_order_release);
+    toneAdopted_.store(toneRequest_.load(std::memory_order_acquire) >> 8, std::memory_order_release);
     if (countIn_.active) {
         endCountIn(false);  // the device stopped: the transport stays stopped
     }
@@ -812,7 +836,10 @@ void GraphDriver::publishCapturePass() noexcept {
 
 // ---- audio thread ----------------------------------------------------------
 
-void GraphDriver::process(const host::AudioBufferView& input, const host::AudioBufferView& output) noexcept {
+void GraphDriver::process(const host::AudioBufferView& input, const host::AudioBufferView& deviceOutput) noexcept {
+    meterDeviceInput(input);
+    // The graph renders the master pair into the main output pair (m5c-engine-io).
+    const host::AudioBufferView output = mainPair(deviceOutput);
     adoptCaptureLoop();
     drainCycle();
     drainClickTempo();
@@ -910,6 +937,8 @@ void GraphDriver::process(const host::AudioBufferView& input, const host::AudioB
         }
         renderInput_ = {};
     }
+    finishMainPair(deviceOutput);
+    addTestTone(deviceOutput);
 
     if (duckActive_ && duckRemaining_ == 0) {
         const bool swapped = next_.graph != nullptr;
@@ -1623,6 +1652,169 @@ void GraphDriver::renderSpan(const host::AudioBufferView& output, int offset, in
     // The count-in (spec, "Click"): at the same tap, whether or not the metronome
     // is on, while the transport is held (and the last burst's tail after it).
     addCountIn(output, offset, frames);
+}
+
+// ---- device I/O (m5c-engine-io; spec, Protocol v0 item 46) ------------------
+
+bool GraphDriver::startTestTone(int first) noexcept {
+    if (state_ != DriverState::realtime || first < 0 || first > 0xFF ||
+        first + kRenderChannels > deviceStatus_.outputChannels) {
+        return false;
+    }
+    toneNext_ = std::max(toneNext_, toneRequest_.load(std::memory_order_acquire) >> 8) + 1;
+    toneRequest_.store((toneNext_ << 8) | static_cast<std::uint64_t>(first), std::memory_order_release);
+    return true;
+}
+
+void GraphDriver::stopTestTone() noexcept {
+    toneStop_.store(toneRequest_.load(std::memory_order_acquire) >> 8, std::memory_order_release);
+}
+
+bool GraphDriver::testToneSounding() const noexcept {
+    // The adopted generation first: the audio thread sets toneActive_ before it.
+    const std::uint64_t adopted = toneAdopted_.load(std::memory_order_acquire);
+    return adopted != toneRequest_.load(std::memory_order_acquire) >> 8 || toneActive_.load(std::memory_order_acquire);
+}
+
+DeviceInputMeter GraphDriver::takeDeviceInputMeter(int channel) noexcept {
+    DeviceInputMeter out;
+    if (channel < 0 || channel >= kMaxDeviceInputMeters) {
+        return out;
+    }
+    detail::DeviceMeterSlot& slot = deviceMeters_[static_cast<std::size_t>(channel)];
+    out.peak = std::max(slot.peak.load(std::memory_order_relaxed), slot.held.exchange(0.0f, std::memory_order_relaxed));
+    out.rms = slot.rms.load(std::memory_order_relaxed);
+    out.blocks = deviceInputBlocks_.load(std::memory_order_acquire);
+    return out;
+}
+
+// Audio thread: each device input channel's peak and RMS, before anything else of
+// the callback sees the input; nothing is written while metering is off.
+void GraphDriver::meterDeviceInput(const host::AudioBufferView& input) noexcept {
+    if (!deviceMetering_.load(std::memory_order_acquire) || input.channels == nullptr) {
+        return;
+    }
+    const int channels = std::min(input.channelCount, kMaxDeviceInputMeters);
+    for (int c = 0; c < channels; ++c) {
+        const float* samples = input.channel(c);
+        float peak = 0.0f;
+        double sum = 0.0;
+        for (int i = 0; i < input.frames; ++i) {
+            const float v = samples[i];
+            peak = std::max(peak, std::abs(v));
+            sum += static_cast<double>(v) * static_cast<double>(v);
+        }
+        detail::DeviceMeterSlot& slot = deviceMeters_[static_cast<std::size_t>(c)];
+        slot.peak.store(peak, std::memory_order_relaxed);
+        float was = slot.held.load(std::memory_order_relaxed);
+        while (peak > was && !slot.held.compare_exchange_weak(was, peak, std::memory_order_relaxed)) {
+        }
+        slot.rms.store(input.frames > 0 ? static_cast<float>(std::sqrt(sum / input.frames)) : 0.0f,
+                       std::memory_order_relaxed);
+    }
+    deviceInputBlocks_.fetch_add(1, std::memory_order_release);
+}
+
+// Audio thread: the view the graph renders into, the main pair's channels. A new
+// pair is taken once the old one has faded out (finishMainPair).
+host::AudioBufferView GraphDriver::mainPair(const host::AudioBufferView& output) noexcept {
+    const int rendered = std::min(kRenderChannels, output.channelCount);
+    if (rendered <= 0 || output.channels == nullptr) {
+        return output;
+    }
+    int wanted = mainFirst_.load(std::memory_order_acquire);
+    if (wanted + rendered > output.channelCount) {
+        wanted = 0;  // a pair the device lacks: the first two
+    }
+    if (appliedFirst_ + rendered > output.channelCount) {
+        appliedFirst_ = 0;
+    }
+    if (wanted != appliedFirst_ && pairLevel_ == 0) {
+        appliedFirst_ = wanted;
+    }
+    for (int c = 0; c < rendered; ++c) {
+        pairPointers_[static_cast<std::size_t>(c)] = output.channels[appliedFirst_ + c];
+    }
+    return host::AudioBufferView{pairPointers_.data(), rendered, output.frames};
+}
+
+// Audio thread: silence on every channel outside the pair, and the pair's fade
+// toward the wanted one (out of the old pair, then into the new).
+void GraphDriver::finishMainPair(const host::AudioBufferView& output) noexcept {
+    const int rendered = std::min(kRenderChannels, output.channelCount);
+    if (rendered <= 0 || output.channels == nullptr) {
+        return;
+    }
+    for (int c = 0; c < output.channelCount; ++c) {
+        if (c < appliedFirst_ || c >= appliedFirst_ + rendered) {
+            std::fill_n(output.channels[c], output.frames, 0.0f);
+        }
+    }
+    int wanted = mainFirst_.load(std::memory_order_acquire);
+    if (wanted + rendered > output.channelCount) {
+        wanted = 0;
+    }
+    const int fade = options_.fadeFrames;
+    const int target = wanted == appliedFirst_ ? fade : 0;
+    if (pairLevel_ == fade && target == fade) {
+        return;  // steady at full level
+    }
+    const float scale = 1.0f / static_cast<float>(fade);
+    for (int i = 0; i < output.frames; ++i) {
+        if (pairLevel_ < target) {
+            ++pairLevel_;
+        } else if (pairLevel_ > target) {
+            --pairLevel_;
+        }
+        const float gain = static_cast<float>(pairLevel_) * scale;
+        for (int c = 0; c < rendered; ++c) {
+            output.channels[appliedFirst_ + c][i] *= gain;
+        }
+    }
+}
+
+// Audio thread: the test tone, added to the device output after everything else.
+void GraphDriver::addTestTone(const host::AudioBufferView& output) noexcept {
+    const std::uint64_t request = toneRequest_.load(std::memory_order_acquire);
+    const std::uint64_t generation = request >> 8;
+    const std::uint64_t stopped = toneStop_.load(std::memory_order_acquire);
+    if (generation != toneGeneration_) {
+        if (toneOn_) {
+            toneEnd_ = std::min(toneEnd_, tonePosition_ + toneFade_);  // the one sounding fades out first
+        } else {
+            toneGeneration_ = generation;
+            toneFirst_ = static_cast<int>(request & 0xFF);
+            tonePosition_ = 0;
+            toneEnd_ = toneFrames_;
+            toneOn_ = stopped < generation && output.channels != nullptr && toneFirst_ + 2 <= output.channelCount;
+            toneActive_.store(toneOn_, std::memory_order_release);
+            toneAdopted_.store(generation, std::memory_order_release);
+        }
+    }
+    if (!toneOn_) {
+        return;
+    }
+    if (stopped >= toneGeneration_) {
+        toneEnd_ = std::min(toneEnd_, tonePosition_ + toneFade_);
+    }
+    if (toneFirst_ + 2 <= output.channelCount && output.channels != nullptr) {
+        float* left = output.channels[toneFirst_];
+        float* right = output.channels[toneFirst_ + 1];
+        const double fade = static_cast<double>(toneFade_);
+        for (int i = 0; i < output.frames && tonePosition_ < toneEnd_; ++i, ++tonePosition_) {
+            const double k = static_cast<double>(tonePosition_);
+            const double envelope = std::min({1.0, k / fade, static_cast<double>(toneEnd_ - tonePosition_) / fade});
+            const auto v = static_cast<float>(toneAmplitude_ * envelope * std::sin(toneStep_ * k));
+            left[i] += v;
+            right[i] += v;
+        }
+    } else {
+        tonePosition_ = toneEnd_;
+    }
+    if (tonePosition_ >= toneEnd_) {
+        toneOn_ = false;
+        toneActive_.store(false, std::memory_order_release);
+    }
 }
 
 }  // namespace siann::realtime
