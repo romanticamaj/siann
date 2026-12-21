@@ -13,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -57,6 +58,117 @@ namespace {
 
 constexpr const char* kFakeDevice = "fake";
 
+// --test-device-list (m5c-ui-status-first-run; spec, "Process model"): a JSON array
+// of {id, name, type, inputChannels, outputChannels, isDefault, isDefaultInput,
+// separateInputOutput}, id a non-empty string, the counts non-negative integers
+// or null. Throws std::runtime_error saying what is wrong.
+std::vector<protocol::DeviceDescription> readDeviceList(const fs::path& file) {
+    const Value parsed = json::parse(io::readFile(file));
+    if (parsed.kind() != Value::Kind::array) {
+        throw std::runtime_error("must be a JSON array of devices");
+    }
+    std::vector<protocol::DeviceDescription> listed;
+    for (const Value& item : parsed.asArray()) {
+        const Value* id = item.kind() == Value::Kind::object ? item.find("id") : nullptr;
+        if (id == nullptr || id->kind() != Value::Kind::string || id->asString().empty()) {
+            throw std::runtime_error("has a device without an id");
+        }
+        protocol::DeviceDescription one;
+        one.id = id->asString();
+        const auto text = [&](const char* key, const std::string& otherwise) {
+            const Value* member = item.find(key);
+            if (member == nullptr || member->kind() == Value::Kind::null) return otherwise;
+            if (member->kind() != Value::Kind::string) throw std::runtime_error(std::string("has a ") + key + " that is not a string");
+            return member->asString();
+        };
+        const auto flag = [&](const char* key) {
+            const Value* member = item.find(key);
+            if (member == nullptr || member->kind() == Value::Kind::null) return false;
+            if (member->kind() != Value::Kind::boolean) throw std::runtime_error(std::string("has a ") + key + " that is not a bool");
+            return member->asBool();
+        };
+        const auto count = [&](const char* key) -> std::optional<int> {
+            const Value* member = item.find(key);
+            if (member == nullptr || member->kind() == Value::Kind::null) return std::nullopt;
+            if (member->kind() != Value::Kind::number || !(member->asNumber() >= 0 && member->asNumber() <= 1'024) ||
+                member->asNumber() != static_cast<double>(static_cast<int>(member->asNumber()))) {
+                throw std::runtime_error(std::string("has a ") + key + " that is not an integer from 0 to 1024");
+            }
+            return static_cast<int>(member->asNumber());
+        };
+        one.name = text("name", one.id);
+        one.type = text("type", "");
+        one.inputChannels = count("inputChannels");
+        one.outputChannels = count("outputChannels");
+        one.isDefault = flag("isDefault");
+        one.isDefaultInput = flag("isDefaultInput");
+        one.separateInputOutput = flag("separateInputOutput");
+        listed.push_back(std::move(one));
+    }
+    return listed;
+}
+
+// The list of --test-device-list as the engine serves it. All of it runs on the main
+// thread: engine.devices, engine.select_device and the tick, which polls the file's
+// size and write time and, when either changed and the file reads, takes the new
+// list and reports it as a device list notification (the watch's onChange).
+class TestDeviceList {
+public:
+    TestDeviceList(fs::path file, std::vector<protocol::DeviceDescription> initial)
+        : file_(std::move(file)), listed_(std::move(initial)), stamp_(stampOf(file_)) {}
+
+    const std::vector<protocol::DeviceDescription>& listed() const { return listed_; }
+
+    void watch(std::function<void()> onChange) { onChange_ = std::move(onChange); }
+
+    void poll() {
+        const Stamp now = stampOf(file_);
+        if (now == stamp_) {
+            return;
+        }
+        try {
+            listed_ = readDeviceList(file_);
+        } catch (const std::exception&) {
+            return;  // half written: read again at the next tick
+        }
+        stamp_ = now;
+        if (onChange_) {
+            onChange_();
+        }
+    }
+
+private:
+    struct Stamp {
+        std::uintmax_t size = 0;
+        fs::file_time_type written{};
+        bool operator==(const Stamp&) const = default;
+    };
+
+    static Stamp stampOf(const fs::path& file) {
+        std::error_code sizeError;
+        std::error_code timeError;
+        Stamp stamp{fs::file_size(file, sizeError), fs::last_write_time(file, timeError)};
+        return sizeError || timeError ? Stamp{} : stamp;
+    }
+
+    fs::path file_;
+    std::vector<protocol::DeviceDescription> listed_;
+    Stamp stamp_;
+    std::function<void()> onChange_;
+};
+
+// The host's watch of the test list: notifies while it lives.
+class TestDeviceListWatch final : public DeviceListWatch {
+public:
+    TestDeviceListWatch(std::shared_ptr<TestDeviceList> list, std::function<void()> onChange) : list_(std::move(list)) {
+        list_->watch(std::move(onChange));
+    }
+    ~TestDeviceListWatch() override { list_->watch(nullptr); }
+
+private:
+    std::shared_ptr<TestDeviceList> list_;
+};
+
 struct Options {
     fs::path session;
     std::string host = "127.0.0.1";
@@ -82,6 +194,10 @@ struct Options {
     // open, each message that many nanoseconds after it.
     std::optional<fs::path> testMidiScript;
     std::vector<host::MidiInputEvent> midiScript;  // hostTimeNanos: from the open
+    // --test-device-list (m5c-ui-status-first-run): engine.devices lists the file's
+    // devices in place of the build's, and each opens the fake device.
+    std::optional<fs::path> testDeviceListFile;
+    std::shared_ptr<TestDeviceList> testDeviceList;
 };
 
 // --test-midi-script: a JSON list of {nanos, bytes}, nanos a non-negative integer
@@ -398,6 +514,8 @@ Options parseOptions(const std::vector<std::string>& args) {
             options.testHoldCommit = pathFromUtf8(value());
         } else if (arg == "--test-midi-script") {
             options.testMidiScript = pathFromUtf8(value());
+        } else if (arg == "--test-device-list") {
+            options.testDeviceListFile = pathFromUtf8(value());
         } else {
             throw LaunchError("usage", "unknown option " + arg +
                                            "; usage: siann-engine --session <bundle> [--host 127.0.0.1] [--port 0] "
@@ -407,7 +525,8 @@ Options parseOptions(const std::vector<std::string>& args) {
                                            "[--fake-callback-nanos N] [--fake-open-failures N] "
                                            "[--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge] "
                                            "[--record-ring-frames N] [--test-writer-stall-millis M] "
-                                           "[--test-hold-commit <file>] [--test-midi-script <file>]");
+                                           "[--test-hold-commit <file>] [--test-midi-script <file>] "
+                                           "[--test-device-list <file>]");
         }
     }
     if (!haveSession || options.session.empty()) {
@@ -439,6 +558,7 @@ Options parseOptions(const std::vector<std::string>& args) {
                            : options.testWriterStallMillis ? "--test-writer-stall-millis"
                            : options.testHoldCommit        ? "--test-hold-commit"
                            : options.testMidiScript        ? "--test-midi-script"
+                           : options.testDeviceListFile    ? "--test-device-list"
                                                            : nullptr;
     if (testOnly != nullptr && environmentValue("SIANN_SHELL_TEST") != "1") {
         throw LaunchError("usage", std::string(testOnly) + " needs SIANN_SHELL_TEST=1 in the environment");
@@ -448,6 +568,18 @@ Options parseOptions(const std::vector<std::string>& args) {
             throw LaunchError("usage", "--test-midi-script needs --midi-device fake");
         }
         options.midiScript = readMidiScript(*options.testMidiScript);
+    }
+    if (options.testDeviceListFile) {
+        if (options.device != kFakeDevice) {
+            throw LaunchError("usage", "--test-device-list needs --device fake");
+        }
+        std::vector<protocol::DeviceDescription> listed;
+        try {
+            listed = readDeviceList(*options.testDeviceListFile);
+        } catch (const std::exception& error) {
+            throw LaunchError("usage", std::string("--test-device-list ") + error.what());
+        }
+        options.testDeviceList = std::make_shared<TestDeviceList>(*options.testDeviceListFile, std::move(listed));
     }
     return options;
 }
@@ -525,6 +657,17 @@ EngineHostOptions hostOptions(const Options& options, std::ostream& err) {
         }
         return hardwareDevice();
     };
+    if (options.testDeviceList) {
+        // The test list in place of the build's: every entry is the fake device.
+        const std::shared_ptr<TestDeviceList> list = options.testDeviceList;
+        chosen.listDevices = [list] { return list->listed(); };
+        chosen.watchDeviceList = [list](std::function<void()> onChange) -> std::unique_ptr<DeviceListWatch> {
+            return std::make_unique<TestDeviceListWatch>(list, std::move(onChange));
+        };
+        chosen.deviceFactory = [fake](const std::string&) -> std::unique_ptr<host::AudioDevice> {
+            return std::make_unique<host::FakeAudioDevice>(fake);
+        };
+    }
     if (options.device == kFakeDevice) {
         chosen.device = std::make_unique<host::FakeAudioDevice>(fake);
         if (options.fakeCallbackNanos) {
@@ -720,9 +863,12 @@ int runEngine(const std::vector<std::string>& args, std::ostream& out, std::ostr
         out.flush();
 
         // --test-wedge: no stop flag, so neither stdin EOF nor SIGTERM ends it.
-        mainThread.serve(options.testWedge ? nullptr : stop, [&server, &host, &err] {
+        mainThread.serve(options.testWedge ? nullptr : stop, [&server, &host, &err, &options] {
             try {
                 server.pump();
+                if (options.testDeviceList) {
+                    options.testDeviceList->poll();  // a rewritten list is a notification
+                }
                 host.tick();
             } catch (const std::exception& error) {
                 // Methods answer their own exceptions; this keeps the engine up
