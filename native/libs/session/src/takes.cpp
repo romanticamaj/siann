@@ -437,6 +437,7 @@ PreparedTake prepareTake(const fs::path& bundle, const std::string& takeId, cons
             throw SessionError("take_has_no_audio", "MIDI take " + takeId + " has no durable position");
         }
         out.midiEnd = last->stamp;
+        checkMidiTake(out.manifest, out.midiEnd);  // a damaged take stays pending, for a reject
         records.erase(std::prev(last.base()), records.end());
         std::erase_if(records, [](const media::MidiTakeRecord& record) {
             return record.kind != media::MidiTakeRecordKind::event;

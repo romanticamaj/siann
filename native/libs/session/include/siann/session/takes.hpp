@@ -144,6 +144,16 @@ struct MidiTakeClip {
 // _p<k> (from 2) added to its id, cut at the tick of the event that would not fit
 // with the note-offs its sounding keys need. No event at all, or a clip shorter
 // than one tick: none.
+//
+// The manifest and `end` are read from files: a value outside the timeline's range
+// (2^42 either way; for a loop also right, and a pass or a count of passes past
+// kMaxMidiTakePasses) or a sample rate outside the conversions' is invalid_take,
+// and an event whose stamp lies outside the take is left out, so the work is
+// bounded by the events and the passes.
+inline constexpr std::int64_t kMaxMidiTakePasses = 65'536;
+// What midiClips checks of the manifest and `end`, without the events: throws
+// invalid_take, nothing for a manifest without a start. prepareTake calls it.
+void checkMidiTake(const TakeManifest& manifest, std::int64_t end);
 std::vector<MidiTakeClip> midiClips(const TakeManifest& manifest, const std::vector<media::MidiTakeRecord>& records,
                                     std::int64_t end, const time::TempoMap& tempo);
 

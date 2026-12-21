@@ -116,7 +116,72 @@ struct Event {
     model::MidiEvent message;   // its tick unset
 };
 
+constexpr std::int64_t kMaxPosition = time::kMaxPositionMagnitude;
+
+[[noreturn]] void damaged(const TakeManifest& manifest, const std::string& what) {
+    throw SessionError("invalid_take", "MIDI take " + manifest.takeId + " " + what);
+}
+
+// The pass an unwrapped position lies in.
+std::int64_t passOf(const TakeLoop& loop, std::int64_t position) {
+    return position < loop.right ? 1 : 2 + (position - loop.right) / (loop.right - loop.left);
+}
+
+// The take's range in unwrapped positions: a loop recording's stamps run on over
+// its wraps, and its start is placed in the pass the manifest names. The manifest
+// and the end stamp come from files a crash or anybody may have left: every value
+// is held to the timeline's range (2^42) and the passes to kMaxMidiTakePasses
+// before it is used, so that no sum or product below overflows and the passes are
+// bounded.
+struct Range {
+    std::int64_t from = 0;
+    std::int64_t until = 0;
+};
+
+Range rangeOf(const TakeManifest& manifest, std::int64_t end) {
+    const auto positions = [](std::int64_t value) { return value >= -kMaxPosition && value <= kMaxPosition; };
+    const std::int64_t offset = manifest.recordOffset;
+    if (manifest.sampleRate < time::kMinSampleRate || manifest.sampleRate > time::kMaxSampleRate) {
+        damaged(manifest, "has a sample rate out of range");
+    }
+    if (!positions(offset) || !positions(*manifest.startPosition) || !positions(end)) {
+        damaged(manifest, "has a position out of range");
+    }
+    Range range;
+    range.from = *manifest.startPosition - offset;
+    if (manifest.loop) {
+        const TakeLoop& loop = *manifest.loop;
+        if (loop.left < 0 || loop.right <= loop.left || loop.right > kMaxPosition || loop.pass < 1 ||
+            loop.pass > kMaxMidiTakePasses) {
+            damaged(manifest, "has a loop out of range");
+        }
+        if (loop.pass > 1) {
+            // At most 2^42 + 2^16 * 2^42 + 2^44.
+            range.from = loop.right + (loop.pass - 2) * (loop.right - loop.left) + (range.from - loop.left);
+        }
+    }
+    range.from = std::max<std::int64_t>(range.from, 0);
+    range.until = end - offset;
+    if (range.from > kMaxPosition || range.until > kMaxPosition) {
+        damaged(manifest, "has a position out of range");
+    }
+    if (manifest.loop && range.until > range.from) {
+        const TakeLoop& loop = *manifest.loop;
+        const std::int64_t last = passOf(loop, range.until - 1);
+        if (last > kMaxMidiTakePasses || loop.pass + (last - passOf(loop, range.from)) > kMaxMidiTakePasses) {
+            damaged(manifest, "has more than " + std::to_string(kMaxMidiTakePasses) + " passes");
+        }
+    }
+    return range;
+}
+
 }  // namespace
+
+void checkMidiTake(const TakeManifest& manifest, std::int64_t end) {
+    if (manifest.startPosition) {
+        rangeOf(manifest, end);
+    }
+}
 
 std::vector<MidiTakeClip> midiClips(const TakeManifest& manifest, const std::vector<media::MidiTakeRecord>& records,
                                     std::int64_t end, const time::TempoMap& tempo) {
@@ -129,23 +194,17 @@ std::vector<MidiTakeClip> midiClips(const TakeManifest& manifest, const std::vec
         return tempo.toMusic(time::AudioTime{std::max<std::int64_t>(sample, 0)}, manifest.sampleRate).ticks;
     };
 
-    // The take's range in unwrapped positions: a loop recording's stamps run on over
-    // its wraps, and its start is placed in the pass the manifest names.
-    std::int64_t from = *manifest.startPosition - offset;
-    if (manifest.loop && manifest.loop->pass > 1) {
-        const TakeLoop& loop = *manifest.loop;
-        from = loop.right + (loop.pass - 2) * (loop.right - loop.left) + (from - loop.left);
-    }
-    from = std::max<std::int64_t>(from, 0);
-    const std::int64_t until = end - offset;
+    const auto [from, until] = rangeOf(manifest, end);  // checked: invalid_take
 
     std::vector<Event> events;
     for (const media::MidiTakeRecord& record : records) {
-        const std::int64_t position = record.stamp - offset;
-        if (record.kind != media::MidiTakeRecordKind::event || position < from || position >= until) {
+        // A stamp is any 64-bit value: compared before the offset is taken off it.
+        if (record.kind != media::MidiTakeRecordKind::event || record.stamp < offset + from ||
+            record.stamp >= offset + until) {
             continue;
         }
-        events.push_back(Event{position, model::MidiEvent{0, record.status, record.data1, record.data2}});
+        events.push_back(
+            Event{record.stamp - offset, model::MidiEvent{0, record.status, record.data1, record.data2}});
     }
     if (events.empty()) {
         return clips;
@@ -161,8 +220,10 @@ std::vector<MidiTakeClip> midiClips(const TakeManifest& manifest, const std::vec
         const TakeLoop& loop = *manifest.loop;
         const std::int64_t length = loop.right - loop.left;
         std::int64_t at = from;
+        // rangeOf bounds the passes: at most kMaxMidiTakePasses segments.
+        segments.reserve(static_cast<std::size_t>(passOf(loop, until - 1) - passOf(loop, from) + 1));
         while (at < until) {
-            const std::int64_t pass = at < loop.right ? 1 : 2 + (at - loop.right) / length;
+            const std::int64_t pass = passOf(loop, at);
             const std::int64_t passEnd = pass == 1 ? loop.right : loop.right + (pass - 1) * length;
             const std::int64_t place = pass == 1 ? at : loop.left + (at - loop.right) % length;
             const std::int64_t stop = std::min(passEnd, until);
@@ -188,6 +249,9 @@ std::vector<MidiTakeClip> midiClips(const TakeManifest& manifest, const std::vec
         const Segment& segment = segments[n];
         const std::int64_t first = tick(segment.place);
         const std::int64_t last = tick(segment.place + (segment.until - segment.from));
+        if (last > kMaxPosition) {
+            damaged(manifest, "ends past the timeline");  // more ticks than a MIDI clip may reach
+        }
         const std::string id = n == 0 ? base : base + "_" + std::to_string(n + 1);
         const auto finish = [&](Part& part, std::int64_t endTick, int k) {
             part.endNotes(endTick);

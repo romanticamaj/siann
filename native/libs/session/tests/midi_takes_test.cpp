@@ -12,6 +12,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <random>
 #include <set>
@@ -344,6 +345,117 @@ TEST_CASE("midiClips: a loop recording is one clip per pass on its lane, the hea
                                      {clips[0].length, 0x80, 61, 0x40}}));
     CHECK(clips[1].events.empty());
     CHECK(clips[3].events == notes({{tick(5'000) - tick(4'800), 0x92, 70, 100}, {clips[3].length, 0x82, 70, 0x40}}));
+}
+
+// The manifest and the end stamp are read from files (a recovery after a crash):
+// hostile values are invalid_take before any arithmetic or any pass is cut.
+TEST_CASE("midiClips: a position, an offset, an end or a sample rate out of range is invalid_take",
+          "[takes][midi][clips][hostile]") {
+    constexpr std::int64_t kHuge = std::numeric_limits<std::int64_t>::max();
+    constexpr std::int64_t kLeast = std::numeric_limits<std::int64_t>::min();
+    constexpr std::int64_t kTimeline = std::int64_t{1} << 42;
+    const std::vector<MidiTakeRecord> events{ev(kOffset + 25, 0x90, 60)};
+    const auto code = [&](const TakeManifest& m, std::int64_t end) {
+        return errorCode([&] { siann::session::midiClips(m, events, end, kTempo); });
+    };
+    TakeManifest m = midiManifest("take_bad");
+    m.startPosition = kOffset;
+    CHECK(code(m, kOffset + 4'800) == "no error");
+    for (const std::int64_t end : {kHuge, kLeast, kTimeline + 1, kOffset + kTimeline + 1}) {
+        INFO("end " << end);
+        CHECK(code(m, end) == "invalid_take");
+    }
+    for (const std::int64_t value : {kHuge, kLeast, kTimeline + 1, -kTimeline - 1}) {
+        INFO("value " << value);
+        TakeManifest start = m;
+        start.startPosition = value;
+        CHECK(code(start, kOffset + 4'800) == "invalid_take");
+        TakeManifest offset = m;
+        offset.recordOffset = value;
+        CHECK(code(offset, kOffset + 4'800) == "invalid_take");
+    }
+    for (const std::int64_t rate : {std::int64_t{0}, std::int64_t{1}, std::int64_t{-48'000}, kHuge}) {
+        INFO("rate " << rate);
+        TakeManifest bad = m;
+        bad.sampleRate = rate;
+        CHECK(code(bad, kOffset + 4'800) == "invalid_take");
+    }
+    // The same check without the events, as prepareTake runs it.
+    CHECK(errorCode([&] { siann::session::checkMidiTake(m, kHuge); }) == "invalid_take");
+    CHECK(errorCode([&] { siann::session::checkMidiTake(m, kOffset + 4'800); }) == "no error");
+    CHECK(errorCode([&] { siann::session::checkMidiTake(midiManifest("take_none"), kHuge); }) == "no error");
+}
+
+TEST_CASE("midiClips: a stamp outside the take is left out, whatever its value", "[takes][midi][clips][hostile]") {
+    TakeManifest m = midiManifest("take_st");
+    m.startPosition = kOffset;
+    const std::vector<MidiTakeRecord> events{
+        ev(std::numeric_limits<std::int64_t>::min(), 0x90, 1), ev(std::numeric_limits<std::int64_t>::min() + 1, 0x90, 2),
+        ev(kOffset + 25, 0x90, 60),                            ev(std::numeric_limits<std::int64_t>::max(), 0x90, 3),
+        ev(std::numeric_limits<std::int64_t>::max() - kOffset + 1, 0x90, 4)};
+    const std::vector<MidiTakeClip> clips = siann::session::midiClips(m, events, kOffset + 4'800, kTempo);
+    REQUIRE(clips.size() == 1);
+    CHECK(clips[0].events == notes({{2, 0x90, 60, 100}, {384, 0x80, 60, 0x40}}));
+}
+
+TEST_CASE("midiClips: a loop out of range or of too many passes is invalid_take, and never cut",
+          "[takes][midi][clips][hostile][loop]") {
+    constexpr std::int64_t kHuge = std::numeric_limits<std::int64_t>::max();
+    constexpr std::int64_t kTimeline = std::int64_t{1} << 42;
+    constexpr std::int64_t kPasses = siann::session::kMaxMidiTakePasses;
+    const std::vector<MidiTakeRecord> events{ev(kOffset + 5, 0x90, 60)};
+    const auto code = [&](siann::session::TakeLoop loop, std::int64_t start, std::int64_t end) {
+        TakeManifest m = midiManifest("take_lp");
+        m.startPosition = start;
+        m.loop = loop;
+        return errorCode([&] { siann::session::midiClips(m, events, end, kTempo); });
+    };
+    // A loop of one frame and an end 2^40 frames on: 2^40 passes.
+    CHECK(code({0, 1, 1}, kOffset, kOffset + (std::int64_t{1} << 40)) == "invalid_take");
+    // What the manifest reader refuses, and what it lets through.
+    CHECK(code({0, 0, 1}, kOffset, kOffset + 100) == "invalid_take");
+    CHECK(code({10, 5, 1}, kOffset, kOffset + 100) == "invalid_take");
+    CHECK(code({-5, 5, 1}, kOffset, kOffset + 100) == "invalid_take");
+    CHECK(code({0, 100, 0}, kOffset, kOffset + 100) == "invalid_take");
+    CHECK(code({0, kHuge, 1}, kOffset, kOffset + 100) == "invalid_take");
+    CHECK(code({0, kTimeline + 1, 1}, kOffset, kOffset + 100) == "invalid_take");
+    CHECK(code({0, 100, kHuge}, kOffset, kOffset + 100) == "invalid_take");  // (pass - 2) * length
+    CHECK(code({0, kTimeline, kPasses}, kOffset, kOffset + 100) == "invalid_take");  // an unwrapped start past 2^42
+    CHECK(code({0, 100, kPasses + 1}, kOffset, kOffset + 100) == "invalid_take");
+
+    // The most passes a take has: 65,536 of 25 frames (2 ticks) each, a clip per pass.
+    TakeManifest m = midiManifest("take_most");
+    m.startPosition = kOffset;
+    m.loop = siann::session::TakeLoop{0, 25, 1};
+    const std::vector<MidiTakeClip> clips = siann::session::midiClips(m, events, kOffset + 25 * kPasses, kTempo);
+    REQUIRE(clips.size() == static_cast<std::size_t>(kPasses));
+    CHECK(clips.back().pass == kPasses);
+    CHECK(clips.back().clipId == "mclp_take_most_" + std::to_string(kPasses));
+    CHECK(errorCode([&] { siann::session::midiClips(m, events, kOffset + 25 * kPasses + 1, kTempo); }) == "invalid_take");
+    // The passes before the take count too: a start before left, in a pass 2.
+    m.loop = siann::session::TakeLoop{25, 50, 2};
+    CHECK(errorCode([&] { siann::session::midiClips(m, events, kOffset + 50 + 25 * (kPasses - 1), kTempo); }) ==
+          "invalid_take");
+}
+
+TEST_CASE("a MIDI take file whose last position record is hostile is invalid_take and stays pending for a reject",
+          "[takes][midi][recovery][hostile]") {
+    TempDir dir;
+    Session session = makeSession(dir.bundle());
+    recordMidi(session, "take_far", kOffset,
+               {ev(kOffset + 25, 0x90, 60), pos(std::numeric_limits<std::int64_t>::max())});
+    CHECK(errorCode([&] { siann::session::prepareTake(dir.bundle(), "take_far"); }) == "invalid_take");
+    // A loop of one frame and an end an hour on: 172,800,000 passes.
+    recordMidi(session, "take_spin", kOffset, {ev(kOffset + 25, 0x90, 60), pos(kOffset + 3'600 * kRate)},
+               siann::session::TakeLoop{0, 1, 1});
+    CHECK(errorCode([&] { siann::session::prepareTake(dir.bundle(), "take_spin"); }) == "invalid_take");
+    CHECK(errorCode([&] { siann::session::commitTake(session, "take_spin", "test", "t1"); }) == "invalid_take");
+    CHECK(siann::session::pendingTakes(dir.bundle()).size() == 2);
+    const std::size_t revisions = session.history().revisions().size();
+    siann::session::discardTake(session, "take_far");
+    siann::session::discardTake(session, "take_spin");
+    CHECK(siann::session::pendingTakes(dir.bundle()).empty());
+    CHECK(session.history().revisions().size() == revisions);
 }
 
 TEST_CASE("a MIDI take commits its clips in one revision that one undo removes, and its files go to trash",
