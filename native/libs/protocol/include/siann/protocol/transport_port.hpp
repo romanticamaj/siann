@@ -102,6 +102,18 @@ struct DeviceDescription {
     std::optional<std::vector<std::string>> inputChannelNames{};
     std::optional<std::vector<std::string>> outputChannelNames{};
     std::optional<bool> hasControlPanel{};
+    // Protocol v0 item 44 (m5c-engine-device-config): the entry's type selects its
+    // input and its output separately (JUCE's hasSeparateInputsAndOutputs); the
+    // type's, so known without a driver instance. False for fake.
+    bool separateInputOutput = false;
+};
+
+// engine.select_device's sampleRate and bufferFrames (Protocol v0 item 44): what to
+// ask of the device itself, each positive where given. The rate is the device's,
+// never the session's.
+struct DeviceConfigRequest {
+    std::optional<std::int64_t> sampleRate{};
+    std::optional<int> bufferFrames{};
 };
 
 // The MIDI inputs (Protocol v0 item 42, m6b-midi-input): one the system has, and on
@@ -241,6 +253,26 @@ public:
         }
         return selectDevice(id);
     }
+    // engine.select_device with sampleRate or bufferFrames (Protocol v0 item 44): as
+    // selectDeviceWithInput, the device asked for that rate once and that size. A
+    // refusal (device_open_failed, or the device's own code) puts the selection that
+    // ran before back and opens it. A port that cannot answers not_supported.
+    virtual DeviceInfo selectDeviceWithConfig(const std::string& id, const std::optional<std::string>& inputId,
+                                              const DeviceConfigRequest& request) {
+        (void)id;
+        (void)inputId;
+        (void)request;
+        throw TransportPortError("not_supported", "this engine host cannot choose a device's rate or buffer size");
+    }
+    // engine.open_control_panel (Protocol v0 item 44): asks for the running device's
+    // control panel, shown from the port's next tick on its main thread; returns at
+    // once. Throws no_device without a running device and not_supported where there is
+    // no panel to show.
+    virtual void openControlPanel() {
+        throw TransportPortError("not_supported", "this engine host shows no driver control panel");
+    }
+    // Whether this build can show a driver's control panel (features.deviceControlPanel).
+    virtual bool controlPanels() const { return false; }
     // engine.midi_inputs and engine.select_midi_inputs (Protocol v0 item 42): every
     // MIDI input of the system, after the call. `ids` are distinct and at most
     // kMaxMidiInputs; they become the open ones, the first on port 0. Throws not_found

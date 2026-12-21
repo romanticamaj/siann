@@ -23,7 +23,7 @@
     "plan.apply", "plan.rollback", "plan.propose", "proposal.merge", "proposal.discard",
     "audition.hear", "render.start", "job.status", "transport.play", "transport.stop",
     "transport.locate", "engine.status", "plugin.instantiate", "plugin.open_editor", "plugin.close_editor",
-    "plugin.set_parameter", "plugin.registry", "plugin.approve", "engine.devices", "engine.select_device", "engine.midi_inputs", "engine.select_midi_inputs",
+    "plugin.set_parameter", "plugin.registry", "plugin.approve", "engine.devices", "engine.select_device", "engine.midi_inputs", "engine.select_midi_inputs", "engine.open_control_panel",
     "gesture.begin", "gesture.update", "gesture.hold", "gesture.end", "gesture.cancel",
     "plan.list", "plan.preview", "record.arm", "transport.record", "record.recover_take",
     "session.create", "media.import", "transport.set_cycle", "transport.set_click", "meter.reset_loudness",
@@ -65,6 +65,8 @@
     "loudness": true,
     "deviceInfo": true,
     "deviceListEvents": true,
+    "deviceConfig": true,
+    "deviceControlPanel": true,
     "markers": true,
     "automationLanes": true, "automationWritePasses": true,
     "automation": {"precision": {"builtin": "sample"}}

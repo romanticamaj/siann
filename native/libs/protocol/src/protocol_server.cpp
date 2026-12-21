@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <condition_variable>
 #include <cstdint>
 #include <ctime>
@@ -402,7 +403,7 @@ const std::vector<std::string_view> kMethods = {
     "audition.hear",   "render.start",    "job.status",      "transport.play",    "transport.stop",
     "transport.locate", "engine.status", "plugin.instantiate", "plugin.open_editor", "plugin.close_editor",
     "plugin.set_parameter", "plugin.registry", "plugin.approve", "engine.devices", "engine.select_device",
-    "engine.midi_inputs", "engine.select_midi_inputs",
+    "engine.midi_inputs", "engine.select_midi_inputs", "engine.open_control_panel",
     "gesture.begin",   "gesture.update",  "gesture.hold",    "gesture.end",       "gesture.cancel",
     "plan.list",       "plan.preview",    "transport.set_cycle", "transport.set_click",
     "transport.set_punch", "transport.set_preroll", "transport.set_count_in",
@@ -624,6 +625,21 @@ std::optional<std::int32_t> optionalBars(const Value& params, std::string_view m
     return static_cast<std::int32_t>(value->asNumber());
 }
 
+// engine.select_device's sampleRate and bufferFrames (Protocol v0 item 44): absent,
+// or a positive integer that fits a 32-bit int.
+template <typename T>
+std::optional<T> optionalPositive(const Value& params, std::string_view key, std::string_view method) {
+    const Value* value = params.find(key);
+    if (value == nullptr) {
+        return std::nullopt;
+    }
+    if (value->kind() != Value::Kind::number || std::floor(value->asNumber()) != value->asNumber() ||
+        value->asNumber() < 1 || value->asNumber() > std::numeric_limits<std::int32_t>::max()) {
+        throw ProtocolError("invalid_params", std::string(method) + ": " + std::string(key) + " must be a positive integer");
+    }
+    return static_cast<T>(value->asNumber());
+}
+
 Value deviceJson(const std::optional<DeviceInfo>& device) {
     if (!device) {
         return Value(nullptr);
@@ -680,7 +696,9 @@ Value devicesJson(const std::vector<DeviceDescription>& devices) {
                                    {"inputChannelNames", listOrNull(device.inputChannelNames)},
                                    {"outputChannelNames", listOrNull(device.outputChannelNames)},
                                    {"hasControlPanel", device.hasControlPanel ? Value(*device.hasControlPanel)
-                                                                              : Value(nullptr)}}));
+                                                                              : Value(nullptr)},
+                                   // Protocol v0 item 44.
+                                   {"separateInputOutput", Value(device.separateInputOutput)}}));
     }
     return Value(Object{{"devices", Value(std::move(out))}});
 }
@@ -2231,7 +2249,12 @@ struct ProtocolServer::Impl {
                                       // Protocol v0 item 39: engine.devices' details, engine.devices_changed.
                                       {"deviceInfo", Value(options.transportPort != nullptr)},
                                       {"deviceListEvents", Value(options.transportPort != nullptr &&
-                                                                 options.transportPort->watchesDeviceList())}})},
+                                                                 options.transportPort->watchesDeviceList())},
+                                      // Protocol v0 item 44: select_device's sampleRate and
+                                      // bufferFrames, engine.open_control_panel.
+                                      {"deviceConfig", Value(options.transportPort != nullptr)},
+                                      {"deviceControlPanel", Value(options.transportPort != nullptr &&
+                                                                   options.transportPort->controlPanels())}})},
             {"limits", Value(Object{{"syncChunkEntities", Value(static_cast<double>(options.syncChunkEntities))},
                                     {"inboxCapacity", Value(static_cast<double>(options.inboxCapacity))},
                                     {"idempotencyCapacity", Value(static_cast<double>(options.idempotencyCapacity))},
@@ -3162,8 +3185,20 @@ struct ProtocolServer::Impl {
             TransportPort& transportPort = requireTransport();
             const std::string& id = requireString(request.params, "id", method);
             const std::optional<std::string> inputId = optionalString(request.params, "inputId", method);
+            // Protocol v0 item 44: the device's own rate and size; neither is item 22's selection.
+            DeviceConfigRequest config;
+            config.sampleRate = optionalPositive<std::int64_t>(request.params, "sampleRate", method);
+            config.bufferFrames = optionalPositive<int>(request.params, "bufferFrames", method);
+            if (config.sampleRate || config.bufferFrames) {
+                return success(request.requestId, deviceJson(transportPort.selectDeviceWithConfig(id, inputId, config)));
+            }
             return success(request.requestId, deviceJson(inputId ? transportPort.selectDeviceWithInput(id, inputId)
                                                                  : transportPort.selectDevice(id)));
+        }
+        if (method == "engine.open_control_panel") {
+            // Protocol v0 item 44: shown from the host's next tick; the answer does not wait for it.
+            requireTransport().openControlPanel();
+            return success(request.requestId, Value(Object{{"opened", Value(true)}}));
         }
         if (method == "engine.midi_inputs") {
             return success(request.requestId, midiInputsJson(requireTransport().midiInputs()));

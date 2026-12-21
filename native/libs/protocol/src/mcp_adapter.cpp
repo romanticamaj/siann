@@ -98,13 +98,15 @@ const std::vector<McpTool> kTools = {
      kEmpty},
     {"list_devices", "engine.devices", McpScope::propose,
      "Lists the audio devices the engine can open: {id, type, name, isDefault, isDefaultInput, current, "
-     "inputChannels, outputChannels}; the running device also has sampleRates, bufferSizes, inputChannelNames, "
-     "outputChannelNames and hasControlPanel, null on the others.",
+     "inputChannels, outputChannels, separateInputOutput}; the running device also has sampleRates, bufferSizes, "
+     "inputChannelNames, outputChannelNames and hasControlPanel, null on the others.",
      kEmpty},
     {"select_device", "engine.select_device", McpScope::trusted,
-     "Closes the running audio device and opens another one, with an input when inputId names one; returns the "
-     "device engine_status reports.",
-     R"({"type":"object","properties":{"id":{"type":"string","description":"a device id from list_devices"},"inputId":{"type":"string","description":"a device id from list_devices with inputs; omitted, no input"}},"required":["id"],"additionalProperties":false})"},
+     "Closes the running audio device and opens another one, with an input when inputId names one, at the "
+     "device rate and buffer size given (omitted: the session rate and the launch size); returns the device "
+     "engine_status reports, with what it opened at. A rate or size the device refuses is an error, and the "
+     "device that ran before runs again.",
+     R"({"type":"object","properties":{"id":{"type":"string","description":"a device id from list_devices"},"inputId":{"type":"string","description":"a device id from list_devices with inputs; omitted, no input"},"sampleRate":{"type":"integer","minimum":1,"description":"the device's own rate, one of its sampleRates; the session keeps its rate"},"bufferFrames":{"type":"integer","minimum":1,"description":"frames per device callback, one of its bufferSizes"}},"required":["id"],"additionalProperties":false})"},
     // m6b-midi-input: what plays the user's instruments is the user's choice.
     {"list_midi_inputs", "engine.midi_inputs", McpScope::propose,
      "Lists the MIDI inputs the engine can open: {id, name, open, port}; port is what a track's midiInput names, null "
@@ -170,6 +172,7 @@ const std::vector<McpExclusion> kNotMcp = {
     {"gesture.cancel", "a pointer lease of a UI, not an agent's verb; agents change values through commands and plans"},
     {"plugin.registry", "approving what code loads is the user's decision (Protocol v0 item 21)"},
     {"plugin.approve", "approving what code loads is the user's decision (Protocol v0 item 21)"},
+    {"engine.open_control_panel", "a driver's control panel needs a desktop window"},
     {"plugin.open_editor", "a plugin editor needs a desktop window"},
     {"plugin.close_editor", "a plugin editor needs a desktop window"},
     {"plugin.instantiate", "agents reach plugins through plan steps (plugin.insert and the plugin commands)"},
