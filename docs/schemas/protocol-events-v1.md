@@ -389,7 +389,10 @@ burst of notifications is one event, sent once 250 ms pass without another, at
 most 1 s after the first. The listing may turn out the same. On macOS a change of
 the default device alone is not reported. The event comes only where
 `engine.capabilities` has `features.deviceListEvents` true (a `SIANN_WITH_JUCE`
-build on Windows and macOS). It is never a revision: the read model only advances
+build on Windows and macOS), with one exception (m5c-engine-device-config,
+Protocol v0 item 44): after a driver's control panel changed what the running
+device runs at (or the driver restarted itself) and the engine reopened it, the
+event comes once in any build, so a client lists the device's new buffer size. It is never a revision: the read model only advances
 `lastSeq`.
 
 ### `agent.changed` (m5b-engine-plan-metadata)

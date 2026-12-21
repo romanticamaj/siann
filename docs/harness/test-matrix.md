@@ -814,6 +814,38 @@ counts, null where unknown" (an older client ignores the new fields). That nothi
 is added to the audio thread is a property of the diff (`audioDeviceIOCallbackWithContext`
 and the realtime libraries are unchanged); the allocation-guard tests stay green.
 
+| Feature | N (ctest) | R | U (app unit) | B (Node) | OS | Gaps |
+|---|---|---|---|---|---|---|
+| m5c-engine-device-config (E3, E4 of the audio setup review; spec Protocol v0 item 44) | Y (`fake_device_test`, `engine_host_test`, `engine_record_test`, `transport_methods_test` and `mcp_adapter_test` `[device_config]`, `engine_launch_test` `[devices][device_config]`; layer D: `juce_device_info_test` `[device_config]`) | p (the configured selection plays under the allocation guard in `engine_host_test`; the JUCE callback's gate is atomics only) | - (no UI in this feature; the capabilities fixtures carry the method and the two features) | Y (`protocol-parity`) | 3 | - (a real ASIO panel is the maintainer's, 3.2; `engine.open_control_panel` has no MCP tool, by `kNotMcp`; tour states changed: none) |
+
+Per acceptance item (`m5c-engine-device-config`): 1 `engine_host_test` "a
+selection with a rate and a buffer size opens the device with them and reports
+them", "a selection without a rate or a size is the plain one, ...", "a rate or a
+size the device refuses is answered and the device that ran before runs again", "a
+refusal with no earlier device that runs leaves deviceError ...", "a device that
+opens with another value than asked ...", "the selected rate and size are kept
+across a lost device's reopen and session.open", `fake_device_test`
+`[device_config]` (the refusing fake), `transport_methods_test` "engine.select_device
+passes a rate and a buffer size to the port ...", "... refuses a rate or a size that
+is no positive integer before the port", "a refused configuration is
+engine.select_device's error code", `engine_launch_test` "select_device opens the
+fake device at a rate and a size, ...", `juce_device_info_test` (an explicit rate is
+asked once, no fallback); 2 `engine_record_test` "takes recorded at two buffer sizes
+in one host land where they were played" (loopback at 128 and 512, the MIDI offset
+and the monitoring figure), "a new buffer size while recording ends the take, ...";
+3 `engine_host_test` and `transport_methods_test` "engine.devices ... separately",
+`juce_device_info_test` (both kinds of type); 4 `engine_host_test`
+"engine.open_control_panel is not_supported without a panel and no_device without a
+device", "a size changed in the control panel reopens the device at it and is
+reported once", "the audio callback runs on while the control panel holds the
+control thread", `transport_methods_test` "engine.open_control_panel answers opened,
+or the port's refusal", "engine.capabilities lists engine.open_control_panel with
+features deviceConfig and deviceControlPanel", the idempotency case,
+`mcp_adapter_test` `[device_config]`, `juce_device_info_test` (the panel's restart
+answer, a driver's own restart gated and reported once), `protocol_parity_test`,
+Node `protocol-parity` "the device rate, buffer size and control panel are
+documented and in the fixture".
+
 ### M6a Automation (landed features)
 
 | Feature | N | R | D | B | Platforms | Gaps |
@@ -1368,6 +1400,8 @@ onto session.create, media.import, plans, session.save and render.start.
 | `inserts.spec.ts` block B (a slot's `e` opens and closes the CLAP editor) | `SIANN_DESKTOP_ENGINE_EXE` and `SIANN_TEST_PLUGIN_CLAP`, Windows only (the core engine answers `editor_failed`; editor ownership as `editor.spec.ts`) | the desktop job on Windows, and `check-all.js --app` when the desktop preset is built |
 | `bridge-cli-run-flags.test.js` `G:` cases (each `--run` subcommand, and rollback keeping media, renders and peaks, against siann-engine) | `SIANN_RUN_ENGINE_TESTS=1` (layer G) | **In CI**: the `bridge-engine` job on the three OSes; locally `node scripts/check-all.js --only bridge`. Gated because they need a built `siann-engine`, which the `node` job does not build; their ungated halves (the fake engine) run in `npm test` |
 | a real device plugged in and out is one `engine.devices_changed` (m5c-engine-device-info) | real hardware on Windows and macOS: no runner can plug one (3.1) | maintainer, in M5c's `interface-hands-on` gate, after wave 4 |
+| a real ASIO driver's control panel opens from `engine.open_control_panel`, and a buffer size changed in it is reported (m5c-engine-device-config) | an ASIO driver and a human at its modal window on Windows: no runner has one (3.1); the tests use a fake panel and JUCE's callbacks driven by hand | maintainer, in M5c's `interface-hands-on` gate, after wave 4 |
+| `engine.open_control_panel` in a core-only build, on macOS and on Linux (m5c-engine-device-config) | not a skip: those builds answer `not_supported` and say `features.deviceControlPanel` false, which `engine_launch_test` checks on every OS | in CI on the three OSes |
 | a real MIDI keyboard plays an instrument plugin through an instrument track with `monitor` input (m6b-midi-input; `auto` needs an armed track, which m6b-midi-record brings) | real hardware and a human gate (`midi-hardware`) | **owner: the maintainer**, once on Windows after m6b-midi-input lands; the result is recorded |
 | `[.][hostile-crash-child]` | hidden helper | run by its parent test; fine |
 | M2 device bench, M0 macOS bundle signing, M4 JUCE `processBlock` audit, DAWproject into Cubase (L4) | human gates | maintainer, per milestone exit / release |

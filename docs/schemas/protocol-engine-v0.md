@@ -245,9 +245,11 @@ The name lists hold every channel the device has, opened or not, so they can be 
 
 When the list changes, `engine.devices_changed` ([Protocol events v1](protocol-events-v1.md)) tells the client to list again, where `features.deviceListEvents` is true: a `SIANN_WITH_JUCE` build on Windows and macOS. On Linux and in a core-only build it is false and no event comes; list the devices again when they are shown.
 
+m5c-engine-device-config (Protocol v0 item 44) adds `separateInputOutput` to every entry: a bool, true where the entry's type selects its input and its output separately (JUCE's `hasSeparateInputsAndOutputs`: Windows Audio, CoreAudio, ALSA), false where one driver is both (ASIO) and for `fake`. It is the type's, known without a driver instance, so it is never null. A client offers an input list beside the output list where it is true, and one combined device where it is false.
+
 ## engine.select_device
 
-Params `{id, inputId?}`. Result: `engine.status`'s `device` object, with `input`.
+Params `{id, inputId?, sampleRate?, bufferFrames?}`. Result: `engine.status`'s `device` object, with `input`.
 
 | Case | Answer | Afterwards |
 |---|---|---|
@@ -256,6 +258,8 @@ Params `{id, inputId?}`. Result: `engine.status`'s `device` object, with `input`
 | `inputId` present and not a string | `invalid_params` | nothing changed |
 | `inputId` not in `engine.devices`, or an entry without inputs | `not_found` | the current device plays on |
 | `inputId` of another backend type than `id` | `invalid_params` | the current device plays on |
+| `sampleRate` or `bufferFrames` present and not a positive integer | `invalid_params` | nothing changed |
+| the device refuses the `sampleRate` or `bufferFrames` asked | `device_open_failed` (or the device's own code) | the selection that ran before (device, input, rate and size) is opened again at once, stopped at the playhead; if nothing ran before or it no longer opens, `engine.status` shows `deviceError` and the main thread retries that earlier selection under the backoff, its count from zero |
 | the open succeeds | the new `device` | stopped at the playhead, counters from zero |
 | the open fails | `device_open_failed` (or the device's own code) | the old device is closed; `engine.status` shows `deviceError`; the main thread retries the named device under the device backoff, its count from zero |
 | the session's first graph could not be built | the `deviceError` code (`media_missing`, ...) | the choice is kept and opened once a commit lets the graph build |
@@ -263,6 +267,20 @@ Params `{id, inputId?}`. Result: `engine.status`'s `device` object, with `input`
 The host stops the transport and the graph driver, closes the running device and opens the new one on the main thread, the path a reopen after `device_lost` takes. A device another application holds is `device_open_failed`; `--fake-open-failures N` makes the fake device refuse its first N opens, counted across the launch's open, the reopens and every `engine.select_device` of `fake` (each selection makes a new handle to the same held device), so the tests drive this case.
 
 `inputId` (m5b-engine-record) opens an input with the output: the same device (`fake` with `fake`) or, where the backend allows it, another one of the same JUCE type. Without `inputId` no input is opened, and the record methods answer `no_input`; playback is the same either way. The device reports the channels it opened (up to 32 are asked of an entry whose `inputChannels` is null), and capture, input metering and device-side SRC use those; an input that opened none, such as an output-only device named as its own `inputId`, is no input: `input` is null, its `engine.devices` entry then says `inputChannels` 0, and the record methods answer `no_input`. The host keeps the chosen input across reopens, the backoff and `session.open`. Armed tracks stay armed when the new input still covers their channels and are disarmed otherwise.
+
+`sampleRate` and `bufferFrames` (m5c-engine-device-config, Protocol v0 item 44; `features.deviceConfig`, true with a transport port) are what to ask of the device itself: `sampleRate` is the device's rate, never the session's, asked once with no fallback (device-side SRC bridges it to the session rate, as for a device that opened at its own rate); `bufferFrames` is the size of each device callback, one of its `bufferSizes`. Omitted, the open is item 22's: the session rate (with the backend's fallback to the device's own) and the launch's `--buffer-frames`. A device that opens at another value than asked (a driver that rounds the size) has succeeded, and the result says what it opened with. The values are kept with the selection across reopens, the backoff and `session.open`; a selection without them goes back to the defaults. The fake device (`--device fake`) refuses a rate or a size its `sampleRates` and `bufferSizes` do not list, and reports one opened buffer as its input and its output latency. Recording alignment (`recordOffsetFrames`, the MIDI record offset) and `monitorRoundTripFrames` follow the size the device opened at. A change while recording ends the takes as any device change does (`endedBy` `stop`, committed), also when the device refuses it.
+
+## engine.open_control_panel
+
+m5c-engine-device-config, Protocol v0 item 44. Params `{}` (ignored). Result `{"opened": true}`, answered at once: the engine shows the running device's own control panel (an ASIO driver's) from its main thread right after, where a modal panel may wait for the user; the audio callback runs on meanwhile.
+
+| Case | Answer | Afterwards |
+|---|---|---|
+| the running device has a control panel (`hasControlPanel` true) | `{"opened": true}` | the panel is shown |
+| the running device has none, a build that shows no panel (core-only, macOS, Linux), or no transport port | `not_supported` | nothing changed |
+| no device runs, in a build that shows panels | `no_device` (or the `deviceError` code) | nothing changed |
+
+`features.deviceControlPanel` is true where panels can be shown: a `SIANN_WITH_JUCE` build on Windows. When the panel changes what the device runs at (the driver asks for a restart, or restarts itself), the engine reopens the same selection at the driver's new size, which becomes the selected size, stopped at the playhead (a recording ends as for any device change), and sends `engine.devices_changed` ([Protocol events v1](protocol-events-v1.md)) once, whatever `features.deviceListEvents` says; `engine.status` then reports the new size. A driver that restarts itself is silenced until the engine has reopened it, so the graph never runs at a size it does not know. No MCP tool opens a panel ([Protocol MCP v0](protocol-mcp-v0.md)).
 
 ## engine.midi_inputs
 

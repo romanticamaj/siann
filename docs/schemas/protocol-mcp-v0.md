@@ -151,7 +151,7 @@ same JSON-RPC `id` runs against the session served now.
 | `set_count_in` | `transport.set_count_in` | propose | `{enabled, bars?}` |
 | `engine_status` | `engine.status` | propose | `{}` |
 | `list_devices` | `engine.devices` | propose | `{}` |
-| `select_device` | `engine.select_device` | trusted | `{id, inputId?}` |
+| `select_device` | `engine.select_device` | trusted | `{id, inputId?, sampleRate?, bufferFrames?}` |
 | `list_midi_inputs` | `engine.midi_inputs` | propose | `{}` |
 | `select_midi_inputs` | `engine.select_midi_inputs` | trusted | `{ids: [id]}` |
 | `record_arm` | `record.arm` | trusted | `{trackId, armed}` |
@@ -168,7 +168,12 @@ same JSON-RPC `id` runs against the session served now.
 `list_devices` returns what `engine.devices` does, the running device's details and
 `isDefaultInput` included (m5c-engine-device-info, spec Protocol v0 item 39).
 `engine.devices_changed` is not forwarded to MCP clients, like every event: an
-agent lists the devices again when it needs them.
+agent lists the devices again when it needs them. Each entry carries
+`separateInputOutput` too (m5c-engine-device-config, Protocol v0 item 44), and
+`select_device` passes `sampleRate` (the device's own rate, never the session's) and
+`bufferFrames` through to `engine.select_device`: a value the device refuses is the
+method's error, and the device that ran before runs again. No tool opens a driver's
+control panel (`engine.open_control_panel`, below).
 
 `next_request` and `answer_request` (m5b-engine-agent-requests, spec Protocol v0
 item 32, human gate `agent-request-shape`) are the agent's side of a request the
@@ -331,6 +336,7 @@ one of them is `-32602` (unknown tool).
 | `gesture.cancel` | a pointer lease of a UI, not an agent's verb; agents change values through commands and plans |
 | `plugin.registry` | approving what code loads is the user's decision (Protocol v0 item 21) |
 | `plugin.approve` | approving what code loads is the user's decision (Protocol v0 item 21) |
+| `engine.open_control_panel` | a driver's control panel needs a desktop window |
 | `plugin.open_editor` | a plugin editor needs a desktop window |
 | `plugin.close_editor` | a plugin editor needs a desktop window |
 | `plugin.instantiate` | agents reach plugins through plan steps (`plugin.insert` and the plugin commands) |
