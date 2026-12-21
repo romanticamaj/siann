@@ -52,6 +52,32 @@ test('running without an input: the No input tag, and a click opens Studio Setup
   await expect(segment().locator('.tag.warn')).toHaveText(en['status.tag.noInput']);
   await expect(segment()).toContainText(/fake · 48 kHz \/ \d+ · \d+\.\d ms/);
   await expect(page.getByTestId('xruns')).toBeVisible();
+  // The shared rules draw the button, at rest and hovered: the shell's
+  // generic button rules (min-height, letter spacing, the bg-5 hover) leave
+  // it alone, as they do every ported button.
+  const token = (name: string, property: 'color' | 'backgroundColor') =>
+    page.evaluate(
+      ({ name, property }) => {
+        const probe = document.createElement('span');
+        probe.style[property] = `var(${name})`;
+        document.body.append(probe);
+        const value = getComputedStyle(probe)[property];
+        probe.remove();
+        return value;
+      },
+      { name, property },
+    );
+  const style = () =>
+    segment().evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { minHeight: s.minHeight, letterSpacing: s.letterSpacing, background: s.backgroundColor, color: s.color, bar: getComputedStyle(el.closest('.statusbar')!).letterSpacing };
+    });
+  const rest = await style();
+  expect(rest.minHeight).toBe('0px');
+  expect(rest.letterSpacing).toBe(rest.bar);
+  await segment().hover();
+  await expect.poll(async () => (await style()).background).toBe(await token('--bg-3', 'backgroundColor'));
+  expect((await style()).color).toBe(await token('--tx-2', 'color'));
   await segment().click();
   await expect(page.getByTestId('studio-setup')).toBeVisible();
   await expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', 'running');

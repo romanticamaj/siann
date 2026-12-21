@@ -543,6 +543,11 @@ test('the device segment, Studio Setup\'s lost, none and microphone states and t
   for (const next of LOCALES) {
     await locale(next);
     await check('device segment, no input', next, false);
+    // The tag is the segment's message: Chinese text is at least 11 px (UI redesign 11.2).
+    if (next.startsWith('zh')) {
+      const size = await page.locator('.devseg .tag.warn').evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+      if (size < 11) failures.push(`device segment, no input ${next}: the tag is ${size} px`);
+    }
   }
   // Lost: the segment, the toast and Studio Setup's banner.
   route.lost = true;

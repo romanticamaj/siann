@@ -1982,7 +1982,9 @@ test('Status bar and first start tour (m5c-ui-status-first-run)', async () => {
     cli('create', converted, '--name', 'Converted', '--rate', '44100');
     await start({ sessionDir: converted, name: 'converted', audio: { output: 'fake', input: 'fake' } });
     await segment('running');
-    await expect(page.locator('.devseg .tag.warn')).toBeVisible();
+    // The project's tag (its rate, in every locale), not the passing No input of an input still opening.
+    await expect(page.locator('.devseg .tag.warn')).toHaveCount(1);
+    await expect(page.locator('.devseg .tag.warn')).toContainText('44.1 kHz');
     await shoot(page, 'Status bar: the project\'s rate converted', 'The device runs at 48 kHz, the project is at 44.1 kHz: the tag says the engine converts.', { number: next(), ...feature });
     // Dropouts: engine.status' xruns as an engine with dropouts answers them.
     await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:\d+\/$/, (ws) => {
