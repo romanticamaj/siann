@@ -2010,3 +2010,91 @@ TEST_CASE("the host's arm state: not_found and too_many_armed change nothing, of
     CHECK(rig.host->armState().size() == 64);
     CHECK(rig.host->arm({many[0]}, protocol::ArmMode::off, false, "mixer").size() == 63);
 }
+
+// m5c-engine-audition-ticked: a plan preview reaches the live graph through the
+// port and leaves nothing in the bundle; a reopened bundle hears main.
+TEST_CASE("audition.preview reaches the live graph and leaves the bundle as it was", "[engine][host][preview]") {
+    namespace fs = std::filesystem;
+    const fs::path copy = [] {
+        protocol::testing::TempDir scratch;
+        return scratch.bundle().parent_path() / "Reopened.siann";
+    }();
+    std::string journal;
+    std::string checkpoint;
+    std::size_t revisions = 0;
+    {
+        Rig rig;
+        session::Session& session = rig.fixture.session;
+        const fs::path bundle = rig.fixture.bundle();
+        const std::string hash =
+            *session
+                 .submitPlan({live_rig::cmd(live_rig::addTrack("trk_c")),
+                              live_rig::cmd(live_rig::place("clp_c", "trk_c", "med_st", 0, 0, 40'000))},
+                             {}, session.history().head().envelope.id)
+                 .hashText;
+        journal = io::readFile(bundle / "journal.ndjson");
+        checkpoint = io::readFile(bundle / "session.json");
+        revisions = session.history().revisions().size();
+        protocol::AuditionPort* const port = rig.host->auditionPort();
+        REQUIRE(port != nullptr);
+
+        port->preview(hash, std::nullopt);
+        REQUIRE(port->previewed().has_value());
+        CHECK(port->previewed()->plan == hash);
+        CHECK(port->previewed()->steps == std::vector<std::size_t>{0, 1});
+        CHECK_FALSE(port->heard().has_value());
+        rig.pump(4);
+        CHECK(rig.engine().streamFor("trk_c") != nullptr);
+        CHECK(session.history().revisions().size() == revisions);
+        CHECK(session.history().branches().empty());
+        CHECK(session.plans().find(hash)->state == command::PlanState::validated);
+
+        // Stopped while the preview is heard: nothing of it reached the bundle.
+        rig.host.reset();
+        CHECK(io::readFile(bundle / "journal.ndjson") == journal);
+        CHECK(io::readFile(bundle / "session.json") == checkpoint);
+        fs::create_directories(copy);
+        for (const fs::directory_entry& entry : fs::recursive_directory_iterator(bundle)) {
+            const fs::path relative = fs::relative(entry.path(), bundle);
+            if (relative == "lock") {
+                continue;
+            }
+            if (entry.is_directory()) {
+                fs::create_directories(copy / relative);
+            } else {
+                fs::copy_file(entry.path(), copy / relative);
+            }
+        }
+    }
+    {
+        session::Session reopened = session::Session::open(copy);
+        CHECK(reopened.history().revisions().size() == revisions);
+        CHECK(reopened.history().branches().empty());
+        CHECK(reopened.plans().size() == 0);
+        CHECK(reopened.history().head().document.track("trk_c") == nullptr);
+        EngineHost host(reopened, manualOptions(std::make_unique<ManualAudioDevice>()));
+        REQUIRE(host.auditionPort() != nullptr);
+        CHECK_FALSE(host.auditionPort()->heard().has_value());
+        CHECK_FALSE(host.auditionPort()->previewed().has_value());
+        CHECK(host.playback().streamFor("trk_c") == nullptr);
+    }
+    CHECK(io::readFile(copy / "journal.ndjson") == journal);
+    fs::remove_all(copy.parent_path());
+}
+
+TEST_CASE("rebind ends a plan preview", "[engine][host][preview][rebind]") {
+    Rig rig;
+    session::Session& session = rig.fixture.session;
+    const std::string hash =
+        *session
+             .submitPlan({live_rig::cmd(R"({"op":"track.set_gain","trackId":"trk_a","gainMilliDb":-6000})")}, {},
+                         session.history().head().envelope.id)
+             .hashText;
+    protocol::AuditionPort* const port = rig.host->auditionPort();
+    port->preview(hash, std::vector<std::size_t>{0});
+    REQUIRE(port->previewed().has_value());
+    Fixture other;
+    rig.host->rebind(other.session);
+    CHECK_FALSE(port->previewed().has_value());
+    CHECK_FALSE(port->heard().has_value());
+}
