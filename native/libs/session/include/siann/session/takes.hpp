@@ -28,6 +28,12 @@
 //
 // A take of a loop recording (m6b-loop-takes) is one file too; its passes are
 // clips cut from it (passClips), each on its own lane, with one pass heard.
+//
+// A MIDI take (m6b-midi-record; spec, "MIDI", MIDI recording) is the manifest with
+// kind midi and <takeId>.midi, its event file (media/midi_take_file.hpp). It
+// commits as MIDI clips (midiClips) in the same revision as the audio takes of its
+// recording, has no media entity, and once that revision is journaled its two
+// files move to trash/.
 
 #include <atomic>
 #include <cstddef>
@@ -37,11 +43,15 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "siann/command/history.hpp"
 #include "siann/hash/sha256.hpp"
+#include "siann/media/midi_take_file.hpp"
+#include "siann/model/entities.hpp"
 #include "siann/session/session.hpp"
+#include "siann/time/tempo_map.hpp"
 
 namespace siann::session {
 
@@ -55,10 +65,18 @@ struct TakeLoop {
     friend bool operator==(const TakeLoop&, const TakeLoop&) = default;
 };
 
+// What a take records: the audio of an audio track or the MIDI of an instrument
+// track. A manifest without `kind` is an audio take's.
+enum class TakeKind { audio, midi };
+
+// "audio" or "midi".
+std::string_view takeKindName(TakeKind kind) noexcept;
+
 struct TakeManifest {
-    std::string takeId;   // entity ID rules, at most 60 characters
+    std::string takeId;   // entity ID rules, at most 60 characters (40 for a MIDI take)
     std::string trackId;
-    int channels = 1;
+    TakeKind kind = TakeKind::audio;
+    int channels = 1;     // 0 for a MIDI take
     std::int64_t sampleRate = 48'000;
     std::int64_t recordOffset = 0;              // samples
     std::optional<std::int64_t> startPosition;  // timeline sample of the first frame
@@ -95,12 +113,57 @@ std::vector<PassClip> passClips(const TakeManifest& manifest, std::int64_t frame
 
 std::filesystem::path takeAudioPath(const std::filesystem::path& bundle, const std::string& takeId);
 std::filesystem::path takeManifestPath(const std::filesystem::path& bundle, const std::string& takeId);
+// A MIDI take's event file, media/recording/<takeId>.midi.
+std::filesystem::path takeEventsPath(const std::filesystem::path& bundle, const std::string& takeId);
+
+// A MIDI clip of a MIDI take, as midiClips cuts it: positions and lengths in ticks,
+// the events relative to the clip.
+struct MidiTakeClip {
+    std::string clipId;
+    std::int64_t pass = 1;      // of the recording
+    std::int64_t position = 0;  // ticks
+    std::int64_t length = 0;    // ticks
+    int lane = 0;
+    bool complete = false;  // a pass that reached the right locator
+    bool muted = false;
+    std::vector<model::MidiEvent> events;
+};
+
+// The MIDI clips of a MIDI take whose manifest has a start, from its event records
+// (position records are ignored) captured up to the stamp `end`, on `tempo` at the
+// manifest's sample rate. A pure function (spec, "MIDI", MIDI recording, Commit):
+// an event's position is its stamp less recordOffset; R = startPosition -
+// recordOffset. Without a loop: mclp_<takeId> from tick(R) to tick(end -
+// recordOffset). With one, a clip per pass as passClips cuts the frames: pass 1 from
+// tick(R) to tick(right), pass n (mclp_<takeId>_<n>) from tick(left), the last to
+// the end; lanes and the heard pass as passClips', also for a pass without events.
+// In a clip: a note-on of velocity 0 is a note-off; a note-off whose key is not
+// sounding is dropped; a key still sounding at the clip's end gets a note-off of
+// velocity 0x40 there; CC 120 and 123 to 127 end their channel's keys. A clip holds
+// at most model::kMaxMidiClipEvents: more go on in a clip that follows it at once,
+// _p<k> (from 2) added to its id, cut at the tick of the event that would not fit
+// with the note-offs its sounding keys need. No event at all, or a clip shorter
+// than one tick: none.
+//
+// The manifest and `end` are read from files: a value outside the timeline's range
+// (2^42 either way; for a loop also right, and a pass or a count of passes past
+// kMaxMidiTakePasses) or a sample rate outside the conversions' is invalid_take,
+// and an event whose stamp lies outside the take is left out, so the work is
+// bounded by the events and the passes.
+inline constexpr std::int64_t kMaxMidiTakePasses = 65'536;
+// What midiClips checks of the manifest and `end`, without the events: throws
+// invalid_take, nothing for a manifest without a start. prepareTake calls it.
+void checkMidiTake(const TakeManifest& manifest, std::int64_t end);
+std::vector<MidiTakeClip> midiClips(const TakeManifest& manifest, const std::vector<media::MidiTakeRecord>& records,
+                                    std::int64_t end, const time::TempoMap& tempo);
 
 TakeManifest readTakeManifest(const std::filesystem::path& file);
 
 // Validates the take against the session (track exists, rate matches) and
 // writes its manifest. Returns the WAV path the recorder should write. A take with
-// a loop has an id of at most 48 characters (its clips add "_<n>").
+// a loop has an id of at most 48 characters (its clips add "_<n>"). A MIDI take
+// goes on an instrument track, an audio take on an audio track; a MIDI take's id
+// has at most 40 characters, and it returns the event file's path.
 std::filesystem::path beginTake(const Session& session, const TakeManifest& manifest);
 
 // Safe from any thread: touches only the take's manifest file. `pass` is the pass
@@ -138,6 +201,10 @@ struct PreparedTake {
     std::filesystem::path audio;      // still in media/recording/
     std::filesystem::path peaksFile;  // peaks/<hash hex>.peaks
     bool peaksCreated = false;        // this preparation made peaksFile
+    // A MIDI take: its event records up to its last position record, which is
+    // midiEnd (frames, contentHash, audio and the peaks are unused).
+    std::vector<media::MidiTakeRecord> midiRecords;
+    std::int64_t midiEnd = 0;
 };
 
 // Any thread, for a take whose recorder has closed its file; never touches the

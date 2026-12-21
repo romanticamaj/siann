@@ -834,3 +834,20 @@ test('loop recording is documented and in the fixtures', () => {
   assert.match(read('docs/schemas/protocol-core-v0.md'), /`loopRecording`/);
   assert.match(read(EVENTS_DOC), /"loop": \{"left": "\d+", "right": "\d+"\}/);
 });
+
+// m6b-midi-record: the feature in every fixture that records, `kind` on the takes of
+// the record state and of pendingTakes, and the MIDI take file's schema.
+test('MIDI recording is documented and in the fixtures', () => {
+  for (const file of [FULL, ...SUBSETS]) {
+    const { features } = JSON.parse(read(file));
+    assert.equal(features.midiRecording, features.recording, `features.midiRecording in ${file}`);
+  }
+  const engine = read('docs/schemas/protocol-engine-v0.md');
+  assert.ok(engine.includes('`kind`'), 'the record state documents kind');
+  assert.match(engine, /"kind": "audio"/);
+  assert.match(engine, /mclp_<takeId>/);
+  assert.match(read('docs/schemas/protocol-core-v0.md'), /`midiRecording`/);
+  assert.match(read(EVENTS_DOC), /"kind": "(audio|midi)"/);
+  assert.match(read('docs/schemas/midi-take-v1.md'), /siann\.midi_take\.v1/);
+  assert.match(read('docs/schemas/README.md'), /midi-take-v1\.md/);
+});

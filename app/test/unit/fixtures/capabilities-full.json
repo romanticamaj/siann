@@ -50,6 +50,7 @@
     "preroll": true,
     "countIn": true,
     "loopRecording": true,
+    "midiRecording": true,
     "masterGain": true,
     "clipFades": true,
     "clipMute": true,

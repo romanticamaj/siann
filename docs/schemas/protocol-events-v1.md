@@ -58,7 +58,8 @@ event with a larger `seq`.
 
 `pendingTakes` (m5b-engine-record) lists the takes in the bundle's
 `media/recording/` that are not being recorded, at the same `seq`:
-`[{takeId, trackId, channels, sampleRate, startFrame, endedBy?, overflows?}]`,
+`[{takeId, trackId, kind, channels, sampleRate, startFrame, endedBy?, overflows?}]`,
+`kind` `audio` or `midi` (m6b-midi-record; a MIDI take's `channels` is 0),
 `startFrame` a decimal string or null (the take never captured a frame). A client
 offers `record.recover_take` for each ([Protocol engine v0](protocol-engine-v0.md),
 Recording).
@@ -340,7 +341,7 @@ another on the same track), the end of the recording and its commit.
 
 ```json
 {"type": "record.changed", "recording": false, "committing": true, "armed": ["trk_1"], "loop": null,
- "takes": [{"takeId": "take_3f2a...", "trackId": "trk_1", "startFrame": "96000", "durableFrames": "480000",
+ "takes": [{"takeId": "take_3f2a...", "trackId": "trk_1", "kind": "audio", "startFrame": "96000", "durableFrames": "480000",
             "pass": 1, "endedBy": "overflow", "overflows": "12"}]}
 ```
 
@@ -349,7 +350,7 @@ In the third pass of a loop recording:
 ```json
 {"type": "record.changed", "recording": true, "committing": false, "armed": ["trk_1"],
  "loop": {"left": "96000", "right": "288000"},
- "takes": [{"takeId": "take_3f2a...", "trackId": "trk_1", "startFrame": "96000", "durableFrames": "408000",
+ "takes": [{"takeId": "take_3f2a...", "trackId": "trk_1", "kind": "audio", "startFrame": "96000", "durableFrames": "408000",
             "pass": 3}]}
 ```
 
@@ -361,9 +362,9 @@ the take that goes on is listed after it without `endedBy`:
 
 ```json
 {"type": "record.changed", "recording": true, "committing": false, "armed": ["trk_1"], "loop": null,
- "takes": [{"takeId": "take_3f2a...", "trackId": "trk_1", "startFrame": "96000", "durableFrames": "240128",
+ "takes": [{"takeId": "take_3f2a...", "trackId": "trk_1", "kind": "audio", "startFrame": "96000", "durableFrames": "240128",
             "pass": 1, "endedBy": "overflow", "overflows": "12"},
-           {"takeId": "take_9c41...", "trackId": "trk_1", "startFrame": null, "durableFrames": "0", "pass": 1}]}
+           {"takeId": "take_9c41...", "trackId": "trk_1", "kind": "audio", "startFrame": null, "durableFrames": "0", "pass": 1}]}
 ```
 
 An early end (`overflow`, `disk`, `device`) is never silent. `committing`

@@ -965,3 +965,53 @@ TEST_CASE("the first peaks request for a committed take is answered from the cac
     CHECK(media::decodePeaks(response.body) == media::computePeaks(reader));
     CHECK(f.harness.server.runJobs() == 0);  // nothing to compute
 }
+
+// m6b-midi-record: every take of the record state and of pendingTakes carries its
+// kind, and a record port reports features.midiRecording beside features.recording.
+TEST_CASE("each take carries its kind, and engine.capabilities reports features.midiRecording", "[protocol][record][midi]") {
+    RecordState state;
+    state.recording = true;
+    state.armed = {"trk_keys", "trk_vox"};
+    state.takes.push_back(RecordTakeState{"take_a", "trk_vox"});
+    RecordTakeState midi{"take_m", "trk_keys"};
+    midi.kind = "midi";
+    midi.startFrame = 4'800;
+    midi.durableFrames = 24'000;
+    state.takes.push_back(midi);
+    const Value json(protocol::recordStateJson(state));
+    const auto& takes = at(json, "takes").asArray();
+    REQUIRE(takes.size() == 2);
+    CHECK(at(takes[0], "kind").asString() == "audio");
+    CHECK(at(takes[1], "kind").asString() == "midi");
+    CHECK(at(takes[1], "durableFrames").asString() == "24000");
+
+    protocol::PendingTake pendingMidi;
+    pendingMidi.takeId = "take_m";
+    pendingMidi.trackId = "trk_keys";
+    pendingMidi.kind = "midi";
+    pendingMidi.channels = 0;
+    pendingMidi.sampleRate = 48'000;
+    protocol::PendingTake pendingAudio;
+    pendingAudio.takeId = "take_a";
+    pendingAudio.trackId = "trk_vox";
+    const Value listed = protocol::pendingTakesJson({pendingAudio, pendingMidi});
+    REQUIRE(listed.asArray().size() == 2);
+    CHECK(at(listed.asArray()[0], "kind").asString() == "audio");
+    CHECK(at(listed.asArray()[1], "kind").asString() == "midi");
+    CHECK(at(listed.asArray()[1], "channels").asNumber() == 0);
+
+    RecordFixture f;
+    CHECK(at(at(f.harness.ok(f.harness.authed(), "engine.capabilities"), "features"), "midiRecording").asBool());
+    RecordFixture without(false);
+    CHECK_FALSE(
+        at(at(without.harness.ok(without.harness.authed(), "engine.capabilities"), "features"), "midiRecording").asBool());
+}
+
+TEST_CASE("the pending takes a crash left carry kind audio", "[protocol][record][midi][sync]") {
+    RecordFixture f(true, {"take_crash"});
+    const ConnectionId c = f.harness.authed(true);
+    const Value reply = json::parse(f.harness.transport.sent(c).at(0));
+    const auto& listed = at(reply, "pendingTakes").asArray();
+    REQUIRE(listed.size() == 1);
+    CHECK(at(listed[0], "kind").asString() == "audio");
+}

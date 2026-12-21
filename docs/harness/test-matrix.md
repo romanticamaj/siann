@@ -984,6 +984,7 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 | m6b-hour-run (`scripts/long-record-run.js`, `siann.long_record_report.v1`) | - (no native change) | - | - | Y (`long-record-verdict`, `long-record-run`, `runtime-client` kill, `ci-long-tests`), G (`long-record-engine`) | 3, and L on ubuntu and windows | - (the hour itself is the maintainer's, 3.2; no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
 | m6b-midi-graph (MIDI clips play an instrument, `features.midiPlayback`, `midiEventsDropped`) | Y (`[midi]` in graph `midi_source_test`, engine `plugin_graph_test` and `offline_test`, `clap_plugin_host_test`, playback `midi_playback_test`, realtime `midi_notes_test`, `midi_methods_test`, `transport_methods_test`, `mcp_adapter_test`, engine `engine_plugins_test`) | Y (graph, playback and realtime tests with `siann_rt_alloc_guard`) | Y (`juce_plugin_host_test`: VST3 on all three; `juce_plugin_host_mac_test`: AU) | Y (`midi-fixtures` against `scripts/generate-midi-fixtures.js`, `protocol-parity`; app unit `capabilities`) | 3; AU macOS only (3.1) | - (no new method, so no MCP tool (rule 2); JUCE's growth of the VST3 input list is read, not measured (ADR-0018, Amendment 4); no MIDI UI and no part of the mockup; tour states changed: none) |
 | m6b-midi-input (`engine.midi_inputs`, `engine.select_midi_inputs`, `midiInbox`, thru, `features.midiInput`) | Y (`[midi]` in `fake_midi_device_test`, realtime `midi_inbox_test` and `midi_input_test`, graph `midi_input_node_test`, playback `midi_thru_test`, `midi_input_methods_test`, `transport_methods_test`, `mcp_adapter_test`, `engine_midi_input_test`, `engine_launch_test`) | Y (realtime, graph, playback and engine host tests with `siann_rt_alloc_guard`; SiannNoLocks) | Y (`juce_midi_device_test`: the forwarder alone and a device on a MIDI system of the test's own; the list and the `not_found` refusal on this machine's own MIDI system, with or without devices) | Y (`midi-input-fixtures` against `scripts/generate-midi-input-fixtures.js`, `protocol-parity`; app unit `capabilities`) | 3 | - (a real keyboard is the maintainer's, 3.2; opening a real `juce::MidiInput` runs nowhere else; no UI and no part of the mockup; tour states changed: none) |
+| m6b-midi-record (MIDI takes, `kind`, `features.midiRecording`, `siann.midi_take.v1`, `--test-midi-script`) | Y (`[midi]` in realtime `midi_record_test`, session `midi_takes_test`, `engine_record_test`, `record_methods_test`, `mcp_adapter_test`, `engine_launch_test`; `[midi][record][monitor]` in `engine_midi_input_test`) | Y (`midi_record_test`, `engine_record_test` and `engine_midi_input_test` with `siann_rt_alloc_guard`) | - (no device of its own: the fake MIDI input and a scripted one) | Y (`protocol-parity`; app unit `capabilities`) | 3 | - (no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
 
 Per acceptance item (`m6b-writer-stall`): 1 `recording_test` "drain keeps
 appending and rewriting the header while a flush is held", "a failed flush ends
@@ -1224,6 +1225,35 @@ a MIDI input's drops and late events", "a lost MIDI input is closed ...". 6 the
 `[rt]`, `[graph]` and `[playback]` cases under `siann_rt_alloc_guard`, every
 `engine_midi_input_test` case (its pump checks `rt::allocationViolations()`), and
 SiannNoLocks as in 1. 7 manual: the row in 3.2.
+
+Per acceptance item (`m6b-midi-record`): 1 `engine_record_test` "record.arm takes an
+instrument track on an open MIDI input, no audio input needed", "at most 16
+instrument tracks are armed ...", "a MIDI take records beside the audio takes and
+every take commits in one revision", "every end of a recording ends its MIDI takes"
+(stop, record, locate, punch-out, device), "a lost MIDI input records nothing more
+...", "an armed instrument track whose MIDI input closes while stopped stays armed
+...", "disarming an instrument track whose MIDI input closed disarms it", "a MIDI take whose file cannot be written ends the recording as disk", "while
+recording, a track's MIDI input cannot change nor the track go". 2 `midi_record_test`
+(stamps, channel filter, nothing while stopped, the window, a full outbox, loop
+stamps, the monitor gate, "a MIDI slot's gate window starts where it is told, not
+where the capture window does", loop passes) under `siann_rt_alloc_guard`;
+`engine_record_test` "a full MIDI outbox drops and counts ..."; `engine_midi_input_test`
+"auto thru of an armed instrument track carries on across a record start" (a held
+note survives, new keys pass in the first rolling callbacks) and "auto thru of an
+armed instrument track waits for a punch-in", both under `siann_rt_alloc_guard`. 3 `midi_record_test`
+"the MIDI record offset ..."; `engine_record_test` "a key struck as frame p is heard
+lands at the tick of p" (punch-in, pre-roll, count-in, device-side SRC). 4
+`midi_takes_test` (`midiClips`: relative events, note-offs at the end, orphans
+dropped, splits past 65,536 events; `commitTake`, undo, trash; `[hostile]`: positions,
+offsets, ends, sample rates and loops out of range and more than 65,536 passes are
+`invalid_take`, stamps outside the take are left out, a take file with a hostile
+position record stays pending for a reject). 5 `midi_takes_test`
+loop cases; `engine_record_test` "a MIDI loop recording commits a clip per pass ...".
+6 `midi_record_test` (the file format, a torn tail); `midi_takes_test` "a take a kill
+interrupted ..."; `engine_launch_test` "a MIDI take a kill interrupted is recovered
+..." and the `--test-midi-script` usage errors. 7 `record_methods_test` `[midi]`,
+`mcp_adapter_test`, `protocol-parity` "MIDI recording is documented and in the
+fixtures", app unit `capabilities`.
 
 ### The rest of M6b, M6c, M7 (not started), with the counts of M5b and M6a
 

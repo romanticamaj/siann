@@ -270,3 +270,85 @@ TEST_CASE("a host without MIDI devices lists none and knows no id", "[engine][ho
     CHECK(rig.host->selectMidiInputs({}).empty());
     CHECK(codeOf([&rig] { rig.host->selectMidiInputs({"fake"}); }) == "not_found");
 }
+
+// m6b-midi-record (spec, "MIDI recording", The window): the MIDI capture window
+// starts one MIDI record offset after R, but thru is not gated by it when there
+// is no punch-in, pre-roll or count-in: monitoring carries on from stopped into
+// recording, as an audio track's.
+TEST_CASE("auto thru of an armed instrument track carries on across a record start",
+          "[engine][host][midi][record][monitor]") {
+    Rig rig;
+    rig.fixture.exec(R"({"op":"track.set_monitor","trackId":"trk_keys","monitor":"auto"})");
+    rig.host->auditionPort()->mainCommitted();
+    rig.host->selectMidiInputs({"keys"});
+    rig.pump(4);
+    rig.play("keys", 0x90, 59);
+    rig.pump(1);
+    CHECK(rig.heldNotes("slt_keys") == Approx(0.0));  // auto, not armed
+    rig.host->arm("trk_keys", true);
+    rig.pump(1);
+    rig.play("keys", 0x90, 60);  // held while record is pressed
+    rig.pump(1);
+    REQUIRE(rig.heldNotes("slt_keys") == Approx(1.0));
+
+    const std::int64_t from = rig.host->playback().driver().playhead();
+    rig.host->record(true);
+    rig.play("keys", 0x90, 64);  // in the first callback after the press
+    int rolled = 0;  // callbacks since the transport rolls
+    for (int i = 0; i < 200 && rolled < 6; ++i) {
+        if (rolled == 1) {
+            rig.play("keys", 0x90, 67);  // in the second rolling callback
+        }
+        rig.pump(1);
+        if (rolled > 0 || rig.host->playback().driver().playhead() > from) {
+            ++rolled;
+        }
+        INFO("callback " << i << ", rolling for " << rolled);
+        CHECK(rig.heldNotes("slt_keys") == Approx(rolled >= 2 ? 3.0 : 2.0));
+    }
+    REQUIRE(rolled == 6);
+    REQUIRE(rig.host->recordState().takes.size() == 1);
+    CHECK(rig.host->recordState().takes[0].kind == "midi");
+    rig.host->record(false);  // playback goes on: the track plays its clips, its notes end
+    rig.pump(2);
+    CHECK(rig.heldNotes("slt_keys") == Approx(0.0));
+}
+
+// With a punch-in thru follows the capture window, as audio monitoring does: the
+// track plays its clips up to the punch and takes the keyboard from there.
+TEST_CASE("auto thru of an armed instrument track waits for a punch-in", "[engine][host][midi][record][monitor]") {
+    constexpr std::int64_t kLeft = 8 * kBlock;
+    Rig rig;
+    rig.fixture.exec(R"({"op":"track.set_monitor","trackId":"trk_keys","monitor":"auto"})");
+    rig.fixture.exec(R"({"op":"session.set_locators","left":")" + std::to_string(kLeft) + R"(","right":")" +
+                     std::to_string(kLeft + 100 * kBlock) + R"("})");
+    rig.host->auditionPort()->mainCommitted();
+    rig.host->selectMidiInputs({"keys"});
+    rig.pump(4);
+    rig.host->setPunch(true, false);
+    rig.host->arm("trk_keys", true);
+    rig.pump(1);
+    rig.play("keys", 0x90, 60);
+    rig.pump(1);
+    REQUIRE(rig.heldNotes("slt_keys") == Approx(1.0));  // stopped and armed
+
+    rig.host->record(true);
+    const auto playhead = [&rig] { return rig.host->playback().driver().playhead(); };
+    for (int i = 0; i < 200 && playhead() < 2 * kBlock; ++i) {
+        rig.pump(1);
+    }
+    REQUIRE(playhead() >= 2 * kBlock);
+    REQUIRE(playhead() < kLeft);
+    CHECK(rig.heldNotes("slt_keys") == Approx(0.0));  // rolling before the punch
+    rig.play("keys", 0x90, 62);
+    rig.pump(1);
+    CHECK(rig.heldNotes("slt_keys") == Approx(0.0));
+    // Past the punch by more than any MIDI record offset of this rig.
+    for (int i = 0; i < 200 && playhead() < kLeft + 8 * kBlock; ++i) {
+        rig.pump(1);
+    }
+    rig.play("keys", 0x90, 64);
+    rig.pump(1);
+    CHECK(rig.heldNotes("slt_keys") == Approx(1.0));
+    rig.host->record(false);
+}

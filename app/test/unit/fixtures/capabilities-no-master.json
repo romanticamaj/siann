@@ -49,6 +49,7 @@
     "preroll": true,
     "countIn": true,
     "loopRecording": true,
+    "midiRecording": true,
     "clipFades": true,
     "clipMute": true,
     "clipLanes": true,

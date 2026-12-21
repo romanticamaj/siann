@@ -39,6 +39,9 @@ struct RecordTakeState {
     // m6b-loop-takes: the pass of a loop recording the playhead is in, from 1; once
     // the take ended, the pass of its last frame. 1 in any other recording.
     std::int64_t pass = 1;
+    // m6b-midi-record: "audio" or "midi". A MIDI take's durableFrames are the
+    // timeline frames its last flushed position record covers.
+    std::string kind = "audio";
 
     friend bool operator==(const RecordTakeState&, const RecordTakeState&) = default;
 };
@@ -75,6 +78,7 @@ struct PendingTake {
     std::optional<std::int64_t> startFrame{};
     std::optional<std::string> endedBy{};
     std::optional<std::uint64_t> overflows{};
+    std::string kind = "audio";  // m6b-midi-record: "audio" or "midi" (channels 0)
 };
 
 class RecordPort {
@@ -111,12 +115,12 @@ public:
 };
 
 // The record state as JSON: {recording, committing, armed, loop, takes: [{takeId,
-// trackId, startFrame, durableFrames, pass, endedBy?, overflows?}]}, 64-bit values as
+// trackId, kind, startFrame, durableFrames, pass, endedBy?, overflows?}]}, 64-bit values as
 // decimal strings, startFrame null until known, loop {left, right} or null, and pass
 // a number.
 json::Object recordStateJson(const RecordState& state);
 
-// The pending takes as JSON: [{takeId, trackId, channels, sampleRate,
+// The pending takes as JSON: [{takeId, trackId, kind, channels, sampleRate,
 // startFrame, endedBy?, overflows?}].
 json::Value pendingTakesJson(const std::vector<PendingTake>& takes);
 

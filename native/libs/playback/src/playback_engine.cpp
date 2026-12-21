@@ -619,10 +619,14 @@ PlaybackEngine::PlaybackEngine(session::Session& session, PlaybackOptions option
                session.history().head().document.root().sampleRate,
                options_.maxBlockFrames, options_.pluginEventCapacity),
       butler_(options_.butler),
-      driver_(realtime::GraphDriver::Options{options_.fadeFrames, std::chrono::milliseconds(500),
-                                             realtime::GraphDriver::kDefaultMeterCapacity,
-                                             [this](std::uint64_t epoch) { retired(epoch); }, options_.callbackClock,
-                                             options_.capture}),
+      driver_([this] {
+          realtime::GraphDriver::Options driver{options_.fadeFrames, std::chrono::milliseconds(500),
+                                                realtime::GraphDriver::kDefaultMeterCapacity,
+                                                [this](std::uint64_t epoch) { retired(epoch); }, options_.callbackClock,
+                                                options_.capture};
+          driver.midiCapture = options_.midiCapture;
+          return driver;
+      }()),
       dispatcher_(driver_),
       transport_(driver_, butler_, options_.transport) {}
 

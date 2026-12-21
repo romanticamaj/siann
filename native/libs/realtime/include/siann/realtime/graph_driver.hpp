@@ -128,6 +128,7 @@
 #include "siann/realtime/capture_bank.hpp"
 #include "siann/realtime/capture_loop.hpp"
 #include "siann/realtime/click.hpp"
+#include "siann/realtime/midi_capture.hpp"
 #include "siann/realtime/midi_inbox.hpp"
 #include "siann/rt/callback_timer.hpp"
 #include "siann/rt/latest_mailbox.hpp"
@@ -354,6 +355,11 @@ struct LatencyReport {
     std::int64_t monitoredPathLatencyFrames = 0;
     // A captured block stamped t lands at t - recordOffsetFrames.
     std::int64_t recordOffsetFrames = 0;
+    // m6b-midi-record: a MIDI event stamped t lands at t - midiRecordOffsetFrames:
+    // what the performer hears is the monitored path and the device output (with the
+    // output resampler's terms) late, and an event waits one device callback (plus
+    // the MIDI input's lead through SRC) before the span it lands in renders.
+    std::int64_t midiRecordOffsetFrames = 0;
     // m5b-engine-monitoring. The FIFO carrying the resampled input to the
     // graph's blocks through SRC (0 on the direct path or without an input).
     std::int64_t srcMonitorFifoFrames = 0;
@@ -417,6 +423,9 @@ public:
         // automationOutbox's capacity in records (rounded up to a power of two);
         // tests pass a small one.
         std::size_t automationCapacity = kDefaultAutomationCapacity;
+        // The MIDI capture bank (m6b-midi-record): slots > 0 builds one here, owned
+        // for the driver's life and fed the MIDI input of every rendered span.
+        MidiCaptureOptions midiCapture{};
     };
 
     explicit GraphDriver(Options options);
@@ -567,6 +576,11 @@ public:
     // transport's commands for that block are applied, stamped with the
     // playhead the block renders from (through SRC, as attachRecorder's).
     CaptureBank* captureBank() noexcept { return bank_.get(); }
+
+    // The MIDI capture bank (nullptr without Options::midiCapture.slots). Every
+    // rendered span hands it its MIDI input stamped with captureStamp(position), the
+    // stamp of the capture bank's blocks (m6b-midi-record).
+    MidiCaptureBank* midiCaptureBank() noexcept { return midiBank_.get(); }
 
     // Any non-realtime thread: while set, a block that reaches the right locator
     // renders straight through it (spec, "Cycle": the wrap is suspended while a
@@ -720,6 +734,7 @@ private:
     host::AudioDeviceStatus deviceStatus_{};
     Recorder* recorder_ = nullptr;
     std::unique_ptr<CaptureBank> bank_;
+    std::unique_ptr<MidiCaptureBank> midiBank_;
     std::atomic<bool> captureActive_{false};
     // The loop recording's range: written by the control side under an odd
     // captureLoopTurn_, so the audio thread never adopts half of one.

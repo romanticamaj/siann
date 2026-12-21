@@ -26,6 +26,7 @@
 #include <optional>
 #include <random>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -36,20 +37,24 @@
 #include "siann/engine/offline.hpp"
 #include "siann/engine_app/engine_host.hpp"
 #include "siann/hash/json.hpp"
+#include "siann/host/fake_midi_device.hpp"
 #include "siann/host/manual_audio_device.hpp"
 #include "siann/io/durable_file.hpp"
 #include "siann/media/audio.hpp"
+#include "siann/media/midi_take_file.hpp"
 #include "siann/media/peaks.hpp"
 #include "siann/media/wav_file_reader.hpp"
 #include "siann/media/wav_stream_writer.hpp"
 #include "siann/protocol/plugin_port.hpp"
 #include "siann/protocol/record_port.hpp"
 #include "siann/protocol/transport_port.hpp"
+#include "siann/realtime/midi_capture.hpp"
 #include "siann/realtime/recorder.hpp"
 #include "siann/rt/realtime_thread.hpp"
 #include "siann/session/media_import.hpp"
 #include "siann/session/session.hpp"
 #include "siann/session/takes.hpp"
+#include "siann/time/tempo_map.hpp"
 
 using namespace siann;
 using engine_app::EngineHost;
@@ -187,6 +192,7 @@ struct RecordRig {
     std::unique_ptr<EngineHost> host;
     std::int64_t fixedRate = 0;
     int maxInputs = -1;  // the input channels the devices it makes open at most
+    int inputLatency = kInputLatency;  // of the devices it makes
 
     explicit RecordRig(const std::function<void(EngineHostOptions&)>& adjust = {}, std::int64_t rate = 0)
         : fixedRate(rate) {
@@ -208,6 +214,7 @@ struct RecordRig {
         options.deviceFactory = [this](const std::string&) -> std::unique_ptr<host::AudioDevice> {
             ManualAudioDevice::Options deviceOptions = loopback(fixedRate);
             deviceOptions.maxInputChannels = maxInputs;
+            deviceOptions.inputLatencyFrames = inputLatency;
             auto one = std::make_unique<ManualAudioDevice>(deviceOptions);
             made.push_back(one.get());
             return one;
@@ -380,7 +387,7 @@ TEST_CASE("arming needs an input that covers the track's, and follows the docume
     CHECK(codeOf([&] { rig.host->arm("trk_dry", true); }) == "no_input");  // no input on the track
     CHECK(codeOf([&] { rig.host->arm("trk_missing", true); }) == "not_found");
     rig.exec(R"({"op":"track.add","trackId":"trk_keys","name":"Keys","channels":2,"kind":"instrument"})");
-    CHECK(codeOf([&] { rig.host->arm("trk_keys", true); }) == "no_input");  // until m6b-midi-record
+    CHECK(codeOf([&] { rig.host->arm("trk_keys", true); }) == "no_input");  // no midiInput
     rig.exec(setInput("trk_dry", 1, 2));  // channels 1 and 2 of a two-channel input
     CHECK(codeOf([&] { rig.host->arm("trk_dry", true); }) == "no_input");
     // The document allows a port up to INT32_MAX: port + channels must not overflow.
@@ -2732,4 +2739,564 @@ TEST_CASE("a loop recording a shutdown interrupts is recovered as its passes", "
     CHECK(rig.revisions() == before + 1);
     checkLoopTake(rig, takeId, range, kFrom - kOffset, kFrom, started, 2);
     CHECK(rig.recover(takeId, true).revision == recovered.revision);
+}
+
+// ---- MIDI takes (m6b-midi-record) ------------------------------------------------
+//
+// Spec, "MIDI", MIDI recording. An instrument track trk_keys hears port 0, where
+// the fake input "keys" opens; the callbacks are timed by a clock the test sets,
+// one device buffer apart, so a key is played at a host time the test chooses. The
+// MIDI recorders are drained by the host's tick, as the audio ones.
+
+namespace {
+
+constexpr std::int64_t kSecond = 1'000'000'000;
+std::int64_t midiClock = 0;
+std::int64_t midiClockNanos() noexcept {
+    return midiClock;
+}
+
+std::string setMidiInput(const std::string& id, int port, int channel = 0) {
+    return R"({"op":"track.set_midi_input","trackId":")" + id + R"(","input":{"port":)" + std::to_string(port) +
+           R"(,"channel":)" + std::to_string(channel) + "}}";
+}
+
+std::string addInstrument(const std::string& id) {
+    return R"({"op":"track.add","trackId":")" + id + R"(","name":")" + id + R"(","channels":2,"kind":"instrument"})";
+}
+
+struct MidiRig {
+    std::shared_ptr<host::FakeMidiDevices> midi = std::make_shared<host::FakeMidiDevices>(
+        std::vector<host::MidiDeviceInfo>{{"keys", "Keys"}, {"pads", "Pads"}});
+    std::int64_t deviceRate;
+    RecordRig rig;
+    int callbacks = 0;
+
+    explicit MidiRig(const std::function<void(EngineHostOptions&)>& adjust = {}, std::int64_t rate = 0)
+        : deviceRate(rate > 0 ? rate : 48'000),
+          rig(
+              [this, adjust](EngineHostOptions& options) {
+                  options.midiDevices = midi;
+                  options.playback.callbackClock = &midiClockNanos;
+                  options.playback.midiCapture.recorder.writerThread = false;  // the host's tick drains
+                  options.playback.midiCapture.recorder.checkpointInterval = std::chrono::milliseconds(0);
+                  if (adjust) {
+                      adjust(options);
+                  }
+              },
+              rate) {
+        rig.exec(addInstrument("trk_keys"));
+        rig.exec(setMidiInput("trk_keys", 0));
+        rig.host->selectMidiInputs({"keys"});
+        pump(2);
+    }
+
+    std::int64_t timeOf(int callback) const { return kSecond + std::int64_t{callback} * kBlock * kSecond / deviceRate; }
+
+    // Callback `callbacks`, at its time: what is played before it lands in it.
+    void pump(int blocks, std::vector<float>* capture = nullptr) {
+        for (int b = 0; b < blocks; ++b) {
+            midiClock = timeOf(callbacks++);
+            rig.pump(1, capture);
+        }
+    }
+    void settle() {
+        for (int i = 0; i < 1'000 && rig.engine().transport().pendingLocate(); ++i) {
+            pump(1);
+        }
+        REQUIRE_FALSE(rig.engine().transport().pendingLocate());
+    }
+    // A key at `time`, which must not be before the last callback's.
+    void play(std::int64_t time, std::uint8_t status, std::uint8_t key, std::uint8_t velocity = 100,
+              const std::string& id = "keys") {
+        host::FakeMidiDevice* const from = midi->device(id);
+        REQUIRE(from != nullptr);
+        from->send(host::MidiInputEvent{time, {status, key, velocity}, 3});
+    }
+    // A key now: it lands in the next callback.
+    void playNow(std::uint8_t status, std::uint8_t key, std::uint8_t velocity = 100) {
+        play(timeOf(callbacks - 1) + 1'000, status, key, velocity);
+    }
+};
+
+std::vector<protocol::RecordTakeState> takesOfKind(const RecordRig& rig, const std::string& kind) {
+    std::vector<protocol::RecordTakeState> out;
+    for (const protocol::RecordTakeState& take : rig.host->recordState().takes) {
+        if (take.kind == kind) {
+            out.push_back(take);
+        }
+    }
+    return out;
+}
+
+std::vector<model::MidiClip> midiClipsOfTake(const RecordRig& rig, const std::string& takeId) {
+    std::vector<model::MidiClip> clips;
+    for (int n = 1;; ++n) {
+        const model::MidiClip* clip =
+            rig.fixture.doc().midiClip("mclp_" + takeId + (n == 1 ? std::string() : "_" + std::to_string(n)));
+        if (clip == nullptr) {
+            return clips;
+        }
+        clips.push_back(*clip);
+    }
+}
+
+}  // namespace
+
+TEST_CASE("record.arm takes an instrument track on an open MIDI input, no audio input needed",
+          "[engine][record][midi][arm]") {
+    MidiRig m;
+    CHECK_FALSE(m.rig.host->status().device->input.has_value());
+    const protocol::RecordState armed = m.rig.host->arm("trk_keys", true);
+    CHECK(armed.armed == std::vector<std::string>{"trk_keys"});
+    CHECK(codeOf([&] { m.rig.host->arm("trk_nope", true); }) == "not_found");
+    m.rig.exec(addInstrument("trk_bare"));  // no midiInput
+    CHECK(codeOf([&] { m.rig.host->arm("trk_bare", true); }) == "no_input");
+    m.rig.exec(setMidiInput("trk_bare", 1));  // port 1 holds no open input
+    CHECK(codeOf([&] { m.rig.host->arm("trk_bare", true); }) == "no_input");
+    m.rig.host->selectMidiInputs({"keys", "pads"});
+    CHECK(m.rig.host->arm("trk_bare", true).armed == std::vector<std::string>{"trk_bare", "trk_keys"});
+    m.rig.host->arm("trk_bare", false);
+    // An audio track still needs its audio input.
+    CHECK(codeOf([&] { m.rig.host->arm("trk_mono", true); }) == "no_input");
+
+    // Only MIDI armed: transport.record needs no audio input.
+    const protocol::TransportState recording = m.rig.host->record(true);
+    CHECK(recording.recording);
+    m.settle();
+    const protocol::RecordState state = m.rig.host->recordState();
+    REQUIRE(state.takes.size() == 1);
+    CHECK(state.takes[0].kind == "midi");
+    CHECK(state.takes[0].trackId == "trk_keys");
+    CHECK(codeOf([&] { m.rig.host->arm("trk_bare", true); }) == "invalid_state");  // while recording
+    m.rig.host->record(false);
+}
+
+TEST_CASE("at most 16 instrument tracks are armed, one per MIDI capture slot", "[engine][record][midi][arm]") {
+    MidiRig m;
+    for (int i = 0; i < 16; ++i) {
+        const std::string id = std::string("trk_k") + (i < 10 ? "0" : "") + std::to_string(i);
+        m.rig.exec(addInstrument(id));
+        m.rig.exec(setMidiInput(id, 0));
+        if (i < 15) {
+            m.rig.host->arm(id, true);
+        } else {
+            m.rig.host->arm("trk_keys", true);  // the sixteenth
+            CHECK(codeOf([&] { m.rig.host->arm(id, true); }) == "invalid_state");
+        }
+    }
+    CHECK(m.rig.host->recordState().armed.size() == 16);
+}
+
+TEST_CASE("a MIDI take records beside the audio takes and every take commits in one revision",
+          "[engine][record][midi]") {
+    const std::uint64_t violations = rt::allocationViolations();
+    MidiRig m;
+    m.rig.openInput();
+    m.rig.host->arm("trk_mono", true);
+    m.rig.host->arm("trk_keys", true);
+    const std::size_t before = m.rig.revisions();
+    m.rig.host->record(true);
+    m.settle();
+    m.pump(4);
+    REQUIRE(takesOfKind(m.rig, "audio").size() == 1);
+    REQUIRE(takesOfKind(m.rig, "midi").size() == 1);
+    const std::string audioTake = takesOfKind(m.rig, "audio")[0].takeId;
+    const std::string midiTake = takesOfKind(m.rig, "midi")[0].takeId;
+    // The manifest is durable before any event.
+    const session::TakeManifest manifest =
+        session::readTakeManifest(session::takeManifestPath(m.rig.fixture.session.bundlePath(), midiTake));
+    CHECK(manifest.kind == session::TakeKind::midi);
+    CHECK(manifest.channels == 0);
+    m.playNow(0x90, 60);
+    m.pump(4);
+    m.playNow(0x80, 60, 0);
+    m.pump(4);
+    const protocol::RecordTakeState during = takesOfKind(m.rig, "midi")[0];
+    CHECK(during.startFrame.has_value());
+    CHECK(during.durableFrames > 0);
+    CHECK(m.rig.revisions() == before);
+    m.rig.host->record(false);
+    CHECK(m.rig.revisions() == before + 1);
+    CHECK(opsOf(m.rig.fixture.session.history().head()) ==
+          std::vector<std::string>{"clip.place", "media.add", "midi_clip.place"});
+    REQUIRE(m.rig.fixture.doc().clip("clp_" + audioTake) != nullptr);
+    const model::MidiClip* clip = m.rig.fixture.doc().midiClip("mclp_" + midiTake);
+    REQUIRE(clip != nullptr);
+    CHECK(clip->trackId == "trk_keys");
+    REQUIRE(clip->events.size() == 2);
+    CHECK(clip->events[0].status == 0x90);
+    CHECK(clip->events[1].status == 0x80);
+    for (const protocol::RecordTakeState& take : m.rig.host->recordState().takes) {
+        CHECK(take.endedBy == std::optional<std::string>("stop"));
+    }
+    const fs::path bundle = m.rig.fixture.session.bundlePath();
+    CHECK(fs::exists(bundle / "trash" / (midiTake + ".midi")));
+    CHECK(session::pendingTakes(bundle).empty());
+    m.rig.fixture.session.undo("test", "t");
+    CHECK(m.rig.fixture.doc().clip("clp_" + audioTake) == nullptr);
+    CHECK(m.rig.fixture.doc().midiClip("mclp_" + midiTake) == nullptr);
+    CHECK(rt::allocationViolations() == violations);
+}
+
+TEST_CASE("every end of a recording ends its MIDI takes", "[engine][record][midi][early]") {
+    const std::string end = GENERATE(std::string("stop"), std::string("record"), std::string("locate"),
+                                     std::string("punch-out"), std::string("device"));
+    INFO("ended by " << end);
+    MidiRig m;
+    m.rig.exec(setLocators(4 * kBlock, 40 * kBlock));
+    if (end == "punch-out") {
+        m.rig.host->setPunch(false, true);
+    }
+    m.rig.host->arm("trk_keys", true);
+    const std::size_t before = m.rig.revisions();
+    m.rig.host->record(true);
+    m.settle();
+    m.pump(2);
+    m.playNow(0x90, 60);
+    m.pump(4);
+    if (end == "stop") {
+        m.rig.host->stop();
+    } else if (end == "record") {
+        m.rig.host->record(false);
+    } else if (end == "locate") {
+        m.rig.host->locate(0);
+    } else if (end == "punch-out") {
+        for (int i = 0; i < 200 && m.rig.host->recordState().recording; ++i) {
+            m.pump(1);
+        }
+    } else {
+        m.rig.device->reportLost();
+        m.rig.service();
+    }
+    const protocol::RecordState ended = m.rig.host->recordState();
+    CHECK_FALSE(ended.recording);
+    REQUIRE(ended.takes.size() == 1);
+    CHECK(ended.takes[0].endedBy == std::optional<std::string>(end == "device" ? "device" : "stop"));
+    CHECK(m.rig.revisions() == before + 1);
+    const model::MidiClip* clip = m.rig.fixture.doc().midiClip("mclp_" + ended.takes[0].takeId);
+    REQUIRE(clip != nullptr);
+    REQUIRE(clip->events.size() == 2);
+    CHECK(clip->events[1] == model::MidiEvent{clip->length, 0x80, 60, 0x40});  // sounding at the end
+    CHECK(session::pendingTakes(m.rig.fixture.session.bundlePath()).empty());
+}
+
+// Spec, MIDI recording, The window: under a punch-out an audio take keeps what lies
+// before the right locator and a MIDI take the events before it, whichever of the
+// two windows (one record offset apart) passes first, and whenever the tick lands.
+TEST_CASE("a punch-out ends audio and MIDI takes recorded together each at the right locator",
+          "[engine][record][midi][punch]") {
+    // Below one callback (the audio window passes first) and above it (the MIDI one).
+    const int inputLatency = GENERATE(kInputLatency, 4 * kBlock + 64);
+    // The right locator at every phase of a callback, so that the two windows end in
+    // different callbacks for some of them.
+    const std::int64_t kRight = 40 * kBlock + GENERATE(std::int64_t{0}, std::int64_t{64}, std::int64_t{128},
+                                                       std::int64_t{192});
+    INFO("input latency " << inputLatency << ", right " << kRight);
+    constexpr std::int64_t kLeft = 4 * kBlock;
+    MidiRig m;
+    m.rig.inputLatency = inputLatency;
+    m.rig.openInput();
+    // 960 BPM: a tick is 1.5625 samples.
+    m.rig.exec(R"({"op":"session.set_tempo","tempo":[{"ticks":"0","milliBpm":960000}]})");
+    m.rig.exec(setLocators(kLeft, kRight));
+    m.rig.host->setPunch(true, true);
+    m.rig.host->arm("trk_mono", true);
+    m.rig.host->arm("trk_keys", true);
+    m.rig.host->record(true);
+    m.settle();
+    m.pump(12);  // past the punch-in
+    m.playNow(0x90, 60);  // held over the punch-out
+    for (int i = 0; i < 4'000 && m.rig.host->recordState().recording; ++i) {
+        m.pump(1);
+    }
+    REQUIRE_FALSE(m.rig.host->recordState().recording);
+    const std::vector<protocol::RecordTakeState> audio = takesOfKind(m.rig, "audio");
+    const std::vector<protocol::RecordTakeState> midi = takesOfKind(m.rig, "midi");
+    REQUIRE(audio.size() == 1);
+    REQUIRE(midi.size() == 1);
+    CHECK(audio[0].endedBy == std::optional<std::string>("stop"));
+    CHECK(midi[0].endedBy == std::optional<std::string>("stop"));
+    const model::Clip* clip = m.rig.fixture.doc().clip("clp_" + audio[0].takeId);
+    REQUIRE(clip != nullptr);
+    CHECK(clip->position.value == kLeft);
+    CHECK(clip->length == kRight - kLeft);
+    const model::MidiClip* keys = m.rig.fixture.doc().midiClip("mclp_" + midi[0].takeId);
+    REQUIRE(keys != nullptr);
+    const time::TempoMap tempo = time::TempoMap::constant(960'000);
+    const auto tick = [&](std::int64_t sample) { return tempo.toMusic(time::AudioTime{sample}, 48'000).ticks; };
+    CHECK(keys->position.ticks == tick(kLeft));
+    CHECK(keys->position.ticks + keys->length == tick(kRight));
+    REQUIRE(keys->events.size() == 2);
+    CHECK(keys->events[1] == model::MidiEvent{keys->length, 0x80, 60, 0x40});  // sounding at the punch-out
+}
+
+TEST_CASE("a lost MIDI input records nothing more and its take goes on", "[engine][record][midi][early]") {
+    MidiRig m;
+    m.rig.host->arm("trk_keys", true);
+    m.rig.host->record(true);
+    m.settle();
+    m.pump(2);
+    m.playNow(0x90, 60);
+    m.pump(2);
+    m.midi->device("keys")->lose();
+    m.pump(4);
+    CHECK(m.rig.host->recordState().recording);
+    CHECK(m.rig.host->recordState().armed == std::vector<std::string>{"trk_keys"});
+    const std::string takeId = m.rig.host->recordState().takes[0].takeId;
+    m.rig.host->record(false);
+    const model::MidiClip* clip = m.rig.fixture.doc().midiClip("mclp_" + takeId);
+    REQUIRE(clip != nullptr);
+    // The note-on, and the all-notes-off the input's loss ended its channel with.
+    REQUIRE_FALSE(clip->events.empty());
+    CHECK(clip->events[0].status == 0x90);
+    // The recording's end does not disarm it: it stays armed with its port closed.
+    CHECK(m.rig.host->recordState().armed == std::vector<std::string>{"trk_keys"});
+    m.pump(2);
+    CHECK(m.rig.host->recordState().armed == std::vector<std::string>{"trk_keys"});
+}
+
+// Spec, MIDI recording, Arming: an armed instrument track whose port closes or is
+// lost stays armed and records nothing more, also while stopped.
+TEST_CASE("an armed instrument track whose MIDI input closes while stopped stays armed and records nothing",
+          "[engine][record][midi][early]") {
+    MidiRig m;
+    m.rig.host->arm("trk_keys", true);
+    const bool lose = GENERATE(false, true);
+    if (lose) {
+        m.midi->device("keys")->lose();
+    } else {
+        m.rig.host->selectMidiInputs({});
+    }
+    m.pump(2);
+    CHECK(m.rig.host->recordState().armed == std::vector<std::string>{"trk_keys"});
+    const std::size_t before = m.rig.revisions();
+    m.rig.host->record(true);  // armed: not nothing_armed
+    m.settle();
+    m.pump(4);
+    const protocol::RecordState during = m.rig.host->recordState();
+    CHECK(during.recording);
+    CHECK(during.armed == std::vector<std::string>{"trk_keys"});
+    m.rig.host->record(false);
+    CHECK(m.rig.revisions() == before);  // a take with no event commits nothing
+    m.pump(2);
+    CHECK(m.rig.host->recordState().armed == std::vector<std::string>{"trk_keys"});
+    // Its port opens again: it records again, without a new arm.
+    m.rig.host->selectMidiInputs({"keys"});
+    m.pump(2);
+    m.rig.host->record(true);
+    m.settle();
+    m.pump(2);
+    m.playNow(0x90, 60);
+    m.pump(2);
+    const std::string takeId = takesOfKind(m.rig, "midi").at(0).takeId;
+    m.rig.host->record(false);
+    CHECK(m.rig.fixture.doc().midiClip("mclp_" + takeId) != nullptr);
+}
+
+TEST_CASE("disarming an instrument track whose MIDI input closed disarms it", "[engine][record][midi][early]") {
+    MidiRig m;
+    m.rig.host->arm("trk_keys", true);
+    m.rig.host->selectMidiInputs({});
+    m.pump(2);
+    m.rig.host->arm("trk_keys", false);
+    CHECK(m.rig.host->recordState().armed.empty());
+    CHECK(codeOf([&] { m.rig.host->record(true); }) == "no_input");  // nothing armed, and no audio input
+}
+
+TEST_CASE("a MIDI take whose file cannot be written ends the recording as disk", "[engine][record][midi][early]") {
+    struct FullDisk final : realtime::MidiTakeSink {
+        void append(std::span<const media::MidiTakeRecord>) override {
+            throw std::runtime_error("no space left on the device");
+        }
+    };
+    MidiRig m([](EngineHostOptions& options) {
+        options.playback.midiCapture.recorder.sinkFactory = [](const fs::path&) { return std::make_unique<FullDisk>(); };
+    });
+    m.rig.host->arm("trk_keys", true);
+    m.rig.host->record(true);
+    m.settle();
+    m.playNow(0x90, 60);
+    m.pump(6);
+    const protocol::RecordState ended = m.rig.host->recordState();
+    CHECK_FALSE(ended.recording);
+    REQUIRE(ended.takes.size() == 1);
+    CHECK(ended.takes[0].endedBy == std::optional<std::string>("disk"));
+}
+
+TEST_CASE("a full MIDI outbox drops and counts in the record state, and the take goes on",
+          "[engine][record][midi][overflow]") {
+    MidiRig m([](EngineHostOptions& options) { options.playback.midiCapture.recorder.outboxEvents = 4; });
+    m.rig.host->arm("trk_keys", true);
+    m.rig.host->record(true);
+    m.settle();
+    m.pump(2);
+    for (int i = 0; i < 6; ++i) {
+        m.playNow(0xB0, 1, static_cast<std::uint8_t>(i));
+    }
+    m.pump(1);
+    const protocol::RecordState during = m.rig.host->recordState();
+    CHECK(during.recording);
+    REQUIRE(during.takes.size() == 1);
+    CHECK(during.takes[0].overflows == 2);
+    CHECK_FALSE(during.takes[0].endedBy.has_value());
+    m.pump(2);
+    m.rig.host->record(false);
+    const protocol::RecordState ended = m.rig.host->recordState();
+    CHECK(ended.takes[0].overflows == 2);
+    CHECK(ended.takes[0].endedBy == std::optional<std::string>("stop"));
+    const model::MidiClip* clip = m.rig.fixture.doc().midiClip("mclp_" + ended.takes[0].takeId);
+    REQUIRE(clip != nullptr);
+    CHECK(clip->events.size() == 4);
+}
+
+TEST_CASE("while recording, a track's MIDI input cannot change nor the track go", "[engine][record][midi][guard]") {
+    MidiRig m;
+    m.rig.host->arm("trk_keys", true);
+    m.rig.host->record(true);
+    m.settle();
+    m.pump(2);
+    m.playNow(0x90, 60);  // a take with no event commits nothing
+    m.pump(2);
+    const std::size_t before = m.rig.revisions();
+    CHECK(codeOf([&] { m.rig.fixture.exec(setMidiInput("trk_keys", 1)); }) == "track_recording");
+    CHECK(codeOf([&] { m.rig.fixture.exec(R"({"op":"track.set_midi_input","trackId":"trk_keys","input":null})"); }) ==
+          "track_recording");
+    CHECK(codeOf([&] { m.rig.fixture.exec(R"({"op":"track.remove","trackId":"trk_keys"})"); }) == "track_recording");
+    CHECK(m.rig.revisions() == before);
+    m.rig.host->record(false);
+    CHECK(m.rig.revisions() == before + 1);
+}
+
+// The latency model: a key struck when the performer hears frame p lands at the
+// tick of p, or of a frame next to it, whatever the record position was found by.
+// p is the frame of an impulse the test places; the host time it is heard is that
+// of the device frame it leaves at plus the device's output latency.
+TEST_CASE("a key struck as frame p is heard lands at the tick of p", "[engine][record][midi][latency]") {
+    struct Mode {
+        bool punchIn;
+        bool preroll;
+        bool countIn;
+        std::int64_t rate;
+    };
+    const Mode mode = GENERATE(Mode{false, false, false, 0}, Mode{true, false, false, 0}, Mode{false, true, false, 0},
+                               Mode{false, false, true, 0}, Mode{true, true, true, 0}, Mode{false, false, false, 44'100},
+                               Mode{true, false, true, 44'100});
+    INFO("punch in " << mode.punchIn << ", pre-roll " << mode.preroll << ", count-in " << mode.countIn << ", device rate "
+                     << mode.rate);
+    constexpr std::int64_t kHeard = 200'000;  // p
+    constexpr std::int64_t kFrom = 180'000;
+    constexpr std::int64_t kLeft = 190'000;
+    MidiRig m({}, mode.rate);
+    // 960 BPM: a tick is 1.5625 samples.
+    m.rig.exec(R"({"op":"session.set_tempo","tempo":[{"ticks":"0","milliBpm":960000}]})");
+    m.rig.exec(R"({"op":"clip.place","clipId":"clp_p","trackId":"trk_src","mediaId":"med_imp","position":{"domain":"audio","value":")" +
+               std::to_string(kHeard) + R"("},"sourceStart":"0","length":"100"})");
+    m.rig.exec(setLocators(kLeft, kLeft + 100'000));
+    m.rig.host->setPunch(mode.punchIn, false);
+    m.rig.host->setPreroll(mode.preroll, 1);
+    m.rig.host->setCountIn(mode.countIn, 1);
+    m.rig.host->arm("trk_keys", true);
+    m.rig.host->locate(kFrom);
+    m.settle();
+    m.rig.host->record(true);
+    m.settle();
+
+    // The callback whose output holds the impulse, and where in it.
+    int at = -1;
+    std::int64_t frame = -1;
+    float peak = 0.0f;
+    std::vector<float> previous;
+    for (int i = 0; i < 20'000 && at < 0; ++i) {
+        std::vector<float> out;
+        m.pump(1, &out);
+        if (m.rig.engine().driver().playhead() < kHeard - 4 * kBlock) {
+            continue;
+        }
+        for (std::size_t j = 0; j < out.size(); ++j) {
+            if (std::fabs(out[j]) > 0.3f) {
+                at = m.callbacks - 1;
+                break;
+            }
+        }
+        previous = out;
+    }
+    REQUIRE(at >= 0);
+    std::vector<float> next;
+    m.pump(1, &next);  // the impulse may reach into the next block through SRC
+    for (std::size_t j = 0; j < previous.size() + next.size(); ++j) {
+        const float v = std::fabs(j < previous.size() ? previous[j] : next[j - previous.size()]);
+        if (v > peak) {
+            peak = v;
+            frame = static_cast<std::int64_t>(j);
+        }
+    }
+    const std::int64_t heardAt = m.timeOf(at) + (frame + kOutputLatency) * kSecond / m.deviceRate;
+    while (m.timeOf(m.callbacks) <= heardAt) {
+        m.pump(1);
+    }
+    m.play(heardAt, 0x90, 60);
+    m.pump(4);
+    m.playNow(0x80, 60, 0);
+    m.pump(4);
+    const std::string takeId = m.rig.host->recordState().takes.at(0).takeId;
+    m.rig.host->record(false);
+    const model::MidiClip* clip = m.rig.fixture.doc().midiClip("mclp_" + takeId);
+    REQUIRE(clip != nullptr);
+    const std::int64_t recordAt = mode.punchIn ? kLeft : kFrom;
+    const time::TempoMap tempo = time::TempoMap::constant(960'000);
+    const auto tick = [&](std::int64_t sample) { return tempo.toMusic(time::AudioTime{sample}, 48'000).ticks; };
+    CHECK(clip->position.ticks == tick(recordAt));
+    REQUIRE_FALSE(clip->events.empty());
+    const std::int64_t landed = clip->position.ticks + clip->events[0].tick;
+    INFO("landed at tick " << landed << ", p is tick " << tick(kHeard));
+    CHECK(landed >= tick(kHeard - 1));
+    CHECK(landed <= tick(kHeard + 1));
+}
+
+TEST_CASE("a MIDI loop recording commits a clip per pass on its lane, the heard pass unmuted",
+          "[engine][record][midi][loop]") {
+    constexpr std::int64_t kLeft = 8 * kBlock;
+    constexpr std::int64_t kRight = 24 * kBlock;
+    MidiRig m;
+    m.rig.exec(setLocators(kLeft, kRight));
+    m.rig.host->setCycle(true);
+    m.rig.host->arm("trk_keys", true);
+    m.rig.host->locate(kLeft);
+    m.settle();
+    m.rig.host->record(true);
+    m.settle();
+    CHECK(m.rig.host->recordState().loop == std::optional<protocol::RecordLoop>(protocol::RecordLoop{kLeft, kRight}));
+    for (std::uint64_t wrap = 1; wrap <= 3; ++wrap) {
+        for (int i = 0; i < 4'000 && m.rig.engine().driver().cycleWraps() < wrap; ++i) {
+            m.pump(1);
+        }
+        m.pump(4);
+        m.playNow(0x90, static_cast<std::uint8_t>(60 + wrap));
+        m.pump(1);
+        m.playNow(0x80, static_cast<std::uint8_t>(60 + wrap), 0);
+        CHECK(m.rig.host->recordState().takes.at(0).pass == static_cast<std::int64_t>(wrap) + 1);
+    }
+    m.pump(2);  // into pass 4, which does not reach the right locator
+    const std::string takeId = m.rig.host->recordState().takes.at(0).takeId;
+    const std::size_t before = m.rig.revisions();
+    m.rig.host->record(false);
+    CHECK(m.rig.revisions() == before + 1);
+    const std::vector<model::MidiClip> clips = midiClipsOfTake(m.rig, takeId);
+    REQUIRE(clips.size() == 4);
+    for (std::size_t n = 0; n < clips.size(); ++n) {
+        INFO("pass " << n + 1);
+        CHECK(clips[n].lane == n);
+        CHECK(clips[n].muted == (n != 2));  // the last complete pass is heard
+        if (n > 0) {
+            CHECK(clips[n].position.ticks == clips[1].position.ticks);
+        }
+    }
+    CHECK(clips[0].events.empty());
+    for (std::size_t n = 1; n < 4; ++n) {
+        REQUIRE(clips[n].events.size() >= 1);
+        CHECK(clips[n].events[0].data1 == 60 + n);
+    }
+    m.rig.fixture.session.undo("test", "t");
+    CHECK(midiClipsOfTake(m.rig, takeId).empty());
 }

@@ -29,6 +29,7 @@ json::Object recordStateJson(const RecordState& state) {
     for (const RecordTakeState& take : state.takes) {
         json::Object one{{"takeId", json::Value(take.takeId)},
                          {"trackId", json::Value(take.trackId)},
+                         {"kind", json::Value(take.kind)},
                          {"startFrame", decimalOrNull(take.startFrame)},
                          {"durableFrames", decimal(take.durableFrames)},
                          {"pass", json::Value(static_cast<double>(take.pass))}};
@@ -54,6 +55,7 @@ json::Value pendingTakesJson(const std::vector<PendingTake>& takes) {
     for (const PendingTake& take : takes) {
         json::Object one{{"takeId", json::Value(take.takeId)},
                          {"trackId", json::Value(take.trackId)},
+                         {"kind", json::Value(take.kind)},
                          {"channels", json::Value(take.channels)},
                          {"sampleRate", json::Value(static_cast<double>(take.sampleRate))},
                          {"startFrame", decimalOrNull(take.startFrame)}};
