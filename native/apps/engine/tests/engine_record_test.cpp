@@ -192,6 +192,7 @@ struct RecordRig {
     std::unique_ptr<EngineHost> host;
     std::int64_t fixedRate = 0;
     int maxInputs = -1;  // the input channels the devices it makes open at most
+    int inputLatency = kInputLatency;  // of the devices it makes
 
     explicit RecordRig(const std::function<void(EngineHostOptions&)>& adjust = {}, std::int64_t rate = 0)
         : fixedRate(rate) {
@@ -213,6 +214,7 @@ struct RecordRig {
         options.deviceFactory = [this](const std::string&) -> std::unique_ptr<host::AudioDevice> {
             ManualAudioDevice::Options deviceOptions = loopback(fixedRate);
             deviceOptions.maxInputChannels = maxInputs;
+            deviceOptions.inputLatencyFrames = inputLatency;
             auto one = std::make_unique<ManualAudioDevice>(deviceOptions);
             made.push_back(one.get());
             return one;
@@ -2977,6 +2979,56 @@ TEST_CASE("every end of a recording ends its MIDI takes", "[engine][record][midi
     REQUIRE(clip->events.size() == 2);
     CHECK(clip->events[1] == model::MidiEvent{clip->length, 0x80, 60, 0x40});  // sounding at the end
     CHECK(session::pendingTakes(m.rig.fixture.session.bundlePath()).empty());
+}
+
+// Spec, MIDI recording, The window: under a punch-out an audio take keeps what lies
+// before the right locator and a MIDI take the events before it, whichever of the
+// two windows (one record offset apart) passes first, and whenever the tick lands.
+TEST_CASE("a punch-out ends audio and MIDI takes recorded together each at the right locator",
+          "[engine][record][midi][punch]") {
+    // Below one callback (the audio window passes first) and above it (the MIDI one).
+    const int inputLatency = GENERATE(kInputLatency, 4 * kBlock + 64);
+    // The right locator at every phase of a callback, so that the two windows end in
+    // different callbacks for some of them.
+    const std::int64_t kRight = 40 * kBlock + GENERATE(std::int64_t{0}, std::int64_t{64}, std::int64_t{128},
+                                                       std::int64_t{192});
+    INFO("input latency " << inputLatency << ", right " << kRight);
+    constexpr std::int64_t kLeft = 4 * kBlock;
+    MidiRig m;
+    m.rig.inputLatency = inputLatency;
+    m.rig.openInput();
+    // 960 BPM: a tick is 1.5625 samples.
+    m.rig.exec(R"({"op":"session.set_tempo","tempo":[{"ticks":"0","milliBpm":960000}]})");
+    m.rig.exec(setLocators(kLeft, kRight));
+    m.rig.host->setPunch(true, true);
+    m.rig.host->arm("trk_mono", true);
+    m.rig.host->arm("trk_keys", true);
+    m.rig.host->record(true);
+    m.settle();
+    m.pump(12);  // past the punch-in
+    m.playNow(0x90, 60);  // held over the punch-out
+    for (int i = 0; i < 4'000 && m.rig.host->recordState().recording; ++i) {
+        m.pump(1);
+    }
+    REQUIRE_FALSE(m.rig.host->recordState().recording);
+    const std::vector<protocol::RecordTakeState> audio = takesOfKind(m.rig, "audio");
+    const std::vector<protocol::RecordTakeState> midi = takesOfKind(m.rig, "midi");
+    REQUIRE(audio.size() == 1);
+    REQUIRE(midi.size() == 1);
+    CHECK(audio[0].endedBy == std::optional<std::string>("stop"));
+    CHECK(midi[0].endedBy == std::optional<std::string>("stop"));
+    const model::Clip* clip = m.rig.fixture.doc().clip("clp_" + audio[0].takeId);
+    REQUIRE(clip != nullptr);
+    CHECK(clip->position.value == kLeft);
+    CHECK(clip->length == kRight - kLeft);
+    const model::MidiClip* keys = m.rig.fixture.doc().midiClip("mclp_" + midi[0].takeId);
+    REQUIRE(keys != nullptr);
+    const time::TempoMap tempo = time::TempoMap::constant(960'000);
+    const auto tick = [&](std::int64_t sample) { return tempo.toMusic(time::AudioTime{sample}, 48'000).ticks; };
+    CHECK(keys->position.ticks == tick(kLeft));
+    CHECK(keys->position.ticks + keys->length == tick(kRight));
+    REQUIRE(keys->events.size() == 2);
+    CHECK(keys->events[1] == model::MidiEvent{keys->length, 0x80, 60, 0x40});  // sounding at the punch-out
 }
 
 TEST_CASE("a lost MIDI input records nothing more and its take goes on", "[engine][record][midi][early]") {
