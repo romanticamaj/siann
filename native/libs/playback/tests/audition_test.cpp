@@ -642,11 +642,11 @@ TEST_CASE("A plan preview and hearing main again leave the history, the journal 
     CHECK(jcs::canonicalize(f.session.plans().find(hash)->toJson()) == plan);
     CHECK(f.session.plans().generation() == generation);
     CHECK(f.session.plans().size() == 1);
+    const auto ref = offline(f.doc(), f.bundle(), framesOf(p));
+    CHECK(matches(p, ref, p.lastDuckBlock() + 2, p.blockCount()));
     // No revision id was consumed: the next commit takes the id it would have.
     f.exec(kGainB);
     CHECK(history.head().envelope.id == "r" + std::to_string(revisions + 1));
-    const auto ref = offline(f.doc(), f.bundle(), framesOf(p));
-    CHECK(matches(p, ref, p.lastDuckBlock() + 2, p.blockCount()));
 }
 
 TEST_CASE("A main commit while previewing keeps the preview on an unrelated entity and ends it on a written one",
