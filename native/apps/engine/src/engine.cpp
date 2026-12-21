@@ -67,6 +67,7 @@ struct Options {
     bool fakeMidi = false;  // --midi-device fake; system otherwise
     std::optional<std::int64_t> fakeCallbackNanos;
     std::optional<int> fakeOpenFailures;
+    std::optional<int> fakeOutputs;  // --fake-outputs (m5c-engine-io); 2 without it
     std::optional<DeviceBackoff> deviceBackoff;
     std::vector<std::string> pluginDirs;  // UTF-8, absolute
     fs::path pluginRegistry;
@@ -382,6 +383,8 @@ Options parseOptions(const std::vector<std::string>& args) {
             options.fakeCallbackNanos = parseCallbackNanos(value());
         } else if (arg == "--fake-open-failures") {
             options.fakeOpenFailures = parseOpenFailures(value());
+        } else if (arg == "--fake-outputs") {
+            options.fakeOutputs = static_cast<int>(parseBounded("--fake-outputs", value(), kMaxOutputChannels));
         } else if (arg == "--device-backoff") {
             options.deviceBackoff = parseBackoff(value());
         } else if (arg == "--plugin-dir") {
@@ -405,6 +408,7 @@ Options parseOptions(const std::vector<std::string>& args) {
                                            "[--device <id>] [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>] "
                                            "[--midi-device <fake|system>] "
                                            "[--fake-callback-nanos N] [--fake-open-failures N] "
+                                           "[--fake-outputs N] "
                                            "[--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge] "
                                            "[--record-ring-frames N] [--test-writer-stall-millis M] "
                                            "[--test-hold-commit <file>] [--test-midi-script <file>]");
@@ -418,6 +422,9 @@ Options parseOptions(const std::vector<std::string>& args) {
     }
     if (options.fakeOpenFailures && options.device != kFakeDevice) {
         throw LaunchError("usage", "--fake-open-failures needs --device fake");
+    }
+    if (options.fakeOutputs && options.device != kFakeDevice) {
+        throw LaunchError("usage", "--fake-outputs needs --device fake");
     }
     // A plugin directory holds code the engine may run: never a share, never the
     // session's own bundle (Protocol v0 item 21).
@@ -488,8 +495,11 @@ EngineHostOptions hostOptions(const Options& options, std::ostream& err) {
     // size its details do not list is refused (Protocol v0 item 44).
     fake.latencyFollowsBuffer = true;
     fake.enforceDetails = true;
-    // Its two outputs (item 22), whatever the host asks (m5c-engine-io: up to 32).
-    fake.maxOutputChannels = 2;
+    // Its two outputs (item 22), or the --fake-outputs count, whatever the host asks
+    // (m5c-engine-io: up to kMaxOutputChannels). The inputs stay two: with more
+    // outputs they loop the first two back.
+    const int fakeOutputs = options.fakeOutputs.value_or(2);
+    fake.maxOutputChannels = fakeOutputs;
     fake.driverBufferFrames = chosen.bufferFrames;
     // One budget for every fake handle: a selection makes a new one, and the device
     // stays held for N opens in all, whichever handle tries.
@@ -499,7 +509,9 @@ EngineHostOptions hostOptions(const Options& options, std::ostream& err) {
     fakeDetails.sampleRates = {44'100, 48'000, 96'000};
     fakeDetails.bufferSizes = {64, 128, 256, 512, 1'024};
     fakeDetails.inputChannelNames = {"Fake In 1", "Fake In 2"};
-    fakeDetails.outputChannelNames = {"Fake Out 1", "Fake Out 2"};
+    for (int c = 1; c <= fakeOutputs; ++c) {
+        fakeDetails.outputChannelNames.push_back("Fake Out " + std::to_string(c));
+    }
     fake.details = std::move(fakeDetails);
     // m6b-midi-input: one fake input, which plays nothing without --test-midi-script
     // and the script from its open with it (m6b-midi-record), or the system's.
@@ -510,12 +522,12 @@ EngineHostOptions hostOptions(const Options& options, std::ostream& err) {
     }
     chosen.watchDeviceList = watchHardwareDevices;
     chosen.controlPanels = hardwareControlPanels();
-    chosen.listDevices = [] {
+    chosen.listDevices = [fakeOutputs] {
         // The fake device loops its two outputs back to two inputs (m5b-engine-record),
         // so engine.select_device {id: "fake", inputId: "fake"} records on CI.
         std::vector<protocol::DeviceDescription> listed{{kFakeDevice, kFakeDevice, kFakeDevice, false, false}};
         listed.front().inputChannels = 2;
-        listed.front().outputChannels = 2;
+        listed.front().outputChannels = fakeOutputs;
         for (protocol::DeviceDescription& one : listHardwareDevices()) {
             listed.push_back(std::move(one));
         }

@@ -68,6 +68,11 @@
 
 namespace siann::engine_app {
 
+// Outputs asked of a device (m5c-engine-io): it opens the ones it has, and the
+// master plays on the main output pair of them. Also the most `--fake-outputs` gives
+// the fake device.
+inline constexpr int kMaxOutputChannels = 32;
+
 // How a device that cannot run is tried again: the delay doubles from `initial` up
 // to `max`, and the count resets once a device has run for `resetAfter`. The shell's
 // restart constants (app/src/main/supervisor.ts), which it passes with

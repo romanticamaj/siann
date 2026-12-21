@@ -58,9 +58,6 @@ struct PluginHostSet {
 
 namespace {
 
-// Outputs asked of a device (m5c-engine-io): it opens the ones it has, and the
-// master plays on the main output pair of them.
-constexpr int kMaxOutputChannels = 32;
 // render.start renders in blocks of 512 (Jobs v0).
 constexpr int kRenderBlockFrames = 512;
 // Protocol v0 item 39: one unplugged device is a burst of notifications.
