@@ -243,7 +243,7 @@ void GraphDriver::start(host::AudioDevice& device, const host::AudioDeviceConfig
         const int outputs = deviceStatus_.outputChannels > 0 ? deviceStatus_.outputChannels : config.outputChannels;
         const int rendered = std::min(kRenderChannels, outputs);
         const int wanted = mainFirst_.load(std::memory_order_acquire);
-        appliedFirst_ = wanted + rendered <= outputs ? wanted : 0;
+        appliedFirst_ = pairFits(wanted, rendered, outputs) ? wanted : 0;
         pairLevel_ = options_.fadeFrames;
         const double rate = static_cast<double>(latency_.deviceRate > 0 ? latency_.deviceRate : config.sampleRate);
         toneFrames_ = std::llround(rate * kTestToneMs / 1'000.0);
@@ -1657,8 +1657,8 @@ void GraphDriver::renderSpan(const host::AudioBufferView& output, int offset, in
 // ---- device I/O (m5c-engine-io; spec, Protocol v0 item 46) ------------------
 
 bool GraphDriver::startTestTone(int first) noexcept {
-    if (state_ != DriverState::realtime || first < 0 || first > 0xFF ||
-        first + kRenderChannels > deviceStatus_.outputChannels) {
+    if (state_ != DriverState::realtime || first > 0xFF ||
+        !pairFits(first, kRenderChannels, deviceStatus_.outputChannels)) {
         return false;
     }
     toneNext_ = std::max(toneNext_, toneRequest_.load(std::memory_order_acquire) >> 8) + 1;
@@ -1723,10 +1723,10 @@ host::AudioBufferView GraphDriver::mainPair(const host::AudioBufferView& output)
         return output;
     }
     int wanted = mainFirst_.load(std::memory_order_acquire);
-    if (wanted + rendered > output.channelCount) {
+    if (!pairFits(wanted, rendered, output.channelCount)) {
         wanted = 0;  // a pair the device lacks: the first two
     }
-    if (appliedFirst_ + rendered > output.channelCount) {
+    if (!pairFits(appliedFirst_, rendered, output.channelCount)) {
         appliedFirst_ = 0;
     }
     if (wanted != appliedFirst_ && pairLevel_ == 0) {
@@ -1751,7 +1751,7 @@ void GraphDriver::finishMainPair(const host::AudioBufferView& output) noexcept {
         }
     }
     int wanted = mainFirst_.load(std::memory_order_acquire);
-    if (wanted + rendered > output.channelCount) {
+    if (!pairFits(wanted, rendered, output.channelCount)) {
         wanted = 0;
     }
     const int fade = options_.fadeFrames;

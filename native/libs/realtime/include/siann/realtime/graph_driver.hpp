@@ -651,6 +651,11 @@ public:
     // The channels the graph renders: the master's two.
     static constexpr int kRenderChannels = 2;
     static constexpr int kMaxDeviceInputMeters = 64;
+    // Whether `channels` outputs from `first` are among the `outputs` opened. Never
+    // adds to `first`, so a first near the top of int is a pair the device lacks.
+    static constexpr bool pairFits(int first, int channels, int outputs) noexcept {
+        return first >= 0 && channels >= 0 && channels <= outputs && first <= outputs - channels;
+    }
     // Any thread: the main output pair's first device channel (negative is 0). A
     // pair the opened device lacks plays on the first two. Kept across start().
     void setMainOutput(int first) noexcept { mainFirst_.store(first < 0 ? 0 : first, std::memory_order_release); }

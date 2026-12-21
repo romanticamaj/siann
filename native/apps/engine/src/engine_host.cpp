@@ -979,7 +979,9 @@ int EngineHost::effectiveMainOutput() const {
         return wantedMainOutput_;
     }
     const int outputs = engine_->driver().deviceStatus().outputChannels;
-    return wantedMainOutput_ + realtime::GraphDriver::kRenderChannels <= outputs ? wantedMainOutput_ : 0;
+    return realtime::GraphDriver::pairFits(wantedMainOutput_, realtime::GraphDriver::kRenderChannels, outputs)
+               ? wantedMainOutput_
+               : 0;
 }
 
 protocol::MainOutput EngineHost::setMainOutput(int first) {
@@ -1003,7 +1005,7 @@ protocol::TestTone EngineHost::testTone(int first) {
         throw protocol::TransportPortError("invalid_state", "no test tone while recording");
     }
     const int outputs = engine_->driver().deviceStatus().outputChannels;
-    if (first + realtime::GraphDriver::kRenderChannels > outputs) {
+    if (!realtime::GraphDriver::pairFits(first, realtime::GraphDriver::kRenderChannels, outputs)) {
         throw protocol::TransportPortError("invalid_params", "the device opened " + std::to_string(outputs) +
                                                                  " outputs, no pair from " + std::to_string(first));
     }
