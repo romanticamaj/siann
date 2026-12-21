@@ -15,6 +15,7 @@ Auditioner::Auditioner(PlaybackEngine& engine, session::Session& session) : engi
 
 Auditioner::~Auditioner() {
     engine_.setGestureBranch(std::nullopt);
+    engine_.setGestureHearsPreview(false);
 }
 
 const model::Document& Auditioner::proposalDocument(const command::BranchId& branchId) const {
@@ -50,6 +51,7 @@ void Auditioner::audition(const command::BranchId& branchId) {
     heard_ = branchId;
     preview_.reset();
     engine_.setGestureBranch(branchId);
+    engine_.setGestureHearsPreview(false);
 }
 
 void Auditioner::preview(const std::string& planHash, std::optional<std::vector<std::size_t>> ticked) {
@@ -71,6 +73,7 @@ void Auditioner::preview(const std::string& planHash, std::optional<std::vector<
     heard_.reset();
     preview_ = AuditionPreview{planHash, std::move(steps)};
     engine_.setGestureBranch(std::nullopt);
+    engine_.setGestureHearsPreview(true);  // gestures return to the preview's values
 }
 
 void Auditioner::onPlansChanged() {
@@ -88,6 +91,7 @@ void Auditioner::hear(Side) {
     heard_.reset();
     preview_.reset();
     engine_.setGestureBranch(std::nullopt);
+    engine_.setGestureHearsPreview(false);
 }
 
 void Auditioner::onMainCommitted() {

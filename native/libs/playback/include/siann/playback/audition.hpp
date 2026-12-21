@@ -16,7 +16,9 @@
 // preview of a validated plan's ticked steps, applied on main's head
 // (Session::previewPlan). It has no branch and no revision; it follows main's
 // commits and ends when the plan is stale, the steps no longer apply, or the
-// plan leaves validated (onPlansChanged()). Gestures commit onto main.
+// plan leaves validated (onPlansChanged()). Gestures commit onto main; they
+// start from and, on a cancel or a refused commit, return to the preview's
+// values (PlaybackEngine::setGestureHearsPreview).
 
 #include <cstddef>
 #include <optional>

@@ -371,13 +371,21 @@ public:
     const command::Revision* endGesture(const std::string& target, std::uint32_t paramId, std::string actor,
                                         std::string time, bool* writing = nullptr);
     // Closes the gesture without a commit; the sound returns to the value of the
-    // document gestures commit on (the heard branch or main).
+    // heard document gestures start from (gestureValueDocument(): the heard
+    // branch, main, or a heard plan preview).
     void cancelGesture(const std::string& target, std::uint32_t paramId);
 
     // Where endGesture commits: main (nothing, the default) or the proposal
     // branch being heard (session.commitOn). The Auditioner sets it.
     void setGestureBranch(std::optional<command::BranchId> branchId) { gestureBranch_ = std::move(branchId); }
     const std::optional<command::BranchId>& gestureBranch() const noexcept { return gestureBranch_; }
+    // m5c-engine-audition-ticked: while a plan preview is heard, gestures still
+    // commit on main but start from and return to the heard document (the
+    // preview). The Auditioner sets it with the preview and clears it.
+    void setGestureHearsPreview(bool previewing) noexcept { gestureHearsPreview_ = previewing; }
+    // The document whose values a gesture starts from and returns to on a cancel
+    // or a refused commit: the heard preview, else the document it commits on.
+    const model::Document& gestureValueDocument() const;
 
     // What compiling the document now would instantiate: the streams of the
     // newest published graph that it could not reuse (two ring slots of
@@ -549,6 +557,7 @@ private:
     std::map<std::string, graph::NodeId> meterSlots_;
     bool loaded_ = false;
     std::optional<command::BranchId> gestureBranch_;
+    bool gestureHearsPreview_ = false;
     realtime::ClickSettings click_;
     // m6a-write-passes.
     std::map<LaneTargetRef, detail::ArmEntry> armed_;
