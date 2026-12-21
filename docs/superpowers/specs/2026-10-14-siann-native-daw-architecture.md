@@ -2354,7 +2354,11 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
     than there are MIDI capture slots (16). `transport.record {enabled: true}` needs an
     open audio input only when an audio track is armed. An armed instrument track whose
     port closes or is lost stays armed and records nothing more (its take goes on, as
-    after an outbox drop); one whose `midiInput` a new head removes is disarmed, one
+    after an outbox drop), while stopped too: the record state lists it, and
+    `transport.record` starts its take, which commits nothing without an event. It
+    records again once an input opens on its port, with no new `record.arm`. Unlike an
+    audio track past the open input, it is not disarmed by the port's loss, nor by a
+    recording's end; one whose `midiInput` a new head removes is disarmed, one
     whose `midiInput` changed is armed on the new one (not while recording).
   - Capture. The graph driver owns a `MidiCaptureBank` of 16 preallocated slots, each
     an armed `{port, channel}` in one atomic, a `MidiRecorder` and the track's monitor

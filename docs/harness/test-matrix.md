@@ -1231,7 +1231,8 @@ instrument track on an open MIDI input, no audio input needed", "at most 16
 instrument tracks are armed ...", "a MIDI take records beside the audio takes and
 every take commits in one revision", "every end of a recording ends its MIDI takes"
 (stop, record, locate, punch-out, device), "a lost MIDI input records nothing more
-...", "a MIDI take whose file cannot be written ends the recording as disk", "while
+...", "an armed instrument track whose MIDI input closes while stopped stays armed
+...", "disarming an instrument track whose MIDI input closed disarms it", "a MIDI take whose file cannot be written ends the recording as disk", "while
 recording, a track's MIDI input cannot change nor the track go". 2 `midi_record_test`
 (stamps, channel filter, nothing while stopped, the window, a full outbox, loop
 stamps, the monitor gate, loop passes) under `siann_rt_alloc_guard`;

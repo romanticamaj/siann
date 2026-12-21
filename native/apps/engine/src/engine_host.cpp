@@ -1227,12 +1227,14 @@ bool EngineHost::midiCovers(const model::TrackMidiInput& input) const {
            midiInputs_[static_cast<std::size_t>(input.port)].has_value();
 }
 
-// Whether main's head still gives the track an input the open input covers: an
-// instrument track, a MIDI input open on its port.
+// Whether main's head still gives the track an input the open input covers. An
+// instrument track needs only its `midiInput`: arming it needs an open MIDI input
+// on its port, but one that closes or is lost leaves it armed, recording nothing
+// until an input opens there again (spec, MIDI recording, Arming).
 bool EngineHost::armable(const std::string& trackId) const {
     const model::Track* track = session_->history().head().document.track(trackId);
     if (track != nullptr && track->kind == model::TrackKind::instrument) {
-        return track->midiInput && midiCovers(*track->midiInput);
+        return track->midiInput.has_value();
     }
     // Without a running device nothing is covered; the reopen prunes.
     return track != nullptr && track->input && (!running_ || covers(*track->input));
@@ -1311,7 +1313,9 @@ void EngineHost::unbindMonitor(const std::string& trackId, std::size_t slot, boo
 }
 
 // Every armed track whose input is gone, or past what the open input holds, is
-// disarmed; one whose input changed and still fits is armed with the new map.
+// disarmed; one whose input changed and still fits is armed with the new map. An
+// instrument track is disarmed only when it or its `midiInput` is gone: a closed
+// MIDI port leaves it armed (`armable`).
 void EngineHost::pruneArms() {
     if (recording_ || !engine_) {
         return;
@@ -1320,7 +1324,7 @@ void EngineHost::pruneArms() {
     if (realtime::MidiCaptureBank* midiBank = engine_->driver().midiCaptureBank()) {
         for (auto it = midiArmed_.begin(); it != midiArmed_.end();) {
             const model::Track* track = head.track(it->first);
-            if (track == nullptr || !track->midiInput || !midiCovers(*track->midiInput)) {
+            if (track == nullptr || !track->midiInput) {
                 unbindMonitor(it->first, it->second, true);
                 it = midiArmed_.erase(it);
                 continue;
