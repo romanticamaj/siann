@@ -35,7 +35,7 @@ namespace {
 const std::vector<std::string> kTools = {
     "list_commands",  "describe_capabilities", "inspect_session", "submit_plan",   "plan_status",
     "approve_plan",   "reject_plan",           "apply_plan",      "rollback_plan", "propose_plan",
-    "audition",       "merge_proposal",        "discard_proposal", "execute",      "job_status",
+    "audition",       "audition_plan",         "merge_proposal",  "discard_proposal", "execute",  "job_status",
     "render",         "open_session",          "save_session",    "play",          "stop",
     "locate",         "set_cycle",             "set_click",       "set_punch",     "set_preroll",
     "set_count_in",   "engine_status",         "list_devices",
@@ -124,9 +124,18 @@ public:
         }
         return protocol::DeviceInfo{id, 48'000, 256, 256, 256};
     }
+    // m5c-engine-device-config.
+    protocol::DeviceInfo selectDeviceWithConfig(const std::string& id, const std::optional<std::string>&,
+                                                const protocol::DeviceConfigRequest& request) override {
+        selected.push_back(id);
+        calls.push_back("select_config");
+        configs.push_back(request);
+        return protocol::DeviceInfo{id, request.sampleRate.value_or(48'000), request.bufferFrames.value_or(256), 256, 256};
+    }
 
     std::vector<std::string> calls;
     std::vector<std::string> selected;
+    std::vector<protocol::DeviceConfigRequest> configs;
     std::optional<int> midiPort;
     std::optional<std::string> refusal;
     std::int64_t position = 0;
@@ -432,6 +441,9 @@ TEST_CASE("a trusted tool under the default propose scope is scope_denied and ru
 
     for (const auto& [name, arguments] :
          std::vector<std::pair<std::string, Value>>{{"approve_plan", Value(Object{{"plan", Value(hash)}})},
+                                                    // m5c-engine-audition-ticked: hearing a plan before
+                                                    // approval is the reviewer's act, as approval is.
+                                                    {"audition_plan", Value(Object{{"plan", Value(hash)}})},
                                                     {"apply_plan", Value(Object{{"plan", Value(hash)}})},
                                                     {"rollback_plan", Value(Object{{"plan", Value(hash)}})},
                                                     {"merge_proposal", Value(Object{{"branch", Value("p1")}})},
@@ -1679,4 +1691,61 @@ TEST_CASE("automation.arm and automation.arm_state are no MCP tools and the adap
     // automation.write_pass is a command: execute and plans carry it.
     const auto names = command::commandNames();
     CHECK(std::find(names.begin(), names.end(), "automation.write_pass") != names.end());
+}
+
+// m5c-engine-device-config (Protocol v0 item 44): select_device carries the device's
+// rate and buffer size; the control panel is a desktop window, so no tool opens it.
+TEST_CASE("select_device passes sampleRate and bufferFrames through", "[protocol][mcp][device_config]") {
+    RecordingPort port;
+    Fixture f(withTransport(port, McpScope::trusted));
+    Mcp mcp(f);
+    mcp.initialize();
+    const Value device = mcp.ok("select_device", Value(Object{{"id", Value("fake")},
+                                                              {"sampleRate", Value(96'000)},
+                                                              {"bufferFrames", Value(512)}}));
+    CHECK(at(device, "sampleRate").asNumber() == 96'000);
+    CHECK(at(device, "bufferFrames").asNumber() == 512);
+    REQUIRE(port.configs.size() == 1);
+    CHECK(port.configs[0].sampleRate == std::optional<std::int64_t>(96'000));
+    CHECK(port.configs[0].bufferFrames == std::optional<int>(512));
+    CHECK(at(mcp.error("select_device", Value(Object{{"id", Value("fake")}, {"bufferFrames", Value(0)}})), "code")
+              .asString() == "invalid_params");
+    CHECK(port.configs.size() == 1);
+
+    // The tool's schema names both.
+    bool described = false;
+    for (const auto& tool : protocol::detail::mcpTools()) {
+        if (std::string(tool.name) == "select_device") {
+            described = tool.inputSchema.find("\"sampleRate\"") != std::string_view::npos &&
+                        tool.inputSchema.find("\"bufferFrames\"") != std::string_view::npos;
+        }
+    }
+    CHECK(described);
+}
+
+TEST_CASE("engine.open_control_panel is no MCP tool and the adapter lists why", "[protocol][mcp][device_config]") {
+    for (const protocol::detail::McpTool& tool : protocol::detail::mcpTools()) {
+        INFO(tool.name);
+        CHECK(tool.method != "engine.open_control_panel");
+    }
+    const auto& exclusions = protocol::detail::mcpExclusions();
+    const auto excluded = std::find_if(exclusions.begin(), exclusions.end(), [](const auto& exclusion) {
+        return exclusion.method == "engine.open_control_panel";
+    });
+    REQUIRE(excluded != exclusions.end());
+    CHECK(excluded->reason.find("desktop window") != std::string_view::npos);
+}
+
+TEST_CASE("a propose client still cannot end a recording through select_device with a buffer size",
+          "[protocol][mcp][record][scope][device_config]") {
+    RecordingPort transport;
+    ArmingPort port;
+    Fixture f(withRecorder(transport, port, McpScope::propose));
+    Mcp mcp(f);
+    mcp.initialize();
+    port.state.recording = true;
+    CHECK(at(mcp.error("select_device", Value(Object{{"id", Value("fake")}, {"bufferFrames", Value(512)}})), "code")
+              .asString() == "scope_denied");
+    CHECK(transport.calls.empty());
+    CHECK(port.state.recording);
 }

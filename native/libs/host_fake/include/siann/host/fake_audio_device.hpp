@@ -57,8 +57,30 @@ public:
         // with it, as one held device refuses whichever handle opens it.
         std::shared_ptr<std::atomic<int>> sharedRefusals = nullptr;
         // What details() reports while the device is open; a list the test picks,
-        // which open() does not check the configuration against.
+        // which open() checks the configuration against only with enforceDetails.
         std::optional<AudioDeviceDetails> details = std::nullopt;
+        // m5c-engine-device-config (Protocol v0 item 44). open() refuses, with
+        // device_open_failed, a deviceSampleRate that details' sampleRates does not
+        // list and a buffer size its bufferSizes does not (unless fixedBufferFrames
+        // rounds every size). No rate asked is the session rate, as a backend's
+        // fallback would give, and is not checked.
+        bool enforceDetails = false;
+        // The input and output latency are one opened buffer each, reported and
+        // applied in loopback, in place of inputLatencyFrames and outputLatencyFrames.
+        bool latencyFollowsBuffer = false;
+        // Non-zero: opens at this buffer size whatever is asked, as a driver that
+        // rounds the size does.
+        int fixedBufferFrames = 0;
+        // What a request of 0 frames opens at: the driver's own size, which
+        // setDriverBufferFrames changes (as a size chosen in its control panel).
+        int driverBufferFrames = 256;
+        // What a config with driverRate opens at: the driver's own rate, which
+        // setDriverSampleRate changes (as a rate chosen in its control panel); 0
+        // opens at the session rate.
+        std::int64_t driverSampleRate = 0;
+        // What showControlPanel runs, on the caller's thread, while the device is open
+        // and details say hasControlPanel: true asks for a restart. Empty: false.
+        std::function<bool(FakeAudioDevice&)> controlPanel = nullptr;
     };
 
     explicit FakeAudioDevice(Options options);
@@ -69,6 +91,17 @@ public:
     void stop() override;
     void close() override;
     std::optional<AudioDeviceDetails> details() const override;
+    bool showControlPanel() override;
+    void setOnReconfigured(std::function<void()> handler) override;
+
+    // The driver's own size, which a request of 0 frames opens at. Any thread.
+    void setDriverBufferFrames(int frames) noexcept { driverBufferFrames_.store(frames, std::memory_order_release); }
+    int driverBufferFrames() const noexcept { return driverBufferFrames_.load(std::memory_order_acquire); }
+    // The driver's own rate, which a config with driverRate opens at. Any thread.
+    void setDriverSampleRate(std::int64_t rate) noexcept { driverSampleRate_.store(rate, std::memory_order_release); }
+    std::int64_t driverSampleRate() const noexcept { return driverSampleRate_.load(std::memory_order_acquire); }
+    // As a driver that restarted itself: calls the reconfigured handler, on this thread.
+    void simulateReconfigure();
 
     // Called from the device thread after its last callback, when the device
     // stops on its own (unplug or stopAfterCallbacks).
@@ -97,6 +130,7 @@ private:
     AudioDeviceConfig config_;
     AudioCallback callback_;
     std::function<void(bool)> onStopped_;
+    std::function<void()> onReconfigured_;
     std::thread thread_;
     std::mutex controlMutex_;
 
@@ -109,6 +143,8 @@ private:
     std::chrono::nanoseconds pacePeriod_{0};
     std::int64_t counterFrame_ = 0;  // device thread, reset by start()
     int refusedOpens_ = 0;
+    int inputLatency_ = 0;   // as opened
+    int outputLatency_ = 0;
     bool open_ = false;  // control side
 
     std::atomic<bool> running_{false};
@@ -119,6 +155,8 @@ private:
     std::atomic<bool> stopReturned_{false};
     std::atomic<bool> violated_{false};
     std::atomic<std::int64_t> callbacks_{0};
+    std::atomic<int> driverBufferFrames_{0};
+    std::atomic<std::int64_t> driverSampleRate_{0};
 };
 
 }  // namespace siann::host

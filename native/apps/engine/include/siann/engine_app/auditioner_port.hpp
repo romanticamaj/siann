@@ -10,9 +10,11 @@
 // AuditionPortError audition_unavailable. Header-only: the protocol tests put it
 // over their own engine.
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "siann/playback/audition.hpp"
 #include "siann/protocol/audition_port.hpp"
@@ -57,6 +59,21 @@ public:
     void mainCommitted() override {
         if (auditioner_ != nullptr) {
             auditioner_->onMainCommitted();
+        }
+    }
+    void preview(const std::string& planHash, std::optional<std::vector<std::size_t>> steps) override {
+        translated([&] { bound().preview(planHash, std::move(steps)); });
+    }
+    std::optional<protocol::AuditionPreviewData> previewed() const override {
+        if (auditioner_ == nullptr || !auditioner_->previewed()) {
+            return std::nullopt;
+        }
+        const playback::AuditionPreview& shown = *auditioner_->previewed();
+        return protocol::AuditionPreviewData{shown.plan, shown.steps};
+    }
+    void plansChanged() override {
+        if (auditioner_ != nullptr) {
+            auditioner_->onPlansChanged();
         }
     }
     void branchCommitted(const command::BranchId& branchId) override {

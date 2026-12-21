@@ -413,6 +413,11 @@ const command::Plan& Session::rejectPlan(std::string_view planHashText, std::str
     return state_->plans.reject(planHashText, std::move(rejectedBy), std::move(time), std::move(note));
 }
 
+model::Document Session::previewPlan(std::string_view planHashText,
+                                     const std::vector<std::size_t>& stepIndexes) const {
+    return state_->plans.previewDocument(history(), planHashText, stepIndexes);
+}
+
 const Revision& Session::applyPlan(std::string_view planHashText, std::string actor, std::string time) {
     return state_->plans.apply(state_->history, planHashText, std::move(actor), std::move(time),
                                [this](std::vector<command::Command> steps, std::string a, std::string t)

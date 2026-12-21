@@ -209,6 +209,15 @@ Deferred:
    submitted and reads them with `plan_status`).
 2. Plans stay in engine memory and are not persisted in the bundle (spec,
    "Plans"); a relaunch or `session.open` empties the review list.
+3. For `m5c-ui-plans` (from m5c-engine-audition-ticked): the app reads
+   `heard: "preview"` as a proposal branch. `PlanStore`'s `audition.changed`
+   handler stores it as the heard side (`app/src/renderer/model/plan-store.ts`),
+   `structuralBlocked` (`model/edit-guard.ts`) then disables structural edits,
+   and `HearingSwitch.tsx` shows it as an unnamed proposal. This is deliberate
+   until `m5c-ui-plans` adds the Audition button and the banner. That feature
+   names the preview from the event's `plan` and `steps`, and decides which
+   edits stay blocked while it is heard (the engine commits them onto main, and
+   the preview follows).
 
 ## Before M6b: recording (from PR #46)
 

@@ -1,12 +1,14 @@
 // What the open device reports and the device list watch (m5c-engine-device-info,
-// Protocol v0 item 39), on a juce::AudioIODeviceType of the test's own: no real
-// hardware, so nothing here skips. Real notifications (a device plugged in or out)
+// Protocol v0 item 39), and an explicit rate, the control panel and a device that
+// restarts itself (m5c-engine-device-config, item 44), on a juce::AudioIODeviceType
+// of the test's own: no real hardware, so nothing here skips. Real notifications (a device plugged in or out)
 // are Windows' and macOS', checked by hand in M5c's interface-hands-on gate.
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -33,12 +35,26 @@ struct Backend {
     bool controlPanel = true;
     int created = 0;             // createDevice calls, over every type made
     std::vector<class TestType*> types;  // alive ones
+    // m5c-engine-device-config.
+    bool separate = true;              // hasSeparateInputsAndOutputs
+    std::set<double> refusedRates;     // open() at one of these fails
+    std::vector<double> openedRates;   // every rate open() was asked for
+    int panels = 0;                    // showControlPanel calls
+    bool panelRestart = false;         // what showControlPanel answers
+    class TestDevice* device = nullptr;  // the last one created, while it lives
 };
 
 class TestDevice final : public juce::AudioIODevice {
 public:
     TestDevice(Backend& backend, const juce::String& deviceName)
-        : juce::AudioIODevice(deviceName, "Test"), backend_(backend) {}
+        : juce::AudioIODevice(deviceName, "Test"), backend_(backend) {
+        backend_.device = this;
+    }
+    ~TestDevice() override {
+        if (backend_.device == this) {
+            backend_.device = nullptr;
+        }
+    }
 
     juce::StringArray getOutputChannelNames() override { return backend_.outputNames; }
     juce::StringArray getInputChannelNames() override { return backend_.inputNames; }
@@ -46,17 +62,33 @@ public:
     juce::Array<int> getAvailableBufferSizes() override { return backend_.buffers; }
     int getDefaultBufferSize() override { return 64; }
     juce::String open(const juce::BigInteger& in, const juce::BigInteger& out, double rate, int frames) override {
+        backend_.openedRates.push_back(rate);
+        if (backend_.refusedRates.count(rate) > 0) {
+            return "the driver cannot run at that rate";
+        }
         in_ = in;
         out_ = out;
-        rate_ = rate;
+        rate_ = rate > 0.0 ? rate : 44'100.0;  // 0: the device's own
         frames_ = frames;
         open_ = true;
         return {};
     }
-    void close() override { open_ = false; }
+    void close() override {
+        stop();
+        open_ = false;
+    }
     bool isOpen() override { return open_; }
-    void start(juce::AudioIODeviceCallback*) override {}
-    void stop() override {}
+    // As JUCE's devices do: the callback hears its start and its stop.
+    void start(juce::AudioIODeviceCallback* started) override {
+        callback = started;
+        callback->audioDeviceAboutToStart(this);
+    }
+    void stop() override {
+        if (callback != nullptr) {
+            callback->audioDeviceStopped();
+            callback = nullptr;
+        }
+    }
     bool isPlaying() override { return false; }
     juce::String getLastError() override { return {}; }
     int getCurrentBufferSizeSamples() override { return frames_; }
@@ -67,6 +99,22 @@ public:
     int getOutputLatencyInSamples() override { return 0; }
     int getInputLatencyInSamples() override { return 0; }
     bool hasControlPanel() const override { return backend_.controlPanel; }
+    bool showControlPanel() override {
+        ++backend_.panels;
+        return backend_.panelRestart;
+    }
+
+    // One block as the driver would run it, `frames` of two outputs, both channels
+    // set to `before` first; returns the first left sample after the block.
+    float runBlock(float before, int frames = 16) {
+        std::vector<float> left(static_cast<std::size_t>(frames), before);
+        std::vector<float> right(static_cast<std::size_t>(frames), before);
+        float* outputs[2] = {left.data(), right.data()};
+        callback->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, frames, {});
+        return left[0];
+    }
+
+    juce::AudioIODeviceCallback* callback = nullptr;
 
 private:
     Backend& backend_;
@@ -92,7 +140,7 @@ public:
         return forInput ? backend_.defaultInput : backend_.defaultOutput;
     }
     int getIndexOfDevice(juce::AudioIODevice*, bool) const override { return -1; }
-    bool hasSeparateInputsAndOutputs() const override { return true; }
+    bool hasSeparateInputsAndOutputs() const override { return backend_.separate; }
     juce::AudioIODevice* createDevice(const juce::String& outputName, const juce::String&) override {
         ++backend_.created;
         return new TestDevice(backend_, outputName);
@@ -210,4 +258,151 @@ TEST_CASE("the watcher exists for the systems whose backends notify", "[juce][de
 #else
     CHECK_FALSE(host::JuceDeviceListWatcher::supported());  // JUCE's ALSA type never calls its listeners
 #endif
+}
+
+// ---- m5c-engine-device-config (Protocol v0 item 44) -------------------------------
+
+namespace {
+
+host::AudioDeviceConfig outA() {
+    host::AudioDeviceConfig config;
+    config.deviceId = "Test/Out A";
+    config.sampleRate = 48'000;
+    config.bufferFrames = 64;
+    return config;
+}
+
+std::string openCode(host::JuceAudioDevice& device, const host::AudioDeviceConfig& config) {
+    try {
+        device.open(config);
+    } catch (const host::DeviceError& error) {
+        return error.code();
+    }
+    return "none";
+}
+
+}  // namespace
+
+TEST_CASE("the listings say whether a type selects its input and output separately", "[juce][device_config]") {
+    host::MainThreadLoop loop;
+    for (const bool separate : {true, false}) {
+        INFO("separate " << separate);
+        Backend backend;
+        backend.separate = separate;
+        const InjectedTypes injected(backend);
+        const auto outputs = host::JuceAudioDevice::listOutputDevices();
+        const auto inputs = host::JuceAudioDevice::listInputDevices();
+        REQUIRE(outputs.size() == 2);
+        REQUIRE(inputs.size() == 3);
+        for (const host::DeviceDescription& one : outputs) {
+            CHECK(one.separateInputOutput == separate);
+        }
+        for (const host::DeviceDescription& one : inputs) {
+            CHECK(one.separateInputOutput == separate);
+        }
+        CHECK(backend.created == 0);  // the type's, known without a driver instance
+    }
+}
+
+TEST_CASE("an explicit rate is asked once, with no fallback to the device's own", "[juce][device_config]") {
+    SECTION("the open sequence") {
+        std::vector<double> asked;
+        const auto refuseAll = [&asked](double rate) {
+            asked.push_back(rate);
+            return std::string("refused");
+        };
+        CHECK_THROWS_AS(host::JuceAudioDevice::openWithRateFallback("ASIO", 48'000, refuseAll, 96'000),
+                        host::DeviceError);
+        CHECK(asked == std::vector<double>{96'000.0});
+        asked.clear();
+        // A backend that converts rates itself is never asked for one.
+        CHECK_THROWS_AS(host::JuceAudioDevice::openWithRateFallback("Windows Audio", 48'000, refuseAll, 96'000),
+                        host::DeviceError);
+        CHECK(asked == std::vector<double>{0.0});
+    }
+    SECTION("on a device") {
+        host::MainThreadLoop loop;
+        Backend backend;
+        backend.refusedRates = {96'000.0, 48'000.0};
+        const InjectedTypes injected(backend);
+        host::JuceAudioDevice device;
+        host::AudioDeviceConfig config = outA();
+        config.deviceSampleRate = 96'000;
+        CHECK(openCode(device, config) == "device_open_failed");
+        CHECK(backend.openedRates == std::vector<double>{96'000.0});
+
+        backend.openedRates.clear();
+        config.deviceSampleRate = 88'200;
+        CHECK(device.open(config).sampleRate == 88'200);
+        CHECK(backend.openedRates == std::vector<double>{88'200.0});
+
+        // Omitted, a refused session rate still falls back to the device's own.
+        backend.openedRates.clear();
+        config.deviceSampleRate = 0;
+        CHECK(device.open(config).sampleRate == 44'100);
+        CHECK(backend.openedRates == std::vector<double>{48'000.0, 0.0});
+    }
+}
+
+TEST_CASE("showControlPanel reaches the open device and returns whether it must restart", "[juce][device_config]") {
+    host::MainThreadLoop loop;
+    Backend backend;
+    const InjectedTypes injected(backend);
+    host::JuceAudioDevice device;
+    CHECK_THROWS_AS(device.showControlPanel(), host::DeviceError);  // nothing is open
+    device.open(outA());
+    backend.panelRestart = true;
+    CHECK(device.showControlPanel());
+    backend.panelRestart = false;
+    CHECK_FALSE(device.showControlPanel());
+    CHECK(backend.panels == 2);
+}
+
+TEST_CASE("a device that restarts itself is silenced and reported once", "[juce][device_config]") {
+    host::MainThreadLoop loop;
+    Backend backend;
+    const InjectedTypes injected(backend);
+    host::JuceAudioDevice device;
+    device.open(outA());
+    int reconfigured = 0;
+    device.setOnReconfigured([&reconfigured] { ++reconfigured; });
+    int calls = 0;
+    const auto callback = [&calls](const host::AudioBufferView&, const host::AudioBufferView& out) {
+        ++calls;
+        for (int c = 0; c < out.channelCount; ++c) {
+            for (int i = 0; i < out.frames; ++i) {
+                out.channel(c)[i] = 0.5f;
+            }
+        }
+    };
+    device.start(callback);
+    REQUIRE(backend.device != nullptr);
+    REQUIRE(backend.device->callback != nullptr);
+    CHECK(backend.device->runBlock(0.0f) == 0.5f);
+    CHECK(calls == 1);
+    CHECK(reconfigured == 0);  // its own start is no restart
+
+    // ASIO's reset request: the driver stops and starts again with no call of ours.
+    juce::AudioIODeviceCallback* const driverSide = backend.device->callback;
+    driverSide->audioDeviceStopped();
+    driverSide->audioDeviceAboutToStart(backend.device);
+    CHECK(reconfigured == 1);
+    CHECK(backend.device->runBlock(1.0f) == 0.0f);  // silent, and the graph's callback not run
+    CHECK(calls == 1);
+    driverSide->audioDeviceStopped();
+    driverSide->audioDeviceAboutToStart(backend.device);
+    CHECK(reconfigured == 1);  // once, until it is started again
+
+    // Stopped, closed and opened again by its owner, it plays and can report again.
+    device.stop();
+    device.close();
+    device.open(outA());
+    device.start(callback);
+    CHECK(backend.device->runBlock(0.0f) == 0.5f);
+    CHECK(calls == 2);
+    CHECK(reconfigured == 1);
+    backend.device->callback->audioDeviceStopped();
+    backend.device->callback->audioDeviceAboutToStart(backend.device);
+    CHECK(reconfigured == 2);
+    device.close();
 }

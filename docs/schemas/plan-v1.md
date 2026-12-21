@@ -124,6 +124,13 @@ routed since to the bus a `bus.remove` removes),
 `invalid_plan_metadata`. Plans live in engine
 memory in M3 and are not stored in the session bundle.
 
+A `validated` plan can be heard before approval, whole or with some of its steps
+(`audition.preview`, m5c-engine-audition-ticked; [Protocol core v0](protocol-core-v0.md)).
+Preview is not a state: the plan keeps its hash, its state and its fields, no
+sub-plan is stored and no `plan.changed` is published. A preview of a step that
+does not apply without an unticked one is `audition_step_dependency`; a plan that
+does not apply on the head as a whole answers the command's own error instead.
+
 A plan applied by an earlier engine process is rolled back by its revision:
 `plan.rollback {revision}` (siann-protocol item 14; m5b-bridge-native-client)
 instead of `{plan}`, exactly one of the two (`invalid_params` otherwise). The

@@ -37,7 +37,10 @@ namespace siann::host {
 
 struct AudioDeviceConfig {
     std::string deviceId;
+    // The session's rate, which the graph driver renders at.
     std::int64_t sampleRate = 48'000;
+    // Frames per device callback; 0 asks for the driver's own size (Protocol v0 item
+    // 44: the reopen after its control panel changed it).
     int bufferFrames = 256;
     // Input channels to open (at most; a device may open fewer, see
     // AudioDeviceStatus::inputChannels), from `inputDeviceId` when it is set and
@@ -45,6 +48,15 @@ struct AudioDeviceConfig {
     int inputChannels = 0;
     int outputChannels = 2;
     std::string inputDeviceId{};
+    // The rate to ask of the device itself (m5c-engine-device-config, Protocol v0 item
+    // 44), asked once with no fallback; 0 asks for `sampleRate`, and a backend that
+    // refuses it opens at its own rate. Either way the device reports the rate it
+    // runs at, and device-side SRC bridges it to the session's.
+    std::int64_t deviceSampleRate = 0;
+    // True: the driver's own current rate, with no session rate asked first and
+    // deviceSampleRate ignored (Protocol v0 item 44: the reopen after the driver's
+    // control panel or its own restart, whose changes win).
+    bool driverRate = false;
 };
 
 struct AudioDeviceStatus {
@@ -74,7 +86,7 @@ public:
     DeviceError(std::string code, const std::string& message)
         : std::runtime_error(message), code_(std::move(code)) {}
 
-    // One of: no_device, device_open_failed, no_audio_backend, not_found.
+    // One of: no_device, device_open_failed, no_audio_backend, not_found, not_supported.
     const std::string& code() const noexcept { return code_; }
 
 private:
@@ -98,6 +110,19 @@ public:
     // What the open device said of itself; nullopt while it is closed, and from a
     // device that does not say. Control side only.
     virtual std::optional<AudioDeviceDetails> details() const { return std::nullopt; }
+    // Protocol v0 item 44. On the main thread (a driver's panel is a window of the
+    // JUCE message thread), on an open device whose details say hasControlPanel:
+    // shows the driver's control panel and returns when it closes, true when the
+    // device must be opened again for what changed in it. The audio callback runs on
+    // and never waits for it. Throws DeviceError not_supported elsewhere.
+    virtual bool showControlPanel() {
+        throw DeviceError("not_supported", "this audio device has no control panel");
+    }
+    // Called once, from any thread, when the running device restarted itself with
+    // settings nobody asked for (ASIO's reset request after a change in its panel):
+    // its callback is silent from then on, until it is stopped, closed and opened
+    // again. The handler must not block. A device that never restarts itself ignores it.
+    virtual void setOnReconfigured(std::function<void()> handler) { (void)handler; }
 };
 
 struct MidiInputEvent {

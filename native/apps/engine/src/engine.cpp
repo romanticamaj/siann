@@ -484,8 +484,11 @@ EngineHostOptions hostOptions(const Options& options, std::ostream& err) {
     host::FakeAudioDevice::Options fake;
     fake.paced = true;
     fake.loopback = true;
-    fake.inputLatencyFrames = chosen.bufferFrames;
-    fake.outputLatencyFrames = chosen.bufferFrames;
+    // One opened buffer each way, whatever size a selection opens it at, and a rate or
+    // size its details do not list is refused (Protocol v0 item 44).
+    fake.latencyFollowsBuffer = true;
+    fake.enforceDetails = true;
+    fake.driverBufferFrames = chosen.bufferFrames;
     // One budget for every fake handle: a selection makes a new one, and the device
     // stays held for N opens in all, whichever handle tries.
     fake.sharedRefusals = std::make_shared<std::atomic<int>>(options.fakeOpenFailures.value_or(0));
@@ -504,6 +507,7 @@ EngineHostOptions hostOptions(const Options& options, std::ostream& err) {
         chosen.midiDevices = options.fakeMidi ? std::make_shared<host::FakeMidiDevices>() : hardwareMidiDevices();
     }
     chosen.watchDeviceList = watchHardwareDevices;
+    chosen.controlPanels = hardwareControlPanels();
     chosen.listDevices = [] {
         // The fake device loops its two outputs back to two inputs (m5b-engine-record),
         // so engine.select_device {id: "fake", inputId: "fake"} records on CI.

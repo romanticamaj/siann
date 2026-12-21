@@ -319,6 +319,7 @@ export const zhHans: Catalog = {
   'agent.tool.rollback_plan': '回滚了计划',
   'agent.tool.propose_plan': '提出了提案',
   'agent.tool.audition': '切换了监听',
+  'agent.tool.audition_plan': '在批准前试听了计划',
   'agent.tool.merge_proposal': '合并了提案',
   'agent.tool.discard_proposal': '放弃了提案',
   'agent.tool.execute': '执行了指令',

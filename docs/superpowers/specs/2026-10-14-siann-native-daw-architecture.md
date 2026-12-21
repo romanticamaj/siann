@@ -312,8 +312,8 @@ years. Milestones are designed so that something useful exists at every stage.
   graph could not be built, and plays once a commit no longer needs the missing file
   (m5-engine-sessions-devices: no relaunch). Meanwhile commands still run:
   `proposal.merge` and `proposal.discard` reach the session directly (nothing is
-  heard, so no sound has to follow), and only `audition.hear` answers
-  `audition_unavailable`. That
+  heard, so no sound has to follow), and only `audition.hear` and
+  `audition.preview` answer `audition_unavailable`. That
   is any failure to build the first graph: the engine's `media_missing`,
   `media_hash_mismatch` and `media_mismatch`, the readers' `unsupported_media`,
   `decode_failed` and `too_large`, and `load_failed` for anything else (an I/O error,
@@ -333,6 +333,9 @@ years. Milestones are designed so that something useful exists at every stage.
   retried, and a session that did not load is built again at its next head, not on
   a timer. `engine.select_device {id}` (Protocol v0 item 22) closes the running
   device and opens the named one through this same path, its retry count from zero.
+  A selection with its own rate or buffer size that is refused goes back to the
+  selection that ran before, and a restart the driver's control panel asks for
+  reopens the same selection at the driver's size and rate (Protocol v0 item 44).
   Each new reason goes to stderr once, and
   `engine.status` shows the latest in `deviceError`. A reopened device starts stopped
   at the playhead, its counters from zero. An open runs on the main thread, so a slow
@@ -1459,7 +1462,9 @@ after the independent review of the feature.
      difference from its start value, in the target's unit, and what is heard
      is the entry's reference plus that difference, clamped to the target's
      range. The reference is the target's lane on the heard branch when the
-     entry opens; it does not change while the entry is open, so the passes of
+     entry opens (while a plan preview is heard, the preview's lane, and the start
+     value the preview's, as a gesture's: m5c-engine-audition-ticked; the pass
+     still commits onto main, where its target must exist); it does not change while the entry is open, so the passes of
      one entry over a cycle do not add up: each writes reference plus
      difference. A new entry takes a new reference, which holds the earlier
      entries' committed passes; one begun while an earlier entry on the target
@@ -3402,6 +3407,10 @@ Plan
   locked while plans wait.
 - Partial approval produces a new sub-plan (new hash) containing the approved steps,
   re-validated against the current revision; the original plan is marked rejected.
+- A `validated` plan can be heard, whole or with some of its steps, without being
+  approved or split (`audition.preview`, m5c-engine-audition-ticked; "Proposal
+  audition (A/B)"). Previewing is not a state: the plan keeps its hash and state,
+  and no sub-plan is stored (`PlanStore::previewDocument` is const).
 
 Decisions of 2026-11-04 (m3-plans):
 
@@ -3949,7 +3958,8 @@ Audition through the protocol needs the playback engine, which siann-protocol do
 not link (protocol links session, realtime and engine; playback sits above the
 engine). The server reaches it through an `AuditionPort` interface in
 `ServerOptions` (`audition(branch)`, hear main, `heard()`, `merge`, `discard`,
-plus the commit notifications the auditioner follows), implemented by the engine
+`preview(plan, steps)` and `previewed()` (m5c-engine-audition-ticked), plus the
+commit and plan-store notifications the auditioner follows), implemented by the engine
 host over `playback::Auditioner`. `proposal.merge` and `proposal.discard` go
 through the port when one is present, so the sound follows (the m3-audition
 decision: merges and discards go through the auditioner), and to the session
@@ -4016,7 +4026,9 @@ default) and `trusted` (the "approve" scope above; read-only and operate stay wi
 LAN mode). A tool that changes main's document or the served session needs
 `trusted`: `approve_plan`, `apply_plan`, `execute` (`command.execute`), `undo` and
 `redo` (`session.undo`, `session.redo`, m5b-protocol-parity), `merge_proposal`,
-`rollback_plan`, `open_session`. Everything else is `propose`: `list_commands`,
+`rollback_plan`, `open_session`; `audition_plan` (`audition.preview`, item 45)
+is `trusted` too, because hearing a plan before approval is the reviewer's act,
+as approval is. Everything else is `propose`: `list_commands`,
 `describe_capabilities`, `inspect_session`, `submit_plan`, `plan_status`,
 `list_plans`, `preview_plan` (both read only, m5b-protocol-parity),
 `reject_plan`, `propose_plan` (a branch; main is unchanged), `audition`,
@@ -4570,10 +4582,12 @@ is m5-plugin-registry's):
     `deviceError`, and the main thread's tick keeps retrying the named device under
     the backoff. While the session's first graph could not be built, the host
     remembers the choice for when it can and answers the current `deviceError`'s
-    code. A missing or non-string `id` is `invalid_params`. Both go through the
+    code (a choice with a rate or a buffer size is not remembered, item 44). A missing or non-string `id` is `invalid_params`. Both go through the
     command thread, honour `expectedRevision` and the idempotency cache, are in
     `engine.capabilities`' `methods`, and reach the engine through `TransportPort`
     (`devices`, `selectDevice`); without a port both are `not_supported`.
+    The device's own rate and buffer size, `separateInputOutput` and
+    `engine.open_control_panel` are item 44 (m5c-engine-device-config).
     M5b (m5b-engine-record) adds inputs. Every `engine.devices` entry carries
     `inputChannels` and `outputChannels`: integers where known (`fake` 2 and 2, the
     running device's counts as it opened), null otherwise. A `SIANN_WITH_JUCE`
@@ -4734,6 +4748,8 @@ Protocol v0, plans in the UI (decided with m5-plan-review; the wire details are 
       `proposal.discard` of the heard branch, an MCP `audition` call, and
       `session.open` (which hears main of the new session). Hearing the side
       already heard publishes nothing. Without an audition port it never fires.
+      While a plan preview is heard (item 45) the payload is `{heard: "preview",
+      plan, steps}`; a preview of other steps, or of another plan, is a change.
     - Both methods run on the command thread, honour `expectedRevision`, are
       listed in `engine.capabilities` `methods`, and are the MCP tools
       `list_plans` and `preview_plan` in the propose scope (m5b-protocol-parity:
@@ -5238,6 +5254,92 @@ Protocol v0, MIDI recording (m6b-midi-record, under the same delegation):
     launch option `--test-midi-script <file>` plays a JSON list of `{nanos, bytes}` on
     the fake MIDI input from its open.
 
+Protocol v0, device rate, buffer and control panel (decided with
+m5c-engine-device-config; UI redesign 11.3, E3, E4 and the other half of E1 of the UX
+review's audio setup report):
+
+44. `engine.select_device {id, inputId?, sampleRate?, bufferFrames?}` (item 22).
+    `sampleRate` and `bufferFrames` are integers; a non-integer or non-positive value
+    is `invalid_params` with nothing changed. Omitted, the method is exactly item 22:
+    the session rate with the backend's fallback, the launch buffer size, and a
+    failed open leaves the device closed under the backoff. `sampleRate` is the
+    device's rate, never the session's: the session rate is invariant, and a device
+    at another rate plays through device-side SRC ("Latency model"). An explicit rate
+    is asked of the device once, with no fallback to the device's own rate; a backend
+    that converts rates itself (WASAPI shared) is still never asked for one and opens
+    at the OS mix rate.
+    - Refusal. When `sampleRate` or `bufferFrames` is given and the open fails, the
+      method answers `device_open_failed` (or the device's own code), and the host
+      goes back to the selection that ran before (its id, input, rate and buffer
+      size) and opens it, on the device object it had kept closed (no second driver
+      instance); `current` marks it again, stopped at the playhead. When nothing ran
+      before, or that open fails too, `engine.status` shows `deviceError` and the
+      backoff retries that earlier selection. Two cases have nothing to reopen.
+      With no device object before (no device at launch), the host goes back to the
+      earlier selection without one: `deviceError` shows the refusal and no backoff
+      runs until the next selection. While the session's first graph could not be
+      built (item 22), nothing is asked of the device: the method answers that
+      `deviceError` code and changes nothing, the earlier selection included. A device that opens with another value
+      than asked (a driver that rounds the buffer size, ASIO choosing a rate it
+      supports) has succeeded: the result and `engine.status` report what it opened
+      with. The host remembers an explicit rate and buffer size across reopens, the
+      backoff and `session.open`, as it does the input; a later selection without them
+      returns to the defaults.
+    - Recording. A selection with a rate or a buffer size ends a running recording
+      before the device closes, as every `engine.select_device` does (item 28; the
+      method stays among those that can end one), also when it is then refused; the
+      armed set is pruned as at any selection.
+    - Latency. The record offset, the MIDI record offset (one device callback's
+      frames), PDC's inputs and `monitorRoundTripFrames` are read from the device as
+      it opened, so they follow a new buffer size with no rule of their own ("Latency
+      model" is unchanged).
+    - `engine.devices`: every entry gains `separateInputOutput` (bool): its type
+      selects the input and the output separately (JUCE's
+      `hasSeparateInputsAndOutputs`); false for `fake`. It is the type's, known for
+      every entry without a driver instance.
+    - `engine.open_control_panel {}` opens the running device's control panel. It is
+      `not_supported` without a transport port and in a build that shows no panel
+      (core-only, macOS, Linux), whatever device runs; then `not_supported` when the
+      running device has none (`hasControlPanel` false), and `no_device`, or the
+      `deviceError` code when one is set, without a running device. Otherwise it answers `{opened: true}` at once, and the host shows
+      the panel from its next tick on the main thread (the JUCE message thread, which
+      the driver's COM object needs). A modal panel holds the command thread until it
+      closes; the audio callback runs on the driver's thread and never waits for it.
+      When the panel returns asking for a restart, or the device restarts itself
+      (ASIO's reset request), the host stops the driver, reopens the same selection
+      at the driver's own buffer size and rate (the panel's changes win: no session
+      rate and no rate the selection chose is asked first), remembers the size and
+      the rate it reports as the selected ones, and raises `engine.devices_changed` (sent for this reason whether or not
+      the list is watched); `engine.status` and the entry's details then show the new
+      values. A recording running then ends as at a device change. The method goes
+      through the command thread, honours `expectedRevision` and the idempotency
+      cache, and is trusted/UI only: MCP has no tool for it (`kNotMcp`: a driver's
+      control panel needs a desktop window). macOS has no engine panel: the app opens
+      Audio MIDI Setup (`m5c-ui-setup-complete`).
+    - `engine.capabilities` lists `engine.open_control_panel` in `methods` and adds
+      `features.deviceConfig` (true with a transport port) and
+      `features.deviceControlPanel` (true in a `SIANN_WITH_JUCE` build on Windows).
+      MCP's `select_device` tool passes `sampleRate` and `bufferFrames` through.
+
+Protocol v0, plan preview (m5c-engine-audition-ticked; the design is in "Proposal
+audition (A/B)", decisions of 2026-12-21):
+
+45. `audition.preview {plan, steps?}` -> `{heard: "preview", plan, steps}` hears the
+    ticked steps of a `validated` plan (`steps`: 0-based step indexes, absent for
+    every step; the answer lists them sorted). Errors: `audition_unavailable` (no
+    audition port), `not_found`, `invalid_state`, `plan_stale` (with its data, as
+    for approval), `invalid_params`, `audition_budget_exceeded` and the new stable
+    code `audition_step_dependency` with `step` and `data: {step, error}`.
+    `session.inspect.heard` is `"preview"` while a preview is heard, and the event
+    `audition.changed` is `{heard: "preview", plan, steps}` then (`{heard}` alone
+    for main or a branch). A preview that ends outside a request (its connection
+    or MCP session ended, or a commit of the engine host left its plan stale)
+    publishes `audition.changed {heard: "main"}` in that pump.
+    `engine.capabilities` adds `features.auditionPreview` (true with an audition
+    port) and lists the method. The MCP tool is `audition_plan`, `trusted`
+    (Scopes v0). The method changes no plan and no revision: no `plan.changed`, no
+    `session.changed`.
+
 ## Plugin editor windows
 
 1. Every plugin gets a generic parameter UI in the web frontend; agents use the same
@@ -5286,6 +5388,57 @@ Decisions of 2026-11-05 (m3-audition):
   budget, and changes nothing (the live graph, the compile count and the streams
   stay as they were). An unknown or closed proposal is `audition_not_found`.
   Per-plugin instantiation cost replaces the node count with M4.
+
+Decisions of 2026-12-21 (m5c-engine-audition-ticked): hearing a plan's ticked
+steps before approval (UI redesign spec, 11.3).
+
+- A third side can be heard: a transient preview of a plan that waits for review
+  (`validated`), whole or with some of its steps. It is not a proposal branch.
+  Proposing (`plan.propose`) needs an approved plan and journals a branch
+  revision that outlives a discard and a restart; a preview must leave nothing
+  behind, so it has no branch and no revision.
+- The preview document is `prepareTransaction` of the ticked steps, in the plan's
+  order, on main's head, after the plan's staleness check (`plan_stale`). The
+  head, not the plan's base revision, because `plan.apply` commits on the head:
+  what is heard is what applying those steps would give, also when an entity
+  outside the plan moved since the base. The steps are 0-based indexes; absent
+  means every step (unlike partial approval, the full set is allowed).
+- Nothing touches the history, the journal or the plan store: no branch, no
+  revision id consumed, no change of the plan's state or of the store's
+  generation, no `plan.changed`. The plan keeps its hash and stays `validated`.
+  Preview is not a plan state.
+- A ticked step that does not apply without an unticked one (a `clip.place` on a
+  track an unticked `track.add` creates) is refused with
+  `audition_step_dependency`: `step` and `data.step` are the original index of
+  the first ticked step that fails, `data.error` that step's command code. It is
+  only that when a step is left out and the whole plan applies on the head;
+  otherwise (every step ticked, or a plan that does not apply on the head as a
+  whole) the preview answers the command's own error with the plan's step index,
+  as `plan.apply`'s commit would. The other refusals: `not_found` (unknown plan), `invalid_state` (the plan is not
+  `validated`), `invalid_params` (steps empty, repeated, out of range or not
+  integers) and `audition_budget_exceeded`, as for a branch. A refusal changes
+  nothing, the side heard included.
+- The preview is heard like a branch (the switch is the same structural
+  transition, under the same budget). It ends, and main is heard, on
+  `audition.hear {side: "main"}`; it is replaced by hearing a branch or by
+  another preview; it ends when the plan leaves `validated` (approve, reject,
+  partial approval), when the connection that started it closes (the UI
+  socket, or the MCP session by DELETE or idling), on `session.open` and
+  `session.create`, and with the process.
+- A main commit while previewing derives the preview again from the new head;
+  if the plan is then stale, or the ticked steps no longer apply, the preview
+  ends and main is heard. Gestures that end while a preview is heard commit onto
+  main (there is no branch to commit onto), and the preview follows that commit.
+  A gesture starts from the preview's value, and a cancelled gesture or one whose
+  commit is refused returns to it, so what is heard stays what applying the
+  ticked steps gives; its target must exist on main. A write pass opened while a
+  preview is heard takes its start value and its Trim reference from the
+  preview too, and commits onto main ("Automation", Write modes, item 4).
+- Who may start it: the person's client, by the rule that governs approval. The
+  UI token may; the MCP tool `audition_plan` is `trusted`, as `approve_plan`
+  is, and `scope_denied` under `propose`. `audition.hear` stays `propose`, so an
+  agent can end a preview but not start one. Nothing reaches the document
+  without approval: review before apply is unchanged.
 
 ## Session bundle
 

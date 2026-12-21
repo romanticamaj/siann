@@ -3,8 +3,10 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -388,4 +390,161 @@ TEST_CASE("the fake device reports its configured details while it is open", "[h
     FakeAudioDevice silent({});
     silent.open(config());
     CHECK_FALSE(silent.details().has_value());
+}
+
+// ---- m5c-engine-device-config (Protocol v0 item 44) -----------------------------
+
+namespace {
+
+siann::host::AudioDeviceDetails configDetails() {
+    siann::host::AudioDeviceDetails details;
+    details.sampleRates = {44'100, 48'000, 96'000};
+    details.bufferSizes = {64, 128, 512};
+    details.hasControlPanel = true;
+    return details;
+}
+
+std::string openCode(FakeAudioDevice& device, const AudioDeviceConfig& asked) {
+    try {
+        device.open(asked);
+    } catch (const siann::host::DeviceError& error) {
+        return error.code();
+    }
+    return "none";
+}
+
+}  // namespace
+
+TEST_CASE("a fake device enforcing its details refuses a rate or a size it does not list", "[host][fake][device_config]") {
+    FakeAudioDevice::Options options;
+    options.details = configDetails();
+    options.enforceDetails = true;
+    FakeAudioDevice device(options);
+
+    AudioDeviceConfig asked = config(128);
+    asked.deviceSampleRate = 96'000;
+    const auto opened = device.open(asked);
+    CHECK(opened.sampleRate == 96'000);  // the device's own rate, not the session's
+    CHECK(opened.bufferFrames == 128);
+    device.close();
+
+    asked.bufferFrames = 100;
+    CHECK(openCode(device, asked) == "device_open_failed");
+    asked.bufferFrames = 512;
+    asked.deviceSampleRate = 22'050;
+    CHECK(openCode(device, asked) == "device_open_failed");
+    CHECK_FALSE(device.details().has_value());  // nothing opened
+
+    // No rate asked: the session rate, as a backend's fallback would give.
+    asked.deviceSampleRate = 0;
+    asked.sampleRate = 32'000;
+    CHECK(device.open(asked).sampleRate == 32'000);
+
+    // Without enforceDetails the lists are only reported.
+    FakeAudioDevice lax({});
+    asked.bufferFrames = 100;
+    asked.deviceSampleRate = 22'050;
+    const auto any = lax.open(asked);
+    CHECK(any.bufferFrames == 100);
+    CHECK(any.sampleRate == 22'050);
+}
+
+TEST_CASE("a fake device that rounds its size opens with another value and says so", "[host][fake][device_config]") {
+    FakeAudioDevice::Options options;
+    options.fixedBufferFrames = 480;
+    FakeAudioDevice device(options);
+    CHECK(device.open(config(512)).bufferFrames == 480);
+}
+
+TEST_CASE("latencyFollowsBuffer reports one opened buffer of input and output latency", "[host][fake][device_config]") {
+    FakeAudioDevice::Options options;
+    options.latencyFollowsBuffer = true;
+    options.inputLatencyFrames = 7;  // replaced
+    options.outputLatencyFrames = 9;
+    options.loopback = true;
+    FakeAudioDevice device(options);
+    for (const int frames : {64, 512}) {
+        const auto opened = device.open(config(frames, 2));
+        CHECK(opened.inputLatencyFrames == frames);
+        CHECK(opened.outputLatencyFrames == frames);
+        device.close();
+    }
+
+    siann::host::ManualAudioDevice::Options manualOptions;
+    manualOptions.latencyFollowsBuffer = true;
+    manualOptions.loopback = true;
+    siann::host::ManualAudioDevice manual(manualOptions);
+    AudioDeviceConfig asked = config(128, 2);
+    asked.deviceSampleRate = 44'100;
+    const auto opened = manual.open(asked);
+    CHECK(opened.inputLatencyFrames == 128);
+    CHECK(opened.outputLatencyFrames == 128);
+    CHECK(opened.sampleRate == 44'100);
+}
+
+TEST_CASE("a size of 0 opens at the driver's own size, which the fake panel can change",
+          "[host][fake][device_config]") {
+    FakeAudioDevice::Options options;
+    options.details = configDetails();
+    options.enforceDetails = true;
+    options.driverBufferFrames = 128;
+    int panels = 0;
+    options.controlPanel = [&panels](FakeAudioDevice& shown) {
+        ++panels;
+        shown.setDriverBufferFrames(512);
+        return true;  // the driver asks to be restarted
+    };
+    FakeAudioDevice device(options);
+    CHECK_THROWS_AS(device.showControlPanel(), siann::host::DeviceError);  // not open
+    CHECK(device.open(config(0)).bufferFrames == 128);
+    CHECK(device.showControlPanel());
+    CHECK(panels == 1);
+    CHECK(device.driverBufferFrames() == 512);
+    device.close();
+    CHECK(device.open(config(0)).bufferFrames == 512);
+    CHECK(device.open(config(64)).bufferFrames == 64);  // an explicit size still wins
+
+    // A device without a panel says so.
+    FakeAudioDevice plain({});
+    plain.open(config());
+    CHECK_THROWS_AS(plain.showControlPanel(), siann::host::DeviceError);
+}
+
+TEST_CASE("driverRate opens at the driver's own rate, which the fake panel can change", "[host][fake][device_config]") {
+    FakeAudioDevice::Options options;
+    options.details = configDetails();
+    options.enforceDetails = true;
+    options.driverSampleRate = 96'000;
+    options.controlPanel = [](FakeAudioDevice& shown) {
+        shown.setDriverSampleRate(44'100);
+        return true;
+    };
+    FakeAudioDevice device(options);
+    AudioDeviceConfig asked = config(128);
+    asked.driverRate = true;
+    asked.deviceSampleRate = 48'000;  // ignored
+    CHECK(device.open(asked).sampleRate == 96'000);
+    CHECK(device.showControlPanel());
+    device.close();
+    CHECK(device.open(asked).sampleRate == 44'100);
+    device.close();
+    asked.driverRate = false;
+    CHECK(device.open(asked).sampleRate == 48'000);  // an explicit rate still wins
+    device.close();
+
+    // No driver rate set: the session rate.
+    FakeAudioDevice plain({});
+    AudioDeviceConfig own = config(128);
+    own.driverRate = true;
+    own.sampleRate = 32'000;
+    CHECK(plain.open(own).sampleRate == 32'000);
+}
+
+TEST_CASE("a fake device that restarts itself reports it once through its handler", "[host][fake][device_config]") {
+    FakeAudioDevice device({});
+    int reconfigured = 0;
+    device.setOnReconfigured([&reconfigured] { ++reconfigured; });
+    device.open(config());
+    device.simulateReconfigure();
+    CHECK(reconfigured == 1);
 }

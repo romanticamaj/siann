@@ -10,6 +10,7 @@ std::vector<protocol::DeviceDescription> mergeDeviceLists(const std::vector<List
     std::vector<protocol::DeviceDescription> out;
     for (const ListedDevice& one : outputs) {
         out.push_back({one.type + "/" + one.name, one.type, one.name, one.isDefault, false});
+        out.back().separateInputOutput = one.separateInputOutput;
     }
     for (const ListedDevice& one : inputs) {
         const std::string id = one.type + "/" + one.name;
@@ -22,6 +23,7 @@ std::vector<protocol::DeviceDescription> mergeDeviceLists(const std::vector<List
         protocol::DeviceDescription input{id, one.type, one.name, false, false};
         input.outputChannels = 0;
         input.isDefaultInput = one.isDefault;
+        input.separateInputOutput = one.separateInputOutput;
         out.push_back(std::move(input));
     }
     return out;

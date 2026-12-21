@@ -17,6 +17,7 @@
 #include "siann/hash/jcs.hpp"
 #include "siann/host/clap_plugin_host.hpp"
 #include "siann/host/plugin_registry.hpp"
+#include "siann/playback/audition.hpp"
 #include "siann/rt/realtime_thread.hpp"
 #include "support/write_pass_rig.hpp"
 
@@ -459,6 +460,46 @@ TEST_CASE("A pass on an auditioned branch commits there", "[playback][automation
     CHECK(tip.commands[0].op() == "automation.write_pass");
     CHECK(tip.document.automationLane(kBusPan) != nullptr);
     CHECK(f.doc().automationLane(kBusPan) == nullptr);
+}
+
+// m5c-engine-audition-ticked (spec, "Proposal audition (A/B)", decisions of
+// 2026-12-21, and "Automation"): a pass opened while a plan preview is heard
+// starts from the preview's values, as a gesture does: its Trim reference is
+// the preview's lane, so what it commits on main is what was heard.
+TEST_CASE("A Trim pass opened while a plan preview is heard trims the preview's lane and commits on main",
+          "[playback][automation][write_pass][audition][preview]") {
+    Fixture f;
+    f.exec(addLane("aut_ta", "track:trk_a", "gain",
+                   R"([{"position":"0","value":-6000},{"position":"200000","value":-6000}])"));
+    Live live(f.session);
+    live.pump(4);
+    playback::Auditioner auditioner(live.engine, f.session);
+    const std::string hash =
+        *f.session
+             .submitPlan({cmd(R"({"op":"automation.set_points","laneId":"aut_ta","points":)"
+                              R"([{"position":"0","value":-12000},{"position":"200000","value":-12000}]})")},
+                         {}, f.session.history().head().envelope.id)
+             .hashText;
+    auditioner.preview(hash, std::nullopt);
+    live.pump(4);
+    const std::string mainHead = f.session.history().head().envelope.id;
+    live.engine.arm({target("track:trk_a", "gain")}, PassMode::touch, true, "tester");
+    const std::size_t before = revisionCount(f);
+    live.engine.beginGesture("trk_a", kGain);  // starts at the static 0
+    live.engine.updateGesture("trk_a", kGain, -3'000, 0);
+    live.pump(4);
+    (void)live.engine.endGesture("trk_a", kGain, "tester", "t");
+    const std::vector<PassEnded> ended = pumpUntilEnded(live);
+    REQUIRE(ended.size() == 1);
+    CHECK(ended[0].trim);
+    CHECK(ended[0].laneId == "aut_ta");
+    CHECK_FALSE(ended[0].branch.has_value());
+    const auto passes = passesSince(f, before);
+    REQUIRE(passes.size() == 1);
+    CHECK(passes[0]->envelope.parents == std::vector<std::string>{mainHead});  // on main
+    for (const auto& point : passPoints(*passes[0])) {
+        CHECK(point.value == -15'000);  // the preview's -12000 + -3000
+    }
 }
 
 TEST_CASE("A stopped bus pan gesture commits one bus.set_pan", "[playback][automation][write_pass]") {

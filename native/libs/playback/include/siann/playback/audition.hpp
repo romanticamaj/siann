@@ -11,11 +11,20 @@
 // The heard side follows its own commits only: call onMainCommitted() after a
 // main commit and onBranchCommitted() after a branch commit. Fader gestures
 // that end while a proposal is heard commit onto its branch.
+//
+// A third side (m5c-engine-audition-ticked; decisions of 2026-12-21): a
+// preview of a validated plan's ticked steps, applied on main's head
+// (Session::previewPlan). It has no branch and no revision; it follows main's
+// commits and ends when the plan is stale, the steps no longer apply, or the
+// plan leaves validated (onPlansChanged()). Gestures commit onto main; they
+// start from and, on a cancel or a refused commit, return to the preview's
+// values (PlaybackEngine::setGestureHearsPreview).
 
 #include <cstddef>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "siann/command/history.hpp"
 #include "siann/playback/playback_engine.hpp"
@@ -45,6 +54,14 @@ private:
     std::optional<AuditionBudgetDetail> detail_;
 };
 
+// A plan preview heard: the plan's hash and the ticked step indexes, sorted.
+struct AuditionPreview {
+    std::string plan;
+    std::vector<std::size_t> steps;
+
+    friend bool operator==(const AuditionPreview&, const AuditionPreview&) = default;
+};
+
 class Auditioner {
 public:
     enum class Side { main };
@@ -60,8 +77,19 @@ public:
     void audition(const command::BranchId& branchId);
     // Hears main's head again. Never refused.
     void hear(Side side);
-    // The proposal heard, or nothing when main is heard.
+    // The proposal heard, or nothing when main or a preview is heard.
     const std::optional<command::BranchId>& heard() const noexcept { return heard_; }
+
+    // Hears the ticked steps of a validated plan on main's head (every step
+    // when `ticked` is empty), replacing the side heard. Throws the plan
+    // store's CommandError (not_found, invalid_state, invalid_params,
+    // PlanStaleError, StepDependencyError) or AuditionError
+    // audition_budget_exceeded; a refusal changes nothing.
+    void preview(const std::string& planHash, std::optional<std::vector<std::size_t>> ticked);
+    // The preview heard, or nothing.
+    const std::optional<AuditionPreview>& previewed() const noexcept { return preview_; }
+    // A plan's state changed: a preview whose plan is no longer validated ends.
+    void onPlansChanged();
 
     // A commit landed on main or on a branch: the engine follows it only when
     // that side is heard.
@@ -84,10 +112,13 @@ public:
 
 private:
     const model::Document& proposalDocument(const command::BranchId& branchId) const;
+    // Throws AuditionError audition_budget_exceeded when hearing `document` is over the budget.
+    void requireWithinBudget(const model::Document& document, const std::string& what) const;
 
     PlaybackEngine& engine_;
     session::Session& session_;
     std::optional<command::BranchId> heard_;
+    std::optional<AuditionPreview> preview_;
 };
 
 }  // namespace siann::playback

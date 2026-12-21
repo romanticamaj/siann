@@ -789,6 +789,46 @@ moved the start there from the client's first connection), all within 5.6.
 | Feature | N (ctest) | R | U (app unit) | B (Node) | OS | Gaps |
 |---|---|---|---|---|---|---|
 | m5c-engine-device-info (E1, E2, E8 of the audio setup review; spec Protocol v0 item 39) | Y (`fake_device_test`, `engine_host_test`, `transport_methods_test` and `mcp_adapter_test` `[device_info]` or `[devices]`, `engine_launch_test` `[devices]`; layer D: `juce_device_info_test`) | - (nothing on the audio thread) | Y (`capabilities`, `studio-setup`) | Y (`protocol-parity`) | 3 | - (no new method, so no MCP tool (rule 2); no UI, tour states changed: none; a device really plugged in or out is Windows' and macOS', by hand, 3.1 and 3.2) |
+| m5c-engine-audition-ticked (UI redesign 11.3; spec Protocol v0 item 45, "Proposal audition (A/B)", decisions of 2026-12-21) | Y (`plan_test` `[preview]`, `audition_test` `[preview]`, `write_pass_test` `[preview]`, `audition_methods_test` `[preview]`, `mcp_adapter_test`, `engine_host_test` `[preview]`, `protocol_parity_test`) | Y (`audition_test` `[preview]` and `audition_methods_test` link `siann_rt_alloc_guard` around the switch) | - (no app change: the Audition button is `m5c-ui-plans`; the app reads an unknown `heard` as an unnamed proposal meanwhile) | Y (`protocol-parity`) | 3 | - (the button, the banner, their e2e and tour states arrive with `m5c-ui-plans`) |
+
+Per acceptance item (`m5c-engine-audition-ticked`): 1 `plan_test` "previewDocument
+is the head with the ticked steps applied and changes no plan" (hash, state,
+fields, generation, list, no sub-plan), `audition_test` "A plan preview and hearing
+main again leave the history, the journal and the plan as they were" (revisions,
+head, document hash, branches, the journal's bytes, no revision id used),
+`audition_methods_test` "audition.preview hears the ticked steps and leaves the
+plan, the plans and the history as they were" (`plan.status` and `plan.list`
+byte-equal, `session.inspect` unchanged, no `plan.changed` or `session.changed`, one
+`audition.changed`); 2 `audition_test` "What a plan preview plays equals what
+applying those steps on main plays, sample for sample" (a second session where the
+steps are applied on main, the same device script, for a subset, a subset with a
+clip and the whole plan, after an unrelated main commit since the base), `plan_test`
+""previewing a step that needs an unticked one is audition_step_dependency with the
+original index", "a preview of a plan that does not apply on the head answers the
+command's own error", `audition_methods_test` "audition.preview refusals change nothing
+and carry their data", "a plan preview ends with its connection, and with the plan's
+approval or rejection", ""a plan preview ends with session.open", "a plan preview ends with
+session.create", "a plan preview
+ended by a commit outside a request publishes audition.changed main", `audition_test` "A
+main commit while previewing keeps the preview on an unrelated entity and ends it on
+a written one", "A gesture ended while a preview is heard commits onto main and the
+preview follows it", "A gesture cancelled or refused while a preview is heard returns
+the sound to the preview's value", `write_pass_test` "A Trim pass opened while a
+plan preview is heard trims the preview's lane and commits on main",
+`engine_host_test` "a gesture begun while a preview is heard starts from the
+preview's value", `engine_host_test` "audition.preview reaches the live graph and
+leaves the bundle as it was" (the host stopped while previewing; `journal.ndjson`
+and `session.json` byte-equal; the reopened bundle hears main), "rebind ends a plan
+preview"; 3 `audition_methods_test` "audition_plan is scope_denied under propose and
+runs under trusted" (not cached; a propose agent's `audition {side: main}` ends a
+preview; the MCP session's end ends the one it started), `mcp_adapter_test` "a
+trusted tool under the default propose scope is scope_denied and runs nothing" and
+"tools/list returns the tools with input schemas", `audition_methods_test`
+"engine.capabilities lists audition.preview and features.auditionPreview with a
+port", "without an audition port audition.preview is audition_unavailable",
+`protocol_parity_test`, Node `protocol-parity` (docs, MCP table and
+`capabilities-full.json`). No ADR forbids it: ADR-0005 and ADR-0006 govern what
+reaches the document, and a preview reaches nothing.
 
 Per acceptance item (`m5c-engine-device-info`): 1 `fake_device_test` "the fake
 device reports its configured details while it is open", `engine_host_test` "the
@@ -813,6 +853,43 @@ app unit `capabilities` and `studio-setup` "the devices parse with their channel
 counts, null where unknown" (an older client ignores the new fields). That nothing
 is added to the audio thread is a property of the diff (`audioDeviceIOCallbackWithContext`
 and the realtime libraries are unchanged); the allocation-guard tests stay green.
+
+| Feature | N (ctest) | R | U (app unit) | B (Node) | OS | Gaps |
+|---|---|---|---|---|---|---|
+| m5c-engine-device-config (E3, E4 of the audio setup review; spec Protocol v0 item 44) | Y (`fake_device_test`, `engine_host_test`, `engine_record_test`, `transport_methods_test` and `mcp_adapter_test` `[device_config]`, `engine_launch_test` `[devices][device_config]`; layer D: `juce_device_info_test` `[device_config]`) | p (the configured selection plays under the allocation guard in `engine_host_test`; the JUCE callback's gate is atomics only) | - (no UI in this feature; the capabilities fixtures carry the method and the two features) | Y (`protocol-parity`) | 3 | - (a real ASIO panel is the maintainer's, 3.2; `engine.open_control_panel` has no MCP tool, by `kNotMcp`; tour states changed: none) |
+
+Per acceptance item (`m5c-engine-device-config`): 1 `engine_host_test` "a
+selection with a rate and a buffer size opens the device with them and reports
+them", "a selection without a rate or a size is the plain one, ...", "a rate or a
+size the device refuses is answered and the device that ran before runs again", a
+refusal with no earlier device that runs leaves deviceError ...", "a selection with
+a rate or a size while the session has no graph changes nothing", "a refusal with no
+device object before goes back to the earlier selection and retries nothing", "a device that
+opens with another value than asked ...", "the selected rate and size are kept
+across a lost device's reopen and session.open", `fake_device_test`
+`[device_config]` (the refusing fake), `transport_methods_test` "engine.select_device
+passes a rate and a buffer size to the port ...", "... refuses a rate or a size that
+is no positive integer before the port", "a refused configuration is
+engine.select_device's error code", `engine_launch_test` "select_device opens the
+fake device at a rate and a size, ...", `juce_device_info_test` (an explicit rate is
+asked once, no fallback); 2 `engine_record_test` "takes recorded at two buffer sizes
+in one host land where they were played" (loopback at 128 and 512, the MIDI offset
+and the monitoring figure), "a new buffer size while recording ends the take, ...";
+3 `engine_host_test` and `transport_methods_test` "engine.devices ... separately",
+`juce_device_info_test` (both kinds of type); 4 `engine_host_test`
+"engine.open_control_panel is not_supported without a panel and no_device without a
+device" (a build that shows no panel answers not_supported first, whatever runs), """engine.open_control_panel without a running device answers the deviceError
+code when one is set", "a size changed in the control panel reopens the device at it and is
+reported once", "after the control panel the device reopens at the driver's rate, an
+explicit one included", `fake_device_test` "driverRate opens at the driver's own
+rate, which the fake panel can change", "the audio callback runs on while the control panel holds the
+control thread", `transport_methods_test` "engine.open_control_panel answers opened,
+or the port's refusal", "engine.capabilities lists engine.open_control_panel with
+features deviceConfig and deviceControlPanel", the idempotency case,
+`mcp_adapter_test` `[device_config]`, `juce_device_info_test` (the panel's restart
+answer, a driver's own restart gated and reported once), `protocol_parity_test`,
+Node `protocol-parity` "the device rate, buffer size and control panel are
+documented and in the fixture".
 
 ### M6a Automation (landed features)
 
@@ -1396,6 +1473,8 @@ onto session.create, media.import, plans, session.save and render.start.
 | `inserts.spec.ts` block B (a slot's `e` opens and closes the CLAP editor) | `SIANN_DESKTOP_ENGINE_EXE` and `SIANN_TEST_PLUGIN_CLAP`, Windows only (the core engine answers `editor_failed`; editor ownership as `editor.spec.ts`) | the desktop job on Windows, and `check-all.js --app` when the desktop preset is built |
 | `bridge-cli-run-flags.test.js` `G:` cases (each `--run` subcommand, and rollback keeping media, renders and peaks, against siann-engine) | `SIANN_RUN_ENGINE_TESTS=1` (layer G) | **In CI**: the `bridge-engine` job on the three OSes; locally `node scripts/check-all.js --only bridge`. Gated because they need a built `siann-engine`, which the `node` job does not build; their ungated halves (the fake engine) run in `npm test` |
 | a real device plugged in and out is one `engine.devices_changed` (m5c-engine-device-info) | real hardware on Windows and macOS: no runner can plug one (3.1) | maintainer, in M5c's `interface-hands-on` gate, after wave 4 |
+| a real ASIO driver's control panel opens from `engine.open_control_panel`, and a buffer size changed in it is reported (m5c-engine-device-config) | an ASIO driver and a human at its modal window on Windows: no runner has one (3.1); the tests use a fake panel and JUCE's callbacks driven by hand | maintainer, in M5c's `interface-hands-on` gate, after wave 4 |
+| `engine.open_control_panel` in a core-only build, on macOS and on Linux (m5c-engine-device-config) | not a skip: those builds answer `not_supported` and say `features.deviceControlPanel` false, which `engine_launch_test` checks on every OS | in CI on the three OSes |
 | a real MIDI keyboard plays an instrument plugin through an instrument track with `monitor` input (m6b-midi-input; `auto` needs an armed track, which m6b-midi-record brings) | real hardware and a human gate (`midi-hardware`) | **owner: the maintainer**, once on Windows after m6b-midi-input lands; the result is recorded |
 | `[.][hostile-crash-child]` | hidden helper | run by its parent test; fine |
 | M2 device bench, M0 macOS bundle signing, M4 JUCE `processBlock` audit, DAWproject into Cubase (L4) | human gates | maintainer, per milestone exit / release |
@@ -1414,8 +1493,9 @@ Pf), and `long-tests.yml` (03:17 UTC) layer L.
 
 ## 4. Parity: protocol method x MCP tool x clients
 
-Closed by `m5b-protocol-parity` (gap 2). The engine serves 62 methods
-(`kMethods`, `protocol_server.cpp`, in `engine.capabilities` order); 41 are MCP
+Closed by `m5b-protocol-parity` (gap 2). The engine serves 63 methods
+(`kMethods`, `protocol_server.cpp`, in `engine.capabilities` order; m5c-engine-audition-ticked
+added `audition.preview`, the tool `audition_plan`); 42 are MCP
 tools (`kTools`, `mcp_adapter.cpp`) and the other 21 have a reasoned entry in
 `kNotMcp` beside the tool table (`engine.about`, the five `gesture.*`, six
 `plugin.*`, `session.sync`, `session.fetch`, `record.recover_take`,

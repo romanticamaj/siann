@@ -279,7 +279,9 @@ publishes none. A client that sees an unknown `plan` reads it with `plan.status`
 
 Published when the side heard after a request differs from the side heard before
 it (`audition.hear`, `proposal.merge` or `proposal.discard` of the heard branch,
-the MCP `audition` tool, `session.open`), whoever sent the request:
+the MCP `audition` tool, `audition.preview` and the MCP `audition_plan` tool, a
+request that ends a plan preview, `session.open`, `session.create`), whoever sent
+the request:
 
 ```json
 {"type": "audition.changed", "heard": "p1"}
@@ -288,6 +290,20 @@ the MCP `audition` tool, `session.open`), whoever sent the request:
 `heard` is `"main"` or the branch id, as `session.inspect` reports it. Hearing the
 side already heard publishes nothing; an engine without an audition port never
 publishes it.
+
+While a plan preview is heard (m5c-engine-audition-ticked, `audition.preview` in
+[Protocol core v0](protocol-core-v0.md)) `heard` is `"preview"` with the plan and
+the ticked steps; a preview of other steps or of another plan is a change:
+
+```json
+{"type": "audition.changed", "heard": "preview", "plan": "sha256:...", "steps": [0, 2]}
+```
+
+A preview that ends outside a request, because the UI connection or the MCP
+session that started it ended, or because a commit the engine host made (a
+recording, an import) left its plan stale, publishes `{"heard": "main"}` in that
+pump. A preview
+is not a plan state: it publishes no `plan.changed`.
 
 ### `transport.changed` (m5-ui-engine-loop-click)
 
@@ -389,7 +405,10 @@ burst of notifications is one event, sent once 250 ms pass without another, at
 most 1 s after the first. The listing may turn out the same. On macOS a change of
 the default device alone is not reported. The event comes only where
 `engine.capabilities` has `features.deviceListEvents` true (a `SIANN_WITH_JUCE`
-build on Windows and macOS). It is never a revision: the read model only advances
+build on Windows and macOS), with one exception (m5c-engine-device-config,
+Protocol v0 item 44): after a driver's control panel changed what the running
+device runs at (or the driver restarted itself) and the engine reopened it, the
+event comes once in any build, so a client lists the device's new buffer size and rate. It is never a revision: the read model only advances
 `lastSeq`.
 
 ### `agent.changed` (m5b-engine-plan-metadata)

@@ -8,6 +8,7 @@
 #include "siann/command/display_text.hpp"
 #include "siann/command/history.hpp"
 #include "siann/command/plan.hpp"
+#include "siann/hash/jcs.hpp"
 
 using siann::command::Cause;
 using siann::command::Command;
@@ -1110,4 +1111,130 @@ TEST_CASE("A plan with automation steps writes lane refs, applies, goes stale an
     const auto error = staleError([&] { store.approve(history, other, "user", "t"); });
     REQUIRE(error.has_value());
     CHECK(error->changedEntityKeys() == std::vector<std::string>{"automation_lane:aut_old"});
+}
+
+// m5c-engine-audition-ticked (spec, "Plans" and "Proposal audition (A/B)",
+// decisions of 2026-12-21): a validated plan's ticked steps can be heard
+// without approving or splitting it. previewDocument is const: the plan keeps
+// its hash and state, the store its generation and list, and no sub-plan is
+// stored.
+TEST_CASE("previewDocument is the head with the ticked steps applied and changes no plan", "[plan][preview]") {
+    History history = base();
+    PlanStore store;
+    const std::string hash =
+        *store.submit(history, {setGain("t1", -600), setPan("t2", 300), renameTrack("t3", "Keys")}, {}, "r2")
+             .hashText;
+    // An unrelated entity moves after the base: the preview starts from the head.
+    history.commit({addTrack("t9")}, "user", "t");
+    const Plan before = *store.find(hash);
+    const std::uint64_t generation = store.generation();
+    const std::vector<const Plan*> listed = store.list();
+
+    const Document subset = store.previewDocument(history, hash, {0, 2});
+    History expected = history;
+    expected.commit({setGain("t1", -600), renameTrack("t3", "Keys")}, "user", "t");
+    CHECK(subset.documentHash() == expected.head().document.documentHash());
+    CHECK(subset.track("t9") != nullptr);
+    CHECK(subset.track("t2")->pan == 0);
+
+    const Document whole = store.previewDocument(history, hash, {2, 1, 0});
+    History all = history;
+    all.commit({setGain("t1", -600), setPan("t2", 300), renameTrack("t3", "Keys")}, "user", "t");
+    CHECK(whole.documentHash() == all.head().document.documentHash());
+
+    const Plan* after = store.find(hash);
+    REQUIRE(after != nullptr);
+    CHECK(after->hashText == before.hashText);
+    CHECK(after->state == PlanState::validated);
+    CHECK_FALSE(after->approvedBy.has_value());
+    CHECK_FALSE(after->rejectedBy.has_value());
+    CHECK(siann::jcs::canonicalize(after->toJson()) == siann::jcs::canonicalize(before.toJson()));
+    CHECK(store.generation() == generation);
+    CHECK(store.list() == listed);
+    CHECK(store.size() == 1);
+    CHECK(history.revisions().size() == 3);
+}
+
+TEST_CASE("previewing a step that needs an unticked one is audition_step_dependency with the original index",
+          "[plan][preview]") {
+    History history = base();
+    PlanStore store;
+    const std::string hash =
+        *store.submit(history, {setGain("t1", -600), addTrack("t5"), placeClip("c1", "t5")}, {}, "r2").hashText;
+    const std::uint64_t generation = store.generation();
+    try {
+        (void)store.previewDocument(history, hash, {0, 2});
+        FAIL("expected audition_step_dependency");
+    } catch (const siann::command::StepDependencyError& error) {
+        CHECK(error.code() == "audition_step_dependency");
+        CHECK(error.step() == 2);
+        CHECK(error.cause() == "not_found");
+    }
+    CHECK(store.find(hash)->state == PlanState::validated);
+    CHECK(store.generation() == generation);
+    CHECK(store.size() == 1);
+    // With the step it needs, the selection applies.
+    CHECK(store.previewDocument(history, hash, {1, 2}).track("t5") != nullptr);
+}
+
+// A plan that does not apply on the head as a whole (a media.remove of media a
+// clip placed since the base uses, which no read or write set records) is not a
+// dependency on a step left out: the preview answers the command's own error,
+// as apply's commit would.
+TEST_CASE("a preview of a plan that does not apply on the head answers the command's own error", "[plan][preview]") {
+    History history = base();
+    PlanStore store;
+    const std::string hash =
+        *store.submit(history, {setGain("t1", -600), cmd(R"({"op":"media.remove","mediaId":"m1"})")}, {}, "r2")
+             .hashText;
+    history.commit({placeClip("c9", "t2")}, "user", "t");
+    REQUIRE(store.validate(history, hash).empty());  // fresh: nothing it read or writes moved
+
+    SECTION("every step, by index") {
+        CHECK(errorCode([&] { (void)store.previewDocument(history, hash, {0, 1}); }) == "media_in_use");
+    }
+    SECTION("a step left out, and the whole plan fails too") {
+        try {
+            (void)store.previewDocument(history, hash, {1});
+            FAIL("expected media_in_use");
+        } catch (const siann::command::StepDependencyError&) {
+            FAIL("not a dependency on the step left out");
+        } catch (const siann::command::CommandError& error) {
+            CHECK(error.code() == "media_in_use");
+            CHECK(error.step() == 1);  // the plan's own index
+        }
+    }
+    // What does not need the failing step still previews.
+    CHECK(store.previewDocument(history, hash, {0}).track("t1")->gain.milliDb == -600);
+}
+
+TEST_CASE("previewDocument refuses a stale plan, a plan not validated and bad step indexes", "[plan][preview]") {
+    History history = base();
+    PlanStore store;
+    const std::string stale = *store.submit(history, {setGain("t1", -600), setPan("t2", 300)}, {}, "r2").hashText;
+    history.commit({setGain("t1", -300)}, "user", "t");
+    const auto error = staleError([&] { (void)store.previewDocument(history, stale, {1}); });
+    REQUIRE(error.has_value());
+    CHECK(error->plan() == stale);
+    CHECK(error->changedEntityKeys() == std::vector<std::string>{"track:t1"});
+
+    const std::string head = history.head().envelope.id;
+    const std::string approved = *store.submit(history, {setGain("t2", -600)}, {}, head).hashText;
+    store.approve(history, approved, "user", "t");
+    const std::string rejected = *store.submit(history, {setGain("t3", -600)}, {}, head).hashText;
+    store.reject(rejected, "user", "t", "");
+    const std::string applied = appliedPlan(history, store, {setPan("t3", 100)});
+    for (const std::string& hash : {approved, rejected, applied}) {
+        CHECK(errorCode([&] { (void)store.previewDocument(history, hash, {0}); }) == "invalid_state");
+    }
+    CHECK(errorCode([&] { (void)store.previewDocument(history, "sha256:" + std::string(64, 'b'), {0}); }) ==
+          "not_found");
+
+    const std::string fresh =
+        *store.submit(history, {setGain("t2", -100), setPan("t2", 100)}, {}, history.head().envelope.id).hashText;
+    using Indexes = std::vector<std::size_t>;
+    for (const Indexes& indexes : {Indexes{}, Indexes{2}, Indexes{0, 0}}) {
+        INFO("indexes " << indexes.size());
+        CHECK(errorCode([&] { (void)store.previewDocument(history, fresh, indexes); }) == "invalid_params");
+    }
 }
