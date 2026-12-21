@@ -2,8 +2,10 @@
 
 #include <juce_audio_devices/juce_audio_devices.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <string>
 #include <utility>
 
 #include "juce_device_types.hpp"
@@ -79,14 +81,39 @@ struct JuceAudioDevice::Impl final : juce::AudioIODeviceCallback {
     std::optional<AudioDeviceDetails> details;  // control side; set by open(), cleared by close()
     AudioCallback callback;
     std::function<void(bool)> onStopped;
+    std::function<void()> onReconfigured;
     std::vector<float*> inputPointers;
     std::vector<float*> outputPointers;
     std::atomic<bool> errorReported{false};
+    // Protocol v0 item 44: true while start(), stop() or close() drive the device, so
+    // the start and stop it hears are ours; a driver's own restart closes the gate,
+    // which only the next start() opens. Atomics only: the callback reads the gate.
+    std::atomic<bool> controlling{false};
+    std::atomic<bool> gated{false};
+    std::atomic<bool> reconfigureReported{false};
+
+    // The device driven by this side, the gate left alone.
+    template <typename F>
+    void control(F&& step) {
+        controlling.store(true, std::memory_order_release);
+        step();
+        controlling.store(false, std::memory_order_release);
+    }
 
     void audioDeviceIOCallbackWithContext(const float* const* inputData, int numInputs, float* const* outputData,
                                           int numOutputs, int numSamples,
                                           const juce::AudioIODeviceCallbackContext&) override {
         const rt::ScopedRealtimeThread realtime;
+        if (gated.load(std::memory_order_acquire)) {
+            // Restarted by the driver at settings the graph does not know: silence
+            // until the owner reopens it.
+            for (int c = 0; c < numOutputs; ++c) {
+                if (outputData[c] != nullptr) {
+                    std::fill_n(outputData[c], numSamples, 0.0f);
+                }
+            }
+            return;
+        }
         const int inputs = std::min(numInputs, static_cast<int>(inputPointers.size()));
         for (int c = 0; c < inputs; ++c) {
             inputPointers[static_cast<std::size_t>(c)] = const_cast<float*>(inputData[c]);
@@ -104,8 +131,20 @@ struct JuceAudioDevice::Impl final : juce::AudioIODeviceCallback {
         }
     }
 
-    void audioDeviceAboutToStart(juce::AudioIODevice*) override {}
-    void audioDeviceStopped() override {}
+    void audioDeviceAboutToStart(juce::AudioIODevice*) override {
+        if (controlling.load(std::memory_order_acquire)) {
+            return;  // our own start
+        }
+        gated.store(true, std::memory_order_release);
+        if (!reconfigureReported.exchange(true, std::memory_order_acq_rel) && onReconfigured) {
+            onReconfigured();
+        }
+    }
+    void audioDeviceStopped() override {
+        if (!controlling.load(std::memory_order_acquire)) {
+            gated.store(true, std::memory_order_release);  // the driver stops on its own: a restart is coming
+        }
+    }
 
     void audioDeviceError(const juce::String&) override {
         // Any thread. Report once; the control side stops the device.
@@ -127,7 +166,8 @@ std::vector<DeviceDescription> JuceAudioDevice::listOutputDevices() {
         const auto names = type->getDeviceNames(false);
         const int defaultIndex = type->getDefaultDeviceIndex(false);
         for (int i = 0; i < names.size(); ++i) {
-            out.push_back({type->getTypeName().toStdString(), names[i].toStdString(), i == defaultIndex});
+            out.push_back({type->getTypeName().toStdString(), names[i].toStdString(), i == defaultIndex,
+                           type->hasSeparateInputsAndOutputs()});
         }
     }
     return out;
@@ -139,7 +179,8 @@ std::vector<DeviceDescription> JuceAudioDevice::listInputDevices() {
         const auto names = type->getDeviceNames(true);
         const int defaultIndex = type->getDefaultDeviceIndex(true);
         for (int i = 0; i < names.size(); ++i) {
-            out.push_back({type->getTypeName().toStdString(), names[i].toStdString(), i == defaultIndex});
+            out.push_back({type->getTypeName().toStdString(), names[i].toStdString(), i == defaultIndex,
+                           type->hasSeparateInputsAndOutputs()});
         }
     }
     return out;
@@ -150,14 +191,24 @@ bool JuceAudioDevice::convertsSampleRateItself(const std::string& deviceType) {
 }
 
 void JuceAudioDevice::openWithRateFallback(const std::string& deviceType, std::int64_t sessionRate,
-                                           const std::function<std::string(double rate)>& tryOpen) {
+                                           const std::function<std::string(double rate)>& tryOpen,
+                                           std::int64_t deviceRate) {
     // A backend that converts any rate itself is opened at its own rate (0 asks
     // JUCE for the device default, the OS mix rate), so a session at another
     // rate plays through the engine's SRC and is never silently converted.
-    if (convertsSampleRateItself(deviceType) || sessionRate <= 0) {
+    if (convertsSampleRateItself(deviceType) || (sessionRate <= 0 && deviceRate <= 0)) {
         const std::string error = tryOpen(0.0);
         if (!error.empty()) {
             throw DeviceError("device_open_failed", error);
+        }
+        return;
+    }
+    if (deviceRate > 0) {
+        // A rate the client chose for the device: asked once, and its refusal is the
+        // answer (Protocol v0 item 44), never the device's own rate instead.
+        const std::string error = tryOpen(static_cast<double>(deviceRate));
+        if (!error.empty()) {
+            throw DeviceError("device_open_failed", "at " + std::to_string(deviceRate) + " Hz: " + error);
         }
         return;
     }
@@ -228,10 +279,14 @@ AudioDeviceStatus JuceAudioDevice::open(const AudioDeviceConfig& config) {
     }
     outputs.setRange(0, config.outputChannels, true);
     try {
-        openWithRateFallback(type->getTypeName().toStdString(), config.sampleRate, [&](double rate) {
-            impl_->device->close();  // a no-op unless a refused attempt left it half open
-            return impl_->device->open(inputs, outputs, rate, config.bufferFrames).toStdString();
-        });
+        openWithRateFallback(
+            type->getTypeName().toStdString(), config.sampleRate,
+            [&](double rate) {
+                impl_->device->close();  // a no-op unless a refused attempt left it half open
+                // 0 frames: the driver's own (preferred) size.
+                return impl_->device->open(inputs, outputs, rate, config.bufferFrames).toStdString();
+            },
+            config.deviceSampleRate);
     } catch (const DeviceError&) {
         impl_->device.reset();
         throw;
@@ -257,23 +312,39 @@ void JuceAudioDevice::start(AudioCallback callback) {
     }
     impl_->callback = std::move(callback);
     impl_->errorReported.store(false);
-    impl_->device->start(impl_.get());
+    impl_->gated.store(false, std::memory_order_release);
+    impl_->reconfigureReported.store(false, std::memory_order_release);
+    impl_->control([this] { impl_->device->start(impl_.get()); });
 }
 
 void JuceAudioDevice::stop() {
     if (impl_->device) {
-        impl_->device->stop();  // flushes pending callbacks before returning
+        impl_->control([this] { impl_->device->stop(); });  // flushes pending callbacks before returning
     }
 }
 
 void JuceAudioDevice::close() {
     impl_->details.reset();
     if (impl_->device) {
-        impl_->device->stop();
-        impl_->device->close();
+        impl_->control([this] {
+            impl_->device->stop();
+            impl_->device->close();
+        });
         impl_->device.reset();
     }
     impl_->types.clear();
+}
+
+bool JuceAudioDevice::showControlPanel() {
+    if (!impl_->device || !impl_->device->hasControlPanel()) {
+        throw DeviceError("not_supported", "the open audio device has no control panel");
+    }
+    // Modal where the driver makes it so; the driver's thread runs the callback on.
+    return impl_->device->showControlPanel();
+}
+
+void JuceAudioDevice::setOnReconfigured(std::function<void()> handler) {
+    impl_->onReconfigured = std::move(handler);
 }
 
 void JuceAudioDevice::setOnStopped(std::function<void(bool lost)> handler) {
