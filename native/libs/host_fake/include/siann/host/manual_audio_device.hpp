@@ -29,6 +29,8 @@ public:
         // the ones it opened, as a backend without that many inputs does (an
         // output-only device opens 0).
         int maxInputChannels = -1;
+        // m5c-engine-io: the same for the outputs.
+        int maxOutputChannels = -1;
         // m5c-engine-device-config (Protocol v0 item 44), as FakeAudioDevice: the
         // latencies are one opened buffer each way, details() reports `details` while
         // open, and with enforceDetails open() refuses a deviceSampleRate or a buffer

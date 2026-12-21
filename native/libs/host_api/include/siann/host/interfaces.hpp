@@ -46,6 +46,8 @@ struct AudioDeviceConfig {
     // AudioDeviceStatus::inputChannels), from `inputDeviceId` when it is set and
     // the backend pairs it with `deviceId`, else from `deviceId` itself.
     int inputChannels = 0;
+    // Output channels to open, at most: a device opens the ones it has of them and
+    // reports what it opened (AudioDeviceStatus::outputChannels; m5c-engine-io).
     int outputChannels = 2;
     std::string inputDeviceId{};
     // The rate to ask of the device itself (m5c-engine-device-config, Protocol v0 item

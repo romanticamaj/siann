@@ -488,6 +488,8 @@ EngineHostOptions hostOptions(const Options& options, std::ostream& err) {
     // size its details do not list is refused (Protocol v0 item 44).
     fake.latencyFollowsBuffer = true;
     fake.enforceDetails = true;
+    // Its two outputs (item 22), whatever the host asks (m5c-engine-io: up to 32).
+    fake.maxOutputChannels = 2;
     fake.driverBufferFrames = chosen.bufferFrames;
     // One budget for every fake handle: a selection makes a new one, and the device
     // stays held for N opens in all, whichever handle tries.
