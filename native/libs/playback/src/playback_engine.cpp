@@ -850,7 +850,7 @@ void PlaybackEngine::updateGesture(const std::string& target, std::uint32_t para
     // A held track mute silences the track's sends as the committed mute will.
     if (paramId == graph::TrackFaderNode::kMute && !isMasterTarget(target) && !isBusTarget(target) &&
         !isSendTarget(target) && !std::isnan(value)) {
-        if (const model::Track* track = gestureDocument().track(target)) {
+        if (const model::Track* track = gestureValueDocument().track(target)) {
             for (const std::string& sendId : track->sends) {
                 dispatcher_.setParameter(realtime::ParamKey{sendSlotKey(sendId), graph::SendNode::kSourceMute},
                                          value != 0.0 ? 1.0 : 0.0, rampFrames);
@@ -865,11 +865,15 @@ const model::Document& PlaybackEngine::gestureDocument() const {
                                                              : history.head().document;
 }
 
+const model::Document& PlaybackEngine::gestureValueDocument() const {
+    return gestureHearsPreview_ && latest_ ? *latest_ : gestureDocument();
+}
+
 void PlaybackEngine::setGestureValue(const std::string& target, std::uint32_t paramId, double value) {
     setStaticValue(gestureKey(target, paramId), value);
     if (paramId == graph::TrackFaderNode::kMute && !isMasterTarget(target) && !isBusTarget(target) &&
         !isSendTarget(target)) {
-        if (const model::Track* track = gestureDocument().track(target)) {
+        if (const model::Track* track = gestureValueDocument().track(target)) {
             for (const std::string& sendId : track->sends) {
                 dispatcher_.setParameter(realtime::ParamKey{sendSlotKey(sendId), graph::SendNode::kSourceMute},
                                          value != 0.0 ? 1.0 : 0.0, 0);
@@ -912,7 +916,7 @@ void PlaybackEngine::cancelGesture(const std::string& target, std::uint32_t para
             }
         }
     }
-    const model::Document& document = gestureDocument();
+    const model::Document& document = gestureValueDocument();
     if (isMasterTarget(target)) {
         setGestureValue(target, paramId, masterValue(document));
     } else if (isBusTarget(target)) {
@@ -999,7 +1003,7 @@ const command::Revision* PlaybackEngine::endGesture(const std::string& target, s
         return &revision;
     } catch (...) {
         // Nothing was committed: the sound returns to the document's value.
-        const model::Document& document = gestureDocument();
+        const model::Document& document = gestureValueDocument();
         if (isMasterTarget(target)) {
             setGestureValue(target, paramId, masterValue(document));
         } else if (isBusTarget(target)) {

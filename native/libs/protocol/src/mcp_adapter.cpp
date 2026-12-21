@@ -56,6 +56,12 @@ const std::vector<McpTool> kTools = {
      "Applies an approved plan onto a new proposal branch instead of main.", kPlanOnly},
     {"audition", "audition.hear", McpScope::propose, "Hears main or an open proposal branch.",
      R"({"type":"object","properties":{"side":{"type":"string","description":"main or a branch p<n>"}},"required":["side"],"additionalProperties":false})"},
+    // m5c-engine-audition-ticked: hearing a plan before approval is the
+    // reviewer's act, as approval is, so trusted; audition {side: main} ends it.
+    {"audition_plan", "audition.preview", McpScope::trusted,
+     "Hears the ticked steps of a plan that waits for review (every step without steps) on main's head, without "
+     "approving or splitting it; audition with side main ends it.",
+     R"({"type":"object","properties":{"plan":{"type":"string","description":"the plan hash, sha256:<hex>"},"steps":{"type":"array","items":{"type":"integer","minimum":0},"minItems":1,"uniqueItems":true,"description":"0-based step indexes; omitted, every step"}},"required":["plan"],"additionalProperties":false})"},
     {"merge_proposal", "proposal.merge", McpScope::trusted, "Merges a proposal branch into main.", kBranchOnly},
     {"discard_proposal", "proposal.discard", McpScope::propose, "Discards a proposal branch; under the propose scope only one this agent proposed or of its own plan.", kBranchOnly},
     {"execute", "command.execute", McpScope::trusted, "Executes commands on main as one revision.",

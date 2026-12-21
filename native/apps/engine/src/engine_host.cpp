@@ -2405,10 +2405,10 @@ const model::Document& heardDocument(playback::PlaybackEngine& engine, session::
     return branch && history.isOpen(*branch) ? history.branchHead(*branch).document : history.head().document;
 }
 
-// The track as the side a gesture commits on holds it.
-const model::Track* heardTrack(playback::PlaybackEngine& engine, session::Session& session,
-                                      const std::string& trackId) {
-    return heardDocument(engine, session).track(trackId);
+// The values a gesture starts from: the heard proposal, a heard plan preview
+// (m5c-engine-audition-ticked), or main.
+const model::Document& startDocument(playback::PlaybackEngine& engine) {
+    return engine.gestureValueDocument();
 }
 
 // The master gain of a document: 0 while the master entity is absent.
@@ -2421,7 +2421,10 @@ double masterGainValue(const model::Document& document) {
 
 double EngineHost::begin(const protocol::GestureTarget& target) {
     if (target.kind == protocol::GestureTarget::Kind::bus || target.kind == protocol::GestureTarget::Kind::send) {
-        const std::optional<double> start = mixValue(heardDocument(*engine_, *session_), target);
+        // The target must exist where the gesture commits; its value is the heard one.
+        const std::optional<double> start = mixValue(heardDocument(*engine_, *session_), target)
+                                                ? mixValue(startDocument(*engine_), target)
+                                                : std::nullopt;
         if (!start) {
             throw protocol::GesturePortError("not_found", "no " + target.ref());
         }
@@ -2431,12 +2434,15 @@ double EngineHost::begin(const protocol::GestureTarget& target) {
     }
     if (target.isMaster()) {
         // Always a target (m5b-engine-master): never not_found.
-        const double start = masterGainValue(heardDocument(*engine_, *session_));
+        const double start = masterGainValue(startDocument(*engine_));
         engine_->beginGesture(playback::masterSlotKey(), graph::TrackFaderNode::kGainMilliDb);
         gestureStarts_[gestureKey(target)] = start;
         return start;
     }
-    const model::Track* track = heardTrack(*engine_, *session_, target.id);
+    // The track must exist where the gesture commits; its value is the heard one.
+    const model::Track* track = heardDocument(*engine_, *session_).track(target.id) != nullptr
+                                    ? startDocument(*engine_).track(target.id)
+                                    : nullptr;
     if (track == nullptr) {
         throw protocol::GesturePortError("not_found", "no track with id " + target.id);
     }

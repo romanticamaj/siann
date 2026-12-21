@@ -35,7 +35,7 @@ namespace {
 const std::vector<std::string> kTools = {
     "list_commands",  "describe_capabilities", "inspect_session", "submit_plan",   "plan_status",
     "approve_plan",   "reject_plan",           "apply_plan",      "rollback_plan", "propose_plan",
-    "audition",       "merge_proposal",        "discard_proposal", "execute",      "job_status",
+    "audition",       "audition_plan",         "merge_proposal",  "discard_proposal", "execute",  "job_status",
     "render",         "open_session",          "save_session",    "play",          "stop",
     "locate",         "set_cycle",             "set_click",       "set_punch",     "set_preroll",
     "set_count_in",   "engine_status",         "list_devices",
@@ -441,6 +441,9 @@ TEST_CASE("a trusted tool under the default propose scope is scope_denied and ru
 
     for (const auto& [name, arguments] :
          std::vector<std::pair<std::string, Value>>{{"approve_plan", Value(Object{{"plan", Value(hash)}})},
+                                                    // m5c-engine-audition-ticked: hearing a plan before
+                                                    // approval is the reviewer's act, as approval is.
+                                                    {"audition_plan", Value(Object{{"plan", Value(hash)}})},
                                                     {"apply_plan", Value(Object{{"plan", Value(hash)}})},
                                                     {"rollback_plan", Value(Object{{"plan", Value(hash)}})},
                                                     {"merge_proposal", Value(Object{{"branch", Value("p1")}})},
