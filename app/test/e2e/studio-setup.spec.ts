@@ -18,6 +18,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { en } from '../../src/renderer/i18n/en';
+import { contrastOf } from './support/contrast';
 import { routeDevices } from './support/device-route';
 import { audioChoicePath, type AudioChoice } from './support/launch';
 import { launchApp, seedBundle } from './support/seed';
@@ -312,6 +313,9 @@ test('a device lost while it ran: a toast, the warning banner with Retry now and
   await phase('running');
   route.lost = true;
   await phase('lost');
+  // The segment's sentence is small text that carries meaning: at least 4.5:1 (UI redesign 11.2).
+  await expect(page.getByTestId('device')).toHaveAttribute('data-state', 'lost');
+  expect(await contrastOf(page.getByTestId('device'))).toBeGreaterThanOrEqual(4.5);
   const banner = page.getByTestId('setup-banner');
   await expect(banner).toHaveAttribute('data-kind', 'lost');
   await expect(banner).toHaveClass(/\bbanner warn\b/);
@@ -332,4 +336,40 @@ test('a device lost while it ran: a toast, the warning banner with Retry now and
   await phase('running');
   await expect(page.getByTestId('setup-banner')).toHaveCount(0);
   await expect(page.getByTestId('toast-message').last()).toContainText(en['setup.toast.back'].replace('{device}', 'Speakers (Realtek)'));
+});
+
+test('the start view\'s Use it opens Studio Setup, where the ASIO driver opening, its refusal and the return are seen', async () => {
+  // A first start (no bundle, no kept choice) on a Windows computer with an ASIO driver.
+  app = await launchApp({ sessionDir: null, userData, languages: ['en-US'], audio: null });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const asio = 'ASIO/Focusrite USB ASIO';
+  const speakers = { id: 'Windows Audio/Speakers (Realtek)', inputId: 'Windows Audio/Microphone (Realtek)' };
+  const route = await routeDevices(page, speakers);
+  await expect(page.getByTestId('start-asio')).toBeVisible();
+  // The ASIO line is small text that carries meaning: at least 4.5:1 (UI redesign 11.2).
+  expect(await contrastOf(page.getByTestId('start-asio'))).toBeGreaterThanOrEqual(4.5);
+  // The driver is busy: Use it opens the window, which shows it opening, then the refusal and the return.
+  route.refused.add(asio);
+  const release = route.hold();
+  await page.getByTestId('start-asio-use').click();
+  await expect(page.getByTestId('studio-setup')).toBeVisible();
+  await phase('opening');
+  release();
+  const banner = page.getByTestId('setup-banner');
+  await expect(banner).toContainText(en['setup.refused.title'].replace('{device}', 'Focusrite USB ASIO'));
+  await expect(banner).toContainText(en['setup.refused.returned'].replace('{device}', 'Speakers (Realtek)'));
+  await phase('running');
+  expect(route.selects).toEqual([{ id: asio, inputId: asio }, speakers]);
+  await page.getByTestId('setup-close').click();
+  await expect(page.getByTestId('studio-setup')).toBeHidden();
+  // Nothing was kept: the line is still there.
+  await expect(page.getByTestId('start-asio')).toBeVisible();
+  // Free again: Use it opens the window and the driver runs there.
+  route.refused.clear();
+  await page.getByTestId('start-asio-use').click();
+  await expect(page.getByTestId('studio-setup')).toBeVisible();
+  await phase('running');
+  await expect(page.getByTestId('setup-kind-asio')).toHaveAttribute('aria-checked', 'true');
+  expect(route.selects.at(-1)).toEqual({ id: asio, inputId: asio });
 });

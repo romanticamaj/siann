@@ -19,7 +19,7 @@ import { capabilitySelector, type Capabilities } from '../../src/renderer/model/
 import type { DeviceSelection } from '../../src/renderer/model/device-groups';
 import { parseEngineStatus } from '../../src/renderer/model/engine-status';
 import { ProtocolError } from '../../src/renderer/model/session-client';
-import { StudioSetupController, noticeLine, setupBanner, setupFields, setupPhase, studioSetupAvailable } from '../../src/renderer/model/studio-setup';
+import { StudioSetupController, chooseInSetup, noticeLine, setupBanner, setupFields, setupPhase, studioSetupAvailable } from '../../src/renderer/model/studio-setup';
 import { DeviceListStore } from '../../src/renderer/model/device-list';
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
 import { StudioSetup } from '../../src/renderer/shell/StudioSetup';
@@ -209,6 +209,25 @@ test('a refusal goes back to the device that ran, names both, keeps nothing, and
   assert.equal(await r.controller.retry(), true);
   assert.deepEqual(r.selects.at(-1), { id: ASIO, inputId: ASIO });
   assert.equal(r.controller.getSnapshot().banner, null, 'a success clears the banner');
+});
+
+test('the start view\'s Use it opens Studio Setup before it chooses, so the opening, a refusal and the return are seen there', async () => {
+  const r = rig({ refuse: (p) => (p.id === ASIO ? refused() : null) });
+  await r.controller.load();
+  let open = false;
+  const seen: boolean[] = [];
+  r.controller.subscribe(() => {
+    if (r.controller.getSnapshot().opening) seen.push(open);
+  });
+  const use = chooseInSetup(() => (open = true), r.controller);
+  assert.equal(await use({ output: ASIO, input: ASIO }), false);
+  assert.equal(open, true, 'Studio Setup is open');
+  assert.ok(seen.length > 0 && seen.every(Boolean), 'the window was open while the device opened');
+  // The refusal and the device it returned to are in the open window.
+  const banner = r.controller.getSnapshot().banner;
+  assert.equal(banner?.kind === 'refused' && banner.device, 'Focusrite USB ASIO');
+  assert.equal(banner?.kind === 'refused' && banner.returned, 'Speakers (Realtek)');
+  assert.deepEqual(r.selects, [{ id: ASIO, inputId: ASIO }, { id: SPEAKERS, inputId: MIC }]);
 });
 
 test('a refused input is named, and another code has its catalog text', async () => {

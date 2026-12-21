@@ -1917,8 +1917,12 @@ test('Status bar and first start tour (m5c-ui-status-first-run)', async () => {
     const route = await routeDevices(page, speakers);
     await expect(page.getByTestId('start-asio')).toBeVisible();
     await shoot(page, 'Start view: the audio row with an ASIO driver', 'The output and the input in use by name, Studio Setup, and the ASIO driver that was found with Use it; nothing is switched by itself.', { number: next(), ...feature });
-    // Use it: Studio Setup's choice opens the ASIO driver, and the line goes.
+    // Use it: Studio Setup opens, its choice opens the ASIO driver there, and the line goes.
     await page.getByTestId('start-asio-use').click();
+    await expect(page.getByTestId('studio-setup')).toBeVisible();
+    await phase('running');
+    await expect(page.getByTestId('setup-kind-asio')).toHaveAttribute('aria-checked', 'true');
+    await close();
     await segment('running');
     await expect(page.getByTestId('device')).toContainText('ASIO');
     await expect(page.getByTestId('start-asio')).toHaveCount(0);

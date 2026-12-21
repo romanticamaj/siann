@@ -13,6 +13,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { en } from '../../src/renderer/i18n/en';
+import { contrastOf } from './support/contrast';
 import type { AudioChoice } from './support/launch';
 import { launchApp, seedBundle } from './support/seed';
 
@@ -90,6 +91,8 @@ test('cannot open: the error state names the device in words, and the code is no
   await expect(segment().locator('.dot.err')).toHaveCount(1);
   await expect(segment()).toHaveText(`${en['status.failed.title'].replace('{device}', 'fake')} · ${en['status.failed.rest']}`);
   await expect(page.getByTestId('status-bar')).not.toContainText('device_open_failed');
+  // Small text that carries meaning: at least 4.5:1 (UI redesign 11.2).
+  expect(await contrastOf(segment())).toBeGreaterThanOrEqual(4.5);
   // No device runs: no xruns.
   await expect(page.getByTestId('xruns')).toHaveCount(0);
   await segment().click();
@@ -103,6 +106,7 @@ test('no device: an empty device list is the none state, and Studio Setup shows 
   await expect(segment()).toHaveAttribute('data-state', 'none');
   await expect(segment()).toHaveText(`${en['status.none.title']} · ${en['status.none.rest']}`);
   await expect(page.getByTestId('status-bar')).not.toContainText('no_device');
+  expect(await contrastOf(segment())).toBeGreaterThanOrEqual(4.5);
   await segment().click();
   await expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', 'none');
   await expect(page.getByTestId('setup-empty')).toBeVisible();
