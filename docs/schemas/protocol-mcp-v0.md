@@ -173,7 +173,9 @@ agent lists the devices again when it needs them. Each entry carries
 `separateInputOutput` too (m5c-engine-device-config, Protocol v0 item 44), and
 `select_device` passes `sampleRate` (the device's own rate, never the session's) and
 `bufferFrames` through to `engine.select_device`: a value the device refuses is the
-method's error, and the device that ran before runs again. No tool opens a driver's
+method's error, and the device that ran before runs again. On JUCE's "Windows Audio"
+type (WASAPI shared) an explicit `sampleRate` is not asked: the device opens at the
+OS mix rate. No tool opens a driver's
 control panel (`engine.open_control_panel`, below).
 
 `next_request` and `answer_request` (m5b-engine-agent-requests, spec Protocol v0
