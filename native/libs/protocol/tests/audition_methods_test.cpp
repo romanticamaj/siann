@@ -533,3 +533,24 @@ TEST_CASE("audition_plan is scope_denied under propose and runs under trusted", 
         CHECK(heardChanges(rig.harness, watcher, mark) == std::vector<std::string>{"main"});
     }
 }
+
+// A commit the engine host makes outside a request (a recording, an import)
+// can make the previewed plan stale: the preview ends and the next pump says so.
+TEST_CASE("a plan preview ended by a commit outside a request publishes audition.changed main",
+          "[protocol][audition][preview]") {
+    Rig rig;
+    const ConnectionId c = rig.harness.authed();
+    const ConnectionId watcher = rig.harness.authed(true);
+    const std::string hash = submitThree(rig.harness, c);
+    rig.harness.ok(c, "audition.preview", previewOf(hash, indexes({0, 2})));
+    std::size_t mark = rig.harness.events(watcher).size();
+
+    rig.media.session.commit({live_rig::cmd(R"({"op":"track.set_gain","trackId":"trk_a","gainMilliDb":-1000})")},
+                             "host", "t");
+    rig.port.mainCommitted();
+    REQUIRE_FALSE(rig.auditioner.previewed().has_value());
+    rig.harness.server.pump();
+    CHECK(heardChanges(rig.harness, watcher, mark) == std::vector<std::string>{"main"});
+    rig.harness.server.pump();
+    CHECK(heardChanges(rig.harness, watcher, mark).empty());
+}
