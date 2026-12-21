@@ -3402,6 +3402,10 @@ Plan
   locked while plans wait.
 - Partial approval produces a new sub-plan (new hash) containing the approved steps,
   re-validated against the current revision; the original plan is marked rejected.
+- A `validated` plan can be heard, whole or with some of its steps, without being
+  approved or split (`audition.preview`, m5c-engine-audition-ticked; "Proposal
+  audition (A/B)"). Previewing is not a state: the plan keeps its hash and state,
+  and no sub-plan is stored (`PlanStore::previewDocument` is const).
 
 Decisions of 2026-11-04 (m3-plans):
 
@@ -3949,7 +3953,8 @@ Audition through the protocol needs the playback engine, which siann-protocol do
 not link (protocol links session, realtime and engine; playback sits above the
 engine). The server reaches it through an `AuditionPort` interface in
 `ServerOptions` (`audition(branch)`, hear main, `heard()`, `merge`, `discard`,
-plus the commit notifications the auditioner follows), implemented by the engine
+`preview(plan, steps)` and `previewed()` (m5c-engine-audition-ticked), plus the
+commit and plan-store notifications the auditioner follows), implemented by the engine
 host over `playback::Auditioner`. `proposal.merge` and `proposal.discard` go
 through the port when one is present, so the sound follows (the m3-audition
 decision: merges and discards go through the auditioner), and to the session
@@ -4016,7 +4021,9 @@ default) and `trusted` (the "approve" scope above; read-only and operate stay wi
 LAN mode). A tool that changes main's document or the served session needs
 `trusted`: `approve_plan`, `apply_plan`, `execute` (`command.execute`), `undo` and
 `redo` (`session.undo`, `session.redo`, m5b-protocol-parity), `merge_proposal`,
-`rollback_plan`, `open_session`. Everything else is `propose`: `list_commands`,
+`rollback_plan`, `open_session`; `audition_plan` (`audition.preview`, item 44)
+is `trusted` too, because hearing a plan before approval is the reviewer's act,
+as approval is. Everything else is `propose`: `list_commands`,
 `describe_capabilities`, `inspect_session`, `submit_plan`, `plan_status`,
 `list_plans`, `preview_plan` (both read only, m5b-protocol-parity),
 `reject_plan`, `propose_plan` (a branch; main is unchanged), `audition`,
@@ -4734,6 +4741,8 @@ Protocol v0, plans in the UI (decided with m5-plan-review; the wire details are 
       `proposal.discard` of the heard branch, an MCP `audition` call, and
       `session.open` (which hears main of the new session). Hearing the side
       already heard publishes nothing. Without an audition port it never fires.
+      While a plan preview is heard (item 44) the payload is `{heard: "preview",
+      plan, steps}`; a preview of other steps, or of another plan, is a change.
     - Both methods run on the command thread, honour `expectedRevision`, are
       listed in `engine.capabilities` `methods`, and are the MCP tools
       `list_plans` and `preview_plan` in the propose scope (m5b-protocol-parity:
@@ -5238,6 +5247,24 @@ Protocol v0, MIDI recording (m6b-midi-record, under the same delegation):
     launch option `--test-midi-script <file>` plays a JSON list of `{nanos, bytes}` on
     the fake MIDI input from its open.
 
+Protocol v0, plan preview (m5c-engine-audition-ticked; the design is in "Proposal
+audition (A/B)", decisions of 2026-12-21):
+
+44. `audition.preview {plan, steps?}` -> `{heard: "preview", plan, steps}` hears the
+    ticked steps of a `validated` plan (`steps`: 0-based step indexes, absent for
+    every step; the answer lists them sorted). Errors: `audition_unavailable` (no
+    audition port), `not_found`, `invalid_state`, `plan_stale` (with its data, as
+    for approval), `invalid_params`, `audition_budget_exceeded` and the new stable
+    code `audition_step_dependency` with `step` and `data: {step, error}`.
+    `session.inspect.heard` is `"preview"` while a preview is heard, and the event
+    `audition.changed` is `{heard: "preview", plan, steps}` then (`{heard}` alone
+    for main or a branch). A preview that ends outside a request (its connection
+    or MCP session ended) publishes `audition.changed {heard: "main"}` at once.
+    `engine.capabilities` adds `features.auditionPreview` (true with an audition
+    port) and lists the method. The MCP tool is `audition_plan`, `trusted`
+    (Scopes v0). The method changes no plan and no revision: no `plan.changed`, no
+    `session.changed`.
+
 ## Plugin editor windows
 
 1. Every plugin gets a generic parameter UI in the web frontend; agents use the same
@@ -5286,6 +5313,49 @@ Decisions of 2026-11-05 (m3-audition):
   budget, and changes nothing (the live graph, the compile count and the streams
   stay as they were). An unknown or closed proposal is `audition_not_found`.
   Per-plugin instantiation cost replaces the node count with M4.
+
+Decisions of 2026-12-21 (m5c-engine-audition-ticked): hearing a plan's ticked
+steps before approval (UI redesign spec, 11.3).
+
+- A third side can be heard: a transient preview of a plan that waits for review
+  (`validated`), whole or with some of its steps. It is not a proposal branch.
+  Proposing (`plan.propose`) needs an approved plan and journals a branch
+  revision that outlives a discard and a restart; a preview must leave nothing
+  behind, so it has no branch and no revision.
+- The preview document is `prepareTransaction` of the ticked steps, in the plan's
+  order, on main's head, after the plan's staleness check (`plan_stale`). The
+  head, not the plan's base revision, because `plan.apply` commits on the head:
+  what is heard is what applying those steps would give, also when an entity
+  outside the plan moved since the base. The steps are 0-based indexes; absent
+  means every step (unlike partial approval, the full set is allowed).
+- Nothing touches the history, the journal or the plan store: no branch, no
+  revision id consumed, no change of the plan's state or of the store's
+  generation, no `plan.changed`. The plan keeps its hash and stays `validated`.
+  Preview is not a plan state.
+- A ticked step that does not apply without an unticked one (a `clip.place` on a
+  track an unticked `track.add` creates) is refused with
+  `audition_step_dependency`: `step` and `data.step` are the original index of
+  the first ticked step that fails, `data.error` that step's command code. The
+  other refusals: `not_found` (unknown plan), `invalid_state` (the plan is not
+  `validated`), `invalid_params` (steps empty, repeated, out of range or not
+  integers) and `audition_budget_exceeded`, as for a branch. A refusal changes
+  nothing, the side heard included.
+- The preview is heard like a branch (the switch is the same structural
+  transition, under the same budget). It ends, and main is heard, on
+  `audition.hear {side: "main"}`; it is replaced by hearing a branch or by
+  another preview; it ends when the plan leaves `validated` (approve, reject,
+  partial approval), when the connection that started it closes (the UI
+  socket, or the MCP session by DELETE or idling), on `session.open` and
+  `session.create`, and with the process.
+- A main commit while previewing derives the preview again from the new head;
+  if the plan is then stale, or the ticked steps no longer apply, the preview
+  ends and main is heard. Gestures that end while a preview is heard commit onto
+  main (there is no branch to commit onto), and the preview follows that commit.
+- Who may start it: the person's client, by the rule that governs approval. The
+  UI token may; the MCP tool `audition_plan` is `trusted`, as `approve_plan`
+  is, and `scope_denied` under `propose`. `audition.hear` stays `propose`, so an
+  agent can end a preview but not start one. Nothing reaches the document
+  without approval: review before apply is unchanged.
 
 ## Session bundle
 
