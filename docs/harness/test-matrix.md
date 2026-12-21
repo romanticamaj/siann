@@ -874,7 +874,8 @@ and the monitoring figure), "a new buffer size while recording ends the take, ..
 3 `engine_host_test` and `transport_methods_test` "engine.devices ... separately",
 `juce_device_info_test` (both kinds of type); 4 `engine_host_test`
 "engine.open_control_panel is not_supported without a panel and no_device without a
-device" (a build that shows no panel answers not_supported first, whatever runs), ""a size changed in the control panel reopens the device at it and is
+device" (a build that shows no panel answers not_supported first, whatever runs), """engine.open_control_panel without a running device answers the deviceError
+code when one is set", "a size changed in the control panel reopens the device at it and is
 reported once", "after the control panel the device reopens at the driver's rate, an
 explicit one included", `fake_device_test` "driverRate opens at the driver's own
 rate, which the fake panel can change", "the audio callback runs on while the control panel holds the

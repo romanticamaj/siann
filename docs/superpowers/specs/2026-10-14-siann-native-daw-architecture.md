@@ -5298,8 +5298,8 @@ review's audio setup report):
     - `engine.open_control_panel {}` opens the running device's control panel. It is
       `not_supported` without a transport port and in a build that shows no panel
       (core-only, macOS, Linux), whatever device runs; then `not_supported` when the
-      running device has none (`hasControlPanel` false), and `no_device` without a
-      running device. Otherwise it answers `{opened: true}` at once, and the host shows
+      running device has none (`hasControlPanel` false), and `no_device`, or the
+      `deviceError` code when one is set, without a running device. Otherwise it answers `{opened: true}` at once, and the host shows
       the panel from its next tick on the main thread (the JUCE message thread, which
       the driver's COM object needs). A modal panel holds the command thread until it
       closes; the audio callback runs on the driver's thread and never waits for it.

@@ -1571,6 +1571,18 @@ TEST_CASE("engine.open_control_panel is not_supported without a panel and no_dev
     }
 }
 
+TEST_CASE("engine.open_control_panel without a running device answers the deviceError code when one is set",
+          "[engine][host][devices][device_config][panel]") {
+    Fixture fixture;
+    EngineHostOptions options;
+    options.controlPanels = true;
+    options.deviceError = protocol::DeviceProblem{"no_audio_backend", "this build has no audio backend"};
+    EngineHost host(fixture.session, std::move(options));
+    REQUIRE(host.status().deviceError.has_value());
+    CHECK(host.status().deviceError->code == "no_audio_backend");
+    CHECK(codeOf([&] { host.openControlPanel(); }) == "no_audio_backend");
+}
+
 TEST_CASE("a size changed in the control panel reopens the device at it and is reported once",
           "[engine][host][devices][device_config][panel]") {
     PanelRig rig;
