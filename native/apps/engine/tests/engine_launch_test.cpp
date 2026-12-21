@@ -2337,17 +2337,20 @@ public:
     }
 
     // The events up to and including the next gesture.ended; at most kBound read.
-    std::vector<Value> untilGestureEnded() {
+    std::vector<Value> untilGestureEnded() { return until("gesture.ended"); }
+
+    // The events up to and including the next one of `type`; at most kBound read.
+    std::vector<Value> until(const std::string& type) {
         std::vector<Value> seen;
         for (int i = 0; i < kBound; ++i) {
             const std::optional<Value> event = ws_.next();
             REQUIRE(event.has_value());
             seen.push_back(*event);
-            if (at(*event, "type").asString() == "gesture.ended") {
+            if (at(*event, "type").asString() == type) {
                 return seen;
             }
         }
-        FAIL("no gesture.ended in " << kBound << " events");
+        FAIL("no " << type << " in " << kBound << " events");
         return seen;
     }
 
@@ -3330,4 +3333,110 @@ TEST_CASE("the test MIDI script needs SIANN_SHELL_TEST=1, the fake MIDI input an
     CHECK(refused({"--midi-device", "fake", "--test-midi-script", utf8(script)})
               .rfind("--test-midi-script ", 0) == 0);
     CHECK_FALSE(fs::exists(dir.path() / "Song.siann"));
+}
+
+// ---- the test device list (m5c-ui-status-first-run; spec, "Process model") ----
+
+namespace {
+
+// Two entries of the test device list, one output with inputs and one input only.
+constexpr const char* kTwoDevices =
+    R"([{"id":"Test/Out A","name":"Out A","type":"Test","inputChannels":2,"outputChannels":2,)"
+    R"("isDefault":true,"isDefaultInput":false,"separateInputOutput":true},)"
+    R"({"id":"Test/Mic B","name":"Mic B","type":"Test","inputChannels":1,"outputChannels":0,)"
+    R"("isDefault":false,"isDefaultInput":true,"separateInputOutput":true}])";
+
+std::vector<std::string> listedIds(const Value& listed) {
+    std::vector<std::string> ids;
+    for (const Value& device : at(listed, "devices").asArray()) {
+        ids.push_back(at(device, "id").asString());
+    }
+    return ids;
+}
+
+}  // namespace
+
+TEST_CASE("the test device list needs SIANN_SHELL_TEST=1, the fake device and a list it can read",
+          "[engine][launch][devices][test_device_list]") {
+    TempDir dir;
+    const fs::path list = dir.path() / "devices.json";
+    io::writeFileAtomic(list, kTwoDevices);
+    const auto refused = [&](std::vector<std::string> args) {
+        PipedProcess child(SIANN_ENGINE_EXE, args);
+        CHECK(child.wait() == 1);
+        CHECK(child.stdoutText().empty());
+        const Value error = at(errorLine(child), "error");
+        CHECK(at(error, "code").asString() == "usage");
+        return at(error, "message").asString();
+    };
+    const fs::path bundle = dir.path() / "Song.siann";
+    {
+        const ScopedEnv env("SIANN_SHELL_TEST", "");
+        CHECK(refused(withArgs(launchArgs(bundle), {"--test-device-list", utf8(list)})) ==
+              "--test-device-list needs SIANN_SHELL_TEST=1 in the environment");
+    }
+    const ScopedEnv env("SIANN_SHELL_TEST", "1");
+    CHECK(refused({"--session", utf8(bundle), "--port", "0", "--test-device-list", utf8(list)}) ==
+          "--test-device-list needs --device fake");
+    io::writeFileAtomic(list, R"({"id":"Test/Out A"})");
+    CHECK(refused(withArgs(launchArgs(bundle), {"--test-device-list", utf8(list)})).rfind("--test-device-list ", 0) == 0);
+    CHECK_FALSE(fs::exists(bundle));
+}
+
+TEST_CASE("engine.devices lists the test device list, follows a rewrite with one engine.devices_changed, "
+          "and a listed id opens the fake device",
+          "[engine][launch][devices][test_device_list]") {
+    ix::initNetSystem();
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    writeBundle(bundle, dir.path());
+    const fs::path list = dir.path() / "devices.json";
+    io::writeFileAtomic(list, kTwoDevices);
+    const ScopedEnv env("SIANN_SHELL_TEST", "1");
+    PipedProcess child(SIANN_ENGINE_EXE, withArgs(launchArgs(bundle), {"--test-device-list", utf8(list)}));
+    const Value ready = readyLine(child);
+    {
+        EngineClient client(ready);
+        EventWatcher watcher(ready);
+        const Value listed = client.ok("engine.devices");
+        CHECK(listedIds(listed) == std::vector<std::string>{"Test/Out A", "Test/Mic B"});
+        const Value& out = at(listed, "devices").asArray()[0];
+        CHECK(at(out, "name").asString() == "Out A");
+        CHECK(at(out, "type").asString() == "Test");
+        CHECK(at(out, "isDefault").asBool());
+        CHECK(at(out, "separateInputOutput").asBool());
+        CHECK(at(out, "outputChannels").asNumber() == 2);
+        const Value& mic = at(listed, "devices").asArray()[1];
+        CHECK(at(mic, "isDefaultInput").asBool());
+        CHECK(at(mic, "outputChannels").asNumber() == 0);
+        CHECK(at(at(client.ok("engine.capabilities"), "features"), "deviceListEvents").asBool());
+
+        // A rewrite: one event, then the new list.
+        io::writeFileAtomic(list, R"([{"id":"Test/Out C","name":"Out C","type":"Test","inputChannels":0,)"
+                                  R"("outputChannels":2,"isDefault":true,"isDefaultInput":false,)"
+                                  R"("separateInputOutput":true}])");
+        const std::vector<Value> first = watcher.until("engine.devices_changed");
+        CHECK(ofType(first, "engine.devices_changed").size() == 1);
+        CHECK(listedIds(client.ok("engine.devices")) == std::vector<std::string>{"Test/Out C"});
+
+        // Another rewrite, to none: the next event is this one's, not a second of the first.
+        io::writeFileAtomic(list, "[]");
+        const std::vector<Value> second = watcher.until("engine.devices_changed");
+        CHECK(ofType(second, "engine.devices_changed").size() == 1);
+        CHECK(listedIds(client.ok("engine.devices")).empty());
+
+        // A listed id opens the fake device, and is the current entry.
+        io::writeFileAtomic(list, kTwoDevices);
+        watcher.until("engine.devices_changed");
+        const Value selected = client.ok("engine.select_device", idParams("Test/Out A"));
+        CHECK(at(selected, "id").asString() == "Test/Out A");
+        CHECK(at(selected, "sampleRate").asNumber() == 48'000);
+        CHECK(at(at(client.ok("engine.status"), "device"), "id").asString() == "Test/Out A");
+        const Value now = client.ok("engine.devices");
+        CHECK(at(at(now, "devices").asArray()[0], "current").asBool());
+        CHECK(client.errorOf("engine.select_device", idParams("fake")) == "not_found");
+        CHECK(at(client.ok("transport.play"), "playing").asBool());
+        client.waitAdvancing();
+    }
+    CHECK(stopEngine(child) == 0);
 }
