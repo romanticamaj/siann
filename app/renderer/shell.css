@@ -911,7 +911,10 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .statusbar .loc:has(select:focus-visible) { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
 /* The device segment (m5c-ui-status-first-run; ui/status-bar.css draws .devseg,
    a ported button above): its focus ring, the mockup's dot and its pulse, and
-   the xruns in the warning colour. */
+   the xruns in the warning colour. A state other than running is a sentence
+   ("reconnecting…", "click to fix", "click to set up") in --tx-2, where the
+   mockup has --tx-3, for a contrast of 4.5:1 on the bar (UI redesign 11.2). */
+.statusbar .devseg:not([data-state="running"]) { color: var(--tx-2); }
 .statusbar button.devseg:focus-visible { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
 .devseg .dot { width: var(--status-dot); height: var(--status-dot); flex: none; border-radius: var(--radius-round); background: var(--ok); }
 .devseg .dot.warn { background: var(--warn); }
@@ -1105,12 +1108,14 @@ dialog.dlg:focus { outline: none; }
 .start-path { overflow: hidden; text-overflow: ellipsis; color: var(--tx-3); font-size: var(--fs-small); }
 .start-empty { margin: 0; color: var(--tx-3); }
 .start-error { margin: calc(var(--space) * 3) 0 0; color: var(--err); overflow-wrap: anywhere; }
-/* The audio row (m5c-ui-status-first-run; the audio-setup mockup's .audio-row). */
+/* The audio row (m5c-ui-status-first-run; the audio-setup mockup's .audio-row).
+   The ASIO and microphone line is in --tx-2, where the mockup has --tx-3, for
+   a contrast of 4.5:1 on the panel (UI redesign 11.2). */
 .start-view .audio-row { margin-top: calc(var(--space) * 4); padding-top: calc(var(--space) * 3); border-top: var(--hairline) solid var(--line); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space) var(--space-2h); align-items: center; }
 .start-view .audio-row .what { min-width: 0; }
 .start-view .audio-row .what div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .start-view .audio-row .lab { color: var(--tx-3); margin-right: var(--space-2); }
-.start-view .audio-row .tipline { grid-column: 2 / -1; color: var(--tx-3); font-size: var(--fs-small); display: flex; gap: var(--space-2); align-items: center; }
+.start-view .audio-row .tipline { grid-column: 2 / -1; color: var(--tx-2); font-size: var(--fs-small); display: flex; gap: var(--space-2); align-items: center; }
 .start-view .audio-row .dot { width: var(--status-dot); height: var(--status-dot); flex: none; border-radius: var(--radius-round); }
 .start-view .audio-row .dot.warn { background: var(--warn); }
 .start-view .audio-row .dot.off { background: var(--tx-4); }

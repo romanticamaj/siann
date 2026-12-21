@@ -11,8 +11,8 @@
 // The audio row (m5c-ui-status-first-run; UI redesign 11.1; the audio-setup
 // mockup's `first-run`): the output and the input in use, by name (or None),
 // and a Studio Setup button. Without a kept choice, when the computer lists an
-// ASIO driver while another kind runs, a line names it and its Use it hands
-// that one choice to Studio Setup: nothing is switched by itself. On macOS,
+// ASIO driver while another kind runs, a line names it and its Use it opens
+// Studio Setup and hands it that one choice: nothing is switched by itself. On macOS,
 // while the first input waits for the first record enable, the row names it
 // and says the system will ask for the microphone then.
 
@@ -37,7 +37,7 @@ export interface StartAudioProps {
   readonly waiting: DeviceSelection | null;
   readonly platform: 'mac' | 'other';
   readonly onStudioSetup: () => void;
-  // Studio Setup's choice (StudioSetupController.choose).
+  // Studio Setup opens and makes the choice (chooseInSetup).
   readonly onUse: (choice: DeviceSelection) => void;
 }
 

@@ -67,7 +67,7 @@ import type { RealtimeClient } from './model/realtime-client';
 import type { SessionClient } from './model/session-client';
 import type { LoopClickController } from './model/loop-click';
 import type { ProjectController, SavedMark } from './model/project';
-import { studioSetupAvailable, type StudioSetupController } from './model/studio-setup';
+import { chooseInSetup, studioSetupAvailable, type StudioSetupController } from './model/studio-setup';
 import type { DeviceChoice } from './model/device-choice';
 import type { DeviceSelection } from './model/device-groups';
 import type { DeviceListStore } from './model/device-list';
@@ -349,6 +349,7 @@ export function App({
   const [setupOpen, setSetupOpen] = useState(false);
   const openSetup = useCallback(() => setSetupOpen(true), []);
   const closeSetup = useCallback(() => setSetupOpen(false), []);
+  const chooseThroughSetup = useMemo(() => chooseInSetup(openSetup, studioSetup), [openSetup, studioSetup]);
   const setupAvailable = studioSetupAvailable(capabilitySelector(capabilities));
   useEffect(
     () =>
@@ -382,13 +383,13 @@ export function App({
       }),
     [commands],
   );
-  // The start view's audio row (m5c-ui-status-first-run): Use it is Studio Setup's choice.
+  // The start view's audio row (m5c-ui-status-first-run): Use it opens Studio Setup and makes its choice there.
   const startAudio = useMemo(
     () =>
       deviceList
-        ? { engineStatus, devices: deviceList, choice: deviceChoice, platform, onStudioSetup: openSetup, onUse: (choice: DeviceSelection) => void studioSetup.choose(choice) }
+        ? { engineStatus, devices: deviceList, choice: deviceChoice, platform, onStudioSetup: openSetup, onUse: (choice: DeviceSelection) => void chooseThroughSetup(choice) }
         : null,
-    [deviceList, engineStatus, deviceChoice, platform, openSetup, studioSetup],
+    [deviceList, engineStatus, deviceChoice, platform, openSetup, chooseThroughSetup],
   );
   // The empty state's check: Windows by its drivers, else macOS or another system.
   const setupPlatform = platform === 'mac' ? 'mac' : typeof navigator !== 'undefined' && /^Win/.test(navigator.platform) ? 'win' : 'other';

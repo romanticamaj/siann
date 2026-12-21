@@ -213,6 +213,17 @@ export interface StudioSetupOptions {
   readonly microphone?: () => Promise<boolean>;
 }
 
+// The start view's Use it (UI redesign 11.1): Studio Setup opens, then the one
+// choice goes through it, so its opening, a refusal (an ASIO driver is
+// exclusive, and busy is the commonest case) and the return are seen there,
+// not set in a closed window.
+export function chooseInSetup(open: () => void, controller: Pick<StudioSetupController, 'choose'>): (choice: DeviceSelection) => Promise<boolean> {
+  return (choice) => {
+    open();
+    return controller.choose(choice);
+  };
+}
+
 export class StudioSetupController {
   readonly #options: StudioSetupOptions;
   readonly #listeners = new Set<() => void>();
