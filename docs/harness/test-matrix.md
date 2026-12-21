@@ -806,7 +806,8 @@ clip and the whole plan, after an unrelated main commit since the base), `plan_t
 "previewing a step that needs an unticked one is audition_step_dependency with the
 original index", `audition_methods_test` "audition.preview refusals change nothing
 and carry their data", "a plan preview ends with its connection, and with the plan's
-approval or rejection", "a plan preview ends with session.open", `audition_test` "A
+approval or rejection", "a plan preview ends with session.open", "a plan preview
+ended by a commit outside a request publishes audition.changed main", `audition_test` "A
 main commit while previewing keeps the preview on an unrelated entity and ends it on
 a written one", "A gesture ended while a preview is heard commits onto main and the
 preview follows it", `engine_host_test` "audition.preview reaches the live graph and
