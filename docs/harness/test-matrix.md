@@ -807,7 +807,8 @@ clip and the whole plan, after an unrelated main commit since the base), `plan_t
 original index", "a preview of a plan that does not apply on the head answers the
 command's own error", `audition_methods_test` "audition.preview refusals change nothing
 and carry their data", "a plan preview ends with its connection, and with the plan's
-approval or rejection", "a plan preview ends with session.open", "a plan preview
+approval or rejection", ""a plan preview ends with session.open", "a plan preview ends with
+session.create", "a plan preview
 ended by a commit outside a request publishes audition.changed main", `audition_test` "A
 main commit while previewing keeps the preview on an unrelated entity and ends it on
 a written one", "A gesture ended while a preview is heard commits onto main and the

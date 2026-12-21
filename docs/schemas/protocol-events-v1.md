@@ -280,7 +280,8 @@ publishes none. A client that sees an unknown `plan` reads it with `plan.status`
 Published when the side heard after a request differs from the side heard before
 it (`audition.hear`, `proposal.merge` or `proposal.discard` of the heard branch,
 the MCP `audition` tool, `audition.preview` and the MCP `audition_plan` tool, a
-request that ends a plan preview, `session.open`), whoever sent the request:
+request that ends a plan preview, `session.open`, `session.create`), whoever sent
+the request:
 
 ```json
 {"type": "audition.changed", "heard": "p1"}

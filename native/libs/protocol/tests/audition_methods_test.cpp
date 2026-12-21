@@ -397,6 +397,31 @@ TEST_CASE("a plan preview ends with session.open", "[protocol][audition][preview
     CHECK(at(rig.harness.ok(c, "session.inspect"), "heard").asString() == "main");
 }
 
+TEST_CASE("a plan preview ends with session.create", "[protocol][audition][preview][session]") {
+    protocol::testing::TempDir dir;
+    const std::filesystem::path target = dir.bundle().parent_path() / "Fresh.siann";
+    std::optional<session::Session> created;
+    AuditionerPort* portOf = nullptr;
+    Rig rig(live_rig::testOptions(), [&](ServerOptions& options) {
+        options.createSession = [&](const std::filesystem::path& path, const std::string& name,
+                                    std::int64_t rate) -> session::Session& {
+            created.emplace(session::Session::create(path, model::Document::create(name, rate), "tester", "t"));
+            portOf->unbind(*created);  // the engine host rebinds its port here
+            return *created;
+        };
+    });
+    portOf = &rig.port;
+    const ConnectionId c = rig.harness.authed();
+    const ConnectionId watcher = rig.harness.authed(true);
+    const std::string hash = submitThree(rig.harness, c);
+    rig.harness.ok(c, "audition.preview", previewOf(hash));
+    std::size_t mark = rig.harness.events(watcher).size();
+
+    rig.harness.ok(c, "session.create", Value(Object{{"path", Value(utf8(target))}}));
+    CHECK(heardChanges(rig.harness, watcher, mark) == std::vector<std::string>{"main"});
+    CHECK(at(rig.harness.ok(c, "session.inspect"), "heard").asString() == "main");
+}
+
 TEST_CASE("audition.preview refusals change nothing and carry their data", "[protocol][audition][preview]") {
     Rig rig;
     const ConnectionId c = rig.harness.authed();
