@@ -250,6 +250,7 @@ MeterPublisher::MeterPublisher(const realtime::ControlDispatcher& dispatcher, Re
 namespace {
 
 constexpr std::string_view kInputPrefix = "input:";
+constexpr std::string_view kDeviceInputPrefix = "device_input:";
 
 MeterFrameEntry entryOf(std::size_t index, const graph::MeterReading& reading) {
     MeterFrameEntry entry;
@@ -290,6 +291,17 @@ void MeterPublisher::setInputs(std::vector<std::string> trackIds) {
     }
 }
 
+void MeterPublisher::setDeviceInputs(int channels) {
+    channels = std::max(channels, 0);
+    if (channels == deviceInputs_) {
+        return;
+    }
+    deviceInputs_ = channels;
+    if (published_) {
+        publishLegend();  // the same epoch: the graph's and the armed entries keep their indexes
+    }
+}
+
 void MeterPublisher::publishLegend() {
     legend_.resize(graphEntries_);
     for (const std::string& trackId : inputs_) {
@@ -297,6 +309,12 @@ void MeterPublisher::publishLegend() {
             break;
         }
         legend_.push_back(std::string(kInputPrefix) + trackId);
+    }
+    for (int channel = 0; channel < deviceInputs_; ++channel) {
+        if (legend_.size() > std::numeric_limits<std::uint16_t>::max()) {
+            break;
+        }
+        legend_.push_back(std::string(kDeviceInputPrefix) + std::to_string(channel));
     }
     json::Array entities;
     for (const std::string& entity : legend_) {
@@ -313,6 +331,16 @@ bool MeterPublisher::tick() {
     MeterFrame frame;
     frame.epoch = epoch_;
     for (std::size_t i = 0; i < legend_.size(); ++i) {
+        if (i >= graphEntries_ + inputs_.size()) {
+            // A device input's meter (m5c-engine-io), also while stopped.
+            if (options_.deviceInputMeter) {
+                const int channel = static_cast<int>(i - graphEntries_ - inputs_.size());
+                if (const auto reading = options_.deviceInputMeter(channel)) {
+                    frame.entries.push_back(entryOf(i, *reading));
+                }
+            }
+            continue;
+        }
         if (i >= graphEntries_) {
             // An armed track's input meter, also while the transport is stopped.
             if (options_.inputMeter) {

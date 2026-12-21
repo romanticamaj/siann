@@ -136,6 +136,9 @@ public:
         // m5b-engine-record: an armed track's newest input meter, or nothing yet.
         // Read for every input entity of the legend on each tick.
         std::function<std::optional<graph::MeterReading>(const std::string& trackId)> inputMeter;
+        // m5c-engine-io: device input channel `channel`'s newest meter (mono), or
+        // nothing yet. Read for every device_input entity of the legend on each tick.
+        std::function<std::optional<graph::MeterReading>(int channel)> deviceInputMeter;
         // m5b-engine-load-loudness: the master's loudness. Set, every tick that
         // sends a meter frame while a realtime connection is authenticated reads
         // it once and sends a loudness frame after the meter frame; with no
@@ -158,6 +161,12 @@ public:
     // same set again publishes nothing.
     void setInputs(std::vector<std::string> trackIds);
 
+    // m5c-engine-io (Protocol v0 item 46): the device inputs metered without arming,
+    // "device_input:<n>" for n in [0, channels) after the armed tracks' entries. A
+    // change publishes the legend again with the same epoch; the same count again
+    // publishes nothing.
+    void setDeviceInputs(int channels);
+
     // Builds one frame from the newest samples of the legend's epoch and sends
     // it on the channel. False (nothing sent) before a legend, or before a
     // sample without Options::playhead.
@@ -178,6 +187,7 @@ private:
     std::vector<std::string> legend_;
     std::size_t graphEntries_ = 0;   // legend_'s first entries are the graph's
     std::vector<std::string> inputs_;  // armed track ids, after them
+    int deviceInputs_ = 0;             // device_input entities, after those
 };
 
 }  // namespace siann::protocol

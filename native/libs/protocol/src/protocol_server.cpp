@@ -412,6 +412,7 @@ const std::vector<std::string_view> kMethods = {
     "session.create",  "media.import",    "meter.reset_loudness",
     "agent.request",   "agent.cancel_request", "agent.requests", "agent.next_request", "agent.answer_request",
     "automation.arm",  "automation.arm_state",
+    "engine.set_main_output", "engine.test_tone", "engine.input_meters",
 };
 
 // ---- automation write passes (m6a-write-passes, Protocol v0 item 37) ----------
@@ -641,6 +642,22 @@ std::optional<T> optionalPositive(const Value& params, std::string_view key, std
     return static_cast<T>(value->asNumber());
 }
 
+Value mainOutputJson(const MainOutput& main) {
+    return Value(Object{{"first", Value(main.first)}, {"wanted", Value(main.wanted)}});
+}
+
+// engine.set_main_output's and engine.test_tone's params (Protocol v0 item 46): an
+// integer `first` at or above 0, and nothing else.
+int requireFirstChannel(const Value& params, std::string_view method) {
+    onlyParams(params, {"first"}, method);
+    const Value* value = params.find("first");
+    if (value == nullptr || value->kind() != Value::Kind::number || std::floor(value->asNumber()) != value->asNumber() ||
+        value->asNumber() < 0 || value->asNumber() > std::numeric_limits<std::int32_t>::max()) {
+        throw ProtocolError("invalid_params", std::string(method) + " needs an integer first at or above 0");
+    }
+    return static_cast<int>(value->asNumber());
+}
+
 Value deviceJson(const std::optional<DeviceInfo>& device) {
     if (!device) {
         return Value(nullptr);
@@ -656,7 +673,10 @@ Value deviceJson(const std::optional<DeviceInfo>& device) {
                         {"bufferFrames", Value(device->bufferFrames)},
                         {"inputLatencyFrames", Value(device->inputLatencyFrames)},
                         {"outputLatencyFrames", Value(device->outputLatencyFrames)},
-                        {"input", std::move(input)}});
+                        {"input", std::move(input)},
+                        // Protocol v0 item 46 (m5c-engine-io).
+                        {"outputChannels", Value(device->outputChannels)},
+                        {"mainOutput", mainOutputJson(device->mainOutput)}});
 }
 
 Value countOrNull(const std::optional<int>& count) {
@@ -953,6 +973,9 @@ struct ProtocolServer::Impl {
     std::deque<std::string> cacheOrder;
     // Open gestures by leaseKey(target); command thread, under pumpMutex.
     std::map<std::string, Lease> leases;
+    // engine.input_meters (Protocol v0 item 46): the connections asking; the port is
+    // on while it is not empty. session.open keeps it.
+    std::set<ConnectionId> inputMeterAskers_;
     // Closes the inbox could not take (it was full), under `mutex`.
     std::vector<ConnectionId> closedOverflow;
     // media.import's clientImportId -> jobId for the served session; command thread.
@@ -1427,6 +1450,15 @@ struct ProtocolServer::Impl {
     TransportPort& requireTransport() const {
         if (options.transportPort == nullptr) {
             throw ProtocolError("not_supported", "this engine host has no transport");
+        }
+        return *options.transportPort;
+    }
+
+    // Protocol v0 item 46: features.mainOutput, testTone and inputMeters.
+    bool deviceIo() const { return options.transportPort != nullptr && options.transportPort->deviceIo(); }
+    TransportPort& requireDeviceIo() const {
+        if (!deviceIo()) {
+            throw ProtocolError("not_supported", "this engine host has no device output or input choice");
         }
         return *options.transportPort;
     }
@@ -1972,6 +2004,14 @@ struct ProtocolServer::Impl {
     // Command thread: a connection closed; its gestures end at once, and so
     // does a plan preview it started (m5c-engine-audition-ticked).
     void endConnection(ConnectionId connection) {
+        // Protocol v0 item 46: a close counts as engine.input_meters {enabled: false}.
+        if (inputMeterAskers_.erase(connection) > 0 && inputMeterAskers_.empty() && options.transportPort != nullptr) {
+            try {
+                options.transportPort->setInputMeters(false);
+            } catch (const std::exception&) {
+                // the meters stop with the device anyway
+            }
+        }
         if (previewOwner_ && previewOwner_->agentId.empty() && previewOwner_->connection == connection) {
             endPreview();
         }
@@ -2261,7 +2301,11 @@ struct ProtocolServer::Impl {
                                       // bufferFrames, engine.open_control_panel.
                                       {"deviceConfig", Value(options.transportPort != nullptr)},
                                       {"deviceControlPanel", Value(options.transportPort != nullptr &&
-                                                                   options.transportPort->controlPanels())}})},
+                                                                   options.transportPort->controlPanels())},
+                                      // Protocol v0 item 46 (m5c-engine-io): the three come together.
+                                      {"mainOutput", Value(deviceIo())},
+                                      {"testTone", Value(deviceIo())},
+                                      {"inputMeters", Value(deviceIo())}})},
             {"limits", Value(Object{{"syncChunkEntities", Value(static_cast<double>(options.syncChunkEntities))},
                                     {"inboxCapacity", Value(static_cast<double>(options.inboxCapacity))},
                                     {"idempotencyCapacity", Value(static_cast<double>(options.idempotencyCapacity))},
@@ -3293,6 +3337,33 @@ struct ProtocolServer::Impl {
             // Protocol v0 item 44: shown from the host's next tick; the answer does not wait for it.
             requireTransport().openControlPanel();
             return success(request.requestId, Value(Object{{"opened", Value(true)}}));
+        }
+        if (method == "engine.set_main_output") {
+            // Protocol v0 item 46: engine state, no revision, no event.
+            const int first = requireFirstChannel(request.params, method);
+            const MainOutput main = requireDeviceIo().setMainOutput(first);
+            return success(request.requestId, Value(Object{{"mainOutput", mainOutputJson(main)}}));
+        }
+        if (method == "engine.test_tone") {
+            const int first = requireFirstChannel(request.params, method);
+            const TestTone tone = requireDeviceIo().testTone(first);
+            return success(request.requestId,
+                           Value(Object{{"first", Value(tone.first)}, {"durationMs", Value(tone.durationMs)}}));
+        }
+        if (method == "engine.input_meters") {
+            onlyParams(request.params, {"enabled"}, method);
+            const bool enabled = requireBool(request.params, "enabled", method);
+            TransportPort& meters = requireDeviceIo();
+            int channels = 0;
+            if (enabled) {
+                channels = inputMeterAskers_.empty() ? meters.setInputMeters(true) : meters.inputMeterChannels();
+                inputMeterAskers_.insert(request.connection);
+            } else if (inputMeterAskers_.erase(request.connection) > 0 && inputMeterAskers_.empty()) {
+                channels = meters.setInputMeters(false);
+            } else {
+                channels = meters.inputMeterChannels();
+            }
+            return success(request.requestId, Value(Object{{"enabled", Value(enabled)}, {"channels", Value(channels)}}));
         }
         if (method == "engine.midi_inputs") {
             return success(request.requestId, midiInputsJson(requireTransport().midiInputs()));

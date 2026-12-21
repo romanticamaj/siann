@@ -330,7 +330,7 @@ TEST_CASE("engine.status carries the device and the driver's timing, counts as d
         CHECK(at(status, "monitorRoundTripFrames").isNull());  // m5b-engine-monitoring: no input open
         const Value& device = at(status, "device");
         CHECK(keysOf(device) == std::set<std::string>{"id", "sampleRate", "bufferFrames", "inputLatencyFrames", "input",
-                                                      "outputLatencyFrames"});
+                                                      "outputLatencyFrames", "outputChannels", "mainOutput"});
         CHECK(at(device, "id").asString() == "fake");
         CHECK(at(device, "sampleRate").asNumber() == 48'000);
         CHECK(at(device, "bufferFrames").asNumber() == 256);
@@ -556,7 +556,8 @@ TEST_CASE("engine.select_device returns the device object engine.status carries"
 
     const Value device = f.ok(c, "engine.select_device", Value(Object{{"id", Value("fake")}}));
     CHECK(keysOf(device) ==
-          std::set<std::string>{"id", "sampleRate", "bufferFrames", "inputLatencyFrames", "outputLatencyFrames", "input"});
+          std::set<std::string>{"id", "sampleRate", "bufferFrames", "inputLatencyFrames", "outputLatencyFrames", "input",
+                                "outputChannels", "mainOutput"});
     CHECK(at(device, "id").asString() == "fake");
     CHECK(at(device, "sampleRate").asNumber() == 44'100);
     CHECK(at(device, "bufferFrames").asNumber() == 128);
@@ -1213,7 +1214,8 @@ TEST_CASE("engine.select_device passes a rate and a buffer size to the port and 
     const Value device = f.ok(c, "engine.select_device",
                               Value(Object{{"id", Value("fake")}, {"sampleRate", Value(96'000)}, {"bufferFrames", Value(512)}}));
     CHECK(keysOf(device) ==
-          std::set<std::string>{"id", "sampleRate", "bufferFrames", "inputLatencyFrames", "outputLatencyFrames", "input"});
+          std::set<std::string>{"id", "sampleRate", "bufferFrames", "inputLatencyFrames", "outputLatencyFrames", "input",
+                                "outputChannels", "mainOutput"});
     CHECK(at(device, "sampleRate").asNumber() == 96'000);
     CHECK(at(device, "bufferFrames").asNumber() == 512);
     REQUIRE(port.configured.size() == 1);
@@ -1468,7 +1470,13 @@ TEST_CASE("engine.status and engine.select_device carry the outputs opened and t
 TEST_CASE("input meters run while any connection asks; a close counts as enabled false",
           "[protocol][transport][io]") {
     FakePort port;
-    Fixture f(withPort(port));
+    std::optional<session::Session> opened;
+    ServerOptions options = withPort(port);
+    options.openSession = [&](const std::filesystem::path& path) -> session::Session& {
+        opened.emplace(session::Session::open(path));
+        return *opened;
+    };
+    Fixture f(options);
     const ConnectionId a = f.authed();
     const ConnectionId b = f.authed();
     CHECK(canonical(f.ok(a, "engine.input_meters", meters(true))) == R"({"channels":2,"enabled":true})");
