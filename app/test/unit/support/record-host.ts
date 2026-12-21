@@ -12,7 +12,7 @@ import type { RecordHost } from '../../../src/renderer/shell/record-context';
 
 export const DEVICE_WITH_INPUT = { id: 'fake', sampleRate: 48000, bufferFrames: 256, inputLatencyFrames: 256, outputLatencyFrames: 256, input: { id: 'fake', channels: 2, latencyFrames: 256 } };
 
-export function recordHost(snapshot: Snapshot | null, caps: Capabilities | null, state: RecordState | null = { recording: false, armed: [], takes: [] }, status: EngineStatus | null = parseEngineStatus({ device: DEVICE_WITH_INPUT, xruns: '0' })): RecordHost {
+export function recordHost(snapshot: Snapshot | null, caps: Capabilities | null, state: RecordState | null = { recording: false, committing: false, armed: [], loop: null, takes: [] }, status: EngineStatus | null = parseEngineStatus({ device: DEVICE_WITH_INPUT, xruns: '0' })): RecordHost {
   const clientState = { status: 'connected', capabilities: caps, connections: 1, syncCount: 1, pendingTakes: [] } as unknown as ClientState;
   const client = {
     request: async () => ({}),
@@ -32,6 +32,7 @@ export function recordHost(snapshot: Snapshot | null, caps: Capabilities | null,
     capabilities: () => capabilitySelector(caps),
     toasts: { push: () => 0 },
     locale: () => 'en',
+    schedule: () => () => undefined,
   });
   return { controller, status: source };
 }

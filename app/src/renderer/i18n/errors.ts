@@ -43,6 +43,13 @@ const ERROR_KEYS = {
   agent_not_connected: 'error.agent_not_connected',
   invalid_request_text: 'error.invalid_request_text',
   invalid_notes: 'error.invalid_notes',
+  // The codes of "Recording" in protocol-engine-v0.md (m6b-ui-loop-record; test/record-error-codes.test.js).
+  nothing_armed: 'error.nothing_armed',
+  track_recording: 'error.track_recording',
+  no_input: 'error.no_input',
+  take_not_found: 'error.take_not_found',
+  take_has_no_audio: 'error.take_has_no_audio',
+  scope_denied: 'error.scope_denied',
   // A bus routed into a loop (m5b-ui-sends-buses).
   routing_cycle: 'error.routing_cycle',
   // Automation lanes and arming (m6a-ui-automation).

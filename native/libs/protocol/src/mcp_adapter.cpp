@@ -105,14 +105,25 @@ const std::vector<McpTool> kTools = {
      "Closes the running audio device and opens another one, with an input when inputId names one; returns the "
      "device engine_status reports.",
      R"({"type":"object","properties":{"id":{"type":"string","description":"a device id from list_devices"},"inputId":{"type":"string","description":"a device id from list_devices with inputs; omitted, no input"}},"required":["id"],"additionalProperties":false})"},
+    // m6b-midi-input: what plays the user's instruments is the user's choice.
+    {"list_midi_inputs", "engine.midi_inputs", McpScope::propose,
+     "Lists the MIDI inputs the engine can open: {id, name, open, port}; port is what a track's midiInput names, null "
+     "while the input is closed.",
+     kEmpty},
+    {"select_midi_inputs", "engine.select_midi_inputs", McpScope::trusted,
+     "Opens these MIDI inputs, the first on port 0, and closes every other one; an empty list closes all. Returns the "
+     "inputs as list_midi_inputs does.",
+     R"({"type":"object","properties":{"ids":{"type":"array","items":{"type":"string"},"uniqueItems":true,"maxItems":8,"description":"ids from list_midi_inputs"}},"required":["ids"],"additionalProperties":false})"},
     // m5b-engine-record: recording writes to the user's disk and commits a
     // revision, so both are trusted.
     {"record_arm", "record.arm", McpScope::trusted,
-     "Arms or disarms a track for recording (engine state, no revision); returns {recording, armed, takes}.",
+     "Arms or disarms a track for recording (engine state, no revision); returns {recording, committing, armed, "
+     "takes}.",
      R"({"type":"object","properties":{"trackId":{"type":"string"},"armed":{"type":"boolean"}},"required":["trackId","armed"],"additionalProperties":false})"},
     {"record", "transport.record", McpScope::trusted,
-     "Starts recording the armed tracks at the playhead, or ends the recording and commits it as one revision; "
-     "returns {playing, position, cycle, click, recording, armed}.",
+     "Starts recording the armed tracks at the playhead, or ends the recording, which commits as one revision a "
+     "moment later: until then the head has no new clips and a new recording is invalid_state. Returns {playing, "
+     "position, cycle, click, recording, armed}.",
      R"({"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"],"additionalProperties":false})"},
     // m5b-engine-project-media (Protocol v0 item 27): both touch paths on the user's disk.
     {"create_session", "session.create", McpScope::trusted,

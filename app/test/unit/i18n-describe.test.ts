@@ -418,6 +418,13 @@ const CODES = [
   'lane_target_taken',
   'too_many_armed',
   'too_many_points',
+  // The codes of "Recording" (m6b-ui-loop-record; protocol-engine-v0.md).
+  'nothing_armed',
+  'track_recording',
+  'no_input',
+  'take_not_found',
+  'take_has_no_audio',
+  'scope_denied',
 ];
 
 test('engine error codes: catalog text in Chinese, the engine\'s own message in English', () => {

@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <ctime>
 #include <exception>
 #include <iterator>
+#include <mutex>
 #include <random>
 #include <set>
 #include <stdexcept>
@@ -197,15 +199,22 @@ EngineHost::EngineHost(session::Session& session, EngineHostOptions options)
       listDevices_(std::move(options.listDevices)),
       deviceFactory_(std::move(options.deviceFactory)),
       missingDevice_(options.deviceError.value_or(protocol::DeviceProblem{"no_device", "no audio device was given"})),
+      midiDevices_(std::move(options.midiDevices)),
+      midiInboxCapacity_(options.midiInboxCapacity),
       playbackOptions_(withoutAutoPlay(std::move(options.playback), *pluginHosts_, registry_)),
       diagnostic_(std::move(options.diagnostic)),
       bufferFrames_(options.bufferFrames),
       backoff_(options.backoff),
       clock_(std::move(options.clock)),
+      takeWorker_(std::move(options.takeWorker)),
       actor_(std::move(options.actor)),
       timestamp_(std::move(options.timestamp)) {
     if (playbackOptions_.capture.slots == 0) {
         playbackOptions_.capture.slots = options.recordSlots;
+    }
+    // m6b-midi-record: one MIDI recorder per instrument track armed, with the audio ones.
+    if (playbackOptions_.midiCapture.slots == 0 && playbackOptions_.capture.slots > 0) {
+        playbackOptions_.midiCapture.slots = realtime::MidiCaptureBank::kSlots;
     }
     // m6a-write-passes: a pass's revision carries the host's time, as a take's does.
     playbackOptions_.clock = [this] { return timestamp(); };
@@ -222,6 +231,7 @@ void EngineHost::bind(session::Session& session) {
     if (recording_) {
         finishRecording(realtime::EndedBy::stop);
     }
+    commitFinished(true);
     finishPasses();  // and so do the write passes; their driver stops the device
     clearArms();
     lastTakes_.clear();
@@ -245,6 +255,7 @@ void EngineHost::bind(session::Session& session) {
     // Cycle and click are engine state, not the graph's: every engine gets them.
     engine_->setCycle(session.cycle());
     engine_->setClick(click_.enabled, click_.gainMilliDb);
+    attachMidiInputs();  // and the open MIDI inputs (m6b-midi-input)
     loadAttemptHead_ = session.history().head().envelope.id;
     if (auto problem = graphProblem([this] { engine_->load(); })) {
         say("cannot load the session (" + problem->code + "): " + problem->message);
@@ -382,6 +393,7 @@ void EngineHost::tick() {
     // CLAP's main-thread callbacks (restarts, flushes) first, so the engine's tick
     // drains what they reported.
     pluginHosts_->clap.runMainThreadCallbacks();
+    lostMidiInputs_.clear();
     if (!loaded_) {
         // The first graph could not be built: again once main has a new head.
         if (session_->history().head().envelope.id != loadAttemptHead_) {
@@ -395,7 +407,7 @@ void EngineHost::tick() {
     }
     if (running_ && engine_->driver().state() != realtime::DriverState::realtime) {
         if (recording_) {
-            finishRecording(realtime::EndedBy::device);  // what was captured is committed
+            finishRecording(realtime::EndedBy::device);  // what was captured is kept
         }
         running_ = false;
         engine_->transport().stop();
@@ -405,6 +417,7 @@ void EngineHost::tick() {
     if (recording_) {
         pollRecording();
     }
+    commitFinished(false);
     followHead();
     if (reopenAt_ && now() >= *reopenAt_) {
         reopenDevice();
@@ -433,12 +446,17 @@ void EngineHost::finishPasses() {
 void EngineHost::shutdown() {
     deviceListWatch_.reset();
     abandonRecording();  // its takes stay pending for record.recover_take
+    abandonCommit();     // and so do those on their way to a commit
     running_ = false;
     reopenAt_.reset();
     finishPasses();
     if (device_) {
         device_->close();
     }
+    for (std::optional<MidiInput>& input : midiInputs_) {
+        input.reset();
+    }
+    lostMidiInputs_.clear();
 }
 
 // ---- the plugin registry (m5-plugin-registry, Protocol v0 item 21) ---------------
@@ -796,7 +814,7 @@ protocol::TransportState EngineHost::play() {
 protocol::TransportState EngineHost::stop() {
     requireDevice();
     if (recording_) {
-        finishRecording(realtime::EndedBy::stop);  // one revision, then stopped
+        finishRecording(realtime::EndedBy::stop);
     }
     engine_->transport().stop();
     return transportState();
@@ -805,7 +823,7 @@ protocol::TransportState EngineHost::stop() {
 protocol::TransportState EngineHost::locate(std::int64_t frames) {
     requireDevice();
     // A take is one contiguous run at one position: a jump ends the recording
-    // and commits it first, then playback goes on from the new position.
+    // first, then playback goes on from the new position.
     if (recording_) {
         finishRecording(realtime::EndedBy::stop);
     }
@@ -887,6 +905,13 @@ protocol::EngineStatus EngineHost::status() const {
         out.unmeasuredCallbacks = timing.unmeasured();
         out.underruns = engine_->underruns();
         out.srcUnderruns = engine_->driver().srcUnderruns();
+        out.midiEventsDropped = engine_->driver().midiEventsDropped();
+    }
+    for (std::size_t port = 0; port < midiInputs_.size(); ++port) {
+        if (const std::optional<MidiInput>& input = midiInputs_[port]) {
+            out.midiInputs.push_back({input->id, input->name, static_cast<int>(port), input->inbox->drops(),
+                                      input->inbox->lateEvents()});
+        }
     }
     // m5b-engine-monitoring: what a monitored input takes, while an input is open.
     if (running_ && loaded_ && openInputChannels() > 0) {
@@ -962,6 +987,105 @@ std::vector<protocol::DeviceDescription> EngineHost::devices() const {
         }
     }
     return listed;
+}
+
+// ---- MIDI inputs (m6b-midi-input, Protocol v0 item 42) ---------------------------
+
+static_assert(protocol::kMaxMidiInputs == realtime::MidiInputBank::kPorts);
+
+std::vector<protocol::MidiInputDescription> EngineHost::midiInputs() const {
+    std::vector<protocol::MidiInputDescription> out;
+    if (midiDevices_ == nullptr) {
+        return out;
+    }
+    for (const host::MidiDeviceInfo& listed : midiDevices_->list()) {
+        protocol::MidiInputDescription& one = out.emplace_back();
+        one.id = listed.id;
+        one.name = listed.name;
+        for (std::size_t port = 0; port < midiInputs_.size(); ++port) {
+            if (midiInputs_[port] && midiInputs_[port]->id == listed.id) {
+                one.port = static_cast<int>(port);
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<protocol::MidiInputDescription> EngineHost::selectMidiInputs(const std::vector<std::string>& ids) {
+    const std::vector<host::MidiDeviceInfo> listed =
+        midiDevices_ ? midiDevices_->list() : std::vector<host::MidiDeviceInfo>{};
+    std::vector<host::MidiDeviceInfo> wanted;
+    for (const std::string& id : ids) {
+        const auto found = std::find_if(listed.begin(), listed.end(),
+                                        [&id](const host::MidiDeviceInfo& one) { return one.id == id; });
+        if (found == listed.end()) {
+            throw protocol::TransportPortError("not_found", "no MIDI input " + id + "; engine.midi_inputs lists them");
+        }
+        wanted.push_back(*found);
+    }
+    if (wanted.size() > midiInputs_.size()) {
+        throw protocol::TransportPortError("invalid_params", "at most " + std::to_string(midiInputs_.size()) +
+                                                                 " MIDI inputs can be open");
+    }
+    const auto openPort = [this](const std::string& id) {
+        return std::find_if(midiInputs_.begin(), midiInputs_.end(),
+                            [&id](const std::optional<MidiInput>& one) { return one && one->id == id; });
+    };
+    // The new ones first: when one does not open, the others close and nothing changed.
+    std::array<std::optional<MidiInput>, protocol::kMaxMidiInputs> next;
+    for (std::size_t port = 0; port < wanted.size(); ++port) {
+        if (openPort(wanted[port].id) == midiInputs_.end()) {
+            next[port] = openMidiInput(wanted[port]);
+        }
+    }
+    for (std::size_t port = 0; port < wanted.size(); ++port) {
+        if (!next[port]) {
+            std::swap(next[port], *openPort(wanted[port].id));
+        }
+    }
+    // `midiInputs_` now holds what closes. An inbox has one port at a time: every old
+    // port lets go before a new one takes it.
+    std::swap(midiInputs_, next);
+    attachMidiInputs();
+    return midiInputs();
+}
+
+EngineHost::MidiInput EngineHost::openMidiInput(const host::MidiDeviceInfo& info) {
+    MidiInput input{info.id, info.name, std::make_shared<realtime::MidiInbox>(midiInboxCapacity_), nullptr};
+    try {
+        input.device = midiDevices_->create(info.id);
+        input.device->setOnLost([this, id = info.id] { midiInputLost(id); });
+        // The device's own thread from here on: it only pushes.
+        input.device->open(info.id, [inbox = input.inbox](const host::MidiInputEvent& event) { inbox->push(event); });
+    } catch (const host::DeviceError& error) {
+        throw protocol::TransportPortError(error.code(), error.what());
+    }
+    return input;
+}
+
+void EngineHost::midiInputLost(const std::string& id) {
+    for (std::optional<MidiInput>& input : midiInputs_) {
+        if (input && input->id == id) {
+            say("the MIDI input " + input->name + " is gone");
+            lostMidiInputs_.push_back(std::move(input->device));
+            input.reset();
+            attachMidiInputs();
+        }
+    }
+}
+
+// What each port of the engine hears becomes what is open on it; the driver leaves a
+// port alone whose inbox stays.
+void EngineHost::attachMidiInputs() {
+    for (const bool attach : {false, true}) {
+        for (std::size_t port = 0; port < midiInputs_.size(); ++port) {
+            const std::shared_ptr<realtime::MidiInbox> inbox =
+                midiInputs_[port] ? midiInputs_[port]->inbox : nullptr;
+            if (attach || engine_->midiInput(static_cast<int>(port)) != inbox.get()) {
+                engine_->setMidiInput(static_cast<int>(port), attach ? inbox : nullptr);
+            }
+        }
+    }
 }
 
 protocol::DeviceInfo EngineHost::selectDevice(const std::string& id) {
@@ -1098,9 +1222,20 @@ bool EngineHost::covers(const model::TrackInput& input) const {
     return input.port >= 0 && input.channels >= 1 && input.port < open && input.channels <= open - input.port;
 }
 
-// Whether main's head still gives the track an input the open input covers.
+bool EngineHost::midiCovers(const model::TrackMidiInput& input) const {
+    return input.port >= 0 && static_cast<std::size_t>(input.port) < midiInputs_.size() &&
+           midiInputs_[static_cast<std::size_t>(input.port)].has_value();
+}
+
+// Whether main's head still gives the track an input the open input covers. An
+// instrument track needs only its `midiInput`: arming it needs an open MIDI input
+// on its port, but one that closes or is lost leaves it armed, recording nothing
+// until an input opens there again (spec, MIDI recording, Arming).
 bool EngineHost::armable(const std::string& trackId) const {
     const model::Track* track = session_->history().head().document.track(trackId);
+    if (track != nullptr && track->kind == model::TrackKind::instrument) {
+        return track->midiInput.has_value();
+    }
     // Without a running device nothing is covered; the reopen prunes.
     return track != nullptr && track->input && (!running_ || covers(*track->input));
 }
@@ -1110,12 +1245,15 @@ bool EngineHost::armable(const std::string& trackId) const {
 // is not reported. While recording, the recording's tracks.
 std::vector<std::string> EngineHost::armedTracks() const {
     std::vector<std::string> out;
-    for (const auto& [trackId, slot] : armed_) {
-        (void)slot;
-        if (recording_ || armable(trackId)) {
-            out.push_back(trackId);
+    for (const auto* arms : {&armed_, &midiArmed_}) {
+        for (const auto& [trackId, slot] : *arms) {
+            (void)slot;
+            if (recording_ || armable(trackId)) {
+                out.push_back(trackId);
+            }
         }
     }
+    std::sort(out.begin(), out.end());
     return out;
 }
 
@@ -1134,26 +1272,39 @@ void EngineHost::followHead() {
 void EngineHost::clearArms() {
     if (engine_) {
         for (const auto& [trackId, slot] : armed_) {
-            unbindMonitor(trackId, slot);
+            unbindMonitor(trackId, slot, false);
+        }
+        for (const auto& [trackId, slot] : midiArmed_) {
+            unbindMonitor(trackId, slot, true);
         }
     }
     armed_.clear();
+    midiArmed_.clear();
 }
 
 // m5b-engine-monitoring: the track's gate (the playback engine's, which every
 // graph's monitor node of that track reads) follows the arm, and the slot writes
-// its capturing.
-void EngineHost::bindMonitor(const std::string& trackId, std::size_t slot) {
+// its capturing (the MIDI capture bank's slot, for an instrument track).
+void EngineHost::bindMonitor(const std::string& trackId, std::size_t slot, bool midi) {
     graph::MonitorGate& gate = engine_->monitorGate(trackId);
     gate.armed.store(true, std::memory_order_release);
-    if (realtime::CaptureBank* bank = engine_->driver().captureBank()) {
+    if (midi) {
+        if (realtime::MidiCaptureBank* bank = engine_->driver().midiCaptureBank()) {
+            bank->bindMonitorGate(slot, &gate);
+        }
+    } else if (realtime::CaptureBank* bank = engine_->driver().captureBank()) {
         bank->bindMonitorGate(slot, &gate);
     }
 }
 
-void EngineHost::unbindMonitor(const std::string& trackId, std::size_t slot) {
+void EngineHost::unbindMonitor(const std::string& trackId, std::size_t slot, bool midi) {
     graph::MonitorGate& gate = engine_->monitorGate(trackId);
-    if (realtime::CaptureBank* bank = engine_->driver().captureBank()) {
+    if (midi) {
+        if (realtime::MidiCaptureBank* bank = engine_->driver().midiCaptureBank()) {
+            bank->bindMonitorGate(slot, nullptr);
+            bank->disarm(slot);
+        }
+    } else if (realtime::CaptureBank* bank = engine_->driver().captureBank()) {
         bank->bindMonitorGate(slot, nullptr);
         bank->disarm(slot);
     }
@@ -1162,9 +1313,27 @@ void EngineHost::unbindMonitor(const std::string& trackId, std::size_t slot) {
 }
 
 // Every armed track whose input is gone, or past what the open input holds, is
-// disarmed; one whose input changed and still fits is armed with the new map.
+// disarmed; one whose input changed and still fits is armed with the new map. An
+// instrument track is disarmed only when it or its `midiInput` is gone: a closed
+// MIDI port leaves it armed (`armable`).
 void EngineHost::pruneArms() {
-    if (recording_ || armed_.empty() || !engine_) {
+    if (recording_ || !engine_) {
+        return;
+    }
+    const model::Document& head = session_->history().head().document;
+    if (realtime::MidiCaptureBank* midiBank = engine_->driver().midiCaptureBank()) {
+        for (auto it = midiArmed_.begin(); it != midiArmed_.end();) {
+            const model::Track* track = head.track(it->first);
+            if (track == nullptr || !track->midiInput) {
+                unbindMonitor(it->first, it->second, true);
+                it = midiArmed_.erase(it);
+                continue;
+            }
+            midiBank->arm(it->second, track->midiInput->port, track->midiInput->channel);
+            ++it;
+        }
+    }
+    if (armed_.empty()) {
         return;
     }
     realtime::CaptureBank* bank = engine_->driver().captureBank();
@@ -1172,7 +1341,7 @@ void EngineHost::pruneArms() {
     for (auto it = armed_.begin(); it != armed_.end();) {
         const model::Track* track = doc.track(it->first);
         if (track == nullptr || !track->input || !covers(*track->input)) {
-            unbindMonitor(it->first, it->second);
+            unbindMonitor(it->first, it->second, false);
             it = armed_.erase(it);
             continue;
         }
@@ -1189,20 +1358,26 @@ protocol::RecordState EngineHost::arm(const std::string& trackId, bool armed) {
     }
     followHead();  // a commit earlier in this pump may have removed or changed an input
     if (!armed) {
-        const auto found = armed_.find(trackId);
-        if (found != armed_.end()) {
-            unbindMonitor(found->first, found->second);
+        if (const auto found = armed_.find(trackId); found != armed_.end()) {
+            unbindMonitor(found->first, found->second, false);
             armed_.erase(found);
+        }
+        if (const auto found = midiArmed_.find(trackId); found != midiArmed_.end()) {
+            unbindMonitor(found->first, found->second, true);
+            midiArmed_.erase(found);
         }
         return recordState();
     }
     requireDevice();
-    if (openInputChannels() == 0) {
-        throw recordError("no_input", "no input is open; engine.select_device opens one with inputId");
-    }
     const model::Track* track = session_->history().head().document.track(trackId);
     if (track == nullptr) {
         throw recordError("not_found", "no track with id " + trackId);
+    }
+    if (track->kind == model::TrackKind::instrument) {
+        return armMidi(trackId, *track);
+    }
+    if (openInputChannels() == 0) {
+        throw recordError("no_input", "no input is open; engine.select_device opens one with inputId");
     }
     if (!track->input) {
         throw recordError("no_input", "track " + trackId + " has no input; track.set_input sets one");
@@ -1229,7 +1404,40 @@ protocol::RecordState EngineHost::arm(const std::string& trackId, bool armed) {
         found = armed_.emplace(trackId, static_cast<std::size_t>(free - used.begin())).first;
     }
     bank->arm(found->second, track->input->port, track->input->channels);
-    bindMonitor(trackId, found->second);
+    bindMonitor(trackId, found->second, false);
+    return recordState();
+}
+
+// An instrument track records its MIDI input: no audio input is needed
+// (m6b-midi-record).
+protocol::RecordState EngineHost::armMidi(const std::string& trackId, const model::Track& track) {
+    if (!track.midiInput) {
+        throw recordError("no_input", "track " + trackId + " has no MIDI input; track.set_midi_input sets one");
+    }
+    if (!midiCovers(*track.midiInput)) {
+        throw recordError("no_input", "no MIDI input is open on port " + std::to_string(track.midiInput->port) +
+                                          "; engine.select_midi_inputs opens one");
+    }
+    realtime::MidiCaptureBank* bank = engine_->driver().midiCaptureBank();
+    if (bank == nullptr) {
+        throw recordError("not_supported", "this engine records no MIDI input");
+    }
+    auto found = midiArmed_.find(trackId);
+    if (found == midiArmed_.end()) {
+        std::vector<bool> used(bank->size(), false);
+        for (const auto& [id, slot] : midiArmed_) {
+            (void)id;
+            used[slot] = true;
+        }
+        const auto free = std::find(used.begin(), used.end(), false);
+        if (free == used.end()) {
+            throw recordError("invalid_state",
+                              "at most " + std::to_string(bank->size()) + " instrument tracks are armed at once");
+        }
+        found = midiArmed_.emplace(trackId, static_cast<std::size_t>(free - used.begin())).first;
+    }
+    bank->arm(found->second, track.midiInput->port, track.midiInput->channel);
+    bindMonitor(trackId, found->second, true);
     return recordState();
 }
 
@@ -1241,12 +1449,16 @@ protocol::TransportState EngineHost::record(bool enabled) {
         return transportState();
     }
     requireDevice();
-    if (openInputChannels() == 0) {
+    followHead();  // the armed set as main's head has it, not as the last tick left it
+    // An open input is needed while an audio track is armed, or none is (m6b-midi-record).
+    if ((!armed_.empty() || midiArmed_.empty()) && openInputChannels() == 0) {
         throw recordError("no_input", "no input is open; engine.select_device opens one with inputId");
     }
-    followHead();  // the armed set as main's head has it, not as the last tick left it
-    if (armed_.empty()) {
+    if (armed_.empty() && midiArmed_.empty()) {
         throw recordError("nothing_armed", "no track is armed; record.arm arms one");
+    }
+    if (!committing_.empty()) {
+        throw recordError("invalid_state", "the last recording is still being committed");
     }
     if (!recording_) {
         startRecording();
@@ -1272,6 +1484,17 @@ std::string EngineHost::newTakeId() const {
     }
 }
 
+// The range the wrap, the recorders' stamps and the takes of the recording follow.
+void EngineHost::setRecordLoop(std::optional<realtime::CaptureLoop> loop) {
+    recordLoop_ = loop;
+    engine_->setRecordingLoop(loop);
+}
+
+// The stamps of a loop recording run on over its wraps; the timeline does not.
+std::int64_t EngineHost::landsAt(std::int64_t stamp, std::int64_t offset) const {
+    return recordLoop_ ? recordLoop_->placeAt(stamp - offset) : stamp - offset;
+}
+
 // A take on `trackId`: its manifest is durable, then its recorder starts. Leaves
 // nothing in media/recording/ when either fails.
 EngineHost::Take EngineHost::beginTrackTake(const std::string& trackId, std::size_t slot,
@@ -1285,6 +1508,9 @@ EngineHost::Take EngineHost::beginTrackTake(const std::string& trackId, std::siz
     manifest.channels = input.channels;
     manifest.sampleRate = rate;
     manifest.recordOffset = offset;
+    if (recordLoop_) {
+        manifest.loop = session::TakeLoop{recordLoop_->left, recordLoop_->right, 1};
+    }
     const fs::path audio = session::beginTake(*session_, manifest);
     Take take;
     take.slot = slot;
@@ -1297,10 +1523,19 @@ EngineHost::Take EngineHost::beginTrackTake(const std::string& trackId, std::siz
     try {
         const std::string takeId = manifest.takeId;
         // On the writer thread, before the first frame is written: the take's
-        // position is durable before any of its audio.
-        engine_->driver().captureBank()->recorder(slot).start(
-            audio, rate, [bundle, takeId](std::int64_t start) { session::markTakeStart(bundle, takeId, start); }, {},
-            input.channels, window, offset);
+        // position is durable before any of its audio. In a loop recording that is
+        // its place in the range and the pass it lands in, from the stamp the audio
+        // thread gave that frame.
+        const auto onStart = [bundle, takeId, offset, loop = recordLoop_](std::int64_t start) {
+            if (loop) {
+                const std::int64_t lands = start - offset;
+                session::markTakeStart(bundle, takeId, loop->placeAt(lands) + offset, loop->passAt(lands));
+            } else {
+                session::markTakeStart(bundle, takeId, start);
+            }
+        };
+        engine_->driver().captureBank()->recorder(slot).start(audio, rate, onStart, {}, input.channels, window, offset,
+                                                              recordLoop_);
     } catch (...) {
         try {
             session::discardTake(*session_, manifest.takeId);
@@ -1311,11 +1546,75 @@ EngineHost::Take EngineHost::beginTrackTake(const std::string& trackId, std::siz
     return take;
 }
 
+// A MIDI take on `trackId` (m6b-midi-record), as beginTrackTake: its manifest is
+// durable, then its recorder starts; nothing is left behind when either fails.
+// `monitorFrom` is where auto thru starts while the take is captured, which is not
+// always where `window` does.
+EngineHost::Take EngineHost::beginMidiTake(const std::string& trackId, std::size_t slot,
+                                           const model::TrackMidiInput& input, std::int64_t offset,
+                                           realtime::CaptureWindow window, std::int64_t monitorFrom) {
+    const fs::path bundle = session_->bundlePath();
+    session::TakeManifest manifest;
+    manifest.takeId = newTakeId();
+    manifest.trackId = trackId;
+    manifest.kind = session::TakeKind::midi;
+    manifest.channels = 0;
+    manifest.sampleRate = session_->history().head().document.root().sampleRate;
+    manifest.recordOffset = offset;
+    if (recordLoop_) {
+        manifest.loop = session::TakeLoop{recordLoop_->left, recordLoop_->right, 1};
+    }
+    const fs::path events = session::beginTake(*session_, manifest);
+    Take take;
+    take.slot = slot;
+    take.midi = true;
+    take.recordOffset = offset;
+    take.midiInput = input;
+    take.state.takeId = manifest.takeId;
+    take.state.trackId = trackId;
+    take.state.kind = std::string(session::takeKindName(session::TakeKind::midi));
+    take.until = window.until;
+    try {
+        const std::string takeId = manifest.takeId;
+        // Before the first event is written: the take's position is durable first.
+        const auto onStart = [bundle, takeId, offset, loop = recordLoop_](std::int64_t start) {
+            if (loop) {
+                const std::int64_t lands = start - offset;
+                session::markTakeStart(bundle, takeId, loop->placeAt(lands) + offset, loop->passAt(lands));
+            } else {
+                session::markTakeStart(bundle, takeId, start);
+            }
+        };
+        // Before the recorder starts: no callback sees the take with the last one's.
+        engine_->driver().midiCaptureBank()->monitorFrom(slot, monitorFrom);
+        engine_->driver().midiCaptureBank()->recorder(slot).start(events, onStart, {}, window);
+    } catch (...) {
+        try {
+            session::discardTake(*session_, manifest.takeId);
+        } catch (...) {
+        }
+        throw;
+    }
+    return take;
+}
+
+void EngineHost::holdCapture(const Take& take, bool held) {
+    if (take.midi) {
+        engine_->driver().midiCaptureBank()->holdCapture(take.slot, held);
+    } else {
+        engine_->driver().captureBank()->holdCapture(take.slot, held);
+    }
+}
+
 // Stops the take's recorder and notes how it ended, in its state and its manifest.
 // A forced `device` is every take's end. A forced `disk` (a write failure that was
 // not this take's own) names only a take it cut short: one that overflowed, or
 // whose punch-out had passed, keeps its own end.
 void EngineHost::endTake(Take& take, std::optional<realtime::EndedBy> forced) {
+    if (take.midi) {
+        endMidiTake(take, forced);
+        return;
+    }
     realtime::Recorder& recorder = engine_->driver().captureBank()->recorder(take.slot);
     const realtime::Recorder::Result result = recorder.stop();
     realtime::EndedBy endedBy = result.endedBy;
@@ -1328,7 +1627,40 @@ void EngineHost::endTake(Take& take, std::optional<realtime::EndedBy> forced) {
     take.state.overflows = result.overflows;
     take.state.durableFrames = result.frames;
     if (result.frames > 0) {
-        take.state.startFrame = result.startPosition - take.recordOffset;
+        take.state.startFrame = landsAt(result.startPosition, take.recordOffset);
+        if (recordLoop_) {
+            take.state.pass = recordLoop_->passAt(result.startPosition + result.frames - 1 - take.recordOffset);
+        }
+    }
+    try {
+        session::markTakeEnd(session_->bundlePath(), take.state.takeId, *take.state.endedBy, result.overflows);
+    } catch (const std::exception& error) {
+        say("cannot note how take " + take.state.takeId + " ended: " + error.what());
+    }
+}
+
+// A MIDI take ends as an audio take does; its durable frames are the range its
+// events were written over.
+void EngineHost::endMidiTake(Take& take, std::optional<realtime::EndedBy> forced) {
+    realtime::MidiRecorder& recorder = engine_->driver().midiCaptureBank()->recorder(take.slot);
+    const realtime::MidiRecorder::Result result = recorder.stop();
+    realtime::EndedBy endedBy = result.endedBy;
+    if (forced == realtime::EndedBy::device ||
+        (forced == realtime::EndedBy::disk && endedBy == realtime::EndedBy::stop && !recorder.windowPassed())) {
+        endedBy = *forced;
+    }
+    take.ended = true;
+    take.events = result.events;
+    take.state.endedBy = std::string(realtime::endedByName(endedBy));
+    take.state.overflows = result.overflows;
+    const bool started = result.startPosition != realtime::MidiRecorder::kNoStart &&
+                         result.endPosition != realtime::MidiRecorder::kNoStart;
+    take.state.durableFrames = started ? std::max<std::int64_t>(result.endPosition - result.startPosition, 0) : 0;
+    if (started) {
+        take.state.startFrame = landsAt(result.startPosition, take.recordOffset);
+        if (recordLoop_ && take.state.durableFrames > 0) {
+            take.state.pass = recordLoop_->passAt(result.endPosition - 1 - take.recordOffset);
+        }
     }
     try {
         session::markTakeEnd(session_->bundlePath(), take.state.takeId, *take.state.endedBy, result.overflows);
@@ -1356,6 +1688,11 @@ void EngineHost::startRecording() {
         recordAt = locators->left;
     }
     const bool punchOut = locators != nullptr && punch.out && recordAt < locators->right;
+    // Loop recording (m6b-loop-takes): over the locators as they are now.
+    std::optional<realtime::CaptureLoop> loop;
+    if (session_->cycle() && locators != nullptr && recordAt < locators->right && !punchOut) {
+        loop = realtime::CaptureLoop{locators->left, locators->right};
+    }
     const bool preroll = fromStop && preroll_.enabled;
     const bool countIn = fromStop && countIn_.enabled;
     const std::int64_t playFrom = preroll ? playback::prerollStart(doc.root().tempo, rate, recordAt, preroll_.bars) : playhead;
@@ -1366,12 +1703,27 @@ void EngineHost::startRecording() {
     if (punchOut) {
         window.until = locators->right + offset;
     }
+    // A MIDI take always starts at R exactly: a key is stamped with the frame heard
+    // as it was struck, one MIDI record offset before its span (m6b-midi-record).
+    const std::int64_t midiOffset = engine_->driver().latency().midiRecordOffsetFrames;
+    realtime::CaptureWindow midiWindow;
+    midiWindow.from = recordAt + midiOffset;
+    if (punchOut) {
+        midiWindow.until = locators->right + midiOffset;
+    }
+    // Thru is not gated by that start unless audio monitoring would be: with no
+    // punch-in, pre-roll or count-in it carries on from stopped (or starts at once
+    // while playing), so a held chord is not cut and no key is lost to the offset.
+    const std::int64_t thruFrom = punchIn || preroll || countIn ? midiWindow.from : realtime::CaptureWindow{}.from;
     realtime::CountIn counted;
     if (countIn) {
         counted.beats = countIn_.bars * playback::kBeatsPerBar;
         counted.beatFrames = playback::beatFramesAt(doc.root().tempo, rate, playFrom);
     }
 
+    // Before the first recorder starts, so that every take's stamps run on over the
+    // same wraps; the passes count from that recorder on.
+    setRecordLoop(loop);
     std::vector<Take> takes;
     try {
         for (const auto& [trackId, slot] : armed_) {
@@ -1381,18 +1733,30 @@ void EngineHost::startRecording() {
             }
             takes.push_back(beginTrackTake(trackId, slot, *track->input, offset, window, 0));
         }
+        for (const auto& [trackId, slot] : midiArmed_) {
+            const model::Track* track = doc.track(trackId);
+            if (track == nullptr || !track->midiInput) {
+                throw recordError("invalid_state", "track " + trackId + " is armed without a MIDI input");
+            }
+            takes.push_back(beginMidiTake(trackId, slot, *track->midiInput, midiOffset, midiWindow, thruFrom));
+        }
     } catch (...) {
         for (const Take& take : takes) {
-            bank.recorder(take.slot).stop();
+            if (take.midi) {
+                engine_->driver().midiCaptureBank()->recorder(take.slot).stop();
+            } else {
+                bank.recorder(take.slot).stop();
+            }
             try {
                 session::discardTake(*session_, take.state.takeId);
             } catch (...) {
             }
         }
+        setRecordLoop(std::nullopt);
         throw;
     }
     for (const Take& take : takes) {
-        bank.holdCapture(take.slot, true);  // auto monitoring runs on over an overflow
+        holdCapture(take, true);  // auto monitoring runs on over an overflow
     }
     takes_ = std::move(takes);
     lastTakes_.clear();
@@ -1400,7 +1764,7 @@ void EngineHost::startRecording() {
     // No new head of main may remove or re-route a track being recorded, whatever
     // path it comes by (command, plan, merge, undo, redo, rollback).
     session_->setHeadGuard([this](const command::Revision& next) { guardRecordedTracks(next.document); });
-    engine_->driver().setCaptureActive(true);  // the cycle records straight through
+    engine_->driver().setCaptureActive(true);  // without a loop the cycle records straight through
     if (fromStop) {
         transport.play(playFrom, counted);  // one locate carrying the start and the count-in
     }
@@ -1408,10 +1772,39 @@ void EngineHost::startRecording() {
 
 void EngineHost::pollRecording() {
     realtime::CaptureBank& bank = *engine_->driver().captureBank();
-    bool endAll = false;
+    // A punch-out ends the recording once every running take's window has passed:
+    // an audio take's and a MIDI take's end their record offsets apart, so neither
+    // may cut the other short of the right locator (m6b-midi-record).
+    bool running = false;
+    bool allPassed = true;
     std::optional<realtime::EndedBy> cause;  // `disk` once a write failure ends the recording
     for (Take& take : takes_) {
         if (take.ended) {
+            continue;
+        }
+        if (take.midi) {
+            realtime::MidiRecorder& recorder = engine_->driver().midiCaptureBank()->recorder(take.slot);
+            if (!playbackOptions_.midiCapture.recorder.writerThread) {
+                recorder.drain();
+            }
+            const std::int64_t start = recorder.startPosition();
+            const std::int64_t durable = recorder.durablePosition();
+            if (start != realtime::MidiRecorder::kNoStart) {
+                take.state.startFrame = landsAt(start, take.recordOffset);
+            }
+            if (recordLoop_) {
+                take.state.pass = engine_->driver().capturePass() + 1;
+            }
+            take.state.durableFrames = start != realtime::MidiRecorder::kNoStart &&
+                                               durable != realtime::MidiRecorder::kNoStart
+                                           ? std::max<std::int64_t>(durable - start, 0)
+                                           : 0;
+            take.state.overflows = recorder.overflows();  // a MIDI take goes on over them
+            running = true;
+            allPassed = allPassed && recorder.windowPassed();
+            if (recorder.diskFailed()) {
+                cause = realtime::EndedBy::disk;
+            }
             continue;
         }
         realtime::Recorder& recorder = bank.recorder(take.slot);
@@ -1420,16 +1813,20 @@ void EngineHost::pollRecording() {
         }
         const std::int64_t start = recorder.startPosition();
         if (start != realtime::Recorder::kNoStart) {
-            take.state.startFrame = start - take.recordOffset;
+            take.state.startFrame = landsAt(start, take.recordOffset);
+        }
+        if (recordLoop_) {
+            take.state.pass = engine_->driver().capturePass() + 1;  // a wrap is a change of the record state
         }
         take.state.durableFrames = recorder.durableFrames();
         // A punch-out: the window's end has passed (m5b-engine-punch-count-in).
-        endAll = endAll || recorder.windowPassed();
+        running = true;
+        allPassed = allPassed && recorder.windowPassed();
         if (recorder.diskFailed()) {
             cause = realtime::EndedBy::disk;
         }
     }
-    if (endAll || cause) {
+    if ((running && allPassed) || cause) {
         finishRecording(cause);  // each take says how it ended
         return;
     }
@@ -1438,7 +1835,7 @@ void EngineHost::pollRecording() {
     // gives the gap (m6b-overflow-continue).
     std::vector<Take> continued;
     for (Take& take : takes_) {
-        if (take.ended || !bank.recorder(take.slot).overflowed()) {
+        if (take.ended || take.midi || !bank.recorder(take.slot).overflowed()) {
             continue;
         }
         endTake(take, std::nullopt);
@@ -1467,30 +1864,40 @@ void EngineHost::pollRecording() {
     }
 }
 
+struct EngineHost::Preparation {
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::atomic<bool> cancel{false};
+    bool done = false;  // under the mutex, with what follows
+    std::vector<session::PreparedTake> takes;
+    std::string error;  // why there are none
+};
+
+// The takes end here, their files closed; what is left is their revision, which
+// waits for the take worker and commitFinished().
 void EngineHost::finishRecording(std::optional<realtime::EndedBy> forced) {
     if (!recording_) {
         return;
     }
     recording_ = false;
-    session_->setHeadGuard({});
     engine_->driver().setCaptureActive(false);
-    realtime::CaptureBank& bank = *engine_->driver().captureBank();
     const model::Document& head = session_->history().head().document;
-    std::vector<std::string> commit;
     std::vector<protocol::RecordTakeState> ended;
     for (Take& take : takes_) {
         if (!take.ended) {
             endTake(take, forced);
         }
-        bank.holdCapture(take.slot, false);
-        const protocol::RecordTakeState& state = take.state;
-        if (state.durableFrames > 0 && head.track(state.trackId) == nullptr) {
+        holdCapture(take, false);
+        const protocol::RecordTakeState state = take.state;
+        // A MIDI take with no event has nothing to commit (m6b-midi-record).
+        const bool captured = state.durableFrames > 0 && (!take.midi || take.events > 0);
+        if (captured && head.track(state.trackId) == nullptr) {
             // Its track went on a path the guard did not see: the take stays
             // pending (record.recover_take places it on another or a new track),
             // and the other takes still commit.
             say("track " + state.trackId + " is gone: take " + state.takeId + " stays pending");
-        } else if (state.durableFrames > 0) {
-            commit.push_back(state.takeId);
+        } else if (captured) {
+            committing_.push_back(std::move(take));
         } else {
             try {
                 session::discardTake(*session_, state.takeId);  // nothing captured: to trash/
@@ -1500,19 +1907,130 @@ void EngineHost::finishRecording(std::optional<realtime::EndedBy> forced) {
         }
         ended.push_back(state);
     }
+    setRecordLoop(std::nullopt);  // the cycle flag and the locators rule again
     takes_.clear();
     lastTakes_ = std::move(ended);
-    if (!commit.empty()) {
+    armHead_ = session_->history().head().envelope.id;
+    pruneArms();
+    if (committing_.empty()) {
+        session_->setHeadGuard({});
+        return;
+    }
+    postPreparation();
+    commitFinished(false);  // a worker that ran it inline has finished
+}
+
+void EngineHost::postPreparation() {
+    preparation_ = std::make_shared<Preparation>();
+    std::vector<std::string> takeIds;
+    for (const Take& take : committing_) {
+        takeIds.push_back(take.state.takeId);
+    }
+    // Only the takes' files and the shared state: the host may be gone by then.
+    auto work = [state = preparation_, bundle = session_->bundlePath(), takeIds = std::move(takeIds)] {
+        std::vector<session::PreparedTake> takes;
+        std::string error;
         try {
-            session::commitTakes(*session_, commit, actor_, timestamp());
-            audition_.mainCommitted();  // the engine plays the new clips
-        } catch (const std::exception& error) {
-            // The takes stay pending: record.recover_take commits them later.
-            say("cannot commit the recording: " + std::string(error.what()));
+            takes = session::prepareTakes(bundle, takeIds, &state->cancel);
+        } catch (const std::exception& e) {
+            error = e.what();
+        } catch (...) {
+            error = "the preparation threw a non-standard exception";
         }
+        {
+            std::lock_guard lock(state->mutex);
+            if (state->cancel) {  // nobody commits them any more
+                for (const session::PreparedTake& take : std::exchange(takes, {})) {
+                    session::discardPrepared(take);
+                }
+            }
+            state->takes = std::move(takes);
+            state->error = std::move(error);
+            state->done = true;
+        }
+        state->changed.notify_all();
+    };
+    try {
+        if (takeWorker_) {
+            takeWorker_(std::move(work));
+        } else {
+            takeThread_ = std::thread(std::move(work));  // the last one was joined at its commit
+        }
+    } catch (const std::exception& error) {
+        std::lock_guard lock(preparation_->mutex);
+        preparation_->error = error.what();
+        preparation_->done = true;
+    }
+}
+
+void EngineHost::commitFinished(bool wait) {
+    if (committing_.empty()) {
+        return;
+    }
+    std::vector<session::PreparedTake> prepared;
+    std::string error;
+    {
+        std::unique_lock lock(preparation_->mutex);
+        if (wait) {
+            preparation_->changed.wait(lock, [this] { return preparation_->done; });
+        }
+        if (!preparation_->done) {
+            return;
+        }
+        prepared = std::move(preparation_->takes);
+        error = std::move(preparation_->error);
+    }
+    if (takeThread_.joinable()) {
+        takeThread_.join();  // at its last statement
+    }
+    preparation_.reset();
+    committing_.clear();
+    session_->setHeadGuard({});
+    // The guard kept their tracks; one that went on a path it did not see leaves its
+    // take pending, and the others still commit.
+    const model::Document& head = session_->history().head().document;
+    std::erase_if(prepared, [&](const session::PreparedTake& take) {
+        if (head.track(take.manifest.trackId) != nullptr) {
+            return false;
+        }
+        say("track " + take.manifest.trackId + " is gone: take " + take.manifest.takeId + " stays pending");
+        session::discardPrepared(take);
+        return true;
+    });
+    if (error.empty() && !prepared.empty()) {
+        try {
+            session::commitPrepared(*session_, prepared, {}, actor_, timestamp());
+            audition_.mainCommitted();  // the engine plays the new clips
+        } catch (const std::exception& e) {
+            error = e.what();
+        }
+    }
+    if (!error.empty()) {
+        // The takes stay pending: record.recover_take commits them later.
+        say("cannot commit the recording: " + error);
     }
     armHead_ = session_->history().head().envelope.id;
     pruneArms();
+}
+
+// Nothing more commits: the takes stay pending where they are.
+void EngineHost::abandonCommit() {
+    if (committing_.empty()) {
+        return;
+    }
+    {
+        std::lock_guard lock(preparation_->mutex);
+        preparation_->cancel = true;
+        for (const session::PreparedTake& take : std::exchange(preparation_->takes, {})) {
+            session::discardPrepared(take);
+        }
+    }
+    if (takeThread_.joinable()) {
+        takeThread_.join();  // it stops at its next buffer
+    }
+    preparation_.reset();
+    committing_.clear();
+    session_->setHeadGuard({});
 }
 
 void EngineHost::abandonRecording() {
@@ -1525,22 +2043,36 @@ void EngineHost::abandonRecording() {
     realtime::CaptureBank& bank = *engine_->driver().captureBank();
     for (const Take& take : takes_) {
         if (!take.ended) {
-            bank.recorder(take.slot).stop();  // the file is closed and stays pending
+            // The file is closed and stays pending.
+            if (take.midi) {
+                engine_->driver().midiCaptureBank()->recorder(take.slot).stop();
+            } else {
+                bank.recorder(take.slot).stop();
+            }
         }
-        bank.holdCapture(take.slot, false);
+        holdCapture(take, false);
     }
+    setRecordLoop(std::nullopt);
     takes_.clear();
 }
 
-// The head guard while recording: a track being recorded keeps existing and
-// keeps the input its take began with.
+// The head guard while recording, and until the recording's commit: a track being
+// recorded keeps existing and keeps the input its take began with.
 void EngineHost::guardRecordedTracks(const model::Document& next) const {
-    for (const Take& take : takes_) {
+    for (const Take& take : recording_ ? takes_ : committing_) {
         const std::string& trackId = take.state.trackId;
         const model::Track* track = next.track(trackId);
         if (track == nullptr) {
             throw command::CommandError("track_recording",
                                         "track " + trackId + " is being recorded; end the recording before removing it");
+        }
+        if (take.midi) {
+            if (!track->midiInput || !(*track->midiInput == take.midiInput)) {
+                throw command::CommandError("track_recording", "track " + trackId +
+                                                                   " is being recorded; end the recording before "
+                                                                   "changing its MIDI input");
+            }
+            continue;
         }
         if (!track->input || !(*track->input == take.input)) {
             throw command::CommandError("track_recording",
@@ -1552,7 +2084,11 @@ void EngineHost::guardRecordedTracks(const model::Document& next) const {
 protocol::RecordState EngineHost::recordState() const {
     protocol::RecordState out;
     out.recording = recording_;
+    out.committing = !committing_.empty();
     out.armed = armedTracks();
+    if (recordLoop_) {
+        out.loop = protocol::RecordLoop{recordLoop_->left, recordLoop_->right};
+    }
     if (recording_) {
         for (const Take& take : takes_) {
             out.takes.push_back(take.state);
@@ -1566,15 +2102,15 @@ protocol::RecordState EngineHost::recordState() const {
 std::vector<protocol::PendingTake> EngineHost::pendingTakes() const {
     std::vector<protocol::PendingTake> out;
     for (const session::TakeManifest& manifest : session::pendingTakes(session_->bundlePath())) {
-        const bool beingRecorded = std::any_of(takes_.begin(), takes_.end(), [&](const Take& take) {
-            return take.state.takeId == manifest.takeId;
-        });
-        if (beingRecorded) {
+        const auto isThis = [&](const Take& take) { return take.state.takeId == manifest.takeId; };
+        if (std::any_of(takes_.begin(), takes_.end(), isThis) ||
+            std::any_of(committing_.begin(), committing_.end(), isThis)) {
             continue;
         }
         protocol::PendingTake take;
         take.takeId = manifest.takeId;
         take.trackId = manifest.trackId;
+        take.kind = std::string(session::takeKindName(manifest.kind));
         take.channels = manifest.channels;
         take.sampleRate = manifest.sampleRate;
         if (manifest.startPosition) {
@@ -1587,38 +2123,58 @@ std::vector<protocol::PendingTake> EngineHost::pendingTakes() const {
     return out;
 }
 
-protocol::RecoverResult EngineHost::recoverTake(const std::string& takeId, bool accept,
-                                                const std::optional<std::string>& trackId, std::string actor,
-                                                std::string time) {
-    const bool beingRecorded =
-        std::any_of(takes_.begin(), takes_.end(), [&](const Take& take) { return take.state.takeId == takeId; });
-    if (beingRecorded) {
+void EngineHost::requireNotRecorded(const std::string& takeId) const {
+    const auto isThis = [&](const Take& take) { return take.state.takeId == takeId; };
+    if (std::any_of(takes_.begin(), takes_.end(), isThis)) {
         throw recordError("invalid_state", "take " + takeId + " is being recorded");
     }
-    if (!accept) {
-        session::discardTake(*session_, takeId);
-        return {nullptr, true};
+    if (std::any_of(committing_.begin(), committing_.end(), isThis)) {
+        throw recordError("invalid_state", "take " + takeId + " is being committed");
     }
+}
+
+void EngineHost::discardPending(const std::string& takeId) {
+    requireNotRecorded(takeId);
+    session::discardTake(*session_, takeId);
+}
+
+const command::Revision* EngineHost::checkRecover(const std::string& takeId,
+                                                  const std::optional<std::string>& trackId) {
+    requireNotRecorded(takeId);
+    if (const command::Revision* committed = session::revisionOfTake(*session_, takeId)) {
+        return committed;
+    }
+    // Looked up among the pending takes: the client's takeId forms no path before it
+    // names one of them.
+    const fs::path bundle = session_->bundlePath();
+    const std::vector<session::TakeManifest> pending = session::pendingTakes(bundle);
+    const auto found = std::find_if(pending.begin(), pending.end(),
+                                    [&](const session::TakeManifest& one) { return one.takeId == takeId; });
+    if (found == pending.end()) {
+        throw session::SessionError("take_not_found", "no pending take " + takeId);
+    }
+    const fs::path data = found->kind == session::TakeKind::midi ? session::takeEventsPath(bundle, takeId)
+                                                                 : session::takeAudioPath(bundle, takeId);
+    if (!found->startPosition || !fs::exists(data)) {
+        throw session::SessionError("take_has_no_audio", "take " + takeId + " has no recorded audio");
+    }
+    if (trackId && session_->history().head().document.track(*trackId) == nullptr) {
+        throw recordError("not_found", "no track with id " + *trackId);
+    }
+    return nullptr;
+}
+
+const command::Revision& EngineHost::commitRecovered(const session::PreparedTake& take,
+                                                     const std::optional<std::string>& trackId, std::string actor,
+                                                     std::string time) {
     // On the named track; with none named, on its own track, or on a new one
     // when its own is gone (removed while it was recorded, on a path that did not
     // refuse it).
     session::TakePlacement placement;
     placement.trackId = trackId;
-    if (!trackId) {
-        // Looked up among the pending takes: the client's takeId never forms a path here.
-        for (const session::TakeManifest& pending : session::pendingTakes(session_->bundlePath())) {
-            if (pending.takeId == takeId) {
-                placement.newTrack = session_->history().head().document.track(pending.trackId) == nullptr;
-            }
-        }
-    }
-    const std::string before = session_->history().head().envelope.id;
-    const command::Revision* revision =
-        &session::commitTake(*session_, takeId, std::move(actor), std::move(time), placement);
-    if (session_->history().head().envelope.id != before) {
-        audition_.mainCommitted();
-    }
-    return {revision, false};
+    placement.newTrack =
+        !trackId && session_->history().head().document.track(take.manifest.trackId) == nullptr;
+    return session::commitPrepared(*session_, {take}, placement, std::move(actor), std::move(time));
 }
 
 std::optional<graph::MeterReading> EngineHost::inputMeter(const std::string& trackId) {

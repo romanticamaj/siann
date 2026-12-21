@@ -272,6 +272,12 @@ using StreamReuse = std::function<realtime::DiskStream*(const std::string& track
 // Returns a monitored track's gate (m5b-engine-monitoring), or nullptr for none.
 using GateFor = std::function<const graph::MonitorGate*(const std::string& trackId)>;
 
+// Whether the live strip of an instrument track has a MidiInputNode (m6b-midi-input).
+bool hearsMidiInput(const model::Track& track) {
+    return track.kind == model::TrackKind::instrument && track.monitor != model::MonitorMode::off &&
+           track.midiInput.has_value();
+}
+
 // compileForPlayback() with stream reuse. `tracks` receives every track's
 // stream (reused or new); compiled.streams holds only the new ones.
 CompiledPlayback compileWith(const model::Document& document, const std::filesystem::path& bundle,
@@ -291,30 +297,39 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
     std::map<std::string, engine::TrackTaps> taps;
     for (const engine::FlatTrack& flat : flatTracks) {
         const model::Track& track = *flat.track;
-        detail::StreamKey key = streamKey(flat);
-        realtime::DiskStream* stream = reuse ? reuse(track.id, key) : nullptr;
-        if (stream == nullptr) {
-            std::vector<realtime::StreamClip> clips;
-            for (const engine::FlatClip& clip : flat.clips) {
-                if (clip.muted) {
-                    continue;  // m6a-engine-clip-mute: before the reader is opened
+        // An instrument track streams nothing: its first slot plays its MIDI clips
+        // (m6b-midi-graph), which the source holds in memory.
+        graph::MidiSourceNode* midi = nullptr;
+        graph::NodeId player = 0;
+        if (track.kind == model::TrackKind::instrument) {
+            auto source = std::make_unique<graph::MidiSourceNode>(track.channels);
+            midi = source.get();
+            player = builder.add(std::move(source), track.id + ".midi");
+        } else {
+            detail::StreamKey key = streamKey(flat);
+            realtime::DiskStream* stream = reuse ? reuse(track.id, key) : nullptr;
+            if (stream == nullptr) {
+                std::vector<realtime::StreamClip> clips;
+                for (const engine::FlatClip& clip : flat.clips) {
+                    if (clip.muted) {
+                        continue;  // m6a-engine-clip-mute: before the reader is opened
+                    }
+                    auto found = readers.find(clip.media->contentHash);
+                    if (found == readers.end()) {
+                        found = readers.emplace(clip.media->contentHash, openReader(*clip.media, bundle)).first;
+                    }
+                    clips.push_back(realtime::StreamClip{clip.timelineStart, clip.sourceStart, clip.length, clip.gain,
+                                                         found->second, clip.fade});
                 }
-                auto found = readers.find(clip.media->contentHash);
-                if (found == readers.end()) {
-                    found = readers.emplace(clip.media->contentHash, openReader(*clip.media, bundle)).first;
-                }
-                clips.push_back(realtime::StreamClip{clip.timelineStart, clip.sourceStart, clip.length, clip.gain,
-                                                     found->second, clip.fade});
+                compiled.streams.push_back(
+                    std::make_unique<realtime::DiskStream>(track.channels, std::move(clips), options.ringFrames));
+                stream = compiled.streams.back().get();
             }
-            compiled.streams.push_back(
-                std::make_unique<realtime::DiskStream>(track.channels, std::move(clips), options.ringFrames));
-            stream = compiled.streams.back().get();
+            if (tracks != nullptr) {
+                tracks->insert_or_assign(track.id, detail::TrackStream{stream, std::move(key)});
+            }
+            player = builder.add(std::make_unique<realtime::StreamingPlayerNode>(*stream), track.id + ".stream");
         }
-        if (tracks != nullptr) {
-            tracks->insert_or_assign(track.id, detail::TrackStream{stream, std::move(key)});
-        }
-        const graph::NodeId player =
-            builder.add(std::make_unique<realtime::StreamingPlayerNode>(*stream), track.id + ".stream");
         // The fader's kMute is the track's own mute, the value a mute gesture
         // writes; solo silence stays separate so no gesture can lift it.
         const graph::NodeId fader = builder.add(
@@ -324,12 +339,22 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
             track.id + ".fader");
         const graph::NodeId meter = builder.add(std::make_unique<graph::MeterNode>(2), track.id + ".meter");
         // m5b-engine-monitoring: the strip of a monitored track starts with its
-        // monitor input (the clips or the device input, decided per block).
+        // monitor input (the clips or the device input, decided per block). An
+        // instrument track monitors its MIDI input, if it has one (m6b-midi-input).
         std::optional<graph::NodeId> monitor;
-        if (track.monitor != model::MonitorMode::off) {
-            const graph::MonitorInputMode mode = track.monitor == model::MonitorMode::input
-                                                     ? graph::MonitorInputMode::input
-                                                     : graph::MonitorInputMode::automatic;
+        graph::MidiInputNode* midiInput = nullptr;
+        const graph::MonitorInputMode mode = track.monitor == model::MonitorMode::input
+                                                 ? graph::MonitorInputMode::input
+                                                 : graph::MonitorInputMode::automatic;
+        if (hearsMidiInput(track)) {
+            auto input = std::make_unique<graph::MidiInputNode>(track.channels, track.midiInput->port,
+                                                                track.midiInput->channel, mode,
+                                                                gateFor ? gateFor(track.id) : nullptr);
+            midiInput = input.get();
+            const graph::NodeId thru = builder.add(std::move(input), track.id + ".midi-input");
+            builder.connect(player, thru);
+            player = thru;
+        } else if (track.monitor != model::MonitorMode::off && midi == nullptr) {
             const int port = track.input ? track.input->port : 0;
             const int inputChannels = track.input ? track.input->channels : 0;
             monitor = builder.add(std::make_unique<graph::MonitorInputNode>(track.channels, mode, port, inputChannels,
@@ -344,6 +369,10 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
             for (const model::PluginSlot* slot : document.slotsOnTrack(track.id)) {
                 if (auto node =
                         plugins->lanedPluginNode(*slot, track.channels, engine::slotLanes(automation, slot->id))) {
+                    if (midi != nullptr && engine::playInstrument(document, track, *slot, *midi, *node) &&
+                        midiInput != nullptr) {
+                        static_cast<graph::PluginNode&>(*node).setMidiInput(*midiInput);
+                    }
                     const graph::NodeId insert = builder.add(std::move(node), track.id + ".insert." + slot->id);
                     compiled.slots.emplace(pluginSlotKey(slot->id), insert);
                     builder.connect(previous, insert);
@@ -590,10 +619,14 @@ PlaybackEngine::PlaybackEngine(session::Session& session, PlaybackOptions option
                session.history().head().document.root().sampleRate,
                options_.maxBlockFrames, options_.pluginEventCapacity),
       butler_(options_.butler),
-      driver_(realtime::GraphDriver::Options{options_.fadeFrames, std::chrono::milliseconds(500),
-                                             realtime::GraphDriver::kDefaultMeterCapacity,
-                                             [this](std::uint64_t epoch) { retired(epoch); }, options_.callbackClock,
-                                             options_.capture}),
+      driver_([this] {
+          realtime::GraphDriver::Options driver{options_.fadeFrames, std::chrono::milliseconds(500),
+                                                realtime::GraphDriver::kDefaultMeterCapacity,
+                                                [this](std::uint64_t epoch) { retired(epoch); }, options_.callbackClock,
+                                                options_.capture};
+          driver.midiCapture = options_.midiCapture;
+          return driver;
+      }()),
       dispatcher_(driver_),
       transport_(driver_, butler_, options_.transport) {}
 
@@ -631,6 +664,11 @@ void PlaybackEngine::setCycle(bool enabled) {
 
 bool PlaybackEngine::cycle() const {
     return transport_.cycle();
+}
+
+void PlaybackEngine::setRecordingLoop(std::optional<realtime::CaptureLoop> loop) {
+    transport_.setLoopOverride(loop ? std::optional{std::pair{loop->left, loop->right}} : std::nullopt);
+    driver_.setCaptureLoop(loop);
 }
 
 void PlaybackEngine::setClick(bool enabled, std::int32_t gainMilliDb) {
@@ -1030,6 +1068,9 @@ AuditionCost PlaybackEngine::estimateCost(const model::Document& document) const
     }
     const std::vector<engine::FlatTrack> flat = engine::flattenClips(document);
     for (const engine::FlatTrack& track : flat) {
+        if (track.track->kind == model::TrackKind::instrument) {
+            continue;  // no stream
+        }
         const auto live = liveTracks_.find(track.track->id);
         if (live != liveTracks_.end() && live->second.key == streamKey(track)) {
             continue;
@@ -1043,7 +1084,8 @@ AuditionCost PlaybackEngine::estimateCost(const model::Document& document) const
     cost.nodes = 3 + 3 * flat.size() + 3 * document.allBuses().size() + document.allSends().size() +
                  document.allPluginSlots().size();
     for (const engine::FlatTrack& track : flat) {
-        if (track.track->monitor != model::MonitorMode::off) {
+        if (hearsMidiInput(*track.track) ||
+            (track.track->monitor != model::MonitorMode::off && track.track->kind == model::TrackKind::audio)) {
             ++cost.nodes;
         }
     }

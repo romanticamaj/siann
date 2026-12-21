@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,7 +39,7 @@ const std::vector<std::string> kTools = {
     "render",         "open_session",          "save_session",    "play",          "stop",
     "locate",         "set_cycle",             "set_click",       "set_punch",     "set_preroll",
     "set_count_in",   "engine_status",         "list_devices",
-    "select_device",  "record_arm",            "record",          "create_session", "import_media",
+    "select_device",  "list_midi_inputs",      "select_midi_inputs", "record_arm",  "record",          "create_session", "import_media",
     "list_plans",     "preview_plan",          "undo",            "redo",
     "next_request",   "answer_request",
 };
@@ -52,7 +53,7 @@ const std::vector<std::string> kProposeTools = {
     "propose_plan",  "audition",              "discard_proposal", "job_status", "render",     "save_session",
     "play",          "stop",                  "locate",           "set_cycle",  "set_click",  "set_punch",
     "set_preroll",   "set_count_in",          "engine_status",
-    "list_devices",  "list_plans",            "preview_plan",     "next_request", "answer_request",
+    "list_devices",  "list_midi_inputs",      "list_plans",         "preview_plan",     "next_request", "answer_request",
 };
 
 // A transport port that records what each tool reached.
@@ -108,6 +109,13 @@ public:
     std::vector<protocol::DeviceDescription> devices() const override {
         return {{"fake", "fake", "fake", false, true}};
     }
+    // m6b-midi-input.
+    std::vector<protocol::MidiInputDescription> midiInputs() const override { return {{"keys", "Keys", midiPort}}; }
+    std::vector<protocol::MidiInputDescription> selectMidiInputs(const std::vector<std::string>& ids) override {
+        calls.push_back("select_midi");
+        midiPort = ids.empty() ? std::nullopt : std::optional<int>(0);
+        return midiInputs();
+    }
     protocol::DeviceInfo selectDevice(const std::string& id) override {
         selected.push_back(id);
         calls.push_back("select");
@@ -119,6 +127,7 @@ public:
 
     std::vector<std::string> calls;
     std::vector<std::string> selected;
+    std::optional<int> midiPort;
     std::optional<std::string> refusal;
     std::int64_t position = 0;
     bool cycle = false;
@@ -364,7 +373,7 @@ TEST_CASE("plugin.registry and plugin.approve are not MCP tools", "[protocol][mc
     }
 }
 
-TEST_CASE("tools/list returns the 36 tools with input schemas", "[protocol][mcp]") {
+TEST_CASE("tools/list returns the tools with input schemas", "[protocol][mcp]") {
     Fixture f;
     Mcp mcp(f);
     mcp.initialize();
@@ -404,6 +413,14 @@ TEST_CASE("describe_capabilities carries features.automation.precision", "[proto
     mcp.initialize();
     const Value capabilities = mcp.ok("describe_capabilities");
     CHECK(canonical(at(at(at(capabilities, "features"), "automation"), "precision")) == R"({"builtin":"sample"})");
+}
+
+// m6b-midi-graph: agents see that instrument tracks sound.
+TEST_CASE("describe_capabilities carries features.midiPlayback", "[protocol][mcp][midi]") {
+    Fixture f;
+    Mcp mcp(f);
+    mcp.initialize();
+    CHECK(at(at(mcp.ok("describe_capabilities"), "features"), "midiPlayback").asBool());
 }
 
 TEST_CASE("a trusted tool under the default propose scope is scope_denied and runs nothing", "[protocol][mcp]") {
@@ -680,6 +697,28 @@ TEST_CASE("play under propose is allowed and a port's no_device is the tool's er
     CHECK(port.calls == std::vector<std::string>{"play", "stop", "locate"});
 }
 
+// m6b-midi-input: which keyboard reaches the instruments is the user's choice.
+TEST_CASE("list_midi_inputs is a propose tool and select_midi_inputs a trusted one", "[protocol][mcp][midi]") {
+    const Value keys(Object{{"ids", Value(Array{Value("keys")})}});
+    for (const McpScope scope : {McpScope::propose, McpScope::trusted}) {
+        RecordingPort port;
+        Fixture f(withTransport(port, scope));
+        Mcp mcp(f);
+        mcp.initialize();
+        CHECK(canonical(mcp.ok("list_midi_inputs")) ==
+              R"({"inputs":[{"id":"keys","name":"Keys","open":false,"port":null}]})");
+        if (scope == McpScope::propose) {
+            CHECK(at(mcp.error("select_midi_inputs", keys), "code").asString() == "scope_denied");
+            CHECK(port.calls.empty());
+        } else {
+            CHECK(canonical(mcp.ok("select_midi_inputs", keys)) ==
+                  R"({"inputs":[{"id":"keys","name":"Keys","open":true,"port":0}]})");
+            CHECK(at(mcp.error("select_midi_inputs"), "code").asString() == "invalid_params");
+            CHECK(port.calls == std::vector<std::string>{"select_midi"});
+        }
+    }
+}
+
 TEST_CASE("a propose client's select_device is scope_denied and runs nothing", "[protocol][mcp][transport]") {
     RecordingPort port;
     Fixture f(withTransport(port, McpScope::propose));
@@ -719,10 +758,14 @@ public:
     }
     protocol::RecordState recordState() const override { return state; }
     std::vector<protocol::PendingTake> pendingTakes() const override { return {}; }
-    protocol::RecoverResult recoverTake(const std::string&, bool, const std::optional<std::string>&, std::string,
-                                        std::string) override {
+    void discardPending(const std::string&) override { calls.push_back("recover"); }
+    const command::Revision* checkRecover(const std::string&, const std::optional<std::string>&) override {
         calls.push_back("recover");
-        return {};
+        return nullptr;
+    }
+    const command::Revision& commitRecovered(const session::PreparedTake&, const std::optional<std::string>&,
+                                             std::string, std::string) override {
+        throw std::logic_error("no take is recovered here");
     }
     protocol::RecordState state;
     std::vector<std::string> calls;
@@ -754,6 +797,22 @@ TEST_CASE("record_arm and record need the trusted scope", "[protocol][mcp][recor
         mcp.initialize();
         const Value armed = mcp.ok("record_arm", Value(Object{{"trackId", Value("trk_1")}, {"armed", Value(true)}}));
         CHECK(at(armed, "armed").asArray().size() == 1);
+        CHECK(at(armed, "loop").isNull());
+        // m6b-loop-takes: an agent reads the loop and the passes as a client does.
+        port.state.loop = protocol::RecordLoop{48'000, 96'000};
+        port.state.takes.push_back(protocol::RecordTakeState{"take_1", "trk_1"});
+        port.state.takes[0].pass = 3;
+        const Value looped = mcp.ok("record_arm", Value(Object{{"trackId", Value("trk_1")}, {"armed", Value(true)}}));
+        CHECK(at(at(looped, "loop"), "left").asString() == "48000");
+        CHECK(at(at(looped, "loop"), "right").asString() == "96000");
+        CHECK(at(at(looped, "takes").asArray().at(0), "pass").asNumber() == 3);
+        // m6b-midi-record: each take's kind, and no tool of its own.
+        CHECK(at(at(looped, "takes").asArray().at(0), "kind").asString() == "audio");
+        port.state.takes.push_back(protocol::RecordTakeState{"take_2", "trk_keys"});
+        port.state.takes[1].kind = "midi";
+        const Value both = mcp.ok("record_arm", Value(Object{{"trackId", Value("trk_1")}, {"armed", Value(true)}}));
+        CHECK(at(at(both, "takes").asArray().at(1), "kind").asString() == "midi");
+        port.calls = {"arm"};
         const Value recording = mcp.ok("record", Value(Object{{"enabled", Value(true)}}));
         CHECK(at(recording, "recording").asBool());
         CHECK(port.calls == std::vector<std::string>{"arm", "record"});

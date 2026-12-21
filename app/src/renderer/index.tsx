@@ -76,7 +76,7 @@ import { SessionClient, type AnsweredRequest, type EngineEndpoint, type SentRequ
 import { LoopClickController, TransportStateStore, clientCapabilities } from './model/loop-click';
 import { ArmStore, passRefusalLine } from './model/arm-store';
 import { AutomationController } from './model/automation-control';
-import { RecordController, RecordStore, earlyEndLine } from './model/record';
+import { RecordController, RecordStore, continuedLine, earlyEndLine } from './model/record';
 import { capabilitySelector, type Capabilities } from './model/capabilities';
 import { ProjectController, SavedMark, type ShellPort, type ShellProjectState } from './model/project';
 import { DeviceChoice } from './model/device-choice';
@@ -292,7 +292,8 @@ const loopClick = new LoopClickController({
 });
 
 // Recording (m5b-ui-recording): the record state (engine.status, record.changed,
-// the results), its actions, a toast for an early end, and the shell's
+// the results), its actions, a toast for an early end and one for a recording
+// that went on after an overflow (m6b-ui-loop-record), and the shell's
 // power-save blocker from the start of a recording to its end (a plain tab
 // has no bridge and holds none).
 const nameOf = (trackId: string) => (client.model.getSnapshot()?.entities[`track:${trackId}`] as { name?: string } | undefined)?.name ?? trackId;
@@ -300,6 +301,11 @@ const recordStore = new RecordStore(client, {
   onEarlyEnd: (take) => {
     const name = nameOf(take.trackId);
     toasts.push(earlyEndLine(take, name, translator(locales.getSnapshot())), (locale) => earlyEndLine(take, name, translator(locale)));
+  },
+  onContinued: (gap) => {
+    const name = nameOf(gap.trackId);
+    const rate = client.model.getSnapshot()?.root?.sampleRate ?? 48000;
+    toasts.push(continuedLine(name, gap, rate, translator(locales.getSnapshot())), (locale) => continuedLine(name, gap, rate, translator(locale)));
   },
 });
 // The audio device (m5c-ui-device-choice): the kept choice selected at each
@@ -336,6 +342,7 @@ const recordController = new RecordController({
   capabilities: clientCapabilities(client),
   toasts,
   locale: () => locales.getSnapshot(),
+  schedule,
   onTransportResult: (result) => transportState.apply(result),
   // The edit guard (UI redesign 4.5 C5): starting Record, the input, the monitor and Keep wait for main.
   blocked: () => structuralBlocked(plans.getSnapshot().heard),

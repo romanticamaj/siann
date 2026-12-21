@@ -152,6 +152,8 @@ same JSON-RPC `id` runs against the session served now.
 | `engine_status` | `engine.status` | propose | `{}` |
 | `list_devices` | `engine.devices` | propose | `{}` |
 | `select_device` | `engine.select_device` | trusted | `{id, inputId?}` |
+| `list_midi_inputs` | `engine.midi_inputs` | propose | `{}` |
+| `select_midi_inputs` | `engine.select_midi_inputs` | trusted | `{ids: [id]}` |
 | `record_arm` | `record.arm` | trusted | `{trackId, armed}` |
 | `record` | `transport.record` | trusted | `{enabled}` |
 | `create_session` | `session.create` | trusted | `{path, name?}` |
@@ -209,7 +211,8 @@ The eight from `play` to `select_device` (m5-engine-sessions-devices and m5-ui-e
 items 18, 22 and 26) wrap the transport and device methods of
 [Protocol engine v0](protocol-engine-v0.md) with the same params, results and error
 codes (`no_device` included). `select_device` is trusted because it changes the
-device the served session plays on for every client. The locators are set with the
+device the served session plays on for every client, and so is `select_midi_inputs`
+(m6b-midi-input, item 42): it decides what reaches the user's instruments. The locators are set with the
 command `session.set_locators` through `execute` (trusted) or a plan, and the
 master gain (m5b-engine-master) with the command `master.set_gain` the same way; no
 tool is dedicated to either. Buses and sends (m5b-engine-buses-sends) likewise go
@@ -241,7 +244,10 @@ render, not from the live meter. The adapter lists the method in `kNotMcp`
 
 `record_arm` and `record` (m5b-engine-record, Protocol v0 item 28) wrap the
 recording methods of [Protocol engine v0](protocol-engine-v0.md) in the trusted
-scope: recording writes to the user's disk and commits a revision. No tool wraps
+scope: recording writes to the user's disk and commits a revision. They return the
+record state as the methods do, each take with its `kind` (`audio` or `midi`,
+m6b-midi-record); `record_arm` arms an instrument track on its MIDI input, and no
+tool is added for MIDI takes. No tool wraps
 `record.recover_take`: accepting or trashing a take a crash left is the user's
 decision about files on their disk, and the UI offers it from `pendingTakes`
 (below). The propose scope's tools are unchanged, but `stop` and

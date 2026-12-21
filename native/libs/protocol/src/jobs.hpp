@@ -9,8 +9,11 @@
 // <bundle>/peaks/<hex>.peaks atomically. Jobs are not journaled; render and
 // peaks jobs change nothing in the document. An import job (Jobs v0, import)
 // writes its media and peaks on the worker, then waits, still running, until the
-// command thread has committed media.add (takeFinishedImports, completeImport).
+// command thread has committed media.add (takeFinishedImports, complete). A recover
+// job (record.recover_take) does the same with a pending take (m6b-commit-off-thread:
+// takeFinishedRecovers).
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -34,6 +37,7 @@
 #include "siann/hash/sha256.hpp"
 #include "siann/model/document.hpp"
 #include "siann/session/media_import.hpp"
+#include "siann/session/takes.hpp"
 
 namespace siann::protocol::detail {
 
@@ -77,10 +81,30 @@ struct FinishedImport {
     session::PreparedImport prepared;
 };
 
+// record.recover_take {accept: true}: the worker prepares the take; the command
+// thread commits it and only then reports the job done.
+struct RecoverRequest {
+    std::filesystem::path bundle;
+    std::string takeId;
+    std::optional<std::string> trackId;  // where to place it, when the client said
+    // Prepares the take; empty: session::prepareTake (tests hold it).
+    std::function<session::PreparedTake(const std::filesystem::path&, const std::string&, const std::atomic<bool>*)>
+        prepare;
+    const void* owner = nullptr;  // as ImportRequest's
+};
+
+// A take prepared, waiting for the command thread's commit.
+struct FinishedRecover {
+    std::string jobId;
+    const void* owner = nullptr;
+    std::optional<std::string> trackId;
+    session::PreparedTake prepared;
+};
+
 class JobRunner {
 public:
-    // `wake` runs (on the worker, outside the lock) when an import is ready for
-    // its commit, so a waiting command thread picks it up at once.
+    // `wake` runs (on the worker, outside the lock) when a job is ready for its
+    // commit, so a waiting command thread picks it up at once.
     explicit JobRunner(bool workerThread, std::function<void()> wake = {});
     ~JobRunner();
     JobRunner(const JobRunner&) = delete;
@@ -95,12 +119,17 @@ public:
     // The imports prepared since the last call, still `running`, for the command
     // thread to commit (or discard). Each is then completed or failed below.
     std::vector<FinishedImport> takeFinishedImports();
-    void completeImport(const std::string& jobId, json::Value result);
-    void failImport(const std::string& jobId, std::string code, std::string message);
-    // Cancels every import: queued ones and prepared ones awaiting their commit end
-    // failed (cancelled) at once, their files removed; a running one is
-    // interrupted and ends so at its next block.
-    void cancelImports();
+    // Queues the preparation of a pending take and returns its id.
+    std::string startRecover(RecoverRequest request);
+    // As takeFinishedImports, the takes prepared since the last call.
+    std::vector<FinishedRecover> takeFinishedRecovers();
+    void complete(const std::string& jobId, json::Value result);
+    void fail(const std::string& jobId, std::string code, std::string message);
+    // Cancels every job that has yet to commit into the session, the imports and the
+    // recovers: queued ones and prepared ones awaiting their commit end failed
+    // (cancelled) at once, the files they made removed (a take stays pending); a
+    // running one is interrupted and ends so at its next block.
+    void cancelUncommitted();
     // A job that ran inside its request on the command thread (plugin.instantiate):
     // recorded done or failed, so job.status answers it. Returns its id.
     std::string recordDone(std::string kind, json::Value result);
@@ -129,7 +158,9 @@ private:
         std::optional<RenderRequest> request;  // until it runs (kind render)
         std::optional<PeaksRequest> peaks;     // until it runs (kind peaks)
         std::optional<ImportRequest> import;   // until it runs (kind media.import)
+        std::optional<RecoverRequest> recover;  // until it runs (kind record.recover_take)
         std::shared_ptr<session::ImportProgress> progress;  // kind media.import
+        std::shared_ptr<std::atomic<bool>> cancel;          // kind record.recover_take
         media::AudioSource* liveSource = nullptr;  // while the worker reads it
         json::Value result;
         std::string errorCode;
@@ -140,7 +171,11 @@ private:
     bool runOne(std::unique_lock<std::mutex>& lock);
     // The worker's part of an import; the lock is released while it reads.
     void runImport(std::unique_lock<std::mutex>& lock, Job& job, ImportRequest request);
-    void fail(Job& job, std::string code, std::string message);
+    void runRecover(std::unique_lock<std::mutex>& lock, Job& job, RecoverRequest request);
+    // Both called with the lock held: ends a job failed; tells everyone who waits
+    // that one is ready for its commit.
+    static void setFailed(Job& job, std::string code, std::string message);
+    void announceReady(std::unique_lock<std::mutex>& lock);
     void work();
 
     mutable std::mutex mutex_;
@@ -149,6 +184,7 @@ private:
     std::deque<std::string> queue_;
     std::vector<std::shared_ptr<engine::PluginNodeSource>> finishedPlugins_;
     std::vector<FinishedImport> finishedImports_;
+    std::vector<FinishedRecover> finishedRecovers_;
     std::function<void()> wake_;
     std::uint64_t next_ = 1;
     bool stopping_ = false;

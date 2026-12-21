@@ -14,7 +14,17 @@ siann_declare_dependency(
   URL "${SIANN_JUCE_ARCHIVE}"
   URL_HASH SHA256=f846e74503e5b959b1de514c772b05ab1cb05478b7513b19d6294cb2b3d2906a
 )
+# JUCE hands the launcher to juceaide's own configure and splits one that has arguments
+# (SiannCompilerCache.cmake), so it gets sccache alone; juceaide is pinned JUCE source only.
+set(_siann_c_launcher "${CMAKE_C_COMPILER_LAUNCHER}")
+set(_siann_cxx_launcher "${CMAKE_CXX_COMPILER_LAUNCHER}")
+if(SIANN_JUCE_LAUNCHER)
+  set(CMAKE_C_COMPILER_LAUNCHER "${SIANN_JUCE_LAUNCHER}")
+  set(CMAKE_CXX_COMPILER_LAUNCHER "${SIANN_JUCE_LAUNCHER}")
+endif()
 FetchContent_MakeAvailable(juce)
+set(CMAKE_C_COMPILER_LAUNCHER "${_siann_c_launcher}")
+set(CMAKE_CXX_COMPILER_LAUNCHER "${_siann_cxx_launcher}")
 
 # Strict SIANN warnings for SIANN's own sources inside a target that also
 # compiles JUCE module sources, which keep JUCE's own warning level.

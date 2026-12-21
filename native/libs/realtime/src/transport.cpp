@@ -66,6 +66,14 @@ void Transport::setRegion(std::optional<std::pair<std::int64_t, std::int64_t>> r
     region_ = region;
 }
 
+void Transport::setLoopOverride(std::optional<std::pair<std::int64_t, std::int64_t>> range) {
+    std::lock_guard lock(mutex_);
+    if (range && range->first >= range->second) {
+        range.reset();
+    }
+    loopOverride_ = range;
+}
+
 std::size_t Transport::tick(std::chrono::steady_clock::time_point now) {
     std::lock_guard lock(mutex_);
     const std::size_t sent = sendPendingLocked(now);
@@ -77,13 +85,14 @@ void Transport::tickCycleLocked() {
     // A user locate is waiting or on its way: no wrap until it has landed, and
     // no seek that would replace it at the butler.
     const bool locating = pending_.has_value() || sentUnapplied();
-    if (!cycle_ || !region_ || locating) {
+    const auto range = loopOverride_ ? loopOverride_ : cycle_ ? region_ : std::nullopt;
+    if (!range || locating) {
         if (armed_ && driver_.pushCycle(CycleCommand{})) {
             armed_.reset();
         }
         return;
     }
-    const auto [left, right] = *region_;
+    const auto [left, right] = *range;
     const bool current = armed_ && armed_->left == left && armed_->right == right &&
                          driver_.appliedLocate() < armed_->generation;
     if (current) {

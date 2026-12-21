@@ -22,6 +22,8 @@ if(SIANN_BUILD_TESTS)
     tests/cycle_test.cpp
     tests/capture_ring_test.cpp
     tests/click_test.cpp
+    tests/midi_playback_test.cpp
+    tests/midi_thru_test.cpp
     tests/punch_test.cpp
     tests/write_pass_test.cpp
     tests/write_pass_ends_test.cpp

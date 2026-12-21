@@ -41,12 +41,14 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string_view>
 #include <thread>
 #include <vector>
 
 #include "siann/host/buffer.hpp"
 #include "siann/media/wav_stream_writer.hpp"
+#include "siann/realtime/capture_loop.hpp"
 #include "siann/realtime/disk_stream.hpp"
 
 namespace siann::realtime {
@@ -149,11 +151,13 @@ public:
     // threads have ended). takeChannels (0: all) records the first that many
     // channels of each captured block, and `window` the stamps it keeps.
     // `recordOffset` is what the owner takes off a stamp to place the take: the
-    // file's time reference is startPosition - recordOffset, 0 when negative.
+    // file's time reference is startPosition - recordOffset, 0 when negative, and
+    // its place in `loop` for a take of a loop recording, whose stamps run on over
+    // the wraps.
     void start(const std::filesystem::path& file, std::int64_t sampleRate,
                std::function<void(std::int64_t startPosition)> onStart = {},
                std::function<void(std::int64_t durableFrames)> onCheckpoint = {}, int takeChannels = 0,
-               CaptureWindow window = {}, std::int64_t recordOffset = 0);
+               CaptureWindow window = {}, std::int64_t recordOffset = 0, std::optional<CaptureLoop> loop = {});
 
     // Control side. Stops capturing, waits until the audio thread has left
     // capture() (at most one block), writes the rest, waits for a flush in
@@ -217,6 +221,7 @@ private:
     int channels_;
     int takeChannels_;
     std::int64_t recordOffset_ = 0;
+    std::optional<CaptureLoop> loop_;
     Options options_;
     FrameRing ring_;
     std::unique_ptr<TakeWriter> writer_;

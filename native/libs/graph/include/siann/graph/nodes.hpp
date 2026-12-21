@@ -286,6 +286,18 @@ struct MonitorGate {
 // is capturing (for the frames inside its capture window); port 0 otherwise.
 enum class MonitorInputMode { input, automatic };
 
+// Whether monitoring passes the input in a block, and for which of its frames:
+// [start, end), the capture window's part of it while auto monitoring captures, the
+// whole block otherwise. MonitorInputNode and MidiInputNode follow it.
+struct MonitorWindow {
+    bool wanted = false;
+    int start = 0;
+    int end = 0;
+};
+// Audio thread. A null gate is never armed nor capturing.
+MonitorWindow monitorWindow(MonitorInputMode mode, const MonitorGate* gate, const ProcessContext& context,
+                            int frames) noexcept;
+
 // The head of a monitored track's strip (spec, "Latency model", the monitoring
 // path). Port 0 is the track's clip source; each block the node outputs it or
 // the device input of the block (ProcessContext::input) through the track's
@@ -316,8 +328,6 @@ public:
     }
 
 private:
-    bool wantsInput(bool rolling) const noexcept;
-
     int channels_;
     MonitorInputMode mode_;
     int inputPort_;

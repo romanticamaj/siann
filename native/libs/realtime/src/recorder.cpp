@@ -67,7 +67,8 @@ Recorder::~Recorder() {
 
 void Recorder::start(const std::filesystem::path& file, std::int64_t sampleRate,
                      std::function<void(std::int64_t)> onStart, std::function<void(std::int64_t)> onCheckpoint,
-                     int takeChannels, CaptureWindow window, std::int64_t recordOffset) {
+                     int takeChannels, CaptureWindow window, std::int64_t recordOffset,
+                     std::optional<CaptureLoop> loop) {
     if (writer_) {
         throw std::logic_error("the recorder is already recording");
     }
@@ -85,6 +86,7 @@ void Recorder::start(const std::filesystem::path& file, std::int64_t sampleRate,
     onCheckpoint_ = std::move(onCheckpoint);
     startReported_ = false;
     recordOffset_ = recordOffset;
+    loop_ = loop;
     ring_.reset();  // the audio thread is not capturing: armed_ is false
     startPosition_.store(kNoStart, std::memory_order_relaxed);
     overflows_.store(0, std::memory_order_relaxed);
@@ -189,7 +191,8 @@ void Recorder::appendRing() {
             if (onStart_) {
                 onStart_(start);
             }
-            writer_->setTimeReference(std::max<std::int64_t>(start - recordOffset_, 0));
+            const std::int64_t lands = start - recordOffset_;
+            writer_->setTimeReference(std::max<std::int64_t>(loop_ ? loop_->placeAt(lands) : lands, 0));
             startReported_ = true;
         }
         const std::size_t n = std::min(available, kChunk);

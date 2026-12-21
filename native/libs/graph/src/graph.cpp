@@ -5,6 +5,9 @@
 #include <queue>
 #include <utility>
 
+#include "siann/graph/midi_input_node.hpp"
+#include "siann/graph/midi_source.hpp"
+#include "siann/graph/plugin_node.hpp"
 #include "siann/graph/nodes.hpp"
 
 #include "siann/rt/spsc_queue.hpp"
@@ -89,7 +92,11 @@ struct PreparedGraph::Impl {
     std::int64_t compensationLimit = 0;
     AudioBufferView outputView;
     std::vector<NodeId> meters;  // MeterNodes in schedule order
-    bool monitoring = false;     // a node is a MonitorInputNode
+    std::vector<MidiSourceNode*> midiSources;  // m6b-midi-graph
+    std::vector<MidiInputNode*> midiInputs;    // m6b-midi-input
+    std::vector<PluginNode*> plugins;
+    bool processed = false;  // a block ran: the MIDI sources released what an earlier graph left sounding
+    bool monitoring = false;     // a node is a MonitorInputNode or a MidiInputNode
     // Set by recompile() only.
     const PreparedGraph* recompiledFrom = nullptr;
     std::vector<std::uint8_t> ramped;
@@ -149,7 +156,19 @@ struct PreparedGraph::Impl {
     // the edges leaving a source.
     void listMeters() {
         meters.clear();
-        monitoring = false;
+        midiSources.clear();
+        midiInputs.clear();
+        plugins.clear();
+        for (auto& state : nodes) {
+            if (auto* source = dynamic_cast<MidiSourceNode*>(state.node.get())) {
+                midiSources.push_back(source);
+            } else if (auto* input = dynamic_cast<MidiInputNode*>(state.node.get())) {
+                midiInputs.push_back(input);
+            } else if (auto* plugin = dynamic_cast<PluginNode*>(state.node.get())) {
+                plugins.push_back(plugin);
+            }
+        }
+        monitoring = !midiInputs.empty();
         for (const std::size_t n : order) {
             auto& state = nodes[n];
             state.meter = dynamic_cast<const MeterNode*>(state.node.get());
@@ -339,6 +358,12 @@ void PreparedGraph::process(const ProcessContext& context, const EdgeRamp& ramp)
     if (block.input != nullptr && (block.input->channels == nullptr || block.input->frames < frames)) {
         block.input = nullptr;  // too short for this block: no input
     }
+    if (!impl_->processed) {
+        impl_->processed = true;
+        for (MidiSourceNode* source : impl_->midiSources) {
+            source->restart();
+        }
+    }
     const bool ramping = ramp.fadeFrames > 0 && ramp.edges.size() == impl_->edges.size();
 
     for (const std::size_t n : impl_->order) {
@@ -433,6 +458,28 @@ std::int64_t PreparedGraph::totalLatency() const noexcept {
 
 bool PreparedGraph::monitors() const noexcept {
     return impl_->monitoring;
+}
+
+bool PreparedGraph::holdsMidi() const noexcept {
+    return !impl_->midiSources.empty();
+}
+
+bool PreparedGraph::hearsMidiInput() const noexcept {
+    return !impl_->midiInputs.empty();
+}
+
+std::uint64_t PreparedGraph::takeDroppedMidi() noexcept {
+    std::uint64_t dropped = 0;
+    for (MidiSourceNode* source : impl_->midiSources) {
+        dropped += source->takeDropped();
+    }
+    for (MidiInputNode* input : impl_->midiInputs) {
+        dropped += input->takeDropped();
+    }
+    for (PluginNode* plugin : impl_->plugins) {
+        dropped += plugin->takeDroppedMidi();
+    }
+    return dropped;
 }
 
 std::span<const std::uint8_t> PreparedGraph::startEdges() const noexcept {

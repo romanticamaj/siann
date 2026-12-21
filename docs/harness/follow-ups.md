@@ -173,6 +173,9 @@ Deferred:
 - MSVC's localized `/showIncludes` is not parsed, so a changed commit header does not
   rebuild `about.cpp` locally. `VSLANG=1033` had no effect on this machine's compiler.
   Workaround: delete `about.cpp.obj`. CI is not affected.
+  Fixed for sccache builds on 2026-12-20: one cause was sccache replaying another build
+  directory's header paths; each build directory now has its own entries
+  (`native/cmake/SiannCompilerCache.cmake`).
 
 - `startInBackground` registers every engine launch with LaunchServices about 110 ms
   after spawn. Measure engine ready time with and without it on `siann-macos`; it
@@ -235,18 +238,36 @@ Items 1 and 2 are done by `m5b-engine-record` (M5b, 2026-11-14), where recording
    thread of its own (`recording_test` "drain keeps appending and rewriting the
    header while a flush is held"), and the ring holds 5 s at every session rate
    (`capture_ring_test`).
-7. Commit off the command thread: `commitTakes` hashes every take file on the
-   command thread when a recording stops (as `siann-cli record` does), so an hour of
-   16 tracks blocks the command thread for seconds. Hash on the writer thread as the
-   audio is written, or in a job, before M6b's one-hour criterion.
+7. Closed by `m6b-commit-off-thread`. Commit off the command thread: `commitTakes`
+   hashed every take file, read whole, on the command thread when a recording
+   stopped. Each take is now hashed streamed on a worker, and a later tick commits:
+   `takes_test` "The streamed hash equals sha256 of the bytes and holds one buffer",
+   `engine_record_test` "while the commit is held the host answers and edits commit;
+   released, the takes are one revision", `record_methods_test`
+   "record.recover_take accept is a job that holds no request up". `siann-cli` does
+   the same on its one thread.
 8. macOS input permission: no entitlement (`com.apple.security.device.audio-input`)
    or `NSMicrophoneUsageDescription` is tracked in the repository, so opening an
    input on a real Mac will need them once m0-macos-bundle lands. CI uses the fake
    device only; this belongs to the audio-hardware and macos-run gates.
-9. The app's error catalog (`app/src/renderer/i18n/errors.ts`) has no entry for
-   `nothing_armed` or `track_recording` yet: until the record UI lands, a refused
-   edit while recording shows the engine's English message in every locale. Add
-   both codes with the record UI, in en, zh-Hant and zh-Hans.
+9. Closed by `m6b-ui-loop-record`. The app's error catalog
+   (`app/src/renderer/i18n/errors.ts`) had no entry for `nothing_armed` or
+   `track_recording`: the codes of "Recording" in protocol-engine-v0.md are in en,
+   zh-Hant and zh-Hans, and `test/record-error-codes.test.js` fails for a code
+   the doc names without one.
+10. From `m6b-loop-takes`, no owner yet: a loop recording's commit places one clip per
+   pass on the command thread, and each command copies the clip table, so the time
+   grows with the square of the clips. Measured on 2026-12-20 in a release build, one
+   take: 300 passes 12 ms, 1,200 passes 96 ms, 2,400 passes 333 ms, 4,800 passes
+   1.3 s. Placing a take's clips in one step would make it linear. Audio is not held
+   up.
+11. From `m6b-ui-loop-record`, no owner yet: `engine.status` carries no `committing`,
+   so a window that connects while a recording commits learns it from the next
+   `record.changed` only. Until then Record looks enabled, and the engine refuses
+   it as `invalid_state`, which the app shows as a toast. The same holds after a
+   `session.sync` (a gap, another session) during a commit: the app drops
+   `committing` then, since the `record.changed` that ends it may be one the sync
+   covers.
 
 ## Later: from the plan phase of M5b (2026-11-18)
 

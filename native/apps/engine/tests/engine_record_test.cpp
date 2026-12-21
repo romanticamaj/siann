@@ -5,42 +5,56 @@
 // this thread; the recorders' writer is drained by the host's tick
 // (writerThread false), so nothing here waits on a clock. The binary links
 // siann_rt_alloc_guard: the capture path is checked for allocations.
+// The takes of a recording are prepared by the fixture's take worker, inline, so
+// a recording has committed when the call that ended it returns; the [commit]
+// cases hold that worker instead (m6b-commit-off-thread).
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <random>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include "siann/command/command.hpp"
 #include "siann/engine/offline.hpp"
 #include "siann/engine_app/engine_host.hpp"
 #include "siann/hash/json.hpp"
+#include "siann/host/fake_midi_device.hpp"
 #include "siann/host/manual_audio_device.hpp"
 #include "siann/io/durable_file.hpp"
 #include "siann/media/audio.hpp"
+#include "siann/media/midi_take_file.hpp"
+#include "siann/media/peaks.hpp"
+#include "siann/media/wav_file_reader.hpp"
 #include "siann/media/wav_stream_writer.hpp"
 #include "siann/protocol/plugin_port.hpp"
 #include "siann/protocol/record_port.hpp"
 #include "siann/protocol/transport_port.hpp"
+#include "siann/realtime/midi_capture.hpp"
 #include "siann/realtime/recorder.hpp"
 #include "siann/rt/realtime_thread.hpp"
 #include "siann/session/media_import.hpp"
 #include "siann/session/session.hpp"
 #include "siann/session/takes.hpp"
+#include "siann/time/tempo_map.hpp"
 
 using namespace siann;
 using engine_app::EngineHost;
@@ -148,6 +162,29 @@ std::vector<protocol::DeviceDescription> listed() {
     return {manual, other, mic, foreign};
 }
 
+// What record.recover_take did with a take.
+struct Recovered {
+    const command::Revision* revision = nullptr;
+    bool trashed = false;
+};
+
+// record.recover_take as the protocol server runs it: its check, the preparation
+// its jobs worker does, and the commit on the command thread.
+Recovered recoverOn(EngineHost& host, const fs::path& bundle, const std::string& takeId, bool accept,
+                    const std::optional<std::string>& trackId = std::nullopt) {
+    if (!accept) {
+        host.discardPending(takeId);
+        return {nullptr, true};
+    }
+    if (const command::Revision* committed = host.checkRecover(takeId, trackId)) {
+        return {committed, false};
+    }
+    const command::Revision* revision =
+        &host.commitRecovered(session::prepareTake(bundle, takeId), trackId, "user", "t");
+    host.auditionPort()->mainCommitted();
+    return {revision, false};
+}
+
 struct RecordRig {
     RecordFixture fixture;
     ManualAudioDevice* device = nullptr;
@@ -155,6 +192,7 @@ struct RecordRig {
     std::unique_ptr<EngineHost> host;
     std::int64_t fixedRate = 0;
     int maxInputs = -1;  // the input channels the devices it makes open at most
+    int inputLatency = kInputLatency;  // of the devices it makes
 
     explicit RecordRig(const std::function<void(EngineHostOptions&)>& adjust = {}, std::int64_t rate = 0)
         : fixedRate(rate) {
@@ -176,11 +214,13 @@ struct RecordRig {
         options.deviceFactory = [this](const std::string&) -> std::unique_ptr<host::AudioDevice> {
             ManualAudioDevice::Options deviceOptions = loopback(fixedRate);
             deviceOptions.maxInputChannels = maxInputs;
+            deviceOptions.inputLatencyFrames = inputLatency;
             auto one = std::make_unique<ManualAudioDevice>(deviceOptions);
             made.push_back(one.get());
             return one;
         };
         options.timestamp = [] { return std::string("2026-11-14T00:00:00Z"); };
+        options.takeWorker = [](std::function<void()> work) { work(); };
         if (adjust) {
             adjust(options);
         }
@@ -229,6 +269,11 @@ struct RecordRig {
         fixture.exec(json);
         host->auditionPort()->mainCommitted();
         service();
+    }
+
+    Recovered recover(const std::string& takeId, bool accept,
+                      const std::optional<std::string>& trackId = std::nullopt) {
+        return recoverOn(*host, fixture.session.bundlePath(), takeId, accept, trackId);
     }
 
     std::size_t revisions() const { return fixture.session.history().revisions().size(); }
@@ -342,7 +387,7 @@ TEST_CASE("arming needs an input that covers the track's, and follows the docume
     CHECK(codeOf([&] { rig.host->arm("trk_dry", true); }) == "no_input");  // no input on the track
     CHECK(codeOf([&] { rig.host->arm("trk_missing", true); }) == "not_found");
     rig.exec(R"({"op":"track.add","trackId":"trk_keys","name":"Keys","channels":2,"kind":"instrument"})");
-    CHECK(codeOf([&] { rig.host->arm("trk_keys", true); }) == "no_input");  // until m6b-midi-record
+    CHECK(codeOf([&] { rig.host->arm("trk_keys", true); }) == "no_input");  // no midiInput
     rig.exec(setInput("trk_dry", 1, 2));  // channels 1 and 2 of a two-channel input
     CHECK(codeOf([&] { rig.host->arm("trk_dry", true); }) == "no_input");
     // The document allows a port up to INT32_MAX: port + channels must not overflow.
@@ -673,25 +718,6 @@ TEST_CASE("an early end is named and what was captured is still committed", "[en
     }
 }
 
-TEST_CASE("recording with cycle on runs straight through the right locator", "[engine][record][cycle]") {
-    RecordRig rig;
-    rig.openInput();
-    rig.exec(R"({"op":"session.set_locators","left":"2000","right":"6000"})");
-    rig.host->setCycle(true);
-    rig.host->arm("trk_mono", true);
-    rig.host->locate(1'000);
-    rig.settle();
-    rig.host->record(true);
-    rig.settle();
-    rig.pumpUntil(12'000);
-    CHECK(rig.engine().driver().cycleWraps() == 0);
-    const std::string takeId = rig.host->recordState().takes[0].takeId;
-    rig.host->record(false);
-    const model::Clip* clip = rig.fixture.doc().clip("clp_" + takeId);
-    REQUIRE(clip != nullptr);
-    CHECK(clip->length >= 12'000 - 1'000 - kBlock);
-    CHECK_FALSE(rig.engine().driver().captureActive());
-}
 
 TEST_CASE("shutdown during a recording leaves its takes pending", "[engine][record][shutdown]") {
     RecordRig rig;
@@ -730,22 +756,22 @@ TEST_CASE("record.recover_take commits or trashes a pending take, idempotently",
     }
     CHECK(rig.host->pendingTakes().size() == 2);
     const std::size_t before = rig.revisions();
-    const protocol::RecoverResult kept = rig.host->recoverTake("take_keep", true, std::nullopt, "user", "t");
+    const Recovered kept = rig.recover("take_keep", true);
     REQUIRE(kept.revision != nullptr);
     CHECK(rig.revisions() == before + 1);
     CHECK(rig.fixture.doc().clip("clp_take_keep") != nullptr);
-    const protocol::RecoverResult again = rig.host->recoverTake("take_keep", true, std::nullopt, "user", "t");
+    const Recovered again = rig.recover("take_keep", true);
     REQUIRE(again.revision != nullptr);
     CHECK(again.revision->envelope.id == kept.revision->envelope.id);
     CHECK(rig.revisions() == before + 1);
 
-    const protocol::RecoverResult dropped = rig.host->recoverTake("take_drop", false, std::nullopt, "user", "t");
+    const Recovered dropped = rig.recover("take_drop", false);
     CHECK(dropped.trashed);
     CHECK(dropped.revision == nullptr);
-    CHECK(rig.host->recoverTake("take_drop", false, std::nullopt, "user", "t").trashed);
+    CHECK(rig.recover("take_drop", false).trashed);
     CHECK(fs::exists(rig.fixture.session.bundlePath() / "trash" / "take_drop.wav"));
     CHECK(rig.host->pendingTakes().empty());
-    CHECK(codeOf([&] { rig.host->recoverTake("take_none", true, std::nullopt, "user", "t"); }) == "take_not_found");
+    CHECK(codeOf([&] { rig.recover("take_none", true); }) == "take_not_found");
 }
 
 TEST_CASE("an armed track's input meter is read while stopped", "[engine][record][meters]") {
@@ -1115,7 +1141,7 @@ TEST_CASE("a track removed on a path that did not refuse it: the other takes com
     CHECK(pending[0].trackId == "trk_st");
 
     SECTION("recovered onto a new track when its own is gone and none is named") {
-        const protocol::RecoverResult result = rig.host->recoverTake(orphan, true, std::nullopt, "user", "t");
+        const Recovered result = rig.recover(orphan, true);
         REQUIRE(result.revision != nullptr);
         const model::Track* track = rig.fixture.doc().track("trk_" + orphan);
         REQUIRE(track != nullptr);
@@ -1123,19 +1149,19 @@ TEST_CASE("a track removed on a path that did not refuse it: the other takes com
         CHECK(rig.fixture.doc().clip("clp_" + orphan)->trackId == "trk_" + orphan);
         CHECK(rig.host->pendingTakes().empty());
         // A repeat answers the same revision.
-        CHECK(rig.host->recoverTake(orphan, true, std::nullopt, "user", "t").revision == result.revision);
+        CHECK(rig.recover(orphan, true).revision == result.revision);
     }
     SECTION("recovered onto a track the client names") {
-        CHECK(codeOf([&] { rig.host->recoverTake(orphan, true, std::string("trk_none"), "user", "t"); }) ==
+        CHECK(codeOf([&] { rig.recover(orphan, true, std::string("trk_none")); }) ==
               "not_found");
         CHECK(rig.host->pendingTakes().size() == 1);
-        const protocol::RecoverResult result =
-            rig.host->recoverTake(orphan, true, std::string("trk_dry"), "user", "t");
+        const Recovered result =
+            rig.recover(orphan, true, std::string("trk_dry"));
         REQUIRE(result.revision != nullptr);
         CHECK(rig.fixture.doc().clip("clp_" + orphan)->trackId == "trk_dry");
     }
     SECTION("trashed") {
-        CHECK(rig.host->recoverTake(orphan, false, std::nullopt, "user", "t").trashed);
+        CHECK(rig.recover(orphan, false).trashed);
         CHECK(rig.host->pendingTakes().empty());
     }
 }
@@ -1750,7 +1776,7 @@ TEST_CASE("an overflow ends the take and the recording goes on in a new take", "
           std::optional<std::string>("overflow"));
     // Neither take of the track is pending, nor can be recovered, while it records.
     CHECK(rig.host->pendingTakes().empty());
-    CHECK(codeOf([&] { rig.host->recoverTake(first, true, std::nullopt, "user", "t"); }) == "invalid_state");
+    CHECK(codeOf([&] { rig.recover(first, true); }) == "invalid_state");
 
     rig.pump(5);
     mono = takesOf(rig, "trk_mono");
@@ -1927,7 +1953,7 @@ TEST_CASE("shutdown while a continuation take records leaves both takes pending 
     }
     CHECK(pending == std::set<std::string>{takes[0].takeId, takes[1].takeId, takes[2].takeId});
     for (const protocol::RecordTakeState& take : takes) {
-        CHECK(rig.host->recoverTake(take.takeId, true, std::nullopt, "user", "t").revision != nullptr);
+        CHECK(rig.recover(take.takeId, true).revision != nullptr);
         checkContiguous(rig, take.takeId, started);
     }
     CHECK(rig.revisions() == before + 3);
@@ -2106,4 +2132,1171 @@ TEST_CASE("an auto-monitored track keeps its input while it has takes left, then
     rig.pump(4);
     CHECK(peak() == 0.0f);
     rig.host->record(false);
+}
+
+// ---- m6b-commit-off-thread: between a recording's end and its revision ----------
+//
+// Spec, "Recording": the takes are prepared (repaired, hashed, their peaks) off
+// the command thread, and committed on it by the tick that finds them prepared.
+
+namespace {
+
+// A take worker that keeps what it is given until the test releases it.
+struct HeldWorker {
+    std::vector<std::function<void()>> held;
+    void attach(EngineHostOptions& options) {
+        options.takeWorker = [this](std::function<void()> work) { held.push_back(std::move(work)); };
+    }
+    void release() {
+        for (const std::function<void()>& work : std::exchange(held, {})) {
+            work();
+        }
+    }
+};
+
+std::size_t filesIn(const fs::path& dir) {
+    std::size_t count = 0;
+    for (const auto& entry : fs::directory_iterator(dir)) {
+        count += entry.is_regular_file() ? 1 : 0;
+    }
+    return count;
+}
+
+std::set<std::string> pendingIds(const fs::path& bundle) {
+    std::set<std::string> ids;
+    for (const session::TakeManifest& take : session::pendingTakes(bundle)) {
+        ids.insert(take.takeId);
+    }
+    return ids;
+}
+
+}  // namespace
+
+TEST_CASE("while the commit is held the host answers and edits commit; released, the takes are one revision",
+          "[engine][record][commit]") {
+    HeldWorker worker;
+    RecordRig rig([&](EngineHostOptions& options) { worker.attach(options); });
+    const std::vector<protocol::RecordTakeState> takes = startTwoTakes(rig);
+    const std::size_t before = rig.revisions();
+    const protocol::TransportState ended = rig.host->record(false);
+    CHECK_FALSE(ended.recording);
+    CHECK(ended.playing);
+    REQUIRE(worker.held.size() == 1);
+    CHECK(rig.revisions() == before);
+
+    // Held: the status is answered, an edit commits, and ticks change nothing.
+    CHECK_FALSE(rig.host->status().recording);
+    rig.exec(R"({"op":"track.set_gain","trackId":"trk_mono","gainMilliDb":-6000})");
+    rig.pump(4);
+    CHECK(rig.revisions() == before + 1);
+    const protocol::RecordState during = rig.host->recordState();
+    CHECK_FALSE(during.recording);
+    CHECK(during.committing);
+    REQUIRE(during.takes.size() == 2);
+    for (const protocol::RecordTakeState& take : during.takes) {
+        CHECK(take.endedBy == std::optional<std::string>("stop"));
+        CHECK(rig.fixture.doc().clip("clp_" + take.takeId) == nullptr);
+        // Not pending, and neither kept nor discarded while it commits.
+        CHECK(codeOf([&] { rig.recover(take.takeId, true); }) == "invalid_state");
+        CHECK(codeOf([&] { rig.recover(take.takeId, false); }) == "invalid_state");
+    }
+    CHECK(rig.host->pendingTakes().empty());
+    // Arming is free: the files are closed.
+    CHECK(rig.host->arm("trk_mono", false).armed == std::vector<std::string>{"trk_st"});
+    CHECK(rig.host->arm("trk_mono", true).committing);
+
+    worker.release();
+    CHECK(rig.revisions() == before + 1);  // prepared; the command thread commits it
+    rig.service();
+    CHECK(rig.revisions() == before + 2);
+    CHECK_FALSE(rig.host->recordState().committing);
+    CHECK(opsOf(rig.fixture.session.history().head()) ==
+          std::vector<std::string>{"clip.place", "clip.place", "media.add", "media.add"});
+    for (const protocol::RecordTakeState& take : takes) {
+        CHECK(rig.fixture.doc().clip("clp_" + take.takeId) != nullptr);
+    }
+    CHECK(rig.fixture.doc().track("trk_mono")->gain.milliDb == -6'000);
+    CHECK(session::pendingTakes(rig.fixture.session.bundlePath()).empty());
+
+    rig.fixture.session.undo("test", "t");
+    for (const protocol::RecordTakeState& take : takes) {
+        CHECK(rig.fixture.doc().clip("clp_" + take.takeId) == nullptr);
+        CHECK(rig.fixture.doc().media("med_" + take.takeId) == nullptr);
+    }
+    CHECK(rig.fixture.doc().track("trk_mono")->gain.milliDb == -6'000);
+}
+
+TEST_CASE("the head guard and the refusal of a new recording last until the commit",
+          "[engine][record][guard][commit]") {
+    HeldWorker worker;
+    RecordRig rig([&](EngineHostOptions& options) { worker.attach(options); });
+    startTwoTakes(rig);
+    rig.host->record(false);
+    const std::size_t before = rig.revisions();
+    const std::string remove = R"({"op":"track.remove","trackId":"trk_st"})";
+    CHECK(codeOf([&] { rig.fixture.exec(remove); }) == "track_recording");
+    CHECK(codeOf([&] { rig.fixture.exec(setInput("trk_mono", 1, 1)); }) == "track_recording");
+    CHECK(codeOf([&] { rig.host->record(true); }) == "invalid_state");
+    CHECK_FALSE(rig.host->record(false).recording);  // nothing records: still a no-op
+    CHECK(rig.revisions() == before);
+
+    worker.release();
+    rig.service();
+    CHECK(rig.revisions() == before + 1);
+    rig.exec(remove);
+    CHECK(rig.fixture.doc().track("trk_st") == nullptr);
+    rig.exec(setInput("trk_mono", 1, 1));
+    CHECK(rig.host->record(true).recording);
+}
+
+TEST_CASE("shutdown while the commit is prepared leaves every take pending and each recovers",
+          "[engine][record][shutdown][commit]") {
+    // The shutdown comes before the preparation ran, or after it and before its commit.
+    const bool prepared = GENERATE(false, true);
+    INFO("prepared " << prepared);
+    HeldWorker worker;
+    RecordRig rig([&](EngineHostOptions& options) { worker.attach(options); });
+    const fs::path bundle = rig.fixture.session.bundlePath();
+    const std::vector<protocol::RecordTakeState> takes = startTwoTakes(rig);
+    rig.host->record(false);
+    const std::size_t before = rig.revisions();
+    const std::size_t media = filesIn(bundle / "media");
+    if (prepared) {
+        worker.release();
+        CHECK(filesIn(bundle / "peaks") == takes.size());
+    }
+    rig.host->shutdown();
+    worker.release();  // a worker that gets to it late finds it cancelled
+    CHECK(rig.revisions() == before);
+    CHECK(pendingIds(bundle) == std::set<std::string>{takes[0].takeId, takes[1].takeId});
+    CHECK(filesIn(bundle / "media") == media);
+    CHECK((!fs::exists(bundle / "peaks") || filesIn(bundle / "peaks") == 0));  // no cache of what is not media
+    for (const protocol::RecordTakeState& take : takes) {
+        CHECK(fs::exists(session::takeAudioPath(bundle, take.takeId)));
+    }
+
+    // A new host, as a relaunch makes it: the head is free and each take recovers.
+    rig.host.reset();
+    EngineHostOptions options;
+    options.playback.butlerThread = false;
+    EngineHost next(rig.fixture.session, std::move(options));
+    CHECK(next.pendingTakes().size() == 2);
+    CHECK_FALSE(next.recordState().committing);
+    for (const protocol::RecordTakeState& take : takes) {
+        CHECK(recoverOn(next, bundle, take.takeId, true).revision != nullptr);
+        CHECK(rig.fixture.doc().clip("clp_" + take.takeId) != nullptr);
+    }
+    CHECK(rig.revisions() == before + 2);
+}
+
+TEST_CASE("a preparation that fails leaves every take pending and ends the commit", "[engine][record][commit]") {
+    HeldWorker worker;
+    std::vector<std::string> said;
+    RecordRig rig([&](EngineHostOptions& options) {
+        worker.attach(options);
+        options.diagnostic = [&](const std::string& line) { said.push_back(line); };
+    });
+    const fs::path bundle = rig.fixture.session.bundlePath();
+    const std::vector<protocol::RecordTakeState> takes = startTwoTakes(rig);
+    rig.host->record(false);
+    const std::size_t before = rig.revisions();
+    io::writeFileAtomic(session::takeAudioPath(bundle, takes[1].takeId), "not a recording");
+    worker.release();
+    rig.service();
+    CHECK(rig.revisions() == before);
+    CHECK_FALSE(rig.host->recordState().committing);
+    CHECK(pendingIds(bundle) == std::set<std::string>{takes[0].takeId, takes[1].takeId});
+    CHECK(rig.host->pendingTakes().size() == 2);
+    CHECK(std::any_of(said.begin(), said.end(),
+                      [](const std::string& line) { return line.find("cannot commit the recording") == 0; }));
+    CHECK(rig.recover(takes[0].takeId, true).revision != nullptr);  // the good one can be kept
+    CHECK(rig.host->record(true).recording);                        // and recording goes on
+}
+
+TEST_CASE("a committed recording has its peak pyramid", "[engine][record][commit][peaks]") {
+    RecordRig rig;
+    const std::vector<protocol::RecordTakeState> takes = startTwoTakes(rig);
+    rig.host->record(false);
+    const fs::path bundle = rig.fixture.session.bundlePath();
+    for (const protocol::RecordTakeState& take : takes) {
+        const model::Media* media = rig.fixture.doc().media("med_" + take.takeId);
+        REQUIRE(media != nullptr);
+        const fs::path peaks = media::peaksPath(bundle, hash::toHex(media->contentHash));
+        REQUIRE(fs::exists(peaks));
+        media::WavFileReader reader(session::mediaPath(bundle, media->contentHash));
+        CHECK(media::decodePeaks(io::readFile(peaks)) == media::computePeaks(reader));
+    }
+}
+
+TEST_CASE("session.open while the commit is prepared commits into the old session first",
+          "[engine][record][commit][rebind]") {
+    std::promise<void> gate;
+    std::thread worker;
+    RecordRig rig([&](EngineHostOptions& options) {
+        options.takeWorker = [&, opened = gate.get_future().share()](std::function<void()> work) {
+            worker = std::thread([opened, work = std::move(work)] {
+                opened.wait();
+                work();
+            });
+        };
+    });
+    const std::vector<protocol::RecordTakeState> takes = startTwoTakes(rig);
+    rig.host->record(false);
+    CHECK(rig.host->recordState().committing);
+    const std::size_t before = rig.revisions();
+    session::Session other = session::Session::create(rig.fixture.dir.path() / "Other.siann",
+                                                      model::Document::create("Other", 48'000), "test", "t0");
+    std::thread opener([&] { gate.set_value(); });  // rebind waits for the preparation
+    rig.host->rebind(other);
+    opener.join();
+    worker.join();
+    CHECK(rig.revisions() == before + 1);
+    for (const protocol::RecordTakeState& take : takes) {
+        CHECK(rig.fixture.doc().clip("clp_" + take.takeId) != nullptr);
+    }
+    CHECK(other.history().revisions().size() == 1);
+    CHECK_FALSE(rig.host->recordState().committing);
+    rig.fixture.exec(R"({"op":"track.remove","trackId":"trk_st"})");  // the old session's guard is gone
+    rig.host.reset();  // before `other`, which it plays
+}
+
+TEST_CASE("the host's own worker thread prepares the takes of a recording", "[engine][record][commit][threads]") {
+    RecordRig rig([](EngineHostOptions& options) { options.takeWorker = {}; });
+    const std::vector<protocol::RecordTakeState> takes = startTwoTakes(rig);
+    const std::size_t before = rig.revisions();
+    rig.host->record(false);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (rig.host->recordState().committing && std::chrono::steady_clock::now() < deadline) {
+        rig.host->tick();
+        std::this_thread::yield();
+    }
+    CHECK_FALSE(rig.host->recordState().committing);
+    CHECK(rig.revisions() == before + 1);
+    for (const protocol::RecordTakeState& take : takes) {
+        CHECK(rig.fixture.doc().clip("clp_" + take.takeId) != nullptr);
+    }
+}
+
+// ---- loop recording (m6b-loop-takes) ---------------------------------------------
+//
+// Spec, "Recording", Loop recording. The input is a counter and playback starts at
+// `playFrom` at device frame `started`, so device frame d lands at the unwrapped
+// position playFrom + (d - started) - kOffset: the position playback would have
+// reached without wrapping, less the record offset. Pass 1 is everything before the
+// right locator, pass n the n-1st length of the range after it.
+
+namespace {
+
+struct Range {
+    std::int64_t left;
+    std::int64_t right;
+    std::int64_t length() const { return right - left; }
+};
+
+// Starts a loop recording of the armed tracks from `from` (stopped there first)
+// and returns the device frame playback started at.
+std::int64_t startLoop(RecordRig& rig, Range range, std::int64_t from, const std::vector<std::string>& tracks,
+                       std::int64_t playFrom) {
+    rig.openInput();
+    rig.device->setInputGenerator(&counter);
+    rig.exec(setLocators(range.left, range.right));
+    rig.host->setCycle(true);
+    for (const std::string& track : tracks) {
+        rig.host->arm(track, true);
+    }
+    rig.host->locate(from);
+    rig.settle();
+    rig.pump(1);
+    CHECK(rig.host->record(true).recording);
+    rig.settle();
+    return pumpUntilStarted(rig, playFrom);
+}
+
+void pumpUntilWraps(RecordRig& rig, std::uint64_t wraps, int limit = 4'000) {
+    for (int i = 0; i < limit && rig.engine().driver().cycleWraps() < wraps; ++i) {
+        rig.pump(1);
+    }
+    REQUIRE(rig.engine().driver().cycleWraps() == wraps);
+}
+
+std::vector<model::Clip> clipsOfTake(const RecordRig& rig, const std::string& takeId) {
+    std::vector<model::Clip> clips;
+    for (int n = 1;; ++n) {
+        const model::Clip* clip =
+            rig.fixture.doc().clip("clp_" + takeId + (n == 1 ? std::string() : "_" + std::to_string(n)));
+        if (clip == nullptr) {
+            return clips;
+        }
+        clips.push_back(*clip);
+    }
+}
+
+// The clips of one take against the formula: `start` is the unwrapped position of
+// its first frame. Every frame of the take is the input at its own place.
+void checkLoopTake(const RecordRig& rig, const std::string& takeId, Range range, std::int64_t start,
+                   std::int64_t playFrom, std::int64_t started, std::int64_t heard) {
+    INFO("take " << takeId << " from " << start);
+    const std::vector<model::Clip> clips = clipsOfTake(rig, takeId);
+    REQUIRE_FALSE(clips.empty());
+    const media::AudioBuffer audio = takeAudio(rig, clips[0]);
+    for (std::int64_t i = 0; i < audio.info.frames; ++i) {
+        const std::int64_t deviceFrame = started + start + i + kOffset - playFrom;
+        if (counted(audio.samples[static_cast<std::size_t>(i * audio.info.channels)]) != deviceFrame) {
+            FAIL("take frame " << i << " is not the input at device frame " << deviceFrame);
+        }
+    }
+    const std::int64_t firstPass = start < range.right ? 1 : 2 + (start - range.right) / range.length();
+    const std::int64_t c0 = start - (firstPass - 1) * range.length();  // its place in the range
+    const std::int64_t head = range.right - c0;                        // frames of its first pass
+    const std::int64_t frames = audio.info.frames;
+    const std::int64_t count = frames <= head ? 1 : 1 + (frames - head + range.length() - 1) / range.length();
+    REQUIRE(static_cast<std::int64_t>(clips.size()) == count);
+    for (std::int64_t n = 1; n <= count; ++n) {
+        INFO("clip " << n);
+        const model::Clip& clip = clips[static_cast<std::size_t>(n - 1)];
+        const std::int64_t source = n == 1 ? 0 : head + (n - 2) * range.length();
+        CHECK(clip.mediaId == "med_" + takeId);
+        CHECK(clip.position.value == (n == 1 ? c0 : range.left));
+        CHECK(clip.sourceStart == source);
+        CHECK(clip.length == std::min(n == 1 ? head : range.length(), frames - source));
+        CHECK(clip.lane == firstPass + n - 2);
+        CHECK(clip.muted == (firstPass + n - 1 != heard));
+    }
+}
+
+}  // namespace
+
+TEST_CASE("a loop recording commits a clip per pass on its own lane, every track in one revision",
+          "[engine][record][loop]") {
+    const std::uint64_t violations = rt::allocationViolations();
+    constexpr Range range{2'003, 6'050};
+    constexpr std::int64_t kFrom = 1'000;
+    RecordRig rig;
+    const std::int64_t started = startLoop(rig, range, kFrom, {"trk_mono", "trk_st"}, kFrom);
+    protocol::RecordState during = rig.host->recordState();
+    CHECK(during.loop == std::optional<protocol::RecordLoop>(protocol::RecordLoop{range.left, range.right}));
+    REQUIRE(during.takes.size() == 2);
+    const std::string mono = takesOf(rig, "trk_mono").at(0).takeId;
+    const std::string stereo = takesOf(rig, "trk_st").at(0).takeId;
+    for (std::uint64_t wrap = 1; wrap <= 3; ++wrap) {
+        pumpUntilWraps(rig, wrap);
+        during = rig.host->recordState();
+        CHECK(during.recording);
+        for (const protocol::RecordTakeState& take : during.takes) {
+            CHECK(take.pass == static_cast<std::int64_t>(wrap) + 1);
+            CHECK(take.startFrame == std::optional<std::int64_t>(kFrom - kOffset));
+        }
+    }
+    const session::TakeManifest manifest =
+        session::readTakeManifest(session::takeManifestPath(rig.fixture.session.bundlePath(), mono));
+    CHECK(manifest.loop == std::optional<session::TakeLoop>(session::TakeLoop{range.left, range.right, 1}));
+    CHECK(manifest.startPosition == std::optional<std::int64_t>(kFrom));
+    rig.pump(8);  // into pass 4
+
+    const std::size_t before = rig.revisions();
+    REQUIRE(rig.fixture.doc().clipsOnTrack("trk_mono").empty());
+    rig.host->record(false);
+    CHECK(rig.host->transportState().playing);
+    CHECK(rig.revisions() == before + 1);
+    CHECK_FALSE(rig.host->recordState().loop.has_value());
+    for (const protocol::RecordTakeState& take : rig.host->recordState().takes) {
+        CHECK(take.pass == 4);
+        CHECK(take.endedBy == std::optional<std::string>("stop"));
+    }
+    CHECK(clipsOfTake(rig, mono).size() == 4);
+    checkLoopTake(rig, mono, range, kFrom - kOffset, kFrom, started, 3);
+    checkLoopTake(rig, stereo, range, kFrom - kOffset, kFrom, started, 3);
+    CHECK(rig.engine().underruns() == 0);
+    CHECK(rt::allocationViolations() == violations);
+
+    // Cycle is still on, so playback goes on over the range.
+    pumpUntilWraps(rig, 4);
+    // One undo removes all of it.
+    rig.fixture.session.undo("test", "t");
+    CHECK(rig.fixture.doc().clipsOnTrack("trk_mono").empty());
+    CHECK(rig.fixture.doc().clipsOnTrack("trk_st").empty());
+    CHECK(rig.fixture.doc().media("med_" + mono) == nullptr);
+    CHECK(rig.fixture.doc().media("med_" + stereo) == nullptr);
+}
+
+TEST_CASE("punched in, every complete pass of a loop recording is exactly the range", "[engine][record][loop][punch]") {
+    // The second range is shorter than the record offset, the third than a block.
+    const Range range = GENERATE(Range{4'003, 8'050}, Range{4'003, 4'303}, Range{4'003, 4'103});
+    INFO("range of " << range.length());
+    constexpr std::int64_t kFrom = 2'000;
+    RecordRig rig;
+    rig.host->setPunch(true, false);
+    const std::int64_t started = startLoop(rig, range, kFrom, {"trk_mono"}, kFrom);
+    const std::string takeId = rig.host->recordState().takes[0].takeId;
+    rig.pump(static_cast<int>((range.left + 2 * range.length() + 1'000) / kBlock) + 4);
+    rig.host->record(false);
+    const std::vector<model::Clip> clips = clipsOfTake(rig, takeId);
+    REQUIRE(clips.size() >= 3);
+    for (std::size_t i = 0; i + 1 < clips.size(); ++i) {
+        CHECK(clips[i].position.value == range.left);
+        CHECK(clips[i].length == range.length());
+    }
+    const bool lastComplete = clips.back().length == range.length();
+    checkLoopTake(rig, takeId, range, range.left, kFrom, started,
+                  static_cast<std::int64_t>(clips.size()) - (lastComplete ? 0 : 1));
+}
+
+TEST_CASE("pre-roll and the count-in of a loop recording run once", "[engine][record][loop][preroll][countin]") {
+    constexpr Range range{100'000, 104'100};
+    constexpr std::int64_t kPlayFrom = range.left - kBar;
+    RecordRig rig;
+    rig.host->setPunch(true, false);
+    rig.host->setPreroll(true, 1);
+    rig.host->setCountIn(true, 1);
+    const std::int64_t started = startLoop(rig, range, 50'000, {"trk_mono"}, kPlayFrom);
+    CHECK(started == kBlock + kBar);  // one bar of count-in after the block pumped before
+    const std::string takeId = rig.host->recordState().takes[0].takeId;
+    CHECK_FALSE(rig.host->recordState().takes[0].startFrame.has_value());
+    pumpUntilWraps(rig, 3);
+    rig.pump(4);
+    // Nothing but the range since it was reached: no bar before a later pass.
+    const std::int64_t played = rig.frames - started;
+    CHECK(rig.engine().driver().playhead() == kPlayFrom + played - 3 * range.length());
+    CHECK_FALSE(rig.engine().driver().countingIn());
+    rig.host->record(false);
+    checkLoopTake(rig, takeId, range, range.left, kPlayFrom, started, 3);
+}
+
+TEST_CASE("an impulse in the range comes back in every complete pass where it was played",
+          "[engine][record][loop][latency]") {
+    const bool punchIn = GENERATE(false, true);
+    INFO("punch in " << punchIn);
+    constexpr Range range{8'003, 12'105};  // around kImpulseAt
+    RecordRig rig;
+    rig.openInput();  // loopback: what is played comes back
+    rig.exec(setLocators(range.left, range.right));
+    rig.host->setCycle(true);
+    rig.host->setPunch(punchIn, false);
+    rig.host->arm("trk_mono", true);
+    rig.host->locate(6'000);
+    rig.settle();
+    rig.host->record(true);
+    rig.settle();
+    const std::string takeId = rig.host->recordState().takes[0].takeId;
+    pumpUntilWraps(rig, 4);
+    rig.pump(3);
+    rig.host->record(false);
+    const std::vector<model::Clip> clips = clipsOfTake(rig, takeId);
+    REQUIRE(clips.size() == 5);
+    const media::AudioBuffer audio = takeAudio(rig, clips[0]);
+    for (std::size_t i = 0; i < 4; ++i) {
+        INFO("pass " << i + 1);
+        const auto first = audio.samples.begin() + static_cast<std::ptrdiff_t>(clips[i].sourceStart);
+        const auto loudest = std::max_element(first, first + static_cast<std::ptrdiff_t>(clips[i].length),
+                                              [](float a, float b) { return std::abs(a) < std::abs(b); });
+        CHECK(std::abs(*loudest) > 0.1f);
+        CHECK(std::llabs(clips[i].position.value + (loudest - first) - kImpulseAt) <= 1);
+    }
+}
+
+TEST_CASE("a change of cycle or of the locators during a loop recording applies when it ends",
+          "[engine][record][loop][cycle]") {
+    constexpr Range range{2'003, 6'050};
+    constexpr std::int64_t kFrom = 2'500;
+    RecordRig rig;
+    const std::int64_t started = startLoop(rig, range, kFrom, {"trk_mono"}, kFrom);
+    const std::string takeId = rig.host->recordState().takes[0].takeId;
+    pumpUntilWraps(rig, 1);
+    rig.host->setCycle(false);
+    pumpUntilWraps(rig, 2);
+    rig.exec(setLocators(3'000, 5'000));
+    CHECK(rig.host->recordState().loop ==
+          std::optional<protocol::RecordLoop>(protocol::RecordLoop{range.left, range.right}));
+    pumpUntilWraps(rig, 3);
+    rig.host->setCycle(true);
+    pumpUntilWraps(rig, 4);
+    rig.pump(2);
+    rig.host->record(false);
+    checkLoopTake(rig, takeId, range, kFrom - kOffset, kFrom, started, 4);
+    // From here the document's locators rule, with cycle on.
+    pumpUntilWraps(rig, 5);
+    CHECK(rig.engine().driver().playhead() >= 3'000);
+    CHECK(rig.engine().driver().playhead() < 3'000 + kBlock);
+    CHECK(rig.engine().underruns() == 0);
+}
+
+TEST_CASE("a loop recording started while cycling takes over the wrap, and its passes count from its start",
+          "[engine][record][loop][cycle]") {
+    constexpr Range range{2'003, 6'050};
+    constexpr std::int64_t kFrom = 1'000;
+    RecordRig rig;
+    rig.openInput();
+    rig.device->setInputGenerator(&counter);
+    rig.exec(setLocators(range.left, range.right));
+    rig.host->setCycle(true);
+    rig.host->arm("trk_mono", true);
+    rig.host->locate(kFrom);
+    rig.settle();
+    rig.host->play();
+    rig.settle();
+    const std::int64_t started = pumpUntilStarted(rig, kFrom);
+    pumpUntilWraps(rig, 2);
+    const std::int64_t at = rig.engine().driver().playhead();
+    const std::int64_t wrapped = kFrom + rig.frames - started - at;  // the two ranges before it
+    rig.host->record(true);
+    const std::string takeId = rig.host->recordState().takes[0].takeId;
+    rig.pump(1);
+    CHECK(rig.host->recordState().takes[0].pass == 1);
+    pumpUntilWraps(rig, 4);
+    CHECK(rig.host->recordState().takes[0].pass == 3);
+    rig.pump(3);
+    rig.host->record(false);
+    checkLoopTake(rig, takeId, range, at - kOffset, kFrom, started + wrapped, 2);
+    CHECK(rig.engine().underruns() == 0);
+}
+
+TEST_CASE("a recording from the right locator on, or without locators, is no loop", "[engine][record][loop][cycle]") {
+    const bool locators = GENERATE(true, false);
+    RecordRig rig;
+    rig.openInput();
+    if (locators) {
+        rig.exec(setLocators(2'000, 6'000));
+    }
+    rig.host->setCycle(true);
+    rig.host->arm("trk_mono", true);
+    rig.host->locate(6'000);
+    rig.settle();
+    rig.host->record(true);
+    rig.settle();
+    CHECK_FALSE(rig.host->recordState().loop.has_value());
+    rig.pumpUntil(12'000);
+    CHECK(rig.engine().driver().cycleWraps() == 0);
+    const std::string takeId = rig.host->recordState().takes[0].takeId;
+    CHECK(rig.host->recordState().takes[0].pass == 1);
+    CHECK_FALSE(session::readTakeManifest(session::takeManifestPath(rig.fixture.session.bundlePath(), takeId))
+                    .loop.has_value());
+    rig.host->record(false);
+    const std::vector<model::Clip> clips = clipsOfTake(rig, takeId);
+    REQUIRE(clips.size() == 1);
+    CHECK(clips[0].position.value == 6'000 - kOffset);
+    CHECK(clips[0].length >= 6'000 - kBlock);
+    CHECK(clips[0].lane == 0);
+    CHECK_FALSE(clips[0].muted);
+    CHECK_FALSE(rig.engine().driver().captureActive());
+}
+
+// m6b-overflow-continue in a loop: the new take starts somewhere around the wrap;
+// its pass is the one its first frame lands in, and its lanes go on from there.
+TEST_CASE("a continuation take in a loop recording carries its pass and is cut by its own start",
+          "[engine][record][loop][overflow]") {
+    const int blocks = GENERATE(0, 1, 2, 3, 4, 5);  // pumped after the last tick before the wrap's
+    INFO("overflow " << blocks << " blocks from the right locator");
+    constexpr Range range{2'003, 6'050};
+    constexpr std::int64_t kFrom = 1'000;
+    RecordRig rig(&oneBlockRing);
+    const std::int64_t started = startLoop(rig, range, kFrom, {"trk_mono"}, kFrom);
+    const std::string first = rig.host->recordState().takes[0].takeId;
+    pumpUntilWraps(rig, 1);
+    while (rig.engine().driver().playhead() + (blocks + 1) * kBlock < range.right) {
+        rig.pump(1);
+    }
+    overflowMono(rig, false);
+    rig.service();
+    std::vector<protocol::RecordTakeState> takes = rig.host->recordState().takes;
+    REQUIRE(takes.size() == 2);
+    const std::string second = takes[1].takeId;
+    // The unwrapped position the next block's first frame lands at.
+    const std::int64_t start = kFrom + rig.frames - started - kOffset;
+    const std::int64_t pass = 2 + (start - range.right) / range.length();
+    const std::int64_t place = start - (pass - 1) * range.length();
+    REQUIRE((pass == 2 || pass == 3));
+    rig.pump(1);
+    const session::TakeManifest manifest =
+        session::readTakeManifest(session::takeManifestPath(rig.fixture.session.bundlePath(), second));
+    CHECK(manifest.loop == std::optional<session::TakeLoop>(session::TakeLoop{range.left, range.right, pass}));
+    CHECK(manifest.startPosition == std::optional<std::int64_t>(place + kOffset));
+    CHECK(rig.host->recordState().takes.at(1).startFrame == std::optional<std::int64_t>(place));
+    pumpUntilWraps(rig, 4);
+    rig.pump(3);
+
+    const std::size_t before = rig.revisions();
+    rig.host->record(false);
+    CHECK(rig.revisions() == before + 1);
+    checkLoopTake(rig, first, range, kFrom - kOffset, kFrom, started, 4);
+    checkLoopTake(rig, second, range, start, kFrom, started, 4);
+    CHECK(timeReferenceOf(rig, clipsOfTake(rig, second).at(0)) == place);
+}
+
+TEST_CASE("a loop recording a shutdown interrupts is recovered as its passes", "[engine][record][loop][recover]") {
+    constexpr Range range{2'003, 6'050};
+    constexpr std::int64_t kFrom = 1'000;
+    RecordRig rig;
+    const std::int64_t started = startLoop(rig, range, kFrom, {"trk_mono"}, kFrom);
+    const std::string takeId = rig.host->recordState().takes[0].takeId;
+    pumpUntilWraps(rig, 2);
+    rig.pump(4);
+    const std::size_t before = rig.revisions();
+    rig.host->shutdown();
+    CHECK(rig.revisions() == before);
+    REQUIRE(rig.host->pendingTakes().size() == 1);
+    const Recovered recovered = rig.recover(takeId, true);
+    REQUIRE(recovered.revision != nullptr);
+    CHECK(rig.revisions() == before + 1);
+    checkLoopTake(rig, takeId, range, kFrom - kOffset, kFrom, started, 2);
+    CHECK(rig.recover(takeId, true).revision == recovered.revision);
+}
+
+// ---- MIDI takes (m6b-midi-record) ------------------------------------------------
+//
+// Spec, "MIDI", MIDI recording. An instrument track trk_keys hears port 0, where
+// the fake input "keys" opens; the callbacks are timed by a clock the test sets,
+// one device buffer apart, so a key is played at a host time the test chooses. The
+// MIDI recorders are drained by the host's tick, as the audio ones.
+
+namespace {
+
+constexpr std::int64_t kSecond = 1'000'000'000;
+std::int64_t midiClock = 0;
+std::int64_t midiClockNanos() noexcept {
+    return midiClock;
+}
+
+std::string setMidiInput(const std::string& id, int port, int channel = 0) {
+    return R"({"op":"track.set_midi_input","trackId":")" + id + R"(","input":{"port":)" + std::to_string(port) +
+           R"(,"channel":)" + std::to_string(channel) + "}}";
+}
+
+std::string addInstrument(const std::string& id) {
+    return R"({"op":"track.add","trackId":")" + id + R"(","name":")" + id + R"(","channels":2,"kind":"instrument"})";
+}
+
+struct MidiRig {
+    std::shared_ptr<host::FakeMidiDevices> midi = std::make_shared<host::FakeMidiDevices>(
+        std::vector<host::MidiDeviceInfo>{{"keys", "Keys"}, {"pads", "Pads"}});
+    std::int64_t deviceRate;
+    RecordRig rig;
+    int callbacks = 0;
+
+    explicit MidiRig(const std::function<void(EngineHostOptions&)>& adjust = {}, std::int64_t rate = 0)
+        : deviceRate(rate > 0 ? rate : 48'000),
+          rig(
+              [this, adjust](EngineHostOptions& options) {
+                  options.midiDevices = midi;
+                  options.playback.callbackClock = &midiClockNanos;
+                  options.playback.midiCapture.recorder.writerThread = false;  // the host's tick drains
+                  options.playback.midiCapture.recorder.checkpointInterval = std::chrono::milliseconds(0);
+                  if (adjust) {
+                      adjust(options);
+                  }
+              },
+              rate) {
+        rig.exec(addInstrument("trk_keys"));
+        rig.exec(setMidiInput("trk_keys", 0));
+        rig.host->selectMidiInputs({"keys"});
+        pump(2);
+    }
+
+    std::int64_t timeOf(int callback) const { return kSecond + std::int64_t{callback} * kBlock * kSecond / deviceRate; }
+
+    // Callback `callbacks`, at its time: what is played before it lands in it.
+    void pump(int blocks, std::vector<float>* capture = nullptr) {
+        for (int b = 0; b < blocks; ++b) {
+            midiClock = timeOf(callbacks++);
+            rig.pump(1, capture);
+        }
+    }
+    void settle() {
+        for (int i = 0; i < 1'000 && rig.engine().transport().pendingLocate(); ++i) {
+            pump(1);
+        }
+        REQUIRE_FALSE(rig.engine().transport().pendingLocate());
+    }
+    // A key at `time`, which must not be before the last callback's.
+    void play(std::int64_t time, std::uint8_t status, std::uint8_t key, std::uint8_t velocity = 100,
+              const std::string& id = "keys") {
+        host::FakeMidiDevice* const from = midi->device(id);
+        REQUIRE(from != nullptr);
+        from->send(host::MidiInputEvent{time, {status, key, velocity}, 3});
+    }
+    // A key now: it lands in the next callback.
+    void playNow(std::uint8_t status, std::uint8_t key, std::uint8_t velocity = 100) {
+        play(timeOf(callbacks - 1) + 1'000, status, key, velocity);
+    }
+};
+
+std::vector<protocol::RecordTakeState> takesOfKind(const RecordRig& rig, const std::string& kind) {
+    std::vector<protocol::RecordTakeState> out;
+    for (const protocol::RecordTakeState& take : rig.host->recordState().takes) {
+        if (take.kind == kind) {
+            out.push_back(take);
+        }
+    }
+    return out;
+}
+
+std::vector<model::MidiClip> midiClipsOfTake(const RecordRig& rig, const std::string& takeId) {
+    std::vector<model::MidiClip> clips;
+    for (int n = 1;; ++n) {
+        const model::MidiClip* clip =
+            rig.fixture.doc().midiClip("mclp_" + takeId + (n == 1 ? std::string() : "_" + std::to_string(n)));
+        if (clip == nullptr) {
+            return clips;
+        }
+        clips.push_back(*clip);
+    }
+}
+
+}  // namespace
+
+TEST_CASE("record.arm takes an instrument track on an open MIDI input, no audio input needed",
+          "[engine][record][midi][arm]") {
+    MidiRig m;
+    CHECK_FALSE(m.rig.host->status().device->input.has_value());
+    const protocol::RecordState armed = m.rig.host->arm("trk_keys", true);
+    CHECK(armed.armed == std::vector<std::string>{"trk_keys"});
+    CHECK(codeOf([&] { m.rig.host->arm("trk_nope", true); }) == "not_found");
+    m.rig.exec(addInstrument("trk_bare"));  // no midiInput
+    CHECK(codeOf([&] { m.rig.host->arm("trk_bare", true); }) == "no_input");
+    m.rig.exec(setMidiInput("trk_bare", 1));  // port 1 holds no open input
+    CHECK(codeOf([&] { m.rig.host->arm("trk_bare", true); }) == "no_input");
+    m.rig.host->selectMidiInputs({"keys", "pads"});
+    CHECK(m.rig.host->arm("trk_bare", true).armed == std::vector<std::string>{"trk_bare", "trk_keys"});
+    m.rig.host->arm("trk_bare", false);
+    // An audio track still needs its audio input.
+    CHECK(codeOf([&] { m.rig.host->arm("trk_mono", true); }) == "no_input");
+
+    // Only MIDI armed: transport.record needs no audio input.
+    const protocol::TransportState recording = m.rig.host->record(true);
+    CHECK(recording.recording);
+    m.settle();
+    const protocol::RecordState state = m.rig.host->recordState();
+    REQUIRE(state.takes.size() == 1);
+    CHECK(state.takes[0].kind == "midi");
+    CHECK(state.takes[0].trackId == "trk_keys");
+    CHECK(codeOf([&] { m.rig.host->arm("trk_bare", true); }) == "invalid_state");  // while recording
+    m.rig.host->record(false);
+}
+
+TEST_CASE("at most 16 instrument tracks are armed, one per MIDI capture slot", "[engine][record][midi][arm]") {
+    MidiRig m;
+    for (int i = 0; i < 16; ++i) {
+        const std::string id = std::string("trk_k") + (i < 10 ? "0" : "") + std::to_string(i);
+        m.rig.exec(addInstrument(id));
+        m.rig.exec(setMidiInput(id, 0));
+        if (i < 15) {
+            m.rig.host->arm(id, true);
+        } else {
+            m.rig.host->arm("trk_keys", true);  // the sixteenth
+            CHECK(codeOf([&] { m.rig.host->arm(id, true); }) == "invalid_state");
+        }
+    }
+    CHECK(m.rig.host->recordState().armed.size() == 16);
+}
+
+TEST_CASE("a MIDI take records beside the audio takes and every take commits in one revision",
+          "[engine][record][midi]") {
+    const std::uint64_t violations = rt::allocationViolations();
+    MidiRig m;
+    m.rig.openInput();
+    m.rig.host->arm("trk_mono", true);
+    m.rig.host->arm("trk_keys", true);
+    const std::size_t before = m.rig.revisions();
+    m.rig.host->record(true);
+    m.settle();
+    m.pump(4);
+    REQUIRE(takesOfKind(m.rig, "audio").size() == 1);
+    REQUIRE(takesOfKind(m.rig, "midi").size() == 1);
+    const std::string audioTake = takesOfKind(m.rig, "audio")[0].takeId;
+    const std::string midiTake = takesOfKind(m.rig, "midi")[0].takeId;
+    // The manifest is durable before any event.
+    const session::TakeManifest manifest =
+        session::readTakeManifest(session::takeManifestPath(m.rig.fixture.session.bundlePath(), midiTake));
+    CHECK(manifest.kind == session::TakeKind::midi);
+    CHECK(manifest.channels == 0);
+    m.playNow(0x90, 60);
+    m.pump(4);
+    m.playNow(0x80, 60, 0);
+    m.pump(4);
+    const protocol::RecordTakeState during = takesOfKind(m.rig, "midi")[0];
+    CHECK(during.startFrame.has_value());
+    CHECK(during.durableFrames > 0);
+    CHECK(m.rig.revisions() == before);
+    m.rig.host->record(false);
+    CHECK(m.rig.revisions() == before + 1);
+    CHECK(opsOf(m.rig.fixture.session.history().head()) ==
+          std::vector<std::string>{"clip.place", "media.add", "midi_clip.place"});
+    REQUIRE(m.rig.fixture.doc().clip("clp_" + audioTake) != nullptr);
+    const model::MidiClip* clip = m.rig.fixture.doc().midiClip("mclp_" + midiTake);
+    REQUIRE(clip != nullptr);
+    CHECK(clip->trackId == "trk_keys");
+    REQUIRE(clip->events.size() == 2);
+    CHECK(clip->events[0].status == 0x90);
+    CHECK(clip->events[1].status == 0x80);
+    for (const protocol::RecordTakeState& take : m.rig.host->recordState().takes) {
+        CHECK(take.endedBy == std::optional<std::string>("stop"));
+    }
+    const fs::path bundle = m.rig.fixture.session.bundlePath();
+    CHECK(fs::exists(bundle / "trash" / (midiTake + ".midi")));
+    CHECK(session::pendingTakes(bundle).empty());
+    m.rig.fixture.session.undo("test", "t");
+    CHECK(m.rig.fixture.doc().clip("clp_" + audioTake) == nullptr);
+    CHECK(m.rig.fixture.doc().midiClip("mclp_" + midiTake) == nullptr);
+    CHECK(rt::allocationViolations() == violations);
+}
+
+TEST_CASE("every end of a recording ends its MIDI takes", "[engine][record][midi][early]") {
+    const std::string end = GENERATE(std::string("stop"), std::string("record"), std::string("locate"),
+                                     std::string("punch-out"), std::string("device"));
+    INFO("ended by " << end);
+    MidiRig m;
+    m.rig.exec(setLocators(4 * kBlock, 40 * kBlock));
+    if (end == "punch-out") {
+        m.rig.host->setPunch(false, true);
+    }
+    m.rig.host->arm("trk_keys", true);
+    const std::size_t before = m.rig.revisions();
+    m.rig.host->record(true);
+    m.settle();
+    m.pump(2);
+    m.playNow(0x90, 60);
+    m.pump(4);
+    if (end == "stop") {
+        m.rig.host->stop();
+    } else if (end == "record") {
+        m.rig.host->record(false);
+    } else if (end == "locate") {
+        m.rig.host->locate(0);
+    } else if (end == "punch-out") {
+        for (int i = 0; i < 200 && m.rig.host->recordState().recording; ++i) {
+            m.pump(1);
+        }
+    } else {
+        m.rig.device->reportLost();
+        m.rig.service();
+    }
+    const protocol::RecordState ended = m.rig.host->recordState();
+    CHECK_FALSE(ended.recording);
+    REQUIRE(ended.takes.size() == 1);
+    CHECK(ended.takes[0].endedBy == std::optional<std::string>(end == "device" ? "device" : "stop"));
+    CHECK(m.rig.revisions() == before + 1);
+    const model::MidiClip* clip = m.rig.fixture.doc().midiClip("mclp_" + ended.takes[0].takeId);
+    REQUIRE(clip != nullptr);
+    REQUIRE(clip->events.size() == 2);
+    CHECK(clip->events[1] == model::MidiEvent{clip->length, 0x80, 60, 0x40});  // sounding at the end
+    CHECK(session::pendingTakes(m.rig.fixture.session.bundlePath()).empty());
+}
+
+// Spec, MIDI recording, The window: under a punch-out an audio take keeps what lies
+// before the right locator and a MIDI take the events before it, whichever of the
+// two windows (one record offset apart) passes first, and whenever the tick lands.
+TEST_CASE("a punch-out ends audio and MIDI takes recorded together each at the right locator",
+          "[engine][record][midi][punch]") {
+    // Below one callback (the audio window passes first) and above it (the MIDI one).
+    const int inputLatency = GENERATE(kInputLatency, 4 * kBlock + 64);
+    // The right locator at every phase of a callback, so that the two windows end in
+    // different callbacks for some of them.
+    const std::int64_t kRight = 40 * kBlock + GENERATE(std::int64_t{0}, std::int64_t{64}, std::int64_t{128},
+                                                       std::int64_t{192});
+    INFO("input latency " << inputLatency << ", right " << kRight);
+    constexpr std::int64_t kLeft = 4 * kBlock;
+    MidiRig m;
+    m.rig.inputLatency = inputLatency;
+    m.rig.openInput();
+    // 960 BPM: a tick is 1.5625 samples.
+    m.rig.exec(R"({"op":"session.set_tempo","tempo":[{"ticks":"0","milliBpm":960000}]})");
+    m.rig.exec(setLocators(kLeft, kRight));
+    m.rig.host->setPunch(true, true);
+    m.rig.host->arm("trk_mono", true);
+    m.rig.host->arm("trk_keys", true);
+    m.rig.host->record(true);
+    m.settle();
+    m.pump(12);  // past the punch-in
+    m.playNow(0x90, 60);  // held over the punch-out
+    for (int i = 0; i < 4'000 && m.rig.host->recordState().recording; ++i) {
+        m.pump(1);
+    }
+    REQUIRE_FALSE(m.rig.host->recordState().recording);
+    const std::vector<protocol::RecordTakeState> audio = takesOfKind(m.rig, "audio");
+    const std::vector<protocol::RecordTakeState> midi = takesOfKind(m.rig, "midi");
+    REQUIRE(audio.size() == 1);
+    REQUIRE(midi.size() == 1);
+    CHECK(audio[0].endedBy == std::optional<std::string>("stop"));
+    CHECK(midi[0].endedBy == std::optional<std::string>("stop"));
+    const model::Clip* clip = m.rig.fixture.doc().clip("clp_" + audio[0].takeId);
+    REQUIRE(clip != nullptr);
+    CHECK(clip->position.value == kLeft);
+    CHECK(clip->length == kRight - kLeft);
+    const model::MidiClip* keys = m.rig.fixture.doc().midiClip("mclp_" + midi[0].takeId);
+    REQUIRE(keys != nullptr);
+    const time::TempoMap tempo = time::TempoMap::constant(960'000);
+    const auto tick = [&](std::int64_t sample) { return tempo.toMusic(time::AudioTime{sample}, 48'000).ticks; };
+    CHECK(keys->position.ticks == tick(kLeft));
+    CHECK(keys->position.ticks + keys->length == tick(kRight));
+    REQUIRE(keys->events.size() == 2);
+    CHECK(keys->events[1] == model::MidiEvent{keys->length, 0x80, 60, 0x40});  // sounding at the punch-out
+}
+
+TEST_CASE("a lost MIDI input records nothing more and its take goes on", "[engine][record][midi][early]") {
+    MidiRig m;
+    m.rig.host->arm("trk_keys", true);
+    m.rig.host->record(true);
+    m.settle();
+    m.pump(2);
+    m.playNow(0x90, 60);
+    m.pump(2);
+    m.midi->device("keys")->lose();
+    m.pump(4);
+    CHECK(m.rig.host->recordState().recording);
+    CHECK(m.rig.host->recordState().armed == std::vector<std::string>{"trk_keys"});
+    const std::string takeId = m.rig.host->recordState().takes[0].takeId;
+    m.rig.host->record(false);
+    const model::MidiClip* clip = m.rig.fixture.doc().midiClip("mclp_" + takeId);
+    REQUIRE(clip != nullptr);
+    // The note-on, and the all-notes-off the input's loss ended its channel with.
+    REQUIRE_FALSE(clip->events.empty());
+    CHECK(clip->events[0].status == 0x90);
+    // The recording's end does not disarm it: it stays armed with its port closed.
+    CHECK(m.rig.host->recordState().armed == std::vector<std::string>{"trk_keys"});
+    m.pump(2);
+    CHECK(m.rig.host->recordState().armed == std::vector<std::string>{"trk_keys"});
+}
+
+// Spec, MIDI recording, Arming: an armed instrument track whose port closes or is
+// lost stays armed and records nothing more, also while stopped.
+TEST_CASE("an armed instrument track whose MIDI input closes while stopped stays armed and records nothing",
+          "[engine][record][midi][early]") {
+    MidiRig m;
+    m.rig.host->arm("trk_keys", true);
+    const bool lose = GENERATE(false, true);
+    if (lose) {
+        m.midi->device("keys")->lose();
+    } else {
+        m.rig.host->selectMidiInputs({});
+    }
+    m.pump(2);
+    CHECK(m.rig.host->recordState().armed == std::vector<std::string>{"trk_keys"});
+    const std::size_t before = m.rig.revisions();
+    m.rig.host->record(true);  // armed: not nothing_armed
+    m.settle();
+    m.pump(4);
+    const protocol::RecordState during = m.rig.host->recordState();
+    CHECK(during.recording);
+    CHECK(during.armed == std::vector<std::string>{"trk_keys"});
+    m.rig.host->record(false);
+    CHECK(m.rig.revisions() == before);  // a take with no event commits nothing
+    m.pump(2);
+    CHECK(m.rig.host->recordState().armed == std::vector<std::string>{"trk_keys"});
+    // Its port opens again: it records again, without a new arm.
+    m.rig.host->selectMidiInputs({"keys"});
+    m.pump(2);
+    m.rig.host->record(true);
+    m.settle();
+    m.pump(2);
+    m.playNow(0x90, 60);
+    m.pump(2);
+    const std::string takeId = takesOfKind(m.rig, "midi").at(0).takeId;
+    m.rig.host->record(false);
+    CHECK(m.rig.fixture.doc().midiClip("mclp_" + takeId) != nullptr);
+}
+
+TEST_CASE("disarming an instrument track whose MIDI input closed disarms it", "[engine][record][midi][early]") {
+    MidiRig m;
+    m.rig.host->arm("trk_keys", true);
+    m.rig.host->selectMidiInputs({});
+    m.pump(2);
+    m.rig.host->arm("trk_keys", false);
+    CHECK(m.rig.host->recordState().armed.empty());
+    CHECK(codeOf([&] { m.rig.host->record(true); }) == "no_input");  // nothing armed, and no audio input
+}
+
+TEST_CASE("a MIDI take whose file cannot be written ends the recording as disk", "[engine][record][midi][early]") {
+    struct FullDisk final : realtime::MidiTakeSink {
+        void append(std::span<const media::MidiTakeRecord>) override {
+            throw std::runtime_error("no space left on the device");
+        }
+    };
+    MidiRig m([](EngineHostOptions& options) {
+        options.playback.midiCapture.recorder.sinkFactory = [](const fs::path&) { return std::make_unique<FullDisk>(); };
+    });
+    m.rig.host->arm("trk_keys", true);
+    m.rig.host->record(true);
+    m.settle();
+    m.playNow(0x90, 60);
+    m.pump(6);
+    const protocol::RecordState ended = m.rig.host->recordState();
+    CHECK_FALSE(ended.recording);
+    REQUIRE(ended.takes.size() == 1);
+    CHECK(ended.takes[0].endedBy == std::optional<std::string>("disk"));
+}
+
+TEST_CASE("a full MIDI outbox drops and counts in the record state, and the take goes on",
+          "[engine][record][midi][overflow]") {
+    MidiRig m([](EngineHostOptions& options) { options.playback.midiCapture.recorder.outboxEvents = 4; });
+    m.rig.host->arm("trk_keys", true);
+    m.rig.host->record(true);
+    m.settle();
+    m.pump(2);
+    for (int i = 0; i < 6; ++i) {
+        m.playNow(0xB0, 1, static_cast<std::uint8_t>(i));
+    }
+    m.pump(1);
+    const protocol::RecordState during = m.rig.host->recordState();
+    CHECK(during.recording);
+    REQUIRE(during.takes.size() == 1);
+    CHECK(during.takes[0].overflows == 2);
+    CHECK_FALSE(during.takes[0].endedBy.has_value());
+    m.pump(2);
+    m.rig.host->record(false);
+    const protocol::RecordState ended = m.rig.host->recordState();
+    CHECK(ended.takes[0].overflows == 2);
+    CHECK(ended.takes[0].endedBy == std::optional<std::string>("stop"));
+    const model::MidiClip* clip = m.rig.fixture.doc().midiClip("mclp_" + ended.takes[0].takeId);
+    REQUIRE(clip != nullptr);
+    CHECK(clip->events.size() == 4);
+}
+
+TEST_CASE("while recording, a track's MIDI input cannot change nor the track go", "[engine][record][midi][guard]") {
+    MidiRig m;
+    m.rig.host->arm("trk_keys", true);
+    m.rig.host->record(true);
+    m.settle();
+    m.pump(2);
+    m.playNow(0x90, 60);  // a take with no event commits nothing
+    m.pump(2);
+    const std::size_t before = m.rig.revisions();
+    CHECK(codeOf([&] { m.rig.fixture.exec(setMidiInput("trk_keys", 1)); }) == "track_recording");
+    CHECK(codeOf([&] { m.rig.fixture.exec(R"({"op":"track.set_midi_input","trackId":"trk_keys","input":null})"); }) ==
+          "track_recording");
+    CHECK(codeOf([&] { m.rig.fixture.exec(R"({"op":"track.remove","trackId":"trk_keys"})"); }) == "track_recording");
+    CHECK(m.rig.revisions() == before);
+    m.rig.host->record(false);
+    CHECK(m.rig.revisions() == before + 1);
+}
+
+// The latency model: a key struck when the performer hears frame p lands at the
+// tick of p, or of a frame next to it, whatever the record position was found by.
+// p is the frame of an impulse the test places; the host time it is heard is that
+// of the device frame it leaves at plus the device's output latency.
+TEST_CASE("a key struck as frame p is heard lands at the tick of p", "[engine][record][midi][latency]") {
+    struct Mode {
+        bool punchIn;
+        bool preroll;
+        bool countIn;
+        std::int64_t rate;
+    };
+    const Mode mode = GENERATE(Mode{false, false, false, 0}, Mode{true, false, false, 0}, Mode{false, true, false, 0},
+                               Mode{false, false, true, 0}, Mode{true, true, true, 0}, Mode{false, false, false, 44'100},
+                               Mode{true, false, true, 44'100});
+    INFO("punch in " << mode.punchIn << ", pre-roll " << mode.preroll << ", count-in " << mode.countIn << ", device rate "
+                     << mode.rate);
+    constexpr std::int64_t kHeard = 200'000;  // p
+    constexpr std::int64_t kFrom = 180'000;
+    constexpr std::int64_t kLeft = 190'000;
+    MidiRig m({}, mode.rate);
+    // 960 BPM: a tick is 1.5625 samples.
+    m.rig.exec(R"({"op":"session.set_tempo","tempo":[{"ticks":"0","milliBpm":960000}]})");
+    m.rig.exec(R"({"op":"clip.place","clipId":"clp_p","trackId":"trk_src","mediaId":"med_imp","position":{"domain":"audio","value":")" +
+               std::to_string(kHeard) + R"("},"sourceStart":"0","length":"100"})");
+    m.rig.exec(setLocators(kLeft, kLeft + 100'000));
+    m.rig.host->setPunch(mode.punchIn, false);
+    m.rig.host->setPreroll(mode.preroll, 1);
+    m.rig.host->setCountIn(mode.countIn, 1);
+    m.rig.host->arm("trk_keys", true);
+    m.rig.host->locate(kFrom);
+    m.settle();
+    m.rig.host->record(true);
+    m.settle();
+
+    // The callback whose output holds the impulse, and where in it.
+    int at = -1;
+    std::int64_t frame = -1;
+    float peak = 0.0f;
+    std::vector<float> previous;
+    for (int i = 0; i < 20'000 && at < 0; ++i) {
+        std::vector<float> out;
+        m.pump(1, &out);
+        if (m.rig.engine().driver().playhead() < kHeard - 4 * kBlock) {
+            continue;
+        }
+        for (std::size_t j = 0; j < out.size(); ++j) {
+            if (std::fabs(out[j]) > 0.3f) {
+                at = m.callbacks - 1;
+                break;
+            }
+        }
+        previous = out;
+    }
+    REQUIRE(at >= 0);
+    std::vector<float> next;
+    m.pump(1, &next);  // the impulse may reach into the next block through SRC
+    for (std::size_t j = 0; j < previous.size() + next.size(); ++j) {
+        const float v = std::fabs(j < previous.size() ? previous[j] : next[j - previous.size()]);
+        if (v > peak) {
+            peak = v;
+            frame = static_cast<std::int64_t>(j);
+        }
+    }
+    const std::int64_t heardAt = m.timeOf(at) + (frame + kOutputLatency) * kSecond / m.deviceRate;
+    while (m.timeOf(m.callbacks) <= heardAt) {
+        m.pump(1);
+    }
+    m.play(heardAt, 0x90, 60);
+    m.pump(4);
+    m.playNow(0x80, 60, 0);
+    m.pump(4);
+    const std::string takeId = m.rig.host->recordState().takes.at(0).takeId;
+    m.rig.host->record(false);
+    const model::MidiClip* clip = m.rig.fixture.doc().midiClip("mclp_" + takeId);
+    REQUIRE(clip != nullptr);
+    const std::int64_t recordAt = mode.punchIn ? kLeft : kFrom;
+    const time::TempoMap tempo = time::TempoMap::constant(960'000);
+    const auto tick = [&](std::int64_t sample) { return tempo.toMusic(time::AudioTime{sample}, 48'000).ticks; };
+    CHECK(clip->position.ticks == tick(recordAt));
+    REQUIRE_FALSE(clip->events.empty());
+    const std::int64_t landed = clip->position.ticks + clip->events[0].tick;
+    INFO("landed at tick " << landed << ", p is tick " << tick(kHeard));
+    CHECK(landed >= tick(kHeard - 1));
+    CHECK(landed <= tick(kHeard + 1));
+}
+
+TEST_CASE("a MIDI loop recording commits a clip per pass on its lane, the heard pass unmuted",
+          "[engine][record][midi][loop]") {
+    constexpr std::int64_t kLeft = 8 * kBlock;
+    constexpr std::int64_t kRight = 24 * kBlock;
+    MidiRig m;
+    m.rig.exec(setLocators(kLeft, kRight));
+    m.rig.host->setCycle(true);
+    m.rig.host->arm("trk_keys", true);
+    m.rig.host->locate(kLeft);
+    m.settle();
+    m.rig.host->record(true);
+    m.settle();
+    CHECK(m.rig.host->recordState().loop == std::optional<protocol::RecordLoop>(protocol::RecordLoop{kLeft, kRight}));
+    for (std::uint64_t wrap = 1; wrap <= 3; ++wrap) {
+        for (int i = 0; i < 4'000 && m.rig.engine().driver().cycleWraps() < wrap; ++i) {
+            m.pump(1);
+        }
+        m.pump(4);
+        m.playNow(0x90, static_cast<std::uint8_t>(60 + wrap));
+        m.pump(1);
+        m.playNow(0x80, static_cast<std::uint8_t>(60 + wrap), 0);
+        CHECK(m.rig.host->recordState().takes.at(0).pass == static_cast<std::int64_t>(wrap) + 1);
+    }
+    m.pump(2);  // into pass 4, which does not reach the right locator
+    const std::string takeId = m.rig.host->recordState().takes.at(0).takeId;
+    const std::size_t before = m.rig.revisions();
+    m.rig.host->record(false);
+    CHECK(m.rig.revisions() == before + 1);
+    const std::vector<model::MidiClip> clips = midiClipsOfTake(m.rig, takeId);
+    REQUIRE(clips.size() == 4);
+    for (std::size_t n = 0; n < clips.size(); ++n) {
+        INFO("pass " << n + 1);
+        CHECK(clips[n].lane == n);
+        CHECK(clips[n].muted == (n != 2));  // the last complete pass is heard
+        if (n > 0) {
+            CHECK(clips[n].position.ticks == clips[1].position.ticks);
+        }
+    }
+    CHECK(clips[0].events.empty());
+    for (std::size_t n = 1; n < 4; ++n) {
+        REQUIRE(clips[n].events.size() >= 1);
+        CHECK(clips[n].events[0].data1 == 60 + n);
+    }
+    m.rig.fixture.session.undo("test", "t");
+    CHECK(midiClipsOfTake(m.rig, takeId).empty());
 }

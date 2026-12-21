@@ -85,6 +85,14 @@ Processor::Processor() : juce::AudioProcessor(busesFromEnvironment()) {
     addParameter(midiFlood_);
     midiSysex_ = probe("midiSysex");
     addParameter(midiSysex_);
+    if constexpr (instrument) {
+        heldNotes_ = new juce::AudioParameterInt(juce::ParameterID{"heldNotes", 1}, "heldNotes", 0, noteKeys, 0,
+                                                 juce::AudioParameterIntAttributes().withAutomatable(false));
+        addParameter(heldNotes_);
+        if (wrapperType == wrapperType_AudioUnit) {
+            startTimer(10);
+        }
+    }
     latency_->addListener(this);
     nudgeGain_->addListener(this);
     requestRestart_->addListener(this);
@@ -95,10 +103,18 @@ Processor::Processor() : juce::AudioProcessor(busesFromEnvironment()) {
 }
 
 Processor::~Processor() {
+    stopTimer();
     cancelPendingUpdate();
     requestRestart_->removeListener(this);
     nudgeGain_->removeListener(this);
     latency_->removeListener(this);
+}
+
+void Processor::timerCallback() {
+    const int held = heldShown_.load();
+    if (heldNotes_->get() != held) {
+        heldNotes_->setValueNotifyingHost(heldNotes_->convertTo0to1(static_cast<float>(held)));
+    }
 }
 
 void Processor::applyLatency() {
@@ -176,6 +192,9 @@ void Processor::prepareToPlay(double, int) {
         channel.fill(0.0f);
     }
     writeIndex_ = 0;
+    held_.fill(false);
+    heldCount_ = 0;
+    heldShown_.store(0);
     activeDelay_ = delayFrames_.load(std::memory_order_acquire);
     applyLatency();
 }
@@ -193,6 +212,31 @@ bool Processor::isBusesLayoutSupported(const BusesLayout& layouts) const {
            allStereo(layouts.outputBuses);
 }
 
+// The note-ons as impulses in the input, and the keys that are down.
+void Processor::takeNotes(const juce::MidiBuffer& midi, juce::AudioBuffer<float>& buffer) {
+    for (const auto metadata : midi) {
+        if (metadata.numBytes != 3) {
+            continue;
+        }
+        const int message = metadata.data[0] & 0xF0;
+        bool& down = held_[static_cast<std::size_t>((metadata.data[0] & 0x0F) * 128 + (metadata.data[1] & 0x7F))];
+        if (message == 0x90 && metadata.data[2] > 0) {
+            for (int c = 0; c < juce::jmin(buffer.getNumChannels(), static_cast<int>(ring_.size())); ++c) {
+                buffer.getWritePointer(c)[juce::jlimit(0, buffer.getNumSamples() - 1, metadata.samplePosition)] += 1.0f;
+            }
+            heldCount_ += down ? 0 : 1;
+            down = true;
+        } else if (message == 0x80 || message == 0x90) {
+            heldCount_ -= down ? 1 : 0;
+            down = false;
+        }
+    }
+    heldShown_.store(heldCount_);
+    if (wrapperType != wrapperType_AudioUnit && heldNotes_->get() != heldCount_) {
+        heldNotes_->setValueNotifyingHost(heldNotes_->convertTo0to1(static_cast<float>(heldCount_)));
+    }
+}
+
 void Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
     inProcessBlock_.store(true);
     const int delay = delayFrames_.load(std::memory_order_acquire);
@@ -208,6 +252,11 @@ void Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&
     const int frames = buffer.getNumSamples();
     const int channels = juce::jmin(buffer.getNumChannels(), static_cast<int>(ring_.size()));
     constexpr int mask = ringFrames - 1;
+    if constexpr (instrument) {
+        if (frames > 0) {
+            takeNotes(midi, buffer);
+        }
+    }
     for (int c = 0; c < channels; ++c) {
         float* samples = buffer.getWritePointer(c);
         auto& ring = ring_[static_cast<std::size_t>(c)];

@@ -157,6 +157,49 @@ TEST_CASE("a partial last bin saturates min/max", "[media][peaks]") {
     CHECK(siann::media::peakSample(std::nanf("")) == 0);
 }
 
+// m6b-commit-off-thread: the pass that hashes a take builds its pyramid from
+// pieces of any size.
+TEST_CASE("PeakBuilder fed in uneven pieces equals computePeaks", "[media][peaks][builder]") {
+    const auto built = [](const siann::media::AudioBuffer& audio) {
+        const auto channels = static_cast<std::size_t>(audio.info.channels);
+        siann::media::PeakBuilder builder(audio.info.channels, static_cast<std::uint32_t>(audio.info.sampleRate));
+        std::size_t at = 0;
+        std::size_t piece = 1;
+        const auto frames = static_cast<std::size_t>(audio.info.frames);
+        while (at < frames) {
+            const std::size_t take = std::min(piece, frames - at);
+            builder.push(audio.samples.data() + at * channels, take);
+            at += take;
+            piece = piece * 3 + 1;  // 1, 4, 13, 40, ... never a whole number of bins
+        }
+        return builder.finish();
+    };
+    for (const int channels : {1, 2}) {
+        for (const std::int64_t frames : {0, 1, 255, 256, 257, 256 * 4 + 3, 256 * 64 + 1, 100'000}) {
+            INFO(channels << " channels, " << frames << " frames");
+            siann::media::AudioBuffer audio;
+            audio.info = siann::media::AudioInfo{channels, 44'100, frames};
+            for (std::int64_t i = 0; i < frames * channels; ++i) {
+                audio.samples.push_back(static_cast<float>((i * 7'919) % 2'003 - 1'001) / 900.0f);  // past full scale too
+            }
+            CHECK(built(audio) == pyramidOf(audio));
+        }
+    }
+    // And the generator's fixtures, which neither implementation made.
+    for (const std::string& name : siann::media::testing::peaksFixtureNames()) {
+        INFO(name);
+        const auto signal = siann::media::testing::fixtureSignal(siann::media::testing::peaksFixture(name));
+        CHECK(siann::media::encodePeaks(built(signal)) == siann::media::testing::peaksFixtureBytes(name));
+    }
+}
+
+TEST_CASE("PeakBuilder refuses what a pyramid cannot hold", "[media][peaks][builder]") {
+    for (const int channels : {0, siann::media::kPeakMaxChannels + 1}) {
+        INFO(channels);
+        CHECK_THROWS_AS(siann::media::PeakBuilder(channels, 48'000), MediaError);
+    }
+}
+
 TEST_CASE("levels stop at the first bin count of 1", "[media][peaks]") {
     CHECK(pyramidOf(mono(48'000, std::vector<float>(1, 0.1f))).levels.size() == 1);
     CHECK(pyramidOf(mono(48'000, std::vector<float>(256, 0.1f))).levels.size() == 1);

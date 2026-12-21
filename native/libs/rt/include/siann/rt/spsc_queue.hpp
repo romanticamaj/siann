@@ -64,6 +64,19 @@ public:
         return true;
     }
 
+    // Consumer side: the item the next pop() takes, left in place until then; nullptr
+    // when empty.
+    const T* front() noexcept {
+        const std::size_t head = head_.load(std::memory_order_relaxed);
+        if (head == tailCache_) {
+            tailCache_ = tail_.load(std::memory_order_acquire);
+            if (head == tailCache_) {
+                return nullptr;
+            }
+        }
+        return &slots_[head & mask_];
+    }
+
     // Approximate; exact only when both sides are idle.
     std::size_t sizeApprox() const noexcept {
         return tail_.load(std::memory_order_acquire) - head_.load(std::memory_order_acquire);

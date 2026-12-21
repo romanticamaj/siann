@@ -96,6 +96,9 @@ GraphDriver::GraphDriver(Options options)
     if (options_.capture.slots > 0) {
         bank_ = std::make_unique<CaptureBank>(options_.capture);
     }
+    if (options_.midiCapture.slots > 0) {
+        midiBank_ = std::make_unique<MidiCaptureBank>(options_.midiCapture);
+    }
 }
 
 GraphDriver::~GraphDriver() {
@@ -177,6 +180,13 @@ void GraphDriver::setUpResampling(const host::AudioDeviceConfig& config) {
     // The device's terms only; latency() adds the monitored path's when asked.
     latency_.recordOffsetFrames = latency_.outputLatencyFrames + latency_.inputLatencyFrames +
                                   latency_.srcOutputLatencyFrames + latency_.srcInputLatencyFrames;
+    // m6b-midi-record: a key struck as a frame is heard lands one callback later
+    // (and the MIDI input's lead through SRC, set in start()), in the span of a
+    // frame that is the output's terms later still.
+    const std::int64_t callbackFrames = toSessionFrames(
+        deviceStatus_.bufferFrames > 0 ? deviceStatus_.bufferFrames : config.bufferFrames, sessionRate, deviceRate);
+    latency_.midiRecordOffsetFrames = latency_.outputLatencyFrames + latency_.srcOutputLatencyFrames + callbackFrames +
+                                      (src_ != nullptr ? src_->block + 2 : 0);
     resampling_ = ResamplingState{src_ != nullptr, deviceRate, sessionRate,
                                   latency_.srcOutputLatencyFrames + latency_.srcInputLatencyFrames};
 }
@@ -226,7 +236,11 @@ void GraphDriver::start(host::AudioDevice& device, const host::AudioDeviceConfig
     setUpResampling(config);
     srcUnderruns_.store(0, std::memory_order_relaxed);
     srcMonitorUnderruns_.store(0, std::memory_order_relaxed);
+    midiEventsDropped_.store(0, std::memory_order_relaxed);
     renderInput_ = {};
+    // Through SRC a step renders up to a block ahead of the device's frames (and a
+    // frame or two of rounding).
+    midiInputs_.start(latency_.sessionRate, latency_.deviceRate, src_ != nullptr ? src_->block + 2 : 0);
     timing_.reset();
     load_.reset();
     deviceLost_.store(false, std::memory_order_release);
@@ -239,6 +253,7 @@ void GraphDriver::start(host::AudioDevice& device, const host::AudioDeviceConfig
     // never acted on here) and, from the same two clock reads, into load_.
     device.start([this](const host::AudioBufferView& in, const host::AudioBufferView& out) {
         const std::int64_t begin = nowNanos();
+        midiInputs_.begin(begin, out.frames);
         process(in, out);
         const std::int64_t duration = nowNanos() - begin;
         timing_.record(out.frames, deviceStatus_.sampleRate, duration);
@@ -317,6 +332,8 @@ void GraphDriver::poll() {
     lendClickTempo();  // reclaims retired tables, then lends a waiting one
     reclaimLanes();
     if (state_ == DriverState::stopped) {
+        midiInputs_.adopt();
+        midiInputs_.reclaim();
         drainPasses();  // nobody else drives the graph; apply changes here
         drainParams();
         drainCycle();
@@ -336,6 +353,7 @@ void GraphDriver::poll() {
         stop();
         return;
     }
+    midiInputs_.reclaim();
     drainRetired();
     handleLatencyChanges();
     if (inFlight_ && std::chrono::steady_clock::now() - sentAt_ > options_.ackTimeout) {
@@ -349,6 +367,7 @@ LatencyReport GraphDriver::latency() const noexcept {
     const graph::PreparedGraph* live = liveGraph();
     report.monitoredPathLatencyFrames = live != nullptr ? live->totalLatency() : 0;
     report.recordOffsetFrames += report.monitoredPathLatencyFrames;
+    report.midiRecordOffsetFrames += report.monitoredPathLatencyFrames;
     report.monitorInputPathFrames = live != nullptr ? live->monitorPathLatency() : 0;
     report.monitorRoundTripFrames = report.inputLatencyFrames + report.outputLatencyFrames +
                                     report.srcOutputLatencyFrames +
@@ -742,9 +761,59 @@ void GraphDriver::finishStop() {
     }
 }
 
+// ---- the range of a loop recording (m6b-loop-takes) -------------------------
+
+void GraphDriver::setCaptureLoop(std::optional<CaptureLoop> loop) noexcept {
+    const std::uint32_t turn = captureLoopTurn_.load();
+    captureLoopTurn_.store(turn + 1);  // odd: being written
+    captureLoopSet_.store(loop.has_value() && loop->left < loop->right);
+    captureLoopLeft_.store(loop ? loop->left : 0);
+    captureLoopRight_.store(loop ? loop->right : 0);
+    captureLoopTurn_.store(turn + 2);
+}
+
+std::int64_t GraphDriver::capturePass() const noexcept {
+    const std::uint64_t published = capturePass_.load(std::memory_order_acquire);
+    const bool current = static_cast<std::uint32_t>(published >> 32) == captureLoopTurn_.load();
+    return current ? static_cast<std::int64_t>(published & 0xFFFFFFFFu) : 0;
+}
+
+void GraphDriver::adoptCaptureLoop() noexcept {
+    const std::uint32_t turn = captureLoopTurn_.load();
+    if (turn == loopTurn_ || turn % 2 != 0) {
+        return;
+    }
+    const bool set = captureLoopSet_.load();
+    const CaptureLoop range{captureLoopLeft_.load(), captureLoopRight_.load()};
+    if (captureLoopTurn_.load() != turn) {
+        return;  // written meanwhile: the next callback takes the newer one
+    }
+    loopTurn_ = turn;
+    looping_ = set;
+    loop_ = range;
+    loopPass_ = 0;
+    loopBegun_ = false;
+    publishCapturePass();
+}
+
+// Asked after the block: what a recorder took of it already counts. It stays set
+// while none runs, between an overflow and the next take.
+void GraphDriver::captureBankBlock(const host::AudioBufferView& input, std::int64_t stamp, bool playing) noexcept {
+    bank_->process(input, stamp, playing, looping_);
+    if (looping_ && !loopBegun_) {
+        loopBegun_ = bank_->anyRecording();
+    }
+}
+
+void GraphDriver::publishCapturePass() noexcept {
+    const auto pass = static_cast<std::uint64_t>(std::min<std::int64_t>(loopPass_, 0xFFFFFFFF));
+    capturePass_.store((static_cast<std::uint64_t>(loopTurn_) << 32) | pass, std::memory_order_release);
+}
+
 // ---- audio thread ----------------------------------------------------------
 
 void GraphDriver::process(const host::AudioBufferView& input, const host::AudioBufferView& output) noexcept {
+    adoptCaptureLoop();
     drainCycle();
     drainClickTempo();
     drainLanes();
@@ -817,7 +886,7 @@ void GraphDriver::process(const host::AudioBufferView& input, const host::AudioB
         // callback, so a start captures from its first block. A count-in that
         // ends inside this callback splits it: the input before the split is
         // the held transport's, the rest is captured from the playhead it holds.
-        const std::int64_t stamp = playhead_.load(std::memory_order_relaxed);
+        const std::int64_t stamp = captureStamp(playhead_.load(std::memory_order_relaxed));
         if (countIn_.active) {
             const int split =
                 static_cast<int>(std::min<std::int64_t>(countIn_.end - countIn_.elapsed, input.frames));
@@ -1186,7 +1255,7 @@ void GraphDriver::processResampled(const host::AudioBufferView& input, const hos
         // m + base there. Stamped as the playhead would be with that latency.
         // base is taken now, before this callback renders: after a stop or a
         // locate it is the base the blocks rendered from here on will use.
-        const std::int64_t base = playhead_.load(std::memory_order_relaxed) - (s.fed + s.block);
+        const std::int64_t base = captureStamp(playhead_.load(std::memory_order_relaxed)) - (s.fed + s.block);
         const int channels = s.input->channels();
         for (int offset = 0; offset < input.frames; offset += s.maxInputFrames) {
             const int n = std::min(s.maxInputFrames, input.frames - offset);
@@ -1201,7 +1270,7 @@ void GraphDriver::processResampled(const host::AudioBufferView& input, const hos
                 recorder_->capture(resampled, stamp, playing);
             }
             if (bank_) {
-                bank_->process(resampled, stamp, playing);
+                captureBankBlock(resampled, stamp, playing);
             }
             pushMonitor(resampled);
         }
@@ -1279,33 +1348,49 @@ void GraphDriver::renderBlock(const host::AudioBufferView& output, int offset, i
             continue;
         }
         const std::int64_t position = playhead_.load(std::memory_order_relaxed);
-        // While a recording captures, the wrap is suspended (m5b-engine-record).
-        const bool wraps = playing && current_ != nullptr && cycle_.enabled && cycle_.left < cycle_.right &&
-                           position < cycle_.right && position + frames >= cycle_.right &&
-                           !captureActive_.load(std::memory_order_acquire);
-        const int span = wraps ? static_cast<int>(cycle_.right - position) : frames;
+        // A loop recording wraps at its own range (m6b-loop-takes); while any other
+        // recording captures, the wrap is suspended (m5b-engine-record).
+        const std::int64_t left = looping_ ? loop_.left : cycle_.left;
+        const std::int64_t right = looping_ ? loop_.right : cycle_.right;
+        const bool armed = looping_ || (cycle_.enabled && left < right && !captureActive_.load(std::memory_order_acquire));
+        const bool wraps =
+            playing && current_ != nullptr && armed && position < right && position + frames >= right;
+        const int span = wraps ? static_cast<int>(right - position) : frames;
         renderSpan(output, offset, span, playing);
         if (wraps) {
             endPasses(PassEnd::wrapped);  // at the last frame before the jump
-            wrapToLeft();
+            wrapTo(left);
         }
         offset += span;
         frames -= span;
     }
 }
 
-void GraphDriver::wrapToLeft() noexcept {
+// The one block a graph that does not monitor gets after a stop, or after a graph with
+// a MIDI input: its MIDI sources and plugins end every sounding note. Nothing of it is heard or metered and the playhead stays.
+void GraphDriver::releaseNotes(std::int64_t position, int frames) noexcept {
+    graph::ProcessContext context{position, frames};
+    context.rolling = false;
+    current_->process(context);
+    notesMaySound_ = false;
+}
+
+void GraphDriver::wrapTo(std::int64_t left) noexcept {
     // A locate of the armed generation without a duck: the streams claim the
     // slot the butler prefilled from the left locator. A generation already
-    // applied (the next wrap not armed in time) still moves the playhead; the
-    // streams then count underruns as after a late locate.
-    playhead_.store(cycle_.left, std::memory_order_release);
-    if (cycle_.generation > appliedLocate_.load(std::memory_order_relaxed)) {
-        lastLocate_ = TransportCommand{cycle_.generation, cycle_.left, false};
+    // applied (the next wrap not armed in time), or none for this locator, still
+    // moves the playhead; the streams then count underruns as after a late locate.
+    playhead_.store(left, std::memory_order_release);
+    if (cycle_.enabled && cycle_.left == left && cycle_.generation > appliedLocate_.load(std::memory_order_relaxed)) {
+        lastLocate_ = TransportCommand{cycle_.generation, left, false};
         if (current_ != nullptr) {
-            current_->locate(cycle_.generation, cycle_.left);
+            current_->locate(cycle_.generation, left);
         }
         appliedLocate_.store(cycle_.generation, std::memory_order_release);
+    }
+    if (looping_ && loopBegun_) {
+        ++loopPass_;
+        publishCapturePass();
     }
     cycleWraps_.fetch_add(1, std::memory_order_relaxed);
 }
@@ -1386,7 +1471,7 @@ void GraphDriver::captureDirect(const host::AudioBufferView& input, int offset, 
         recorder_->capture(view, stamp, playing);
     }
     if (bank_) {
-        bank_->process(view, stamp, playing);
+        captureBankBlock(view, stamp, playing);
     }
 }
 
@@ -1442,6 +1527,15 @@ host::AudioBufferView GraphDriver::takeMonitorBlock() noexcept {
 
 void GraphDriver::renderSpan(const host::AudioBufferView& output, int offset, int frames, bool playing) noexcept {
     const std::int64_t position = playhead_.load(std::memory_order_relaxed);
+    const graph::MidiInputBlock* const midiInput = midiInputs_.span(frames);  // processed or not
+    if (midiBank_) {
+        // m6b-midi-record: the span's MIDI input at the stamp of its first frame, before
+        // the graph runs it, so a gate the bank writes applies to this span.
+        midiBank_->process(midiInput, captureStamp(position), frames, playing && current_ != nullptr, looping_);
+        if (looping_ && !loopBegun_) {
+            loopBegun_ = midiBank_->anyRecording();
+        }
+    }
     const host::AudioBufferView* source = nullptr;
     // Path ramps run inside the graph on the affected edges only: the duck in
     // the old graph (with the recompiled graph's mask; the edges are the same)
@@ -1476,12 +1570,19 @@ void GraphDriver::renderSpan(const host::AudioBufferView& output, int offset, in
         graph::ProcessContext context{position, frames};
         context.rolling = playing;
         context.input = spanInput.channels != nullptr ? &spanInput : nullptr;
+        context.midiInput = midiInput;
         current_->process(context, ramp);
+        notesMaySound_ = (playing && (notesMaySound_ || current_->holdsMidi())) || current_->hearsMidiInput();
+        if (const std::uint64_t dropped = current_->takeDroppedMidi(); dropped != 0) {
+            midiEventsDropped_.fetch_add(dropped, std::memory_order_release);
+        }
         pushMeters(position, frames);
         source = &current_->output();
         if (playing) {
             playhead_.store(position + frames, std::memory_order_release);
         }
+    } else if (current_ != nullptr && notesMaySound_) {
+        releaseNotes(position, frames);
     }
     if (pathDuck_) {
         duckRemaining_ = std::max(duckRemaining_ - frames, 0);

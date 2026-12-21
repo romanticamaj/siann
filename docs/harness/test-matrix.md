@@ -45,8 +45,8 @@ gaps here when it lands.
 | **Ew** | `editor.spec.ts` against the JUCE engine (editor owned by the Electron window) | `desktop` job | windows only | as D |
 | **F** | Mockup fidelity run (`docs/harness/agent-rules.md`, "UI fidelity"). Blocking: tokens and the manifest, `test/ui-tokens.test.js`, `test/mockup-fidelity.test.js` (in B). A report, never blocking (decided by the maintainer, 2026-11-17): geometry against 1 px, computed styles and chrome pixels per region, `app/test/e2e/mockup-fidelity.spec.ts`, the mockup in Chromium against the app in Electron at 1440x900 and device scale factor 1, en and zh-TW; its region images are the side-by-side screenshots a UI pull request attaches | `node` job (tokens, manifest); `app` job (the spec, `SIANN_FIDELITY=1`) | tokens: ubuntu, windows, macos; the spec: ubuntu (xvfb), windows; not macos | tokens: every PR. The spec: PR when `app/` or the mockup's directory changes; push to main; nightly. **A report for good** (`continue-on-error`, report uploaded as `fidelity-<os>`): no gate is `enforce` and the step never fails the job |
 | **B** | Node bridge, scripts and fixture tests (`test/*.js`, `npm test`) | `node` job | ubuntu, windows, macos (**since this PR**; ubuntu only before) | every PR |
-| **L** | `[.][long]` Catch2 tests (`siann_cli_tests "[long]"`) | `long-tests.yml` | ubuntu, windows, macos | nightly + manual; never on PRs |
-| **G** | Engine-gated Node tests (`SIANN_RUN_ENGINE_TESTS=1`): `test/runtime-engine.test.js`, the engine case of `test/live-import-pack.test.js`, the `G:` cases of `test/bridge-cli-run-flags.test.js`, against the core-only `siann-engine` with `--device fake` | `bridge-engine` job (`npm test` with the gate on; locally `node scripts/check-all.js --only bridge`) | ubuntu, windows, macos | PR when `src/`, `bin/`, `test/`, `native/libs/protocol` or `native/apps/engine` change (the `bridge` step of `stepsForPath`); push to main; nightly |
+| **L** | `[.][long]` Catch2 tests (`siann_cli_tests "[long]"`), and the 10-minute 16-track recording with a kill (`scripts/long-record-run.js`, its report uploaded as `long-record-<os>`) | `long-tests.yml` | Catch2: ubuntu, windows, macos; the recording run: ubuntu, windows (3.2) | nightly + manual; never on PRs |
+| **G** | Engine-gated Node tests (`SIANN_RUN_ENGINE_TESTS=1`): `test/runtime-engine.test.js`, `test/long-record-engine.test.js`, the engine case of `test/live-import-pack.test.js`, the `G:` cases of `test/bridge-cli-run-flags.test.js`, against the core-only `siann-engine` with `--device fake` | `bridge-engine` job (`npm test` with the gate on; locally `node scripts/check-all.js --only bridge`) | ubuntu, windows, macos | PR when `src/`, `bin/`, `test/`, `native/libs/protocol` or `native/apps/engine` change (the `bridge` step of `stepsForPath`); push to main; nightly |
 | **T** | UX screenshot tour (`app/test/e2e/ux-tour.spec.ts`, `SIANN_UX_TOUR=1`) against the core-only `siann-engine` and `siann-cli`, one run per `SIANN_UX_LOCALE` (en, zh-Hant, zh-Hans); PNGs and `index.json` notes uploaded as `tour-<os>-<locale>`; then `scripts/check-tour-output.js` (an `index.json` per locale, every listed PNG there and not empty, the same states in every locale; `test/tour-output.test.js` in B) | `nightly.yml` `tour` job | ubuntu (xvfb, `fonts-noto-cjk`), windows | nightly + manual (`workflow_dispatch`); never on PRs; a state that fails to render fails the job |
 | **Fn** | The fidelity run of F (`mockup-fidelity.spec.ts`, `SIANN_FIDELITY=1`, `--project fidelity`) in the tour job, before the CJK fonts are installed so the measurement is the app job's; `continue-on-error`, report uploaded as `fidelity-<os>`, no threshold of its own | `nightly.yml` `tour` job | ubuntu (xvfb), windows | nightly + manual; a report, never failing the job |
 | **A** | Native suite under Clang 20 ASAN + UBSAN (`-DSIANN_ASAN_UBSAN=ON`, `-fno-sanitize-recover=undefined`, `ASAN_OPTIONS` and `UBSAN_OPTIONS` with `halt_on_error=1`), the whole ctest; `ASAN_OPTIONS`, `UBSAN_OPTIONS` and `LSAN_OPTIONS` pass `native/tools/sanitizer-suppressions/` (`asan.supp`, `ubsan.supp`, `lsan.supp`), comments only so far, every suppression with its reason (`test/native-quality-options.test.js`) | `nightly.yml` `asan-ubsan` job | ubuntu only (Clang) | nightly + manual |
@@ -201,8 +201,8 @@ first", `engine_launch_test` "a loopback recording over the wire ..."; 4
 stopped"; 5 `engine_record_test` "an early end is named ...", `recording_test`,
 `takes_test`; 6 `engine_launch_test` "a take a kill interrupted ...",
 `engine_record_test` "record.recover_take ..."; 7 `capture_bank_test` "The
-cycle wrap is suspended ...", `engine_record_test` "recording with cycle on
-...", `cycle_test`; 8 `record_methods_test` "engine.capabilities lists ...",
+cycle wrap is suspended ...", `engine_record_test` "a recording from the
+right locator on, or without locators, is no loop", `cycle_test`; 8 `record_methods_test` "engine.capabilities lists ...",
 `mcp_adapter_test`, the alloc guard linked into `siann_engine_host_tests` and
 the realtime tests; 9 none (no UI).
 
@@ -296,7 +296,7 @@ and set_count_in wrap their methods one to one under propose" and the propose
 tool list; `protocol_parity_test` and Node `protocol-parity` (the tables, the
 three schema docs and `capabilities-full.json`); `engine_launch_test` "punch,
 pre-roll and count-in set on the wire read back in engine.status". 5 none
-(loop takes stay `m6b-loop-takes`; no UI, tour states changed: none). Under
+(loop takes are `m6b-loop-takes`, below; no UI, tour states changed: none). Under
 device-side SRC the count-in is exact in session frames and the punch switches
 within one graph block (spec, "Click", "Latency model"); the exact cases run on
 the non-SRC manual device.
@@ -312,7 +312,7 @@ kNotMcp are disjoint ...", "every kNotMcp entry carries its reason",
 (h) and its self-test; 3 `protocol-parity` (a), (c) and (h), app unit
 `capabilities`; 4 `mcp_adapter_test` "list_plans and preview_plan wrap ...",
 "undo and redo are scope_denied under propose ...", "under the trusted scope
-undo and redo move main's head ...", "tools/list returns the 36 tools ...",
+undo and redo move main's head ...", "tools/list returns the tools ...",
 `protocol_parity_test` for the 19 exclusions; 5 `test-matrix` "section 4 of the
 test matrix names the protocol parity tests", "gap 2 ... left the gap list",
 "rule 2 of section 8 names the protocol parity tests".
@@ -975,10 +975,17 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 | Feature | N | R | D | B | Platforms | Gaps |
 |---|---|---|---|---|---|---|
 | m6b-writer-stall | Y (`recording_test` `[flush]`, `capture_bank_test` `[ring]`, `capture_ring_test`, `wav_writer_test` `[flush]`, `durable_file_test` `[replace]`, `cli_realtime_test` `[overflow]`, `cli_kill_test` `[overflow]`) | Y (`recording_test` `[flush]` with `siann_rt_alloc_guard`) | | | 3 | - (no new method, so no MCP tool (rule 2); that a real flush does not hold a real write up is not asserted, because the time depends on the disk; tour states changed: none). That the CLI's ready file is replaced without a flush has no test of its own: `[replace]` covers the function only |
-| m6b-overflow-continue | Y (`engine_record_test` `[overflow]`, `monitoring_test` "auto monitoring keeps passing the input across an overflow ...", `record_methods_test` "record.changed lists both takes ...", `engine_launch_test` "a kill while a continuation take records ...") | Y (`monitoring_test`, `engine_record_test` with `siann_rt_alloc_guard`) | | | 3 | - (no new method, so no MCP tool (rule 2); the app's toast for a continued recording is `m6b-ui-loop-record`'s; 3: no UI, tour states changed: none) |
+| m6b-overflow-continue | Y (`engine_record_test` `[overflow]`, `monitoring_test` "auto monitoring keeps passing the input across an overflow ...", `record_methods_test` "record.changed lists both takes ...", `engine_launch_test` "a kill while a continuation take records ...") | Y (`monitoring_test`, `engine_record_test` with `siann_rt_alloc_guard`) | | | 3 | - (no new method, so no MCP tool (rule 2); the app's toast for a continued recording is tested in `m6b-ui-loop-record`'s row; 3: no UI, tour states changed: none) |
 | m6b-clip-lane (`Clip.lane`, `clip.set_lane`) | Y (`[lane]` in `document_test`, `commands_test`, `history_test`, `plan_hash_test`, `offline_test`, `playback_test`, `live_recompile_test`, `session_test`, `plan_methods_test`, `mcp_adapter_test`; `cli_test` catalog) | Y (`live_recompile_test`: no recompile, no underrun) | Y (`read-model`, `capabilities`, `edit-commands`, `range-commands` lane) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the command goes through `execute` and plans; 3: no UI, tour states changed: none) |
-| m6b-rf64 | Y (`wav_writer_test` `[rf64]`, `wav_reader_test` `[rf64]`, `recording_test` `[rf64]`, `engine_record_test` `[rf64]`, `takes_test` `[recovery]`) | Y (the same) | | Y (`wav-take-fixtures`, `dawproject-export`) | 3, and L (`cli_long_rf64_test`, nightly) | - (section 6, gaps 16 and 17; no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
+| m6b-rf64 | Y (`wav_writer_test` `[rf64]`, `wav_reader_test` `[rf64]`, `recording_test` `[rf64]`, `engine_record_test` `[rf64]`, `takes_test` `[recovery]`) | Y (the same) | | Y (`wav-take-fixtures`, `dawproject-export`) | 3, and L (`cli_long_rf64_test`, nightly) | - (section 6, gap 17; no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
+| m6b-commit-off-thread (`committing`, `record.recover_take` as a job) | Y (`takes_test` `[prepare]`, `peaks_test` PeakBuilder, `engine_record_test` `[commit]`, `record_methods_test` `[commit]`, `engine_launch_test` `[commit]`, `cli_realtime_test`, `cli_kill_test`) | - (nothing on the audio thread changes; `engine_record_test` runs with `siann_rt_alloc_guard`) | Y (`record-store` Keep follows the job; e2e `recording.spec` pending takes) | | 3, and L (`cli_long_rf64_test` commits the 4 GiB take, nightly) | - (no new method, and `record.recover_take` has no MCP tool (Protocol MCP v0), rule 2; the app reads `committing` since `m6b-ui-loop-record`: Record and the In selector of the track wait for the commit; tour states changed: none) |
 | m6b-midi-model (instrument tracks, `MidiClip`, `midi_clip.*`, `track.set_midi_input`, format v6) | Y (`[midi]` in `midi_clip_test`, `midi_commands_test`, `history_test`, `plan_hash_test`, `midi_session_test`, `midi_methods_test`, `mcp_adapter_test`, `offline_test`, `playback_test`; `commands_test` and `cli_test` catalogs) | - (a MIDI clip makes no sound until m6b-midi-graph) | Y (`read-model`, `capabilities`, `track-list-port`, `strip-port`, `timeline-layers` MIDI) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the commands go through `execute` and plans; 3: no MIDI UI and no part of the mockup; e2e `read-model.spec` opens the session; tour states changed: none) |
+| m6b-loop-takes (`loop`, `pass`, `features.loopRecording`) | Y (`[loop]` in `takes_test`, `capture_bank_test`, `monitoring_test`, `cycle_test`, `write_pass_test`, `engine_record_test`, `record_methods_test`, `engine_launch_test`; `mcp_adapter_test`) | Y (`capture_bank_test`, `monitoring_test`, `engine_record_test` with `siann_rt_alloc_guard`) | - (the app's reading of `loop` and `pass` is in `m6b-ui-loop-record`'s row) | Y (`protocol-parity`) | 3 | - (no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
+| m6b-ui-loop-record | - (no engine change) | - | Y (`record-store`, `record-clip`, `recording-port`, `timeline-geometry`, `i18n-describe`; e2e `recording.spec`, `i18n-fit.spec`) | Y (`record-error-codes`, `protocol-parity` with `capabilities-no-loop-recording.json`) | 3 | - (no new method, so no MCP tool (rule 2); F: no part gained, the mockup shows no recording; tour states added, `feature: 'm6b-ui-loop-record'`: a later pass, saving the takes, the takes with the heard one on top, a recording that went on after an overflow) |
+| m6b-hour-run (`scripts/long-record-run.js`, `siann.long_record_report.v1`) | - (no native change) | - | - | Y (`long-record-verdict`, `long-record-run`, `runtime-client` kill, `ci-long-tests`), G (`long-record-engine`) | 3, and L on ubuntu and windows | - (the hour itself is the maintainer's, 3.2; no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
+| m6b-midi-graph (MIDI clips play an instrument, `features.midiPlayback`, `midiEventsDropped`) | Y (`[midi]` in graph `midi_source_test`, engine `plugin_graph_test` and `offline_test`, `clap_plugin_host_test`, playback `midi_playback_test`, realtime `midi_notes_test`, `midi_methods_test`, `transport_methods_test`, `mcp_adapter_test`, engine `engine_plugins_test`) | Y (graph, playback and realtime tests with `siann_rt_alloc_guard`) | Y (`juce_plugin_host_test`: VST3 on all three; `juce_plugin_host_mac_test`: AU) | Y (`midi-fixtures` against `scripts/generate-midi-fixtures.js`, `protocol-parity`; app unit `capabilities`) | 3; AU macOS only (3.1) | - (no new method, so no MCP tool (rule 2); JUCE's growth of the VST3 input list is read, not measured (ADR-0018, Amendment 4); no MIDI UI and no part of the mockup; tour states changed: none) |
+| m6b-midi-input (`engine.midi_inputs`, `engine.select_midi_inputs`, `midiInbox`, thru, `features.midiInput`) | Y (`[midi]` in `fake_midi_device_test`, realtime `midi_inbox_test` and `midi_input_test`, graph `midi_input_node_test`, playback `midi_thru_test`, `midi_input_methods_test`, `transport_methods_test`, `mcp_adapter_test`, `engine_midi_input_test`, `engine_launch_test`) | Y (realtime, graph, playback and engine host tests with `siann_rt_alloc_guard`; SiannNoLocks) | Y (`juce_midi_device_test`: the forwarder alone and a device on a MIDI system of the test's own; the list and the `not_found` refusal on this machine's own MIDI system, with or without devices) | Y (`midi-input-fixtures` against `scripts/generate-midi-input-fixtures.js`, `protocol-parity`; app unit `capabilities`) | 3 | - (a real keyboard is the maintainer's, 3.2; opening a real `juce::MidiInput` runs nowhere else; no UI and no part of the mockup; tour states changed: none) |
+| m6b-midi-record (MIDI takes, `kind`, `features.midiRecording`, `siann.midi_take.v1`, `--test-midi-script`) | Y (`[midi]` in realtime `midi_record_test`, session `midi_takes_test`, `engine_record_test`, `record_methods_test`, `mcp_adapter_test`, `engine_launch_test`; `[midi][record][monitor]` in `engine_midi_input_test`) | Y (`midi_record_test`, `engine_record_test` and `engine_midi_input_test` with `siann_rt_alloc_guard`) | - (no device of its own: the fake MIDI input and a scripted one) | Y (`protocol-parity`; app unit `capabilities`) | 3 | - (no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
 
 Per acceptance item (`m6b-writer-stall`): 1 `recording_test` "drain keeps
 appending and rewriting the header while a flush is held", "a failed flush ends
@@ -1016,7 +1023,7 @@ fixes a take in the layout of M2 and leaves it in that layout", "Repair refuses 
 take cut inside its header and leaves it alone". 4 `wav_reader_test` "WavFileReader
 and decodeWav read an RF64 take's frames from ds64", "A take past the size limit
 streams its last frames"; L `cli_long_rf64_test` "A take past 4 GiB becomes RF64,
-repairs and streams its last frames". 5 Node `dawproject-export` "readWavInfo takes
+repairs, streams its last frames and is committed". 5 Node `dawproject-export` "readWavInfo takes
 the length of an RF64 take from its ds64 chunk", "siann export dawproject
 --copy-media copies an RF64 take byte for byte". 6 the architecture spec and this
 row.
@@ -1041,6 +1048,34 @@ locate cases, `monitoring_test` "auto monitoring keeps passing the input across 
 overflow and the restart of the take", "an auto-monitored track keeps its input while
 it has takes left, then plays its clips". 7 the architecture spec, the follow-ups and
 this row.
+
+Per acceptance item (`m6b-commit-off-thread`): 1 the architecture spec, "Recording".
+2 `takes_test` "The streamed hash equals sha256 of the bytes and holds one buffer",
+"takes.cpp reads no take into memory", "prepareTake hashes a take where it is, writes
+its peaks and commits nothing". 3 `engine_record_test` "while the commit is held the
+host answers and edits commit; released, the takes are one revision", "the host's own
+worker thread prepares the takes of a recording", "a preparation that fails leaves
+every take pending and ends the commit", "session.open while the commit is prepared
+commits into the old session first"; `record_methods_test` "record.changed carries
+committing, and the commit is published when it ends". 4 `engine_record_test` "the
+head guard and the refusal of a new recording last until the commit",
+`record_methods_test` "while a recording commits, a new one and its tracks' removal
+are refused over the wire". 5 `engine_record_test` "shutdown while the commit is
+prepared leaves every take pending and each recovers", `takes_test` "commitPrepared
+commits prepared takes as one revision; a failed commit moves every file back",
+`engine_launch_test` "a kill while a recording's commit is held leaves its takes
+pending" (with the test-only `--test-hold-commit`, whose gate "the recording fault
+options are usage errors ..." covers). 6 `record_methods_test` "record.recover_take
+accept is a job that holds no request up", "accepting a take committed before answers
+a done job with its revision", "session.open and the server's stop cancel an accept;
+its take stays pending", "record.recover_take commits or trashes, and a repeat answers
+the same"; app unit `record-store` "Keep follows the job ...", "a Keep whose job fails
+keeps the take listed ..."; e2e `recording.spec` "after the engine dies while
+recording, the pending takes are listed with Keep and Discard". 7 `record_methods_test`
+"the first peaks request for a committed take is answered from the cache",
+`engine_record_test` "a committed recording has its peak pyramid", `peaks_test`
+"PeakBuilder fed in uneven pieces equals computePeaks". 8 `siann_cli_tests`
+(`[record]`, the kill tests), the schemas, follow-ups item 7 and this row.
 
 Per acceptance item (`m6b-clip-lane`): 1 `document_test` "The lane fixture
 round-trips with the Node bridge's hashes"
@@ -1091,6 +1126,160 @@ an instrument track and MIDI clips syncs", `track-list-port` and
 `read-model.spec` "a session with an instrument track and a MIDI clip ...". That
 such a session compiles and renders silence for the track is `offline_test` and
 `playback_test` `[midi]`.
+
+Per acceptance item (`m6b-loop-takes`; `engine_record_test` unless another test is
+named): 1 "a loop recording commits a clip per pass on its own lane ...", "a
+recording from the right locator on, or without locators, is no loop", "a change of
+cycle or of the locators during a loop recording applies when it ends", "a loop
+recording started while cycling takes over the wrap ...", and the cycle with
+punch-out cases of `m5b-engine-punch-count-in`, unchanged. 2 `capture_bank_test`
+"A loop recording wraps at the right locator and its take is one contiguous run of
+the input" (blocks of 64, 256 and 1024, and through SRC), "A loop recording wraps at
+its own range until the loop is cleared". 3 `cycle_test` "A loop recording nulls
+against its range laid end to end ..."; `write_pass_test` "The wrap of a loop
+recording ends the write pass at the right locator". 4 `takes_test` "The passes of a
+loop take are cut by the formula", "Passes past 256 share the last lane", "A loop
+take commits a clip per pass in one revision that one undo removes", "The heard pass
+is decided per track ..."; "a loop recording commits a clip per pass ...". 5 "an
+impulse in the range comes back in every complete pass where it was played" (with and
+without punch in). 6 "punched in, every complete pass of a loop recording is exactly
+the range" (also ranges shorter than the record offset and than a block), "pre-roll
+and the count-in of a loop recording run once". 7 `takes_test` "The take manifest
+carries the loop ...", "A loop take whose writer died ..."; "a loop recording a
+shutdown interrupts is recovered as its passes"; `engine_launch_test` "a kill in the
+third pass of a loop recording ...". 8 "a continuation take in a loop recording
+carries its pass and is cut by its own start" (an overflow at each of six blocks
+around a wrap); `takes_test` "The two parts of one pass ...". 9 `monitoring_test`
+"auto monitoring passes the input across the wraps of a loop recording". 10
+`record_methods_test` "the record state carries the loop and each take's pass ...",
+"engine.capabilities reports features.loopRecording ..."; `mcp_adapter_test`; Node
+`protocol-parity` "loop recording is documented and in the fixtures".
+
+Per acceptance item (`m6b-ui-loop-record`; e2e is `recording.spec`): 1 no part and no
+control is added: `mockup-fidelity` and `ui-tokens` (root) unchanged. 2 `record-clip`
+"in a loop recording the clip is the running pass ...", "a take that went on after an
+overflow begins at its own start ...", "a take that starts before the timeline is
+drawn from 0", "while the recording commits an ended take keeps the place of its last
+pass ...", "the waveform starts again with each pass ...", "the feed restarts the
+waveform at the wrap it sees ..."; e2e "a loop recording: the red clip is the running
+pass; ...". 3 `timeline-geometry` "a track's unmuted clips are drawn over its muted
+ones and hit first ..."; the same e2e (one clip per pass, the click, one undo). 4
+`recording-port` "while a recording commits Record and the In selector ..."; e2e
+"while a recording commits ..." (the engine's `--test-hold-commit`); stopped with
+Record, whose result comes before `record.changed`: `record-store` "a result that says
+the recording ended waits for the state with its takes ...", e2e "a recording stopped
+with Record keeps its red clip ..."; a sync that covers the commit's end:
+`record-store` "a sync ends committing ...", "a gap over the record.changed that ends
+a commit ...", e2e "a project created while a recording commits ...". 5 `record-store`
+"the gaps of a loop recording count the passes ...", "an overflow nothing follows is
+an early end ..."; e2e "a recording that goes on after an overflow is one toast ..."
+(`--record-ring-frames`, `--test-writer-stall-millis`). 6 Node `record-error-codes`
+(the codes of "Recording" in protocol-engine-v0 against `errors.ts` and the three
+catalogs), `i18n-describe`. 7 e2e "against capabilities without
+features.loopRecording the app is M5b's ..."; `record-store`. 8 `i18n-fit.spec`
+"Record, the In row while a recording commits and the toast ..."; `ux-tour.spec`
+"Loop recording tour".
+
+Per acceptance item (`m6b-hour-run`): 1 `long-record-run` (a fake recording engine on
+a virtual clock): "the run sets 16 tracks up, records, edits, kills and recovers, in
+that order", "an edit is committed every 10 s ...", "the status is pinged every 100 ms
+...", "the report holds the machine, the device, the kill and each take", "an overflow
+leaves 17 takes ...", "--no-kill fails takes that end before the stop ...", "a recording that ends by itself, or an engine that dies ...",
+the options and the exit codes, and the WAV check on `fixtures/wav`; `runtime-client`
+"kill ends the engine at once ...". 2 `long-record-verdict` (0.9 s, 1.0 s and 1.1 s
+lost, 15 and 17 takes, a missing revision, an unreadable take, several faults; without
+a kill a short take and one the stop did not end; the
+published splitmix64 vectors). 3 `long-record-engine` (G) "a seeded kill of a 16-track
+recording loses at most a second ...", "without a kill the recording commits 16 clips
+of the recorded length". 4 `ci-long-tests` "the long-tests workflow runs the 16-track
+recording run and uploads its report", and the nightly run itself. 5 the runbook, "The
+M6b one-hour run", and its row in 3.2 (manual, the maintainer); `ci-long-tests` "the
+runbook runs the two M2 device benches on the default device ...".
+
+Per acceptance item (`m6b-midi-graph`): 1 `midi_source_test` "MidiSourceNode gives
+every event at its offset, as the reference does" (blocks of 64, 256 and 1024 against
+`fixtures/midi/playback.json`), "The next graph ends what a muted or removed clip left
+sounding", "A block that does not continue the last one ends the sounding notes
+first"; `offline_test` "flattenMidi gives a track's events at the reference's
+samples"; `midi-fixtures` (the fixture is what its generator writes). 2
+`clap_plugin_host_test` "an instrument gets each note-on at its offset" (a port of the
+MIDI dialect and one of the CLAP dialect alone), `juce_plugin_host_test` "a VST3
+instrument gets each note-on at its offset", `juce_plugin_host_mac_test` "an AU
+instrument gets each note-on at its offset" (macOS only), and in each "a note-off
+during a restore reaches the instrument after it"; `plugin_graph_test` "An instrument
+track's first slot gets its MIDI clips, the others none", "An instrument track without
+an instrument is silent and counts no error". 3 `midi_playback_test` "an instrument
+track is compensated like an audio track". 4 `midi_playback_test` "the offline render
+equals the live graph bit for bit". 5 `midi_notes_test` "No note hangs after a stop, a
+locate, a cycle wrap or a graph swap", "A stopped graph with MIDI processes one more
+block, an audio graph none"; `midi_playback_test` "editing a sounding clip ends its
+note". 6 every block of `midi_source_test` and `midi_notes_test` and of the shared
+instrument check under `siann_rt_alloc_guard`, `siann_no_locks_on_plugin_path` (with
+`midi_source.cpp` and `held_notes.hpp`), `midi_source_test` "A block with too many
+events loses the rest, counted, and no note-off", `midi_notes_test` "The driver counts
+the MIDI events full blocks lost since the device started", and the MIDI output cases
+of `m4-clap-host` and `m4-juce-formats`, unchanged. 7 `midi_methods_test`
+"engine.capabilities lists the MIDI commands and features.midiClips and midiPlayback",
+`transport_methods_test` (the keys of `engine.status`), `mcp_adapter_test`
+"describe_capabilities carries features.midiPlayback", `engine_plugins_test` "an
+instrument plugin plays the MIDI clips of its track" (from `midi_clip.place` to the
+plugin, and `midiEventsDropped`), `protocol-parity`, app unit `capabilities`.
+
+Per acceptance item (`m6b-midi-input`): 1 `fake_midi_device_test` "FakeMidiDevice
+delivers its scripted events ...", "losing the fake device calls the lost handler
+once"; `juce_midi_device_test` (desktop) "the JUCE callback turns a message's
+timestamp into steady-clock nanos and pushes it", "a JuceMidiDevice opens, delivers,
+closes and says once that it is gone"; `midi_inbox_test` "a device callback only
+pushes ..."; SiannNoLocks over `midi_inbox.hpp`, `midi_inbox.cpp` and
+`midi_input_node.cpp`. 2 `midi_input_methods_test` (every case), `mcp_adapter_test`
+(`list_midi_inputs`, `select_midi_inputs` and their scopes), `engine_midi_input_test`
+"the host lists its MIDI inputs ...", "an unknown MIDI input is not_found ...", "open
+MIDI inputs outlive session.open"; `engine_launch_test` "a launch with --midi-device fake lists the
+scripted input ..." and the usage errors; `protocol_parity_test`, Node
+`protocol-parity`, app unit `capabilities`. 3 `midi_input_test` "an event's host time
+becomes its sample offset ..." (blocks of 64, 256 and 1024 against
+`fixtures/midi/input-offsets.json`; `midi-input-fixtures`: the fixture is what its generator
+writes), "an event older than the block lands at offset 0 and is counted late", "an
+event at or after the callback's time waits ...", "through device-side SRC ...", "each
+open device has its own preallocated inbox". 4 `midi_thru_test` (`thru:` cases: the
+impulses' offsets, the channel filter, the merge with the clips, the three monitor
+modes), `midi_input_node_test`, `engine_midi_input_test` "a MIDI input's keys reach the
+instrument track of its port". 5 `midi_input_test` `[overflow]`, "closing or losing a
+device ends all its channels ..."; `midi_thru_test` "thru: a full inbox, a closed and a
+lost device leave no note sounding ..."; `engine_midi_input_test` "engine.status counts
+a MIDI input's drops and late events", "a lost MIDI input is closed ...". 6 the
+`[rt]`, `[graph]` and `[playback]` cases under `siann_rt_alloc_guard`, every
+`engine_midi_input_test` case (its pump checks `rt::allocationViolations()`), and
+SiannNoLocks as in 1. 7 manual: the row in 3.2.
+
+Per acceptance item (`m6b-midi-record`): 1 `engine_record_test` "record.arm takes an
+instrument track on an open MIDI input, no audio input needed", "at most 16
+instrument tracks are armed ...", "a MIDI take records beside the audio takes and
+every take commits in one revision", "every end of a recording ends its MIDI takes"
+(stop, record, locate, punch-out, device), "a lost MIDI input records nothing more
+...", "an armed instrument track whose MIDI input closes while stopped stays armed
+...", "disarming an instrument track whose MIDI input closed disarms it", "a MIDI take whose file cannot be written ends the recording as disk", "while
+recording, a track's MIDI input cannot change nor the track go". 2 `midi_record_test`
+(stamps, channel filter, nothing while stopped, the window, a full outbox, loop
+stamps, the monitor gate, "a MIDI slot's gate window starts where it is told, not
+where the capture window does", loop passes) under `siann_rt_alloc_guard`;
+`engine_record_test` "a full MIDI outbox drops and counts ..."; `engine_midi_input_test`
+"auto thru of an armed instrument track carries on across a record start" (a held
+note survives, new keys pass in the first rolling callbacks) and "auto thru of an
+armed instrument track waits for a punch-in", both under `siann_rt_alloc_guard`. 3 `midi_record_test`
+"the MIDI record offset ..."; `engine_record_test` "a key struck as frame p is heard
+lands at the tick of p" (punch-in, pre-roll, count-in, device-side SRC). 4
+`midi_takes_test` (`midiClips`: relative events, note-offs at the end, orphans
+dropped, splits past 65,536 events; `commitTake`, undo, trash; `[hostile]`: positions,
+offsets, ends, sample rates and loops out of range and more than 65,536 passes are
+`invalid_take`, stamps outside the take are left out, a take file with a hostile
+position record stays pending for a reject). 5 `midi_takes_test`
+loop cases; `engine_record_test` "a MIDI loop recording commits a clip per pass ...".
+6 `midi_record_test` (the file format, a torn tail); `midi_takes_test` "a take a kill
+interrupted ..."; `engine_launch_test` "a MIDI take a kill interrupted is recovered
+..." and the `--test-midi-script` usage errors. 7 `record_methods_test` `[midi]`,
+`mcp_adapter_test`, `protocol-parity` "MIDI recording is documented and in the
+fixtures", app unit `capabilities`.
 
 ### M5c Interface redesign (landed features)
 
@@ -1144,7 +1333,7 @@ screenshots by eye.
 
 No code, so no tests. What matters now is whether each acceptance item says how
 it will be tested. Share of acceptance items that name a test (unit, e2e,
-ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features (`m6b-clip-lane`, 5/5, `m6b-rf64`, `m6b-overflow-continue` and `m6b-midi-model` are in the table above) whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3. Weakest in M5b:
+ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features (`m6b-clip-lane`, 5/5, `m6b-rf64`, `m6b-overflow-continue`, `m6b-commit-off-thread`, `m6b-midi-model`, `m6b-loop-takes`, `m6b-hour-run`, `m6b-midi-graph` and `m6b-ui-loop-record` are in the table above) whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3. Weakest in M5b:
 none is at 0/4 any more (`m5b-engine-buses-sends`, `m5b-engine-punch-count-in` and `m5b-ui-edit-more`, 10/10 since its plan, and `m5b-engine-markers`, 4/4, moved to the table above).
 
 Added on 2026-11-15, with the maintainer's decision that no part of the mockup
@@ -1166,8 +1355,10 @@ is unowned (UI redesign 10.5); not in the counts above:
 
 `m5b-ui-keymap` (landed, see the table above) waited for `m5b-ui-signature`, `m5b-ui-meter`,
 `m5b-ui-composer`, `m5b-ui-notepad` and `m5b-ui-editor-channel`, and the
-walkthrough's tour states start at 46. M6b's one-hour 16-track criterion and M7's arm64
-board run cannot run on hosted runners and need a named owner (rule 6).
+walkthrough's tour states start at 46. M6b's one-hour 16-track criterion cannot run on
+hosted runners: its owner is the maintainer (rule 6; the row in 3.2), and
+`m6b-hour-run` runs the same script there for 20 seconds and 10 minutes. M7's arm64
+board run still needs a named owner.
 
 ### Node bridge (`bin/siann.js`)
 
@@ -1204,7 +1395,8 @@ onto session.create, media.import, plans, session.save and render.start.
 - **macOS only**: AU hosting (`juce_plugin_host_mac_test.mm`, pluginval on the
   `.component`; since m6a-precision also an AU's lane values through
   `AudioUnitSetParameter`, "a parameter event reaches an AU at its block's
-  first sample"), "the engine activates itself while an editor is open", AU sysex.
+  first sample", and since m6b-midi-graph an AU instrument, "an AU instrument gets each
+  note-on at its offset"), "the engine activates itself while an editor is open", AU sysex.
   `i18n.spec.ts`'s `navigator.languages` test is **skipped** on macOS.
 - **Windows and macOS only**: the system's notification that the device list
   changed (`engine.devices_changed`, m5c-engine-device-info). JUCE's ALSA backend
@@ -1226,7 +1418,10 @@ onto session.create, media.import, plans, session.save and render.start.
 
 | Test | Gate | Who runs it, when |
 |---|---|---|
-| `cli_long_rf64_test` "A take past 4 GiB becomes RF64, repairs and streams its last frames" | `[.][long]` (layer L): hidden because it writes about 4.4 GiB to the temporary directory | **nightly in CI** on the three OSes (`long-tests.yml`); a change to the take writer, its repair or the WAV reader dispatches the workflow on its branch. Locally `siann_cli_tests "[long][rf64]"` |
+| `cli_long_rf64_test` "A take past 4 GiB becomes RF64, repairs, streams its last frames and is committed" | `[.][long]` (layer L): hidden because it writes about 4.4 GiB to the temporary directory | **nightly in CI** on the three OSes (`long-tests.yml`); a change to the take writer, its repair or the WAV reader dispatches the workflow on its branch. Locally `siann_cli_tests "[long][rf64]"` |
+| `long-record-engine.test.js` (a 16-track recording of 20 s, killed and stopped) | `SIANN_RUN_ENGINE_TESTS=1` (layer G) | **In CI**: the `bridge-engine` job on the three OSes; locally `node scripts/check-all.js --only bridge` |
+| `scripts/long-record-run.js --device fake --seconds 600` (16 tracks, 10 minutes at real time, a kill seeded by the run) | layer L: hidden from pull requests because it takes 10 minutes and about 1.8 GiB of temporary disk | **nightly in CI** on ubuntu and windows (`long-tests.yml`, job `long-record`); a change to the take writer, recovery or the script dispatches the workflow on its branch. Not on macOS: the 20-second run covers the same path there, and `[long]` covers 10 minutes of the writer |
+| `scripts/long-record-run.js` for one hour on the maintainer's interface (`m6b-exit-hour`) | real hardware and a human gate (`long-run`) | **owner: the maintainer**, once for M6b's exit, with the two M2 device benches just before it (runbook, "The M6b one-hour run"); the report's verdict is recorded in the architecture spec |
 | `juce_plugin_host_test` "the maintainer's VST3 ...", `engine_launch_test` third-party VST3 crash/restart | `SIANN_TEST_VST3` | maintainer, at M0/M4 exits and before a JUCE pin move |
 | "the maintainer's AU ..." | `SIANN_TEST_AU` (macOS) | maintainer on the Mac, at M0/M4 exits |
 | "the maintainer's CLAP opens its editor" (Surge XT) | `SIANN_TEST_CLAP` | maintainer, at M5 exit |
@@ -1247,6 +1442,7 @@ onto session.create, media.import, plans, session.save and render.start.
 | `inserts.spec.ts` block B (a slot's `e` opens and closes the CLAP editor) | `SIANN_DESKTOP_ENGINE_EXE` and `SIANN_TEST_PLUGIN_CLAP`, Windows only (the core engine answers `editor_failed`; editor ownership as `editor.spec.ts`) | the desktop job on Windows, and `check-all.js --app` when the desktop preset is built |
 | `bridge-cli-run-flags.test.js` `G:` cases (each `--run` subcommand, and rollback keeping media, renders and peaks, against siann-engine) | `SIANN_RUN_ENGINE_TESTS=1` (layer G) | **In CI**: the `bridge-engine` job on the three OSes; locally `node scripts/check-all.js --only bridge`. Gated because they need a built `siann-engine`, which the `node` job does not build; their ungated halves (the fake engine) run in `npm test` |
 | a real device plugged in and out is one `engine.devices_changed` (m5c-engine-device-info) | real hardware on Windows and macOS: no runner can plug one (3.1) | maintainer, in M5c's `interface-hands-on` gate, after wave 4 |
+| a real MIDI keyboard plays an instrument plugin through an instrument track with `monitor` input (m6b-midi-input; `auto` needs an armed track, which m6b-midi-record brings) | real hardware and a human gate (`midi-hardware`) | **owner: the maintainer**, once on Windows after m6b-midi-input lands; the result is recorded |
 | `[.][hostile-crash-child]` | hidden helper | run by its parent test; fine |
 | M2 device bench, M0 macOS bundle signing, M4 JUCE `processBlock` audit, DAWproject into Cubase (L4) | human gates | maintainer, per milestone exit / release |
 
@@ -1264,12 +1460,12 @@ Pf), and `long-tests.yml` (03:17 UTC) layer L.
 
 ## 4. Parity: protocol method x MCP tool x clients
 
-Closed by `m5b-protocol-parity` (gap 2). The engine serves 55 methods
-(`kMethods`, `protocol_server.cpp`, in `engine.capabilities` order); 36 are MCP
-tools (`kTools`, `mcp_adapter.cpp`) and the other 19 have a reasoned entry in
+Closed by `m5b-protocol-parity` (gap 2). The engine serves 62 methods
+(`kMethods`, `protocol_server.cpp`, in `engine.capabilities` order); 41 are MCP
+tools (`kTools`, `mcp_adapter.cpp`) and the other 21 have a reasoned entry in
 `kNotMcp` beside the tool table (`engine.about`, the five `gesture.*`, six
 `plugin.*`, `session.sync`, `session.fetch`, `record.recover_take`,
-`meter.reset_loudness`, and the user's side of agent requests: `agent.request`,
+`meter.reset_loudness`, the two `automation.*`, and the user's side of agent requests: `agent.request`,
 `agent.cancel_request`, `agent.requests`). Every method
 has a native test. What the parity tests assert:
 
@@ -1357,7 +1553,6 @@ Playwright, which is not measured. The `bin/siann.js` branch figure, 42 % before
 | 13 | m4-crash-recovery 3, m4-engine-device 3: ordering / link not asserted | Low | ctest: `siann-engine --print-error-mode` (test-only flag) before any plugin; CMake check that `siann_engine_*_tests` link `siann_rt_alloc_guard` | M4 follow-up |
 | 14 | No TSAN build | Low-medium: data races in the command/protocol thread handoff | a nightly `-fsanitize=thread` job over the protocol and realtime suites | M7 hardening |
 | 15 | The media decoders (the WAV and FLAC readers of `native/libs/media`) are not fuzzed: gap 6 named them, `m5b-nightly-quality` fuzzes the protocol input and command JSON | Low: a hostile media file reaches them only through an import the user asked for | a libFuzzer target and a seeded smoke case over `media::` decoding beside `native/fuzz/`, seeded from `fixtures/` WAV and FLAC files | M7 hardening |
-| 16 | Committing a take above 4 GiB through the session is not tested: `commitTakes` reads the whole file into memory to hash it | Low-medium: the commit needs more than the take's size in free memory; when it fails the take stays pending and can be retried | hash the file in chunks, and commit the `[long]` take | m6b-commit-off-thread |
 | 17 | A DAWproject export of a file above 2 GiB: the exporter reads each file whole and its zip writer has no ZIP64, so only small RF64 files are copied | Low: such a take is hours long | stream the media into the zip with ZIP64 records | M7 hardening |
 
 ## 7. CI changes

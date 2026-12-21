@@ -18,6 +18,7 @@
 #include <thread>
 #include <vector>
 
+#include "siann/host/held_notes.hpp"
 #include "siann/host/interfaces.hpp"
 #include "siann/host/plugin_error.hpp"
 #include "siann/rt/mpsc_queue.hpp"
@@ -365,6 +366,143 @@ inline void checkBlockAccurateParameters(host::PluginInstance& instance, std::ui
     CHECK(instance.control().getParameter(gainIndex) == Catch::Approx(0.5));
     instance.control().setParameter(gainIndex, 0.75);
     CHECK(instance.control().getParameter(gainIndex) == Catch::Approx(0.75));
+}
+
+// m6b-midi-graph (architecture spec, "siann-host: two targets, one interface"): an
+// instrument gets each MIDI event of a block at its own offset. siann_test_plugin's
+// instrument build adds 1 to its input at the sample of each note-on and has no
+// latency, so its output is a map of the note-ons; "heldNotes" (0 to 2048, here
+// normalized) counts the keys that are down. Nothing of SIANN's allocates on the way.
+inline double heldNotes(host::PluginInstance& instance) {
+    return std::round(instance.control().getParameter(parameterIndex(instance, "heldNotes")) *
+                      static_cast<double>(host::HeldNotes::kKeys));
+}
+
+// For a format whose values are read as they are: no main thread's work to wait for.
+inline bool readDirectly(const std::function<bool()>& predicate) {
+    return predicate();
+}
+
+// `parameterAllocations` is what the plugin itself may allocate in the run with the
+// parameter event (the first set from a thread; see the AU tests).
+inline void checkInstrument(host::PluginInstance& instance, const Pump& pump = readDirectly,
+                            std::uint64_t parameterAllocations = 0) {
+    CHECK(instance.capabilities().midiInput);
+    CHECK(instance.latencyFrames() == 0);
+    const auto gain = static_cast<std::uint32_t>(parameterIndex(instance, "gain"));
+    const auto value = host::BlockEventKind::parameterValue;
+    const std::vector<host::BlockEvent> none;
+    // Note-ons at the block's ends and in the middle, two on one sample, among the
+    // messages that are none; a velocity 0 note-on and a note-off end their keys.
+    const std::vector<host::BlockEvent> notes{host::midiEvent(0, 0x90, 60, 100),  host::midiEvent(1, 0xB0, 1, 64),
+                                              host::midiEvent(17, 0x93, 61, 1),   host::midiEvent(100, 0x90, 62, 90),
+                                              host::midiEvent(100, 0x90, 63, 90), host::midiEvent(120, 0x90, 60, 0),
+                                              host::midiEvent(130, 0xE0, 0, 64),  host::midiEvent(140, 0xC0, 3, 0),
+                                              host::midiEvent(150, 0xD0, 9, 0),   host::midiEvent(160, 0xA0, 62, 5),
+                                              host::midiEvent(200, 0x83, 61, 64), host::midiEvent(blockFrames - 1, 0x9F, 127, 127)};
+    const std::vector<float> heardNotes = [&] {
+        std::vector<float> out(static_cast<std::size_t>(blockFrames), 0.0f);
+        out[0] = out[17] = out[static_cast<std::size_t>(blockFrames - 1)] = 1.0f;
+        out[100] = 2.0f;
+        return out;
+    }();
+    // A parameter event before a note: both arrive.
+    const std::vector<host::BlockEvent> mixed{{0, value, gain, 0, 0.5}, host::midiEvent(40, 0x80, 62, 0),
+                                              host::midiEvent(50, 0x90, 10, 1)};
+    const std::vector<host::BlockEvent> offs{host::midiEvent(3, 0x80, 63, 0), host::midiEvent(3, 0x8F, 127, 0),
+                                             host::midiEvent(3, 0x80, 10, 0)};
+    // The most a block carries, all on the last sample: 1024 notes on and off.
+    const std::vector<host::BlockEvent> full = [] {
+        std::vector<host::BlockEvent> out;
+        for (int i = 0; i < host::kMaxBlockOutputEvents / 2; ++i) {
+            const auto key = static_cast<std::uint8_t>(i % 128);
+            const auto channel = static_cast<std::uint8_t>(i / 128);
+            out.push_back(host::midiEvent(blockFrames - 1, static_cast<std::uint8_t>(0x90 | channel), key, 1));
+        }
+        for (int i = 0; i < host::kMaxBlockOutputEvents / 2; ++i) {
+            const auto key = static_cast<std::uint8_t>(i % 128);
+            const auto channel = static_cast<std::uint8_t>(i / 128);
+            out.push_back(host::midiEvent(blockFrames - 1, static_cast<std::uint8_t>(0x80 | channel), key, 0));
+        }
+        return out;
+    }();
+    const std::vector<const std::vector<host::BlockEvent>*> plan{&none, &notes, &none, &mixed, &offs, &full, &none};
+    Audio input(2, blockFrames);
+    Audio output(2, blockFrames);
+    std::vector<std::vector<float>> heard(plan.size(), std::vector<float>(static_cast<std::size_t>(blockFrames)));
+    const auto run = [&](std::size_t from, std::size_t to, std::uint64_t allowed = 0) {
+        std::uint64_t allocations = allowed + 1;
+        std::thread audio([&] {
+            const rt::ScopedRealtimeThread realtime;
+            const auto before = rt::allocationViolations();
+            for (std::size_t b = from; b < to; ++b) {
+                instance.process(input.view(), output.view(), {plan[b]->data(), plan[b]->size()});
+                std::copy(output.channel(1).begin(), output.channel(1).end(), heard[b].begin());
+            }
+            allocations = rt::allocationViolations() - before;
+        });
+        audio.join();
+        CHECK(allocations <= allowed);
+    };
+    const auto holds = [&](double keys) {
+        const bool held = pump([&] { return heldNotes(instance) == keys; });
+        INFO("held " << heldNotes(instance) << ", not " << keys);
+        CHECK(held);
+    };
+    const std::vector<float> silence(static_cast<std::size_t>(blockFrames), 0.0f);
+    run(0, 3);
+    CHECK(heard[0] == silence);
+    CHECK(heard[1] == heardNotes);
+    CHECK(heard[2] == silence);
+    holds(3.0);  // 62, 63 and the last one
+    run(3, 4, parameterAllocations);
+    CHECK(heard[3][50] == 0.5f);  // the gain of its own block
+    CHECK(std::count(heard[3].begin(), heard[3].end(), 0.0f) == blockFrames - 1);
+    holds(3.0);
+    run(4, 7);
+    CHECK(heard[4] == silence);
+    CHECK(heard[5][static_cast<std::size_t>(blockFrames - 1)] == 512.0f);  // 1024 notes at gain 0.5
+    holds(0.0);
+}
+
+// The note-off of a block the plugin is held out of (a setState) is not lost: it goes
+// with the next block. A restore takes restartWatch with "watchRestore" on, and a block
+// it holds out passes its input through dry, which "gain" at 0.5 tells from a processed
+// one.
+inline void checkNoteOffSurvivesPause(host::PluginInstance& instance, const Pump& pump = readDirectly) {
+    instance.control().setParameter(parameterIndex(instance, "watchRestore"), 1.0);
+    instance.control().setParameter(parameterIndex(instance, "gain"), 0.5);
+    runBlocks(instance);
+    const auto state = instance.control().getState();
+    const std::vector<host::BlockEvent> on{host::midiEvent(0, 0x90, 60, 100)};
+    const std::vector<host::BlockEvent> off{host::midiEvent(0, 0x80, 60, 0)};
+    std::atomic<bool> lost{false};
+    std::atomic<bool> stop{false};
+    Audio input(2, blockFrames);
+    Audio output(2, blockFrames);
+    for (int c = 0; c < 2; ++c) {
+        input.channel(c).assign(static_cast<std::size_t>(blockFrames), 1.0f);
+    }
+    std::thread audio([&] {
+        const rt::ScopedRealtimeThread realtime;
+        const auto dry = [&] { return output.channel(0).back() == 1.0f; };
+        while (!stop.load() && !lost.load()) {
+            instance.process(input.view(), output.view(), {on.data(), on.size()});
+            const bool sounded = !dry();
+            instance.process(input.view(), output.view(), {off.data(), off.size()});
+            if (sounded && dry()) {
+                lost.store(true);  // it sounds, and its end fell into the pause
+            }
+        }
+    });
+    for (int i = 0; i < 50 && !lost.load(); ++i) {
+        instance.control().setState(state);
+    }
+    stop.store(true);
+    audio.join();
+    REQUIRE(lost.load());
+    runBlocks(instance);
+    CHECK(pump([&] { return heldNotes(instance) == 0.0; }));
 }
 
 }  // namespace siann::hosting_test

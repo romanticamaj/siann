@@ -36,7 +36,9 @@
 // reaches `right` the audio thread renders up to it, moves the playhead to
 // `left` as a locate of that generation (the streams claim the prepared slot)
 // and renders the rest of the block from there: no duck, no flush. A playhead
-// already at or past `right` plays on. The offline driver never cycles.
+// already at or past `right` plays on. The offline driver never cycles. A loop
+// recording (setCaptureLoop, m6b-loop-takes) wraps at its own range instead, while
+// its recorders capture on, stamped with unwrapped positions.
 //
 // Click (spec, "Click"): while playing, a metronome from the tempo table handed
 // over with setClickTempo() is added to each rendered span after the graph's
@@ -117,13 +119,17 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "siann/dsp/loudness.hpp"
 #include "siann/graph/graph.hpp"
 #include "siann/host/interfaces.hpp"
 #include "siann/realtime/capture_bank.hpp"
+#include "siann/realtime/capture_loop.hpp"
 #include "siann/realtime/click.hpp"
+#include "siann/realtime/midi_capture.hpp"
+#include "siann/realtime/midi_inbox.hpp"
 #include "siann/rt/callback_timer.hpp"
 #include "siann/rt/latest_mailbox.hpp"
 #include "siann/rt/load_window.hpp"
@@ -349,6 +355,11 @@ struct LatencyReport {
     std::int64_t monitoredPathLatencyFrames = 0;
     // A captured block stamped t lands at t - recordOffsetFrames.
     std::int64_t recordOffsetFrames = 0;
+    // m6b-midi-record: a MIDI event stamped t lands at t - midiRecordOffsetFrames:
+    // what the performer hears is the monitored path and the device output (with the
+    // output resampler's terms) late, and an event waits one device callback (plus
+    // the MIDI input's lead through SRC) before the span it lands in renders.
+    std::int64_t midiRecordOffsetFrames = 0;
     // m5b-engine-monitoring. The FIFO carrying the resampled input to the
     // graph's blocks through SRC (0 on the direct path or without an input).
     std::int64_t srcMonitorFifoFrames = 0;
@@ -412,6 +423,9 @@ public:
         // automationOutbox's capacity in records (rounded up to a power of two);
         // tests pass a small one.
         std::size_t automationCapacity = kDefaultAutomationCapacity;
+        // The MIDI capture bank (m6b-midi-record): slots > 0 builds one here, owned
+        // for the driver's life and fed the MIDI input of every rendered span.
+        MidiCaptureOptions midiCapture{};
     };
 
     explicit GraphDriver(Options options);
@@ -563,11 +577,30 @@ public:
     // playhead the block renders from (through SRC, as attachRecorder's).
     CaptureBank* captureBank() noexcept { return bank_.get(); }
 
+    // The MIDI capture bank (nullptr without Options::midiCapture.slots). Every
+    // rendered span hands it its MIDI input stamped with captureStamp(position), the
+    // stamp of the capture bank's blocks (m6b-midi-record).
+    MidiCaptureBank* midiCaptureBank() noexcept { return midiBank_.get(); }
+
     // Any non-realtime thread: while set, a block that reaches the right locator
     // renders straight through it (spec, "Cycle": the wrap is suspended while a
-    // recording captures, so a take stays one contiguous run of the input).
+    // recording captures, so a take stays one contiguous run of the input). A
+    // capture loop (setCaptureLoop) wraps all the same.
     void setCaptureActive(bool active) noexcept { captureActive_.store(active, std::memory_order_release); }
     bool captureActive() const noexcept { return captureActive_.load(std::memory_order_acquire); }
+
+    // Control side, one thread: the range of the loop recording about to start, or
+    // none once it has ended (m6b-loop-takes; spec, "Recording", Loop recording).
+    // From the next callback on, a block that reaches its right locator wraps to its
+    // left one, whatever the armed cycle says and although capture is active, and
+    // the recorders and the bank are fed stamps that run on over the wraps. The
+    // wrap applies the cycle command's generation when that prepared the same left
+    // locator; without one the streams count underruns, as after a late locate.
+    void setCaptureLoop(std::optional<CaptureLoop> loop) noexcept;
+    // Any thread: the wraps of the loop since the bank's first recorder ran in it (0
+    // without one): the recorders start after the loop is set, and a wrap before
+    // them is no pass.
+    std::int64_t capturePass() const noexcept;
 
     // What the device reported when it was opened by start().
     const host::AudioDeviceStatus& deviceStatus() const noexcept { return deviceStatus_; }
@@ -583,6 +616,18 @@ public:
     std::uint64_t srcUnderruns() const noexcept { return srcUnderruns_.load(std::memory_order_acquire); }
     // Session frames the monitoring FIFO could not give a step (fed as silence).
     std::uint64_t srcMonitorUnderruns() const noexcept { return srcMonitorUnderruns_.load(std::memory_order_acquire); }
+
+    // Control side (m6b-midi-input; MidiInputBank): what MIDI input port `port` (0 to
+    // MidiInputBank::kPorts - 1) hears from the next callback on; nullptr: nothing.
+    // Replaced or taken away, an inbox leaves an all-notes-off on every channel behind,
+    // and is released by a later poll(). Kept over a stop: what waited in it while no
+    // callback ran is discarded by start(), its channels ended.
+    void setMidiInput(int port, std::shared_ptr<MidiInbox> inbox) { midiInputs_.set(port, std::move(inbox)); }
+    const MidiInbox* midiInput(int port) const { return midiInputs_.wanted(port); }
+
+    // MIDI events left out of full blocks since start() (m6b-midi-graph;
+    // PreparedGraph::takeDroppedMidi), reported as `midiEventsDropped`.
+    std::uint64_t midiEventsDropped() const noexcept { return midiEventsDropped_.load(std::memory_order_acquire); }
 
     // Every device callback since start(), timed around process(): callbacks,
     // deadline misses (the spec's xruns, reported as `xruns`) and the longest
@@ -627,7 +672,15 @@ private:
     // `playing` turns true where a count-in ends inside the block.
     void renderBlock(const host::AudioBufferView& output, int offset, int frames, bool& playing) noexcept;
     void renderSpan(const host::AudioBufferView& output, int offset, int frames, bool playing) noexcept;
-    void wrapToLeft() noexcept;
+    void releaseNotes(std::int64_t position, int frames) noexcept;
+    void wrapTo(std::int64_t left) noexcept;
+    void adoptCaptureLoop() noexcept;  // audio thread, at the start of a callback
+    void captureBankBlock(const host::AudioBufferView& input, std::int64_t stamp, bool playing) noexcept;
+    void publishCapturePass() noexcept;
+    // What the recorders are told a playhead is: run on over a loop's wraps.
+    std::int64_t captureStamp(std::int64_t position) const noexcept {
+        return looping_ ? position + loopPass_ * loop_.length() : position;
+    }
     void addClick(const host::AudioBufferView& output, int offset, int frames, std::int64_t position) noexcept;
     void addCountIn(const host::AudioBufferView& output, int offset, int frames) noexcept;
     void startRolling(std::uint64_t generation) noexcept;
@@ -681,12 +734,32 @@ private:
     host::AudioDeviceStatus deviceStatus_{};
     Recorder* recorder_ = nullptr;
     std::unique_ptr<CaptureBank> bank_;
+    std::unique_ptr<MidiCaptureBank> midiBank_;
     std::atomic<bool> captureActive_{false};
+    // The loop recording's range: written by the control side under an odd
+    // captureLoopTurn_, so the audio thread never adopts half of one.
+    std::atomic<std::uint32_t> captureLoopTurn_{0};
+    std::atomic<bool> captureLoopSet_{false};
+    std::atomic<std::int64_t> captureLoopLeft_{0};
+    std::atomic<std::int64_t> captureLoopRight_{0};
+    std::atomic<std::uint64_t> capturePass_{0};  // the turn adopted, then 32 bits of loopPass_
+    // Audio side.
+    std::uint32_t loopTurn_ = 0;
+    bool looping_ = false;
+    CaptureLoop loop_{};
+    std::int64_t loopPass_ = 0;
+    bool loopBegun_ = false;  // a recorder has run in this loop, so its wraps count
     ResamplingState resampling_{};
     LatencyReport latency_{};
     std::unique_ptr<SrcPath> src_;  // built by start() when the rates differ
     std::atomic<std::uint64_t> srcUnderruns_{0};
     std::atomic<std::uint64_t> srcMonitorUnderruns_{0};
+    std::atomic<std::uint64_t> midiEventsDropped_{0};
+    MidiInputBank midiInputs_;
+    // Audio side: a graph with MIDI rolled since its last block with rolling false, or
+    // one with a MIDI input was processed, so notes may sound (m6b-midi-graph,
+    // m6b-midi-input).
+    bool notesMaySound_ = false;
     // Audio side: the input aligned with the buffer renderBlock() fills (no
     // channels without one), and the per-span view of it.
     static constexpr int kMaxRenderInputChannels = 64;

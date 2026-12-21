@@ -283,7 +283,19 @@ test('the compiler cache: sccache, then ccache, an opt-out, and /Z7 for MSVC', (
   // Ninja tracks headers through cl's /showIncludes prefix; a launcher that mangles it is not used.
   assert.match(text, /\/showIncludes/);
   assert.match(text, /NOT _siann_prefix STREQUAL CMAKE_CL_SHOWINCLUDES_PREFIX/);
+  // A hit replays the /showIncludes paths of the build that filled the cache: shared between
+  // build directories, Ninja would watch another worktree's headers and miss changes here.
+  assert.match(text, /string\(SHA256 _siann_tree "\$\{CMAKE_BINARY_DIR\}"\)/);
+  assert.match(text, /-E env "SCCACHE_C_CUSTOM_CACHE_BUSTER=\$\{_siann_tree\}" "\$\{_siann_launcher\}"/);
+  // JUCE's juceaide configure splits a launcher with arguments: it gets sccache alone.
+  assert.match(read('cmake/SiannJuce.cmake'), /set\(CMAKE_CXX_COMPILER_LAUNCHER "\$\{SIANN_JUCE_LAUNCHER\}"\)[\s\S]*FetchContent_MakeAvailable\(juce\)[\s\S]*set\(CMAKE_CXX_COMPILER_LAUNCHER "\$\{_siann_cxx_launcher\}"\)/);
   assert.match(read('CMakeLists.txt'), /include\("\$\{CMAKE_CURRENT_SOURCE_DIR\}\/cmake\/SiannCompilerCache\.cmake"\)/);
+});
+
+test('a native test that hangs fails: every local ctest preset has the time limit CI uses', () => {
+  const presets = JSON.parse(read('CMakePresets.json')).testPresets.filter((p) => p.name !== 'rtsan');
+  assert.deepEqual(presets.map((p) => p.name), ['dev', 'release', 'desktop', 'desktop-release']);
+  for (const preset of presets) assert.equal(preset.execution && preset.execution.timeout, 300, preset.name);
 });
 
 test('every third-party dependency goes through the shared source cache', () => {

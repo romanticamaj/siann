@@ -631,7 +631,7 @@ input.marker-rename {
 .irow .pick { position: relative; min-width: 0; }
 .irow .pick-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .irow .pick-select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.irow .pick-select:disabled { cursor: default; }
+.irow .pick-select:disabled, .irow .pick-select[aria-disabled="true"] { cursor: default; }
 .irow .pick:has(.pick-select:focus-visible) { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
 /* A lit monitor (m5b-ui-recording; UI redesign 3.5): the shared rules light
    M, S, record and read only, and the mockup never draws monitor lit, so its

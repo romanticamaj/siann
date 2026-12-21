@@ -1,20 +1,32 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <optional>
 #include <random>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
+#include "siann/hash/sha256.hpp"
 #include "siann/io/durable_file.hpp"
 #include "siann/media/audio.hpp"
+#include "siann/media/peaks.hpp"
+#include "siann/media/wav_file_reader.hpp"
 #include "siann/media/wav_stream_writer.hpp"
 #include "siann/session/media_import.hpp"
 #include "siann/session/takes.hpp"
+
+// The target defines it; a syntax check (scripts/check-all.js, gcc) does not.
+#ifndef SIANN_SESSION_SOURCE_DIR
+#define SIANN_SESSION_SOURCE_DIR "."
+#endif
 
 namespace fs = std::filesystem;
 using siann::command::Command;
@@ -395,4 +407,407 @@ TEST_CASE("An orphan take is recovered onto another track or a new one", "[takes
     CHECK(siann::session::pendingTakes(dir.bundle()).size() == 1);
     siann::session::discardTake(session, "take_o3");
     CHECK(siann::session::pendingTakes(dir.bundle()).empty());
+}
+
+// ---- m6b-commit-off-thread: a take is prepared off the command thread ----------
+
+namespace {
+
+constexpr std::size_t kMiB = std::size_t{1} << 20;
+
+// Hands out `bytes` as a file would, and records the largest read asked for.
+class CountingSource final : public siann::session::ByteSource {
+public:
+    explicit CountingSource(std::string bytes) : bytes_(std::move(bytes)) {}
+    std::size_t read(std::span<std::uint8_t> into) override {
+        largest = std::max(largest, into.size());
+        const std::size_t count = std::min(into.size(), bytes_.size() - at_);
+        std::memcpy(into.data(), bytes_.data() + at_, count);
+        at_ += count;
+        total += count;
+        return count;
+    }
+    std::size_t largest = 0;
+    std::size_t total = 0;
+
+private:
+    std::string bytes_;
+    std::size_t at_ = 0;
+};
+
+// A closed take of `frames` frames, ready to commit.
+fs::path recorded(const Session& session, const std::string& takeId, int frames) {
+    const fs::path audio = siann::session::beginTake(session, manifest(takeId));
+    siann::session::markTakeStart(session.bundlePath(), takeId, 10'000);
+    siann::media::WavStreamWriter writer(audio, 1, 48'000);
+    writeFrames(writer, frames);
+    writer.close();
+    return audio;
+}
+
+std::size_t mediaFiles(const fs::path& bundle) {
+    std::size_t count = 0;
+    for (const auto& entry : fs::directory_iterator(bundle / "media")) {
+        count += entry.is_regular_file() ? 1 : 0;
+    }
+    return count;
+}
+
+}  // namespace
+
+TEST_CASE("The streamed hash equals sha256 of the bytes and holds one buffer", "[takes][prepare]") {
+    for (const std::size_t size : {std::size_t{0}, std::size_t{1}, kMiB - 1, kMiB, kMiB + 1, 3 * kMiB}) {
+        INFO(size);
+        std::string bytes(size, '\0');
+        for (std::size_t i = 0; i < size; ++i) {
+            bytes[i] = static_cast<char>((i * 31 + i / 251) & 0xffu);
+        }
+        const siann::hash::Digest expected = siann::hash::sha256(bytes);  // pinned by the FIPS vectors
+        CountingSource source(bytes);
+        CHECK(siann::session::hashStream(source) == expected);
+        CHECK(source.total == size);
+        REQUIRE(source.largest <= kMiB);
+    }
+}
+
+TEST_CASE("takes.cpp reads no take into memory", "[takes][prepare]") {
+    const std::string source = siann::io::readFile(fs::path(SIANN_SESSION_SOURCE_DIR) / "src" / "takes.cpp");
+    REQUIRE(source.find("prepareTake") != std::string::npos);
+    CHECK(source.find("sha256(io::readFile") == std::string::npos);
+    CHECK(source.find("readFile(one.audio") == std::string::npos);
+    // The one whole-file read left is the manifest's.
+    const std::size_t first = source.find("readFile(");
+    REQUIRE(first != std::string::npos);
+    CHECK(source.find("readFile(", first + 1) == std::string::npos);
+}
+
+TEST_CASE("prepareTake hashes a take where it is, writes its peaks and commits nothing", "[takes][prepare][peaks]") {
+    TempDir dir;
+    Session session = sessionWithTrack(dir.bundle());
+    const std::string head = session.history().head().envelope.id;
+    const fs::path audio = recorded(session, "take_p1", 800'000);  // past three buffers
+    const siann::session::PreparedTake prepared = siann::session::prepareTake(dir.bundle(), "take_p1");
+    CHECK(prepared.manifest.takeId == "take_p1");
+    CHECK(prepared.frames == 800'000);
+    CHECK(prepared.audio == audio);
+    REQUIRE(fs::exists(audio));
+    CHECK(prepared.contentHash == siann::hash::sha256(siann::io::readFile(audio)));
+    CHECK(mediaFiles(dir.bundle()) == 0);
+    CHECK(session.history().head().envelope.id == head);
+    CHECK(siann::session::pendingTakes(dir.bundle()).size() == 1);
+
+    const std::string hex = siann::hash::toHex(prepared.contentHash);
+    CHECK(prepared.peaksCreated);
+    REQUIRE(prepared.peaksFile == siann::media::peaksPath(dir.bundle(), hex));
+    siann::media::WavFileReader reader(audio);
+    CHECK(siann::media::decodePeaks(siann::io::readFile(prepared.peaksFile)) == siann::media::computePeaks(reader));
+
+    // Dropped instead of committed: the pyramid of a take that is not media goes.
+    siann::session::discardPrepared(prepared);
+    CHECK_FALSE(fs::exists(prepared.peaksFile));
+    CHECK(fs::exists(audio));
+}
+
+TEST_CASE("A cancelled preparation and one without audio leave the take as it was", "[takes][prepare]") {
+    TempDir dir;
+    Session session = sessionWithTrack(dir.bundle());
+    const fs::path audio = recorded(session, "take_p2", 4'800);
+    const std::string before = siann::io::readFile(audio);
+    const std::atomic<bool> cancel{true};
+    CHECK(errorCode([&] { siann::session::prepareTake(dir.bundle(), "take_p2", &cancel); }) == "cancelled");
+    CHECK(siann::io::readFile(audio) == before);
+    CHECK_FALSE(fs::exists(dir.bundle() / "peaks"));
+
+    recorded(session, "take_p3", 0);
+    CHECK(errorCode([&] { siann::session::prepareTake(dir.bundle(), "take_p3"); }) == "take_has_no_audio");
+    CHECK(errorCode([&] { siann::session::prepareTake(dir.bundle(), "take_none"); }) == "take_not_found");
+    CHECK(siann::session::pendingTakes(dir.bundle()).size() == 2);
+}
+
+TEST_CASE("A take whose peaks cannot be written still prepares and commits", "[takes][prepare][peaks]") {
+    TempDir dir;
+    Session session = sessionWithTrack(dir.bundle());
+    recorded(session, "take_p4", 4'800);
+    siann::io::writeFileAtomic(dir.bundle() / "peaks", "a file where the cache directory goes");
+    const siann::session::PreparedTake prepared = siann::session::prepareTake(dir.bundle(), "take_p4");
+    CHECK_FALSE(prepared.peaksCreated);
+    const auto* revision = &siann::session::commitPrepared(session, {prepared}, {}, "test", "t");
+    CHECK(revision->document.clip("clp_take_p4") != nullptr);
+}
+
+TEST_CASE("commitPrepared commits prepared takes as one revision; a failed commit moves every file back",
+          "[takes][prepare][commit-takes]") {
+    TempDir dir;
+    Session session = sessionWithTrack(dir.bundle());
+    recorded(session, "take_q1", 4'800);
+    recorded(session, "take_q2", 2'400);
+    const std::vector<siann::session::PreparedTake> prepared{siann::session::prepareTake(dir.bundle(), "take_q1"),
+                                                             siann::session::prepareTake(dir.bundle(), "take_q2")};
+    const std::size_t before = session.history().revisions().size();
+
+    // A head that refuses: nothing is half moved, both takes stay pending.
+    session.setHeadGuard([](const siann::command::Revision&) {
+        throw siann::command::CommandError("track_recording", "refused by the test");
+    });
+    CHECK_THROWS_AS(siann::session::commitPrepared(session, prepared, {}, "test", "t"), siann::command::CommandError);
+    CHECK(mediaFiles(dir.bundle()) == 0);
+    CHECK(siann::session::pendingTakes(dir.bundle()).size() == 2);
+    CHECK(fs::exists(prepared[0].audio));
+    CHECK(fs::exists(prepared[1].audio));
+    CHECK_FALSE(fs::exists(prepared[0].peaksFile));
+    CHECK(session.history().revisions().size() == before);
+    session.setHeadGuard({});
+
+    const auto* revision = &siann::session::commitPrepared(session, prepared, {}, "test", "t");
+    CHECK(session.history().revisions().size() == before + 1);
+    for (const siann::session::PreparedTake& one : prepared) {
+        const auto* media = revision->document.media("med_" + one.manifest.takeId);
+        REQUIRE(media != nullptr);
+        CHECK(media->contentHash == one.contentHash);
+        CHECK(media->frames == one.frames);
+        CHECK(revision->document.clip("clp_" + one.manifest.takeId) != nullptr);
+        CHECK(fs::exists(siann::session::mediaPath(dir.bundle(), one.contentHash)));
+    }
+    CHECK(siann::session::pendingTakes(dir.bundle()).empty());
+    CHECK(errorCode([&] { siann::session::commitPrepared(session, prepared, {}, "test", "t"); }) == "take_not_found");
+    CHECK(errorCode([&] { siann::session::commitPrepared(session, {}, {}, "test", "t"); }) == "invalid_take");
+}
+
+// ---- m6b-loop-takes: the passes of a loop recording, cut from one take ---------
+//
+// Spec, "Recording", Loop recording: C0 = startPosition - recordOffset and
+// L = right - left; pass 1 is [C0, right), pass n (from 2) starts at left and at
+// source (right - C0) + (n - 2) x L. The numbers below are worked out by hand.
+
+namespace {
+
+using siann::session::PassClip;
+using siann::session::TakeLoop;
+
+TakeManifest loopManifest(const std::string& id, std::int64_t left, std::int64_t right, std::int64_t start,
+                          std::int64_t pass = 1) {
+    TakeManifest m = manifest(id);  // recordOffset 128
+    m.loop = TakeLoop{left, right, pass};
+    m.startPosition = start;
+    return m;
+}
+
+struct ExpectedPass {
+    std::string clipId;
+    std::int64_t position;
+    std::int64_t sourceStart;
+    std::int64_t length;
+    int lane;
+    bool muted;
+};
+
+void checkPasses(const std::vector<PassClip>& got, const std::vector<ExpectedPass>& expected) {
+    REQUIRE(got.size() == expected.size());
+    for (std::size_t i = 0; i < got.size(); ++i) {
+        INFO("clip " << i);
+        CHECK(got[i].clipId == expected[i].clipId);
+        CHECK(got[i].position == expected[i].position);
+        CHECK(got[i].sourceStart == expected[i].sourceStart);
+        CHECK(got[i].length == expected[i].length);
+        CHECK(got[i].lane == expected[i].lane);
+        CHECK(got[i].muted == expected[i].muted);
+    }
+}
+
+// A closed loop take of `frames` frames, written as the recorder writes it.
+void recordedLoop(const Session& session, const std::string& takeId, TakeLoop loop, std::int64_t start, int frames,
+                  const std::string& trackId = "trk_vox") {
+    TakeManifest m = manifest(takeId);
+    m.trackId = trackId;
+    m.loop = loop;
+    const fs::path audio = siann::session::beginTake(session, m);
+    siann::session::markTakeStart(session.bundlePath(), takeId, start, loop.pass);
+    siann::media::WavStreamWriter writer(audio, 1, 48'000);
+    writeFrames(writer, frames);
+    writer.close();
+}
+
+}  // namespace
+
+TEST_CASE("The passes of a loop take are cut by the formula", "[takes][loop]") {
+    using siann::session::passClips;
+    // Started before left: C0 = 5,000, L = 10,000; 5,000 + 2 full passes + 3,000.
+    checkPasses(passClips(loopManifest("t", 10'000, 20'000, 5'128), 15'000 + 20'000 + 3'000),
+                {{"clp_t", 5'000, 0, 15'000, 0, true},
+                 {"clp_t_2", 10'000, 15'000, 10'000, 1, true},
+                 {"clp_t_3", 10'000, 25'000, 10'000, 2, false},
+                 {"clp_t_4", 10'000, 35'000, 3'000, 3, true}});
+    // Punched in at left: every complete pass is [left, right).
+    checkPasses(passClips(loopManifest("t", 10'000, 20'000, 10'128), 20'000),
+                {{"clp_t", 10'000, 0, 10'000, 0, true}, {"clp_t_2", 10'000, 10'000, 10'000, 1, false}});
+    // Started inside the range.
+    checkPasses(passClips(loopManifest("t", 10'000, 20'000, 14'128), 6'001),
+                {{"clp_t", 14'000, 0, 6'000, 0, false}, {"clp_t_2", 10'000, 6'000, 1, 1, true}});
+    // Exactly to the right locator: no second clip, and none of no frames.
+    checkPasses(passClips(loopManifest("t", 10'000, 20'000, 14'128), 6'000), {{"clp_t", 14'000, 0, 6'000, 0, false}});
+    // Never reached the right locator: the only pass is the one heard.
+    checkPasses(passClips(loopManifest("t", 10'000, 20'000, 14'128), 10), {{"clp_t", 14'000, 0, 10, 0, false}});
+    CHECK(passClips(loopManifest("t", 10'000, 20'000, 14'128), 0).empty());
+    // A take that began in pass 3: its ids count from 1, its lanes from its pass.
+    checkPasses(passClips(loopManifest("t", 10'000, 20'000, 14'128, 3), 16'000),
+                {{"clp_t", 14'000, 0, 6'000, 2, true}, {"clp_t_2", 10'000, 6'000, 10'000, 3, false}});
+    // Without a loop: one clip, as before.
+    TakeManifest plain = manifest("t");
+    plain.startPosition = 14'128;
+    checkPasses(passClips(plain, 16'000), {{"clp_t", 14'000, 0, 16'000, 0, false}});
+}
+
+TEST_CASE("Passes past 256 share the last lane", "[takes][loop]") {
+    const auto clips = siann::session::passClips(loopManifest("t", 1'000, 1'100, 1'128), 300 * 100);
+    REQUIRE(clips.size() == 300);
+    CHECK(clips[254].lane == 254);
+    CHECK(clips[255].lane == 255);
+    CHECK(clips[299].lane == 255);
+    CHECK(clips[299].clipId == "clp_t_300");
+    CHECK(clips[299].sourceStart == 29'900);
+    CHECK_FALSE(clips[299].muted);
+    CHECK(clips[298].muted);
+}
+
+TEST_CASE("The take manifest carries the loop, optional, with the take's start", "[takes][loop][manifest]") {
+    TempDir dir;
+    Session session = sessionWithTrack(dir.bundle());
+    const auto read = [&](const std::string& id) {
+        return siann::session::readTakeManifest(siann::session::takeManifestPath(dir.bundle(), id));
+    };
+    TakeManifest m = manifest("take_l1");
+    m.loop = TakeLoop{10'000, 20'000, 1};
+    siann::session::beginTake(session, m);
+    CHECK(read("take_l1").loop == m.loop);
+    CHECK_FALSE(read("take_l1").startPosition.has_value());
+    siann::session::markTakeStart(dir.bundle(), "take_l1", 10'130, 4);
+    CHECK(read("take_l1").startPosition == std::optional<std::int64_t>(10'130));
+    CHECK(read("take_l1").loop == std::optional<TakeLoop>(TakeLoop{10'000, 20'000, 4}));
+    siann::session::markTakeEnd(dir.bundle(), "take_l1", "overflow", 2);
+    CHECK(read("take_l1").loop == std::optional<TakeLoop>(TakeLoop{10'000, 20'000, 4}));
+    // On disk: decimal strings, as the manifest's other positions.
+    const auto json =
+        siann::json::parse(siann::io::readFile(siann::session::takeManifestPath(dir.bundle(), "take_l1")));
+    REQUIRE(json.find("loop") != nullptr);
+    CHECK(json.find("loop")->find("left")->asString() == "10000");
+    CHECK(json.find("loop")->find("right")->asString() == "20000");
+    CHECK(json.find("loop")->find("pass")->asString() == "4");
+
+    siann::session::beginTake(session, manifest("take_l2"));
+    siann::session::markTakeStart(dir.bundle(), "take_l2", 500);
+    CHECK_FALSE(read("take_l2").loop.has_value());
+    CHECK(siann::io::readFile(siann::session::takeManifestPath(dir.bundle(), "take_l2")).find("loop") ==
+          std::string::npos);
+
+    // A range of no length, a pass below 1, or an id with no room for "_<pass>".
+    TakeManifest bad = manifest("take_l3");
+    bad.loop = TakeLoop{10'000, 10'000, 1};
+    CHECK(errorCode([&] { siann::session::beginTake(session, bad); }) == "invalid_take");
+    bad.loop = TakeLoop{10'000, 20'000, 0};
+    CHECK(errorCode([&] { siann::session::beginTake(session, bad); }) == "invalid_take");
+    bad = manifest(std::string(49, 'a'));
+    bad.loop = TakeLoop{10'000, 20'000, 1};
+    CHECK(errorCode([&] { siann::session::beginTake(session, bad); }) == "invalid_take");
+    siann::io::writeFileAtomic(
+        siann::session::takeManifestPath(dir.bundle(), "take_l4"),
+        R"({"channels":1,"loop":{"left":"9","pass":"0","right":"10"},"recordOffset":"0","sampleRate":48000,)"
+        R"("schema":"siann.take_manifest.v1","takeId":"take_l4","trackId":"trk_vox"})");
+    CHECK(errorCode([&] { read("take_l4"); }) == "invalid_take");
+}
+
+TEST_CASE("A loop take commits a clip per pass in one revision that one undo removes", "[takes][loop][recovery]") {
+    TempDir dir;
+    Session session = sessionWithTrack(dir.bundle());
+    const std::string before = siann::hash::formatHash(session.history().head().envelope.documentHash);
+    // C0 = 1,000: passes of 1,000, 1,000, 1,000 and 500 frames.
+    recordedLoop(session, "take_m1", {1'000, 2'000, 1}, 1'128, 3'500);
+    const std::size_t revisions = session.history().revisions().size();
+    const auto* revision = &siann::session::commitTake(session, "take_m1", "test", "t");
+    CHECK(session.history().revisions().size() == revisions + 1);
+    const auto& doc = revision->document;
+    REQUIRE(doc.clipsOnTrack("trk_vox").size() == 4);
+    const std::vector<ExpectedPass> expected{{"clp_take_m1", 1'000, 0, 1'000, 0, true},
+                                             {"clp_take_m1_2", 1'000, 1'000, 1'000, 1, true},
+                                             {"clp_take_m1_3", 1'000, 2'000, 1'000, 2, false},
+                                             {"clp_take_m1_4", 1'000, 3'000, 500, 3, true}};
+    for (const ExpectedPass& one : expected) {
+        INFO(one.clipId);
+        const auto* clip = doc.clip(one.clipId);
+        REQUIRE(clip != nullptr);
+        CHECK(clip->mediaId == "med_take_m1");
+        CHECK(clip->position == siann::time::Position::audio(one.position));
+        CHECK(clip->sourceStart == one.sourceStart);
+        CHECK(clip->length == one.length);
+        CHECK(clip->lane == one.lane);
+        CHECK(clip->muted == one.muted);
+    }
+    CHECK(doc.media("med_take_m1")->frames == 3'500);
+    // A repeat answers the same revision; one undo removes all of it.
+    CHECK(&siann::session::commitTake(session, "take_m1", "test", "t") == revision);
+    CHECK(session.history().revisions().size() == revisions + 1);
+    session.undo("test", "t");
+    CHECK(siann::hash::formatHash(session.history().head().envelope.documentHash) == before);
+}
+
+TEST_CASE("The heard pass is decided per track over the takes of one recording", "[takes][loop][commit-takes]") {
+    TempDir dir;
+    Session session = sessionWithTrack(dir.bundle());
+    addGuitar(session);
+    // The vocal's first take ends in pass 2, its continuation starts there and
+    // reaches the right locator in pass 2 and 3; the guitar ran through to pass 3.
+    recordedLoop(session, "take_n1", {1'000, 2'000, 1}, 1'128, 1'300);
+    recordedLoop(session, "take_n2", {1'000, 2'000, 2}, 1'528, 600 + 1'000 + 100);
+    recordedLoop(session, "take_n3", {1'000, 2'000, 1}, 1'128, 3'000, "trk_gtr");
+    const auto* revision =
+        &siann::session::commitTakes(session, {"take_n1", "take_n2", "take_n3"}, "test", "t");
+    const auto& doc = revision->document;
+    const auto muted = [&](const std::string& id) {
+        REQUIRE(doc.clip(id) != nullptr);
+        return doc.clip(id)->muted;
+    };
+    CHECK(muted("clp_take_n1"));
+    CHECK(muted("clp_take_n1_2"));
+    CHECK(muted("clp_take_n2"));
+    CHECK_FALSE(muted("clp_take_n2_2"));
+    CHECK(muted("clp_take_n2_3"));
+    CHECK(doc.clip("clp_take_n2")->lane == 1);
+    CHECK(doc.clip("clp_take_n2_2")->lane == 2);
+    CHECK(doc.clip("clp_take_n2_3")->lane == 3);
+    CHECK(muted("clp_take_n3"));
+    CHECK(muted("clp_take_n3_2"));
+    CHECK_FALSE(muted("clp_take_n3_3"));
+}
+
+TEST_CASE("The two parts of one pass, before and after an overflow, are heard together",
+          "[takes][loop][commit-takes]") {
+    TempDir dir;
+    Session session = sessionWithTrack(dir.bundle());
+    recordedLoop(session, "take_o1", {1'000, 2'000, 1}, 1'128, 300);
+    recordedLoop(session, "take_o2", {1'000, 2'000, 1}, 1'528, 600);
+    const auto* revision = &siann::session::commitTakes(session, {"take_o1", "take_o2"}, "test", "t");
+    CHECK_FALSE(revision->document.clip("clp_take_o1")->muted);
+    CHECK_FALSE(revision->document.clip("clp_take_o2")->muted);
+    CHECK(revision->document.clip("clp_take_o2")->lane == 0);
+}
+
+TEST_CASE("A loop take whose writer died is cut by the frames the repair kept", "[takes][loop][recovery]") {
+    TempDir dir;
+    {
+        Session session = sessionWithTrack(dir.bundle());
+        recordedLoop(session, "take_r1", {1'000, 2'000, 1}, 1'128, 2'600);
+        // Cut inside a frame of pass 3: 2,400 whole frames and two bytes.
+        const fs::path audio = siann::session::takeAudioPath(dir.bundle(), "take_r1");
+        fs::resize_file(audio, fs::file_size(audio) - 200 * 4 + 2);
+    }
+    OpenReport report;
+    Session session = Session::open(dir.bundle(), &report);
+    REQUIRE(report.pendingTakes.size() == 1);
+    CHECK(siann::session::pendingTakes(dir.bundle()).at(0).loop ==
+          std::optional<TakeLoop>(TakeLoop{1'000, 2'000, 1}));
+    const auto* revision = &siann::session::commitTake(session, "take_r1", "test", "t");
+    REQUIRE(revision->document.clipsOnTrack("trk_vox").size() == 3);
+    CHECK(revision->document.clip("clp_take_r1_3")->length == 400);
+    CHECK(revision->document.clip("clp_take_r1_3")->muted);
+    CHECK_FALSE(revision->document.clip("clp_take_r1_2")->muted);
+    CHECK(revision->document.media("med_take_r1")->frames == 2'400);
 }

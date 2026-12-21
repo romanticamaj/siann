@@ -2,8 +2,27 @@
 
 #include <algorithm>
 #include <chrono>
+#include <utility>
 
 namespace siann::graph {
+
+namespace {
+
+constexpr std::size_t kMidiLimit = static_cast<std::size_t>(host::kMaxBlockOutputEvents);
+
+// The note-offs of every key in `held`, at offset 0, into `room`.
+host::EventList releaseInto(host::BlockEvent* room, host::HeldNotes& held) noexcept {
+    std::size_t count = 0;
+    held.releaseAll(0, static_cast<std::uint32_t>(kMidiLimit),
+                    [&](const host::BlockEvent& off) { room[count++] = off; });
+    return {room, count};
+}
+
+bool endsNote(const host::BlockEvent& event) noexcept {
+    return host::isNoteOff(host::midiStatus(event), host::midiData2(event));
+}
+
+}  // namespace
 
 std::int64_t steadyNowNanos() noexcept {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
@@ -40,17 +59,95 @@ void PendingParameters::clear() noexcept {
 }
 
 PluginNode::PluginNode(host::PluginInstance& instance, int channels, std::int64_t sampleRate, bool timed,
-                       NowNanos now, rt::CallbackTimer* sharedTimer, PendingParameters* sharedParameters)
+                       NowNanos now, rt::CallbackTimer* sharedTimer, PendingParameters* sharedParameters,
+                       host::HeldNotes* sharedHeldNotes, MidiInputKeys* sharedInputKeys)
     : instance_(&instance),
       channels_(channels),
       sampleRate_(sampleRate),
       timed_(timed),
       now_(now != nullptr ? now : &steadyNowNanos),
       timer_(sharedTimer != nullptr ? sharedTimer : &ownTimer_),
-      parameters_(sharedParameters != nullptr ? sharedParameters : &ownParameters_) {
+      parameters_(sharedParameters != nullptr ? sharedParameters : &ownParameters_),
+      heldNotes_(sharedHeldNotes != nullptr ? sharedHeldNotes : &ownHeldNotes_),
+      takesMidi_(instance.capabilities().midiInput),
+      inputKeys_(sharedInputKeys != nullptr ? sharedInputKeys : &ownInputKeys_) {
     if (sharedParameters == nullptr) {
         ownParameters_.resize(instance.control().parameters().size());
     }
+    reserveEvents();
+}
+
+void PluginNode::reserveEvents() {
+    if (takesMidi_) {
+        const std::size_t parameterEvents = std::max(parameters_->capacity(), laneEvents_.size());
+        events_.assign(parameterEvents + 3 * kMidiLimit, host::BlockEvent{});
+    }
+}
+
+bool PluginNode::setMidiSource(MidiSourceNode& source) {
+    if (!takesMidi_) {
+        return false;
+    }
+    midiSource_ = &source;
+    source.setHeldNotes(*heldNotes_);
+    return true;
+}
+
+bool PluginNode::setMidiInput(MidiInputNode& input) {
+    if (!takesMidi_) {
+        return false;
+    }
+    midiInput_ = &input;
+    input.setKeys(*inputKeys_);
+    return true;
+}
+
+std::uint64_t PluginNode::takeDroppedMidi() noexcept {
+    return std::exchange(droppedMidi_, 0);
+}
+
+host::EventList PluginNode::withMidi(host::EventList parameters) noexcept {
+    host::BlockEvent* const inputOffs = events_.data() + (events_.size() - kMidiLimit);
+    const host::EventList clips =
+        midiSource_ != nullptr ? midiSource_->events() : releaseInto(inputOffs - kMidiLimit, *heldNotes_);
+    const host::EventList played =
+        midiInput_ != nullptr ? midiInput_->events() : releaseInto(inputOffs, inputKeys_->held);
+    if (clips.empty() && played.empty()) {
+        return parameters;
+    }
+    // Over the limit, each note-off that is left keeps a place.
+    std::size_t room = kMidiLimit;
+    std::size_t offsLeft = 0;
+    const bool crowded = clips.size() + played.size() > kMidiLimit;
+    if (crowded) {
+        offsLeft = static_cast<std::size_t>(std::count_if(clips.begin(), clips.end(), endsNote) +
+                                            std::count_if(played.begin(), played.end(), endsNote));
+    }
+    std::size_t count = 0;
+    auto parameter = parameters.begin();
+    auto clip = clips.begin();
+    auto key = played.begin();
+    while (clip != clips.end() || key != played.end()) {
+        const bool fromClip = key == played.end() || (clip != clips.end() && clip->sampleOffset <= key->sampleOffset);
+        const host::BlockEvent& event = fromClip ? *clip++ : *key++;
+        if (crowded) {
+            const bool off = endsNote(event);
+            offsLeft -= off ? 1 : 0;
+            if (room == 0 || (!off && room <= offsLeft)) {
+                ++droppedMidi_;
+                continue;
+            }
+            --room;
+        }
+        for (; parameter != parameters.end() && parameter->sampleOffset <= event.sampleOffset; ++parameter) {
+            events_[count++] = *parameter;
+        }
+        events_[count++] = event;
+    }
+    for (; parameter != parameters.end(); ++parameter) {
+        events_[count++] = *parameter;
+    }
+    return {events_.data(), count};
 }
 
 void PluginNode::setParameter(std::uint32_t paramId, double value, int rampFrames) noexcept {
@@ -68,6 +165,7 @@ void PluginNode::setLanes(std::vector<ParameterLane> lanes) {
     }
     sampleAccurate_ = instance_->capabilities().sampleAccurateParameters;
     laneEvents_.assign(parameterCount + lanes_.size() + kMaxLanePointEventsPerBlock, host::BlockEvent{});
+    reserveEvents();
 }
 
 bool PluginNode::laned(std::uint32_t index) const noexcept {
@@ -144,7 +242,8 @@ void PluginNode::process(const ProcessContext& context, std::span<const AudioBuf
     // The views the graph hands over cover maxBlockFrames; the instance sees this block.
     const AudioBufferView in{input.channels, input.channelCount, context.frames};
     const AudioBufferView out{output.channels, output.channelCount, context.frames};
-    const host::EventList events = lanes_.empty() ? parameters_->events() : laneBlockEvents(context);
+    const host::EventList parameters = lanes_.empty() ? parameters_->events() : laneBlockEvents(context);
+    const host::EventList events = takesMidi_ ? withMidi(parameters) : parameters;
     if (!timed_) {
         instance_->process(in, out, events);
         parameters_->clear();

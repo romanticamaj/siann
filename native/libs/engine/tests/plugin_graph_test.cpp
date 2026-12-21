@@ -185,3 +185,76 @@ TEST_CASE("PDC null test: a latency-reporting plugin on one track still lines up
     }
     CHECK(worst == 0.0f);
 }
+
+namespace {
+
+const char* kKeysTrack =
+    R"({"op":"track.add","trackId":"trk_k","name":"Keys","channels":2,"kind":"instrument"})";
+// A quarter note at 0, 24000 samples at 120 BPM.
+const char* kNote = R"({"op":"midi_clip.place","clipId":"mcl_1","trackId":"trk_k",
+    "position":{"domain":"music","value":"0"},"length":"1920","events":[["100",144,60,100],["1920",128,60,0]]})";
+
+int midiEvents(const DoublePlugin& plugin) {
+    return static_cast<int>(std::count_if(plugin.received.begin(),
+                                          plugin.received.begin() + static_cast<std::ptrdiff_t>(plugin.receivedCount),
+                                          [](const siann::host::BlockEvent& event) {
+                                              return event.kind == siann::host::BlockEventKind::midi;
+                                          }));
+}
+
+}  // namespace
+
+TEST_CASE("An instrument track's first slot gets its MIDI clips, the others none", "[engine][plugin][midi]") {
+    Fixture f;
+    f.exec(kKeysTrack);
+    f.exec(kNote);
+    f.exec(insert("slt_i", "trk_k", 0));
+    f.exec(insert("slt_e", "trk_k", 1));
+    DoublePlugin instrument;
+    DoublePlugin effect;
+    instrument.midiInput = true;
+    effect.midiInput = true;
+    Source source;
+    source.plugins = {{"slt_i", &instrument}, {"slt_e", &effect}};
+    auto graph = compileDocument(f.doc(), f.library(), 2'048, &source);
+    CHECK(graph->holdsMidi());
+    // The note-on at tick 100 is at sample 1250, the note-off at 24000.
+    graph->process(siann::graph::ProcessContext{0, 2'048});
+    REQUIRE(midiEvents(instrument) == 1);
+    CHECK(instrument.received[0].sampleOffset == 1'250);
+    CHECK(siann::host::midiStatus(instrument.received[0]) == 0x90);
+    CHECK(midiEvents(effect) == 0);
+    CHECK(graph->takeDroppedMidi() == 0);
+}
+
+TEST_CASE("An instrument track without an instrument is silent and counts no error", "[engine][plugin][midi]") {
+    Fixture f;
+    const AudioBuffer before = render(f.doc(), f.library(), nullptr);
+    f.exec(kKeysTrack);
+    f.exec(kNote);
+    Source source;
+    DoublePlugin effect;
+    DoublePlugin second;
+    second.midiInput = true;
+    SECTION("no slot") {}
+    SECTION("the first slot takes no MIDI, whatever the second one does") {
+        f.exec(insert("slt_1", "trk_k", 0));
+        f.exec(insert("slt_2", "trk_k", 1));
+        source.plugins = {{"slt_1", &effect}, {"slt_2", &second}};
+    }
+    SECTION("the first slot's plugin is missing") {
+        f.exec(insert("slt_1", "trk_k", 0));
+        f.exec(insert("slt_2", "trk_k", 1));
+        source.plugins = {{"slt_2", &second}};
+    }
+    SECTION("the first slot is bypassed") {
+        f.exec(insert("slt_2", "trk_k", 0));
+        f.exec(R"({"op":"plugin.set_bypass","slotId":"slt_2","bypass":true})");
+        source.plugins = {{"slt_2", &second}};
+    }
+    auto graph = compileDocument(f.doc(), f.library(), 128, &source);
+    CHECK(renderGraph(*graph, 0, 5'000, 48'000).samples == before.samples);
+    CHECK(graph->takeDroppedMidi() == 0);
+    CHECK(midiEvents(effect) == 0);
+    CHECK(midiEvents(second) == 0);
+}

@@ -1,7 +1,8 @@
 // A real take past 4 GiB (architecture spec, "Recording"; m6b-rf64). Tagged
 // [.][long]: hidden, run by the long-tests workflow with siann_cli_tests "[long]".
 // The Recorder is fed by hand, without pacing, so the time is the disk's and the
-// copying's. Needs about 4.4 GiB free where temporary files go.
+// copying's. The take is a bundle's, and siann-cli recover commits it: its hash and
+// its peaks in one streamed pass (m6b-commit-off-thread). Needs about 4.4 GiB free where temporary files go.
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -10,14 +11,25 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "siann/command/command.hpp"
+#include "siann/hash/jcs.hpp"
+#include "siann/hash/json.hpp"
+#include "siann/hash/sha256.hpp"
+#include "siann/media/peaks.hpp"
 #include "siann/media/wav_file_reader.hpp"
 #include "siann/media/wav_stream_writer.hpp"
+#include "siann/model/document.hpp"
 #include "siann/realtime/recorder.hpp"
+#include "siann/session/media_import.hpp"
+#include "siann/session/session.hpp"
+#include "siann/session/takes.hpp"
 #include "support/cli_support.hpp"
 
 using namespace siann;
+using siann::cli::test::runJson;
 using siann::cli::test::TempDir;
 namespace fs = std::filesystem;
 
@@ -50,9 +62,25 @@ struct Planar {
 
 }  // namespace
 
-TEST_CASE("A take past 4 GiB becomes RF64, repairs and streams its last frames", "[.][long][record][rf64]") {
+TEST_CASE("A take past 4 GiB becomes RF64, repairs, streams its last frames and is committed", "[.][long][record][rf64]") {
     TempDir dir;
-    const fs::path file = siann::cli::test::u8path(dir.str("take.wav"));
+    const std::string bundle = dir.str("Long.siann");
+    const std::string takeId = "take_long";
+    fs::path file;
+    {
+        session::Session s = session::Session::create(siann::cli::test::u8path(bundle),
+                                                      model::Document::create("Long", 48'000), "test", "t0");
+        s.commit({command::Command::fromJson(
+                     json::parse(R"({"op":"track.add","trackId":"trk_1","name":"Vox","channels":2})"))},
+                 "test", "t1");
+        session::TakeManifest manifest;
+        manifest.takeId = takeId;
+        manifest.trackId = "trk_1";
+        manifest.channels = kChannels;
+        manifest.recordOffset = kOffset;
+        file = session::beginTake(s, manifest);
+        session::markTakeStart(s.bundlePath(), takeId, kStart);
+    }
     realtime::Recorder::Options options;
     options.writerThread = false;
     options.flushThread = false;
@@ -92,7 +120,34 @@ TEST_CASE("A take past 4 GiB becomes RF64, repairs and streams its last frames",
     CHECK(repaired.frames == kTakeFrames);
     CHECK(repaired.droppedBytes == 5);
 
-    media::WavFileReader reader(file);
+    // The hash the commit must find, read here in this test's own pieces.
+    hash::Sha256 sha;
+    {
+        std::ifstream in(file, std::ios::binary);
+        std::vector<char> piece(1 << 16);
+        while (in.read(piece.data(), static_cast<std::streamsize>(piece.size())), in.gcount() > 0) {
+            sha.update(std::string_view(piece.data(), static_cast<std::size_t>(in.gcount())));
+        }
+    }
+    const std::string hex = hash::toHex(sha.finish());
+
+    const siann::cli::test::CliResult recovered = runJson({"recover", bundle, takeId});
+    INFO(jcs::canonicalize(recovered.json));
+    REQUIRE(recovered.exitCode == 0);
+    CHECK_FALSE(fs::exists(file));
+    const fs::path bundlePath = siann::cli::test::u8path(bundle);
+    const fs::path committed = bundlePath / "media" / (hex + ".wav");
+    REQUIRE(fs::exists(committed));
+    CHECK(fs::exists(media::peaksPath(bundlePath, hex)));
+    {
+        const session::Session s = session::Session::open(bundlePath);
+        const model::Clip* clip = s.history().head().document.clip("clp_" + takeId);
+        REQUIRE(clip != nullptr);
+        CHECK(clip->length == kTakeFrames);
+        CHECK(clip->position == time::Position::audio(kStart - kOffset));
+    }
+
+    media::WavFileReader reader(committed);
     CHECK(reader.info().channels == kChannels);
     REQUIRE(reader.info().frames == kTakeFrames);
     Planar out;

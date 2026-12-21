@@ -28,6 +28,7 @@
 // this thread, as a reopen does: stopped at the playhead, counters from zero, and
 // on a failure retried under the backoff with its count from zero.
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -36,6 +37,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "siann/engine_app/auditioner_port.hpp"
@@ -49,6 +51,7 @@
 #include "siann/protocol/plugin_port.hpp"
 #include "siann/protocol/realtime_channel.hpp"
 #include "siann/protocol/record_port.hpp"
+#include "siann/realtime/midi_inbox.hpp"
 #include "siann/realtime/recorder.hpp"
 #include "siann/protocol/transport_port.hpp"
 #include "siann/session/session.hpp"
@@ -90,6 +93,11 @@ struct EngineHostOptions {
     // notification that the device list changed (Protocol v0 item 39). Empty, or a
     // nullptr result: the list is not watched.
     std::function<std::unique_ptr<DeviceListWatch>(std::function<void()>)> watchDeviceList;
+    // The MIDI inputs a client can open (m6b-midi-input); nullptr: none. The host makes,
+    // uses and destroys the devices on its own thread.
+    std::shared_ptr<host::MidiDevices> midiDevices;
+    // The events each open MIDI input's inbox holds. Tests.
+    std::size_t midiInboxCapacity = realtime::MidiInbox::kDefaultCapacity;
     int bufferFrames = 256;
     DeviceBackoff backoff{};
     // What the backoff and the device list's coalescing read; empty is the steady
@@ -113,6 +121,10 @@ struct EngineHostOptions {
     // Who commits a recording and when (ISO 8601 UTC); empty is the system clock.
     std::string actor = "siann-engine";
     std::function<std::string()> timestamp;
+    // Runs the preparation of an ended recording's takes (session::prepareTakes), on
+    // any thread, once, or after the host is gone; empty: a thread of the host's
+    // own. Tests run it inline or hold it.
+    std::function<void(std::function<void()>)> takeWorker;
 };
 
 // The --plugin-registry file ({"schema": "siann.plugin_registry.v0", "plugins":
@@ -134,13 +146,18 @@ struct PluginHostSet;
 // device's terms plus the live graph's latency, read as the take begins),
 // starts their recorders and the transport, and suspends the cycle wrap.
 // record(false), stop(), a lost device and a write failure end every take at
-// once and commit them as one revision (commitTakes); a take that captured
-// nothing goes to trash/. An overflow ends that take only (m6b-overflow-continue):
+// once; a take that captured nothing goes to trash/. The others are prepared on the
+// take worker (m6b-commit-off-thread: repaired, hashed, their peaks), `committing`
+// meanwhile, and the tick that finds them prepared commits them as one revision
+// (commitPrepared). Until then the head guard stays, record(true) is refused and
+// the takes are neither pending nor recoverable; a failed preparation or commit
+// leaves all of them pending. rebind() waits for the worker and commits into the
+// old session first. An overflow ends that take only (m6b-overflow-continue):
 // tick() begins a new one on the same track and slot, at most
 // kMaxContinuationTakes times per track and recording; then the track captures
 // nothing more, and the recording ends once no track does. tick() polls the recorders' atomics (and,
 // with the recorder's writerThread off, drains them: tests). shutdown() stops
-// the recorders and leaves the takes pending.
+// the recorders, cancels a preparation and leaves the takes pending.
 //
 // Punch, pre-roll and count-in (m5b-engine-punch-count-in; spec, "Recording",
 // Protocol v0 item 34): the punch flags are the served session's (written with
@@ -208,6 +225,10 @@ public:
     protocol::DeviceInfo selectDevice(const std::string& id) override;
     protocol::DeviceInfo selectDeviceWithInput(const std::string& id,
                                                const std::optional<std::string>& inputId) override;
+    // Protocol v0 item 42 (m6b-midi-input): the open inputs outlive a device change and
+    // rebind(). One that is lost leaves its port at once; the rest keep theirs.
+    std::vector<protocol::MidiInputDescription> midiInputs() const override;
+    std::vector<protocol::MidiInputDescription> selectMidiInputs(const std::vector<std::string>& ids) override;
     // meter.reset_loudness (Protocol v0 item 31): restarts the integrated value of
     // the engine's master loudness meter, with or without a device.
     void resetLoudness() override;
@@ -219,9 +240,12 @@ public:
     // m5b-engine-monitoring: true while the engine has a capture bank.
     bool monitoringAvailable() const override;
     std::vector<protocol::PendingTake> pendingTakes() const override;
-    protocol::RecoverResult recoverTake(const std::string& takeId, bool accept,
-                                        const std::optional<std::string>& trackId, std::string actor,
-                                        std::string time) override;
+    void discardPending(const std::string& takeId) override;
+    const command::Revision* checkRecover(const std::string& takeId,
+                                          const std::optional<std::string>& trackId) override;
+    const command::Revision& commitRecovered(const session::PreparedTake& take,
+                                             const std::optional<std::string>& trackId, std::string actor,
+                                             std::string time) override;
     // The input meter of an armed track for the next meter frame, its peak the
     // loudest since the previous call (CaptureBank::takeMeter); empty when it
     // is not armed or no block was metered yet.
@@ -281,6 +305,15 @@ private:
     void report(protocol::DeviceProblem problem);
     void requireDevice() const;
     void deviceListChanged();
+    struct MidiInput {
+        std::string id;
+        std::string name;
+        std::shared_ptr<realtime::MidiInbox> inbox;
+        std::unique_ptr<host::MidiDevice> device;
+    };
+    MidiInput openMidiInput(const host::MidiDeviceInfo& info);
+    void midiInputLost(const std::string& id);
+    void attachMidiInputs();
     host::PluginInstance& requireInstance(const std::string& slotId) const;
     void fillRegistry(const std::vector<std::string>& pluginDirs);
     void keepRegistry() const;
@@ -288,12 +321,15 @@ private:
     // Recording.
     int openInputChannels() const;
     bool covers(const model::TrackInput& input) const;
+    // Whether a MIDI input is open on the port it hears (m6b-midi-record).
+    bool midiCovers(const model::TrackMidiInput& input) const;
     void pruneArms();
     void followHead();
     bool armable(const std::string& trackId) const;
     void clearArms();
-    void bindMonitor(const std::string& trackId, std::size_t slot);
-    void unbindMonitor(const std::string& trackId, std::size_t slot);
+    void bindMonitor(const std::string& trackId, std::size_t slot, bool midi);
+    void unbindMonitor(const std::string& trackId, std::size_t slot, bool midi);
+    protocol::RecordState armMidi(const std::string& trackId, const model::Track& track);
     std::vector<std::string> armedTracks() const;
     void startRecording();
     void pollRecording();
@@ -301,9 +337,12 @@ private:
     // A take that overflowed is followed by at most this many on its track.
     static constexpr int kMaxContinuationTakes = 8;
     struct Take {
-        std::size_t slot = 0;
+        std::size_t slot = 0;     // in the capture bank, or the MIDI capture bank for a MIDI take
+        bool midi = false;        // a MIDI take (m6b-midi-record)
+        std::uint64_t events = 0; // a MIDI take's, once it ended
         std::int64_t recordOffset = 0;
         model::TrackInput input;  // the track's input when the take began
+        model::TrackMidiInput midiInput;  // a MIDI take's track's
         protocol::RecordTakeState state;
         std::int64_t until = 0;   // its capture window's end, the recording's
         int continuation = 0;     // how many takes of this recording came before it on the track
@@ -311,11 +350,27 @@ private:
     };
     Take beginTrackTake(const std::string& trackId, std::size_t slot, const model::TrackInput& input,
                         std::int64_t offset, realtime::CaptureWindow window, int continuation);
+    Take beginMidiTake(const std::string& trackId, std::size_t slot, const model::TrackMidiInput& input,
+                       std::int64_t offset, realtime::CaptureWindow window, std::int64_t monitorFrom);
     void endTake(Take& take, std::optional<realtime::EndedBy> forced);
+    void endMidiTake(Take& take, std::optional<realtime::EndedBy> forced);
+    // Holds or lets go of the capture of the take's slot.
+    void holdCapture(const Take& take, bool held);
+    void setRecordLoop(std::optional<realtime::CaptureLoop> loop);
+    // Where a take whose first frame has this stamp lands on the timeline.
+    std::int64_t landsAt(std::int64_t stamp, std::int64_t offset) const;
     // Stops the engine and commits the write passes that were running into the
     // session they were written in. No event: a refused commit is a log line.
     void finishPasses();
     void abandonRecording();
+    // The takes of an ended recording, prepared by the take worker: shared with the
+    // work it was given, which outlives neither's wait but may outlive the host.
+    struct Preparation;
+    void postPreparation();
+    // Commits them once they are prepared; with `wait`, waits for the worker first.
+    void commitFinished(bool wait);
+    void abandonCommit();
+    void requireNotRecorded(const std::string& takeId) const;
     void guardRecordedTracks(const model::Document& next) const;
     std::string newTakeId() const;
     std::string timestamp() const;
@@ -338,6 +393,12 @@ private:
     std::function<std::unique_ptr<host::AudioDevice>(const std::string&)> deviceFactory_;
     // What status() reports while no device was given.
     protocol::DeviceProblem missingDevice_;
+    std::shared_ptr<host::MidiDevices> midiDevices_;
+    std::size_t midiInboxCapacity_ = 0;
+    // The open MIDI inputs by port; a lost one leaves its port empty.
+    std::array<std::optional<MidiInput>, protocol::kMaxMidiInputs> midiInputs_;
+    // Lost ones, destroyed by the next tick(): not inside their own notification.
+    std::vector<std::unique_ptr<host::MidiDevice>> lostMidiInputs_;
     playback::PlaybackOptions playbackOptions_;
     std::function<void(const std::string&)> diagnostic_;
     std::optional<protocol::DeviceProblem> problem_;
@@ -370,11 +431,19 @@ private:
     int inputRequest_ = 0;
     // The armed tracks and their capture bank slots.
     std::map<std::string, std::size_t> armed_;
+    // The armed instrument tracks and their MIDI capture bank slots (m6b-midi-record).
+    std::map<std::string, std::size_t> midiArmed_;
     // The head the armed set was last checked against.
     std::string armHead_;
     bool recording_ = false;
+    // The range of the loop recording that runs (m6b-loop-takes), fixed at its start.
+    std::optional<realtime::CaptureLoop> recordLoop_;
     std::vector<Take> takes_;  // the current recording's, ended ones included, as they began
     std::vector<protocol::RecordTakeState> lastTakes_;  // the last one's, once it ended
+    std::vector<Take> committing_;  // the last recording's, from its end to its commit
+    std::shared_ptr<Preparation> preparation_;  // set while committing_ is not empty
+    std::function<void(std::function<void()>)> takeWorker_;
+    std::thread takeThread_;  // without a takeWorker_, the preparation's
     std::string actor_;
     std::function<std::string()> timestamp_;
 

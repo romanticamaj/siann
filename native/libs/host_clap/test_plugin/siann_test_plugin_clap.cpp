@@ -36,6 +36,8 @@
 // - "midiSysex": every process() then pushes one CLAP_EVENT_MIDI_SYSEX output event,
 //   sysexMessage (F0 ... F7, more than 8 data bytes, a size JUCE's MidiMessage keeps
 //   on the heap), before its parameter out-events.
+// - "heldNotes": how many notes the instrument layout holds (plain 0 to 2048), pushed
+//   as an out-event when it changes, so a test sees a note left hanging.
 //
 // The editor (m5-clap-editor-window): clap.gui, embedded only, with the platform's
 // window API (siann_test_plugin_gui.hpp: win32, cocoa, or x11 when the build found
@@ -53,6 +55,11 @@
 // ports of instances created after it is set: "wide" has 32 channels on the main
 // ports, "buses" 16 stereo output ports (32 channels in all, each port within the
 // host's limit), "sidechain" a second input port and note ports in both directions.
+// "instrument" (m6b-midi-graph) has a note input port of the MIDI dialect and no
+// latency with "latency" off: each note-on adds 1 to the input at its own sample,
+// before the delay and "gain", so an impulse says where the note landed, and
+// "heldNotes" counts the keys that are down. "instrumentNotes" is the same with a port
+// that takes only the CLAP dialect.
 // SIANN_TEST_PLUGIN_BADINFO set makes params.get_info fail for "tail", a plugin
 // that counts a parameter it cannot describe.
 // SIANN_TEST_PLUGIN_TWIN set makes the factory list a second plugin,
@@ -131,6 +138,7 @@ enum Parameter : std::uint32_t {
     paramEditorSize,
     paramEditorSizeHints,
     paramEditorSizeWorker,
+    paramHeldNotes,
     parameterCount,
 };
 
@@ -138,7 +146,7 @@ constexpr const char* parameterNames[parameterCount] = {
     "latency",  "gain",   "futureState",      "nudgeGain", "requestRestart", "overlapped",  "restarted",
     "watchRestore", "restored", "holdProcessBlock", "tail",      "rescan",         "wrongThread", "home:",
     "watchSave", "savedWhileProcessing", "watchFlush", "flushed", "midiFlood", "concurrentProcess", "midiSysex",
-    "editorSize", "editorSizeHints", "editorSizeWorker",
+    "editorSize", "editorSizeHints", "editorSizeWorker", "heldNotes",
 };
 
 constexpr std::uint32_t smallEditorWidth = 320;
@@ -156,7 +164,11 @@ constexpr bool indexOf(clap_id id, std::uint32_t& index) {
     return true;
 }
 
-enum class Layout { stereo, wide, buses, sidechain };
+enum class Layout { stereo, wide, buses, sidechain, instrument, instrumentNotes };
+
+constexpr bool isInstrument(Layout layout) { return layout == Layout::instrument || layout == Layout::instrumentNotes; }
+
+constexpr std::uint32_t noteKeys = 16 * 128;  // channels times keys
 
 constexpr std::uint32_t busesOutputPorts = 16;
 
@@ -211,9 +223,54 @@ struct TestPlugin {
     std::array<std::array<float, ringFrames>, 2> ring{};
     std::uint32_t writeIndex = 0;
 
+    // The instrument layouts, audio thread only.
+    std::array<bool, noteKeys> held{};
+    std::uint32_t heldCount = 0;
+    float impulse = 0.0f;  // the note-ons waiting for the next rendered sample
+
     bool on(Parameter parameter) const { return values[parameter].load() >= 0.5; }
 
-    std::uint32_t wantedDelay() const { return on(paramLatency) ? longLatency : shortLatency; }
+    std::uint32_t wantedDelay() const {
+        return on(paramLatency) ? longLatency : isInstrument(layout) ? 0 : shortLatency;
+    }
+
+    void noteOn(std::uint32_t channel, std::uint32_t key) {
+        impulse += 1.0f;
+        bool& down = held[(channel & 15) * 128 + (key & 127)];
+        heldCount += down ? 0 : 1;
+        down = true;
+    }
+
+    void noteOff(std::uint32_t channel, std::uint32_t key) {
+        bool& down = held[(channel & 15) * 128 + (key & 127)];
+        heldCount -= down ? 1 : 0;
+        down = false;
+    }
+
+    void releaseAll() {
+        held.fill(false);
+        heldCount = 0;
+        impulse = 0.0f;
+    }
+
+    // A note in the one dialect the layout's port takes.
+    void applyNote(const clap_event_header_t& header) {
+        if (layout == Layout::instrument && header.type == CLAP_EVENT_MIDI) {
+            const auto& event = reinterpret_cast<const clap_event_midi_t&>(header);
+            const std::uint32_t message = event.data[0] & 0xF0u;
+            if (message == 0x90 && event.data[2] > 0) {
+                noteOn(event.data[0], event.data[1]);
+            } else if (message == 0x80 || message == 0x90) {
+                noteOff(event.data[0], event.data[1]);
+            }
+        } else if (layout == Layout::instrumentNotes &&
+                   (header.type == CLAP_EVENT_NOTE_ON || header.type == CLAP_EVENT_NOTE_OFF)) {
+            const auto& event = reinterpret_cast<const clap_event_note_t&>(header);
+            const auto channel = static_cast<std::uint32_t>(event.channel);
+            const auto key = static_cast<std::uint32_t>(event.key);
+            header.type == CLAP_EVENT_NOTE_ON ? noteOn(channel, key) : noteOff(channel, key);
+        }
+    }
 
     bool largeEditor() const { return on(paramEditorSize) || on(paramEditorSizeHints) || on(paramEditorSizeWorker); }
     std::uint32_t editorWidth() const { return largeEditor() ? largeEditorWidth : smallEditorWidth; }
@@ -247,6 +304,9 @@ struct TestPlugin {
 
     // In process() at the event's offset, or in flush.
     void apply(const clap_event_header_t& header) {
+        if (header.space_id == CLAP_CORE_EVENT_SPACE_ID && isInstrument(layout)) {
+            applyNote(header);
+        }
         if (header.space_id != CLAP_CORE_EVENT_SPACE_ID || header.type != CLAP_EVENT_PARAM_VALUE) {
             return;
         }
@@ -331,10 +391,11 @@ struct TestPlugin {
             auto& line = ring[c];
             for (std::uint32_t i = begin; i < end; ++i) {
                 const std::uint32_t write = (writeIndex + i) & mask;
-                line[write] = input.data32[c][i];
+                line[write] = input.data32[c][i] + (i == begin ? impulse : 0.0f);
                 output.data32[c][i] = line[(write - active) & mask] * gain;
             }
         }
+        impulse = 0.0f;
         for (std::uint32_t c = channels; c < output.channel_count; ++c) {
             std::fill(output.data32[c] + begin, output.data32[c] + end, 0.0f);
         }
@@ -378,16 +439,20 @@ const clap_plugin_audio_ports_t audioPorts = {audioPortCount, audioPortGet};
 
 // --- clap.note-ports
 
-std::uint32_t notePortCount(const clap_plugin_t*, bool) { return 1; }
+std::uint32_t notePortCount(const clap_plugin_t* plugin, bool isInput) {
+    return isInput || !isInstrument(self(plugin).layout) ? 1 : 0;
+}
 
-bool notePortGet(const clap_plugin_t*, std::uint32_t index, bool, clap_note_port_info_t* info) {
-    if (index != 0) {
+bool notePortGet(const clap_plugin_t* plugin, std::uint32_t index, bool isInput, clap_note_port_info_t* info) {
+    if (index >= notePortCount(plugin, isInput)) {
         return false;
     }
+    const std::uint32_t dialect =
+        self(plugin).layout == Layout::instrumentNotes ? CLAP_NOTE_DIALECT_CLAP : CLAP_NOTE_DIALECT_MIDI;
     *info = {};
     info->id = 0;
-    info->supported_dialects = CLAP_NOTE_DIALECT_MIDI;
-    info->preferred_dialect = CLAP_NOTE_DIALECT_MIDI;
+    info->supported_dialects = dialect;
+    info->preferred_dialect = dialect;
     std::snprintf(info->name, sizeof(info->name), "Notes");
     return true;
 }
@@ -408,7 +473,9 @@ bool paramsGetInfo(const clap_plugin_t* plugin, std::uint32_t index, clap_param_
     std::snprintf(info->name, sizeof(info->name), "%s%s", parameterNames[index],
                   index == paramHome ? homeDirectoryName.c_str() : "");
     info->min_value = 0.0;
-    info->max_value = index == paramConcurrentProcess ? maxConcurrent : 1.0;
+    info->max_value = index == paramConcurrentProcess ? maxConcurrent
+                      : index == paramHeldNotes       ? static_cast<double>(noteKeys)
+                                                      : 1.0;
     info->default_value = index == paramGain ? 1.0 : 0.0;
     return true;
 }
@@ -588,6 +655,7 @@ bool pluginActivate(const clap_plugin_t* plugin, double sampleRate, std::uint32_
         channel.fill(0.0f);
     }
     test.writeIndex = 0;
+    test.releaseAll();
     const std::uint32_t wanted = test.wantedDelay();
     if (wanted != test.delay.exchange(wanted) && test.hostLatency != nullptr) {
         test.hostLatency->changed(test.host);
@@ -621,6 +689,7 @@ void pluginReset(const clap_plugin_t* plugin) {
     for (auto& channel : test.ring) {
         channel.fill(0.0f);
     }
+    test.releaseAll();
 }
 
 clap_process_status pluginProcess(const clap_plugin_t* plugin, const clap_process_t* process) {
@@ -691,6 +760,9 @@ clap_process_status pluginProcess(const clap_plugin_t* plugin, const clap_proces
     test.pushPendingOutEvents(process->out_events);
     if (grew) {
         test.pushValue(process->out_events, paramConcurrentProcess, static_cast<double>(inside));
+    }
+    if (static_cast<double>(test.heldCount) != test.values[paramHeldNotes].load()) {
+        test.pushValue(process->out_events, paramHeldNotes, static_cast<double>(test.heldCount));
     }
     test.inProcess.store(false);
     test.entered.fetch_sub(1);
@@ -844,7 +916,7 @@ const void* pluginGetExtension(const clap_plugin_t* plugin, const char* id) {
         return &audioPorts;
     }
     if (std::strcmp(id, CLAP_EXT_NOTE_PORTS) == 0) {
-        return self(plugin).layout == Layout::sidechain ? &notePorts : nullptr;
+        return self(plugin).layout == Layout::sidechain || isInstrument(self(plugin).layout) ? &notePorts : nullptr;
     }
     if (std::strcmp(id, CLAP_EXT_PARAMS) == 0) {
         return &params;
@@ -931,10 +1003,13 @@ const clap_plugin_t* factoryCreate(const clap_plugin_factory_t*, const clap_host
     auto* test = new TestPlugin;
     test->host = host;
     const std::string layout = environmentValue("SIANN_TEST_PLUGIN_LAYOUT");
-    test->layout = layout == "wide"        ? Layout::wide
-                   : layout == "buses"     ? Layout::buses
-                   : layout == "sidechain" ? Layout::sidechain
-                                           : Layout::stereo;
+    test->layout = layout == "wide"              ? Layout::wide
+                   : layout == "buses"           ? Layout::buses
+                   : layout == "sidechain"       ? Layout::sidechain
+                   : layout == "instrument"      ? Layout::instrument
+                   : layout == "instrumentNotes" ? Layout::instrumentNotes
+                                                 : Layout::stereo;
+    test->delay.store(test->wantedDelay());
     test->badInfo = !environmentValue("SIANN_TEST_PLUGIN_BADINFO").empty();
     test->values[paramGain].store(1.0);
     test->clap.desc = twin ? &twinDescriptor : &descriptor;

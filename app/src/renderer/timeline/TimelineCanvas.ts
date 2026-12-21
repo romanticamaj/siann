@@ -440,6 +440,9 @@ export interface TimelineCanvasOptions {
   // features.clipFades and clip.set_fade); off when absent. What a gesture
   // sends still goes through `allows` (the edit guard).
   readonly fadesEnabled?: () => boolean;
+  // Whether a track's muted clips are drawn, and hit, under its unmuted ones
+  // (m6b-ui-loop-record: the engine lists features.loopRecording); off when absent.
+  readonly mutedUnder?: () => boolean;
   // A double-click on a clip's body with the Object Selection tool and no
   // modifier (m5b-ui-editor-channel; UI redesign 2.1, 3.2): the clip, now the
   // selection's primary, is shown in the lower zone's Editor tab (editor.open).
@@ -1591,6 +1594,11 @@ export class TimelineCanvas {
     return this.#fadesOn() && this.#state.tool === 'select';
   }
 
+  // The clips in the one order they are drawn and hit in.
+  #clipRects(snapshot: Snapshot): ClipRect[] {
+    return clipRects(snapshot, this.#view, { mutedUnder: this.#options.mutedUnder?.() === true });
+  }
+
   // A double-click on a fade handle or inside a fade's shaded area switches
   // that side's curve, the same length (one clip.set_fade); nothing on a side
   // without a fade (UI redesign 3.2; 10.11, 23). Behind that hit test
@@ -1610,7 +1618,7 @@ export class TimelineCanvas {
     }
     if (y < lanesTopOf(this.#view)) return;
     const fades = this.#fadeHits();
-    const hit = hitTest(clipRects(snapshot, this.#view), x, y, { fades });
+    const hit = hitTest(this.#clipRects(snapshot), x, y, { fades });
     if (!hit) return;
     const side = fades ? fadeSideOf(hit.part) : null;
     if (side) {
@@ -1917,7 +1925,7 @@ export class TimelineCanvas {
     }
     const flags = this.#flags(e);
     const mods = toolModifiers(flags, this.#platform());
-    const found = hitTest(clipRects(snapshot, this.#view), x, y, { fades: this.#fadeHits() });
+    const found = hitTest(this.#clipRects(snapshot), x, y, { fades: this.#fadeHits() });
     const hit = found ? { rect: found.rect, part: found.part } : null;
     // A fade's shaded area is the body for a press (its double-click is #doubleClick's).
     if (hit && (hit.part === 'fadeInArea' || hit.part === 'fadeOutArea')) hit.part = 'body';
@@ -3041,7 +3049,7 @@ export class TimelineCanvas {
     if ((this.#view.scrollY ?? 0) > limit) this.#view = { ...this.#view, scrollY: limit };
     const view = this.#view;
     for (const listener of [...this.#viewListeners]) listener();
-    this.#rects = snapshot ? clipRects(snapshot, view) : [];
+    this.#rects = snapshot ? this.#clipRects(snapshot) : [];
     const columns = new Map<string, PeakColumns>();
     const waves = new Map<string, number[]>();
     const titles = new Map<string, string>();

@@ -2,6 +2,7 @@ add_library(siann_media
   src/audio.cpp
   src/wav_file_reader.cpp
   src/wav_stream_writer.cpp
+  src/midi_take_file.cpp
   src/memory_reader.cpp
   src/peaks.cpp
 )

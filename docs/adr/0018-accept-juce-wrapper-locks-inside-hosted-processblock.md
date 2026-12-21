@@ -234,3 +234,42 @@ Accepted into the audit, as further plugin-caused MIDI-output allocation:
 The spec's audit bullets name both paths, and its VST3 MIDI bullet now gives the
 preallocation as it is since m4-plugin-node (`kMaxBlockOutputEvents` events of
 `midiEventBytes`, 2048 × 9 bytes), not the 4096 bytes Amendment 1 recorded.
+
+## Amendment 4, 2026-12-20 (m6b-midi-graph; specified by the feature's spec check, Fable, under the maintainer's delegation of M6b; not yet reviewed by the maintainer, who may overrule it)
+
+Until now SIANN handed every plugin an empty MIDI input, so the audit did not cover
+the input side of the wrappers. m6b-midi-graph plays MIDI clips through instruments,
+so it does. This re-audit is of the input side only; the pin has not moved since
+Amendment 3, whose audit of the rest stands. Read in the pinned sources (JUCE 9.0.3,
+`be29c81`):
+
+- VST3: `MidiEventList::toEventList` adds each note, polyphonic pressure and program
+  change to `MidiEventList::events`, an `Array<Vst::Event, CriticalSection>`: one
+  uncontended lock per event (only the audio thread touches the list), and a
+  reallocation on the audio thread when the block holds more events than any block
+  before it. JUCE stops at 2048 events and `clearQuick` keeps the storage, so the
+  growth is bounded and ends.
+- VST3: a controller, a pitch bend or a channel pressure is sent to the parameter the
+  plugin maps it to (`processMidiMessage`), or dropped without one. The mapping is an
+  array read. The parameter point takes a node from a storage of 8192 made in
+  `prepareToPlay`, allocating only past that many points in one block, and the
+  parameter's listeners run under its `listenerLock`, as for output parameters.
+- AU: one `MusicDeviceMIDIEvent` per event, with no JUCE lock and no allocation.
+
+Accepted into the audit, as part of the same exception:
+
+1. It differs from what conditions 1 to 3 accepted in its cause: SIANN's own input
+   causes the growth, not the plugin. It is also bounded, unlike the plugin-caused
+   output: at most 2048 events, once per size.
+2. SIANN cannot step in front of it. The list is a private member of the wrapper, with
+   no call that reserves it, and the VST3 host context offers no other way to give a
+   plugin MIDI. Sending 2048 events through a plugin beforehand to grow the list would
+   play them.
+3. The alternatives are the ones this ADR rejected: a patched JUCE on a moving pin
+   (one `ensureStorageAllocated`), or no VST3 instruments until plugins run in worker
+   processes, which remain the remedy and the sunset. The second would leave M6b with
+   CLAP and AU instruments only.
+4. Nothing in SIANN's code is covered: its own path from the clip to `processBlock` is
+   preallocated for 2048 events and takes no lock. `siann_rt_alloc_guard` replaces
+   `operator new` and so does not see JUCE's `realloc`; this text is the record of it.
+   The per-instance timer shows its cost.

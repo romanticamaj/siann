@@ -23,7 +23,9 @@ const EVENTS_DOC = 'docs/schemas/protocol-events-v1.md';
 const MCP_DOC = 'docs/schemas/protocol-mcp-v0.md';
 const FULL = 'app/test/unit/fixtures/capabilities-full.json';
 const REDUCED = 'app/test/unit/fixtures/capabilities-reduced.json';
-const SUBSETS = ['app/test/unit/fixtures/capabilities-no-plugins.json', 'app/test/unit/fixtures/capabilities-no-master.json'];
+// m6b-ui-loop-record: an engine that records but has no loop recording.
+const NO_LOOP = 'app/test/unit/fixtures/capabilities-no-loop-recording.json';
+const SUBSETS = ['app/test/unit/fixtures/capabilities-no-plugins.json', 'app/test/unit/fixtures/capabilities-no-master.json', NO_LOOP];
 const DOCS_PLACE = 'docs/schemas/protocol-*.md';
 
 const DOTTED = /^[a-z_]+\.[a-z_]+$/;
@@ -817,4 +819,41 @@ test('the device details and the device list event are documented and in the fix
   for (const field of ['isDefaultInput', 'sampleRates', 'bufferSizes', 'inputChannelNames', 'outputChannelNames', 'hasControlPanel']) {
     assert.ok(section.includes(`\`${field}\``), `engine.devices documents ${field}`);
   }
+});
+
+// m6b-loop-takes: the feature in every fixture that records, and the fields of the
+// record state and of the take manifest in the docs.
+test('loop recording is documented and in the fixtures', () => {
+  for (const file of [FULL, ...SUBSETS].filter((f) => f !== NO_LOOP)) {
+    const { features } = JSON.parse(read(file));
+    assert.equal(features.loopRecording, features.recording, `features.loopRecording in ${file}`);
+  }
+  // The fixture without it is the full one less that feature.
+  const { loopRecording, ...features } = JSON.parse(read(FULL)).features;
+  assert.equal(loopRecording, true);
+  assert.deepEqual(JSON.parse(read(NO_LOOP)), { ...JSON.parse(read(FULL)), features });
+  const engine = read('docs/schemas/protocol-engine-v0.md');
+  for (const field of ['loop', 'pass']) {
+    assert.ok(engine.includes(`\`${field}\``), `the record state documents ${field}`);
+  }
+  assert.match(engine, /clp_<takeId>_<n>/);
+  assert.match(read('docs/schemas/protocol-core-v0.md'), /`loopRecording`/);
+  assert.match(read(EVENTS_DOC), /"loop": \{"left": "\d+", "right": "\d+"\}/);
+});
+
+// m6b-midi-record: the feature in every fixture that records, `kind` on the takes of
+// the record state and of pendingTakes, and the MIDI take file's schema.
+test('MIDI recording is documented and in the fixtures', () => {
+  for (const file of [FULL, ...SUBSETS]) {
+    const { features } = JSON.parse(read(file));
+    assert.equal(features.midiRecording, features.recording, `features.midiRecording in ${file}`);
+  }
+  const engine = read('docs/schemas/protocol-engine-v0.md');
+  assert.ok(engine.includes('`kind`'), 'the record state documents kind');
+  assert.match(engine, /"kind": "audio"/);
+  assert.match(engine, /mclp_<takeId>/);
+  assert.match(read('docs/schemas/protocol-core-v0.md'), /`midiRecording`/);
+  assert.match(read(EVENTS_DOC), /"kind": "(audio|midi)"/);
+  assert.match(read('docs/schemas/midi-take-v1.md'), /siann\.midi_take\.v1/);
+  assert.match(read('docs/schemas/README.md'), /midi-take-v1\.md/);
 });

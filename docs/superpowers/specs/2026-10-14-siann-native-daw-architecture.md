@@ -217,7 +217,7 @@ years. Milestones are designed so that something useful exists at every stage.
 |   command thread    the only session mutator; validates, applies, journals         |
 |   compiler worker   builds PreparedGraph from immutable inputs                     |
 |   control dispatcher gestures, parameter dispatch, meters to clients               |
-|   butler thread(s)  disk read-ahead, seek prep, record write-through, peaks        |
+|   butler thread(s)  disk read-ahead, seek prep, record write-through               |
 |   protocol thread   WebSocket/HTTP/MCP I/O                                         |
 +------------------------------------------------------------------------------------+
 ```
@@ -255,9 +255,10 @@ years. Milestones are designed so that something useful exists at every stage.
   ticks. It is started as
   `siann-engine --session <bundle> [--host 127.0.0.1] [--port 0] [--mcp-trusted]
   [--owner-window <handle>] [--device <id>]
-  [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>] [--fake-callback-nanos N]
-  [--fake-open-failures N] [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
-  [--record-ring-frames N] [--test-writer-stall-millis M]`
+  [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>] [--midi-device <fake|system>]
+  [--fake-callback-nanos N] [--fake-open-failures N] [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
+  [--record-ring-frames N] [--test-writer-stall-millis M] [--test-hold-commit <file>]
+  [--test-midi-script <file>]`
   and announces itself with the launcher handshake (siann-protocol, Protocol v0
   item 17). `--plugin-dir` (repeatable) adds a directory to the platform's
   standard plugin directories the registry is filled from; one on a UNC path or
@@ -271,7 +272,13 @@ years. Milestones are designed so that something useful exists at every stage.
   unless the engine's environment has `SIANN_SHELL_TEST=1` (inherited from the
   shell under test; the launch test sets it), so a shipped shell cannot pass it.
   `--record-ring-frames` and `--test-writer-stall-millis` (m6b-overflow-continue,
-  "Recording") are test-only under the same rule.
+  "Recording") are test-only under the same rule, and so is `--test-hold-commit <file>`
+  (m6b-commit-off-thread): the worker that prepares a recording's takes waits until
+  that file exists, so a test can act between a recording's end and its revision.
+  `--test-midi-script <file>` (m6b-midi-record, test-only under the same rule) gives
+  the fake MIDI input of `--midi-device fake` a script: a JSON list of `{nanos, bytes}`,
+  each played at `nanos` after the input opens; it implies nothing without
+  `--midi-device fake`.
 - The engine runs the graph driver on a device (m4-engine-device). M4 interim note:
   the process's main thread is both the command thread and the control thread. The
   protocol server runs without a pump thread, and the main thread calls one tick at
@@ -527,7 +534,8 @@ open on that parameter (Write modes, item 5).
 | command | validates, applies and journals commands; publishes documents; asks for compiles; installs graphs through the driver | journal and checkpoint I/O |
 | compiler | builds `PreparedGraph` from an immutable document and pinned instances | the main thread, for instantiation, with a timeout |
 | control dispatcher | gestures, overlays, `paramInbox`, meters to the protocol | nothing outside its own inbox |
-| butler | disk read-ahead, seek preparation, record write-through, peaks | disk I/O |
+| butler | disk read-ahead, seek preparation, record write-through | disk I/O |
+| take worker | repairs, hashes and writes the peaks of an ended recording's takes ("Recording") | disk I/O |
 | protocol | WebSocket/HTTP/MCP I/O | network I/O; the command thread's answer to an MCP HTTP request (bounded by `ServerOptions::mcpRequestTimeout`, see Protocol v0 item 15) |
 | offline render | drives a graph for bounce and export | disk I/O |
 | MIDI driver | the platform's MIDI input callbacks | nothing (platform owned) |
@@ -607,13 +615,13 @@ open on that parameter (Write modes, item 5).
 | `clickRetire` | audio → command | SPSC, capacity 8 | the replaced `const ClickTempo*` | cannot overflow: bounded by the same 8 lent tables; the control side destroys each on `setClickTempo` and every `poll()` |
 | `controlInbox` | protocol (M5: none yet, gestures arrive from command), main, command, butler → dispatcher | MPSC, mutex | gestures, editor edits, committed values, locate, seek-ready | bounded; never waited on: coalesce per key or reply `queue_full` |
 | `commandInbox` | protocol, main, compiler, butler, dispatcher → command | MPSC, mutex | requests, completions, gesture commits | bounded; never waited on: reply `queue_full`; gesture commits are coalesced per target |
-| `midiInbox[device]` | MIDI driver thread → audio | SPSC per device | timestamped MIDI 1.0 events | drop and count; the audio thread then sends all-notes-off on the affected channels |
+| `midiInbox[device]` | MIDI driver thread → audio | SPSC per device | timestamped MIDI 1.0 events | capacity 1024; drop and count; the audio thread then sends all-notes-off on the affected channels ("MIDI", MIDI input) |
 | `diskRing[track][2]` | butler → audio | two SPSC rings per playing track: the current and the pending slot | audio frames of one seek generation per slot | underrun outputs silence and counts a disk underrun (not an xrun) |
 | `butlerRequest` | audio → butler | SPSC | refill hints (track, consumed position); slot releases after a locate | latest-wins per track for hints; releases are never coalesced; the butler also polls |
 | `butlerControl` | command → butler | MPSC, mutex | add stream (with start position and the locate generation it was read under), remove stream | bounded; never waited on; completions (stream ready, stream released) are atomics read by the command thread on its tick; if a new stream is not ready within 1 s the graph is published anyway, and the player outputs silence and counts underruns until the butler has taken it |
 | `seekRequest` | dispatcher → butler | MPSC, mutex | target position + generation | a newer generation replaces an older one |
 | `recordOutbox` | audio → butler | SPSC ring | input blocks of armed tracks | overflow is a reported error, never a block: the take ends at the last frame before the block that did not fit, so a take never has a hole |
-| `midiRecordOutbox` | audio → writer | SPSC, preallocated (M6b, m6b-midi-record) | input events of armed instrument tracks with their timeline sample | drop and count; the take goes on and reports its overflows |
+| `midiRecordOutbox` | audio → writer | SPSC per MIDI capture slot, 8192 events, preallocated (M6b, m6b-midi-record) | `{stamp, status, data1, data2}`: an input event of an armed instrument track with its stamp | drop and count; the take goes on and reports its overflows |
 | `meterOutbox` | audio → dispatcher | SPSC | meter blocks, playhead | latest-value-wins; drop when full |
 | `automationOutbox` | audio → command | one SPSC ring owned by the graph driver, preallocated (4096 records) | `(passId, pass, sample, value, dropped)`, then per pass an end marker carrying the pass's last frame | never blocks: when free space falls to the reserve (two slots per open pass, for its final value and its end marker) the newest uncaptured value per pass waits in a fixed pending slot and is counted as thinned ("Automation", Write modes, item 6) |
 | `passInbox` | dispatcher → audio | SPSC, 256 | `PassCommand {passId, epoch, slot, param, open, rebind or close}` (Write modes, item 6) | never coalesced; when full the dispatcher retries on its next tick; a command for a newer epoch waits at the head until that graph is live, as on `paramInbox` |
@@ -751,9 +759,7 @@ records who that is:
   locators, R at or past the right locator, or punch out applying) renders straight
   through the right locator as m5b-engine-record decided. The graph driver reads the
   recording's mode and range, set by the engine host for the life of the recording;
-  once it ends, the document's locators and the cycle flag rule again. Until
-  m6b-loop-takes lands, every recording renders straight through (the `captureActive`
-  flag).
+  once it ends, the document's locators and the cycle flag rule again.
 
 ### Master path
 
@@ -894,8 +900,22 @@ records who that is:
     frees a `HeapBlock` of the event's size (`juce_MidiMessage.cpp:694`) and, for a
     message over 8 bytes, mallocs again in `MidiMessage::allocateSpace` (`:349`),
     freed once `addEvent` has copied the bytes. Notes and controllers fit the
-    8-byte inline store and allocate nothing. SIANN hands the plugin an empty MIDI
-    input, so the input side never adds.
+    8-byte inline store and allocate nothing.
+  - VST3, per MIDI event SIANN hands an instrument (m6b-midi-graph; ADR-0018,
+    Amendment 4): `MidiEventList::toEventList` takes at most 2048 events of the
+    `juce::MidiBuffer`. A note, a polyphonic pressure or a program change is
+    `events.add`: one uncontended lock each, and the array grows on the audio
+    thread until it holds the largest block the instance has seen, at most 2048
+    events; `clearQuick` keeps the storage, so a size costs once. SIANN's input
+    causes that growth and SIANN cannot size the array beforehand (it is private to
+    the wrapper, with no call that reserves it). A controller, a pitch bend and a
+    channel pressure go to the parameter the plugin maps them to
+    (`processMidiMessage`): the mapping is an array read, one without a parameter is
+    dropped, and one with a parameter takes a node from a storage of 8192 made in
+    `prepareToPlay` (it allocates only past 8192 points in one block, all queues
+    together), sets two atomics and runs `setValueWithoutUpdatingProcessor` with
+    that parameter's `listenerLock`, as the output side below. `getMessage` keeps
+    the three bytes inline.
   - VST3, per output parameter change: `outputParameterChanges->forEach` calls
     `VST3Parameter::setValueWithoutUpdatingProcessor`, which for a changed value
     runs `AudioProcessorParameter::sendValueChangedMessageToListeners` with that
@@ -940,6 +960,12 @@ records who that is:
     `juce_MidiMessage.cpp:349`). The byte-stream extractor in front of it holds
     fixed-size state. `AudioUnitRender` itself runs under no JUCE lock; the AU
     wrapper's `lock` guards parameter calls on the main thread, not the render.
+  - AU, per MIDI event SIANN hands an instrument (m6b-midi-graph): one
+    `MusicDeviceMIDIEvent` before the render
+    (`juce_AudioUnitPluginFormatImpl.h:1442` to `:1461`), no JUCE lock and no
+    allocation. An AU that also outputs MIDI swaps SIANN's `MidiBuffer` with JUCE's
+    under `midiInLock`, so the adapter puts a second preallocated buffer into that
+    exchange and neither of the two grows below 2048 events.
   - Before `processBlock`, the calls SIANN's adapter makes for automation lanes
     (m6a-precision, "Precision contract" amendment 3), each taking no lock:
     VST3, the hosted parameter's `setValue` (`CachedParamValues::set` and
@@ -1021,8 +1047,7 @@ records who that is:
     allocates nothing; `ClapPluginHost`'s output event list is
     host-owned and bounded, its `try_push` refuses past capacity and the refusal
     is counted the same way, as are its `CLAP_EVENT_MIDI_SYSEX` pushes, so the
-    field means the same for every format. Until MIDI tracks exist (M6b) the node
-    drops the events after counting. Worker processes remain the remedy; (4) the
+    field means the same for every format. The node drops the events after counting. Worker processes remain the remedy; (4) the
     protocol carries `xruns`, `maxCallbackMicros` and `unmeasuredCallbacks` in the
     engine's status once the engine process runs a device.
   - Visibility: the graph driver counts, on the audio thread with atomics only,
@@ -1084,8 +1109,13 @@ PDC determines graph structure, so it is part of compilation, not a post-pass.
   inputs, master). For each summing node, the compiler computes the accumulated
   latency of each incoming edge and inserts `compensationDelay = max - edge` on that
   edge. Pre-fader and post-fader sends are separate edges with their own latency.
-- MIDI to instruments is scheduled earlier by the downstream compensation of the
-  instrument's path, so instrument tracks line up with audio tracks.
+- An instrument track is compensated like an audio track: its `MidiSourceNode` is a
+  source (arrival latency 0) that emits the events of `[blockStart, blockStart +
+  frames)`, the instrument's latency is its `PluginNode`'s reported latency, and the
+  strip's edges get their compensation delay at the summing inputs. There is no
+  lookahead reading of MIDI. (Corrected with m6b-midi-graph: the former text had MIDI
+  scheduled earlier by the downstream compensation, which would have compensated the
+  path twice.)
 - Input monitoring uses a low-latency path that bypasses compensation delays (the
   monitoring path below says which edges).
 - Recording offset: realtime playback is not latency-shifted, so what the performer
@@ -1099,6 +1129,12 @@ PDC determines graph structure, so it is part of compilation, not a post-pass.
   driver's `latency()` sums it with the device terms into `recordOffsetFrames`.
   A latency change during a take does not move it (until cue mixes, the master
   path is the only monitored path).
+  A captured MIDI event (m6b-midi-record) whose timeline sample is `t` is placed at
+  `t - monitoredPathLatency - outputLatency (output SRC included) - midiInputDelay`,
+  where `midiInputDelay` is the constant delay of MIDI input ("MIDI", Time): one device
+  callback's frames at the session rate, plus `block + 2` session frames with
+  device-side SRC. The audio `inputLatency` is no term. The sum is the MIDI take's
+  `recordOffset`, read when the take begins (`LatencyReport::midiRecordOffsetFrames`).
 - Device latencies are converted from the device rate to the session rate. Because
   backends disagree on whether reported latency includes the buffer, a loopback
   calibration (measured round trip) replaces `outputLatency + inputLatency` when
@@ -1157,8 +1193,12 @@ PDC determines graph structure, so it is part of compilation, not a post-pass.
   not cover, monitors silence: in input mode its clips are silent on playback. The
   coverage check (`port < channels` and `inputChannels <= channels - port`) cannot
   overflow for any port the document allows (0 to INT32_MAX). The record offset
-  does not change with the mode.
-- A stopped engine (m5b-engine-monitoring): a live graph with a monitoring node is
+  does not change with the mode. An instrument track's `monitor` follows the same
+  three modes for its MIDI input (m6b-midi-input, "MIDI"): its `MidiInputNode` is
+  part of the strip, its edges keep their compensation, and it is no term of
+  `monitorRoundTripFrames`.
+- A stopped engine (m5b-engine-monitoring): a live graph with a monitoring node (a
+  `MonitorInputNode`, or a `MidiInputNode`, m6b-midi-input) is
   processed while the transport is stopped, with `ProcessContext::rolling` false:
   players output silence and keep their position, the playhead does not move, the
   meters publish and the click stays off, except a count-in ("Click"). A graph
@@ -1173,6 +1213,14 @@ PDC determines graph structure, so it is part of compilation, not a post-pass.
   stopped, its plugin inserts run on stopped blocks too, so a plugin parameter set
   while stopped (and a hostile plugin's crash parameter) lands at the next
   processed block, and `xruns` and `maxCallbackMicros` cover that work.
+  In the first callback that finds the transport stopped after a rolling block, a
+  live graph that holds a MIDI source is processed for one more block with
+  `rolling` false and its output discarded; in it each MIDI source sends the
+  note-offs of its sounding notes at offset 0 (m6b-midi-graph). That block pushes no
+  meters and moves no playhead. It does advance the compensation delay lines and the
+  inserts by a block, so after a stop in a session with plugin latency the first
+  latency's worth of frames played again misses a block, as in a monitoring graph. A graph that also monitors is processed while stopped
+  anyway, and its first stopped block does the same.
 - Latency change at runtime (VST3 `restartComponent(kLatencyChanged)`, CLAP
   `latency.changed`, AU property notifications) arrives on any thread, is forwarded
   to the command thread through `pluginEventRt` or `pluginEventAny`, and triggers a recompile with
@@ -1810,7 +1858,9 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   A mode change is structural (duck-and-swap, one transition in flight). Offline
   rendering (`compileDocument`) ignores `monitor` and renders the clips. The head
   guard of a recording does not cover `monitor`: only a removal and `input` are
-  refused.
+  refused; for an instrument track a removal and a change of its `midiInput` are
+  (m6b-midi-record). An instrument track is armed on its MIDI input ("MIDI", MIDI
+  recording), and auto passes its keyboard while it is armed and stopped or records.
 - During recording the audio thread pushes input blocks into `recordOutbox`; a writer
   thread writes them through to disk as BWF (RF64 above 4 GiB) and rewrites the header
   every 500 ms by default, so a crash leaves a readable file and loses less than the
@@ -1853,8 +1903,8 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   (d) At the punch-out the recording ends as `transport.record {enabled: false}`
   does (`endedBy` stop, one revision, committed on the engine host's tick) and
   playback runs on; the cycle wrap stays suspended until `captureActive` clears,
-  as m5b-engine-record decided, so a recording with cycle on runs through once
-  and makes no second take.
+  as m5b-engine-record decided, so a punched-out recording with cycle on runs
+  through once and makes no second take.
   (e) Pre-roll and count-in apply only when the recording starts from a stopped
   transport; started while playing, capture begins at once as today.
   (f) Pre-roll starts playback at S = the frame of tick(R) - bars x 4 x 1920 on the
@@ -1884,7 +1934,28 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   The take manifest carries `loop {left, right, pass}`, written with the take's start,
   so a recovered take is cut the same way. Punch in, pre-roll and count-in apply
   before the first pass only. The record state carries `loop` and each take's `pass`,
-  and `record.changed` is sent at each wrap.
+  and `record.changed` is sent when the engine host's tick sees a new pass (wraps
+  between two ticks are one event).
+  In detail: the audio thread stamps the input of a loop recording with positions
+  that run on over its wraps, so the capture window and the take file know of no
+  wrap. The wraps count from the first recorder that runs, so a wrap while the takes'
+  files are still being made (a recording started while cycling) is no pass. The pass
+  a frame belongs to is the one its timeline position (the stamp less
+  `recordOffset`) lies in, not the one the playhead was in when it arrived: the first
+  `recordOffset` frames captured after a wrap are the end of the pass before it. That
+  is what makes a complete pass exactly [left, right), also for a range shorter than
+  the offset. The manifest's `startPosition` is that place plus `recordOffset`, and
+  the take's TimeReference that place. A take that goes on after an overflow has its
+  own `loop.pass`; its clip ids count from its own first pass and its lanes go on from
+  the pass. A pass an overflow cut in two is two clips on one lane, muted or heard
+  together. The `pass` of the record state is the playhead's while the take runs, and
+  the pass of its last frame once it ended.
+  The heard pass is chosen per track, over the takes that commit together. Takes
+  recovered one at a time (`record.recover_take`) are each decided alone: when a
+  crash leaves several takes of one track, which needs an overflow in the loop
+  recording before it, each accepted take has its own heard pass, and the user mutes
+  the one not wanted. The ID of a loop recording's take has at most 48 characters, so
+  that `clp_<takeId>_<n>` is an entity ID; other takes keep 60.
 - Disk full or write failure stops recording, keeps everything written so far, and
   reports an error.
 - A `recordOutbox` overflow (the writer fell behind the audio thread) ends the take:
@@ -1954,9 +2025,8 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   the M2 layout (a 56-byte header: `fmt `, `fact`, `data`), which is never written
   for a new take. An M2 file whose sizes would pass the limit is refused
   (`decode_failed`): its header has no room for `ds64`, and the M2 writer never made one.
-  Two limits stay for a take above 4 GiB: the commit still reads the whole file into
-  memory to hash it (m6b-commit-off-thread), and the DAWproject exporter cannot
-  package it (its zip writer has no ZIP64).
+  One limit stays for a take above 4 GiB: the DAWproject exporter cannot package it
+  (its zip writer has no ZIP64).
 - A take can be capped at a number of frames (`Recorder::Options::maxFrames`):
   the audio thread stops capturing after exactly that many frames, mid-block if
   needed, without allocating. After each checkpoint has been flushed, the
@@ -1992,8 +2062,11 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   `transport.stop`, `transport.locate` (before it moves the playhead), a lost device
   and a write failure end every take of the recording at once (an overflow ends one
   take and the recording goes on, above) and commit them as one revision
-  (`commitTakes`: a `media.add` and a `clip.place` per take with audio, each clip at
-  `startPosition - recordOffset`): this is the `record.stop` above. A take that
+  (a `media.add` and a `clip.place` per take with audio, each clip at
+  `startPosition - recordOffset`; a loop recording has a clip per pass, "Loop
+  recording" above): this is the `record.stop` above. The engine
+  prepares them on a worker (`prepareTakes`) and commits in a later tick
+  (`commitPrepared`, below); `siann-cli` does both in one call (`commitTakes`). A take that
   captured nothing moves to `trash/`.
 - Every end is named: `endedBy` is `stop` (asked for, `maxFrames` reached, or the
   capture window's end passed at a punch-out),
@@ -2008,18 +2081,22 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   `record.changed` repeat them. The writer thread never lets an exception escape: a
   failed append, checkpoint, close or `onStart` ends the take with `disk`, and the
   audio thread captures nothing more for it.
-- Pending takes are the takes in `media/recording/` that are not being recorded.
+- Pending takes are the takes in `media/recording/` that are neither being recorded
+  nor committing.
   `session.sync` and the auth reply list them (`pendingTakes`); `record.recover_take
   {takeId, accept, trackId?}` commits one in the same revision shape or moves it to
-  `trash/`, both idempotent: a repeated accept answers the revision that committed
-  the take, a repeated reject finds nothing left to move and answers the same.
+  `trash/`, both idempotent: an accept is a job whose result carries the revision, a
+  repeated accept answers the same job while it runs and afterwards a done one with the
+  revision that committed the take, a repeated reject finds nothing left to move and
+  answers the same.
 - A recording's tracks while it runs (decided with m5b-engine-record, after review):
   the tracks being recorded keep existing and keep the input their takes began
   with. The engine host sets a head guard on the `Session` (`Session::
   setHeadGuard`) for as long as it records; every revision that would become
   main's head (commit, plan apply, merge, rollback, undo, redo, whichever method or
   MCP tool asked for it) passes it before it is journaled, and one that removes a
-  recorded track or changes its `input` is refused with the stable code
+  recorded track or changes its `input` (an instrument track's `midiInput`,
+  m6b-midi-record) is refused with the stable code
   `track_recording`; nothing is committed, and the recording goes on. A branch
   commit is not main and is not checked; merging it while recording is. Other
   changes to a recorded track (name, gain, clips) go through. Refusing was chosen
@@ -2044,6 +2121,39 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   true}` prepares a take the same way, as a job: the protocol server answers every
   request from its handler, so the reply carries a `jobId` at once, as
   `media.import`'s does, and the job's result carries the revision.
+- What follows from that (m6b-commit-off-thread):
+  - Preparing is one sequential pass in buffers of 1 MiB that feeds the SHA-256 and the
+    peak pyramid. The pyramid is a cache: a take longer than a pyramid holds, or a
+    failure to write it, does not stop the commit, and the first peaks request then
+    computes it (or fails) as for any media.
+  - A failed preparation or commit leaves every take of the recording pending and ends
+    `committing`. `shutdown()` cancels the preparation and leaves the takes pending; a
+    pyramid already written for an uncommitted take is removed again.
+  - `session.open` and `session.create` wait for the preparation and commit into the
+    old session before the new one is bound, as they commit a running recording:
+    what was captured is not left behind because another session was opened.
+  - `record.arm` stays allowed while committing: the takes' files are closed and the
+    capture bank is free, and the armed set is not part of the commit.
+  - A take that commits is not pending yet and not recoverable: `record.recover_take`
+    on it is `invalid_state`, as on one being recorded, and so is `{accept: false}`
+    while the take's accept job runs.
+  - Recover jobs run on the jobs worker and are cancelled with the imports by
+    `session.open`, `session.create` and the server's stop; their takes stay pending.
+- The long-run criterion ("Production-level criteria") is checked by
+  `scripts/long-record-run.js` (M6b, m6b-hour-run): it records 16 tracks through the
+  protocol, commits an edit every 10 s, kills `siann-engine` at a seeded random time
+  (between `--kill-after`, 10 s by default, and the run's length; the recording ends
+  there, so the gate's run passes a `--kill-after` near the hour), restarts it on the bundle, accepts the pending takes and writes a report
+  (`siann.long_record_report.v1`, `docs/schemas/long-record-report-v1.md`). Its
+  verdict is a pure function of that report with the criterion's numbers as
+  constants: 16 takes recovered, each losing at most one second of frames at its
+  rate, every acknowledged revision in main's history, every recovered clip readable
+  to its last frame. An overflow ends a take and begins another, so it makes more
+  than 16 takes and fails the run. Run without a kill, it stops the recording and
+  asks that the stop ended every take and that its clips reach the transport
+  position read just before the stop. The verdict does not judge the run's length or
+  device: the gate's evidence states them from the report. The hour itself is the maintainer's (gate
+  `long-run`); CI runs the same script for shorter times on the fake device.
 
 ### siann-cli realtime commands (M2)
 
@@ -2120,8 +2230,10 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
   the graph converts (m6b-midi-graph). Corrected with m6b-midi-model: UMP (MIDI 2.0)
   values do not fit the stored event (7-bit data), so they would need a second event
   form beside it, which is an addition to the command schemas and the document format.
-- Graph nodes carry both audio and MIDI buffers. Node types: `MidiSourceNode` (clip
-  playback), `MidiInputNode` (device input), `MidiFxNode`, `InstrumentNode`.
+- MIDI reaches a plugin in its block's event list (m6b-midi-graph); edges carry audio
+  only. Node types: `MidiSourceNode` (clip playback), `MidiInputNode` (device input),
+  `MidiFxNode`. An instrument is a `PluginNode` with an event source, not a node type
+  of its own (corrected with m6b-midi-graph).
 - `MidiDevice` interface in the host layer (CoreMIDI, WinMM/Windows MIDI Services,
   ALSA sequencer). Device input reaches the audio thread through a lock-free queue
   with timestamps converted to sample offsets.
@@ -2132,14 +2244,225 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
   receives the track's MIDI and gives it its audio; `MidiClip`; `Track.midiInput
   {port, channel}`, an index into the engine's open MIDI inputs); playback
   (`m6b-midi-graph`: MIDI events in a block's event list, `MidiSourceNode`, the
-  instrument scheduled earlier by its path's compensation, note-offs at every stop,
-  locate, wrap and graph swap); input (`m6b-midi-input`: a scripted fake device and
+  instrument track compensated at the summing inputs like an audio track, note-offs at
+  every stop, locate, wrap and graph swap); input (`m6b-midi-input`: a scripted fake device and
   the desktop host's, one `midiInbox` per open device, thru by the monitoring modes,
   all-notes-off after a drop); and recording (`m6b-midi-record`: MIDI takes written
   through to disk, committed as `MidiClip`s in the recording's one revision, one per
   pass in a loop recording). The track kind `midi`, `MidiFxNode`, MIDI output to
   devices and MPE are not in M6b. No MIDI UI is in M6b: the mockup draws none, and
   that is a question for the maintainer.
+- MIDI playback (m6b-midi-graph, decided with the feature under the same delegation):
+  - A block's event list carries a second kind, `BlockEventKind::midi`, beside
+    `parameterValue`: `data0` is `status | data1 << 8 | data2 << 16`. Events are in
+    non-decreasing `sampleOffset`; at one offset parameter values come before MIDI.
+  - Flattening (`flattenMidi`, `siann-engine`, one function for the offline and the
+    live graph): an event of an unmuted clip is at `toAudio(position + tick)`, the
+    tempo map's own rounding, never at a sum of rounded parts. A key the clip still
+    holds at its end gets a note-off at the sample of `position + length`. Clips go in
+    the order of (start sample, id) and the list is sorted stably by sample, so stored
+    order is kept within a clip and, where one clip ends on the sample the next
+    starts, the first one's note-offs come first. A muted or removed clip is absent.
+    Clips of one track share its keys: overlapping clips are merged event by event, as
+    if one player played both.
+  - What is played: `MidiSourceNode` emits the events of
+    `[blockStart, blockStart + frames)`. A start inside a note does not sound it, and
+    no controller before the start position is chased.
+  - The keys that sound (`HeldNotes`, one bit per channel and key) live in the plugin
+    instance's entry of the instance table, beside its pending parameters and timer,
+    not in the node, so they outlive a graph: a note-off ends a key however many
+    note-ons it had, and a note-on of velocity 0 is a note-off. The node sends the
+    note-offs of every sounding key at offset 0, before any other event, in the first
+    block it processes in a graph, in the first block after a locate or a cycle wrap
+    and whenever a block does not start where the last one ended, and in the block
+    processed after a stop ("Latency model", A stopped engine). So after a graph swap
+    the new graph's node ends what the old one started, and a note is not started
+    again in its middle; a recompile for a latency, whose nodes are shared with the old
+    graph, does the same (the graph tells its MIDI sources when it processes its first
+    block). A plugin that stops being its track's instrument while it holds keys gets
+    their note-offs from its own `PluginNode` at its next processed block. A bypassed
+    plugin processes none, so a bypass while keys sound silences them at once and
+    their note-offs arrive in the first block after the bypass is taken off.
+  - The strip of an instrument track is `MidiSourceNode` (silent audio), the plugin of
+    the first slot in document order with the source's events, the other slots, then
+    the fader like any track. The events are handed over only when that slot is not
+    bypassed and its instance reports `midiInput`. A track with no slot, or whose
+    first slot is bypassed, missing or takes no MIDI, is silent: no error and no count.
+    An instrument track has no disk stream; what it monitors is its MIDI input (below).
+  - A block holds at most `kMaxBlockOutputEvents` (2048) MIDI events. When it would
+    hold more, the rest are dropped and counted (`engine.status` `midiEventsDropped`,
+    since the device started). Note-offs are kept before other events: a note-on is
+    taken only while there is room left for the note-off of every key that ends inside
+    the block, so a drop never leaves a note sounding. Which events a too full block
+    loses depends on the block size, so only such a session can render differently
+    offline and live. The count is the live device's: a render does not report its own.
+  - The default render length counts MIDI clips as it counts audio clips, muted ones
+    included.
+  - What a plugin outputs as MIDI is counted and dropped, as before
+    (`midiOutputOverflows`, `midiOutputSysex`); it reaches no other node.
+- MIDI input (m6b-midi-input):
+  - Devices. `MidiDevices` lists the inputs as `{id, name}` and makes a `MidiDevice`
+    for one of them; the id is the platform's (JUCE's identifier), stable while the
+    device stays plugged in, and the name is for display. Open inputs are engine state,
+    not document data: they outlive `session.open` and an audio device change, and a
+    new engine process has none open. An open input sits on a port, its index in the
+    last selection, and `Track.midiInput.port` names that port. At most 8 ports
+    (`kMaxMidiInputs`) are open at once; a track on another port hears nothing, which
+    is no error and no count. A device that disappears is closed and its port stays
+    empty, the other ports keep theirs; plugged in again, it is opened by a new
+    selection.
+  - Delivery. The driver's callback thread pushes `{host time, 1 to 3 bytes}` into its
+    device's `midiInbox` (1024 events, allocated when the device opens) and does
+    nothing else; only channel voice messages enter (no sysex, no clock). The audio
+    thread adopts and gives back an inbox through atomics, never waiting, and the
+    control side frees one only after that.
+  - Time. A callback that starts at `now` takes the events with a host time in
+    `[prev, now)`, `prev` being the start of the callback before it, and puts each at
+    the session frame `round((time - prev) * rate)` of its own block, at most the last
+    frame. So an event sounds one block after it arrived, at a constant delay, instead
+    of being quantised to blocks. An event at or after `now` waits in the inbox; one
+    before `prev` lands at offset 0 and is counted (`midiLateEvents`). The first
+    callback after a start takes `prev = now - frames / rate`. What waited in an inbox
+    while no callback ran is discarded at the start, its channels ended as below. With
+    device-side SRC the callback's frames are counted at the session rate and the event
+    waits one SRC step (`block + 2` session frames) more, so its delay stays constant
+    although a callback renders a varying number of steps. The event's timeline sample
+    is the rendered block's start plus its offset. That is one callback (and the SRC
+    step) after the frame the device rendered when the event arrived, so a recording
+    takes that constant delay off with the output path's latency ("Latency model",
+    Recording offset; m6b-midi-record).
+  - Thru. A live instrument track with a `midiInput` and a `monitor` other than off has a
+    `MidiInputNode` between its `MidiSourceNode` and its first slot. The node passes its
+    port's events of its channel (0: all) by the rules of audio monitoring
+    ("Recording"): always in input mode; in auto while the transport is stopped on an
+    armed track, and while the track captures, for the frames of its monitoring window
+    (MIDI recording, The window: not always the take's capture window).
+    `PluginNode` merges one block's events by offset; at one offset the parameter values
+    come first, then the clips' events, then the input's. The limit of 2048 events holds
+    for the merged list, note-offs kept first, the rest counted in `midiEventsDropped`.
+    A render builds no such node.
+  - The keys held from an input are kept apart from the clips' keys, in the plugin
+    instance's entry like them. A stop, a locate, a cycle wrap and a graph swap end the
+    clips' keys only: a key under the performer's finger sounds on. The input's keys
+    get their note-offs at offset 0 when the node stops passing input, when the track's
+    port or channel changed, and when the track has no such node any more. The plugin
+    sees one stream, so a clip that ends the same key on the same channel ends it for
+    both.
+  - Overflow and loss. A push into a full inbox drops the event, counts it
+    (`midiInboxDrops`, per device) and marks its channel. The next callback takes
+    everything that waited and then sends all-notes-off (CC 123, value 0) on the marked
+    channels. A closed or lost device does it at offset 0 on all 16 channels. Each track
+    that hears the port gets, for its channels, the note-offs of the keys held from the
+    input and then the CC 123, so a plugin that ignores the controller holds no note
+    either; a plugin that follows it also ends the clips' notes on that channel. CC 120
+    and 123 to 127 from a device do the same.
+- MIDI recording (m6b-midi-record, decided with the feature under the same delegation):
+  - Arming. `record.arm` on an instrument track needs a `midiInput` whose port holds an
+    open MIDI input; no audio input is needed. It answers `not_found` without the
+    track, `no_input` without a `midiInput` or with a port that holds no open input,
+    and `invalid_state` while recording or when more instrument tracks would be armed
+    than there are MIDI capture slots (16). `transport.record {enabled: true}` needs an
+    open audio input only when an audio track is armed. An armed instrument track whose
+    port closes or is lost stays armed and records nothing more (its take goes on, as
+    after an outbox drop), while stopped too: the record state lists it, and
+    `transport.record` starts its take, which commits nothing without an event. It
+    records again once an input opens on its port, with no new `record.arm`. Unlike an
+    audio track past the open input, it is not disarmed by the port's loss, nor by a
+    recording's end; one whose `midiInput` a new head removes is disarmed, one
+    whose `midiInput` changed is armed on the new one (not while recording).
+  - Capture. The graph driver owns a `MidiCaptureBank` of 16 preallocated slots, each
+    an armed `{port, channel}` in one atomic, a `MidiRecorder` and the track's monitor
+    gate. Every rendered span hands the bank the span's MIDI input block
+    (`MidiInputBank::span`) with `captureStamp(position)`; a slot whose recorder
+    records keeps, while the transport plays and inside its capture window, the events
+    of its port and channel (0: all), each stamped `stamp + offset`, and pushes them to
+    its `midiRecordOutbox` (8192 events, SPSC, preallocated); a full outbox drops the
+    event and counts it (`overflows`), and the take goes on. After the span's events
+    the slot stores the stamp it has captured up to. A slot writes its gate's
+    `capturing` and a window as an audio slot does, so auto monitoring of an
+    instrument track follows its capture; the window's start is the one the host gave
+    the slot (`MidiCaptureBank::monitorFrom`), the capture window's when it gave none.
+    The MIDI recorders count for the loop's
+    first wrap (`loopBegun_`) as the audio ones do.
+  - The window. A MIDI take keeps the events whose position (stamp less its
+    `recordOffset`) lies in `[R, until)`: its window always starts at `R +
+    recordOffset`, also without punch in, pre-roll or count-in, since an event placed
+    before R was played to what preceded the record position. Its start position
+    (the manifest's `startPosition`) is the first captured span's stamp, that window
+    start at the earliest. Under a punch-out its window ends at `right +
+    recordOffset`, its own offset, so an audio take's and a MIDI take's windows end
+    apart; the recording ends at the punch-out once every take's window has passed,
+    and no take is cut short of `right` by another's.
+  - Thru across the record start. Auto thru of an armed instrument track is not gated
+    by that start. Without punch in, pre-roll or count-in the track's monitoring
+    window is open from the record start, as an audio track's: thru carries on from
+    stopped into recording (and starts at once when record is pressed while playing),
+    a chord held while record is pressed is not cut, and a key struck in the first
+    `recordOffset` frames sounds. Such a key is placed before R, so it is heard and
+    not recorded; a key held over R is in the take from its note-off on, which the
+    commit drops as a note-off without its note-on. With punch in, pre-roll or count-in
+    the monitoring window starts where the capture window does, `R + recordOffset`,
+    so the track plays its clips up to there, as an audio track does. The capture
+    window is the same in every case. Decided by Fable, delegated by the maintainer,
+    2026-12-21: Cubase never cuts a held note nor mutes the keyboard at a record
+    start.
+  - The take file. A MIDI take is `media/recording/<takeId>.json` (the take manifest,
+    `kind: "midi"`, `channels` 0) and `<takeId>.midi`, `siann.midi_take.v1`
+    (`docs/schemas/midi-take-v1.md`): a 16-byte header (`SIANNMID`, version 1 as a
+    32-bit little-endian integer, 4 zero bytes), then fixed records of 16 bytes,
+    `{kind (1 event, 2 position), status, data1, data2, 4 zero bytes, stamp int64}`,
+    little endian. The manifest is durable when the take begins, before any event. The
+    take's writer thread drains the outbox into memory, and every `checkpointInterval`
+    (500 ms) appends the events and then a position record (the stamp captured up to,
+    read before the drain) and flushes the file to stable storage; `durableFrames` is
+    the timeline frames the last flushed position record covers. `stop()` writes the
+    rest and a last position record. A failed write ends the take as `disk`, as for
+    audio. A torn last record is trimmed when the file is read, as `repairWav` trims a
+    frame, and the take ends at the last position record: events after it are dropped.
+  - Commit. The events become `MidiClip`s (`session::midiClips`, a pure function of the
+    manifest, the events, the end position and the tempo map): a clip from `tick(R)`
+    (`R = startPosition - recordOffset`) to `tick(end - recordOffset)` on the take's
+    track, its events at `tick(position) - tick(R)`. A note-on of velocity 0 is a
+    note-off; a note-off whose key is not sounding in the clip (its note-on fell before
+    the start) is dropped; a key still sounding at the clip's end gets a note-off (velocity
+    0x40) at the end; CC 120 and 123 to 127 end the channel's sounding keys. A clip holds
+    at most 65,536 events: more commit as consecutive clips, cut at the tick of the
+    event that would not fit with the note-offs its sounding keys need, by the same two
+    note rules (a note held over the cut ends there and its later note-off is dropped).
+    The first clip of a take is `mclp_<takeId>`, a later pass `mclp_<takeId>_<n>`, and
+    a part after a cut adds `_p<k>` (from 2); a MIDI take's id has at most 40
+    characters, so these are entity ids. A take with no event, or whose range is shorter
+    than one tick, commits no clip and goes to `trash/`. The MIDI takes of a recording
+    commit in the recording's one revision with its audio takes (`commitPrepared`), one
+    `midi_clip.place` (with `lane` and `muted` for a loop) per clip, so one undo removes
+    them. A MIDI take has no media entity: after the revision is journaled its event
+    file and manifest move to `trash/` (never deleted), and undo touches no file.
+    `revisionOfTake` finds a committed MIDI take by its first clip.
+  - A damaged take. The manifest and the event file are read back after a crash, so
+    their values are checked before any arithmetic: `startPosition`, `recordOffset`,
+    the end position and a loop's `right` within the timeline's range (2^42 frames
+    either way), the sample rate within the conversions' range, and at most 65,536
+    passes, counted from the first pass of the recording (`kMaxMidiTakePasses`). A take
+    that fails a check is `invalid_take` at `prepareTake` and in `midiClips`: nothing
+    is committed, no file moves, and the take stays pending for
+    `record.recover_take` to reject. An event whose stamp lies outside the take is
+    left out, whatever its value. A loop recording of more than 65,536 passes does
+    not commit for the same reason.
+  - Loop recording. Passes are cut by position against `[left, right)` after the
+    offset, as audio passes are: pass 1 from `tick(R)` to `tick(right)`, pass n at
+    `tick(left)` to `tick(right)`, the last to the end; each pass up to the last gets a
+    clip, also one without events, on lane n - 1, the heard pass unmuted by the rule of
+    m6b-loop-takes. A note held over a wrap ends at its pass's end, and its note-off in
+    the next pass is dropped. A pass shorter than one tick gets no clip.
+  - Crash safety. After a kill a MIDI take is pending like an audio one;
+    `record.recover_take` commits it in the same shape up to its last durable position
+    record, so at most the last checkpoint interval is lost.
+  - The record state and `pendingTakes` carry `kind` (`audio` or `midi`) per take; a
+    MIDI take's `channels` is 0. `engine.capabilities` reports
+    `features.midiRecording` (with `features.recording`). The executable's
+    `--test-midi-script <file>` (test-only, with `--midi-device fake`) plays a JSON
+    list of `{nanos, bytes}` from the input's open, so a launch test can record MIDI
+    and kill the engine.
 
 ## Channels and I/O
 
@@ -2767,9 +3090,9 @@ Rules:
     included) are `invalid_params`; on an audio track `midi_clip.place`,
     `midi_clip.move` with its `trackId` and `track.set_midi_input` (null included)
     are. `track.set_monitor` stays valid on both (thru uses it, m6b-midi-input).
-    `record.arm` on an instrument track answers what it answers for an audio track
-    without an input (`no_input`) until m6b-midi-record; `siann-cli record` refuses
-    one with `invalid_params` before it records.
+    `record.arm` on an instrument track arms it on its `midiInput` (m6b-midi-record,
+    "MIDI", MIDI recording); `siann-cli record` refuses one with `invalid_params`
+    before it records.
   - `track.remove` removes the track's MIDI clips in the same revision and declares
     them (`midi_clip` in its `command.list` cascades).
   - `Document::validate` codes: `invalid_track_kind` (an instrument track with
@@ -2781,10 +3104,8 @@ Rules:
     values, a status or data value that does not fit a byte) is `invalid_field` when
     the entity is read. A rollback that would put back a clip whose track was removed
     or added again with the other kind is `rollback_conflict` naming the track.
-  - Until m6b-midi-graph a MIDI clip makes no sound: an instrument track compiles as a
-    track without audio clips and is silent, offline and in realtime, and the default
-    render length counts audio clips only. An edit of one takes the ordinary
-    recompile, like an audio clip's.
+  - A MIDI clip plays the instrument in its track's first slot since m6b-midi-graph
+    ("MIDI"). An edit of one takes the ordinary recompile, like an audio clip's.
   - The document format is `siann.session_document.v6`: v6 may hold `midiClips`, a
     track of kind `instrument` and `Track.midiInput`. v1 to v5 are read through
     migrations that add nothing (every entity and document hash is kept) and are
@@ -2903,9 +3224,24 @@ Jobs v0, import (m5b-engine-project-media, UI redesign UR-2 and E-5):
   `path`), `unsupported_media` (neither WAV nor FLAC), `decode_failed` (a truncated
   or damaged file), `too_large`, `io_error`, `cancelled`, and the `CommandError`
   code of a rejected `media.add`. `session.open`, `session.create` and stopping the server
-  cancel every queued and running import (a running one stops at its next chunk;
+  cancel every queued and running import and recover job (a running one stops at its next chunk;
   a blocked decoder is interrupted through the seam), which ends `failed` with
   `cancelled`; neither the old nor the new session gets a revision.
+
+Jobs v0, recover (m6b-commit-off-thread; "Recording"):
+
+- `record.recover_take {takeId, accept: true, trackId?}` queues a job of kind
+  `record.recover_take` on the jobs worker, which prepares the take; the command
+  thread commits it. `job.status` has no `progress`; the result is `{revision,
+  takeId}`, `revision` as `command.execute` answers it. A take committed before
+  answers a job that is already `done`.
+- A failure commits nothing and the take stays pending. Codes: `cancelled`
+  (`session.open`, `session.create`, the server's stop), `io_error`, the codes of
+  `record.recover_take` in Protocol v0 item 28, and the `CommandError` code of a
+  refused commit.
+- For both kinds of job that commit, what fails after the revision is journaled
+  (telling subscribers, following it in the sound) does not fail the job, and no
+  file the revision names is removed.
 
 Jobs v0, plugins (m4-plugin-node; decided by Fable, delegated by the maintainer, 2026-11-08):
 
@@ -3317,7 +3653,7 @@ GraphCompiler
    - state migration by entity ID
    - flattened clip lists, automation segments, tempo lookup
 
-PreparedGraph   nodes (TrackNode, ClipPlayerNode, MidiSourceNode, InstrumentNode,
+PreparedGraph   nodes (TrackNode, ClipPlayerNode, MidiSourceNode,
                 PluginNode, BusNode, SendNode, SidechainNode, InputNode,
                 DiskWriterTap, MeterNode, FakeLatency in test builds), schedule,
                 epoch
@@ -3333,7 +3669,7 @@ Engine
                         concurrently, and it never shares instances with a live
                         realtime graph)
 Transport       play, stop, locate, loop, punch; engine state, not document
-Butler          disk read-ahead, record write-through, peak pyramid
+Butler          disk read-ahead, record write-through
 ```
 
 Clip fades (m5b-engine-clip-fades): for a clip of length `C` frames and the
@@ -3368,6 +3704,15 @@ that changes nothing but lanes compiles no graph and sets no parameter
 (`onlyFaderChanges` treats it like a notes edit): no duck, and the output is
 bit-identical to the offline render before and after it.
 
+MIDI playback (m6b-midi-graph, "MIDI"): `flattenMidi(document, track)` gives a
+track's events as `{sample, status, data1, data2}`, and the compilers
+(`compileDocument` and `compileWith`) build `MidiSourceNode` with it as the first node
+of an instrument track's strip. The track's first slot is an ordinary `PluginNode`
+given that source's event list: the two are joined by an audio edge, so the source
+has run when the plugin reads its block. `PluginNode` merges the list with its
+pending parameters and lanes into a preallocated one. `PreparedGraph::holdsMidi()`
+tells the graph driver that a stop needs one more block.
+
 ### siann-dsp (pure C++)
 
 Built-in processors (EQ, dynamics, reverb, delay, utility), meters (peak, true
@@ -3390,7 +3735,9 @@ The interfaces below are defined in `siann-host-api`.
 ```text
 <<interface>> AudioDevice   open(config) / close / setCallback; reports
                             input/output latency, sample rate, buffer size
-<<interface>> MidiDevice    open / close; timestamped input; output
+<<interface>> MidiDevices   list the inputs {id, name}; create one by id
+<<interface>> MidiDevice    open / close; timestamped input; lost (input only:
+                            MIDI output to a device is later, not M6b)
 <<interface>> PluginHost    scan, instantiate (async), capabilities, process,
                             params + metadata, state get/set (blob), latency,
                             tail, bus layout negotiation, bypass, editor
@@ -3399,7 +3746,13 @@ The interfaces below are defined in `siann-host-api`.
 
 `siann-host-desktop` (JUCE):
 
-- `JuceAudioDevice` (ASIO*, WASAPI, CoreAudio, ALSA, JACK), `JuceMidiDevice`.
+- `JuceAudioDevice` (ASIO*, WASAPI, CoreAudio, ALSA, JACK).
+- `JuceMidiDevices` and `JuceMidiDevice` (m6b-midi-input) over `juce::MidiInput`. The
+  callback turns JUCE's time stamp (seconds on its millisecond counter) into
+  steady-clock nanoseconds, the clock the graph driver reads. JUCE's device list
+  notification, on the main thread, finds a lost device. The other implementation,
+  `FakeMidiDevices` (`siann-host-fake`, in every build), delivers scripted events with
+  their host times.
 - `JucePluginHost` for VST3 and AU. LV2 through JUCE stays off (ADR-0018, Amendment 2).
 - Plugin editor windows (needs `juce_gui_basics`).
 - Owns process startup: the main thread runs the JUCE message loop.
@@ -3451,7 +3804,17 @@ Shared by both targets:
 `PluginHost` contract:
 
 - The core passes SIANN-owned buffer views (`float* const* channels, int frames`)
-  and SIANN event lists; adapters wrap them without copying.
+  and SIANN event lists; adapters wrap the audio without copying.
+- Every host delivers a block's MIDI events at their offsets to an instance that
+  reports `midiInput` (m6b-midi-graph), and to no other. JUCE formats get them in the
+  `juce::MidiBuffer` of `processBlock`. CLAP gets `CLAP_EVENT_MIDI` on note port 0 when
+  that port takes the MIDI dialect (or MIDI MPE), else note on and off events of the
+  CLAP dialect, the other messages being dropped; a plugin whose port 0 takes neither
+  reports no `midiInput`. An event outside the block is delivered at its nearest
+  sample. While an instance is held out of processing (a `setState`, a CLAP restart)
+  its events are lost with the block, except the note-offs: the host remembers their
+  keys and sends them at offset 0 of the next block the plugin processes, so a note
+  that ended meanwhile does not hang.
 - Each method states its thread: `process` on the audio thread or the offline render
   thread, never both at once; `instantiate`,
   `setState`, `openEditor` on the main thread; `getState` on the main thread with
@@ -3993,12 +4356,15 @@ Protocol v0, launcher (decided with m0-electron-shell):
 17. Launcher handshake. `siann-engine --session <bundle> [--host 127.0.0.1]
     [--port 0] [--mcp-trusted] [--owner-window <handle>]
     [--device <id>] [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>]
-    [--fake-callback-nanos N] [--fake-open-failures N]
+    [--midi-device <fake|system>] [--fake-callback-nanos N] [--fake-open-failures N]
     [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
-    [--record-ring-frames N] [--test-writer-stall-millis M]`
+    [--record-ring-frames N] [--test-writer-stall-millis M] [--test-hold-commit <file>]
+    [--test-midi-script <file>]`
     (`--test-wedge`: test-only, serves with no stop flag so stdin EOF and SIGTERM
-    are ignored; the last two: test-only, force a recording overflow; each is a
-    usage error unless the environment has `SIANN_SHELL_TEST=1`)
+    are ignored; the last four: test-only, the first two force a recording overflow,
+    the third holds a recording's commit until the file exists and the fourth scripts
+    the fake MIDI input; each is a usage error unless the environment has
+    `SIANN_SHELL_TEST=1`)
     writes exactly one line to stdout once it is
     listening,
     `{"schema":"siann.engine.ready.v0","port":<n>,"token":"<64 hex>","mcpToken":"<64 hex>","sessionId":"ses_<hex>","pid":<n>,"about":{...aboutJson()}}`,
@@ -4040,7 +4406,8 @@ Protocol v0, transport and engine status (decided with m4-engine-device):
     `Transport::playing` and `position`: a locate reports its target at once, and the playhead
     reaches it when the butler is ready ("Locate"). `engine.status {}` returns
     `{device, deviceError?, playing, cycle, click, xruns, maxCallbackMicros,
-    unmeasuredCallbacks, underruns, srcUnderruns}` (`cycle` and `click` as in item 26). `device` is null or `{id, sampleRate, bufferFrames,
+    unmeasuredCallbacks, underruns, srcUnderruns}` (`cycle` and `click` as in item 26;
+    item 41 adds `midiEventsDropped`). `device` is null or `{id, sampleRate, bufferFrames,
     inputLatencyFrames, outputLatencyFrames}` as the device reported them, `id` being
     `fake`, `<type>/<name>`, or `default` for the default device. `deviceError
     {code, message}` is there when `device` is null and says why ("Process model").
@@ -4436,8 +4803,8 @@ Protocol v0, recording (decided with m5b-engine-record, M5b; the wire details ar
     without one the methods are `not_supported`. Each goes through the command
     thread, honours `expectedRevision` and the idempotency cache, and is in
     `engine.capabilities`' `methods`.
-    - `record.arm {trackId, armed}` returns the record state `{recording, armed:
-      [trackId], takes}`. Arming is engine state, never a revision. Errors:
+    - `record.arm {trackId, armed}` returns the record state `{recording, committing,
+      armed: [trackId], takes}`. Arming is engine state, never a revision. Errors:
       `no_device`, `no_input` (no input open, the track has no `input`, or the open
       input does not cover its channels), `not_found` (no such track on main),
       `invalid_state` (while recording, or a 17th armed track), `invalid_params`.
@@ -4451,32 +4818,39 @@ Protocol v0, recording (decided with m5b-engine-record, M5b; the wire details ar
       track the head no longer arms.
     - `transport.record {enabled}` returns the transport state. `enabled: true`
       needs a running device (`no_device`), an input (`no_input`) and an armed track
-      (`nothing_armed`, a new stable code); while recording it changes nothing.
-      `enabled: false` ends the recording and commits it ("Recording"); playback
+      (`nothing_armed`, a new stable code); while recording it changes nothing, and
+      while the last recording commits it is `invalid_state` (m6b-commit-off-thread).
+      `enabled: false` ends the recording, whose revision follows ("Recording"); playback
       continues; with nothing recording it changes nothing. `transport.stop` ends a
       recording the same way, then stops. `transport.locate` ends it the same way
       (`endedBy` `stop`), then locates and playback continues: a take is one
       contiguous run of the input at one position, so a jump never goes into it.
       The commit's `session.changed` follows.
-    - `record.recover_take {takeId, accept, trackId?}`: accepted, `{revision}` as
-      `command.execute` answers it (also on a repeat, the revision that committed
-      the take), on `trackId` when given, else on the take's own track, or on a new
+    - `record.recover_take {takeId, accept, trackId?}`: accepted, a job (since
+      m6b-commit-off-thread) answered at once with `{jobId, kind:
+      "record.recover_take", state}`; its result is `{revision, takeId}`, `revision`
+      as `command.execute` answers it. A repeat answers the same job, and for a take
+      committed before a done job with the revision that committed it. The clip goes
+      on `trackId` when given, else on the take's own track, or on a new
       track `trk_<takeId>` when its own is gone ("Recording"); rejected, `{takeId,
-      trashed: true}`. `take_not_found` for a take that is neither pending,
+      trashed: true}` at once. `take_not_found` for a take that is neither pending,
       committed nor trashed (or accepted after a reject), `take_has_no_audio`,
       `not_found` for a `trackId` main does not hold, `invalid_state` for a take
-      being recorded.
-    - While recording, a request whose new head of main would remove a track being
+      being recorded or committed. What can be seen without reading the audio is
+      refused at once; the rest fails the job.
+    - While recording, and until the recording's revision, a request whose new head of main would remove a track being
       recorded or change its `input` (`command.execute`, `plan.apply`,
       `plan.rollback`, `proposal.merge`, `session.undo`, `session.redo`) fails with
       `track_recording`, a new stable code, and commits nothing ("Recording").
     - The transport results and `engine.status` add `recording` (a boolean) and
       `armed` (track ids).
-    - `record.changed {recording, armed, takes: [{takeId, trackId, startFrame,
-      durableFrames, endedBy?, overflows?}]}` goes to every subscribed connection
-      whenever that state changes: arming, a take's first frame, each
-      `durableFrames` advance (the take's checkpoint, every 500 ms) and a take's
-      end, which carries `endedBy` and `overflows`. A take can end before the
+    - `record.changed {recording, committing, armed, loop, takes: [{takeId, trackId,
+      startFrame, durableFrames, pass, endedBy?, overflows?}]}` goes to every
+      subscribed connection whenever that state changes: arming, a take's first
+      frame, each `durableFrames` advance (the take's checkpoint, every 500 ms), each
+      wrap of a loop recording (m6b-loop-takes: `loop` is its `{left, right}`,
+      otherwise null; `pass` counts from 1) and a take's end, which carries
+      `endedBy` and `overflows`. A take can end before the
       recording does: after an overflow `takes` lists the ended take and the new one
       on the same track while `recording` stays true (m6b-overflow-continue).
       `startFrame` is where the take
@@ -4487,9 +4861,11 @@ Protocol v0, recording (decided with m5b-engine-record, M5b; the wire details ar
       end) is published as `session.changed` the same way.
     - `session.sync` chunks and the auth reply carry `pendingTakes: [{takeId,
       trackId, channels, sampleRate, startFrame, endedBy?, overflows?}]` as part of
-      the stream position, refreshed when a recording ends, after
-      `record.recover_take` and after `session.open`.
-    - `engine.capabilities` adds `features.recording` (true with a record port) and
+      the stream position, refreshed when a recording ends and when `committing`
+      turns false, when a recover job commits, after a reject and after
+      `session.open`.
+    - `engine.capabilities` adds `features.recording` (true with a record port;
+      `features.loopRecording`, m6b-loop-takes, is true with it) and
       lists `track.set_input` in `commands`. MCP `record_arm` (`record.arm`) and
       `record` (`transport.record`) are trusted-scope tools: recording writes to the
       user's disk and commits a revision. `stop` (`transport.stop`) and `locate`
@@ -4828,6 +5204,49 @@ maintainer; m6b-midi-model; the wire details are in
     holds some; `session.fetch`, `changedIds` and `plan.preview` name a clip
     `midi_clip:<id>`. A track shows `kind` always and `midiInput` while it has one.
 
+Protocol v0, MIDI playback (m6b-midi-graph, under the same delegation):
+
+41. MIDI clips play without a method of their own. `engine.capabilities` adds
+    `features.midiPlayback: true` (MCP: `describe_capabilities`), so a client can tell
+    an engine whose instrument tracks sound from one that only stores them.
+    `engine.status` adds `midiEventsDropped`, a decimal string since the device
+    started: the MIDI events of clips a block had no room for ("MIDI").
+
+Protocol v0, MIDI input (m6b-midi-input, under the same delegation):
+
+42. `engine.midi_inputs {}` returns `{inputs: [{id, name, open, port}]}`, `port` null
+    while the input is closed. `engine.select_midi_inputs {ids}` makes `ids` the open
+    inputs: the first on port 0 and so on, every other input closed, an empty list
+    closing all; an input that stays open keeps its events whatever its new port. It
+    answers as `engine.midi_inputs` does. `ids` not a list of distinct strings, or more
+    than 8 of them, is `invalid_params`; an id the list does not hold is `not_found`;
+    one that does not open is `device_open_failed`. Each refusal changes nothing.
+    Neither makes a revision or an event, or needs an audio device; without a port both
+    are `not_supported`. `engine.capabilities` lists both and adds `features.midiInput`
+    (with a transport port). `engine.status` adds `midiInputs: [{id, name, port,
+    midiInboxDrops, midiLateEvents}]`, one per open input, its counts decimal strings
+    since it was opened; `midiEventsDropped` (item 41) covers the input's events too.
+    MCP: `list_midi_inputs` (propose) and `select_midi_inputs` (trusted, as
+    `select_device`: it decides what reaches the user's instruments). The launch option
+    `--midi-device fake|system` chooses the inputs: `system`, the default, is the
+    platform's and none in a core-only build; `fake` is one input, id `fake`, which
+    plays nothing unless `--test-midi-script` gives it a script (item 43). Other tests
+    that deliver events build an `EngineHost` in process with a scripted
+    `FakeMidiDevices`.
+
+Protocol v0, MIDI recording (m6b-midi-record, under the same delegation):
+
+43. MIDI takes need no method of their own. `record.arm` arms an instrument track on
+    its `midiInput` ("MIDI", MIDI recording, for its codes), and `transport.record`,
+    `record.changed` and `record.recover_take` handle its takes beside the audio ones.
+    Each take of the record state, `record.changed` and `pendingTakes` carries `kind`,
+    `"audio"` or `"midi"`; a MIDI take's `channels` is 0 and its `durableFrames` the
+    timeline frames its last flushed position record covers. `engine.capabilities`
+    adds `features.midiRecording` (true with `features.recording`). The MCP record
+    tools return the same state, `kind` included, and no tool is added. The test-only
+    launch option `--test-midi-script <file>` plays a JSON list of `{nanos, bytes}` on
+    the fake MIDI input from its open.
+
 ## Plugin editor windows
 
 1. Every plugin gets a generic parameter UI in the web frontend; agents use the same
@@ -5038,7 +5457,14 @@ MySong.siann/                    a directory
   playhead with a waveform from the `input:<trackId>` meter frames, outside
   React; the meters of armed tracks read `input:<trackId>`; the committed
   clip `clp_<takeId>` replaces it on `session.changed`, and an early end
-  (`endedBy` overflow, disk, device) is a toast. The shell holds
+  (`endedBy` overflow, disk, device) is a toast. Since m6b-ui-loop-record, with
+  `features.loopRecording`: in a loop recording the red clip is the running pass
+  (from the left locator in every pass after the one the take began in), and it
+  stays while the record state says `committing`; Record and the In selector of a
+  track whose take commits are disabled then; the display draws and hit-tests a
+  track's unmuted clips over its muted ones; and an overflow after which the track
+  went on in a new take is no early end but one toast per track when the recording
+  ends, with the length of the gap. The shell holds
   `powerSaveBlocker('prevent-app-suspension')` from the start of a recording
   to its end, the window's close or the engine's loss (`main/power-save.ts`,
   told by the renderer over the preload bridge, `window.siann.power`; a plain
@@ -5264,7 +5690,12 @@ Not used: Taskflow (allocates at runtime).
   leaves them out (a ctest guard checks that), and run by the scheduled or
   manually triggered `long-tests` workflow (`siann_cli_tests "[long]"`) on
   ubuntu-latest, windows-latest and macos-latest. M2's 10-minute recording and
-  kill test is the first.
+  kill test is the first. The same workflow also runs the Node long run (M6b,
+  m6b-hour-run) on ubuntu-latest and windows-latest: `scripts/long-record-run.js`
+  against `siann-engine`, 16 tracks for 10 minutes at real time on the fake device
+  with a random kill seeded by the run, its report uploaded as an artifact. Its
+  20-second form is an engine-gated Node test (`test/long-record-engine.test.js`)
+  and runs in the bridge job on the three OSes.
 - The pull request path lists of `stepsForPath` send `native/libs/playback`,
   `native/libs/graph` and `native/libs/realtime` to the desktop (JUCE) step as
   well as native and gcc: the desktop engine links them, so a JUCE-only
@@ -5588,9 +6019,9 @@ M0 interim (plugin hosting, m0-plugin-hosting): `JucePluginHost` in
 `siann-host-desktop` implements `PluginHost` for VST3, and AU on macOS (ADR-0018, Amendment 2); LV2 stays
 off until a milestone needs it. What the audio thread may call stays on
 `PluginInstance`: `process` and the any-thread reads of capabilities, latency and
-tail. In M0 `process` discards its `EventList`: the plugin gets an empty MIDI
-input, and MIDI it produces is dropped with the block (the M4 plugin node decides
-how MIDI output is carried). The tail and the latency are values kept by the
+tail. In M0 `process` discarded its `EventList`: the plugin got an empty MIDI
+input (until m6b-midi-graph), and MIDI it produces is dropped with the block (the M4
+plugin node decides how MIDI output is carried). The tail and the latency are values kept by the
 instance: the formats allow the call behind the tail on the UI thread only (VST3
 `getTailSamples`), and JUCE's latency is a plain int written on the message
 thread, so the main thread reads both at load, after `setState` and when the

@@ -408,6 +408,8 @@ export const en = {
   'agent.tool.engine_status': 'read the engine status',
   'agent.tool.list_devices': 'listed the audio devices',
   'agent.tool.select_device': 'selected an audio device',
+  'agent.tool.list_midi_inputs': 'listed the MIDI inputs',
+  'agent.tool.select_midi_inputs': 'selected the MIDI inputs',
   'agent.tool.record_arm': 'set a track to record',
   'agent.tool.record': 'started or stopped recording',
   'agent.tool.create_session': 'created a session',
@@ -596,6 +598,13 @@ export const en = {
   'error.agent_not_connected': 'The agent is not connected',
   'error.invalid_request_text': 'The text is empty, too long, or holds characters that cannot be sent',
   'error.invalid_notes': 'The notes are too long or hold characters that cannot be stored',
+  // The codes of "Recording" in protocol-engine-v0.md (m6b-ui-loop-record).
+  'error.nothing_armed': 'No track is record-enabled',
+  'error.track_recording': 'The track is being recorded, or its recording is being saved',
+  'error.no_input': 'No audio input to record from',
+  'error.take_not_found': 'That recorded take is not there any more',
+  'error.take_has_no_audio': 'That take holds no audio',
+  'error.scope_denied': 'This client may not do that',
 
   // Projects and audio setup (m5b-ui-project): the application menu, the
   // start view, the refusals of New and Open, the saved mark, the transport's
@@ -730,6 +739,7 @@ export const en = {
   'record.reason.noDevice': 'No audio device is running, so nothing can be recorded',
   'record.reason.noInput': 'No audio input is open, so nothing can be recorded',
   'record.reason.nothingArmed': 'No track is record-enabled',
+  'record.reason.committing': 'The last recording is still being saved',
   'record.reason.recording': 'Record enable cannot change while recording',
   'record.reason.noTrackInput': '{track} has no input: choose one in the Inspector',
   'record.reason.inputUnavailable': 'The input of {track} is not open',
@@ -746,6 +756,7 @@ export const en = {
   'record.ended.overflow': 'Recording on {track} stopped: the input overflowed ({frames} frames lost)',
   'record.ended.disk': 'Recording on {track} stopped: the take could not be written to disk',
   'record.ended.device': 'Recording on {track} stopped: the audio device stopped',
+  'record.continued': 'Recording on {track} went on after the input overflowed: {time} missing',
   'monitor.label': 'Monitor {track}',
   'monitor.tooltip': 'Monitor: {mode}',
   'monitor.mode.off': 'off',
@@ -758,6 +769,7 @@ export const en = {
   'input.none': 'No input',
   'input.unavailable': '{input} (not open)',
   'input.reason.recording': 'The input of a track being recorded cannot change',
+  'input.reason.committing': 'The input cannot change while the recording of this track is being saved',
   'pending.title': 'Recovered takes',
   'pending.intro': 'These takes were being recorded when the engine stopped. Keep a take to place it on its track, or discard it.',
   'pending.take': '{track} · from {position}',

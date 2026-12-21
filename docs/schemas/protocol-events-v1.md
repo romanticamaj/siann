@@ -58,7 +58,8 @@ event with a larger `seq`.
 
 `pendingTakes` (m5b-engine-record) lists the takes in the bundle's
 `media/recording/` that are not being recorded, at the same `seq`:
-`[{takeId, trackId, channels, sampleRate, startFrame, endedBy?, overflows?}]`,
+`[{takeId, trackId, kind, channels, sampleRate, startFrame, endedBy?, overflows?}]`,
+`kind` `audio` or `midi` (m6b-midi-record; a MIDI take's `channels` is 0),
 `startFrame` a decimal string or null (the take never captured a frame). A client
 offers `record.recover_take` for each ([Protocol engine v0](protocol-engine-v0.md),
 Recording).
@@ -333,13 +334,24 @@ instrument track with clips, lists them as `{ref: "midi_clip:<id>", change}`.
 
 Published to every subscribed connection whenever the record state changes:
 arming or disarming, the start of a recording, a take's first frame, each advance
-of a take's `durableFrames`, the end of a take (an overflow ends one take and begins
-another on the same track) and the end of the recording.
+of a take's `durableFrames`, a new pass of a loop recording (m6b-loop-takes: the
+`pass` of every take still running rises, by more than one when several wraps fall
+between two ticks of the engine), the end of a take (an overflow ends one take and begins
+another on the same track), the end of the recording and its commit.
 
 ```json
-{"type": "record.changed", "recording": false, "armed": ["trk_1"],
- "takes": [{"takeId": "take_3f2a...", "trackId": "trk_1", "startFrame": "96000", "durableFrames": "480000",
-            "endedBy": "overflow", "overflows": "12"}]}
+{"type": "record.changed", "recording": false, "committing": true, "armed": ["trk_1"], "loop": null,
+ "takes": [{"takeId": "take_3f2a...", "trackId": "trk_1", "kind": "audio", "startFrame": "96000", "durableFrames": "480000",
+            "pass": 1, "endedBy": "overflow", "overflows": "12"}]}
+```
+
+In the third pass of a loop recording:
+
+```json
+{"type": "record.changed", "recording": true, "committing": false, "armed": ["trk_1"],
+ "loop": {"left": "96000", "right": "288000"},
+ "takes": [{"takeId": "take_3f2a...", "trackId": "trk_1", "kind": "audio", "startFrame": "96000", "durableFrames": "408000",
+            "pass": 3}]}
 ```
 
 The payload is the record state of [Protocol engine v0](protocol-engine-v0.md),
@@ -349,14 +361,18 @@ overflow the ended take carries `endedBy` `overflow` while `recording` stays tru
 the take that goes on is listed after it without `endedBy`:
 
 ```json
-{"type": "record.changed", "recording": true, "armed": ["trk_1"],
- "takes": [{"takeId": "take_3f2a...", "trackId": "trk_1", "startFrame": "96000", "durableFrames": "240128",
-            "endedBy": "overflow", "overflows": "12"},
-           {"takeId": "take_9c41...", "trackId": "trk_1", "startFrame": null, "durableFrames": "0"}]}
+{"type": "record.changed", "recording": true, "committing": false, "armed": ["trk_1"], "loop": null,
+ "takes": [{"takeId": "take_3f2a...", "trackId": "trk_1", "kind": "audio", "startFrame": "96000", "durableFrames": "240128",
+            "pass": 1, "endedBy": "overflow", "overflows": "12"},
+           {"takeId": "take_9c41...", "trackId": "trk_1", "kind": "audio", "startFrame": null, "durableFrames": "0", "pass": 1}]}
 ```
 
-An early end (`overflow`, `disk`, `device`) is never silent. The commit that follows is
-announced by `session.changed`.
+An early end (`overflow`, `disk`, `device`) is never silent. `committing`
+(m6b-commit-off-thread) is true from the recording's end until its takes are one
+revision: the commit's `session.changed` comes first, then the `record.changed` whose
+`committing` is false. Without a `session.changed` before it, the takes did not commit
+and are pending (`session.sync` lists them). A short recording may go from `recording`
+true straight to both false.
 
 ### `engine.devices_changed` (m5c-engine-device-info)
 

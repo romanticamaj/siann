@@ -48,7 +48,7 @@ The UI is ported from the mockup, component by component, and compared with it (
 
 `check-all` sets up two caches under one root outside every worktree: `SIANN_CACHE_DIR`, by default `<drive>:\siann-cache` on the repository's drive on Windows (`D:\siann-cache` here) and `~/.cache/siann` elsewhere.
 
-- **Compiler cache.** `native/cmake/SiannCompilerCache.cmake` uses sccache (else ccache) as the compiler launcher when it finds one: `SIANN_SCCACHE`, then `PATH`, then winget's install folder. On Windows, `winget install Mozilla.sccache`. With MSVC it switches debug info to `/Z7` (`CMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded`), as sccache cannot cache `/Zi`. `check-all` points `SCCACHE_DIR` at `<root>\sccache` with a 20 GB limit; both only take effect when the sccache server starts, so run `sccache --stop-server` once after changing them. `sccache --show-stats` shows the hit rate. `SIANN_NO_COMPILER_CACHE=1` turns the cache off at the next configure. **Non-English Visual Studio:** Ninja tracks headers through cl's localized `/showIncludes` prefix, which sccache mangles when it is not ASCII; the configure then warns and builds without sccache rather than miss header changes. Install the English language pack (Visual Studio Installer → Modify → Language packs → English); `check-all` sets `VSLANG=1033`, and a fresh build directory picks sccache up.
+- **Compiler cache.** `native/cmake/SiannCompilerCache.cmake` uses sccache (else ccache) as the compiler launcher when it finds one: `SIANN_SCCACHE`, then `PATH`, then winget's install folder. On Windows, `winget install Mozilla.sccache`. With MSVC it switches debug info to `/Z7` (`CMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded`), as sccache cannot cache `/Zi`. `check-all` points `SCCACHE_DIR` at `<root>\sccache` with a 20 GB limit; both only take effect when the sccache server starts, so run `sccache --stop-server` once after changing them. `sccache --show-stats` shows the hit rate. `SIANN_NO_COMPILER_CACHE=1` turns the cache off at the next configure. With MSVC each build directory has its own sccache entries, so a new worktree compiles everything once: a shared hit would give Ninja the header paths of another worktree, and a header changed here would rebuild nothing (found 2026-12-20, when it crashed the engine's tests). **Non-English Visual Studio:** Ninja tracks headers through cl's localized `/showIncludes` prefix, which sccache mangles when it is not ASCII; the configure then warns and builds without sccache rather than miss header changes. Install the English language pack (Visual Studio Installer → Modify → Language packs → English); `check-all` sets `VSLANG=1033`, and a fresh build directory picks sccache up.
 - **Third-party sources.** `native/cmake/SiannDependencyCache.cmake` fetches JUCE, Catch2, dr_libs, r8brain, IXWebSocket and CLAP once into `<root>\fetchcontent\<name>-<hash of the pin>`; every build tree builds its own copy from there. A lock per dependency makes concurrent configures in several worktrees safe. Delete a directory to refetch it. Plain `cmake --preset` uses the cache too when `SIANN_DEPS_CACHE_DIR` is set in the environment.
 - **WSL g++.** The gcc step runs its files in parallel, and through ccache when WSL has it (`sudo apt install ccache` in WSL; nothing installs it for you).
 - **Long paths.** Worktrees under `.claude\worktrees` push Git checkouts past `MAX_PATH`. The shared source cache keeps dependency checkouts on a short path, and dr_libs is fetched without its test submodule. Also run `git config --global core.longpaths true` once on Windows.
@@ -92,7 +92,7 @@ Run it in the logged-in Aqua session (Screen Sharing or the Mac's own terminal, 
 
 ### Nightly quality jobs
 
-`.github/workflows/nightly.yml` runs on a schedule and by hand (`gh workflow run nightly.yml --ref <branch>`), never on pull requests, and none of its jobs is in `CI ok`. `long-tests.yml` runs the `[long]` tests on ubuntu, windows and macos the same way. Each job locally (Linux or WSL with Clang 20 from apt.llvm.org for the native ones; the app ones need `npm run build` in `app/` and `SIANN_ENGINE_EXE`, `SIANN_CLI_EXE` as for the other e2e specs):
+`.github/workflows/nightly.yml` runs on a schedule and by hand (`gh workflow run nightly.yml --ref <branch>`), never on pull requests, and none of its jobs is in `CI ok`. `long-tests.yml` runs the `[long]` tests on ubuntu, windows and macos the same way, and the 10-minute 16-track recording with a kill on ubuntu and windows (`node scripts/long-record-run.js --device fake --seconds 600 --report <file.json>`; a failed run's report names its `--seed`). Each job locally (Linux or WSL with Clang 20 from apt.llvm.org for the native ones; the app ones need `npm run build` in `app/` and `SIANN_ENGINE_EXE`, `SIANN_CLI_EXE` as for the other e2e specs):
 
 ```sh
 # fidelity report (run it before installing CJK fonts on Linux, as the job does)
@@ -215,6 +215,48 @@ This is how the main session drives a milestone, as practised through M5 and M5b
 3. Ask Claude to record the results; the manifest status becomes `done` when every exit criterion is met.
 4. Start the next milestone.
 
+### The M6b one-hour run
+
+Gate `long-run`, exit `m6b-exit-hour`: one hour of 16 tracks on the maintainer's interface with the engine killed at a random time. The maintainer starts it; `scripts/long-record-run.js` does the rest. Options, report and verdict: [Long record report v1](../schemas/long-record-report-v1.md).
+
+1. **Build the engine with real devices.** The dev build has only the fake device. In PowerShell, from the checkout, on an up-to-date `main`:
+
+   ```powershell
+   cd native
+   tools\msvc-env.cmd cmake --preset desktop-release
+   tools\msvc-env.cmd cmake --build --preset desktop-release --target siann-engine siann-cli
+   cd ..
+   $env:SIANN_ENGINE_EXE = "$PWD\native\build\desktop-release\apps\engine\siann-engine.exe"
+   ```
+
+2. **List the device ids** (this opens no device). On 2026-12-20 the interface was listed as `ASIO/SSL ASIO Driver 1` to `4`; take the one of the interface itself. An ASIO device is its own input; for a `Windows Audio` output also pass `--input` with an input id of the same type.
+
+   ```powershell
+   node -e "const {EngineClient,resolveEngineExe}=require('./src/runtime/client');(async()=>{const c=new EngineClient({exe:resolveEngineExe(),args:['--device','fake']});await c.start();for(const d of (await c.request('engine.devices')).devices)console.log(d.id);await c.stop()})()"
+   ```
+
+3. **Run the two M2 device benches first**, in the same sitting (architecture spec, "M2 exit check (2026-11-04)"), with the monitors muted: the bench plays full-scale sines. Both run on the default device, so they take no `--device`: make the interface the default output in Windows' sound settings, at 48000 Hz. Do not name the ASIO device here: ASIO is opened at the session's rate, so the 44.1 kHz bench would switch the interface and run without the sample rate conversion it is there to test. Keep the JSON of both: `bufferFrames` must be 256, `deviceRate` 48000, `sessionRate` 48000 and then 44100, `xruns` `"0"`. Any other `bufferFrames` or rate means the bench did not run as the spec asks; send the JSON all the same.
+
+   ```powershell
+   New-Item -ItemType Directory -Force D:\siann-run
+   $cli = "native\build\desktop-release\apps\cli\siann-cli.exe"
+   & $cli bench D:\siann-run\bench48.siann --tracks 32 --buffer 256 --seconds 60
+   & $cli bench D:\siann-run\bench44.siann --tracks 32 --buffer 256 --seconds 60 --rate 44100
+   ```
+
+4. **Try one minute, then the hour.** The minute shows that the device opens and 16 tracks arm; it proves nothing about the criterion.
+
+   ```powershell
+   node scripts/long-record-run.js --device "ASIO/SSL ASIO Driver 1" --seconds 60 --bundle D:\siann-run\minute.siann --report D:\siann-run\minute.json
+   node scripts/long-record-run.js --device "ASIO/SSL ASIO Driver 1" --kill-after 3000 --bundle D:\siann-run\hour.siann --report D:\siann-run\hour.json
+   ```
+
+   The second line takes the defaults: 3600 s, 16 tracks, a random seed. `--kill-after 3000` draws the kill from the last ten minutes, so the run lasts at least 50; without it the kill can come after 10 s. It prints the seed and the kill time first, and stops at the kill. It needs about 0.7 GiB of free disk per track and hour at 48 kHz, 11 GiB in all, twice that at 96 kHz.
+
+**Leave alone until the verdict is printed:** the machine itself (no other audio program, game or build), the interface (its cable, sample rate, buffer size and control panel), the terminal window and the bundle directory. Turn off sleep first (`powercfg /change standby-timeout-ac 0`) and put off Windows updates. Nothing has to play into the inputs: silence is recorded as well.
+
+**Afterwards:** give Claude `hour.json` and the JSON of the two benches. The seed, kill time, device, the largest loss, the counters and the verdict go into the architecture spec as the status evidence for M6b (a table "M6b exit check" beside the earlier ones), the benches into M2's, and the report is attached to that pull request. A verdict that fails is recorded too: the bundle stays for the diagnosis, the cause is fixed, and a new run is a new entry. No option shortens what the criterion asks for: a run with another `--seconds` is not the gate's run, and the verdict's one second and 16 takes are constants.
+
 ## Human gates by milestone
 
 | Milestone | Gates |
@@ -226,6 +268,6 @@ This is how the main session drives a milestone, as practised through M5 and M5b
 | M5 | `SIANN_TEST_CLAP` beside `SIANN_TEST_VST3` and `SIANN_TEST_AU`: set it to Surge XT's `.clap` for the engine's `[thirdparty]` CLAP editor case (it SKIPs naming the variable when unset); React or Svelte (before `m5-read-model`; the wave 1 hardening features `m5-plugin-registry`, `m5-shell-hardening` and `m5-engine-sessions-devices` run first as a subset without it), UX review |
 | M5b | Exit only, none blocks the build: the unsigned installer on a clean Windows machine (`installer-hands-on`); `npm run app` and the walkthrough on the Mac through `siann-macos` (`macos-run`); recording on a real interface (`audio-hardware`); screenshot reviews in three locales after phase 2, after phase 3 and at the end (`phase2-tour-review`, `phase3-tour-review`, `final-tour-review`); the added Chinese terms (`zh-glossary-m5b`). No signing certificate or secret is involved |
 | M5c | The screenshots of each wave (`wave-screenshots`); the real interface (`interface-hands-on`); the Chinese words (`zh-terms-m5c`); the microphone question on a Mac (`macos-microphone`) |
-| M6b | One-hour 16-track recording run (`long-run`); a real MIDI keyboard through an instrument (`midi-hardware`) |
+| M6b | One-hour 16-track recording run (`long-run`; "The M6b one-hour run" above); a real MIDI keyboard through an instrument (`midi-hardware`) |
 | M6c | Reference machines for the 64-track criterion |
 | M7 | Raspberry Pi class board |

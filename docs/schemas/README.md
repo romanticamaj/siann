@@ -7,6 +7,8 @@ This directory defines internal SIANN command and observation contracts before i
 - [DAWproject export v0](dawproject-export-v0.md) defines the first Cubase-compatible session exchange package.
 - [Import pack plan v1](import-pack-plan-v1.md) defines the reviewable import-pack plan, its RFC 8785 (JCS) integrity hash, and the shared JCS fixtures.
 - [Intake plan v0](intake-plan-v0.md) defines the AI-to-deterministic-bridge boundary for loose audio inputs.
+- [Long record report v1](long-record-report-v1.md) defines the report and the verdict of the long recording run with a kill (`scripts/long-record-run.js`).
+- [MIDI take v1](midi-take-v1.md) defines the event file of a MIDI take (`siann.midi_take.v1`) that an instrument track records while it is pending in `media/recording/`.
 - [Plan v1](plan-v1.md) defines the engine-side plan with per-entity read and write sets, its lifecycle, and the shared plan hash fixtures.
 - [Protocol core v0](protocol-core-v0.md) defines the session, command, plan, proposal, audition and job methods of the native protocol server (session.inspect, session.save, command.execute, command.list, the plan.* lifecycle, proposal.merge, proposal.discard, audition.hear, job.status) with their params, results and errors.
 - [Protocol events v1](protocol-events-v1.md) defines the native engine's protocol event stream, gap detection with `session.sync`, the read-model, undo, about and plan review methods (session.sync, session.fetch, session.undo, session.redo, engine.about, plan.list, plan.preview), the binary meter channel and the build's source location.

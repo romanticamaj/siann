@@ -50,6 +50,7 @@
 #include "siann/protocol/realtime_channel.hpp"
 #include "siann/session/media_import.hpp"
 #include "siann/session/session.hpp"
+#include "siann/session/takes.hpp"
 #if defined(SIANN_ENGINE_WITH_JUCE)
 #include "siann/host/juce_audio_device.hpp"
 #endif
@@ -723,6 +724,8 @@ TEST_CASE("a fake callback time needs the fake device and sane bounds", "[engine
         {"--session", utf8(bundle), "--device-backoff", "1:2:99999999999"},
         {"--session", utf8(bundle), "--device-backoff"},
         {"--session", utf8(bundle), "--device", "fake", "--test-wedge"},
+        {"--session", utf8(bundle), "--midi-device", "real"},  // m6b-midi-input
+        {"--session", utf8(bundle), "--midi-device"},
     };
     const ScopedEnv notUnderTest("SIANN_SHELL_TEST", "");
     for (const auto& args : launches) {
@@ -949,6 +952,44 @@ TEST_CASE("engine.devices lists fake on every build, and what siann-cli devices 
     }
     CHECK(stopEngine(child) == 0);
 }
+
+// m6b-midi-input, Protocol v0 item 42.
+TEST_CASE("a launch with --midi-device fake lists the scripted input and select_midi_inputs opens it", "[engine][launch][midi]") {
+    ix::initNetSystem();
+    TempDir dir;
+    PipedProcess child(SIANN_ENGINE_EXE, withArgs(launchArgs(dir.path() / "Song.siann"), {"--midi-device", "fake"}));
+    const Value ready = readyLine(child);
+    {
+        EngineClient client(ready);
+        CHECK(jcs::canonicalize(client.ok("engine.midi_inputs")) ==
+              R"({"inputs":[{"id":"fake","name":"Fake MIDI input","open":false,"port":null}]})");
+        const auto select = [](json::Array ids) { return Value(Object{{"ids", Value(std::move(ids))}}); };
+        CHECK(jcs::canonicalize(client.ok("engine.select_midi_inputs", select({Value("fake")}))) ==
+              R"({"inputs":[{"id":"fake","name":"Fake MIDI input","open":true,"port":0}]})");
+        CHECK(jcs::canonicalize(at(client.ok("engine.status"), "midiInputs")) ==
+              R"([{"id":"fake","midiInboxDrops":"0","midiLateEvents":"0","name":"Fake MIDI input","port":0}])");
+        CHECK(client.errorOf("engine.select_midi_inputs", select({Value("nope")})) == "not_found");
+        CHECK(at(at(client.ok("engine.midi_inputs"), "inputs").asArray()[0], "open").asBool());
+        CHECK(at(at(client.ok("engine.capabilities"), "features"), "midiInput").asBool());
+        CHECK_FALSE(
+            at(at(client.ok("engine.select_midi_inputs", select({})), "inputs").asArray()[0], "open").asBool());
+    }
+    CHECK(stopEngine(child) == 0);
+}
+
+#if !defined(SIANN_ENGINE_WITH_JUCE)
+TEST_CASE("a core build's system has no MIDI input", "[engine][launch][midi]") {
+    ix::initNetSystem();
+    TempDir dir;
+    PipedProcess child(SIANN_ENGINE_EXE, launchArgs(dir.path() / "Song.siann"));
+    const Value ready = readyLine(child);
+    {
+        EngineClient client(ready);
+        CHECK(at(client.ok("engine.midi_inputs"), "inputs").asArray().empty());
+    }
+    CHECK(stopEngine(child) == 0);
+}
+#endif
 
 TEST_CASE("an engine launched without a device plays once fake is selected", "[engine][launch][devices]") {
     ix::initNetSystem();
@@ -2558,6 +2599,62 @@ public:
         return Value();
     }
 
+    // The next record.changed whose one take has at least `frames` durable frames.
+    Value untilDurableFrames(std::int64_t frames) {
+        for (int i = 0; i < kBound; ++i) {
+            const std::optional<Value> event = ws_.next();
+            REQUIRE(event.has_value());
+            if (at(*event, "type").asString() != "record.changed") {
+                continue;
+            }
+            const auto& listed = at(*event, "takes").asArray();
+            if (listed.size() == 1 && std::stoll(at(listed[0], "durableFrames").asString()) >= frames) {
+                return *event;
+            }
+        }
+        FAIL("no record.changed with " << frames << " durable frames in " << kBound << " events");
+        return Value();
+    }
+
+    // The next record.changed of an ended recording: with `committing` before its
+    // commit, else once its takes are a revision (m6b-commit-off-thread).
+    Value untilEnded(bool committing) {
+        for (int i = 0; i < kBound; ++i) {
+            const std::optional<Value> event = ws_.next();
+            REQUIRE(event.has_value());
+            if (at(*event, "type").asString() == "record.changed" && !at(*event, "recording").asBool() &&
+                !at(*event, "takes").asArray().empty() && at(*event, "committing").asBool() == committing) {
+                return *event;
+            }
+        }
+        FAIL("no record.changed of an ended recording in " << kBound << " events");
+        return Value();
+    }
+
+    // The next record.changed of a loop recording whose one take is in `pass` with
+    // more than `frames` durable frames (m6b-loop-takes). The pass rises by one from
+    // event to event.
+    Value untilPass(int pass, std::int64_t frames) {
+        double last = 1;
+        for (int i = 0; i < kBound; ++i) {
+            const std::optional<Value> event = ws_.next();
+            REQUIRE(event.has_value());
+            if (at(*event, "type").asString() != "record.changed" || !at(*event, "recording").asBool()) {
+                continue;
+            }
+            CHECK_FALSE(at(*event, "loop").isNull());
+            const Value& take = at(*event, "takes").asArray().at(0);
+            const double now = at(take, "pass").asNumber();
+            CHECK((now == last || now == last + 1));
+            last = now;
+            if (now == pass && std::stoll(at(take, "durableFrames").asString()) > frames) {
+                return *event;
+            }
+        }
+        FAIL("no record.changed in pass " << pass << " in " << kBound << " events");
+        return Value();
+    }
+
     // The next record.changed in which a track has a take an overflow ended and a
     // later one with durable frames (m6b-overflow-continue); the two takeIds.
     std::pair<std::string, std::string> untilContinued() {
@@ -2603,6 +2700,23 @@ std::string setInputCommand(const std::string& trackId, int port, int channels) 
 
 Value recover(const std::string& takeId, bool accept) {
     return Value(Object{{"takeId", Value(takeId)}, {"accept", Value(accept)}});
+}
+
+// Accepts a take and follows its job; the job's final status.
+Value recoverJob(EngineClient& client, const std::string& takeId) {
+    const Value started = client.ok("record.recover_take", recover(takeId, true));
+    CHECK(at(started, "kind").asString() == "record.recover_take");
+    const std::string jobId = at(started, "jobId").asString();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    for (;;) {
+        const Value status = client.ok("job.status", Value(Object{{"jobId", Value(jobId)}}));
+        const std::string state = at(status, "state").asString();
+        if ((state != "queued" && state != "running") || std::chrono::steady_clock::now() > deadline) {
+            INFO(jcs::canonicalize(status));
+            REQUIRE(state == "done");
+            return status;
+        }
+    }
 }
 
 Value fetchOne(EngineClient& client, const std::string& ref) {
@@ -2664,11 +2778,11 @@ TEST_CASE("a take a kill interrupted is listed after the relaunch and recovered 
         CHECK(listed == std::set<std::string>{keep, drop});
         CHECK(fetchOne(client, "clip:clp_" + keep).find("missing") != nullptr);
 
-        const Value accepted = client.ok("record.recover_take", recover(keep, true));
+        const Value accepted = recoverJob(client, keep);
         const Value clip = at(fetchOne(client, "clip:clp_" + keep), "entity");
         CHECK(at(clip, "trackId").asString() == "trk_a");
         CHECK(std::stoll(at(clip, "length").asString()) >= durable[keep]);
-        CHECK(jcs::canonicalize(client.ok("record.recover_take", recover(keep, true))) == jcs::canonicalize(accepted));
+        CHECK(jcs::canonicalize(recoverJob(client, keep)) == jcs::canonicalize(accepted));
 
         const Value trashed = client.ok("record.recover_take", recover(drop, false));
         CHECK(at(trashed, "trashed").asBool());
@@ -2724,8 +2838,8 @@ TEST_CASE("a kill while a continuation take records leaves both takes pending", 
         CHECK(ended[first]);
         CHECK(trackOf.size() >= 3);  // the other track's take too
 
-        client.ok("record.recover_take", recover(first, true));
-        client.ok("record.recover_take", recover(second, true));
+        recoverJob(client, first);
+        recoverJob(client, second);
         const Value a = at(fetchOne(client, "clip:clp_" + first), "entity");
         const Value b = at(fetchOne(client, "clip:clp_" + second), "entity");
         CHECK(at(a, "trackId").asString() == trackOf[first]);
@@ -2733,6 +2847,146 @@ TEST_CASE("a kill while a continuation take records leaves both takes pending", 
         const std::int64_t firstEnd =
             std::stoll(at(at(a, "position"), "value").asString()) + std::stoll(at(a, "length").asString());
         CHECK(std::stoll(at(at(b, "position"), "value").asString()) > firstEnd);  // the gap
+    }
+    CHECK(stopEngine(relaunched) == 0);
+}
+
+// m6b-loop-takes: the take manifest carries the loop, so what a crash in the third
+// pass leaves is cut into the same passes.
+TEST_CASE("a kill in the third pass of a loop recording leaves a take its passes are recovered from",
+          "[engine][launch][record][loop]") {
+    ix::initNetSystem();
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    writeBundle(bundle, dir.path());
+    constexpr std::int64_t kLeft = 24'000;
+    constexpr std::int64_t kRight = 120'000;
+
+    std::string takeId;
+    std::int64_t durable = 0;
+    {
+        PipedProcess child(SIANN_ENGINE_EXE, launchArgs(bundle, true));
+        const Value ready = readyLine(child);
+        EngineClient client(ready);
+        RecordWatcher watcher(ready);
+        client.ok("engine.select_device", Value(Object{{"id", Value("fake")}, {"inputId", Value("fake")}}));
+        client.ok("command.execute",
+                  commands({setInputCommand("trk_a", 0, 2),
+                            R"({"op":"session.set_locators","left":"24000","right":"120000"})"}));
+        client.ok("transport.set_cycle", Value(Object{{"enabled", Value(true)}}));
+        client.ok("transport.set_punch", Value(Object{{"in", Value(true)}, {"out", Value(false)}}));
+        client.ok("record.arm", Value(Object{{"trackId", Value("trk_a")}, {"armed", Value(true)}}));
+        REQUIRE(at(client.ok("transport.record", Value(Object{{"enabled", Value(true)}})), "recording").asBool());
+        const Value event = watcher.untilPass(3, 2 * (kRight - kLeft));
+        CHECK(at(at(event, "loop"), "left").asString() == "24000");
+        CHECK(at(at(event, "loop"), "right").asString() == "120000");
+        const Value& take = at(event, "takes").asArray().at(0);
+        takeId = at(take, "takeId").asString();
+        durable = std::stoll(at(take, "durableFrames").asString());
+        child.kill();
+    }
+
+    PipedProcess relaunched(SIANN_ENGINE_EXE, launchArgs(bundle, true));
+    const Value ready = readyLine(relaunched);
+    CHECK(session::readTakeManifest(session::takeManifestPath(bundle, takeId)).loop ==
+          std::optional<session::TakeLoop>(session::TakeLoop{kLeft, kRight, 1}));
+    {
+        EngineClient client(ready);
+        const Value sync = client.ok("session.sync");
+        REQUIRE(at(sync, "pendingTakes").asArray().size() == 1);
+        CHECK(at(at(sync, "pendingTakes").asArray()[0], "startFrame").asString() == "24000");
+        const Value accepted = recoverJob(client, takeId);
+        std::int64_t frames = 0;
+        for (int pass = 1; pass <= 3; ++pass) {
+            INFO("pass " << pass);
+            const std::string ref = "clip:clp_" + takeId + (pass == 1 ? "" : "_" + std::to_string(pass));
+            const Value clip = at(fetchOne(client, ref), "entity");
+            CHECK(at(at(clip, "position"), "value").asString() == "24000");
+            CHECK(at(clip, "sourceStart").asString() == std::to_string((pass - 1) * (kRight - kLeft)));
+            CHECK((clip.find("muted") == nullptr) == (pass == 2));  // the last complete one is heard
+            CHECK((pass == 1 ? clip.find("lane") == nullptr : at(clip, "lane").asNumber() == pass - 1));
+            const std::int64_t length = std::stoll(at(clip, "length").asString());
+            CHECK((pass == 3 ? length < kRight - kLeft : length == kRight - kLeft));
+            frames += length;
+        }
+        CHECK(frames >= durable);
+        CHECK(fetchOne(client, "clip:clp_" + takeId + "_4").find("missing") != nullptr);
+        CHECK(jcs::canonicalize(recoverJob(client, takeId)) == jcs::canonicalize(accepted));
+    }
+    CHECK(stopEngine(relaunched) == 0);
+}
+
+// m6b-commit-off-thread: the recording has ended and its takes are closed, but the
+// take worker waits for a file that never comes, so the kill falls between the end
+// and the revision.
+TEST_CASE("a kill while a recording's commit is held leaves its takes pending", "[engine][launch][record][commit]") {
+    ix::initNetSystem();
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    writeBundle(bundle, dir.path());
+    const auto mediaFiles = [&] {
+        std::set<std::string> names;
+        for (const auto& entry : fs::directory_iterator(bundle / "media")) {
+            if (entry.is_regular_file()) {
+                names.insert(entry.path().filename().string());
+            }
+        }
+        return names;
+    };
+    const std::set<std::string> before = mediaFiles();
+
+    std::map<std::string, std::string> trackOf;
+    {
+        const ScopedEnv env("SIANN_SHELL_TEST", "1");
+        PipedProcess child(SIANN_ENGINE_EXE, withArgs(launchArgs(bundle, true),
+                                                      {"--test-hold-commit", (dir.path() / "never").string()}));
+        const Value ready = readyLine(child);
+        EngineClient client(ready);
+        RecordWatcher watcher(ready);
+        client.ok("engine.select_device", Value(Object{{"id", Value("fake")}, {"inputId", Value("fake")}}));
+        client.ok("command.execute", commands({setInputCommand("trk_a", 0, 2), setInputCommand("trk_b", 1, 1)}));
+        client.ok("record.arm", Value(Object{{"trackId", Value("trk_a")}, {"armed", Value(true)}}));
+        client.ok("record.arm", Value(Object{{"trackId", Value("trk_b")}, {"armed", Value(true)}}));
+        REQUIRE(at(client.ok("transport.record", Value(Object{{"enabled", Value(true)}})), "recording").asBool());
+        watcher.untilDurable(2);
+        CHECK_FALSE(at(client.ok("transport.record", Value(Object{{"enabled", Value(false)}})), "recording").asBool());
+        const Value held = watcher.untilEnded(true);
+        for (const Value& take : at(held, "takes").asArray()) {
+            CHECK(at(take, "endedBy").asString() == "stop");
+            trackOf[at(take, "takeId").asString()] = at(take, "trackId").asString();
+        }
+        // The engine serves on, and nothing of the recording is in the document.
+        CHECK_FALSE(at(client.ok("engine.status"), "recording").asBool());
+        client.ok("command.execute", commands({R"({"op":"track.set_gain","trackId":"trk_a","gainMilliDb":-3000})"}));
+        CHECK(client.errorOf("transport.record", Value(Object{{"enabled", Value(true)}})) == "invalid_state");
+        CHECK(client.errorOf("command.execute", commands({R"({"op":"track.remove","trackId":"trk_a"})"})) ==
+              "track_recording");
+        for (const auto& [takeId, track] : trackOf) {
+            CHECK(fetchOne(client, "clip:clp_" + takeId).find("missing") != nullptr);
+        }
+        child.kill();
+    }
+    REQUIRE(trackOf.size() == 2);
+    CHECK(mediaFiles() == before);  // nothing moved, nothing half moved
+
+    PipedProcess relaunched(SIANN_ENGINE_EXE, launchArgs(bundle, true));
+    const Value ready = readyLine(relaunched);
+    {
+        EngineClient client(ready);
+        std::set<std::string> listed;
+        const Value sync = client.ok("session.sync");
+        for (const Value& take : at(sync, "pendingTakes").asArray()) {
+            listed.insert(at(take, "takeId").asString());
+        }
+        std::set<std::string> expected;
+        for (const auto& [takeId, track] : trackOf) {
+            expected.insert(takeId);
+        }
+        CHECK(listed == expected);
+        const std::string keep = trackOf.begin()->first;
+        recoverJob(client, keep);
+        CHECK(at(at(fetchOne(client, "clip:clp_" + keep), "entity"), "trackId").asString() == trackOf[keep]);
+        CHECK(at(client.ok("session.sync"), "pendingTakes").asArray().size() == 1);
     }
     CHECK(stopEngine(relaunched) == 0);
 }
@@ -2754,6 +3008,8 @@ TEST_CASE("the recording fault options are usage errors without SIANN_SHELL_TEST
               "--record-ring-frames needs SIANN_SHELL_TEST=1 in the environment");
         CHECK(refused({"--test-writer-stall-millis", "10"}) ==
               "--test-writer-stall-millis needs SIANN_SHELL_TEST=1 in the environment");
+        CHECK(refused({"--test-hold-commit", "gate"}) ==
+              "--test-hold-commit needs SIANN_SHELL_TEST=1 in the environment");
     }
     const ScopedEnv env("SIANN_SHELL_TEST", "1");
     for (const char* option : {"--record-ring-frames", "--test-writer-stall-millis"}) {
@@ -2803,6 +3059,7 @@ TEST_CASE("while recording, command.execute, plan.apply and session.undo may not
         client.ok("command.execute", commands({R"({"op":"track.rename","trackId":"trk_b","name":"B"})"}));
 
         client.ok("transport.record", Value(Object{{"enabled", Value(false)}}));
+        watcher.untilEnded(false);  // its takes are a revision now
         const Value clip = at(fetchOne(client, "clip:clp_" + takeId), "entity");
         CHECK(at(clip, "trackId").asString() == "trk_a");
         CHECK(at(client.ok("session.sync"), "pendingTakes").asArray().empty());
@@ -2849,6 +3106,7 @@ TEST_CASE("over the wire, a propose MCP agent's stop and locate are scope_denied
         // The UI ends it, and the take commits.
         const Value stopped = client.ok("transport.stop");
         CHECK_FALSE(at(stopped, "recording").asBool());
+        watcher.untilEnded(false);
         CHECK(at(at(fetchOne(client, "clip:clp_" + takeId), "entity"), "trackId").asString() == "trk_a");
         // Stopped, the agent's stop runs again.
         CHECK_FALSE(at(mcp.ok("stop"), "playing").asBool());
@@ -2883,6 +3141,7 @@ TEST_CASE("a loopback recording over the wire places the played impulse within o
     const Value ready = readyLine(child);
     {
         EngineClient client(ready);
+        RecordWatcher watcher(ready);
         client.ok("engine.select_device", Value(Object{{"id", Value("fake")}, {"inputId", Value("fake")}}));
         client.ok("record.arm", Value(Object{{"trackId", Value("trk_rec")}, {"armed", Value(true)}}));
         client.ok("transport.record", Value(Object{{"enabled", Value(true)}}));
@@ -2891,6 +3150,7 @@ TEST_CASE("a loopback recording over the wire places the played impulse within o
         CHECK_FALSE(at(ended, "recording").asBool());
         const Value status = client.ok("engine.status");
         CHECK_FALSE(at(status, "recording").asBool());
+        watcher.untilEnded(false);
 
         // The committed clip on trk_rec, and its media file in the bundle.
         const Value sync = client.ok("session.sync");
@@ -2922,4 +3182,100 @@ TEST_CASE("a loopback recording over the wire places the played impulse within o
         CHECK(std::llabs(placed - impulseAt) <= 1);
     }
     CHECK(stopEngine(child) == 0);
+}
+
+// m6b-midi-record: --test-midi-script plays a script on the fake MIDI input from its
+// open; the take of an instrument track records it, and a kill leaves the take
+// pending with what its last checkpoint flushed.
+TEST_CASE("a MIDI take a kill interrupted is recovered with the events its last checkpoint flushed",
+          "[engine][launch][record][midi]") {
+    ix::initNetSystem();
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    writeBundle(bundle, dir.path());
+    // A note every 50 ms for a minute, from the input's open.
+    json::Array script;
+    for (std::int64_t i = 0; i < 1'200; ++i) {
+        const std::int64_t nanos = i * 50'000'000;
+        const auto key = static_cast<double>(48 + i % 24);
+        script.push_back(Value(Object{{"nanos", Value(std::to_string(nanos))},
+                                      {"bytes", Value(json::Array{Value(144.0), Value(key), Value(100.0)})}}));
+        script.push_back(Value(Object{{"nanos", Value(std::to_string(nanos + 25'000'000))},
+                                      {"bytes", Value(json::Array{Value(128.0), Value(key), Value(0.0)})}}));
+    }
+    const fs::path scriptFile = dir.path() / "keys.json";
+    io::writeFileAtomic(scriptFile, jcs::canonicalize(Value(std::move(script))));
+
+    std::string takeId;
+    std::int64_t durable = 0;
+    {
+        const ScopedEnv env("SIANN_SHELL_TEST", "1");
+        PipedProcess child(SIANN_ENGINE_EXE, withArgs(launchArgs(bundle, true), {"--midi-device", "fake",
+                                                                                 "--test-midi-script", utf8(scriptFile)}));
+        const Value ready = readyLine(child);
+        EngineClient client(ready);
+        RecordWatcher watcher(ready);
+        client.ok("command.execute",
+                  commands({R"({"op":"track.add","trackId":"trk_keys","name":"Keys","channels":2,"kind":"instrument"})",
+                            R"({"op":"track.set_midi_input","trackId":"trk_keys","input":{"port":0,"channel":0}})"}));
+        client.ok("engine.select_midi_inputs", Value(Object{{"ids", Value(json::Array{Value("fake")})}}));
+        const Value armed = client.ok("record.arm", Value(Object{{"trackId", Value("trk_keys")}, {"armed", Value(true)}}));
+        CHECK(at(armed, "armed").asArray().size() == 1);
+        const Value started = client.ok("transport.record", Value(Object{{"enabled", Value(true)}}));
+        REQUIRE(at(started, "recording").asBool());
+        const Value event = watcher.untilDurableFrames(48'000);  // a second of events on disk
+        const Value& take = at(event, "takes").asArray().at(0);
+        CHECK(at(take, "kind").asString() == "midi");
+        takeId = at(take, "takeId").asString();
+        durable = std::stoll(at(take, "durableFrames").asString());
+        child.kill();  // no stop, no commit
+    }
+
+    PipedProcess relaunched(SIANN_ENGINE_EXE, launchArgs(bundle, true));
+    const Value ready = readyLine(relaunched);
+    {
+        EngineClient client(ready);
+        const Value sync = client.ok("session.sync");
+        const auto& pending = at(sync, "pendingTakes").asArray();
+        REQUIRE(pending.size() == 1);
+        CHECK(at(pending[0], "takeId").asString() == takeId);
+        CHECK(at(pending[0], "kind").asString() == "midi");
+        CHECK(at(pending[0], "channels").asNumber() == 0);
+        recoverJob(client, takeId);
+        const Value clip = at(fetchOne(client, "midi_clip:mclp_" + takeId), "entity");
+        CHECK(at(clip, "trackId").asString() == "trk_keys");
+        const auto& events = at(clip, "events").asArray();
+        // A note every 50 ms over at least the durable second: about 40 events.
+        CHECK(events.size() >= 30);
+        // 120 BPM at 48 kHz: 12.5 frames a tick.
+        CHECK(std::stoll(at(clip, "length").asString()) * 25 >= durable * 2 - 25);
+        CHECK(at(client.ok("session.sync"), "pendingTakes").asArray().empty());
+        CHECK(fs::exists(bundle / "trash" / (takeId + ".midi")));
+    }
+    CHECK(stopEngine(relaunched) == 0);
+}
+
+TEST_CASE("the test MIDI script needs SIANN_SHELL_TEST=1, the fake MIDI input and a script it can read",
+          "[engine][launch][midi]") {
+    TempDir dir;
+    const auto refused = [&](const std::vector<std::string>& more) {
+        PipedProcess child(SIANN_ENGINE_EXE, withArgs(launchArgs(dir.path() / "Song.siann"), more));
+        CHECK(child.wait() == 1);
+        const Value error = at(errorLine(child), "error");
+        CHECK(at(error, "code").asString() == "usage");
+        return at(error, "message").asString();
+    };
+    const fs::path script = dir.path() / "keys.json";
+    io::writeFileAtomic(script, R"([{"nanos":"0","bytes":[144,60,100]}])");
+    {
+        const ScopedEnv env("SIANN_SHELL_TEST", "");
+        CHECK(refused({"--midi-device", "fake", "--test-midi-script", utf8(script)}) ==
+              "--test-midi-script needs SIANN_SHELL_TEST=1 in the environment");
+    }
+    const ScopedEnv env("SIANN_SHELL_TEST", "1");
+    CHECK(refused({"--test-midi-script", utf8(script)}) == "--test-midi-script needs --midi-device fake");
+    io::writeFileAtomic(script, R"({"nanos":"0"})");
+    CHECK(refused({"--midi-device", "fake", "--test-midi-script", utf8(script)})
+              .rfind("--test-midi-script ", 0) == 0);
+    CHECK_FALSE(fs::exists(dir.path() / "Song.siann"));
 }

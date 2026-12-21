@@ -29,6 +29,9 @@ struct AudioBufferView {
 enum class BlockEventKind : std::uint32_t {
     none = 0,
     parameterValue = 1,  // data0 is the parameter's index, value its normalized value
+    // A MIDI channel voice message (m6b-midi-graph): data0 is status | data1 << 8 |
+    // data2 << 16. held_notes.hpp makes and reads them.
+    midi = 2,
 };
 
 // Timestamped events inside one block (MIDI, parameter changes). The shape is fixed

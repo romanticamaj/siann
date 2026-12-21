@@ -16,6 +16,7 @@ import * as path from 'node:path';
 
 import type { Locale } from '../../src/renderer/i18n/locale';
 import { planArrivedMessage } from '../../src/renderer/i18n/messages';
+import { translator } from '../../src/renderer/i18n/t';
 import { routeDevices } from './support/device-route';
 import { engineClient } from './support/engine-client';
 import { FAKE_INPUT } from './support/launch';
@@ -1378,5 +1379,68 @@ test('the export and the rename dialogs fit in every locale at either window siz
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('rename-dialog')).toBeHidden();
   }
+  expect(failures).toEqual([]);
+});
+
+// m6b-ui-loop-record: Record and the Inspector's In row while a recording
+// commits (held by the engine's --test-hold-commit), and the toast of a
+// recording that went on after an overflow (--record-ring-frames and
+// --test-writer-stall-millis), in the four locales at both sizes.
+test('Record, the In row while a recording commits and the toast of a continued recording fit in every locale at either window size', async () => {
+  test.setTimeout(150_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-commit-'));
+  const gate = path.join(scratch, 'commit-now');
+  const sessionDir = seedBundle(scratch, [{ id: 'trk_vox', name: 'Vox Lead', input: { port: 0, channels: 1 } }]);
+  app = await launchApp({
+    sessionDir,
+    userData: path.join(scratch, 'user-data'),
+    languages: ['en-US'],
+    env: { SIANN_ENGINE_TEST_ARGS: JSON.stringify(['--device', 'fake', '--record-ring-frames', '32768', '--test-writer-stall-millis', '1200', '--test-hold-commit', gate]) },
+  });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const engine = await engineClient(page, { events: true });
+  await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
+  await expect.poll(async () => ((await engine.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
+  await page.getByTestId('track-header-trk_vox').locator('.name').click();
+  await page.getByTestId('track-record-trk_vox').click();
+  await expect(page.getByTestId('track-record-trk_vox')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('transport-record').click();
+  const state = () => engine.ofType('record.changed').at(-1) as { committing?: boolean; takes?: Array<{ durableFrames: string }> } | undefined;
+  await expect.poll(() => (state()?.takes ?? []).length > 1 && Number(state()!.takes!.at(-1)!.durableFrames) > 0, { timeout: 20_000 }).toBe(true);
+  await page.getByTestId('transport-stop').click();
+  await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByTestId('inspector-input')).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByTestId('toast')).toHaveCount(1);
+  // The toast goes by itself: its text is raised again in each locale below.
+  const english = await page.getByTestId('toast').locator('.toast-text').textContent();
+  const gap = /(\d+) ms/.exec(english ?? '')?.[1];
+  expect(gap, english ?? '').toBeTruthy();
+  const CONTROLS = '[data-part=transport-record], .irow .pick, .toast, .toast-text';
+  const failures: string[] = [];
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    const tr = translator(locale);
+    await expect(page.getByTestId('transport-record')).toHaveAttribute('title', tr('record.reason.committing'));
+    await expect(page.getByTestId('inspector-input')).toHaveAttribute('title', tr('input.reason.committing'));
+    for (const size of SIZES) {
+      await resize(size);
+      await page.evaluate(
+        (line) => (window as unknown as { __siannToasts: { push(text: string): number } }).__siannToasts.push(line),
+        tr('record.continued', { track: 'Vox Lead', time: `${gap} ms` }),
+      );
+      await expect(page.getByTestId('toast').last()).toBeVisible();
+      for (const entry of await overflowing(CONTROLS)) failures.push(`${locale} ${size.width}x${size.height} (committing): ${entry}`);
+      for (const entry of await wrapped('.irow > span, .irow .pick')) failures.push(`${locale} ${size.width}x${size.height} (committing): ${entry}`);
+      const inside = await page.getByTestId('toast').last().evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5;
+      });
+      if (!inside) failures.push(`${locale} ${size.width}x${size.height}: the toast leaves the window`);
+    }
+  }
+  fs.writeFileSync(gate, '');
+  engine.close();
   expect(failures).toEqual([]);
 });
