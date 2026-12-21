@@ -872,7 +872,7 @@ and the monitoring figure), "a new buffer size while recording ends the take, ..
 3 `engine_host_test` and `transport_methods_test` "engine.devices ... separately",
 `juce_device_info_test` (both kinds of type); 4 `engine_host_test`
 "engine.open_control_panel is not_supported without a panel and no_device without a
-device", "a size changed in the control panel reopens the device at it and is
+device" (a build that shows no panel answers not_supported first, whatever runs), "a size changed in the control panel reopens the device at it and is
 reported once", "the audio callback runs on while the control panel holds the
 control thread", `transport_methods_test` "engine.open_control_panel answers opened,
 or the port's refusal", "engine.capabilities lists engine.open_control_panel with

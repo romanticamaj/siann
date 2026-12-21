@@ -1426,7 +1426,8 @@ struct PanelRig {
     std::function<bool(host::FakeAudioDevice&)> panel;
     std::unique_ptr<EngineHost> host;
 
-    PanelRig() {
+    // shows: whether the build shows a driver's panel (features.deviceControlPanel).
+    explicit PanelRig(bool shows = true) {
         host::FakeAudioDevice::Options fake = detailedFake();
         fake.details->bufferSizes = {128, 256, 512};
         fake.driverBufferFrames = kBlock;
@@ -1439,7 +1440,7 @@ struct PanelRig {
         EngineHostOptions options = manualOptions(std::move(first));
         options.deviceId = "test/out";
         options.listDevices = detailedList;
-        options.controlPanels = true;
+        options.controlPanels = shows;
         host = std::make_unique<EngineHost>(fixture.session, std::move(options));
     }
 };
@@ -1466,6 +1467,14 @@ TEST_CASE("engine.open_control_panel is not_supported without a panel and no_dev
         EngineHost host(fixture.session, EngineHostOptions{});
         CHECK_FALSE(host.controlPanels());
         CHECK(codeOf([&] { host.openControlPanel(); }) == "not_supported");
+    }
+    SECTION("a build that shows no panel, with a running device that has one") {
+        PanelRig rig(false);
+        CHECK_FALSE(rig.host->controlPanels());
+        REQUIRE(rig.host->status().device.has_value());
+        CHECK(codeOf([&] { rig.host->openControlPanel(); }) == "not_supported");
+        rig.host->tick();
+        CHECK(rig.panels == 0);
     }
 }
 

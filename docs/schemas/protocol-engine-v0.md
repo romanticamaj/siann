@@ -277,7 +277,7 @@ m5c-engine-device-config, Protocol v0 item 44. Params `{}` (ignored). Result `{"
 | Case | Answer | Afterwards |
 |---|---|---|
 | the running device has a control panel (`hasControlPanel` true) | `{"opened": true}` | the panel is shown |
-| the running device has none, a build that shows no panel (core-only, macOS, Linux), or no transport port | `not_supported` | nothing changed |
+| a build that shows no panel (core-only, macOS, Linux), whatever device runs, no transport port, or a running device that has none | `not_supported` | nothing changed |
 | no device runs, in a build that shows panels | `no_device` (or the `deviceError` code) | nothing changed |
 
 `features.deviceControlPanel` is true where panels can be shown: a `SIANN_WITH_JUCE` build on Windows. When the panel changes what the device runs at (the driver asks for a restart, or restarts itself), the engine reopens the same selection at the driver's new size, which becomes the selected size, stopped at the playhead (a recording ends as for any device change), and sends `engine.devices_changed` ([Protocol events v1](protocol-events-v1.md)) once, whatever `features.deviceListEvents` says; `engine.status` then reports the new size. A driver that restarts itself is silenced until the engine has reopened it, so the graph never runs at a size it does not know. No MCP tool opens a panel ([Protocol MCP v0](protocol-mcp-v0.md)).

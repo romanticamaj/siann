@@ -1128,12 +1128,13 @@ protocol::DeviceInfo EngineHost::selectDeviceWithConfig(const std::string& id, c
 // ---- the driver's control panel (Protocol v0 item 44) ------------------------------
 
 void EngineHost::openControlPanel() {
-    if (!running_ || !device_) {
-        if (controlPanels_) {
-            throw protocol::TransportPortError(problem_ ? problem_->code : std::string("no_device"),
-                                               "no audio device is running");
-        }
+    // A build that shows no panel says so first, whatever device runs.
+    if (!controlPanels_) {
         throw protocol::TransportPortError("not_supported", "this engine shows no driver control panel");
+    }
+    if (!running_ || !device_) {
+        throw protocol::TransportPortError(problem_ ? problem_->code : std::string("no_device"),
+                                           "no audio device is running");
     }
     const std::optional<host::AudioDeviceDetails> details = device_->details();
     if (!details || !details->hasControlPanel) {

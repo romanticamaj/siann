@@ -5291,7 +5291,8 @@ review's audio setup report):
       `hasSeparateInputsAndOutputs`); false for `fake`. It is the type's, known for
       every entry without a driver instance.
     - `engine.open_control_panel {}` opens the running device's control panel. It is
-      `not_supported` without a transport port, in a core-only build and when the
+      `not_supported` without a transport port and in a build that shows no panel
+      (core-only, macOS, Linux), whatever device runs; then `not_supported` when the
       running device has none (`hasControlPanel` false), and `no_device` without a
       running device. Otherwise it answers `{opened: true}` at once, and the host shows
       the panel from its next tick on the main thread (the JUCE message thread, which
