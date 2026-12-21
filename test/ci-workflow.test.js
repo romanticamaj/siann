@@ -762,3 +762,16 @@ test('no workflow passes a file filter after playwright\'s variadic --project', 
     }
   }
 });
+
+// 2026-12-21: the maintainer tests on Windows; macOS stays in every matrix but is
+// left out of pull requests and pushes, so it runs nightly and by hand only.
+test('every ci.yml matrix with macOS leaves it out of pull requests and pushes', () => {
+  const text = fs.readFileSync(WORKFLOW, 'utf8').replace(/\r\n/g, '\n');
+  const lists = text.match(/^ +os: \[[^\]]*macos-latest[^\]]*\]\n(?: +#.*\n)* +exclude:\n +- os: (.*)$/gm) || [];
+  const all = text.match(/^ +os: \[[^\]]*macos-latest/gm) || [];
+  assert.ok(all.length >= 5, `macOS matrices: ${all.length}`);
+  assert.equal(lists.length, all.length, 'each macOS matrix has the exclude');
+  for (const l of lists) {
+    assert.match(l, /github\.event_name == 'pull_request' \|\| github\.event_name == 'push'\) && 'macos-latest' \|\| 'none'/);
+  }
+});
