@@ -1229,7 +1229,8 @@ TEST_CASE("engine.devices says whether each entry's type selects input and outpu
     wasapi.separateInputOutput = true;
     port.listed = {asio, wasapi};
     Fixture f(withPort(port));
-    const auto& devices = at(f.ok(f.authed(), "engine.devices"), "devices").asArray();
+    const Value result = f.ok(f.authed(), "engine.devices");
+    const auto& devices = at(result, "devices").asArray();
     REQUIRE(devices.size() == 2);
     CHECK(at(devices[0], "separateInputOutput").kind() == Value::Kind::boolean);
     CHECK_FALSE(at(devices[0], "separateInputOutput").asBool());

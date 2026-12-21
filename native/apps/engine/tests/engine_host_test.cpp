@@ -1277,9 +1277,13 @@ TEST_CASE("a selection without a rate or a size is the plain one, and returns to
 TEST_CASE("a rate or a size the device refuses is answered and the device that ran before runs again",
           "[engine][host][devices][device_config]") {
     Rig rig;
-    rig.onMade = [](HeldDevice& device, const std::string&) {
+    int closed = 0;  // the refused devices' closes, counted past their destruction
+    rig.onMade = [&closed](HeldDevice& device, const std::string& id) {
         device.refusedBuffers = {100};
         device.refusedRates = {22'050};
+        if (id == "manual") {
+            device.closeLog = &closed;
+        }
     };
     rig.host->selectDeviceWithConfig("b", std::string("b"), configOf(96'000, 128));
     rig.useMade();
@@ -1293,10 +1297,11 @@ TEST_CASE("a rate or a size the device refuses is answered and the device that r
     for (const protocol::DeviceConfigRequest& refused : {configOf(std::nullopt, 100), configOf(22'050, std::nullopt)}) {
         const std::size_t made = rig.made.size();
         const int opens = earlier->opens;
+        const int closes = closed;
         CHECK(codeOf([&] { rig.host->selectDeviceWithConfig("manual", std::nullopt, refused); }) ==
               "device_open_failed");
         REQUIRE(rig.made.size() == made + 1);
-        CHECK(rig.made.back()->opens == 1);
+        CHECK(closed > closes);  // the refused device is closed, and not kept
         // The earlier device object, kept closed, opened again with its whole selection.
         CHECK(earlier->opens == opens + 1);
         const host::AudioDeviceConfig& again = earlier->configs.back();

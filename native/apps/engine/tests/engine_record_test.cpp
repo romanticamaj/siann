@@ -3446,6 +3446,7 @@ TEST_CASE("a new buffer size while recording ends the take, commits it and prune
     details.sampleRates = {44'100, 48'000};
     details.bufferSizes = {128, 256, 512};
     rig.details = details;
+    rig.latencyFollowsBuffer = true;  // a loopback a 512-frame buffer fits in
     rig.openInput();
     rig.host->arm("trk_mono", true);
     rig.host->arm("trk_st", true);

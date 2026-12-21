@@ -878,6 +878,6 @@ test('the device rate, buffer size and control panel are documented and in the f
   assert.ok(tool, 'select_device is a tool');
   const adapter = read(ADAPTER_CPP);
   const row = adapter.slice(adapter.indexOf('{"select_device"'), adapter.indexOf('{"list_midi_inputs"'));
-  assert.match(row, /\\"sampleRate\\"/, 'the select_device tool takes sampleRate');
-  assert.match(row, /\\"bufferFrames\\"/, 'the select_device tool takes bufferFrames');
+  assert.match(row, /"sampleRate"/, 'the select_device tool takes sampleRate');
+  assert.match(row, /"bufferFrames"/, 'the select_device tool takes bufferFrames');
 });
