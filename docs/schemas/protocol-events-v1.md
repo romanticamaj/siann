@@ -173,6 +173,15 @@ lasts 10 ms) would otherwise fall between two frames. When the armed set changes
 again with the same `epoch` and the graph's entities at the same indexes, so a
 frame decoded with the previous legend reads the same values.
 
+With m5c-engine-io (Protocol v0 item 46) the entities after the `input:<trackId>`
+ones are `device_input:<n>`, one per channel of the open input while a client asked
+for them with `engine.input_meters` ([Protocol engine v0](protocol-engine-v0.md)):
+mono, `n` 0-based, the peak the loudest since the previous frame and the RMS the
+newest block's, measured whether the transport plays or not and whether a track is
+armed or not. When they start, stop or the input's channel count changes the legend
+is published again with the same `epoch`, and the entities before them keep their
+indexes.
+
 ### `proposal.changed` (m3-mcp)
 
 Published after a commit onto a proposal branch through the protocol
