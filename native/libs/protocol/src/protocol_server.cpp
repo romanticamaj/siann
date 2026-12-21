@@ -1528,6 +1528,7 @@ struct ProtocolServer::Impl {
                     PendingTake take;
                     take.takeId = manifest.takeId;
                     take.trackId = manifest.trackId;
+                    take.kind = std::string(session::takeKindName(manifest.kind));
                     take.channels = manifest.channels;
                     take.sampleRate = manifest.sampleRate;
                     if (manifest.startPosition) {
@@ -2197,6 +2198,8 @@ struct ProtocolServer::Impl {
                                       {"countIn", Value(options.recordPort != nullptr)},
                                       // m6b-loop-takes: with features.recording.
                                       {"loopRecording", Value(options.recordPort != nullptr)},
+                                      // m6b-midi-record: with features.recording.
+                                      {"midiRecording", Value(options.recordPort != nullptr)},
                                       {"monitoring", Value(options.recordPort != nullptr &&
                                                            options.recordPort->monitoringAvailable())},
                                       {"masterGain", Value(true)},

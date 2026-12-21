@@ -4,6 +4,7 @@ add_library(siann_session
   src/session_lock.cpp
   src/media_import.cpp
   src/takes.cpp
+  src/midi_takes.cpp
 )
 add_library(siann::session ALIAS siann_session)
 target_include_directories(siann_session PUBLIC include)

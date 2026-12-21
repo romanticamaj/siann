@@ -321,12 +321,15 @@ private:
     // Recording.
     int openInputChannels() const;
     bool covers(const model::TrackInput& input) const;
+    // Whether a MIDI input is open on the port it hears (m6b-midi-record).
+    bool midiCovers(const model::TrackMidiInput& input) const;
     void pruneArms();
     void followHead();
     bool armable(const std::string& trackId) const;
     void clearArms();
-    void bindMonitor(const std::string& trackId, std::size_t slot);
-    void unbindMonitor(const std::string& trackId, std::size_t slot);
+    void bindMonitor(const std::string& trackId, std::size_t slot, bool midi);
+    void unbindMonitor(const std::string& trackId, std::size_t slot, bool midi);
+    protocol::RecordState armMidi(const std::string& trackId, const model::Track& track);
     std::vector<std::string> armedTracks() const;
     void startRecording();
     void pollRecording();
@@ -334,9 +337,12 @@ private:
     // A take that overflowed is followed by at most this many on its track.
     static constexpr int kMaxContinuationTakes = 8;
     struct Take {
-        std::size_t slot = 0;
+        std::size_t slot = 0;     // in the capture bank, or the MIDI capture bank for a MIDI take
+        bool midi = false;        // a MIDI take (m6b-midi-record)
+        std::uint64_t events = 0; // a MIDI take's, once it ended
         std::int64_t recordOffset = 0;
         model::TrackInput input;  // the track's input when the take began
+        model::TrackMidiInput midiInput;  // a MIDI take's track's
         protocol::RecordTakeState state;
         std::int64_t until = 0;   // its capture window's end, the recording's
         int continuation = 0;     // how many takes of this recording came before it on the track
@@ -344,7 +350,12 @@ private:
     };
     Take beginTrackTake(const std::string& trackId, std::size_t slot, const model::TrackInput& input,
                         std::int64_t offset, realtime::CaptureWindow window, int continuation);
+    Take beginMidiTake(const std::string& trackId, std::size_t slot, const model::TrackMidiInput& input,
+                       std::int64_t offset, realtime::CaptureWindow window);
     void endTake(Take& take, std::optional<realtime::EndedBy> forced);
+    void endMidiTake(Take& take, std::optional<realtime::EndedBy> forced);
+    // Holds or lets go of the capture of the take's slot.
+    void holdCapture(const Take& take, bool held);
     void setRecordLoop(std::optional<realtime::CaptureLoop> loop);
     // Where a take whose first frame has this stamp lands on the timeline.
     std::int64_t landsAt(std::int64_t stamp, std::int64_t offset) const;
@@ -420,6 +431,8 @@ private:
     int inputRequest_ = 0;
     // The armed tracks and their capture bank slots.
     std::map<std::string, std::size_t> armed_;
+    // The armed instrument tracks and their MIDI capture bank slots (m6b-midi-record).
+    std::map<std::string, std::size_t> midiArmed_;
     // The head the armed set was last checked against.
     std::string armHead_;
     bool recording_ = false;

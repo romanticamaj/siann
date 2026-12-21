@@ -3,6 +3,7 @@
 #include <atomic>
 #include <charconv>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
 #include <ctime>
@@ -10,6 +11,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -22,6 +24,7 @@
 #include "siann/engine_app/engine_host.hpp"
 #include "siann/hash/jcs.hpp"
 #include "siann/hash/json.hpp"
+#include "siann/io/durable_file.hpp"
 #include "siann/host/fake_audio_device.hpp"
 #include "siann/host/fake_callback_clock.hpp"
 #include "siann/host/fake_midi_device.hpp"
@@ -75,6 +78,126 @@ struct Options {
     std::optional<std::int64_t> testWriterStallMillis;
     // --test-hold-commit: ended recordings are prepared only once this file exists.
     std::optional<fs::path> testHoldCommit;
+    // --test-midi-script (m6b-midi-record): what the fake MIDI input plays from its
+    // open, each message that many nanoseconds after it.
+    std::optional<fs::path> testMidiScript;
+    std::vector<host::MidiInputEvent> midiScript;  // hostTimeNanos: from the open
+};
+
+// --test-midi-script: a JSON list of {nanos, bytes}, nanos a non-negative integer
+// (or its decimal string) in non-decreasing order, bytes one to three of 0..255.
+std::vector<host::MidiInputEvent> readMidiScript(const fs::path& file) {
+    const auto refuse = [](const std::string& why) {
+        throw LaunchError("usage", "--test-midi-script " + why);
+    };
+    Value parsed;
+    try {
+        parsed = json::parse(io::readFile(file));
+    } catch (const std::exception& error) {
+        refuse(std::string("cannot be read as JSON: ") + error.what());
+    }
+    if (parsed.kind() != Value::Kind::array) {
+        refuse("must be a list of {nanos, bytes}");
+    }
+    std::vector<host::MidiInputEvent> events;
+    std::int64_t last = 0;
+    for (const Value& item : parsed.asArray()) {
+        const Value* nanos = item.find("nanos");
+        const Value* bytes = item.find("bytes");
+        if (nanos == nullptr || bytes == nullptr || bytes->kind() != Value::Kind::array ||
+            bytes->asArray().empty() || bytes->asArray().size() > 3) {
+            refuse("must be a list of {nanos, bytes} with one to three bytes");
+        }
+        host::MidiInputEvent event;
+        if (nanos->kind() == Value::Kind::string) {
+            const std::string& text = nanos->asString();
+            const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), event.hostTimeNanos);
+            if (error != std::errc() || end != text.data() + text.size()) {
+                refuse("has a nanos that is not an integer");
+            }
+        } else if (nanos->kind() == Value::Kind::number && nanos->asNumber() >= 0 && nanos->asNumber() <= 9e15 &&
+                   nanos->asNumber() == static_cast<double>(static_cast<std::int64_t>(nanos->asNumber()))) {
+            event.hostTimeNanos = static_cast<std::int64_t>(nanos->asNumber());
+        } else {
+            refuse("has a nanos that is not an integer");
+        }
+        if (event.hostTimeNanos < last) {
+            refuse("must have non-negative nanos in non-decreasing order");
+        }
+        last = event.hostTimeNanos;
+        for (const Value& byte : bytes->asArray()) {
+            if (byte.kind() != Value::Kind::number || !(byte.asNumber() >= 0 && byte.asNumber() <= 255) ||
+                byte.asNumber() != static_cast<double>(static_cast<int>(byte.asNumber()))) {
+                refuse("has a byte that is not an integer from 0 to 255");
+            }
+            event.bytes[event.length++] = static_cast<std::uint8_t>(byte.asNumber());
+        }
+        events.push_back(event);
+    }
+    return events;
+}
+
+// The fake MIDI input of --test-midi-script: from its open, a thread delivers each
+// message of the script at its time on the steady clock the graph driver reads.
+class ScriptedMidiDevice final : public host::MidiDevice {
+public:
+    explicit ScriptedMidiDevice(std::shared_ptr<const std::vector<host::MidiInputEvent>> script)
+        : script_(std::move(script)) {}
+    ~ScriptedMidiDevice() override { close(); }
+
+    void open(const std::string&, std::function<void(const host::MidiInputEvent&)> onInput) override {
+        close();
+        stopping_ = false;
+        thread_ = std::thread([this, onInput = std::move(onInput)] {
+            const auto opened = std::chrono::steady_clock::now();
+            const std::int64_t base =
+                std::chrono::duration_cast<std::chrono::nanoseconds>(opened.time_since_epoch()).count();
+            std::unique_lock lock(mutex_);
+            for (const host::MidiInputEvent& scripted : *script_) {
+                if (changed_.wait_until(lock, opened + std::chrono::nanoseconds(scripted.hostTimeNanos),
+                                        [this] { return stopping_; })) {
+                    return;
+                }
+                host::MidiInputEvent event = scripted;
+                event.hostTimeNanos = base + scripted.hostTimeNanos;
+                onInput(event);
+            }
+        });
+    }
+    void close() override {
+        {
+            std::lock_guard lock(mutex_);
+            stopping_ = true;
+        }
+        changed_.notify_all();
+        if (thread_.joinable()) {
+            thread_.join();
+        }
+    }
+    void setOnLost(std::function<void()>) override {}  // never lost
+
+private:
+    std::shared_ptr<const std::vector<host::MidiInputEvent>> script_;
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    bool stopping_ = false;
+    std::thread thread_;
+};
+
+class ScriptedMidiDevices final : public host::MidiDevices {
+public:
+    explicit ScriptedMidiDevices(std::vector<host::MidiInputEvent> script)
+        : script_(std::make_shared<const std::vector<host::MidiInputEvent>>(std::move(script))) {}
+    std::vector<host::MidiDeviceInfo> list() override { return {{"fake", "Fake MIDI input"}}; }
+    std::unique_ptr<host::MidiDevice> create(const std::string& id) override {
+        if (id != "fake") {
+            throw host::DeviceError("not_found", "no MIDI input " + id);
+        }
+        return std::make_unique<ScriptedMidiDevice>(script_);
+    }
+
+private:
+    std::shared_ptr<const std::vector<host::MidiInputEvent>> script_;
 };
 
 // The take worker of --test-hold-commit: its thread waits for the file before it
@@ -273,6 +396,8 @@ Options parseOptions(const std::vector<std::string>& args) {
             options.testWriterStallMillis = parseBounded("--test-writer-stall-millis", value(), 60'000);
         } else if (arg == "--test-hold-commit") {
             options.testHoldCommit = pathFromUtf8(value());
+        } else if (arg == "--test-midi-script") {
+            options.testMidiScript = pathFromUtf8(value());
         } else {
             throw LaunchError("usage", "unknown option " + arg +
                                            "; usage: siann-engine --session <bundle> [--host 127.0.0.1] [--port 0] "
@@ -282,7 +407,7 @@ Options parseOptions(const std::vector<std::string>& args) {
                                            "[--fake-callback-nanos N] [--fake-open-failures N] "
                                            "[--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge] "
                                            "[--record-ring-frames N] [--test-writer-stall-millis M] "
-                                           "[--test-hold-commit <file>]");
+                                           "[--test-hold-commit <file>] [--test-midi-script <file>]");
         }
     }
     if (!haveSession || options.session.empty()) {
@@ -313,9 +438,16 @@ Options parseOptions(const std::vector<std::string>& args) {
                            : options.recordRingFrames      ? "--record-ring-frames"
                            : options.testWriterStallMillis ? "--test-writer-stall-millis"
                            : options.testHoldCommit        ? "--test-hold-commit"
+                           : options.testMidiScript        ? "--test-midi-script"
                                                            : nullptr;
     if (testOnly != nullptr && environmentValue("SIANN_SHELL_TEST") != "1") {
         throw LaunchError("usage", std::string(testOnly) + " needs SIANN_SHELL_TEST=1 in the environment");
+    }
+    if (options.testMidiScript) {
+        if (!options.fakeMidi) {
+            throw LaunchError("usage", "--test-midi-script needs --midi-device fake");
+        }
+        options.midiScript = readMidiScript(*options.testMidiScript);
     }
     return options;
 }
@@ -364,9 +496,13 @@ EngineHostOptions hostOptions(const Options& options, std::ostream& err) {
     fakeDetails.inputChannelNames = {"Fake In 1", "Fake In 2"};
     fakeDetails.outputChannelNames = {"Fake Out 1", "Fake Out 2"};
     fake.details = std::move(fakeDetails);
-    // m6b-midi-input: one fake input without a script, which plays nothing, or the
-    // system's. Tests that deliver events build an EngineHost in process.
-    chosen.midiDevices = options.fakeMidi ? std::make_shared<host::FakeMidiDevices>() : hardwareMidiDevices();
+    // m6b-midi-input: one fake input, which plays nothing without --test-midi-script
+    // and the script from its open with it (m6b-midi-record), or the system's.
+    if (options.testMidiScript) {
+        chosen.midiDevices = std::make_shared<ScriptedMidiDevices>(options.midiScript);
+    } else {
+        chosen.midiDevices = options.fakeMidi ? std::make_shared<host::FakeMidiDevices>() : hardwareMidiDevices();
+    }
     chosen.watchDeviceList = watchHardwareDevices;
     chosen.listDevices = [] {
         // The fake device loops its two outputs back to two inputs (m5b-engine-record),

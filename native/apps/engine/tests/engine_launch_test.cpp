@@ -3235,7 +3235,8 @@ TEST_CASE("a MIDI take a kill interrupted is recovered with the events its last 
     const Value ready = readyLine(relaunched);
     {
         EngineClient client(ready);
-        const auto& pending = at(client.ok("session.sync"), "pendingTakes").asArray();
+        const Value sync = client.ok("session.sync");
+        const auto& pending = at(sync, "pendingTakes").asArray();
         REQUIRE(pending.size() == 1);
         CHECK(at(pending[0], "takeId").asString() == takeId);
         CHECK(at(pending[0], "kind").asString() == "midi");

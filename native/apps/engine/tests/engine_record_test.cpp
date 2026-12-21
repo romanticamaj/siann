@@ -3052,6 +3052,8 @@ TEST_CASE("while recording, a track's MIDI input cannot change nor the track go"
     m.rig.host->record(true);
     m.settle();
     m.pump(2);
+    m.playNow(0x90, 60);  // a take with no event commits nothing
+    m.pump(2);
     const std::size_t before = m.rig.revisions();
     CHECK(codeOf([&] { m.rig.fixture.exec(setMidiInput("trk_keys", 1)); }) == "track_recording");
     CHECK(codeOf([&] { m.rig.fixture.exec(R"({"op":"track.set_midi_input","trackId":"trk_keys","input":null})"); }) ==

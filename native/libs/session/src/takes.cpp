@@ -12,6 +12,7 @@
 #include "siann/hash/sha256.hpp"
 #include "siann/io/durable_file.hpp"
 #include "siann/media/audio.hpp"
+#include "siann/media/midi_take_file.hpp"
 #include "siann/media/peaks.hpp"
 #include "siann/media/wav_file_reader.hpp"
 #include "siann/media/wav_stream_writer.hpp"
@@ -52,6 +53,17 @@ std::string clipIdOf(const std::string& takeId) {
 
 // A loop take's clip ids are clp_<takeId>_<n>, within the 64 of an entity id.
 constexpr std::size_t kMaxLoopTakeId = 48;
+// A MIDI take's clip ids are mclp_<takeId>_<n>_p<k> (m6b-midi-record).
+constexpr std::size_t kMaxMidiTakeId = 40;
+
+std::string midiClipIdOf(const std::string& takeId) {
+    return "mclp_" + takeId;
+}
+
+// The file a take records into: its WAV, or a MIDI take's event file.
+fs::path takeDataPath(const fs::path& bundle, const TakeManifest& m) {
+    return m.kind == TakeKind::midi ? takeEventsPath(bundle, m.takeId) : takeAudioPath(bundle, m.takeId);
+}
 
 void checkLoop(const TakeLoop& loop) {
     if (loop.left < 0 || loop.right <= loop.left || loop.pass < 1) {
@@ -85,6 +97,9 @@ void writeManifest(const fs::path& bundle, const TakeManifest& m) {
         {"sampleRate", Value(static_cast<double>(m.sampleRate))},
         {"recordOffset", Value(std::to_string(m.recordOffset))},
     };
+    if (m.kind == TakeKind::midi) {
+        o.emplace_back("kind", Value(std::string(takeKindName(m.kind))));  // absent: audio
+    }
     if (m.startPosition) {
         o.emplace_back("startPosition", Value(std::to_string(*m.startPosition)));
     }
@@ -110,7 +125,7 @@ TakeManifest committableManifest(const fs::path& bundle, const std::string& take
         throw SessionError("take_not_found", "no pending take " + takeId);
     }
     TakeManifest m = readTakeManifest(manifestFile);
-    if (!m.startPosition || !fs::exists(takeAudioPath(bundle, takeId))) {
+    if (!m.startPosition || !fs::exists(takeDataPath(bundle, m))) {
         throw SessionError("take_has_no_audio", "take " + takeId + " has no recorded audio");
     }
     return m;
@@ -177,6 +192,18 @@ private:
     std::size_t filled_ = 0;  // bytes of samples_
 };
 
+// Moves a take's files that exist to trash/, never deleting one.
+void moveToTrash(const fs::path& bundle, std::initializer_list<fs::path> files) {
+    const fs::path trash = trashDir(bundle);
+    io::createDirectoriesDurable(trash);
+    for (const fs::path& file : files) {
+        if (fs::exists(file)) {
+            fs::rename(file, trash / file.filename());
+        }
+    }
+    io::flushDirectory(trash);
+}
+
 // A take's files moved into content-addressed media, ready to commit.
 struct Staged {
     std::string takeId;
@@ -196,6 +223,14 @@ fs::path takeManifestPath(const fs::path& bundle, const std::string& takeId) {
     return recordingDir(bundle) / (takeId + ".json");
 }
 
+fs::path takeEventsPath(const fs::path& bundle, const std::string& takeId) {
+    return recordingDir(bundle) / (takeId + ".midi");
+}
+
+std::string_view takeKindName(TakeKind kind) noexcept {
+    return kind == TakeKind::midi ? "midi" : "audio";
+}
+
 TakeManifest readTakeManifest(const fs::path& file) {
     try {
         const Value value = json::parse(io::readFile(file));
@@ -204,7 +239,17 @@ TakeManifest readTakeManifest(const fs::path& file) {
         TakeManifest m;
         m.takeId = r.string("takeId");
         m.trackId = r.string("trackId");
-        m.channels = static_cast<int>(r.integer("channels", 1, 64));
+        if (r.optional("kind") != nullptr) {
+            const std::string kind = r.string("kind");
+            if (kind == "midi") {
+                m.kind = TakeKind::midi;
+            } else if (kind != "audio") {
+                r.fail("kind", "must be audio or midi");
+            }
+        }
+        // A MIDI take has no audio channels.
+        m.channels = m.kind == TakeKind::midi ? static_cast<int>(r.integer("channels", 0, 0))
+                                              : static_cast<int>(r.integer("channels", 1, 64));
         m.sampleRate = r.integer("sampleRate", 1, 768'000);
         m.recordOffset = r.int64String("recordOffset");
         if (r.optional("startPosition") != nullptr) {
@@ -242,8 +287,17 @@ TakeManifest readTakeManifest(const fs::path& file) {
 fs::path beginTake(const Session& session, const TakeManifest& manifest) {
     checkTakeId(manifest.takeId);
     const auto& doc = session.history().head().document;
-    if (doc.track(manifest.trackId) == nullptr) {
+    const model::Track* track = doc.track(manifest.trackId);
+    if (track == nullptr) {
         throw SessionError("invalid_take", "no track with id " + manifest.trackId);
+    }
+    const bool midi = manifest.kind == TakeKind::midi;
+    if (midi != (track->kind == model::TrackKind::instrument)) {
+        throw SessionError("invalid_take", midi ? "a MIDI take goes on an instrument track"
+                                                : "an audio take goes on an audio track");
+    }
+    if (midi && (manifest.takeId.size() > kMaxMidiTakeId || manifest.channels != 0)) {
+        throw SessionError("invalid_take", "a MIDI take has an ID of at most 40 characters and no channels");
     }
     if (manifest.sampleRate != doc.root().sampleRate) {
         throw SessionError("invalid_take", "a take must be recorded at the session sample rate");
@@ -263,7 +317,7 @@ fs::path beginTake(const Session& session, const TakeManifest& manifest) {
     m.endedBy.reset();
     m.overflows.reset();
     writeManifest(session.bundlePath(), m);
-    return takeAudioPath(session.bundlePath(), manifest.takeId);
+    return takeDataPath(session.bundlePath(), m);
 }
 
 std::vector<PassClip> passClips(const TakeManifest& manifest, std::int64_t frames) {
@@ -336,8 +390,13 @@ std::vector<TakeManifest> pendingTakes(const fs::path& bundle) {
 
 const command::Revision* revisionOfTake(const Session& session, const std::string& takeId) {
     const std::string mediaId = mediaIdOf(takeId);
+    // A MIDI take by its first clip: of its first pass, or of its second when the
+    // first was shorter than a tick.
+    const std::string clipId = midiClipIdOf(takeId);
+    const std::string secondPass = clipId + "_2";
     for (const command::Revision& revision : session.history().revisions()) {
-        if (revision.document.media(mediaId) != nullptr) {
+        const model::Document& doc = revision.document;
+        if (doc.media(mediaId) != nullptr || doc.midiClip(clipId) != nullptr || doc.midiClip(secondPass) != nullptr) {
             return &revision;
         }
     }
@@ -366,6 +425,28 @@ PreparedTake prepareTake(const fs::path& bundle, const std::string& takeId, cons
     };
     PreparedTake out;
     out.manifest = committableManifest(bundle, takeId);
+    if (out.manifest.kind == TakeKind::midi) {
+        out.audio = takeEventsPath(bundle, takeId);
+        stopIfCancelled();
+        // Trims a torn last record; the take ends at its last position record.
+        std::vector<media::MidiTakeRecord> records = media::repairMidiTakeFile(out.audio).records;
+        const auto last = std::find_if(records.rbegin(), records.rend(), [](const media::MidiTakeRecord& record) {
+            return record.kind == media::MidiTakeRecordKind::position;
+        });
+        if (last == records.rend()) {
+            throw SessionError("take_has_no_audio", "MIDI take " + takeId + " has no durable position");
+        }
+        out.midiEnd = last->stamp;
+        records.erase(std::prev(last.base()), records.end());
+        std::erase_if(records, [](const media::MidiTakeRecord& record) {
+            return record.kind != media::MidiTakeRecordKind::event;
+        });
+        if (records.empty()) {
+            throw SessionError("take_has_no_audio", "MIDI take " + takeId + " has no event");
+        }
+        out.midiRecords = std::move(records);
+        return out;
+    }
     out.audio = takeAudioPath(bundle, takeId);
     stopIfCancelled();
     // Idempotent for a finished file; recovers a file whose writer died.
@@ -454,12 +535,17 @@ const command::Revision& commitStaged(Session& session, const std::vector<Prepar
         return placement.newTrack ? "trk_" + m.takeId : placement.trackId.value_or(m.trackId);
     };
     std::vector<std::vector<PassClip>> clipsOf;
+    std::vector<std::vector<MidiTakeClip>> midiClipsOf;
+    const time::TempoMap tempo(session.history().head().document.root().tempo);
     for (const PreparedTake& take : takes) {
-        clipsOf.push_back(passClips(take.manifest, take.frames));
+        const bool midi = take.manifest.kind == TakeKind::midi;
+        clipsOf.push_back(midi ? std::vector<PassClip>{} : passClips(take.manifest, take.frames));
+        midiClipsOf.push_back(midi ? midiClips(take.manifest, take.midiRecords, take.midiEnd, tempo)
+                                   : std::vector<MidiTakeClip>{});
     }
     std::map<std::string, std::vector<PassClip*>> passesOn;
     for (std::size_t i = 0; i < takes.size(); ++i) {
-        if (takes[i].manifest.loop) {
+        if (takes[i].manifest.loop && takes[i].manifest.kind == TakeKind::audio) {
             for (PassClip& clip : clipsOf[i]) {
                 passesOn[trackOf(takes[i].manifest)].push_back(&clip);
             }
@@ -479,10 +565,51 @@ const command::Revision& commitStaged(Session& session, const std::vector<Prepar
             }
         }
     };
+    std::vector<const PreparedTake*> midiTakes;  // to trash/ once the revision is journaled
     try {
         for (std::size_t i = 0; i < takes.size(); ++i) {
             const PreparedTake& take = takes[i];
             const TakeManifest& m = take.manifest;
+            if (m.kind == TakeKind::midi) {
+                midiTakes.push_back(&take);
+                const std::string trackId = trackOf(m);
+                if (placement.newTrack && !midiClipsOf[i].empty()) {
+                    commands.push_back(command::Command::fromJson(Value(Object{
+                        {"op", Value(std::string("track.add"))},
+                        {"trackId", Value(trackId)},
+                        {"name", Value(m.takeId)},
+                        {"channels", Value(2.0)},
+                        {"kind", Value(std::string("instrument"))},
+                    })));
+                }
+                for (const MidiTakeClip& clip : midiClipsOf[i]) {
+                    json::Array events;
+                    events.reserve(clip.events.size());
+                    for (const model::MidiEvent& event : clip.events) {
+                        events.push_back(Value(json::Array{Value(std::to_string(event.tick)),
+                                                           Value(static_cast<double>(event.status)),
+                                                           Value(static_cast<double>(event.data1)),
+                                                           Value(static_cast<double>(event.data2))}));
+                    }
+                    Object place{
+                        {"op", Value(std::string("midi_clip.place"))},
+                        {"clipId", Value(clip.clipId)},
+                        {"trackId", Value(trackId)},
+                        {"position", Value(Object{{"domain", Value(std::string("music"))},
+                                                  {"value", Value(std::to_string(clip.position))}})},
+                        {"length", Value(std::to_string(clip.length))},
+                        {"events", Value(std::move(events))},
+                    };
+                    if (clip.lane > 0) {
+                        place.emplace_back("lane", Value(clip.lane));
+                    }
+                    if (clip.muted) {
+                        place.emplace_back("muted", Value(true));
+                    }
+                    commands.push_back(command::Command::fromJson(Value(std::move(place))));
+                }
+                continue;
+            }
             Staged one{m.takeId, takeManifestPath(bundle, m.takeId), take.audio, {}, false};
             one.target = mediaPath(bundle, take.contentHash);
             one.moved = !fs::exists(one.target);
@@ -532,6 +659,22 @@ const command::Revision& commitStaged(Session& session, const std::vector<Prepar
                 }
             }
         }
+        // A MIDI take moves to trash/ once the revision is journaled (one with no clip,
+        // with nothing to commit, at once): a crash before leaves it pending, and its
+        // recovery answers the revision that holds its clips (revisionOfTake).
+        const auto trashMidi = [&] {
+            for (const PreparedTake* take : midiTakes) {
+                try {
+                    moveToTrash(bundle, {take->audio, takeManifestPath(bundle, take->manifest.takeId)});
+                } catch (const std::exception&) {
+                    // Committed all the same; the files stay where they are.
+                }
+            }
+        };
+        if (commands.empty()) {
+            trashMidi();
+            return session.history().head();
+        }
         io::flushDirectory(bundle / "media");
         io::flushDirectory(recordingDir(bundle));
         const command::Revision& revision = session.commit(std::move(commands), std::move(actor), std::move(time));
@@ -542,6 +685,7 @@ const command::Revision& commitStaged(Session& session, const std::vector<Prepar
             }
             fs::remove(one.manifest, ec);
         }
+        trashMidi();
         return revision;
     } catch (...) {
         moveBack();
@@ -604,32 +748,16 @@ void discardTake(const Session& session, const std::string& takeId) {
     const fs::path trash = trashDir(bundle);
     const fs::path manifest = takeManifestPath(bundle, takeId);
     const fs::path audio = takeAudioPath(bundle, takeId);
-    if (!fs::exists(manifest) && !fs::exists(audio)) {
-        if (fs::exists(trash / manifest.filename()) || fs::exists(trash / audio.filename())) {
+    const fs::path events = takeEventsPath(bundle, takeId);
+    if (!fs::exists(manifest) && !fs::exists(audio) && !fs::exists(events)) {
+        if (fs::exists(trash / manifest.filename()) || fs::exists(trash / audio.filename()) ||
+            fs::exists(trash / events.filename())) {
             return;  // discarded already
         }
         throw SessionError("take_not_found", "no pending take " + takeId);
     }
-    io::createDirectoriesDurable(trash);
-    for (const fs::path& file : {audio, manifest}) {
-        if (fs::exists(file)) {
-            fs::rename(file, trash / file.filename());
-        }
-    }
-    io::flushDirectory(trash);
+    moveToTrash(bundle, {audio, events, manifest});
 }
 
-std::string_view takeKindName(TakeKind kind) noexcept {
-    return kind == TakeKind::midi ? "midi" : "audio";
-}
-
-std::filesystem::path takeEventsPath(const std::filesystem::path& bundle, const std::string& takeId) {
-    return bundle / "media" / "recording" / (takeId + ".midi");
-}
-
-std::vector<MidiTakeClip> midiClips(const TakeManifest&, const std::vector<media::MidiTakeRecord>&, std::int64_t,
-                                    const time::TempoMap&) {
-    return {};
-}
 
 }  // namespace siann::session

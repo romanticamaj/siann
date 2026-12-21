@@ -180,6 +180,13 @@ void GraphDriver::setUpResampling(const host::AudioDeviceConfig& config) {
     // The device's terms only; latency() adds the monitored path's when asked.
     latency_.recordOffsetFrames = latency_.outputLatencyFrames + latency_.inputLatencyFrames +
                                   latency_.srcOutputLatencyFrames + latency_.srcInputLatencyFrames;
+    // m6b-midi-record: a key struck as a frame is heard lands one callback later
+    // (and the MIDI input's lead through SRC, set in start()), in the span of a
+    // frame that is the output's terms later still.
+    const std::int64_t callbackFrames = toSessionFrames(
+        deviceStatus_.bufferFrames > 0 ? deviceStatus_.bufferFrames : config.bufferFrames, sessionRate, deviceRate);
+    latency_.midiRecordOffsetFrames = latency_.outputLatencyFrames + latency_.srcOutputLatencyFrames + callbackFrames +
+                                      (src_ != nullptr ? src_->block + 2 : 0);
     resampling_ = ResamplingState{src_ != nullptr, deviceRate, sessionRate,
                                   latency_.srcOutputLatencyFrames + latency_.srcInputLatencyFrames};
 }
@@ -360,6 +367,7 @@ LatencyReport GraphDriver::latency() const noexcept {
     const graph::PreparedGraph* live = liveGraph();
     report.monitoredPathLatencyFrames = live != nullptr ? live->totalLatency() : 0;
     report.recordOffsetFrames += report.monitoredPathLatencyFrames;
+    report.midiRecordOffsetFrames += report.monitoredPathLatencyFrames;
     report.monitorInputPathFrames = live != nullptr ? live->monitorPathLatency() : 0;
     report.monitorRoundTripFrames = report.inputLatencyFrames + report.outputLatencyFrames +
                                     report.srcOutputLatencyFrames +
@@ -1520,6 +1528,14 @@ host::AudioBufferView GraphDriver::takeMonitorBlock() noexcept {
 void GraphDriver::renderSpan(const host::AudioBufferView& output, int offset, int frames, bool playing) noexcept {
     const std::int64_t position = playhead_.load(std::memory_order_relaxed);
     const graph::MidiInputBlock* const midiInput = midiInputs_.span(frames);  // processed or not
+    if (midiBank_) {
+        // m6b-midi-record: the span's MIDI input at the stamp of its first frame, before
+        // the graph runs it, so a gate the bank writes applies to this span.
+        midiBank_->process(midiInput, captureStamp(position), frames, playing && current_ != nullptr, looping_);
+        if (looping_ && !loopBegun_) {
+            loopBegun_ = midiBank_->anyRecording();
+        }
+    }
     const host::AudioBufferView* source = nullptr;
     // Path ramps run inside the graph on the affected edges only: the duck in
     // the old graph (with the recompiled graph's mask; the edges are the same)

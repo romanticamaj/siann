@@ -133,7 +133,7 @@ public:
 private:
     void writerLoop();
     void collect() noexcept;
-    void write(bool final) noexcept;
+    void write() noexcept;
     void fail() noexcept;
     std::chrono::steady_clock::time_point now() const;
 
