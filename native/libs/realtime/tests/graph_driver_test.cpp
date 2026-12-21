@@ -6,6 +6,7 @@
 #include <cmath>
 #include <chrono>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -856,6 +857,54 @@ TEST_CASE("a main output pair the device lacks falls back to the first two chann
     CHECK(anySound(out[0]));
     CHECK(silent(out[2]));
     CHECK(silent(out[3]));
+}
+
+TEST_CASE("a main output pair near the top of int falls back to the first two channels", "[driver][io][alloc]") {
+    const int first = GENERATE(std::numeric_limits<int>::max() - 1, std::numeric_limits<int>::max());
+    CAPTURE(first);
+    SECTION("set before the start") {
+        PairRun run;
+        run.first = first;
+        const auto out = playPair(run);
+        REQUIRE(out.size() == 4);
+        CHECK(anySound(out[0]));
+        CHECK(anySound(out[1]));
+        CHECK(silent(out[2]));
+        CHECK(silent(out[3]));
+    }
+    SECTION("set while the device runs") {
+        GraphDriver driver({});
+        driver.publish(constantGraph(0.5f));
+        host::ManualAudioDevice device(outputsOf(4));
+        driver.start(device, ioConfig(32));
+        driver.play();
+        std::vector<std::vector<float>> out;
+        const auto before = rt::allocationViolations();
+        driver.setMainOutput(first);
+        for (int b = 0; b < 40; ++b) {
+            device.pumpAll(1, out);
+            driver.poll();
+        }
+        CHECK(rt::allocationViolations() == before);
+        driver.stop();
+        REQUIRE(out.size() == 4);
+        CHECK(out[0].back() == 0.5f);
+        CHECK(out[1].back() == 0.5f);
+        CHECK(silent(out[2]));
+        CHECK(silent(out[3]));
+    }
+}
+
+TEST_CASE("the test tone refuses a pair near the top of int", "[driver][io]") {
+    GraphDriver driver({});
+    driver.publish(constantGraph(0.0f));
+    host::ManualAudioDevice device(outputsOf(4));
+    driver.start(device, ioConfig(32));
+    CHECK_FALSE(driver.startTestTone(std::numeric_limits<int>::max() - 1));
+    CHECK_FALSE(driver.startTestTone(std::numeric_limits<int>::max()));
+    CHECK_FALSE(driver.testToneSounding());
+    CHECK(driver.startTestTone(2));
+    driver.stop();
 }
 
 TEST_CASE("switching the main output while playing fades the old pair out and the new one in",

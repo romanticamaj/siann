@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -145,7 +146,7 @@ public:
         }
         mainCalls.push_back(first);
         refuseIfAsked();
-        mainOutput = protocol::MainOutput{first + 1 < outputs ? first : 0, first};
+        mainOutput = protocol::MainOutput{first < outputs - 1 ? first : 0, first};
         return mainOutput;
     }
     protocol::TestTone testTone(int first) override {
@@ -1415,6 +1416,25 @@ TEST_CASE("engine.set_main_output answers the effective and the wanted pair", "[
     CHECK(port.mainCalls == std::vector<int>{2, 4});
     port.refusal = "no_device";
     CHECK(errorCode(f.call(c, "engine.set_main_output", firstOf(Value(0)))) == "no_device");
+}
+
+TEST_CASE("engine.set_main_output and engine.test_tone pass a first up to the top of int to the port",
+          "[protocol][transport][io]") {
+    FakePort port;
+    Fixture f(withPort(port));
+    const ConnectionId c = f.authed();
+    constexpr int top = std::numeric_limits<std::int32_t>::max();
+    CHECK(canonical(f.ok(c, "engine.set_main_output", firstOf(Value(top - 1)))) ==
+          R"({"mainOutput":{"first":0,"wanted":2147483646}})");
+    CHECK(canonical(f.ok(c, "engine.set_main_output", firstOf(Value(top)))) ==
+          R"({"mainOutput":{"first":0,"wanted":2147483647}})");
+    CHECK(f.ok(c, "engine.test_tone", firstOf(Value(top))).kind() == Value::Kind::object);
+    CHECK(port.mainCalls == std::vector<int>{top - 1, top});
+    CHECK(port.toneCalls == std::vector<int>{top});
+    for (const std::string method : {"engine.set_main_output", "engine.test_tone"}) {
+        INFO(method);
+        CHECK(errorCode(f.call(c, method, firstOf(Value(2147483648.0)))) == "invalid_params");  // above int32
+    }
 }
 
 TEST_CASE("engine.test_tone answers its pair and its length, or the port's refusal", "[protocol][transport][io]") {

@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <set>
@@ -2780,6 +2781,24 @@ TEST_CASE("setMainOutput needs a device and a pair at or above 0", "[engine][hos
     rig.device->reportLost();
     rig.host->tick();
     CHECK(codeOf([&] { rig.host->setMainOutput(2); }) == "no_device");
+}
+
+TEST_CASE("a main output pair near the top of int falls back to the first two and is reported",
+          "[engine][host][io]") {
+    for (const int first : {std::numeric_limits<int>::max() - 1, std::numeric_limits<int>::max()}) {
+        CAPTURE(first);
+        Rig rig;
+        onFourOutputs(rig);
+        CHECK(rig.host->setMainOutput(first) == protocol::MainOutput{0, first});
+        CHECK(mainOutputOf(rig) == protocol::MainOutput{0, first});
+        const auto out = playAll(rig);
+        REQUIRE(out.size() == 4);
+        CHECK(sounds(out[0]));
+        CHECK(sounds(out[1]));
+        CHECK_FALSE(sounds(out[2]));
+        CHECK_FALSE(sounds(out[3]));
+        CHECK(codeOf([&] { rig.host->testTone(first); }) == "invalid_params");  // not no_device: the device runs
+    }
 }
 
 TEST_CASE("the test tone plays on a pair the device has and is refused otherwise", "[engine][host][io]") {

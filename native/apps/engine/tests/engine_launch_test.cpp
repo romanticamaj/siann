@@ -3362,6 +3362,16 @@ TEST_CASE("the engine serves the main output pair, the test tone and the input m
         CHECK(jcs::canonicalize(at(set, "mainOutput")) == R"({"first":0,"wanted":2})");
         CHECK(jcs::canonicalize(at(at(client.ok("engine.status"), "device"), "mainOutput")) == R"({"first":0,"wanted":2})");
 
+        // A pair near the top of int: the same fallback, and the engine keeps running.
+        for (const double first : {2147483646.0, 2147483647.0}) {
+            const Value top = client.ok("engine.set_main_output", Value(Object{{"first", Value(first)}}));
+            CHECK(at(at(top, "mainOutput"), "first").asNumber() == 0);
+            CHECK(at(at(top, "mainOutput"), "wanted").asNumber() == first);
+            CHECK(at(at(client.ok("engine.status"), "device"), "outputChannels").asNumber() == 2);
+            CHECK(client.errorOf("engine.test_tone", Value(Object{{"first", Value(first)}})) == "invalid_params");
+        }
+        client.ok("engine.set_main_output", Value(Object{{"first", Value(2)}}));
+
         CHECK(client.errorOf("engine.test_tone", Value(Object{{"first", Value(2)}})) == "invalid_params");
         const Value tone = client.ok("engine.test_tone", Value(Object{{"first", Value(0)}}));
         CHECK(at(tone, "durationMs").asNumber() == 1'000);
