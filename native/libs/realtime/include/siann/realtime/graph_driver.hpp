@@ -656,9 +656,17 @@ public:
     static constexpr bool pairFits(int first, int channels, int outputs) noexcept {
         return first >= 0 && channels >= 0 && channels <= outputs && first <= outputs - channels;
     }
-    // Any thread: the main output pair's first device channel (negative is 0). A
-    // pair the opened device lacks plays on the first two. Kept across start().
-    void setMainOutput(int first) noexcept { mainFirst_.store(first < 0 ? 0 : first, std::memory_order_release); }
+    // The last first channel a main pair or a test tone can name: what a tone
+    // request carries (eight bits), far above any device the host opens. The
+    // protocol server and the engine host refuse a first above it (their
+    // kMaxOutputFirst), so no count from a client reaches the audio thread unbounded.
+    static constexpr int kMaxOutputFirst = 0xFF;
+    // Any thread: the main output pair's first device channel; one outside 0 to
+    // kMaxOutputFirst is stored as 0. A pair the opened device lacks plays on the
+    // first two. Kept across start().
+    void setMainOutput(int first) noexcept {
+        mainFirst_.store(first < 0 || first > kMaxOutputFirst ? 0 : first, std::memory_order_release);
+    }
     int mainOutput() const noexcept { return mainFirst_.load(std::memory_order_acquire); }
     // Control side, while the device runs: starts the test tone on `first, first + 1`,
     // or restarts it there (the one sounding fades out first). False, and nothing

@@ -984,9 +984,13 @@ int EngineHost::effectiveMainOutput() const {
                : 0;
 }
 
+// The protocol's limit on `first` is the driver's.
+static_assert(protocol::kMaxOutputFirst == realtime::GraphDriver::kMaxOutputFirst);
+
 protocol::MainOutput EngineHost::setMainOutput(int first) {
-    if (first < 0) {
-        throw protocol::TransportPortError("invalid_params", "the main output pair starts at a channel at or above 0");
+    if (first < 0 || first > protocol::kMaxOutputFirst) {
+        throw protocol::TransportPortError("invalid_params", "the main output pair starts at a channel from 0 to " +
+                                                                 std::to_string(protocol::kMaxOutputFirst));
     }
     requireDevice();
     wantedMainOutput_ = first;
@@ -997,8 +1001,9 @@ protocol::MainOutput EngineHost::setMainOutput(int first) {
 }
 
 protocol::TestTone EngineHost::testTone(int first) {
-    if (first < 0) {
-        throw protocol::TransportPortError("invalid_params", "the test tone's pair starts at a channel at or above 0");
+    if (first < 0 || first > protocol::kMaxOutputFirst) {
+        throw protocol::TransportPortError("invalid_params", "the test tone's pair starts at a channel from 0 to " +
+                                                                 std::to_string(protocol::kMaxOutputFirst));
     }
     requireDevice();
     if (recording_ || !committing_.empty()) {

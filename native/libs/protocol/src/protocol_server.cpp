@@ -646,14 +646,15 @@ Value mainOutputJson(const MainOutput& main) {
     return Value(Object{{"first", Value(main.first)}, {"wanted", Value(main.wanted)}});
 }
 
-// engine.set_main_output's and engine.test_tone's params (Protocol v0 item 46): an
-// integer `first` at or above 0, and nothing else.
+// engine.set_main_output's and engine.test_tone's `first` (Protocol v0 item 46): an
+// integer from 0 to kMaxOutputFirst. The number is compared as a double before any
+// conversion, so nothing above the limit (or not finite) becomes an int.
 int requireFirstChannel(const Value& params, std::string_view method) {
-    onlyParams(params, {"first"}, method);
     const Value* value = params.find("first");
     if (value == nullptr || value->kind() != Value::Kind::number || std::floor(value->asNumber()) != value->asNumber() ||
-        value->asNumber() < 0 || value->asNumber() > std::numeric_limits<std::int32_t>::max()) {
-        throw ProtocolError("invalid_params", std::string(method) + " needs an integer first at or above 0");
+        value->asNumber() < 0 || value->asNumber() > kMaxOutputFirst) {
+        throw ProtocolError("invalid_params", std::string(method) + " needs an integer first from 0 to " +
+                                                  std::to_string(kMaxOutputFirst));
     }
     return static_cast<int>(value->asNumber());
 }
@@ -3340,11 +3341,13 @@ struct ProtocolServer::Impl {
         }
         if (method == "engine.set_main_output") {
             // Protocol v0 item 46: engine state, no revision, no event.
+            onlyParams(request.params, {"first"}, method);
             const int first = requireFirstChannel(request.params, method);
             const MainOutput main = requireDeviceIo().setMainOutput(first);
             return success(request.requestId, Value(Object{{"mainOutput", mainOutputJson(main)}}));
         }
         if (method == "engine.test_tone") {
+            onlyParams(request.params, {"first"}, method);
             const int first = requireFirstChannel(request.params, method);
             const TestTone tone = requireDeviceIo().testTone(first);
             return success(request.requestId,

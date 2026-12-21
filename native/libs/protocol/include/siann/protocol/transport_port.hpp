@@ -81,6 +81,11 @@ struct MainOutput {
     friend bool operator==(const MainOutput&, const MainOutput&) = default;
 };
 
+// The last `first` engine.set_main_output and engine.test_tone take (Protocol v0 item
+// 46): the graph driver's own limit (GraphDriver::kMaxOutputFirst). The server
+// refuses a first above it before the port, and a port refuses it again.
+inline constexpr int kMaxOutputFirst = 255;
+
 // engine.test_tone's answer (Protocol v0 item 46): the pair and the tone's length.
 struct TestTone {
     int first = 0;
@@ -314,9 +319,9 @@ public:
     }
     // Protocol v0 item 46 (m5c-engine-io): engine state, never a revision, each on the
     // command thread. A port that does not serve them answers not_supported.
-    // engine.set_main_output: `first` (>= 0, checked by the server) is the wanted
-    // pair, kept across device changes; returns the effective and the wanted one.
-    // Throws no_device without a running device.
+    // engine.set_main_output: `first` (0 to kMaxOutputFirst, checked by the server) is
+    // the wanted pair, kept across device changes; returns the effective and the
+    // wanted one. Throws no_device without a running device.
     virtual MainOutput setMainOutput(int first) {
         (void)first;
         throw TransportPortError("not_supported", "this engine host has no main output choice");

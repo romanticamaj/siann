@@ -1657,7 +1657,7 @@ void GraphDriver::renderSpan(const host::AudioBufferView& output, int offset, in
 // ---- device I/O (m5c-engine-io; spec, Protocol v0 item 46) ------------------
 
 bool GraphDriver::startTestTone(int first) noexcept {
-    if (state_ != DriverState::realtime || first > 0xFF ||
+    if (state_ != DriverState::realtime || first > kMaxOutputFirst ||
         !pairFits(first, kRenderChannels, deviceStatus_.outputChannels)) {
         return false;
     }
@@ -1746,7 +1746,7 @@ void GraphDriver::finishMainPair(const host::AudioBufferView& output) noexcept {
         return;
     }
     for (int c = 0; c < output.channelCount; ++c) {
-        if (c < appliedFirst_ || c >= appliedFirst_ + rendered) {
+        if (c < appliedFirst_ || c - appliedFirst_ >= rendered) {  // never first + n
             std::fill_n(output.channels[c], output.frames, 0.0f);
         }
     }
@@ -1786,7 +1786,8 @@ void GraphDriver::addTestTone(const host::AudioBufferView& output) noexcept {
             toneFirst_ = static_cast<int>(request & 0xFF);
             tonePosition_ = 0;
             toneEnd_ = toneFrames_;
-            toneOn_ = stopped < generation && output.channels != nullptr && toneFirst_ + 2 <= output.channelCount;
+            toneOn_ = stopped < generation && output.channels != nullptr &&
+                      pairFits(toneFirst_, kRenderChannels, output.channelCount);
             toneActive_.store(toneOn_, std::memory_order_release);
             toneAdopted_.store(generation, std::memory_order_release);
         }
@@ -1797,7 +1798,7 @@ void GraphDriver::addTestTone(const host::AudioBufferView& output) noexcept {
     if (stopped >= toneGeneration_) {
         toneEnd_ = std::min(toneEnd_, tonePosition_ + toneFade_);
     }
-    if (toneFirst_ + 2 <= output.channelCount && output.channels != nullptr) {
+    if (output.channels != nullptr && pairFits(toneFirst_, kRenderChannels, output.channelCount)) {
         float* left = output.channels[toneFirst_];
         float* right = output.channels[toneFirst_ + 1];
         const double fade = static_cast<double>(toneFade_);
