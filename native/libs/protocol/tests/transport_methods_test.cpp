@@ -137,9 +137,55 @@ public:
         ++calls;
         ++loudnessResets;
     }
+    // m5c-engine-io (Protocol v0 item 46): with `io` false, the port's defaults.
+    protocol::MainOutput setMainOutput(int first) override {
+        ++calls;
+        if (!io) {
+            return TransportPort::setMainOutput(first);
+        }
+        mainCalls.push_back(first);
+        refuseIfAsked();
+        mainOutput = protocol::MainOutput{first + 1 < outputs ? first : 0, first};
+        return mainOutput;
+    }
+    protocol::TestTone testTone(int first) override {
+        ++calls;
+        if (!io) {
+            return TransportPort::testTone(first);
+        }
+        toneCalls.push_back(first);
+        refuseIfAsked();
+        return protocol::TestTone{first, 1'000};
+    }
+    int setInputMeters(bool enabled) override {
+        ++calls;
+        if (!io) {
+            return TransportPort::setInputMeters(enabled);
+        }
+        meterCalls.push_back(enabled);
+        refuseIfAsked();
+        metering = enabled;
+        return inputMeterChannels();
+    }
+    int inputMeterChannels() const override {
+        if (!io) {
+            return TransportPort::inputMeterChannels();
+        }
+        return metering ? inputs : 0;
+    }
+    bool deviceIo() const override { return io; }
 
     int calls = 0;
     int loudnessResets = 0;
+    // m5c-engine-io.
+    bool io = true;
+    int outputs = 4;
+    int inputs = 2;
+    bool metering = false;
+    protocol::MainOutput mainOutput{};
+    std::vector<int> mainCalls;
+    std::vector<int> toneCalls;
+    std::vector<bool> meterCalls;
     struct Configured {
         std::string id;
         std::optional<std::string> inputId;
@@ -1321,4 +1367,171 @@ TEST_CASE("a configured selection and engine.open_control_panel: a duplicate req
     }
     CHECK(port.configured.size() == 1);
     CHECK(port.panels == 1);
+}
+
+// ---- the main output pair, the test tone and the input meters (m5c-engine-io) -------
+
+namespace {
+
+Value firstOf(Value value) {
+    return Value(Object{{"first", std::move(value)}});
+}
+
+Value meters(bool on) {
+    return Value(Object{{"enabled", Value(on)}});
+}
+
+}  // namespace
+
+TEST_CASE("engine.set_main_output and engine.test_tone take an integer first at or above 0 and nothing else",
+          "[protocol][transport][io]") {
+    FakePort port;
+    Fixture f(withPort(port));
+    const ConnectionId c = f.authed();
+    for (const std::string method : {"engine.set_main_output", "engine.test_tone"}) {
+        INFO(method);
+        for (const Value& bad : {Value(-1), Value(1.5), Value("2"), Value(true), Value(nullptr), Value(3e10)}) {
+            CHECK(errorCode(f.call(c, method, firstOf(bad))) == "invalid_params");
+        }
+        CHECK(errorCode(f.call(c, method)) == "invalid_params");  // no first
+        CHECK(errorCode(f.call(c, method, Value(Object{{"first", Value(0)}, {"pair", Value(2)}}))) ==
+              "invalid_params");
+    }
+    CHECK(errorCode(f.call(c, "engine.input_meters")) == "invalid_params");
+    CHECK(errorCode(f.call(c, "engine.input_meters", Value(Object{{"enabled", Value(1)}}))) == "invalid_params");
+    CHECK(errorCode(f.call(c, "engine.input_meters", Value(Object{{"enabled", Value(true)}, {"x", Value(1)}}))) ==
+          "invalid_params");
+    CHECK(port.calls == 0);  // refused before the port
+}
+
+TEST_CASE("engine.set_main_output answers the effective and the wanted pair", "[protocol][transport][io]") {
+    FakePort port;
+    Fixture f(withPort(port));
+    const ConnectionId c = f.authed();
+    CHECK(canonical(f.ok(c, "engine.set_main_output", firstOf(Value(2)))) == R"({"mainOutput":{"first":2,"wanted":2}})");
+    CHECK(canonical(f.ok(c, "engine.set_main_output", firstOf(Value(4)))) == R"({"mainOutput":{"first":0,"wanted":4}})");
+    CHECK(port.mainCalls == std::vector<int>{2, 4});
+    port.refusal = "no_device";
+    CHECK(errorCode(f.call(c, "engine.set_main_output", firstOf(Value(0)))) == "no_device");
+}
+
+TEST_CASE("engine.test_tone answers its pair and its length, or the port's refusal", "[protocol][transport][io]") {
+    FakePort port;
+    Fixture f(withPort(port));
+    const ConnectionId c = f.authed();
+    CHECK(canonical(f.ok(c, "engine.test_tone", firstOf(Value(2)))) == R"({"durationMs":1000,"first":2})");
+    CHECK(port.toneCalls == std::vector<int>{2});
+    for (const std::string code : {"no_device", "invalid_params", "invalid_state"}) {
+        INFO(code);
+        port.refusal = code;
+        CHECK(errorCode(f.call(c, "engine.test_tone", firstOf(Value(0)))) == code);
+    }
+}
+
+TEST_CASE("the three methods are not_supported without a port and on a port that does not serve them",
+          "[protocol][transport][io]") {
+    const auto check = [](Fixture& f) {
+        const ConnectionId c = f.authed();
+        CHECK(errorCode(f.call(c, "engine.set_main_output", firstOf(Value(0)))) == "not_supported");
+        CHECK(errorCode(f.call(c, "engine.test_tone", firstOf(Value(0)))) == "not_supported");
+        CHECK(errorCode(f.call(c, "engine.input_meters", meters(true))) == "not_supported");
+        CHECK(errorCode(f.call(c, "engine.input_meters", meters(false))) == "not_supported");
+    };
+    {
+        Fixture f;
+        check(f);
+    }
+    FakePort port;
+    port.io = false;
+    Fixture f(withPort(port));
+    check(f);
+}
+
+TEST_CASE("engine.status and engine.select_device carry the outputs opened and the main output pair",
+          "[protocol][transport][io]") {
+    FakePort port;
+    protocol::DeviceInfo device{"fake", 48'000, 256, 0, 0};
+    device.outputChannels = 4;
+    device.mainOutput = protocol::MainOutput{0, 2};
+    port.reported.device = device;
+    Fixture f(withPort(port));
+    const ConnectionId c = f.authed();
+    const Value status = f.ok(c, "engine.status");
+    const Value& reported = at(status, "device");
+    CHECK(at(reported, "outputChannels").asNumber() == 4);
+    CHECK(canonical(at(reported, "mainOutput")) == R"({"first":0,"wanted":2})");
+    const Value selected = f.ok(c, "engine.select_device", Value(Object{{"id", Value("fake")}}));
+    CHECK(at(selected, "outputChannels").asNumber() == 0);
+    CHECK(canonical(at(selected, "mainOutput")) == R"({"first":0,"wanted":0})");
+}
+
+TEST_CASE("input meters run while any connection asks; a close counts as enabled false",
+          "[protocol][transport][io]") {
+    FakePort port;
+    Fixture f(withPort(port));
+    const ConnectionId a = f.authed();
+    const ConnectionId b = f.authed();
+    CHECK(canonical(f.ok(a, "engine.input_meters", meters(true))) == R"({"channels":2,"enabled":true})");
+    CHECK(canonical(f.ok(b, "engine.input_meters", meters(true))) == R"({"channels":2,"enabled":true})");
+    CHECK(canonical(f.ok(a, "engine.input_meters", meters(true))) == R"({"channels":2,"enabled":true})");
+    CHECK(port.meterCalls == std::vector<bool>{true});  // on once
+
+    SECTION("the last close turns them off once") {
+        f.transport.disconnect(a);
+        f.server.pump();
+        CHECK(port.meterCalls == std::vector<bool>{true});  // b still asks
+        f.transport.disconnect(b);
+        f.server.pump();
+        CHECK(port.meterCalls == std::vector<bool>{true, false});
+    }
+    SECTION("enabled false from the last asker turns them off once") {
+        CHECK(canonical(f.ok(a, "engine.input_meters", meters(false))) == R"({"channels":2,"enabled":false})");
+        CHECK(canonical(f.ok(a, "engine.input_meters", meters(false))) == R"({"channels":2,"enabled":false})");
+        CHECK(port.meterCalls == std::vector<bool>{true});
+        CHECK(canonical(f.ok(b, "engine.input_meters", meters(false))) == R"({"channels":0,"enabled":false})");
+        CHECK(port.meterCalls == std::vector<bool>{true, false});
+        f.transport.disconnect(b);
+        f.server.pump();
+        CHECK(port.meterCalls == std::vector<bool>{true, false});  // b no longer asked
+    }
+    SECTION("session.open keeps the askers") {
+        const std::filesystem::path other = f.dir.bundle().parent_path() / "Other.siann";
+        {
+            const session::Session created = session::Session::create(
+                other, model::Document::create("Other", 48'000), "tester", "2026-11-04T00:00:00Z");
+        }
+        const std::u8string path = other.u8string();
+        f.ok(a, "session.open", Value(Object{{"path", Value(std::string(path.begin(), path.end()))}}));
+        CHECK(port.meterCalls == std::vector<bool>{true});
+        f.transport.disconnect(a);
+        f.server.pump();
+        f.transport.disconnect(b);
+        f.server.pump();
+        CHECK(port.meterCalls == std::vector<bool>{true, false});
+    }
+}
+
+TEST_CASE("engine.capabilities lists the three methods with features mainOutput, testTone and inputMeters",
+          "[protocol][transport][io]") {
+    const auto capabilities = [](Fixture& f) { return f.ok(f.authed(), "engine.capabilities"); };
+    {
+        Fixture f;
+        const Value none = capabilities(f);
+        const auto& methods = at(none, "methods").asArray();
+        for (const std::string method : {"engine.set_main_output", "engine.test_tone", "engine.input_meters"}) {
+            INFO(method);
+            CHECK(std::any_of(methods.begin(), methods.end(), [&](const Value& m) { return m.asString() == method; }));
+        }
+        for (const std::string feature : {"mainOutput", "testTone", "inputMeters"}) {
+            CHECK_FALSE(at(at(none, "features"), feature.c_str()).asBool());
+        }
+    }
+    FakePort port;
+    Fixture f(withPort(port));
+    for (const std::string feature : {"mainOutput", "testTone", "inputMeters"}) {
+        INFO(feature);
+        CHECK(at(at(capabilities(f), "features"), feature.c_str()).asBool());
+    }
+    port.io = false;
+    CHECK_FALSE(at(at(capabilities(f), "features"), "testTone").asBool());
 }

@@ -79,6 +79,10 @@ public:
             throw host::DeviceError("device_open_failed", "the driver cannot run so");
         }
         host::AudioDeviceConfig opened = config;
+        if (outputs >= 0) {
+            // m5c-engine-io: a device with this many outputs opens those of the ones asked.
+            opened.outputChannels = std::min(opened.outputChannels, outputs);
+        }
         if (roundedBuffer > 0) {
             opened.bufferFrames = roundedBuffer;  // a driver that rounds the size asked for
         }
@@ -114,6 +118,7 @@ public:
     std::set<int> refusedBuffers;
     std::set<std::int64_t> refusedRates;
     int roundedBuffer = 0;
+    int outputs = -1;  // m5c-engine-io: the outputs the device has; -1: as many as asked
 };
 
 // What the rig's host lists (engine.devices): the device it starts on, two more
@@ -2653,4 +2658,150 @@ TEST_CASE("a gesture begun while a preview is heard starts from the preview's va
     audition->hearMain();
     CHECK(port.begin(gain) == 0.0);
     port.cancel(gain);
+}
+
+// ---- the main output pair and the test tone (m5c-engine-io, Protocol v0 item 46) -----
+
+namespace {
+
+// The rig on its "manual" entry with four outputs; "b" has two.
+void onFourOutputs(Rig& rig) {
+    rig.onMade = [](HeldDevice& device, const std::string& id) { device.outputs = id == "b" ? 2 : 4; };
+    rig.host->selectDevice("manual");
+    rig.useMade();
+    (void)rig.host->takeDevicesChanged();
+}
+
+// Plays the fixture from 0 for `blocks` blocks; every output channel of the device.
+std::vector<std::vector<float>> playAll(Rig& rig, int blocks = 60) {
+    rig.host->stop();
+    rig.pump(8);  // a pair switch, if any, has faded
+    rig.host->locate(0);
+    rig.host->play();
+    rig.settle();
+    std::vector<std::vector<float>> out;
+    for (int b = 0; b < blocks; ++b) {
+        rig.device->pumpAll(1, out);
+        rig.service();
+    }
+    return out;
+}
+
+bool sounds(const std::vector<float>& samples) {
+    return std::any_of(samples.begin(), samples.end(), [](float v) { return v != 0.0f; });
+}
+
+protocol::MainOutput mainOutputOf(Rig& rig) {
+    const protocol::EngineStatus status = rig.host->status();
+    REQUIRE(status.device.has_value());
+    return status.device->mainOutput;
+}
+
+}  // namespace
+
+TEST_CASE("the main output is the first two channels by default and any pair the device has",
+          "[engine][host][io]") {
+    const std::uint64_t violations = rt::allocationViolations();
+    Rig rig;
+    onFourOutputs(rig);
+    REQUIRE(rig.host->status().device.has_value());
+    CHECK(rig.host->status().device->outputChannels == 4);
+    CHECK(mainOutputOf(rig) == protocol::MainOutput{0, 0});
+    auto out = playAll(rig);
+    REQUIRE(out.size() == 4);
+    CHECK(sounds(out[0]));
+    CHECK_FALSE(sounds(out[2]));
+
+    CHECK(rig.host->setMainOutput(2) == protocol::MainOutput{2, 2});
+    CHECK(mainOutputOf(rig) == protocol::MainOutput{2, 2});
+    out = playAll(rig);
+    CHECK_FALSE(sounds(out[0]));
+    CHECK_FALSE(sounds(out[1]));
+    CHECK(sounds(out[2]));
+    CHECK(sounds(out[3]));
+    CHECK(rt::allocationViolations() == violations);
+
+    SECTION("kept across a selection") {
+        rig.host->selectDevice("manual");
+        rig.useMade();
+        CHECK(mainOutputOf(rig) == protocol::MainOutput{2, 2});
+        CHECK(sounds(playAll(rig)[2]));
+    }
+    SECTION("kept across a lost device's reopen") {
+        rig.device->reportLost();
+        rig.host->tick();
+        REQUIRE_FALSE(rig.host->status().device.has_value());
+        rig.advance(100ms);
+        CHECK(mainOutputOf(rig) == protocol::MainOutput{2, 2});
+        const auto again = playAll(rig);
+        CHECK_FALSE(sounds(again[0]));
+        CHECK(sounds(again[2]));
+    }
+    SECTION("kept across rebind") {
+        Fixture other;
+        rig.host->rebind(other.session);
+        CHECK(mainOutputOf(rig) == protocol::MainOutput{2, 2});
+    }
+}
+
+TEST_CASE("a main output pair the device lacks falls back to the first two and is reported once",
+          "[engine][host][io]") {
+    Rig rig;
+    onFourOutputs(rig);
+    rig.host->setMainOutput(2);
+    CHECK_FALSE(rig.host->takeDevicesChanged());  // the result reports it; no event
+
+    rig.host->selectDevice("b");  // two outputs
+    rig.useMade();
+    CHECK(rig.host->status().device->outputChannels == 2);
+    CHECK(mainOutputOf(rig) == protocol::MainOutput{0, 2});
+    CHECK(rig.host->takeDevicesChanged());
+    CHECK_FALSE(rig.host->takeDevicesChanged());
+    const auto out = playAll(rig);
+    REQUIRE(out.size() == 2);
+    CHECK(sounds(out[0]));
+
+    // A pair asked for while it falls back is wanted and reported as such.
+    CHECK(rig.host->setMainOutput(4) == protocol::MainOutput{0, 4});
+
+    rig.host->setMainOutput(2);
+    rig.host->selectDevice("manual");  // four again: the fallback clears
+    rig.useMade();
+    CHECK(mainOutputOf(rig) == protocol::MainOutput{2, 2});
+    CHECK(rig.host->takeDevicesChanged());
+    CHECK_FALSE(rig.host->takeDevicesChanged());
+}
+
+TEST_CASE("setMainOutput needs a device and a pair at or above 0", "[engine][host][io]") {
+    Rig rig;
+    onFourOutputs(rig);
+    CHECK(codeOf([&] { rig.host->setMainOutput(-1); }) == "invalid_params");
+    CHECK(mainOutputOf(rig) == protocol::MainOutput{0, 0});
+    rig.device->reportLost();
+    rig.host->tick();
+    CHECK(codeOf([&] { rig.host->setMainOutput(2); }) == "no_device");
+}
+
+TEST_CASE("the test tone plays on a pair the device has and is refused otherwise", "[engine][host][io]") {
+    const std::uint64_t violations = rt::allocationViolations();
+    Rig rig;
+    onFourOutputs(rig);
+    CHECK(codeOf([&] { rig.host->testTone(3); }) == "invalid_params");  // 3, 4 on four outputs
+    CHECK(codeOf([&] { rig.host->testTone(-2); }) == "invalid_params");
+    const protocol::TestTone tone = rig.host->testTone(2);
+    CHECK(tone.first == 2);
+    CHECK(tone.durationMs == 1'000);
+    std::vector<std::vector<float>> out;
+    for (int b = 0; b < 10; ++b) {
+        rig.device->pumpAll(1, out);
+        rig.service();
+    }
+    CHECK(sounds(out[2]));
+    CHECK(out[2] == out[3]);
+    CHECK_FALSE(sounds(out[0]));  // stopped: the master is silent
+    CHECK(rt::allocationViolations() == violations);
+
+    rig.device->reportLost();
+    rig.host->tick();
+    CHECK(codeOf([&] { rig.host->testTone(0); }) == "no_device");
 }
