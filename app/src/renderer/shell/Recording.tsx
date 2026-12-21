@@ -14,13 +14,16 @@
 // - InputRow: the first .irow of sec('Routing'): the label In and the .pick
 //   with the input's name and ic('chev','s'), a native <select> over it (the
 //   open input's mono ports and stereo pairs, and no input) that sends one
-//   track.set_input. Disabled while the track records (track_recording).
+//   track.set_input. Disabled while the track records (track_recording);
+//   while its take commits (m6b-ui-loop-record) aria-disabled with the reason:
+//   it keeps the focus, does not open and sends nothing.
 // - RecordButton: the transport's `.tbtn.rec` holding ic('rec'), pressed
 //   while recording; a click sends transport.record. Without a device or an
 //   input it is the way into Studio Setup (aria-disabled, the reason and the
 //   hint, a click opens it), as the other transport buttons; with nothing
-//   armed it is aria-disabled with that reason. Its tooltip names the record
-//   options that are on. A right-click (or the menu key) opens RecordOptions.
+//   armed, and while the last recording commits, it is aria-disabled with
+//   that reason. Its tooltip names the record options that are on. A
+//   right-click (or the menu key) opens RecordOptions.
 // - RecordOptions: an app-only panel (the mockup draws none; shell.css on
 //   existing tokens, the pattern of the metronome's level): punch in, punch
 //   out, pre-roll and count-in with their bar counts (1 to 8), each showing
@@ -43,7 +46,7 @@ import { GUARD_REASON } from '../model/edit-guard';
 import { inputLabel, inputPorts, portKey, portOfKey } from '../model/input-ports';
 import { clampBars, MAX_BARS, MIN_BARS, type LoopClickController, type TransportState } from '../model/loop-click';
 import type { PendingTake } from '../model/pending-takes';
-import { monitorOf, type ArmBlock, type RecordBlock, type RecordController } from '../model/record';
+import { monitorOf, type ArmBlock, type InputBlock, type RecordBlock, type RecordController } from '../model/record';
 import type { SessionClient } from '../model/session-client';
 import { useEditGuard } from '../plans/heard-context';
 import { formatPosition } from '../timeline/transport-time';
@@ -62,6 +65,7 @@ const ARM_REASONS: Readonly<Record<ArmBlock, MessageKey>> = {
 const RECORD_REASONS: Readonly<Record<RecordBlock, MessageKey>> = {
   disconnected: 'error.disconnected',
   guard: GUARD_REASON,
+  committing: 'record.reason.committing',
   noDevice: 'record.reason.noDevice',
   noInput: 'record.reason.noInput',
   nothingArmed: 'record.reason.nothingArmed',
@@ -129,8 +133,9 @@ export function InputRow({ host, track }: { host: RecordHost; track: TrackEntity
   const t = useT();
   const open = useRecordValue<number | null>(host, (c) => c.openChannels(), null);
   const guard = useEditGuard();
-  const recording = useRecordValue(host, (c) => c.inputBlock(track.id) === 'recording', false);
-  const blocked = recording || guard !== null;
+  const block = useRecordValue<InputBlock | null>(host, (c) => c.inputBlock(track.id), null);
+  const recording = block === 'recording';
+  const committing = block === 'committing';
   const current = track.input ?? null;
   const ports = inputPorts(open ?? 0);
   const currentKey = portKey(current);
@@ -148,8 +153,11 @@ export function InputRow({ host, track }: { host: RecordHost; track: TrackEntity
           data-testid="inspector-input"
           aria-label={t('input.select', { track: track.name })}
           value={currentKey}
-          disabled={blocked}
-          title={recording ? t('input.reason.recording') : (guard ?? undefined)}
+          disabled={recording || guard !== null}
+          {...(committing && guard === null ? { 'aria-disabled': 'true' as const } : {})}
+          title={recording ? t('input.reason.recording') : (guard ?? (committing ? t('input.reason.committing') : undefined))}
+          onMouseDown={committing ? (event) => event.preventDefault() : undefined}
+          onKeyDown={committing ? (event) => event.key !== 'Tab' && event.preventDefault() : undefined}
           onChange={(event) => host.controller.setInput(track.id, portOfKey(event.currentTarget.value))}
         >
           <option value="none">{t('input.none')}</option>

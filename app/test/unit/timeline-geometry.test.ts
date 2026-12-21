@@ -83,6 +83,24 @@ test('clip rectangles follow root.trackOrder, one lane per track', () => {
   assert.equal(rects.length, 3);
 });
 
+// m6b-ui-loop-record: a loop recording's passes lie over each other and one is heard.
+test('a track\'s unmuted clips are drawn over its muted ones and hit first; without the option, and without a muted clip, the order is by position', () => {
+  const pass = (id: string, position: string, length: string, muted: boolean) => ({ ...clip(id, 'trk_b', 'med_sq', position, '0', length), ...(muted ? { muted: true as const } : {}) });
+  const snapshot = {
+    ...sampleSnapshot(),
+    clips: [pass('clp_take', '12000', '36000', true), pass('clp_take_2', '4800', '43200', false), pass('clp_take_3', '4800', '20000', true), clip('clp_a', 'trk_a', 'med_si', '0', '0', '9600')],
+  };
+  const rects = clipRects(snapshot, VIEW, { mutedUnder: true });
+  assert.deepEqual(rects.map((r) => r.clipId), ['clp_take_3', 'clp_take', 'clp_take_2', 'clp_a']);
+  // x 150 (frame 15000) is in all three: the heard one, drawn last, is hit.
+  assert.equal(hitTest(rects, 150, 50)?.rect.clipId, 'clp_take_2');
+  // M5b's order: by position, the later start on top.
+  const plain = clipRects(snapshot, VIEW);
+  assert.deepEqual(plain.map((r) => r.clipId), ['clp_take_2', 'clp_take_3', 'clp_take', 'clp_a']);
+  assert.equal(hitTest(plain, 150, 50)?.rect.clipId, 'clp_take');
+  assert.deepEqual(clipRects(sampleSnapshot(), VIEW, { mutedUnder: true }), clipRects(sampleSnapshot(), VIEW));
+});
+
 test('a clip of a track missing from trackOrder, or in the music domain, is not drawn', () => {
   const base = sampleSnapshot();
   const music = { ...clip('clp_m', 'trk_a', 'med_sq', '960', '0', '100'), position: { domain: 'music' as const, value: '960' } };

@@ -23,7 +23,9 @@ const EVENTS_DOC = 'docs/schemas/protocol-events-v1.md';
 const MCP_DOC = 'docs/schemas/protocol-mcp-v0.md';
 const FULL = 'app/test/unit/fixtures/capabilities-full.json';
 const REDUCED = 'app/test/unit/fixtures/capabilities-reduced.json';
-const SUBSETS = ['app/test/unit/fixtures/capabilities-no-plugins.json', 'app/test/unit/fixtures/capabilities-no-master.json'];
+// m6b-ui-loop-record: an engine that records but has no loop recording.
+const NO_LOOP = 'app/test/unit/fixtures/capabilities-no-loop-recording.json';
+const SUBSETS = ['app/test/unit/fixtures/capabilities-no-plugins.json', 'app/test/unit/fixtures/capabilities-no-master.json', NO_LOOP];
 const DOCS_PLACE = 'docs/schemas/protocol-*.md';
 
 const DOTTED = /^[a-z_]+\.[a-z_]+$/;
@@ -822,10 +824,14 @@ test('the device details and the device list event are documented and in the fix
 // m6b-loop-takes: the feature in every fixture that records, and the fields of the
 // record state and of the take manifest in the docs.
 test('loop recording is documented and in the fixtures', () => {
-  for (const file of [FULL, ...SUBSETS]) {
+  for (const file of [FULL, ...SUBSETS].filter((f) => f !== NO_LOOP)) {
     const { features } = JSON.parse(read(file));
     assert.equal(features.loopRecording, features.recording, `features.loopRecording in ${file}`);
   }
+  // The fixture without it is the full one less that feature.
+  const { loopRecording, ...features } = JSON.parse(read(FULL)).features;
+  assert.equal(loopRecording, true);
+  assert.deepEqual(JSON.parse(read(NO_LOOP)), { ...JSON.parse(read(FULL)), features });
   const engine = read('docs/schemas/protocol-engine-v0.md');
   for (const field of ['loop', 'pass']) {
     assert.ok(engine.includes(`\`${field}\``), `the record state documents ${field}`);
