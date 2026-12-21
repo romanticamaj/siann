@@ -1917,18 +1917,21 @@ test('Status bar and first start tour (m5c-ui-status-first-run)', async () => {
     const route = await routeDevices(page, speakers);
     await expect(page.getByTestId('start-asio')).toBeVisible();
     await shoot(page, 'Start view: the audio row with an ASIO driver', 'The output and the input in use by name, Studio Setup, and the ASIO driver that was found with Use it; nothing is switched by itself.', { number: next(), ...feature });
+    // Use it: Studio Setup's choice opens the ASIO driver, and the line goes.
+    await page.getByTestId('start-asio-use').click();
+    await segment('running');
+    await expect(page.getByTestId('device')).toContainText('ASIO');
+    await expect(page.getByTestId('start-asio')).toHaveCount(0);
+    await shoot(page, 'Status bar: an ASIO device running', 'Kind, name, kHz / buffer and the round trip in ms; the start view\'s ASIO line is gone once a choice is kept.', { number: next(), ...feature });
     // Running without an input: the No input tag.
     await page.getByTestId('start-audio-setup').click();
+    await page.getByTestId('setup-kind-shared').click();
+    await phase('running');
     await page.getByTestId('setup-input').selectOption('');
     await phase('running');
     await close();
     await expect(page.locator('.devseg .tag.warn')).toBeVisible();
     await shoot(page, 'Status bar: running without an input', 'The device segment is a button that opens Studio Setup; an output without an input says No input, the commonest reason a recording cannot start.', { number: next(), ...feature });
-    // Use it: the ASIO driver runs.
-    await page.getByTestId('start-asio-use').click();
-    await segment('running');
-    await expect(page.getByTestId('device')).toContainText('ASIO');
-    await shoot(page, 'Status bar: an ASIO device running', 'Kind, name, kHz / buffer and the round trip in ms; the start view\'s ASIO line is gone once ASIO runs.', { number: next(), ...feature });
     // Lost while it ran: the segment, the toast and Studio Setup.
     route.lost = true;
     await segment('lost');
@@ -1940,7 +1943,7 @@ test('Status bar and first start tour (m5c-ui-status-first-run)', async () => {
     await phase('running');
     // Cannot open: every device refused, nothing runs.
     for (const id of ['ASIO/Focusrite USB ASIO', speakers.id, 'Windows Audio/Monitor (HDMI)']) route.refused.add(id);
-    await page.getByTestId('setup-kind-shared').click();
+    await page.getByTestId('setup-kind-asio').click();
     await phase('failed');
     await page.getByTestId('setup-banner').locator('summary').click();
     await shoot(page, 'Studio Setup: a device that cannot open', 'Err banner: the device and the reason in words, Retry, and the engine\'s code and message only behind Details.', { number: next(), ...feature });
@@ -1965,7 +1968,7 @@ test('Status bar and first start tour (m5c-ui-status-first-run)', async () => {
     const list = path.join(scratch, 'devices.json');
     fs.writeFileSync(list, '[]');
     const sessionDir = seedBundle(scratch, [{ id: 'trk_vox', name: 'Vox Lead' }]);
-    await start({ sessionDir, name: 'none', args: ['--test-device-list', list] });
+    await start({ sessionDir, name: 'none', audio: null, args: ['--test-device-list', list] });
     await segment('none');
     await shoot(page, 'Status bar: no audio device', 'no_device in words: no audio device, click to set up.', { number: next(), ...feature });
     await setup();
