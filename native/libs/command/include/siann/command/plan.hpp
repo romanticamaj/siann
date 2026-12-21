@@ -137,6 +137,19 @@ private:
     std::vector<StaleEntity> changed_;
 };
 
+// Code audition_step_dependency (m5c-engine-audition-ticked): a ticked step of a
+// plan preview does not apply without the unticked ones. step() is the step's
+// index in the original plan, cause() the code of the command error it threw.
+class StepDependencyError : public CommandError {
+public:
+    StepDependencyError(std::size_t step, std::string cause, const std::string& message);
+
+    const std::string& cause() const noexcept { return cause_; }
+
+private:
+    std::string cause_;
+};
+
 // Holds plans by hash text. Errors are CommandError: not_found (unknown plan
 // or base revision), invalid_state, invalid_params, plan_stale
 // (PlanStaleError), plan_not_applied, rollback_conflict (RollbackError), or
@@ -174,6 +187,16 @@ public:
                                std::string time);
 
     const Plan& reject(std::string_view planHashText, std::string rejectedBy, std::string time, std::string note);
+
+    // What hearing these steps of a validated plan plays (m5c-engine-audition-ticked;
+    // spec, "Proposal audition (A/B)", decisions of 2026-12-21): the steps, in
+    // the plan's order whatever the order given, prepared on main's head after
+    // the plan's staleness check. Changes nothing: no plan, state or generation.
+    // Throws not_found, invalid_state (not validated), invalid_params (no step,
+    // a step twice, an index out of range), PlanStaleError, or
+    // StepDependencyError for the first ticked step that does not apply.
+    model::Document previewDocument(const History& history, std::string_view planHashText,
+                                    const std::vector<std::size_t>& stepIndexes) const;
 
     // Re-runs the staleness check, then commits through history.commit (or the
     // given commit function, which the session uses for its journal).

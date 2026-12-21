@@ -480,6 +480,9 @@ hash::Digest planHash(const Plan& plan) {
 PlanStaleError::PlanStaleError(std::string planHashText, std::vector<StaleEntity> changed)
     : CommandError("plan_stale", staleMessage(changed)), plan_(std::move(planHashText)), changed_(std::move(changed)) {}
 
+StepDependencyError::StepDependencyError(std::size_t step, std::string cause, const std::string& message)
+    : CommandError("audition_step_dependency", message, step), cause_(std::move(cause)) {}
+
 std::vector<std::string> PlanStaleError::changedEntityKeys() const {
     std::vector<std::string> keys;
     keys.reserve(changed_.size());
@@ -629,6 +632,44 @@ const Plan& PlanStore::approvePartial(const History& history, std::string_view p
     touch();
 
     return approve(history, subHash, std::move(approvedBy), std::move(time));
+}
+
+model::Document PlanStore::previewDocument(const History& history, std::string_view planHashText,
+                                           const std::vector<std::size_t>& stepIndexes) const {
+    const Plan* plan = find(planHashText);
+    if (plan == nullptr) {
+        throw CommandError("not_found", "no plan with hash " + std::string(planHashText));
+    }
+    if (plan->state != PlanState::validated) {
+        throw CommandError("invalid_state", "only a validated plan can be previewed; this one is " +
+                                                std::string(planStateName(plan->state)));
+    }
+    std::vector<std::size_t> indexes = stepIndexes;
+    std::sort(indexes.begin(), indexes.end());
+    if (indexes.empty()) {
+        throw CommandError("invalid_params", "a preview needs at least one step");
+    }
+    if (std::adjacent_find(indexes.begin(), indexes.end()) != indexes.end()) {
+        throw CommandError("invalid_params", "a preview lists a step twice");
+    }
+    if (indexes.back() >= plan->steps.size()) {
+        throw CommandError("invalid_params", "a preview names step " + std::to_string(indexes.back()) +
+                                                 " of a plan with " + std::to_string(plan->steps.size()));
+    }
+    requireFresh(history, *plan);
+    std::vector<Command> ticked;
+    ticked.reserve(indexes.size());
+    for (const std::size_t index : indexes) {
+        ticked.push_back(plan->steps[index]);
+    }
+    try {
+        return prepareTransaction(history.head().document, ticked).result;
+    } catch (const CommandError& error) {
+        const std::size_t original = indexes[std::min(error.step(), indexes.size() - 1)];
+        throw StepDependencyError(original, error.code(),
+                                  "step " + std::to_string(original) +
+                                      " does not apply without the steps left out: " + error.what());
+    }
 }
 
 const Plan& PlanStore::reject(std::string_view planHashText, std::string rejectedBy, std::string time,
