@@ -414,10 +414,17 @@ burst of notifications is one event, sent once 250 ms pass without another, at
 most 1 s after the first. The listing may turn out the same. On macOS a change of
 the default device alone is not reported. The event comes only where
 `engine.capabilities` has `features.deviceListEvents` true (a `SIANN_WITH_JUCE`
-build on Windows and macOS), with one exception (m5c-engine-device-config,
-Protocol v0 item 44): after a driver's control panel changed what the running
-device runs at (or the driver restarted itself) and the engine reopened it, the
-event comes once in any build, so a client lists the device's new buffer size and rate. It is never a revision: the read model only advances
+build on Windows and macOS), with two exceptions, each one event in any build.
+After a driver's control panel changed what the running device runs at (or the
+driver restarted itself) and the engine reopened it (m5c-engine-device-config,
+Protocol v0 item 44), so a client lists the device's new buffer size and rate. And
+when a device (re)opens and the main output's fallback starts or ends
+(m5c-engine-io, Protocol v0 item 46): the wanted pair is one the newly opened
+device lacks, or the pair that fell back is there again. What changed is then in
+`engine.status`, the device's `mainOutput` and `outputChannels`
+([Protocol engine v0](protocol-engine-v0.md), engine.set_main_output), not
+necessarily in the listing, so a client reads `engine.status` as well as
+`engine.devices` on this event. It is never a revision: the read model only advances
 `lastSeq`.
 
 ### `agent.changed` (m5b-engine-plan-metadata)

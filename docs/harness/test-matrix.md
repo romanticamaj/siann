@@ -939,7 +939,7 @@ documented and in the fixture".
 
 | Feature | N (ctest) | R | U (app unit) | B (Node) | OS | Gaps |
 |---|---|---|---|---|---|---|
-| m5c-engine-io (E5, E6, E7 of the audio setup review; spec Protocol v0 item 46) | Y (`fake_device_test` `[io]`, `graph_driver_test` `[driver][io]`, `realtime_channel_test`, `transport_methods_test` and `mcp_adapter_test` `[io]`, `engine_host_test` `[engine][host][io]`, `engine_record_test` `[engine][record][io]`, `engine_launch_test` `[engine][launch][io]`) | Y (the pair switch, the tone and the input meters run under the allocation guard in `graph_driver_test` and `engine_host_test`; the driver adds atomics and preallocated arrays only) | - (no UI in this feature; the six capabilities fixtures carry the three methods and features) | Y (`protocol-parity`) | 3 | - (no platform skip: every case runs on the fake and manual devices on the three OSes; real interfaces with more than two outputs are the maintainer's, in M5c's `interface-hands-on` gate; no MCP tool, by `kNotMcp`; tour states changed: none) |
+| m5c-engine-io (E5, E6, E7 of the audio setup review; spec Protocol v0 item 46) | Y (`fake_device_test` `[io]`, `graph_driver_test` `[driver][io]`, `realtime_channel_test`, `transport_methods_test` and `mcp_adapter_test` `[io]`, `engine_host_test` `[engine][host][io]`, `engine_record_test` `[engine][record][io]`, `engine_launch_test` `[engine][launch][io]`) | Y (the pair switch, the tone and the input meters run under the allocation guard in `graph_driver_test` and `engine_host_test`; the driver adds atomics and preallocated arrays only) | - (no UI in this feature; the six capabilities fixtures carry the three methods and features) | Y (`protocol-parity`) | 3 | - (no platform skip: every case runs on the fake and manual devices on the three OSes; real interfaces with more than two outputs are the maintainer's, in M5c's `interface-hands-on` gate, and against the shipped engine a pair other than the first two runs on `--device fake --fake-outputs N`; no MCP tool, by `kNotMcp`; tour states changed: none) |
 
 Per acceptance item (`m5c-engine-io`): 1 `graph_driver_test` "the device inputs
 are metered without arming while metering is on", `realtime_channel_test`
@@ -979,6 +979,39 @@ not_supported without a port and on a port that does not serve them",
 inputMeters", `mcp_adapter_test` `[io]`, `protocol_parity_test`, Node
 `protocol-parity` "the main output pair, the test tone and the input meters are
 documented and in the fixtures".
+
+Hostile input and the findings of the verification and the security review
+(`m5c-engine-io`, 2026-12-22). A `first` near the top of int, at each layer:
+`graph_driver_test` "a main output pair near the top of int falls back to the first
+two channels" (set before the start and while the device runs, under the allocation
+guard) and "the test tone refuses a pair near the top of int"; `engine_host_test` "a
+main output pair above channel 255, up to the top of int, is refused and changes
+nothing"; `transport_methods_test` "engine.set_main_output and engine.test_tone
+refuse a first above 255, up to the top of int, before the port"; and
+`engine_launch_test` "the engine serves the main output pair, the test tone and the
+input meters on the fake device" (256, the top of int and 2^32 refused over the
+socket, the wanted pair unchanged, the engine still serving). The bound itself:
+`graph_driver_test` "a main output first outside 0 to 255 is stored as the first
+two". The meters' reset: `graph_driver_test` "device input meters start from silence
+when metering is switched on again" and "device input meters start from silence on a
+newly started device", `engine_record_test` "the host's input meters start from
+silence when switched on again and on a newly selected input". The tone on one
+channel (`channels`): `graph_driver_test` "the test tone on one channel sounds there
+only, the last of an odd count included" (three outputs, sample-exact against the
+independent tone, under the allocation guard) and "a one-channel test tone after a
+pair's fades the pair out and sounds alone", `engine_host_test` "the test tone plays
+on one channel alone when asked, the last of the device included",
+`transport_methods_test` "engine.test_tone takes channels 1 or 2 and answers it".
+`--fake-outputs`: `engine_launch_test` "a fake device with more outputs plays the
+master on a pair other than the first two" (five outputs: the listing and its names,
+a pair on 2 and 3 and on 3 and 4 effective, 4 and 5 falling back, the tone on 3 and 4
+and on 4 alone, kept across `engine.select_device`) and the option's usage errors in
+"a fake callback time needs the fake device and sane bounds". Node `protocol-parity`
+requires `channels` and the bound on `first` in the two sections. A tone that
+sounds as a recording starts is stopped and its fade-out overlaps the take's first
+frames at the device output (spec item 46, decided 2026-12-22): `engine_record_test`
+"a recording that starts while a test tone sounds ends the tone with its fade-out"
+measures that tail and that the master alone follows it.
 
 ### M6a Automation (landed features)
 

@@ -1064,7 +1064,8 @@ void EngineHost::deviceListChanged() {
 
 bool EngineHost::takeDevicesChanged() {
     if (devicesReconfigured_) {
-        // Protocol v0 item 44: what the running device opened with changed.
+        // What the running device opened with changed (Protocol v0 item 44), or a
+        // main-output fallback started or ended on a (re)open (item 46).
         devicesReconfigured_ = false;
         listChangedFirst_.reset();
         return true;

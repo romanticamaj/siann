@@ -260,8 +260,13 @@ public:
 
     // engine.devices: every device --device could name, `current` marking one.
     virtual std::vector<DeviceDescription> devices() const = 0;
-    // Protocol v0 item 39: whether the device list changed since the last call, asked
-    // by every pump; true is one engine.devices_changed. The port coalesces.
+    // Protocol v0 item 39: whether something about the devices changed since the last
+    // call, asked by every pump; true is one engine.devices_changed. The port
+    // coalesces. Three reasons: the system's device list changed (only where
+    // watchesDeviceList()); and, in any build, a reopen changed what the running
+    // device runs at (item 44), or a (re)open started or ended a main-output fallback
+    // (item 46), which shows in status().device's mainOutput and outputChannels, not
+    // in devices().
     virtual bool takeDevicesChanged() { return false; }
     // Whether the port watches the list at all (features.deviceListEvents).
     virtual bool watchesDeviceList() const { return false; }

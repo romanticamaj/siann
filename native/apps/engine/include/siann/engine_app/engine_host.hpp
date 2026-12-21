@@ -239,6 +239,9 @@ public:
     std::vector<protocol::DeviceDescription> devices() const override;
     // Protocol v0 item 39: the watch's notifications, as one change once
     // kDeviceListQuiet passed without another or kDeviceListLongest since the first.
+    // And at once, watched list or not: a reopen at the driver's own size and rate
+    // (item 44), and a device (re)open that starts or ends the main output's fallback
+    // (item 46; what changed is status().device->mainOutput and outputChannels).
     bool takeDevicesChanged() override;
     bool watchesDeviceList() const override { return deviceListWatch_ != nullptr; }
     protocol::DeviceInfo selectDevice(const std::string& id) override;
@@ -492,7 +495,8 @@ private:
     // Set from any thread by a device that restarted itself; shared with the
     // handler, which a device object kept closed may still hold.
     std::shared_ptr<std::atomic<bool>> reconfigured_ = std::make_shared<std::atomic<bool>>(false);
-    // A restart changed what the device runs at: one engine.devices_changed.
+    // A restart changed what the device runs at, or a (re)open started or ended the
+    // main output's fallback: one engine.devices_changed.
     bool devicesReconfigured_ = false;
     // Protocol v0 item 46 (m5c-engine-io): the wanted main output pair, whether the
     // running device lacks it, and whether a client asks for the input meters.
