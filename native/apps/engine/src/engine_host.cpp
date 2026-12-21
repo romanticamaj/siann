@@ -997,7 +997,10 @@ protocol::MainOutput EngineHost::setMainOutput(int first) {
     return protocol::MainOutput{effectiveMainOutput(), wantedMainOutput_};
 }
 
-protocol::TestTone EngineHost::testTone(int first) {
+protocol::TestTone EngineHost::testTone(int first, int channels) {
+    if (channels < 1 || channels > realtime::GraphDriver::kRenderChannels) {
+        throw protocol::TransportPortError("invalid_params", "the test tone plays on 1 or 2 channels");
+    }
     if (first < 0 || first > protocol::kMaxOutputFirst) {
         throw protocol::TransportPortError("invalid_params", "the test tone's pair starts at a channel from 0 to " +
                                                                  std::to_string(protocol::kMaxOutputFirst));
@@ -1007,14 +1010,15 @@ protocol::TestTone EngineHost::testTone(int first) {
         throw protocol::TransportPortError("invalid_state", "no test tone while recording");
     }
     const int outputs = engine_->driver().deviceStatus().outputChannels;
-    if (!realtime::GraphDriver::pairFits(first, realtime::GraphDriver::kRenderChannels, outputs)) {
-        throw protocol::TransportPortError("invalid_params", "the device opened " + std::to_string(outputs) +
-                                                                 " outputs, no pair from " + std::to_string(first));
+    if (!realtime::GraphDriver::pairFits(first, channels, outputs)) {
+        throw protocol::TransportPortError(
+            "invalid_params", "the device opened " + std::to_string(outputs) + " outputs, " +
+                                  (channels > 1 ? "no pair from " : "no channel ") + std::to_string(first));
     }
-    if (!engine_->driver().startTestTone(first)) {
+    if (!engine_->driver().startTestTone(first, channels)) {
         throw protocol::TransportPortError("no_device", "the engine has no running audio device");
     }
-    return protocol::TestTone{first, realtime::kTestToneMs};
+    return protocol::TestTone{first, channels, realtime::kTestToneMs};
 }
 
 int EngineHost::setInputMeters(bool enabled) {

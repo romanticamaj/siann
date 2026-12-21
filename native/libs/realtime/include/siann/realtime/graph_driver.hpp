@@ -155,8 +155,8 @@ class Recorder;
 namespace siann::realtime {
 
 // The test tone of Protocol v0 item 46 (m5c-engine-io): a sine at kTestToneHz,
-// kTestToneDbfs peak on both channels of its pair, kTestToneMs long at the device
-// rate with a linear fade of kTestToneFadeMs at each end.
+// kTestToneDbfs peak on both channels of its pair (or on its one channel),
+// kTestToneMs long at the device rate with a linear fade of kTestToneFadeMs at each end.
 inline constexpr double kTestToneHz = 440.0;
 inline constexpr double kTestToneDbfs = -20.0;
 inline constexpr int kTestToneMs = 1'000;
@@ -671,10 +671,11 @@ public:
         mainFirst_.store(first < 0 || first > kMaxOutputFirst ? 0 : first, std::memory_order_release);
     }
     int mainOutput() const noexcept { return mainFirst_.load(std::memory_order_acquire); }
-    // Control side, while the device runs: starts the test tone on `first, first + 1`,
-    // or restarts it there (the one sounding fades out first). False, and nothing
-    // sounds, when the device is not running or did not open that pair.
-    bool startTestTone(int first) noexcept;
+    // Control side, while the device runs: starts the test tone on `channels` (1 or
+    // 2) outputs from `first`, or restarts it there (the one sounding fades out
+    // first). False, and nothing sounds, when the device is not running or did not
+    // open those channels, or for another channel count.
+    bool startTestTone(int first, int channels = kRenderChannels) noexcept;
     // Any thread: the tone fades out (within kTestToneFadeMs) and ends.
     void stopTestTone() noexcept;
     // Any thread: a tone was asked for and has not ended.
@@ -978,8 +979,10 @@ private:
     int appliedFirst_ = 0;
     int pairLevel_ = 0;
     std::array<float*, kRenderChannels> pairPointers_{};
-    // The test tone: a request (generation << 8 | first) and the generation a stop
-    // covers, from the control side; what the audio thread adopted and whether it sounds.
+    // The test tone: a request (generation << kToneShift | channels << 8 | first) and
+    // the generation a stop covers, from the control side; what the audio thread
+    // adopted and whether it sounds.
+    static constexpr int kToneShift = 16;
     std::uint64_t toneNext_ = 0;  // control side
     std::atomic<std::uint64_t> toneRequest_{0};
     std::atomic<std::uint64_t> toneStop_{0};
@@ -994,6 +997,7 @@ private:
     std::uint64_t toneGeneration_ = 0;
     bool toneOn_ = false;
     int toneFirst_ = 0;
+    int toneChannels_ = kRenderChannels;
     std::int64_t tonePosition_ = 0;
     std::int64_t toneEnd_ = 0;
     // The device input meters.

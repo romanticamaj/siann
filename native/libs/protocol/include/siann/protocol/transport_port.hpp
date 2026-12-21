@@ -86,9 +86,11 @@ struct MainOutput {
 // refuses a first above it before the port, and a port refuses it again.
 inline constexpr int kMaxOutputFirst = 255;
 
-// engine.test_tone's answer (Protocol v0 item 46): the pair and the tone's length.
+// engine.test_tone's answer (Protocol v0 item 46): the channels (`channels` of them
+// from `first`: a pair, or one alone) and the tone's length.
 struct TestTone {
     int first = 0;
+    int channels = 2;
     int durationMs = 0;
 };
 
@@ -326,10 +328,12 @@ public:
         (void)first;
         throw TransportPortError("not_supported", "this engine host has no main output choice");
     }
-    // engine.test_tone: the tone on `first, first + 1`. Throws no_device,
-    // invalid_params for a pair the device did not open, invalid_state while recording.
-    virtual TestTone testTone(int first) {
+    // engine.test_tone: the tone on `channels` outputs (1 or 2, checked by the server)
+    // from `first`. Throws no_device, invalid_params for channels the device did not
+    // open, invalid_state while recording.
+    virtual TestTone testTone(int first, int channels) {
         (void)first;
+        (void)channels;
         throw TransportPortError("not_supported", "this engine host plays no test tone");
     }
     // engine.input_meters: the server turns the meters on when the first connection

@@ -3347,11 +3347,21 @@ struct ProtocolServer::Impl {
             return success(request.requestId, Value(Object{{"mainOutput", mainOutputJson(main)}}));
         }
         if (method == "engine.test_tone") {
-            onlyParams(request.params, {"first"}, method);
+            // `channels` 1 tests one output alone (the last of an odd count); 2, the
+            // default, a pair.
+            onlyParams(request.params, {"first", "channels"}, method);
             const int first = requireFirstChannel(request.params, method);
-            const TestTone tone = requireDeviceIo().testTone(first);
-            return success(request.requestId,
-                           Value(Object{{"first", Value(tone.first)}, {"durationMs", Value(tone.durationMs)}}));
+            int channels = 2;
+            if (const Value* asked = request.params.find("channels")) {
+                if (asked->kind() != Value::Kind::number || (asked->asNumber() != 1 && asked->asNumber() != 2)) {
+                    throw ProtocolError("invalid_params", "engine.test_tone: channels must be 1 or 2");
+                }
+                channels = static_cast<int>(asked->asNumber());
+            }
+            const TestTone tone = requireDeviceIo().testTone(first, channels);
+            return success(request.requestId, Value(Object{{"first", Value(tone.first)},
+                                                           {"channels", Value(tone.channels)},
+                                                           {"durationMs", Value(tone.durationMs)}}));
         }
         if (method == "engine.input_meters") {
             onlyParams(request.params, {"enabled"}, method);

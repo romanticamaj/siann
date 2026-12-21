@@ -261,9 +261,10 @@ public:
     // that lacks it plays the master on its first two outputs, and a (re)open that
     // starts or ends that fallback is one engine.devices_changed.
     protocol::MainOutput setMainOutput(int first) override;
-    // The test tone on `first, first + 1`: no_device, invalid_params for a pair the
-    // device did not open, invalid_state while recording or committing its takes.
-    protocol::TestTone testTone(int first) override;
+    // The test tone on `channels` (1 or 2) outputs from `first`: no_device,
+    // invalid_params for channels the device did not open or another count,
+    // invalid_state while recording or committing its takes.
+    protocol::TestTone testTone(int first, int channels) override;
     // The device input meters: on while asked (the server counts the askers), metered
     // by the driver while an input is open; returns inputMeterChannels().
     int setInputMeters(bool enabled) override;
