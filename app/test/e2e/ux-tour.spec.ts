@@ -1714,6 +1714,10 @@ test('Studio Setup tour (m5c-ui-device-choice)', async () => {
     await page.getByTestId('setup-close').click();
     await page.getByTestId('transport-stop').click();
     await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'false');
+    // The take commits after the stop (Record is disabled meanwhile); closing before
+    // that leaves it pending, and the next start would open the pending takes dialog.
+    await expect(page.getByTestId('transport-record')).not.toHaveAttribute('aria-disabled', 'true', { timeout: 30_000 });
+    await expect.poll(async () => Number(await page.getByTestId('clip-count').textContent()), { timeout: 30_000 }).toBeGreaterThan(0);
     await app!.close();
     app = undefined;
     await start(sessionDir, 'missing', { output: 'ASIO/Scarlett 4i4 USB', input: 'ASIO/Scarlett 4i4 USB' });
