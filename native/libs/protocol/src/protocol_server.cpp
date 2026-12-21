@@ -2837,6 +2837,18 @@ struct ProtocolServer::Impl {
         events.publish("audition.changed", heardJson(heardSide()));
     }
 
+    // Command thread, around the requests of every pump: a preview that a
+    // commit outside a request ended (the engine host's recording or import
+    // made its plan stale) is announced once; previewOwner_ outlives a
+    // preview only then, since publishLifecycle clears it after a request.
+    void publishPreviewEnded() {
+        if (!previewOwner_ || options.auditionPort == nullptr || options.auditionPort->previewed()) {
+            return;
+        }
+        previewOwner_.reset();
+        events.publish("audition.changed", heardJson(heardSide()));
+    }
+
     // Command thread: a preview started by an MCP session that ended (DELETE
     // or idle) ends with it.
     void endPreviewOfGoneAgent() {
@@ -3642,6 +3654,7 @@ struct ProtocolServer::Impl {
         agents.expire(options.agentIdleMs);
         expireRequestsOfGoneAgents();
         endPreviewOfGoneAgent();
+        publishPreviewEnded();
         for (const auto& request : requests) {
             if (request.closed) {
                 endConnection(request.connection);
@@ -3705,6 +3718,7 @@ struct ProtocolServer::Impl {
         // requests (or the clock) answered.
         expireRequestsOfGoneAgents();
         endPreviewOfGoneAgent();
+        publishPreviewEnded();
         serveWaiters();
         publishRequestChanges();
         publishAgents();

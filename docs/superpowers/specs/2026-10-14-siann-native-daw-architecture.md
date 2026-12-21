@@ -5259,7 +5259,8 @@ audition (A/B)", decisions of 2026-12-21):
     `session.inspect.heard` is `"preview"` while a preview is heard, and the event
     `audition.changed` is `{heard: "preview", plan, steps}` then (`{heard}` alone
     for main or a branch). A preview that ends outside a request (its connection
-    or MCP session ended) publishes `audition.changed {heard: "main"}` at once.
+    or MCP session ended, or a commit of the engine host left its plan stale)
+    publishes `audition.changed {heard: "main"}` in that pump.
     `engine.capabilities` adds `features.auditionPreview` (true with an audition
     port) and lists the method. The MCP tool is `audition_plan`, `trusted`
     (Scopes v0). The method changes no plan and no revision: no `plan.changed`, no

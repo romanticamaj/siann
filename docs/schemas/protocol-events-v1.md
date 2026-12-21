@@ -299,7 +299,9 @@ the ticked steps; a preview of other steps or of another plan is a change:
 ```
 
 A preview that ends outside a request, because the UI connection or the MCP
-session that started it ended, publishes `{"heard": "main"}` at once. A preview
+session that started it ended, or because a commit the engine host made (a
+recording, an import) left its plan stale, publishes `{"heard": "main"}` in that
+pump. A preview
 is not a plan state: it publishes no `plan.changed`.
 
 ### `transport.changed` (m5-ui-engine-loop-click)
