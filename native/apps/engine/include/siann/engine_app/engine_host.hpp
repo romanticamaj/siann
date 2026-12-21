@@ -251,6 +251,22 @@ public:
     // meter.reset_loudness (Protocol v0 item 31): restarts the integrated value of
     // the engine's master loudness meter, with or without a device.
     void resetLoudness() override;
+    // Protocol v0 item 46 (m5c-engine-io), engine state never in the document. The
+    // wanted main output pair is kept across device changes and rebind(); a device
+    // that lacks it plays the master on its first two outputs, and a (re)open that
+    // starts or ends that fallback is one engine.devices_changed.
+    protocol::MainOutput setMainOutput(int first) override;
+    // The test tone on `first, first + 1`: no_device, invalid_params for a pair the
+    // device did not open, invalid_state while recording or committing its takes.
+    protocol::TestTone testTone(int first) override;
+    // The device input meters: on while asked (the server counts the askers), metered
+    // by the driver while an input is open; returns inputMeterChannels().
+    int setInputMeters(bool enabled) override;
+    int inputMeterChannels() const override;
+    bool deviceIo() const override { return true; }
+    // Device input channel `channel`'s meter for the next meter frame, mono; empty
+    // before a block was metered.
+    std::optional<graph::MeterReading> deviceInputMeter(int channel);
 
     // protocol::RecordPort (Protocol v0 item 28), on the command thread.
     protocol::RecordState arm(const std::string& trackId, bool armed) override;
@@ -347,6 +363,9 @@ private:
     std::optional<std::string> installRefusal(const std::string& path) const;
     // Recording.
     int openInputChannels() const;
+    // m5c-engine-io: the main pair the running device plays, and the driver's metering.
+    int effectiveMainOutput() const;
+    void applyInputMetering();
     bool covers(const model::TrackInput& input) const;
     // Whether a MIDI input is open on the port it hears (m6b-midi-record).
     bool midiCovers(const model::TrackMidiInput& input) const;
@@ -469,6 +488,11 @@ private:
     std::shared_ptr<std::atomic<bool>> reconfigured_ = std::make_shared<std::atomic<bool>>(false);
     // A restart changed what the device runs at: one engine.devices_changed.
     bool devicesReconfigured_ = false;
+    // Protocol v0 item 46 (m5c-engine-io): the wanted main output pair, whether the
+    // running device lacks it, and whether a client asks for the input meters.
+    int wantedMainOutput_ = 0;
+    bool mainFallback_ = false;
+    bool inputMetersOn_ = false;
     // The armed tracks and their capture bank slots.
     std::map<std::string, std::size_t> armed_;
     // The armed instrument tracks and their MIDI capture bank slots (m6b-midi-record).

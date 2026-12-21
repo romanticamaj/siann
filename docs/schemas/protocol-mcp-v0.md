@@ -360,6 +360,9 @@ one of them is `-32602` (unknown tool).
 | `agent.requests` | the user's side of an agent request (Protocol v0 item 32); the agent takes it with `next_request` |
 | `automation.arm` | arming is session state of the person at the console, like a gesture (Protocol v0 item 37); an agent writes automation through the lane commands, `automation.write_pass` included, in a reviewed plan |
 | `automation.arm_state` | arming is session state of the person at the console, like a gesture (Protocol v0 item 37); an agent writes automation through the lane commands, `automation.write_pass` included, in a reviewed plan |
+| `engine.set_main_output` | which hardware outputs carry the master is the user's choice about their own audio interface, not session state |
+| `engine.test_tone` | a tone from the user's speakers to check their wiring, heard by the person at the console |
+| `engine.input_meters` | level of the hardware inputs for the person at the console: a display aid on the realtime channel, not session state |
 
 Maintainer note: `propose_plan` and `audition` under `propose` let an agent
 change what the user hears without changing main. If that is unwanted, flip

@@ -62,6 +62,9 @@ AudioDeviceStatus FakeAudioDevice::open(const AudioDeviceConfig& config) {
     }
     config_ = config;
     config_.bufferFrames = options_.fixedBufferFrames > 0 ? options_.fixedBufferFrames : asked;
+    if (options_.maxOutputChannels >= 0) {
+        config_.outputChannels = std::min(config.outputChannels, options_.maxOutputChannels);
+    }
     if (config.driverRate) {
         if (driverSampleRate() > 0) {
             config_.sampleRate = driverSampleRate();  // the driver's own rate
@@ -76,7 +79,7 @@ AudioDeviceStatus FakeAudioDevice::open(const AudioDeviceConfig& config) {
     outputLatency_ = options_.latencyFollowsBuffer ? config_.bufferFrames : options_.outputLatencyFrames;
     const auto frames = static_cast<std::size_t>(config_.bufferFrames);
     input_.assign(static_cast<std::size_t>(config.inputChannels), std::vector<float>(frames, 0.0f));
-    output_.assign(static_cast<std::size_t>(config.outputChannels), std::vector<float>(frames, 0.0f));
+    output_.assign(static_cast<std::size_t>(config_.outputChannels), std::vector<float>(frames, 0.0f));
     inputPointers_.clear();
     outputPointers_.clear();
     for (auto& channel : input_) {
@@ -100,7 +103,7 @@ AudioDeviceStatus FakeAudioDevice::open(const AudioDeviceConfig& config) {
                              inputLatency_,
                              outputLatency_,
                              config.inputChannels,
-                             config.outputChannels};
+                             config_.outputChannels};
 }
 
 void FakeAudioDevice::setOnStopped(std::function<void(bool lost)> handler) {

@@ -3331,3 +3331,53 @@ TEST_CASE("the test MIDI script needs SIANN_SHELL_TEST=1, the fake MIDI input an
               .rfind("--test-midi-script ", 0) == 0);
     CHECK_FALSE(fs::exists(dir.path() / "Song.siann"));
 }
+
+// m5c-engine-io (Protocol v0 item 46): the shipped fake device has two outputs, so a
+// main output on 2 and 3 falls back to the first two and says so; the tone on a pair
+// it lacks is refused; the input meters answer without an input.
+TEST_CASE("the engine serves the main output pair, the test tone and the input meters on the fake device",
+          "[engine][launch][io]") {
+    ix::initNetSystem();
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    writeBundle(bundle, dir.path());
+    PipedProcess child(SIANN_ENGINE_EXE, launchArgs(bundle));
+    const Value ready = readyLine(child);
+    {
+        EngineClient client(ready);
+        const Value capabilities = client.ok("engine.capabilities");
+        const auto& methods = at(capabilities, "methods").asArray();
+        for (const std::string method : {"engine.set_main_output", "engine.test_tone", "engine.input_meters"}) {
+            INFO(method);
+            CHECK(std::any_of(methods.begin(), methods.end(), [&](const Value& m) { return m.asString() == method; }));
+        }
+        for (const std::string feature : {"mainOutput", "testTone", "inputMeters"}) {
+            CHECK(at(at(capabilities, "features"), feature.c_str()).asBool());
+        }
+        const Value status = client.ok("engine.status");
+        CHECK(at(at(status, "device"), "outputChannels").asNumber() == 2);
+        CHECK(jcs::canonicalize(at(at(status, "device"), "mainOutput")) == R"({"first":0,"wanted":0})");
+
+        const Value set = client.ok("engine.set_main_output", Value(Object{{"first", Value(2)}}));
+        CHECK(jcs::canonicalize(at(set, "mainOutput")) == R"({"first":0,"wanted":2})");
+        CHECK(jcs::canonicalize(at(at(client.ok("engine.status"), "device"), "mainOutput")) == R"({"first":0,"wanted":2})");
+
+        // A pair near the top of int: the same fallback, and the engine keeps running.
+        for (const double first : {2147483646.0, 2147483647.0}) {
+            const Value top = client.ok("engine.set_main_output", Value(Object{{"first", Value(first)}}));
+            CHECK(at(at(top, "mainOutput"), "first").asNumber() == 0);
+            CHECK(at(at(top, "mainOutput"), "wanted").asNumber() == first);
+            CHECK(at(at(client.ok("engine.status"), "device"), "outputChannels").asNumber() == 2);
+            CHECK(client.errorOf("engine.test_tone", Value(Object{{"first", Value(first)}})) == "invalid_params");
+        }
+        client.ok("engine.set_main_output", Value(Object{{"first", Value(2)}}));
+
+        CHECK(client.errorOf("engine.test_tone", Value(Object{{"first", Value(2)}})) == "invalid_params");
+        const Value tone = client.ok("engine.test_tone", Value(Object{{"first", Value(0)}}));
+        CHECK(at(tone, "durationMs").asNumber() == 1'000);
+        const Value meters = client.ok("engine.input_meters", Value(Object{{"enabled", Value(true)}}));
+        CHECK(at(meters, "enabled").asBool());
+        CHECK(at(meters, "channels").asNumber() == 0);  // no input is open
+    }
+    CHECK(stopEngine(child) == 0);
+}

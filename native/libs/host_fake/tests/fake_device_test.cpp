@@ -548,3 +548,42 @@ TEST_CASE("a fake device that restarts itself reports it once through its handle
     device.simulateReconfigure();
     CHECK(reconfigured == 1);
 }
+
+// m5c-engine-io (Protocol v0 item 46): the engine asks every device for up to 32
+// outputs; a device opens the ones it has and reports them.
+TEST_CASE("a fake device with fewer outputs than asked opens and reports the ones it has", "[host][fake][io]") {
+    AudioDeviceConfig asked = config();
+    asked.outputChannels = 32;
+    SECTION("the paced fake") {
+        FakeAudioDevice::Options options;
+        options.maxOutputChannels = 4;
+        FakeAudioDevice device(options);
+        const auto status = device.open(asked);
+        CHECK(status.outputChannels == 4);
+        std::atomic<int> seen{0};
+        device.start([&](const AudioBufferView&, const AudioBufferView& out) {
+            seen.store(out.channelCount);
+            out.clear();
+        });
+        waitFor([&] { return device.callbacks() > 2; });
+        device.stop();
+        CHECK(seen.load() == 4);
+    }
+    SECTION("the manual device") {
+        siann::host::ManualAudioDevice::Options options;
+        options.maxOutputChannels = 4;
+        siann::host::ManualAudioDevice device(options);
+        const auto status = device.open(asked);
+        CHECK(status.outputChannels == 4);
+        device.start([](const AudioBufferView&, const AudioBufferView& out) { out.clear(); });
+        std::vector<std::vector<float>> captures;
+        device.pumpAll(1, captures);
+        CHECK(captures.size() == 4);
+    }
+    SECTION("-1 opens as many as asked") {
+        siann::host::ManualAudioDevice device;
+        CHECK(device.open(asked).outputChannels == 32);
+        FakeAudioDevice fake({});
+        CHECK(fake.open(asked).outputChannels == 32);
+    }
+}

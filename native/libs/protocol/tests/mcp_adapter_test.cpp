@@ -1749,3 +1749,24 @@ TEST_CASE("a propose client still cannot end a recording through select_device w
     CHECK(transport.calls.empty());
     CHECK(port.state.recording);
 }
+
+// m5c-engine-io (Protocol v0 item 46): the three device I/O methods have no tool.
+TEST_CASE("the main output, test tone and input meter methods are no MCP tools and the adapter lists why",
+          "[protocol][mcp][io]") {
+    const std::vector<std::pair<std::string_view, std::string_view>> expected = {
+        {"engine.set_main_output", "hardware"},
+        {"engine.test_tone", "speakers"},
+        {"engine.input_meters", "display aid"},
+    };
+    const auto& exclusions = protocol::detail::mcpExclusions();
+    for (const auto& [method, why] : expected) {
+        INFO(method);
+        for (const protocol::detail::McpTool& tool : protocol::detail::mcpTools()) {
+            CHECK(tool.method != method);
+        }
+        const auto excluded = std::find_if(exclusions.begin(), exclusions.end(),
+                                           [&](const auto& exclusion) { return exclusion.method == method; });
+        REQUIRE(excluded != exclusions.end());
+        CHECK(excluded->reason.find(why) != std::string_view::npos);
+    }
+}

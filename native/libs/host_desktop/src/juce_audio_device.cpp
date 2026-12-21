@@ -277,7 +277,10 @@ AudioDeviceStatus JuceAudioDevice::open(const AudioDeviceConfig& config) {
     if (config.inputChannels > 0) {
         inputs.setRange(0, config.inputChannels, true);
     }
-    outputs.setRange(0, config.outputChannels, true);
+    // m5c-engine-io: the engine asks for up to 32 outputs; the device opens the ones it
+    // has, and only those are asked of it where it names them.
+    const int named = impl_->device->getOutputChannelNames().size();
+    outputs.setRange(0, named > 0 ? std::min(config.outputChannels, named) : config.outputChannels, true);
     try {
         // driverRate: the driver's own current rate (0 to JUCE), with no session rate
         // asked first (Protocol v0 item 44: its control panel's changes win).
@@ -296,7 +299,8 @@ AudioDeviceStatus JuceAudioDevice::open(const AudioDeviceConfig& config) {
     // The rate the device actually runs at, which may differ from the request.
     const double rate = impl_->device->getCurrentSampleRate();
     impl_->inputPointers.assign(static_cast<std::size_t>(std::max(config.inputChannels, 0)), nullptr);
-    impl_->outputPointers.assign(static_cast<std::size_t>(config.outputChannels), nullptr);
+    const int activeOutputs = impl_->device->getActiveOutputChannels().countNumberOfSetBits();
+    impl_->outputPointers.assign(static_cast<std::size_t>(std::max(activeOutputs, 0)), nullptr);
     impl_->details = detailsOf(*impl_->device);
     // The channels the device opened of those asked for (JUCE drops the ones it
     // does not have), counted on this device: no other instance is created.
@@ -305,7 +309,7 @@ AudioDeviceStatus JuceAudioDevice::open(const AudioDeviceConfig& config) {
                              impl_->device->getInputLatencyInSamples(),
                              impl_->device->getOutputLatencyInSamples(),
                              impl_->device->getActiveInputChannels().countNumberOfSetBits(),
-                             impl_->device->getActiveOutputChannels().countNumberOfSetBits()};
+                             activeOutputs};
 }
 
 void JuceAudioDevice::start(AudioCallback callback) {

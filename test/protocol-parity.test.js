@@ -887,3 +887,42 @@ test('the device rate, buffer size and control panel are documented and in the f
   assert.match(row, /"sampleRate"/, 'the select_device tool takes sampleRate');
   assert.match(row, /"bufferFrames"/, 'the select_device tool takes bufferFrames');
 });
+
+// m5c-engine-io (Protocol v0 item 46): the main output pair, the test tone and the
+// input meters are served, excluded from MCP with a reason and documented; the
+// fixtures carry the three features; the docs name the new fields and the legend entity.
+test('the main output pair, the test tone and the input meters are documented and in the fixtures', () => {
+  const world = realWorld();
+  const reasons = {
+    'engine.set_main_output': /hardware/,
+    'engine.test_tone': /speakers/,
+    'engine.input_meters': /display aid/,
+  };
+  for (const [method, reason] of Object.entries(reasons)) {
+    assert.ok(world.methods.includes(method), `${method} is in kMethods`);
+    assert.ok(world.full.includes(method), `${method} is in capabilities-full.json`);
+    assert.ok(
+      world.exclusions.some((entry) => entry.method === method && reason.test(entry.reason)),
+      `${method} is in kNotMcp with its reason`,
+    );
+    assert.ok(sectionBodies(world.docs, method).length > 0, `${method} has a section`);
+  }
+  for (const file of [FULL, ...SUBSETS]) {
+    const { features } = JSON.parse(read(file));
+    for (const feature of ['mainOutput', 'testTone', 'inputMeters']) {
+      assert.equal(features[feature], features.transport, `features.${feature} in ${file}`);
+    }
+  }
+  const [status] = sectionBodies(world.docs, 'engine.status');
+  for (const field of ['mainOutput', 'outputChannels']) {
+    assert.ok(status.includes(`\`${field}\``), `engine.status documents ${field}`);
+  }
+  const [tone] = sectionBodies(world.docs, 'engine.test_tone');
+  for (const field of ['first', 'durationMs']) {
+    assert.ok(tone.includes(`\`${field}\``), `engine.test_tone documents ${field}`);
+  }
+  assert.match(read(EVENTS_DOC), /device_input:<n>/);
+  for (const feature of ['mainOutput', 'testTone', 'inputMeters']) {
+    assert.match(read('docs/schemas/protocol-core-v0.md'), new RegExp(`\`${feature}\``));
+  }
+});

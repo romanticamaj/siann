@@ -738,3 +738,99 @@ TEST_CASE("with no subscriber the publisher never reads the loudness and sends n
     REQUIRE(frames.size() == 2);
     CHECK(frames[1].substr(0, 4) == "SLUD");
 }
+
+// m5c-engine-io (Protocol v0 item 46): the device inputs metered without arming are
+// "device_input:<n>" after the armed tracks' entries, published with the same epoch.
+TEST_CASE("device input meters follow the armed inputs in the legend and the frames", "[protocol][realtime][io]") {
+    Rig rig;
+    Fixture f;
+    const ConnectionId listener = f.authed(true);
+    const ConnectionId rt = f.realtimeAuthed();
+    MeterPublisher::Options options = publisherOptions(rig);
+    options.playing = [] { return false; };
+    options.playhead = [] { return std::int64_t{0}; };
+    options.inputMeter = [](const std::string&) -> std::optional<graph::MeterReading> {
+        graph::MeterReading reading;
+        reading.channels = 1;
+        reading.peak[0] = 0.5f;
+        reading.rms[0] = 0.25f;
+        return reading;
+    };
+    std::vector<int> asked;
+    options.deviceInputMeter = [&asked](int channel) -> std::optional<graph::MeterReading> {
+        asked.push_back(channel);
+        graph::MeterReading reading;
+        reading.channels = 1;
+        reading.peak[0] = 0.1f * static_cast<float>(channel + 1);
+        reading.rms[0] = 0.05f * static_cast<float>(channel + 1);
+        return reading;
+    };
+    MeterPublisher publisher(rig.dispatcher, f.server.realtime(), f.server.events(), options);
+    publisher.graphPublished(rig.epoch, rig.meterSlots);
+    const std::vector<std::string> graphLegend = publisher.legend();
+    publisher.setInputs({"trk_in"});
+    f.server.pump();
+    const std::size_t before = f.events(listener).size();
+
+    publisher.setDeviceInputs(3);
+    f.server.pump();
+    std::vector<std::string> expected = graphLegend;
+    expected.push_back("input:trk_in");
+    for (const char* entity : {"device_input:0", "device_input:1", "device_input:2"}) {
+        expected.push_back(entity);
+    }
+    CHECK(publisher.legend() == expected);
+    CHECK(publisher.epoch() == rig.epoch);
+    const auto events = f.events(listener);
+    REQUIRE(events.size() == before + 1);
+    CHECK(at(events.back(), "type").asString() == "meters.legend");
+    CHECK(at(events.back(), "epoch").asString() == std::to_string(rig.epoch));  // the same epoch
+    CHECK(legendOf(events.back()) == expected);
+    publisher.setDeviceInputs(3);  // the same count again publishes nothing
+    f.server.pump();
+    CHECK(f.events(listener).size() == before + 1);
+
+    // An armed track joining keeps the device inputs after it.
+    publisher.setInputs({"trk_in", "trk_two"});
+    expected.insert(expected.begin() + static_cast<std::ptrdiff_t>(graphLegend.size()) + 1, "input:trk_two");
+    CHECK(publisher.legend() == expected);
+
+    REQUIRE(publisher.tick());
+    const auto frames = f.transport.binary(rt);
+    REQUIRE_FALSE(frames.empty());
+    const Decoded d = decodeByLayout(frames.back());
+    CHECK(asked == std::vector<int>{0, 1, 2});
+    int devices = 0;
+    for (const auto& entry : d.entries) {
+        const std::string& entity = expected.at(entry.index);
+        if (entity.rfind("device_input:", 0) == 0) {
+            const int channel = std::stoi(entity.substr(13));
+            REQUIRE(entry.channels == 1);
+            CHECK(entry.peak[0] == 0.1f * static_cast<float>(channel + 1));
+            CHECK(entry.rms[0] == 0.05f * static_cast<float>(channel + 1));
+            ++devices;
+        }
+    }
+    CHECK(devices == 3);
+
+    // None: they leave the legend.
+    publisher.setDeviceInputs(0);
+    expected.resize(graphLegend.size() + 2);
+    CHECK(publisher.legend() == expected);
+}
+
+TEST_CASE("device input meters wait for a legend and keep the graph's indexes on a new graph",
+          "[protocol][realtime][io]") {
+    Rig rig;
+    Fixture f;
+    MeterPublisher::Options options = publisherOptions(rig);
+    options.deviceInputMeter = [](int) -> std::optional<graph::MeterReading> { return std::nullopt; };
+    MeterPublisher publisher(rig.dispatcher, f.server.realtime(), f.server.events(), options);
+    publisher.setDeviceInputs(2);  // before any graph: nothing to extend yet
+    CHECK(publisher.legend().empty());
+    publisher.graphPublished(rig.epoch, rig.meterSlots);
+    const std::size_t graphEntries = rig.meterSlots.size();
+    REQUIRE(publisher.legend().size() == graphEntries + 2);
+    CHECK(publisher.legend()[graphEntries] == "device_input:0");
+    CHECK(publisher.legend()[graphEntries + 1] == "device_input:1");
+}

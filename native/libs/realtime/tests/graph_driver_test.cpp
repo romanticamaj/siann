@@ -1,10 +1,12 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <chrono>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -734,5 +736,432 @@ TEST_CASE("The loudness meter runs at the session rate behind device-side SRC", 
     REQUIRE(driver.resampling().active);
     pumpSeconds(driver, device, 6.0, nullptr, 44'100);
     CHECK(std::abs(driver.loudness().integrated - -23.0f) <= 0.1f);
+    driver.stop();
+}
+
+// ---- the main output pair, the test tone and the device-input meters ------------
+// (m5c-engine-io; spec, Protocol v0 item 46, "Channels and I/O")
+
+namespace {
+
+constexpr int kIoBlock = 64;
+
+// A different signal on each channel, a function of the timeline only: the left a
+// rising sawtooth, the right its negative, so a mapped channel is recognisable.
+class PairNode final : public graph::Node {
+public:
+    int outputChannels() const override { return 2; }
+    void process(const graph::ProcessContext& context, std::span<const graph::AudioBufferView>,
+                 const graph::AudioBufferView& output) noexcept override {
+        for (int i = 0; i < context.frames; ++i) {
+            const auto v = static_cast<float>(((context.blockStart + i) % 480) + 1) / 1'000.0f;
+            output.channel(0)[i] = v;
+            output.channel(1)[i] = -v;
+        }
+    }
+};
+
+std::unique_ptr<graph::PreparedGraph> pairGraph() {
+    graph::GraphBuilder b;
+    const auto n = b.add(std::make_unique<PairNode>(), "pair");
+    b.setOutput(n);
+    return std::move(b).compile(kIoBlock);
+}
+
+host::AudioDeviceConfig ioConfig(int outputs, int inputs = 0) {
+    host::AudioDeviceConfig c = config(kIoBlock);
+    c.outputChannels = outputs;
+    c.inputChannels = inputs;
+    return c;
+}
+
+host::ManualAudioDevice::Options outputsOf(int outputs, std::int64_t fixedRate = 0) {
+    host::ManualAudioDevice::Options options;
+    options.maxOutputChannels = outputs;
+    options.fixedSampleRate = fixedRate;
+    return options;
+}
+
+struct PairRun {
+    int first = 0;
+    std::int64_t deviceRate = 0;  // 0: the session's
+    bool click = false;
+    bool countIn = false;
+};
+
+// Plays the pair graph on a four-output device with the main output at `first`,
+// and returns every output channel; the audio thread never allocates.
+std::vector<std::vector<float>> playPair(const PairRun& run, int blocks = 200) {
+    GraphDriver driver({});
+    driver.publish(pairGraph());
+    host::ManualAudioDevice device(outputsOf(4, run.deviceRate));
+    driver.setMainOutput(run.first);
+    if (run.click) {
+        driver.setClickTempo(clickAt(120'000));
+        driver.setClick(true, 0.5f);
+    }
+    driver.start(device, ioConfig(32));
+    if (run.countIn) {
+        driver.pushLocate(realtime::TransportCommand{1, 0, true, realtime::CountIn{2, 6'000.0}});
+    } else {
+        driver.play();
+    }
+    std::vector<std::vector<float>> out;
+    const auto before = rt::allocationViolations();
+    for (int b = 0; b < blocks; ++b) {
+        device.pumpAll(1, out);
+        driver.poll();
+    }
+    CHECK(rt::allocationViolations() == before);
+    driver.stop();
+    return out;
+}
+
+bool silent(const std::vector<float>& samples) {
+    return std::all_of(samples.begin(), samples.end(), [](float v) { return v == 0.0f; });
+}
+
+bool anySound(const std::vector<float>& samples) {
+    return !silent(samples);
+}
+
+}  // namespace
+
+TEST_CASE("the main output pair carries the master and every other output is silent", "[driver][io][alloc]") {
+    PairRun run;
+    SECTION("direct") {}
+    SECTION("through device-side SRC") { run.deviceRate = 44'100; }
+    SECTION("with the click") { run.click = true; }
+    SECTION("with a count-in") { run.countIn = true; }
+    const auto byDefault = playPair(run);
+    REQUIRE(byDefault.size() == 4);
+    CHECK(anySound(byDefault[0]));
+    CHECK(anySound(byDefault[1]));
+    CHECK(silent(byDefault[2]));
+    CHECK(silent(byDefault[3]));
+
+    run.first = 2;
+    const auto moved = playPair(run);
+    REQUIRE(moved.size() == 4);
+    CHECK(silent(moved[0]));
+    CHECK(silent(moved[1]));
+    CHECK(moved[2] == byDefault[0]);  // sample-identical
+    CHECK(moved[3] == byDefault[1]);
+}
+
+TEST_CASE("a main output pair the device lacks falls back to the first two channels", "[driver][io]") {
+    PairRun run;
+    run.first = 3;  // 3, 4 on a four-output device
+    const auto out = playPair(run);
+    REQUIRE(out.size() == 4);
+    CHECK(anySound(out[0]));
+    CHECK(silent(out[2]));
+    CHECK(silent(out[3]));
+}
+
+TEST_CASE("a main output pair near the top of int falls back to the first two channels", "[driver][io][alloc]") {
+    const int first = GENERATE(std::numeric_limits<int>::max() - 1, std::numeric_limits<int>::max());
+    CAPTURE(first);
+    SECTION("set before the start") {
+        PairRun run;
+        run.first = first;
+        const auto out = playPair(run);
+        REQUIRE(out.size() == 4);
+        CHECK(anySound(out[0]));
+        CHECK(anySound(out[1]));
+        CHECK(silent(out[2]));
+        CHECK(silent(out[3]));
+    }
+    SECTION("set while the device runs") {
+        GraphDriver driver({});
+        driver.publish(constantGraph(0.5f));
+        host::ManualAudioDevice device(outputsOf(4));
+        driver.start(device, ioConfig(32));
+        driver.play();
+        std::vector<std::vector<float>> out;
+        const auto before = rt::allocationViolations();
+        driver.setMainOutput(first);
+        for (int b = 0; b < 40; ++b) {
+            device.pumpAll(1, out);
+            driver.poll();
+        }
+        CHECK(rt::allocationViolations() == before);
+        driver.stop();
+        REQUIRE(out.size() == 4);
+        CHECK(out[0].back() == 0.5f);
+        CHECK(out[1].back() == 0.5f);
+        CHECK(silent(out[2]));
+        CHECK(silent(out[3]));
+    }
+}
+
+TEST_CASE("the test tone refuses a pair near the top of int", "[driver][io]") {
+    GraphDriver driver({});
+    driver.publish(constantGraph(0.0f));
+    host::ManualAudioDevice device(outputsOf(4));
+    driver.start(device, ioConfig(32));
+    CHECK_FALSE(driver.startTestTone(std::numeric_limits<int>::max() - 1));
+    CHECK_FALSE(driver.startTestTone(std::numeric_limits<int>::max()));
+    CHECK_FALSE(driver.testToneSounding());
+    CHECK(driver.startTestTone(2));
+    driver.stop();
+}
+
+TEST_CASE("switching the main output while playing fades the old pair out and the new one in",
+          "[driver][io][alloc]") {
+    GraphDriver::Options options;
+    GraphDriver driver(options);
+    driver.publish(constantGraph(0.5f));
+    host::ManualAudioDevice device(outputsOf(6));
+    driver.start(device, ioConfig(32));
+    driver.play();
+    std::vector<std::vector<float>> out;
+    for (int b = 0; b < 20; ++b) {
+        device.pumpAll(1, out);
+        driver.poll();
+    }
+    REQUIRE(out[0].back() == 0.5f);
+    const std::size_t switchAt = out[0].size();
+    const auto before = rt::allocationViolations();
+    driver.setMainOutput(2);
+    CHECK(driver.mainOutput() == 2);
+    for (int b = 0; b < 20; ++b) {
+        device.pumpAll(1, out);
+    }
+    CHECK(rt::allocationViolations() == before);
+    driver.stop();
+    REQUIRE(out.size() == 6);
+    CHECK(silent(out[4]));
+    CHECK(silent(out[5]));
+    const float step = 0.5f / static_cast<float>(options.fadeFrames) + 1e-6f;
+    bool both = false;
+    for (std::size_t i = switchAt; i < out[0].size(); ++i) {
+        for (const int c : {0, 1, 2, 3}) {
+            const auto ch = static_cast<std::size_t>(c);
+            CHECK(std::abs(out[ch][i] - out[ch][i - 1]) <= step);  // no jump: faded
+        }
+        both = both || (out[0][i] != 0.0f && out[2][i] != 0.0f);
+    }
+    CHECK_FALSE(both);  // out, then in
+    CHECK(out[0].back() == 0.0f);
+    CHECK(out[1].back() == 0.0f);
+    CHECK(out[2].back() == 0.5f);
+    CHECK(out[3].back() == 0.5f);
+}
+
+namespace {
+
+// The tone the spec names, computed here from its constants and not from the driver's
+// code: kTestToneHz at kTestToneDbfs peak, kTestToneMs long with a linear
+// kTestToneFadeMs at each end, at the device rate.
+std::vector<float> expectedTone(double rate) {
+    const auto total = static_cast<std::size_t>(std::llround(rate * 1.0));  // 1000 ms
+    const double fade = std::round(rate * 0.010);                            // 10 ms
+    const double amplitude = std::pow(10.0, -20.0 / 20.0);
+    std::vector<float> out(total);
+    for (std::size_t n = 0; n < total; ++n) {
+        const double k = static_cast<double>(n);
+        const double envelope = std::min({1.0, k / fade, (static_cast<double>(total) - k) / fade});
+        out[n] = static_cast<float>(amplitude * envelope * std::sin(2.0 * 3.14159265358979323846 * 440.0 * k / rate));
+    }
+    return out;
+}
+
+void checkTone(const std::vector<float>& channel, std::size_t from, double rate, float master) {
+    const std::vector<float> tone = expectedTone(rate);
+    REQUIRE(channel.size() >= from + tone.size() + 1);
+    float worst = 0.0f;
+    for (std::size_t n = 0; n < tone.size(); ++n) {
+        worst = std::max(worst, std::abs(channel[from + n] - (master + tone[n])));
+    }
+    CHECK(worst <= 1e-5f);
+    for (std::size_t i = from + tone.size(); i < channel.size(); ++i) {
+        REQUIRE(channel[i] == master);  // ended by itself, exactly then
+    }
+}
+
+}  // namespace
+
+TEST_CASE("realtime test tone constants are the spec's", "[driver][io]") {
+    CHECK(realtime::kTestToneHz == 440.0);
+    CHECK(realtime::kTestToneDbfs == -20.0);
+    CHECK(realtime::kTestToneMs == 1'000);
+    CHECK(realtime::kTestToneFadeMs == 10);
+}
+
+TEST_CASE("the test tone sounds on its pair after the master and ends by itself", "[driver][io][alloc]") {
+    const bool playing = GENERATE(false, true);
+    const std::int64_t deviceRate = GENERATE(std::int64_t{48'000}, std::int64_t{44'100});
+    CAPTURE(playing, deviceRate);
+    GraphDriver driver({});
+    driver.publish(constantGraph(0.25f));
+    host::ManualAudioDevice device(outputsOf(4, deviceRate));
+    driver.start(device, ioConfig(32));
+    if (playing) {
+        driver.play();
+    }
+    std::vector<std::vector<float>> out;
+    for (int b = 0; b < 200; ++b) {  // the master is steady after its rise and SRC
+        device.pumpAll(1, out);
+        driver.poll();
+    }
+    const std::size_t from = out[0].size();
+    const float master = playing ? out[0].back() : 0.0f;
+    REQUIRE(master == (playing ? 0.25f : 0.0f));
+    REQUIRE(driver.startTestTone(2));
+    CHECK(driver.testToneFrames() == deviceRate);
+    const auto before = rt::allocationViolations();
+    const int blocks = static_cast<int>(deviceRate / kIoBlock) + 40;
+    for (int b = 0; b < blocks; ++b) {
+        device.pumpAll(1, out);
+    }
+    CHECK(rt::allocationViolations() == before);
+    driver.poll();
+    CHECK_FALSE(driver.testToneSounding());
+    driver.stop();
+    checkTone(out[2], from, static_cast<double>(deviceRate), 0.0f);
+    checkTone(out[3], from, static_cast<double>(deviceRate), 0.0f);
+    for (const int c : {0, 1}) {  // untouched: the master only
+        const auto& channel = out[static_cast<std::size_t>(c)];
+        CHECK(std::all_of(channel.begin() + static_cast<std::ptrdiff_t>(from), channel.end(),
+                          [&](float v) { return v == master; }));
+    }
+
+    SECTION("on the main pair it is added to the master") {
+        GraphDriver again({});
+        again.publish(constantGraph(0.25f));
+        host::ManualAudioDevice second(outputsOf(4, deviceRate));
+        again.start(second, ioConfig(32));
+        if (playing) {
+            again.play();
+        }
+        std::vector<std::vector<float>> mixed;
+        for (int b = 0; b < 200; ++b) {
+            second.pumpAll(1, mixed);
+            again.poll();
+        }
+        const std::size_t start = mixed[0].size();
+        REQUIRE(again.startTestTone(0));
+        for (int b = 0; b < blocks; ++b) {
+            second.pumpAll(1, mixed);
+        }
+        again.stop();
+        checkTone(mixed[0], start, static_cast<double>(deviceRate), master);
+        CHECK(silent(mixed[2]));
+    }
+}
+
+TEST_CASE("a second test tone restarts it on the new pair", "[driver][io][alloc]") {
+    GraphDriver driver({});
+    driver.publish(constantGraph(0.0f));
+    host::ManualAudioDevice device(outputsOf(4));
+    driver.start(device, ioConfig(32));
+    REQUIRE(driver.startTestTone(0));
+    std::vector<std::vector<float>> out;
+    device.pumpAll(10, out);
+    CHECK(driver.testToneSounding());
+    const std::size_t switchAt = out[0].size();
+    const auto before = rt::allocationViolations();
+    REQUIRE(driver.startTestTone(2));
+    device.pumpAll(800, out);
+    CHECK(rt::allocationViolations() == before);
+    driver.stop();
+    // The first fades out within its fade and a block, the second sounds on 2 and 3.
+    const auto fade = static_cast<std::size_t>(std::lround(48'000 * 0.010));
+    CHECK(std::all_of(out[0].begin() + static_cast<std::ptrdiff_t>(switchAt + fade + kIoBlock), out[0].end(),
+                      [](float v) { return v == 0.0f; }));
+    CHECK(anySound(out[2]));
+    CHECK(out[2] == out[3]);
+    // A whole tone on the new pair: its non-zero span is the tone's length.
+    const auto firstSound = std::find_if(out[2].begin(), out[2].end(), [](float v) { return v != 0.0f; });
+    const auto lastSound = std::find_if(out[2].rbegin(), out[2].rend(), [](float v) { return v != 0.0f; });
+    const auto span = static_cast<std::int64_t>(out[2].rend() - lastSound) - (firstSound - out[2].begin());
+    CHECK(span == 48'000 - 1);  // the envelope is 0 at its first frame
+}
+
+TEST_CASE("the test tone reaches no recorder, and stopTestTone ends it within its fade", "[driver][io][alloc]") {
+    GraphDriver::Options options;
+    options.capture.slots = 2;
+    options.capture.recorder.writerThread = false;
+    GraphDriver driver(options);
+    driver.publish(constantGraph(0.0f));
+    host::ManualAudioDevice::Options deviceOptions = outputsOf(4);
+    deviceOptions.loopback = true;
+    deviceOptions.inputLatencyFrames = kIoBlock;
+    deviceOptions.outputLatencyFrames = kIoBlock;
+    host::ManualAudioDevice device(deviceOptions);
+    driver.start(device, ioConfig(32, 2));
+    REQUIRE(driver.captureBank() != nullptr);
+    realtime::CaptureBank& bank = *driver.captureBank();
+    bank.arm(0, 0, 2);  // armed, its recorder not recording
+    driver.play();
+    REQUIRE(driver.startTestTone(0));
+    std::vector<std::vector<float>> out;
+    const auto before = rt::allocationViolations();
+    device.pumpAll(40, out);
+    CHECK(anySound(out[0]));
+    CHECK(bank.meter(0).peak[0] > 0.0f);  // the tone looped back into the input
+    const std::size_t stopAt = out[0].size();
+    driver.stopTestTone();
+    device.pumpAll(40, out);
+    CHECK(rt::allocationViolations() == before);
+    driver.poll();
+    CHECK_FALSE(driver.testToneSounding());
+    const auto fade = static_cast<std::size_t>(std::lround(48'000 * 0.010));
+    CHECK(std::all_of(out[0].begin() + static_cast<std::ptrdiff_t>(stopAt + fade + kIoBlock), out[0].end(),
+                      [](float v) { return v == 0.0f; }));
+    CHECK_FALSE(bank.recorder(0).recording());
+    CHECK(bank.recorder(0).startPosition() == realtime::Recorder::kNoStart);
+    CHECK(bank.recorder(0).durableFrames() == 0);
+    driver.stop();
+}
+
+TEST_CASE("the device inputs are metered without arming while metering is on", "[driver][io][alloc]") {
+    GraphDriver::Options options;
+    options.capture.slots = 2;
+    options.capture.recorder.writerThread = false;
+    GraphDriver driver(options);
+    driver.publish(constantGraph(0.0f));
+    host::ManualAudioDevice device(outputsOf(2));
+    // Channel c: a square wave of amplitude (c + 1) / 10, so its peak and RMS are that.
+    device.setInputGenerator([](int channel, std::int64_t frame) {
+        const float level = static_cast<float>(channel + 1) / 10.0f;
+        return frame % 2 == 0 ? level : -level;
+    });
+    driver.start(device, ioConfig(2, 4));
+    CHECK(driver.deviceInputChannels() == 4);
+    std::vector<std::vector<float>> out;
+    const auto before = rt::allocationViolations();
+
+    // Off: the audio thread writes nothing.
+    CHECK_FALSE(driver.deviceInputMetering());
+    device.pumpAll(5, out);
+    CHECK(driver.deviceInputBlocks() == 0);
+    CHECK(driver.takeDeviceInputMeter(0).peak == 0.0f);
+
+    driver.setDeviceInputMetering(true);
+    device.pumpAll(5, out);
+    CHECK(driver.deviceInputBlocks() == 5);
+    for (int c = 0; c < 4; ++c) {
+        const realtime::DeviceInputMeter reading = driver.takeDeviceInputMeter(c);
+        const float level = static_cast<float>(c + 1) / 10.0f;
+        CHECK(std::abs(reading.peak - level) < 1e-6f);
+        CHECK(std::abs(reading.rms - level) < 1e-6f);
+    }
+
+    // An armed slot's meter is the same with device metering on and off.
+    realtime::CaptureBank& bank = *driver.captureBank();
+    bank.arm(0, 2, 2);
+    device.pumpAll(3, out);
+    const realtime::InputMeterReading on = bank.takeMeter(0);
+    driver.setDeviceInputMetering(false);
+    const std::uint64_t blocks = driver.deviceInputBlocks();
+    device.pumpAll(3, out);
+    const realtime::InputMeterReading off = bank.takeMeter(0);
+    CHECK(driver.deviceInputBlocks() == blocks);  // nothing written while off
+    CHECK(on.peak == off.peak);
+    CHECK(on.rms == off.rms);
+    CHECK(std::abs(on.peak[0] - 0.3f) < 1e-6f);
+    CHECK(rt::allocationViolations() == before);
     driver.stop();
 }

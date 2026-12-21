@@ -937,6 +937,49 @@ answer, a driver's own restart gated and reported once), `protocol_parity_test`,
 Node `protocol-parity` "the device rate, buffer size and control panel are
 documented and in the fixture".
 
+| Feature | N (ctest) | R | U (app unit) | B (Node) | OS | Gaps |
+|---|---|---|---|---|---|---|
+| m5c-engine-io (E5, E6, E7 of the audio setup review; spec Protocol v0 item 46) | Y (`fake_device_test` `[io]`, `graph_driver_test` `[driver][io]`, `realtime_channel_test`, `transport_methods_test` and `mcp_adapter_test` `[io]`, `engine_host_test` `[engine][host][io]`, `engine_record_test` `[engine][record][io]`, `engine_launch_test` `[engine][launch][io]`) | Y (the pair switch, the tone and the input meters run under the allocation guard in `graph_driver_test` and `engine_host_test`; the driver adds atomics and preallocated arrays only) | - (no UI in this feature; the six capabilities fixtures carry the three methods and features) | Y (`protocol-parity`) | 3 | - (no platform skip: every case runs on the fake and manual devices on the three OSes; real interfaces with more than two outputs are the maintainer's, in M5c's `interface-hands-on` gate; no MCP tool, by `kNotMcp`; tour states changed: none) |
+
+Per acceptance item (`m5c-engine-io`): 1 `graph_driver_test` "the device inputs
+are metered without arming while metering is on", `realtime_channel_test`
+`[io]` (the `device_input:<n>` entries after the armed tracks', the same epoch, the
+frames' values), `transport_methods_test` "input meters run while any connection
+asks; a close counts as enabled false" (the last close, `enabled: false`,
+`session.open` keeping the askers), `engine_record_test` "the host meters every open
+input without arming, after the armed tracks' entries" (an armed track's meter
+unchanged, under the allocation guard), "input meters stay on across a device
+selection and rebind, and none without an input"; 2 `graph_driver_test` "the test tone sounds on its pair after the master and ends by
+itself", "a second test tone restarts it on the new pair", "the test tone reaches no
+recorder, and stopTestTone ends it within its fade" (its samples computed independently on the output buffers, at 48 and
+44.1 kHz, with and without playback, the fades, a restart on a new pair, the
+recorder and the capture bank never see it), `engine_host_test` "the test tone plays
+on a pair the device has and is refused otherwise", `engine_record_test` "a test tone
+is refused while recording and while its takes are committed", "a recording that
+starts while a test tone sounds ends the tone with its fade-out", "a take recorded
+right after a refused test tone holds no tone", "an offline render made while a test
+tone sounds is bit-identical to one without", `transport_methods_test`
+"engine.test_tone answers its pair and its length, or the port's refusal",
+`engine_launch_test` `[io]`; 3 `fake_device_test` "a fake device with fewer outputs
+than asked opens and reports the ones it has", `graph_driver_test` "the main output
+pair carries the master and every other output is silent", "a main output pair the
+device lacks falls back to the first two channels", "switching the main output while
+playing fades the old pair out and the new one in" (four-channel fake, the other channels silent, direct and
+SRC paths, click and count-in on the pair, the fallback, the switch's fade),
+`engine_host_test` "the main output is the first two channels by default and any
+pair the device has" (kept across a selection, a lost device's reopen and rebind),
+"a main output pair the device lacks falls back to the first two and is reported
+once", "setMainOutput needs a device and a pair at or above 0",
+`transport_methods_test` "engine.set_main_output answers the effective and the
+wanted pair", "engine.status and engine.select_device carry the outputs opened and
+the main output pair"; 4 the allocation-guard checks above, `transport_methods_test`
+"... take an integer first at or above 0 and nothing else", "the three methods are
+not_supported without a port and on a port that does not serve them",
+"engine.capabilities lists the three methods with features mainOutput, testTone and
+inputMeters", `mcp_adapter_test` `[io]`, `protocol_parity_test`, Node
+`protocol-parity` "the main output pair, the test tone and the input meters are
+documented and in the fixtures".
+
 ### M6a Automation (landed features)
 
 | Feature | N | R | D | B | Platforms | Gaps |
