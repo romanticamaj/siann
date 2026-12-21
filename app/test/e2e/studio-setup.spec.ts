@@ -233,3 +233,103 @@ test('a Windows computer: the driver kinds by keyboard, one ASIO list, locked wh
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('studio-setup')).toBeHidden();
 });
+
+// ---- m5c-ui-status-first-run: the device list follows engine.devices_changed
+// (the test-only --test-device-list, whose file the engine reads again when it
+// changes), a device that cannot open and comes back, no device, and a device
+// lost while it ran (support/device-route.ts's `lost`).
+
+const fakeRow = (id: string, name: string, extra: Record<string, unknown> = {}) => ({ id, type: 'fake', name, inputChannels: 2, outputChannels: 2, ...extra });
+
+function writeList(file: string, rows: readonly unknown[]): void {
+  // Written whole, then renamed: the engine never reads half a file.
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(rows));
+  fs.renameSync(`${file}.tmp`, file);
+}
+
+const deviceReads = () => page.evaluate(() => window.__siannClient!.sent().filter((r) => r.method === 'engine.devices').length);
+
+test('the device lists follow the engine\'s devices_changed while the dialog is open', async () => {
+  const list = path.join(scratch, 'devices.json');
+  writeList(list, [fakeRow('fake', 'fake', { isDefault: true })]);
+  await launch({ audio: { output: 'fake', input: 'fake' }, args: ['--test-device-list', list] });
+  await openFromMenu();
+  await phase('running');
+  await expect(page.getByTestId('setup-output').locator('option')).toHaveText(['fake']);
+  // A device is connected: the list grows without reopening the window.
+  writeList(list, [fakeRow('fake', 'fake', { isDefault: true }), fakeRow('fake/USB Interface', 'USB Interface')]);
+  await expect(page.getByTestId('setup-output').locator('option')).toHaveText(['fake', 'USB Interface']);
+  await expect(page.getByTestId('studio-setup')).toBeVisible();
+  // And it goes again.
+  writeList(list, [fakeRow('fake', 'fake', { isDefault: true })]);
+  await expect(page.getByTestId('setup-output').locator('option')).toHaveText(['fake']);
+});
+
+test('a device that cannot open: the error banner, the code only behind Details, gone once the engine\'s own retry opens it', async () => {
+  // Three refused opens, the engine retrying every 2 s: it opens after about 6 s.
+  await launch({ args: ['--fake-open-failures', '3', '--device-backoff', '2000:2000:600000'] });
+  await page.getByTestId('device').click();
+  await expect(page.getByTestId('studio-setup')).toBeVisible();
+  const banner = page.getByTestId('setup-banner');
+  await expect(banner).toHaveAttribute('data-kind', 'failed');
+  await expect(banner).toHaveClass(/\bbanner err\b/);
+  await expect(banner).toContainText(en['setup.reason.inUse']);
+  await expect(banner.getByTestId('setup-retry')).toHaveText(en['setup.retry']);
+  const code = banner.locator('code');
+  await expect(code).toBeHidden();
+  await expect(banner.locator('p')).not.toContainText('device_open_failed');
+  // Nothing was chosen: the engine opens the device by itself, and the banner goes.
+  await expect(banner).toHaveCount(0, { timeout: 20_000 });
+  await phase('running');
+  expect(await selects()).toEqual([]);
+});
+
+test('no device: the empty state with its checks, and Rescan reads the list again', async () => {
+  const list = path.join(scratch, 'devices.json');
+  writeList(list, []);
+  await launch({ args: ['--test-device-list', list] });
+  await openFromMenu();
+  await phase('none');
+  const empty = page.getByTestId('setup-empty');
+  await expect(empty).toContainText(en['setup.noneFound']);
+  await expect(empty.locator('li')).toHaveCount(2);
+  await expect(empty.locator('li').first()).toHaveText(en['setup.none.check1']);
+  const before = await deviceReads();
+  await page.getByTestId('setup-rescan').click();
+  await expect.poll(deviceReads).toBeGreaterThan(before);
+  await phase('none');
+  // The device is connected: the window shows it without being reopened.
+  writeList(list, [fakeRow('fake', 'fake', { isDefault: true })]);
+  await phase('running');
+  await expect(empty).toHaveCount(0);
+});
+
+test('a device lost while it ran: a toast, the warning banner with Retry now and Use the default output, and both gone when it returns', async () => {
+  const asio = 'ASIO/Focusrite USB ASIO';
+  await launch({ audio: { output: asio, input: asio } });
+  const route = await routeDevices(page, { id: asio, inputId: asio });
+  await openFromMenu();
+  await phase('running');
+  route.lost = true;
+  await phase('lost');
+  const banner = page.getByTestId('setup-banner');
+  await expect(banner).toHaveAttribute('data-kind', 'lost');
+  await expect(banner).toHaveClass(/\bbanner warn\b/);
+  await expect(banner).toContainText(en['setup.lost.title'].replace('{device}', 'Focusrite USB ASIO'));
+  await expect(banner.getByTestId('setup-retry')).toHaveText(en['setup.retryNow']);
+  await expect(banner.getByTestId('setup-fallback')).toHaveText(en['setup.useDevice'].replace('{device}', 'Speakers (Realtek)'));
+  await expect(page.getByTestId('studio-setup')).not.toContainText('device_lost');
+  await expect(page.getByTestId('toast-message').first()).toContainText(en['setup.toast.lost'].replace('{device}', 'Focusrite USB ASIO'));
+  // Use the default output: one selection, through the same choice as the lists.
+  await banner.getByTestId('setup-fallback').click();
+  await expect.poll(() => route.selects).toEqual([{ id: 'Windows Audio/Speakers (Realtek)', inputId: 'Windows Audio/Microphone (Realtek)' }]);
+  await phase('running');
+  await expect(banner).toHaveCount(0);
+  // Lost again, then back by itself: the banner goes and a toast says so.
+  route.lost = true;
+  await phase('lost');
+  route.lost = false;
+  await phase('running');
+  await expect(page.getByTestId('setup-banner')).toHaveCount(0);
+  await expect(page.getByTestId('toast-message').last()).toContainText(en['setup.toast.back'].replace('{device}', 'Speakers (Realtek)'));
+});
