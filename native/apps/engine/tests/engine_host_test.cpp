@@ -66,6 +66,9 @@ public:
 
     host::AudioDeviceStatus open(const host::AudioDeviceConfig& config) override {
         ++opens;
+        if (openLog != nullptr) {
+            ++*openLog;  // outlives the device, which the host may destroy
+        }
         configs.push_back(config);
         if (refusals > 0) {
             --refusals;
@@ -105,6 +108,7 @@ public:
     int stops = 0;
     int closes = 0;
     int* closeLog = nullptr;
+    int* openLog = nullptr;
     // m5c-engine-device-config: what each open asked for, and what the driver refuses.
     std::vector<host::AudioDeviceConfig> configs;
     std::set<int> refusedBuffers;
@@ -1362,6 +1366,90 @@ TEST_CASE("a refusal with no earlier device that runs leaves deviceError and the
         CHECK(earlier->opens == opens + 2);
         checkRunning(*rig.host, "manual", 48'000, kBlock);
     }
+}
+
+TEST_CASE("a selection with a rate or a size while the session has no graph changes nothing",
+          "[engine][host][devices][device_config]") {
+    Fixture fixture;
+    const fs::path media = fixture.bundle() / "media";
+    const fs::path kept = fixture.dir.path() / "media-kept";
+    fs::copy(media, kept, fs::copy_options::recursive);
+    fs::remove_all(media);
+    auto launch = std::make_unique<HeldDevice>();
+    HeldDevice* const earlier = launch.get();
+    std::vector<HeldDevice*> made;
+    EngineHostOptions options = manualOptions(std::move(launch));
+    options.listDevices = rigDevices;
+    options.deviceFactory = [&made](const std::string&) -> std::unique_ptr<host::AudioDevice> {
+        auto one = std::make_unique<HeldDevice>();
+        made.push_back(one.get());
+        return one;
+    };
+    EngineHost host(fixture.session, std::move(options));
+    REQUIRE(host.status().deviceError.has_value());
+    CHECK(host.status().deviceError->code == "media_missing");
+
+    CHECK(codeOf([&] { host.selectDeviceWithConfig("b", std::nullopt, configOf(44'100, 128)); }) == "media_missing");
+    for (const protocol::DeviceDescription& one : host.devices()) {
+        CHECK(one.current == (one.id == "manual"));  // the earlier selection stays
+    }
+
+    // The media back and a new head: the graph builds and the earlier selection opens.
+    fs::copy(kept, media, fs::copy_options::recursive);
+    fixture.exec(live_rig::addTrack("trk_z"));
+    host.tick();
+    REQUIRE(host.status().device.has_value());
+    CHECK(host.status().device->id == "manual");
+    REQUIRE(earlier->configs.size() == 1);
+    CHECK(earlier->configs.back().deviceSampleRate == 0);
+    CHECK(earlier->configs.back().bufferFrames == kBlock);
+    for (const HeldDevice* one : made) {
+        CHECK(one->opens == 0);
+    }
+}
+
+TEST_CASE("a refusal with no device object before goes back to the earlier selection and retries nothing",
+          "[engine][host][devices][device_config][backoff]") {
+    Fixture fixture;
+    Clock::time_point now{};
+    int made = 0;
+    int opens = 0;  // the made devices' opens, counted past their destruction
+    EngineHostOptions options = manualOptions(nullptr);  // no device at launch
+    options.backoff = kBackoff;
+    options.clock = [&now] { return now; };
+    options.listDevices = rigDevices;
+    options.deviceFactory = [&made, &opens](const std::string&) -> std::unique_ptr<host::AudioDevice> {
+        auto one = std::make_unique<HeldDevice>();
+        one->refusedBuffers = {100};
+        one->openLog = &opens;
+        ++made;
+        return one;
+    };
+    EngineHost host(fixture.session, std::move(options));
+    REQUIRE(host.status().deviceError.has_value());
+    CHECK(host.status().deviceError->code == "no_device");
+
+    CHECK(codeOf([&] { host.selectDeviceWithConfig("b", std::nullopt, configOf(std::nullopt, 100)); }) ==
+          "device_open_failed");
+    CHECK(made == 1);
+    CHECK(opens == 1);
+    REQUIRE(host.status().deviceError.has_value());
+    CHECK(host.status().deviceError->code == "device_open_failed");
+    for (const protocol::DeviceDescription& one : host.devices()) {
+        CHECK(one.current == (one.id == "manual"));  // the earlier selection, not the refused one
+    }
+    checkNoTransport(host);
+    for (int i = 0; i < 5; ++i) {
+        now += 1'000ms;
+        REQUIRE_NOTHROW(host.tick());
+    }
+    CHECK(opens == 1);  // the refused selection is not retried
+    CHECK(host.status().deviceError.has_value());
+    CHECK(codeOf([&] { host.openControlPanel(); }) == "not_supported");
+
+    // A later selection opens as usual.
+    const protocol::DeviceInfo selected = host.selectDevice("b");
+    CHECK(selected.id == "b");
 }
 
 TEST_CASE("a device that opens with another value than asked has succeeded and says what it opened with",

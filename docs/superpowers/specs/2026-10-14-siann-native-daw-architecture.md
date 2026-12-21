@@ -4580,7 +4580,7 @@ is m5-plugin-registry's):
     `deviceError`, and the main thread's tick keeps retrying the named device under
     the backoff. While the session's first graph could not be built, the host
     remembers the choice for when it can and answers the current `deviceError`'s
-    code. A missing or non-string `id` is `invalid_params`. Both go through the
+    code (a choice with a rate or a buffer size is not remembered, item 44). A missing or non-string `id` is `invalid_params`. Both go through the
     command thread, honour `expectedRevision` and the idempotency cache, are in
     `engine.capabilities`' `methods`, and reach the engine through `TransportPort`
     (`devices`, `selectDevice`); without a port both are `not_supported`.
@@ -5272,7 +5272,12 @@ review's audio setup report):
       size) and opens it, on the device object it had kept closed (no second driver
       instance); `current` marks it again, stopped at the playhead. When nothing ran
       before, or that open fails too, `engine.status` shows `deviceError` and the
-      backoff retries that earlier selection. A device that opens with another value
+      backoff retries that earlier selection. Two cases have nothing to reopen.
+      With no device object before (no device at launch), the host goes back to the
+      earlier selection without one: `deviceError` shows the refusal and no backoff
+      runs until the next selection. While the session's first graph could not be
+      built (item 22), nothing is asked of the device: the method answers that
+      `deviceError` code and changes nothing, the earlier selection included. A device that opens with another value
       than asked (a driver that rounds the buffer size, ASIO choosing a rate it
       supports) has succeeded: the result and `engine.status` report what it opened
       with. The host remembers an explicit rate and buffer size across reopens, the

@@ -259,10 +259,10 @@ Params `{id, inputId?, sampleRate?, bufferFrames?}`. Result: `engine.status`'s `
 | `inputId` not in `engine.devices`, or an entry without inputs | `not_found` | the current device plays on |
 | `inputId` of another backend type than `id` | `invalid_params` | the current device plays on |
 | `sampleRate` or `bufferFrames` present and not a positive integer | `invalid_params` | nothing changed |
-| the device refuses the `sampleRate` or `bufferFrames` asked | `device_open_failed` (or the device's own code) | the selection that ran before (device, input, rate and size) is opened again at once, stopped at the playhead; if nothing ran before or it no longer opens, `engine.status` shows `deviceError` and the main thread retries that earlier selection under the backoff, its count from zero |
+| the device refuses the `sampleRate` or `bufferFrames` asked | `device_open_failed` (or the device's own code) | the selection that ran before (device, input, rate and size) is opened again at once, stopped at the playhead; if nothing ran before or it no longer opens, `engine.status` shows `deviceError` and the main thread retries that earlier selection under the backoff, its count from zero; with no device object before (no device at launch), `deviceError` shows the refusal and nothing is retried until the next selection |
 | the open succeeds | the new `device` | stopped at the playhead, counters from zero |
 | the open fails | `device_open_failed` (or the device's own code) | the old device is closed; `engine.status` shows `deviceError`; the main thread retries the named device under the device backoff, its count from zero |
-| the session's first graph could not be built | the `deviceError` code (`media_missing`, ...) | the choice is kept and opened once a commit lets the graph build |
+| the session's first graph could not be built | the `deviceError` code (`media_missing`, ...) | the choice is kept and opened once a commit lets the graph build; a choice with `sampleRate` or `bufferFrames` changes nothing, and the earlier selection stays |
 
 The host stops the transport and the graph driver, closes the running device and opens the new one on the main thread, the path a reopen after `device_lost` takes. A device another application holds is `device_open_failed`; `--fake-open-failures N` makes the fake device refuse its first N opens, counted across the launch's open, the reopens and every `engine.select_device` of `fake` (each selection makes a new handle to the same held device), so the tests drive this case.
 

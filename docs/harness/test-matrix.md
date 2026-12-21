@@ -857,8 +857,10 @@ and the realtime libraries are unchanged); the allocation-guard tests stay green
 Per acceptance item (`m5c-engine-device-config`): 1 `engine_host_test` "a
 selection with a rate and a buffer size opens the device with them and reports
 them", "a selection without a rate or a size is the plain one, ...", "a rate or a
-size the device refuses is answered and the device that ran before runs again", "a
-refusal with no earlier device that runs leaves deviceError ...", "a device that
+size the device refuses is answered and the device that ran before runs again", a
+refusal with no earlier device that runs leaves deviceError ...", "a selection with
+a rate or a size while the session has no graph changes nothing", "a refusal with no
+device object before goes back to the earlier selection and retries nothing", "a device that
 opens with another value than asked ...", "the selected rate and size are kept
 across a lost device's reopen and session.open", `fake_device_test`
 `[device_config]` (the refusing fake), `transport_methods_test` "engine.select_device

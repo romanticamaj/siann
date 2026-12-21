@@ -1225,6 +1225,13 @@ protocol::DeviceInfo EngineHost::select(const std::string& id, const std::option
     if (!deviceFactory_) {
         throw protocol::TransportPortError("not_supported", "this engine host cannot select a device");
     }
+    // Protocol v0 item 44: while the session has no graph nothing can be asked of
+    // the device, so a selection with a rate or a size changes nothing.
+    const bool configured = request.sampleRate.has_value() || request.bufferFrames.has_value();
+    if (!loaded_ && configured) {
+        throw protocol::TransportPortError(problem_ ? problem_->code : std::string("load_failed"),
+                                           problem_ ? problem_->message : std::string("the session did not load"));
+    }
     std::unique_ptr<host::AudioDevice> chosen;
     try {
         chosen = deviceFactory_(id);
@@ -1250,7 +1257,6 @@ protocol::DeviceInfo EngineHost::select(const std::string& id, const std::option
     }
     // Protocol v0 item 44: the selection that ran before, its device object kept
     // closed, comes back when the device refuses the rate or size asked of it.
-    const bool configured = request.sampleRate.has_value() || request.bufferFrames.has_value();
     struct Earlier {
         std::unique_ptr<host::AudioDevice> device;
         std::string id;
@@ -1273,7 +1279,7 @@ protocol::DeviceInfo EngineHost::select(const std::string& id, const std::option
                                            problem_ ? problem_->message : std::string("the session did not load"));
     }
     startDevice();
-    if (!running_ && configured && earlier.device) {
+    if (!running_ && configured) {
         // Refused: answered with its code, and the earlier selection back.
         const protocol::DeviceProblem refusal =
             problem_.value_or(protocol::DeviceProblem{"device_open_failed", "the device did not open"});
@@ -1287,7 +1293,11 @@ protocol::DeviceInfo EngineHost::select(const std::string& id, const std::option
         reopenAt_.reset();
         startedAt_.reset();
         reopenFailures_ = 0;
-        if (ranBefore) {
+        if (!device_) {
+            // No device object before (none at launch): nothing to reopen, so
+            // deviceError shows the refusal and no backoff runs.
+            report(refusal);
+        } else if (ranBefore) {
             startDevice();  // at once; under the backoff from zero if it no longer opens
         } else {
             report(refusal);
