@@ -16,7 +16,9 @@
 // The folder dialogs are the shell's, behind the preload bridge. The
 // application menu is built from the renderer's model (menu.ts): labels from
 // its catalogs, accelerators shown and not registered, clicks sent back as
-// command ids. Every IPC handler checks that the sender is the window's
+// command ids. The kept audio device (m5c-ui-device-choice; audio-choice.ts)
+// is read and written for the renderer in <userData>/audio-device.json. Every
+// IPC handler checks that the sender is the window's
 // siann://app page, and a path that it is an absolute string.
 //
 // Environment:
@@ -59,15 +61,18 @@ import {
   powerSaveBlocker,
   protocol,
   session,
+  shell,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
 } from 'electron';
+import { readAudioChoice, writeAudioChoice, type AudioChoiceFs } from './audio-choice';
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { isDevtoolsOrReloadKey } from './blocked-keys';
 import { engineArgs, engineTestArgs, fidelityEnvironmentArgs, pluginRegistryFile, testCapabilitiesArgs } from './engine-args';
+import { renderExists, showTarget, type ExportsFs } from './exports';
 import { focusFirstWindow } from './focus';
 import { chosenPaths, mediaDialogOptions, mediaFormats, mediaLabel } from './media';
 import { menuTemplate, parseMenuModel, type MenuModel } from './menu';
@@ -89,6 +94,10 @@ const IPC_PROJECT_CHOOSE_OPEN = 'siann:project:choose-open';
 const IPC_PROJECT_OPENED = 'siann:project:opened';
 const IPC_PROJECT_CHANGED = 'siann:project:changed';
 const IPC_MEDIA_CHOOSE = 'siann:media:choose';
+const IPC_AUDIO_CHOICE = 'siann:audio:choice';
+const IPC_AUDIO_KEEP = 'siann:audio:keep';
+const IPC_EXPORT_EXISTS = 'siann:export:exists';
+const IPC_SHELL_SHOW = 'siann:shell:show';
 const IPC_MENU_SET = 'siann:menu:set';
 const IPC_MENU_COMMAND = 'siann:menu:command';
 const IPC_MENU_TEXT_FOCUS = 'siann:menu:text-focus';
@@ -302,6 +311,13 @@ function notifyProject(): void {
 
 ipcMain.handle(IPC_PROJECT_STATE, (event) => (fromApp(event) ? projectState() : null));
 
+// The kept audio device (m5c-ui-device-choice): this computer's, in user data.
+const audioFs: AudioChoiceFs = { readText: projectsFs.readText, writeText: projectsFs.writeText, rename: (from, to) => fs.renameSync(from, to) };
+ipcMain.handle(IPC_AUDIO_CHOICE, (event) => (fromApp(event) ? readAudioChoice(app.getPath('userData'), audioFs) : null));
+ipcMain.on(IPC_AUDIO_KEEP, (event, choice: unknown) => {
+  if (fromApp(event)) writeAudioChoice(app.getPath('userData'), choice, audioFs);
+});
+
 // New: a folder that does not exist yet, named <name>.siann unless the user gave an extension.
 ipcMain.handle(IPC_PROJECT_CHOOSE_NEW, async (event) => {
   if (!fromApp(event) || !mainWindow) return null;
@@ -331,6 +347,15 @@ ipcMain.handle(IPC_MEDIA_CHOOSE, async (event, request: unknown) => {
   const options = mediaDialogOptions(mediaFormats(asked.formats), mediaLabel(asked.label));
   const result = await dialog.showOpenDialog(mainWindow, { properties: [...options.properties], filters: options.filters });
   return chosenPaths(result);
+});
+
+// Exports (m5c-ui-export): the renderer names a render, the path is made from the open bundle (exports.ts).
+const exportsFs: ExportsFs = { exists: (file) => fs.existsSync(file) };
+ipcMain.handle(IPC_EXPORT_EXISTS, (event, name: unknown) => (fromApp(event) ? renderExists(projectState().current, name, exportsFs) : null));
+ipcMain.handle(IPC_SHELL_SHOW, (event, target: unknown) => {
+  const file = fromApp(event) ? showTarget(projectState().current, target, exportsFs) : null;
+  if (file !== null) shell.showItemInFolder(file);
+  return file !== null;
 });
 
 // The engine created or opened the bundle: it is the current one (an engine

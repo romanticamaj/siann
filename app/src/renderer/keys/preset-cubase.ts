@@ -70,6 +70,10 @@ export const CUBASE_PRESET: readonly Binding[] = [
   { chord: 'G', commandId: 'view.zoomOut', scope: 'lower' },
   // Add a track (spec 3.3).
   { chord: 'T', commandId: 'track.add', scope: 'project' },
+  // Rename the selected track (m5c-ui-add-track; spec 3.3, 11.1): F2 only
+  // renames in SIANN, and Alt+F2 is Cubase's own.
+  { chord: 'F2', commandId: 'track.rename', scope: 'project' },
+  { chord: 'Alt+F2', commandId: 'track.rename', scope: 'project' },
   // The transport (m5-ui-transport; spec 3.1, research/cubase.md 7.1): Space
   // starts and stops, numpad Enter starts, Num 0 stops, Num . goes to the
   // project start and the comma is its laptop fallback (SIANN addition);

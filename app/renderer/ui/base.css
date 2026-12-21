@@ -16,3 +16,18 @@ body{font:var(--fw-ui) var(--fs-body)/1.3 var(--font-ui);-webkit-font-smoothing:
 :lang(zh) .up{font-size:var(--fs-small);letter-spacing:var(--letter-spacing-04)}
 svg.i{width:var(--icon);height:var(--icon);stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
 svg.i.s{width:var(--icon-s);height:var(--icon-s)}
+
+/* Menus, small panels and segmented switches (M5c; the UX review's shared
+   rules, docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/mockup.html). */
+.segc{display:inline-flex;background:var(--bg-well);border:var(--hairline) solid var(--divider);border-radius:var(--radius-6);padding:var(--hairline);gap:var(--hairline)}
+.segc button{height:var(--field-h);padding:0 var(--space-3);border-radius:var(--radius-4);color:var(--tx-2);font-size:var(--fs-body)}
+.segc button[aria-pressed=true]{background:var(--bg-5);color:var(--tx-1);box-shadow:inset 0 var(--hairline) 0 var(--white-a060)}
+.menu{position:absolute;z-index:30;min-width:calc(var(--space) * 47.5);background:var(--bg-2);border:var(--hairline) solid var(--line-2);border-radius:var(--radius-6);box-shadow:var(--menu-shadow);padding:var(--space);font-size:var(--fs-body)}
+.menu .mi{display:flex;align-items:center;gap:var(--space-2);height:var(--field-h);padding:0 var(--space-2) 0 calc(var(--space) * 6);border-radius:var(--radius-4);color:var(--tx-1);width:100%;text-align:left;white-space:nowrap;position:relative}
+.menu .mi:hover{background:var(--bg-5)}
+.menu .mi kbd{margin-left:auto;border:0;padding:0 var(--space-3q);background:none;color:var(--tx-hint);font:var(--fw-ui) var(--fs-10h) var(--font-num)}
+.menu .mi.chk::before{content:"";position:absolute;left:var(--space-9q);top:var(--space-7q);width:var(--space-7q);height:var(--space);border-left:var(--hairline-1h) solid var(--tx-1);border-bottom:var(--hairline-1h) solid var(--tx-1);transform:rotate(-45deg)}
+.menu hr{border:0;border-top:var(--hairline) solid var(--line);margin:var(--space) 0}
+.menu .mh{padding:var(--space) var(--space-2) var(--space-half);color:var(--tx-hint);font-size:var(--fs-10h)}
+:lang(zh) .menu .mh{font-size:var(--fs-small)}
+.pop{position:absolute;z-index:30;background:var(--bg-2);border:var(--hairline) solid var(--line-2);border-radius:var(--radius-l);box-shadow:var(--menu-shadow);padding:var(--space-3)}

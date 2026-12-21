@@ -1072,6 +1072,35 @@ function topLevelProperties(css) {
   return out;
 }
 
+// UI redesign 11.1: only the tokens and rules the UX review's reports list are
+// shared (app/renderer/ui). What else a review mockup draws (a form row, a
+// hint, a field, the quiet and lit buttons) is in shell.css under the
+// component's own root class, so one component's rules do not reach another's
+// element of the same class.
+test('a review mockup\'s class that no report lists is styled in shell.css under its component only', () => {
+  const unlisted = /\.(frow|hint|input|pop-btn|lit-btn|quiet)(?![\w-])/;
+  const component = /^\.[\w-]+( |>)/;
+  const loose = (css) => cssRules(css).map((rule) => rule.selector).filter((s) => unlisted.test(s) && !(component.test(s) && !unlisted.test(s.split(/[ >]/)[0])));
+  const shell = read('app', 'renderer', 'shell.css');
+  assert.deepEqual(loose(shell), []);
+  for (const name of ['frow', 'hint', 'pop-btn', 'lit-btn']) assert.ok(cssRules(shell).some((rule) => rule.selector.startsWith(`.add-track-pop .${name}`)), `the panel styles .${name}`);
+  assert.deepEqual(loose('.frow{a:b} .hint:hover{a:b} .frow .x{a:b} .pop .frow{a:b} .foot>.hint{a:b}'), ['.frow', '.hint:hover', '.frow .x']);
+  // A listed class is restyled for one component only (the button reset's lists aside).
+  assert.deepEqual(cssRules(shell).map((rule) => rule.selector).filter((s) => /^\.(segc|menu|mi|pop)(?![\w-])/.test(s)), []);
+});
+
+// The review mockup's base rule (kbd{font:500 9.5px var(--font-num);padding:0 3px})
+// is not linked by the app, so the menu's rule carries the font and the padding
+// itself; without them a key label is in the browser's own monospace font.
+test('a menu item\'s key label is in the number font at weight 500, as the review mockup draws it', () => {
+  const review = read('docs', 'superpowers', 'specs', '2026-12-20-siann-ux-review', 'arrange', 'mockup.html');
+  assert.match(review, /\nkbd\{font:500 9\.5px var\(--font-num\);[^}]*padding:0 3px/);
+  assert.match(review, /\.menu \.mi kbd\{[^}]*font-size:10\.5px\}/);
+  const body = /\.menu \.mi kbd\{([^}]*)\}/.exec(read('app', 'renderer', 'ui', 'base.css'))?.[1] ?? '';
+  assert.match(body, /(^|;)font:var\(--fw-ui\) var\(--fs-10h\) var\(--font-num\)(;|$)/);
+  assert.match(body, /(^|;)padding:0 var\(--space-3q\)(;|$)/);
+});
+
 // The zone frame is the mockup's region element, styled by the shared rules
 // (UI redesign 10.9, 1): aside.leftzone, section.arrange, section.lower and
 // aside.plans. shell.css's frame classes (.zone, .zone-<zone>) add only what

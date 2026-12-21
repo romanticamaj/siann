@@ -301,7 +301,7 @@ test('serialize and parse one object; unknown or corrupt JSON falls back to the 
   const withHeights: Layout = { ...changed, stripWidth: 'narrow', trackHeights: { ses_a: { trk_1: 96 } } };
   const text = serializeLayout(withHeights);
   const object = JSON.parse(text) as Record<string, unknown>;
-  assert.deepEqual(Object.keys(object).sort(), ['autoScroll', 'automationLanes', 'collapsed', 'inspector', 'racks', 'sizes', 'snap', 'stripWidth', 'tabs', 'timeFormat', 'trackHeights', 'trackList']);
+  assert.deepEqual(Object.keys(object).sort(), ['addTrack', 'autoScroll', 'automationLanes', 'collapsed', 'inspector', 'racks', 'sizes', 'snap', 'stripWidth', 'tabs', 'timeFormat', 'trackHeights', 'trackList']);
   assert.deepEqual(parseLayout(text), withHeights);
   for (const bad of [null, '', '{', 'null', '42', '[]', '"x"']) assert.deepEqual(parseLayout(bad), DEFAULT_LAYOUT, String(bad));
   // Field by field: a bad field falls back, the rest is kept.
@@ -758,4 +758,18 @@ test('open automation lanes: none by default, toggled per track and session, sto
   assert.deepEqual(parseLayout(serializeLayout(two.layout)), two.layout);
   assert.deepEqual(parseLayout(JSON.stringify({ automationLanes: { s: ['a', 3, 'a'], t: 'x' } })).automationLanes, { s: ['a'] });
   assert.deepEqual(parseLayout(JSON.stringify({ automationLanes: 7 })).automationLanes, {});
+});
+
+// m5c-ui-add-track (UI redesign 11.1): the add panel's last choice, per user.
+test('the remembered add choice: one mono audio track by default, set by its action, parsed field by field and stored', () => {
+  const first = { kind: 'audio', channels: 1, output: null, noInput: false } as const;
+  assert.deepEqual(DEFAULT_LAYOUT.addTrack, first);
+  const choice = { kind: 'bus', channels: 2, output: 'bus_1', noInput: true } as const;
+  const state = run(start(), { type: 'rememberAddTrack', choice });
+  assert.deepEqual(state.layout.addTrack, choice);
+  assert.equal(run(state, { type: 'rememberAddTrack', choice: { ...choice } }), state, 'the same choice changes nothing');
+  assert.deepEqual(parseLayout(serializeLayout(state.layout)).addTrack, choice);
+  assert.deepEqual(parseLayout('{}').addTrack, first, 'a layout stored before the panel existed');
+  assert.deepEqual(parseLayout(JSON.stringify({ addTrack: { kind: 'midi', channels: 6, output: 4, noInput: 'yes' } })).addTrack, first);
+  assert.deepEqual(parseLayout(JSON.stringify({ addTrack: { kind: 'bus', channels: 2 } })).addTrack, { kind: 'bus', channels: 2, output: null, noInput: false });
 });

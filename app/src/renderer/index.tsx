@@ -56,7 +56,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { COMMAND_IDS, CommandRegistry, type CommandId } from './keys/commands';
 import { isTextField, platformOf } from './keys/dispatcher';
-import { createLocaleStore, htmlLang, type LocaleStorage, type LocaleStore } from './i18n/locale';
+import { createLocaleStore, htmlLang, type Locale, type LocaleStorage, type LocaleStore } from './i18n/locale';
 import { reconnectedMessage } from './i18n/messages';
 import { installLocaleStore, translator } from './i18n/t';
 import { ConnectionPhaseStore } from './model/connection-phase';
@@ -79,7 +79,9 @@ import { AutomationController } from './model/automation-control';
 import { RecordController, RecordStore, continuedLine, earlyEndLine } from './model/record';
 import { capabilitySelector, type Capabilities } from './model/capabilities';
 import { ProjectController, SavedMark, type ShellPort, type ShellProjectState } from './model/project';
-import { StudioSetupController } from './model/studio-setup';
+import { DeviceChoice } from './model/device-choice';
+import type { DeviceSelection } from './model/device-groups';
+import { StudioSetupController, noticeLine } from './model/studio-setup';
 import { appMenuModel, runMenuCommand, type MenuModel } from './shell/app-menu';
 import { TransportController } from './model/transport';
 import { createLayoutStore } from './shell/layout-store';
@@ -95,6 +97,9 @@ import { createFrameRecorder, installFrameMarks, readyLineAt, type FrameTestHook
 import type { TimelineTestHooks } from './timeline/TimelineCanvas';
 import type { MediaBridge } from './model/media-bridge';
 import { GUARD_REASON, structuralBlocked } from './model/edit-guard';
+import { Exporter } from './model/export-job';
+import { ExportController } from './model/export-controller';
+import { RenameController } from './model/rename';
 import { MediaImporter, type ImportResult } from './model/media-import';
 import type { MediaHost } from './media/MediaTab';
 
@@ -116,8 +121,14 @@ declare global {
       };
       // Importing audio (m5b-ui-media): the shell's file dialog and a dropped file's path.
       media?: MediaBridge;
+      // Exports (m5c-ui-export): whether a render's file exists (null: the shell
+      // cannot tell), and the project or a render in the file manager; names only.
+      exports?: { exists(name: string): Promise<boolean | null> };
+      shell?: { show(target: { kind: 'project' } | { kind: 'render'; name: string }): Promise<boolean> };
       // The power-save blocker while recording (m5b-ui-recording).
       power?: { recording(on: boolean): void };
+      // The kept audio device (m5c-ui-device-choice).
+      audio?: { choice(): Promise<DeviceSelection | null>; keep(choice: DeviceSelection): void };
       // The application menu (m5b-ui-project): its model out, its clicks in.
       menu?: {
         set(model: MenuModel): void;
@@ -297,6 +308,32 @@ const recordStore = new RecordStore(client, {
     toasts.push(continuedLine(name, gap, rate, translator(locales.getSnapshot())), (locale) => continuedLine(name, gap, rate, translator(locale)));
   },
 });
+// The audio device (m5c-ui-device-choice): the kept choice selected at each
+// connection, the first start's input, and Studio Setup, which a notice opens.
+// Without the preload bridge nothing is kept and nothing is selected.
+const audioBridge = bridge?.audio;
+const commands = new CommandRegistry();
+const studioSetup: StudioSetupController = new StudioSetupController({
+  client,
+  status: engineStatus,
+  recording: () => recordStore.getSnapshot()?.recording === true,
+  keep: (choice) => deviceChoice?.keep(choice),
+});
+const deviceChoice = audioBridge
+  ? new DeviceChoice({
+      client,
+      store: { load: () => audioBridge.choice(), save: (choice) => audioBridge.keep(choice) },
+      platform: platformOf(navigator.platform),
+      refresh: () => engineStatus.refresh(),
+      onOpening: (opening) => studioSetup.hold(opening),
+      onCheck: () => studioSetup.clearNotice(),
+      onNotice: (notice) => {
+        studioSetup.notice(notice);
+        const line = (locale: Locale) => noticeLine(notice, translator(locale));
+        toasts.push(line(locales.getSnapshot()), line, { label: (locale) => translator(locale)('setup.title'), run: () => void runMenuCommand(commands, 'studio.setup') });
+      },
+    })
+  : null;
 const recordController = new RecordController({
   client,
   model: client.model,
@@ -309,7 +346,9 @@ const recordController = new RecordController({
   onTransportResult: (result) => transportState.apply(result),
   // The edit guard (UI redesign 4.5 C5): starting Record, the input, the monitor and Keep wait for main.
   blocked: () => structuralBlocked(plans.getSnapshot().heard),
+  ...(deviceChoice ? { deferredInput: deviceChoice } : {}),
 });
+deviceChoice?.start();
 const record = { controller: recordController, status: engineStatus };
 
 // Automation (m6a-ui-automation): the arm state, a toast for a pass that wrote
@@ -363,10 +402,10 @@ function connect(next: EngineEndpoint | null): void {
 }
 
 const layout = createLayoutStore({ storage: localStorageOrNull() });
-const commands = new CommandRegistry();
 
-// Projects and Studio Setup (m5b-ui-project).
+// Projects (m5b-ui-project).
 const projectBridge = bridge?.project;
+const showBridge = bridge?.shell;
 const EMPTY_PROJECTS: ShellProjectState = { current: null, startView: false, recent: [] };
 const shellPort: ShellPort | null = projectBridge
   ? {
@@ -375,12 +414,29 @@ const shellPort: ShellPort | null = projectBridge
       chooseOpen: () => projectBridge.chooseOpen(),
       opened: (path) => projectBridge.opened(path),
       onChange: (listener) => projectBridge.onChange(listener),
+      ...(showBridge ? { showProject: () => showBridge.show({ kind: 'project' }) } : {}),
     }
   : null;
 const saved = new SavedMark(client);
 const project = new ProjectController({ client, shell: shellPort, locale: () => locales.getSnapshot(), toasts, saved });
 void project.start();
-const studioSetup = new StudioSetupController({ client, status: engineStatus, locale: () => locales.getSnapshot() });
+// Export Audio Mixdown and Rename Project (m5c-ui-export). The export needs the shell to look at the project's folder.
+const exportsBridge = bridge?.exports;
+const exporting =
+  exportsBridge && showBridge
+    ? new ExportController({
+        exporter: new Exporter({ client, schedule }),
+        shell: { exists: (name) => exportsBridge.exists(name), show: (target) => showBridge.show(target) },
+        snapshot: () => client.model.getSnapshot(),
+        projectOpen: () => project.projectOpen(),
+      })
+    : null;
+const renaming = new RenameController({
+  execute: (commands, expectedRevision) => client.execute(commands, expectedRevision),
+  snapshot: () => client.model.getSnapshot(),
+  blocked: () => structuralBlocked(plans.getSnapshot().heard),
+  projectOpen: () => project.projectOpen(),
+});
 
 // The selected bus (m5b-ui-sends-buses): the strips set it, the menu's Remove Bus follows it.
 const busSelection = new BusSelection();
@@ -393,6 +449,7 @@ if (menuBridge) {
       t: translator(locales.getSnapshot()),
       recent: project.getSnapshot().recent,
       shell: shellPort !== null,
+      startView: shellPort !== null && !project.projectOpen(),
       can: capabilitySelector(client.getState().capabilities),
       busSelected: busSelection.getSnapshot() !== null,
       // The edit guard (4.5 C5): Add Bus and Remove Bus are disabled with its reason while a proposal is heard.
@@ -536,6 +593,8 @@ const app = (
     onEditorHooks={onEditorHooks}
     project={project}
     saved={saved}
+    exporting={exporting}
+    renaming={renaming}
     studioSetup={studioSetup}
     inserts={inserts}
     media={media}

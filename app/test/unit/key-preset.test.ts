@@ -99,6 +99,17 @@ test('the project zone\'s zoom keys of Cubase and T to add a track (m5-ui-arrang
   }
 });
 
+// m5c-ui-add-track (UI redesign 11.1): F2, and Cubase's Alt+F2, rename the
+// selected track; Duplicate Track has no key, and Ctrl+D stays the clip's.
+test('F2 and Alt+F2 rename the selected track; Duplicate Track is unbound and Ctrl+D is still edit.duplicate', () => {
+  for (const chord of ['F2', 'Alt+F2']) {
+    assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === chord), [{ chord, commandId: 'track.rename', scope: 'project' }], chord);
+  }
+  assert.ok((COMMAND_IDS as readonly string[]).includes('track.duplicate'));
+  assert.deepEqual(CUBASE_PRESET.filter((b) => (b.commandId as string) === 'track.duplicate'), []);
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'Mod+D').map((b) => b.commandId), ['edit.duplicate']);
+});
+
 // m5b-ui-editor-channel (UI redesign 2.1, 3.6, 5.2): Ctrl+Alt+C shows and hides
 // the Channel zone, Ctrl+Alt+Left and Right step the focused zone's tabs, and
 // H and G zoom the sample editor while the lower zone has the focus.
@@ -228,7 +239,8 @@ test('New, Open and Save are Cubase\'s keys; Studio Setup and Open Recent are un
     assert.deepEqual(CUBASE_PRESET.filter((b) => b.commandId === commandId).map((b) => b.chord), [chord], commandId);
   }
   // Add Bus and Remove Bus (m5b-ui-sends-buses; UI redesign 3.6): Cubase gives neither a key.
-  const unbound = ['studio.setup', 'mixer.bus.add', 'mixer.bus.remove', ...Array.from({ length: 10 }, (_, i) => `project.openRecent.${i + 1}`)];
+  // Rename, show and export (m5c-ui-export; 11.1): Cubase's export has none, and Ctrl+Shift+E is Insert Silence.
+  const unbound = ['project.rename', 'project.showInFolder', 'project.exportAudio', 'studio.setup', 'mixer.bus.add', 'mixer.bus.remove', ...Array.from({ length: 10 }, (_, i) => `project.openRecent.${i + 1}`)];
   for (const id of unbound) {
     assert.ok((COMMAND_IDS as readonly string[]).includes(id), `${id} is a command`);
     assert.deepEqual(CUBASE_PRESET.filter((b) => b.commandId === id), [], `${id} has no key`);

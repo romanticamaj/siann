@@ -321,18 +321,24 @@ test('the track list shows each track, clips are never under it, double-click re
   expect(ops(frames, 'track.rename')).toHaveLength(1);
 
   // T in the project zone, the + button and a double-click on empty space
-  // (spec 3.3): one track.add each.
+  // (spec 3.3) open the panel (m5c-ui-add-track), and Enter adds: one track.add each.
+  const enter = async () => {
+    await expect(page.getByTestId('add-track-name')).toBeFocused();
+    await page.keyboard.press('Enter');
+  };
   await focusProject();
   await page.keyboard.press('KeyT');
+  await enter();
   await expect(page.getByTestId('about-track-count')).toHaveText('3');
   await expect(page.getByTestId('revision')).toHaveText(`r${before + 2}`);
   await page.getByTestId('track-add').click();
+  await enter();
   await expect(page.getByTestId('about-track-count')).toHaveText('4');
   await expect(page.getByTestId('revision')).toHaveText(`r${before + 3}`);
   const adds = ops(frames, 'track.add');
   expect(adds).toHaveLength(2);
   for (const add of adds) expect(add).toMatch(/"trackId":"trk_[0-9a-f]{16}"/);
-  expect(adds.join(' ')).toContain('"channels":2');
+  expect(adds.join(' ')).toContain('"channels":1');
   await expect(page.getByTestId('track-list').getByText('Audio 1', { exact: true })).toBeVisible();
   await expect(page.getByTestId('track-list').getByText('Audio 2', { exact: true })).toBeVisible();
 
@@ -343,6 +349,7 @@ test('the track list shows each track, clips are never under it, double-click re
   await page.getByTestId('track-header-trk_a').dblclick({ position: { x: headers.width - 30, y: 4 } });
   await expect(page.getByTestId('about-track-count')).toHaveText('4');
   await page.mouse.dblclick(body.x + body.width / 2, body.y + body.height - 10);
+  await enter();
   await expect(page.getByTestId('about-track-count')).toHaveText('5');
   await expect(page.getByTestId('revision')).toHaveText(`r${before + 4}`);
   expect(ops(frames, 'track.add')).toHaveLength(3);
@@ -1311,9 +1318,10 @@ test('add with the .add button, rename, select, mute and solo from the list, one
   await expect(page.locator('.headers[data-part="track-list"] > .corner[data-part="track-list-head"] > .cnt[data-testid="track-count"]')).toHaveCount(1);
   await expect(page.locator('.corner > button.add[data-part="track-add"]')).toHaveText('Track');
 
-  // Add: one track.add, a new .th at the end.
+  // Add: one track.add from the panel (m5c-ui-add-track), a new .th at the end (no track is selected).
   let before = await revision();
   await page.getByTestId('track-add').click();
+  await page.getByTestId('add-track-add').click();
   await expect(count).toHaveText('3 tracks · 1 clip');
   await expect(page.getByTestId('revision')).toHaveText(`r${before + 1}`);
   const added = page.locator('.track-list-column > .th').last();

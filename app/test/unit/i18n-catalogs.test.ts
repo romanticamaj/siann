@@ -30,9 +30,10 @@ const SAME_AS_ENGLISH: ReadonlySet<Key> = new Set<Key>([
   'status.latencyValue',
   // The branch chip's "main", the mockup's in every locale (m5b-ui-audition).
   'chip.main',
-  // The saved mark, a bullet, and Studio Setup's sample rate in Hz (m5b-ui-project).
+  // The saved mark, a bullet (m5b-ui-project).
   'session.unsavedMark',
-  'setup.rateValue',
+  // The driver kind's own name (m5c-ui-device-choice).
+  'setup.kind.asio',
   // The Media tab's sample rate in kHz (m5b-ui-media).
   'media.rate',
   // The agent's transport is the protocol's name, MCP in every locale (the mockup's).
@@ -52,6 +53,7 @@ const SENTINELS: Partial<Record<Key, Record<string, string | number>>> = {
   'plans.count': { count: 7 },
   'toast.planArrived': { steps: 7 },
   'confirm.removeTracks': { count: 7 },
+  'addTrack.add': { count: 7 },
   'tracklist.count': { tracks: 7, clips: 17 },
   'media.inUse': { count: 7 },
 };
@@ -113,6 +115,53 @@ test('the DSP load, the loudness row and the Meter tab have their strings in the
   assert.equal(en['tab.meter'], 'Meter');
   assert.equal(zhHant['tab.meter'], '電平表');
   assert.deepEqual(placeholders(en['topbar.dspPeak']), ['percent']);
+});
+
+// m5c-ui-device-choice (acceptance 5): the mockup's words, and the strings of
+// the dialog it replaces gone.
+test('Studio Setup has its strings in the three catalogs, in the mockup\'s words', () => {
+  const words: Record<string, string> = {
+    'setup.title': '工作室設定',
+    'setup.sub': '音訊',
+    'setup.driver': '驅動程式',
+    'setup.device': '裝置',
+    'setup.output': '輸出裝置',
+    'setup.input': '輸入裝置',
+    'setup.noInput': '無（只播放，不能錄音）',
+    'setup.kind.shared': 'Windows 音訊',
+    'setup.kind.exclusive': '獨佔模式',
+    'setup.kind.lowLatency': '低延遲模式',
+    'setup.hint.asio': '音訊介面原廠驅動程式，延遲最低。錄音建議使用。',
+    'setup.state.running': '執行中',
+    'setup.state.opening': '正在開啟…',
+    'setup.state.failed': '無法開啟',
+    'setup.state.none': '沒有裝置',
+    'setup.refused.title': '無法開啟「{device}」',
+    'setup.details': '詳細資訊',
+    'setup.retry': '重試',
+    'setup.sampleRate': '取樣率',
+    'setup.buffer': '緩衝區大小',
+    'setup.roundTrip': '往返延遲',
+    'setup.done': '完成',
+  };
+  for (const [key, text] of Object.entries(words)) {
+    assert.equal(zhHant[key as Key], text, key);
+    assert.ok(key in en && key in zhHans, key);
+  }
+  for (const [name, catalog] of [['en', en] as const, ...CHINESE]) {
+    for (const gone of ['setup.apply', 'setup.devices', 'setup.type', 'setup.inputs', 'setup.latencyValue', 'setup.srcActive']) assert.ok(!(gone in catalog), `${name} ${gone}`);
+  }
+});
+
+// m5c-ui-export: the mockup's own words (UX review, arrange, menu-export).
+test('the export dialog and the File items have the accepted Chinese wording', () => {
+  const said = { 'export.title': '匯出音訊混音', 'export.name': '檔名', 'export.range': '範圍', 'export.whole': '整個專案', 'export.locators': '左右定位點之間', 'export.format': '格式', 'export.formatFixed': '此版本固定', 'export.saveTo': '儲存到', 'export.go': '匯出', 'export.show': '在檔案總管中顯示', 'menu.renameProject': '重新命名專案…' } as const;
+  for (const [key, words] of Object.entries(said)) assert.equal(zhHant[key as keyof typeof said], words, key);
+  // The glossary (UI redesign 6.5): a locator is 定位點 in zh-Hant and 定位器 in zh-Hans.
+  for (const key of ['export.locators', 'export.noLocators'] as const) {
+    assert.match(String(zhHant[key]), /左右定位點/, `zh-Hant ${key}`);
+    assert.match(String(zhHans[key]), /左右定位器/, `zh-Hans ${key}`);
+  }
 });
 
 test('no catalog value is empty', () => {

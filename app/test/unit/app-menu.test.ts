@@ -55,7 +55,7 @@ function model(locale: Locale, shell: boolean, platform: 'mac' | 'other' = 'othe
 }
 
 const EXPECTED: Readonly<Record<string, readonly string[]>> = {
-  file: ['project.new', 'project.open', 'project.openRecent.1', 'project.openRecent.2', 'project.save'],
+  file: ['project.new', 'project.open', 'project.openRecent.1', 'project.openRecent.2', 'project.save', 'project.rename', 'project.showInFolder', 'project.exportAudio'],
   edit: ['edit.undo', 'edit.redo', 'edit.cut', 'edit.copy', 'edit.paste', 'edit.pasteAtOrigin', 'edit.delete', 'edit.duplicate', 'edit.repeat', 'edit.splitAtCursor', 'edit.glue', 'edit.splitRange', 'edit.crop', 'edit.deleteTime', 'edit.cutTime', 'edit.insertSilence', 'edit.muteClips', 'edit.unmuteClips', 'edit.toggleMuteClips', 'edit.selectAll', 'edit.selectNone'],
   project: ['track.add', 'track.removeSelected', 'mixer.bus.add', 'mixer.bus.remove', 'marker.insert', 'media.open'],
   transport: [
@@ -114,6 +114,8 @@ test('every item is a command of COMMAND_IDS, named from the catalogs, each once
   assert.equal(label('project.new'), t('menu.newProject'));
   assert.equal(label('studio.setup'), t('menu.studioSetup'));
   assert.equal(label('mixer.bus.add'), t('menu.addBus'));
+  assert.equal(label('project.rename'), say(t, 'menu.renameProject'));
+  assert.equal(label('project.exportAudio'), say(t, 'menu.exportAudio'));
   assert.equal(label('edit.glue'), say(t, 'command.edit.glue'));
   assert.equal(label('help.keyCommands'), say(t, 'command.help.keyCommands'));
   // Every label differs from the English one in Chinese.
@@ -127,7 +129,8 @@ test('every item\'s chord is the preset\'s first chord for its command; none for
     assert.equal(item.chord, chordsOf(item.command as CommandId)[0], item.command);
   }
   const chord = (id: string) => commands(model('en', true).menus.flatMap((m) => m.items)).find((c) => c.command === id)?.chord;
-  for (const id of ['edit.glue', 'edit.crop', 'mixer.bus.add', 'mixer.bus.remove', 'studio.setup', 'help.keyCommands']) assert.equal(chord(id), undefined, id);
+  for (const id of ['edit.glue', 'edit.crop', 'mixer.bus.add', 'mixer.bus.remove', 'studio.setup', 'help.keyCommands', 'project.rename', 'project.showInFolder', 'project.exportAudio']) assert.equal(chord(id), undefined, id);
+  assert.equal(chord('edit.insertSilence'), 'Mod+Shift+E');
   assert.equal(chord('edit.cut'), 'Mod+X');
   assert.equal(chord('transport.stop'), 'Numpad0');
   assert.equal(chord('zone.left.toggle'), 'Mod+Alt+L');
@@ -162,10 +165,11 @@ test('a menu item runs the handler its key runs, in the scope of its preset bind
 
 test('without a shell port New, Open and the recent list are absent; with no recent bundle Open Recent is empty', () => {
   const m = model('en', false);
-  assert.deepEqual(ids(m, 'file'), ['project.save']);
+  // Rename Project needs no shell; showing a folder and the export's file check do.
+  assert.deepEqual(ids(m, 'file'), ['project.save', 'project.rename']);
   assert.ok(!m.menus[0]!.items.some((item) => item.type === 'submenu'), 'no Open Recent');
   const empty = appMenuModel({ t: translator('en'), recent: [], shell: true, can: capabilitySelector(FULL) });
-  assert.deepEqual(ids(empty, 'file'), ['project.new', 'project.open', 'project.save']);
+  assert.deepEqual(ids(empty, 'file'), ['project.new', 'project.open', 'project.save', 'project.rename', 'project.showInFolder', 'project.exportAudio']);
 });
 
 test('an engine that cannot run a command has no item for it (UI redesign 3.0)', () => {
@@ -173,7 +177,7 @@ test('an engine that cannot run a command has no item for it (UI redesign 3.0)',
   // A bare engine: the zones, MixConsole and Key Commands only, which send nothing.
   const bare = can({ methods: ['session.sync'] });
   assert.deepEqual(bare.menus.map((m) => [m.id, commands(m.items).map((c) => c.command)]), [
-    ['file', []],
+    ['file', ['project.showInFolder']],
     ['edit', ['edit.copy', 'edit.selectAll', 'edit.selectNone']],
     ['project', []],
     ['transport', []],
@@ -214,6 +218,33 @@ test('an engine that cannot run a command has no item for it (UI redesign 3.0)',
   assert.ok(!ids(noPunch, 'transport').includes('transport.punchIn'));
 });
 
+// m5c-ui-export (UI redesign 11.1): File as menu-export draws it, without what
+// the app cannot do.
+test('File groups the project\'s items, then the export, then Quit; the same in the three locales', () => {
+  const shape = (locale: Locale) =>
+    model(locale, true).menus[0]!.items.map((i) => (i.type === 'command' ? i.command : i.type === 'submenu' ? ['recent', ...commands(i.items).map((c) => c.command)] : i.type === 'role' ? i.role : '-'));
+  assert.deepEqual(shape('en'), ['project.new', 'project.open', ['recent', 'project.openRecent.1', 'project.openRecent.2'], '-', 'project.save', 'project.rename', 'project.showInFolder', '-', 'project.exportAudio', '-', 'quit']);
+  for (const locale of ['zh-Hant', 'zh-Hans'] as const) {
+    assert.deepEqual(shape(locale), shape('en'), locale);
+    assert.deepEqual(model(locale, true).menus.map((m) => commands(m.items).map((c) => c.command)), model('en', true).menus.map((m) => commands(m.items).map((c) => c.command)), locale);
+  }
+  const label = (locale: Locale, platform: 'mac' | 'other', id: string) => commands(model(locale, true, platform).menus[0]!.items).find((c) => c.command === id)!.label;
+  assert.equal(label('en', 'mac', 'project.showInFolder'), 'Show in Finder');
+  assert.equal(label('zh-Hant', 'other', 'project.showInFolder'), '在檔案總管中顯示');
+  assert.equal(label('zh-Hant', 'other', 'project.exportAudio'), '匯出音訊混音…');
+  // Absent until the app can do them.
+  const every = [...COMMAND_IDS].join(' ');
+  assert.doesNotMatch(every, /saveAs|dawproject|project\.close/i);
+});
+
+test('the export needs a render job, Rename session.rename, and all three a project', () => {
+  const file = (caps: Capabilities, startView = false) => ids(appMenuModel({ t: translator('en'), recent: [], shell: true, startView, can: capabilitySelector(caps) }), 'file');
+  for (const method of ['render.start', 'job.status']) assert.ok(!file({ ...FULL, methods: (FULL.methods ?? []).filter((m) => m !== method) }).includes('project.exportAudio'), method);
+  assert.ok(!file({ ...FULL, features: { ...FULL.features, render: false } }).includes('project.exportAudio'));
+  assert.ok(!file({ ...FULL, commands: (FULL.commands ?? []).filter((c) => c !== 'session.rename') }).includes('project.rename'));
+  assert.deepEqual(file(FULL, true), ['project.new', 'project.open', 'project.save']);
+});
+
 test('Remove Bus is disabled while no bus is selected', () => {
   const remove = (busSelected: boolean) =>
     appMenuModel({ t: translator('en'), recent: RECENT, shell: true, can: capabilitySelector(FULL), busSelected }).menus
@@ -227,7 +258,7 @@ test('Remove Bus is disabled while no bus is selected', () => {
 // the structural items are disabled, the reason in their label (a native
 // menu item has no tooltip on Windows or Linux); the rest stay.
 test('while a proposal is heard the structural items are disabled with the reason in every locale', () => {
-  const structural = ['edit.cut', 'edit.paste', 'edit.pasteAtOrigin', 'edit.delete', 'edit.duplicate', 'edit.repeat', 'edit.splitAtCursor', 'edit.glue', 'edit.splitRange', 'edit.crop', 'edit.deleteTime', 'edit.cutTime', 'edit.insertSilence', 'edit.muteClips', 'edit.unmuteClips', 'edit.toggleMuteClips', 'track.add', 'track.removeSelected', 'mixer.bus.add', 'mixer.bus.remove', 'marker.insert', 'transport.record'];
+  const structural = ['project.rename', 'edit.cut', 'edit.paste', 'edit.pasteAtOrigin', 'edit.delete', 'edit.duplicate', 'edit.repeat', 'edit.splitAtCursor', 'edit.glue', 'edit.splitRange', 'edit.crop', 'edit.deleteTime', 'edit.cutTime', 'edit.insertSilence', 'edit.muteClips', 'edit.unmuteClips', 'edit.toggleMuteClips', 'track.add', 'track.removeSelected', 'mixer.bus.add', 'mixer.bus.remove', 'marker.insert', 'transport.record'];
   for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
     const t = translator(locale);
     const reason = t('guard.structural');

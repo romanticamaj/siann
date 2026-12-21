@@ -383,6 +383,15 @@ years. Milestones are designed so that something useful exists at every stage.
   layer, and a click sends the command id back to the renderer. Every IPC
   handler checks that the sender is `siann://app` and that a path is an
   absolute string.
+- The kept audio device (m5c-ui-device-choice): the shell launches the engine
+  without a device argument and keeps the user's last successful choice in
+  `<userData>/audio-device.json` (`{"schema": "siann.audio-device.v1",
+  "output": <device id>, "input": <device id> | null}`), written to a temporary
+  file and renamed over the old one; a malformed file, another schema or a
+  wrong type reads as no choice. It belongs to this computer: no device id is
+  ever written to a session or sent in a `command.execute`. The renderer reads
+  and writes it through the preload bridge (`window.siann.audio`: `choice`,
+  `keep`) and does the selecting ("Frontend").
 - Crash-loop backoff: the shell restarts the engine after a delay that doubles from
   250 ms to a 10 s cap; the counter resets once the engine has stayed up 30 s;
   the shell allows 5 consecutive restarts (`SIANN_SHELL_MAX_RESTARTS`), so the exit
@@ -5523,7 +5532,8 @@ MySong.siann/                    a directory
   row to the event display places a clip (`clip.place`, one revision), a
   double-click renames (`media.rename`) and Remove (`media.remove`) is enabled
   only for media no clip uses. Files dropped from the OS on the event display,
-  or chosen by the tab's Import (the shell's file dialog), each start one
+  or chosen by the tab's Import (the shell's file dialog,
+  `window.siann.media.choose`), each start one
   `media.import {path, clientImportId}` job, polled with `job.status`, the
   path coming from the preload bridge (`webUtils.getPathForFile`), never from
   the renderer; a file whose extension `features.mediaImport.formats` does not
@@ -5556,9 +5566,33 @@ MySong.siann/                    a directory
   by a reconnect) drops the old session's selection and view. The saved mark
   is the renderer's: its baseline is the head revision at the first sync, at
   every epoch and the revision `session.save` answers. Studio Setup lists
-  `engine.devices`, selects through `engine.select_device` and shows
-  `engine.status`; a refused selection sends the previous device again when
-  one ran.
+  `engine.devices` by driver kind and by `name` (an id is never shown), sends
+  one `engine.select_device` per choice, at once, and shows `engine.status`
+  (m5c-ui-device-choice; UI redesign 11.1). Its controls are locked while a
+  device opens. A refused selection sends the previous device again when one
+  ran, and the dialog names both and gives the reason in words. Choosing while
+  recording asks first, because `engine.select_device` ends the recording.
+- The device at connect (m5c-ui-device-choice): once per engine connection the
+  renderer reads `engine.devices`, `engine.status` and the kept choice
+  ("Process model") and sends at most one selection, unless it is refused:
+  - A kept choice that is listed is selected, only when it is not what runs, so
+    a reconnect to the same engine changes nothing. A kept output that is not
+    listed leaves the engine on its default under the first-start rule, and a
+    kept input that is not listed leaves the output without an input; the
+    window says which device is missing.
+  - Without a kept choice (the first start) the engine stays on its default
+    output, and on Windows and Linux an input of the same kind is opened with
+    it: an input-only entry marked default, else the output itself when it has
+    inputs or is an ASIO driver, else the first input-only entry. On macOS the
+    same input opens at the first record enable or monitor, so the system asks
+    for the microphone when the user wants to record.
+  - A refused input is dropped with one more `engine.select_device {id}`, so the
+    output runs. A refused output goes back to the device that ran.
+  - Nothing is sent while the engine records, nor at a first start while no
+    device runs (the engine is retrying its default).
+  Only a choice the user made that succeeded is kept; a selection this rule
+  makes never is, so a missing device comes back once it is connected again.
+  A plain browser tab has no kept choice and sends nothing.
 - Recording (m5b-ui-recording; UI redesign UR-8, 3.1, 3.5): record enable on
   the track header, the strip and the Inspector sends one `record.arm`
   (`R` on the selected track); the armed set and `recording` are read from
@@ -5586,11 +5620,34 @@ MySong.siann/                    a directory
   ends, with the length of the gap. The shell holds
   `powerSaveBlocker('prevent-app-suspension')` from the start of a recording
   to its end, the window's close or the engine's loss (`main/power-save.ts`,
-  told by the renderer over the preload bridge; a plain browser tab holds
+  told by the renderer over the preload bridge, `window.siann.power`; a plain
+  browser tab holds
   none). Pending takes (`pendingTakes` of the auth reply and `session.sync`)
   are listed in a dialog with Keep (`record.recover_take {accept: true}`) and
   Discard (`accept: false`). Without `features.recording` none of it is in
   the DOM and the boxes stay empty (UI redesign 3.0).
+- Export, rename and the file manager (m5c-ui-export; UI redesign 3.6, 11.1):
+  three items of the File menu, each only while a project is open (not over the
+  start view's scratch bundle). Export Audio Mixdown opens a dialog over
+  `render.start {name, start?, frames?}` and `job.status`, polled until the job
+  is `done` or `failed`; it exists only while the engine lists both and
+  `features.render`, and only with the preload bridge. It commits no revision.
+  The protocol has no `job.cancel`, so the dialog waits for the job. Before
+  `render.start` is sent it asks the shell whether the file exists
+  (`window.siann.exports.exists(name)`: true, false, or null when the shell
+  cannot tell, which ends the export with an error), and an existing file is
+  asked about. Rename Project sends one `command.execute [session.rename
+  {name}]` with `expectedRevision`: a structural command, which the edit guard
+  holds while a proposal is heard (UI redesign 4.5 C5); the bundle's folder
+  keeps its name. Show in File Manager, and the finished export's button, call
+  `window.siann.shell.show({kind: 'project'} | {kind: 'render', name})`, which
+  answers whether something was shown (`shell.showItemInFolder`). The renderer
+  sends a name, never a path: the shell (`main/exports.ts`) makes
+  `<bundle>/renders/<name>.wav` under the bundle it holds as the current one,
+  only for a name that matches the engine's rule (`render.start`: 1 to 64 of
+  `A-Z a-z 0-9 . _ -`, not `.` or `..`), and shows only what exists, so neither
+  entry reaches outside the open bundle. Both handlers check the sender as
+  every IPC handler does ("Process model").
 - The frontend holds a read model keyed by revision; it never owns session truth.
 - Plan review is a first-class UI (m5-plan-review, presented by m5-ui-plan-panel
   as the Plans tab of the right zone; UI redesign spec section 4 and P1-5 give

@@ -39,6 +39,7 @@ import type { TrackEntity } from '../../src/renderer/model/document';
 import { parseEngineStatus, type EngineStatus } from '../../src/renderer/model/engine-status';
 import { parsePendingTakes } from '../../src/renderer/model/pending-takes';
 import {
+  type DeferredInput,
   RecordController,
   RecordStore,
   bindRecordCommands,
@@ -240,7 +241,7 @@ interface Sent {
 
 const DEVICE = { id: 'fake', sampleRate: 48000, bufferFrames: 256, inputLatencyFrames: 256, outputLatencyFrames: 256, input: { id: 'fake', channels: 2, latencyFrames: 256 } };
 
-function rig(options: { tracks?: TrackEntity[]; status?: EngineStatus | null; caps?: Capabilities; answer?: (method: string, params: Record<string, unknown>) => unknown; pending?: unknown; blocked?: () => boolean; engineStatus?: unknown } = {}) {
+function rig(options: { tracks?: TrackEntity[]; status?: EngineStatus | null; caps?: Capabilities; answer?: (method: string, params: Record<string, unknown>) => unknown; pending?: unknown; blocked?: () => boolean; engineStatus?: unknown; deferred?: (setStatus: (next: EngineStatus | null) => void) => DeferredInput } = {}) {
   const sent: Sent[] = [];
   const toasts: string[] = [];
   const early: string[] = [];
@@ -285,7 +286,7 @@ function rig(options: { tracks?: TrackEntity[]; status?: EngineStatus | null; ca
     },
   };
   const scheduler = new FakeScheduler();
-  const status = options.status === undefined ? parseEngineStatus({ device: DEVICE }) : options.status;
+  let status = options.status === undefined ? parseEngineStatus({ device: DEVICE }) : options.status;
   const store = new RecordStore(client, { onEarlyEnd: (take) => early.push(`${take.takeId}:${take.endedBy}`), onContinued: (gap) => continued.push(gap) });
   const controller = new RecordController({
     client,
@@ -297,6 +298,7 @@ function rig(options: { tracks?: TrackEntity[]; status?: EngineStatus | null; ca
     locale: () => 'en',
     schedule: scheduler.schedule,
     ...(options.blocked ? { blocked: options.blocked } : {}),
+    ...(options.deferred ? { deferredInput: options.deferred((next) => (status = next)) } : {}),
   });
   return {
     sent,
@@ -339,6 +341,85 @@ test('arming sends one record.arm per toggle and follows the answer; disarming l
   await settle();
   assert.deepEqual(r.sent.at(-1), { method: 'record.arm', params: { trackId: 'trk_1', armed: false } });
   assert.equal(r.controller.isArmed('trk_1'), false);
+});
+
+// macOS's first start (m5c-ui-device-choice; UI redesign 11.1): no input is open
+// and one waits for the first record enable or monitor.
+function deferral(opens: boolean) {
+  let pending = true;
+  let opened = 0;
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  return {
+    opened: () => opened,
+    release: () => release(),
+    hook: (setStatus: (next: EngineStatus | null) => void) => ({
+      pending: () => pending,
+      open: async () => {
+        opened += 1;
+        await gate;
+        pending = false;
+        if (opens) setStatus(parseEngineStatus({ device: DEVICE }));
+      },
+      subscribe: () => () => undefined,
+    }),
+  };
+}
+const NO_INPUT = parseEngineStatus({ device: { ...DEVICE, input: null } });
+const armAnswer = (method: string, params: Record<string, unknown>) => (method === 'record.arm' ? { recording: false, armed: [params.trackId], takes: [] } : {});
+
+test('a deferred input: the first record enable opens it, then arms; a second click while it opens sends nothing', async () => {
+  const d = deferral(true);
+  const r = rig({ status: NO_INPUT, deferred: d.hook, answer: armAnswer });
+  r.store.apply({ recording: false, armed: [], takes: [] });
+  assert.equal(r.controller.armBlock('trk_1'), null, 'the control is live: it opens the input');
+  assert.equal(r.controller.recordBlock(), 'nothingArmed');
+  assert.equal(r.controller.toggleArm('trk_1'), true);
+  assert.equal(r.controller.toggleArm('trk_1'), false);
+  assert.deepEqual([d.opened(), r.sent.length], [1, 0]);
+  d.release();
+  await settle();
+  assert.deepEqual(r.sent, [{ method: 'record.arm', params: { trackId: 'trk_1', armed: true } }]);
+  assert.equal(d.opened(), 1);
+});
+
+test('a deferred input on a track without one: the input opens, nothing arms, and the usual reason follows', async () => {
+  const d = deferral(true);
+  const r = rig({ status: NO_INPUT, deferred: d.hook });
+  r.store.apply({ recording: false, armed: [], takes: [] });
+  assert.equal(r.controller.armBlock('trk_2'), null);
+  r.controller.toggleArm('trk_2');
+  d.release();
+  await settle();
+  assert.deepEqual(r.sent, []);
+  assert.equal(r.controller.armBlock('trk_2'), 'noTrackInput');
+});
+
+test('a deferred input that does not open: nothing arms, and the reason is the missing input', async () => {
+  const d = deferral(false);
+  const r = rig({ status: NO_INPUT, deferred: d.hook });
+  r.store.apply({ recording: false, armed: [], takes: [] });
+  r.controller.toggleArm('trk_1');
+  d.release();
+  await settle();
+  assert.deepEqual(r.sent, []);
+  assert.equal(r.controller.armBlock('trk_1'), 'noInput');
+});
+
+test('a deferred input: monitoring on opens it and sets the monitor; monitoring off does not', async () => {
+  const d = deferral(true);
+  const r = rig({ status: NO_INPUT, deferred: d.hook, tracks: [track('trk_1'), { ...track('trk_2'), monitor: 'input' } as TrackEntity] });
+  assert.equal(r.controller.toggleMonitor('trk_2'), true);
+  await settle();
+  assert.equal(d.opened(), 0);
+  assert.equal(r.controller.toggleMonitor('trk_1'), true);
+  d.release();
+  await settle();
+  assert.equal(d.opened(), 1);
+  assert.deepEqual(r.sent.map((s) => s.params), [
+    { commands: [{ op: 'track.set_monitor', trackId: 'trk_2', monitor: 'off' }] },
+    { commands: [{ op: 'track.set_monitor', trackId: 'trk_1', monitor: 'input' }] },
+  ]);
 });
 
 test('arming is blocked, with the reason, and sends nothing: no device, no input open, a track without an input or beyond the open one, recording', async () => {

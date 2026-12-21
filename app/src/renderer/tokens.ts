@@ -18,6 +18,7 @@ export const TOKENS = {
   "tx-2": "#A3ABB9",
   "tx-3": "#6C7483",
   "tx-4": "#474E5B",
+  "tx-hint": "#8A93A3",
   "play": "#3DDC84",
   "rec": "#FF4D57",
   "solo": "#FFD23F",
@@ -323,8 +324,10 @@ export const TOKENS = {
   "toast-shadow-y": "6px",
   "toast-shadow-blur": "18px",
   "dialog-w": "560px",
+  "dialog-wide-w": "880px",
   "dialog-margin": "32px",
   "drawer-shadow-blur": "24px",
+  "menu-shadow": "0 calc(8px * 1) calc(24px * 1) rgb(0 0 0 / .55)",
 } as const;
 
 export type TokenName = keyof typeof TOKENS;

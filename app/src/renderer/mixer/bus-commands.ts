@@ -15,6 +15,7 @@ import type { BusEntity, SendEntity, TrackEntity } from '../model/document';
 import type { Snapshot } from '../model/read-model';
 import { recheck, sameList, type Recheck } from '../model/recheck';
 import type { TimelineCommand } from '../timeline/commands';
+import { freeNames } from '../timeline/track-commands';
 
 function hexId(prefix: string): string {
   const bytes = new Uint8Array(8);
@@ -35,11 +36,11 @@ function command(snapshot: Snapshot, op: Record<string, unknown>): TimelineComma
 
 // The default name with the lowest number no bus of the snapshot carries.
 export function nextBusName(snapshot: Snapshot, name: (n: number) => string): string {
-  const taken = new Set(snapshot.buses.map((bus) => bus.name));
-  for (let n = 1; ; n += 1) {
-    const candidate = name(n);
-    if (!taken.has(candidate)) return candidate;
-  }
+  return nextBusNames(snapshot, name, 1)[0]!;
+}
+
+export function nextBusNames(snapshot: Snapshot, name: (n: number) => string, count: number): string[] {
+  return freeNames(new Set(snapshot.buses.map((bus) => bus.name)), name, count);
 }
 
 export function addBusCommand(snapshot: Snapshot, name: string, busId: () => string = newBusId): TimelineCommand {

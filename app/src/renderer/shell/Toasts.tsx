@@ -23,6 +23,11 @@ export function Toasts({ store }: { readonly store: ToastStore }) {
           <span className="toast-text" data-testid="toast-message">
             {toast.reword ? toast.reword(locale) : toast.text}
           </span>
+          {toast.action ? (
+            <button type="button" className="toast-action" data-testid="toast-action" onClick={() => store.act(toast.id)}>
+              {toast.action.label(locale)}
+            </button>
+          ) : null}
           <button type="button" className="toast-close" aria-label={t('toast.dismiss')} onClick={() => store.dismiss(toast.id)}>
             ×
           </button>

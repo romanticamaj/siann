@@ -22,7 +22,7 @@
 /* The app's overlays, which the mockup does not draw, keep the plain text
    styles of the page before the port: every zone takes base.css's body text,
    as the mockup does. */
-.toasts, .about-panel, .confirm-dialog, .studio-setup, .start-view, .time-format-menu, .grid-type-menu, .event-display-menu, .click-level, .record-options, .pending-takes, .key-commands {
+.toasts, .about-panel, .confirm-dialog, .studio-setup, .start-view, .time-format-menu, .grid-type-menu, .event-display-menu, .click-level, .record-options, .pending-takes, .key-commands, .track-menu, .add-track-pop, dialog.dlg {
   line-height: var(--line-height);
   letter-spacing: normal;
   font-variant-numeric: tabular-nums;
@@ -32,10 +32,10 @@
 /* The app's controls, outside what the mockup ports. A button the mockup
    draws as a span (.tbtn, .iconbtn, .aibtn, the about line, the lower zone's
    .tab, a strip's .msr and .pk, the project zone toolbar's tools .b and
-   fields .field, the track list's .add) takes none of
+   fields .field, the track list's .add, a menu's .mi, a switch's .segc buttons) takes none of
    these: the shared rules draw it, over the reset below. */
 button, select, input { font: inherit; color: inherit; }
-button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go)) {
+button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .segc > button)) {
   white-space: nowrap;
   min-height: var(--control-h);
   padding: 0 calc(var(--space) * 2);
@@ -44,7 +44,7 @@ button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t
   border-radius: var(--radius-m);
   cursor: pointer;
 }
-button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go)):hover:not(:disabled) { background: var(--bg-5); }
+button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .segc > button)):hover:not(:disabled) { background: var(--bg-5); }
 button:disabled { color: var(--tx-4); cursor: default; }
 /* A transport button without a device is the way into Studio Setup
    (m5b-ui-project): aria-disabled, so it still takes the click, and drawn as
@@ -53,11 +53,11 @@ button[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 /* Record too (m5b-ui-recording): the shared .tbtn.rec red (0,2,0) outweighs
    the two rules above, so a disabled Record is dimmed by its own state. */
 .tbtn.rec[aria-disabled="true"], .tbtn.rec:disabled { color: var(--tx-4); }
-button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go))[aria-pressed="true"] { background: var(--bg-5); border-color: var(--tx-3); }
+button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .segc > button))[aria-pressed="true"] { background: var(--bg-5); border-color: var(--tx-3); }
 /* A ported button: Chromium's button rules undone (padding, border,
    background, and the letter spacing and case it resets, both compared
    styles), at no specificity, so every shared rule wins. */
-:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go) {
+:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, .segc > button) {
   margin: 0;
   padding: 0;
   border: 0;
@@ -67,8 +67,8 @@ button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t
   text-align: inherit;
   cursor: pointer;
 }
-:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go):disabled { cursor: default; }
-:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go)[aria-disabled="true"] { cursor: default; }
+:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, .segc > button):disabled { cursor: default; }
+:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, .segc > button)[aria-disabled="true"] { cursor: default; }
 select, input:not([type]), input[type="text"] {
   min-height: var(--control-h);
   background: var(--bg-3);
@@ -161,6 +161,7 @@ code, dd { font-family: var(--font-mono); }
   animation: toast-in var(--toast-motion);
 }
 .toast-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.toast-action { flex: none; }
 .toast-close { min-height: 0; padding: 0 var(--space); background: transparent; border: 0; color: var(--tx-2); }
 @keyframes toast-in {
   from { transform: translateY(var(--toast-slide)); opacity: 0; }
@@ -932,7 +933,7 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .about-panel::backdrop, .confirm-dialog::backdrop, .studio-setup::backdrop, .pending-takes::backdrop, .key-commands::backdrop { background: var(--scrim); }
 .about-panel h2, .studio-setup h2, .key-commands h2 { margin: 0 0 calc(var(--space) * 2); font-size: var(--fs-plan); font-weight: 600; }
 .about-panel-line { margin: 0 0 calc(var(--space) * 3); overflow-wrap: anywhere; user-select: text; }
-.about-panel h3, .studio-setup h3, .key-commands h3 { margin: 0 0 var(--space); font-size: var(--fs-small); font-weight: 600; color: var(--tx-2); }
+.about-panel h3, .key-commands h3 { margin: 0 0 var(--space); font-size: var(--fs-small); font-weight: 600; color: var(--tx-2); }
 .about-diagnostics {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -943,25 +944,83 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .about-diagnostics dt { color: var(--tx-3); }
 .about-diagnostics dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
 
-/* Studio Setup (m5b-ui-project): the About panel's dialog chrome (above),
-   the devices as a table, the output and input lists, the running device's
-   figures as the diagnostics' terms. The mockup has no such dialog. */
-.setup-devices { width: 100%; border-collapse: collapse; margin: 0 0 calc(var(--space) * 3); font-size: var(--fs-small); }
-.setup-devices th, .setup-devices td { padding: var(--space-half) var(--space); text-align: start; border-bottom: var(--hairline) solid var(--line-2); white-space: nowrap; }
-.setup-devices th { color: var(--tx-3); font-weight: 600; }
-.setup-devices .num { text-align: end; font-variant-numeric: tabular-nums; }
-.setup-current { margin-inline-start: var(--space); color: var(--tx-3); }
-.setup-choice { display: flex; flex-wrap: wrap; align-items: end; gap: calc(var(--space) * 2); margin: 0 0 calc(var(--space) * 3); }
-.setup-choice label { display: grid; gap: var(--space-half); min-width: 0; font-size: var(--fs-small); color: var(--tx-3); }
-.setup-choice select {
-  min-height: var(--control-h);
-  max-width: calc(var(--dialog-w) / 2);
-  background: var(--bg-4);
+/* Studio Setup (m5c-ui-device-choice; UI redesign 11.2), ported from
+   audio-setup/mockup.html's .setup rules onto the dialogs' chrome (above):
+   wider, its head and foot running to the edges. The shared .seg draws the
+   driver kinds. Labels and notes stand at --fs-small in --tx-2, where the
+   mockup has --tx-3 and --fs-micro, for a contrast of 4.5:1. */
+.studio-setup { width: min(var(--dialog-wide-w), calc(100vw - var(--dialog-margin))); padding: 0; }
+.studio-setup:focus { outline: none; }
+.setup-h { display: flex; align-items: center; gap: var(--space-2h); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); border-bottom: var(--hairline) solid var(--line); }
+.studio-setup .setup-h h2 { margin: 0; }
+.setup-h .sub { color: var(--tx-2); font-size: var(--fs-small); }
+.setup-h .x { margin-left: auto; width: calc(var(--space) * 6); height: calc(var(--space) * 6); min-height: 0; padding: 0; display: grid; place-items: center; border: 0; background: none; color: var(--tx-2); }
+.setup-dev { padding: var(--space-3) var(--space-4); display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-2) var(--space-3); align-items: center; }
+.setup-dev label { color: var(--tx-2); font-size: var(--fs-small); white-space: nowrap; }
+.setup-dev .line { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.setup-dev [role="radiogroup"] { flex: none; }
+.setup-dev [role="radiogroup"] [role="radio"] { padding: 0 var(--space-9q); color: var(--tx-2); white-space: nowrap; }
+.setup-dev [role="radiogroup"] [aria-checked="true"] { color: var(--tx-1); }
+.setup-dev [role="radiogroup"] [role="radio"]:disabled { color: var(--tx-4); }
+.setup-dev .hint { min-width: 0; overflow-wrap: anywhere; color: var(--tx-2); font-size: var(--fs-small); }
+.setup-dev .sel { flex: 0 1 auto; width: calc(var(--space) * 75); min-width: 0; }
+.setup-dev .sel:disabled { color: var(--tx-3); }
+.setup-dev .state { margin-left: auto; display: flex; align-items: center; gap: var(--space-1h); color: var(--tx-2); font-size: var(--fs-small); white-space: nowrap; }
+.setup-dev .dot { width: var(--status-dot); height: var(--status-dot); flex: none; border-radius: var(--radius-round); background: var(--ok); }
+.setup-dev .dot.warn { background: var(--warn); }
+.setup-dev .dot.err { background: var(--err); }
+.setup-dev .dot.pulse { animation: setup-pulse 1.2s ease-in-out infinite; }
+@keyframes setup-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .setup-dev .dot.pulse { animation: none; } }
+/* The banner of a dialog (UI redesign 11.2, the one new shared rule): what went
+   wrong, in words, the engine's message behind Details, and its actions. The
+   border is the ground's own translucent tint over itself. */
+.banner { margin: 0 var(--space-4) var(--space-3); padding: var(--space-2) var(--space-2h); display: flex; align-items: flex-start; gap: var(--space-2h); border: var(--hairline) solid transparent; border-radius: var(--radius-m); font-size: var(--fs-small); line-height: 1.5; }
+.banner.err { background: var(--err-a140); border-color: var(--err-a140); }
+.banner.warn { background: var(--warn-a160); border-color: var(--warn-a160); }
+.banner svg.i { margin-top: var(--hairline); }
+.banner.err svg.i { color: var(--err-2); }
+.banner.warn svg.i { color: var(--warn-2); }
+.banner > div { min-width: 0; overflow-wrap: anywhere; }
+.banner b { display: block; font-weight: 600; }
+.banner p { margin: 0; color: var(--tx-2); }
+.banner details { margin-top: var(--space); color: var(--tx-2); }
+.banner summary { cursor: pointer; }
+.banner code { font-family: var(--font-num); font-size: var(--fs-small); user-select: text; }
+.banner .acts { flex: none; margin-left: auto; align-self: center; display: flex; gap: var(--space-1h); padding: 0; border: 0; }
+.setup-f { display: flex; align-items: flex-start; gap: calc(var(--space) * 5); padding: var(--space-3) var(--space-4); border-top: var(--hairline) solid var(--line); background: var(--bg-2); }
+.setup-f .ff { display: grid; gap: var(--space-5q); min-width: 0; }
+.setup-f .lab { color: var(--tx-2); font-size: var(--fs-small); }
+.setup-f small { color: var(--tx-2); font-size: var(--fs-small); }
+.setup-f .fig, .setup-f .big { font: var(--fw-ui) var(--fs-session) var(--font-num); line-height: calc(var(--space) * 5.5); color: var(--tx-1); }
+.setup-f .big { font-size: calc(var(--fs-plan) + var(--hairline)); color: var(--tx-0); }
+.setup-f .big.warn { color: var(--warn-2); }
+.setup-f .done { margin-left: auto; border-color: var(--tx-3); align-self: center; min-height: calc(var(--space) * 7); padding: 0 calc(var(--space) * 4.5); }
+.setup-confirm { display: contents; }
+
+/* The accepted design's dialogs (m5c-ui-export): the shared rules draw the
+   panel; what is here is the window's, the browser's dialog rules undone, the
+   scrim, the small window, the focus rings, and the bar of a job that reports
+   no progress (the mockup draws only a known one), which stands still under
+   prefers-reduced-motion. */
+dialog.dlg {
+  max-width: calc(100vw - var(--dialog-margin));
+  max-height: calc(100vh - var(--dialog-margin));
+  padding: 0;
   color: var(--tx-1);
-  border: var(--hairline) solid var(--line-2);
-  border-radius: var(--radius-m);
+  white-space: normal;
 }
-.setup-error { margin: 0 0 calc(var(--space) * 3); color: var(--err); overflow-wrap: anywhere; }
+dialog.dlg:focus { outline: none; }
+.dlg::backdrop { background: var(--scrim); }
+.dlg .btn:focus-visible, .dlg .radio input:focus-visible { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
+.dlg .prog.wait i { width: 30%; animation: dlg-wait 1.2s linear infinite; }
+@keyframes dlg-wait {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(334%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dlg .prog.wait i { animation: none; width: 100%; opacity: var(--offline-opacity); }
+}
 
 /* The Key Commands list (m5b-ui-keymap; UI redesign 3.6): the About panel's
    dialog chrome (above) as a column: the title, the search field, the list
@@ -996,7 +1055,6 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
   white-space: nowrap;
 }
 .key-commands-none { margin: 0; color: var(--tx-3); }
-.setup-none { margin: 0 0 calc(var(--space) * 3); color: var(--tx-3); }
 
 /* The start view (m5b-ui-project): over the zones, between the top bar and
    the status bar, while the shell runs its scratch bundle. A panel on the
@@ -1209,3 +1267,45 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
   .brand { display: none; }
   .statusbar [data-part="status-device"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
+
+/* ---- adding a track (m5c-ui-add-track; UI redesign 11.1, 5A), ported from
+   arrange/mockup.html, section add-track-a, over the shared .pop, .menu and
+   .segc (ui/base.css). Both open at client coordinates (timeline/popup.ts).
+   What the mockup draws and its report does not list as shared (.frow, .hint,
+   .input, .pick, the buttons) is styled under the panel only (11.1). */
+.add-track-pop, .track-menu { position: fixed; outline: none; }
+/* The labels' column is the widest label's, so a longer language widens the panel;
+   a long bus name in a list does not. */
+.add-track-pop { display: grid; grid-template-columns: minmax(calc(var(--field-h) * 3), auto) 1fr; column-gap: var(--space-2); width: max-content; min-width: calc(var(--field-h) * 13.75); max-width: 100vw; }
+.track-menu { max-width: calc(var(--space) * 80); }
+.track-menu .mh { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track-menu .mi:disabled { color: var(--tx-4); background: none; }
+.add-track-pop .segc > button { white-space: nowrap; }
+.add-track-pop .frow { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; margin: 0 0 var(--space-2); font-size: var(--fs-body); color: var(--tx-2); }
+.add-track-pop .hint { color: var(--tx-hint); font-size: var(--fs-small); white-space: nowrap; }
+.add-track-pop .input, .add-track-pop .pick { width: 0; min-width: 100%; height: calc(var(--space) * 6.5); padding: 0 var(--space-2); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-m); color: var(--tx-1); font-size: var(--fs-body); }
+.add-track-pop .input { background: var(--bg-slot); }
+.add-track-pop .pick {
+  appearance: none;
+  padding-right: calc(var(--space-11q) * 2);
+  background-image: linear-gradient(45deg, transparent 50%, var(--tx-3) 50%), linear-gradient(135deg, var(--tx-3) 50%, transparent 50%);
+  background-position: calc(100% - var(--space) * 3.25) center, calc(100% - var(--space-9q)) center;
+  background-size: var(--space) var(--space);
+  background-repeat: no-repeat;
+}
+.add-track-pop .input::placeholder { color: var(--tx-hint); }
+.add-track-count { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.add-track-count > .input { width: calc(var(--space) * 16); min-width: 0; flex: none; }
+.add-track-foot { display: flex; grid-column: 1 / -1; align-items: center; gap: var(--space-2); margin-top: var(--space-3); }
+.add-track-foot > .hint { margin-right: auto; }
+.add-track-pop .pop-btn { height: calc(var(--space) * 6.5); padding: 0 var(--space-3); border-radius: var(--radius-m); }
+.add-track-pop .pop-btn:not(.lit-btn) { background: transparent; border-color: transparent; color: var(--tx-2); font-weight: 400; }
+.add-track-pop .pop-btn:not(.lit-btn):hover { background: var(--bg-3); color: var(--tx-1); }
+/* The ordinary main button: lit, not violet (violet is the assistant's). */
+.add-track-pop .lit-btn { background: linear-gradient(var(--lit-0), var(--lit-1)); border-color: var(--lit-line); color: var(--bg-well); }
+/* A header's mono or stereo label, and the flash of a track just added. */
+.th .r2 .cfg { flex: none; padding: 0 var(--space-3q); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-s); color: var(--tx-hint); font-size: var(--fs-micro); }
+:lang(zh) .th .r2 .cfg { font-size: var(--fs-small); }
+.th.new { animation: th-new 1.2s ease-out; }
+@keyframes th-new { from { background: var(--bg-5); } }
+@media (prefers-reduced-motion: reduce) { .th.new { animation: none; } }

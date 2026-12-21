@@ -203,6 +203,8 @@ export class EngineStatusStore implements EngineStatusSource, EngineLoadSource {
   // The connection being polled (the client's connection count), or null.
   #polling: number | null = null;
   #timer: (() => void) | null = null;
+  // The newest poll: it alone schedules the next one (refresh() starts one early).
+  #turn = 0;
 
   constructor(options: EngineStatusStoreOptions) {
     this.#client = options.client;
@@ -226,6 +228,16 @@ export class EngineStatusStore implements EngineStatusSource, EngineLoadSource {
     return () => {
       this.#listeners.delete(listener);
     };
+  }
+
+  // Asks now, ahead of the next poll (m5c-ui-device-choice: after a device
+  // selection); resolves once the snapshot has the answer. Nothing while
+  // engine.status is not being polled.
+  async refresh(): Promise<void> {
+    if (this.#polling === null) return;
+    this.#timer?.();
+    this.#timer = null;
+    await this.#poll(this.#polling);
   }
 
   getLoad(): EngineLoad | null {
@@ -269,7 +281,7 @@ export class EngineStatusStore implements EngineStatusSource, EngineLoadSource {
     if (this.#polling === state.connections) return;
     this.#stop();
     this.#polling = state.connections;
-    this.#poll(state.connections);
+    void this.#poll(state.connections);
   }
 
   #stop(): void {
@@ -278,9 +290,11 @@ export class EngineStatusStore implements EngineStatusSource, EngineLoadSource {
     this.#timer = null;
   }
 
-  #poll(connection: number): void {
+  #poll(connection: number): Promise<void> {
     const current = () => this.#polling === connection;
-    this.#client.request('engine.status', {}).then(
+    this.#turn += 1;
+    const turn = this.#turn;
+    return this.#client.request('engine.status', {}).then(
       (result) => {
         if (!current()) return;
         this.#set(parseEngineStatus(result));
@@ -288,10 +302,10 @@ export class EngineStatusStore implements EngineStatusSource, EngineLoadSource {
       },
       () => undefined,
     ).finally(() => {
-      if (!current()) return;
+      if (!current() || turn !== this.#turn) return;
       this.#timer = this.#schedule(() => {
         this.#timer = null;
-        if (current()) this.#poll(connection);
+        if (current()) void this.#poll(connection);
       }, this.#interval);
     });
   }

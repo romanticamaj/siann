@@ -32,8 +32,9 @@ import { translator } from '../../src/renderer/i18n/t';
 import { RULER_UPPER } from '../../src/renderer/timeline/geometry';
 import { snappedMoveDelta, snapperFor } from '../../src/renderer/timeline/snap';
 import { engineClient, type EngineClient } from './support/engine-client';
-import { launchElectron } from './support/launch';
-import { selectPlan } from './support/seed';
+import { FAKE_INPUT, launchElectron, type AudioChoice } from './support/launch';
+import { routeDevices } from './support/device-route';
+import { launchApp, seedBundle, selectPlan } from './support/seed';
 import { Walkthrough, type Criterion } from './support/walkthrough';
 
 const APP_DIR = path.resolve(__dirname, '..', '..');
@@ -267,11 +268,12 @@ let scratch = '';
 let app: ElectronApplication | undefined;
 let page: Page;
 
-async function launch(sessionDir: string, extraEnv: Record<string, string> = {}): Promise<void> {
+async function launch(sessionDir: string, extraEnv: Record<string, string> = {}, audio?: AudioChoice): Promise<void> {
   if (!fs.existsSync(MAIN)) throw new Error(`${MAIN} is missing: run npm run build first`);
   app = await launchElectron({
     args: [MAIN],
     languages: LANGUAGES,
+    audio,
     cwd: APP_DIR,
     env: {
       ...process.env,
@@ -1335,12 +1337,12 @@ test('UX screenshot tour', async () => {
   );
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
   await expect(page.getByTestId('studio-setup')).toBeVisible();
-  await expect(page.getByTestId('setup-device-fake')).toBeVisible();
+  await expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', 'running');
   await expect(page.getByTestId('setup-rate')).toBeVisible();
   await shoot(
     page,
     'Studio Setup',
-    'Studio > Studio Setup: the devices of engine.devices with their input and output channel counts (the fake device: 2 and 2), the output and input lists engine.select_device takes, and the running device\'s sample rate, buffer, input and output latency and whether device-side SRC is active, from engine.status. App-only state: the mockup has no Studio Setup.',
+    'Studio > Studio Setup on a computer with one kind of device (the test engine\'s fake device): no driver row, the output list and the input list by name, "Running" with its dot, and the sample rate (the same as the project\'s), the buffer size and the round trip latency as figures. The mockup is docs/superpowers/specs/2026-12-20-siann-ux-review/audio-setup/mockup.html.',
     { number: 30 },
   );
   await page.getByTestId('setup-close').click();
@@ -1578,10 +1580,20 @@ test('Loop recording tour (m6b-ui-loop-record)', async () => {
     await resize(WIDE);
     await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
     engine = await engineClient(page, { events: true });
-    await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
+    // The app opens its kept device at the start (m5c-ui-device-choice), which can
+    // land after this selection and close the input: select again until the app
+    // shows an input open.
+    const recordEnable = page.getByTestId('track-record-trk_take');
+    await expect
+      .poll(async () => {
+        if ((await recordEnable.getAttribute('aria-disabled')) !== 'true') return true;
+        await engine!.call('engine.select_device', { id: 'fake', inputId: 'fake' });
+        return false;
+      }, { timeout: 30_000, intervals: [500, 1000, 2000] })
+      .toBe(true);
     await expect.poll(async () => ((await engine!.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
     await page.getByTestId('track-header-trk_take').locator('.name').click();
-    await page.getByTestId('track-record-trk_take').click();
+    await recordEnable.click();
     await expect(page.getByTestId('track-record-trk_take')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId('transport-record')).not.toHaveAttribute('aria-disabled', 'true');
     await zoomFull();
@@ -1642,4 +1654,210 @@ test('Loop recording tour (m6b-ui-loop-record)', async () => {
   }
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: loop recording states to ${number - 1} in ${OUT}`);
+});
+
+// Studio Setup's states (m5c-ui-device-choice; UI redesign 11.1; the accepted
+// mockup, 2026-12-20-siann-ux-review/audio-setup), appended after the
+// loop recording tour's: a Windows computer's devices (support/device-route.ts)
+// for the driver kinds, the fake device for a recording and a missing device.
+const DEVICE_FEATURE = 'm5c-ui-device-choice';
+
+test('Studio Setup tour (m5c-ui-device-choice)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== DEVICE_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(57, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  const next = () => number++;
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-devices-'));
+  const start = async (sessionDir: string, name: string, audio: { output: string; input: string | null }) => {
+    app = await launchApp({ sessionDir, userData: path.join(scratch, name), languages: LANGUAGES, audio });
+    page = await app.firstWindow();
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  };
+  const setup = async () => {
+    // The menu holds it once the window (reloaded by the device route) has the engine's capabilities.
+    await expect.poll(() => app!.evaluate(({ Menu }) => Boolean(Menu.getApplicationMenu()?.getMenuItemById('studio.setup')))).toBe(true);
+    await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
+    await expect(page.getByTestId('studio-setup')).toBeVisible();
+  };
+  const phase = (value: string) => expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', value);
+  try {
+    const sessionDir = seedBundle(scratch, [{ id: 'trk_vox', name: 'Vox Lead', input: { port: 0, channels: 1 } }]);
+    await start(sessionDir, 'windows', { output: 'ASIO/Focusrite USB ASIO', input: 'ASIO/Focusrite USB ASIO' });
+    const route = await routeDevices(page, { id: 'ASIO/Focusrite USB ASIO', inputId: 'ASIO/Focusrite USB ASIO' });
+    await setup();
+    await phase('running');
+    await shoot(page, 'Studio Setup: an ASIO device running', 'Windows: the driver kinds with a line on the chosen one, one device list (an ASIO driver is output and input), "Running", and the figures. The input levels, the channel names, the test tone and the control panel of the mockup are the second phase\'s and are absent.', { number: next(), feature: DEVICE_FEATURE });
+    const release = route.hold();
+    await page.getByTestId('setup-kind-shared').click();
+    await phase('opening');
+    await shoot(page, 'Studio Setup: a device opening', 'A click on Windows audio sent one engine.select_device at once: the choice is shown, every control is locked and the state reads "Opening..." until the engine answers.', { number: next(), feature: DEVICE_FEATURE });
+    release();
+    await phase('running');
+    await shoot(page, 'Studio Setup: separate output and input', 'Windows audio: an output list and an input list, the default output with its first input-only device chosen.', { number: next(), feature: DEVICE_FEATURE });
+    route.refused.add('ASIO/Focusrite USB ASIO');
+    await page.getByTestId('setup-kind-asio').click();
+    await expect(page.getByTestId('setup-banner')).toBeVisible();
+    await phase('running');
+    await page.getByTestId('setup-banner').locator('summary').click();
+    await shoot(page, 'Studio Setup: a device refused', 'The ASIO driver was refused (device_open_failed): the banner names it, gives the reason in words and the device SIANN went back to, with Retry; the engine\'s message shows only after Details was opened.', { number: next(), feature: DEVICE_FEATURE });
+    await app!.close();
+    app = undefined;
+    await start(sessionDir, 'recording', { output: 'fake', input: 'fake' });
+    await expect(page.getByTestId('track-record-trk_vox')).not.toHaveAttribute('aria-disabled', 'true');
+    await page.getByTestId('track-record-trk_vox').click();
+    await expect(page.getByTestId('track-record-trk_vox')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('transport-record').click();
+    await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'true');
+    await setup();
+    await page.getByTestId('setup-input').selectOption('');
+    await expect(page.locator('.setup-confirm')).toBeVisible();
+    await shoot(page, 'Studio Setup: choosing while recording', 'A choice while recording asks first, since opening a device ends the recording; nothing is sent before the answer.', { number: next(), feature: DEVICE_FEATURE });
+    await page.locator('.setup-confirm').getByTestId('confirm-cancel').click();
+    await page.getByTestId('setup-close').click();
+    await page.getByTestId('transport-stop').click();
+    await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'false');
+    // The take commits after the stop (Record is disabled meanwhile); closing before
+    // that leaves it pending, and the next start would open the pending takes dialog.
+    await expect(page.getByTestId('transport-record')).not.toHaveAttribute('aria-disabled', 'true', { timeout: 30_000 });
+    await expect.poll(async () => Number(await page.getByTestId('clip-count').textContent()), { timeout: 30_000 }).toBeGreaterThan(0);
+    await app!.close();
+    app = undefined;
+    await start(sessionDir, 'missing', { output: 'ASIO/Scarlett 4i4 USB', input: 'ASIO/Scarlett 4i4 USB' });
+    await expect(page.getByTestId('toast-action')).toBeVisible();
+    // Slid in (--toast-motion), not on the way.
+    await page.locator('.toast').evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined));
+    await shoot(page, 'A missing audio device at the start', 'The kept device is not connected: SIANN runs on the default and says so in a toast with a Studio Setup button. The kept choice is not overwritten.', { number: next(), feature: DEVICE_FEATURE });
+    await page.getByTestId('toast-action').click();
+    await expect(page.getByTestId('setup-banner')).toBeVisible();
+    await shoot(page, 'Studio Setup: the missing device', 'The same notice in Studio Setup, until the next choice succeeds.', { number: next(), feature: DEVICE_FEATURE });
+  } finally {
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: Studio Setup states to ${number - 1} in ${OUT}`);
+});
+
+// Adding a track (m5c-ui-add-track; UI redesign 11.1, 5A): states appended
+// after the automation tour's. Every earlier state shows the mono or stereo
+// label in the track headers, which the earlier tests retake.
+const ADD_TRACK_FEATURE = 'm5c-ui-add-track';
+
+test('Add track tour (m5c-ui-add-track)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== ADD_TRACK_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(57, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  const next = () => number++;
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-add-track-'));
+  let engine: EngineClient | undefined;
+  try {
+    const bundle = prepareBundle();
+    await launch(path.dirname(bundle), {}, FAKE_INPUT);
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    engine = await engineClient(page);
+    await page.getByTestId('track-header-trk_kick').locator('.name').click();
+    await page.keyboard.press('KeyT');
+    const panel = page.getByTestId('add-track-panel');
+    await expect(panel).toBeVisible();
+    await expect(page.getByTestId('add-track-input')).toHaveValue('m0', { timeout: 15_000 });
+    await shoot(page, 'Add track: the panel', 'T, or the + button, opens the panel under the button: type, channels, input (the first one no track uses), output, name (its placeholder is the default name) and count. Reference: 2026-12-20-siann-ux-review/arrange/shots/add-track-a.png.', { number: next(), feature: ADD_TRACK_FEATURE });
+    await page.getByTestId('add-track-channels-2').click();
+    await page.getByTestId('add-track-name').fill('Gtr');
+    await page.getByTestId('add-track-count').fill('3');
+    await expect(page.getByTestId('add-track-add')).toBeVisible();
+    await shoot(page, 'Add track: several stereo tracks', 'Stereo, the name Gtr and the count 3: the line beside the count names the inputs they take and the button their number.', { number: next(), feature: ADD_TRACK_FEATURE });
+    await page.getByTestId('add-track-add').click();
+    await expect(panel).toBeHidden();
+    const added = page.locator('.track-list-column > .th', { hasText: 'Gtr 3' });
+    await expect(added).toBeVisible();
+    await expect.poll(() => added.evaluate((el) => el.getAnimations().length)).toBe(0);
+    await shoot(page, 'Add track: the new tracks below the selected one', 'One revision added Gtr 1 to 3 below the selected first track; the last is selected. Each header\'s second row starts with its mono or stereo label.', { number: next(), feature: ADD_TRACK_FEATURE });
+    await page.getByTestId('track-header-trk_kick').click({ button: 'right', position: { x: 80, y: 20 } });
+    await expect(page.getByTestId('track-menu')).toBeVisible();
+    await shoot(page, 'Add track: a header\'s menu', 'Right-click (or Shift+F10 on a focused header): rename, add below, duplicate, show automation and remove, with their keys. Moving, colour and splitting are absent. Reference: arrange/shots/add-track-a-state1.png.', { number: next(), feature: ADD_TRACK_FEATURE });
+    await page.keyboard.press('Escape');
+  } finally {
+    engine?.close();
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: add track states to ${number - 1} in ${OUT}`);
+});
+
+// Export and the File menu (m5c-ui-export; UI redesign 11.1): states appended
+// after the automation tour's.
+const EXPORT_FEATURE = 'm5c-ui-export';
+
+test('Export tour (m5c-ui-export)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== EXPORT_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(57, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  const next = () => number++;
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-export-'));
+  try {
+    const bundle = prepareBundle();
+    await launch(path.dirname(bundle));
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    const menu = async (item: string, dialog: string) => {
+      await expect.poll(() => app!.evaluate(({ Menu }, id) => Menu.getApplicationMenu()?.getMenuItemById(id)?.enabled ?? false, item)).toBe(true);
+      await app!.evaluate(({ Menu }, id) => Menu.getApplicationMenu()!.getMenuItemById(id)!.click(), item);
+      await expect(page.getByTestId(dialog)).toBeVisible();
+    };
+    shots.push({
+      file: null,
+      state: 'Export: the File menu (not captured)',
+      notes: 'File > Save, Rename Project, Show in File Manager; Export Audio Mixdown: a native menu, which a page screenshot does not show.',
+      feature: EXPORT_FEATURE,
+    });
+    await menu('project.exportAudio', 'export-dialog');
+    await shoot(page, 'Export: the dialog', 'File > Export Audio Mixdown: the name proposed from the project\'s, the whole project or between the locators with from, to and length, the fixed format and where the file goes.', { number: next(), feature: EXPORT_FEATURE });
+    await page.getByTestId('export-name').fill('夜車 mix');
+    await shoot(page, 'Export: a refused name', 'A name the engine does not accept is explained while it is typed, its field is marked and Export is disabled.', { number: next(), feature: EXPORT_FEATURE });
+    await page.getByTestId('export-name').fill('tour-mix');
+    await page.getByTestId('export-go').click();
+    await expect(page.getByTestId('export-dialog')).toHaveAttribute('data-state', 'done', { timeout: 60_000 });
+    await shoot(page, 'Export: done', 'The bar is full, the line gives the length and the size, and the primary button shows the file in the file manager. While the job runs the bar has no percentage, since a render reports none.', { number: next(), feature: EXPORT_FEATURE });
+    await page.getByTestId('export-name').fill('tour-mix-1');
+    await page.getByTestId('export-name').fill('tour-mix');
+    await page.getByTestId('export-go').click();
+    await expect(page.getByTestId('export-exists')).toBeVisible();
+    await shoot(page, 'Export: the file exists', 'Asked before anything is written: Cancel, the next free name (the default) or Replace.', { number: next(), feature: EXPORT_FEATURE });
+    await page.getByTestId('export-exists-cancel').click();
+    await page.getByTestId('export-cancel').click();
+    await menu('project.rename', 'rename-dialog');
+    await shoot(page, 'Rename Project', 'File > Rename Project: the session\'s name, one revision; the folder keeps its name.', { number: next(), feature: EXPORT_FEATURE });
+  } finally {
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: export states to ${number - 1} in ${OUT}`);
 });

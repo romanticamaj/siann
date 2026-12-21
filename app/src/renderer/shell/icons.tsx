@@ -106,6 +106,8 @@ const PATHS = {
     </>
   ),
   x: <path d="M4 4l8 8M12 4l-8 8" />,
+  // Studio Setup's banner (m5c-ui-device-choice; audio-setup/mockup.html, IC.warn).
+  warn: <path d="M8 2.5 14 13H2zM8 6.5v3M8 11.2v.1" />,
   // App-only (m5b-ui-inserts-master): an insert slot's bypass, which the
   // mockup's slot does not draw; on the same 16 px grid and stroke.
   power: <path d="M8 2.5v5M5 4.5a4.5 4.5 0 1 0 6 0" />,

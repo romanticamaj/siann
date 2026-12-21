@@ -72,6 +72,8 @@ test('the table of structural ops', () => {
     'send.set_enabled',
     'track.set_output',
     // m6a-ui-automation (4.5 C5): R and an edited lane commit onto main; arming W commits nothing.
+    // m5c-ui-export: the project's name is the document's.
+    'session.rename',
     'automation.add_lane',
     'automation.set_points',
     'automation.set_read',

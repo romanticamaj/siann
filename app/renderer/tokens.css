@@ -47,6 +47,7 @@
   --tx-2: #A3ABB9;
   --tx-3: #6C7483;
   --tx-4: #474E5B;
+  --tx-hint: #8A93A3;  /* hints, keys, small labels: readable on every surface */
   /* state */
   --play: #3DDC84;
   --rec: #FF4D57;
@@ -478,8 +479,10 @@
   --toast-shadow-y: calc(6px * var(--scale));
   --toast-shadow-blur: calc(18px * var(--scale));
   --dialog-w: calc(560px * var(--scale));
+  --dialog-wide-w: calc(880px * var(--scale));  /* Studio Setup (m5c-ui-device-choice) */
   --dialog-margin: calc(32px * var(--scale));
   --drawer-shadow-blur: calc(24px * var(--scale));
+  --menu-shadow: 0 var(--space-2) var(--drawer-shadow-blur) var(--black-a550);
 }
 
 @media (prefers-reduced-motion: reduce) {

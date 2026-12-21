@@ -41,8 +41,12 @@
 //
 // Double-click a name to rename it (Enter commits one track.rename; Escape
 // and leaving the field cancel); the add button above the list and a
-// double-click on the empty space below the last header add a track
-// (track.add, as the T key does); a header's lower border drags its lane's
+// double-click on the empty space below the last header open the add track
+// panel (AddTrackPanel.tsx, as the T key does; m5c-ui-add-track), and a
+// right-click on a header, or Shift+F10 or the menu key on a focused one, its
+// menu (TrackMenu.tsx); Timeline.tsx owns both. The second row starts with
+// the track's mono or stereo label, and a track just added flashes once. A
+// header's lower border drags its lane's
 // height, with Ctrl every lane's, kept per session id in siann.layout.v1. A
 // muted track, or one muted by another's solo, takes .muted (spec 1.2: the
 // shared rule dims its name and second row to 45 %). A click on a header
@@ -61,13 +65,15 @@ import {
   useMemo,
   useSyncExternalStore,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type Ref,
 } from 'react';
 
 import { formatDb, formatPan } from '../format';
-import { useT, type T } from '../i18n/t';
+import { useT } from '../i18n/t';
+import { tipWithKey } from '../keys/chord-label';
 import type { TrackEntity } from '../model/document';
 import type { RealtimeClient } from '../model/realtime-client';
 import type { Snapshot } from '../model/read-model';
@@ -94,18 +100,10 @@ import { HeaderMeters, type SlotRect } from './HeaderMeters';
 import { accurateSlots, laneName, laneTitle, precisionOf } from './lane-precision';
 import { markersEnabled } from './markers';
 import type { TrackSelectMode } from './selection';
-import { addTrackCommand, nextTrackName, renameTrackCommand } from './track-commands';
+import { ADD_TRACK_PANEL_ID } from './AddTrackPanel';
+import { renameTrackCommand } from './track-commands';
 import { trackColourVar } from './track-colour';
 import type { TimelineCanvas } from './TimelineCanvas';
-
-// Adds a track named by the catalog's default name with the next free number.
-export function addTrack(client: SessionClient, t: T): void {
-  const snapshot = client.model.getSnapshot();
-  if (!snapshot) return;
-  const name = nextTrackName(snapshot, (n) => t('track.defaultName', { n: String(n) }));
-  const command = addTrackCommand(snapshot, name);
-  void client.execute(command.commands, command.expectedRevision).catch(() => undefined);
-}
 
 export interface TrackListProps {
   readonly client: SessionClient;
@@ -120,6 +118,16 @@ export interface TrackListProps {
   readonly onSelectTrack: (trackId: string, mode: TrackSelectMode) => void;
   // engine.status, for a slot lane's precision; unknown when absent.
   readonly engineStatus?: EngineStatusSource;
+  // The add track panel (m5c-ui-add-track): whether it is open, and its button pressed.
+  readonly adding?: boolean;
+  readonly onAdd?: () => void;
+  // The track whose name is being edited, or null.
+  readonly renaming?: string | null;
+  readonly onRenaming?: (trackId: string | null) => void;
+  // A header's menu asked for at client coordinates.
+  readonly onMenu?: (trackId: string, x: number, y: number) => void;
+  // Tracks just added, whose headers flash once.
+  readonly fresh?: ReadonlySet<string>;
 }
 
 // Registers a header's .hmeter well with the meter surface; returns its removal.
@@ -132,6 +140,11 @@ const NO_TRACK_GHOSTS: TrackGhosts = Object.freeze({ gain: [], pan: [], mute: []
 const NOTHING = () => undefined;
 const NO_STATUS: EngineStatusSource = { getSnapshot: () => null, subscribe: () => NOTHING };
 const NO_OPEN: readonly string[] = Object.freeze([]);
+const NO_FRESH: ReadonlySet<string> = new Set();
+const IGNORE = () => undefined;
+
+// The rename field takes the focus without scrolling the list, whose scroll is the canvas's.
+const focusField = (el: HTMLInputElement | null) => el?.focus({ preventScroll: true });
 
 // A well's inside (within its border) in the canvas's CSS px.
 function wellIn(well: HTMLElement, canvas: HTMLCanvasElement | null): SlotRect | null {
@@ -144,7 +157,7 @@ function wellIn(well: HTMLElement, canvas: HTMLCanvasElement | null): SlotRect |
 // The column's own coordinates: no ruler above, no scroll.
 const COLUMN: Viewport = { framesPerPixel: 1, scrollFrames: '0', rulerHeight: 0, laneHeight: DEFAULT_LANE_HEIGHT, width: 0 };
 
-export function TrackList({ client, realtime, timeline, layout, sessionId = null, selectedTrackId, selectedTrackIds, onSelectTrack, engineStatus = NO_STATUS }: TrackListProps) {
+export function TrackList({ client, realtime, timeline, layout, sessionId = null, selectedTrackId, selectedTrackIds, onSelectTrack, engineStatus = NO_STATUS, adding = false, onAdd = IGNORE, renaming = null, onRenaming = IGNORE, onMenu = IGNORE, fresh = NO_FRESH }: TrackListProps) {
   const t = useT();
   const can = useCapabilities();
   const snapshot = useSyncExternalStore(
@@ -253,7 +266,7 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
   const canAdd = can.command('track.add') && guard === null;
   const addOnEmptySpace = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.target instanceof Element && event.target.closest('.th, .lane-head')) return;
-    addTrack(client, t);
+    onAdd();
   };
 
   return (
@@ -265,9 +278,12 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
             className="add"
             data-testid="track-add" data-part="track-add"
             aria-label={t('tracklist.add')}
-            title={guard ?? t('tracklist.add')}
+            aria-haspopup="dialog"
+            aria-expanded={adding}
+            aria-controls={ADD_TRACK_PANEL_ID}
+            title={guard ?? tipWithKey(t, t('tracklist.add'), 'track.add')}
             disabled={guard !== null}
-            onClick={() => addTrack(client, t)}
+            onClick={onAdd}
           >
             <Icon name="plus" small />
             {t('tracklist.addLabel')}
@@ -318,6 +334,10 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
                 lanesOpen={lanesListed ? rows.has(trackId) : null}
                 laneRows={rows.get(trackId)?.length ?? 0}
                 onToggleLanes={toggleLanes}
+                editing={renaming === trackId}
+                onRenaming={onRenaming}
+                onMenu={onMenu}
+                fresh={fresh.has(trackId)}
                 ghosts={view.ghosts.length > 0 ? trackGhosts(view.ghosts, trackId) : NO_TRACK_GHOSTS}
                 view={view}
               />
@@ -370,17 +390,24 @@ interface TrackHeaderProps {
   // The plan under review's ghosts on this track (m5b-ui-ghosts); none when absent.
   readonly ghosts?: TrackGhosts;
   readonly view?: GhostView;
+  readonly onMenu?: (trackId: string, x: number, y: number) => void;
+  // Just added: it flashes once.
+  readonly fresh?: boolean;
 }
 
-const TrackHeader = memo(function TrackHeader({ registerMeter, ...props }: TrackHeaderProps) {
-  const [editing, setEditing] = useState(false);
+interface TrackHeaderState {
+  readonly editing: boolean;
+  readonly onRenaming: (trackId: string | null) => void;
+}
+
+const TrackHeader = memo(function TrackHeader({ registerMeter, onRenaming, ...props }: TrackHeaderProps & TrackHeaderState) {
   const well = useRef<HTMLSpanElement | null>(null);
   const id = props.track.id;
   useEffect(() => {
     const el = well.current;
     return el ? registerMeter(`track:${id}`, el) : undefined;
   }, [registerMeter, id]);
-  return <TrackHeaderView {...props} editing={editing} onEditing={setEditing} meterRef={well} />;
+  return <TrackHeaderView {...props} onEditing={(editing) => onRenaming(editing ? id : null)} meterRef={well} />;
 });
 
 export interface TrackHeaderViewProps extends Omit<TrackHeaderProps, 'registerMeter'> {
@@ -391,7 +418,7 @@ export interface TrackHeaderViewProps extends Omit<TrackHeaderProps, 'registerMe
 }
 
 // th() for one track: what the header shows for a given editing state.
-export function TrackHeaderView({ track, number, height, dimmed, selected, canRename, guard = null, client, editing, onEditing, meterRef, onSelect, onResize, lanesOpen = null, laneRows = 0, onToggleLanes, ghosts = NO_TRACK_GHOSTS, view }: TrackHeaderViewProps) {
+export function TrackHeaderView({ track, number, height, dimmed, selected, canRename, guard = null, client, editing, onEditing, meterRef, onSelect, onResize, lanesOpen = null, laneRows = 0, onToggleLanes, ghosts = NO_TRACK_GHOSTS, view, onMenu, fresh = false }: TrackHeaderViewProps) {
   const t = useT();
   const can = useCapabilities();
   const id = track.id;
@@ -437,7 +464,28 @@ export function TrackHeaderView({ track, number, height, dimmed, selected, canRe
     target.addEventListener('pointercancel', up);
   };
 
-  const classes = ['th', dimmed ? 'muted' : '', selected ? 'sel' : '', ghosts.remove ? 'ghost-removed' : ''].filter(Boolean).join(' ');
+  // A press leaves the focus on the zone, where Escape and the keys keep their
+  // meaning; Tab reaches the header itself, for its menu.
+  const onMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if ((event.target as Element).closest('button, input')) return;
+    event.preventDefault();
+    event.currentTarget.closest<HTMLElement>('[data-zone]')?.focus({ preventScroll: true });
+  };
+  const onContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (!onMenu || (event.target as Element).closest('input')) return;
+    event.preventDefault();
+    onMenu(id, event.clientX, event.clientY);
+  };
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const asks = event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
+    if (!onMenu || !asks || (event.target as Element).closest('input')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const box = event.currentTarget.getBoundingClientRect();
+    onMenu(id, box.left, box.bottom);
+  };
+
+  const classes = ['th', dimmed ? 'muted' : '', selected ? 'sel' : '', ghosts.remove ? 'ghost-removed' : '', fresh ? 'new' : ''].filter(Boolean).join(' ');
   const style = { '--c': `var(${trackColourVar(id)})`, height: `${height}px`, ...(laneRows > 0 ? { marginBottom: `${laneRows * DEFAULT_LANE_HEIGHT}px` } : {}) } as CSSProperties;
   const gain = ghosts.gain.at(-1);
   const rename = ghosts.rename.at(-1);
@@ -448,8 +496,12 @@ export function TrackHeaderView({ track, number, height, dimmed, selected, canRe
       data-testid={`track-header-${id}`} data-part-item="track"
       data-dimmed={dimmed ? 'true' : undefined}
       aria-selected={selected}
+      tabIndex={0}
       style={style}
       {...attrs}
+      onMouseDown={onMouseDown}
+      onContextMenu={onContextMenu}
+      onKeyDown={onKeyDown}
       onPointerDown={(e) => onSelect(id, e.shiftKey ? 'range' : e.ctrlKey || e.metaKey ? 'toggle' : 'replace')}
     >
       <div className="col" data-testid={`track-colour-${id}`} data-part-of="colour" />
@@ -469,7 +521,7 @@ export function TrackHeaderView({ track, number, height, dimmed, selected, canRe
               data-testid={`track-rename-${id}`}
               aria-label={t('tracklist.rename', { track: track.name })}
               defaultValue={track.name}
-              autoFocus
+              ref={focusField}
               onFocus={(e) => e.currentTarget.select()}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
@@ -531,6 +583,9 @@ export function TrackHeaderView({ track, number, height, dimmed, selected, canRe
           <ReadWrite channel={`track:${id}`} name={track.name} readId={`track-read-${id}`} writeId={`track-write-${id}`} parts="of" />
         </div>
         <div className="r2">
+          <span className="cfg" data-testid={`track-channels-${id}`}>
+            {t(track.channels === 1 ? 'tracklist.mono' : 'tracklist.stereo')}
+          </span>
           <span className="db num" data-testid={`track-gain-${id}`} data-part-of="gain">
             {gain ? `${bareDb(gain.mode === 'solid' ? track.gainMilliDb : (gain.before ?? track.gainMilliDb))} ` : formatDb(track.gainMilliDb)}
             {gain ? <span className="ghost-to">{`→ ${bareDb(gain.after)}`}</span> : null}

@@ -1681,6 +1681,18 @@ export class TimelineCanvas {
     this.#setView({ ...view, scrollFrames: (frames < 0n ? 0n : frames).toString(), scrollY: (view.scrollY ?? 0) + move.dy });
   }
 
+  // Scrolls the lanes, which the track list follows, by the least amount that
+  // shows a track's lane (m5c-ui-add-track: a new track, a rename by key).
+  revealTrack(trackId: string): void {
+    const order = this.#options.model.getSnapshot()?.trackOrder ?? [];
+    const at = order.indexOf(trackId);
+    if (at < 0) return;
+    const view = this.#view;
+    const box = { x: 0, y: laneTops(order, view)[at]!, width: 0, height: laneHeightOf(trackId, view) };
+    const move = revealScroll(box, view, lanesTopOf(view), maxScrollY(view, lanesHeight(order, view)));
+    if (move) this.#setView({ ...view, scrollY: (view.scrollY ?? 0) + move.dy });
+  }
+
   // The ghost source changed: new ghosts redraw the content, a new outline the overlay.
   #ghostsChanged(): void {
     const source = this.#options.ghosts;

@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { launchElectron } from './launch';
+import { launchElectron, type AudioChoice } from './launch';
 
 export const APP_DIR = path.resolve(__dirname, '..', '..', '..');
 export const MAIN = path.join(APP_DIR, 'dist', 'src', 'main', 'main.js');
@@ -151,6 +151,8 @@ export function launchApp(options: {
   maxRestarts?: number;
   // More of the shell's environment (SIANN_SHELL_PROFILING=1 for the commit count).
   env?: Record<string, string>;
+  // The kept audio device (support/launch.ts): null for a first start.
+  audio?: AudioChoice | null;
 }): Promise<ElectronApplication> {
   if (!fs.existsSync(MAIN)) throw new Error(`${MAIN} is missing: run npm run build first`);
   const inherited: Record<string, string | undefined> = { ...process.env };
@@ -160,6 +162,7 @@ export function launchApp(options: {
     cwd: APP_DIR,
     languages: options.languages,
     hook: options.hook,
+    ...(options.audio !== undefined ? { audio: options.audio } : {}),
     env: {
       ...inherited,
       SIANN_ENGINE_EXE: exeFromEnv('SIANN_ENGINE_EXE'),

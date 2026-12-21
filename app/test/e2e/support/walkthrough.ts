@@ -583,9 +583,9 @@ export class Walkthrough {
     expect(placed.trackId).toBe(this.trackA);
     this.hot = placed.id;
 
-    // T adds a track.
+    // T opens the add panel and Enter adds a track on the first free input (m5c-ui-add-track).
     await this.focusProject();
-    await this.oneRevision('T', () => page.keyboard.press('KeyT'));
+    await this.oneRevision('T, Enter', () => this.addTrack('m0'));
     doc = await this.doc();
     expect(doc.tracks).toHaveLength(3);
     this.trackC = (await this.hook<string[]>('lanes')).find((id) => id !== this.trackA && id !== this.trackB)!;
@@ -594,13 +594,22 @@ export class Walkthrough {
     // Save, then quit and relaunch: the shell reopens the bundle, with the same document.
     await this.save();
     this.savedHash = await this.hash();
-    await this.#state('B', 'walkthrough B new project with imported clips', 'Criterion B: a new project (Ctrl+N), Studio Setup opened from a click on the disabled Record (output and input fake), two files dropped from the OS on the event display (two tracks, two clips titled with their names), a third imported in the Media tab (Ctrl+P, Import) and dragged to the first track at bar 5, a track added with T, saved with Ctrl+S, and the app relaunched on the same bundle: the document hash is unchanged.');
+    await this.#state('B', 'walkthrough B new project with imported clips', 'Criterion B: a new project (Ctrl+N), Studio Setup opened from a click on the disabled Record (the fake input chosen), two files dropped from the OS on the event display (two tracks, two clips titled with their names), a third imported in the Media tab (Ctrl+P, Import) and dragged to the first track at bar 5, a track added with T, saved with Ctrl+S, and the app relaunched on the same bundle: the document hash is unchanged.');
     await this.relaunch();
     await expect.poll(async () => (await this.hook<Rect[]>('clips')).length).toBe(3);
     expect(await this.hash()).toBe(this.savedHash);
   }
 
-  // A click on Record while no input is open opens Studio Setup; output and input fake, Apply, close.
+  // T, then Enter on the name, once the panel offers `input`, the first free one.
+  async addTrack(input: string): Promise<void> {
+    const { page } = this;
+    await page.keyboard.press('KeyT');
+    await expect(page.getByTestId('add-track-name')).toBeFocused();
+    await expect(page.getByTestId('add-track-input')).toHaveValue(input);
+    await page.keyboard.press('Enter');
+  }
+
+  // A click on Record while no input is open opens Studio Setup; the input fake (the output already runs), Done.
   async openStudioSetupFromRecord(): Promise<void> {
     const { page } = this;
     const record = page.getByTestId('transport-record');
@@ -609,11 +618,11 @@ export class Walkthrough {
     await record.click({ force: true });
     const setup = page.getByTestId('studio-setup');
     await expect(setup).toBeVisible();
-    await page.getByTestId('setup-output').selectOption('fake');
+    await expect(page.getByTestId('setup-output')).toHaveValue('fake');
     await page.getByTestId('setup-input').selectOption('fake');
-    await page.getByTestId('setup-apply').click();
     await expect.poll(async () => ((await this.status()).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
     await expect(page.getByTestId('setup-input')).toHaveValue('fake');
+    await expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', 'running');
     await page.getByTestId('setup-close').click();
     await expect(setup).toBeHidden();
   }
@@ -834,10 +843,10 @@ export class Walkthrough {
       await playing(false);
     }
     // The third track will record the loopback of the clips playing: its
-    // input, armed with R. Its input meter is what the loopback carries,
+    // input (the first one, from the add panel), armed with R. Its input meter is what the loopback carries,
     // which is how the click and the count-in are heard below.
     await this.selectTrack(this.trackC);
-    await this.oneRevision('input', () => page.getByTestId('inspector-input').selectOption('m0'));
+    await expect(page.getByTestId('inspector-input')).toHaveValue('m0');
     expect((await this.track(this.trackC)).input).toEqual({ port: 0, channels: 1 });
     await this.focusProject();
     await this.selectTrack(this.trackC);
@@ -1176,10 +1185,11 @@ export class Walkthrough {
   async f(): Promise<void> {
     const { page } = this;
     await this.ensureInput();
-    // A fourth track for the take (T), its input, a low fader (its own output
-    // loops back while it is monitored), record enable and monitor.
+    // A fourth track for the take (T, then its input in the Inspector), a
+    // low fader (its own output loops back while it is monitored), record
+    // enable and monitor.
     await this.focusProject();
-    await this.oneRevision('T', () => page.keyboard.press('KeyT'));
+    await this.oneRevision('T, Enter', () => this.addTrack('m1'));
     this.trackD = (await this.hook<string[]>('lanes')).find((id) => ![this.trackA, this.trackB, this.trackC].includes(id))!;
     expect(this.trackD).toBeTruthy();
     await this.selectTrack(this.trackD);

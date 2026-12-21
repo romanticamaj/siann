@@ -17,7 +17,9 @@ import * as path from 'node:path';
 import type { Locale } from '../../src/renderer/i18n/locale';
 import { planArrivedMessage } from '../../src/renderer/i18n/messages';
 import { translator } from '../../src/renderer/i18n/t';
+import { routeDevices } from './support/device-route';
 import { engineClient } from './support/engine-client';
+import { FAKE_INPUT } from './support/launch';
 import { Agent, agentFor, launchApp, seedBundle, selectPlan } from './support/seed';
 
 const SIZES = [
@@ -326,8 +328,7 @@ test('no labelled control overflows or wraps its label in any locale at either w
 });
 
 // m5b-ui-project: the start view (its New and Open buttons, its recent row)
-// and Studio Setup (its device table, the output and input lists, the status
-// terms and its buttons) in the four locales at both sizes.
+// and Studio Setup (its lists, figures and buttons) in the four locales at both sizes.
 test('the start view and Studio Setup fit in every locale at either window size', async () => {
   test.setTimeout(150_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-project-'));
@@ -370,15 +371,113 @@ test('the start view and Studio Setup fit in every locale at either window size'
     await check('start view', locale);
     await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
     await expect(page.getByTestId('studio-setup')).toBeVisible();
-    await expect(page.getByTestId('setup-device-fake')).toBeVisible();
-    // The output list chooses the running device once engine.devices has
-    // answered (Apply is enabled then), and the status terms replace the
-    // no-device line once engine.status has: measured with both in.
-    await expect(page.getByTestId('setup-apply')).toBeEnabled();
+    // The lists stand once engine.devices has answered, the figures once
+    // engine.status has: measured with both in.
+    await expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', 'running');
+    await expect(page.getByTestId('setup-output')).toHaveValue('fake');
     await expect(page.getByTestId('setup-rate')).toBeVisible();
     await check('Studio Setup', locale);
     await page.getByTestId('setup-close').click();
     await expect(page.getByTestId('studio-setup')).toBeHidden();
+  }
+  expect(failures).toEqual([]);
+});
+
+// m5c-ui-device-choice: Studio Setup on a Windows computer (the driver radios
+// with each kind's line, the state texts, the refusal and the start-up notice,
+// the question while recording) in the four locales at both sizes. The
+// devices are support/device-route.ts's.
+test('Studio Setup\'s driver kinds, states, banners and question fit in every locale at either window size', async () => {
+  test.setTimeout(240_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-devices-'));
+  const sessionDir = seedBundle(scratch, [{ id: 'trk_vox', name: 'Vox', input: { port: 0, channels: 1 } }]);
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], audio: { output: 'ASIO/Scarlett 4i4 USB', input: 'ASIO/Scarlett 4i4 USB' } });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  await expect(page.getByTestId('toast-action')).toBeVisible();
+  const ONE = '.studio-setup button, .studio-setup .setup-dev label, .studio-setup .state, .studio-setup .banner b, .studio-setup summary, .studio-setup .ff .lab, .studio-setup .ff small, .studio-setup .big, .setup-confirm button, [data-testid=toast-action]';
+  const ALL = `${ONE}, .studio-setup, .studio-setup select, .studio-setup .hint, .studio-setup .banner p, .setup-confirm, .setup-confirm p`;
+  const failures: string[] = [];
+  const check = async (what: string, locale: string) => {
+    for (const size of SIZES) {
+      await layOut(size);
+      for (const entry of await overflowing(ALL)) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
+      for (const entry of await wrapped(ONE)) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
+      const inside = await page.getByTestId('studio-setup').evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5;
+      });
+      if (!inside) failures.push(`${what} ${locale} ${size.width}x${size.height}: the dialog leaves the window`);
+    }
+  };
+  const setup = async () => {
+    // The menu holds it once the window (reloaded by the device route) has the engine's capabilities.
+    await expect.poll(() => app!.evaluate(({ Menu }) => Boolean(Menu.getApplicationMenu()?.getMenuItemById('studio.setup')))).toBe(true);
+    await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
+    await expect(page.getByTestId('studio-setup')).toBeVisible();
+  };
+  const locale = async (next: string) => {
+    await page.evaluate((to) => window.__siannLocale!.setLocale(to as never), next);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', next);
+  };
+  const phase = (value: string) => expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', value);
+  // The start-up notice: the toast's button (it goes by itself, so it is measured first), then the banner.
+  await page.getByTestId('toast-action').click();
+  await expect(page.getByTestId('setup-banner')).toBeVisible();
+  for (const next of LOCALES) {
+    await locale(next);
+    await check('missing device', next);
+  }
+  await page.getByTestId('setup-close').click();
+  // A recording of the real engine (the fallback opened the fake input) for the question.
+  await expect(page.getByTestId('track-record-trk_vox')).not.toHaveAttribute('aria-disabled', 'true');
+  await page.getByTestId('track-record-trk_vox').click();
+  await expect(page.getByTestId('track-record-trk_vox')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('transport-record').click();
+  await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'true');
+  await setup();
+  await page.getByTestId('setup-input').selectOption('');
+  await expect(page.locator('.setup-confirm')).toBeVisible();
+  for (const next of LOCALES) {
+    await locale(next);
+    await check('recording question', next);
+  }
+  await page.locator('.setup-confirm').getByTestId('confirm-cancel').click();
+  await page.getByTestId('setup-close').click();
+  await page.getByTestId('transport-stop').click();
+  await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'false');
+
+  const asio = 'ASIO/Focusrite USB ASIO';
+  const route = await routeDevices(page, { id: asio, inputId: asio });
+  await setup();
+  for (const next of LOCALES) {
+    await locale(next);
+    route.refused.clear();
+    for (const kind of ['asio', 'shared', 'exclusive', 'lowLatency']) {
+      await page.getByTestId(`setup-kind-${kind}`).click();
+      await expect(page.getByTestId(`setup-kind-${kind}`)).toHaveAttribute('aria-checked', 'true');
+      await phase('running');
+      await check(`kind ${kind}`, next);
+    }
+    const release = route.hold();
+    await page.getByTestId('setup-kind-shared').click();
+    await phase('opening');
+    await check('opening', next);
+    release();
+    await phase('running');
+    route.refused.add(asio);
+    await page.getByTestId('setup-kind-asio').click();
+    await expect(page.getByTestId('setup-banner')).toBeVisible();
+    await page.getByTestId('setup-banner').locator('summary').click();
+    await check('refused', next);
+  }
+  // Nothing runs: "Could not open" and the line asking for a device.
+  for (const id of ['Windows Audio/Speakers (Realtek)', 'Windows Audio/Monitor (HDMI)']) route.refused.add(id);
+  await page.getByTestId('setup-output').selectOption('Windows Audio/Monitor (HDMI)');
+  await phase('failed');
+  for (const next of LOCALES) {
+    await locale(next);
+    await check('failed', next);
   }
   expect(failures).toEqual([]);
 });
@@ -840,11 +939,10 @@ test('the record options panel, Record and the In row fit in every locale at eit
   test.setTimeout(150_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-record-'));
   const sessionDir = seedBundle(scratch, [{ id: 'trk_vox', name: 'Vox Lead', input: { port: 0, channels: 1 } }]);
-  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'] });
+  app = await launchApp({ audio: FAKE_INPUT, sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'] });
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   const engine = await engineClient(page);
-  await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
   await expect.poll(async () => ((await engine.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
   await page.getByTestId('track-header-trk_vox').locator('.name').click();
   await page.getByTestId('track-record-trk_vox').click();
@@ -1087,6 +1185,61 @@ test('the Key Commands list fits in every locale at either window size', async (
   expect(failures).toEqual([]);
 });
 
+// The add track panel and a header's menu (m5c-ui-add-track): the panel with
+// several stereo tracks, which shows the longest line and button, and as a
+// bus; the menu with its keys. Their controls fit, stand on one line and stay
+// in the window.
+test('the add track panel and the track menu fit in every locale at either window size', async () => {
+  test.setTimeout(150_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-add-track-'));
+  const sessionDir = seedBundle(scratch, TRACKS);
+  app = await launchApp({ audio: FAKE_INPUT, sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], hook: true });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const engine = await engineClient(page);
+  await expect.poll(async () => ((await engine.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
+  engine.close();
+  const PANEL = '[data-testid=add-track-panel] .frow > span, [data-testid=add-track-panel] button, [data-testid=add-track-panel] .hint';
+  const MENU = '[data-testid=track-menu] .mi, [data-testid=track-menu] .mh';
+  const failures: string[] = [];
+  const check = async (what: string, selector: string, box: string) => {
+    for (const entry of [...(await overflowing(selector)), ...(await wrapped(selector))]) failures.push(`${what}: ${entry}`);
+    const inside = await page.getByTestId(box).evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5 && el.scrollWidth <= el.clientWidth;
+    });
+    if (!inside) failures.push(`${what}: it leaves the window or its box`);
+  };
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    for (const size of SIZES) {
+      const where = `${locale} ${size.width}x${size.height}`;
+      await layOut(size);
+      await page.getByTestId('track-add').click();
+      await expect(page.getByTestId('add-track-panel')).toBeVisible();
+      await page.getByTestId('add-track-channels-2').click();
+      await expect(page.getByTestId('add-track-input')).toHaveValue('s0', { timeout: 15_000 });
+      await page.getByTestId('add-track-count').fill('16');
+      await expect(page.getByTestId('add-track-hint')).toHaveText(/\S/);
+      await check(`${where} (panel, 16 stereo tracks)`, PANEL, 'add-track-panel');
+      await page.getByTestId('add-track-channels-1').click();
+      await check(`${where} (panel, 16 mono tracks)`, PANEL, 'add-track-panel');
+      await page.getByTestId('add-track-kind-bus').click();
+      await check(`${where} (panel, bus)`, PANEL, 'add-track-panel');
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('add-track-panel')).toBeHidden();
+      await page.getByTestId('track-header-trk_kick').click({ button: 'right', position: { x: 60, y: 12 } });
+      await expect(page.getByTestId('track-menu')).toBeVisible();
+      await check(`${where} (menu)`, MENU, 'track-menu');
+      for (const entry of [...(await overflowing('.th .cfg')), ...(await wrapped('.th .cfg'))]) failures.push(`${where} (label): ${entry}`);
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('track-menu')).toBeHidden();
+    }
+  }
+  expect(failures).toEqual([]);
+});
+
 // The pending takes dialog (m5b-ui-recording): a take recorded with a durable
 // second when the engine is killed; the restarted engine lists it, and the
 // dialog with Keep, Discard and Later fits in every locale at both sizes.
@@ -1094,11 +1247,10 @@ test('the pending takes dialog fits in every locale at either window size', asyn
   test.setTimeout(150_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-takes-'));
   const sessionDir = seedBundle(scratch, [{ id: 'trk_vox', name: 'Vox Lead', input: { port: 0, channels: 1 } }]);
-  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], hook: true });
+  app = await launchApp({ audio: FAKE_INPUT, sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], hook: true });
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   const engine = await engineClient(page, { events: true });
-  await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
   await expect.poll(async () => ((await engine.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
   await page.getByTestId('track-header-trk_vox').locator('.name').click();
   await page.getByTestId('track-record-trk_vox').click();
@@ -1168,6 +1320,64 @@ test('R and W, the lane headers, the Automation section and the Draw tool fit in
       for (const entry of await overflowing(AUTOMATION)) failures.push(`${locale} ${size.width}x${size.height} (automation): ${entry}`);
       for (const entry of await wrapped('.lane-head, [data-part=inspector-automation] .irow > span, [data-part=inspector-automation] .pick')) failures.push(`${locale} ${size.width}x${size.height} (automation): ${entry}`);
     }
+  }
+  expect(failures).toEqual([]);
+});
+
+// m5c-ui-export: the export dialog idle, with a refused name, with the
+// question about an existing file and done, and Rename Project, in every
+// locale at both sizes, inside the window.
+test('the export and the rename dialogs fit in every locale at either window size', async () => {
+  test.setTimeout(180_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-export-'));
+  const sessionDir = seedBundle(scratch, TRACKS, [{ id: 'clp_kick', trackId: 'trk_kick', at: 0 }]);
+  fs.mkdirSync(path.join(sessionDir, 'Untitled.siann', 'renders'), { recursive: true });
+  fs.writeFileSync(path.join(sessionDir, 'Untitled.siann', 'renders', 'Night-Drive-mix-1.wav'), 'taken');
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], hook: true });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const CONTROLS = '.dlg h3, .dlg .btn, .dlg .frow > span, .dlg .radio label, .dlg .radio small, .dlg .ro > span';
+  const failures: string[] = [];
+  const open = async (item: string, dialog: string) => {
+    await expect(async () => {
+      await app!.evaluate(({ Menu }, id) => Menu.getApplicationMenu()?.getMenuItemById(id)?.click(), item);
+      await expect(page.getByTestId(dialog)).toBeVisible({ timeout: 1_000 });
+    }).toPass();
+  };
+  const check = async (locale: string, state: string, dialog: string) => {
+    for (const size of SIZES) {
+      await resize(size);
+      const at = `${locale} ${size.width}x${size.height} (${state})`;
+      for (const entry of await overflowing(CONTROLS)) failures.push(`${at}: ${entry}`);
+      for (const entry of await wrapped('.dlg .btn, .dlg .frow > span, .dlg .radio small, .dlg .ro > span')) failures.push(`${at}: ${entry}`);
+      const inside = await page.getByTestId(dialog).evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5 && el.scrollWidth <= el.clientWidth;
+      });
+      if (!inside) failures.push(`${at}: the dialog leaves the window or is wider inside than shown`);
+    }
+  };
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    await open('project.exportAudio', 'export-dialog');
+    await check(locale, 'export', 'export-dialog');
+    await page.getByTestId('export-name').fill('夜車 mix');
+    await check(locale, 'a refused name', 'export-dialog');
+    await page.getByTestId('export-name').fill('Night-Drive-mix-1');
+    await page.getByTestId('export-go').click();
+    await expect(page.getByTestId('export-exists')).toBeVisible();
+    await check(locale, 'an existing file', 'export-exists');
+    await page.getByTestId('export-exists-cancel').click();
+    await page.getByTestId('export-name').fill(`fit-${locale}`);
+    await page.getByTestId('export-go').click();
+    await expect(page.getByTestId('export-dialog')).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+    await check(locale, 'done', 'export-dialog');
+    await page.getByTestId('export-cancel').click();
+    await open('project.rename', 'rename-dialog');
+    await check(locale, 'rename', 'rename-dialog');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('rename-dialog')).toBeHidden();
   }
   expect(failures).toEqual([]);
 });

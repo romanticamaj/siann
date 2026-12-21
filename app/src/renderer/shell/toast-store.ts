@@ -4,10 +4,16 @@
 // scheduler, or earlier by its close button; at most MAX_TOASTS are visible
 // (the oldest goes). The reconnect toast comes from announceReconnects; the
 // new-plan toast of m5-ui-plan-panel (plans/arrivals.ts) pushes here too and
-// passes a reword so a language switch re-words a toast already shown.
+// passes a reword so a language switch re-words a toast already shown. A toast
+// can carry one action (m5c-ui-device-choice: the way into Studio Setup).
 
 import type { Locale } from '../i18n/locale';
 import type { PhaseState } from '../model/connection-phase';
+
+export interface ToastAction {
+  readonly label: (locale: Locale) => string;
+  readonly run: () => void;
+}
 
 export interface Toast {
   readonly id: number;
@@ -15,6 +21,7 @@ export interface Toast {
   readonly text: string;
   // The same line in another locale, so a language switch re-words it.
   readonly reword?: (locale: Locale) => string;
+  readonly action?: ToastAction;
 }
 
 export interface ToastStoreOptions {
@@ -54,10 +61,10 @@ export class ToastStore {
     };
   };
 
-  push(text: string, reword?: (locale: Locale) => string): number {
+  push(text: string, reword?: (locale: Locale) => string, action?: ToastAction): number {
     this.#nextId += 1;
     const id = this.#nextId;
-    const toasts: Toast[] = [...this.#toasts, Object.freeze({ id, text, ...(reword ? { reword } : {}) })];
+    const toasts: Toast[] = [...this.#toasts, Object.freeze({ id, text, ...(reword ? { reword } : {}), ...(action ? { action } : {}) })];
     for (const dropped of toasts.splice(0, Math.max(0, toasts.length - MAX_TOASTS))) this.#cancel(dropped.id);
     this.#set(toasts);
     this.#timers.set(
@@ -68,6 +75,14 @@ export class ToastStore {
       }, this.#durationMs),
     );
     return id;
+  }
+
+  // Runs a toast's action and dismisses it.
+  act(id: number): void {
+    const action = this.#toasts.find((toast) => toast.id === id)?.action;
+    if (!action) return;
+    this.dismiss(id);
+    action.run();
   }
 
   dismiss(id: number): void {

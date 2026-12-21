@@ -2,8 +2,10 @@
 // engine's {port, token} and change notifications, the shell's project
 // record and folder dialogs, and the application menu's two directions
 // (m5b-ui-project), the audio file dialog and a dropped file's path
-// (m5b-ui-media), and a recording's start and end for the power-save
-// blocker (m5b-ui-recording), nothing else. The MCP token never leaves the
+// (m5b-ui-media), a recording's start and end for the power-save blocker
+// (m5b-ui-recording), the kept audio device (m5c-ui-device-choice), and
+// whether a render exists and showing it or the project in the file manager
+// (m5c-ui-export; a name goes out, never a path), nothing else. The MCP token never leaves the
 // main process.
 
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
@@ -112,11 +114,34 @@ contextBridge.exposeInMainWorld('siann', {
       }
     },
   },
+  // Exports (m5c-ui-export): the shell makes the path from the render's name.
+  exports: {
+    exists: async (name: string): Promise<boolean | null> => {
+      const exists: unknown = await ipcRenderer.invoke('siann:export:exists', name);
+      return typeof exists === 'boolean' ? exists : null;
+    },
+  },
+  shell: {
+    show: async (target: { kind: 'project' } | { kind: 'render'; name: string }): Promise<boolean> => (await ipcRenderer.invoke('siann:shell:show', target)) === true,
+  },
   // The power-save blocker while recording (m5b-ui-recording): the renderer
   // says when a recording starts and ends.
   power: {
     recording: (on: boolean): void => {
       if (typeof on === 'boolean') ipcRenderer.send('siann:power:recording', on);
+    },
+  },
+  // The kept audio device (m5c-ui-device-choice): the shell's record in user
+  // data, {output, input | null} or null; the main process checks what is kept.
+  audio: {
+    choice: async (): Promise<{ output: string; input: string | null } | null> => {
+      const value: unknown = await ipcRenderer.invoke('siann:audio:choice');
+      if (typeof value !== 'object' || value === null) return null;
+      const { output, input } = value as Record<string, unknown>;
+      return typeof output === 'string' && (input === null || typeof input === 'string') ? { output, input } : null;
+    },
+    keep: (choice: { output: string; input: string | null }): void => {
+      ipcRenderer.send('siann:audio:keep', { output: choice.output, input: choice.input });
     },
   },
   // The application menu (m5b-ui-project): the renderer's model out, the
