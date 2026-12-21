@@ -333,6 +333,9 @@ years. Milestones are designed so that something useful exists at every stage.
   retried, and a session that did not load is built again at its next head, not on
   a timer. `engine.select_device {id}` (Protocol v0 item 22) closes the running
   device and opens the named one through this same path, its retry count from zero.
+  A selection with its own rate or buffer size that is refused goes back to the
+  selection that ran before, and a restart the driver's control panel asks for
+  reopens the same selection at the driver's size (Protocol v0 item 44).
   Each new reason goes to stderr once, and
   `engine.status` shows the latest in `deviceError`. A reopened device starts stopped
   at the playhead, its counters from zero. An open runs on the main thread, so a slow
@@ -4574,6 +4577,8 @@ is m5-plugin-registry's):
     command thread, honour `expectedRevision` and the idempotency cache, are in
     `engine.capabilities`' `methods`, and reach the engine through `TransportPort`
     (`devices`, `selectDevice`); without a port both are `not_supported`.
+    The device's own rate and buffer size, `separateInputOutput` and
+    `engine.open_control_panel` are item 44 (m5c-engine-device-config).
     M5b (m5b-engine-record) adds inputs. Every `engine.devices` entry carries
     `inputChannels` and `outputChannels`: integers where known (`fake` 2 and 2, the
     running device's counts as it opened), null otherwise. A `SIANN_WITH_JUCE`
@@ -5237,6 +5242,66 @@ Protocol v0, MIDI recording (m6b-midi-record, under the same delegation):
     tools return the same state, `kind` included, and no tool is added. The test-only
     launch option `--test-midi-script <file>` plays a JSON list of `{nanos, bytes}` on
     the fake MIDI input from its open.
+
+Protocol v0, device rate, buffer and control panel (decided with
+m5c-engine-device-config; UI redesign 11.3, E3, E4 and the other half of E1 of the UX
+review's audio setup report):
+
+44. `engine.select_device {id, inputId?, sampleRate?, bufferFrames?}` (item 22).
+    `sampleRate` and `bufferFrames` are integers; a non-integer or non-positive value
+    is `invalid_params` with nothing changed. Omitted, the method is exactly item 22:
+    the session rate with the backend's fallback, the launch buffer size, and a
+    failed open leaves the device closed under the backoff. `sampleRate` is the
+    device's rate, never the session's: the session rate is invariant, and a device
+    at another rate plays through device-side SRC ("Latency model"). An explicit rate
+    is asked of the device once, with no fallback to the device's own rate; a backend
+    that converts rates itself (WASAPI shared) is still never asked for one and opens
+    at the OS mix rate.
+    - Refusal. When `sampleRate` or `bufferFrames` is given and the open fails, the
+      method answers `device_open_failed` (or the device's own code), and the host
+      goes back to the selection that ran before (its id, input, rate and buffer
+      size) and opens it, on the device object it had kept closed (no second driver
+      instance); `current` marks it again, stopped at the playhead. When nothing ran
+      before, or that open fails too, `engine.status` shows `deviceError` and the
+      backoff retries that earlier selection. A device that opens with another value
+      than asked (a driver that rounds the buffer size, ASIO choosing a rate it
+      supports) has succeeded: the result and `engine.status` report what it opened
+      with. The host remembers an explicit rate and buffer size across reopens, the
+      backoff and `session.open`, as it does the input; a later selection without them
+      returns to the defaults.
+    - Recording. A selection with a rate or a buffer size ends a running recording
+      before the device closes, as every `engine.select_device` does (item 28; the
+      method stays among those that can end one), also when it is then refused; the
+      armed set is pruned as at any selection.
+    - Latency. The record offset, the MIDI record offset (one device callback's
+      frames), PDC's inputs and `monitorRoundTripFrames` are read from the device as
+      it opened, so they follow a new buffer size with no rule of their own ("Latency
+      model" is unchanged).
+    - `engine.devices`: every entry gains `separateInputOutput` (bool): its type
+      selects the input and the output separately (JUCE's
+      `hasSeparateInputsAndOutputs`); false for `fake`. It is the type's, known for
+      every entry without a driver instance.
+    - `engine.open_control_panel {}` opens the running device's control panel. It is
+      `not_supported` without a transport port, in a core-only build and when the
+      running device has none (`hasControlPanel` false), and `no_device` without a
+      running device. Otherwise it answers `{opened: true}` at once, and the host shows
+      the panel from its next tick on the main thread (the JUCE message thread, which
+      the driver's COM object needs). A modal panel holds the command thread until it
+      closes; the audio callback runs on the driver's thread and never waits for it.
+      When the panel returns asking for a restart, or the device restarts itself
+      (ASIO's reset request), the host stops the driver, reopens the same selection
+      at the driver's own buffer size, remembers the size it reports as the selected
+      one, and raises `engine.devices_changed` (sent for this reason whether or not
+      the list is watched); `engine.status` and the entry's details then show the new
+      values. A recording running then ends as at a device change. The method goes
+      through the command thread, honours `expectedRevision` and the idempotency
+      cache, and is trusted/UI only: MCP has no tool for it (`kNotMcp`: a driver's
+      control panel needs a desktop window). macOS has no engine panel: the app opens
+      Audio MIDI Setup (`m5c-ui-setup-complete`).
+    - `engine.capabilities` lists `engine.open_control_panel` in `methods` and adds
+      `features.deviceConfig` (true with a transport port) and
+      `features.deviceControlPanel` (true in a `SIANN_WITH_JUCE` build on Windows).
+      MCP's `select_device` tool passes `sampleRate` and `bufferFrames` through.
 
 ## Plugin editor windows
 
