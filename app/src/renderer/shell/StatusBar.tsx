@@ -24,12 +24,22 @@
 // clips, syncs, connections) are diagnostics, not the bar's content: they sit in the About
 // panel, under the data-testids of the former status panel, so the specs that
 // read them keep working.
+//
+// The device segment (m5c-ui-status-first-run; UI redesign 11.1; the
+// audio-setup mockup's `status-bar` rows) is the mockup's button.devseg, which
+// opens Studio Setup: running with its tags (No input, the project's rate
+// converted), lost, cannot open, no device, or a media code, each in words
+// (model/device-segment.ts) and never with the engine's code. The xruns show
+// while a device runs, in the warning colour with a hint once there are any.
+// Without Studio Setup it is a span of the same class.
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react';
 
 import { htmlLang, LOCALE_NAMES, LOCALES, type UserLocale } from '../i18n/locale';
 import { localeStore, translator, useLocale, type T } from '../i18n/t';
-import { statusFields, type EngineStatusSource } from '../model/engine-status';
+import type { DeviceListSource, DeviceListView } from '../model/device-list';
+import { deviceSegment, type DeviceSegment } from '../model/device-segment';
+import type { EngineStatusSource } from '../model/engine-status';
 import type { PlanStore } from '../model/plan-store';
 import type { ReadModel } from '../model/read-model';
 import type { AboutInfo, ClientState, ConnectionStatus, SessionClient } from '../model/session-client';
@@ -217,15 +227,79 @@ export interface SavedRevisionSource {
 
 const NO_SAVED: SavedRevisionSource = { savedRevision: () => null, subscribe: () => () => undefined };
 
+// The macOS input that waits for the first record enable (DeviceChoice.pending).
+export interface PendingInputSource {
+  pending(): boolean;
+  subscribe(listener: () => void): () => void;
+}
+
+const NO_LIST: DeviceListSource = { getSnapshot: () => UNKNOWN_LIST, subscribe: () => () => undefined };
+const UNKNOWN_LIST: DeviceListView = { devices: null, last: null };
+const NO_PENDING: PendingInputSource = { pending: () => false, subscribe: () => () => undefined };
+
+// The segment's content, the mockup's: running "lead <b>kHz</b> / <b>buffer</b> · <span>ms</span>" and its tags, else the dot, the title in bold and the rest.
+function segmentContent(segment: DeviceSegment): ReactNode {
+  if (segment.state !== 'running') {
+    return (
+      <>
+        <span className={`dot ${segment.dot ?? ''}`.trim()} />
+        <b>{segment.title}</b>
+        {` · ${segment.rest}`}
+      </>
+    );
+  }
+  return (
+    <>
+      {/* One text node, as the mockup's, so the run shapes the same. */}
+      {segment.lead}
+      <b className="num">{segment.rate}</b>
+      {' / '}
+      <b className="num">{segment.buffer}</b>
+      {' · '}
+      <span className="num" data-testid="latency">
+        {segment.latency}
+      </span>
+      {segment.tags.map((tag) => (
+        <span key={tag} className="tag warn">
+          {tag}
+        </span>
+      ))}
+    </>
+  );
+}
+
+// The device segment: a button that opens Studio Setup, or a span without it.
+export function DeviceSegmentView({ segment, onOpen }: { segment: DeviceSegment; onOpen?: (() => void) | undefined }) {
+  const className = segment.tone ? `devseg ${segment.tone}` : 'devseg';
+  if (!onOpen) {
+    return (
+      <span className={className} data-part="status-device" data-testid="device" data-state={segment.state}>
+        {segmentContent(segment)}
+      </span>
+    );
+  }
+  return (
+    <button type="button" className={className} data-part="status-device" data-testid="device" data-state={segment.state} title={segment.tooltip} onClick={onOpen}>
+      {segmentContent(segment)}
+    </button>
+  );
+}
+
 export interface StatusBarProps {
   readonly client: SessionClient;
   readonly plans: PlanStore;
   readonly engineStatus: EngineStatusSource;
   // Without one (a test's bar) no revision is called saved.
   readonly saved?: SavedRevisionSource;
+  // engine.devices (model/device-list.ts): names, and an empty list is no device.
+  readonly devices?: DeviceListSource;
+  // macOS: an input waits, so none open is no "No input".
+  readonly pendingInput?: PendingInputSource;
+  // Opens Studio Setup; without it the segment is not a button.
+  readonly onStudioSetup?: () => void;
 }
 
-export function StatusBar({ client, plans, engineStatus, saved = NO_SAVED }: StatusBarProps) {
+export function StatusBar({ client, plans, engineStatus, saved = NO_SAVED, devices = NO_LIST, pendingInput = NO_PENDING, onStudioSetup }: StatusBarProps) {
   const state = {
     status: useClientField(client, 'status'),
     revision: useClientField(client, 'revision'),
@@ -243,36 +317,32 @@ export function StatusBar({ client, plans, engineStatus, saved = NO_SAVED }: Sta
   // The head, a diagnostic; the bar's "Saved · rN" is the saved mark's baseline (UR-4).
   const revision = snapshot?.revision ?? state.revision ?? '';
   const savedRevision = useSyncExternalStore(saved.subscribe, saved.savedRevision, saved.savedRevision) ?? '';
-  const fields = status ? statusFields(status, t) : null;
+  const list = useStore(devices);
+  const pending = useSyncExternalStore(
+    (listener) => pendingInput.subscribe(listener),
+    () => pendingInput.pending(),
+    () => pendingInput.pending(),
+  );
+  const sessionRate = snapshot?.root?.sampleRate ?? null;
+  const segment = status ? deviceSegment(status, list, sessionRate, pending, t) : null;
   return (
     <footer className="statusbar" data-region="status-bar" data-testid="status-bar" aria-label={t('status.label')}>
       <span data-part="status-engine" data-testid="status" data-status={state.status}>
         <i className="ok" />
         <b>{t(ENGINE_WORDS[state.status])}</b>
       </span>
-      {fields && can.has('engine.status') ? (
+      {segment && can.has('engine.status') ? (
         <>
-          <span data-part="status-device" data-testid="device" title={fields.type ? `${fields.type}/${fields.name}` : fields.name}>
-            {/* One text node, as the mockup's, so the run shapes the same. */}
-            {`${fields.type ? `${fields.type} · ` : ''}${fields.name}${fields.rate ? ' · ' : ''}`}
-            {fields.rate ? (
-              <>
-                <b className="num">{fields.rate}</b>
-                {' / '}
-                <b className="num">{fields.buffer}</b>
-                {' · '}
-                <span className="num" data-testid="latency">
-                  {fields.latency}
-                </span>
-              </>
-            ) : null}
-          </span>
-          <span data-part="status-xruns">
-            <b className="num" data-testid="xruns">
-              {fields.xruns}
-            </b>{' '}
-            {t('status.xrunsUnit')}
-          </span>
+          <DeviceSegmentView segment={segment} onOpen={onStudioSetup} />
+          {segment.state === 'running' ? (
+            <span data-part="status-xruns" className={segment.dropouts ? 'xruns-warn' : undefined}>
+              <b className="num" data-testid="xruns">
+                {segment.xruns}
+              </b>{' '}
+              {t('status.xrunsUnit')}
+              {segment.dropouts ? ` · ${segment.hint}` : ''}
+            </span>
+          ) : null}
         </>
       ) : null}
       {heard !== null && can.has('audition.hear') ? (

@@ -13,3 +13,12 @@
 .statusbar a{color:var(--tx-3);text-decoration:underline;text-decoration-color:var(--tx-4);text-underline-offset:var(--space-half)}
 .statusbar .hear{display:flex;align-items:center;gap:var(--space-5q);color:var(--tx-2)}
 .statusbar .loc{display:flex;align-items:center;gap:var(--space);padding:0 var(--space-1h);height:var(--status-chip-h);border:var(--hairline) solid var(--line-2);border-radius:var(--radius-4);color:var(--tx-2)}
+/* The device segment (m5c-ui-status-first-run; the audio-setup mockup's .devseg): a button that opens Studio Setup. */
+.devseg{display:inline-flex;align-items:center;gap:var(--space-1h);height:calc(var(--status-chip-h) + var(--space-half));padding:0 var(--space-1h);margin:0 calc(var(--space-1h) * -1);border:0;background:none;border-radius:var(--radius-4);color:var(--tx-3);font:inherit;font-size:var(--fs-small);white-space:nowrap}
+button.devseg{cursor:pointer}
+button.devseg:hover{background:var(--bg-3);color:var(--tx-2)}
+.devseg .tag{height:calc(var(--status-chip-h) - var(--space-half));padding:0 var(--space-5q);border-radius:var(--radius-7);font-size:var(--fs-micro);display:inline-flex;align-items:center}
+.devseg .tag.warn{background:var(--warn-a160);color:var(--warn-2)}
+.devseg .tag.err{background:var(--err-a140);color:var(--err-2)}
+.devseg.warn b{color:var(--warn-2)}
+.devseg.err b{color:var(--err-2)}

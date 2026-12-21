@@ -143,6 +143,20 @@ contextBridge.exposeInMainWorld('siann', {
     keep: (choice: { output: string; input: string | null }): void => {
       ipcRenderer.send('siann:audio:keep', { output: choice.output, input: choice.input });
     },
+    // macOS's microphone permission (m5c-ui-status-first-run): granted,
+    // denied, restricted or not-determined (granted off macOS); asking once;
+    // and the microphone's pane of System Settings.
+    microphone: async (): Promise<string | null> => {
+      const value: unknown = await ipcRenderer.invoke('siann:audio:microphone');
+      return typeof value === 'string' ? value : null;
+    },
+    askMicrophone: async (): Promise<string | null> => {
+      const value: unknown = await ipcRenderer.invoke('siann:audio:ask-microphone');
+      return typeof value === 'string' ? value : null;
+    },
+    openMicrophoneSettings: async (): Promise<void> => {
+      await ipcRenderer.invoke('siann:audio:microphone-settings');
+    },
   },
   // The application menu (m5b-ui-project): the renderer's model out, the
   // command id of a click in.
