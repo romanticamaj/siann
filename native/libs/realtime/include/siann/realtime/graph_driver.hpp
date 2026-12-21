@@ -177,6 +177,9 @@ struct DeviceMeterSlot {
     std::atomic<float> held{0.0f};  // the loudest since the last take
     std::atomic<float> rms{0.0f};
 };
+// The audio thread stores to the slots: an atomic<float> that took a lock would
+// break the realtime rules.
+static_assert(std::atomic<float>::is_always_lock_free, "a device meter slot must be lock-free");
 }  // namespace detail
 
 }  // namespace siann::realtime
@@ -678,8 +681,11 @@ public:
     bool testToneSounding() const noexcept;
     // The tone's length in device frames, as start() set it.
     std::int64_t testToneFrames() const noexcept { return toneFrames_; }
-    // Any thread: whether the audio thread meters every device input channel.
-    void setDeviceInputMetering(bool on) noexcept { deviceMetering_.store(on, std::memory_order_release); }
+    // Control side: whether the audio thread meters every device input channel.
+    // Switched on from off, every channel's meter starts from silence: nothing of an
+    // earlier run of the meters is read again. start() does the same for a newly
+    // opened device (or input), with the metering kept as it was.
+    void setDeviceInputMetering(bool on) noexcept;
     bool deviceInputMetering() const noexcept { return deviceMetering_.load(std::memory_order_acquire); }
     // The input channels the running (or last) device opened, at most kMaxDeviceInputMeters.
     int deviceInputChannels() const noexcept {
@@ -784,6 +790,7 @@ private:
     void finishMainPair(const host::AudioBufferView& output) noexcept;
     void addTestTone(const host::AudioBufferView& output) noexcept;
     void meterDeviceInput(const host::AudioBufferView& input) noexcept;
+    void clearDeviceInputMeters() noexcept;
     void srcStep(bool& playing) noexcept;
     void pushMonitor(const host::AudioBufferView& resampled) noexcept;
     host::AudioBufferView takeMonitorBlock() noexcept;

@@ -254,6 +254,7 @@ void GraphDriver::start(host::AudioDevice& device, const host::AudioDeviceConfig
         toneAdopted_.store(toneGeneration_, std::memory_order_release);
         toneOn_ = false;
         toneActive_.store(false, std::memory_order_release);
+        clearDeviceInputMeters();  // another device or input: nothing of the last one's levels
     }
     srcUnderruns_.store(0, std::memory_order_relaxed);
     srcMonitorUnderruns_.store(0, std::memory_order_relaxed);
@@ -1674,6 +1675,24 @@ bool GraphDriver::testToneSounding() const noexcept {
     // The adopted generation first: the audio thread sets toneActive_ before it.
     const std::uint64_t adopted = toneAdopted_.load(std::memory_order_acquire);
     return adopted != toneRequest_.load(std::memory_order_acquire) >> 8 || toneActive_.load(std::memory_order_acquire);
+}
+
+void GraphDriver::setDeviceInputMetering(bool on) noexcept {
+    if (on && !deviceMetering_.load(std::memory_order_acquire)) {
+        // Cleared before the audio thread is told to meter, so it only adds to silence.
+        clearDeviceInputMeters();
+    }
+    deviceMetering_.store(on, std::memory_order_release);
+}
+
+// Control side, while the audio thread does not meter (metering off, or no device
+// running): the last block's peak and RMS and the held peak of every channel.
+void GraphDriver::clearDeviceInputMeters() noexcept {
+    for (detail::DeviceMeterSlot& slot : deviceMeters_) {
+        slot.peak.store(0.0f, std::memory_order_relaxed);
+        slot.held.store(0.0f, std::memory_order_relaxed);
+        slot.rms.store(0.0f, std::memory_order_relaxed);
+    }
 }
 
 DeviceInputMeter GraphDriver::takeDeviceInputMeter(int channel) noexcept {
