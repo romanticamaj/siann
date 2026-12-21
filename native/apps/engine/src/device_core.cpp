@@ -16,6 +16,10 @@ std::unique_ptr<DeviceListWatch> watchHardwareDevices(std::function<void()>) {
     return nullptr;
 }
 
+bool hardwareControlPanels() {
+    return false;
+}
+
 std::shared_ptr<host::MidiDevices> hardwareMidiDevices() {
     return nullptr;
 }

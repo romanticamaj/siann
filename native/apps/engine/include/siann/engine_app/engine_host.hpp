@@ -27,8 +27,18 @@
 // transport, closes the running device and opens the one deviceFactory makes, on
 // this thread, as a reopen does: stopped at the playhead, counters from zero, and
 // on a failure retried under the backoff with its count from zero.
+//
+// selectDeviceWithConfig (Protocol v0 item 44) asks the device for its own rate and
+// buffer size, remembered with the selection across reopens, the backoff and rebind.
+// When it is refused the selection that ran before comes back, its device object
+// (kept closed meanwhile) opened again at once, or under the backoff when nothing ran
+// or it does not open. openControlPanel asks tick() to show the running device's
+// panel; a restart the panel asks for, or a device that restarts itself, reopens the
+// same selection at the driver's own size, which becomes the selected one, and
+// takeDevicesChanged() then reports a change.
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -93,6 +103,10 @@ struct EngineHostOptions {
     // notification that the device list changed (Protocol v0 item 39). Empty, or a
     // nullptr result: the list is not watched.
     std::function<std::unique_ptr<DeviceListWatch>(std::function<void()>)> watchDeviceList;
+    // Whether this build shows a driver's control panel (Protocol v0 item 44,
+    // features.deviceControlPanel): engine.open_control_panel without a running
+    // device is no_device here, not_supported elsewhere.
+    bool controlPanels = false;
     // The MIDI inputs a client can open (m6b-midi-input); nullptr: none. The host makes,
     // uses and destroys the devices on its own thread.
     std::shared_ptr<host::MidiDevices> midiDevices;
@@ -225,6 +239,11 @@ public:
     protocol::DeviceInfo selectDevice(const std::string& id) override;
     protocol::DeviceInfo selectDeviceWithInput(const std::string& id,
                                                const std::optional<std::string>& inputId) override;
+    // Protocol v0 item 44 (m5c-engine-device-config).
+    protocol::DeviceInfo selectDeviceWithConfig(const std::string& id, const std::optional<std::string>& inputId,
+                                                const protocol::DeviceConfigRequest& request) override;
+    void openControlPanel() override;
+    bool controlPanels() const override { return controlPanels_; }
     // Protocol v0 item 42 (m6b-midi-input): the open inputs outlive a device change and
     // rebind(). One that is lost leaves its port at once; the rest keep theirs.
     std::vector<protocol::MidiInputDescription> midiInputs() const override;
@@ -299,6 +318,14 @@ private:
     void makePublisher();
     std::chrono::steady_clock::time_point now() const;
     void startDevice();
+    // The selection's open with its own rate and size, restoring the earlier one on
+    // a refusal (selectDeviceWithConfig); without either, item 22's selection.
+    protocol::DeviceInfo select(const std::string& id, const std::optional<std::string>& inputId,
+                                const protocol::DeviceConfigRequest& request);
+    // The driver's panel asked for a restart, or the device restarted itself: the
+    // same selection again, at the driver's own size.
+    void restartDevice();
+    void showControlPanel();
     void scheduleReopen();
     void reopenDevice();
     void say(const std::string& line) const;
@@ -429,6 +456,18 @@ private:
     // ask it for.
     std::optional<std::string> inputId_;
     int inputRequest_ = 0;
+    // The device's own rate and buffer size a selection asked for (Protocol v0 item
+    // 44); empty: the session rate with the backend's fallback, the launch size. A
+    // size of 0 is the driver's own, replaced by what it opens at.
+    std::optional<std::int64_t> deviceRate_;
+    std::optional<int> deviceBuffer_;
+    bool controlPanels_ = false;
+    bool panelRequested_ = false;
+    // Set from any thread by a device that restarted itself; shared with the
+    // handler, which a device object kept closed may still hold.
+    std::shared_ptr<std::atomic<bool>> reconfigured_ = std::make_shared<std::atomic<bool>>(false);
+    // A restart changed what the device runs at: one engine.devices_changed.
+    bool devicesReconfigured_ = false;
     // The armed tracks and their capture bank slots.
     std::map<std::string, std::size_t> armed_;
     // The armed instrument tracks and their MIDI capture bank slots (m6b-midi-record).

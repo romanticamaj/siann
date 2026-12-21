@@ -14,7 +14,7 @@ namespace {
 std::vector<ListedDevice> listed(const std::vector<host::DeviceDescription>& devices) {
     std::vector<ListedDevice> out;
     for (const host::DeviceDescription& one : devices) {
-        out.push_back({one.type, one.name, one.isDefault});
+        out.push_back({one.type, one.name, one.isDefault, one.separateInputOutput});
     }
     return out;
 }
@@ -40,6 +40,14 @@ std::unique_ptr<DeviceListWatch> watchHardwareDevices(std::function<void()> onCh
         return nullptr;
     }
     return std::make_unique<HardwareWatch>(std::move(onChange));
+}
+
+bool hardwareControlPanels() {
+#if defined(_WIN32)
+    return true;  // ASIO drivers' panels; macOS opens Audio MIDI Setup instead (Protocol v0 item 44)
+#else
+    return false;
+#endif
 }
 
 std::shared_ptr<host::MidiDevices> hardwareMidiDevices() {

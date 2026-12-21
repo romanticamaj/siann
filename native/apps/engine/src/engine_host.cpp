@@ -218,6 +218,7 @@ EngineHost::EngineHost(session::Session& session, EngineHostOptions options)
     }
     // m6a-write-passes: a pass's revision carries the host's time, as a take's does.
     playbackOptions_.clock = [this] { return timestamp(); };
+    controlPanels_ = options.controlPanels;
     fillRegistry(options.pluginDirs);  // before the first load resolves through it
     bind(session);
     if (options.watchDeviceList) {
@@ -296,7 +297,9 @@ std::chrono::steady_clock::time_point EngineHost::now() const {
 void EngineHost::startDevice() {
     host::AudioDeviceConfig config;
     config.deviceId = deviceId_;
-    config.bufferFrames = bufferFrames_;
+    // Protocol v0 item 44: the device's own rate and size where a selection chose them.
+    config.bufferFrames = deviceBuffer_.value_or(bufferFrames_);
+    config.deviceSampleRate = deviceRate_.value_or(0);
     config.outputChannels = kOutputChannels;
     if (inputId_) {
         // The input selected with the device (m5b-engine-record): its own device
@@ -306,10 +309,17 @@ void EngineHost::startDevice() {
     }
     try {
         device_->close();                 // a no-op unless a run or a failed start left it open
+        reconfigured_->store(false, std::memory_order_relaxed);
         engine_->start(*device_, config);  // asks the device for the session rate
         running_ = true;
         startedAt_ = now();
         reopenAt_.reset();
+        if (deviceBuffer_ == 0) {
+            // The driver's own size (after its panel): the size selected from now on.
+            deviceBuffer_ = engine_->driver().deviceStatus().bufferFrames;
+        }
+        // A driver that restarts itself (ASIO's reset request): reopened from tick().
+        device_->setOnReconfigured([flag = reconfigured_] { flag->store(true, std::memory_order_release); });
     } catch (const host::DeviceError& error) {
         engine_->driver().stop();
         report({error.code(), error.what()});
@@ -419,6 +429,13 @@ void EngineHost::tick() {
     }
     commitFinished(false);
     followHead();
+    if (panelRequested_) {
+        showControlPanel();
+    }
+    if (reconfigured_->exchange(false, std::memory_order_acq_rel) && running_) {
+        say("the audio device restarted itself; reopening it");
+        restartDevice();
+    }
     if (reopenAt_ && now() >= *reopenAt_) {
         reopenDevice();
     }
@@ -942,6 +959,12 @@ void EngineHost::deviceListChanged() {
 }
 
 bool EngineHost::takeDevicesChanged() {
+    if (devicesReconfigured_) {
+        // Protocol v0 item 44: what the running device opened with changed.
+        devicesReconfigured_ = false;
+        listChangedFirst_.reset();
+        return true;
+    }
     if (!listChangedFirst_) {
         return false;
     }
@@ -1092,6 +1115,79 @@ protocol::DeviceInfo EngineHost::selectDevice(const std::string& id) {
     return selectDeviceWithInput(id, std::nullopt);
 }
 
+protocol::DeviceInfo EngineHost::selectDeviceWithInput(const std::string& id,
+                                                       const std::optional<std::string>& inputId) {
+    return select(id, inputId, protocol::DeviceConfigRequest{});
+}
+
+protocol::DeviceInfo EngineHost::selectDeviceWithConfig(const std::string& id, const std::optional<std::string>& inputId,
+                                                        const protocol::DeviceConfigRequest& request) {
+    return select(id, inputId, request);
+}
+
+// ---- the driver's control panel (Protocol v0 item 44) ------------------------------
+
+void EngineHost::openControlPanel() {
+    if (!running_ || !device_) {
+        if (controlPanels_) {
+            throw protocol::TransportPortError(problem_ ? problem_->code : std::string("no_device"),
+                                               "no audio device is running");
+        }
+        throw protocol::TransportPortError("not_supported", "this engine shows no driver control panel");
+    }
+    const std::optional<host::AudioDeviceDetails> details = device_->details();
+    if (!details || !details->hasControlPanel) {
+        throw protocol::TransportPortError("not_supported", "the running audio device has no control panel");
+    }
+    panelRequested_ = true;  // shown from the next tick, so the request is answered first
+}
+
+void EngineHost::showControlPanel() {
+    panelRequested_ = false;
+    if (!running_ || !device_) {
+        return;  // the device went away meanwhile
+    }
+    bool restart = false;
+    try {
+        restart = device_->showControlPanel();  // modal: the audio callback runs on
+    } catch (const host::DeviceError& error) {
+        say("the control panel did not open (" + error.code() + "): " + error.what());
+        return;
+    }
+    if (restart || reconfigured_->exchange(false, std::memory_order_acq_rel)) {
+        restartDevice();
+    }
+}
+
+void EngineHost::restartDevice() {
+    // As a selection of the same device: a recording ends on the settings it was
+    // made with, and the transport stops at the playhead.
+    if (recording_) {
+        finishRecording(realtime::EndedBy::stop);
+    }
+    if (loaded_) {
+        engine_->driver().stop();
+        engine_->plugins().setBlocksComing(false);
+        engine_->transport().stop();
+    }
+    running_ = false;
+    reopenAt_.reset();
+    startedAt_.reset();
+    device_->close();
+    deviceBuffer_ = 0;  // what the driver now runs at
+    reopenFailures_ = 0;
+    devicesReconfigured_ = true;
+    if (!loaded_) {
+        return;
+    }
+    startDevice();
+    if (running_ && problem_) {
+        problem_.reset();
+        say("audio device " + deviceId_ + " running");
+    }
+    pruneArms();
+}
+
 namespace {
 
 // At most this many input channels are asked of a device that does not say how
@@ -1100,8 +1196,8 @@ constexpr int kMaxInputChannels = 32;
 
 }  // namespace
 
-protocol::DeviceInfo EngineHost::selectDeviceWithInput(const std::string& id,
-                                                       const std::optional<std::string>& inputId) {
+protocol::DeviceInfo EngineHost::select(const std::string& id, const std::optional<std::string>& inputId,
+                                        const protocol::DeviceConfigRequest& request) {
     const std::vector<protocol::DeviceDescription> listed = devices();
     const auto entry = [&listed](const std::string& wanted) {
         const auto found = std::find_if(listed.begin(), listed.end(),
@@ -1112,7 +1208,7 @@ protocol::DeviceInfo EngineHost::selectDeviceWithInput(const std::string& id,
     if (output == nullptr || output->outputChannels == 0) {
         throw protocol::TransportPortError("not_found", "no audio output device " + id + "; engine.devices lists them");
     }
-    int request = 0;
+    int channels = 0;
     if (inputId) {
         const protocol::DeviceDescription* input = entry(*inputId);
         if (input == nullptr || input->inputChannels == 0) {
@@ -1123,7 +1219,7 @@ protocol::DeviceInfo EngineHost::selectDeviceWithInput(const std::string& id,
             throw protocol::TransportPortError("invalid_params", "the input " + *inputId + " cannot open with " + id +
                                                                      ": a backend pairs devices of its own type");
         }
-        request = input->inputChannels.value_or(kMaxInputChannels);
+        channels = input->inputChannels.value_or(kMaxInputChannels);
     }
     if (!deviceFactory_) {
         throw protocol::TransportPortError("not_supported", "this engine host cannot select a device");
@@ -1144,16 +1240,31 @@ protocol::DeviceInfo EngineHost::selectDeviceWithInput(const std::string& id,
         engine_->plugins().setBlocksComing(false);
         engine_->transport().stop();
     }
+    const bool ranBefore = running_;
     running_ = false;
     reopenAt_.reset();
     startedAt_.reset();
     if (device_) {
         device_->close();
     }
+    // Protocol v0 item 44: the selection that ran before, its device object kept
+    // closed, comes back when the device refuses the rate or size asked of it.
+    const bool configured = request.sampleRate.has_value() || request.bufferFrames.has_value();
+    struct Earlier {
+        std::unique_ptr<host::AudioDevice> device;
+        std::string id;
+        std::optional<std::string> inputId;
+        int inputRequest = 0;
+        std::optional<std::int64_t> rate;
+        std::optional<int> buffer;
+    };
+    Earlier earlier{std::move(device_), deviceId_, inputId_, inputRequest_, deviceRate_, deviceBuffer_};
     device_ = std::move(chosen);
     deviceId_ = id;
     inputId_ = inputId;
-    inputRequest_ = request;
+    inputRequest_ = channels;
+    deviceRate_ = request.sampleRate;
+    deviceBuffer_ = request.bufferFrames;
     reopenFailures_ = 0;
     if (!loaded_) {
         // Opened once the session's graph can be built.
@@ -1161,6 +1272,33 @@ protocol::DeviceInfo EngineHost::selectDeviceWithInput(const std::string& id,
                                            problem_ ? problem_->message : std::string("the session did not load"));
     }
     startDevice();
+    if (!running_ && configured && earlier.device) {
+        // Refused: answered with its code, and the earlier selection back.
+        const protocol::DeviceProblem refusal =
+            problem_.value_or(protocol::DeviceProblem{"device_open_failed", "the device did not open"});
+        device_->close();
+        device_ = std::move(earlier.device);
+        deviceId_ = std::move(earlier.id);
+        inputId_ = std::move(earlier.inputId);
+        inputRequest_ = earlier.inputRequest;
+        deviceRate_ = earlier.rate;
+        deviceBuffer_ = earlier.buffer;
+        reopenAt_.reset();
+        startedAt_.reset();
+        reopenFailures_ = 0;
+        if (ranBefore) {
+            startDevice();  // at once; under the backoff from zero if it no longer opens
+        } else {
+            report(refusal);
+            scheduleReopen();
+        }
+        if (running_) {
+            problem_.reset();
+            say("audio device " + deviceId_ + " running again");
+        }
+        pruneArms();
+        throw protocol::TransportPortError(refusal.code, refusal.message);
+    }
     pruneArms();  // kept where the new input still covers the channels
     if (!running_) {
         throw protocol::TransportPortError(problem_ ? problem_->code : std::string("device_open_failed"),
