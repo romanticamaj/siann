@@ -1165,3 +1165,82 @@ TEST_CASE("the device inputs are metered without arming while metering is on", "
     CHECK(rt::allocationViolations() == before);
     driver.stop();
 }
+
+// The security review's bound: a first channel past the driver's limit (255, what a
+// test tone request can carry) is never stored, so nothing downstream sees it.
+TEST_CASE("a main output first outside 0 to 255 is stored as the first two", "[driver][io]") {
+    GraphDriver driver({});
+    driver.setMainOutput(255);
+    CHECK(driver.mainOutput() == 255);  // the last first channel the driver takes
+    for (const int first : {256, 1 << 20, std::numeric_limits<int>::max() - 1, std::numeric_limits<int>::max(), -1,
+                            std::numeric_limits<int>::min()}) {
+        CAPTURE(first);
+        driver.setMainOutput(2);
+        driver.setMainOutput(first);
+        CHECK(driver.mainOutput() == 0);
+    }
+}
+
+TEST_CASE("device input meters start from silence when metering is switched on again", "[driver][io][alloc]") {
+    GraphDriver driver({});
+    driver.publish(constantGraph(0.0f));
+    host::ManualAudioDevice device(outputsOf(2));
+    float level = 0.8f;
+    device.setInputGenerator([&level](int, std::int64_t frame) { return frame % 2 == 0 ? level : -level; });
+    driver.start(device, ioConfig(2, 2));
+    std::vector<std::vector<float>> out;
+    const auto before = rt::allocationViolations();
+    driver.setDeviceInputMetering(true);
+    device.pumpAll(3, out);  // loud and never taken: the held peak stays
+    CHECK(driver.takeDeviceInputMeter(0).peak > 0.7f);
+    device.pumpAll(1, out);
+    driver.setDeviceInputMetering(false);
+    device.pumpAll(3, out);  // loud while off
+    level = 0.0f;
+    driver.setDeviceInputMetering(true);
+    // Before the first block of this run, and after it: nothing of the earlier one.
+    const realtime::DeviceInputMeter early = driver.takeDeviceInputMeter(0);
+    CHECK(early.peak == 0.0f);
+    CHECK(early.rms == 0.0f);
+    device.pumpAll(1, out);
+    for (const int channel : {0, 1}) {  // channel 1 was never taken
+        CAPTURE(channel);
+        const realtime::DeviceInputMeter reading = driver.takeDeviceInputMeter(channel);
+        CHECK(reading.peak == 0.0f);
+        CHECK(reading.rms == 0.0f);
+    }
+    // Switched on while on: the held peak is kept.
+    level = 0.5f;
+    device.pumpAll(1, out);
+    level = 0.0f;
+    device.pumpAll(1, out);
+    driver.setDeviceInputMetering(true);
+    CHECK(std::abs(driver.takeDeviceInputMeter(0).peak - 0.5f) < 1e-6f);
+    CHECK(rt::allocationViolations() == before);
+    driver.stop();
+}
+
+TEST_CASE("device input meters start from silence on a newly started device", "[driver][io]") {
+    GraphDriver driver({});
+    driver.publish(constantGraph(0.0f));
+    driver.setDeviceInputMetering(true);
+    std::vector<std::vector<float>> out;
+    {
+        host::ManualAudioDevice loud(outputsOf(2));
+        loud.setInputGenerator([](int, std::int64_t frame) { return frame % 2 == 0 ? 0.8f : -0.8f; });
+        driver.start(loud, ioConfig(2, 2));
+        loud.pumpAll(3, out);
+        driver.stop();
+    }
+    host::ManualAudioDevice quiet(outputsOf(2));
+    driver.start(quiet, ioConfig(2, 2));
+    CHECK(driver.deviceInputMetering());  // kept across the start
+    const realtime::DeviceInputMeter early = driver.takeDeviceInputMeter(0);
+    CHECK(early.peak == 0.0f);
+    CHECK(early.rms == 0.0f);
+    quiet.pumpAll(1, out);
+    const realtime::DeviceInputMeter reading = driver.takeDeviceInputMeter(1);
+    CHECK(reading.peak == 0.0f);
+    CHECK(reading.rms == 0.0f);
+    driver.stop();
+}

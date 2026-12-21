@@ -2783,22 +2783,32 @@ TEST_CASE("setMainOutput needs a device and a pair at or above 0", "[engine][hos
     CHECK(codeOf([&] { rig.host->setMainOutput(2); }) == "no_device");
 }
 
-TEST_CASE("a main output pair near the top of int falls back to the first two and is reported",
+TEST_CASE("a main output pair above channel 255, up to the top of int, is refused and changes nothing",
           "[engine][host][io]") {
-    for (const int first : {std::numeric_limits<int>::max() - 1, std::numeric_limits<int>::max()}) {
+    for (const int first : {256, 1 << 20, std::numeric_limits<int>::max() - 1, std::numeric_limits<int>::max()}) {
         CAPTURE(first);
         Rig rig;
         onFourOutputs(rig);
-        CHECK(rig.host->setMainOutput(first) == protocol::MainOutput{0, first});
-        CHECK(mainOutputOf(rig) == protocol::MainOutput{0, first});
+        rig.host->setMainOutput(2);
+        CHECK(codeOf([&] { rig.host->setMainOutput(first); }) == "invalid_params");
+        CHECK(mainOutputOf(rig) == protocol::MainOutput{2, 2});  // the wanted pair is the one before
+        CHECK(rig.engine().driver().mainOutput() == 2);
         const auto out = playAll(rig);
         REQUIRE(out.size() == 4);
-        CHECK(sounds(out[0]));
-        CHECK(sounds(out[1]));
-        CHECK_FALSE(sounds(out[2]));
-        CHECK_FALSE(sounds(out[3]));
+        CHECK_FALSE(sounds(out[0]));
+        CHECK_FALSE(sounds(out[1]));
+        CHECK(sounds(out[2]));
+        CHECK(sounds(out[3]));
         CHECK(codeOf([&] { rig.host->testTone(first); }) == "invalid_params");  // not no_device: the device runs
     }
+    // The last first channel taken: wanted, and a fallback on four outputs.
+    Rig rig;
+    onFourOutputs(rig);
+    CHECK(rig.host->setMainOutput(255) == protocol::MainOutput{0, 255});
+    CHECK(mainOutputOf(rig) == protocol::MainOutput{0, 255});
+    const auto out = playAll(rig);
+    CHECK(sounds(out[0]));
+    CHECK_FALSE(sounds(out[2]));
 }
 
 TEST_CASE("the test tone plays on a pair the device has and is refused otherwise", "[engine][host][io]") {

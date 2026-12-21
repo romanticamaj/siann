@@ -1418,23 +1418,27 @@ TEST_CASE("engine.set_main_output answers the effective and the wanted pair", "[
     CHECK(errorCode(f.call(c, "engine.set_main_output", firstOf(Value(0)))) == "no_device");
 }
 
-TEST_CASE("engine.set_main_output and engine.test_tone pass a first up to the top of int to the port",
+TEST_CASE("engine.set_main_output and engine.test_tone refuse a first above 255, up to the top of int, before the port",
           "[protocol][transport][io]") {
     FakePort port;
     Fixture f(withPort(port));
     const ConnectionId c = f.authed();
     constexpr int top = std::numeric_limits<std::int32_t>::max();
-    CHECK(canonical(f.ok(c, "engine.set_main_output", firstOf(Value(top - 1)))) ==
-          R"({"mainOutput":{"first":0,"wanted":2147483646}})");
-    CHECK(canonical(f.ok(c, "engine.set_main_output", firstOf(Value(top)))) ==
-          R"({"mainOutput":{"first":0,"wanted":2147483647}})");
-    CHECK(f.ok(c, "engine.test_tone", firstOf(Value(top))).kind() == Value::Kind::object);
-    CHECK(port.mainCalls == std::vector<int>{top - 1, top});
-    CHECK(port.toneCalls == std::vector<int>{top});
     for (const std::string method : {"engine.set_main_output", "engine.test_tone"}) {
         INFO(method);
-        CHECK(errorCode(f.call(c, method, firstOf(Value(2147483648.0)))) == "invalid_params");  // above int32
+        for (const double first : {256.0, 65'536.0, static_cast<double>(top - 1), static_cast<double>(top),
+                                   2147483648.0, 4294967296.0, 1e300}) {
+            CAPTURE(first);
+            CHECK(errorCode(f.call(c, method, firstOf(Value(first)))) == "invalid_params");
+        }
     }
+    CHECK(port.calls == 0);
+    // 255 is the last first channel the port is asked about.
+    CHECK(canonical(f.ok(c, "engine.set_main_output", firstOf(Value(255)))) ==
+          R"({"mainOutput":{"first":0,"wanted":255}})");
+    CHECK(f.ok(c, "engine.test_tone", firstOf(Value(255))).kind() == Value::Kind::object);
+    CHECK(port.mainCalls == std::vector<int>{255});
+    CHECK(port.toneCalls == std::vector<int>{255});
 }
 
 TEST_CASE("engine.test_tone answers its pair and its length, or the port's refusal", "[protocol][transport][io]") {

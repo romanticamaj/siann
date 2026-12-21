@@ -3694,3 +3694,39 @@ TEST_CASE("input meters stay on across a device selection and rebind, and none w
     CHECK(rig.host->setInputMeters(false) == 0);
     CHECK_FALSE(rig.engine().driver().deviceInputMetering());
 }
+
+TEST_CASE("the host's input meters start from silence when switched on again and on a newly selected input",
+          "[engine][record][io][meters]") {
+    float level = 0.7f;
+    RecordRig rig;
+    rig.openInput();
+    rig.device->setInputGenerator([&level](int, std::int64_t) { return level; });
+    CHECK(rig.host->setInputMeters(true) == 2);
+    rig.pump(3);
+    CHECK(rig.host->setInputMeters(false) == 0);
+    rig.pump(2);
+    level = 0.0f;
+    CHECK(rig.host->setInputMeters(true) == 2);
+    const auto silentOf = [&](int channel) {
+        CAPTURE(channel);
+        const auto reading = rig.host->deviceInputMeter(channel);
+        REQUIRE(reading.has_value());
+        CHECK(reading->peak[0] == 0.0f);
+        CHECK(reading->rms[0] == 0.0f);
+    };
+    silentOf(0);  // before the first block of this run
+    rig.pump(1);
+    silentOf(0);
+    silentOf(1);  // never taken before: no held peak of the earlier run
+
+    // A new input: the loud one's last block and held peak are gone.
+    level = 0.7f;
+    rig.pump(2);
+    rig.host->selectDeviceWithInput("manual", std::string("manual"));
+    rig.device = rig.made.back();  // no generator: silence
+    REQUIRE(rig.engine().driver().deviceInputMetering());
+    silentOf(0);
+    rig.pump(1);
+    silentOf(0);
+    silentOf(1);
+}

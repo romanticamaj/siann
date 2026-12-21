@@ -716,6 +716,14 @@ TEST_CASE("a fake callback time needs the fake device and sane bounds", "[engine
         {"--session", utf8(bundle), "--device", "fake", "--fake-open-failures", "-1"},
         {"--session", utf8(bundle), "--device", "fake", "--fake-open-failures", "many"},
         {"--session", utf8(bundle), "--device", "fake", "--fake-open-failures"},
+        {"--session", utf8(bundle), "--fake-outputs", "4"},  // m5c-engine-io
+        {"--session", utf8(bundle), "--device", "ASIO/Any", "--fake-outputs", "4"},
+        {"--session", utf8(bundle), "--device", "fake", "--fake-outputs", "0"},
+        {"--session", utf8(bundle), "--device", "fake", "--fake-outputs", "-2"},
+        {"--session", utf8(bundle), "--device", "fake", "--fake-outputs", "33"},
+        {"--session", utf8(bundle), "--device", "fake", "--fake-outputs", "2147483648"},
+        {"--session", utf8(bundle), "--device", "fake", "--fake-outputs", "four"},
+        {"--session", utf8(bundle), "--device", "fake", "--fake-outputs"},
         {"--session", utf8(bundle), "--device-backoff", "250:10000"},
         {"--session", utf8(bundle), "--device-backoff", "250:10000:30000:1"},
         {"--session", utf8(bundle), "--device-backoff", "soon:10000:30000"},
@@ -3362,15 +3370,16 @@ TEST_CASE("the engine serves the main output pair, the test tone and the input m
         CHECK(jcs::canonicalize(at(set, "mainOutput")) == R"({"first":0,"wanted":2})");
         CHECK(jcs::canonicalize(at(at(client.ok("engine.status"), "device"), "mainOutput")) == R"({"first":0,"wanted":2})");
 
-        // A pair near the top of int: the same fallback, and the engine keeps running.
-        for (const double first : {2147483646.0, 2147483647.0}) {
-            const Value top = client.ok("engine.set_main_output", Value(Object{{"first", Value(first)}}));
-            CHECK(at(at(top, "mainOutput"), "first").asNumber() == 0);
-            CHECK(at(at(top, "mainOutput"), "wanted").asNumber() == first);
-            CHECK(at(at(client.ok("engine.status"), "device"), "outputChannels").asNumber() == 2);
+        // A pair above channel 255, up to the top of int: refused, the wanted pair
+        // stays and the engine keeps running.
+        for (const double first : {256.0, 2147483646.0, 2147483647.0, 4294967296.0}) {
+            CAPTURE(first);
+            CHECK(client.errorOf("engine.set_main_output", Value(Object{{"first", Value(first)}})) == "invalid_params");
             CHECK(client.errorOf("engine.test_tone", Value(Object{{"first", Value(first)}})) == "invalid_params");
+            const Value device = at(client.ok("engine.status"), "device");
+            CHECK(at(device, "outputChannels").asNumber() == 2);
+            CHECK(jcs::canonicalize(at(device, "mainOutput")) == R"({"first":0,"wanted":2})");
         }
-        client.ok("engine.set_main_output", Value(Object{{"first", Value(2)}}));
 
         CHECK(client.errorOf("engine.test_tone", Value(Object{{"first", Value(2)}})) == "invalid_params");
         const Value tone = client.ok("engine.test_tone", Value(Object{{"first", Value(0)}}));
@@ -3378,6 +3387,59 @@ TEST_CASE("the engine serves the main output pair, the test tone and the input m
         const Value meters = client.ok("engine.input_meters", Value(Object{{"enabled", Value(true)}}));
         CHECK(at(meters, "enabled").asBool());
         CHECK(at(meters, "channels").asNumber() == 0);  // no input is open
+    }
+    CHECK(stopEngine(child) == 0);
+}
+
+// m5c-engine-io: `--fake-outputs N` gives the fake device N outputs, so a main pair
+// other than the first two, and a tone on one channel of an odd count, run against
+// the shipped engine.
+TEST_CASE("a fake device with more outputs plays the master on a pair other than the first two",
+          "[engine][launch][io]") {
+    ix::initNetSystem();
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    writeBundle(bundle, dir.path());
+    PipedProcess child(SIANN_ENGINE_EXE, withArgs(launchArgs(bundle), {"--fake-outputs", "5"}));
+    const Value ready = readyLine(child);
+    {
+        EngineClient client(ready);
+        const Value status = client.ok("engine.status");
+        CHECK(at(at(status, "device"), "outputChannels").asNumber() == 5);
+        CHECK(jcs::canonicalize(at(at(status, "device"), "mainOutput")) == R"({"first":0,"wanted":0})");
+        const Value listing = client.ok("engine.devices");
+        const Value& entry = at(listing, "devices").asArray()[0];
+        REQUIRE(at(entry, "id").asString() == "fake");
+        CHECK(at(entry, "outputChannels").asNumber() == 5);
+        CHECK(jcs::canonicalize(at(entry, "outputChannelNames")) ==
+              R"(["Fake Out 1","Fake Out 2","Fake Out 3","Fake Out 4","Fake Out 5"])");
+
+        const Value set = client.ok("engine.set_main_output", Value(Object{{"first", Value(2)}}));
+        CHECK(jcs::canonicalize(at(set, "mainOutput")) == R"({"first":2,"wanted":2})");
+        CHECK(jcs::canonicalize(at(at(client.ok("engine.status"), "device"), "mainOutput")) == R"({"first":2,"wanted":2})");
+        const Value last = client.ok("engine.set_main_output", Value(Object{{"first", Value(3)}}));
+        CHECK(jcs::canonicalize(at(last, "mainOutput")) == R"({"first":3,"wanted":3})");
+        const Value lacking = client.ok("engine.set_main_output", Value(Object{{"first", Value(4)}}));  // 4, 5 of five
+        CHECK(jcs::canonicalize(at(lacking, "mainOutput")) == R"({"first":0,"wanted":4})");
+
+        // The tone: a pair the device has, and the odd last channel alone.
+        CHECK(jcs::canonicalize(client.ok("engine.test_tone", Value(Object{{"first", Value(3)}}))) ==
+              R"({"channels":2,"durationMs":1000,"first":3})");
+        CHECK(client.errorOf("engine.test_tone", Value(Object{{"first", Value(4)}})) == "invalid_params");
+        CHECK(jcs::canonicalize(client.ok("engine.test_tone", Value(Object{{"first", Value(4)}, {"channels", Value(1)}}))) ==
+              R"({"channels":1,"durationMs":1000,"first":4})");
+        CHECK(client.errorOf("engine.test_tone", Value(Object{{"first", Value(5)}, {"channels", Value(1)}})) ==
+              "invalid_params");
+        for (const Value& bad : {Value(0), Value(3), Value(1.5), Value("1"), Value(nullptr)}) {
+            CHECK(client.errorOf("engine.test_tone", Value(Object{{"first", Value(0)}, {"channels", bad}})) ==
+                  "invalid_params");
+        }
+
+        // A selection makes a new fake device with the same outputs; the pair is kept.
+        client.ok("engine.set_main_output", Value(Object{{"first", Value(2)}}));
+        const Value selected = client.ok("engine.select_device", Value(Object{{"id", Value("fake")}}));
+        CHECK(at(selected, "outputChannels").asNumber() == 5);
+        CHECK(jcs::canonicalize(at(selected, "mainOutput")) == R"({"first":2,"wanted":2})");
     }
     CHECK(stopEngine(child) == 0);
 }
