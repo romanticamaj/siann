@@ -1580,10 +1580,20 @@ test('Loop recording tour (m6b-ui-loop-record)', async () => {
     await resize(WIDE);
     await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
     engine = await engineClient(page, { events: true });
-    await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
+    // The app opens its kept device at the start (m5c-ui-device-choice), which can
+    // land after this selection and close the input: select again until the app
+    // shows an input open.
+    const recordEnable = page.getByTestId('track-record-trk_take');
+    await expect
+      .poll(async () => {
+        if ((await recordEnable.getAttribute('aria-disabled')) !== 'true') return true;
+        await engine!.call('engine.select_device', { id: 'fake', inputId: 'fake' });
+        return false;
+      }, { timeout: 30_000, intervals: [500, 1000, 2000] })
+      .toBe(true);
     await expect.poll(async () => ((await engine!.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
     await page.getByTestId('track-header-trk_take').locator('.name').click();
-    await page.getByTestId('track-record-trk_take').click();
+    await recordEnable.click();
     await expect(page.getByTestId('track-record-trk_take')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId('transport-record')).not.toHaveAttribute('aria-disabled', 'true');
     await zoomFull();
