@@ -1339,6 +1339,8 @@ onto session.create, media.import, plans, session.save and render.start.
 
 ## 3. Platforms and what never runs
 
+"The three OSes" in `ci.yml` rows: Windows and Linux on a pull request or push, macOS too in the nightly and manual runs (since 2026-12-21; runbook, "CI").
+
 ### 3.1 Platform-gated tests
 
 - **Windows only**: editor ownership through `GWLP_HWNDPARENT` (JUCE and CLAP:
