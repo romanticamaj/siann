@@ -814,6 +814,52 @@ counts, null where unknown" (an older client ignores the new fields). That nothi
 is added to the audio thread is a property of the diff (`audioDeviceIOCallbackWithContext`
 and the realtime libraries are unchanged); the allocation-guard tests stay green.
 
+| Feature | N | D | U | E | F | M (tour) | Platforms | Gaps |
+|---|---|---|---|---|---|---|---|---|
+| m5c-ui-device-choice | | | Y (`device-groups`, `device-choice`, `studio-setup`, `audio-choice`, `record-store`, `engine-status`, `toasts`, `i18n-catalogs`) | Y (`studio-setup`, `i18n-fit`, `shell`: the preload surface) | - (the accepted mockup is the UX review's, not the fidelity gate's) | Y (30 retaken, 65 to 71 appended in a full run) | 3 | a real device is never opened: a Windows computer's list is answered by `support/device-route.ts`; the macOS microphone prompt is the gate `macos-microphone` |
+| m5c-ui-add-track (UI redesign 11.1, 5A) | | | Y (`ui-tokens`: the two new tokens and the shared rules; app unit `add-track-commands`: the first free input, the inputs of several tracks and their hint, one command list at the right index, the default and the numbered names, buses, the remembered choice, the duplicate; `track-menu`: the items, their keys and what is absent; `add-track-panel`, `track-menu-port`: the mockup's markup; `track-list-port`: the mono or stereo label; `layout`: the stored choice; `key-audit`, `key-preset`: F2 and Alt+F2; `i18n-catalogs`) | Y (`add-track.spec`, `arrange.spec`, `audition.spec`, `cubase-walkthrough.spec`, `i18n-fit.spec`) | - (the accepted mockup is the UX review's; a report against the old one) | Y (the panel, several stereo tracks, the menu and the header labels, appended) | 3 | move, colour: no engine command |
+| m5c-ui-export (Export Audio Mixdown, Rename Project, Show in File Manager) | | | Y (`export-model`: the name rule, the proposed and the next free name, the two ranges, `render.start`'s params; `export-job`: the job polled on an injected scheduler, its states, a failure and a refusal, no command sent; `export-dialog` and `rename-dialog`: the markup against the accepted mockup's, and the keys, an input method's composition among them; `export-shell`: the shell's path from a name; `app-menu`, `key-preset`, `project-controller`, `edit-guard`, `i18n-catalogs`); Node `spec-docs`: the specs' sections once each, the name rule, the preload bridge in the architecture spec, the dialog rules in UI redesign 11.2 | Y (`export.spec`, real engine, with a composition in the rename field; `i18n-fit`) | report | Y (`ux-tour`: the export dialog, a refused name, an existing file, done, rename) | 3 OS | A render reports no progress and cannot be cancelled (UI redesign 11.1); the native menu is not in a screenshot |
+
+Per acceptance item (`m5c-ui-device-choice`): 1 `device-groups` (the Windows,
+ASIO, macOS and fake lists), `studio-setup` "the classes are setupHTML()'s, in
+its order, and the parts without an engine feature are not there", "no text of
+the dialog is a device id", "the footer holds figures and Done, and no control
+of the second phase", e2e `studio-setup`; 2 `studio-setup` "a choice is one
+engine.select_device; it opens, then runs, and is kept", "a refusal goes back to
+the device that ran, names both, keeps nothing, and Retry asks again", "choosing
+while recording asks first: cancel sends nothing, confirm sends the one
+request", e2e `studio-setup` (a refusing fake device, a recording, and a routed
+Windows list for the return); 3 `audio-choice`, `device-choice` "a kept output
+that is missing: the default under the first start's rule, a notice with its
+name, the kept choice untouched", e2e `studio-setup` (a restart, a missing
+device, no device id in the project's files); 4 `device-choice` "the first start
+on Windows and Linux opens an input of the default output's kind, once, and
+keeps nothing", "macOS: nothing is sent at the first start; the input opens
+once, when it is asked for", "a refused input leaves the output running: one
+more selection without it, and it is said", `record-store` "a deferred input:
+the first record enable opens it, then arms; a second click while it opens sends
+nothing"; 5 `i18n-catalogs` "Studio Setup has its strings in the three catalogs,
+in the mockup's words", e2e `i18n-fit`, `ui-tokens`, the tour's states 65 to 71 (a full run).
+Every other spec on the fake device starts with a kept `fake` without an input
+(`support/launch.ts`), so a first start's input changes none of them; one that
+needs the input from the start keeps it (`FAKE_INPUT`).
+
+Per acceptance item (`m5c-ui-add-track`): 1 `add-track-commands`, `add-track-panel`,
+`layout`, e2e `add-track.spec` (T and Enter twice, Escape); 2 `add-track-commands`,
+e2e `add-track.spec` (three stereo tracks, one revision, one undo); 3 `track-menu`,
+`track-menu-port`, e2e `add-track.spec` (mouse, keyboard, reduced capabilities);
+4 `i18n-catalogs`, `ui-tokens`, e2e `i18n-fit.spec` (the panel and the menu), `ux-tour.spec`.
+
+Per acceptance item (`m5c-ui-export`): 1 `export-model`, `export-job`,
+`export-dialog`, e2e `export.spec` (the WAV's frames for both ranges, the
+file shown); 2 `export-model`, `export-dialog`, `export-shell`, e2e
+`export.spec` (an existing file, a refused name, a missing media file, the
+revision and the document hash unchanged); 3 `app-menu`, `key-preset`,
+`rename-dialog`, e2e `export.spec` (rename and undo, the project shown) and
+`project.spec` (the menus per locale); 4 `i18n-catalogs`, `ui-tokens`,
+`mockup-fidelity`, e2e `i18n-fit`, `ux-tour`, and the side-by-side
+screenshots by eye.
+
 ### M6a Automation (landed features)
 
 | Feature | N | R | D | B | Platforms | Gaps |
@@ -1280,54 +1326,6 @@ interrupted ..."; `engine_launch_test` "a MIDI take a kill interrupted is recove
 ..." and the `--test-midi-script` usage errors. 7 `record_methods_test` `[midi]`,
 `mcp_adapter_test`, `protocol-parity` "MIDI recording is documented and in the
 fixtures", app unit `capabilities`.
-
-### M5c Interface redesign (landed features)
-
-| Feature | N | D | U | E | F | M (tour) | Platforms | Gaps |
-|---|---|---|---|---|---|---|---|---|
-| m5c-ui-device-choice | | | Y (`device-groups`, `device-choice`, `studio-setup`, `audio-choice`, `record-store`, `engine-status`, `toasts`, `i18n-catalogs`) | Y (`studio-setup`, `i18n-fit`, `shell`: the preload surface) | - (the accepted mockup is the UX review's, not the fidelity gate's) | Y (30 retaken, 61 to 67 appended in a full run) | 3 | a real device is never opened: a Windows computer's list is answered by `support/device-route.ts`; the macOS microphone prompt is the gate `macos-microphone` |
-| m5c-ui-add-track (UI redesign 11.1, 5A) | | | Y (`ui-tokens`: the two new tokens and the shared rules; app unit `add-track-commands`: the first free input, the inputs of several tracks and their hint, one command list at the right index, the default and the numbered names, buses, the remembered choice, the duplicate; `track-menu`: the items, their keys and what is absent; `add-track-panel`, `track-menu-port`: the mockup's markup; `track-list-port`: the mono or stereo label; `layout`: the stored choice; `key-audit`, `key-preset`: F2 and Alt+F2; `i18n-catalogs`) | Y (`add-track.spec`, `arrange.spec`, `audition.spec`, `cubase-walkthrough.spec`, `i18n-fit.spec`) | - (the accepted mockup is the UX review's; a report against the old one) | Y (the panel, several stereo tracks, the menu and the header labels, appended) | 3 | move, colour: no engine command |
-| m5c-ui-export (Export Audio Mixdown, Rename Project, Show in File Manager) | | | Y (`export-model`: the name rule, the proposed and the next free name, the two ranges, `render.start`'s params; `export-job`: the job polled on an injected scheduler, its states, a failure and a refusal, no command sent; `export-dialog` and `rename-dialog`: the markup against the accepted mockup's, and the keys, an input method's composition among them; `export-shell`: the shell's path from a name; `app-menu`, `key-preset`, `project-controller`, `edit-guard`, `i18n-catalogs`); Node `spec-docs`: the specs' sections once each, the name rule, the preload bridge in the architecture spec, the dialog rules in UI redesign 11.2 | Y (`export.spec`, real engine, with a composition in the rename field; `i18n-fit`) | report | Y (`ux-tour`: the export dialog, a refused name, an existing file, done, rename) | 3 OS | A render reports no progress and cannot be cancelled (UI redesign 11.1); the native menu is not in a screenshot |
-
-Per acceptance item (`m5c-ui-device-choice`): 1 `device-groups` (the Windows,
-ASIO, macOS and fake lists), `studio-setup` "the classes are setupHTML()'s, in
-its order, and the parts without an engine feature are not there", "no text of
-the dialog is a device id", "the footer holds figures and Done, and no control
-of the second phase", e2e `studio-setup`; 2 `studio-setup` "a choice is one
-engine.select_device; it opens, then runs, and is kept", "a refusal goes back to
-the device that ran, names both, keeps nothing, and Retry asks again", "choosing
-while recording asks first: cancel sends nothing, confirm sends the one
-request", e2e `studio-setup` (a refusing fake device, a recording, and a routed
-Windows list for the return); 3 `audio-choice`, `device-choice` "a kept output
-that is missing: the default under the first start's rule, a notice with its
-name, the kept choice untouched", e2e `studio-setup` (a restart, a missing
-device, no device id in the project's files); 4 `device-choice` "the first start
-on Windows and Linux opens an input of the default output's kind, once, and
-keeps nothing", "macOS: nothing is sent at the first start; the input opens
-once, when it is asked for", "a refused input leaves the output running: one
-more selection without it, and it is said", `record-store` "a deferred input:
-the first record enable opens it, then arms; a second click while it opens sends
-nothing"; 5 `i18n-catalogs` "Studio Setup has its strings in the three catalogs,
-in the mockup's words", e2e `i18n-fit`, `ui-tokens`, the tour's states 61 to 67 (a full run).
-Every other spec on the fake device starts with a kept `fake` without an input
-(`support/launch.ts`), so a first start's input changes none of them; one that
-needs the input from the start keeps it (`FAKE_INPUT`).
-
-Per acceptance item (`m5c-ui-add-track`): 1 `add-track-commands`, `add-track-panel`,
-`layout`, e2e `add-track.spec` (T and Enter twice, Escape); 2 `add-track-commands`,
-e2e `add-track.spec` (three stereo tracks, one revision, one undo); 3 `track-menu`,
-`track-menu-port`, e2e `add-track.spec` (mouse, keyboard, reduced capabilities);
-4 `i18n-catalogs`, `ui-tokens`, e2e `i18n-fit.spec` (the panel and the menu), `ux-tour.spec`.
-
-Per acceptance item (`m5c-ui-export`): 1 `export-model`, `export-job`,
-`export-dialog`, e2e `export.spec` (the WAV's frames for both ranges, the
-file shown); 2 `export-model`, `export-dialog`, `export-shell`, e2e
-`export.spec` (an existing file, a refused name, a missing media file, the
-revision and the document hash unchanged); 3 `app-menu`, `key-preset`,
-`rename-dialog`, e2e `export.spec` (rename and undo, the project shown) and
-`project.spec` (the menus per locale); 4 `i18n-catalogs`, `ui-tokens`,
-`mockup-fidelity`, e2e `i18n-fit`, `ux-tour`, and the side-by-side
-screenshots by eye.
 
 ### The rest of M6b, M6c, M7 (not started), with the counts of M5b and M6a
 
