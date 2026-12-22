@@ -110,10 +110,11 @@ async function selectTrack(id: string): Promise<void> {
   await expect(header(id)).toHaveAttribute('aria-selected', 'true');
 }
 
-// The fake device's name as engine.status gives it.
+// The running device's listed name (engine.devices), as the app names it.
 async function deviceName(): Promise<string> {
-  const device = (await engine!.call('engine.status')).device as { name?: string } | null;
-  return device?.name ?? '';
+  const id = ((await engine!.call('engine.status')).device as { id: string } | null)?.id ?? '';
+  const listed = ((await engine!.call('engine.devices')).devices as Array<{ id: string; name?: string }> | undefined)?.find((d) => d.id === id);
+  return listed?.name ?? id.slice(id.indexOf('/') + 1);
 }
 
 // T, Enter, R, Record: the three actions (adding a track as the panel proposes
@@ -307,7 +308,7 @@ test('f: the monitor menu, the notice once per run and never after Don\'t remind
 
   // A click turns it on: one track.set_monitor input, then the notice.
   await monitor.click();
-  await expect.poll(async () => (await sent()).filter((r) => r.method === 'command.execute').flatMap((r) => r.params.commands as Array<Record<string, unknown>>).filter((c) => c.op === 'track.set_monitor')).toEqual([{ op: 'track.set_monitor', trackId: 'trk_vox', mode: 'input' }]);
+  await expect.poll(async () => (await sent()).filter((r) => r.method === 'command.execute').flatMap((r) => r.params.commands as Array<Record<string, unknown>>).filter((c) => c.op === 'track.set_monitor')).toEqual([{ op: 'track.set_monitor', trackId: 'trk_vox', monitor: 'input' }]);
   const notice = page.getByTestId('monitor-notice');
   await expect(notice).toBeVisible();
   await expect(notice.locator('b.t')).toHaveText(t('monitor.notice.title', { track: 'Vox' }));

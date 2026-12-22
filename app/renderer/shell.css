@@ -1440,3 +1440,36 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
 .th.new { animation: th-new 1.2s ease-out; }
 @keyframes th-new { from { background: var(--bg-5); } }
 @media (prefers-reduced-motion: reduce) { .th.new { animation: none; } }
+
+/* From plugged in to recording (m5c-ui-record-path; UI redesign 11.1; the UX
+   review's audio-setup mockup, record-path). The shared .pop, .menu, .mi and
+   .mh are base.css's; what the mockup draws and the report does not list is
+   styled here under the module's roots, on existing tokens and --popover-w:
+   - .record-card: a blocked button's card and the feedback notice, fixed
+     under their button: b.t, p, .acts with the ordinary strong and quiet
+     buttons (never violet), and the input card's listbox of [role=option]
+     rows (.pn, the name);
+   - .monitor-menu: the monitor button's menu, its Auto item wrapping its
+     sentence;
+   - .monitor-latency: the Inspector's monitoring latency row (.mini), Chinese
+     at --fs-small (11.2). */
+.record-card { position: fixed; width: var(--popover-w); max-width: 100vw; padding: var(--space-2h) var(--space-3); font-size: var(--fs-small); line-height: 1.5; color: var(--tx-1); outline: none; }
+.record-card b.t { display: block; margin-bottom: var(--space-half); font-size: var(--fs-body); font-weight: var(--fw-strong); }
+.record-card p { margin: 0 0 var(--space-2); color: var(--tx-2); }
+.record-card .acts { display: flex; flex-wrap: wrap; gap: var(--space-1h); }
+.record-card .btn0 { font-size: var(--fs-small); color: var(--tx-1); }
+.record-card .btn0.strong { border-color: var(--tx-3); }
+.record-card .btn0.quiet { background: transparent; border-color: transparent; color: var(--tx-2); }
+.record-card .menu { position: static; min-width: 0; margin: 0 calc(var(--space-2) * -1); padding: 0; border: 0; background: none; box-shadow: none; font-size: var(--fs-small); }
+.record-card [role="option"] { display: grid; grid-template-columns: calc(var(--space) * 6.5) 1fr; gap: var(--space-1h); align-items: center; min-height: calc(var(--space) * 6); padding: 0 var(--space-2); border-radius: var(--radius-4); color: var(--tx-1); cursor: pointer; outline: none; }
+.record-card [role="option"]:hover, .record-card [role="option"]:focus-visible { background: var(--bg-5); }
+.record-card [role="option"] .pn { font-family: var(--font-num); color: var(--tx-3); }
+.monitor-menu { position: fixed; width: var(--popover-w); max-width: 100vw; padding: var(--space); line-height: var(--line-height); outline: none; }
+.monitor-menu .mi { flex-wrap: wrap; column-gap: var(--space-2); height: auto; min-height: var(--field-h); white-space: normal; }
+.monitor-menu .mi > span:first-child { white-space: nowrap; }
+.monitor-menu .mi .sub { color: var(--tx-3); font-size: var(--fs-small); }
+.monitor-latency { display: flex; justify-content: space-between; gap: var(--space-2); min-height: var(--field-h); align-items: center; padding: var(--space-half) 0 0 calc(var(--space) * 11.5); font-size: var(--fs-micro); color: var(--tx-3); }
+:lang(zh) .monitor-latency { font-size: var(--fs-small); }
+.monitor-latency b.num { font-family: var(--font-num); font-weight: var(--fw-ui); color: var(--tx-2); }
+.monitor-latency button { min-height: 0; padding: 0; border: 0; background: none; color: var(--tx-2); font: inherit; text-decoration: underline; cursor: pointer; }
+.monitor-latency button:hover:not(:disabled) { background: none; color: var(--tx-1); }

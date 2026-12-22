@@ -279,6 +279,8 @@
   --right-zone-w: calc(348px * var(--scale));
   --lower-zone-h: calc(280px * var(--scale));
   --track-list-w: calc(216px * var(--scale));
+  /* the record path's cards and the monitor menu (UX review audio-setup, report.md: --popover-w) */
+  --popover-w: calc(264px * var(--scale));
   --zone-head: calc(32px * var(--scale));
   --marker-h: calc(20px * var(--scale));
   --strip-master-w: calc(112px * var(--scale));

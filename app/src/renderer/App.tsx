@@ -69,7 +69,7 @@ import type { LoopClickController } from './model/loop-click';
 import type { ProjectController, SavedMark } from './model/project';
 import { chooseInSetup, studioSetupAvailable, type StudioSetupController } from './model/studio-setup';
 import type { DeviceChoice } from './model/device-choice';
-import type { DeviceSelection } from './model/device-groups';
+import { deviceName, type DeviceSelection } from './model/device-groups';
 import type { DeviceListStore } from './model/device-list';
 import { MeterStore } from './model/meter-store';
 import type { UndoHistory } from './model/undo-history';
@@ -104,10 +104,11 @@ import type { ToastStore } from './shell/toast-store';
 import { NO_TRACKS, pruneTracks, selectTrack, type TrackSelectMode, type TrackSelection } from './timeline/selection';
 import { Timeline } from './timeline/Timeline';
 import { MediaTab, type MediaHost } from './media/MediaTab';
-import { bindRecordCommands, monitoredTracks, recordGates } from './model/record';
+import { bindRecordCommands, monitoredTracks, recordGates, type CardAnchor, type CardCase } from './model/record';
 import { AutomationContext } from './shell/automation-context';
 import type { AutomationController } from './model/automation-control';
 import { RecordContext, type RecordHost } from './shell/record-context';
+import { RecordCardLayer } from './shell/RecordCard';
 import { PendingTakes } from './shell/Recording';
 import type { TimelineTestHooks } from './timeline/TimelineCanvas';
 import type { MeterTestHooks } from './mixer/MixerMeters';
@@ -436,7 +437,32 @@ export function App({
   // R arms the selected track; Num * and Ctrl+Shift+R record (m5b-ui-recording).
   const selectedRef = useRef(tracks.primary);
   selectedRef.current = tracks.primary;
-  useEffect(() => (record ? bindRecordCommands(commands, record.controller, { selectedTrack: () => selectedRef.current }) : undefined), [record, commands]);
+  // A card case blocking R or Num * opens its card at the button (m5c-ui-record-path), and so does one found after a press (macOS).
+  useEffect(() => {
+    const cards = record?.cards;
+    if (!record) return undefined;
+    const offs = [bindRecordCommands(commands, record.controller, { selectedTrack: () => selectedRef.current, ...(cards ? { onBlocked: (_card: CardCase, anchor: CardAnchor) => cards.open(anchor) } : {}) })];
+    if (cards) offs.push(record.controller.onBlocked((_card, anchor) => cards.open(anchor)));
+    return () => offs.forEach((off) => off());
+  }, [record, commands]);
+  // What the cards name and open: the selected track, the running device's name, Studio Setup, the add-track panel, "Don't remind again".
+  const recordHost = useMemo<RecordHost | null>(
+    () =>
+      record
+        ? {
+            ...record,
+            selectedTrack: () => selectedRef.current,
+            deviceName: () => {
+              const id = engineStatus.getSnapshot()?.device?.id;
+              return id ? deviceName(id, deviceList?.getSnapshot().devices ?? []) : null;
+            },
+            ...(setupAvailable ? { onStudioSetup: openSetup } : {}),
+            onAddTrack: () => void commands.run('project', 'track.add'),
+            neverNotice: () => layout.dispatch({ type: 'monitorNotice', value: 'never' }),
+          }
+        : null,
+    [record, engineStatus, deviceList, setupAvailable, openSetup, commands, layout],
+  );
   // e (m5b-ui-editor-channel): the Channel zone on a track, or hidden while it shows it.
   const viewport = useViewport();
   const shellState = useSyncExternalStore(layout.subscribe, layout.getSnapshot);
@@ -467,7 +493,7 @@ export function App({
   const recoverable = record !== null && recordGates(can).record && can.has('record.recover_take');
   return (
     <CapabilitiesContext.Provider value={capabilities}>
-     <RecordContext.Provider value={record}>
+     <RecordContext.Provider value={recordHost}>
      <AutomationContext.Provider value={automation}>
      <InsertsContext.Provider value={inserts ?? null}>
       <TimeFormatContext.Provider value={timeFormat}>
@@ -562,6 +588,7 @@ export function App({
           />
         ) : null}
         {recoverable ? <PendingTakes controller={record.controller} client={client} /> : null}
+        <RecordCardLayer />
         </HeardContext.Provider>
         </GhostContext.Provider>
        </ReviewContext.Provider>

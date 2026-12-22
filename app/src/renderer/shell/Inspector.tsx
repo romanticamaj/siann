@@ -114,7 +114,7 @@ import { InspectorInserts } from '../mixer/InsertSlot';
 import { pluginsListed } from '../mixer/inserts';
 import { recordGates } from '../model/record';
 import { useRecordHost } from './record-context';
-import { InputRow, MonitorButton, RecordEnable } from './Recording';
+import { InputRow, MonitorButton, MonitorLatencyRow, RecordEnable } from './Recording';
 import { Notepad } from './NotepadSection';
 import { createNotepadStore, type NotepadStore } from './notepad';
 import { automationGates } from '../model/automation';
@@ -167,8 +167,9 @@ const SECTION_HOLDS: Readonly<Record<(typeof SECTIONS)[number] | 'notepad', stri
 
 const NO_PLANS = { subscribe: () => () => undefined, getSnapshot: () => null };
 
-// sec('Routing', ...): its head and the In and Out rows, a row that cannot be an empty .irow box.
-function RoutingSection({ client, track, record, input, output }: { client: SessionClient; track: TrackEntity; record: RecordHost | null; input: boolean; output: boolean }) {
+// sec('Routing', ...): its head and the In and Out rows, a row that cannot be an empty .irow box;
+// then, with features.monitoring, the monitoring latency (m5c-ui-record-path).
+function RoutingSection({ client, track, record, input, output, monitor }: { client: SessionClient; track: TrackEntity; record: RecordHost | null; input: boolean; output: boolean; monitor: boolean }) {
   const t = useT();
   return (
     <div className="sec" data-part="inspector-routing">
@@ -180,6 +181,7 @@ function RoutingSection({ client, track, record, input, output }: { client: Sess
       <div className="sec-b">
         {input && record ? <InputRow host={record} track={track} /> : <div className="irow" aria-hidden="true" />}
         {output ? <OutputRow client={client} trackId={track.id} name={track.name} /> : <div className="irow" aria-hidden="true" />}
+        {monitor && record ? <MonitorLatencyRow host={record} track={track} /> : null}
       </div>
     </div>
   );
@@ -468,7 +470,7 @@ export function Inspector({ client, gestures, trackId, plans, notepad, notepadOp
         if (name === 'routing') {
           const input = record !== null && recordable.input;
           const output = routingListed(can);
-          if (input || output) return <RoutingSection key={name} client={client} track={track} record={record} input={input} output={output} />;
+          if (input || output) return <RoutingSection key={name} client={client} track={track} record={record} input={input} output={output} monitor={record !== null && recordable.monitor} />;
         }
         if (name === 'sends' && sendsListed(can)) return <InspectorSends key={name} client={client} gestures={gestures} track={track} view={view} />;
         if (name === 'automation' && automation && automatable.read) {

@@ -51,7 +51,7 @@
 //   m5b-ui-keymap), while it is enabled; a disabled one gives its reason.
 // - With no audio device (engine.status device null) or no engine the buttons
 //   work in this build but not now: they are disabled and their tooltip says
-//   why (spec 3.0), the device error's code in front. An engine whose
+//   why (spec 3.0) in the catalog's words, no engine code (11.1). An engine whose
 //   capabilities lack transport.play, transport.stop or transport.locate gets
 //   no transport at all (Capable). Without a device, and where Studio Setup
 //   exists (m5b-ui-project; spec 3.0), the buttons are the way into it: they
@@ -161,8 +161,8 @@ export function transportButton(
   return { disabled: true, title: reason, onClick: action };
 }
 
-// Whether the transport can run now: not without an audio device (the device
-// error's code in front of the catalog's reason), not without an engine.
+// Whether the transport can run now: not without an audio device (the
+// catalog's reason, no engine code: 11.1), not without an engine.
 // Connected before the first engine.status answer, the engine decides.
 export function transportAvailability(status: EngineStatus | null, t: T, connected = true, noDevice: NoDeviceKey = 'transport.noDevice'): TransportAvailability {
   return availabilityOf(deviceKey(status), t, connected, noDevice);
@@ -184,10 +184,8 @@ function deviceKey(status: EngineStatus | null): DeviceKey {
 export type NoDeviceKey = Extract<MessageKey, 'transport.noDevice' | 'transport.noDeviceCycle' | 'transport.noDeviceClick' | 'tool.playNoDevice'>;
 
 function availabilityOf(key: DeviceKey, t: T, connected: boolean, noDevice: NoDeviceKey = 'transport.noDevice'): TransportAvailability {
-  if (key !== null && key !== 'device') {
-    const code = key.slice('none:'.length);
-    return { enabled: false, reason: code ? `${code}: ${t(noDevice)}` : t(noDevice), noDevice: true };
-  }
+  // The catalog's words alone: no engine code outside Details (UI redesign 11.1, m5c-ui-record-path).
+  if (key !== null && key !== 'device') return { enabled: false, reason: t(noDevice), noDevice: true };
   if (connected) return { enabled: true, reason: null };
   return { enabled: false, reason: t('error.disconnected') };
 }
@@ -594,7 +592,7 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
         >
           <Icon name="play" />
         </button>
-        {recordHost ? <RecordButton host={recordHost} client={client} loopClick={loopClick} onStudioSetup={onStudioSetup} /> : <Hold className="transport-hold transport-hold-tbtn" />}
+        {recordHost ? <RecordButton host={recordHost} client={client} loopClick={loopClick} /> : <Hold className="transport-hold transport-hold-tbtn" />}
       </div>
       <div
         className="lcd"

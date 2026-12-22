@@ -236,7 +236,7 @@ export const en = {
   'transport.toStart': 'Go to project start',
   'transport.startStop': 'Start / stop',
   'transport.stop': 'Stop',
-  // Why the transport is disabled: the device error's code goes in front.
+  // Why the transport is disabled, with no engine code (UI redesign 11.1).
   'transport.noDevice': 'No audio device is running, so the transport is unavailable',
   'transport.position': 'Project cursor position',
   // The Sig cell's tooltip (m5b-ui-signature; spec UR-15, 3.0: the signature

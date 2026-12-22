@@ -85,6 +85,7 @@ import { StudioSetupController, noticeLine } from './model/studio-setup';
 import { appMenuModel, runMenuCommand, type MenuModel } from './shell/app-menu';
 import { TransportController } from './model/transport';
 import { createLayoutStore } from './shell/layout-store';
+import { RecordCards } from './shell/record-context';
 import { announceDeviceChanges, announceReconnects, ToastStore } from './shell/toast-store';
 import { DeviceListStore } from './model/device-list';
 import { setCommitSink } from './shell/Counted';
@@ -184,6 +185,8 @@ declare global {
     // The import's placeholders as shown and its jobs' results (m5b-ui-media).
     __siannMedia?: { seen(): ReadonlyArray<{ name: string; progress: number | null }>; results(): readonly ImportResult[] };
     __siannLoad?: () => EngineLoad | null;
+    // Shows the monitoring notice again (m5c-ui-record-path's fit check: it shows once per run).
+    __siannRecordPath?: { showNotice(trackId: string): void };
     // The plan review's ghosts as the window draws them (m5b-ui-ghosts).
     __siannGhosts?: { list(): readonly Ghost[]; ticked(): number[] | null; outline(): number | null };
     // The frame marks' recorder (perf scenario, test hook only).
@@ -372,7 +375,11 @@ const recordController = new RecordController({
   ...(deviceChoice ? { deferredInput: deviceChoice } : {}),
 });
 deviceChoice?.start();
-const record = { controller: recordController, status: engineStatus };
+// The record path's cards and the monitoring notice (m5c-ui-record-path): one
+// at a time; the notice once per run, never after "Don't remind again".
+const recordCards = new RecordCards({ notice: () => layout.getSnapshot().layout.monitorNotice });
+const record = { controller: recordController, status: engineStatus, cards: recordCards, schedule };
+if (testHooks) window.__siannRecordPath = { showNotice: (trackId: string) => recordCards.open({ button: 'monitor', trackId }, 'notice') };
 
 // Automation (m6a-ui-automation): the arm state, a toast for a pass that wrote
 // nothing, and what R, W and the Automation section do.
