@@ -403,8 +403,10 @@ test('the transport\'s classes no report lists are styled under the module\'s ro
   const selectors = cssRules().flatMap((rule) => rule.selectors).filter((s) => MODULE.test(s));
   assert.ok(selectors.length >= 6, selectors.join(' | '));
   assert.deepEqual(
-    // (`.transport:has(...)`: the module's root in a state, as the time format's collapse.)
-    selectors.filter((s) => !/^\.transport(?::has\([^)]*\))? /.test(s)),
+    // (`.transport:has(...)`: the module's root in a state, as the time format's collapse;
+    // `.topbar[data-tight] .transport`: the module's root in a bar that takes the 1360 px
+    // step by what fits, top-bar-fit.ts.)
+    selectors.filter((s) => !/^(?:\.topbar\[data-tight\] )?\.transport(?::has\([^)]*\))? /.test(s)),
     [],
   );
 });

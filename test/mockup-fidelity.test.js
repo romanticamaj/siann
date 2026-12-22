@@ -831,7 +831,9 @@ test('the small-window breakpoints of shell.css are the ones spec 2.4 and 3.0 de
   for (const width of widths) assert.match(s24, new RegExp(`Under ${width} px wide`), `${width} px in 2.4`);
   // Every width: the transport is not centred (m5c-ui-transport; 11.1, the
   // transport's decisions of 2026-12-22), and there is no time cell.
-  assert.match(s24, /columns are `auto auto minmax\(0, 1fr\)` at every width[^\n]*the transport is not centred at any width/);
+  assert.match(s24, /columns are `auto auto minmax\(auto, 1fr\)` at every width[^\n]*the transport is not centred at any width/);
+  // Every width: the session name is what gives way first, then the steps by what fits.
+  assert.match(s24, /At every width the session name is what gives way first[^\n]*`--session-name-min-w`[^\n]*`data-tight`/);
   assert.match(s24, /no secondary time cell \(`display-time`\) at any width/);
   // 1360 px: the options collapse, and the chip and the DSP load go.
   assert.match(s24, /Under 1360 px wide[^\n]*the record options collapse into one button/);
@@ -839,9 +841,9 @@ test('the small-window breakpoints of shell.css are the ones spec 2.4 and 3.0 de
   // 1400 px: the same collapse while the position cell shows the time, which
   // is wider than bar.beat (11.1); shell-layout.spec checks 1401 and 1400.
   assert.match(s24, /Under 1400 px wide \(1400 px and less\), while the position cell shows the time[^\n]*the same collapse/);
-  // 1300 px: Record's held box goes and the session shortens; the landed
-  // Record button stays (m5b-ui-recording) and shell-layout.spec checks it.
-  for (const part of ['`features.recording`', 'session name shortens', 'Record button']) assert.match(s24, new RegExp(`Under 1300 px wide[^\n]*${part.replace(/[.`]/g, (c) => (c === '.' ? '\\.' : c))}`), part);
+  // 1300 px: Record's held box goes; the landed Record button stays
+  // (m5b-ui-recording) and shell-layout.spec checks it.
+  for (const part of ['`features.recording`', 'Record button']) assert.match(s24, new RegExp(`Under 1300 px wide[^\n]*${part.replace(/[.`]/g, (c) => (c === '.' ? '\\.' : c))}`), part);
   assert.match(s24, /Under 1300 px wide[^\n]*`m5b-ui-recording`, which lands it, keeps it under 1300 px[^\n]*`shell-layout\.spec`/);
   assert.match(s24, /`shell-layout\.spec` checks the top bar at 1440, 1361, 1360, 1301, 1280 and 1080 px/);
   // 1100 px: the brand goes too; the session name shortens instead of going.
@@ -865,7 +867,19 @@ test('the small-window breakpoints of shell.css are the ones spec 2.4 and 3.0 de
   };
   // The columns are set outside any media block, once, for every width.
   const outside = css.replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '');
-  assert.match(outside, /\.topbar \{ grid-template-columns: auto auto minmax\(0, 1fr\); \}/);
+  assert.match(outside, /\.topbar \{ grid-template-columns: auto auto minmax\(auto, 1fr\); \}/);
+  // The session's name shrinks at every width, before the chip (a weight
+  // large enough that the chip's share is nothing), down to the token; no
+  // width switches that on or off.
+  assert.match(outside, /\.tb-left > \.session \{ flex: 0 1000000 auto; \}/);
+  assert.match(outside, /\[data-part="branch-chip"\] \{ flex: 0 1 auto; \}/);
+  assert.match(outside, /\.session:has\(> span\)::before, \[data-part="branch-chip"\]:where\(\[data-heard="proposal"\]\)::before \{ max-width: var\(--session-name-min-w\); height: 0; overflow: clip; visibility: hidden; \}/);
+  assert.doesNotMatch(css, /\.session \{ flex-shrink/);
+  // The steps a bar takes early, by what fits (top-bar-fit.ts): the same parts as the widths' rules.
+  assert.match(outside, /\.topbar\[data-tight\] :is\(\[data-part="branch-chip"\], \.dsp, \.dsp-load-empty\), \.topbar\[data-tight\] \.transport \.tbtn\.record-toggle \{ display: none; \}/);
+  assert.match(outside, /\.topbar\[data-tight\] \.transport \.tbtn\.record-options-all \{ display: flex; \}/);
+  assert.match(outside, /\.topbar\[data-tight="2"\] :is\([^)]*display-locators[^)]*display-tempo[^)]*display-signature[^)]*\.brand\) \{ display: none; \}/);
+  assert.doesNotMatch(outside, /data-tight[^{]*transport-record/);
   for (const width of [1400, 1360, 1300, 1100]) assert.doesNotMatch(block(width), /grid-template-columns/, `${width}`);
   assert.match(block(1400), /\.topbar:has\(\.lcd\[data-primary="seconds"\]\) :is\(\[data-part="branch-chip"\], \.dsp, \.dsp-load-empty\) \{ display: none; \}/);
   assert.match(block(1400), /\.transport:has\(> \.lcd\[data-primary="seconds"\]\) \.tbtn\.record-toggle \{ display: none; \}/);
@@ -876,7 +890,6 @@ test('the small-window breakpoints of shell.css are the ones spec 2.4 and 3.0 de
   // A working Record button is never hidden; its box on an engine without recording goes as the hold did.
   assert.doesNotMatch(block(1300), /transport-record/);
   assert.match(block(1300), /\[data-part="transport-buttons"\] > \.transport-hold-tbtn:last-child \{ display: none; \}/);
-  assert.match(block(1300), /\.tb-left:has\(> \[data-part="branch-chip"\]\) > \.session \{ flex-shrink: 1; \}/);
   assert.match(block(1100), /\.brand \{ display: none; \}/);
   assert.match(block(1100), /\.lcd \.cell\[data-part="display-signature"\]/);
   assert.doesNotMatch(css, /display-time/);
@@ -1570,10 +1583,13 @@ test('m5b-ui-audition: the gate is report, the branch chip\'s hold is gone, and 
   // heard: their body is the ghost tint, unhatched (UI redesign 4.3).
   const unhatched = /\.th\.ghost\[data-ghost-mode="solid"\],\s*\.strip\.ghost\[data-ghost-mode="solid"\]\s*\{[^}]*background:\s*linear-gradient\(var\(--ai-a100\), var\(--ai-a100\)\), var\(--bg-alt\)/;
   assert.match(shell, unhatched);
-  // The chip gives way before the session's name: while it is in the left
-  // group, the name does not shrink (above 1360 px, where the chip shows;
-  // under 1300 px it shrinks again, spec 2.4).
-  assert.match(shell, /\.tb-left:has\(> \[data-part="branch-chip"\]\) > \.session\s*\{\s*flex-shrink:\s*0;\s*\}/);
+  // The session's name gives way before the chip (UI redesign 2.4; 11.1,
+  // the top bar's order of 2026-12-22, which reverses m5b-ui-audition's
+  // order): the chip's weight in the shrink is one in a million, and "main
+  // r3" does not shorten at all (only a proposal's name has an ellipsis).
+  assert.match(shell, /\.tb-left > \.session \{ flex: 0 1000000 auto; \}/);
+  assert.match(shell, /\[data-part="branch-chip"\]:where\(\[data-heard="proposal"\]\) > span \{ min-width: 0; overflow: hidden; text-overflow: ellipsis; \}/);
+  assert.doesNotMatch(shell, /\[data-part="branch-chip"\] > span \{[^}]*text-overflow/);
 });
 
 // The state before the first snapshot is exempt from the empty box (UI

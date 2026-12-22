@@ -69,11 +69,13 @@ function squareWav(file: string): void {
 // A bundle with tracks (and clips, when given) at
 // <scratch>/sessions/Untitled.siann; returns its directory. `tempoMilliBpm`
 // sets one tempo from the start (m5b-ui-recording: 240 BPM makes a bar one
-// second on the paced fake device).
-export function seedBundle(scratch: string, tracks: readonly SeedTrack[], clips: readonly SeedClip[] = [], options: { tempoMilliBpm?: number } = {}): string {
+// second on the paced fake device). `name` is the session's name: the
+// default is four letters, and a layout test that measures the top bar seeds
+// a name a user would give (m5c-ui-transport: the top bar's overlap test).
+export function seedBundle(scratch: string, tracks: readonly SeedTrack[], clips: readonly SeedClip[] = [], options: { tempoMilliBpm?: number; name?: string } = {}): string {
   const bundle = path.join(scratch, 'sessions', 'Untitled.siann');
   fs.mkdirSync(path.dirname(bundle), { recursive: true });
-  cli('create', bundle, '--name', 'I18n', '--rate', '48000');
+  cli('create', bundle, '--name', options.name ?? 'I18n', '--rate', '48000');
   const exec = (command: Record<string, unknown>) => cli('exec', bundle, JSON.stringify(command));
   for (const track of tracks) {
     exec({ op: 'track.add', trackId: track.id, name: track.name, channels: 2 });

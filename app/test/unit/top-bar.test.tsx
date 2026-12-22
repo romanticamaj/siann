@@ -198,6 +198,12 @@ test('the top bar has the mockup\'s structure: header.topbar > .tb-left + .trans
   ]);
   assert.match(markup, /<div class="brand" data-part="brand"><b><i><\/i><\/b><\/div>/);
   assert.match(markup, /<div class="session" data-part="session-name" data-testid="session-name"[^>]*><span[^>]*>Song<\/span> <svg class="i s" viewBox="0 0 16 16"/);
+  // The name again as data-name, and whole in the tooltip: shell.css reads
+  // the name's smallest width from the first when it shortens the name
+  // (UI redesign 11.1, the top bar's order of 2026-12-22). No step is taken
+  // before the bar is laid out.
+  assert.match(markup, /<div class="session" data-part="session-name" data-testid="session-name" title="Song" data-name="Song">/);
+  assert.doesNotMatch(markup, /data-tight/);
   assert.deepEqual(children(markup, /<div class="transport" /), ['div.tgroup[transport-buttons]', 'div.lcd[display]', 'div.tgroup[transport-click]']);
   assert.deepEqual(children(markup, /<div class="tgroup" data-part="transport-buttons"/), [
     'button.tbtn[transport-start]',
@@ -541,15 +547,17 @@ test('before the first snapshot the session name is empty and the chip is absent
 test('the session name carries the saved mark while the head is newer than the last save, and none over the start view', () => {
   const t = translator('en');
   const clean = render({ marked: false });
-  assert.match(clean, /<div class="session" data-part="session-name" data-testid="session-name" title="Song"><span[^>]*>Song<\/span> <svg/);
+  assert.match(clean, /<div class="session" data-part="session-name" data-testid="session-name" title="Song" data-name="Song"><span[^>]*>Song<\/span> <svg/);
   const marked = render({ marked: true });
   const session = /<div class="session"[^>]*>[\s\S]*?<\/div>/.exec(marked)![0];
   assert.match(session, /data-unsaved="true"/);
   assert.ok(session.includes(`title="${t('session.unsavedTitle', { name: 'Song' })}"`), session);
   assert.match(session, /<span[^>]*>Song<\/span>(<!-- -->)? •(<!-- -->)? <svg/, session);
+  // data-name is the name alone, without the mark's sentence: shell.css takes the name's smallest width from it.
+  assert.match(session, / data-name="Song">/);
   // The structure stays the mockup's: the name's span and the chevron, nothing more.
   assert.deepEqual(children(marked, /<div class="session"/), ['span', 'svg.i.s']);
   assert.equal(t('session.unsavedMark'), '•');
   const hidden = render({ nameHidden: true, marked: true });
-  assert.match(hidden, /<div class="session" data-part="session-name" data-testid="session-name" title=""><span[^>]*><\/span> <svg/);
+  assert.match(hidden, /<div class="session" data-part="session-name" data-testid="session-name" title="" data-name=""><span[^>]*><\/span> <svg/);
 });

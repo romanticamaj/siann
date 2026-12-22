@@ -652,7 +652,8 @@ test('the licence line stays visible at 1440x900 and 1024x700 in every locale, a
 // m5b-ui-signature), and the session name shortens instead of going. There is
 // no time cell at any width. The bar never overflows.
 test('the top bar gives way at 1360, 1300 and 1100 px as spec 2.4 says', async () => {
-  const sessionDir = seedBundle(scratch, TRACKS);
+  // A name a user would give: it is what shortens, at every width.
+  const sessionDir = seedBundle(scratch, TRACKS, [], { name: 'Night Drive' });
   await launch(sessionDir);
   // Connected is not laid out yet: until engine.capabilities answers, the
   // transport is an empty placeholder (no data-testid) and the DSP load a
@@ -745,8 +746,25 @@ test('the top bar gives way at 1360, 1300 and 1100 px as spec 2.4 says', async (
 // gone; the wider time collapses the bar up to 1400 px, so 1401 and 1400
 // too): the boxes of .tb-left, .transport and .tb-right, and of every
 // visible child of the transport, do not intersect and lie inside the window.
-test('with every record option on, nothing in the top bar overlaps at 1440, 1361, 1360 and 1280 px (and 1401 and 1400 in the time) in three locales and both formats', async () => {
-  const sessionDir = seedBundle(scratch, TRACKS);
+// The session's name is what a user gives, not the seed's four letters: with
+// "Night Drive" and with "Summer Tour Live Session 2026" the name is what
+// gives way (2.4; 11.1, the top bar's order of 2026-12-22), down to
+// --session-name-min-w, with its whole text in its tooltip; the chip's
+// revision and the DSP load are figures and are never cut or covered (11.2),
+// and the parts of the left and of the right group do not intersect either.
+// The pseudo-locale (every English string 40 % longer) runs with the three:
+// its bar does not hold the options beside the name's smallest width even at
+// 1440 px, so the next steps of 2.4 come by what fits (data-tight on the bar:
+// 1 is the 1360 px step, 2 the 1300 and 1100 px steps), and nothing overlaps
+// there either. In the three real locales no step comes early: the name
+// alone gives way above the breakpoint.
+const SESSION_NAMES = ['I18n', 'Night Drive', 'Summer Tour Live Session 2026'] as const;
+// --session-name-min-w (tokens.css): a name never shortens under this width.
+const SESSION_NAME_MIN = 24;
+for (const sessionName of SESSION_NAMES) {
+test(`with every record option on and the session named "${sessionName}", nothing in the top bar overlaps at 1440, 1401, 1361, 1360 and 1280 px (and 1400 in the time) in four locales and both formats`, async () => {
+  test.setTimeout(300_000);
+  const sessionDir = seedBundle(scratch, TRACKS, [], { name: sessionName });
   await launch(sessionDir);
   await expect(page.getByTestId('record-toggle-count-in')).toBeAttached();
   const engine = await engineClient(page);
@@ -769,7 +787,7 @@ test('with every record option on, nothing in the top bar overlaps at 1440, 1361
     await expect(page.getByTestId('position-display')).toHaveAttribute('data-primary', 'seconds');
     await expect(page.getByTestId('position-primary')).toHaveText(/^\d\d:\d\d:\d\d\.\d{3}$/);
   }
-  for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+  for (const locale of ['en', 'zh-Hant', 'zh-Hans', 'pseudo'] as const) {
     await page.evaluate((next) => {
       const store = (window as unknown as { __siannLocale?: { setLocale(l: string): void } }).__siannLocale;
       if (!store) throw new Error('window.__siannLocale is missing (SIANN_SHELL_TEST=1)');
@@ -778,15 +796,17 @@ test('with every record option on, nothing in the top bar overlaps at 1440, 1361
     await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
     // The time is wider than bar.beat: its bar collapses up to 1400 px (11.1).
     const collapseAt = format === 'time' ? 1400 : 1360;
-    for (const width of format === 'time' ? [1440, 1401, 1400, 1361, 1360, 1280] : [1440, 1361, 1360, 1280]) {
+    for (const width of format === 'time' ? [1440, 1401, 1400, 1361, 1360, 1280] : [1440, 1401, 1361, 1360, 1280]) {
       await resize({ width, height: 900 });
-      const found = await page.evaluate(() => {
+      // The bar has fitted itself to this width (a frame, not a delay).
+      await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      const found = await page.evaluate(({ sessionName, nameMin }) => {
         type Box = { name: string; left: number; right: number; top: number; bottom: number };
         const out: string[] = [];
         const box = (el: Element, name: string): Box | null => {
           const style = getComputedStyle(el);
           const r = el.getBoundingClientRect();
-          if (style.display === 'none' || style.visibility === 'hidden' || r.width === 0) return null;
+          if (style.display === 'none' || style.visibility === 'hidden' || r.width === 0 || el.classList.contains('visually-hidden')) return null;
           return { name, left: r.left, right: r.right, top: r.top, bottom: r.bottom };
         };
         const label = (el: Element) => (el as HTMLElement).dataset.testid ?? (el as HTMLElement).dataset.part ?? el.className.toString();
@@ -805,18 +825,53 @@ test('with every record option on, nothing in the top bar overlaps at 1440, 1361
         for (const group of transport.querySelectorAll('.tgroup, .lcd')) check([...group.children].map((el) => box(el, label(el))).filter((b): b is Box => b !== null));
         // The left group's parts and the right group's, each inside its group's box.
         for (const side of ['.topbar > .tb-left', '.topbar > .tb-right']) {
-          const parent = box(document.querySelector(side)!, side)!;
+          const parent = box(document.querySelector(side)!, side);
+          if (!parent) {
+            out.push(`${side} has no width`);
+            continue;
+          }
           for (const el of document.querySelector(side)!.children) {
             const b = box(el, label(el));
             if (b && (b.left < parent.left - 0.5 || b.right > parent.right + 0.5)) out.push(`${b.name} outside ${side} by ${Math.max(parent.left - b.left, b.right - parent.right).toFixed(1)} px`);
           }
+          // And clear of each other: the name ends before the chip, the DSP load before the zone buttons.
+          check([...document.querySelector(side)!.children].map((el) => box(el, label(el))).filter((b): b is Box => b !== null));
+        }
+        const bar = document.querySelector<HTMLElement>('[data-testid=top-bar]')!;
+        if (bar.scrollWidth > bar.clientWidth) out.push(`the bar overflows by ${bar.scrollWidth - bar.clientWidth} px`);
+        // What gives way is the session's name, and nothing that carries a
+        // figure: the text's own width against the box that shows it.
+        const cut = (el: Element) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return { text: range.getBoundingClientRect().width, shown: el.getBoundingClientRect().width };
+        };
+        const session = document.querySelector<HTMLElement>('[data-testid=session-name]')!;
+        const name = cut(session.querySelector(':scope > span')!);
+        if (name.text > name.shown + 0.01) {
+          if (!session.title.includes(sessionName)) out.push(`the shortened name's tooltip is ${JSON.stringify(session.title)}`);
+          if (name.shown < Math.min(name.text, nameMin) - 0.5) out.push(`the session's name is ${name.shown.toFixed(1)} px wide, under its smallest width`);
+        }
+        for (const el of document.querySelectorAll('[data-part=branch-chip] > span, [data-part=dsp-load] *')) {
+          if (el.children.length > 0 || !el.textContent || el.getClientRects().length === 0) continue;
+          const figure = cut(el);
+          if (figure.text > figure.shown + 0.01) out.push(`"${el.textContent}" is cut: ${figure.text.toFixed(2)} > ${figure.shown.toFixed(2)}`);
         }
         const cell = document.querySelector("[data-part=display-position]")!.getBoundingClientRect().width;
-        return { out, widths: [...groups.map((g) => `${g.name} ${(g.right - g.left).toFixed(1)}`), `position ${cell.toFixed(1)}`] };
-      });
+        return { out, widths: [...groups.map((g) => `${g.name} ${(g.right - g.left).toFixed(1)}`), `position ${cell.toFixed(1)}`, `name ${name.shown.toFixed(1)} of ${name.text.toFixed(1)}`] };
+      }, { sessionName, nameMin: SESSION_NAME_MIN });
       for (const entry of found.out) failures.push(`${format} ${locale} ${width}: ${entry} [${found.widths.join(', ')}]`);
       const toggles = await page.getByTestId('record-toggle-count-in').isVisible();
       const collapsed = await page.getByTestId('record-options-button').isVisible();
+      const tight = await page.getByTestId('top-bar').getAttribute('data-tight');
+      if (locale === 'pseudo') {
+        // Too long for the options at 1440 px: the 1360 px step comes by what fits.
+        expect([toggles, collapsed], `${format} pseudo ${width}: one of the toggles and the collapsed button`).toEqual(tight === null && width > collapseAt ? [true, false] : [false, true]);
+        if (width === 1440) expect(tight, `${format} pseudo 1440: the options collapse, the displays stay`).toBe('1');
+        expect(await page.locator('[data-part=display-time]').count(), `pseudo ${width}: no time cell`).toBe(0);
+        continue;
+      }
+      expect(tight, `${format} ${locale} ${width}: the name gives way, no step comes early`).toBeNull();
       expect([toggles, collapsed], `${format} ${locale} ${width}: toggles, collapsed button`).toEqual(width > collapseAt ? [true, false] : [false, true]);
       if (width <= collapseAt) {
         await expect(page.getByTestId('branch-chip'), `${format} ${locale} ${width}: chip`).toBeHidden();
@@ -831,3 +886,4 @@ test('with every record option on, nothing in the top bar overlaps at 1440, 1361
   }
   expect(failures).toEqual([]);
 });
+}
