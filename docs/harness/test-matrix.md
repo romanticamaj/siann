@@ -921,13 +921,15 @@ screenshots by eye.
 
 | Feature | N | D | U | E | F | M (tour) | Platforms | Gaps |
 |---|---|---|---|---|---|---|---|---|
-| m5c-ui-record-path (UI redesign 11.1, "From plugged in to recording"; `record-path`) | | | Y (`record-cards`: the card of each case (no device, no input open with the device's name, nothing armed with the selected, the first or no audio track, a track without an input with its ports and its width first, inputUnavailable), Record's cards for record enable under no device and no input, null for recording, the guard, committing and disconnected; `record-store`: `chooseInputAndArm` (one `track.set_input`, then one `record.arm`; a refusal one toast and no arm; the guard sends nothing), the macOS first free input on a record enable, `setMonitor` (off, auto, input; nothing for the same mode; the waiting input first; the guard), `onBlocked` of R and Num *; `engine-status`: `monitorRoundTripFrames`; `monitor-latency`: frames to ms at the session rate, null while off; `layout`: `monitorNotice`; `record-card`, `recording-port`: the card's, the menu's, the notice's and the latency row's markup against `record-path`, the blocked button's ARIA, the listbox and menu keys, the long press on an injected clock, the notice once per run and never again; `transport-controls`, `play-tool`: no engine code in the no-device tooltips; `i18n-catalogs`; Node `ui-tokens`: `--popover-w` and the module's rules) | Y (`record-path.spec`, real engine and fake device: three actions from a first start and again after a restart, the request count, no Studio Setup; Record without an input by mouse and keyboard; nothing armed; a track without an input; no device (`device-route` lost); monitor's menu, the notice kept after a restart, the latency against `engine.status`; `i18n-fit`: the four cards, the menu, the notice and the latency row at 1440x900 and 1024x700 in four locales) | - (the accepted mockup is the UX review's; a report against the old one) | Y (Record blocked without an input, nothing armed, the input card, the monitor menu, the notice, monitoring with the latency row, recording; appended) | 3 (the macOS deferred input on darwin only) | levels in the card and under In: `m5c-ui-io-names` |
+| m5c-ui-record-path (UI redesign 11.1, "From plugged in to recording"; `record-path`) | | | Y (`record-cards`: the card of each case (no device, no input open with the device's name, nothing armed with the selected, the first or no audio track, a track without an input with its ports and its width first, inputUnavailable), Record's cards for record enable under no device and no input, null for recording, the guard, committing and disconnected; `record-store`: `chooseInputAndArm` (one `track.set_input`, then one `record.arm`; a refusal one toast and no arm; the guard sends nothing), the macOS first free input on a record enable, `setMonitor` (off, auto, input; nothing for the same mode; the waiting input first; the guard), `onBlocked` of R and Num *; `engine-status`: `monitorRoundTripFrames`; `monitor-latency`: frames to ms at the session rate, null while off; `layout`: `monitorNotice`; `record-card`, `recording-port`: the card's, the menu's, the notice's and the latency row's markup against `record-path`, the blocked button's ARIA, the listbox and menu keys, the long press on an injected clock, the notice once per run and never again; `transport-controls`, `play-tool`: no engine code in the no-device tooltips; `i18n-catalogs`; Node `ui-tokens`: `--popover-w` and the module's rules) | Y (`record-path.spec`, real engine and fake device: three actions from a first start and again after a restart, the request count, no Studio Setup; Record without an input by mouse and keyboard; nothing armed; a track without an input; no device (`device-route` lost); monitor's menu, the notice kept after a restart, the latency against `engine.status`; `i18n-fit`: the four cards, the menu, the notice and the latency row at 1440x900 and 1024x700 in four locales) | - (the accepted mockup is the UX review's; a report against the old one) | Y (Record blocked without an input, nothing armed, the input card, the monitor menu, the notice, monitoring with the latency row, recording; appended) | 3 (`record-path.spec` a takes the macOS deferred input on darwin: R opens it and takes the first free port; 3.1) | levels in the card and under In: `m5c-ui-io-names`; the buffer control the latency link opens: `m5c-ui-setup-complete` |
 
 Per acceptance item (`m5c-ui-record-path`): 1 `record-cards`, `record-store`
 (`chooseInputAndArm`, the macOS arm, `onBlocked`), `record-card`,
 `recording-port`, `transport-controls`, `play-tool`, e2e `record-path.spec` (b,
-c, d, e: mouse and keyboard); 2 e2e `record-path.spec` (a: three actions, the
-requests counted, a restart); 3 `record-store` (`setMonitor`), `engine-status`,
+c, d, e: mouse and keyboard; b and f: the card's and the notice's `.acts`
+flush under the sentence); 2 e2e `record-path.spec` (a: three actions, the
+requests counted, a restart; on macOS the first record enable opens the input
+and takes the first free port); 3 `record-store` (`setMonitor`), `engine-status`,
 `monitor-latency`, `layout`, `recording-port`, e2e `record-path.spec` (f); 4
 `i18n-catalogs`, `ui-tokens`, e2e `i18n-fit`, `ux-tour`, and the side-by-side
 screenshots by eye.
@@ -1582,7 +1584,8 @@ onto session.create, media.import, plans, session.save and render.start.
 
 - **Windows only**: editor ownership through `GWLP_HWNDPARENT` (JUCE and CLAP:
   `juce_plugin_host_test`, `engine_launch_test`, `editor.spec.ts` in the desktop
-  job); `disableCrashDialogs` (elsewhere `SUCCEED()`).
+  job, and `inserts.spec.ts`'s editor test); `disableCrashDialogs` (elsewhere
+  `SUCCEED()`).
 - **macOS only**: AU hosting (`juce_plugin_host_mac_test.mm`, pluginval on the
   `.component`; since m6a-precision also an AU's lane values through
   `AudioUnitSetParameter`, "a parameter event reaches an AU at its block's
@@ -1604,6 +1607,14 @@ onto session.create, media.import, plans, session.save and render.start.
   `macos-microphone` (3.2), run before M5c's exit by the siann-macos session or
   the maintainer; the tour shows the refusal through a stubbed bridge under
   `SIANN_SHELL_TEST`.
+- **Per OS, no skip** (m5c-ui-record-path): `record-path.spec.ts` runs every
+  test on the three OSes. Test a branches on macOS, where a first start's input
+  waits for the first record enable (`device-choice.ts`): the track is added
+  without an input and R opens the input, gives it the first free port and
+  arms it (one `engine.select_device` and one `track.set_input` more, no card);
+  elsewhere the input is open from the start. Test d is the same on every OS
+  (with a kept choice the input opens at once on macOS too). The macOS branch
+  runs in CI's macOS jobs only (nightly and manual).
 - **Linux only**: RTSan (the whole suite); the nightly ASAN + UBSAN suite (A), the
   libFuzzer targets (Z; the seeded smoke test runs on all three), native coverage
   (C), the UX tour in three locales (T) and the performance scenario (Pf): Clang's
