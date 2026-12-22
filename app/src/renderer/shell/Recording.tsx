@@ -265,13 +265,17 @@ function MonitorMenu({ anchor, track, mode, onClose, onChoose }: { anchor: HTMLE
 }
 
 // The monitoring latency row (m5c-ui-record-path): the mockup's .mini, the
-// figure while the track monitors, else its box kept with nothing to see or press.
+// figure while the track monitors, else its box kept (the same words, so the
+// same lines) with nothing to see or press.
 export function MonitorLatencyView({ text, onAdjust }: { readonly text: string | null; readonly onAdjust?: () => void }) {
   const t = useT();
   if (text === null) {
     return (
       <div className="mini monitor-latency" data-testid="monitor-latency" aria-hidden="true" style={{ visibility: 'hidden' }}>
-        <span>{t('monitor.latency')}</span>
+        <span>
+          {t('monitor.latency')} <b className="num">{t('status.latencyValue', { ms: '0.0' })}</b>
+        </span>
+        <span>{t('monitor.adjustBuffer')}</span>
       </div>
     );
   }

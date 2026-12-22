@@ -1477,7 +1477,8 @@ test('the record path\'s cards, the monitor menu, the notice and the latency row
     await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
     for (const size of SIZES) {
       const where = `${locale} ${size.width}x${size.height}`;
-      await layOut(size, ['right']);
+      // The Inspector is in the left zone, collapsed under 1100 px.
+      await layOut(size, ['left']);
       await page.getByTestId('track-header-trk_vox').locator('.name').click();
       await record.click({ force: true });
       await expect(page.getByTestId('record-card')).toBeVisible();
@@ -1488,6 +1489,7 @@ test('the record path\'s cards, the monitor menu, the notice and the latency row
       await check(`${where} (input card)`, CARD, 'record-card');
       await page.keyboard.press('Escape');
       await expect(page.getByTestId('record-card')).toBeHidden();
+      await page.getByTestId('track-header-trk_vox').locator('.name').click();
       const monitor = page.locator('[data-part="inspector-monitor"]');
       await monitor.click({ button: 'right' });
       await expect(page.getByTestId('monitor-menu')).toBeVisible();
