@@ -292,11 +292,11 @@ function barWith(status: EngineStatus | null, onStudioSetup?: () => void, device
 test('the device segment is a button.devseg that opens Studio Setup, with the mockup\'s tag for no input', () => {
   const t = translator('en');
   const outside = barWith(RUNNING_NO_INPUT, () => undefined);
-  // The name is the one part that shortens (span.lead, shell.css); the whole line is the title.
+  // The name is the one part that shortens and the kind is left out in a small window (span.lead and span.kind, shell.css); the whole line is the title.
   const segment = deviceSegment(RUNNING_NO_INPUT!, SPEAKERS_LIST.getSnapshot(), 48000, false, t);
   assert.ok(segment.tooltip.startsWith(`${t('setup.kind.shared')} · Speakers (Realtek) · 48 kHz / 480 · 50.0 ms · ${t('status.tag.noInput')}`), segment.tooltip);
   assert.ok(
-    outside.includes(`<button type="button" class="devseg" data-part="status-device" data-testid="device" data-state="running" title="${segment.tooltip}"><span class="lead">${t('setup.kind.shared')} · Speakers (Realtek) · </span><b class="num">48 kHz</b> / <b class="num">480</b> · <span class="num" data-testid="latency">50.0 ms</span><span class="tag warn">${t('status.tag.noInput')}</span></button>`),
+    outside.includes(`<button type="button" class="devseg" data-part="status-device" data-testid="device" data-state="running" title="${segment.tooltip}"><span class="lead"><span class="kind">${t('setup.kind.shared')} · </span>Speakers (Realtek) · </span><b class="num">48 kHz</b> / <b class="num">480</b> · <span class="num" data-testid="latency">50.0 ms</span><span class="tag warn">${t('status.tag.noInput')}</span></button>`),
     outside,
   );
   // A click opens Studio Setup.
@@ -309,7 +309,7 @@ test('the device segment is a button.devseg that opens Studio Setup, with the mo
 test('dropouts, lost, cannot open and none have the mockup\'s markup, and no engine code', () => {
   const t = translator('en');
   const dropouts = barWith(parseEngineStatus({ ...RUNNING_NO_INPUT, device: { id: 'fake', sampleRate: 48000, bufferFrames: 32, inputLatencyFrames: 32, outputLatencyFrames: 32, input: { id: 'fake', channels: 2, latencyFrames: 32 } }, xruns: '7' }), () => undefined);
-  assert.ok(dropouts.includes(`<span data-part="status-xruns" class="xruns-warn"><b class="num" data-testid="xruns">7</b> ${t('status.xrunsUnit')} · ${t('status.xrunsHint')}</span>`), dropouts);
+  assert.ok(dropouts.includes(`<span data-part="status-xruns" class="xruns-warn" title="${t('status.xrunsHint')}"><b class="num" data-testid="xruns">7</b> ${t('status.xrunsUnit')} · ${t('status.xrunsHint')}</span>`), dropouts);
   const lost = barWith(parseEngineStatus({ device: null, deviceError: { code: 'device_lost', message: 'gone' }, xruns: '0' }), () => undefined);
   assert.ok(lost.includes(`<button type="button" class="devseg warn" data-part="status-device" data-testid="device" data-state="lost" title="${t('status.lost.title', { device: 'Speakers (Realtek)' })} · ${t('status.lost.rest')}\n${t('status.openSetup')}"><span class="dot warn pulse"></span><b>${t('status.lost.title', { device: 'Speakers (Realtek)' })}</b> · ${t('status.lost.rest')}</button>`), lost);
   const failed = barWith(parseEngineStatus({ device: null, deviceError: { code: 'device_open_failed', message: 'held' }, xruns: '0' }), () => undefined);

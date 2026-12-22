@@ -39,6 +39,8 @@ test('running: kind · name · kHz / buffer · ms, the name from engine.devices,
     assert.equal(running.tone, null);
     assert.equal(running.dot, null);
     assert.equal(running.lead, `${t('setup.kind.shared')} · Speakers (Realtek) · `);
+    // The kind's part of the lead, which a small window leaves out (UI redesign 11.2).
+    assert.equal(running.kind, `${t('setup.kind.shared')} · `);
     assert.equal(running.rate, '48 kHz');
     assert.equal(running.buffer, '256');
     assert.equal(running.latency, '10.7 ms');
@@ -54,10 +56,12 @@ test('running: kind · name · kHz / buffer · ms, the name from engine.devices,
     // Not listed: the id's type and name; ASIO is joint, so no input is no tag.
     const scarlett = deviceSegment(status(statusOf('ASIO/Scarlett 4i4', null)), WIN, 48000, false, t);
     assert.equal(scarlett.lead, 'ASIO · Scarlett 4i4 · ');
+    assert.equal(scarlett.kind, 'ASIO · ');
     assert.deepEqual(scarlett.tags, []);
     // fake: shown once, not "fake · fake".
     const fake = deviceSegment(status(statusOf('fake', 'fake')), list([FAKE({ current: true })]), 48000, false, t);
     assert.equal(fake.lead, 'fake · ');
+    assert.equal(fake.kind, '');
   }
 });
 
