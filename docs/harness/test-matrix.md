@@ -1381,24 +1381,35 @@ features.loopRecording the app is M5b's ..."; `record-store`. 8 `i18n-fit.spec`
 "Record, the In row while a recording commits and the toast ..."; `ux-tour.spec`
 "Loop recording tour".
 
-Per acceptance item (`m6b-ui-take-lanes`; e2e is `take-lanes.spec`, after a three-pass
-loop recording): 1 e2e "the lanes open once by themselves ...", "the header's button
-closes and opens them ...", "closed, the title menu changes the take ...", "Up and Down
-move the choice ..."; `track-list-port` "the take lanes follow takes-a's markup ..." (no
-listen button); `take-lanes` `stepTake`; `layout` "the lanes open once after a loop
-recording ...". 2 `timeline-geometry` "open take lanes give each lane a row ...",
-"closed, a track's clips stay in its one row ..."; `take-lanes` `takeLaneRows`; the e2e
-"three rows, each clip selectable in its own row". 3 `take-lanes` `chooseClipCommand`,
-`chooseLaneCommand`; e2e "a choice is one revision and one undo restores it". 4
-`take-lanes` `keepChosenCommand`, `takesToTracksCommand`; e2e "Keep the chosen one ..."
-and "Takes to tracks ..." (one revision, one undo, the media stays). 5 `glue-commands`
-"glue looks only at the clips of the same lane ...", "edit.glue on a selection never
-joins across lanes". 6 e2e "against capabilities without features.clipLanes ..."
-(`capabilities-no-clip-lanes.json`); `capabilities` "the take lanes' gates ...";
-`track-list-port` "nothing is rendered without features.clipLanes". 7 `ui-tokens` and
-`mockup-fidelity` (root, no token and no literal added), `i18n-catalogs`, `i18n-fit.spec`
-"the take lanes' controls fit ...", `ux-tour.spec` "Take lanes tour", the screenshots in
-the pull request (manual, the maintainer, gate `take-lanes-ui`).
+Per acceptance item (`m6b-ui-take-lanes`): the e2e `take-lanes.spec` runs after a
+three-pass loop recording. 1 `take-lanes.spec` "after a three-pass loop recording the
+lanes open once, each pass in its own row; a click chooses it, the button closes and
+opens them, the title menu and Up and Down change the take ..."; `track-list-port` "the
+header of a track with lanes carries takes-a's button ...", "the take lanes follow
+takes-a's markup ... without the listen button", "closed, no row is in the DOM ...";
+`take-lanes` "Up and Down with one take clip selected ...", "Up and Down without a take
+clip selected ...", "a take clip's title names its take ..."; `layout` "the take lanes
+open once after a loop recording ...". 2 `timeline-geometry` "open take rows and their
+foot row sit under the track's lane ...", "open, each clip on a lane has a rect in its
+own row ..."; `take-lanes` "one row per lane in use, in lane order ...", "sparse lanes
+give only the rows in use ..."; `take-lanes.spec` "after a three-pass loop recording the
+lanes open once, each pass in its own row ...". 3 `take-lanes` "choosing a muted take
+clip unmutes it and mutes each unmuted clip of the track that overlaps it ...",
+"choosing a lane chooses each of its take clips ..."; `take-lanes.spec` "... each choice
+one revision and one undo". 4 `take-lanes` "Keep the chosen one removes the muted take
+clips ...", "Takes to tracks adds a track per lane above 0 ..."; `take-lanes.spec` "Keep
+the chosen one and Takes to tracks are one revision and one undo each, and the media
+stays in the session". 5 `glue-commands` "glueCheck refuses two pieces on different
+lanes", "the Glue tool joins a clip with the next clip on its own lane ...", "edit.glue
+on a selection builds its runs per lane and never joins across lanes". 6
+`take-lanes.spec` "against capabilities without features.clipLanes no take control is in
+the DOM ..." (`capabilities-no-clip-lanes.json`); `capabilities` "the take lanes' gates
+..."; `track-list-port` "without features.clipLanes, or without clip.set_mute, nothing of
+the take lanes is rendered ..."; `take-lanes` "the gates: features.clipLanes with
+clip.set_mute ...". 7 `ui-tokens` and `mockup-fidelity` (root, no token and no literal
+added), `i18n-catalogs`; `i18n-fit.spec` "the take lanes' controls fit in every locale at
+either window size"; `ux-tour.spec` "Take lanes tour ..."; the screenshots in the pull
+request (manual, the maintainer, gate `take-lanes-ui`).
 
 Per acceptance item (`m6b-hour-run`): 1 `long-record-run` (a fake recording engine on
 a virtual clock): "the run sets 16 tracks up, records, edits, kills and recovers, in
