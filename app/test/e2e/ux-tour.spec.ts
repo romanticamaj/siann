@@ -1936,6 +1936,12 @@ test('Status bar and first start tour (m5c-ui-status-first-run)', async () => {
     await close();
     await expect(page.locator('.devseg .tag.warn')).toBeVisible();
     await shoot(page, 'Status bar: running without an input', 'The device segment is a button that opens Studio Setup; an output without an input says No input, the commonest reason a recording cannot start.', { number: next(), ...feature });
+    // The same at 1024x700: the kind is left out, and the tag and the figures stay whole.
+    await resize(SMALL);
+    await expect(page.locator('.devseg .tag.warn')).toBeVisible();
+    await expect(page.locator('.devseg .kind')).toBeHidden();
+    await shoot(page, 'Status bar: running without an input, small window', 'At 1024x700 the segment leaves the kind out and the about line\'s start shortens before the device\'s name does; No input, the figures, the licence and the source stay whole.', { number: next(), ...feature });
+    await resize(WIDE);
     // Lost while it ran: the segment, the toast and Studio Setup.
     route.lost = true;
     await segment('lost');
@@ -1994,6 +2000,10 @@ test('Status bar and first start tour (m5c-ui-status-first-run)', async () => {
     await expect(page.locator('.devseg .tag.warn')).toHaveCount(1);
     await expect(page.locator('.devseg .tag.warn')).toContainText('44.1 kHz');
     await shoot(page, 'Status bar: the project\'s rate converted', 'The device runs at 48 kHz, the project is at 44.1 kHz: the tag says the engine converts.', { number: next(), ...feature });
+    await resize(SMALL);
+    await expect(page.locator('.devseg .tag.warn')).toBeVisible();
+    await shoot(page, 'Status bar: the project\'s rate converted, small window', 'At 1024x700 with a project open: the tag stays whole; the about line\'s start and then the device\'s name are what shorten.', { number: next(), ...feature });
+    await resize(WIDE);
     await stop();
 
     // Dropouts: engine.status' xruns as an engine with dropouts answers them,
