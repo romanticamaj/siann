@@ -71,8 +71,8 @@ test('choosing the input takes effect at once, is kept, and is selected again af
   const dialog = page.getByTestId('studio-setup');
   await expect(page.getByTestId('setup-output').locator('option:checked')).toHaveText('fake');
   await expect(page.getByTestId('setup-input').locator('option:checked')).toHaveText(en['setup.noInput']);
-  // One kind of device: no driver row. No Apply, and nothing of the second phase.
-  await expect(dialog.getByRole('radiogroup')).toHaveCount(0);
+  // One kind of device: no driver row (the footer's buffer sizes are the one radio group). No Apply, and no control panel.
+  await expect(dialog.locator('.setup-dev').getByRole('radiogroup')).toHaveCount(0);
   await expect(dialog.getByRole('button')).toHaveText(['', en['setup.done']]);
   expect(await selects()).toEqual([]);
 
@@ -199,7 +199,7 @@ test('a Windows computer: the driver kinds by keyboard, one ASIO list, locked wh
   const route = await routeDevices(page, { id: asio, inputId: asio });
   await openFromMenu();
   await phase('running');
-  const radios = page.getByTestId('studio-setup').getByRole('radio');
+  const radios = page.getByTestId('studio-setup').locator('.setup-dev').getByRole('radio');
   await expect(radios).toHaveText([en['setup.kind.asio'], en['setup.kind.shared'], en['setup.kind.exclusive'], en['setup.kind.lowLatency']]);
   await expect(page.getByTestId('setup-kind-asio')).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByTestId('studio-setup')).toContainText(en['setup.hint.asio']);

@@ -1072,7 +1072,12 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .setup-f .sel { width: max-content; max-width: 100%; }
 .setup-f .sel:disabled { color: var(--tx-3); }
 .setup-f [role="radiogroup"] { width: max-content; }
-.setup-f .scale { display: flex; justify-content: space-between; gap: var(--space-2); color: var(--tx-2); font-size: var(--fs-small); }
+/* A footer wider than the dialog (a long locale) wraps rather than squeezing a
+   control; the meter's .scale (ui/lower-zone.css) places its spans absolutely,
+   this one keeps them in the row. */
+.setup-f { flex-wrap: wrap; row-gap: var(--space-3); }
+.setup-f .scale { display: flex; justify-content: space-between; gap: var(--space-2); font: inherit; font-size: var(--fs-small); color: var(--tx-2); }
+.setup-f .scale span { position: static; transform: none; line-height: inherit; white-space: nowrap; }
 .setup-f .scale span:last-child { text-align: right; }
 .setup-dev [data-testid="setup-panel"] { flex: none; white-space: nowrap; }
 .setup-f .done { margin-left: auto; border-color: var(--tx-3); align-self: center; min-height: calc(var(--space) * 7); padding: 0 calc(var(--space) * 4.5); }
