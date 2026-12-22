@@ -382,6 +382,25 @@ export type ArmBlock = 'disconnected' | 'noDevice' | 'noInput' | 'noTrackInput' 
 export type RecordBlock = 'disconnected' | 'guard' | 'committing' | 'noDevice' | 'noInput' | 'nothingArmed';
 export type InputBlock = 'recording' | 'committing' | 'guard';
 
+// The blocks that open a card (m5c-ui-record-path; UI redesign 11.1,
+// model/record-card.ts); every other one keeps its tooltip alone.
+export type CardCase = 'noDevice' | 'noInput' | 'nothingArmed' | 'trackInput';
+// The button a card opens at: the transport's Record, or a track's record enable.
+export type CardAnchor = { readonly button: 'record' } | { readonly button: 'arm'; readonly trackId: string };
+
+export function armCase(_block: ArmBlock | null): CardCase | null {
+  return null;
+}
+
+export function recordCase(_block: RecordBlock | null): CardCase | null {
+  return null;
+}
+
+// The track hears its input: monitor input, or auto while armed.
+export function isMonitoring(mode: MonitorMode, armed: boolean): boolean {
+  return mode === 'input' || (mode === 'auto' && armed);
+}
+
 export interface RecordToasts {
   push(text: string, reword?: (locale: Locale) => string): number;
 }
@@ -561,6 +580,19 @@ export class RecordController {
     return true;
   }
 
+  // A card case found after the click (macOS: the input opened and the track has no port of its width).
+  onBlocked(_listener: (card: CardCase, anchor: CardAnchor) => void): () => void {
+    return () => undefined;
+  }
+
+  chooseInputAndArm(_trackId: string, _input: InputPort): boolean {
+    return false;
+  }
+
+  setMonitor(_trackId: string, _mode: MonitorMode): boolean {
+    return false;
+  }
+
   toggleMonitor(trackId: string): boolean {
     if (!this.gates().monitor || this.guarded()) return false;
     const track = this.#track(trackId);
@@ -656,6 +688,8 @@ export class RecordController {
 export interface RecordBindings {
   // The primary selected track, or null.
   readonly selectedTrack: () => string | null;
+  // A card case blocks R or Record: the card at its button (m5c-ui-record-path).
+  readonly onBlocked?: (card: CardCase, anchor: CardAnchor) => void;
 }
 
 export function bindRecordCommands(commands: CommandRegistry, controller: RecordController, bindings: RecordBindings): () => void {

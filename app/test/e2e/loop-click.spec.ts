@@ -481,7 +481,7 @@ test('without a device cycle and the metronome are disabled with the reason and 
     await expect(button).toBeDisabled();
     // The reason, then (m5b-ui-project) the way into Studio Setup on a line of its own.
     const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    await expect(button).toHaveAttribute('title', new RegExp(`^[a-z_]+: ${escape(text)}\\n${escape(en['transport.studioSetupHint'])}$`));
+    await expect(button).toHaveAttribute('title', new RegExp(`^${escape(text)}\\n${escape(en['transport.studioSetupHint'])}$`));
   }
   // The band: drawn and edited without a device.
   await upperDrag(100, 300);

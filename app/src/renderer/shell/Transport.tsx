@@ -164,8 +164,8 @@ export function transportButton(
 // Whether the transport can run now: not without an audio device (the device
 // error's code in front of the catalog's reason), not without an engine.
 // Connected before the first engine.status answer, the engine decides.
-export function transportAvailability(status: EngineStatus | null, t: T, connected = true): TransportAvailability {
-  return availabilityOf(deviceKey(status), t, connected);
+export function transportAvailability(status: EngineStatus | null, t: T, connected = true, noDevice: NoDeviceKey = 'transport.noDevice'): TransportAvailability {
+  return availabilityOf(deviceKey(status), t, connected, noDevice);
 }
 
 // What of engine.status the transport depends on, as a primitive for
@@ -181,7 +181,7 @@ function deviceKey(status: EngineStatus | null): DeviceKey {
 
 // The reason without a device names what is unavailable: the transport, or
 // (m5-ui-loop-click) cycle or the metronome.
-type NoDeviceKey = Extract<MessageKey, 'transport.noDevice' | 'transport.noDeviceCycle' | 'transport.noDeviceClick' | 'tool.playNoDevice'>;
+export type NoDeviceKey = Extract<MessageKey, 'transport.noDevice' | 'transport.noDeviceCycle' | 'transport.noDeviceClick' | 'tool.playNoDevice'>;
 
 function availabilityOf(key: DeviceKey, t: T, connected: boolean, noDevice: NoDeviceKey = 'transport.noDevice'): TransportAvailability {
   if (key !== null && key !== 'device') {

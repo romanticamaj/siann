@@ -600,7 +600,7 @@ test('with no audio device the transport is disabled, its tooltip gives the reas
   await launch({ engineArgs: ['--fake-open-failures', '1000'], device: false });
   // The reason, then (m5b-ui-project) the way into Studio Setup on a line of its own.
   const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const reason = new RegExp(`^[a-z_]+: ${escape(en['transport.noDevice'])}\\n${escape(en['transport.studioSetupHint'])}$`);
+  const reason = new RegExp(`^${escape(en['transport.noDevice'])}\\n${escape(en['transport.studioSetupHint'])}$`);
   for (const id of ['transport-play', 'transport-stop', 'transport-to-start']) {
     const button = page.getByTestId(id);
     await expect(button).toBeDisabled();

@@ -1426,6 +1426,91 @@ test('the add track panel and the track menu fit in every locale at either windo
   expect(failures).toEqual([]);
 });
 
+// The record path (m5c-ui-record-path; UI redesign 11.1): Record's card with
+// no input open (the longest reason, naming the device), the nothing-armed
+// card, the input card of a track without an input, the monitor menu, the
+// feedback notice and the monitoring latency row. Their buttons, options and
+// menu items fit and stand on one line, and each popup stays in the window.
+test('the record path\'s cards, the monitor menu, the notice and the latency row fit in every locale at either window size', async () => {
+  test.setTimeout(240_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-record-path-'));
+  const sessionDir = seedBundle(scratch, [
+    { id: 'trk_vox', name: 'Vox Lead', input: { port: 0, channels: 1 } },
+    { id: 'trk_bare', name: 'Vox BG' },
+  ]);
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], hook: true });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const engine = await engineClient(page);
+  const CARD = '[data-testid=record-card] button, [data-testid=record-card] [role=option] > span';
+  const MENU = '[data-testid=monitor-menu] .mh, [data-testid=monitor-menu] .mi > span:first-child';
+  const NOTICE = '[data-testid=monitor-notice] button';
+  const LATENCY = '[data-testid=monitor-latency] > span, [data-testid=monitor-latency] button';
+  const failures: string[] = [];
+  const check = async (what: string, selector: string, box: string) => {
+    for (const entry of [...(await overflowing(selector)), ...(await wrapped(selector))]) failures.push(`${what}: ${entry}`);
+    const inside = await page.getByTestId(box).evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5 && el.scrollWidth <= el.clientWidth;
+    });
+    if (!inside) failures.push(`${what}: it leaves the window or its box`);
+  };
+  const record = page.getByTestId('transport-record');
+  // No input open: Record's card, in every locale and size.
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    for (const size of SIZES) {
+      await layOut(size);
+      await record.click({ force: true });
+      await expect(page.getByTestId('record-card')).toBeVisible();
+      await check(`${locale} ${size.width}x${size.height} (no input card)`, CARD, 'record-card');
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('record-card')).toBeHidden();
+    }
+  }
+  await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
+  await expect.poll(async () => ((await engine.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
+  await expect(record).toHaveAttribute('title', translator('pseudo' as Locale)('record.reason.nothingArmed'));
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    for (const size of SIZES) {
+      const where = `${locale} ${size.width}x${size.height}`;
+      await layOut(size, ['right']);
+      await page.getByTestId('track-header-trk_vox').locator('.name').click();
+      await record.click({ force: true });
+      await expect(page.getByTestId('record-card')).toBeVisible();
+      await check(`${where} (nothing armed card)`, CARD, 'record-card');
+      await page.keyboard.press('Escape');
+      await page.getByTestId('track-record-trk_bare').click({ force: true });
+      await expect(page.getByTestId('record-card').getByRole('option')).toHaveCount(3, { timeout: 15_000 });
+      await check(`${where} (input card)`, CARD, 'record-card');
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('record-card')).toBeHidden();
+      const monitor = page.locator('[data-part="inspector-monitor"]');
+      await monitor.click({ button: 'right' });
+      await expect(page.getByTestId('monitor-menu')).toBeVisible();
+      await check(`${where} (monitor menu)`, MENU, 'monitor-menu');
+      await page.keyboard.press('Escape');
+      await monitor.click();
+      await expect(monitor).toHaveAttribute('aria-pressed', 'true');
+      // The notice shows once per run: the test hook shows it again in each locale.
+      if (!(await page.getByTestId('monitor-notice').isVisible())) await page.evaluate(() => (window as unknown as { __siannRecordPath: { showNotice(trackId: string): void } }).__siannRecordPath.showNotice('trk_vox'));
+      await expect(page.getByTestId('monitor-notice')).toBeVisible();
+      await check(`${where} (notice)`, NOTICE, 'monitor-notice');
+      await page.getByTestId('monitor-notice-ok').click();
+      await expect(page.getByTestId('monitor-notice')).toBeHidden();
+      await expect(page.getByTestId('monitor-latency')).toBeVisible();
+      await check(`${where} (latency row)`, LATENCY, 'monitor-latency');
+      await monitor.click();
+      await expect(monitor).toHaveAttribute('aria-pressed', 'false');
+    }
+  }
+  engine.close();
+  expect(failures).toEqual([]);
+});
+
 // The pending takes dialog (m5b-ui-recording): a take recorded with a durable
 // second when the engine is killed; the restarted engine lists it, and the
 // dialog with Keep, Discard and Later fits in every locale at both sizes.

@@ -51,6 +51,10 @@ export interface EngineStatus {
   // One row per plugin slot of the heard document (m5b-ui-inserts-master;
   // docs/schemas/protocol-plugins-v0.md, "engine.status plugins[]").
   readonly plugins: readonly PluginStatus[];
+  // What a monitored input takes from the device input to the output, in
+  // session frames; null while no input is open (m5b-engine-monitoring; shown
+  // by m5c-ui-record-path as the monitoring latency).
+  readonly monitorRoundTripFrames: number | null;
 }
 
 // A slot's plugin as engine.status reports it: running or missing, and the
@@ -138,7 +142,7 @@ export function parseEngineStatus(value: unknown): EngineStatus | null {
   }
   const error = raw.deviceError as { code?: unknown; message?: unknown } | null | undefined;
   const deviceError = error && typeof error.code === 'string' ? Object.freeze({ code: error.code, message: typeof error.message === 'string' ? error.message : '' }) : null;
-  return Object.freeze({ device, deviceError, xruns: typeof raw.xruns === 'string' ? raw.xruns : null, plugins: parsePlugins(raw.plugins) });
+  return Object.freeze({ device, deviceError, xruns: typeof raw.xruns === 'string' ? raw.xruns : null, plugins: parsePlugins(raw.plugins), monitorRoundTripFrames: null });
 }
 
 // load {average, peak} of an engine.status answer, or null without one.

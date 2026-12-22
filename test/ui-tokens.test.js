@@ -544,3 +544,26 @@ test('tokens.ts is the generated mirror of tokens.css', () => {
 });
 
 if (process.argv.includes('--print-literals')) console.log(JSON.stringify(rendererLiterals(), null, 2));
+
+// m5c-ui-record-path (UI redesign 11.1): the report authorises --popover-w
+// (264 px), and the record path's rules are shell.css's under the module's
+// roots (.record-card, .monitor-menu, .monitor-latency), on existing tokens.
+test('--popover-w is 264 px, and the record path\'s rules sit under their roots in shell.css', () => {
+  assert.ok(tokens.has('popover-w'), 'tokens.css declares --popover-w');
+  assert.ok(/--popover-w:\s*calc\(264px \* var\(--scale\)\);/.test(TOKENS_CSS), 'tokens.css declares --popover-w');
+  const shell = noComments(read('app', 'renderer', 'shell.css'));
+  assert.ok(/\.record-card\s*\{[^}]*width:\s*var\(--popover-w\)/.test(shell), 'the card is --popover-w wide');
+  assert.ok(/\.monitor-menu\s*\{[^}]*var\(--popover-w\)/.test(shell), 'so is the monitor menu');
+  assert.ok(/\.monitor-latency\s*\{/.test(shell), 'the latency row has its rule');
+  // Every rule naming a class of the module's markup sits under one of its roots.
+  for (const rule of shell.match(/[^{}]+\{/g) ?? []) {
+    const selectors = rule.slice(0, -1).split(',').map((x) => x.trim());
+    for (const selector of selectors) {
+      if (!/\.(btn0|acts|pn|mini)\b|\bb\.t\b/.test(selector)) continue;
+      assert.ok(/^(:lang\(zh\)\s+)?\.(record-card|monitor-menu|monitor-latency)\b/.test(selector), `${selector} is under the module's root`);
+    }
+  }
+  // Not in the shared rules, and not in the old mockup.
+  assert.ok(!/\.(record-card|monitor-menu|monitor-latency)\b/.test(UI_CSS));
+  assert.ok(!/--popover-w/.test(UI_CSS), 'no shared rule names --popover-w');
+});

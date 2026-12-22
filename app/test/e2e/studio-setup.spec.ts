@@ -138,7 +138,7 @@ test('with no device a click on the transport opens Studio Setup, and a refusal 
   await launch({ args: ['--fake-open-failures', '5', '--device-backoff', '600000:600000:600000'] });
   const play = page.getByTestId('transport-play');
   await expect(play).toHaveAttribute('aria-disabled', 'true');
-  await expect(play).toHaveAttribute('title', `device_open_failed: ${en['transport.noDevice']}\n${en['transport.studioSetupHint']}`);
+  await expect(play).toHaveAttribute('title', `${en['transport.noDevice']}\n${en['transport.studioSetupHint']}`);
   // aria-disabled: Playwright's actionability check refuses it, a person's click does not.
   await play.click({ force: true });
   await expect(page.getByTestId('studio-setup')).toBeVisible();

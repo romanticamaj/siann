@@ -890,3 +890,175 @@ test('without features.loopRecording the state is M5b\'s: no committing, no loop
   assert.equal(r.controller.inputBlock('trk_1'), null);
   assert.deepEqual([r.early, r.continued], [['take_1:overflow'], []]);
 });
+
+// ---- the record path (m5c-ui-record-path; UI redesign 11.1, "From plugged in to recording").
+
+const monoTrack = (id: string, input?: { port: number; channels: number }) => ({ ...track(id), channels: 1, ...(input ? { input } : {}) }) as TrackEntity;
+const ARM_OR_SET = (method: string, params: Record<string, unknown>) => (method === 'record.arm' ? { recording: false, armed: [params.trackId], takes: [] } : {});
+const commandsOf = (sent: Array<{ method: string; params: Record<string, unknown> }>) => sent.map((s) => (s.method === 'command.execute' ? s.params.commands : s.method));
+
+test('choosing an input on the card sends one track.set_input and, after it succeeded, one record.arm', async () => {
+  const r = rig({ tracks: [monoTrack('trk_1', { port: 0, channels: 1 }), monoTrack('trk_3')], answer: ARM_OR_SET });
+  r.store.apply({ recording: false, armed: [], takes: [] });
+  assert.equal(r.controller.armBlock('trk_3'), 'noTrackInput');
+  assert.equal(r.controller.chooseInputAndArm('trk_3', { port: 1, channels: 1 }), true);
+  await settle();
+  assert.deepEqual(commandsOf(r.sent), [[{ op: 'track.set_input', trackId: 'trk_3', input: { port: 1, channels: 1 } }], 'record.arm']);
+  assert.deepEqual(r.sent.at(-1), { method: 'record.arm', params: { trackId: 'trk_3', armed: true } });
+  assert.equal(r.controller.isArmed('trk_3'), true);
+  assert.deepEqual(r.toasts, []);
+});
+
+test('a refused input sends no arm and raises one toast; under the edit guard nothing is sent', async () => {
+  const r = rig({ tracks: [monoTrack('trk_1', { port: 0, channels: 1 }), monoTrack('trk_3')], answer: (method) => (method === 'command.execute' ? new ProtocolError('stale_revision', 'stale') : {}) });
+  r.store.apply({ recording: false, armed: [], takes: [] });
+  assert.equal(r.controller.chooseInputAndArm('trk_3', { port: 1, channels: 1 }), true);
+  await settle();
+  assert.deepEqual(r.sent.map((s) => s.method), ['command.execute']);
+  assert.deepEqual(r.toasts, [refusalLine('stale_revision', 'stale', 'en')]);
+  const guarded = rig({ tracks: [monoTrack('trk_3')], blocked: () => true, answer: ARM_OR_SET });
+  guarded.store.apply({ recording: false, armed: [], takes: [] });
+  assert.equal(guarded.controller.chooseInputAndArm('trk_3', { port: 1, channels: 1 }), false);
+  await settle();
+  assert.deepEqual([guarded.sent, guarded.toasts], [[], []]);
+});
+
+// macOS's waiting input opened with `channels` inputs.
+function deferralOf(channels: number) {
+  let pending = true;
+  let opened = 0;
+  return {
+    opened: () => opened,
+    hook: (setStatus: (next: EngineStatus | null) => void) => ({
+      pending: () => pending,
+      open: async () => {
+        opened += 1;
+        pending = false;
+        setStatus(parseEngineStatus({ device: { ...DEVICE, input: { id: 'fake', channels, latencyFrames: 256 } } }));
+      },
+      subscribe: () => () => undefined,
+    }),
+  };
+}
+
+test('macOS: a record enable on a track without an input opens the waiting input, sets the first free port of its width, then arms', async () => {
+  const d = deferralOf(2);
+  const r = rig({ status: NO_INPUT, deferred: d.hook, tracks: [monoTrack('trk_1', { port: 0, channels: 1 }), monoTrack('trk_3')], answer: ARM_OR_SET });
+  r.store.apply({ recording: false, armed: [], takes: [] });
+  assert.equal(r.controller.armBlock('trk_3'), null, 'the press opens the input');
+  assert.equal(r.controller.toggleArm('trk_3'), true);
+  await settle();
+  assert.equal(d.opened(), 1);
+  assert.deepEqual(commandsOf(r.sent), [[{ op: 'track.set_input', trackId: 'trk_3', input: { port: 1, channels: 1 } }], 'record.arm']);
+  assert.deepEqual(r.sent.at(-1)?.params, { trackId: 'trk_3', armed: true });
+});
+
+test('macOS: with no port of the track\'s width, or under the edit guard, nothing is sent and the input card is reported', async () => {
+  const d = deferralOf(1);
+  const stereo = { ...track('trk_9'), name: 'Pad', channels: 2 } as TrackEntity;
+  const r = rig({ status: NO_INPUT, deferred: d.hook, tracks: [stereo], answer: ARM_OR_SET });
+  r.store.apply({ recording: false, armed: [], takes: [] });
+  const blocked: unknown[] = [];
+  const off = r.controller.onBlocked((card, anchor) => blocked.push([card, anchor]));
+  assert.equal(r.controller.toggleArm('trk_9'), true);
+  await settle();
+  assert.deepEqual(r.sent, []);
+  assert.deepEqual(blocked, [['trackInput', { button: 'arm', trackId: 'trk_9' }]]);
+  off();
+  let heard = true;
+  const g = deferralOf(2);
+  const guarded = rig({ status: NO_INPUT, deferred: g.hook, tracks: [monoTrack('trk_3')], blocked: () => heard, answer: ARM_OR_SET });
+  guarded.store.apply({ recording: false, armed: [], takes: [] });
+  const seen: unknown[] = [];
+  guarded.controller.onBlocked((card) => seen.push(card));
+  guarded.controller.toggleArm('trk_3');
+  await settle();
+  assert.deepEqual([guarded.sent, seen], [[], ['trackInput']]);
+  heard = false;
+});
+
+test('setMonitor sends one track.set_monitor for off, auto and input, nothing for the mode already set, and is held by the edit guard', async () => {
+  let heard = false;
+  const r = rig({ tracks: [monoTrack('trk_1', { port: 0, channels: 1 }), { ...monoTrack('trk_2'), monitor: 'auto' } as TrackEntity], blocked: () => heard });
+  assert.equal(r.controller.setMonitor('trk_1', 'auto'), true);
+  assert.equal(r.controller.setMonitor('trk_1', 'input'), true);
+  assert.equal(r.controller.setMonitor('trk_2', 'off'), true);
+  assert.equal(r.controller.setMonitor('trk_1', 'off'), false, 'trk_1 is off in the document');
+  assert.equal(r.controller.setMonitor('trk_2', 'auto'), false, 'trk_2 is auto already');
+  assert.equal(r.controller.setMonitor('trk_x', 'input'), false, 'no such track');
+  heard = true;
+  assert.equal(r.controller.setMonitor('trk_1', 'input'), false);
+  await settle();
+  assert.deepEqual(commandsOf(r.sent), [
+    [{ op: 'track.set_monitor', trackId: 'trk_1', monitor: 'auto' }],
+    [{ op: 'track.set_monitor', trackId: 'trk_1', monitor: 'input' }],
+    [{ op: 'track.set_monitor', trackId: 'trk_2', monitor: 'off' }],
+  ]);
+  // The click keeps its toggle: off to input, input or auto to off.
+  heard = false;
+  r.sent.length = 0;
+  assert.equal(r.controller.toggleMonitor('trk_1'), true);
+  assert.equal(r.controller.toggleMonitor('trk_2'), true);
+  await settle();
+  assert.deepEqual(commandsOf(r.sent), [[{ op: 'track.set_monitor', trackId: 'trk_1', monitor: 'input' }], [{ op: 'track.set_monitor', trackId: 'trk_2', monitor: 'off' }]]);
+  const without = rig({ caps: { ...FULL, features: { ...FULL.features, monitoring: false } } });
+  assert.equal(without.controller.setMonitor('trk_1', 'input'), false);
+});
+
+test('setMonitor opens the waiting input first for auto and input, and not for off', async () => {
+  const d = deferralOf(2);
+  const r = rig({ status: NO_INPUT, deferred: d.hook, tracks: [monoTrack('trk_1'), { ...monoTrack('trk_2'), monitor: 'input' } as TrackEntity] });
+  assert.equal(r.controller.setMonitor('trk_2', 'off'), true);
+  await settle();
+  assert.equal(d.opened(), 0);
+  assert.equal(r.controller.setMonitor('trk_1', 'auto'), true);
+  await settle();
+  assert.equal(d.opened(), 1);
+  assert.deepEqual(commandsOf(r.sent), [[{ op: 'track.set_monitor', trackId: 'trk_2', monitor: 'off' }], [{ op: 'track.set_monitor', trackId: 'trk_1', monitor: 'auto' }]]);
+});
+
+test('R and Num * open the card at their button when a card case blocks them, and still decline for the other blocks', async () => {
+  const blocked: unknown[] = [];
+  const onBlocked = (card: string, anchor: unknown) => void blocked.push([card, anchor]);
+  // Nothing armed: Record's card; a track without an input: record enable's.
+  const r = rig();
+  r.store.apply({ recording: false, armed: [], takes: [] });
+  const commands = new CommandRegistry();
+  let selected: string | null = 'trk_2';
+  const off = bindRecordCommands(commands, r.controller, { selectedTrack: () => selected, onBlocked });
+  assert.equal(commands.run('window', 'transport.record'), true);
+  assert.equal(commands.run('project', 'track.recordEnable'), true);
+  assert.deepEqual(blocked, [
+    ['nothingArmed', { button: 'record' }],
+    ['trackInput', { button: 'arm', trackId: 'trk_2' }],
+  ]);
+  selected = null;
+  assert.equal(commands.run('project', 'track.recordEnable'), false, 'no track selected');
+  off();
+  // No device and no input open: the same cards for both keys.
+  for (const [status, card] of [[parseEngineStatus({ device: null }), 'noDevice'], [NO_INPUT, 'noInput']] as const) {
+    const each = rig({ status });
+    each.store.apply({ recording: false, armed: ['trk_1'], takes: [] });
+    const seen: unknown[] = [];
+    const c = new CommandRegistry();
+    bindRecordCommands(c, each.controller, { selectedTrack: () => 'trk_1', onBlocked: (k) => void seen.push(k) });
+    assert.equal(c.run('window', 'transport.record'), true);
+    assert.equal(c.run('project', 'track.recordEnable'), true);
+    assert.deepEqual(seen, [card, card]);
+  }
+  // Recording keeps record enable's tooltip alone; the guard keeps Record's: both decline, and no card.
+  const recording = rig();
+  recording.store.apply({ recording: true, armed: ['trk_1'], takes: [] });
+  const guarded = rig({ blocked: () => true });
+  guarded.store.apply({ recording: false, armed: ['trk_1'], takes: [] });
+  const none: unknown[] = [];
+  const c1 = new CommandRegistry();
+  bindRecordCommands(c1, recording.controller, { selectedTrack: () => 'trk_1', onBlocked: (k) => void none.push(k) });
+  const c2 = new CommandRegistry();
+  bindRecordCommands(c2, guarded.controller, { selectedTrack: () => 'trk_1', onBlocked: (k) => void none.push(k) });
+  assert.equal(c1.run('project', 'track.recordEnable'), false);
+  assert.equal(c2.run('window', 'transport.record'), false);
+  assert.deepEqual(none, []);
+  await settle();
+  for (const each of [r, recording, guarded]) assert.deepEqual(each.sent, []);
+});

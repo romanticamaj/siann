@@ -145,6 +145,11 @@ export function MonitorButton({ host, track }: { host: RecordHost; track: TrackE
   );
 }
 
+// The monitoring latency row (m5c-ui-record-path), stub.
+export function MonitorLatencyView(_props: { readonly text: string | null; readonly onAdjust?: () => void }) {
+  return null;
+}
+
 export function InputRow({ host, track }: { host: RecordHost; track: TrackEntity }) {
   const t = useT();
   const open = useRecordValue<number | null>(host, (c) => c.openChannels(), null);

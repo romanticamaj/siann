@@ -773,3 +773,23 @@ test('the remembered add choice: one mono audio track by default, set by its act
   assert.deepEqual(parseLayout(JSON.stringify({ addTrack: { kind: 'midi', channels: 6, output: 4, noInput: 'yes' } })).addTrack, first);
   assert.deepEqual(parseLayout(JSON.stringify({ addTrack: { kind: 'bus', channels: 2 } })).addTrack, { kind: 'bus', channels: 2, output: null, noInput: false });
 });
+
+// m5c-ui-record-path (UI redesign 11.1): "Don't remind again" on the monitoring
+// notice is kept per user in siann.layout.v1.
+test('monitorNotice is ask by default, an unknown value reads as ask, never is written and read back', () => {
+  assert.equal(DEFAULT_LAYOUT.monitorNotice, 'ask');
+  assert.equal(parseLayout(null).monitorNotice, 'ask');
+  assert.equal(parseLayout(JSON.stringify({ monitorNotice: 'later' })).monitorNotice, 'ask');
+  assert.equal(parseLayout(JSON.stringify({ monitorNotice: 3 })).monitorNotice, 'ask');
+  assert.equal(parseLayout(JSON.stringify({ monitorNotice: 'never' })).monitorNotice, 'never');
+  const state = run(initialShellState(DEFAULT_LAYOUT), { type: 'monitorNotice', value: 'never' });
+  assert.equal(state.layout.monitorNotice, 'never');
+  assert.equal(parseLayout(serializeLayout(state.layout)).monitorNotice, 'never');
+  assert.equal(viewFor(state.layout, null).monitorNotice, 'never');
+  // The store writes it, and a new store (a new run) reads it.
+  const saved = new Map<string, string>();
+  const storage = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => void saved.set(key, value) };
+  const first = createLayoutStore({ storage });
+  first.dispatch({ type: 'monitorNotice', value: 'never' });
+  assert.equal(createLayoutStore({ storage }).getSnapshot().layout.monitorNotice, 'never');
+});

@@ -8,8 +8,8 @@
 // - Record enable from the header, the strip, the Inspector and R; a second
 //   client arms and sets an input and the window follows; the input selector
 //   sends track.set_input.
-// - Record's disabled reasons: no input open (a click opens Studio Setup),
-//   nothing armed.
+// - Record's disabled reasons: no input open (a click opens its card,
+//   m5c-ui-record-path), nothing armed.
 // - A recording after a one-bar count-in starts at the record position and,
 //   stopped after four bars, is one clip of at least four bars; while it
 //   runs a red clip grows on the armed track with no React commit per frame;
@@ -243,17 +243,20 @@ test('record enable from the header, the strip, the Inspector and R; another cli
   await expect(page.getByTestId('inspector-input-name')).toHaveText('Stereo In 1/2');
 });
 
-test('Record is disabled with its reason: no input open opens Studio Setup; nothing armed', async () => {
+test('Record is disabled with its reason: no input open opens its card; nothing armed', async () => {
   await launch({}, { input: false });
   const record = page.getByTestId('transport-record');
   await expect(record).toHaveAttribute('aria-disabled', 'true');
   // Drawn as a disabled transport button: dimmed, not the red of .tbtn.rec.
   expect(await recordColor()).toBe(await tokenColor('--tx-4'));
-  await expect(record).toHaveAttribute('title', `${en['record.reason.noInput']}\n${en['transport.studioSetupHint']}`);
+  await expect(record).toHaveAttribute('title', en['record.reason.noInput']);
   // aria-disabled: Playwright's actionability check refuses it, a person's click does not.
+  // The click opens the card (m5c-ui-record-path), not Studio Setup itself.
   await record.click({ force: true });
-  await expect(page.getByTestId('studio-setup')).toBeVisible();
+  await expect(page.getByTestId('record-card')).toBeVisible();
+  await expect(page.getByTestId('studio-setup')).toBeHidden();
   await page.keyboard.press('Escape');
+  await expect(page.getByTestId('record-card')).toBeHidden();
   await openInput();
   await expect(record).toHaveAttribute('title', en['record.reason.nothingArmed']);
   expect(await recordColor()).toBe(await tokenColor('--tx-4'));

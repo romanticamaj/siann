@@ -10,7 +10,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { translator } from '../../src/renderer/i18n/t';
+import { parseEngineStatus } from '../../src/renderer/model/engine-status';
 import { PlayToolController, type PlayToolTransport } from '../../src/renderer/model/play-tool';
+import { transportAvailability } from '../../src/renderer/shell/Transport';
 
 function fake(options: { cursor?: string | null; playing?: boolean; recording?: boolean; available?: boolean } = {}) {
   const calls: string[] = [];
@@ -115,4 +118,17 @@ test('without a cursor to return to, the release stops and does not locate', asy
   tool.press(1000n);
   await tool.release();
   assert.deepEqual(f.calls, ['locate 1000', 'play', 'stop']);
+});
+
+// UI redesign 11.1 (m5c-ui-record-path): the Play tool's tooltip without a
+// device is the catalog's sentence, with no engine code in front of it.
+test('without a device the Play tool\'s tooltip carries no engine code', () => {
+  const status = parseEngineStatus({ device: null, deviceError: { code: 'device_open_failed', message: 'open failed' }, xruns: '0' });
+  for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+    const t = translator(locale);
+    const availability = transportAvailability(status, t, true, 'tool.playNoDevice');
+    assert.equal(availability.enabled, false);
+    assert.equal(availability.reason, t('tool.playNoDevice'), locale);
+    assert.ok(!availability.reason!.includes('device_open_failed'), locale);
+  }
 });

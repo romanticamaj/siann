@@ -2110,3 +2110,75 @@ test('Transport tour (m5c-ui-transport)', async () => {
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: transport states to ${number - 1} in ${OUT}`);
 });
+
+// From plugged in to recording (m5c-ui-record-path; UI redesign 11.1): states
+// appended after the transport tour's. References:
+// 2026-12-20-siann-ux-review/audio-setup/shots/record-path*.png.
+const RECORD_PATH_FEATURE = 'm5c-ui-record-path';
+
+test('Record path tour (m5c-ui-record-path)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== RECORD_PATH_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(57, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: RECORD_PATH_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-record-path-'));
+  let engine: EngineClient | undefined;
+  try {
+    const bundle = prepareBundle();
+    // The kept fake device without an input.
+    await launch(path.dirname(bundle));
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    engine = await engineClient(page);
+    await page.getByTestId('track-header-trk_voxlead').locator('.name').click();
+    const record = page.getByTestId('transport-record');
+    const card = page.getByTestId('record-card');
+    await record.click({ force: true });
+    await expect(card).toBeVisible();
+    await shoot(page, 'Record path: Record without an input', `Record is blocked (no input open on the running device); a press opens a card under it with the reason and one action, Open Studio Setup, which has the focus: "${(await card.locator('p').textContent()) ?? ''}". Reference: audio-setup/shots/record-path.png.`, { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
+    await expect.poll(async () => ((await engine!.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
+    await expect(record).toHaveAttribute('title', /record-enabled/);
+    await record.click({ force: true });
+    await expect(card).toBeVisible();
+    await shoot(page, 'Record path: nothing armed', 'The input is open and no track is record-enabled: the card names the selected track and its action record-enables it.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await page.getByTestId('track-record-trk_voxlead').click({ force: true });
+    await expect(card.getByRole('option').first()).toBeFocused({ timeout: 15_000 });
+    await shoot(page, 'Record path: a track without an input', 'Vox Lead has no input: its record enable opens the input card, the open input\'s ports with the track\'s width first. A choice sets the input and record-enables the track in one action. Reference: audio-setup/shots/record-path-state1.png.', { number: next(), ...feature });
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('track-record-trk_voxlead')).toHaveAttribute('aria-pressed', 'true');
+    const monitor = page.locator('[data-part="inspector-monitor"]');
+    await monitor.click({ button: 'right' });
+    await expect(page.getByTestId('monitor-menu')).toBeVisible();
+    await shoot(page, 'Record path: the monitor menu', 'A right-click on the Inspector\'s monitor (or the menu key, Shift+F10, a long press): Off, Auto with its sentence, Always input; the current one checked.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await monitor.click();
+    await expect(page.getByTestId('monitor-notice')).toBeVisible();
+    await shoot(page, 'Record path: the feedback notice', 'The first turn-on in a run: a notice under the monitor about feedback through speakers, with Got it and Don\'t remind again. Reference: audio-setup/shots/record-path-state2.png.', { number: next(), ...feature });
+    await page.getByTestId('monitor-notice-ok').click();
+    await expect(page.getByTestId('monitor-latency')).toBeVisible();
+    await shoot(page, 'Record path: monitoring with its latency', `Vox Lead monitors its input: the Routing section's last row shows the engine's round trip as the monitoring latency (${(await page.getByTestId('monitor-latency').locator('b.num').textContent()) ?? ''}) with Adjust buffer, which opens Studio Setup.`, { number: next(), ...feature });
+    await record.click();
+    await expect(record).toHaveAttribute('aria-pressed', 'true');
+    await shoot(page, 'Record path: recording', 'Record pressed with Vox Lead record-enabled: the take grows on its lane.', { number: next(), ...feature });
+    await page.getByTestId('transport-stop').click();
+    await expect(record).toHaveAttribute('aria-pressed', 'false');
+  } finally {
+    engine?.close();
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: record path states to ${number - 1} in ${OUT}`);
+});
