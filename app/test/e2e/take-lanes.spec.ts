@@ -202,7 +202,8 @@ test('after a three-pass loop recording the lanes open once, each pass in its ow
   // Open by themselves, one row per pass, takes-a's words.
   await expect(lanes(page)).toBeVisible();
   await expect(button).toHaveAttribute('aria-expanded', 'true');
-  await expect(button).toHaveText(`${passes} takes`);
+  await expect(button).toHaveText(String(passes));
+  await expect(button).toHaveAccessibleName(`${passes} takes`);
   await expect(lanes(page).locator('.tk-head')).toHaveCount(passes);
   await expect(lanes(page).locator('.tk-foot .pickbtn')).toHaveText([en['takes.keep'], en['takes.toTracks']]);
   await expect(lanes(page).locator('.msr')).toHaveCount(0);
