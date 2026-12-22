@@ -116,7 +116,7 @@ function render(options: { snapshot?: Snapshot | null; history?: UndoAvailabilit
     model,
     state,
     deviceReady: () => true,
-    capabilities: () => capabilitySelector(FULL),
+    capabilities: () => capabilitySelector(options.capabilities ?? FULL),
     toasts,
     locale: () => 'en',
   });
@@ -198,6 +198,12 @@ test('the top bar has the mockup\'s structure: header.topbar > .tb-left + .trans
   ]);
   assert.match(markup, /<div class="brand" data-part="brand"><b><i><\/i><\/b><\/div>/);
   assert.match(markup, /<div class="session" data-part="session-name" data-testid="session-name"[^>]*><span[^>]*>Song<\/span> <svg class="i s" viewBox="0 0 16 16"/);
+  // The name again as data-name, and whole in the tooltip: shell.css reads
+  // the name's smallest width from the first when it shortens the name
+  // (UI redesign 11.1, the top bar's order of 2026-12-22). No step is taken
+  // before the bar is laid out.
+  assert.match(markup, /<div class="session" data-part="session-name" data-testid="session-name" title="Song" data-name="Song">/);
+  assert.doesNotMatch(markup, /data-tight/);
   assert.deepEqual(children(markup, /<div class="transport" /), ['div.tgroup[transport-buttons]', 'div.lcd[display]', 'div.tgroup[transport-click]']);
   assert.deepEqual(children(markup, /<div class="tgroup" data-part="transport-buttons"/), [
     'button.tbtn[transport-start]',
@@ -207,17 +213,29 @@ test('the top bar has the mockup\'s structure: header.topbar > .tb-left + .trans
     // Record (m5b-ui-recording) without a record host: the box a .tbtn holds (UI redesign 3.0; 10.11, 19).
     'span.transport-hold.transport-hold-tbtn',
   ]);
+  // m5c-ui-transport (transport-a): no time cell; the position and the tempo
+  // are button.cell, the locators a .loc of two buttons, the Sig cell .static.
   assert.deepEqual(children(markup, /<div class="lcd" /), [
-    'div.cell[display-position]',
-    'div.cell[display-time]',
+    'button.cell[display-position]',
     'div.cell[display-locators]',
-    'div.cell[display-tempo]',
-    'div.cell[display-signature]',
+    'button.cell[display-tempo]',
+    'div.cell.static[display-signature]',
   ]);
-  for (const part of ['display-position', 'display-time', 'display-tempo', 'display-signature']) {
-    assert.deepEqual(children(markup, new RegExp(`<div class="cell" data-part="${part}"`)).map((c) => c.split('[')[0]), ['span.lbl', part === 'display-position' ? 'span.val' : 'span.val.sm'], part);
+  assert.ok(!markup.includes('display-time') && !markup.includes('position-secondary'));
+  for (const [tag, cls, part] of [['button', 'cell', 'display-position'], ['button', 'cell', 'display-tempo'], ['div', 'cell static', 'display-signature']] as const) {
+    assert.deepEqual(children(markup, new RegExp(`<${tag}[^>]*class="${cls}" data-part="${part}"`)).map((c) => c.split('[')[0]), ['span.lbl', part === 'display-position' ? 'span.val' : 'span.val.sm'], part);
   }
-  assert.deepEqual(children(markup, /<div class="tgroup" data-testid="transport-click" data-part="transport-click"/), ['button.tbtn[transport-metronome]']);
+  assert.deepEqual(children(markup, /<div class="cell" data-part="display-locators"/).map((c) => c.split('[')[0]), ['span.lbl', 'span.loc']);
+  assert.deepEqual(children(markup, /<span class="loc"/), ['button', 'em', 'button']);
+  // The click group holds the metronome, the record options and the collapsed button (m5c-ui-transport).
+  assert.deepEqual(children(markup, /<div class="tgroup" data-testid="transport-click" data-part="transport-click"/), [
+    'button.tbtn[transport-metronome]',
+    'button.tbtn.wide.record-toggle',
+    'button.tbtn.wide.record-toggle',
+    'button.tbtn.record-toggle',
+    'button.tbtn.record-toggle',
+    'button.tbtn.wide.record-options-all',
+  ]);
   assert.deepEqual(children(markup, /<div class="tb-right">/), ['span.dsp[dsp-load]', 'span.zones[zone-buttons]', 'button.aibtn[plans-button]']);
   assert.deepEqual(children(markup, /<span class="zones" /), [
     // m5b-ui-editor-channel: the Channel zone button, first of the four, off by default.
@@ -227,10 +245,10 @@ test('the top bar has the mockup\'s structure: header.topbar > .tb-left + .trans
     'button.iconbtn.on[zone-button-right]',
   ]);
   // The icons are the mockup's: svg.i in the buttons, svg.i.s by the session name and in the Plans button.
-  // undo, redo, start, cycle, stop, play, the metronome, four zone buttons and the Plans button's spark
-  assert.equal((markup.match(/<svg class="i" viewBox="0 0 16 16"/g) ?? []).length, 12);
-  // the session's chevron and the branch chip's icon (m5b-ui-audition)
-  assert.equal((markup.match(/<svg class="i s" viewBox="0 0 16 16"/g) ?? []).length, 2);
+  // undo, redo, start, cycle, stop, play, the metronome, punch in and out (m5c-ui-transport), four zone buttons and the Plans button's spark
+  assert.equal((markup.match(/<svg class="i" viewBox="0 0 16 16"/g) ?? []).length, 14);
+  // the session's chevron, the branch chip's icon (m5b-ui-audition) and the collapsed record options' chevron
+  assert.equal((markup.match(/<svg class="i s" viewBox="0 0 16 16"/g) ?? []).length, 3);
   assert.match(markup, /<button[^>]*class="aibtn"[^>]*data-part="plans-button"[^>]*><svg class="i" viewBox="0 0 16 16"/);
   // The old wrappers are gone.
   for (const gone of ['transport-locators', 'position-display"', 'top-bar"', 'zone-buttons"', 'transport-buttons"']) {
@@ -273,10 +291,10 @@ test('every hold element is empty, hidden, has no role, no tabindex and no data-
 // <em>, reading the metre the bar maths reads; a readout, not a control.
 test('the Sig cell is the mockup\'s markup, reads formatSignature() and is no control', () => {
   const markup = render();
-  const open = /<div class="cell" data-part="display-signature"[^>]*>/.exec(markup);
+  const open = /<div class="cell static" data-part="display-signature"[^>]*>/.exec(markup);
   assert.ok(open, 'the Sig cell is there');
   const tagText = open[0];
-  assert.deepEqual(children(markup, /<div class="cell" data-part="display-signature"/), ['span.lbl', 'span.val.sm']);
+  assert.deepEqual(children(markup, /<div class="cell static" data-part="display-signature"/), ['span.lbl', 'span.val.sm']);
   const cell = markup.slice(open.index, markup.indexOf('</div>', open.index) + '</div>'.length);
   assert.match(cell, /<span class="lbl" aria-hidden="true">Sig<\/span>/);
   assert.match(cell, /<span class="val sm"[^>]*>4<em>\/<\/em>4<\/span>/);
@@ -294,20 +312,29 @@ test('the Sig cell is the mockup\'s markup, reads formatSignature() and is no co
   assert.ok(!display.includes('title='), display);
 });
 
-test('the locator cell without locators keeps --display-locators-empty-w and no id; the old wrapper is gone', () => {
-  const markup = render({ snapshot: sampleSnapshot() });
+test('the locator cell on an engine without session.set_locators keeps --display-locators-empty-w and no id; the old wrapper is gone', () => {
+  const noLocators: Capabilities = {
+    ...FULL,
+    commands: (FULL.commands ?? []).filter((c) => c !== 'session.set_locators'),
+    features: Object.fromEntries(Object.entries(FULL.features ?? {}).filter(([name]) => name !== 'locators')),
+  };
+  const markup = render({ snapshot: sampleSnapshot(), capabilities: noLocators });
   assert.ok(!markup.includes('data-part="display-locators"'));
   assert.deepEqual(children(markup, /<div class="lcd" /), [
-    'div.cell[display-position]',
-    'div.cell[display-time]',
+    'button.cell[display-position]',
     'span.cell.display-locators-empty',
-    'div.cell[display-tempo]',
-    'div.cell[display-signature]',
+    'button.cell[display-tempo]',
+    'div.cell.static[display-signature]',
   ]);
   assert.match(markup, /<span class="cell display-locators-empty" aria-hidden="true"><\/span>/);
   const css = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'renderer', 'shell.css'), 'utf8');
   assert.match(css, /\.display-locators-empty\s*\{[^}]*width:\s*var\(--display-locators-empty-w\)/);
   assert.doesNotMatch(css, /\.transport-locators/);
+  // A session without locators on an engine that sets them: the cell is drawn
+  // (transport-a; UI redesign 3.2, 11.1), not the empty box.
+  const drawn = render({ snapshot: sampleSnapshot() });
+  assert.ok(drawn.includes('data-part="display-locators"'));
+  assert.ok(!drawn.includes('display-locators-empty'));
 });
 
 // m5b-ui-meter (UR-14; mockup.html line 242): the DSP load is the mockup's
@@ -520,15 +547,17 @@ test('before the first snapshot the session name is empty and the chip is absent
 test('the session name carries the saved mark while the head is newer than the last save, and none over the start view', () => {
   const t = translator('en');
   const clean = render({ marked: false });
-  assert.match(clean, /<div class="session" data-part="session-name" data-testid="session-name" title="Song"><span[^>]*>Song<\/span> <svg/);
+  assert.match(clean, /<div class="session" data-part="session-name" data-testid="session-name" title="Song" data-name="Song"><span[^>]*>Song<\/span> <svg/);
   const marked = render({ marked: true });
   const session = /<div class="session"[^>]*>[\s\S]*?<\/div>/.exec(marked)![0];
   assert.match(session, /data-unsaved="true"/);
   assert.ok(session.includes(`title="${t('session.unsavedTitle', { name: 'Song' })}"`), session);
   assert.match(session, /<span[^>]*>Song<\/span>(<!-- -->)? •(<!-- -->)? <svg/, session);
+  // data-name is the name alone, without the mark's sentence: shell.css takes the name's smallest width from it.
+  assert.match(session, / data-name="Song">/);
   // The structure stays the mockup's: the name's span and the chevron, nothing more.
   assert.deepEqual(children(marked, /<div class="session"/), ['span', 'svg.i.s']);
   assert.equal(t('session.unsavedMark'), '•');
   const hidden = render({ nameHidden: true, marked: true });
-  assert.match(hidden, /<div class="session" data-part="session-name" data-testid="session-name" title=""><span[^>]*><\/span> <svg/);
+  assert.match(hidden, /<div class="session" data-part="session-name" data-testid="session-name" title="" data-name=""><span[^>]*><\/span> <svg/);
 });

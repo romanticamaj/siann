@@ -245,7 +245,18 @@ const fakeRow = (id: string, name: string, extra: Record<string, unknown> = {}) 
 function writeList(file: string, rows: readonly unknown[]): void {
   // Written whole, then renamed: the engine never reads half a file.
   fs.writeFileSync(`${file}.tmp`, JSON.stringify(rows));
-  fs.renameSync(`${file}.tmp`, file);
+  // On Windows the rename is refused (EPERM) while the engine has the list open
+  // to read it; try again for a moment.
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      fs.renameSync(`${file}.tmp`, file);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if ((code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY') || attempt >= 50) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
 }
 
 const deviceReads = () => page.evaluate(() => window.__siannClient!.sent().filter((r) => r.method === 'engine.devices').length);

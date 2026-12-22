@@ -614,7 +614,7 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Playing meters',
-    `Transport playing from 1.2 s on the fake device, started with the top bar's start button (pressed), with Vox Lead's solo clicked off (FX stays muted) and auto-scroll off; the timeline and the mixer are both in view. The position display reads ${await page.getByTestId('position-primary').textContent()} (Bars+Beats) over ${await page.getByTestId('position-secondary').textContent()} (Seconds). Meter peaks (linear) at the shot: ${peaks.join(', ')}. The project cursor is drawn on the overlay layer at x = ${Math.round((await timeline<number | null>('cursorX')) ?? -1)} px. The lower zone's tab row ends with the rack switches Routing, Inserts and Sends (m5b-ui-sends-buses), Inserts lit: one rack at a time in the strips' rack row.`,
+    `Transport playing from 1.2 s on the fake device, started with the top bar's start button (pressed), with Vox Lead's solo clicked off (FX stays muted) and auto-scroll off; the timeline and the mixer are both in view. The position display reads ${await page.getByTestId('position-primary').textContent()} (Bars+Beats; no time cell since m5c-ui-transport). Meter peaks (linear) at the shot: ${peaks.join(', ')}. The project cursor is drawn on the overlay layer at x = ${Math.round((await timeline<number | null>('cursorX')) ?? -1)} px. The lower zone's tab row ends with the rack switches Routing, Inserts and Sends (m5b-ui-sends-buses), Inserts lit: one rack at a time in the strips' rack row.`,
   );
   await page.getByTestId('transport-stop').click();
   await expect(page.getByTestId('transport-play')).toHaveAttribute('aria-pressed', 'false');
@@ -882,7 +882,7 @@ test('UX screenshot tour', async () => {
   await page.mouse.down();
   await page.mouse.move(loopBox.x + barX(4), loopBox.y + RULER_UPPER / 2, { steps: 5 });
   await page.mouse.up();
-  await expect(page.getByTestId('display-locators')).toBeVisible();
+  await expect(page.getByTestId('locator-left')).not.toHaveText('–.–');
   await page.getByTestId('transport-cycle').click();
   await expect(page.getByTestId('transport-cycle')).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(async () => (await timeline<{ cycle: boolean } | null>('locatorBand'))?.cycle).toBe(true);
@@ -2035,4 +2035,78 @@ test('Status bar and first start tour (m5c-ui-status-first-run)', async () => {
   }
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: status bar and first start states to ${number - 1} in ${OUT}`);
+});
+
+// The transport's record options and typed values (m5c-ui-transport; UI
+// redesign 11.1, 2A and 2B, the transport's decisions of 2026-12-22),
+// appended after the status bar's: the toggles lit with the line under the top
+// bar, the bars popover, a typed tempo refused, the bar at 1361 px (the
+// session's name gives way) and at 1360 px (the options in one button, the
+// line under it), and the collapsed button at 1280 px with its panel. Every earlier state shows the top bar without the
+// time cell and with the toggles off, which the earlier tests retake.
+const TRANSPORT_FEATURE = 'm5c-ui-transport';
+
+test('Transport tour (m5c-ui-transport)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== TRANSPORT_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(57, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: TRANSPORT_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-transport-'));
+  let engine: EngineClient | undefined;
+  try {
+    const bundle = prepareBundle();
+    await launch(path.dirname(bundle), {}, FAKE_INPUT);
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await expect(page.getByTestId('record-toggle-count-in')).toBeEnabled();
+    engine = await engineClient(page);
+    await engine.call('command.execute', { commands: [{ op: 'session.set_locators', left: String(8 * 2 * RATE), right: String(12 * 2 * RATE) }] });
+    await page.getByTestId('record-toggle-count-in').click();
+    await page.getByTestId('record-toggle-punch-in').click();
+    await expect(page.getByTestId('record-toggle-punch-in')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('record-line')).toBeVisible();
+    await shoot(page, 'Transport: record options lit, and the line under the top bar', `Count-in and punch in are on in the bar (lit; punch in in the record colour), and the line under the top bar says what Record will do: "${(await page.getByTestId('record-line').textContent()) ?? ''}". The position cell has no time cell beside it. Reference: 2026-12-20-siann-ux-review/arrange/shots/transport-a.png.`, { number: next(), ...feature });
+    await page.getByTestId('record-toggle-count-in').locator('.caret').click();
+    await expect(page.getByTestId('record-bars-pop')).toBeVisible();
+    await shoot(page, 'Transport: the count-in\'s bars', 'The caret of a toggle opens its bar count (1 to 8) with its switch and a line on what it does. Reference: arrange/shots/transport-a-state2.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await page.locator('[data-part=display-tempo]').click();
+    await page.getByTestId('tempo-field').fill('1200');
+    await page.getByTestId('tempo-field').press('Enter');
+    await expect(page.getByTestId('tempo-field')).toHaveAttribute('aria-invalid', 'true');
+    await shoot(page, 'Transport: a typed tempo refused', 'A click on the tempo opens its field; 1200 is beyond 999.99, so the field is marked, its tooltip says the range, and nothing is sent. Reference: arrange/shots/transport-a-state5.png.', { number: next(), ...feature });
+    await page.getByTestId('tempo-field').press('Escape');
+    // The widths either side of the collapse, with the line under the bar: at
+    // 1361 px the session's name is what gives way (UI redesign 11.1, the top
+    // bar's order of 2026-12-22); at 1360 px the options are one button.
+    await resize({ width: 1361, height: 900 });
+    await expect(page.getByTestId('record-toggle-count-in')).toBeVisible();
+    await expect(page.getByTestId('dsp-load')).toBeVisible();
+    await shoot(page, 'Transport at 1361 px: the toggles stay and the session name gives way', `The narrowest window that keeps the four toggles, the branch chip and the DSP load: the session's name shortens with an ellipsis (its tooltip: "${(await page.getByTestId('session-name').getAttribute('title')) ?? ''}"), and the DSP load stays whole, clear of the click group. The line under the bar is unchanged.`, { number: next(), ...feature });
+    await resize({ width: 1360, height: 900 });
+    await expect(page.getByTestId('record-options-button')).toBeVisible();
+    await expect(page.getByTestId('record-line')).toBeVisible();
+    await shoot(page, 'Transport at 1360 px: the options in one button, the line under the top bar', 'At 1360 px and less the four toggles are one button naming how many are on (2), the branch chip and the DSP load are gone, and the session\'s name is whole again. The line under the top bar still says what Record will do.', { number: next(), ...feature });
+    await resize({ width: 1280, height: 900 });
+    await expect(page.getByTestId('record-options-button')).toBeVisible();
+    await page.getByTestId('record-options-button').click();
+    await expect(page.getByTestId('record-options')).toBeVisible();
+    await shoot(page, 'Transport at 1280 px: the collapsed record options and their panel', 'At 1360 px and less the four toggles are one button naming how many are on (2); it opens the panel with all four. The branch chip and the DSP load are gone at this width. Reference: arrange/shots/transport-a-state4.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+  } finally {
+    engine?.close();
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: transport states to ${number - 1} in ${OUT}`);
 });

@@ -22,8 +22,20 @@
 //   input it is the way into Studio Setup (aria-disabled, the reason and the
 //   hint, a click opens it), as the other transport buttons; with nothing
 //   armed, and while the last recording commits, it is aria-disabled with
-//   that reason. Its tooltip names the record options that are on. A
-//   right-click (or the menu key) opens RecordOptions.
+//   that reason. Its tooltip says what it will do: the line under the top
+//   bar (RecordLine), or that it starts at once when no option is on
+//   (m5c-ui-transport). A right-click (or the menu key) opens RecordOptions.
+// - RecordToggles (m5c-ui-transport; UI redesign 11.1, 2A and 2B): count-in,
+//   pre-roll, punch in and punch out as the mockup's toggles in the click
+//   group (transport-a: .tbtn.wide with the bar count and a caret, .tbtn with
+//   the punch icons; .lit or .reclit while on), each sending its transport
+//   method; a caret, a right-click or the menu key opens the bar count
+//   (RecordBarsPopover). After them the collapsed button naming how many are
+//   on, which opens RecordOptions; shell.css shows it instead of the four at
+//   1360 px and less. A toggle whose method the engine does not list is
+//   absent and keeps no box (11.2).
+// - RecordLine: the line under the top bar, in the banner row, saying what
+//   Record will do (model/record-line.ts); nothing while no option is on.
 // - RecordOptions: an app-only panel (the mockup draws none; shell.css on
 //   existing tokens, the pattern of the metronome's level): punch in, punch
 //   out, pre-roll and count-in with their bar counts (1 to 8), each showing
@@ -36,7 +48,7 @@
 // disabled with the guard's reason (useEditGuard); record enable and Discard
 // commit nothing onto main and stay.
 
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from 'react';
 
 import type { MessageKey } from '../i18n/en';
 import { useT, type T } from '../i18n/t';
@@ -44,14 +56,18 @@ import { tipWithKey } from '../keys/chord-label';
 import type { TrackEntity } from '../model/document';
 import { GUARD_REASON } from '../model/edit-guard';
 import { inputLabel, inputPorts, portKey, portOfKey } from '../model/input-ports';
-import { clampBars, MAX_BARS, MIN_BARS, type LoopClickController, type TransportState } from '../model/loop-click';
+import { clampBars, MAX_BARS, MIN_BARS, type BarsOption, type LoopClickController } from '../model/loop-click';
 import type { PendingTake } from '../model/pending-takes';
 import { monitorOf, type ArmBlock, type InputBlock, type RecordBlock, type RecordController } from '../model/record';
+import { optionsCount, recordIdle, recordLineParts, type RecordLineParts } from '../model/record-line';
 import type { SessionClient } from '../model/session-client';
 import { useEditGuard } from '../plans/heard-context';
+import { rangeOf } from '../timeline/locators';
 import { formatPosition } from '../timeline/transport-time';
 import { Icon } from './icons';
+import { Overlay } from './Overlay';
 import { useRecordValue, type RecordHost } from './record-context';
+import type { TransportButtonProps } from './Transport';
 
 const ARM_REASONS: Readonly<Record<ArmBlock, MessageKey>> = {
   disconnected: 'error.disconnected',
@@ -173,42 +189,72 @@ export function InputRow({ host, track }: { host: RecordHost; track: TrackEntity
   );
 }
 
-// The record options that are on, by name, for Record's tooltip.
-function optionsOn(state: TransportState | null, t: T): string[] {
-  if (!state) return [];
-  const on: string[] = [];
-  if (state.punch?.in) on.push(t('record.option.punchIn'));
-  if (state.punch?.out) on.push(t('record.option.punchOut'));
-  if (state.preroll?.enabled) on.push(t('record.option.preroll'));
-  if (state.countIn?.enabled) on.push(t('record.option.countIn'));
-  return on;
+// What Record will do (model/record-line.ts) as one primitive for
+// useSyncExternalStore: the lead and the options with a NUL between them, or
+// '' while no option is on. Re-read when the engine's state or the document
+// (the locators, the tempo map) changes.
+const PARTS_SEPARATOR = '\u0000';
+
+function recordLineKey(client: SessionClient, loopClick: LoopClickController, t: T): string {
+  const snapshot = client.model.getSnapshot();
+  const parts = recordLineParts(loopClick.state.getSnapshot(), rangeOf(snapshot?.locators), snapshot?.root?.tempo ?? [], snapshot?.root?.sampleRate ?? DEFAULT_RATE, t);
+  return parts ? `${parts.lead}${PARTS_SEPARATOR}${parts.options}` : '';
+}
+
+export function useRecordLine(client: SessionClient, loopClick: LoopClickController): RecordLineParts | null {
+  const t = useT();
+  const read = () => recordLineKey(client, loopClick, t);
+  const key = useSyncExternalStore(
+    (listener) => {
+      const offs = [loopClick.state.subscribe(listener), client.model.subscribe(listener)];
+      return () => {
+        for (const off of offs) off();
+      };
+    },
+    read,
+    read,
+  );
+  if (key === '') return null;
+  const at = key.indexOf(PARTS_SEPARATOR);
+  return { lead: key.slice(0, at), options: key.slice(at + 1) };
+}
+
+// The line under the top bar (m5c-ui-transport): text with role=status, the
+// lead in the secondary text colour and the options in a <b>; nothing while
+// no option is on, so .shell-banner stays empty and takes no row.
+export function RecordLine({ client, loopClick }: { client: SessionClient; loopClick: LoopClickController }) {
+  const parts = useRecordLine(client, loopClick);
+  if (!parts) return null;
+  return (
+    <div className="record-line" data-testid="record-line" role="status">
+      {parts.lead}
+      <b>{parts.options}</b>
+    </div>
+  );
 }
 
 export interface RecordButtonProps {
   readonly host: RecordHost;
+  readonly client: SessionClient;
   readonly loopClick: LoopClickController;
   readonly onStudioSetup?: () => void;
 }
 
-export function RecordButton({ host, loopClick, onStudioSetup }: RecordButtonProps) {
+export function RecordButton({ host, client, loopClick, onStudioSetup }: RecordButtonProps) {
   const t = useT();
   const recording = useRecordValue(host, (c) => c.recording(), false);
   const read = useRecordValue<RecordBlock | null>(host, (c) => c.recordBlock(), null);
   // The edit guard holds a start, never a stop (10.11, 22).
   const guard = useEditGuard();
   const block: RecordBlock | null = guard !== null && !recording && read !== 'disconnected' ? 'guard' : read;
-  const options = useSyncExternalStore(
-    (listener) => loopClick.state.subscribe(listener),
-    () => optionsOn(loopClick.state.getSnapshot(), t).join(', '),
-    () => optionsOn(loopClick.state.getSnapshot(), t).join(', '),
-  );
+  const line = useRecordLine(client, loopClick);
   const [panel, setPanel] = useState<{ x: number; y: number } | null>(null);
   const label = t('transport.record');
   const gates = loopClick.recordOptionGates();
   const hasOptions = gates.punch || gates.preroll || gates.countIn;
-  // Its key from the preset (m5b-ui-keymap: tipWithKey), then the options that are on.
+  // Its key from the preset (m5b-ui-keymap: tipWithKey), then what it will do.
   const tip = tipWithKey(t, label, 'transport.record');
-  let title = options ? `${tip}\n${t('record.optionsOn', { options })}` : tip;
+  let title = `${tip}\n${line ? `${line.lead}${line.options}` : recordIdle(t)}`;
   let onClick: () => void = () => void host.controller.toggleRecord();
   let disabled: Record<string, unknown> = {};
   if (block === 'disconnected') {
@@ -250,7 +296,11 @@ export function RecordButton({ host, loopClick, onStudioSetup }: RecordButtonPro
       >
         <Icon name="rec" />
       </button>
-      {panel ? <RecordOptions loopClick={loopClick} x={panel.x} y={panel.y} onClose={() => setPanel(null)} /> : null}
+      {panel ? (
+        <Overlay>
+          <RecordOptions loopClick={loopClick} x={panel.x} y={panel.y} onClose={() => setPanel(null)} />
+        </Overlay>
+      ) : null}
     </>
   );
 }
@@ -262,7 +312,7 @@ export interface RecordOptionsProps {
   readonly onClose: () => void;
 }
 
-function BarsField({ testId, label, bars, disabled, onChoose }: { testId: string; label: string; bars: number; disabled: boolean; onChoose: (bars: number) => void }) {
+function BarsField({ testId, label, bars, disabled, onChoose, className }: { testId: string; label: string; bars: number; disabled: boolean; onChoose: (bars: number) => void; className: string }) {
   const [text, setText] = useState(String(bars));
   useEffect(() => setText(String(bars)), [bars]);
   const commit = (value: string) => {
@@ -278,7 +328,7 @@ function BarsField({ testId, label, bars, disabled, onChoose }: { testId: string
   return (
     <input
       type="number"
-      className="record-bars"
+      className={className}
       data-testid={testId}
       aria-label={label}
       min={MIN_BARS}
@@ -353,7 +403,7 @@ export function RecordOptions({ loopClick, x, y, onClose }: RecordOptionsProps) 
             <input type="checkbox" data-testid="record-option-preroll" checked={preroll.enabled} disabled={!ready} onChange={(event) => void loopClick.setPreroll(event.currentTarget.checked)} />
             {t('record.option.preroll')}
           </label>
-          <BarsField testId="record-option-preroll-bars" label={t('record.option.prerollBars')} bars={preroll.bars} disabled={!ready} onChoose={(bars) => void loopClick.setPrerollBars(bars)} />
+          <BarsField className="record-bars" testId="record-option-preroll-bars" label={t('record.option.prerollBars')} bars={preroll.bars} disabled={!ready} onChoose={(bars) => void loopClick.setPrerollBars(bars)} />
           <span className="record-bars-unit">{t('record.option.barsUnit')}</span>
         </div>
       ) : null}
@@ -363,7 +413,7 @@ export function RecordOptions({ loopClick, x, y, onClose }: RecordOptionsProps) 
             <input type="checkbox" data-testid="record-option-count-in" checked={countIn.enabled} disabled={!ready} onChange={(event) => void loopClick.setCountIn(event.currentTarget.checked)} />
             {t('record.option.countIn')}
           </label>
-          <BarsField testId="record-option-count-in-bars" label={t('record.option.countInBars')} bars={countIn.bars} disabled={!ready} onChoose={(bars) => void loopClick.setCountInBars(bars)} />
+          <BarsField className="record-bars" testId="record-option-count-in-bars" label={t('record.option.countInBars')} bars={countIn.bars} disabled={!ready} onChoose={(bars) => void loopClick.setCountInBars(bars)} />
           <span className="record-bars-unit">{t('record.option.barsUnit')}</span>
         </div>
       ) : null}
@@ -446,5 +496,206 @@ export function PendingTakes({ controller, client }: PendingTakesProps) {
         </button>
       </div>
     </dialog>
+  );
+}
+
+// The bar count of count-in or pre-roll (a toggle's caret, right-click or menu
+// key; transport-a-state2): its switch, the panel's bar field (1 to 8) and a
+// line on what it does, in the mockup's .pop. Escape or a press outside
+// closes it.
+export interface RecordBarsPopoverProps {
+  readonly loopClick: LoopClickController;
+  readonly which: 'countIn' | 'preroll';
+  readonly x: number;
+  readonly y: number;
+  readonly onClose: () => void;
+}
+
+export function RecordBarsPopover({ loopClick, which, x, y, onClose }: RecordBarsPopoverProps) {
+  const t = useT();
+  const ref = useRef<HTMLDivElement | null>(null);
+  const option = useSyncExternalStore(
+    (listener) => loopClick.state.subscribe(listener),
+    () => loopClick.state.getSnapshot()?.[which] ?? null,
+    () => loopClick.state.getSnapshot()?.[which] ?? null,
+  );
+  const ready = loopClick.deviceReady();
+  const [at, setAt] = useState({ x, y });
+  usePopupDismiss(ref, x, y, setAt, onClose, 'input.input');
+  const countIn = which === 'countIn';
+  const name = t(countIn ? 'record.option.countIn' : 'record.option.preroll');
+  // bars() of transport-a: .frow with the switch and its name, then the
+  // field and "bars"; the hint under them.
+  return (
+    <div className="pop record-bars-pop" data-testid="record-bars-pop" role="dialog" aria-label={name} style={{ left: at.x, top: at.y }} ref={ref}>
+      {option ? (
+        <div className="frow">
+          <label>
+            <input
+              type="checkbox"
+              data-testid="record-bars-enabled"
+              checked={option.enabled}
+              disabled={!ready}
+              onChange={(event) => void (countIn ? loopClick.setCountIn(event.currentTarget.checked) : loopClick.setPreroll(event.currentTarget.checked))}
+            />
+            {name}
+          </label>
+          <span>
+            <BarsField className="input mono" testId="record-bars-input" label={t(countIn ? 'record.option.countInBars' : 'record.option.prerollBars')} bars={option.bars} disabled={!ready} onChoose={(bars) => void (countIn ? loopClick.setCountInBars(bars) : loopClick.setPrerollBars(bars))} />
+            <span className="hint">{t('record.option.barsUnit')}</span>
+          </span>
+        </div>
+      ) : null}
+      <div className="hint">{t(countIn ? 'record.toggle.countInHint' : 'record.toggle.prerollHint')}</div>
+    </div>
+  );
+}
+
+// Escape and a press outside close a popup; it opens with the focus in its
+// first field (`focus`, else its first input) and inside the window.
+function usePopupDismiss(
+  ref: { readonly current: HTMLDivElement | null },
+  x: number,
+  y: number,
+  setAt: (at: { x: number; y: number }) => void,
+  onClose: () => void,
+  focus = 'input',
+): void {
+  useEffect(() => {
+    (ref.current?.querySelector<HTMLElement>(focus) ?? ref.current?.querySelector<HTMLElement>('input'))?.focus();
+    const box = ref.current?.getBoundingClientRect();
+    if (box) setAt({ x: Math.max(0, Math.min(x, window.innerWidth - box.width)), y: Math.max(0, Math.min(y, window.innerHeight - box.height)) });
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      onClose();
+    };
+    const onDown = (event: PointerEvent) => {
+      if (!ref.current?.contains(event.target as Node)) onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('pointerdown', onDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('pointerdown', onDown, true);
+    };
+  }, [ref, x, y, setAt, onClose, focus]);
+}
+
+export interface RecordTogglesProps {
+  readonly loopClick: LoopClickController;
+  // The transport's button for a label and an action (transportButton): its
+  // title and click while a device runs, the reason (and Studio Setup) without.
+  readonly button: (label: string, action: () => void, tip: string) => TransportButtonProps;
+}
+
+type BarsWhich = 'countIn' | 'preroll';
+
+export const isMenuKey = (event: KeyboardEvent<HTMLElement>) => event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
+
+export function RecordToggles({ loopClick, button }: RecordTogglesProps) {
+  const t = useT();
+  const state = useSyncExternalStore(
+    (listener) => loopClick.state.subscribe(listener),
+    () => loopClick.state.getSnapshot(),
+    () => loopClick.state.getSnapshot(),
+  );
+  const [bars, setBars] = useState<{ which: BarsWhich; x: number; y: number } | null>(null);
+  const [panel, setPanel] = useState<{ x: number; y: number } | null>(null);
+  const closeBars = useCallback(() => setBars(null), []);
+  const closePanel = useCallback(() => setPanel(null), []);
+  const gates = loopClick.recordOptionGates();
+  if (!gates.punch && !gates.preroll && !gates.countIn) return null;
+  const below = (el: HTMLElement) => {
+    const box = el.getBoundingClientRect();
+    return { x: box.left, y: box.bottom };
+  };
+  const wide = (which: BarsWhich, testId: string, option: BarsOption | null | undefined, toggle: () => void) => {
+    const count = option?.bars ?? MIN_BARS;
+    const on = option?.enabled ?? false;
+    const countIn = which === 'countIn';
+    const name = t(countIn ? 'record.toggle.countInName' : 'record.toggle.prerollName', { bars: count });
+    const props = button(name, toggle, name);
+    const open = (el: HTMLElement) => setBars({ which, ...below(el) });
+    return (
+      <button
+        type="button"
+        className={`tbtn wide record-toggle${on ? ' lit' : ''}`}
+        data-testid={testId}
+        aria-pressed={on}
+        {...props}
+        disabled={props.disabled || !option}
+        aria-label={name}
+        onClick={(event: MouseEvent<HTMLButtonElement>) => {
+          if ((event.target as Element).closest('.caret') && option && !props['aria-disabled']) open(event.currentTarget);
+          else props.onClick();
+        }}
+        onContextMenu={(event: MouseEvent<HTMLButtonElement>) => {
+          event.preventDefault();
+          if (option && !props['aria-disabled']) open(event.currentTarget);
+        }}
+        onKeyDown={(event: KeyboardEvent<HTMLButtonElement>) => {
+          if (!isMenuKey(event) || !option) return;
+          event.preventDefault();
+          open(event.currentTarget);
+        }}
+      >
+        {t(countIn ? 'record.toggle.countIn' : 'record.toggle.preroll', { bars: String(count) })}
+        <i className="caret" aria-hidden="true" />
+      </button>
+    );
+  };
+  const punch = state?.punch ?? null;
+  const punchToggle = (end: 'in' | 'out') => {
+    const on = punch?.[end] ?? false;
+    const label = t(end === 'in' ? 'record.toggle.punchIn' : 'record.toggle.punchOut');
+    const props = button(label, () => void (end === 'in' ? loopClick.togglePunchIn() : loopClick.togglePunchOut()), tipWithKey(t, label, end === 'in' ? 'transport.punchIn' : 'transport.punchOut'));
+    const testId = end === 'in' ? 'record-toggle-punch-in' : 'record-toggle-punch-out';
+    return (
+      <button
+        type="button"
+        className={`tbtn record-toggle${on ? ' reclit' : ''}`}
+        data-testid={testId}
+        aria-pressed={on}
+        {...props}
+        disabled={props.disabled || !punch}
+        aria-label={t(end === 'in' ? 'record.option.punchIn' : 'record.option.punchOut')}
+      >
+        <Icon name={end === 'in' ? 'punchin' : 'punchout'} />
+      </button>
+    );
+  };
+  const count = optionsCount(state);
+  const all = count === 0 ? t('record.options') : t('record.optionsCount', { count });
+  return (
+    <>
+      {gates.countIn ? wide('countIn', 'record-toggle-count-in', state?.countIn, () => void loopClick.setCountIn(!(state?.countIn?.enabled ?? false))) : null}
+      {gates.preroll ? wide('preroll', 'record-toggle-preroll', state?.preroll, () => void loopClick.setPreroll(!(state?.preroll?.enabled ?? false))) : null}
+      {gates.punch ? punchToggle('in') : null}
+      {gates.punch ? punchToggle('out') : null}
+      <button
+        type="button"
+        className="tbtn wide record-options-all"
+        data-testid="record-options-button"
+        aria-haspopup="dialog"
+        title={all}
+        aria-label={all}
+        onClick={(event: MouseEvent<HTMLButtonElement>) => setPanel(below(event.currentTarget))}
+      >
+        {t('record.options')}
+        {count > 0 ? <span className="rec-count">{count}</span> : null}
+        <Icon name="chev" small />
+      </button>
+      {bars ? (
+        <Overlay>
+          <RecordBarsPopover loopClick={loopClick} which={bars.which} x={bars.x} y={bars.y} onClose={closeBars} />
+        </Overlay>
+      ) : null}
+      {panel ? (
+        <Overlay>
+          <RecordOptions loopClick={loopClick} x={panel.x} y={panel.y} onClose={closePanel} />
+        </Overlay>
+      ) : null}
+    </>
   );
 }

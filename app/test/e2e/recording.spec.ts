@@ -278,8 +278,8 @@ test('a recording after a one-bar count-in starts at the record position, grows 
   await page.keyboard.press('Escape');
   await page.getByTestId('track-record-trk_rec').click();
   await expect(page.getByTestId('track-record-trk_rec')).toHaveAttribute('aria-pressed', 'true');
-  // Armed, Record's tooltip names the options that are on.
-  await expect(page.getByTestId('transport-record')).toHaveAttribute('title', new RegExp(en['record.option.countIn']));
+  // Armed, Record's tooltip says what it will do (m5c-ui-transport: the line under the top bar).
+  await expect(page.getByTestId('transport-record')).toHaveAttribute('title', /count-in 1 bar/);
   const before = (await clips()).length;
   const recordAt = 0;
   await page.getByTestId('transport-record').click();

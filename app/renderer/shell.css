@@ -168,21 +168,35 @@ code, dd { font-family: var(--font-mono); }
   to { transform: none; opacity: 1; }
 }
 
-/* ---- the top bar (ui/top-bar.css draws it). The session's name is a span
-   in the app, which shortens with an ellipsis when the window is narrow. */
-.session:has(> span) { min-width: 0; }
-.session > span { overflow: hidden; text-overflow: ellipsis; }
-/* The branch chip (m5b-ui-audition): a proposal's name shortens with an
-   ellipsis inside .tb-left, the whole name in its title. */
-[data-part="branch-chip"] { min-width: 0; flex: 0 1000 auto; }
-/* The left group's column may then be narrower than the chip's whole name:
-   the chip gives way first, so the bar keeps the mockup's three columns. A
-   flex weight shares the shrink and the session's ellipsis shows at any
-   fraction of a pixel, so the session's name does not shrink at all beside
-   the chip (under 1300 px, where the chip is hidden, it does again). */
-.topbar > .tb-left:has(> [data-part="branch-chip"]) { min-width: 0; }
-.tb-left:has(> [data-part="branch-chip"]) > .session { flex-shrink: 0; }
-[data-part="branch-chip"] > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ---- the top bar (ui/top-bar.css draws it). What gives way when the bar is
+   short of room, at every width (UI redesign 2.4; 11.1, the top bar's order
+   of 2026-12-22): the session's name first, with an ellipsis and its whole
+   text in its tooltip, down to --session-name-min-w; then a proposal's name
+   in the branch chip (m5b-ui-audition), the same way; "main r3" is a figure
+   and is never cut (11.2). The name is a span in the app. Its smallest width
+   is the name's own when that is shorter than the token, which a min-width
+   cannot say: an unseen copy of the name (::before, from data-name; the
+   chip's from its title), no wider than the token and not a scroll
+   container, shares the name's grid column and is that column's smallest
+   size, while the name itself (overflow: hidden) asks for none. So the left
+   group's smallest width is real, and the bar's columns (below, with the
+   small windows) never give the right group less than it holds. */
+.session:has(> span) { display: grid; grid-auto-flow: column; grid-template-columns: auto; grid-auto-columns: max-content; }
+.session:has(> span)::before, .session > span { grid-area: 1 / 1; }
+.session > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.session:has(> span)::before, [data-part="branch-chip"]:where([data-heard="proposal"])::before { max-width: var(--session-name-min-w); height: 0; overflow: clip; visibility: hidden; }
+.session:has(> span)::before { content: attr(data-name); }
+/* The name takes the whole shrink before the chip takes any: a flex weight
+   shares it, and an ellipsis shows at any fraction of a pixel, so the weight
+   is large enough that the chip's share is under a layout unit. */
+.tb-left > .session { flex: 0 1000000 auto; }
+[data-part="branch-chip"] { flex: 0 1 auto; }
+[data-part="branch-chip"]:where([data-heard="proposal"]) { display: inline-grid; grid-template-columns: max-content auto; }
+[data-part="branch-chip"]:where([data-heard="proposal"])::before { content: attr(title); }
+[data-part="branch-chip"]:where([data-heard="proposal"]) > svg { grid-area: 1 / 1; }
+[data-part="branch-chip"]:where([data-heard="proposal"])::before, [data-part="branch-chip"]:where([data-heard="proposal"]) > span { grid-area: 1 / 2; }
+[data-part="branch-chip"] > span { white-space: nowrap; }
+[data-part="branch-chip"]:where([data-heard="proposal"]) > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* The boxes of parts that have landed but are absent here: cycle, Record
    (m5b-ui-recording) and the click group on an engine without them (a
    .tbtn's and a .tgroup's size),
@@ -224,10 +238,53 @@ code, dd { font-family: var(--font-mono); }
 .record-option { display: flex; align-items: center; gap: var(--space); }
 .record-bars { width: 6ch; min-height: var(--control-h); padding: 0 var(--space); background: var(--bg-2); color: inherit; font: inherit; border: var(--hairline) solid var(--line-2); border-radius: var(--radius-s); }
 .record-bars-unit { color: var(--tx-3); }
+/* The record options in the bar (m5c-ui-transport; transport-a): the
+   mockup's .tbtn.wide (the bar count and a caret, weight 500 as every
+   --font-num rule), the caret of the metronome and of the bar counts, the
+   punch toggles in the record colours while on (.reclit), and the collapsed
+   button that stands in for the four at 1360 px and less (below). No report
+   lists these classes, so they are styled under the transport's root, never
+   alone (UI redesign 11.1, adding a track). */
+.transport .tbtn.wide { width: auto; padding: 0 var(--space-1h); display: flex; align-items: center; gap: var(--space); white-space: nowrap; font: var(--fw-ui) var(--fs-small) var(--font-num); }
+.transport .record-toggle, .transport [data-part="transport-metronome"] { position: relative; }
+.transport .tbtn .caret { position: absolute; right: var(--hairline); bottom: var(--hairline); width: 0; height: 0; border-left: var(--space) solid transparent; border-bottom: var(--space) solid currentColor; opacity: .55; }
+.transport .tbtn.reclit { color: var(--rec-ink); background: var(--rec); border-color: var(--rec-line); }
+.transport .tbtn.record-options-all { display: none; }
+.transport .rec-count { min-width: var(--space-3); height: var(--space-3); padding: 0 var(--space-3q); border-radius: var(--radius-7); background: var(--solo); color: var(--solo-ink); font: var(--fw-bold) var(--fs-9)/var(--space-3) var(--font-ui); text-align: center; }
+/* A toggle's bar count (its caret; transport-a-state2), ported from bars()
+   of arrange/mockup.html: the shared .pop draws the panel (the Overlay puts
+   it in <body>, over the zones); this holds what .pop does not, fixed where it
+   opened and the mockup's width, so the hint wraps as it does there. The
+   mockup's .frow (two columns, the name and the field), .input (the 54 px
+   field, mono) and .hint are not shared rules, so they are styled under the
+   panel only (11.1, adding a track). */
+.record-bars-pop { position: fixed; max-width: calc(var(--space) * 62); }
+.record-bars-pop .frow { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--fs-body); color: var(--tx-2); }
+.record-bars-pop .frow > label { display: flex; gap: var(--space-2); align-items: center; color: var(--tx-1); white-space: nowrap; }
+.record-bars-pop .frow > span { display: flex; gap: var(--space-1h); align-items: center; }
+.record-bars-pop .input { width: calc(var(--space) * 13.5); height: calc(var(--space) * 6.5); padding: 0 var(--space-2); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-m); background: var(--bg-slot); color: var(--tx-1); font-size: var(--fs-body); }
+.record-bars-pop .input:focus { border-color: var(--lit-line); }
+.record-bars-pop .hint { color: var(--tx-hint); font-size: var(--fs-small); }
+.record-bars-pop > .hint { margin-top: var(--space-2); }
+/* The line under the top bar that says what Record will do: in the banner
+   row, centred, the lead in the secondary colour and the options in the
+   primary one. */
+.record-line { padding: var(--space-half) var(--space-2); text-align: center; font-size: var(--fs-small); color: var(--tx-2); overflow-wrap: anywhere; }
+.record-line b { color: var(--tx-1); }
 /* Playing: the start button pressed. */
 .tbtn.play[aria-pressed="true"] { box-shadow: 0 0 var(--space-3h) var(--play-a350), inset 0 var(--hairline) 0 var(--white-a350), 0 0 0 var(--hairline) var(--play-line); }
-/* The position field over the position cell (Shift+P). */
-.lcd .cell[data-part="display-position"] { position: relative; }
+/* The position and the tempo are button.cell (m5c-ui-transport): a click
+   opens their field. The locators are the .loc's two buttons; the Sig cell is
+   .static, a readout. */
+.lcd button.cell { min-height: 0; padding: 0 var(--space-11q); letter-spacing: inherit; background: none; border: 0; border-right: var(--hairline) solid var(--display-line); border-radius: 0; white-space: nowrap; text-align: left; cursor: pointer; }
+.lcd button.cell:hover:not([aria-disabled="true"]) { background: var(--bg-2); }
+.lcd .loc { display: flex; gap: var(--space-1h); align-items: baseline; }
+.lcd .loc > em { font-style: normal; color: var(--tx-3); }
+.lcd .loc button { min-height: 0; padding: 0 var(--space-half); letter-spacing: inherit; background: none; border: 0; border-radius: var(--radius-s); font: var(--fw-ui) var(--fs-session)/1.4 var(--font-num); color: var(--tx-2); }
+.lcd .loc button:hover { color: var(--tx-0); background: var(--bg-3); }
+.lcd .cell.static .val { color: var(--tx-3); }
+/* The position field over the position cell (Shift+P, or a click). */
+.lcd .cell[data-part="display-position"], .lcd .cell[data-part="display-locators"] { position: relative; }
 .lcd[data-editing="true"] [data-testid="position-primary"] { visibility: hidden; }
 .position-field {
   position: absolute;
@@ -243,11 +300,12 @@ code, dd { font-family: var(--font-mono); }
   color: var(--tx-0);
 }
 .position-field[aria-invalid="true"] { border-color: var(--err); }
-/* The tempo field over the tempo cell (Shift+T; m5b-ui-keymap): the position
-   field's look, in the tempo value's size. */
+/* The tempo field over the tempo cell (Shift+T or a click; m5b-ui-keymap):
+   the position field's look, in the tempo value's size; a locator's field
+   over the locator cell the same. */
 .lcd .cell[data-part="display-tempo"] { position: relative; }
 .lcd .cell[data-part="display-tempo"][data-editing="true"] [data-testid="transport-tempo"] { visibility: hidden; }
-.position-field.tempo-field { padding: 0 var(--space); font-size: var(--fs-session); }
+.position-field.tempo-field, .position-field.locator-field { padding: 0 var(--space); font-size: var(--fs-session); }
 /* The metronome's level (right-click on its button). */
 .click-level {
   position: fixed;
@@ -1279,21 +1337,46 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 .picker-state { color: var(--warn); }
 .picker-approve { flex: none; white-space: nowrap; }
 
-/* Small windows (2.4). Under 1100 px the top bar drops the locator, tempo
-   and signature displays, and the boxes of the parts not built yet; under
-   1300 px the bars give their side groups only what they hold, the left one
-   first. */
+/* Small windows (2.4). At every width the top bar's columns give the side
+   groups only what they hold, the left one first: the transport is not
+   centred (m5c-ui-transport; 11.1, the transport's decisions of 2026-12-22).
+   The right group's column is never narrower than what it holds (auto, not
+   0): when room is short the left group's column shrinks, by the session's
+   name (above), and the DSP load is never under the transport. At 1360 px
+   and less the record options collapse into one button and the branch chip
+   and the DSP load go; under 1300 px Record's held box goes; under 1100 px
+   the top bar drops the brand and the locator, tempo and signature displays.
+   A bar that still does not hold its parts with the name at its smallest
+   (a long locale, a long proposal) takes the same steps early, by what fits
+   and not by the window: shell/top-bar-fit.ts sets data-tight on the bar,
+   1 for the 1360 px step and 2 for the 1300 and 1100 px steps as well. */
+header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
+.topbar[data-tight] :is([data-part="branch-chip"], .dsp, .dsp-load-empty), .topbar[data-tight] .transport .tbtn.record-toggle { display: none; }
+.topbar[data-tight] .transport .tbtn.record-options-all { display: flex; }
+.topbar[data-tight="2"] [data-part="transport-buttons"] > .transport-hold-tbtn:last-child { display: none; }
+.topbar[data-tight="2"] :is(.lcd .cell[data-part="display-locators"], .lcd .display-locators-empty, .lcd .cell[data-part="display-tempo"], .lcd .cell[data-part="display-signature"], .brand) { display: none; }
+.topbar[data-tight="2"] .lcd .cell[data-part="display-position"] { border-right: 0; }
+@media (max-width: 1360px) {
+  [data-part="branch-chip"], .dsp, .dsp-load-empty, .transport .tbtn.record-toggle { display: none; }
+  .transport .tbtn.record-options-all { display: flex; }
+}
+/* The position cell in the time format (00:00:00.000, `.`) is about 29 px
+   wider than in Bars+Beats, and with the Time cell gone it is where a user
+   reads the clock (11.1): with it primary the same collapse comes at 1400 px
+   and less, so the right group keeps the DSP load inside it. */
+@media (max-width: 1400px) {
+  .topbar:has(.lcd[data-primary="seconds"]) :is([data-part="branch-chip"], .dsp, .dsp-load-empty) { display: none; }
+  .transport:has(> .lcd[data-primary="seconds"]) .tbtn.record-toggle { display: none; }
+  .transport:has(> .lcd[data-primary="seconds"]) .tbtn.record-options-all { display: flex; }
+}
 @media (max-width: 1300px) {
-  .topbar { grid-template-columns: auto auto minmax(0, 1fr); }
-  [data-part="branch-chip"], .dsp, .dsp-load-empty { display: none; }
   /* Record's box on an engine without features.recording goes as its hold
      did; a working Record button is never hidden (m5b-ui-recording). */
   [data-part="transport-buttons"] > .transport-hold-tbtn:last-child { display: none; }
-  .tb-left:has(> [data-part="branch-chip"]) > .session { flex-shrink: 1; }
 }
 @media (max-width: 1100px) {
   .lcd .cell[data-part="display-locators"], .lcd .display-locators-empty, .lcd .cell[data-part="display-tempo"], .lcd .cell[data-part="display-signature"] { display: none; }
-  .lcd .cell[data-part="display-time"] { border-right: 0; }
+  .lcd .cell[data-part="display-position"] { border-right: 0; }
   .brand { display: none; }
   /* What gives way in the status bar, in order (UI redesign 11.1, the status
      bar's decisions of 2026-12-22). The device segment leaves its kind out.
