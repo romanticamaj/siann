@@ -204,7 +204,8 @@ test('the toggles send one transport method each and light from the engine; the 
       hintColor: getComputedStyle(el.querySelector('.record-bars-pop > .hint')!).color === getComputedStyle(el.querySelector('.frow .hint')!).color,
     };
   });
-  expect(row.gap, 'a gap between the name and the field').toBeGreaterThanOrEqual(8);
+  // 8 px, less the sub-pixel rounding of a 150 % scale (Linux CI measures 7.99997).
+  expect(row.gap, 'a gap between the name and the field').toBeGreaterThanOrEqual(7.5);
   expect(row.rightSlack, '"bars" at the right edge').toBeLessThanOrEqual(1);
   expect(row.unitGap, '6 px between the field and "bars"').toBeCloseTo(6, 0);
   expect(row.width, 'the 54 px field').toBeCloseTo(54, 0);
