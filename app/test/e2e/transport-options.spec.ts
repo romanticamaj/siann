@@ -19,7 +19,7 @@
 // Requests the renderer sent are read from window.__siannClient.sent(); the
 // engine's state from a second protocol client. Waits are condition polls.
 
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -123,6 +123,39 @@ const toggle = (which: 'count-in' | 'preroll' | 'punch-in' | 'punch-out') => pag
 const line = () => page.getByTestId('record-line');
 const primary = () => page.getByTestId('position-primary');
 
+// A popup of the top bar is drawn over what lies under it and holds its text
+// (transport-a-state2; the top bar is a stacking context that keeps its text on
+// one line): it is a child of <body>; the element at each of its corners and
+// at the centre of each of its parts is inside it; no part reaches past its
+// box or runs past its own.
+async function expectOnTop(popup: Locator): Promise<void> {
+  const found = await popup.evaluate((el) => {
+    const out: string[] = [];
+    if (el.parentElement !== document.body) out.push(`inside ${el.parentElement?.getAttribute('class') ?? el.parentElement?.tagName}, not <body>`);
+    const box = el.getBoundingClientRect();
+    const points: Array<[number, number, string]> = [
+      [box.left + 2, box.top + 2, 'top left'],
+      [box.right - 2, box.top + 2, 'top right'],
+      [box.left + 2, box.bottom - 2, 'bottom left'],
+      [box.right - 2, box.bottom - 2, 'bottom right'],
+    ];
+    for (const part of el.querySelectorAll('*')) {
+      const r = part.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      const name = part.getAttribute('class') ?? part.getAttribute('data-testid') ?? part.tagName;
+      if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push(`${name} past the popup (${r.left.toFixed(1)}..${r.right.toFixed(1)} in ${box.left.toFixed(1)}..${box.right.toFixed(1)})`);
+      if (part.tagName !== 'INPUT' && part instanceof HTMLElement && part.scrollWidth > part.clientWidth + 1) out.push(`${name} runs past its box (${part.scrollWidth} > ${part.clientWidth})`);
+      points.push([(r.left + r.right) / 2, (r.top + r.bottom) / 2, name]);
+    }
+    for (const [x, y, name] of points) {
+      const hit = document.elementFromPoint(x, y);
+      if (!hit || !el.contains(hit)) out.push(`${name}: ${hit?.getAttribute('class') ?? hit?.tagName ?? 'nothing'} drawn over it`);
+    }
+    return out;
+  });
+  expect(found).toEqual([]);
+}
+
 async function setLocators(left: number, right: number): Promise<void> {
   await engine!.call('command.execute', { commands: [{ op: 'session.set_locators', left: String(left), right: String(right) }] });
   await expect(page.getByTestId('display-locators')).toBeVisible();
@@ -141,6 +174,17 @@ test('the toggles send one transport method each and light from the engine; the 
   const pop = page.getByTestId('record-bars-pop');
   await expect(pop).toBeVisible();
   await expect(pop).toHaveClass(/\bpop\b/);
+  await expectOnTop(pop);
+  // The mockup's row: the switch and its name at the left, the field and
+  // "bars" at the right, a gap between them.
+  const row = await pop.evaluate((el) => {
+    const r = (s: string) => el.querySelector(s)!.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    const pad = parseFloat(getComputedStyle(el).paddingRight) + parseFloat(getComputedStyle(el).borderRightWidth);
+    return { gap: r('[data-testid=record-bars-input]').left - r('.record-bars-name').right, rightSlack: box.right - pad - r('.record-bars-unit').right };
+  });
+  expect(row.gap, 'a gap between the name and the field').toBeGreaterThanOrEqual(8);
+  expect(row.rightSlack, '"bars" at the right edge').toBeLessThanOrEqual(1);
   const bars = pop.getByTestId('record-bars-input');
   await expect(bars).toHaveAttribute('min', '1');
   await expect(bars).toHaveAttribute('max', '8');
@@ -241,6 +285,7 @@ test('at 1360 px the options collapse into one button naming how many are on, wh
   await button.click();
   const panel = page.getByTestId('record-options');
   await expect(panel).toBeVisible();
+  await expectOnTop(panel);
   for (const id of ['record-option-punch-in', 'record-option-punch-out', 'record-option-preroll', 'record-option-count-in']) await expect(panel.getByTestId(id)).toBeVisible();
   await expect(panel.getByTestId('record-option-punch-in')).toBeChecked();
   await panel.getByTestId('record-option-preroll').click();
@@ -250,6 +295,7 @@ test('at 1360 px the options collapse into one button naming how many are on, wh
   // Record's right-click and the menu key, as before.
   await page.getByTestId('transport-record').click({ button: 'right', force: true });
   await expect(panel).toBeVisible();
+  await expectOnTop(panel);
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
   await page.getByTestId('transport-record').focus();
@@ -342,18 +388,25 @@ test('a click on the tempo or a locator types it: one revision each, undo restor
   // The left locator: one revision.
   const left = page.getByTestId('locator-left');
   const right = page.getByTestId('locator-right');
-  await expect(left).toHaveText('9.1');
-  await expect(right).toHaveText('13.1');
+  // The values read bar.beat.sixteenth.tick, as transport-a draws them.
+  await expect(left).toHaveText('9.1.1.0');
+  await expect(right).toHaveText('13.1.1.0');
   const sets = await executes('session.set_locators');
   const atLocators = await revisions();
   await left.click();
   const leftField = page.getByTestId('locator-field-left');
   await expect(leftField).toBeFocused();
-  await expect(leftField).toHaveValue('9.1');
+  await expect(leftField).toHaveValue('9.1.1.0');
+  // Enter on the text it opened with sends nothing.
+  await leftField.press('Enter');
+  await expect(leftField).toHaveCount(0);
+  await expect(left).toBeFocused();
+  expect(await executes('session.set_locators')).toBe(sets);
+  await left.click();
   await leftField.fill('5.1');
   await leftField.press('Enter');
   await expect(leftField).toHaveCount(0);
-  await expect(left).toHaveText('5.1');
+  await expect(left).toHaveText('5.1.1.0');
   await expect.poll(revisions).toBe(atLocators + 1);
   expect(await executes('session.set_locators')).toBe(sets + 1);
   // An inverted pair and garbage send nothing and keep the field, marked.
@@ -366,18 +419,30 @@ test('a click on the tempo or a locator types it: one revision each, undo restor
   await rightField.press('Enter');
   await expect(rightField).toHaveAttribute('aria-invalid', 'true');
   await rightField.press('Escape');
-  await expect(right).toHaveText('13.1');
+  await expect(right).toHaveText('13.1.1.0');
   expect(await executes('session.set_locators')).toBe(sets + 1);
-  // The right one at 17.1.1.0, the info line's form.
+  // The right one at 17.1.3.240: the cell shows what was typed.
   await right.click();
-  await rightField.fill('17.1.1.0');
+  await rightField.fill('17.1.3.240');
   await rightField.press('Enter');
-  await expect(right).toHaveText('17.1');
+  await expect(right).toHaveText('17.1.3.240');
   await expect.poll(revisions).toBe(atLocators + 2);
   // Undo takes it back.
   await focusProject();
   await page.keyboard.press('ControlOrMeta+KeyZ');
-  await expect(right).toHaveText('13.1');
+  await expect(right).toHaveText('13.1.1.0');
+  // A locator off the tick grid (another client's, 7 frames past bar 5):
+  // opening its field and pressing Enter moves nothing.
+  await setLocators(4 * BAR + 7, 12 * BAR);
+  await expect(left).toHaveText('5.1.1.1');
+  const atOff = await revisions();
+  const setsOff = await executes('session.set_locators');
+  await left.click();
+  await expect(leftField).toHaveValue('5.1.1.1');
+  await leftField.press('Enter');
+  await expect(leftField).toHaveCount(0);
+  expect(await executes('session.set_locators')).toBe(setsOff);
+  expect(await revisions()).toBe(atOff);
 
   // The Sig cell: shown, no field on a click.
   const sig = page.getByTestId('display-signature');
@@ -393,4 +458,31 @@ test('a click on the tempo or a locator types it: one revision each, undo restor
   const was = await click.getAttribute('aria-pressed');
   await page.keyboard.press('KeyC');
   await expect(click).not.toHaveAttribute('aria-pressed', was ?? '');
+});
+
+test('the metronome\'s caret opens its level, as its right-click and the menu key do, without switching it', async () => {
+  await launch();
+  const metro = page.getByTestId('transport-metronome');
+  await expect(metro).toHaveAttribute('aria-pressed', 'false');
+  const level = page.getByTestId('click-level');
+  await metro.locator('.caret').click();
+  await expect(level).toBeVisible();
+  await expectOnTop(level);
+  // Under the button, as the bar counts' popover.
+  const button = (await metro.boundingBox())!;
+  const at = (await level.boundingBox())!;
+  expect(Math.abs(at.y - (button.y + button.height))).toBeLessThanOrEqual(1);
+  await expect(metro).toHaveAttribute('aria-pressed', 'false');
+  expect(await sentOf('transport.set_click')).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(level).toHaveCount(0);
+  await metro.focus();
+  await page.keyboard.press('ContextMenu');
+  await expect(level).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(level).toHaveCount(0);
+  // A click on the button itself still switches it.
+  await metro.click({ position: { x: 4, y: 4 } });
+  await expect.poll(() => sentOf('transport.set_click')).toEqual([{ enabled: true }]);
+  await expect(metro).toHaveAttribute('aria-pressed', 'true');
 });

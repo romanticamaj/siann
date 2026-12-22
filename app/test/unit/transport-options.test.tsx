@@ -299,3 +299,62 @@ test('the bars popover reuses the options panel\'s bar field', () => {
   assert.match(pop, /className="pop record-bars-pop"/);
   assert.ok(has(render(FULL, ALL_ON), 'transport-record'));
 });
+
+// shell.css's rules as selectors and property names (comments dropped; a
+// rule inside @media is read as its own).
+const SHELL_CSS = path.resolve(__dirname, '..', '..', '..', 'renderer', 'shell.css');
+
+function cssRules(): Array<{ selectors: string[]; props: string[] }> {
+  const body = fs.readFileSync(SHELL_CSS, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const out: Array<{ selectors: string[]; props: string[] }> = [];
+  for (const m of body.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    out.push({
+      selectors: m[1]!.split(',').map((s) => s.trim().replace(/\s+/g, ' ')),
+      props: m[2]!
+        .split(';')
+        .map((d) => d.split(':')[0]!.trim())
+        .filter(Boolean),
+    });
+  }
+  return out;
+}
+
+test('the bars popover\'s rule holds only what the shared .pop does not draw: fixed, the column and its width', () => {
+  const rules = cssRules().filter((rule) => rule.selectors.includes('.record-bars-pop'));
+  assert.equal(rules.length, 1, 'one rule for .record-bars-pop');
+  assert.deepEqual([...rules[0]!.props].sort(), ['display', 'flex-direction', 'gap', 'max-width', 'position']);
+});
+
+test('the transport\'s classes no report lists are styled under the module\'s root, never alone (11.1, adding a track)', () => {
+  const MODULE = /\.(?:tbtn\.wide|caret|reclit|rec-count|record-toggle|record-options-all|record-bars-name|record-bars-hint)\b|transport-metronome/;
+  const selectors = cssRules().flatMap((rule) => rule.selectors).filter((s) => MODULE.test(s));
+  assert.ok(selectors.length >= 6, selectors.join(' | '));
+  assert.deepEqual(
+    selectors.filter((s) => !/^(?:\.transport|\.record-bars-pop) /.test(s)),
+    [],
+  );
+});
+
+test('the metronome carries the mockup\'s caret (transport-a, data-m=click), aria-hidden', () => {
+  assert.match(HTML, /<button class="tbtn \$\{st\.click\?'lit':''\}" data-a="click" data-m="click"[^>]*>\$\{ic\('metro'\)\}<i class="caret"><\/i><\/button>/);
+  const metro = find(clickGroup(render(FULL, {})), byTestId('transport-metronome'));
+  const kids = elements(metro);
+  assert.deepEqual(
+    kids.map((el) => el.tag),
+    ['svg', 'i'],
+  );
+  assert.deepEqual(classes(kids[1]!), ['caret']);
+  assert.equal(kids[1]!.attrs['aria-hidden'], 'true');
+});
+
+test('the locator values read bar.beat.sixteenth.tick, as transport-a draws them and the line says them', () => {
+  const root = render(FULL, {});
+  const left = find(root, byTestId('locator-left'));
+  const right = find(root, byTestId('locator-right'));
+  assert.equal(text(left), '9.1.1.0');
+  assert.equal(text(right), '13.1.1.0');
+  assert.match(left.attrs['aria-label']!, / 9\.1\.1\.0$/);
+  assert.match(right.attrs['aria-label']!, / 13\.1\.1\.0$/);
+  // The mockup's state: left '9.1.1.0', right '13.1.1.0'.
+  assert.match(HTML, /left:'9\.1\.1\.0',right:'13\.1\.1\.0'/);
+});

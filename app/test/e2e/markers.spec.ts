@@ -383,7 +383,7 @@ test('Shift+3 and Num 3 go to position marker 3, not the cycle marker 3; Shift+1
   expect(body.x - (await canvas()).x).toBeGreaterThan(cycle.label.x + cycle.label.width);
   const before = (await sent()).filter((r) => r.method === 'command.execute').length;
   await page.mouse.dblclick(body.x, body.y);
-  await expect(page.getByTestId('display-locators-value')).toHaveText('2.3–2.4');
+  await expect(page.getByTestId('display-locators-value')).toHaveText('2.3.1.0–2.4.1.0');
   const after = (await sent()).filter((r) => r.method === 'command.execute').slice(before);
   expect(after.map((r) => r.params.commands)).toEqual([[{ op: 'session.set_locators', left: String(3 * RATE), right: String(3 * RATE + RATE / 2) }]]);
 });

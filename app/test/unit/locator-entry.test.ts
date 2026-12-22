@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import type { TempoPoint } from '../../src/renderer/model/document';
-import { parseLocator, setLeft, setRight, type LocatorRange } from '../../src/renderer/timeline/locators';
+import { editLocator, locatorPosition, parseLocator, setLeft, setRight, type LocatorRange } from '../../src/renderer/timeline/locators';
 
 const RATE = 48000;
 const TEMPO: TempoPoint[] = [];
@@ -51,4 +51,24 @@ test('garbage, an impossible beat or sixteenth, and a left locator at or after t
   assert.equal(parseLocator('2.1', 'right', RANGE, TEMPO, RATE), null);
   // The right locator at the very start has nothing before it.
   assert.equal(parseLocator('1.1', 'right', null, TEMPO, RATE), null);
+});
+
+test('a locator reads bar.beat.sixteenth.tick in its cell and its field, so a typed 9.1.3.240 shows as typed', () => {
+  assert.equal(locatorPosition(8n * BAR, TEMPO, RATE), '9.1.1.0');
+  assert.equal(locatorPosition(12n * BAR, TEMPO, RATE), '13.1.1.0');
+  const typed = parseLocator('9.1.3.240', 'left', RANGE, TEMPO, RATE)!;
+  assert.equal(locatorPosition(typed.left, TEMPO, RATE), '9.1.3.240');
+  assert.equal(locatorPosition(0n, TEMPO, RATE), '1.1.1.0');
+});
+
+test('Enter on the text the field opened with sends nothing, also for a locator off the tick grid', () => {
+  // 8 bars and 7 frames: not on a tick (12.5 frames each), shown as 9.1.1.1.
+  const off: LocatorRange = { left: 8n * BAR + 7n, right: 12n * BAR };
+  const shown = locatorPosition(off.left, TEMPO, RATE);
+  assert.equal(shown, '9.1.1.1');
+  assert.equal(editLocator(shown, shown, 'left', off, TEMPO, RATE), 'unchanged');
+  assert.equal(editLocator(` ${shown} `, shown, 'left', off, TEMPO, RATE), 'unchanged');
+  // Another text is parsed as before.
+  assert.deepEqual(editLocator('5.1', shown, 'left', off, TEMPO, RATE), { left: 4n * BAR, right: 12n * BAR });
+  assert.equal(editLocator('x', shown, 'left', off, TEMPO, RATE), null);
 });
