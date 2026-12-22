@@ -2346,8 +2346,9 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
     `MidiInputNode` between its `MidiSourceNode` and its first slot. The node passes its
     port's events of its channel (0: all) by the rules of audio monitoring
     ("Recording"): always in input mode; in auto while the transport is stopped on an
-    armed track, and while the track captures, for the frames of its monitoring window
-    (MIDI recording, The window: not always the take's capture window).
+    armed track, and while the track records, for the frames of its monitoring window
+    (MIDI recording, Thru across the record start: open from the record press, not
+    from the take's capture window).
     `PluginNode` merges one block's events by offset; at one offset the parameter values
     come first, then the clips' events, then the input's. The limit of 2048 events holds
     for the merged list, note-offs kept first, the rest counted in `midiEventsDropped`.
@@ -2391,8 +2392,9 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
     event and counts it (`overflows`), and the take goes on. After the span's events
     the slot stores the stamp it has captured up to. A slot writes its gate's
     `capturing` and a window as an audio slot does, so auto monitoring of an
-    instrument track follows its capture; the window's start is the one the host gave
-    the slot (`MidiCaptureBank::monitorFrom`), the capture window's when it gave none.
+    instrument track follows its recording; the window's start is the one the host
+    gave the slot (`MidiCaptureBank::monitorFrom`), the capture window's when it gave
+    none. The engine host always gives the open start (Thru across the record start).
     The MIDI recorders count for the loop's
     first wrap (`loopBegun_`) as the audio ones do.
   - The window. A MIDI take keeps the events whose position (stamp less its
@@ -2404,19 +2406,40 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
     recordOffset`, its own offset, so an audio take's and a MIDI take's windows end
     apart; the recording ends at the punch-out once every take's window has passed,
     and no take is cut short of `right` by another's.
-  - Thru across the record start. Auto thru of an armed instrument track is not gated
-    by that start. Without punch in, pre-roll or count-in the track's monitoring
-    window is open from the record start, as an audio track's: thru carries on from
-    stopped into recording (and starts at once when record is pressed while playing),
-    a chord held while record is pressed is not cut, and a key struck in the first
-    `recordOffset` frames sounds. Such a key is placed before R, so it is heard and
-    not recorded; a key held over R is in the take from its note-off on, which the
-    commit drops as a note-off without its note-on. With punch in, pre-roll or count-in
-    the monitoring window starts where the capture window does, `R + recordOffset`,
-    so the track plays its clips up to there, as an audio track does. The capture
-    window is the same in every case. Decided by Fable, delegated by the maintainer,
-    2026-12-21: Cubase never cuts a held note nor mutes the keyboard at a record
-    start.
+  - Thru across the record start. Auto thru of an armed instrument track follows the
+    record enable, not the take's window: the keyboard sounds whenever the track is
+    armed and the transport is stopped or recording, and a recording runs from the
+    record press (`transport.record {enabled: true}`) to its end, a punch-out's frame
+    included. The track's monitoring window is therefore open from the record press in
+    every case, and closes at `right + recordOffset` under a punch-out:
+    - Without punch in, pre-roll or count-in thru carries on from stopped into
+      recording (and starts at once when record is pressed while playing), a chord
+      held while record is pressed is not cut, and a key struck in the first
+      `recordOffset` frames sounds. Decided by Fable, delegated by the maintainer,
+      2026-12-21: Cubase never cuts a held note nor mutes the keyboard at a record
+      start.
+    - With a count-in or a pre-roll from stop thru stays open through the count-in,
+      the pre-roll and R: a chord held through them gets no note-off, at R or
+      anywhere, and a key struck before R sounds. Accepted by the maintainer,
+      2026-12-21. It replaces the rule of the same day by which the monitoring window
+      then started at `R + recordOffset` (#209), which cut the chord as the transport
+      started and kept the keyboard silent up to R.
+    - With a punch-in it is the same, from stop and when record is pressed while
+      playing before `left`: thru is open from the record press, through the run up to
+      the punch and over it. Before the press an armed auto track that plays is not
+      recording and passes no input, as before. Decided by Fable, delegated by the
+      maintainer, 2026-12-22: the engine records from the press (its record state says
+      so, and the take waits for its window), a performer plays along with the bars
+      before the punch, and no rule that closed thru there could spare a chord held as
+      record is pressed. An audio track still switches at the punch (tape-machine
+      monitoring, "Recording"): its input replaces its clips, while an instrument's
+      input is merged with its clips' events (Thru), so the track plays its clips up
+      to the punch with the keyboard beside them and nothing is lost by opening early.
+    The capture window is the same in every case, so the take is too: a key struck
+    before R is placed before R, heard and not recorded; a key held over R is in the
+    take from its note-off on, which the commit drops as a note-off without its
+    note-on. The input's keys end (note-offs at offset 0) when the recording ends while
+    the transport plays on, as whenever the node stops passing input.
   - The take file. A MIDI take is `media/recording/<takeId>.json` (the take manifest,
     `kind: "midi"`, `channels` 0) and `<takeId>.midi`, `siann.midi_take.v1`
     (`docs/schemas/midi-take-v1.md`): a 16-byte header (`SIANNMID`, version 1 as a

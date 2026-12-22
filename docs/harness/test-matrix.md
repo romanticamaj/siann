@@ -1464,8 +1464,14 @@ stamps, the monitor gate, "a MIDI slot's gate window starts where it is told, no
 where the capture window does", loop passes) under `siann_rt_alloc_guard`;
 `engine_record_test` "a full MIDI outbox drops and counts ..."; `engine_midi_input_test`
 "auto thru of an armed instrument track carries on across a record start" (a held
-note survives, new keys pass in the first rolling callbacks) and "auto thru of an
-armed instrument track waits for a punch-in", both under `siann_rt_alloc_guard`. 3 `midi_record_test`
+note survives, new keys pass in the first rolling callbacks), "... stays open through
+a count-in and the record start" and "... stays open through a pre-roll and the record
+start" (a triad held from stop is never cut, in any callback up to past R plus the
+MIDI record offset; a key struck in the count-in or the pre-roll sounds; the take
+holds only the key struck after R), "... does not wait for a punch-in" (the same from
+stop up to and over the punch) and "... opens when record is pressed while playing
+before a punch-in" (silent while the armed track only plays, audible from the press),
+all under `siann_rt_alloc_guard`. 3 `midi_record_test`
 "the MIDI record offset ..."; `engine_record_test` "a key struck as frame p is heard
 lands at the tick of p" (punch-in, pre-roll, count-in, device-side SRC). 4
 `midi_takes_test` (`midiClips`: relative events, note-offs at the end, orphans
