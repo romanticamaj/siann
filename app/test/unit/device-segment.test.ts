@@ -46,7 +46,10 @@ test('running: kind · name · kHz / buffer · ms, the name from engine.devices,
     assert.equal(running.xruns, '0');
     assert.equal(running.dropouts, false);
     assert.equal(running.hint, '');
-    assert.equal(running.tooltip, t('status.openSetup'));
+    // The tooltip is the whole line, which the bar may shorten (UI redesign 11.2), then what a click does.
+    assert.equal(running.tooltip, `${t('setup.kind.shared')} · Speakers (Realtek) · 48 kHz / 256 · 10.7 ms\n${t('status.openSetup')}`);
+    const untagged = deviceSegment(status(statusOf('Windows Audio/Speakers (Realtek)', null)), WIN, 44100, false, t);
+    assert.equal(untagged.tooltip, `${t('setup.kind.shared')} · Speakers (Realtek) · 48 kHz / 256 · ${untagged.latency} · ${t('status.tag.noInput')} · ${t('status.tag.converting', { khz: '44.1' })}\n${t('status.openSetup')}`);
     noCode(running, locale);
     // Not listed: the id's type and name; ASIO is joint, so no input is no tag.
     const scarlett = deviceSegment(status(statusOf('ASIO/Scarlett 4i4', null)), WIN, 48000, false, t);
@@ -106,6 +109,7 @@ test('lost: the current entry\'s name, disconnected, reconnecting, in the warnin
     assert.equal(segment.dot, 'warn pulse');
     assert.equal(segment.title, t('status.lost.title', { device: 'Scarlett 4i4' }));
     assert.equal(segment.rest, t('status.lost.rest'));
+    assert.equal(segment.tooltip, `${segment.title} · ${segment.rest}\n${t('status.openSetup')}`);
     noCode(segment, locale);
     // Not listed any more: the last current entry the list had.
     const gone = deviceSegment(status({ device: null, deviceError: { code: 'device_lost', message: '' } }), { devices: parseDevices({ devices: [rows[0]] }), last: parseDevices({ devices: [rows[1]] })[0]! }, 48000, false, t);

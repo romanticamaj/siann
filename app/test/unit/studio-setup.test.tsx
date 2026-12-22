@@ -556,13 +556,17 @@ test('the lists follow the device list store while the dialog is open', async ()
   assert.deepEqual(controller.getSnapshot().devices.map((d) => d.id), ['fake', 'fake/USB']);
 });
 
-test('macOS: choosing an input asks for the microphone first; a refusal opens the output alone and raises the microphone banner', async () => {
+test('macOS: choosing an input asks for the microphone first; a refusal opens the output alone, raises the microphone banner and keeps the chosen input', async () => {
   const r = rig({ devices: MAC, status: statusOf('CoreAudio/MacBook Pro Speakers', null), mac: true });
   await r.controller.load();
   r.microphone.answer = false;
   await r.controller.choose({ output: 'CoreAudio/MacBook Pro Speakers', input: 'CoreAudio/MacBook Pro Microphone' });
   assert.equal(r.microphone.asked, 1);
   assert.deepEqual(r.selects, [{ id: 'CoreAudio/MacBook Pro Speakers' }]);
+  // The record keeps what the user chose, input included: the engine opened the
+  // output alone this time, and the input opens at the start after access is
+  // granted in System Settings (UI redesign 11.1).
+  assert.deepEqual(r.kept, [{ output: 'CoreAudio/MacBook Pro Speakers', input: 'CoreAudio/MacBook Pro Microphone' }]);
   const banner = r.controller.getSnapshot().banner;
   assert.equal(banner?.kind === 'notice' && banner.notice.reason, 'microphone');
   const html = r.html();

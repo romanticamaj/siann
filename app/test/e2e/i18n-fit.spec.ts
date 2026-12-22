@@ -107,15 +107,15 @@ async function layOut(size: { width: number; height: number }, zones: readonly S
 }
 
 // Labelled controls whose content is wider than their box. The status bar's
-// device segment (m5c-ui-status-first-run) holds the engine's device name and
-// gives way first under 1100 px (shell.css), clipped as the span before it
-// was: it is measured at the wide size only.
+// device segment (m5c-ui-status-first-run) is measured at both sizes: under
+// 1100 px its device name shortens with an ellipsis inside it (span.lead, or
+// the bold title of a state that does not run), so the segment itself never
+// holds more than its box (UI redesign 11.2).
 async function overflowing(within: string = LABELLED): Promise<string[]> {
   return page.evaluate((selector) => {
     const out: string[] = [];
     for (const el of document.querySelectorAll<HTMLElement>(selector)) {
       if (el.getClientRects().length === 0) continue;
-      if (el.classList.contains('devseg') && window.innerWidth <= 1100) continue;
       if (el.scrollWidth > el.clientWidth) {
         const id = el.dataset.testid ? `[data-testid=${el.dataset.testid}]` : '';
         out.push(`${el.tagName.toLowerCase()}${id} "${(el.textContent ?? '').trim().slice(0, 40)}" ${el.scrollWidth} > ${el.clientWidth}`);
@@ -540,9 +540,41 @@ test('the device segment, Studio Setup\'s lost, none and microphone states and t
   await phase('running');
   await page.getByTestId('setup-close').click();
   await expect(page.locator('.devseg .tag.warn')).toBeVisible();
+  // At 1024x700 the name is what shortens: the tag, the figures and the
+  // xruns stay whole and inside the bar (UI redesign 11.2).
+  const whole = async (what: string, next: string) => {
+    await layOut(SIZES[1]!);
+    await expect(page.locator('.devseg .tag.warn')).toBeVisible();
+    const problems = await page.evaluate(() => {
+      const out: string[] = [];
+      const segment = document.querySelector<HTMLElement>('[data-part=status-device]')!;
+      const box = segment.getBoundingClientRect();
+      const bar = segment.closest<HTMLElement>('.statusbar')!.getBoundingClientRect();
+      const parts = [...segment.querySelectorAll<HTMLElement>('.tag, b, [data-testid=latency]'), ...document.querySelectorAll<HTMLElement>('[data-part=status-xruns]')];
+      if (!segment.querySelector('.tag')) out.push('no tag');
+      for (const el of parts) {
+        const r = el.getBoundingClientRect();
+        const within = el.closest('[data-part=status-device]') ? box : bar;
+        const label = `"${(el.textContent ?? '').trim()}"`;
+        if (r.width === 0) out.push(`${label} has no width`);
+        else if (r.left < within.left - 0.5 || r.right > within.right + 0.5 || r.right > window.innerWidth) out.push(`${label} ${Math.round(r.left)}..${Math.round(r.right)} leaves ${Math.round(within.left)}..${Math.round(within.right)}`);
+        if (el.classList.contains('tag') && el.scrollWidth > el.clientWidth) out.push(`${label} is cut`);
+      }
+      // The next part of the bar starts after the segment.
+      const after = segment.nextElementSibling?.getBoundingClientRect();
+      if (after && after.width > 0 && after.left < box.right - 0.5) out.push('the segment runs under the part after it');
+      // The whole line is in the tooltip.
+      const lead = segment.querySelector<HTMLElement>('.lead');
+      if (!lead) out.push('no .lead');
+      else if (!segment.title.startsWith(lead.textContent ?? '')) out.push(`the title ${JSON.stringify(segment.title)} lacks the name`);
+      return out;
+    });
+    for (const entry of problems) failures.push(`${what} ${next} 1024x700: ${entry}`);
+  };
   for (const next of LOCALES) {
     await locale(next);
     await check('device segment, no input', next, false);
+    await whole('device segment, no input', next);
     // The tag is the segment's message: Chinese text is at least 11 px (UI redesign 11.2).
     if (next.startsWith('zh')) {
       const size = await page.locator('.devseg .tag.warn').evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
