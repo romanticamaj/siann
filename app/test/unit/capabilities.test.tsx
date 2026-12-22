@@ -30,6 +30,7 @@ import { TimelineCanvas } from '../../src/renderer/timeline/TimelineCanvas';
 import { createLayoutStore } from '../../src/renderer/shell/layout-store';
 import { TrackList } from '../../src/renderer/timeline/TrackList';
 import { markersEnabled } from '../../src/renderer/timeline/markers';
+import { takeLaneGates } from '../../src/renderer/timeline/take-lanes';
 import { MediaImporter } from '../../src/renderer/model/media-import';
 import { MediaTab } from '../../src/renderer/media/MediaTab';
 import { GUARD_REASON } from '../../src/renderer/model/edit-guard';
@@ -732,4 +733,15 @@ test('media tab: Import only with the bridge; nothing of the tab without media.i
   assert.ok(tab(FULL, false).includes('data-testid="media-tab"'), 'the list without the bridge');
   assert.equal(tab(REDUCED, true), '', 'nothing without media.import');
   assert.equal(tab(null, true), '', 'nothing while the capabilities are unknown');
+});
+
+// m6b-ui-take-lanes (UI redesign 3.5, 11.2): the take lanes are rendered with
+// features.clipLanes and clip.set_mute; Keep the chosen one also needs
+// clip.remove and clip.set_lane; Takes to tracks track.add, clip.move and
+// clip.set_lane. Against the fixture without take lanes none is.
+test('the take lanes\' gates over the full fixture, the one without take lanes and the reduced one', () => {
+  assert.deepEqual(takeLaneGates(capabilitySelector(FULL)), { lanes: true, keep: true, split: true });
+  assert.deepEqual(takeLaneGates(capabilitySelector(read('capabilities-no-clip-lanes.json'))), { lanes: false, keep: false, split: false });
+  assert.deepEqual(takeLaneGates(capabilitySelector(REDUCED)), { lanes: false, keep: false, split: false });
+  assert.deepEqual(takeLaneGates(capabilitySelector(null)), { lanes: false, keep: false, split: false }, 'unknown capabilities draw nothing');
 });

@@ -62,6 +62,12 @@ const SENTINELS: Partial<Record<Key, Record<string, string | number>>> = {
   'record.line.countIn': { bars: 7 },
   'record.line.preroll': { bars: 7 },
   'record.optionsCount': { count: 7 },
+  'takes.count': { n: 7 },
+  'takes.countShort': { n: 7 },
+  'takes.opened': { n: 7, take: 5 },
+  'takes.openedNone': { n: 7 },
+  'takes.openedOn': { track: 'Zq', n: 7, take: 5 },
+  'takes.openedOnNone': { track: 'Zq', n: 7 },
 };
 
 // Simplified / Traditional pairs (spec 6.3 and the glossary of 6.5).
@@ -550,5 +556,45 @@ test("the marker track's words and the marker step words are in every catalog, t
     if (placeholders.includes('marker')) continue;
     assert.ok(String(zhHant[key]).includes('標記'), `zh-Hant ${key}`);
     assert.ok(String(zhHans[key]).includes('标记'), `zh-Hans ${key}`);
+  }
+});
+
+test('the take lanes\' words are in every catalog, takes-a\'s in zh-Hant and the glossary\'s in all three (m6b-ui-take-lanes)', () => {
+  const words: Array<[Key, string, string, string]> = [
+    ['takes.use', 'Use', '選用', '选用'],
+    ['takes.used', 'Used', '已選用', '已选用'],
+    ['takes.keep', 'Keep chosen', '只保留選用的', '只保留选用的'],
+    ['takes.toTracks', 'Takes to tracks', '拆成音軌', '拆成音轨'],
+    ['takes.take', 'Take {n}', '第 {n} 次', '第 {n} 次'],
+    ['takes.menuTitle', 'Which take to use', '這一段要用哪一次', '这一段要用哪一次'],
+    ['takes.showLanes', 'Show take lanes', '顯示分次軌', '显示分次轨'],
+  ];
+  for (const [key, english, traditional, simplified] of words) {
+    assert.equal(en[key], english, key);
+    assert.equal(zhHant[key], traditional, key);
+    assert.equal(zhHans[key], simplified, key);
+  }
+  assert.equal(en['takes.count']({ n: 1 }), '1 take');
+  assert.equal(en['takes.count']({ n: 4 }), '4 takes');
+  assert.equal(zhHant['takes.count']({ n: 4 }), '4 次');
+  assert.equal(zhHans['takes.count']({ n: 4 }), '4 次');
+  // The header's button shows takes-a's "N 次" in Chinese and the number alone
+  // in English, so the header keeps its meter (UI redesign 3.5); its accessible
+  // name is takes.count.
+  assert.equal(en['takes.countShort']({ n: 4 }), '4');
+  assert.equal(zhHant['takes.countShort']({ n: 4 }), '4 次');
+  assert.equal(zhHans['takes.countShort']({ n: 4 }), '4 次');
+  // The message when the lanes open by themselves: takes-a's status line in
+  // zh-Hant, word for word, and the track's name first when several open.
+  assert.equal(zhHant['takes.opened']({ n: 4, take: 4 }), '循環錄了 4 次，目前聽到第 4 次');
+  assert.equal(zhHans['takes.opened']({ n: 4, take: 4 }), '循环录了 4 次，目前听到第 4 次');
+  assert.equal(en['takes.opened']({ n: 4, take: 4 }), 'Loop recorded 4 takes; take 4 is heard');
+  assert.equal(en['takes.openedNone']({ n: 4 }), 'Loop recorded 4 takes; none is heard');
+  assert.equal(zhHant['takes.openedNone']({ n: 4 }), '循環錄了 4 次，目前沒有選用任何一次');
+  assert.equal(zhHant['takes.openedOn']({ track: 'Vox', n: 4, take: 2 }), 'Vox：循環錄了 4 次，目前聽到第 2 次');
+  assert.equal(en['takes.openedOn']({ track: 'Vox', n: 4, take: 2 }), 'Vox: loop recorded 4 takes; take 2 is heard');
+  const keys: Key[] = ['takes.toggle', 'takes.trackName', 'command.take.previous', 'command.take.next', 'glue.refused.other_lane'];
+  for (const [name, catalog] of [['en', en] as const, ['zh-Hant', zhHant] as const, ['zh-Hans', zhHans] as const]) {
+    for (const key of keys) assert.ok(typeof catalog[key] === 'string' && (catalog[key] as string).length > 0, `${name} ${key}`);
   }
 });

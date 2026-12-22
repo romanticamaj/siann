@@ -100,6 +100,8 @@ export interface Layout {
   readonly trackHeights: Readonly<Record<string, Readonly<Record<string, number>>>>;
   // Session id -> the tracks whose automation lanes are open (m6a-ui-automation).
   readonly automationLanes: Readonly<Record<string, readonly string[]>>;
+  // Session id -> the tracks whose take lanes are open (m6b-ui-take-lanes).
+  readonly takeLanes: Readonly<Record<string, readonly string[]>>;
   // Auto-scroll in page mode while playing (m5-ui-transport).
   readonly autoScroll: boolean;
   // The position display's primary format; the other one is the secondary.
@@ -205,6 +207,7 @@ export type TrackListAction =
   | { readonly type: 'allTrackHeights'; readonly sessionId: string; readonly trackIds: readonly string[]; readonly height: number }
   // The arrow of a track header (m6a-ui-automation): its lanes flipped, or set with `open`.
   | { readonly type: 'automationLanes'; readonly sessionId: string; readonly trackId: string; readonly open?: boolean }
+  | { readonly type: 'takeLanes'; readonly sessionId: string; readonly trackId: string; readonly open?: boolean }
   // J: snap on or off (m5-ui-edit-basics).
   | { readonly type: 'snapToggle' }
   // The grid type select: Bar, Beat or Adapt to Zoom.
@@ -261,6 +264,7 @@ export const DEFAULT_LAYOUT: Layout = Object.freeze({
   trackList: TRACK_LIST_DEFAULT,
   trackHeights: Object.freeze({}),
   automationLanes: Object.freeze({}),
+  takeLanes: Object.freeze({}),
   autoScroll: true,
   timeFormat: 'bars',
   snap: DEFAULT_SNAP,
@@ -362,13 +366,14 @@ function setTrackHeights(state: ShellState, sessionId: string, trackIds: readonl
   return withLayout(state, { trackHeights: { ...state.layout.trackHeights, [sessionId]: next } });
 }
 
-function setAutomationLanes(state: ShellState, sessionId: string, trackId: string, open: boolean | undefined): ShellState {
+// Opens, closes or toggles (open absent) a track's automation lanes or take lanes.
+function setOpenLanes(state: ShellState, field: 'automationLanes' | 'takeLanes', sessionId: string, trackId: string, open: boolean | undefined): ShellState {
   if (sessionId === '') return state;
-  const current = state.layout.automationLanes[sessionId] ?? [];
+  const current = state.layout[field][sessionId] ?? [];
   const shown = current.includes(trackId);
   if ((open ?? !shown) === shown) return state;
   const next = shown ? current.filter((id) => id !== trackId) : [...current, trackId];
-  return withLayout(state, { automationLanes: { ...state.layout.automationLanes, [sessionId]: next } });
+  return withLayout(state, { [field]: { ...state.layout[field], [sessionId]: next } });
 }
 
 function reduceTrackList(state: ShellState, action: TrackListAction): ShellState {
@@ -386,7 +391,8 @@ function reduceTrackList(state: ShellState, action: TrackListAction): ShellState
     case 'allTrackHeights':
       return setTrackHeights(state, action.sessionId, action.trackIds, action.height);
     case 'automationLanes':
-      return setAutomationLanes(state, action.sessionId, action.trackId, action.open);
+    case 'takeLanes':
+      return setOpenLanes(state, action.type, action.sessionId, action.trackId, action.open);
     case 'snapToggle':
       return withLayout(state, { snap: { ...state.layout.snap, on: !state.layout.snap.on } });
     case 'setGrid':
@@ -534,6 +540,7 @@ export function serializeLayout(layout: Layout): string {
     trackList: layout.trackList,
     trackHeights: layout.trackHeights,
     automationLanes: layout.automationLanes,
+    takeLanes: layout.takeLanes,
     autoScroll: layout.autoScroll,
     timeFormat: layout.timeFormat,
     snap: layout.snap,
@@ -621,10 +628,15 @@ export function parseLayout(text: string | null): Layout {
     }
     trackHeights[sessionId] = kept;
   }
-  const automationLanes: Record<string, readonly string[]> = {};
-  for (const [sessionId, open] of Object.entries(record(object.automationLanes) ?? {})) {
-    if (Array.isArray(open)) automationLanes[sessionId] = [...new Set(open.filter((id): id is string => typeof id === 'string'))];
-  }
+  const openLanes = (value: unknown): Record<string, readonly string[]> => {
+    const lanes: Record<string, readonly string[]> = {};
+    for (const [sessionId, open] of Object.entries(record(value) ?? {})) {
+      if (Array.isArray(open)) lanes[sessionId] = [...new Set(open.filter((id): id is string => typeof id === 'string'))];
+    }
+    return lanes;
+  };
+  const automationLanes = openLanes(object.automationLanes);
+  const takeLanes = openLanes(object.takeLanes);
   return {
     sizes: { channel: size('channel'), left: size('left'), lower: size('lower'), right: size('right') },
     collapsed: { channel: flag('channel'), left: flag('left'), lower: flag('lower'), right: flag('right') },
@@ -636,6 +648,7 @@ export function parseLayout(text: string | null): Layout {
         : TRACK_LIST_DEFAULT,
     trackHeights,
     automationLanes,
+    takeLanes,
     autoScroll: typeof object.autoScroll === 'boolean' ? object.autoScroll : DEFAULT_LAYOUT.autoScroll,
     timeFormat: object.timeFormat === 'seconds' || object.timeFormat === 'bars' ? object.timeFormat : DEFAULT_LAYOUT.timeFormat,
     snap: parseSnap(object.snap),
@@ -651,7 +664,11 @@ const NO_TRACKS: readonly string[] = Object.freeze([]);
 export function viewFor(
   layout: Layout,
   sessionId: string | null,
-): Omit<Layout, 'trackHeights' | 'automationLanes'> & { readonly trackHeights: Readonly<Record<string, number>>; readonly automationLanes: readonly string[] } {
+): Omit<Layout, 'trackHeights' | 'automationLanes' | 'takeLanes'> & {
+  readonly trackHeights: Readonly<Record<string, number>>;
+  readonly automationLanes: readonly string[];
+  readonly takeLanes: readonly string[];
+} {
   return {
     sizes: layout.sizes,
     collapsed: layout.collapsed,
@@ -666,5 +683,6 @@ export function viewFor(
     addTrack: layout.addTrack,
     trackHeights: (sessionId !== null ? layout.trackHeights[sessionId] : undefined) ?? {},
     automationLanes: (sessionId !== null ? layout.automationLanes[sessionId] : undefined) ?? NO_TRACKS,
+    takeLanes: (sessionId !== null ? layout.takeLanes[sessionId] : undefined) ?? NO_TRACKS,
   };
 }

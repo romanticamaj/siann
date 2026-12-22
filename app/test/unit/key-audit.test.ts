@@ -74,8 +74,8 @@ test('every preset chord that Cubase gives to another command is a listed differ
   }
 });
 
-test('the differences are the locators on markers 1 and 2, F2, F3, F6, Ctrl+P and Return', () => {
-  assert.deepEqual(DIFFERENCES.map((d) => d.chord).sort(), ['Enter', 'F2', 'F3', 'F6', 'Mod+1', 'Mod+2', 'Mod+P', 'Shift+1', 'Shift+2']);
+test('the differences are the locators on markers 1 and 2, F2, F3, F6, Ctrl+P, Return, and Up and Down of the take lanes', () => {
+  assert.deepEqual(DIFFERENCES.map((d) => d.chord).sort(), ['ArrowDown', 'ArrowUp', 'Enter', 'F2', 'F3', 'F6', 'Mod+1', 'Mod+2', 'Mod+P', 'Shift+1', 'Shift+2']);
 });
 
 // The keys section 7 of the research file writes, per subsection: the

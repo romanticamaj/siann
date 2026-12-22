@@ -26,6 +26,13 @@ import {
   cornerHandles,
   gainBox,
   laneHeightOf,
+  laneRowAt,
+  laneRowTop,
+  TAKE_FOOT_HEIGHT,
+  TAKE_LANE_HEIGHT,
+  takeFootTop,
+  takeRowAt,
+  takeRowTop,
   laneTops,
   lanesHeight,
   repeatHandle,
@@ -341,4 +348,95 @@ test('the repeat handle sits on the right border half way down below the title s
   assert.equal(hitTest(rects, 285, 61)?.part, 'right', 'below it, the edge');
   assert.equal(hitTest(rects, 282, 56)?.part, 'body', 'left of it, the body');
   assert.equal(hitTest(rects, 287.5, 56), null, 'outside the box, nothing');
+});
+
+// ---- m6b-ui-take-lanes (UI redesign 3.5 (a), "Rows"): open, a track's take
+// lanes follow its own lane, one 40 px row per lane in use (10 --space), then
+// the --zone-foot-h row of Keep the chosen one and Takes to tracks, then its
+// automation rows. Each clip on a lane gets a rect in its own row there, inset
+// 2 px top and bottom as the mockup's .tlane .clip; the track's own row keeps
+// every clip. Closed, a take clip's title strip is its menu's hit part.
+
+function takes() {
+  const pass = (id: string, lane: number, muted: boolean) => ({ ...clip(id, 'trk_b', 'med_sq', '4800', '0', '24000'), ...(lane > 0 ? { lane } : {}), ...(muted ? { muted: true as const } : {}) });
+  const base = sampleSnapshot();
+  return { ...base, clips: [pass('clp_1', 0, true), pass('clp_1_2', 1, true), pass('clp_1_3', 3, false), clip('clp_2', 'trk_a', 'med_si', '0', '1000', '9600')] };
+}
+
+test('take rows are 40 px from the --space token, and the foot row is --zone-foot-h', () => {
+  assert.equal(TAKE_LANE_HEIGHT, 10 * Number.parseFloat(TOKENS.space));
+  assert.equal(TAKE_LANE_HEIGHT, 40);
+  assert.equal(TAKE_FOOT_HEIGHT, Number.parseFloat(TOKENS['zone-foot-h']));
+});
+
+test('open take rows and their foot row sit under the track\'s lane, before its automation rows, and push the next track down', () => {
+  const order = ['trk_b', 'trk_a'];
+  const view: Viewport = { ...VIEW, takeRows: { trk_b: 3 }, laneRows: { trk_b: 1 } };
+  const block = 60 + 3 * TAKE_LANE_HEIGHT + TAKE_FOOT_HEIGHT + DEFAULT_LANE_HEIGHT;
+  assert.deepEqual(laneTops(order, view), [20, 20 + block]);
+  assert.equal(lanesHeight(order, view), block + 60);
+  assert.equal(takeRowTop(order, 'trk_b', 0, view), 80);
+  assert.equal(takeRowTop(order, 'trk_b', 2, view), 80 + 2 * TAKE_LANE_HEIGHT);
+  assert.equal(takeFootTop(order, 'trk_b', view), 80 + 3 * TAKE_LANE_HEIGHT);
+  assert.equal(laneRowTop(order, 'trk_b', 0, view), 80 + 3 * TAKE_LANE_HEIGHT + TAKE_FOOT_HEIGHT);
+  assert.equal(takeRowAt(order, 79, view), null, 'the track\'s own lane');
+  assert.deepEqual(takeRowAt(order, 80 + TAKE_LANE_HEIGHT + 1, view), { trackId: 'trk_b', index: 1, y: 80 + TAKE_LANE_HEIGHT, height: TAKE_LANE_HEIGHT, foot: false });
+  assert.deepEqual(takeRowAt(order, 80 + 3 * TAKE_LANE_HEIGHT, view), { trackId: 'trk_b', index: 3, y: 80 + 3 * TAKE_LANE_HEIGHT, height: TAKE_FOOT_HEIGHT, foot: true });
+  assert.equal(takeRowAt(order, laneRowTop(order, 'trk_b', 0, view), view), null, 'the automation row');
+  assert.equal(laneRowAt(order, 80, view), null, 'a take row is no automation row');
+  assert.equal(laneRowAt(order, laneRowTop(order, 'trk_b', 0, view), view)?.index, 0);
+  const snapshot = sampleSnapshot();
+  assert.equal(trackAt(snapshot, 80 + 2 * TAKE_LANE_HEIGHT, view), 'trk_b', 'a take row belongs to its track');
+  assert.equal(trackAt(snapshot, 20 + block, view), 'trk_a');
+  // A take row is 40 px whatever the track's height.
+  assert.equal(takeRowTop(order, 'trk_b', 1, { ...view, laneHeights: { trk_b: 120 } }), 20 + 120 + TAKE_LANE_HEIGHT);
+});
+
+test('open, each clip on a lane has a rect in its own row as well as in the track\'s row; closed, the one-row rects of m6b-ui-loop-record', () => {
+  const snapshot = takes();
+  const closed = clipRects(snapshot, VIEW, { mutedUnder: true });
+  assert.deepEqual(closed.map((r) => [r.clipId, r.y, r.takeRow]), [
+    ['clp_1', 20, undefined],
+    ['clp_1_2', 20, undefined],
+    ['clp_1_3', 20, undefined],
+    ['clp_2', 80, undefined],
+  ]);
+  const view: Viewport = { ...VIEW, takeRows: { trk_b: 3 } };
+  const open = clipRects(snapshot, view, { mutedUnder: true, takeLanes: true });
+  const rows = open.filter((r) => r.takeRow !== undefined);
+  // Lanes 0, 1 and 3 in use: rows 0, 1 and 2; each box 2 px inside its 40 px row.
+  assert.deepEqual(rows.map((r) => [r.clipId, r.takeRow, clipBox(r).y, clipBox(r).height]), [
+    ['clp_1', 0, 82, 36],
+    ['clp_1_2', 1, 122, 36],
+    ['clp_1_3', 2, 162, 36],
+  ]);
+  assert.deepEqual(open.filter((r) => r.takeRow === undefined).map((r) => [r.clipId, r.y]), [
+    ['clp_1', 20],
+    ['clp_1_2', 20],
+    ['clp_1_3', 20],
+    ['clp_2', 20 + 60 + 3 * TAKE_LANE_HEIGHT + TAKE_FOOT_HEIGHT],
+  ]);
+  // Each row's clip is hit in its own row, and selectable apart (acceptance 2).
+  assert.equal(hitTest(open, 100, 100)?.rect.clipId, 'clp_1');
+  assert.equal(hitTest(open, 100, 100)?.rect.takeRow, 0);
+  assert.equal(hitTest(open, 100, 140)?.rect.clipId, 'clp_1_2');
+  assert.equal(hitTest(open, 100, 180)?.rect.clipId, 'clp_1_3');
+  assert.equal(hitTest(open, 100, 50)?.rect.clipId, 'clp_1_3', 'the heard one on top in the track\'s row');
+  assert.equal(hitTest(open, 100, 100)?.part, 'body', 'a take row has no handles');
+  assert.equal(hitTest(open, 49.5, 100)?.part, 'body');
+});
+
+test('closed, the title strip of a take clip in the track\'s row is its menu\'s part; open, or without the gate, it is not', () => {
+  const snapshot = takes();
+  const closed = clipRects(snapshot, VIEW, { mutedUnder: true, takeLanes: true });
+  assert.equal(closed.find((r) => r.clipId === 'clp_1_3')?.takeMenu, true);
+  assert.equal(closed.find((r) => r.clipId === 'clp_2')?.takeMenu, undefined, 'no lanes on trk_a');
+  const titleY = 20 + 3 + CLIP_TITLE_HEIGHT / 2;
+  assert.equal(hitTest(closed, 100, titleY)?.part, 'takeMenu');
+  assert.equal(hitTest(closed, 100, titleY)?.rect.clipId, 'clp_1_3');
+  assert.equal(hitTest(closed, 100, 50)?.part, 'body', 'below the title strip');
+  const open = clipRects(snapshot, { ...VIEW, takeRows: { trk_b: 3 } }, { mutedUnder: true, takeLanes: true });
+  assert.equal(hitTest(open, 100, titleY)?.part, 'body');
+  const ungated = clipRects(snapshot, VIEW, { mutedUnder: true });
+  assert.equal(hitTest(ungated, 100, titleY)?.part, 'body');
 });

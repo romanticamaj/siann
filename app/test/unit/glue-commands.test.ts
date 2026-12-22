@@ -178,3 +178,65 @@ test('edit.glue joins each run of the selection and leaves singletons alone, in 
   assert.equal(glueSelectionCommand(snapshot, ['clp_gap', 'clp_b1', 'clp_c1']), null);
   assert.equal(glueSelectionCommand(snapshot, []), null);
 });
+
+// ---- m6b-ui-take-lanes (UI redesign 3.2, Glue; 3.5): once takes are in
+// lanes, "next" is the next clip on the same lane, and pieces on different
+// lanes are never joined (acceptance 5).
+
+// A loop recording's two passes lie over each other on lanes 0 and 1, each cut
+// in two continuous pieces of med_long; on lane 1 the second piece starts
+// where lane 0's first piece ends too.
+function laned() {
+  const at = (c: ClipEntity, lane: number): ClipEntity => (lane > 0 ? { ...c, lane } : c);
+  return snapshotOf(
+    ['trk_a'],
+    [track('trk_a')],
+    [media('med_long', '480000')],
+    [
+      at(clip('clp_l0a', 'trk_a', 'med_long', '0', '0', '1000'), 0),
+      at(clip('clp_l0b', 'trk_a', 'med_long', '1000', '1000', '1000'), 0),
+      at(clip('clp_l1a', 'trk_a', 'med_long', '0', '0', '1000'), 1),
+      at(clip('clp_l1b', 'trk_a', 'med_long', '1000', '1000', '1000'), 1),
+    ],
+  );
+}
+
+test('glueCheck refuses two pieces on different lanes', () => {
+  const snapshot = laned();
+  const get = (id: string) => snapshot.entities[`clip:${id}`] as ClipEntity;
+  assert.equal(glueCheck(get('clp_l0a'), get('clp_l1b')), 'other_lane');
+  assert.equal(glueCheck(get('clp_l1a'), get('clp_l1b')), null);
+  assert.equal(glueCheck(get('clp_l0a'), get('clp_l0b')), null);
+});
+
+test('the Glue tool joins a clip with the next clip on its own lane, never one of another lane', () => {
+  const snapshot = laned();
+  assert.deepEqual(command(glueCommand(snapshot, 'clp_l1a')).commands, [
+    { op: 'clip.remove', clipId: 'clp_l1b' },
+    { op: 'clip.trim', clipId: 'clp_l1a', sourceStart: '0', length: '2000' },
+  ]);
+  assert.deepEqual(command(glueCommand(snapshot, 'clp_l0a')).commands, [
+    { op: 'clip.remove', clipId: 'clp_l0b' },
+    { op: 'clip.trim', clipId: 'clp_l0a', sourceStart: '0', length: '2000' },
+  ]);
+  assert.deepEqual(glueCommand(snapshot, 'clp_l0b'), { refused: 'no_next' }, 'nothing follows on lane 0');
+  assert.deepEqual(command(glueCommand(snapshot, 'clp_l0a', { all: true })).commands.map((c) => c.clipId), ['clp_l0b', 'clp_l0a']);
+});
+
+test('edit.glue on a selection builds its runs per lane and never joins across lanes', () => {
+  const snapshot = laned();
+  const glued = glueSelectionCommand(snapshot, ['clp_l0a', 'clp_l0b', 'clp_l1a', 'clp_l1b']);
+  assert.deepEqual(glued!.commands, [
+    { op: 'clip.remove', clipId: 'clp_l0b' },
+    { op: 'clip.trim', clipId: 'clp_l0a', sourceStart: '0', length: '2000' },
+    { op: 'clip.remove', clipId: 'clp_l1b' },
+    { op: 'clip.trim', clipId: 'clp_l1a', sourceStart: '0', length: '2000' },
+  ]);
+  const after = applyClipCommands(snapshot, glued!.commands);
+  assert.deepEqual([...after.values()].map((c) => [c.id, c.lane ?? 0, c.length]), [
+    ['clp_l0a', 0, '2000'],
+    ['clp_l1a', 1, '2000'],
+  ]);
+  // A piece of each lane selected: no run, nothing sent.
+  assert.equal(glueSelectionCommand(snapshot, ['clp_l0a', 'clp_l1b']), null);
+});

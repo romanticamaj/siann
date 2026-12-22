@@ -43,6 +43,7 @@ const PREFIX: ReadonlyArray<readonly [string, KeyCategory]> = [
   ['marker.', 'markers'],
   ['tool.', 'tools'],
   ['edit.', 'edit'],
+  ['take.', 'edit'],
   ['track.', 'track'],
   ['mixer.', 'track'],
   ['view.', 'zoom'],

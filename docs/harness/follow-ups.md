@@ -372,6 +372,27 @@ None of these blocks M5b; each has no owner yet unless it names one.
 5. Cubase's Draw tool also draws a clip's volume curve. Here key 8 edits automation
    points only; the clip curve has no milestone yet.
 
+## After m6b-ui-take-lanes (decided in its spec check)
+
+No owner yet for any of these.
+
+1. The take lanes' listen button (the arrange mockup's `takes-a` draws a speaker on
+   each lane header): the engine cannot play one take without changing the document,
+   so the button is absent (UI redesign 3.5). It needs an engine way to audition a
+   lane, as plans are auditioned.
+2. MIDI take lanes: a loop recording on an instrument track gives MIDI clips with a
+   lane, and the app draws no MIDI clip yet, so they get no take lane, no choice and
+   no Keep or Takes to tracks.
+3. Editing inside a take lane: a clip in a take lane can be selected and chosen, but
+   not moved, trimmed, split or faded there; those gestures stay on the track's own
+   row. Swipe comping (11B of the UX review) is not planned yet.
+4. Takes to tracks does not copy the track's settings: no engine command duplicates a
+   track with its inserts, sends, input and level, so the new tracks start at the
+   defaults of `track.add`. Duplicate Track's command list (`m5c-ui-add-track`) could
+   be reused for the mix settings, input and sends; plugins still cannot be copied.
+5. The take lanes show a pass's length, not the clock time of the recording, which
+   the document does not hold (UI redesign 3.5). An engine field would be needed.
+
 ## Where tests run
 
 - GitHub Actions is the required gate. It has no audio device and no third-party

@@ -230,4 +230,8 @@ export const CUBASE_PRESET: readonly Binding[] = [
   { chord: 'Mod+Shift+X', commandId: 'edit.cutTime', scope: 'project' },
   { chord: 'Shift+Backspace', commandId: 'edit.deleteTime', scope: 'project' },
   { chord: 'Mod+Shift+E', commandId: 'edit.insertSilence', scope: 'project' },
+  // Up and Down choose the previous and the next take (m6b-ui-take-lanes; 3.5 (c), 3.6):
+  // handled only where a take is chosen; elsewhere the key goes on as before.
+  { chord: 'ArrowUp', commandId: 'take.previous', scope: 'project' },
+  { chord: 'ArrowDown', commandId: 'take.next', scope: 'project' },
 ];
