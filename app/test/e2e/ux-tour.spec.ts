@@ -2141,12 +2141,19 @@ test('Studio Setup second phase tour (m5c-ui-setup-complete)', async () => {
     await expect(page.getByTestId('studio-setup')).toBeVisible();
   };
   const phase = (value: string) => expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', value);
-  try {
-    const sessionDir = seedBundle(scratch, [{ id: 'trk_vox', name: 'Vox Lead', input: { port: 0, channels: 1 } }]);
-    app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: LANGUAGES, audio: FAKE_INPUT });
+  // Each computer its own start, its kept device the one that runs, so no notice stands in a shot.
+  let run = 0;
+  const start = async (audio: { output: string; input: string | null }) => {
+    await app?.close().catch(() => undefined);
+    run += 1;
+    const sessionDir = seedBundle(path.join(scratch, `run-${run}`), [{ id: 'trk_vox', name: 'Vox Lead', input: { port: 0, channels: 1 } }]);
+    app = await launchApp({ sessionDir, userData: path.join(scratch, `user-data-${run}`), languages: LANGUAGES, audio });
     page = await app.firstWindow();
     await resize(WIDE);
     await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  };
+  try {
+    await start(FAKE_INPUT);
     await setup();
     await phase('running');
     await expect(page.getByTestId('setup-buffer').getByRole('radio')).toHaveCount(5);
@@ -2160,6 +2167,7 @@ test('Studio Setup second phase tour (m5c-ui-setup-complete)', async () => {
     await page.getByTestId('setup-close').click();
 
     const asio = 'ASIO/Focusrite USB ASIO';
+    await start({ output: asio, input: asio });
     await routeDevices(page, { id: asio, inputId: asio });
     await setup();
     await phase('running');
@@ -2176,6 +2184,8 @@ test('Studio Setup second phase tour (m5c-ui-setup-complete)', async () => {
     await page.getByTestId('setup-close').click();
 
     // macOS: the window told it runs on a Mac.
+    const mac = 'CoreAudio/MacBook Pro Speakers';
+    await start({ output: mac, input: null });
     await page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'MacIntel' }));
     await routeDevices(page, { id: 'CoreAudio/MacBook Pro Speakers', inputId: null }, MAC.devices);
     await setup();
