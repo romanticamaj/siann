@@ -54,7 +54,7 @@ async function launch(options: { input?: boolean } = {}): Promise<void> {
   const sessionDir = seedBundle(
     scratch,
     [
-      { id: 'trk_a', name: 'Alpha' },
+      { id: 'trk_a', name: 'Alpha', input: { port: 0, channels: 1 } },
       { id: 'trk_b', name: 'Beta' },
     ],
     [{ id: 'clp_a', trackId: 'trk_a', at: 0 }],
@@ -69,6 +69,15 @@ async function launch(options: { input?: boolean } = {}): Promise<void> {
   await expect(page.getByTestId('transport-play')).toBeEnabled();
   await expect(page.getByTestId('record-toggle-count-in')).toBeEnabled();
   engine = await engineClient(page);
+  if (options.input) {
+    await expect.poll(async () => ((await engine!.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
+  }
+}
+
+// Arms trk_a, so Record is not blocked and its tooltip says what it will do.
+async function arm(): Promise<void> {
+  await page.getByTestId('track-record-trk_a').click();
+  await expect(page.getByTestId('track-record-trk_a')).toHaveAttribute('aria-pressed', 'true');
 }
 
 async function resize(size: { width: number; height: number }): Promise<void> {
@@ -183,7 +192,8 @@ test('the toggles send one transport method each and light from the engine; the 
 });
 
 test('the line under the top bar says what Record will do, only while an option is on', async () => {
-  await launch();
+  await launch({ input: true });
+  await arm();
   await setLocators(8 * BAR, 12 * BAR);
   // None on: no row, and Record's tooltip says it starts at once.
   await expect(line()).toHaveCount(0);
@@ -247,8 +257,7 @@ test('at 1360 px the options collapse into one button naming how many are on, wh
   await expect(panel).toBeVisible();
   await page.keyboard.press('Escape');
   // Num * still records (a track armed, the fake device's input).
-  await page.getByTestId('track-record-trk_a').click();
-  await expect(page.getByTestId('track-record-trk_a')).toHaveAttribute('aria-pressed', 'true');
+  await arm();
   await focusProject();
   await page.keyboard.press('NumpadMultiply');
   await expect.poll(() => sentOf('transport.record')).toEqual([{ enabled: true }]);
@@ -285,8 +294,11 @@ test('a click on the position types it: Enter locates, Escape keeps the value, a
   await field.press('Escape');
   expect(await sentOf('transport.locate')).toEqual([{ frames: String(2 * BAR) }]);
   await expect(primary()).toHaveText('3.1.000');
-  // Shift+P and the period key still work.
+  // Shift+P and the period key still work (from the project zone; its click
+  // moves the cursor, so it goes back to bar 3 first).
   await focusProject();
+  await engine!.call('transport.locate', { frames: String(2 * BAR) });
+  await expect(primary()).toHaveText('3.1.000');
   await page.keyboard.press('Shift+KeyP');
   await expect(field).toBeFocused();
   await field.press('Escape');
