@@ -117,11 +117,20 @@ function bannerParts(banner: ShownBanner, h: BannerHandlers, t: T): BannerParts 
   const device = (name: string | null) => name ?? t('status.theDevice');
   switch (banner.kind) {
     case 'refused': {
-      const detail = banner.returned === null ? '' : t('setup.refused.returned', { device: banner.returned });
+      // A rate or a size the user chose: the title names it, and the device runs as before.
+      const value = banner.value ?? null;
+      const detail = banner.returned === null ? '' : t(value ? 'setup.refused.kept' : 'setup.refused.returned', { device: banner.returned });
+      const title =
+        value?.bufferFrames !== undefined && value.sampleRate === undefined
+          ? t('setup.refused.buffer', { device: banner.device, size: String(value.bufferFrames) })
+          : value?.sampleRate !== undefined && value.bufferFrames === undefined
+            ? t('setup.refused.rate', { device: banner.device, khz: khz(value.sampleRate) })
+            : t('setup.refused.title', { device: banner.device });
+      const reason = value && banner.code === 'device_open_failed' ? t('setup.reason.value') : reasonLine(banner.code, t);
       return {
         tone: 'err',
-        title: t('setup.refused.title', { device: banner.device }),
-        text: t('setup.notice.line', { title: reasonLine(banner.code, t), detail }).trim(),
+        title,
+        text: t('setup.notice.line', { title: reason, detail }).trim(),
         details: banner,
         acts: [retry('setup.retry')],
       };

@@ -1030,9 +1030,11 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .setup-dev label { color: var(--tx-2); font-size: var(--fs-small); white-space: nowrap; }
 .setup-dev .line { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .setup-dev [role="radiogroup"] { flex: none; }
-.setup-dev [role="radiogroup"] [role="radio"] { padding: 0 var(--space-9q); color: var(--tx-2); white-space: nowrap; }
-.setup-dev [role="radiogroup"] [aria-checked="true"] { color: var(--tx-1); }
-.setup-dev [role="radiogroup"] [role="radio"]:disabled { color: var(--tx-4); }
+/* The driver row and the footer's buffer sizes: the shared .seg .b draws an
+   unselected button in --tx-3, under 4.5:1 on --bg-well at 11 px (11.2). */
+.setup-dev [role="radiogroup"] [role="radio"], .setup-f [role="radiogroup"] [role="radio"] { padding: 0 var(--space-9q); color: var(--tx-2); white-space: nowrap; }
+.setup-dev [role="radiogroup"] [aria-checked="true"], .setup-f [role="radiogroup"] [aria-checked="true"] { color: var(--tx-1); }
+.setup-dev [role="radiogroup"] [role="radio"]:disabled, .setup-f [role="radiogroup"] [role="radio"]:disabled { color: var(--tx-4); }
 .setup-dev .hint { min-width: 0; overflow-wrap: anywhere; color: var(--tx-2); font-size: var(--fs-small); }
 .setup-dev .sel { flex: 0 1 auto; width: calc(var(--space) * 75); min-width: 0; }
 .setup-dev .sel:disabled { color: var(--tx-3); }
@@ -1070,7 +1072,9 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
    select.sel, the buffer sizes in the shared .seg radio row (its own rules) or a select.sel,
    the scale under them; the control panel on the device line. */
 .setup-f .sel { width: max-content; max-width: 100%; }
-.setup-f .sel:disabled { color: var(--tx-3); }
+/* A read-only value's text is the whole message ("48 kHz (Set by Windows)"):
+   --tx-2, as the footer's labels, for 4.5:1 on the select's ground (11.2). */
+.setup-f .sel:disabled { color: var(--tx-2); }
 .setup-f [role="radiogroup"] { width: max-content; }
 /* A footer wider than the dialog (a long locale) wraps rather than squeezing a
    control; the meter's .scale (ui/lower-zone.css) places its spans absolutely,

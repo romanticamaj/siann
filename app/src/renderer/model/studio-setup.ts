@@ -33,11 +33,16 @@
 // engine.select_device with the device, its input and both values (a value
 // the device fixes is never sent), and once it opens the values are
 // remembered for the device (options.settings) with the choice. Every other
-// choice carries its device's remembered values. A refused selection with
-// values is sent once more without them: opened, the values are dropped and
-// the device runs (a size or a rate the user chose is said refused); refused
-// too, the values stay and the device that ran goes back with its own. A
-// media code drops nothing. The Control Panel sends
+// choice carries its device's remembered values. A rate or a size the user
+// chose for the running device that is refused sends nothing more: the host
+// has already gone back to what ran, its rate and size included (Protocol v0
+// item 44), and a bare selection of it would reset them to the defaults; the
+// remembered values stay, and the banner names the value refused and says the
+// device runs as before (or, when the host could not reopen it, nothing). A
+// device choice refused with its remembered values is sent once more without
+// them: opened, the values are dropped and the device runs; refused too, the
+// values stay and the device that ran goes back with its own. A media code
+// drops nothing. The Control Panel sends
 // engine.open_control_panel; when the same device then runs at another rate
 // or size (the host reopened it at the driver's values and said the devices
 // changed), those become its remembered values.
@@ -48,7 +53,7 @@ import type { T } from '../i18n/t';
 import type { CapabilitySelector } from './capabilities';
 import { refusalOf, selectDevice, valuesInnocent, type DeviceNotice, type Opened } from './device-choice';
 import { currentDevice, defaultInput, deviceKinds, deviceName, firstOfKind, kindOf, parseDevices, type AudioDevice, type DeviceSelection } from './device-groups';
-import { afterOpen, asksValues, bare, bufferFixed, rateFixed, withSettings, withoutSent, type DeviceSettings } from './device-settings';
+import { afterOpen, asksValues, bare, bufferFixed, rateFixed, sentValues, withSettings, withoutSent, type DeviceSettings } from './device-settings';
 import type { DeviceListStore } from './device-list';
 import { MEDIA_CODES, NONE_CODES } from './device-segment';
 import type { EngineStatus, EngineStatusSource } from './engine-status';
@@ -100,6 +105,8 @@ export type SetupBanner =
       readonly retry: DeviceSelection;
       // engine.status when it was refused (statusKey): it stands until that changes.
       readonly statusKey: string;
+      // The rate or the size the user chose that the device refused, or absent.
+      readonly value?: DeviceSettings;
     }
   | { readonly kind: 'notice'; readonly notice: DeviceNotice };
 
@@ -273,8 +280,8 @@ export class StudioSetupController {
   readonly #listeners = new Set<() => void>();
   readonly #offs: Array<() => void> = [];
   #view: StudioSetupView = Object.freeze({ devices: [], opening: null, held: false, banner: null, confirm: null, loaded: false, lastRun: null, scanning: false });
-  // The waiting choice asks values of its own (a rate or a size chosen).
-  #confirmExplicit = false;
+  // The values the waiting choice asks of its own (a rate or a size chosen), or null.
+  #confirmExplicit: DeviceSettings | null = null;
   // The device whose control panel was opened, with what it ran at then.
   #panel: { readonly output: string; readonly sampleRate: number; readonly bufferFrames: number } | null = null;
   #pending: Promise<void> = Promise.resolve();
@@ -342,13 +349,14 @@ export class StudioSetupController {
 
   // A choice of devices carries the output's remembered values; one that asks values of its own sends those.
   async choose(choice: DeviceSelection): Promise<boolean> {
-    const explicit = asksValues(choice);
+    const explicit = asksValues(choice) ? sentValues(choice) : null;
     const settings = this.#options.settings;
     const sent = explicit || !settings ? choice : withSettings(choice, { [choice.output]: settings.of(choice.output) }, this.#view.devices);
     return this.#choose(sent, explicit);
   }
 
-  async #choose(choice: DeviceSelection, explicit: boolean): Promise<boolean> {
+  // `explicit`: the values the user chose (a rate or a size), or null.
+  async #choose(choice: DeviceSelection, explicit: DeviceSettings | null): Promise<boolean> {
     if (this.#view.opening || this.#view.held) return false;
     if (this.#options.recording()) {
       this.#confirmExplicit = explicit;
@@ -379,7 +387,7 @@ export class StudioSetupController {
     const sampleRate = patch.sampleRate ?? device.sampleRate;
     const bufferFrames = patch.bufferFrames ?? device.bufferFrames;
     if (sampleRate === device.sampleRate && bufferFrames === device.bufferFrames) return Promise.resolve(false);
-    return this.#choose({ output: shown.output, input: shown.input, ...(rateFree ? { sampleRate } : {}), ...(bufferFree ? { bufferFrames } : {}) }, true);
+    return this.#choose({ output: shown.output, input: shown.input, ...(rateFree ? { sampleRate } : {}), ...(bufferFree ? { bufferFrames } : {}) }, patch);
   }
 
   // The running device's own control panel; its changes are remembered once the engine reopens it.
@@ -444,7 +452,7 @@ export class StudioSetupController {
     return shownSelection(this.#view, this.#options.status.getSnapshot());
   }
 
-  async #open(wanted: DeviceSelection, explicit: boolean): Promise<boolean> {
+  async #open(wanted: DeviceSelection, explicit: DeviceSettings | null): Promise<boolean> {
     const { client, status, keep, microphone, settings } = this.#options;
     const name = (id: string) => deviceName(id, this.#view.devices);
     const ran = this.#shown();
@@ -454,6 +462,7 @@ export class StudioSetupController {
     let banner: SetupBanner | null = null;
     let ok = true;
     let choice = wanted;
+    let onRunning = false;
     // macOS asks for the microphone first; refused, the output opens alone
     // this time, and the record keeps the input the user chose, so it opens at
     // the start after access is granted (UI redesign 11.1).
@@ -478,10 +487,15 @@ export class StudioSetupController {
       ok = false;
       const refusal = refusalOf(error);
       let returned: string | null = null;
+      // A value chosen for the device that runs: the host has gone back to
+      // what ran, values included (item 44); a bare selection would reset them.
+      onRunning = explicit !== null && choice.output === ran.output && choice.input === ran.input;
       // The values may be what the device refuses: once more without them.
       let plain: Opened | null = null;
-      if (asksValues(choice) && !valuesInnocent(refusal.code)) plain = await selectDevice(client, bare(choice)).catch(() => null);
-      if (plain) {
+      if (!onRunning && asksValues(choice) && !valuesInnocent(refusal.code)) plain = await selectDevice(client, bare(choice)).catch(() => null);
+      if (onRunning) {
+        // Whether it runs again is read from engine.status below.
+      } else if (plain) {
         settings?.keep(choice.output, withoutSent(choice, settings.of(choice.output)));
         if (!explicit) {
           // A device choice that carried remembered values: the device runs, which is what was asked.
@@ -498,11 +512,12 @@ export class StudioSetupController {
       if (!ok) {
         // The same output with another input: the input is what was refused.
         const refused = choice.output === ran.output && choice.input !== null && choice.input !== ran.input ? choice.input : choice.output;
-        banner = { kind: 'refused', device: name(refused), returned, ...refusal, retry: choice, statusKey: '' };
+        banner = { kind: 'refused', device: name(refused), returned, ...refusal, retry: choice, statusKey: '', ...(explicit ? { value: explicit } : {}) };
       }
     }
     await status.refresh?.();
     const devices = await this.#devices();
+    if (banner?.kind === 'refused' && onRunning) banner = { ...banner, returned: status.getSnapshot()?.device ? name(ran.output!) : null };
     if (banner?.kind === 'refused') banner = { ...banner, statusKey: statusKey(status.getSnapshot()) };
     const shown = devices ?? this.#view.devices;
     this.#set({ opening: null, banner, ...(devices ? { devices, loaded: true } : {}), lastRun: this.#ran(shown) ?? this.#view.lastRun });
