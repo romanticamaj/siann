@@ -5756,15 +5756,22 @@ MySong.siann/                    a directory
   Since m5c-ui-setup-complete the rate and the buffer size are chosen there
   too (UI redesign 11.1), and every selection the app sends for a device
   carries that device's remembered `sampleRate` and `bufferFrames`
-  ("Process model", the kept audio device). When a selection that carried
-  either is refused, the app sends the same selection once more without them
-  (Protocol v0 item 44 has already reopened what ran, so a second
-  `engine.select_device` of the previous device would reset its values). If
-  that opens, the values were the cause: they are dropped from the record and
-  the device stays open. If it is refused too, the device is the cause: the
-  values are kept and the refusal path above runs, going back to the device
-  that ran with its own remembered values. A media code or `disconnected`
-  drops nothing. After `engine.open_control_panel` sent from Studio Setup,
+  ("Process model", the kept audio device). A rate or a buffer size the user
+  chooses for the running device and that the device refuses sends nothing
+  more: Protocol v0 item 44 has already reopened what ran, its rate and buffer
+  size included, and a selection of it without values would reset them to the
+  defaults. The record is unchanged (the refused value was never written, and
+  the values that run stay remembered), and the dialog names the device and
+  the value refused ("could not run at 1024 samples") and says the device runs
+  as before, or nothing when the host could not reopen it (its backoff retries
+  what ran). When a selection of another device that carried remembered values
+  is refused, the app sends the same selection once more without them (item 44
+  has already reopened what ran, so a second `engine.select_device` of the
+  previous device would reset its values). If that opens, the values were the
+  cause: they are dropped from the record and the device stays open. If it is
+  refused too, the device is the cause: the values are kept and the refusal
+  path above runs, going back to the device that ran with its own remembered
+  values. A media code or `disconnected` drops nothing. After `engine.open_control_panel` sent from Studio Setup,
   when the same device runs with another rate or buffer size at the following
   `engine.devices_changed` (the host reopened it at the driver's values), those
   values become the device's remembered ones, so the next start does not undo
