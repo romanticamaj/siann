@@ -28,6 +28,17 @@
 // with its precision) lie in that space, after every .th in the DOM so the
 // mockup's list stays as it is.
 //
+// The take lanes (m6b-ui-take-lanes; UI redesign 3.5; the arrange mockup's
+// takes-a): a track with clips on take lanes carries takes-a's button after
+// its mono or stereo label (.pickbtn, "N takes", aria-expanded), which opens
+// and closes them, kept per session id in siann.layout.v1. Open, the header
+// leaves their height free below it, and one .take-lanes per track, after
+// every .th and .lane-head in the DOM, holds a .tk-head per lane in use (the
+// colour bar, the take's number, "Take N", its length and Use, lit while it
+// is heard) and the .tk-foot with Keep the chosen one and Takes to tracks.
+// Nothing of it exists without features.clipLanes and clip.set_mute (11.2),
+// and the commands are disabled with the edit guard's reason.
+//
 // The plan under review (m5b-ui-ghosts; UI redesign 4.2): a proposed track is
 // th() for the mockup's ghost track (GhostHeader: .th.ghost, "+", its step
 // badge, its name and "proposed track", the summary in .r2) after the last
@@ -104,6 +115,9 @@ import { ADD_TRACK_PANEL_ID } from './AddTrackPanel';
 import { renameTrackCommand } from './track-commands';
 import { trackColourVar } from './track-colour';
 import type { TimelineCanvas } from './TimelineCanvas';
+import { TAKE_FOOT_HEIGHT, TAKE_LANE_HEIGHT, takeRowTop } from './geometry';
+import { chooseLaneCommand, keepChosenCommand, takeLaneGates, takeLaneRows, takesToTracksCommand, type TakeLaneRow } from './take-lanes';
+import { newTrackId } from './track-commands';
 
 export interface TrackListProps {
   readonly client: SessionClient;
@@ -192,6 +206,22 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
   const selected = new Set(selectedTrackIds ?? (selectedTrackId ? [selectedTrackId] : []));
   const view = useGhostView();
   const rows = openLaneRows(snapshot, lanesListed ? open : NO_OPEN);
+  // The take lanes (m6b-ui-take-lanes): each track's lanes in use, and the open ones.
+  const takeGates = takeLaneGates(can);
+  const takesOpen = useSyncExternalStore(
+    (listener) => layout.subscribe(listener),
+    () => (sessionId !== null ? layout.getSnapshot().layout.takeLanes[sessionId] : undefined) ?? NO_OPEN,
+    () => (sessionId !== null ? layout.getSnapshot().layout.takeLanes[sessionId] : undefined) ?? NO_OPEN,
+  );
+  const takes = new Map<string, TakeLaneRow[]>();
+  if (snapshot && takeGates.lanes) {
+    for (const trackId of order) {
+      const lanes = takeLaneRows(snapshot, trackId);
+      if (lanes.length > 0) takes.set(trackId, lanes);
+    }
+  }
+  const takeRows: Record<string, number> = {};
+  for (const [trackId, lanes] of takes) if (takesOpen.includes(trackId)) takeRows[trackId] = lanes.length;
 
   // The column follows the event display's vertical scroll, in the canvas's
   // frame; the meter wells move with it.
@@ -260,13 +290,27 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
     [layout, sessionId],
   );
 
+  const toggleTakes = useCallback(
+    (trackId: string) => {
+      if (sessionId !== null) layout.dispatch({ type: 'takeLanes', sessionId, trackId });
+    },
+    [layout, sessionId],
+  );
+
   // A double-click on the empty space below the last header adds a track
   // (spec 3.3); one on a header (its name renames) adds nothing.
   const guard = useEditGuard();
   const canAdd = can.command('track.add') && guard === null;
   const addOnEmptySpace = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if (event.target instanceof Element && event.target.closest('.th, .lane-head')) return;
+    if (event.target instanceof Element && event.target.closest('.th, .lane-head, .take-lanes')) return;
     onAdd();
+  };
+  // A take lane's command (Use, Keep the chosen one, Takes to tracks): one command.execute.
+  const runTake = (build: (current: Snapshot) => { readonly commands: ReadonlyArray<Record<string, unknown>>; readonly expectedRevision: string } | null) => {
+    const current = client.model.getSnapshot();
+    if (!current || guard !== null) return;
+    const command = build(current);
+    if (command) void client.execute(command.commands, command.expectedRevision).catch(() => undefined);
   };
 
   return (
@@ -334,6 +378,9 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
                 lanesOpen={lanesListed ? rows.has(trackId) : null}
                 laneRows={rows.get(trackId)?.length ?? 0}
                 onToggleLanes={toggleLanes}
+                takeCount={takes.get(trackId)?.length ?? null}
+                takesOpen={takeRows[trackId] !== undefined}
+                onToggleTakes={toggleTakes}
                 editing={renaming === trackId}
                 onRenaming={onRenaming}
                 onMenu={onMenu}
@@ -345,7 +392,7 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
           })}
           {view.ghosts.map((g) => (g.kind === 'track-add' ? <GhostHeader key={`ghost-${g.trackId}`} ghost={g} view={view} /> : null))}
           {order.flatMap((trackId) => {
-            const at: Viewport = { ...COLUMN, laneHeights: heights, laneRows: rowCounts(rows) };
+            const at: Viewport = { ...COLUMN, laneHeights: heights, laneRows: rowCounts(rows), takeRows };
             return (rows.get(trackId) ?? []).map((row, index) => {
               const name = laneName(row.name, t);
               return (
@@ -360,6 +407,65 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
                 </div>
               );
             });
+          })}
+          {order.map((trackId) => {
+            const lanes = takes.get(trackId);
+            const track = snapshot?.entities[`track:${trackId}`] as TrackEntity | undefined;
+            if (!lanes || takeRows[trackId] === undefined || !track) return null;
+            const at: Viewport = { ...COLUMN, laneHeights: heights, laneRows: rowCounts(rows), takeRows };
+            const colour = { '--c': `var(${trackColourVar(trackId)})` } as CSSProperties;
+            return (
+              <div key={`takes-${trackId}`} className="take-lanes" data-testid={`take-lanes-${trackId}`} style={{ top: `${takeRowTop(order, trackId, 0, at)}px` }}>
+                {lanes.map((row) => (
+                  <div
+                    key={row.lane}
+                    className={row.on ? 'tk-head on' : 'tk-head'}
+                    data-testid={`take-head-${trackId}-${row.lane}`}
+                    style={colour}
+                    onClick={(event) => {
+                      if (!(event.target as Element).closest('button')) runTake((current) => chooseLaneCommand(current, trackId, row.lane));
+                    }}
+                  >
+                    <i className="col" />
+                    <span className="n">{row.lane + 1}</span>
+                    <div className="b">
+                      <span {...ISOLATE}>{t('takes.take', { n: row.lane + 1 })}</span>
+                      <small>{row.length}</small>
+                      <button
+                        type="button"
+                        className={row.used ? 'use on' : 'use'}
+                        data-testid={`take-use-${trackId}-${row.lane}`}
+                        aria-pressed={row.used}
+                        disabled={guard !== null}
+                        title={guard ?? undefined}
+                        onClick={() => runTake((current) => chooseLaneCommand(current, trackId, row.lane))}
+                      >
+                        {t(row.used ? 'takes.used' : 'takes.use')}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                <div className="tk-foot">
+                  {takeGates.keep ? (
+                    <button type="button" className="pickbtn" data-testid={`take-keep-${trackId}`} disabled={guard !== null} title={guard ?? undefined} onClick={() => runTake((current) => keepChosenCommand(current, trackId))}>
+                      {t('takes.keep')}
+                    </button>
+                  ) : null}
+                  {takeGates.split ? (
+                    <button
+                      type="button"
+                      className="pickbtn"
+                      data-testid={`take-split-${trackId}`}
+                      disabled={guard !== null}
+                      title={guard ?? undefined}
+                      onClick={() => runTake((current) => takesToTracksCommand(current, trackId, newTrackId, (n) => t('takes.trackName', { track: track.name, n })))}
+                    >
+                      {t('takes.toTracks')}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            );
           })}
         </div>
         {realtime ? <canvas className="track-meters" data-testid="track-meters" ref={meters} /> : null}
@@ -387,6 +493,11 @@ interface TrackHeaderProps {
   readonly lanesOpen?: boolean | null;
   readonly laneRows?: number;
   readonly onToggleLanes?: (trackId: string) => void;
+  // The take lanes (m6b-ui-take-lanes): how many lanes the track's clips use,
+  // null without take lanes (or on an engine without them); open or closed.
+  readonly takeCount?: number | null;
+  readonly takesOpen?: boolean;
+  readonly onToggleTakes?: (trackId: string) => void;
   // The plan under review's ghosts on this track (m5b-ui-ghosts); none when absent.
   readonly ghosts?: TrackGhosts;
   readonly view?: GhostView;
@@ -418,7 +529,7 @@ export interface TrackHeaderViewProps extends Omit<TrackHeaderProps, 'registerMe
 }
 
 // th() for one track: what the header shows for a given editing state.
-export function TrackHeaderView({ track, number, height, dimmed, selected, canRename, guard = null, client, editing, onEditing, meterRef, onSelect, onResize, lanesOpen = null, laneRows = 0, onToggleLanes, ghosts = NO_TRACK_GHOSTS, view, onMenu, fresh = false }: TrackHeaderViewProps) {
+export function TrackHeaderView({ track, number, height, dimmed, selected, canRename, guard = null, client, editing, onEditing, meterRef, onSelect, onResize, lanesOpen = null, laneRows = 0, onToggleLanes, takeCount = null, takesOpen = false, onToggleTakes, ghosts = NO_TRACK_GHOSTS, view, onMenu, fresh = false }: TrackHeaderViewProps) {
   const t = useT();
   const can = useCapabilities();
   const id = track.id;
@@ -486,7 +597,9 @@ export function TrackHeaderView({ track, number, height, dimmed, selected, canRe
   };
 
   const classes = ['th', dimmed ? 'muted' : '', selected ? 'sel' : '', ghosts.remove ? 'ghost-removed' : '', fresh ? 'new' : ''].filter(Boolean).join(' ');
-  const style = { '--c': `var(${trackColourVar(id)})`, height: `${height}px`, ...(laneRows > 0 ? { marginBottom: `${laneRows * DEFAULT_LANE_HEIGHT}px` } : {}) } as CSSProperties;
+  // Below the header: its open take lanes with their foot row, then its open automation rows.
+  const below = laneRows * DEFAULT_LANE_HEIGHT + (takeCount !== null && takesOpen ? takeCount * TAKE_LANE_HEIGHT + TAKE_FOOT_HEIGHT : 0);
+  const style = { '--c': `var(${trackColourVar(id)})`, height: `${height}px`, ...(below > 0 ? { marginBottom: `${below}px` } : {}) } as CSSProperties;
   const gain = ghosts.gain.at(-1);
   const rename = ghosts.rename.at(-1);
   const attrs = view && ghosts.steps.length > 0 ? ghostAttrs(view, ghosts.steps) : {};
@@ -586,6 +699,20 @@ export function TrackHeaderView({ track, number, height, dimmed, selected, canRe
           <span className="cfg" data-testid={`track-channels-${id}`}>
             {t(track.channels === 1 ? 'tracklist.mono' : 'tracklist.stereo')}
           </span>
+          {takeCount !== null ? (
+            <button
+              type="button"
+              className="pickbtn"
+              data-testid={`track-takes-${id}`}
+              aria-expanded={takesOpen}
+              title={t('takes.toggle')}
+              onClick={() => onToggleTakes?.(id)}
+            >
+              <Icon name="grid" small />
+              {t('takes.count', { n: takeCount })}
+              <Icon name="chev" small />
+            </button>
+          ) : null}
           <span className="db num" data-testid={`track-gain-${id}`} data-part-of="gain">
             {gain ? `${bareDb(gain.mode === 'solid' ? track.gainMilliDb : (gain.before ?? track.gainMilliDb))} ` : formatDb(track.gainMilliDb)}
             {gain ? <span className="ghost-to">{`→ ${bareDb(gain.after)}`}</span> : null}

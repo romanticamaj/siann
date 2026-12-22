@@ -549,6 +549,18 @@ input.marker-rename {
   font-size: var(--fs-small);
 }
 .lane-head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The take lanes (m6b-ui-take-lanes; UI redesign 3.5; the arrange mockup's
+   takes-a): one .take-lanes per track with open take lanes, after every .th
+   and .lane-head, placed under its header as the automation rows' heads are;
+   ui/project-zone.css draws its .tk-head rows and Use. The foot holds Keep the
+   chosen one and Takes to tracks; the header's second row the .pickbtn that
+   opens and closes them (takes-a's, its chevron turned while closed). */
+.take-lanes { position: absolute; left: 0; right: 0; }
+.tk-foot { box-sizing: border-box; height: var(--zone-foot-h); display: flex; align-items: center; gap: var(--space-1h); padding: 0 var(--space-2) 0 calc(var(--track-colour-w) + var(--track-number-w) + var(--space)); border-bottom: var(--hairline) solid var(--divider); background: var(--lane-odd); }
+.take-lanes .pickbtn, .th .r2 .pickbtn { flex: none; height: var(--ms-h); border-radius: var(--radius-s); background: var(--bg-3); border: var(--hairline) solid var(--line-2); padding: 0 var(--space-5q); display: inline-flex; align-items: center; gap: var(--space-3q); font-size: var(--fs-10h); color: var(--tx-1); white-space: nowrap; }
+.take-lanes .pickbtn:hover:not(:disabled), .th .r2 .pickbtn:hover { background: var(--bg-5); }
+.th .r2 .pickbtn[aria-expanded="false"] > svg:last-child { transform: rotate(-90deg); }
+:lang(zh) .take-lanes .pickbtn, :lang(zh) .th .r2 .pickbtn, :lang(zh) .tk-head .use, :lang(zh) .tk-head small { font-size: var(--fs-small); }
 /* The mini meters: one canvas over the column, painting only inside the wells. */
 .track-meters { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
 /* At the narrow end the header keeps colour, name, M and S (spec 2.3). Record

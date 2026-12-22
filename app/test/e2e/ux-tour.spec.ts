@@ -1621,7 +1621,7 @@ test('Loop recording tour (m6b-ui-loop-record)', async () => {
     const passes = state()!.takes[0]!.pass;
     fs.writeFileSync(gate, '');
     const recorded = () =>
-      page.evaluate(() => (window as unknown as { __siannTimeline: { clips(): Array<{ clipId: string; x: number; y: number; width: number; height: number }> } }).__siannTimeline.clips().filter((c) => c.clipId.startsWith('clp_take_')));
+      page.evaluate(() => (window as unknown as { __siannTimeline: { clips(): Array<{ clipId: string; x: number; y: number; width: number; height: number; takeRow?: number }> } }).__siannTimeline.clips().filter((c) => c.clipId.startsWith('clp_take_') && c.takeRow === undefined));
     await expect.poll(async () => (await recorded()).length).toBe(passes);
     await expect(page.getByTestId('transport-record')).not.toHaveAttribute('aria-disabled', 'true');
     const heard = (await recorded()).at(-1)!;
@@ -1630,7 +1630,7 @@ test('Loop recording tour (m6b-ui-loop-record)', async () => {
     await expect
       .poll(() => page.evaluate(() => (window as unknown as { __siannTimeline: { selectedClips(): string[] } }).__siannTimeline.selectedClips()))
       .toEqual([heard.clipId]);
-    await shoot(page, 'Loop recording: the takes with the heard one on top', `The ${passes} passes are ${passes} clips on the track, one revision: the last complete one is heard, drawn over the muted ones (50 %) and selected by a click where they all lie. Takes in lanes are m6b-ui-take-lanes'. App-only state: the mockup shows no recording.`, { number: next(), feature: LOOP_FEATURE });
+    await shoot(page, 'Loop recording: the takes with the heard one on top', `The ${passes} passes are ${passes} clips on the track, one revision: the last complete one is heard, drawn over the muted ones (50 %) and selected by a click where they all lie; the take lanes opened under the track by themselves (m6b-ui-take-lanes). App-only state: the mockup shows no recording.`, { number: next(), feature: LOOP_FEATURE });
     // One undo takes every pass away, so the next recording's gap is not covered.
     await page.keyboard.press('ControlOrMeta+KeyZ');
     await expect.poll(async () => (await recorded()).length).toBe(0);

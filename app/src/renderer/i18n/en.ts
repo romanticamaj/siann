@@ -146,6 +146,7 @@ export const en = {
   'glue.refused.other_media': 'Glue: the next clip plays other media',
   'glue.refused.source_not_continuous': 'Glue: the next clip does not continue in the media',
   'glue.refused.other_track': 'Glue: the clips are on different tracks',
+  'glue.refused.other_lane': 'Glue: the next clip is on another lane',
   'glue.refused.selection': 'Glue: no two adjacent pieces of the same media are selected',
   'repeat.title': 'Repeat',
   'repeat.count': 'Number of copies',
@@ -1057,6 +1058,19 @@ export const en = {
   'command.edit.deleteTime': 'Delete Time',
   'command.edit.insertSilence': 'Insert Silence',
   'command.edit.crop': 'Crop',
+  // m6b-ui-take-lanes (UI redesign 3.5, 3.6, 6.5).
+  'takes.count': ({ n }: { n: number }): string => plural('en', n, { one: `${n} take`, other: `${n} takes` }),
+  'takes.toggle': 'Show or hide the take lanes',
+  'takes.take': 'Take {n}',
+  'takes.use': 'Use',
+  'takes.used': 'Used',
+  'takes.keep': 'Keep the chosen one',
+  'takes.toTracks': 'Takes to tracks',
+  'takes.trackName': '{track} Take {n}',
+  'takes.menuTitle': 'Which take to use',
+  'takes.showLanes': 'Show take lanes',
+  'command.take.previous': 'Previous Take',
+  'command.take.next': 'Next Take',
 };
 
 export type Catalog = typeof en;

@@ -190,6 +190,9 @@ export const COMMAND_IDS = [
   'edit.deleteTime',
   'edit.insertSilence',
   'edit.crop',
+  // The previous and the next take (m6b-ui-take-lanes; spec 3.5 (c), 3.6).
+  'take.previous',
+  'take.next',
   // Export Audio Mixdown, Rename Project and Show in File Manager
   // (m5c-ui-export; spec 11.1): no key, reached from the File menu.
   'project.exportAudio',
