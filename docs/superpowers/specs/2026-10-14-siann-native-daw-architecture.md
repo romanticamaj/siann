@@ -5791,7 +5791,13 @@ MySong.siann/                    a directory
   `engine.status` at connect and after a reconnect, from each transport and
   record method's result and from `record.changed`, so a change made by
   another connection shows. The Inspector's monitor button sends one
-  `track.set_monitor` (off to input, input or auto to off) and its input
+  `track.set_monitor` (off to input, input or auto to off), and its menu
+  (m5c-ui-record-path) chooses off, auto or input; while the selected track
+  monitors, the Routing section shows `engine.status` `monitorRoundTripFrames`
+  as the monitoring latency in milliseconds. A blocked Record or record enable
+  opens a card with the reason and one action (Studio Setup, arming the
+  selected track, or the open input's ports, a choice being one
+  `track.set_input` and then one `record.arm`). Its input
   selector, the In row of the Routing section, one `track.set_input` over the
   open input's mono ports and stereo pairs; both read the document. Record on
   the transport bar (`Num *`, `Ctrl+Shift+R`) sends `transport.record`; its
