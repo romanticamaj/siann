@@ -26,8 +26,16 @@
 // mockup's structure; its tooltip says the session changed since the last
 // save. Over the start view the scratch bundle is nobody's project and the
 // name is empty.
+//
+// The name is what gives way first when the bar is short of room, at every
+// width (UI redesign 2.4; 11.1, the top bar's order of 2026-12-22): shell.css
+// shortens it with an ellipsis down to --session-name-min-w, or to its own
+// width when it is shorter, which the stylesheet reads from data-name. What
+// goes after it (the record options into one button, the chip and the DSP
+// load; then the displays and the brand) is decided by what fits:
+// top-bar-fit.ts sets data-tight on the bar.
 
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 
 import { useT } from '../i18n/t';
 import { tipWithKey } from '../keys/chord-label';
@@ -45,6 +53,7 @@ import { Counted } from './Counted';
 import { bindDspLoad } from './dsp-load';
 import { Hold } from './Hold';
 import { Icon, type IconName } from './icons';
+import { fitTopBar, watchTopBar } from './top-bar-fit';
 import type { EffectiveLayout, Zone } from './layout';
 import type { LayoutStore } from './layout-store';
 import { Transport, UndoRedo, type TransportPlayhead } from './Transport';
@@ -141,8 +150,16 @@ export function TopBar({
   const unsaved = marked && name !== '';
   const can = useCapabilities();
   const load = can.feature('load') && can.has('engine.status');
+  // What gives way after the session's name (top-bar-fit.ts): on every
+  // render, since a part that is hidden may have changed, and when the bar or
+  // one of its groups changes size.
+  const header = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (header.current) fitTopBar(header.current);
+  });
+  useLayoutEffect(() => (header.current ? watchTopBar(header.current) : undefined), []);
   return (
-    <header className="topbar" data-region="top-bar" data-testid="top-bar">
+    <header className="topbar" data-region="top-bar" data-testid="top-bar" ref={header}>
       <div className="tb-left">
         <h1 className="visually-hidden">{t('app.title')}</h1>
         <div className="brand" data-part="brand">
@@ -156,6 +173,7 @@ export function TopBar({
           data-testid="session-name"
           data-unsaved={unsaved ? 'true' : undefined}
           title={unsaved ? t('session.unsavedTitle', { name }) : name}
+          data-name={name}
         >
           <span {...ISOLATE}>{name}</span>
           {unsaved ? ` ${t('session.unsavedMark')}` : null} <Icon name="chev" small />

@@ -213,6 +213,7 @@ export const TOKENS = {
   "display-locators-empty-w": "101.7px",
   "tab-media-empty-w": "71.078px",
   "dsp-load-empty-w": "99.484px",
+  "session-name-min-w": "24px",
   "tab-meter-empty-w": "69.031px",
   "locator-band-top": "2px",
   "locator-band-gap": "1px",

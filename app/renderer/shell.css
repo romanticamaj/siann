@@ -168,21 +168,35 @@ code, dd { font-family: var(--font-mono); }
   to { transform: none; opacity: 1; }
 }
 
-/* ---- the top bar (ui/top-bar.css draws it). The session's name is a span
-   in the app, which shortens with an ellipsis when the window is narrow. */
-.session:has(> span) { min-width: 0; }
-.session > span { overflow: hidden; text-overflow: ellipsis; }
-/* The branch chip (m5b-ui-audition): a proposal's name shortens with an
-   ellipsis inside .tb-left, the whole name in its title. */
-[data-part="branch-chip"] { min-width: 0; flex: 0 1000 auto; }
-/* The left group's column may then be narrower than the chip's whole name:
-   the chip gives way first, so the bar keeps the mockup's three columns. A
-   flex weight shares the shrink and the session's ellipsis shows at any
-   fraction of a pixel, so the session's name does not shrink at all beside
-   the chip (under 1300 px, where the chip is hidden, it does again). */
-.topbar > .tb-left:has(> [data-part="branch-chip"]) { min-width: 0; }
-.tb-left:has(> [data-part="branch-chip"]) > .session { flex-shrink: 0; }
-[data-part="branch-chip"] > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ---- the top bar (ui/top-bar.css draws it). What gives way when the bar is
+   short of room, at every width (UI redesign 2.4; 11.1, the top bar's order
+   of 2026-12-22): the session's name first, with an ellipsis and its whole
+   text in its tooltip, down to --session-name-min-w; then a proposal's name
+   in the branch chip (m5b-ui-audition), the same way; "main r3" is a figure
+   and is never cut (11.2). The name is a span in the app. Its smallest width
+   is the name's own when that is shorter than the token, which a min-width
+   cannot say: an unseen copy of the name (::before, from data-name; the
+   chip's from its title), no wider than the token and not a scroll
+   container, shares the name's grid column and is that column's smallest
+   size, while the name itself (overflow: hidden) asks for none. So the left
+   group's smallest width is real, and the bar's columns (below, with the
+   small windows) never give the right group less than it holds. */
+.session:has(> span) { display: grid; grid-auto-flow: column; grid-template-columns: auto; grid-auto-columns: max-content; }
+.session:has(> span)::before, .session > span { grid-area: 1 / 1; }
+.session > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.session:has(> span)::before, [data-part="branch-chip"]:where([data-heard="proposal"])::before { max-width: var(--session-name-min-w); height: 0; overflow: clip; visibility: hidden; }
+.session:has(> span)::before { content: attr(data-name); }
+/* The name takes the whole shrink before the chip takes any: a flex weight
+   shares it, and an ellipsis shows at any fraction of a pixel, so the weight
+   is large enough that the chip's share is under a layout unit. */
+.tb-left > .session { flex: 0 1000000 auto; }
+[data-part="branch-chip"] { flex: 0 1 auto; }
+[data-part="branch-chip"]:where([data-heard="proposal"]) { display: inline-grid; grid-template-columns: max-content auto; }
+[data-part="branch-chip"]:where([data-heard="proposal"])::before { content: attr(title); }
+[data-part="branch-chip"]:where([data-heard="proposal"]) > svg { grid-area: 1 / 1; }
+[data-part="branch-chip"]:where([data-heard="proposal"])::before, [data-part="branch-chip"]:where([data-heard="proposal"]) > span { grid-area: 1 / 2; }
+[data-part="branch-chip"] > span { white-space: nowrap; }
+[data-part="branch-chip"]:where([data-heard="proposal"]) > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* The boxes of parts that have landed but are absent here: cycle, Record
    (m5b-ui-recording) and the click group on an engine without them (a
    .tbtn's and a .tgroup's size),
@@ -1326,11 +1340,22 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 /* Small windows (2.4). At every width the top bar's columns give the side
    groups only what they hold, the left one first: the transport is not
    centred (m5c-ui-transport; 11.1, the transport's decisions of 2026-12-22).
-   At 1360 px and less the record options collapse into one button and the
-   branch chip and the DSP load go; under 1300 px Record's held box goes and
-   the session's name shortens; under 1100 px the top bar drops the locator,
-   tempo and signature displays. */
-header.topbar { grid-template-columns: auto auto minmax(0, 1fr); }
+   The right group's column is never narrower than what it holds (auto, not
+   0): when room is short the left group's column shrinks, by the session's
+   name (above), and the DSP load is never under the transport. At 1360 px
+   and less the record options collapse into one button and the branch chip
+   and the DSP load go; under 1300 px Record's held box goes; under 1100 px
+   the top bar drops the brand and the locator, tempo and signature displays.
+   A bar that still does not hold its parts with the name at its smallest
+   (a long locale, a long proposal) takes the same steps early, by what fits
+   and not by the window: shell/top-bar-fit.ts sets data-tight on the bar,
+   1 for the 1360 px step and 2 for the 1300 and 1100 px steps as well. */
+header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
+.topbar[data-tight] :is([data-part="branch-chip"], .dsp, .dsp-load-empty), .topbar[data-tight] .transport .tbtn.record-toggle { display: none; }
+.topbar[data-tight] .transport .tbtn.record-options-all { display: flex; }
+.topbar[data-tight="2"] [data-part="transport-buttons"] > .transport-hold-tbtn:last-child { display: none; }
+.topbar[data-tight="2"] :is(.lcd .cell[data-part="display-locators"], .lcd .display-locators-empty, .lcd .cell[data-part="display-tempo"], .lcd .cell[data-part="display-signature"], .brand) { display: none; }
+.topbar[data-tight="2"] .lcd .cell[data-part="display-position"] { border-right: 0; }
 @media (max-width: 1360px) {
   [data-part="branch-chip"], .dsp, .dsp-load-empty, .transport .tbtn.record-toggle { display: none; }
   .transport .tbtn.record-options-all { display: flex; }
@@ -1348,7 +1373,6 @@ header.topbar { grid-template-columns: auto auto minmax(0, 1fr); }
   /* Record's box on an engine without features.recording goes as its hold
      did; a working Record button is never hidden (m5b-ui-recording). */
   [data-part="transport-buttons"] > .transport-hold-tbtn:last-child { display: none; }
-  .tb-left:has(> [data-part="branch-chip"]) > .session { flex-shrink: 1; }
 }
 @media (max-width: 1100px) {
   .lcd .cell[data-part="display-locators"], .lcd .display-locators-empty, .lcd .cell[data-part="display-tempo"], .lcd .cell[data-part="display-signature"] { display: none; }

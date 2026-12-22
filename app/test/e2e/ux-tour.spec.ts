@@ -2040,8 +2040,9 @@ test('Status bar and first start tour (m5c-ui-status-first-run)', async () => {
 // The transport's record options and typed values (m5c-ui-transport; UI
 // redesign 11.1, 2A and 2B, the transport's decisions of 2026-12-22),
 // appended after the status bar's: the toggles lit with the line under the top
-// bar, the bars popover, a typed tempo refused, and the collapsed button at
-// 1280 px with its panel. Every earlier state shows the top bar without the
+// bar, the bars popover, a typed tempo refused, the bar at 1361 px (the
+// session's name gives way) and at 1360 px (the options in one button, the
+// line under it), and the collapsed button at 1280 px with its panel. Every earlier state shows the top bar without the
 // time cell and with the toggles off, which the earlier tests retake.
 const TRANSPORT_FEATURE = 'm5c-ui-transport';
 
@@ -2083,6 +2084,17 @@ test('Transport tour (m5c-ui-transport)', async () => {
     await expect(page.getByTestId('tempo-field')).toHaveAttribute('aria-invalid', 'true');
     await shoot(page, 'Transport: a typed tempo refused', 'A click on the tempo opens its field; 1200 is beyond 999.99, so the field is marked, its tooltip says the range, and nothing is sent. Reference: arrange/shots/transport-a-state5.png.', { number: next(), ...feature });
     await page.getByTestId('tempo-field').press('Escape');
+    // The widths either side of the collapse, with the line under the bar: at
+    // 1361 px the session's name is what gives way (UI redesign 11.1, the top
+    // bar's order of 2026-12-22); at 1360 px the options are one button.
+    await resize({ width: 1361, height: 900 });
+    await expect(page.getByTestId('record-toggle-count-in')).toBeVisible();
+    await expect(page.getByTestId('dsp-load')).toBeVisible();
+    await shoot(page, 'Transport at 1361 px: the toggles stay and the session name gives way', `The narrowest window that keeps the four toggles, the branch chip and the DSP load: the session's name shortens with an ellipsis (its tooltip: "${(await page.getByTestId('session-name').getAttribute('title')) ?? ''}"), and the DSP load stays whole, clear of the click group. The line under the bar is unchanged.`, { number: next(), ...feature });
+    await resize({ width: 1360, height: 900 });
+    await expect(page.getByTestId('record-options-button')).toBeVisible();
+    await expect(page.getByTestId('record-line')).toBeVisible();
+    await shoot(page, 'Transport at 1360 px: the options in one button, the line under the top bar', 'At 1360 px and less the four toggles are one button naming how many are on (2), the branch chip and the DSP load are gone, and the session\'s name is whole again. The line under the top bar still says what Record will do.', { number: next(), ...feature });
     await resize({ width: 1280, height: 900 });
     await expect(page.getByTestId('record-options-button')).toBeVisible();
     await page.getByTestId('record-options-button').click();
