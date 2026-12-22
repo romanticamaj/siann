@@ -53,7 +53,7 @@ test('garbage, an impossible beat or sixteenth, and a left locator at or after t
   assert.equal(parseLocator('1.1', 'right', null, TEMPO, RATE), null);
 });
 
-test('a locator reads bar.beat.sixteenth.tick in its cell and its field, so a typed 9.1.3.240 shows as typed', () => {
+test('a locator\'s field and tooltip read bar.beat.sixteenth.tick, so a typed 9.1.3.240 shows as typed', () => {
   assert.equal(locatorPosition(8n * BAR, TEMPO, RATE), '9.1.1.0');
   assert.equal(locatorPosition(12n * BAR, TEMPO, RATE), '13.1.1.0');
   const typed = parseLocator('9.1.3.240', 'left', RANGE, TEMPO, RATE)!;

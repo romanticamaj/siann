@@ -347,14 +347,17 @@ test('the metronome carries the mockup\'s caret (transport-a, data-m=click), ari
   assert.equal(kids[1]!.attrs['aria-hidden'], 'true');
 });
 
-test('the locator values read bar.beat.sixteenth.tick, as transport-a draws them and the line says them', () => {
+test('a locator value reads bar.beat in its cell and bar.beat.sixteenth.tick in its name and tooltip (UI redesign 11.1)', () => {
   const root = render(FULL, {});
   const left = find(root, byTestId('locator-left'));
   const right = find(root, byTestId('locator-right'));
-  assert.equal(text(left), '9.1.1.0');
-  assert.equal(text(right), '13.1.1.0');
-  assert.match(left.attrs['aria-label']!, / 9\.1\.1\.0$/);
-  assert.match(right.attrs['aria-label']!, / 13\.1\.1\.0$/);
-  // The mockup's state: left '9.1.1.0', right '13.1.1.0'.
-  assert.match(HTML, /left:'9\.1\.1\.0',right:'13\.1\.1\.0'/);
+  const t = translator('en');
+  // The cell keeps bar.beat: transport-a's 9.1.1.0 does not fit the bar at 1361 px.
+  assert.equal(text(left), '9.1');
+  assert.equal(text(right), '13.1');
+  // The whole position, as the field opens with it and the line says it.
+  assert.equal(left.attrs['aria-label'], `${t('transport.leftLocator')} 9.1.1.0`);
+  assert.equal(right.attrs['aria-label'], `${t('transport.rightLocator')} 13.1.1.0`);
+  assert.equal(left.attrs.title, `${t('transport.leftLocator')}\n9.1.1.0`);
+  assert.equal(right.attrs.title, `${t('transport.rightLocator')}\n13.1.1.0`);
 });
