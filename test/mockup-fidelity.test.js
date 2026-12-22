@@ -864,8 +864,8 @@ test('the small-window breakpoints of shell.css are the ones spec 2.4 and 3.0 de
   const outside = css.replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '');
   assert.match(outside, /\.topbar \{ grid-template-columns: auto auto minmax\(0, 1fr\); \}/);
   for (const width of [1360, 1300, 1100]) assert.doesNotMatch(block(width), /grid-template-columns/, `${width}`);
-  assert.match(block(1360), /\[data-part="branch-chip"\], \.dsp, \.dsp-load-empty, \.transport \.record-toggle \{ display: none; \}/);
-  assert.match(block(1360), /\.transport \.record-options-all \{ display: flex; \}/);
+  assert.match(block(1360), /\[data-part="branch-chip"\], \.dsp, \.dsp-load-empty, \.transport \.tbtn\.record-toggle \{ display: none; \}/);
+  assert.match(block(1360), /\.transport \.tbtn\.record-options-all \{ display: flex; \}/);
   assert.doesNotMatch(block(1300), /branch-chip"\], \.dsp/);
   // A working Record button is never hidden; its box on an engine without recording goes as the hold did.
   assert.doesNotMatch(block(1300), /transport-record/);
