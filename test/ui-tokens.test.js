@@ -554,7 +554,7 @@ test('--popover-w is 264 px, and the record path\'s rules sit under their roots 
   const shell = noComments(read('app', 'renderer', 'shell.css'));
   assert.ok(/\.record-card\s*\{[^}]*width:\s*var\(--popover-w\)/.test(shell), 'the card is --popover-w wide');
   assert.ok(/\.monitor-menu\s*\{[^}]*var\(--popover-w\)/.test(shell), 'so is the monitor menu');
-  assert.ok(/\.monitor-latency\s*\{/.test(shell), 'the latency row has its rule');
+  assert.ok(/\.monitor-latency(\.mini)?\s*\{/.test(shell), 'the latency row has its rule');
   // Every rule naming a class only the module's markup has (.btn0, .pn, .mini, b.t) sits under one of its roots.
   for (const rule of shell.match(/[^{}]+\{/g) ?? []) {
     const selectors = rule.slice(0, -1).split(',').map((x) => x.trim());

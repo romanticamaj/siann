@@ -216,7 +216,9 @@ export function MonitorButton({ host, track }: { host: RecordHost; track: TrackE
         title={guard ?? t('monitor.tooltip', { mode: t(MODE_KEYS[mode]) })}
         ref={ref}
         onPointerDown={(event: ReactPointerEvent<HTMLButtonElement>) => {
-          if (event.button === 0) press.down();
+          if (event.button !== 0) return;
+          held.current = false;
+          press.down();
         }}
         onPointerUp={() => press.up()}
         onPointerLeave={() => press.cancel()}

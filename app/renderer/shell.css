@@ -1468,9 +1468,9 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
 .monitor-menu .mi { flex-wrap: wrap; column-gap: var(--space-2); height: auto; min-height: var(--field-h); white-space: normal; }
 .monitor-menu .mi > span:first-child { white-space: nowrap; }
 .monitor-menu .mi .sub { color: var(--tx-3); font-size: var(--fs-small); }
-.monitor-latency { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; column-gap: var(--space-2); min-height: var(--field-h); padding: var(--space-half) 0 0; font-size: var(--fs-micro); color: var(--tx-3); }
+.monitor-latency.mini { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; column-gap: var(--space-2); min-height: var(--field-h); padding: var(--space-half) 0 0; font-size: var(--fs-micro); color: var(--tx-3); }
 .monitor-latency b.num, .monitor-latency > :last-child { white-space: nowrap; }
-:lang(zh) .monitor-latency { font-size: var(--fs-small); }
+:lang(zh) .monitor-latency.mini { font-size: var(--fs-small); }
 .monitor-latency b.num { font-family: var(--font-num); font-weight: var(--fw-ui); color: var(--tx-2); }
 .monitor-latency button { min-height: 0; padding: 0; border: 0; background: none; color: var(--tx-2); font: inherit; text-decoration: underline; cursor: pointer; }
 .monitor-latency button:hover:not(:disabled) { background: none; color: var(--tx-1); }
