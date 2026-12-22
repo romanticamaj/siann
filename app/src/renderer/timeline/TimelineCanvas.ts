@@ -241,6 +241,7 @@ import {
   RULER_LOWER,
   RULER_UPPER,
   clipBox,
+  clipWaveArea,
   clipRects,
   cornerHandles,
   deltaFrames,
@@ -255,6 +256,7 @@ import {
   lanesTopOf,
   rowsHeightOf,
   repeatHandle,
+  TAKE_FOOT_HEIGHT,
   TAKE_LANE_HEIGHT,
   takeBlockHeightOf,
   takeRowAt,
@@ -3251,6 +3253,13 @@ export class TimelineCanvas {
         if (laneTop + laneHeight + rowsHeightOf(trackId, view) < top || laneTop > height) return;
         ctx.fillStyle = index % 2 ? palette.laneOdd : palette.laneEven;
         ctx.fillRect(0, laneTop, width, laneHeight + rowsHeightOf(trackId, view));
+        // The open take lane rows and their foot (m6b-ui-take-lanes) on
+        // --lane-even, takes-a's .tlane: under the tint and the grid, which
+        // run through each take row as through a lane.
+        const block = takeBlockHeightOf(trackId, view);
+        if (block === 0) return;
+        ctx.fillStyle = palette.laneEven;
+        ctx.fillRect(0, laneTop + laneHeight, width, block);
       });
       ghostLanes.forEach((lane, i) => {
         ctx.fillStyle = (order.length + i) % 2 ? palette.laneOdd : palette.laneEven;
@@ -3272,13 +3281,13 @@ export class TimelineCanvas {
         ctx.fillStyle = (barOf(mark) - 1) % BARS_PER_MAJOR === 0 ? palette.barLine4 : palette.barLine;
         ctx.fillRect(Math.round(mark.x), top, 1, height - top);
       }
-      // The open take lane rows (m6b-ui-take-lanes) on --lane-even, then the
-      // dividers under the lane, each take row, the foot row and each automation row.
+      // The foot row of open take lanes is no lane: plain --lane-even over the
+      // tint and the grid (takes-a's foot has no gridLines). Then the dividers
+      // under the lane, each take row, the foot row and each automation row.
+      ctx.fillStyle = palette.laneEven;
       order.forEach((trackId, index) => {
-        const block = takeBlockHeightOf(trackId, view);
-        if (block === 0) return;
-        ctx.fillStyle = palette.laneEven;
-        ctx.fillRect(0, tops[index]! + laneHeightOf(trackId, view), width, block);
+        const takes = view.takeRows?.[trackId] ?? 0;
+        if (takes > 0) ctx.fillRect(0, tops[index]! + laneHeightOf(trackId, view) + takes * TAKE_LANE_HEIGHT, width, TAKE_FOOT_HEIGHT);
       });
       ctx.fillStyle = palette.divider;
       order.forEach((trackId, index) => {
@@ -3443,7 +3452,9 @@ export class TimelineCanvas {
   // draw()'s clip(): the rounded body, then inside it the title strip, the
   // waveform in two tones and the title, then the outline; a selected clip in
   // its selected palette with its two lower corner squares; a dimmed track's
-  // clip at 50 %. Returns the waveform's columns.
+  // clip at 50 %. A clip in a take lane row (m6b-ui-take-lanes) is takes-a's
+  // piece() with an empty title: no strip, no title and no fade drawn, the
+  // waveform over the whole box. Returns the waveform's columns.
   #drawClip(ctx: CanvasRenderingContext2D, snapshot: Snapshot, rect: ClipRect, palette: Palette, selected: boolean, dimmed: boolean, title: string, override?: number): WaveColumn[] {
     const box = clipBox(rect);
     const tones = clipPalette(palette.track(rect.trackId), { bgWell: palette.bgWell, select: palette.select, outline: palette.clipOutline }, selected);
@@ -3459,20 +3470,23 @@ export class TimelineCanvas {
     ctx.beginPath();
     ctx.roundRect(box.x, box.y, box.width, box.height, box.radius);
     ctx.clip();
-    const strip = titleStrip(box);
-    ctx.fillStyle = tones.title;
-    ctx.fillRect(strip.x, strip.y, strip.width, strip.height);
-    const columns = this.#drawWaveform(ctx, snapshot, rect, box, tones, alpha);
+    const titled = rect.takeRow === undefined;
+    if (titled) {
+      const strip = titleStrip(box);
+      ctx.fillStyle = tones.title;
+      ctx.fillRect(strip.x, strip.y, strip.width, strip.height);
+    }
+    const columns = this.#drawWaveform(ctx, snapshot, rect, box, tones, alpha, titled);
     // The fades (m5b-ui-fades): draw()'s shade and curve, at the real length.
     for (const side of FADE_SIDES) {
       const fade = rect[side];
-      if (fade) this.#drawFade(ctx, box, side, fadePx(fade.length, this.#view.framesPerPixel), fade.curve, palette);
+      if (fade && titled) this.#drawFade(ctx, box, side, fadePx(fade.length, this.#view.framesPerPixel), fade.curve, palette);
     }
     ctx.font = `${TOKENS['fw-strong']} ${TOKENS['fs-micro']} ${palette.font}`;
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.fillStyle = tones.titleText;
-    if (box.width > TITLE_MIN_W) {
+    if (titled && box.width > TITLE_MIN_W) {
       // The title stays in view when the clip begins left of the canvas.
       const x = Math.max(box.x, 0) + TITLE_X;
       ctx.fillText(title, x, box.y + TITLE_Y, Math.max(0, box.x + box.width - x - TITLE_X));
@@ -3493,7 +3507,7 @@ export class TimelineCanvas {
       ctx.arc(handle.x, handle.y, handle.radius, 0, 2 * Math.PI);
       ctx.fill();
       // draw()'s fade triangles at the fades' ends (m5b-ui-fades).
-      if (this.#fadesOn()) this.#drawFadeHandles(ctx, box, rect, palette);
+      if (titled && this.#fadesOn()) this.#drawFadeHandles(ctx, box, rect, palette);
     }
     ctx.restore();
     return columns;
@@ -3909,14 +3923,16 @@ export class TimelineCanvas {
   // device pixel (waveform.ts): the outer layer fills between the min and the
   // max at half the clip's alpha, the inner layer the same range at 52 %.
   // Nothing before the peaks arrive.
-  #drawWaveform(ctx: CanvasRenderingContext2D, snapshot: Snapshot, rect: ClipRect, box: Box, tones: ClipPalette, alpha: number): WaveColumn[] {
+  #drawWaveform(ctx: CanvasRenderingContext2D, snapshot: Snapshot, rect: ClipRect, box: Box, tones: ClipPalette, alpha: number, titled = true): WaveColumn[] {
     const media = snapshot.entities[`media:${rect.mediaId}`] as MediaEntity | undefined;
     if (!media) return [];
     const pyramid = this.#options.peaks.get(media.contentHash);
     if (!pyramid) return [];
-    const half = (box.height - CLIP_TITLE_HEIGHT) / 2 - WAVE_MARGIN;
+    // Below the title strip; over the whole box of a clip without one.
+    const area = clipWaveArea(box, titled);
+    const half = area.height / 2 - WAVE_MARGIN;
     if (!(half > 0)) return [];
-    const mid = box.y + CLIP_TITLE_HEIGHT + (box.height - CLIP_TITLE_HEIGHT) / 2;
+    const mid = area.y + area.height / 2;
     const { columns: unfaded } = waveformColumns(pyramid, {
       sourceStart: Number(rect.sourceStart),
       length: Number(rect.length),
