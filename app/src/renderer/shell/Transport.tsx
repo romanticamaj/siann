@@ -26,11 +26,16 @@
 //   (m5c-ui-transport; spec 3.1): a click opens the same field as Shift+P or
 //   Shift+T, Enter or Escape gives the focus back to the cell. While a field
 //   is open its cell is a div.cell (an input cannot sit in a button). The
-//   locator values are the .loc's two buttons: a click opens a field over the
-//   cell (bar.beat, as far as bar.beat.sixteenth.tick; timeline/locators.ts
-//   parseLocator); Enter sends one session.set_locators (one revision), a
-//   bad value or a left locator at or after the right one marks the field and
-//   sends nothing, Escape cancels. The Sig cell is .static: shown, not edited.
+//   locator values are the .loc's two buttons: each reads bar.beat (9.1; the
+//   bar has no room for transport-a's 9.1.1.0 at 1361 px, UI redesign 11.1)
+//   and names the whole position, bar.beat.sixteenth.tick, in its tooltip and
+//   accessible name (timeline/locators.ts locatorPosition). A click opens a
+//   field over the cell with the whole position, which takes bar, bar.beat
+//   and so on to bar.beat.sixteenth.tick (parseLocator); Enter sends one
+//   session.set_locators (one revision), Enter on the text as it opened sends
+//   nothing (editLocator), a bad value or a left locator at or after the right
+//   one marks the field and sends nothing, Escape cancels. The Sig cell is
+//   .static: shown, not edited.
 // - Shift+P opens a real text field over the display, so the dispatcher's
 //   text-field rule keeps every key in it; Enter locates to the typed
 //   position (read in the primary format), Escape or leaving it cancels, and
@@ -62,10 +67,10 @@
 //   metronome button after them, in the mockup's places and with its ids.
 //   Both buttons show the engine's state (model/loop-click.ts: engine.status,
 //   transport.changed, method results), are disabled with the reason without
-//   a device, as the transport buttons are, and a right-click on the
-//   metronome opens its level. The locator display reads the range in bars
-//   and beats (the Sig cell's metre) and exists only while the session has
-//   locators. Whatever the engine's capabilities do not list is absent and
+//   a device, as the transport buttons are, and the metronome's caret (the
+//   mockup's data-m=click), its right-click and the menu key open its level.
+//   The locator display reads the range (above) and exists only while the
+//   session has locators. Whatever the engine's capabilities do not list is absent and
 //   its box stays empty
 //   (spec 3.0): an element of the part's size with no role, no focus, no
 //   data-part, hidden from assistive technology; the locator display's empty
@@ -94,7 +99,7 @@ import type { SessionClient } from '../model/session-client';
 import type { TransportController } from '../model/transport';
 import type { UndoHistory } from '../model/undo-history';
 import { frameMarks } from '../perf/frame-marks';
-import { barBeat, parseLocator, rangeOf, sameRange, type LocatorRange } from '../timeline/locators';
+import { barBeat, editLocator, locatorPosition, rangeOf, sameRange } from '../timeline/locators';
 import { formatSignature } from '../timeline/musical-time';
 import { formatPosition, formatTempo, parsePosition, tempoAt, type TimeFormat } from '../timeline/transport-time';
 import { parseTempo, tempoCommand, tempoEntryAllowed } from '../timeline/tempo-edit';
@@ -106,7 +111,8 @@ import type { LayoutStore } from './layout-store';
 import { Hold } from './Hold';
 import { recordGates } from '../model/record';
 import { useRecordHost } from './record-context';
-import { RecordButton, RecordToggles } from './Recording';
+import { isMenuKey, RecordButton, RecordToggles } from './Recording';
+import { Overlay } from './Overlay';
 
 const DEFAULT_RATE = 48000;
 const TRANSPORT_METHODS = ['transport.play', 'transport.stop', 'transport.locate'];
@@ -246,20 +252,29 @@ function useTransportState(loopClick: LoopClickController) {
   return { cycle, click, gain };
 }
 
-// The locators in bars and beats ("9.1" and "13.1"), or null without them.
-function useLocatorText(client: SessionClient): { left: string; right: string } | null {
+// The locators as the cell reads them, in bars and beats ("9.1" and "13.1"),
+// and whole, in bar.beat.sixteenth.tick ("9.1.1.0" and "13.1.1.0"; the
+// tooltip, the accessible name and the field), or null without them.
+interface LocatorText {
+  readonly left: string;
+  readonly right: string;
+  readonly leftFull: string;
+  readonly rightFull: string;
+}
+
+function useLocatorText(client: SessionClient): LocatorText | null {
   const read = () => {
     const snapshot = client.model.getSnapshot();
     const range = rangeOf(snapshot?.locators);
     if (!range) return '';
     const tempo = snapshot?.root?.tempo ?? [];
     const rate = snapshot?.root?.sampleRate ?? DEFAULT_RATE;
-    return `${barBeat(range.left, tempo, rate)} ${barBeat(range.right, tempo, rate)}`;
+    return [barBeat(range.left, tempo, rate), barBeat(range.right, tempo, rate), locatorPosition(range.left, tempo, rate), locatorPosition(range.right, tempo, rate)].join(' ');
   };
   const text = useSyncExternalStore((listener) => client.model.subscribe(listener), read, read);
   if (text === '') return null;
-  const [left = '', right = ''] = text.split(' ');
-  return { left, right };
+  const [left = '', right = '', leftFull = '', rightFull = ''] = text.split(' ');
+  return { left, right, leftFull, rightFull };
 }
 
 // A display value as the mockup writes it: the digits, and each separator
@@ -490,19 +505,25 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
     }
     const snapshot = client.model.getSnapshot();
     const now = rangeOf(snapshot?.locators);
-    const next: LocatorRange | null = parseLocator(event.currentTarget.value, which, now, snapshot?.root?.tempo ?? [], snapshot?.root?.sampleRate ?? DEFAULT_RATE);
+    const shown = locatorText ? (which === 'left' ? locatorText.leftFull : locatorText.rightFull) : '';
+    const next = editLocator(event.currentTarget.value, shown, which, now, snapshot?.root?.tempo ?? [], snapshot?.root?.sampleRate ?? DEFAULT_RATE);
     if (!next) {
       setLocatorInvalid(true);
       return;
     }
     refocus.current = back;
     closeLocator();
-    if (!sameRange(next, now)) void loopClick.setLocators(next);
+    if (next !== 'unchanged' && !sameRange(next, now)) void loopClick.setLocators(next);
   };
 
   const availability: TransportAvailability = { enabled, reason, noDevice: noDeviceNow };
   const button = (label: string, action: () => void, which: TransportAvailability = availability, command?: CommandId) =>
     transportButton(which, label, action, onStudioSetup, t, command ? tipWithKey(t, label, command) : label);
+  const metronome = button(t('transport.metronome'), () => void loopClick.toggleClick(), { ...clickAvailability, enabled }, 'transport.metronomeToggle');
+  const openLevelBelow = (el: HTMLElement) => {
+    const box = el.getBoundingClientRect();
+    setLevel({ x: box.left, y: box.bottom });
+  };
   const label = (format: TimeFormat) => t(format === 'bars' ? 'transport.labelBars' : 'transport.labelTime');
   // The record toggles' availability: a running device (as the panel's), or the reason.
   const optionsAvailability: TransportAvailability = loopClick.deviceReady()
@@ -630,8 +651,8 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
                 type="button"
                 data-testid="locator-left"
                 ref={leftRef}
-                title={t('transport.leftLocator')}
-                aria-label={`${t('transport.leftLocator')} ${locatorText.left}`}
+                title={`${t('transport.leftLocator')}\n${locatorText.leftFull}`}
+                aria-label={`${t('transport.leftLocator')} ${locatorText.leftFull}`}
                 onClick={() => {
                   setLocatorInvalid(false);
                   setEditingLocator('left');
@@ -644,8 +665,8 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
                 type="button"
                 data-testid="locator-right"
                 ref={rightRef}
-                title={t('transport.rightLocator')}
-                aria-label={`${t('transport.rightLocator')} ${locatorText.right}`}
+                title={`${t('transport.rightLocator')}\n${locatorText.rightFull}`}
+                aria-label={`${t('transport.rightLocator')} ${locatorText.rightFull}`}
                 onClick={() => {
                   setLocatorInvalid(false);
                   setEditingLocator('right');
@@ -661,7 +682,7 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
                 aria-label={t(editingLocator === 'left' ? 'transport.leftLocatorField' : 'transport.rightLocatorField')}
                 aria-invalid={locatorInvalid ? 'true' : undefined}
                 title={locatorInvalid ? t('transport.locatorInvalid') : undefined}
-                defaultValue={editingLocator === 'left' ? locatorText.left : locatorText.right}
+                defaultValue={editingLocator === 'left' ? locatorText.leftFull : locatorText.rightFull}
                 autoFocus
                 spellCheck={false}
                 onFocus={(event) => event.currentTarget.select()}
@@ -729,16 +750,18 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
         </div>
       </div>
       {menu ? (
-        <TimeFormatMenu
-          primary={primary}
-          x={menu.x}
-          y={menu.y}
-          onChoose={(format) => {
-            setMenu(null);
-            if (format !== primary) layout.dispatch({ type: 'exchangeFormats' });
-          }}
-          onClose={closeMenu}
-        />
+        <Overlay>
+          <TimeFormatMenu
+            primary={primary}
+            x={menu.x}
+            y={menu.y}
+            onChoose={(format) => {
+              setMenu(null);
+              if (format !== primary) layout.dispatch({ type: 'exchangeFormats' });
+            }}
+            onClose={closeMenu}
+          />
+        </Overlay>
       ) : null}
       {gates.click ? (
         <div className="tgroup" data-testid="transport-click" data-part="transport-click" role="group" aria-label={t('transport.click')}>
@@ -748,14 +771,25 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
             data-testid="transport-metronome"
             data-part="transport-metronome"
             aria-pressed={click}
-            {...button(t('transport.metronome'), () => void loopClick.toggleClick(), { ...clickAvailability, enabled }, 'transport.metronomeToggle')}
+            {...metronome}
             aria-label={t('transport.metronome')}
+            onClick={(event: MouseEvent<HTMLButtonElement>) => {
+              // The caret opens the level, under the button (transport-a-state1).
+              if ((event.target as Element).closest('.caret') && enabled) openLevelBelow(event.currentTarget);
+              else metronome.onClick();
+            }}
             onContextMenu={(event: MouseEvent<HTMLButtonElement>) => {
               event.preventDefault();
               if (enabled) setLevel({ x: event.clientX, y: event.clientY });
             }}
+            onKeyDown={(event: KeyboardEvent<HTMLButtonElement>) => {
+              if (!isMenuKey(event) || !enabled) return;
+              event.preventDefault();
+              openLevelBelow(event.currentTarget);
+            }}
           >
             <Icon name="metro" />
+            <i className="caret" aria-hidden="true" />
           </button>
           <RecordToggles loopClick={loopClick} button={optionButton} />
         </div>
@@ -763,7 +797,9 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
         <Hold className="transport-hold transport-hold-tgroup" />
       )}
       {level && gates.click ? (
-        <ClickLevel gainMilliDb={gain} x={level.x} y={level.y} onChoose={(value) => void loopClick.setClickLevel(value)} onClose={closeLevel} />
+        <Overlay>
+          <ClickLevel gainMilliDb={gain} x={level.x} y={level.y} onChoose={(value) => void loopClick.setClickLevel(value)} onClose={closeLevel} />
+        </Overlay>
       ) : null}
     </div>
   );

@@ -226,31 +226,32 @@ code, dd { font-family: var(--font-mono); }
 .record-bars-unit { color: var(--tx-3); }
 /* The record options in the bar (m5c-ui-transport; transport-a): the
    mockup's .tbtn.wide (the bar count and a caret, weight 500 as every
-   --font-num rule), the punch toggles in the record colours while on
-   (.reclit), and the collapsed button that stands in for the four at 1360 px
-   and less (below). */
-.tbtn.wide { width: auto; padding: 0 var(--space-1h); display: flex; align-items: center; gap: var(--space); white-space: nowrap; font: var(--fw-ui) var(--fs-small) var(--font-num); }
-.transport .record-toggle, [data-part="transport-metronome"] { position: relative; }
-.tbtn .caret { position: absolute; right: var(--hairline); bottom: var(--hairline); width: 0; height: 0; border-left: var(--space) solid transparent; border-bottom: var(--space) solid currentColor; opacity: .55; }
-.tbtn.reclit { color: var(--rec-ink); background: var(--rec); border-color: var(--rec-line); }
-.transport .record-options-all { display: none; }
-.rec-count { min-width: var(--space-3); height: var(--space-3); padding: 0 var(--space-3q); border-radius: var(--radius-7); background: var(--solo); color: var(--solo-ink); font: var(--fw-bold) var(--fs-9)/var(--space-3) var(--font-ui); text-align: center; }
-/* A toggle's bar count (its caret; transport-a-state2): the mockup's .pop. */
+   --font-num rule), the caret of the metronome and of the bar counts, the
+   punch toggles in the record colours while on (.reclit), and the collapsed
+   button that stands in for the four at 1360 px and less (below). No report
+   lists these classes, so they are styled under the transport's root, never
+   alone (UI redesign 11.1, adding a track). */
+.transport .tbtn.wide { width: auto; padding: 0 var(--space-1h); display: flex; align-items: center; gap: var(--space); white-space: nowrap; font: var(--fw-ui) var(--fs-small) var(--font-num); }
+.transport .record-toggle, .transport [data-part="transport-metronome"] { position: relative; }
+.transport .tbtn .caret { position: absolute; right: var(--hairline); bottom: var(--hairline); width: 0; height: 0; border-left: var(--space) solid transparent; border-bottom: var(--space) solid currentColor; opacity: .55; }
+.transport .tbtn.reclit { color: var(--rec-ink); background: var(--rec); border-color: var(--rec-line); }
+.transport .tbtn.record-options-all { display: none; }
+.transport .rec-count { min-width: var(--space-3); height: var(--space-3); padding: 0 var(--space-3q); border-radius: var(--radius-7); background: var(--solo); color: var(--solo-ink); font: var(--fw-bold) var(--fs-9)/var(--space-3) var(--font-ui); text-align: center; }
+/* A toggle's bar count (its caret; transport-a-state2): the shared .pop draws
+   it (the Overlay puts it in <body>, over the zones); this holds what .pop
+   does not: fixed where it opened, a column, the mockup's width. The name at
+   the left, the field and "bars" at the right with the mockup's 8 px between
+   them, the hint wrapped under them. */
 .record-bars-pop {
   position: fixed;
-  z-index: 30;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   max-width: calc(var(--space) * 62);
-  padding: var(--space-3);
-  background: var(--bg-2);
-  border: var(--hairline) solid var(--line-2);
-  border-radius: var(--radius-l);
-  box-shadow: var(--menu-shadow);
 }
-.record-bars-name { color: var(--tx-1); white-space: nowrap; }
-.record-bars-hint { color: var(--tx-hint); font-size: var(--fs-small); }
+.record-bars-pop > .record-option { gap: var(--space-1h); }
+.record-bars-pop .record-bars-name { flex: 1 1 auto; margin-right: var(--space-half); color: var(--tx-1); white-space: nowrap; }
+.record-bars-pop .record-bars-hint { color: var(--tx-hint); font-size: var(--fs-small); }
 /* The line under the top bar that says what Record will do: in the banner
    row, centred, the lead in the secondary colour and the options in the
    primary one. */
@@ -1331,8 +1332,8 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
    tempo and signature displays. */
 header.topbar { grid-template-columns: auto auto minmax(0, 1fr); }
 @media (max-width: 1360px) {
-  [data-part="branch-chip"], .dsp, .dsp-load-empty, .transport .record-toggle { display: none; }
-  .transport .record-options-all { display: flex; }
+  [data-part="branch-chip"], .dsp, .dsp-load-empty, .transport .tbtn.record-toggle { display: none; }
+  .transport .tbtn.record-options-all { display: flex; }
 }
 @media (max-width: 1300px) {
   /* Record's box on an engine without features.recording goes as its hold

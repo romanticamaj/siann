@@ -65,6 +65,7 @@ import { useEditGuard } from '../plans/heard-context';
 import { rangeOf } from '../timeline/locators';
 import { formatPosition } from '../timeline/transport-time';
 import { Icon } from './icons';
+import { Overlay } from './Overlay';
 import { useRecordValue, type RecordHost } from './record-context';
 import type { TransportButtonProps } from './Transport';
 
@@ -295,7 +296,11 @@ export function RecordButton({ host, client, loopClick, onStudioSetup }: RecordB
       >
         <Icon name="rec" />
       </button>
-      {panel ? <RecordOptions loopClick={loopClick} x={panel.x} y={panel.y} onClose={() => setPanel(null)} /> : null}
+      {panel ? (
+        <Overlay>
+          <RecordOptions loopClick={loopClick} x={panel.x} y={panel.y} onClose={() => setPanel(null)} />
+        </Overlay>
+      ) : null}
     </>
   );
 }
@@ -582,7 +587,7 @@ export interface RecordTogglesProps {
 
 type BarsWhich = 'countIn' | 'preroll';
 
-const isMenuKey = (event: KeyboardEvent<HTMLElement>) => event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
+export const isMenuKey = (event: KeyboardEvent<HTMLElement>) => event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
 
 export function RecordToggles({ loopClick, button }: RecordTogglesProps) {
   const t = useT();
@@ -677,8 +682,16 @@ export function RecordToggles({ loopClick, button }: RecordTogglesProps) {
         {count > 0 ? <span className="rec-count">{count}</span> : null}
         <Icon name="chev" small />
       </button>
-      {bars ? <RecordBarsPopover loopClick={loopClick} which={bars.which} x={bars.x} y={bars.y} onClose={closeBars} /> : null}
-      {panel ? <RecordOptions loopClick={loopClick} x={panel.x} y={panel.y} onClose={closePanel} /> : null}
+      {bars ? (
+        <Overlay>
+          <RecordBarsPopover loopClick={loopClick} which={bars.which} x={bars.x} y={bars.y} onClose={closeBars} />
+        </Overlay>
+      ) : null}
+      {panel ? (
+        <Overlay>
+          <RecordOptions loopClick={loopClick} x={panel.x} y={panel.y} onClose={closePanel} />
+        </Overlay>
+      ) : null}
     </>
   );
 }

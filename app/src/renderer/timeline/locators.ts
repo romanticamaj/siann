@@ -20,7 +20,7 @@
 import type { TempoPoint } from '../model/document';
 import { RULER_UPPER, frameToX, xToFrame, type Viewport } from './geometry';
 import { TOKENS } from '../tokens';
-import { TICKS_PER_BAR, TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, framesToTicks, ticksToFrames } from './musical-time';
+import { TICKS_PER_BAR, TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, formatPosition, framesToTicks, ticksToFrames } from './musical-time';
 import type { Snapper } from './snap';
 
 export interface LocatorRange {
@@ -159,6 +159,14 @@ export function barBeat(frame: bigint, tempo: readonly TempoPoint[], sampleRate:
   return `${bar}.${beat}`;
 }
 
+// A locator whole, as the top bar's locator field opens with it and its
+// tooltip names it (m5c-ui-transport; transport-a): bar.beat.sixteenth.tick,
+// the info line's and the record line's form (9.1.1.0), so a typed 9.1.3.240
+// shows as typed. The cell itself reads barBeat (UI redesign 11.1).
+export function locatorPosition(frame: bigint, tempo: readonly TempoPoint[], sampleRate: number): string {
+  return formatPosition(Math.max(0, Math.round(framesToTicks(Number(frame), tempo, sampleRate))));
+}
+
 // The locator display: "9.1 – 13.1" (left – right, in bars and beats).
 export const RANGE_DASH = ' \u2013 ';
 
@@ -180,6 +188,14 @@ export function rangeOf(entity: { readonly left: string; readonly right: string 
 // (the left locator at or after the right one), gives null: the field is
 // marked and nothing is sent.
 const LOCATOR_TEXT = /^(\d+)(?:\.(\d+)(?:\.(\d+)(?:\.(\d+))?)?)?$/;
+
+// Enter in a locator's field: the text it opened with (`shown`) sends nothing
+// ('unchanged'), so a locator off the tick grid, which reads rounded, does not
+// move when nothing was typed; any other text is parseLocator's.
+export function editLocator(text: string, shown: string, which: 'left' | 'right', range: LocatorRange | null, tempo: readonly TempoPoint[], sampleRate: number): LocatorRange | null | 'unchanged' {
+  if (text.trim() === shown) return 'unchanged';
+  return parseLocator(text, which, range, tempo, sampleRate);
+}
 
 export function parseLocator(text: string, which: 'left' | 'right', range: LocatorRange | null, tempo: readonly TempoPoint[], sampleRate: number): LocatorRange | null {
   const match = LOCATOR_TEXT.exec(text.trim());
