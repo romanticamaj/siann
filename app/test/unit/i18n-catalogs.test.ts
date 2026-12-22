@@ -56,6 +56,7 @@ const SENTINELS: Partial<Record<Key, Record<string, string | number>>> = {
   'addTrack.add': { count: 7 },
   'tracklist.count': { tracks: 7, clips: 17 },
   'media.inUse': { count: 7 },
+  'takes.count': { n: 7 },
 };
 
 // Simplified / Traditional pairs (spec 6.3 and the glossary of 6.5).

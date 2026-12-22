@@ -245,8 +245,8 @@ test('Keep the chosen one removes the muted take clips and puts every other clip
   ]);
   const after = applyClipCommands(snapshot, kept.commands);
   assert.deepEqual([...after.values()].filter((c) => c.trackId === 'trk_v').map((c) => [c.id, c.lane ?? 0, c.muted ?? false]), [
-    ['clp_verse', 0, false],
     ['clp_t_3', 0, false],
+    ['clp_verse', 0, false],
   ]);
   assert.ok(kept.commands.every((c) => !String(c.op).startsWith('media.')), 'the media stays');
   assert.equal(keepChosenCommand(snapshot, 'trk_o'), null);
@@ -279,10 +279,10 @@ test('Takes to tracks adds a track per lane above 0 after the track and moves ea
   const clips = applyClipCommands(snapshot, split.commands.filter((c) => c.op !== 'track.add'));
   assert.deepEqual([...clips.values()].map((c) => [c.id, c.trackId, c.lane ?? 0, c.muted ?? false]), [
     ['clp_o', 'trk_o', 0, false],
-    ['clp_verse', 'trk_v', 0, false],
     ['clp_t', 'trk_v', 0, false],
     ['clp_t_2', 'trk_00000000000000a1', 0, false],
     ['clp_t_3', 'trk_00000000000000a2', 0, false],
+    ['clp_verse', 'trk_v', 0, false],
   ]);
   assert.ok(split.commands.every((c) => !String(c.op).startsWith('media.')), 'the media stays');
   assert.equal(takesToTracksCommand(snapshot, 'trk_o', () => 'trk_x', String), null);
