@@ -41,8 +41,11 @@ export interface DeviceSegment {
   readonly tone: 'warn' | 'err' | null;
   // The dot's classes beside "dot", or null (running has none).
   readonly dot: 'warn pulse' | 'err' | null;
-  // running: the text before the figures, the figures, and the tags.
+  // running: the text before the figures, the figures, and the tags. `kind`
+  // is the start of the lead that names the kind ("Windows audio · "), or
+  // empty: a small window leaves it out.
   readonly lead: string;
+  readonly kind: string;
   readonly rate: string;
   readonly buffer: string;
   readonly latency: string;
@@ -77,7 +80,7 @@ function missingName(list: DeviceListView, t: T): string {
   return entry?.name ?? t('status.theDevice');
 }
 
-const EMPTY = { lead: '', rate: '', buffer: '', latency: '', tags: [] as readonly string[], xruns: '', dropouts: false, hint: '' };
+const EMPTY = { lead: '', kind: '', rate: '', buffer: '', latency: '', tags: [] as readonly string[], xruns: '', dropouts: false, hint: '' };
 
 export function deviceSegment(status: EngineStatus, list: DeviceListView, sessionRate: number | null, pendingInput: boolean, t: T): DeviceSegment {
   const segment = describe(status, list, sessionRate, pendingInput, t);
@@ -102,7 +105,8 @@ function describe(status: EngineStatus, list: DeviceListView, sessionRate: numbe
   const { type, name } = described(device.id, list);
   const labelKey = kindLabelKey(type);
   const kind = labelKey ? t(labelKey) : type;
-  const lead = kind && kind !== name ? `${kind} · ${name} · ` : `${name} · `;
+  const kindLead = kind && kind !== name ? `${kind} · ` : '';
+  const lead = `${kindLead}${name} · `;
   const tags: string[] = [];
   if (device.input === null && type !== 'ASIO' && !pendingInput) tags.push(t('status.tag.noInput'));
   if (sessionRate !== null && sessionRate > 0 && sessionRate !== device.sampleRate) tags.push(t('status.tag.converting', { khz: khz(sessionRate) }));
@@ -114,6 +118,7 @@ function describe(status: EngineStatus, list: DeviceListView, sessionRate: numbe
     tone: null,
     dot: null,
     lead,
+    kind: kindLead,
     rate: t('status.sampleRate', { khz: khz(device.sampleRate) }),
     buffer: String(device.bufferFrames),
     latency: t('status.latencyValue', { ms: roundTrip.toFixed(1) }),

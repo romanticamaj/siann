@@ -250,9 +250,12 @@ function segmentContent(segment: DeviceSegment): ReactNode {
   }
   return (
     <>
-      {/* One text run, as the mockup's, in a span: the kind and the name are
-          what shortens in a small window (shell.css; UI redesign 11.2). */}
-      <span className="lead">{segment.lead}</span>
+      {/* One text run, as the mockup's, in a span: in a small window the kind
+          is left out and the name shortens (shell.css; UI redesign 11.2). */}
+      <span className="lead">
+        {segment.kind ? <span className="kind">{segment.kind}</span> : null}
+        {segment.lead.slice(segment.kind.length)}
+      </span>
       <b className="num">{segment.rate}</b>
       {' / '}
       <b className="num">{segment.buffer}</b>
@@ -338,7 +341,7 @@ export function StatusBar({ client, plans, engineStatus, saved = NO_SAVED, devic
         <>
           <DeviceSegmentView segment={segment} onOpen={onStudioSetup} />
           {segment.state === 'running' ? (
-            <span data-part="status-xruns" className={segment.dropouts ? 'xruns-warn' : undefined}>
+            <span data-part="status-xruns" className={segment.dropouts ? 'xruns-warn' : undefined} title={segment.hint || undefined}>
               <b className="num" data-testid="xruns">
                 {segment.xruns}
               </b>{' '}
