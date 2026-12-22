@@ -25,7 +25,8 @@
 // choose. The lists follow the device list store (model/device-list.ts), so
 // engine.devices_changed redraws them without reopening the window. On macOS
 // a choice with an input asks for the microphone first; a refusal opens the
-// output alone and says so with a button to System Settings.
+// output alone and says so with a button to System Settings; the record
+// keeps the chosen input, which opens at the start after access is granted.
 
 import type { MessageKey } from '../i18n/en';
 import { errorKey } from '../i18n/errors';
@@ -350,7 +351,9 @@ export class StudioSetupController {
     let banner: SetupBanner | null = null;
     let ok = true;
     let choice = wanted;
-    // macOS asks for the microphone first; refused, the output opens alone.
+    // macOS asks for the microphone first; refused, the output opens alone
+    // this time, and the record keeps the input the user chose, so it opens at
+    // the start after access is granted (UI redesign 11.1).
     if (microphone && wanted.input !== null && !(await microphone().catch(() => false))) {
       choice = { output: wanted.output, input: null };
       banner = { kind: 'notice', notice: { reason: 'microphone', role: 'input', device: name(wanted.input), used: name(wanted.output) } };
@@ -359,7 +362,7 @@ export class StudioSetupController {
       const opened = await selectDevice(client, choice);
       const silent = choice.input !== null && !opened.input;
       if (silent) banner = { kind: 'notice', notice: { reason: 'silent', role: 'input', device: name(choice.input!), used: name(choice.output) } };
-      keep?.(silent ? { output: choice.output, input: null } : choice);
+      keep?.(silent ? { output: choice.output, input: null } : wanted);
     } catch (error) {
       ok = false;
       let returned: string | null = null;

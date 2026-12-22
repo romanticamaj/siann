@@ -1295,8 +1295,15 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
   .lcd .cell[data-part="display-locators"], .lcd .display-locators-empty, .lcd .cell[data-part="display-tempo"], .lcd .cell[data-part="display-signature"] { display: none; }
   .lcd .cell[data-part="display-time"] { border-right: 0; }
   .brand { display: none; }
-  /* The device segment gives way first: the about line's licence stays whole. */
-  .statusbar [data-part="status-device"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex-shrink: 100; }
+  /* The device segment gives way first: the about line's licence stays whole.
+     Inside it the device's name is what shortens, with an ellipsis (the kind
+     and name of a running device, .lead; the bold title of another state):
+     the figures and the tags never shrink, so "No input" and the converted
+     rate stay in sight, and the whole line is the segment's tooltip (UI
+     redesign 11.2). */
+  .statusbar [data-part="status-device"] { min-width: 0; overflow: hidden; flex-shrink: 100; }
+  .statusbar [data-part="status-device"] > :is(.lead, b:not(.num)) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .statusbar [data-part="status-device"] > :not(.lead, b:not(.num)) { flex: none; }
 }
 
 /* ---- adding a track (m5c-ui-add-track; UI redesign 11.1, 5A), ported from

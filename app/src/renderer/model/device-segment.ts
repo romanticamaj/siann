@@ -19,6 +19,9 @@
 //
 // No engine code is ever part of what it shows: the code and the engine's
 // message are Studio Setup's Details.
+//
+// The tooltip is the whole line as text (the bar shortens the device's name
+// in a small window, UI redesign 11.2), then what a click does.
 
 import type { T } from '../i18n/t';
 import { currentDevice, kindLabelKey, type AudioDevice } from './device-groups';
@@ -77,7 +80,13 @@ function missingName(list: DeviceListView, t: T): string {
 const EMPTY = { lead: '', rate: '', buffer: '', latency: '', tags: [] as readonly string[], xruns: '', dropouts: false, hint: '' };
 
 export function deviceSegment(status: EngineStatus, list: DeviceListView, sessionRate: number | null, pendingInput: boolean, t: T): DeviceSegment {
-  const tooltip = t('status.openSetup');
+  const segment = describe(status, list, sessionRate, pendingInput, t);
+  const line = segment.state === 'running' ? [`${segment.lead}${segment.rate} / ${segment.buffer}`, segment.latency, ...segment.tags].join(' · ') : `${segment.title} · ${segment.rest}`;
+  return { ...segment, tooltip: `${line}\n${t('status.openSetup')}` };
+}
+
+function describe(status: EngineStatus, list: DeviceListView, sessionRate: number | null, pendingInput: boolean, t: T): DeviceSegment {
+  const tooltip = '';
   const device = status.device;
   const code = status.deviceError?.code ?? null;
   const emptyList = list.devices !== null && list.devices.length === 0;

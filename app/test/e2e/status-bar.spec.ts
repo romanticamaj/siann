@@ -49,7 +49,8 @@ test('running without an input: the No input tag, and a click opens Studio Setup
   await launch({ audio: { output: 'fake', input: null } });
   await expect(segment()).toHaveAttribute('data-state', 'running');
   await expect(segment()).toHaveJSProperty('tagName', 'BUTTON');
-  await expect(segment()).toHaveAttribute('title', en['status.openSetup']);
+  // The whole line (a small window shortens the name), then what a click does.
+  await expect(segment()).toHaveAttribute('title', new RegExp(`^fake · 48 kHz / \\d+ · \\d+\\.\\d ms · ${en['status.tag.noInput']}\\n${en['status.openSetup']}$`));
   await expect(segment().locator('.tag.warn')).toHaveText(en['status.tag.noInput']);
   await expect(segment()).toContainText(/fake · 48 kHz \/ \d+ · \d+\.\d ms/);
   await expect(page.getByTestId('xruns')).toBeVisible();

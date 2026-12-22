@@ -250,8 +250,9 @@ function segmentContent(segment: DeviceSegment): ReactNode {
   }
   return (
     <>
-      {/* One text node, as the mockup's, so the run shapes the same. */}
-      {segment.lead}
+      {/* One text run, as the mockup's, in a span: the kind and the name are
+          what shortens in a small window (shell.css; UI redesign 11.2). */}
+      <span className="lead">{segment.lead}</span>
       <b className="num">{segment.rate}</b>
       {' / '}
       <b className="num">{segment.buffer}</b>

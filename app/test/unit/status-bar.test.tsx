@@ -175,7 +175,7 @@ test('the status bar shows device, latency, xruns and the side heard, and keeps 
   const inside = bar.slice(panelAt);
   // The device segment as the mockup draws it: an id without a slash is shown once.
   // Without Studio Setup (no onStudioSetup) it is a plain span with the mockup's class.
-  assert.match(outside, /<span class="devseg" data-part="status-device" data-testid="device" data-state="running">fake · <b class="num">48 kHz<\/b> \/ <b class="num">256<\/b> · <span class="num" data-testid="latency">15\.0 ms<\/span><\/span>/);
+  assert.match(outside, /<span class="devseg" data-part="status-device" data-testid="device" data-state="running"><span class="lead">fake · <\/span><b class="num">48 kHz<\/b> \/ <b class="num">256<\/b> · <span class="num" data-testid="latency">15\.0 ms<\/span><\/span>/);
   assert.match(outside, /<span data-part="status-xruns"><b class="num" data-testid="xruns">0<\/b> xruns<\/span>/);
   // The side heard in words (m5-ui-plan-panel): main or proposal, never a branch id; lower-case in the bar.
   assert.match(outside, /<span class="hear" data-part="status-hearing"><svg class="i s"[^>]*>.*?<\/svg>Hearing <b data-testid="status-heard" data-heard="main">main<\/b><\/span>/);
