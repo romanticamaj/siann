@@ -171,3 +171,8 @@ export function rangeOf(entity: { readonly left: string; readonly right: string 
   if (!entity || !/^\d+$/.test(entity.left) || !/^\d+$/.test(entity.right)) return null;
   return { left: BigInt(entity.left), right: BigInt(entity.right) };
 }
+
+// Stub (m5c-ui-transport): a typed locator. Implemented in the next commit.
+export function parseLocator(_text: string, _which: 'left' | 'right', _range: LocatorRange | null, _tempo: readonly TempoPoint[], _sampleRate: number): LocatorRange | null {
+  return null;
+}

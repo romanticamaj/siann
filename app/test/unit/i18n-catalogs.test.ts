@@ -56,6 +56,12 @@ const SENTINELS: Partial<Record<Key, Record<string, string | number>>> = {
   'addTrack.add': { count: 7 },
   'tracklist.count': { tracks: 7, clips: 17 },
   'media.inUse': { count: 7 },
+  // m5c-ui-transport: the record options' full names, the line's pieces and the collapsed button.
+  'record.toggle.countInName': { bars: 7 },
+  'record.toggle.prerollName': { bars: 7 },
+  'record.line.countIn': { bars: 7 },
+  'record.line.preroll': { bars: 7 },
+  'record.optionsCount': { count: 7 },
 };
 
 // Simplified / Traditional pairs (spec 6.3 and the glossary of 6.5).
@@ -115,6 +121,44 @@ test('the DSP load, the loudness row and the Meter tab have their strings in the
   assert.equal(en['tab.meter'], 'Meter');
   assert.equal(zhHant['tab.meter'], '電平表');
   assert.deepEqual(placeholders(en['topbar.dspPeak']), ['percent']);
+});
+
+// m5c-ui-transport (acceptance 1, 2 and 4; UI redesign 11.1, the transport's
+// decisions of 2026-12-22): the short toggles, their full names, the line's
+// pieces and its idle sentence, the collapsed button, the punch tooltips and
+// the locator fields, in the three catalogs, in the spec's and the mockup's words.
+test('the transport\'s record options, the line and the locator fields have their strings in the three catalogs', () => {
+  const keys = [
+    'record.toggle.countIn', 'record.toggle.preroll', 'record.toggle.countInName', 'record.toggle.prerollName', 'record.toggle.punchIn', 'record.toggle.punchOut',
+    'record.toggle.countInHint', 'record.toggle.prerollHint', 'record.optionsCount',
+    'record.line.lead', 'record.line.separator', 'record.line.countIn', 'record.line.preroll', 'record.line.punchIn', 'record.line.punchInAt', 'record.line.punchOut', 'record.line.punchOutAt', 'record.line.idle',
+    'transport.positionClick', 'transport.tempoClick', 'transport.leftLocator', 'transport.rightLocator', 'transport.leftLocatorField', 'transport.rightLocatorField', 'transport.locatorInvalid', 'transport.tempoInvalid',
+  ];
+  for (const [name, catalog] of [['en', en] as const, ...CHINESE]) {
+    for (const key of keys) assert.ok(key in catalog, `${name} ${key}`);
+  }
+  const say = (catalog: Catalog, key: string, params?: Record<string, string | number>): string => {
+    const message = (catalog as unknown as Record<string, unknown>)[key];
+    if (typeof message === 'function') return (message as (p: unknown) => string)(params);
+    return String(message).replace(/\{(\w+)\}/g, (whole, name: string) => (params && name in params ? String(params[name]) : whole));
+  };
+  // English: short in the bar, the full name as tooltip and accessible name.
+  assert.equal(say(en, 'record.toggle.countIn', { bars: 2 }), 'Count 2');
+  assert.equal(say(en, 'record.toggle.preroll', { bars: 1 }), 'Pre 1');
+  assert.equal(say(en, 'record.toggle.countInName', { bars: 2 }), 'Count-in: 2 bars');
+  assert.equal(say(en, 'record.toggle.prerollName', { bars: 1 }), 'Pre-roll: 1 bar');
+  // Chinese keeps the mockup's labels.
+  assert.equal(say(zhHant, 'record.toggle.countIn', { bars: 2 }), '預備 2');
+  assert.equal(say(zhHant, 'record.toggle.preroll', { bars: 1 }), '預捲 1');
+  assert.equal(say(zhHans, 'record.toggle.countIn', { bars: 2 }), '预备 2');
+  assert.equal(say(zhHans, 'record.toggle.preroll', { bars: 1 }), '预卷 1');
+  assert.equal(say(zhHant, 'record.line.lead'), '按下錄音：');
+  assert.equal(say(zhHant, 'record.line.idle'), '按下錄音：從游標位置立刻開始');
+  assert.equal(say(zhHant, 'record.toggle.punchIn'), '插入錄音起點：到左定位點才開始錄');
+  assert.equal(say(zhHant, 'record.toggle.punchOut'), '插入錄音終點：到右定位點停止錄');
+  for (const key of ['record.line.punchInAt', 'record.line.punchOutAt']) {
+    for (const catalog of [en, zhHant, zhHans]) assert.deepEqual(placeholders(say(catalog, key)), ['position'], key);
+  }
 });
 
 // m5c-ui-device-choice (acceptance 5): the mockup's words, and the strings of

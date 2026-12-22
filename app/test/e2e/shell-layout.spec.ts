@@ -640,16 +640,18 @@ test('the licence line stays visible at 1440x900 and 1024x700 in every locale, a
   }
 });
 
-// The top bar in small windows (UI redesign spec 2.4 and 3.0). From 1440 down
-// to 1301 px the transport is centred and the branch chip (m5b-ui-audition)
-// and the DSP load (m5b-ui-meter: the engine lists features.load) are shown;
-// from 1300 px down the transport follows the left group and those two go,
-// while the Record button (m5b-ui-recording) stays at every width and takes
-// its room from the session name; from 1100 px
-// down the brand and the locator, tempo and signature displays go too (the
-// Sig cell, m5b-ui-signature), and the session name shortens instead of
-// going. The bar never overflows.
-test('the top bar gives way at 1300 and 1100 px as spec 2.4 says', async () => {
+// The top bar in small windows (UI redesign spec 2.4 and 3.0; 11.1, the
+// transport's decisions of 2026-12-22). The transport is not centred at any
+// width: it follows the left group. Down to 1361 px the branch chip
+// (m5b-ui-audition), the DSP load (m5b-ui-meter: the engine lists
+// features.load) and the record options' toggles (m5c-ui-transport) are
+// shown; from 1360 px down the toggles collapse into one button and the chip
+// and the DSP load go; the Record button (m5b-ui-recording) stays at every
+// width and takes its room from the session name; from 1100 px down the
+// brand and the locator, tempo and signature displays go too (the Sig cell,
+// m5b-ui-signature), and the session name shortens instead of going. There is
+// no time cell at any width. The bar never overflows.
+test('the top bar gives way at 1360, 1300 and 1100 px as spec 2.4 says', async () => {
   const sessionDir = seedBundle(scratch, TRACKS);
   await launch(sessionDir);
   // Connected is not laid out yet: until engine.capabilities answers, the
@@ -658,9 +660,10 @@ test('the top bar gives way at 1300 and 1100 px as spec 2.4 says', async () => {
   // them all, so the bar has them before the first resize.
   await expect(page.locator('.topbar .tb-left')).toBeVisible();
   await expect(page.getByTestId('transport')).toBeVisible();
-  // Attached, not visible: under 1300 px the bar hides both.
+  // Attached, not visible: at 1360 px and less the bar hides both.
   await expect(page.getByTestId('branch-chip')).toBeAttached();
   await expect(page.getByTestId('dsp-load')).toBeAttached();
+  await expect(page.getByTestId('record-toggle-count-in')).toBeAttached();
   const HOLDS = ['[data-part=branch-chip]', '[data-part=dsp-load]'];
   const measure = () =>
     page.evaluate((holds) => {
@@ -673,22 +676,14 @@ test('the top bar gives way at 1300 and 1100 px as spec 2.4 says', async () => {
       const transport = r('[data-testid=transport]');
       const left = r('.topbar .tb-left');
       return {
-        // Centred in the grid's content box: the mockup's .topbar pads its right
-        // side only (ui/layout.css), so the content box's centre is half that
-        // padding left of the bar's.
-        centre: (() => {
-          const box = bar.getBoundingClientRect();
-          const style = getComputedStyle(bar);
-          const contentLeft = box.left + parseFloat(style.paddingLeft);
-          const contentRight = box.right - parseFloat(style.paddingRight);
-          return Math.abs((transport.left + transport.right) / 2 - (contentLeft + contentRight) / 2);
-        })(),
         gapAfterLeft: transport.left - left.right,
         holds: holds.map(shown),
+        toggles: shown('[data-testid=record-toggle-count-in]'),
+        collapsed: shown('[data-testid=record-options-button]'),
         brand: shown('[data-part=brand]'),
         signature: shown('[data-part=display-signature]'),
         tempo: shown('[data-part=display-tempo]'),
-        time: shown('[data-part=display-time]'),
+        time: document.querySelectorAll('[data-part=display-time], [data-testid=position-secondary]').length,
         position: shown('[data-part=display-position]'),
         session: shown('[data-testid=session-name]'),
         record: shown('[data-part=transport-record]'),
@@ -698,16 +693,29 @@ test('the top bar gives way at 1300 and 1100 px as spec 2.4 says', async () => {
 
   await resize({ width: 1440, height: 900 });
   let m = await measure();
-  expect(m.centre, '1440: centred').toBeLessThanOrEqual(1);
+  expect(m.gapAfterLeft, '1440: the transport follows the left group').toBeLessThanOrEqual(24);
   expect(m.holds, '1440: holds keep their space').toEqual([true, true]);
+  expect([m.toggles, m.collapsed], '1440: the toggles').toEqual([true, false]);
   expect(m.record, '1440: Record').toBe(true);
   expect([m.brand, m.signature, m.tempo], '1440').toEqual([true, true, true]);
+  expect(m.time, '1440: no time cell').toBe(0);
+
+  await resize({ width: 1361, height: 800 });
+  m = await measure();
+  expect(m.holds, '1361: holds keep their space').toEqual([true, true]);
+  expect([m.toggles, m.collapsed], '1361: the toggles').toEqual([true, false]);
+  expect(m.gapAfterLeft, '1361').toBeLessThanOrEqual(24);
+
+  await resize({ width: 1360, height: 800 });
+  m = await measure();
+  expect(m.holds, '1360: chip and DSP load gone').toEqual([false, false]);
+  expect([m.toggles, m.collapsed], '1360: the collapsed button').toEqual([false, true]);
+  expect(m.record, '1360: Record').toBe(true);
 
   await resize({ width: 1301, height: 800 });
   m = await measure();
-  expect(m.holds, '1301: holds keep their space').toEqual([true, true]);
+  expect(m.holds, '1301').toEqual([false, false]);
   expect(m.record, '1301: Record').toBe(true);
-  expect(m.centre, '1301: centred').toBeLessThanOrEqual(1);
 
   await resize({ width: 1280, height: 800 });
   m = await measure();
@@ -724,6 +732,82 @@ test('the top bar gives way at 1300 and 1100 px as spec 2.4 says', async () => {
   expect(m.holds, '1080').toEqual([false, false]);
   expect(m.record, '1080: Record stays').toBe(true);
   expect([m.brand, m.signature, m.tempo], '1080: brand and displays gone').toEqual([false, false, false]);
-  expect([m.position, m.time, m.session], '1080: position, time and session name stay').toEqual([true, true, true]);
+  expect([m.position, m.session], '1080: position and session name stay').toEqual([true, true]);
+  expect(m.time, '1080: no time cell').toBe(0);
   expect(m.overflow, '1080').toBeLessThanOrEqual(0);
+});
+
+// m5c-ui-transport (acceptance 3; UI redesign 11.1, the transport's decisions
+// of 2026-12-22): with every record option on and a session with locators,
+// nothing in the top bar overlaps at 1440, 1361, 1360 and 1280 px in the
+// three locales: the boxes of .tb-left, .transport and .tb-right, and of every
+// visible child of the transport, do not intersect and lie inside the window.
+test('with every record option on, nothing in the top bar overlaps at 1440, 1361, 1360 and 1280 px in three locales', async () => {
+  const sessionDir = seedBundle(scratch, TRACKS);
+  await launch(sessionDir);
+  await expect(page.getByTestId('record-toggle-count-in')).toBeAttached();
+  const engine = await engineClient(page);
+  await engine.call('command.execute', { commands: [{ op: 'session.set_locators', left: String(8 * 96000), right: String(12 * 96000) }] });
+  await engine.call('transport.set_punch', { in: true, out: true });
+  await engine.call('transport.set_preroll', { enabled: true, bars: 2 });
+  await engine.call('transport.set_count_in', { enabled: true, bars: 2 });
+  engine.close();
+  await expect(page.getByTestId('display-locators')).toBeVisible();
+  await expect(page.getByTestId('record-toggle-punch-out')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('record-line')).toBeVisible();
+  const failures: string[] = [];
+  for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+    await page.evaluate((next) => {
+      const store = (window as unknown as { __siannLocale?: { setLocale(l: string): void } }).__siannLocale;
+      if (!store) throw new Error('window.__siannLocale is missing (SIANN_SHELL_TEST=1)');
+      store.setLocale(next);
+    }, locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    for (const width of [1440, 1361, 1360, 1280]) {
+      await resize({ width, height: 900 });
+      const found = await page.evaluate(() => {
+        type Box = { name: string; left: number; right: number; top: number; bottom: number };
+        const out: string[] = [];
+        const box = (el: Element, name: string): Box | null => {
+          const style = getComputedStyle(el);
+          const r = el.getBoundingClientRect();
+          if (style.display === 'none' || style.visibility === 'hidden' || r.width === 0) return null;
+          return { name, left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+        };
+        const label = (el: Element) => (el as HTMLElement).dataset.testid ?? (el as HTMLElement).dataset.part ?? el.className.toString();
+        const overlap = (a: Box, b: Box) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+        const check = (boxes: Box[]) => {
+          for (let i = 0; i < boxes.length; i++) {
+            const a = boxes[i]!;
+            if (a.left < -0.5 || a.right > window.innerWidth + 0.5) out.push(`${a.name} outside the window (${a.left.toFixed(1)}..${a.right.toFixed(1)})`);
+            for (let j = i + 1; j < boxes.length; j++) if (overlap(a, boxes[j]!)) out.push(`${a.name} overlaps ${boxes[j]!.name}`);
+          }
+        };
+        const groups = ['.topbar > .tb-left', '.topbar > .transport', '.topbar > .tb-right'].map((s) => box(document.querySelector(s)!, s)).filter((b): b is Box => b !== null);
+        check(groups);
+        const transport = document.querySelector('.topbar > .transport')!;
+        check([...transport.children].map((el) => box(el, label(el))).filter((b): b is Box => b !== null));
+        for (const group of transport.querySelectorAll('.tgroup, .lcd')) check([...group.children].map((el) => box(el, label(el))).filter((b): b is Box => b !== null));
+        // The left group's parts and the right group's, each inside its group's box.
+        for (const side of ['.topbar > .tb-left', '.topbar > .tb-right']) {
+          const parent = box(document.querySelector(side)!, side)!;
+          for (const el of document.querySelector(side)!.children) {
+            const b = box(el, label(el));
+            if (b && (b.left < parent.left - 0.5 || b.right > parent.right + 0.5)) out.push(`${b.name} outside ${side}`);
+          }
+        }
+        return { out, widths: groups.map((g) => `${g.name} ${(g.right - g.left).toFixed(1)}`) };
+      });
+      for (const entry of found.out) failures.push(`${locale} ${width}: ${entry} [${found.widths.join(', ')}]`);
+      const toggles = await page.getByTestId('record-toggle-count-in').isVisible();
+      const collapsed = await page.getByTestId('record-options-button').isVisible();
+      expect([toggles, collapsed], `${locale} ${width}: toggles, collapsed button`).toEqual(width > 1360 ? [true, false] : [false, true]);
+      if (width <= 1360) {
+        await expect(page.getByTestId('branch-chip'), `${locale} ${width}: chip`).toBeHidden();
+        await expect(page.getByTestId('dsp-load'), `${locale} ${width}: DSP load`).toBeHidden();
+      }
+      expect(await page.locator('[data-part=display-time]').count(), `${locale} ${width}: no time cell`).toBe(0);
+    }
+  }
+  expect(failures).toEqual([]);
 });

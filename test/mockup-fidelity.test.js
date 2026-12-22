@@ -125,7 +125,7 @@ test('each component of M5 has the port feature that owns its parts', () => {
     'inspector-head': 'm5-ui-port-inspector', 'inspector-volume': 'm5-ui-port-inspector', 'inspector-mute': 'm5-ui-port-inspector', 'inspector-tabs': 'm5-ui-port-inspector',
     'lower-tabs': 'm5-ui-port-mixer-strip', mixer: 'm5-ui-port-mixer-strip', 'strip-3': 'm5-ui-port-mixer-strip', 'strip-3-pan-knob': 'm5-ui-port-mixer-strip', 'strip-3-cap': 'm5-ui-port-mixer-strip', 'strip-master-meter': 'm5-ui-port-mixer-strip',
     'right-tabs': 'm5-ui-port-plans', 'hearing-switch': 'm5-ui-port-plans', 'plan-card': 'm5-ui-port-plans', 'plan-step-3': 'm5-ui-port-plans', 'plan-approve': 'm5-ui-port-plans', 'plan-history-2': 'm5-ui-port-plans',
-    transport: CHROME, 'display-time': CHROME, 'status-device': CHROME, 'plans-button': CHROME,
+    transport: CHROME, 'status-device': CHROME, 'plans-button': CHROME,
   };
   for (const [id, gate] of Object.entries(owner)) assert.equal(ruleOf(id).gate, gate, id);
   for (const gate of PORTS) assert.ok(Object.values(owner).includes(gate), gate);
@@ -827,13 +827,20 @@ test('the small-window breakpoints of shell.css are the ones spec 2.4 and 3.0 de
   const start = spec.indexOf('\n### 2.4 Small windows');
   const s24 = spec.slice(start, spec.indexOf('\n### 2.5 ', start));
   const widths = [...css.matchAll(/@media \(max-width: (\d+)px\)/g)].map((m) => Number(m[1]));
-  assert.deepEqual([...new Set(widths)].sort((a, b) => b - a), [1300, 1100]);
+  assert.deepEqual([...new Set(widths)].sort((a, b) => b - a), [1360, 1300, 1100]);
   for (const width of widths) assert.match(s24, new RegExp(`Under ${width} px wide`), `${width} px in 2.4`);
-  // 1300 px: the transport leaves the centre and the side holds go; the
-  // landed Record button stays (m5b-ui-recording) and shell-layout.spec checks it.
-  assert.match(s24, /Under 1300 px wide[^\n]*the transport is no longer centred/);
-  for (const part of ['branch chip', 'DSP load', 'Record button']) assert.match(s24, new RegExp(`Under 1300 px wide[^\n]*${part}`), part);
+  // Every width: the transport is not centred (m5c-ui-transport; 11.1, the
+  // transport's decisions of 2026-12-22), and there is no time cell.
+  assert.match(s24, /columns are `auto auto minmax\(0, 1fr\)` at every width[^\n]*the transport is not centred at any width/);
+  assert.match(s24, /no secondary time cell \(`display-time`\) at any width/);
+  // 1360 px: the options collapse, and the chip and the DSP load go.
+  assert.match(s24, /Under 1360 px wide[^\n]*the record options collapse into one button/);
+  for (const part of ['branch chip', 'DSP load', 'empty box']) assert.match(s24, new RegExp(`Under 1360 px wide[^\n]*${part}`), part);
+  // 1300 px: Record's held box goes and the session shortens; the landed
+  // Record button stays (m5b-ui-recording) and shell-layout.spec checks it.
+  for (const part of ['`features.recording`', 'session name shortens', 'Record button']) assert.match(s24, new RegExp(`Under 1300 px wide[^\n]*${part.replace(/[.`]/g, (c) => (c === '.' ? '\\.' : c))}`), part);
   assert.match(s24, /Under 1300 px wide[^\n]*`m5b-ui-recording`, which lands it, keeps it under 1300 px[^\n]*`shell-layout\.spec`/);
+  assert.match(s24, /`shell-layout\.spec` checks the top bar at 1440, 1361, 1360, 1301, 1280 and 1080 px/);
   // 1100 px: the brand goes too; the session name shortens instead of going.
   assert.match(s24, /Under 1100 px wide[^\n]*the brand/);
   assert.match(s24, /session name[^\n]*(ellipsis|shortens)/);
@@ -853,13 +860,20 @@ test('the small-window breakpoints of shell.css are the ones spec 2.4 and 3.0 de
     }
     return '';
   };
-  assert.match(block(1300), /\.topbar \{ grid-template-columns: auto auto minmax\(0, 1fr\); \}/);
-  assert.match(block(1300), /\[data-part="branch-chip"\], \.dsp, \.dsp-load-empty \{ display: none; \}/);
+  // The columns are set outside any media block, once, for every width.
+  const outside = css.replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '');
+  assert.match(outside, /\.topbar \{ grid-template-columns: auto auto minmax\(0, 1fr\); \}/);
+  for (const width of [1360, 1300, 1100]) assert.doesNotMatch(block(width), /grid-template-columns/, `${width}`);
+  assert.match(block(1360), /\[data-part="branch-chip"\], \.dsp, \.dsp-load-empty, \.transport \.record-toggle \{ display: none; \}/);
+  assert.match(block(1360), /\.transport \.record-options-all \{ display: flex; \}/);
+  assert.doesNotMatch(block(1300), /branch-chip"\], \.dsp/);
   // A working Record button is never hidden; its box on an engine without recording goes as the hold did.
   assert.doesNotMatch(block(1300), /transport-record/);
   assert.match(block(1300), /\[data-part="transport-buttons"\] > \.transport-hold-tbtn:last-child \{ display: none; \}/);
+  assert.match(block(1300), /\.tb-left:has\(> \[data-part="branch-chip"\]\) > \.session \{ flex-shrink: 1; \}/);
   assert.match(block(1100), /\.brand \{ display: none; \}/);
   assert.match(block(1100), /\.lcd \.cell\[data-part="display-signature"\]/);
+  assert.doesNotMatch(css, /display-time/);
 });
 
 // ---- m5b-ui-meter (UR-14; UI redesign 3.0, 10.7 5, 10.11): the DSP load, the
@@ -883,7 +897,7 @@ test('m5b-ui-meter landed: its gate is report, its holds are gone, and two perma
   assert.deepEqual(values('tab-meter-empty-w'), ['calc(69.031px * var(--scale))', 'calc(70.688px * var(--scale))']);
   // Set for :root, then again for zh-TW and zh-CN.
   assert.match(tokens, /:root:lang\(zh-TW\), :root:lang\(zh-CN\) \{[^}]*--tab-meter-empty-w: calc\(70\.688px \* var\(--scale\)\);/);
-  // Applied by shell.css only, and hidden under 1300 px with the DSP load.
+  // Applied by shell.css only, and hidden under 1360 px with the DSP load (m5c-ui-transport).
   assert.match(shell, /\.dsp-load-empty \{[^}]*width: var\(--dsp-load-empty-w\);[^}]*height: var\(--icon-s\);[^}]*margin-right: var\(--space-half\);/);
   assert.match(shell, /\.tab-meter-empty \{[^}]*width: var\(--tab-meter-empty-w\);[^}]*height: var\(--zone-head\);/);
   const ui = fs.readdirSync(path.join(ROOT, 'app', 'renderer', 'ui')).map((file) => read('app', 'renderer', 'ui', file)).join('\n');
@@ -1551,7 +1565,8 @@ test('m5b-ui-audition: the gate is report, the branch chip\'s hold is gone, and 
   const unhatched = /\.th\.ghost\[data-ghost-mode="solid"\],\s*\.strip\.ghost\[data-ghost-mode="solid"\]\s*\{[^}]*background:\s*linear-gradient\(var\(--ai-a100\), var\(--ai-a100\)\), var\(--bg-alt\)/;
   assert.match(shell, unhatched);
   // The chip gives way before the session's name: while it is in the left
-  // group, the name does not shrink (above 1300 px, where the chip shows).
+  // group, the name does not shrink (above 1360 px, where the chip shows;
+  // under 1300 px it shrinks again, spec 2.4).
   assert.match(shell, /\.tb-left:has\(> \[data-part="branch-chip"\]\) > \.session\s*\{\s*flex-shrink:\s*0;\s*\}/);
 });
 

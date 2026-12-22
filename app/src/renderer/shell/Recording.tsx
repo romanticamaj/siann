@@ -448,3 +448,8 @@ export function PendingTakes({ controller, client }: PendingTakesProps) {
     </dialog>
   );
 }
+
+// Stub (m5c-ui-transport): the line under the top bar. Implemented in the next commit.
+export function RecordLine(_props: { client: SessionClient; loopClick: LoopClickController }) {
+  return null;
+}
