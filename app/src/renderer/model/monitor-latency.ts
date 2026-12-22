@@ -7,6 +7,7 @@
 
 import type { T } from '../i18n/t';
 
-export function monitorLatency(_frames: number | null, _sampleRate: number, _monitoring: boolean, _t: T): string | null {
-  return null;
+export function monitorLatency(frames: number | null, sampleRate: number, monitoring: boolean, t: T): string | null {
+  if (!monitoring || frames === null || !Number.isFinite(frames) || frames < 0 || !(sampleRate > 0)) return null;
+  return t('status.latencyValue', { ms: ((frames / sampleRate) * 1000).toFixed(1) });
 }

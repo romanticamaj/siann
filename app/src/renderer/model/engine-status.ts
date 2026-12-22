@@ -142,7 +142,7 @@ export function parseEngineStatus(value: unknown): EngineStatus | null {
   }
   const error = raw.deviceError as { code?: unknown; message?: unknown } | null | undefined;
   const deviceError = error && typeof error.code === 'string' ? Object.freeze({ code: error.code, message: typeof error.message === 'string' ? error.message : '' }) : null;
-  return Object.freeze({ device, deviceError, xruns: typeof raw.xruns === 'string' ? raw.xruns : null, plugins: parsePlugins(raw.plugins), monitorRoundTripFrames: null });
+  return Object.freeze({ device, deviceError, xruns: typeof raw.xruns === 'string' ? raw.xruns : null, plugins: parsePlugins(raw.plugins), monitorRoundTripFrames: typeof raw.monitorRoundTripFrames === 'number' && Number.isFinite(raw.monitorRoundTripFrames) && raw.monitorRoundTripFrames >= 0 ? raw.monitorRoundTripFrames : null });
 }
 
 // load {average, peak} of an engine.status answer, or null without one.

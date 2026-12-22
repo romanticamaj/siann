@@ -37,6 +37,7 @@ export class RecordCards {
   readonly #listeners = new Set<() => void>();
   readonly #options: RecordCardsOptions;
   #open: OpenCard | null = null;
+  #noticeShown = false;
 
   constructor(options: RecordCardsOptions = {}) {
     this.#options = options;
@@ -49,14 +50,23 @@ export class RecordCards {
     return () => void this.#listeners.delete(listener);
   };
 
-  open(_at: CardAt, _kind: OpenCard['kind'] = 'card', _element: HTMLElement | null = null): void {}
+  open(at: CardAt, kind: OpenCard['kind'] = 'card', element: HTMLElement | null = null): void {
+    if (kind === 'notice') this.#noticeShown = true;
+    this.#set({ at, kind, element });
+  }
 
-  close(): void {}
+  close(): void {
+    if (this.#open !== null) this.#set(null);
+  }
 
   // The notice may show now: asked for, and not yet shown in this run.
   wantsNotice(): boolean {
-    void this.#options;
-    return false;
+    return !this.#noticeShown && (this.#options.notice?.() ?? 'ask') === 'ask';
+  }
+
+  #set(next: OpenCard | null): void {
+    this.#open = next;
+    for (const listener of [...this.#listeners]) listener();
   }
 }
 

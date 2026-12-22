@@ -7,14 +7,36 @@
 export const LONG_PRESS_MS = 500;
 
 export class LongPress {
-  constructor(_schedule: (fn: () => void, ms: number) => () => void, _onLong: () => void) {}
+  readonly #schedule: (fn: () => void, ms: number) => () => void;
+  readonly #onLong: () => void;
+  #cancel: (() => void) | null = null;
+  #fired = false;
 
-  down(): void {}
+  constructor(schedule: (fn: () => void, ms: number) => () => void, onLong: () => void) {
+    this.#schedule = schedule;
+    this.#onLong = onLong;
+  }
+
+  down(): void {
+    this.cancel();
+    this.#fired = false;
+    this.#cancel = this.#schedule(() => {
+      this.#cancel = null;
+      this.#fired = true;
+      this.#onLong();
+    }, LONG_PRESS_MS);
+  }
 
   // True when the press was a click.
   up(): boolean {
-    return true;
+    const fired = this.#fired;
+    this.cancel();
+    return !fired;
   }
 
-  cancel(): void {}
+  cancel(): void {
+    this.#cancel?.();
+    this.#cancel = null;
+    this.#fired = false;
+  }
 }

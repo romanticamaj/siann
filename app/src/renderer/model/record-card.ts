@@ -19,7 +19,7 @@
 
 import type { T } from '../i18n/t';
 import type { TrackEntity } from './document';
-import type { InputPort } from './input-ports';
+import { inputLabel, inputPorts, type InputPort } from './input-ports';
 import type { Snapshot } from './read-model';
 import type { ArmBlock, RecordBlock } from './record';
 
@@ -56,20 +56,74 @@ export interface CardContext {
   readonly open: number | null;
 }
 
-// The track the nothing-armed card arms.
-export function cardTarget(_snapshot: CardContext['snapshot'], _selected: string | null): TrackEntity | null {
+const isAudio = (track: TrackEntity | undefined): track is TrackEntity => track !== undefined && track.kind !== 'instrument';
+
+function trackOf(snapshot: CardContext['snapshot'], id: string | null): TrackEntity | undefined {
+  if (!snapshot || id === null) return undefined;
+  const entity = snapshot.entities[`track:${id}`];
+  return entity as TrackEntity | undefined;
+}
+
+// The track the nothing-armed card arms: the selected track when it is an
+// audio track, else the first audio track in track order.
+export function cardTarget(snapshot: CardContext['snapshot'], selected: string | null): TrackEntity | null {
+  if (!snapshot) return null;
+  const chosen = trackOf(snapshot, selected);
+  if (isAudio(chosen)) return chosen;
+  for (const id of snapshot.trackOrder) {
+    const track = trackOf(snapshot, id);
+    if (isAudio(track)) return track;
+  }
   return null;
 }
 
 // The open input's ports as the card lists them, the given width first.
-export function cardOptions(_open: number | null, _channels: number, _t: T): CardOption[] {
-  return [];
+export function cardOptions(open: number | null, channels: number, t: T): CardOption[] {
+  const ports = inputPorts(open ?? 0);
+  const width = channels === 2 ? 2 : 1;
+  const ordered = [...ports.filter((p) => p.channels === width), ...ports.filter((p) => p.channels !== width)];
+  return ordered.map((port) => ({
+    port,
+    number: port.channels === 2 ? `${port.port + 1}/${port.port + 2}` : String(port.port + 1),
+    label: inputLabel(port, open, t),
+  }));
 }
 
-export function recordCard(_block: RecordBlock | null, _ctx: CardContext): RecordCardModel | null {
-  return null;
+const studioSetup = (t: T): CardAction => ({ kind: 'studioSetup', label: t('record.card.studioSetup') });
+
+export function recordCard(block: RecordBlock | null, ctx: CardContext): RecordCardModel | null {
+  const { t } = ctx;
+  const title = t('record.card.title');
+  switch (block) {
+    case 'noDevice':
+      return { kind: 'noDevice', title, text: t('record.card.noDevice'), action: studioSetup(t) };
+    case 'noInput':
+      return { kind: 'noInput', title, text: t('record.card.noInput', { device: ctx.device ?? t('status.theDevice') }), action: studioSetup(t) };
+    case 'nothingArmed': {
+      const target = cardTarget(ctx.snapshot, ctx.selectedTrack);
+      const action: CardAction = target ? { kind: 'arm', trackId: target.id, label: t('record.card.arm', { track: target.name }) } : { kind: 'addTrack', label: t('record.card.addTrack') };
+      return { kind: 'nothingArmed', title, text: t('record.card.nothingArmed'), action };
+    }
+    default:
+      return null;
+  }
 }
 
-export function armCard(_block: ArmBlock | null, _trackId: string, _ctx: CardContext): RecordCardModel | null {
-  return null;
+export function armCard(block: ArmBlock | null, trackId: string, ctx: CardContext): RecordCardModel | null {
+  const { t } = ctx;
+  if (block === 'noDevice' || block === 'noInput') return recordCard(block, ctx);
+  if (block !== 'noTrackInput' && block !== 'inputUnavailable') return null;
+  const track = trackOf(ctx.snapshot, trackId);
+  if (!track) return null;
+  const options = cardOptions(ctx.open, track.channels, t);
+  const action: CardAction = { kind: 'input', trackId, label: t('record.card.inputs', { track: track.name }), options };
+  if (block === 'inputUnavailable' && track.input) {
+    return { kind: 'trackInput', title: t('record.card.unavailableTitle', { track: track.name }), text: t('record.card.unavailable', { input: portLabel(track.input, t) }), action };
+  }
+  return { kind: 'trackInput', title: t('record.card.trackInputTitle', { track: track.name }), text: t('record.card.trackInput'), action };
+}
+
+// A port's plain name, whether or not the open input covers it.
+function portLabel(input: { readonly port: number; readonly channels: number }, t: T): string {
+  return inputLabel(input, Number.MAX_SAFE_INTEGER, t);
 }

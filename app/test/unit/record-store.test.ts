@@ -383,7 +383,9 @@ test('a deferred input: the first record enable opens it, then arms; a second cl
   assert.equal(d.opened(), 1);
 });
 
-test('a deferred input on a track without one: the input opens, nothing arms, and the usual reason follows', async () => {
+// Since m5c-ui-record-path (UI redesign 11.1, macOS): the track takes the
+// first free port of its width and is armed, one press.
+test('a deferred input on a track without one: the input opens, the track takes the first free port of its width, then arms', async () => {
   const d = deferral(true);
   const r = rig({ status: NO_INPUT, deferred: d.hook });
   r.store.apply({ recording: false, armed: [], takes: [] });
@@ -391,8 +393,9 @@ test('a deferred input on a track without one: the input opens, nothing arms, an
   r.controller.toggleArm('trk_2');
   d.release();
   await settle();
-  assert.deepEqual(r.sent, []);
-  assert.equal(r.controller.armBlock('trk_2'), 'noTrackInput');
+  assert.deepEqual(r.sent.map((s) => s.method), ['command.execute', 'record.arm']);
+  assert.deepEqual((r.sent[0]!.params.commands as Array<{ op: string; trackId: string }>).map((c) => [c.op, c.trackId]), [['track.set_input', 'trk_2']]);
+  assert.deepEqual(r.sent[1]!.params, { trackId: 'trk_2', armed: true });
 });
 
 test('a deferred input that does not open: nothing arms, and the reason is the missing input', async () => {

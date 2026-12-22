@@ -437,7 +437,7 @@ function reduceView(state: ShellState, action: ViewAction): ShellState {
       return withLayout(state, { addTrack: { kind, channels, output, noInput } });
     }
     case 'monitorNotice':
-      return state;
+      return state.layout.monitorNotice === action.value ? state : withLayout(state, { monitorNotice: action.value });
   }
 }
 
@@ -550,6 +550,7 @@ export function serializeLayout(layout: Layout): string {
     racks: layout.racks,
     inspector: layout.inspector,
     addTrack: layout.addTrack,
+    monitorNotice: layout.monitorNotice,
   });
 }
 
@@ -652,7 +653,7 @@ export function parseLayout(text: string | null): Layout {
     racks: parseRacks(object.racks),
     inspector: parseSections(object.inspector),
     addTrack: parseAddTrack(object.addTrack),
-    monitorNotice: 'ask',
+    monitorNotice: object.monitorNotice === 'never' ? 'never' : 'ask',
   };
 }
 
