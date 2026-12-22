@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import type { Capabilities } from '../../src/renderer/model/capabilities';
 import { DeviceChoice, type DeviceNotice } from '../../src/renderer/model/device-choice';
 import type { DeviceSelection } from '../../src/renderer/model/device-groups';
+import type { DeviceSettings } from '../../src/renderer/model/device-settings';
 import { ProtocolError } from '../../src/renderer/model/session-client';
 import { MAC, NO_DEVICE, ONLY_FAKE, row, SHARED, statusOf, WINDOWS, type DeviceRow } from './support/devices';
 
@@ -24,8 +25,12 @@ interface Options {
   devices?: { devices: DeviceRow[] };
   status?: unknown;
   kept?: DeviceSelection | null;
+  // The record's remembered values per device (m5c-ui-setup-complete).
+  settings?: Record<string, DeviceSettings>;
   platform?: 'mac' | 'other';
-  refuse?: (params: { id: string; inputId?: string }) => ProtocolError | null;
+  refuse?: (params: { id: string; inputId?: string; sampleRate?: number; bufferFrames?: number }) => ProtocolError | null;
+  // The device opens at another size than asked (a driver that rounds).
+  rounds?: (asked: number) => number;
   // The engine opens the output, and no channel of the input.
   silent?: boolean;
   caps?: Capabilities;
@@ -36,6 +41,7 @@ interface Options {
 function rig(options: Options = {}) {
   const selects: Array<Record<string, unknown>> = [];
   const saved: DeviceSelection[] = [];
+  const settingsSaved: Array<[string, DeviceSettings | null]> = [];
   const notices: DeviceNotice[] = [];
   const opening: boolean[] = [];
   const listeners = new Set<() => void>();
@@ -50,13 +56,14 @@ function rig(options: Options = {}) {
       if (method === 'engine.status') return status;
       assert.equal(method, 'engine.select_device');
       selects.push(params);
-      const chosen = params as { id: string; inputId?: string };
+      const chosen = params as { id: string; inputId?: string; sampleRate?: number; bufferFrames?: number };
       const refusal = options.refuse?.(chosen);
       if (refusal) {
         status = NO_DEVICE;
         throw refusal;
       }
-      status = statusOf(chosen.id, options.silent ? null : (chosen.inputId ?? null));
+      const bufferFrames = chosen.bufferFrames === undefined ? undefined : (options.rounds?.(chosen.bufferFrames) ?? chosen.bufferFrames);
+      status = statusOf(chosen.id, options.silent ? null : (chosen.inputId ?? null), {}, { ...(chosen.sampleRate ? { sampleRate: chosen.sampleRate } : {}), ...(bufferFrames ? { bufferFrames } : {}) });
       devices = { devices: devices.devices.map((d) => ({ ...d, current: d.id === chosen.id })) };
       return (status as { device: unknown }).device;
     },
@@ -70,7 +77,11 @@ function rig(options: Options = {}) {
   let asked = 0;
   const choice = new DeviceChoice({
     client: client as never,
-    store: { load: async () => options.kept ?? null, save: (next) => void saved.push(next) },
+    store: {
+      load: async () => (options.kept || options.settings ? { output: options.kept?.output ?? null, input: options.kept?.input ?? null, settings: options.settings ?? {} } : null),
+      save: (next) => void saved.push(next),
+      saveSettings: (id, values) => void settingsSaved.push([id, values]),
+    },
     platform: options.platform ?? 'other',
     onNotice: (notice) => notices.push(notice),
     onCheck: () => void (checks += 1),
@@ -89,6 +100,7 @@ function rig(options: Options = {}) {
     choice,
     selects,
     saved,
+    settingsSaved,
     notices,
     opening,
     refreshed: () => refreshed,
@@ -324,4 +336,117 @@ test('kept() says whether a choice was kept, once the store answered', async () 
   await kept.choice.settled();
   assert.equal(kept.choice.kept(), true);
   assert.equal(ASIO.length > 0, true);
+});
+
+// m5c-ui-setup-complete (architecture spec, "Frontend", the device at connect):
+// a selection carries the device's remembered rate and buffer size; the kept
+// device is selected again when it runs at other values; a refused value is
+// dropped with the device open (one more selection without the values); an
+// open at another value than asked drops that value; SIANN's own selections
+// carry the values and write nothing.
+
+test('the kept device running at another buffer is selected with the remembered values; running at them, nothing is sent', async () => {
+  const kept = { output: 'fake', input: 'fake' };
+  const r = rig({ devices: ONLY_FAKE, status: statusOf('fake', 'fake'), kept, settings: { fake: { sampleRate: 44100, bufferFrames: 128 } } });
+  r.choice.start();
+  await r.choice.settled();
+  assert.deepEqual(r.selects, [{ id: 'fake', inputId: 'fake', sampleRate: 44100, bufferFrames: 128 }]);
+  assert.deepEqual([r.saved, r.settingsSaved, r.notices], [[], [], []]);
+  // A reconnect finds it running at them: nothing.
+  r.set({ connections: 2 });
+  await r.choice.settled();
+  assert.equal(r.selects.length, 1);
+  const already = rig({ devices: ONLY_FAKE, status: statusOf('fake', 'fake', {}, { sampleRate: 44100, bufferFrames: 128 }), kept, settings: { fake: { sampleRate: 44100, bufferFrames: 128 } } });
+  already.choice.start();
+  await already.choice.settled();
+  assert.deepEqual(already.selects, []);
+  // The remembered values are what settingsOf answers.
+  assert.deepEqual(already.choice.settingsOf('fake'), { sampleRate: 44100, bufferFrames: 128 });
+  assert.deepEqual(already.choice.settingsOf('other'), {});
+});
+
+test('a remembered value the device refuses is dropped with the device open, through the store', async () => {
+  const kept = { output: 'fake', input: 'fake' };
+  const r = rig({ devices: ONLY_FAKE, status: statusOf('fake', null), kept, settings: { fake: { bufferFrames: 2048 } }, refuse: (p) => (p.bufferFrames === 2048 ? refused('device_open_failed', 'buffer size 2048 not supported') : null) });
+  r.choice.start();
+  await r.choice.settled();
+  assert.deepEqual(r.selects, [{ id: 'fake', inputId: 'fake', bufferFrames: 2048 }, { id: 'fake', inputId: 'fake' }]);
+  assert.equal(r.running(), 'fake');
+  assert.deepEqual(r.settingsSaved, [['fake', null]]);
+  assert.deepEqual(r.choice.settingsOf('fake'), {});
+  assert.deepEqual(r.saved, [], 'the choice itself is not rewritten');
+  // The next connection sends nothing more: the value is gone.
+  r.set({ connections: 2 });
+  await r.choice.settled();
+  assert.equal(r.selects.length, 2);
+});
+
+test('refused with and without the values: the device is the cause, the values are kept and the device that ran returns with its own', async () => {
+  const kept = { output: ASIO, input: ASIO };
+  const settings = { [ASIO]: { bufferFrames: 64 }, [SPEAKERS]: { bufferFrames: 480 } };
+  const r = rig({ kept, settings, refuse: (p) => (p.id === ASIO ? refused() : null) });
+  r.choice.start();
+  await r.choice.settled();
+  assert.deepEqual(r.selects, [
+    { id: ASIO, inputId: ASIO, bufferFrames: 64 },
+    { id: ASIO, inputId: ASIO },
+    { id: ASIO, bufferFrames: 64 },
+    { id: SPEAKERS, bufferFrames: 480 },
+  ]);
+  assert.deepEqual(r.settingsSaved, []);
+  assert.deepEqual(r.notices.map((n) => [n.reason, n.role, n.used]), [['refused', 'output', 'Speakers (Realtek)']]);
+});
+
+test('a media code or the engine going away drops nothing', async () => {
+  for (const code of ['media_missing', 'disconnected']) {
+    const r = rig({ devices: ONLY_FAKE, status: statusOf('fake', null), kept: { output: 'fake', input: 'fake' }, settings: { fake: { bufferFrames: 128 } }, refuse: () => refused(code) });
+    r.choice.start();
+    await r.choice.settled();
+    assert.deepEqual(r.selects[0], { id: 'fake', inputId: 'fake', bufferFrames: 128 }, code);
+    assert.ok(!r.selects.slice(1).some((p) => p.bufferFrames === undefined && p.inputId === 'fake'), `${code}: no retry without the values`);
+    assert.deepEqual(r.settingsSaved, [], code);
+  }
+});
+
+test('an open at another value than asked drops that value, so a reconnect sends nothing', async () => {
+  const r = rig({ devices: ONLY_FAKE, status: statusOf('fake', 'fake'), kept: { output: 'fake', input: 'fake' }, settings: { fake: { sampleRate: 44100, bufferFrames: 100 } }, rounds: () => 128 });
+  r.choice.start();
+  await r.choice.settled();
+  assert.deepEqual(r.selects, [{ id: 'fake', inputId: 'fake', sampleRate: 44100, bufferFrames: 100 }]);
+  assert.deepEqual(r.settingsSaved, [['fake', { sampleRate: 44100 }]]);
+  r.set({ connections: 2 });
+  await r.choice.settled();
+  assert.equal(r.selects.length, 1);
+});
+
+test('the first start\'s selection carries the default device\'s remembered values and writes nothing', async () => {
+  const r = rig({ settings: { [SPEAKERS]: { bufferFrames: 480 } }, rounds: () => 512 });
+  r.choice.start();
+  await r.choice.settled();
+  assert.deepEqual(r.selects, [{ id: SPEAKERS, inputId: MIC, bufferFrames: 480 }]);
+  assert.deepEqual([r.saved, r.settingsSaved], [[], []]);
+  // A kept output that is missing: the fallback carries its values too, and writes nothing.
+  const missing = rig({ kept: { output: 'ASIO/Gone', input: null }, settings: { [SPEAKERS]: { bufferFrames: 480 } }, refuse: (p) => (p.bufferFrames ? refused() : null) });
+  missing.choice.start();
+  await missing.choice.settled();
+  assert.deepEqual(missing.selects[0], { id: SPEAKERS, inputId: MIC, bufferFrames: 480 });
+  assert.deepEqual(missing.settingsSaved, []);
+});
+
+test('nothing is sent while recording, remembered values or not', async () => {
+  const r = rig({ devices: ONLY_FAKE, status: statusOf('fake', 'fake', { recording: true }), kept: { output: 'fake', input: 'fake' }, settings: { fake: { bufferFrames: 128 } } });
+  r.choice.start();
+  await r.choice.settled();
+  assert.deepEqual(r.selects, []);
+});
+
+test('keepSettings writes through the store and is what the next selection carries', async () => {
+  const r = rig({ devices: ONLY_FAKE, status: statusOf('fake', 'fake'), kept: { output: 'fake', input: 'fake' } });
+  r.choice.start();
+  await r.choice.settled();
+  r.choice.keepSettings('fake', { bufferFrames: 512 });
+  assert.deepEqual(r.settingsSaved, [['fake', { bufferFrames: 512 }]]);
+  assert.deepEqual(r.choice.settingsOf('fake'), { bufferFrames: 512 });
+  r.choice.keepSettings('fake', null);
+  assert.deepEqual(r.choice.settingsOf('fake'), {});
 });

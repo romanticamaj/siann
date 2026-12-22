@@ -8,14 +8,31 @@
 // made after it. Setting `lost` makes engine.status say device_lost, as a
 // device unplugged while it ran (m5c-ui-status-first-run); clearing it brings
 // the device back.
+//
+// m5c-ui-setup-complete: the running entry carries its kind's details
+// (sampleRates, bufferSizes, hasControlPanel: test/unit/support/devices.ts
+// DETAILS), a selection's sampleRate and bufferFrames are what engine.status
+// then reports (a rate Windows audio sets itself is not asked, as item 44
+// says), engine.open_control_panel is answered and counted, and
+// engine.capabilities lists it with features.deviceConfig and
+// features.deviceControlPanel, as a desktop build on Windows does.
 
 import { expect, type Page } from '@playwright/test';
 
-import { statusOf, WINDOWS, type DeviceRow } from '../../unit/support/devices';
+import { DETAILS, statusOf, WINDOWS, type DeviceRow } from '../../unit/support/devices';
+
+interface Selection {
+  id: string;
+  inputId?: string;
+  sampleRate?: number;
+  bufferFrames?: number;
+}
 
 export interface DeviceRoute {
   // The engine.select_device requests, in order.
-  readonly selects: Array<{ id: string; inputId?: string }>;
+  readonly selects: Selection[];
+  // The engine.open_control_panel requests.
+  panels: number;
   // Ids whose open is refused with device_open_failed.
   readonly refused: Set<string>;
   // Holds the next selection until the returned function is called.
@@ -25,12 +42,21 @@ export interface DeviceRoute {
 }
 
 export async function routeDevices(page: Page, running: { id: string; inputId: string | null }, list: readonly DeviceRow[] = WINDOWS.devices): Promise<DeviceRoute> {
-  let current: { id: string; inputId: string | null } | null = running;
+  let current: { id: string; inputId: string | null; sampleRate?: number; bufferFrames?: number } | null = running;
+  const typeOf = (id: string) => list.find((d) => d.id === id)?.type ?? '';
+  // What engine.status says of the device that runs: the values it was opened with, else 48 kHz and its kind's first size.
+  const statusNow = () => {
+    if (!current) return null;
+    const sizes = DETAILS[typeOf(current.id)]?.bufferSizes ?? null;
+    const bufferFrames = current.bufferFrames ?? (sizes && sizes.length === 1 ? sizes[0]! : 256);
+    return statusOf(current.id, current.inputId, {}, { sampleRate: current.sampleRate ?? 48000, bufferFrames }).device;
+  };
   let gate: Promise<void> | null = null;
   const selects: DeviceRoute['selects'] = [];
   const refused = new Set<string>();
   const route: DeviceRoute = {
     selects,
+    panels: 0,
     refused,
     lost: false,
     hold() {
@@ -45,11 +71,16 @@ export async function routeDevices(page: Page, running: { id: string; inputId: s
   await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:\d+\/$/, (ws) => {
     const server = ws.connectToServer();
     const statuses = new Set<string>();
+    const capabilities = new Set<string>();
     ws.onMessage(async (frame) => {
-      const message = JSON.parse(String(frame)) as { requestId?: string; method?: string; params?: { id: string; inputId?: string } };
+      const message = JSON.parse(String(frame)) as { requestId?: string; method?: string; params?: Selection };
       const answer = (body: Record<string, unknown>) => ws.send(JSON.stringify({ requestId: message.requestId, ...body }));
       if (message.method === 'engine.devices') {
-        answer({ ok: true, result: { devices: list.map((d) => ({ ...d, current: d.id === current?.id })) } });
+        const runs = current && !route.lost ? current.id : null;
+        answer({ ok: true, result: { devices: list.map((d) => ({ ...d, current: d.id === current?.id, ...(d.id === runs ? DETAILS[d.type] : {}) })) } });
+      } else if (message.method === 'engine.open_control_panel') {
+        route.panels += 1;
+        answer({ ok: true, result: { opened: true } });
       } else if (message.method === 'engine.select_device') {
         const params = message.params!;
         selects.push({ ...params });
@@ -59,18 +90,26 @@ export async function routeDevices(page: Page, running: { id: string; inputId: s
           answer({ ok: false, error: { code: 'device_open_failed', message: 'the driver reported that the device is in use' } });
           return;
         }
-        current = { id: params.id, inputId: params.inputId ?? null };
+        // Windows audio converts rates itself: a sampleRate is not asked of it.
+        const rate = typeOf(params.id) === 'Windows Audio' ? undefined : params.sampleRate;
+        current = { id: params.id, inputId: params.inputId ?? null, ...(rate !== undefined ? { sampleRate: rate } : {}), ...(params.bufferFrames !== undefined ? { bufferFrames: params.bufferFrames } : {}) };
         route.lost = false;
-        answer({ ok: true, result: statusOf(current.id, current.inputId).device });
+        answer({ ok: true, result: statusNow() });
       } else {
         if (message.method === 'engine.status' && message.requestId) statuses.add(message.requestId);
+        if (message.method === 'engine.capabilities' && message.requestId) capabilities.add(message.requestId);
         server.send(frame);
       }
     });
     server.onMessage((frame) => {
       const message = JSON.parse(String(frame)) as { requestId?: string; result?: Record<string, unknown> };
+      if (message.requestId && capabilities.delete(message.requestId) && message.result) {
+        const result = message.result as { methods?: string[]; features?: Record<string, unknown> };
+        const methods = [...new Set([...(result.methods ?? []), 'engine.open_control_panel'])];
+        return ws.send(JSON.stringify({ ...message, result: { ...result, methods, features: { ...result.features, deviceConfig: true, deviceControlPanel: true } } }));
+      }
       if (!message.requestId || !statuses.delete(message.requestId) || !message.result) return ws.send(frame);
-      const device = current && !route.lost ? statusOf(current.id, current.inputId).device : null;
+      const device = current && !route.lost ? statusNow() : null;
       const deviceError = device ? null : route.lost ? { code: 'device_lost', message: 'the device was disconnected' } : { code: 'device_open_failed', message: 'held' };
       ws.send(JSON.stringify({ ...message, result: { ...message.result, device, deviceError } }));
     });

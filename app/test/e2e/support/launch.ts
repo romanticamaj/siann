@@ -38,6 +38,8 @@ import * as path from 'node:path';
 export interface AudioChoice {
   readonly output: string;
   readonly input: string | null;
+  // The remembered rate and buffer size per device (m5c-ui-setup-complete).
+  readonly settings?: Readonly<Record<string, { readonly sampleRate?: number; readonly bufferFrames?: number }>>;
 }
 
 // The fake device with its input (a loopback of its outputs).

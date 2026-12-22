@@ -20,6 +20,7 @@ import * as path from 'node:path';
 import { en } from '../../src/renderer/i18n/en';
 import { contrastOf } from './support/contrast';
 import { routeDevices } from './support/device-route';
+import { engineClient } from './support/engine-client';
 import { audioChoicePath, type AudioChoice } from './support/launch';
 import { launchApp, seedBundle } from './support/seed';
 
@@ -383,4 +384,139 @@ test('the start view\'s Use it opens Studio Setup, where the ASIO driver opening
   await phase('running');
   await expect(page.getByTestId('setup-kind-asio')).toHaveAttribute('aria-checked', 'true');
   expect(route.selects.at(-1)).toEqual({ id: asio, inputId: asio });
+});
+
+// ---- m5c-ui-setup-complete: the rate and the buffer size, remembered per
+// device and applied at the next start (a restart with the same user data), a
+// remembered value the device no longer offers dropped with the device open,
+// and the control panel. On the real engine's fake device (rates 44.1, 48 and
+// 96 kHz, sizes 64 to 1024, one buffer of latency each way, no control panel);
+// a Windows computer's kinds through support/device-route.ts, since the fake
+// device has no control panel and never a fixed value.
+
+const deviceNow = async () => {
+  const engine = await engineClient(page);
+  try {
+    return (await engine.call('engine.status', {})).device as { sampleRate: number; bufferFrames: number };
+  } finally {
+    engine.close();
+  }
+};
+
+test('rate and buffer are chosen from the device\'s own values, follow engine.status, and are applied again at the next start', async () => {
+  await launch({ audio: { output: 'fake', input: 'fake' } });
+  await expect.poll(selects).toEqual([{ id: 'fake', inputId: 'fake' }]);
+  await openFromMenu();
+  await phase('running');
+  const buffer = page.getByTestId('setup-buffer');
+  const radios = buffer.getByRole('radio');
+  await expect(radios).toHaveText(['64', '128', '256', '512', '1024']);
+  await expect(radios.nth(2)).toHaveAttribute('aria-checked', 'true');
+  await expect(buffer.locator('.scale')).toHaveText(en['setup.scale.low'] + en['setup.scale.stable']);
+  // Each size says its round trip: the open one measured, the others estimated.
+  await expect(radios.nth(2)).toHaveAttribute('title', en['setup.bufferRadio'].replace('{size}', '256').replace('{ms}', '10.7 ms'));
+  await expect(radios.nth(1)).toHaveAttribute('title', en['setup.bufferRadio'].replace('{size}', '128').replace('{ms}', en['setup.estimate'].replace('{ms}', '5.3')));
+  await expect(page.getByTestId('setup-panel')).toHaveCount(0);
+
+  await radios.nth(1).click();
+  await expect.poll(async () => (await selects()).at(-1)).toEqual({ id: 'fake', inputId: 'fake', sampleRate: 48000, bufferFrames: 128 });
+  await phase('running');
+  await expect.poll(deviceNow).toMatchObject({ sampleRate: 48000, bufferFrames: 128 });
+  await expect(page.getByTestId('setup-roundtrip').locator('.big')).toHaveText('5.3 ms');
+  await expect(radios.nth(1)).toBeFocused();
+  // The arrow keys move the choice, as a radio group does.
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(async () => (await selects()).at(-1)).toEqual({ id: 'fake', inputId: 'fake', sampleRate: 48000, bufferFrames: 64 });
+  await phase('running');
+  await expect(radios.nth(0)).toHaveAttribute('aria-checked', 'true');
+  await expect(radios.nth(0)).toBeFocused();
+  await radios.nth(1).click();
+  await phase('running');
+
+  const rate = page.getByTestId('setup-rate').locator('select');
+  await expect(rate.locator('option')).toHaveText(['44.1 kHz', en['setup.projectRate'].replace('{khz}', '48'), '96 kHz']);
+  await rate.selectOption('44100');
+  await expect.poll(async () => (await selects()).at(-1)).toEqual({ id: 'fake', inputId: 'fake', sampleRate: 44100, bufferFrames: 128 });
+  await phase('running');
+  await expect.poll(deviceNow).toMatchObject({ sampleRate: 44100, bufferFrames: 128 });
+  await expect(page.getByTestId('setup-rate')).toContainText(en['setup.rateDiffers'].replace('{khz}', '48'));
+  await expect(page.getByTestId('setup-roundtrip').locator('.big')).toHaveText('5.8 ms');
+  await expect(page.getByTestId('setup-roundtrip').locator('.big')).not.toHaveClass(/\bwarn\b/);
+  // 1024 samples at 44.1 kHz: 46.4 ms, in the warning colour.
+  await radios.nth(4).click();
+  await phase('running');
+  const big = page.getByTestId('setup-roundtrip').locator('.big');
+  await expect(big).toHaveText('46.4 ms');
+  await expect(big).toHaveClass(/\bwarn\b/);
+  const colours = await big.evaluate((el) => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--warn-2)';
+    el.parentElement!.appendChild(probe);
+    const want = getComputedStyle(probe).color;
+    probe.remove();
+    return [getComputedStyle(el).color, want];
+  });
+  expect(colours[0]).toBe(colours[1]);
+  await expect.poll(() => kept()).toEqual({ schema: 'siann.audio-device.v1', output: 'fake', input: 'fake', settings: { fake: { sampleRate: 44100, bufferFrames: 1024 } } });
+
+  // The next start opens the device at the remembered values.
+  await app!.close();
+  await launch();
+  await expect.poll(selects).toEqual([{ id: 'fake', inputId: 'fake', sampleRate: 44100, bufferFrames: 1024 }]);
+  await expect.poll(deviceNow).toMatchObject({ sampleRate: 44100, bufferFrames: 1024 });
+  await openFromMenu();
+  await phase('running');
+  await expect(page.getByTestId('setup-buffer').getByRole('radio').nth(4)).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('setup-rate').locator('select')).toHaveValue('44100');
+});
+
+test('a remembered size the device does not offer is dropped, with the device opened all the same', async () => {
+  await launch({ audio: { output: 'fake', input: 'fake', settings: { fake: { bufferFrames: 2048 } } } });
+  await expect.poll(selects).toEqual([{ id: 'fake', inputId: 'fake', bufferFrames: 2048 }, { id: 'fake', inputId: 'fake' }]);
+  await expect.poll(deviceNow).toMatchObject({ bufferFrames: 256 });
+  await expect.poll(() => kept()).toEqual({ schema: 'siann.audio-device.v1', output: 'fake', input: 'fake' });
+  await openFromMenu();
+  await phase('running');
+  await expect(page.getByTestId('setup-banner')).toHaveCount(0);
+});
+
+test('a Windows computer: Windows audio\'s rate and size are read-only and say so, ASIO has its Control Panel, exclusive mode lists its many sizes', async () => {
+  const asio = 'ASIO/Focusrite USB ASIO';
+  await launch({ audio: { output: asio, input: asio } });
+  const route = await routeDevices(page, { id: asio, inputId: asio });
+  await openFromMenu();
+  await phase('running');
+  // ASIO: the driver's own panel, one request per click; its six sizes a row.
+  const panel = page.getByTestId('setup-panel');
+  await expect(panel).toHaveText(en['setup.controlPanel']);
+  await panel.click();
+  await expect.poll(() => route.panels).toBe(1);
+  await panel.click();
+  await expect.poll(() => route.panels).toBe(2);
+  await expect(page.getByTestId('setup-buffer').getByRole('radio')).toHaveCount(6);
+  await expect(page.getByTestId('setup-rate').locator('select')).toBeEnabled();
+
+  // Windows audio: Windows sets the rate and the one size.
+  await page.getByTestId('setup-kind-shared').click();
+  await phase('running');
+  await expect(panel).toHaveCount(0);
+  const fixed = (value: string) => en['setup.fixed'].replace('{value}', value).replace('{by}', en['setup.fixedBy.windows']);
+  const rate = page.getByTestId('setup-rate').locator('select');
+  const size = page.getByTestId('setup-buffer').locator('select');
+  await expect(rate).toBeDisabled();
+  await expect(rate).toHaveText(fixed('48 kHz'));
+  await expect(size).toBeDisabled();
+  await expect(size).toHaveText(fixed('480'));
+  await expect(page.getByTestId('setup-buffer').getByRole('radio')).toHaveCount(0);
+  expect(route.selects.at(-1)).toEqual({ id: 'Windows Audio/Speakers (Realtek)', inputId: 'Windows Audio/Microphone (Realtek)' });
+
+  // Exclusive mode: nine sizes, a list whose options carry the round trip.
+  await page.getByTestId('setup-kind-exclusive').click();
+  await phase('running');
+  await expect(size).toBeEnabled();
+  await expect(size.locator('option')).toHaveCount(9);
+  await size.selectOption('128');
+  await expect.poll(() => route.selects.at(-1)).toEqual({ id: 'Windows Audio (Exclusive Mode)/Speakers (Realtek)', inputId: 'Windows Audio (Exclusive Mode)/Microphone (Realtek)', sampleRate: 48000, bufferFrames: 128 });
+  await phase('running');
+  await expect(size).toHaveValue('128');
 });

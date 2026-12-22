@@ -34,7 +34,7 @@ import { snappedMoveDelta, snapperFor } from '../../src/renderer/timeline/snap';
 import { engineClient, type EngineClient } from './support/engine-client';
 import { FAKE_INPUT, launchElectron, type AudioChoice } from './support/launch';
 import { routeDevices } from './support/device-route';
-import { WINDOWS } from '../unit/support/devices';
+import { MAC, WINDOWS } from '../unit/support/devices';
 import { launchApp, seedBundle, selectPlan } from './support/seed';
 import { Walkthrough, type Criterion } from './support/walkthrough';
 
@@ -2109,4 +2109,84 @@ test('Transport tour (m5c-ui-transport)', async () => {
   }
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: transport states to ${number - 1} in ${OUT}`);
+});
+
+// Studio Setup's second phase (m5c-ui-setup-complete; UI redesign 11.1, the
+// second phase's list; the accepted mockup's audio-setup-a footer and
+// setup-options), appended after the transport's: the rate and the buffer
+// choosers on the fake device, a converted rate with the round trip in the
+// warning colour, Windows audio read-only, ASIO with its Control Panel and
+// exclusive mode's list of sizes (support/device-route.ts), and macOS with
+// Audio MIDI Setup (the window told it runs on a Mac, as the setup-mac state
+// is raised on any computer).
+const SETUP_FEATURE = 'm5c-ui-setup-complete';
+
+test('Studio Setup second phase tour (m5c-ui-setup-complete)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== SETUP_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(57, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: SETUP_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-setup-complete-'));
+  const setup = async () => {
+    await expect.poll(() => app!.evaluate(({ Menu }) => Boolean(Menu.getApplicationMenu()?.getMenuItemById('studio.setup')))).toBe(true);
+    await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
+    await expect(page.getByTestId('studio-setup')).toBeVisible();
+  };
+  const phase = (value: string) => expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', value);
+  try {
+    const sessionDir = seedBundle(scratch, [{ id: 'trk_vox', name: 'Vox Lead', input: { port: 0, channels: 1 } }]);
+    app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: LANGUAGES, audio: FAKE_INPUT });
+    page = await app.firstWindow();
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await setup();
+    await phase('running');
+    await expect(page.getByTestId('setup-buffer').getByRole('radio')).toHaveCount(5);
+    await shoot(page, 'Studio Setup: the rate and the buffer size', 'The footer of audio-setup-a: the device\'s own rates in a list with the project\'s marked, its five buffer sizes as a row of radios (each with its round trip in the tooltip, the open one measured, the others estimated with ≈) above "Lower latency (recording)" and "More stable (mixing)", and the round trip. A choice takes effect at once. Reference: 2026-12-20-siann-ux-review/audio-setup/shots/audio-setup-a.png.', { number: next(), ...feature });
+    await page.getByTestId('setup-rate').locator('select').selectOption('44100');
+    await phase('running');
+    await page.getByTestId('setup-buffer').getByRole('radio').last().click();
+    await phase('running');
+    await expect(page.getByTestId('setup-roundtrip').locator('.big')).toHaveClass(/\bwarn\b/);
+    await shoot(page, 'Studio Setup: a converted rate and a slow round trip', 'The device at 44.1 kHz under a 48 kHz project: the note says SIANN converts. 1024 samples: 46.4 ms, above 15 ms, in the warning colour (the big figure only). Both are remembered for the device and opened again at the next start.', { number: next(), ...feature });
+    await page.getByTestId('setup-close').click();
+
+    const asio = 'ASIO/Focusrite USB ASIO';
+    await routeDevices(page, { id: asio, inputId: asio });
+    await setup();
+    await phase('running');
+    await expect(page.getByTestId('setup-panel')).toBeVisible();
+    await shoot(page, 'Studio Setup: ASIO with its Control Panel', 'The ASIO driver runs: Control Panel… on the device line (the driver has one and the engine can show it), the driver\'s four rates, its six sizes a row. A size changed in the panel becomes the remembered one.', { number: next(), ...feature });
+    await page.getByTestId('setup-kind-shared').click();
+    await phase('running');
+    await expect(page.getByTestId('setup-rate').locator('select')).toBeDisabled();
+    await shoot(page, 'Studio Setup: Windows audio, read-only', 'Windows audio sets its own rate and JUCE reports one size for it: both read-only, "(Set by Windows)", never sent nor remembered. No Control Panel. Reference: setup-options, the foot of the buffer list.', { number: next(), ...feature });
+    await page.getByTestId('setup-kind-exclusive').click();
+    await phase('running');
+    await page.getByTestId('setup-buffer').locator('select').focus();
+    await shoot(page, 'Studio Setup: exclusive mode, many sizes', 'Nine sizes are more than a row holds (six): a list whose options read "<size> · <round trip>" (setup-options draws it so), above the same scale.', { number: next(), ...feature });
+    await page.getByTestId('setup-close').click();
+
+    // macOS: the window told it runs on a Mac.
+    await page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'MacIntel' }));
+    await routeDevices(page, { id: 'CoreAudio/MacBook Pro Speakers', inputId: null }, MAC.devices);
+    await setup();
+    await phase('running');
+    await expect(page.getByTestId('setup-panel')).toHaveText(translator(LOCALE as Locale)('setup.audioMidiSetup'));
+    await shoot(page, 'Studio Setup on macOS: Audio MIDI Setup', 'CoreAudio has no engine panel: the button reads Audio MIDI Setup… and the shell opens that application (setup-mac draws it). Raised here by telling the window it runs on a Mac.', { number: next(), ...feature });
+  } finally {
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: Studio Setup second phase states to ${number - 1} in ${OUT}`);
 });
