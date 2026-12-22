@@ -89,9 +89,9 @@ async function sent(): Promise<Request[]> {
   });
 }
 
-// The requests a gesture caused: polls and reads are not gestures.
-const READS = new Set(['engine.status', 'engine.devices', 'session.sync', 'engine.capabilities', 'meter.subscribe', 'session.describe']);
-const gestures = (requests: readonly Request[]) => requests.filter((r) => !READS.has(r.method) && !r.method.endsWith('.subscribe') && !r.method.endsWith('.get'));
+// The requests a gesture caused: polls and reads (a sync after a commit, the plan list) are not gestures.
+const READ = /\.(status|devices|sync|fetch|list|capabilities|describe|get|subscribe|unsubscribe)$/;
+const gestures = (requests: readonly Request[]) => requests.filter((r) => !READ.test(r.method));
 
 async function armed(): Promise<string[]> {
   return (await engine!.call('engine.status')).armed as string[];
@@ -124,7 +124,8 @@ async function threeActions(): Promise<string> {
   const count = ((await engine!.call('session.sync')).chunk as { root: { trackOrder: string[] } }).root.trackOrder.length;
   await focusProject();
   await page.keyboard.press('KeyT');
-  await expect(page.getByTestId('add-track-input')).toHaveValue('m0', { timeout: 15_000 });
+  // The panel proposes the first input no track uses (m0, then m1 after a restart that kept the first track).
+  await expect(page.getByTestId('add-track-input')).toHaveValue(/^m\d$/, { timeout: 15_000 });
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('add-track-panel')).toBeHidden();
   const order = async () => ((await engine!.call('session.sync')).chunk as { root: { trackOrder: string[] } }).root.trackOrder;
@@ -158,8 +159,9 @@ test('a: from a first start with an interface, T, Enter, R and Record record; af
   await page.keyboard.press(`${MOD}+KeyS`);
   await quit();
 
-  // The same user data: the device and its input are kept.
-  await launch();
+  // The same user data: SIANN's own choice was not kept (only the user's is),
+  // so the restart opens the device with its input again, by itself.
+  await launch({ audio: null });
   await inputOpen();
   await threeActions();
   expect((await sent()).filter((r) => r.method === 'engine.select_device' && r.params.inputId !== 'fake')).toEqual([]);
@@ -333,7 +335,7 @@ test('f: the monitor menu, the notice once per run and never after Don\'t remind
   await expect(menu.getByRole('menuitemradio', { checked: true })).toBeFocused();
   await menu.getByRole('menuitemradio', { name: new RegExp(t('monitor.menu.auto')) }).click();
   await expect(menu).toBeHidden();
-  await expect(monitor).toHaveAttribute('title', new RegExp(t('monitor.mode.auto')));
+  await expect(monitor).toHaveAttribute('title', t('monitor.tooltip', { mode: t('monitor.mode.auto') }));
   // The link opens Studio Setup (auto while not armed: no latency; back to always).
   await monitor.click({ button: 'right' });
   await menu.getByRole('menuitemradio', { name: new RegExp(t('monitor.menu.always')) }).click();

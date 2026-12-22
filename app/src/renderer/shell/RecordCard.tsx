@@ -246,9 +246,12 @@ export function usePopupAt(anchor: HTMLElement | null, onClose: () => void, focu
     const own = el.getBoundingClientRect();
     setPlace(cardPlace({ left: box.left, top: box.top, bottom: box.bottom }, { width: own.width, height: own.height }, { width: window.innerWidth, height: window.innerHeight }, gapOf(el)));
   }, [anchor]);
+  // Focused once placed: a control under visibility: hidden takes no focus.
+  const ready = place !== null || !anchor;
   useEffect(() => {
+    if (!ready) return;
     (ref.current?.querySelector<HTMLElement>(focus) ?? ref.current?.querySelector<HTMLElement>('button, [tabindex="0"]'))?.focus();
-  }, [focus]);
+  }, [ready, focus]);
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return;
