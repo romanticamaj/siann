@@ -19,7 +19,8 @@ import { capabilitySelector, type Capabilities } from '../../src/renderer/model/
 import type { DeviceSelection } from '../../src/renderer/model/device-groups';
 import { parseEngineStatus } from '../../src/renderer/model/engine-status';
 import { ProtocolError } from '../../src/renderer/model/session-client';
-import { StudioSetupController, noticeLine, setupFields, setupPhase, studioSetupAvailable } from '../../src/renderer/model/studio-setup';
+import { StudioSetupController, chooseInSetup, noticeLine, setupBanner, setupFields, setupPhase, studioSetupAvailable } from '../../src/renderer/model/studio-setup';
+import { DeviceListStore } from '../../src/renderer/model/device-list';
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
 import { StudioSetup } from '../../src/renderer/shell/StudioSetup';
 import { EXCLUSIVE, MAC, NO_DEVICE, ONLY_FAKE, SHARED, statusOf, WINDOWS, type DeviceRow } from './support/devices';
@@ -37,6 +38,8 @@ interface Options {
   refuse?: (params: { id: string; inputId?: string }, call: number) => ProtocolError | null;
   recording?: boolean;
   silent?: boolean;
+  // macOS: the input asks for the microphone first.
+  mac?: boolean;
 }
 
 // A fake engine: a selection moves `current` and engine.status, as the host does.
@@ -47,12 +50,21 @@ function rig(options: Options = {}) {
   const selects: Array<Record<string, unknown>> = [];
   const methods: string[] = [];
   const kept: DeviceSelection[] = [];
-  const source = { getSnapshot: () => snapshot, subscribe: () => () => undefined };
+  const listeners = new Set<() => void>();
+  const source = {
+    getSnapshot: () => snapshot,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  const microphone = { asked: 0, answer: true };
   let gate: Promise<void> | null = null;
   const client = {
     request: async (method: string, params: Record<string, unknown>): Promise<unknown> => {
       methods.push(method);
       if (method === 'engine.devices') return devices;
+      if (method === 'engine.status') return status;
       assert.equal(method, 'engine.select_device');
       selects.push(params);
       if (gate) await gate;
@@ -72,6 +84,14 @@ function rig(options: Options = {}) {
     status: { ...source, refresh: async () => void (snapshot = parseEngineStatus(status)) },
     recording: () => options.recording === true,
     keep: (choice) => kept.push(choice),
+    ...(options.mac
+      ? {
+          microphone: async () => {
+            microphone.asked += 1;
+            return microphone.answer;
+          },
+        }
+      : {}),
   });
   return {
     controller,
@@ -79,6 +99,16 @@ function rig(options: Options = {}) {
     methods,
     kept,
     source,
+    microphone,
+    // engine.status changes by itself (a device lost, the engine's own retry).
+    setStatus(next: unknown) {
+      status = next;
+      snapshot = parseEngineStatus(next);
+      for (const listener of [...listeners]) listener();
+    },
+    setDevices(next: { devices: DeviceRow[] }) {
+      devices = next;
+    },
     phase: () => setupPhase(controller.getSnapshot(), snapshot),
     // Holds the next selection until the returned function is called.
     hold() {
@@ -163,6 +193,7 @@ test('a refusal goes back to the device that ran, names both, keeps nothing, and
     code: 'device_open_failed',
     message: 'ASIO driver could not be started',
     retry: { output: ASIO, input: ASIO },
+    statusKey: `${SPEAKERS}|`,
   });
   assert.equal(r.phase(), 'running');
   assert.deepEqual(r.kept, []);
@@ -178,6 +209,25 @@ test('a refusal goes back to the device that ran, names both, keeps nothing, and
   assert.equal(await r.controller.retry(), true);
   assert.deepEqual(r.selects.at(-1), { id: ASIO, inputId: ASIO });
   assert.equal(r.controller.getSnapshot().banner, null, 'a success clears the banner');
+});
+
+test('the start view\'s Use it opens Studio Setup before it chooses, so the opening, a refusal and the return are seen there', async () => {
+  const r = rig({ refuse: (p) => (p.id === ASIO ? refused() : null) });
+  await r.controller.load();
+  let open = false;
+  const seen: boolean[] = [];
+  r.controller.subscribe(() => {
+    if (r.controller.getSnapshot().opening) seen.push(open);
+  });
+  const use = chooseInSetup(() => (open = true), r.controller);
+  assert.equal(await use({ output: ASIO, input: ASIO }), false);
+  assert.equal(open, true, 'Studio Setup is open');
+  assert.ok(seen.length > 0 && seen.every(Boolean), 'the window was open while the device opened');
+  // The refusal and the device it returned to are in the open window.
+  const banner = r.controller.getSnapshot().banner;
+  assert.equal(banner?.kind === 'refused' && banner.device, 'Focusrite USB ASIO');
+  assert.equal(banner?.kind === 'refused' && banner.returned, 'Speakers (Realtek)');
+  assert.deepEqual(r.selects, [{ id: ASIO, inputId: ASIO }, { id: SPEAKERS, inputId: MIC }]);
 });
 
 test('a refused input is named, and another code has its catalog text', async () => {
@@ -403,4 +453,131 @@ test('a choice sends device methods only: no id reaches a command or the session
   await r.controller.load();
   await r.controller.choose({ output: ASIO, input: ASIO });
   assert.deepEqual([...new Set(r.methods)].sort(), ['engine.devices', 'engine.select_device']);
+});
+
+// ---- m5c-ui-status-first-run: lost, cannot open, none, a media code and the
+// microphone (UI redesign 11.1; audio-setup mockup `setup-lost`, `setup-busy`,
+// `setup-none`, `setup-mac`).
+
+const LOST = { device: null, deviceError: { code: 'device_lost', message: 'the device was unplugged' }, xruns: '0', recording: false, armed: [] };
+
+test('lost: a warning banner with Retry now and Use <default output>; the device coming back removes it', async () => {
+  const r = rig({ devices: { devices: WINDOWS.devices.map((d) => ({ ...d, current: d.id === ASIO })) }, status: statusOf(ASIO, ASIO) });
+  await r.controller.load();
+  r.setStatus(LOST);
+  assert.equal(r.phase(), 'lost');
+  const banner = setupBanner(r.controller.getSnapshot(), r.source.getSnapshot());
+  assert.deepEqual(banner, { kind: 'lost', device: 'Focusrite USB ASIO', retry: { output: ASIO, input: ASIO }, fallback: { device: 'Speakers (Realtek)', choice: { output: SPEAKERS, input: MIC } } });
+  const html = r.html();
+  const shown = html.slice(html.indexOf('class="banner warn"'), html.indexOf('class="setup-f"'));
+  assert.match(shown, /^class="banner warn" role="alert"/);
+  assert.ok(shown.includes(t('setup.lost.title', { device: 'Focusrite USB ASIO' })), shown);
+  assert.ok(shown.includes(t('setup.lost.text')), shown);
+  assert.ok(shown.includes(`>${t('setup.retryNow')}</button>`), shown);
+  assert.ok(shown.includes(`>${t('setup.useDevice', { device: 'Speakers (Realtek)' })}</button>`), shown);
+  assert.ok(!html.includes('device_lost'), 'no code outside Details, and a loss has no Details');
+  assert.ok(html.includes(t('setup.state.lost')));
+  // Retry now is a choice of the user: through choose, kept on success.
+  assert.equal(await r.controller.retry(), true);
+  assert.deepEqual(r.selects.at(-1), { id: ASIO, inputId: ASIO });
+  assert.deepEqual(r.kept.at(-1), { output: ASIO, input: ASIO });
+  r.setStatus(LOST);
+  assert.equal(await r.controller.useFallback(), true);
+  assert.deepEqual(r.selects.at(-1), { id: SPEAKERS, inputId: MIC });
+  assert.deepEqual(r.kept.at(-1), { output: SPEAKERS, input: MIC });
+  // The engine reopens the device by itself: no banner.
+  r.setStatus(LOST);
+  r.setStatus(statusOf(ASIO, ASIO));
+  assert.equal(setupBanner(r.controller.getSnapshot(), r.source.getSnapshot()), null);
+  assert.ok(!r.html().includes('class="banner'));
+});
+
+test('cannot open: an error banner with Retry and Use another, the engine\'s code and message only behind Details', async () => {
+  const r = rig({ devices: { devices: WINDOWS.devices.map((d) => ({ ...d, current: d.id === ASIO })) }, status: statusOf(ASIO, ASIO) });
+  await r.controller.load();
+  r.setStatus({ ...NO_DEVICE, deviceError: { code: 'device_open_failed', message: 'in use by another application' } });
+  assert.equal(r.phase(), 'failed');
+  const html = r.html();
+  const shown = html.slice(html.indexOf('class="banner err"'), html.indexOf('class="setup-f"'));
+  assert.ok(shown.includes(t('setup.refused.title', { device: 'Focusrite USB ASIO' })), shown);
+  assert.ok(shown.includes(t('setup.reason.inUse')), shown);
+  assert.match(shown, /<details><summary>[^<]+<\/summary><code>device_open_failed: in use by another application<\/code><\/details>/);
+  assert.equal(html.split('device_open_failed').length, 2, 'the code is in Details only');
+  assert.ok(shown.includes(`>${t('setup.retry')}</button>`), shown);
+  assert.ok(shown.includes(`>${t('setup.useDevice', { device: 'Speakers (Realtek)' })}</button>`), shown);
+  // A refused banner of a Retry outranks the status's until the next status change.
+  const held = rig({ devices: { devices: WINDOWS.devices.map((d) => ({ ...d, current: d.id === ASIO })) }, status: statusOf(ASIO, ASIO), refuse: (p) => (p.id === ASIO ? refused('device_open_failed', 'still held') : null) });
+  await held.controller.load();
+  held.setStatus(NO_DEVICE);
+  assert.equal(await held.controller.retry(), false);
+  assert.equal(setupBanner(held.controller.getSnapshot(), held.source.getSnapshot())?.kind, 'refused');
+  held.setStatus(statusOf(ASIO, ASIO));
+  assert.equal(setupBanner(held.controller.getSnapshot(), held.source.getSnapshot()), null, 'the device came back');
+});
+
+test('none: the empty state with the two checks and Rescan, which reads the list again', async () => {
+  const r = rig({ devices: { devices: [] }, status: { ...NO_DEVICE, deviceError: { code: 'no_device', message: 'none' } } });
+  await r.controller.load();
+  assert.equal(r.phase(), 'none');
+  const html = r.html();
+  assert.match(html, new RegExp(`<div class="ports"><div class="empty" data-testid="setup-empty"><b>${t('setup.noneFound')}</b><ul><li>${t('setup.none.check1')}</li><li>[^<]+</li></ul><button type="button" class="strong" data-testid="setup-rescan">${t('setup.rescan')}</button></div></div>`));
+  assert.ok(!html.includes('no_device'));
+  const before = r.methods.filter((m) => m === 'engine.devices').length;
+  r.setDevices(ONLY_FAKE);
+  await r.controller.rescan();
+  assert.equal(r.methods.filter((m) => m === 'engine.devices').length, before + 1);
+  assert.notEqual(r.phase(), 'none');
+  // The engine runs the fake device but the computer lists nothing: none as well.
+  const empty = rig({ devices: { devices: [] }, status: statusOf('fake', null) });
+  await empty.controller.load();
+  assert.equal(empty.phase(), 'none');
+});
+
+test('a media code: the catalog\'s sentence, the code and message behind Details, and no Retry', async () => {
+  const r = rig({ status: { ...NO_DEVICE, deviceError: { code: 'media_missing', message: 'media/trk_a.wav' } } });
+  await r.controller.load();
+  const html = r.html();
+  const shown = html.slice(html.indexOf('class="banner err"'), html.indexOf('class="setup-f"'));
+  assert.ok(shown.includes(t('status.media.title').replace(/'/g, '&#x27;')), shown);
+  assert.ok(shown.includes(t('setup.media.media_missing')), shown);
+  assert.match(shown, /<code>media_missing: media\/trk_a\.wav<\/code><\/details>/);
+  assert.ok(!shown.includes('<button'), 'no Retry');
+});
+
+test('the lists follow the device list store while the dialog is open', async () => {
+  let rows: DeviceRow[] = ONLY_FAKE.devices;
+  const client = { request: async () => ({ devices: rows }) };
+  const list = new DeviceListStore({ client });
+  const controller = new StudioSetupController({ client, list, status: { getSnapshot: () => parseEngineStatus(statusOf('fake', null)), subscribe: () => () => undefined }, recording: () => false });
+  await controller.load();
+  assert.deepEqual(controller.getSnapshot().devices.map((d) => d.id), ['fake']);
+  rows = [...ONLY_FAKE.devices, { ...ONLY_FAKE.devices[0]!, id: 'fake/USB', name: 'USB', current: false }];
+  await list.refresh();
+  assert.deepEqual(controller.getSnapshot().devices.map((d) => d.id), ['fake', 'fake/USB']);
+});
+
+test('macOS: choosing an input asks for the microphone first; a refusal opens the output alone and raises the microphone banner', async () => {
+  const r = rig({ devices: MAC, status: statusOf('CoreAudio/MacBook Pro Speakers', null), mac: true });
+  await r.controller.load();
+  r.microphone.answer = false;
+  await r.controller.choose({ output: 'CoreAudio/MacBook Pro Speakers', input: 'CoreAudio/MacBook Pro Microphone' });
+  assert.equal(r.microphone.asked, 1);
+  assert.deepEqual(r.selects, [{ id: 'CoreAudio/MacBook Pro Speakers' }]);
+  const banner = r.controller.getSnapshot().banner;
+  assert.equal(banner?.kind === 'notice' && banner.notice.reason, 'microphone');
+  const html = r.html();
+  assert.match(html, /class="banner warn" role="status"/);
+  assert.ok(html.includes(t('setup.mic.title')));
+  assert.ok(html.includes(`data-testid="setup-mic-settings">${t('setup.mic.open')}</button>`));
+  // Granted: the input opens; an output without input asks nothing.
+  r.microphone.answer = true;
+  await r.controller.choose({ output: 'CoreAudio/MacBook Pro Speakers', input: 'CoreAudio/MacBook Pro Microphone' });
+  assert.deepEqual(r.selects.at(-1), { id: 'CoreAudio/MacBook Pro Speakers', inputId: 'CoreAudio/MacBook Pro Microphone' });
+  await r.controller.choose({ output: 'CoreAudio/Scarlett 4i4', input: null });
+  assert.equal(r.microphone.asked, 2);
+  // Windows never asks.
+  const win = rig();
+  await win.controller.load();
+  await win.controller.choose({ output: MONITOR, input: MIC });
+  assert.equal(win.microphone.asked, 0);
 });

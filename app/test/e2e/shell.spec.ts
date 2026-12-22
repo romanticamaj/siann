@@ -125,7 +125,7 @@ test('the renderer connects with the token handshake', async () => {
   expect([...bridge.engine].sort()).toEqual(['current', 'onChange']);
   expect([...bridge.media].sort()).toEqual(['choose', 'pathForFile']);
   expect([...bridge.power]).toEqual(['recording']);
-  expect([...bridge.audio].sort()).toEqual(['choice', 'keep']);
+  expect([...bridge.audio].sort()).toEqual(['askMicrophone', 'choice', 'keep', 'microphone', 'openMicrophoneSettings']);
   expect([...(bridge.current ?? [])].sort()).toEqual(['port', 'token']);
 });
 

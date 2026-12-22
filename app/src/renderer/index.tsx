@@ -79,13 +79,14 @@ import { AutomationController } from './model/automation-control';
 import { RecordController, RecordStore, continuedLine, earlyEndLine } from './model/record';
 import { capabilitySelector, type Capabilities } from './model/capabilities';
 import { ProjectController, SavedMark, type ShellPort, type ShellProjectState } from './model/project';
-import { DeviceChoice } from './model/device-choice';
+import { DeviceChoice, type DeviceNotice } from './model/device-choice';
 import type { DeviceSelection } from './model/device-groups';
 import { StudioSetupController, noticeLine } from './model/studio-setup';
 import { appMenuModel, runMenuCommand, type MenuModel } from './shell/app-menu';
 import { TransportController } from './model/transport';
 import { createLayoutStore } from './shell/layout-store';
-import { announceReconnects, ToastStore } from './shell/toast-store';
+import { announceDeviceChanges, announceReconnects, ToastStore } from './shell/toast-store';
+import { DeviceListStore } from './model/device-list';
 import { setCommitSink } from './shell/Counted';
 import { displayWrites, transportEnabled } from './shell/Transport';
 import type { MeterTestHooks } from './mixer/MixerMeters';
@@ -128,7 +129,14 @@ declare global {
       // The power-save blocker while recording (m5b-ui-recording).
       power?: { recording(on: boolean): void };
       // The kept audio device (m5c-ui-device-choice).
-      audio?: { choice(): Promise<DeviceSelection | null>; keep(choice: DeviceSelection): void };
+      // macOS's microphone permission (m5c-ui-status-first-run): its status, asking once, and System Settings.
+      audio?: {
+        choice(): Promise<DeviceSelection | null>;
+        keep(choice: DeviceSelection): void;
+        microphone?(): Promise<string | null>;
+        askMicrophone?(): Promise<string | null>;
+        openMicrophoneSettings?(): Promise<void>;
+      };
       // The application menu (m5b-ui-project): its model out, its clicks in.
       menu?: {
         set(model: MenuModel): void;
@@ -151,6 +159,8 @@ declare global {
     __siannLocale?: LocaleStore;
     // The toast store, for the fit test to raise a toast per locale.
     __siannToasts?: ToastStore;
+    // Studio Setup's notice (m5c-ui-status-first-run): the tour shows macOS's microphone refusal on any computer.
+    __siannSetup?: { notice(notice: DeviceNotice): void };
     // The position display's write count (m5-ui-transport display-rate e2e)
     // and the newest realtime frame's playhead, unextrapolated (null without one);
     // latch() arms a HeardLatch over the realtime frames (a meter heard while
@@ -313,18 +323,31 @@ const recordStore = new RecordStore(client, {
 // Without the preload bridge nothing is kept and nothing is selected.
 const audioBridge = bridge?.audio;
 const commands = new CommandRegistry();
+// The device list (m5c-ui-status-first-run): read at each connection and at
+// every engine.devices_changed, which reads engine.status again too.
+const deviceList = new DeviceListStore({ client, onChanged: () => void engineStatus.refresh() });
+// macOS asks for the microphone before an input opens; elsewhere nothing asks.
+const onMac = platformOf(navigator.platform) === 'mac';
+const askMicrophone = onMac && audioBridge?.askMicrophone ? async () => (await audioBridge.askMicrophone!()) === 'granted' : undefined;
+const openMicrophoneSettings = audioBridge?.openMicrophoneSettings ? () => void audioBridge.openMicrophoneSettings!() : undefined;
 const studioSetup: StudioSetupController = new StudioSetupController({
   client,
   status: engineStatus,
+  list: deviceList,
   recording: () => recordStore.getSnapshot()?.recording === true,
   keep: (choice) => deviceChoice?.keep(choice),
+  ...(askMicrophone ? { microphone: askMicrophone } : {}),
 });
+// A device lost while it ran, and its return: a toast with Studio Setup.
+announceDeviceChanges(engineStatus, deviceList, toasts, { locale: () => locales.getSnapshot(), openSetup: () => void runMenuCommand(commands, 'studio.setup') });
+if (testHooks) window.__siannSetup = { notice: (notice) => studioSetup.notice(notice) };
 const deviceChoice = audioBridge
   ? new DeviceChoice({
       client,
       store: { load: () => audioBridge.choice(), save: (choice) => audioBridge.keep(choice) },
       platform: platformOf(navigator.platform),
       refresh: () => engineStatus.refresh(),
+      ...(askMicrophone ? { microphone: askMicrophone } : {}),
       onOpening: (opening) => studioSetup.hold(opening),
       onCheck: () => studioSetup.clearNotice(),
       onNotice: (notice) => {
@@ -596,6 +619,9 @@ const app = (
     exporting={exporting}
     renaming={renaming}
     studioSetup={studioSetup}
+    deviceList={deviceList}
+    deviceChoice={deviceChoice}
+    {...(openMicrophoneSettings ? { onMicrophoneSettings: openMicrophoneSettings } : {})}
     inserts={inserts}
     media={media}
     record={record}

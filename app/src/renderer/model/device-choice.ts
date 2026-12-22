@@ -12,6 +12,10 @@
 // - a refused input is dropped with one more selection, so the output runs; a
 //   refused output goes back to the device that ran, with a notice.
 //
+// On macOS the waiting input asks the system for the microphone first
+// (m5c-ui-status-first-run; the shell's audio.askMicrophone): a refusal opens
+// nothing and raises the `microphone` notice; Windows and Linux never ask.
+//
 // Nothing is sent while the engine records. Only keep() writes the record:
 // what this class selects by itself is never kept, so a missing device comes
 // back once it is connected again.
@@ -23,8 +27,9 @@ import type { SessionClient } from './session-client';
 const METHODS = ['engine.devices', 'engine.select_device', 'engine.status'];
 
 export interface DeviceNotice {
-  // Not listed; refused by the engine; opened without a channel (an input).
-  readonly reason: 'missing' | 'refused' | 'silent';
+  // Not listed; refused by the engine; opened without a channel (an input);
+  // macOS refused the microphone (an input).
+  readonly reason: 'missing' | 'refused' | 'silent' | 'microphone';
   readonly role: 'output' | 'input';
   // Names, never ids.
   readonly device: string;
@@ -52,6 +57,8 @@ export interface DeviceChoiceOptions {
   readonly onOpening: (opening: boolean) => void;
   // Reads engine.status again for the window, after a selection.
   readonly refresh: () => Promise<void>;
+  // macOS: asks for the microphone; resolves to whether it is allowed.
+  readonly microphone?: () => Promise<boolean>;
 }
 
 export interface Refusal {
@@ -86,6 +93,8 @@ export class DeviceChoice {
   #work: Promise<void> = Promise.resolve();
   #deferred: Plan | null = null;
   #opening: Promise<void> | null = null;
+  // Whether the record held a choice at the last connection; null before.
+  #kept: boolean | null = null;
 
   constructor(options: DeviceChoiceOptions) {
     this.#options = options;
@@ -106,12 +115,22 @@ export class DeviceChoice {
     return this.#deferred !== null;
   }
 
+  // The selection that waits (macOS), or null.
+  waiting(): DeviceSelection | null {
+    return this.#deferred?.target ?? null;
+  }
+
+  // Whether a choice of the user is kept; null until the record was read.
+  kept(): boolean | null {
+    return this.#kept;
+  }
+
   // Opens the waiting input, once; resolves when the window knows the result.
   open(): Promise<void> {
     if (this.#opening) return this.#opening;
     const plan = this.#deferred;
     if (!plan) return Promise.resolve();
-    this.#opening = this.#select(plan).finally(() => {
+    this.#opening = this.#openWaiting(plan).finally(() => {
       this.#opening = null;
       this.#defer(null);
     });
@@ -121,6 +140,7 @@ export class DeviceChoice {
   // The user's choice, after the engine opened it.
   keep(choice: DeviceSelection): void {
     this.#options.store.save(choice);
+    this.#kept = true;
     this.#defer(null);
   }
 
@@ -146,6 +166,7 @@ export class DeviceChoice {
     const { client, store, onNotice, onCheck } = this.#options;
     onCheck();
     const kept = await store.load();
+    if (this.#kept !== true) this.#kept = kept !== null;
     const [list, answer] = await Promise.all([client.request('engine.devices', {}), client.request('engine.status', {})]);
     const state = client.getState();
     if (state.status !== 'connected' || state.connections !== connection) return;
@@ -175,6 +196,20 @@ export class DeviceChoice {
     const plan: Plan = { target: { output: before.output, input }, before, devices };
     if (this.#options.platform === 'mac') this.#defer(plan);
     else await this.#select(plan);
+  }
+
+  // macOS asks for the microphone before the waiting input opens.
+  async #openWaiting(plan: Plan): Promise<void> {
+    const ask = this.#options.microphone;
+    if (this.#options.platform === 'mac' && ask && plan.target.input !== null) {
+      const allowed = await ask().catch(() => false);
+      if (!allowed) {
+        const name = (id: string) => deviceName(id, plan.devices);
+        this.#options.onNotice({ reason: 'microphone', role: 'input', device: name(plan.target.input!), used: name(plan.target.output) });
+        return;
+      }
+    }
+    await this.#select(plan);
   }
 
   // Selects the plan's target, and what must run instead when it is refused.

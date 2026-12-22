@@ -69,6 +69,11 @@ const KINDS = [
   { type: 'Windows Audio (Low Latency Mode)', key: 'lowLatency', label: 'setup.kind.lowLatency', hint: 'setup.hint.lowLatency' },
 ] as const satisfies ReadonlyArray<{ type: string; key: string; label: MessageKey; hint: MessageKey }>;
 
+// A kind's word for an engine type, or null for a type without one (its type is shown).
+export function kindLabelKey(type: string): MessageKey | null {
+  return KINDS.find((k) => k.type === type)?.label ?? null;
+}
+
 export interface DeviceKind {
   readonly type: string;
   // A short stable key (the test ids); the type itself for another kind.

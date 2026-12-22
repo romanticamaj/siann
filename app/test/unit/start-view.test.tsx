@@ -10,10 +10,18 @@ import assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { translator } from '../../src/renderer/i18n/t';
+import type { Locale, LocaleStore } from '../../src/renderer/i18n/locale';
+import { installLocaleStore, translator } from '../../src/renderer/i18n/t';
+import { parseDevices } from '../../src/renderer/model/device-groups';
+import { parseEngineStatus } from '../../src/renderer/model/engine-status';
 import { ProjectController, type ShellPort, type ShellProjectState } from '../../src/renderer/model/project';
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
-import { StartView } from '../../src/renderer/shell/StartView';
+import { StartAudioRow, StartView, type StartAudioProps } from '../../src/renderer/shell/StartView';
+import { MAC, SHARED, statusOf, WINDOWS } from './support/devices';
+
+function fixedLocale(locale: Locale): LocaleStore {
+  return { subscribe: () => () => undefined, getSnapshot: () => locale, setLocale: () => undefined } as unknown as LocaleStore;
+}
 
 const CAPS = { methods: ['session.create', 'session.open', 'session.save'] };
 const RECENT = [
@@ -69,3 +77,75 @@ test('absent without the shell port, when the shell has a bundle, and without se
   const noOpen = await render(shellWith({}), { methods: ['session.create'] });
   assert.ok(noOpen.includes('start-new') && !noOpen.includes('start-open') && !noOpen.includes('start-recent-1'));
 });
+
+// m5c-ui-status-first-run (UI redesign 11.1; audio-setup mockup `first-run`):
+// the audio row names the output and the input in use by device.name (or
+// None) and has a Studio Setup button; the ASIO line shows only without a
+// kept choice, with an ASIO entry, while another kind runs, and its Use it
+// goes through Studio Setup's choice; on macOS with an input waiting the row
+// says the system will ask.
+const LIST = parseDevices(WINDOWS);
+const SPEAKERS_RUNNING = parseEngineStatus(statusOf(`${SHARED}/Speakers (Realtek)`, `${SHARED}/Microphone (Realtek)`));
+
+function row(props: Partial<StartAudioProps> = {}): string {
+  return renderToStaticMarkup(<StartAudioRow status={SPEAKERS_RUNNING} devices={LIST} kept={false} waiting={null} platform="other" onStudioSetup={() => undefined} onUse={() => undefined} {...props} />);
+}
+
+test('the audio row names the output and the input by name, with a Studio Setup button', () => {
+  for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+    installLocaleStore(fixedLocale(locale));
+    try {
+      const t = translator(locale);
+      const html = row({ kept: true });
+      assert.match(html, /^<div class="audio-row" data-testid="start-audio"><svg class="i"/);
+      assert.ok(html.includes(`<div class="what"><div data-testid="start-audio-output"><span class="lab">${t('start.audio.output')}</span>Speakers (Realtek)</div><div data-testid="start-audio-input"><span class="lab">${t('start.audio.input')}</span>Microphone (Realtek)</div></div>`), html);
+      assert.ok(html.includes(`<button type="button" data-testid="start-audio-setup">${t('setup.title')}</button>`), html);
+      assert.ok(!html.includes('tipline'), 'a kept choice: no ASIO line');
+      assert.ok(!html.includes('Windows Audio/'), 'no device id');
+      const none = row({ kept: true, status: parseEngineStatus(statusOf(`${SHARED}/Speakers (Realtek)`, null)) });
+      assert.ok(none.includes(`<span class="lab">${t('start.audio.input')}</span>${t('start.audio.none')}</div>`), none);
+    } finally {
+      installLocaleStore(fixedLocale('en'));
+    }
+  }
+});
+
+test('the ASIO line: only without a kept choice, with an ASIO entry, while another kind runs; Use it goes through Studio Setup', () => {
+  const t = translator('en');
+  const html = row();
+  assert.ok(html.includes(`<div class="tipline" data-testid="start-asio"><span class="dot warn"></span>${t('start.audio.asio', { device: 'Focusrite USB ASIO' })}<button type="button" data-testid="start-asio-use">${t('start.audio.useIt')}</button></div>`), html);
+  assert.ok(!row({ kept: null }).includes('start-asio'), 'not known yet');
+  assert.ok(!row({ devices: parseDevices({ devices: WINDOWS.devices.filter((d) => d.type !== 'ASIO') }) }).includes('start-asio'), 'no ASIO entry');
+  assert.ok(!row({ status: parseEngineStatus(statusOf('ASIO/Focusrite USB ASIO', 'ASIO/Focusrite USB ASIO')) }).includes('start-asio'), 'ASIO runs');
+  // Nothing is sent at render; Use it hands the one choice to Studio Setup.
+  const used: unknown[] = [];
+  const element = StartAudioRow({ status: SPEAKERS_RUNNING, devices: LIST, kept: false, waiting: null, platform: 'other', onStudioSetup: () => undefined, onUse: (choice) => used.push(choice) });
+  assert.deepEqual(used, []);
+  const use = findByTestId(element, 'start-asio-use');
+  use.props.onClick();
+  assert.deepEqual(used, [{ output: 'ASIO/Focusrite USB ASIO', input: 'ASIO/Focusrite USB ASIO' }]);
+});
+
+test('macOS with an input waiting: the row names it and says the system will ask', () => {
+  const t = translator('en');
+  const html = row({ kept: true, platform: 'mac', status: parseEngineStatus(statusOf('CoreAudio/MacBook Pro Speakers', null)), devices: parseDevices(MAC), waiting: { output: 'CoreAudio/MacBook Pro Speakers', input: 'CoreAudio/MacBook Pro Microphone' } });
+  assert.ok(html.includes(`<span class="lab">${t('start.audio.input')}</span>MacBook Pro Microphone</div>`), html);
+  assert.ok(html.includes(`<div class="tipline" data-testid="start-mac"><span class="dot off"></span>${t('start.audio.mac')}</div>`), html);
+  assert.ok(!row({ kept: true }).includes('start-mac'), 'Windows');
+});
+
+// The element of a test id in a rendered React tree (no DOM).
+function findByTestId(node: unknown, id: string): { props: { onClick: () => void } } {
+  const stack = [node];
+  while (stack.length > 0) {
+    const next = stack.pop() as { props?: Record<string, unknown> } | null;
+    if (!next || typeof next !== 'object') continue;
+    if (Array.isArray(next)) {
+      stack.push(...next);
+      continue;
+    }
+    if (next.props?.['data-testid'] === id) return next as { props: { onClick: () => void } };
+    stack.push(next.props?.children);
+  }
+  throw new Error(`no ${id}`);
+}

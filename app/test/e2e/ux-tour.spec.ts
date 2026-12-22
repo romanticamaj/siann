@@ -34,6 +34,7 @@ import { snappedMoveDelta, snapperFor } from '../../src/renderer/timeline/snap';
 import { engineClient, type EngineClient } from './support/engine-client';
 import { FAKE_INPUT, launchElectron, type AudioChoice } from './support/launch';
 import { routeDevices } from './support/device-route';
+import { WINDOWS } from '../unit/support/devices';
 import { launchApp, seedBundle, selectPlan } from './support/seed';
 import { Walkthrough, type Criterion } from './support/walkthrough';
 
@@ -1860,4 +1861,168 @@ test('Export tour (m5c-ui-export)', async () => {
   }
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: export states to ${number - 1} in ${OUT}`);
+});
+
+// The status bar and the first start (m5c-ui-status-first-run; UI redesign
+// 11.1; the accepted mockup's status-bar, setup-lost, setup-busy, setup-none,
+// setup-mac and first-run), appended after the export tour's: the device
+// segment's seven states, Studio Setup's lost, cannot open and no device, the
+// start view's audio row with and without an ASIO driver, and macOS's
+// microphone refusal (the notice the window raises there, through the test
+// hook, on any computer). A Windows computer's devices are
+// support/device-route.ts's; no device is the test-only --test-device-list
+// with an empty list; the dropouts are engine.status' xruns as an engine with
+// dropouts answers them (this tour's own socket route).
+const STATUS_FEATURE = 'm5c-ui-status-first-run';
+
+test('Status bar and first start tour (m5c-ui-status-first-run)', async () => {
+  test.setTimeout(420_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== STATUS_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(57, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: STATUS_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-status-'));
+  const start = async (options: { sessionDir: string | null; name: string; audio?: AudioChoice | null; args?: readonly string[] }) => {
+    app = await launchApp({ sessionDir: options.sessionDir, userData: path.join(scratch, options.name), languages: LANGUAGES, extraEngineArgs: options.args ?? [], ...(options.audio !== undefined ? { audio: options.audio } : {}) });
+    page = await app.firstWindow();
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  };
+  const stop = async () => {
+    await app!.close();
+    app = undefined;
+  };
+  const setup = async () => {
+    await expect.poll(() => app!.evaluate(({ Menu }) => Boolean(Menu.getApplicationMenu()?.getMenuItemById('studio.setup')))).toBe(true);
+    await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
+    await expect(page.getByTestId('studio-setup')).toBeVisible();
+  };
+  const phase = (value: string) => expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', value);
+  const segment = (state: string) => expect(page.getByTestId('device')).toHaveAttribute('data-state', state);
+  const close = async () => {
+    await page.getByTestId('setup-close').click();
+    await expect(page.getByTestId('studio-setup')).toBeHidden();
+  };
+  const speakers = { id: 'Windows Audio/Speakers (Realtek)', inputId: 'Windows Audio/Microphone (Realtek)' };
+  try {
+    // A first start on a Windows computer with an ASIO driver: the start view's audio row.
+    await start({ sessionDir: null, name: 'first-run', audio: null });
+    const route = await routeDevices(page, speakers);
+    await expect(page.getByTestId('start-asio')).toBeVisible();
+    await shoot(page, 'Start view: the audio row with an ASIO driver', 'The output and the input in use by name, Studio Setup, and the ASIO driver that was found with Use it; nothing is switched by itself.', { number: next(), ...feature });
+    // Use it: Studio Setup opens, its choice opens the ASIO driver there, and the line goes.
+    await page.getByTestId('start-asio-use').click();
+    await expect(page.getByTestId('studio-setup')).toBeVisible();
+    await phase('running');
+    await expect(page.getByTestId('setup-kind-asio')).toHaveAttribute('aria-checked', 'true');
+    await close();
+    await segment('running');
+    await expect(page.getByTestId('device')).toContainText('ASIO');
+    await expect(page.getByTestId('start-asio')).toHaveCount(0);
+    await shoot(page, 'Status bar: an ASIO device running', 'Kind, name, kHz / buffer and the round trip in ms; the start view\'s ASIO line is gone once a choice is kept.', { number: next(), ...feature });
+    // Running without an input: the No input tag.
+    await page.getByTestId('start-audio-setup').click();
+    await page.getByTestId('setup-kind-shared').click();
+    await phase('running');
+    await page.getByTestId('setup-input').selectOption('');
+    await phase('running');
+    await close();
+    await expect(page.locator('.devseg .tag.warn')).toBeVisible();
+    await shoot(page, 'Status bar: running without an input', 'The device segment is a button that opens Studio Setup; an output without an input says No input, the commonest reason a recording cannot start.', { number: next(), ...feature });
+    // Lost while it ran: the segment, the toast and Studio Setup.
+    route.lost = true;
+    await segment('lost');
+    await shoot(page, 'Status bar: the device lost', 'device_lost in words: the name, disconnected, reconnecting, with a pulsing dot; a toast with a Studio Setup button.', { number: next(), ...feature });
+    await setup();
+    await phase('lost');
+    await shoot(page, 'Studio Setup: the device lost', 'Warn banner: it comes back by itself; Retry now, or Use the default output. No code is shown.', { number: next(), ...feature });
+    route.lost = false;
+    await phase('running');
+    // Cannot open: every device refused, nothing runs.
+    for (const id of ['ASIO/Focusrite USB ASIO', speakers.id, 'Windows Audio/Monitor (HDMI)']) route.refused.add(id);
+    await page.getByTestId('setup-kind-asio').click();
+    await phase('failed');
+    await page.getByTestId('setup-banner').locator('summary').click();
+    await shoot(page, 'Studio Setup: a device that cannot open', 'Err banner: the device and the reason in words, Retry, and the engine\'s code and message only behind Details.', { number: next(), ...feature });
+    await close();
+    await segment('failed');
+    await shoot(page, 'Status bar: a device that cannot open', 'device_open_failed in words: cannot open the device, click to fix.', { number: next(), ...feature });
+    await stop();
+
+    // A first start on a computer without an ASIO driver; then macOS's microphone refusal.
+    await start({ sessionDir: null, name: 'no-asio', audio: null });
+    await routeDevices(page, speakers, WINDOWS.devices.filter((d) => d.type !== 'ASIO'));
+    await expect(page.getByTestId('start-audio')).toBeVisible();
+    await shoot(page, 'Start view: the audio row without an ASIO driver', 'The output and the input in use, and Studio Setup; no driver line.', { number: next(), ...feature });
+    await page.getByTestId('start-audio-setup').click();
+    await expect(page.getByTestId('studio-setup')).toBeVisible();
+    await page.evaluate(() => window.__siannSetup!.notice({ reason: 'microphone', role: 'input', device: 'MacBook Pro Microphone', used: 'MacBook Pro Speakers' }));
+    await expect(page.getByTestId('setup-mic-settings')).toBeVisible();
+    await shoot(page, 'Studio Setup: macOS refused the microphone', 'Warn banner: the input is silent until SIANN is turned on in System Settings, with a button that opens the Microphone pane. Raised here through the test hook; on a Mac the system\'s answer raises it.', { number: next(), ...feature });
+    await stop();
+
+    // No device: an empty device list.
+    const list = path.join(scratch, 'devices.json');
+    fs.writeFileSync(list, '[]');
+    const sessionDir = seedBundle(scratch, [{ id: 'trk_vox', name: 'Vox Lead' }]);
+    await start({ sessionDir, name: 'none', audio: null, args: ['--test-device-list', list] });
+    await segment('none');
+    await shoot(page, 'Status bar: no audio device', 'no_device in words: no audio device, click to set up.', { number: next(), ...feature });
+    await setup();
+    await phase('none');
+    await shoot(page, 'Studio Setup: no audio device', 'The empty state: two things to check and Rescan, which reads the list again.', { number: next(), ...feature });
+    await stop();
+
+    // A project at 44.1 kHz on a device at 48 kHz: the rate converted. The
+    // session directory holds the Untitled.siann the engine runs; the fake
+    // device opens at the project's rate, so the device is the Windows
+    // computer's (support/device-route.ts), which runs at 48 kHz.
+    const converted = path.join(scratch, 'converted');
+    fs.mkdirSync(converted, { recursive: true });
+    cli('create', path.join(converted, 'Untitled.siann'), '--name', 'Converted', '--rate', '44100');
+    await start({ sessionDir: converted, name: 'converted', audio: null });
+    await routeDevices(page, speakers);
+    await segment('running');
+    // The project's tag (its rate, in every locale), not the passing No input of an input still opening.
+    await expect(page.locator('.devseg .tag.warn')).toHaveCount(1);
+    await expect(page.locator('.devseg .tag.warn')).toContainText('44.1 kHz');
+    await shoot(page, 'Status bar: the project\'s rate converted', 'The device runs at 48 kHz, the project is at 44.1 kHz: the tag says the engine converts.', { number: next(), ...feature });
+    await stop();
+
+    // Dropouts: engine.status' xruns as an engine with dropouts answers them,
+    // on the fake device (a new window, so no other route answers the socket).
+    await start({ sessionDir: converted, name: 'dropouts', audio: { output: 'fake', input: 'fake' } });
+    await segment('running');
+    await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:\d+\/$/, (ws) => {
+      const server = ws.connectToServer();
+      const statuses = new Set<string>();
+      ws.onMessage((frame) => {
+        const message = JSON.parse(String(frame)) as { requestId?: string; method?: string };
+        if (message.method === 'engine.status' && message.requestId) statuses.add(message.requestId);
+        server.send(frame);
+      });
+      server.onMessage((frame) => {
+        const message = JSON.parse(String(frame)) as { requestId?: string; result?: Record<string, unknown> };
+        if (!message.requestId || !statuses.delete(message.requestId) || !message.result) return ws.send(frame);
+        ws.send(JSON.stringify({ ...message, result: { ...message.result, xruns: '7' } }));
+      });
+    });
+    await page.reload();
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await expect(page.locator('.xruns-warn')).toBeVisible();
+    await shoot(page, 'Status bar: dropouts', 'More than zero xruns: the count in the warning colour, with the hint that a larger buffer may help.', { number: next(), ...feature });
+  } finally {
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: status bar and first start states to ${number - 1} in ${OUT}`);
 });
