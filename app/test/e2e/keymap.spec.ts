@@ -184,7 +184,7 @@ test('(b) Shift+Enter starts, Shift+0 stops, Ctrl+1 and Ctrl+2 set the locators'
   await expect.poll(async () => (await entity('locators:locators'))?.right ?? null).toBe(String(3 * BAR));
   // Set Left needs the range in the renderer's document (without locators it
   // sets nothing): the transport shows the locators once the renderer has them.
-  await expect(page.getByTestId('display-locators')).toBeVisible();
+  await expect(page.getByTestId('locator-left')).not.toHaveText('–.–');
   await locateTo(BAR);
   await page.keyboard.press(`${MOD}+Digit1`);
   await expect.poll(async () => (await entity('locators:locators'))?.left ?? null).toBe(String(BAR));

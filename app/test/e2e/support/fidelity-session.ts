@@ -439,7 +439,7 @@ export async function stageSession(app: ElectronApplication, page: Page, notes: 
   // The mockup's cycle: on (the locators came with the bundle).
   // One undoable command that draws only what the mockup draws: the locators.
   await engine.call('command.execute', { commands: [{ op: 'session.set_locators', left: String(8 * BAR), right: String(12 * BAR) }] });
-  await expect(page.getByTestId('display-locators')).toBeVisible();
+  await expect(page.getByTestId('locator-left')).not.toHaveText('–.–');
   await expect(page.getByTestId('undo')).not.toHaveClass(/\bdim\b/);
   await expect(page.getByTestId('redo')).toHaveClass(/\bdim\b/);
   await engine.call('transport.set_cycle', { enabled: true });

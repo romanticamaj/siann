@@ -827,7 +827,7 @@ test('the small-window breakpoints of shell.css are the ones spec 2.4 and 3.0 de
   const start = spec.indexOf('\n### 2.4 Small windows');
   const s24 = spec.slice(start, spec.indexOf('\n### 2.5 ', start));
   const widths = [...css.matchAll(/@media \(max-width: (\d+)px\)/g)].map((m) => Number(m[1]));
-  assert.deepEqual([...new Set(widths)].sort((a, b) => b - a), [1360, 1300, 1100]);
+  assert.deepEqual([...new Set(widths)].sort((a, b) => b - a), [1400, 1360, 1300, 1100]);
   for (const width of widths) assert.match(s24, new RegExp(`Under ${width} px wide`), `${width} px in 2.4`);
   // Every width: the transport is not centred (m5c-ui-transport; 11.1, the
   // transport's decisions of 2026-12-22), and there is no time cell.
@@ -836,6 +836,9 @@ test('the small-window breakpoints of shell.css are the ones spec 2.4 and 3.0 de
   // 1360 px: the options collapse, and the chip and the DSP load go.
   assert.match(s24, /Under 1360 px wide[^\n]*the record options collapse into one button/);
   for (const part of ['branch chip', 'DSP load', 'empty box']) assert.match(s24, new RegExp(`Under 1360 px wide[^\n]*${part}`), part);
+  // 1400 px: the same collapse while the position cell shows the time, which
+  // is wider than bar.beat (11.1); shell-layout.spec checks 1401 and 1400.
+  assert.match(s24, /Under 1400 px wide \(1400 px and less\), while the position cell shows the time[^\n]*the same collapse/);
   // 1300 px: Record's held box goes and the session shortens; the landed
   // Record button stays (m5b-ui-recording) and shell-layout.spec checks it.
   for (const part of ['`features.recording`', 'session name shortens', 'Record button']) assert.match(s24, new RegExp(`Under 1300 px wide[^\n]*${part.replace(/[.`]/g, (c) => (c === '.' ? '\\.' : c))}`), part);
@@ -863,7 +866,10 @@ test('the small-window breakpoints of shell.css are the ones spec 2.4 and 3.0 de
   // The columns are set outside any media block, once, for every width.
   const outside = css.replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '');
   assert.match(outside, /\.topbar \{ grid-template-columns: auto auto minmax\(0, 1fr\); \}/);
-  for (const width of [1360, 1300, 1100]) assert.doesNotMatch(block(width), /grid-template-columns/, `${width}`);
+  for (const width of [1400, 1360, 1300, 1100]) assert.doesNotMatch(block(width), /grid-template-columns/, `${width}`);
+  assert.match(block(1400), /\.topbar:has\(\.lcd\[data-primary="seconds"\]\) :is\(\[data-part="branch-chip"\], \.dsp, \.dsp-load-empty\) \{ display: none; \}/);
+  assert.match(block(1400), /\.transport:has\(> \.lcd\[data-primary="seconds"\]\) \.tbtn\.record-toggle \{ display: none; \}/);
+  assert.match(block(1400), /\.transport:has\(> \.lcd\[data-primary="seconds"\]\) \.tbtn\.record-options-all \{ display: flex; \}/);
   assert.match(block(1360), /\[data-part="branch-chip"\], \.dsp, \.dsp-load-empty, \.transport \.tbtn\.record-toggle \{ display: none; \}/);
   assert.match(block(1360), /\.transport \.tbtn\.record-options-all \{ display: flex; \}/);
   assert.doesNotMatch(block(1300), /branch-chip"\], \.dsp/);

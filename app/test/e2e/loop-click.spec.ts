@@ -267,9 +267,11 @@ async function cursorAt(frame: number): Promise<void> {
 test('drawing, Ctrl-click, Alt-click, moving, adjusting, Ctrl+Num 1 / 2 and Ctrl+Z edit the locators; nothing refused is sent', async () => {
   await launch();
   await snapOff();
-  // No locators yet: no display, its cell empty at --display-locators-empty-w; no band.
-  await expect(page.getByTestId('display-locators')).toHaveCount(0);
-  await expect(page.locator('.display-locators-empty')).toHaveCount(1);
+  // No locators yet: the cell drawn with nothing set (m5c-ui-transport; UI
+  // redesign 3.2, 11.1), no empty box; no band.
+  await expect(page.getByTestId('display-locators')).toBeVisible();
+  await expect(page.getByTestId('locator-left')).toHaveText('–.–');
+  await expect(page.locator('.display-locators-empty')).toHaveCount(0);
   expect(await band()).toBeNull();
   const start = await revisions();
 
@@ -282,7 +284,7 @@ test('drawing, Ctrl-click, Alt-click, moving, adjusting, Ctrl+Num 1 / 2 and Ctrl
   const drawn = { left: (await frameAt(100)).toString(), right: (await frameAt(300)).toString() };
   expect(await locators()).toEqual(drawn);
   await expect.poll(async () => (await band())?.right).toBe(drawn.right);
-  await expect(page.getByTestId('display-locators')).toBeVisible();
+  await expect(page.getByTestId('locator-left')).not.toHaveText('–.–');
   await expect(page.locator('.display-locators-empty')).toHaveCount(0);
 
   // Ctrl-click sets the left locator, Alt-click the right one.
@@ -330,8 +332,9 @@ test('drawing, Ctrl-click, Alt-click, moving, adjusting, Ctrl+Num 1 / 2 and Ctrl
   for (let i = 1; i < edits; i += 1) await page.keyboard.press(`${MOD}+KeyZ`);
   await expect.poll(locators).toBeNull();
   await expect.poll(band).toBeNull();
-  await expect(page.getByTestId('display-locators')).toHaveCount(0);
-  await expect(page.locator('.display-locators-empty')).toHaveCount(1);
+  await expect(page.getByTestId('locator-left')).toHaveText('–.–');
+  await expect(page.getByTestId('locator-right')).toHaveText('–.–');
+  await expect(page.locator('.display-locators-empty')).toHaveCount(0);
   await expectNoInvalidLocators();
   await expect(page.getByTestId('toast')).toHaveCount(0);
 });
@@ -514,7 +517,7 @@ test('reopening the session shows the same locator range', async () => {
   await relaunch();
   await expect.poll(async () => (await band())?.left).toBe(range.left);
   expect((await band())!.right).toBe(range.right);
-  await expect(page.getByTestId('display-locators')).toBeVisible();
+  await expect(page.getByTestId('locator-left')).not.toHaveText('–.–');
 });
 
 test('against an engine whose capabilities lack the methods none of the controls exists, their space stays and nothing is sent', async () => {

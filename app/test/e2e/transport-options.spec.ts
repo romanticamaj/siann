@@ -158,9 +158,15 @@ async function expectOnTop(popup: Locator): Promise<void> {
   expect(found).toEqual([]);
 }
 
+async function locatorsEntity(): Promise<{ left: string; right: string } | null> {
+  const fetched = (await engine!.call('session.fetch', { refs: ['locators:locators'] })) as { entities: Array<{ entity?: { left: string; right: string } }> };
+  const entity = fetched.entities[0]?.entity;
+  return entity ? { left: entity.left, right: entity.right } : null;
+}
+
 async function setLocators(left: number, right: number): Promise<void> {
   await engine!.call('command.execute', { commands: [{ op: 'session.set_locators', left: String(left), right: String(right) }] });
-  await expect(page.getByTestId('display-locators')).toBeVisible();
+  await expect(page.getByTestId('locator-left')).not.toHaveText('–.–');
 }
 
 test('the toggles send one transport method each and light from the engine; the carets open the bar counts; I and O still toggle the punch', async () => {
@@ -177,16 +183,35 @@ test('the toggles send one transport method each and light from the engine; the 
   await expect(pop).toBeVisible();
   await expect(pop).toHaveClass(/\bpop\b/);
   await expectOnTop(pop);
-  // The mockup's row: the switch and its name at the left, the field and
-  // "bars" at the right, a gap between them.
+  // bars() of transport-a-state2: the switch and its name at the left of
+  // .frow, the 54 px field (26 px high, mono) and "bars" at the right, 6 px
+  // between them, a gap before the field, and the hint 8 px under the row.
   const row = await pop.evaluate((el) => {
     const r = (s: string) => el.querySelector(s)!.getBoundingClientRect();
     const box = el.getBoundingClientRect();
     const pad = parseFloat(getComputedStyle(el).paddingRight) + parseFloat(getComputedStyle(el).borderRightWidth);
-    return { gap: r('[data-testid=record-bars-input]').left - r('.record-bars-name').right, rightSlack: box.right - pad - r('.record-bars-unit').right };
+    const field = el.querySelector('.frow .input')!;
+    const style = getComputedStyle(field);
+    const mono = getComputedStyle(document.documentElement).getPropertyValue('--font-num').trim().split(',')[0]!;
+    return {
+      gap: r('.frow .input').left - r('.frow > label').right,
+      unitGap: r('.frow .hint').left - r('.frow .input').right,
+      rightSlack: box.right - pad - r('.frow .hint').right,
+      width: r('.frow .input').width,
+      height: r('.frow .input').height,
+      mono: style.fontFamily.split(',')[0]!.trim() === mono,
+      hintGap: r('.record-bars-pop > .hint').top - r('.frow').bottom,
+      hintColor: getComputedStyle(el.querySelector('.record-bars-pop > .hint')!).color === getComputedStyle(el.querySelector('.frow .hint')!).color,
+    };
   });
   expect(row.gap, 'a gap between the name and the field').toBeGreaterThanOrEqual(8);
   expect(row.rightSlack, '"bars" at the right edge').toBeLessThanOrEqual(1);
+  expect(row.unitGap, '6 px between the field and "bars"').toBeCloseTo(6, 0);
+  expect(row.width, 'the 54 px field').toBeCloseTo(54, 0);
+  expect(row.height, 'the 26 px field').toBeCloseTo(26, 0);
+  expect(row.mono, 'the field is .mono').toBe(true);
+  expect(row.hintGap, 'the hint 8 px under the row').toBeCloseTo(8, 0);
+  expect(row.hintColor, 'both hints in the hint colour').toBe(true);
   const bars = pop.getByTestId('record-bars-input');
   await expect(bars).toHaveAttribute('min', '1');
   await expect(bars).toHaveAttribute('max', '8');
@@ -465,6 +490,62 @@ test('a click on the tempo or a locator types it: one revision each, undo restor
   const was = await click.getAttribute('aria-pressed');
   await page.keyboard.press('KeyC');
   await expect(click).not.toHaveAttribute('aria-pressed', was ?? '');
+});
+
+test('without locators the cell is drawn and typed: the right one gives the range from 0, the left one alone is refused with the reason (UI redesign 3.2, 11.1)', async () => {
+  await launch();
+  // A new session has no locators; transport-a draws the cell all the same.
+  expect(await locatorsEntity()).toBeNull();
+  const cell = page.getByTestId('display-locators');
+  await expect(cell).toBeVisible();
+  await expect(page.locator('.display-locators-empty')).toHaveCount(0);
+  const left = page.getByTestId('locator-left');
+  const right = page.getByTestId('locator-right');
+  await expect(left).toHaveText('–.–');
+  await expect(right).toHaveText('–.–');
+  await expect(left).toHaveAttribute('aria-label', `${en['transport.leftLocator']} ${en['transport.locatorUnset']}`);
+  // The cell keeps the width the empty box had, so nothing beside it moves.
+  const width = (await cell.boundingBox())!.width;
+  const token = await page.evaluate(() => {
+    const probe = document.createElement('div');
+    probe.style.width = 'var(--display-locators-empty-w)';
+    document.body.append(probe);
+    const w = probe.getBoundingClientRect().width;
+    probe.remove();
+    return w;
+  });
+  expect(token).toBeGreaterThan(0);
+  expect(width).toBeGreaterThanOrEqual(token - 0.5);
+  const sets = await executes('session.set_locators');
+  const before = await revisions();
+  // The left one alone: there is no right end to pair it with. Marked with the
+  // reason, nothing sent.
+  await left.click();
+  const leftField = page.getByTestId('locator-field-left');
+  await expect(leftField).toBeFocused();
+  await expect(leftField).toHaveValue('');
+  // Enter on the empty field sends nothing and closes it.
+  await leftField.press('Enter');
+  await expect(leftField).toHaveCount(0);
+  await left.click();
+  await leftField.fill('5');
+  await leftField.press('Enter');
+  await expect(leftField).toHaveAttribute('aria-invalid', 'true');
+  await expect(leftField).toHaveAttribute('title', en['transport.locatorNoRight']);
+  await leftField.press('Escape');
+  expect(await executes('session.set_locators')).toBe(sets);
+  // The right one: the range from 0 to it, one revision.
+  await right.click();
+  const rightField = page.getByTestId('locator-field-right');
+  await expect(rightField).toHaveValue('');
+  await rightField.fill('5');
+  await rightField.press('Enter');
+  await expect(rightField).toHaveCount(0);
+  await expect(left).toHaveText('1.1');
+  await expect(right).toHaveText('5.1');
+  await expect.poll(revisions).toBe(before + 1);
+  expect(await executes('session.set_locators')).toBe(sets + 1);
+  await expect.poll(locatorsEntity).toEqual({ left: '0', right: String(4 * BAR) });
 });
 
 test('the metronome\'s caret opens its level, as its right-click and the menu key do, without switching it', async () => {

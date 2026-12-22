@@ -882,7 +882,7 @@ test('UX screenshot tour', async () => {
   await page.mouse.down();
   await page.mouse.move(loopBox.x + barX(4), loopBox.y + RULER_UPPER / 2, { steps: 5 });
   await page.mouse.up();
-  await expect(page.getByTestId('display-locators')).toBeVisible();
+  await expect(page.getByTestId('locator-left')).not.toHaveText('–.–');
   await page.getByTestId('transport-cycle').click();
   await expect(page.getByTestId('transport-cycle')).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(async () => (await timeline<{ cycle: boolean } | null>('locatorBand'))?.cycle).toBe(true);

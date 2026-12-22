@@ -36,7 +36,7 @@ import { TransportController } from '../../src/renderer/model/transport';
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
 import { createLayoutStore } from '../../src/renderer/shell/layout-store';
 import { RecordContext } from '../../src/renderer/shell/record-context';
-import { RecordLine } from '../../src/renderer/shell/Recording';
+import { RecordBarsPopover, RecordLine } from '../../src/renderer/shell/Recording';
 import { ToastStore } from '../../src/renderer/shell/toast-store';
 import { Transport } from '../../src/renderer/shell/Transport';
 import { byAttr, byClass, classes, elements, find, findAll, parse, text, type Element } from './support/mockup';
@@ -300,6 +300,64 @@ test('the bars popover reuses the options panel\'s bar field', () => {
   assert.ok(has(render(FULL, ALL_ON), 'transport-record'));
 });
 
+function renderBars(which: 'countIn' | 'preroll', locale: Locale = 'en'): Element {
+  const { loopClick } = harness(FULL, { countIn: true, preroll: false });
+  installLocaleStore(fixedLocale(locale));
+  try {
+    return parse(renderToStaticMarkup(<RecordBarsPopover loopClick={loopClick} which={which} x={0} y={0} onClose={() => undefined} />));
+  } finally {
+    installLocaleStore(fixedLocale('en'));
+  }
+}
+
+test('the bars popover is bars()\'s markup: .pop > .frow (label with the switch, span with input.input.mono and span.hint), then div.hint', () => {
+  // The mockup's bars(), as the port reads it (transport-a-state2).
+  assert.match(
+    HTML,
+    /function bars\(key,label,lab2\)\{pop\.innerHTML=`<div class="frow" style="grid-template-columns:1fr auto;margin:0"><label style="display:flex;gap:8px;align-items:center;color:var\(--tx-1\)"><input type="checkbox"[^>]*>\$\{label\}<\/label><span style="display:flex;gap:6px;align-items:center"><input class="input mono" type="number" min="1" max="8"[^>]*style="width:54px"><span class="hint">小節<\/span><\/span><\/div><div class="hint" style="margin-top:8px">\$\{lab2\}<\/div>`\}/,
+  );
+  const t = translator('en');
+  for (const which of ['countIn', 'preroll'] as const) {
+    const root = elements(renderBars(which))[0]!;
+    assert.deepEqual(classes(root).sort(), ['pop', 'record-bars-pop'], which);
+    const kids = elements(root);
+    assert.deepEqual(
+      kids.map((el) => [el.tag, classes(el).join(' ')]),
+      [
+        ['div', 'frow'],
+        ['div', 'hint'],
+      ],
+      which,
+    );
+    const row = elements(kids[0]!);
+    assert.deepEqual(
+      row.map((el) => el.tag),
+      ['label', 'span'],
+      which,
+    );
+    const label = row[0]!;
+    assert.deepEqual(elements(label).map((el) => [el.tag, el.attrs.type]), [['input', 'checkbox']], which);
+    assert.equal(text(label), t(which === 'countIn' ? 'record.option.countIn' : 'record.option.preroll'));
+    const field = elements(row[1]!);
+    assert.deepEqual(
+      field.map((el) => [el.tag, classes(el).join(' ')]),
+      [
+        ['input', 'input mono'],
+        ['span', 'hint'],
+      ],
+      which,
+    );
+    assert.equal(field[0]!.attrs.type, 'number');
+    assert.equal(field[0]!.attrs.min, '1');
+    assert.equal(field[0]!.attrs.max, '8');
+    assert.equal(field[0]!.attrs['data-testid'], 'record-bars-input');
+    assert.equal(field[0]!.attrs.value, which === 'countIn' ? '2' : '1');
+    assert.equal(text(field[1]!), t('record.option.barsUnit'));
+    assert.equal(text(kids[1]!), t(which === 'countIn' ? 'record.toggle.countInHint' : 'record.toggle.prerollHint'));
+  }
+  assert.equal(text(elements(elements(elements(renderBars('countIn', 'zh-Hant'))[0]!)[0]!)[1]!), '小節');
+});
+
 // shell.css's rules as selectors and property names (comments dropped; a
 // rule inside @media is read as its own).
 const SHELL_CSS = path.resolve(__dirname, '..', '..', '..', 'renderer', 'shell.css');
@@ -319,18 +377,34 @@ function cssRules(): Array<{ selectors: string[]; props: string[] }> {
   return out;
 }
 
-test('the bars popover\'s rule holds only what the shared .pop does not draw: fixed, the column and its width', () => {
+test('the bars popover\'s rule holds only what the shared .pop does not draw: fixed where it opened, and its width', () => {
   const rules = cssRules().filter((rule) => rule.selectors.includes('.record-bars-pop'));
   assert.equal(rules.length, 1, 'one rule for .record-bars-pop');
-  assert.deepEqual([...rules[0]!.props].sort(), ['display', 'flex-direction', 'gap', 'max-width', 'position']);
+  assert.deepEqual([...rules[0]!.props].sort(), ['max-width', 'position']);
+});
+
+test('the bars popover\'s .frow, .input and .hint are the mockup\'s, styled under .record-bars-pop only (11.1, adding a track)', () => {
+  const selectors = cssRules().flatMap((rule) => rule.selectors).filter((s) => s.includes('.record-bars-pop') && s !== '.record-bars-pop');
+  for (const part of ['.frow', '.frow > label', '.frow > span', '.input', '.input:focus', '.hint', '> .hint']) {
+    assert.ok(selectors.includes(`.record-bars-pop ${part}`), `.record-bars-pop ${part}: ${selectors.join(' | ')}`);
+  }
+  assert.deepEqual(
+    selectors.filter((s) => !s.startsWith('.record-bars-pop ')),
+    [],
+  );
+  // The M5b panel's field classes are not the popover's.
+  const source = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'src', 'renderer', 'shell', 'Recording.tsx'), 'utf8');
+  const pop = source.slice(source.indexOf('export function RecordBarsPopover'), source.indexOf('function usePopupDismiss'));
+  assert.doesNotMatch(pop, /record-option|record-bars-(?:name|unit|hint)/);
 });
 
 test('the transport\'s classes no report lists are styled under the module\'s root, never alone (11.1, adding a track)', () => {
-  const MODULE = /\.(?:tbtn\.wide|caret|reclit|rec-count|record-toggle|record-options-all|record-bars-name|record-bars-hint)\b|transport-metronome/;
+  const MODULE = /\.(?:tbtn\.wide|caret|reclit|rec-count|record-toggle|record-options-all)\b|transport-metronome/;
   const selectors = cssRules().flatMap((rule) => rule.selectors).filter((s) => MODULE.test(s));
   assert.ok(selectors.length >= 6, selectors.join(' | '));
   assert.deepEqual(
-    selectors.filter((s) => !/^(?:\.transport|\.record-bars-pop) /.test(s)),
+    // (`.transport:has(...)`: the module's root in a state, as the time format's collapse.)
+    selectors.filter((s) => !/^\.transport(?::has\([^)]*\))? /.test(s)),
     [],
   );
 });

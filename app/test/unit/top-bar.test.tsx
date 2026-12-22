@@ -116,7 +116,7 @@ function render(options: { snapshot?: Snapshot | null; history?: UndoAvailabilit
     model,
     state,
     deviceReady: () => true,
-    capabilities: () => capabilitySelector(FULL),
+    capabilities: () => capabilitySelector(options.capabilities ?? FULL),
     toasts,
     locale: () => 'en',
   });
@@ -306,8 +306,13 @@ test('the Sig cell is the mockup\'s markup, reads formatSignature() and is no co
   assert.ok(!display.includes('title='), display);
 });
 
-test('the locator cell without locators keeps --display-locators-empty-w and no id; the old wrapper is gone', () => {
-  const markup = render({ snapshot: sampleSnapshot() });
+test('the locator cell on an engine without session.set_locators keeps --display-locators-empty-w and no id; the old wrapper is gone', () => {
+  const noLocators: Capabilities = {
+    ...FULL,
+    commands: (FULL.commands ?? []).filter((c) => c !== 'session.set_locators'),
+    features: Object.fromEntries(Object.entries(FULL.features ?? {}).filter(([name]) => name !== 'locators')),
+  };
+  const markup = render({ snapshot: sampleSnapshot(), capabilities: noLocators });
   assert.ok(!markup.includes('data-part="display-locators"'));
   assert.deepEqual(children(markup, /<div class="lcd" /), [
     'button.cell[display-position]',
@@ -319,6 +324,11 @@ test('the locator cell without locators keeps --display-locators-empty-w and no 
   const css = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'renderer', 'shell.css'), 'utf8');
   assert.match(css, /\.display-locators-empty\s*\{[^}]*width:\s*var\(--display-locators-empty-w\)/);
   assert.doesNotMatch(css, /\.transport-locators/);
+  // A session without locators on an engine that sets them: the cell is drawn
+  // (transport-a; UI redesign 3.2, 11.1), not the empty box.
+  const drawn = render({ snapshot: sampleSnapshot() });
+  assert.ok(drawn.includes('data-part="display-locators"'));
+  assert.ok(!drawn.includes('display-locators-empty'));
 });
 
 // m5b-ui-meter (UR-14; mockup.html line 242): the DSP load is the mockup's

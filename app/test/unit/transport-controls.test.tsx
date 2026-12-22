@@ -353,10 +353,17 @@ test('the empty boxes take their size from the shell\'s rules: the button\'s rul
   assert.doesNotMatch(css, /\.transport-locators/);
 });
 
-test('with full capabilities and no locators the locator cell is the empty box; with locators it reads bars and beats', () => {
+test('with full capabilities and no locators the locator cell is drawn with both values to type; with locators it reads bars and beats', () => {
+  // transport-a draws the cell always (UI redesign 3.2, 11.1): without
+  // locators each value is a button reading –.–, named "not set".
   const none = render(FULL, WITH_DEVICE, { state: OFF, snapshot: sampleSnapshot() });
-  assert.ok(!none.includes('data-part="display-locators"'));
-  assert.ok(none.includes('<span class="cell display-locators-empty" aria-hidden="true"></span>'));
+  assert.ok(none.includes('data-part="display-locators"'));
+  assert.ok(!none.includes('display-locators-empty'));
+  const t = translator('en');
+  assert.match(none, /<span class="loc" data-testid="display-locators-value"><button type="button"[^>]*data-testid="locator-left"[^>]*><em>\u2013<\/em><em>\.<\/em><em>\u2013<\/em><\/button><em>\u2013<\/em><button type="button"[^>]*data-testid="locator-right"[^>]*><em>\u2013<\/em><em>\.<\/em><em>\u2013<\/em><\/button><\/span>/);
+  const leftTag = /<button[^>]*data-testid="locator-left"[^>]*>/.exec(none)![0];
+  assert.ok(leftTag.includes(`aria-label="${t('transport.leftLocator')} ${t('transport.locatorUnset')}"`), leftTag);
+  assert.ok(leftTag.includes(`title="${t('transport.leftLocator')}\n${t('transport.locatorUnset')}"`), leftTag);
   // 120 BPM at 48 kHz: bars 9.1 and 13.1.
   const set = render(FULL, WITH_DEVICE, { state: OFF, snapshot: withLocators(String(8 * 96000), String(12 * 96000)) });
   const cell = tag(set, 'display-locators');
