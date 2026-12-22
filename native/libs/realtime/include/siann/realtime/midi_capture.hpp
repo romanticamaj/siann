@@ -194,8 +194,10 @@ public:
     // Control side, before the slot's recorder starts: where the window the slot
     // writes into its gate starts, when that is not where its capture window does
     // (kMonitorFollows, what a slot starts with: the capture window's start). A MIDI
-    // take's capture window always starts one MIDI record offset after R; thru waits
-    // for it only when audio monitoring would (spec, "MIDI recording", The window).
+    // take's capture window always starts one MIDI record offset after R, and after a
+    // punch-in or a pre-roll; thru does not wait for it, so the engine host opens the
+    // gate's window from the take's first frame (spec, "MIDI recording", Thru across
+    // the record start).
     static constexpr std::int64_t kMonitorFollows = std::numeric_limits<std::int64_t>::max();
     void monitorFrom(std::size_t slot, std::int64_t from) noexcept;
 

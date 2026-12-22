@@ -406,7 +406,7 @@ private:
     Take beginTrackTake(const std::string& trackId, std::size_t slot, const model::TrackInput& input,
                         std::int64_t offset, realtime::CaptureWindow window, int continuation);
     Take beginMidiTake(const std::string& trackId, std::size_t slot, const model::TrackMidiInput& input,
-                       std::int64_t offset, realtime::CaptureWindow window, std::int64_t monitorFrom);
+                       std::int64_t offset, realtime::CaptureWindow window);
     void endTake(Take& take, std::optional<realtime::EndedBy> forced);
     void endMidiTake(Take& take, std::optional<realtime::EndedBy> forced);
     // Holds or lets go of the capture of the take's slot.
