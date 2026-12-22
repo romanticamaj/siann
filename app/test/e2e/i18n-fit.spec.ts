@@ -1590,3 +1590,61 @@ test('Record, the In row while a recording commits and the toast of a continued 
   engine.close();
   expect(failures).toEqual([]);
 });
+
+// m6b-ui-take-lanes: the header's take button, the take lanes' heads with Use
+// and Used, the foot's Keep the chosen one and Takes to tracks, and the
+// closed track's take menu, in every locale at both sizes. Three clips at the
+// same place on three lanes, the last one heard, as a loop recording leaves them.
+test('the take lanes\' controls fit in every locale at either window size', async () => {
+  test.setTimeout(150_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-takes-'));
+  const sessionDir = seedBundle(scratch, [{ id: 'trk_vox', name: 'Vox Lead' }, { id: 'trk_keys', name: 'Keys' }], [
+    { id: 'clp_t', trackId: 'trk_vox', at: 1 },
+    { id: 'clp_t_2', trackId: 'trk_vox', at: 1 },
+    { id: 'clp_t_3', trackId: 'trk_vox', at: 1 },
+  ]);
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'] });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const engine = await engineClient(page);
+  await engine.call('command.execute', {
+    commands: [
+      { op: 'clip.set_lane', clipId: 'clp_t_2', lane: 1 },
+      { op: 'clip.set_lane', clipId: 'clp_t_3', lane: 2 },
+      { op: 'clip.set_mute', clipId: 'clp_t', muted: true },
+      { op: 'clip.set_mute', clipId: 'clp_t_2', muted: true },
+    ],
+  });
+  engine.close();
+  await page.getByTestId('track-takes-trk_vox').click();
+  await expect(page.locator('.tk-head')).toHaveCount(3);
+  const TAKES = '.th .r2 .pickbtn, .tk-head .b > span, .tk-head .b small, .tk-head .use, .tk-foot .pickbtn';
+  const MENU = '[data-testid=take-menu] .mi, [data-testid=take-menu] .mh';
+  const failures: string[] = [];
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    for (const size of SIZES) {
+      await layOut(size, size.width < 1100 ? ['left', 'lower'] : []);
+      if ((await page.getByTestId('track-takes-trk_vox').getAttribute('aria-expanded')) !== 'true') await page.getByTestId('track-takes-trk_vox').click();
+      await expect(page.locator('.tk-head')).toHaveCount(3);
+      for (const entry of await overflowing(TAKES)) failures.push(`${locale} ${size.width}x${size.height} (take lanes): ${entry}`);
+      for (const entry of await wrapped(TAKES)) failures.push(`${locale} ${size.width}x${size.height} (take lanes): ${entry}`);
+      // Closed: the take menu from the heard clip's title.
+      await page.getByTestId('track-takes-trk_vox').click();
+      await expect(page.locator('.tk-head')).toHaveCount(0);
+      const titled = await expect
+        .poll(() => page.evaluate(() => (window as unknown as { __siannTimeline: { clips(): Array<{ takeMenu?: boolean }> } }).__siannTimeline.clips().filter((r) => r.takeMenu === true).length))
+        .toBeGreaterThan(0)
+        .then(() => page.evaluate(() => (window as unknown as { __siannTimeline: { clips(): Array<{ takeMenu?: boolean; x: number; y: number; width: number }> } }).__siannTimeline.clips().filter((r) => r.takeMenu === true).at(-1)!));
+      const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
+      await page.mouse.click(canvas.x + titled.x + Math.max(4, titled.width - 12), canvas.y + titled.y + 9);
+      await expect(page.getByTestId('take-menu')).toBeVisible();
+      for (const entry of await overflowing(MENU)) failures.push(`${locale} ${size.width}x${size.height} (take menu): ${entry}`);
+      for (const entry of await wrapped(MENU)) failures.push(`${locale} ${size.width}x${size.height} (take menu): ${entry}`);
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('take-menu')).toHaveCount(0);
+    }
+  }
+  expect(failures).toEqual([]);
+});

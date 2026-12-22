@@ -2036,3 +2036,87 @@ test('Status bar and first start tour (m5c-ui-status-first-run)', async () => {
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: status bar and first start states to ${number - 1} in ${OUT}`);
 });
+
+// Takes in lanes (m6b-ui-take-lanes; UI redesign 3.5; the arrange mockup's
+// takes-a, 2026-12-20-siann-ux-review/arrange/shots/takes-a.png and
+// takes-a-state1.png), appended after the earlier tours: a loop recording of
+// three passes or more on an empty track, then the lanes open (as they open by
+// themselves), closed with the title's take menu, and after Takes to tracks.
+const TAKES_FEATURE = 'm6b-ui-take-lanes';
+
+test('Take lanes tour (m6b-ui-take-lanes)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== TAKES_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(57, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  const next = () => number++;
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-takes-'));
+  let engine: EngineClient | undefined;
+  const state = () => engine!.ofType('record.changed').at(-1) as unknown as { takes: ReadonlyArray<{ pass: number }> } | undefined;
+  interface TourRect { clipId: string; trackId: string; x: number; y: number; width: number; height: number; takeMenu?: boolean; takeRow?: number }
+  const rects = () => page.evaluate(() => (window as unknown as { __siannTimeline: { clips(): TourRect[] } }).__siannTimeline.clips());
+  try {
+    const bundle = prepareBundle();
+    cliExec(bundle, { op: 'track.add', trackId: 'trk_take', name: 'Take', channels: 1 });
+    cliExec(bundle, { op: 'track.set_input', trackId: 'trk_take', input: { port: 0, channels: 1 } });
+    cliExec(bundle, { op: 'track.set_solo', trackId: 'trk_voxlead', solo: false });
+    cliExec(bundle, { op: 'session.set_locators', left: String(RATE / 2), right: String(2 * RATE + RATE / 2) });
+    await launch(path.join(scratch, 'sessions'), { SIANN_ENGINE_TEST_ARGS: JSON.stringify(['--device', 'fake']) });
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    engine = await engineClient(page, { events: true });
+    const recordEnable = page.getByTestId('track-record-trk_take');
+    await expect
+      .poll(async () => {
+        if ((await recordEnable.getAttribute('aria-disabled')) !== 'true') return true;
+        await engine!.call('engine.select_device', { id: 'fake', inputId: 'fake' });
+        return false;
+      }, { timeout: 30_000, intervals: [500, 1000, 2000] })
+      .toBe(true);
+    await expect.poll(async () => ((await engine!.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
+    await page.getByTestId('track-header-trk_take').locator('.name').click();
+    await recordEnable.click();
+    await expect(recordEnable).toHaveAttribute('aria-pressed', 'true');
+    const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
+    await page.mouse.click(canvas.x + canvas.width - 20, canvas.y + canvas.height - 14);
+    await page.keyboard.press('Shift+KeyF');
+    await engine!.call('transport.set_cycle', { enabled: true });
+    await page.getByTestId('transport-record').click();
+    await expect.poll(() => state()?.takes[0]?.pass ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(3);
+    await page.getByTestId('transport-stop').click();
+    const passes = state()!.takes[0]!.pass;
+    await recordEnable.click();
+    await expect(page.getByTestId('take-lanes-trk_take')).toBeVisible();
+    await expect(page.getByTestId('take-lanes-trk_take').locator('.tk-head')).toHaveCount(passes);
+    await page.getByTestId('track-header-trk_take').locator('.name').click();
+    await shoot(page, 'Take lanes: open after a loop recording', `The ${passes} passes of the loop recording opened in ${passes} take lanes under the track (they open once by themselves): each lane's head has its colour bar, number, "Take N", its length and Use, the heard one lit (Used); its clip is drawn full, the others dimmed. The header's button reads "${passes} takes"; the foot holds Keep the chosen one and Takes to tracks. The listen button of the mockup is left out (3.5). Reference: arrange/shots/takes-a.png.`, { number: next(), feature: TAKES_FEATURE });
+
+    await page.getByTestId('track-takes-trk_take').click();
+    await expect(page.getByTestId('take-lanes-trk_take')).toHaveCount(0);
+    const titled = (await rects()).filter((r) => r.trackId === 'trk_take' && r.takeMenu === true).at(-1)!;
+    await page.mouse.click(canvas.x + titled.x + titled.width - 12, canvas.y + titled.y + 9);
+    await expect(page.getByTestId('take-menu')).toBeVisible();
+    await shoot(page, 'Take lanes: closed, the take menu', 'Closed, the track is one row again and its heard clip\'s title ends in ▾: a click there opens the take menu, which names every take with a check on the heard one, and Show take lanes. Reference: arrange/shots/takes-a-state1.png.', { number: next(), feature: TAKES_FEATURE });
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('take-menu')).toHaveCount(0);
+
+    await page.getByTestId('track-takes-trk_take').click();
+    await page.getByTestId('take-split-trk_take').click();
+    await expect(page.getByTestId('take-lanes-trk_take')).toHaveCount(0);
+    await expect(page.locator('[data-testid^="track-header-"]')).toHaveCount(await page.locator('[data-testid^="track-header-"]').count());
+    await shoot(page, 'Take lanes: after Takes to tracks', `One revision moved every take but the heard one to a new track under it (named after the track and the take), each heard there; the track keeps its heard take alone, so its button and lanes are gone. App-only state: the mockup does not draw it.`, { number: next(), feature: TAKES_FEATURE });
+  } finally {
+    engine?.close();
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: take lanes states to ${number - 1} in ${OUT}`);
+});

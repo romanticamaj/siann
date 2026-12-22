@@ -508,3 +508,28 @@ test("the marker track's words and the marker step words are in every catalog, t
     assert.ok(String(zhHans[key]).includes('标记'), `zh-Hans ${key}`);
   }
 });
+
+test('the take lanes\' words are in every catalog, takes-a\'s in zh-Hant and the glossary\'s in all three (m6b-ui-take-lanes)', () => {
+  const words: Array<[Key, string, string, string]> = [
+    ['takes.use', 'Use', '選用', '选用'],
+    ['takes.used', 'Used', '已選用', '已选用'],
+    ['takes.keep', 'Keep the chosen one', '只保留選用的', '只保留选用的'],
+    ['takes.toTracks', 'Takes to tracks', '拆成音軌', '拆成音轨'],
+    ['takes.take', 'Take {n}', '第 {n} 次', '第 {n} 次'],
+    ['takes.menuTitle', 'Which take to use', '這一段要用哪一次', '这一段要用哪一次'],
+    ['takes.showLanes', 'Show take lanes', '顯示分次軌', '显示分次轨'],
+  ];
+  for (const [key, english, traditional, simplified] of words) {
+    assert.equal(en[key], english, key);
+    assert.equal(zhHant[key], traditional, key);
+    assert.equal(zhHans[key], simplified, key);
+  }
+  assert.equal(en['takes.count']({ n: 1 }), '1 take');
+  assert.equal(en['takes.count']({ n: 4 }), '4 takes');
+  assert.equal(zhHant['takes.count']({ n: 4 }), '4 次');
+  assert.equal(zhHans['takes.count']({ n: 4 }), '4 次');
+  const keys: Key[] = ['takes.toggle', 'takes.trackName', 'command.take.previous', 'command.take.next', 'glue.refused.other_lane'];
+  for (const [name, catalog] of [['en', en] as const, ['zh-Hant', zhHant] as const, ['zh-Hans', zhHans] as const]) {
+    for (const key of keys) assert.ok(typeof catalog[key] === 'string' && (catalog[key] as string).length > 0, `${name} ${key}`);
+  }
+});
