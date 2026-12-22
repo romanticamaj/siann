@@ -261,11 +261,11 @@ code, dd { font-family: var(--font-mono); }
 /* The position and the tempo are button.cell (m5c-ui-transport): a click
    opens their field. The locators are the .loc's two buttons; the Sig cell is
    .static, a readout. */
-.lcd button.cell { min-height: 0; padding: 0 var(--space-11q); background: none; border: 0; border-right: var(--hairline) solid var(--display-line); border-radius: 0; white-space: nowrap; text-align: left; cursor: pointer; }
+.lcd button.cell { min-height: 0; padding: 0 var(--space-11q); letter-spacing: inherit; background: none; border: 0; border-right: var(--hairline) solid var(--display-line); border-radius: 0; white-space: nowrap; text-align: left; cursor: pointer; }
 .lcd button.cell:hover:not([aria-disabled="true"]) { background: var(--bg-2); }
 .lcd .loc { display: flex; gap: var(--space-1h); align-items: baseline; }
 .lcd .loc > em { font-style: normal; color: var(--tx-3); }
-.lcd .loc button { min-height: 0; padding: 0 var(--space-half); background: none; border: 0; border-radius: var(--radius-s); font: var(--fw-ui) var(--fs-session)/1.4 var(--font-num); color: var(--tx-2); }
+.lcd .loc button { min-height: 0; padding: 0 var(--space-half); letter-spacing: inherit; background: none; border: 0; border-radius: var(--radius-s); font: var(--fw-ui) var(--fs-session)/1.4 var(--font-num); color: var(--tx-2); }
 .lcd .loc button:hover { color: var(--tx-0); background: var(--bg-3); }
 .lcd .cell.static .val { color: var(--tx-3); }
 /* The position field over the position cell (Shift+P, or a click). */
