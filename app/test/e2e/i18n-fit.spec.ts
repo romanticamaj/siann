@@ -1638,8 +1638,8 @@ test('the take lanes\' controls fit in every locale at either window size', asyn
         .toBeGreaterThan(0)
         .then(() => page.evaluate(() => (window as unknown as { __siannTimeline: { clips(): Array<{ takeMenu?: boolean; x: number; y: number; width: number }> } }).__siannTimeline.clips().filter((r) => r.takeMenu === true).at(-1)!));
       const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
-      await page.mouse.click(canvas.x + titled.x + Math.max(4, titled.width - 12), canvas.y + titled.y + 9);
-      await expect(page.getByTestId('take-menu')).toBeVisible();
+      await page.mouse.click(canvas.x + Math.max(titled.x, 0) + Math.min(12, titled.width / 2), canvas.y + titled.y + 9);
+      await expect(page.getByTestId('take-menu'), `${locale} ${size.width}x${size.height}`).toBeVisible();
       for (const entry of await overflowing(MENU)) failures.push(`${locale} ${size.width}x${size.height} (take menu): ${entry}`);
       for (const entry of await wrapped(MENU)) failures.push(`${locale} ${size.width}x${size.height} (take menu): ${entry}`);
       await page.keyboard.press('Escape');

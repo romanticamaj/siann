@@ -73,6 +73,7 @@
 .tk-head .n{display:grid;place-items:center;font:var(--fw-ui) var(--fs-10h) var(--font-num);color:var(--tx-2)}
 .tk-head .b{display:flex;align-items:center;gap:var(--space-1h);padding:0 var(--space-2);min-width:0;font-size:var(--fs-small);color:var(--tx-2)}
 .tk-head.on .b{color:var(--tx-1)}
+.tk-head .b > span{white-space:nowrap}
 .tk-head .b small{color:var(--tx-hint);font-size:var(--fs-10h);white-space:nowrap}
 .use{height:calc(5 * var(--space));padding:0 var(--space-2);border-radius:var(--radius-10);border:var(--hairline) solid var(--line-2);background:var(--bg-3);color:var(--tx-2);font-size:var(--fs-10h);white-space:nowrap;margin-left:auto}
 .use:hover{color:var(--tx-0);background:var(--bg-5)}

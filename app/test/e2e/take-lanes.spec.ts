@@ -185,6 +185,11 @@ async function recordPasses(): Promise<number> {
   return passes;
 }
 
+// The middle of the part of a clip in view (auto-scroll may have moved its start or its end out).
+const inside = async (r: { x: number; width: number }) => {
+  const box = (await page.getByTestId('timeline-canvas').boundingBox())!;
+  return (Math.max(r.x, 0) + Math.min(r.x + r.width, box.width)) / 2 - r.x;
+};
 const rects = () => hook<Rect[]>('clips');
 const rowRects = async () => (await rects()).filter((r) => r.takeRow !== undefined);
 const lanes = (p: Page) => p.getByTestId('take-lanes-trk_rec');
@@ -210,14 +215,14 @@ test('after a three-pass loop recording the lanes open once, each pass in its ow
   const rows = await rowRects();
   expect(new Set(rows.map((r) => r.takeRow)).size).toBe(passes);
   const heardRow = rows.find((r) => r.takeRow === heard)!;
-  await clickCanvas(heardRow.x + heardRow.width - 8, heardRow.y + heardRow.height / 2);
+  await clickCanvas(heardRow.x + (await inside(heardRow)), heardRow.y + heardRow.height / 2);
   await expect.poll(() => hook<string[]>('selectedClips')).toEqual([heardRow.clipId]);
 
   // A click on a muted pass in its row selects and chooses it: one revision, one undo.
   const first = rows.find((r) => r.takeRow === 0)!;
   await operation(
     'a click in a take lane',
-    () => clickCanvas(first.x + first.width - 8, first.y + first.height / 2),
+    async () => clickCanvas(first.x + (await inside(first)), first.y + first.height / 2),
     async () => {
       await expect.poll(heardLanes).toEqual([0]);
       await expect.poll(() => hook<string[]>('selectedClips')).toEqual([first.clipId]);
@@ -226,13 +231,14 @@ test('after a three-pass loop recording the lanes open once, each pass in its ow
   );
   await expect.poll(heardLanes).toEqual([heard]);
 
-  // Use on a lane header chooses the whole take.
+  // Use on a lane header chooses the whole take (a lane neither heard nor 0).
+  const other = Array.from({ length: passes }, (_, lane) => lane).find((lane) => lane !== heard && lane !== 0)!;
   await operation(
     'Use',
-    () => page.getByTestId('take-use-trk_rec-1').click(),
+    () => page.getByTestId(`take-use-trk_rec-${other}`).click(),
     async () => {
-      await expect.poll(heardLanes).toEqual([1]);
-      await expect(page.getByTestId('take-use-trk_rec-1')).toHaveText(en['takes.used']);
+      await expect.poll(heardLanes).toEqual([other]);
+      await expect(page.getByTestId(`take-use-trk_rec-${other}`)).toHaveText(en['takes.used']);
     },
   );
 
@@ -248,9 +254,11 @@ test('after a three-pass loop recording the lanes open once, each pass in its ow
     .not.toBeNull()
     .then(async () => (await rects()).filter((r) => r.takeMenu === true && r.trackId === 'trk_rec'));
   const top = titled.at(-1)!;
-  await clickCanvas(top.x + top.width - 12, top.y + 3 + 6);
+  await clickCanvas(top.x + (await inside(top)), top.y + 3 + 6);
   const menu = page.getByTestId('take-menu');
   await expect(menu).toBeVisible();
+  // Fixed at the press, inside the window (a .menu alone is absolute in the lanes' frame).
+  await expect(menu).toBeInViewport({ ratio: 1 });
   await expect(menu).toHaveClass(/\bmenu\b/);
   await expect(menu.locator('.mi[data-lane]')).toHaveCount(passes);
   await expect(menu.locator(`.mi[data-lane="${heard}"]`)).toHaveClass(/\bchk\b/);
@@ -267,7 +275,8 @@ test('after a three-pass loop recording the lanes open once, each pass in its ow
 
   // Up and Down move the choice and the selection.
   const heardRect = (await rects()).find((r) => r.trackId === 'trk_rec' && r.takeMenu === true && r.takeRow === undefined && r.clipId === top.clipId)!;
-  await clickCanvas(heardRect.x + heardRect.width - 12, heardRect.y + heardRect.height - 14);
+  const selectHeard = async () => clickCanvas(heardRect.x + (await inside(heardRect)), heardRect.y + heardRect.height - 14);
+  await selectHeard();
   await expect.poll(() => hook<string[]>('selectedClips')).toEqual([heardRect.clipId]);
   await operation(
     'Up',
@@ -278,13 +287,18 @@ test('after a three-pass loop recording the lanes open once, each pass in its ow
       await expect.poll(() => hook<string[]>('selectedClips')).toEqual([now.id]);
     },
   );
-  await operation(
-    'Down',
-    () => page.keyboard.press('ArrowDown'),
-    async () => {
-      await expect.poll(heardLanes).toEqual([Math.min(heard + 1, passes - 1)]);
-    },
-  );
+  // From the heard take again: Down chooses the lane below it (the last pass, cut by Stop).
+  await selectHeard();
+  await expect.poll(() => hook<string[]>('selectedClips')).toEqual([heardRect.clipId]);
+  if (heard + 1 < passes) {
+    await operation(
+      'Down',
+      () => page.keyboard.press('ArrowDown'),
+      async () => {
+        await expect.poll(heardLanes).toEqual([heard + 1]);
+      },
+    );
+  }
 
   // The button opens them again.
   await button.click();

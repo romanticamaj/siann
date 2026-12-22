@@ -2094,13 +2094,19 @@ test('Take lanes tour (m6b-ui-take-lanes)', async () => {
     await recordEnable.click();
     await expect(page.getByTestId('take-lanes-trk_take')).toBeVisible();
     await expect(page.getByTestId('take-lanes-trk_take').locator('.tk-head')).toHaveCount(passes);
+    // The Take track is the last: a vertical wheel brings its lanes under the ruler.
+    await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
+    await page.mouse.wheel(0, 600);
+    await expect(page.getByTestId('take-lanes-trk_take')).toBeInViewport();
     await page.getByTestId('track-header-trk_take').locator('.name').click();
     await shoot(page, 'Take lanes: open after a loop recording', `The ${passes} passes of the loop recording opened in ${passes} take lanes under the track (they open once by themselves): each lane's head has its colour bar, number, "Take N", its length and Use, the heard one lit (Used); its clip is drawn full, the others dimmed. The header's button reads "${passes} takes"; the foot holds Keep the chosen one and Takes to tracks. The listen button of the mockup is left out (3.5). Reference: arrange/shots/takes-a.png.`, { number: next(), feature: TAKES_FEATURE });
 
     await page.getByTestId('track-takes-trk_take').click();
     await expect(page.getByTestId('take-lanes-trk_take')).toHaveCount(0);
-    const titled = (await rects()).filter((r) => r.trackId === 'trk_take' && r.takeMenu === true).at(-1)!;
-    await page.mouse.click(canvas.x + titled.x + titled.width - 12, canvas.y + titled.y + 9);
+    const titledRects = async () => (await rects()).filter((r) => r.trackId === 'trk_take' && r.takeMenu === true);
+    await expect.poll(async () => (await titledRects()).length).toBeGreaterThan(0);
+    const titled = (await titledRects()).at(-1)!;
+    await page.mouse.click(canvas.x + Math.max(titled.x, 0) + Math.min(12, titled.width / 2), canvas.y + titled.y + 9);
     await expect(page.getByTestId('take-menu')).toBeVisible();
     await shoot(page, 'Take lanes: closed, the take menu', 'Closed, the track is one row again and its heard clip\'s title ends in ▾: a click there opens the take menu, which names every take with a check on the heard one, and Show take lanes. Reference: arrange/shots/takes-a-state1.png.', { number: next(), feature: TAKES_FEATURE });
     await page.keyboard.press('Escape');
@@ -2109,7 +2115,7 @@ test('Take lanes tour (m6b-ui-take-lanes)', async () => {
     await page.getByTestId('track-takes-trk_take').click();
     await page.getByTestId('take-split-trk_take').click();
     await expect(page.getByTestId('take-lanes-trk_take')).toHaveCount(0);
-    await expect(page.locator('[data-testid^="track-header-"]')).toHaveCount(await page.locator('[data-testid^="track-header-"]').count());
+    await expect(page.getByTestId('track-takes-trk_take')).toHaveCount(0);
     await shoot(page, 'Take lanes: after Takes to tracks', `One revision moved every take but the heard one to a new track under it (named after the track and the take), each heard there; the track keeps its heard take alone, so its button and lanes are gone. App-only state: the mockup does not draw it.`, { number: next(), feature: TAKES_FEATURE });
   } finally {
     engine?.close();

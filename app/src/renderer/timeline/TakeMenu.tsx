@@ -51,7 +51,7 @@ export function TakeMenu({ items, guard, at, onChoose, onShowLanes, onClose }: T
   };
   return (
     <div
-      className="menu"
+      className="menu take-menu"
       data-testid="take-menu"
       data-popup=""
       role="menu"

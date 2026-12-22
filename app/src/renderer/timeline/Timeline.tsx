@@ -551,7 +551,8 @@ export function Timeline({
         },
         onMenu: (trackId, clipId, x, y) => {
           setMenu(null);
-          setTakeMenu({ trackId, clipId, x, y });
+          // After the press: the zone (tabIndex -1) takes the focus on it, which the menu then takes back.
+          window.setTimeout(() => setTakeMenu({ trackId, clipId, x, y }), 0);
         },
       },
       // m6a-ui-automation: the open lanes of this session, while the engine lists them.

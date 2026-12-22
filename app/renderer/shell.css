@@ -22,7 +22,7 @@
 /* The app's overlays, which the mockup does not draw, keep the plain text
    styles of the page before the port: every zone takes base.css's body text,
    as the mockup does. */
-.toasts, .about-panel, .confirm-dialog, .studio-setup, .start-view, .time-format-menu, .grid-type-menu, .event-display-menu, .click-level, .record-options, .pending-takes, .key-commands, .track-menu, .add-track-pop, dialog.dlg {
+.toasts, .about-panel, .confirm-dialog, .studio-setup, .start-view, .time-format-menu, .grid-type-menu, .event-display-menu, .click-level, .record-options, .pending-takes, .key-commands, .track-menu, .take-menu, .add-track-pop, dialog.dlg {
   line-height: var(--line-height);
   letter-spacing: normal;
   font-variant-numeric: tabular-nums;
@@ -1333,13 +1333,13 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
    .segc (ui/base.css). Both open at client coordinates (timeline/popup.ts).
    What the mockup draws and its report does not list as shared (.frow, .hint,
    .input, .pick, the buttons) is styled under the panel only (11.1). */
-.add-track-pop, .track-menu { position: fixed; outline: none; }
+.add-track-pop, .track-menu, .take-menu { position: fixed; outline: none; }
 /* The labels' column is the widest label's, so a longer language widens the panel;
    a long bus name in a list does not. */
 .add-track-pop { display: grid; grid-template-columns: minmax(calc(var(--field-h) * 3), auto) 1fr; column-gap: var(--space-2); width: max-content; min-width: calc(var(--field-h) * 13.75); max-width: 100vw; }
 .track-menu { max-width: calc(var(--space) * 80); }
 .track-menu .mh { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.track-menu .mi:disabled { color: var(--tx-4); background: none; }
+.track-menu .mi:disabled, .take-menu .mi:disabled { color: var(--tx-4); background: none; }
 .add-track-pop .segc > button { white-space: nowrap; }
 .add-track-pop .frow { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; margin: 0 0 var(--space-2); font-size: var(--fs-body); color: var(--tx-2); }
 .add-track-pop .hint { color: var(--tx-hint); font-size: var(--fs-small); white-space: nowrap; }
