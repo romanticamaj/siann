@@ -323,15 +323,30 @@ test('a take control below the view that takes the focus scrolls the lanes, and 
   await launch();
   await recordPasses();
   await expect(lanes(page)).toBeVisible();
-  // A short window puts the lanes' foot below the event display.
-  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1440, 480));
+  // A short window (the shortest the window allows) puts the lanes' foot
+  // below the event display.
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1440, 600));
   const body = page.getByTestId('track-list-body');
   const split = page.getByTestId('take-split-trk_rec');
   const below = async () => {
     const box = (await body.boundingBox())!;
     return (await split.boundingBox())!.y >= box.y + box.height;
   };
-  await expect.poll(below).toBe(true);
+  // And taller tracks (Ctrl+Shift with the wheel), as many steps as it takes.
+  const inCanvas = await canvasAt(200, 100);
+  await page.mouse.move(inCanvas.x, inCanvas.y);
+  await expect
+    .poll(async () => {
+      if (await below()) return true;
+      await page.keyboard.down('Control');
+      await page.keyboard.down('Shift');
+      await page.mouse.wheel(0, -120);
+      await page.keyboard.up('Shift');
+      await page.keyboard.up('Control');
+      return false;
+    })
+    .toBe(true);
+  await expect.poll(async () => (await hook<{ scrollY?: number }>('view')).scrollY ?? 0).toBe(0);
   const aligned = async () => {
     await painted();
     expect(await body.evaluate((el) => el.scrollTop), 'the list keeps no native scroll').toBe(0);
@@ -358,8 +373,7 @@ test('a take control below the view that takes the focus scrolls the lanes, and 
 
   // Back to the top, then the pointer's way, as the tour takes it: the scroll
   // into view before the click (here alone, without the click's revision).
-  const middle = await canvasAt(200, 100);
-  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.move(inCanvas.x, inCanvas.y);
   await page.mouse.wheel(0, -2000);
   await expect.poll(async () => (await hook<{ scrollY?: number }>('view')).scrollY ?? 0).toBe(0);
   await expect.poll(below).toBe(true);
