@@ -8,7 +8,11 @@
 // can carry one action (m5c-ui-device-choice: the way into Studio Setup).
 
 import type { Locale } from '../i18n/locale';
+import { translator } from '../i18n/t';
 import type { PhaseState } from '../model/connection-phase';
+import type { DeviceListSource } from '../model/device-list';
+import { currentDevice, deviceName } from '../model/device-groups';
+import type { EngineStatus } from '../model/engine-status';
 
 export interface ToastAction {
   readonly label: (locale: Locale) => string;
@@ -119,5 +123,58 @@ export function announceReconnects(phases: PhaseSource, toasts: ToastStore, mess
     if (!reconnect || reconnect.count === announced) return;
     announced = reconnect.count;
     toasts.push(message(reconnect.revision));
+  });
+}
+
+// What announceDeviceChanges reads of engine.status.
+export interface StatusSource {
+  getSnapshot(): EngineStatus | null;
+  subscribe(listener: () => void): () => void;
+}
+
+// One toast when a running device is lost (device_lost) and one when it runs
+// again (m5c-ui-status-first-run; UI redesign 11.1), each with a Studio Setup
+// button, in the UI locale and re-worded on a language switch. A device that
+// never ran, or the engine going away, raises none.
+export function announceDeviceChanges(
+  status: StatusSource,
+  devices: DeviceListSource,
+  toasts: ToastStore,
+  options: { readonly locale: () => Locale; readonly openSetup: () => void },
+): () => void {
+  const action: ToastAction = { label: (locale) => translator(locale)('setup.title'), run: options.openSetup };
+  const nameOf = (snapshot: EngineStatus): string | null => {
+    const list = devices.getSnapshot().devices ?? [];
+    const id = snapshot.device?.id;
+    if (!id) return null;
+    return list.find((d) => d.id === id)?.name ?? currentDevice(list)?.name ?? deviceName(id, list);
+  };
+  const say = (key: 'setup.toast.lost' | 'setup.toast.back', device: string) => {
+    const line = (locale: Locale) => translator(locale)(key, { device });
+    toasts.push(line(options.locale()), line, action);
+  };
+  const first = status.getSnapshot();
+  let running = first?.device ? (nameOf(first) ?? '') : null;
+  let lost: string | null = null;
+  return status.subscribe(() => {
+    const snapshot = status.getSnapshot();
+    if (snapshot?.device) {
+      const name = nameOf(snapshot) ?? '';
+      if (lost !== null) say('setup.toast.back', name);
+      lost = null;
+      running = name;
+      return;
+    }
+    if (snapshot?.deviceError?.code === 'device_lost') {
+      if (running !== null && lost === null) {
+        lost = running;
+        say('setup.toast.lost', running);
+      }
+      running = null;
+      return;
+    }
+    // Another error, or no answer (the engine went away): the loss is over without a return.
+    if (snapshot) lost = null;
+    running = null;
   });
 }

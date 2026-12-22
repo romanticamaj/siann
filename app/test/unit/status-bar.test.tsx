@@ -7,16 +7,19 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import type { Locale, LocaleStore } from '../../src/renderer/i18n/locale';
 import { installLocaleStore, translator } from '../../src/renderer/i18n/t';
 import type { AboutInfo } from '../../src/renderer/model/session-client';
 import { SessionClient } from '../../src/renderer/model/session-client';
-import { AboutButton, AboutLine, AboutPanel, StatusBar } from '../../src/renderer/shell/StatusBar';
+import { AboutButton, AboutLine, AboutPanel, DeviceSegmentView, StatusBar } from '../../src/renderer/shell/StatusBar';
 import type { Capabilities } from '../../src/renderer/model/capabilities';
 import { parseEngineStatus, type EngineStatus, type EngineStatusSource } from '../../src/renderer/model/engine-status';
 import { PlanStore } from '../../src/renderer/model/plan-store';
+import { parseDevices } from '../../src/renderer/model/device-groups';
+import { deviceSegment } from '../../src/renderer/model/device-segment';
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
 
 const DESKTOP: AboutInfo = {
@@ -153,8 +156,8 @@ function disconnectedClient(): SessionClient {
 }
 
 const STATUS = parseEngineStatus({
-  device: { id: 'fake', sampleRate: 48000, bufferFrames: 256, inputLatencyFrames: 240, outputLatencyFrames: 480 },
-  xruns: '4',
+  device: { id: 'fake', sampleRate: 48000, bufferFrames: 256, inputLatencyFrames: 240, outputLatencyFrames: 480, input: { id: 'fake', channels: 2, latencyFrames: 240 } },
+  xruns: '0',
 });
 
 test('the status bar shows device, latency, xruns and the side heard, and keeps the diagnostics in the About panel', () => {
@@ -171,8 +174,9 @@ test('the status bar shows device, latency, xruns and the side heard, and keeps 
   const outside = bar.slice(0, panelAt);
   const inside = bar.slice(panelAt);
   // The device segment as the mockup draws it: an id without a slash is shown once.
-  assert.match(outside, /<span data-part="status-device" data-testid="device"[^>]*>fake · <b class="num">48 kHz<\/b> \/ <b class="num">256<\/b> · <span class="num" data-testid="latency">15\.0 ms<\/span><\/span>/);
-  assert.match(outside, /<span data-part="status-xruns"><b class="num" data-testid="xruns">4<\/b> xruns<\/span>/);
+  // Without Studio Setup (no onStudioSetup) it is a plain span with the mockup's class.
+  assert.match(outside, /<span class="devseg" data-part="status-device" data-testid="device" data-state="running"><span class="lead">fake · <\/span><b class="num">48 kHz<\/b> \/ <b class="num">256<\/b> · <span class="num" data-testid="latency">15\.0 ms<\/span><\/span>/);
+  assert.match(outside, /<span data-part="status-xruns"><b class="num" data-testid="xruns">0<\/b> xruns<\/span>/);
   // The side heard in words (m5-ui-plan-panel): main or proposal, never a branch id; lower-case in the bar.
   assert.match(outside, /<span class="hear" data-part="status-hearing"><svg class="i s"[^>]*>.*?<\/svg>Hearing <b data-testid="status-heard" data-heard="main">main<\/b><\/span>/);
   assert.match(outside, /data-testid="saved-revision"/);
@@ -230,7 +234,7 @@ test('the status bar has the mockup\'s structure and words in en, zh-Hant and zh
       const outside = bar.slice(0, bar.indexOf('<dialog'));
       assert.match(outside, /^<footer class="statusbar" data-region="status-bar" data-testid="status-bar"/);
       assert.ok(outside.includes(`<span data-part="status-engine" data-testid="status" data-status="disconnected"><i class="ok"></i><b>${engine}</b></span>`), `${locale}: ${outside}`);
-      assert.ok(outside.includes(`<b class="num" data-testid="xruns">4</b> ${w.xruns}</span>`), locale);
+      assert.ok(outside.includes(`<b class="num" data-testid="xruns">0</b> ${w.xruns}</span>`), locale);
       assert.ok(outside.includes(`</svg>${w.hearing} <b data-testid="status-heard" data-heard="main">${w.main}</b></span>`), locale);
       assert.match(outside, /<span class="right"><span class="loc" data-part="status-locale"><svg class="i s" viewBox="0 0 16 16"[^>]*>/);
       assert.match(outside, new RegExp(`</svg>${w.locale}<select[^>]*data-testid="locale-switch"`), locale);
@@ -264,5 +268,57 @@ test('the saved revision is the saved mark\'s baseline (UR-4); the head revision
   for (const props of [{ saved: saved(null) }, {}]) {
     const empty = renderToStaticMarkup(<StatusBar client={disconnectedClient()} plans={new PlanStore()} engineStatus={statusSource(null)} {...props} />);
     assert.ok(empty.includes('data-testid="saved-revision"></b>'), empty);
+  }
+});
+
+// m5c-ui-status-first-run (UI redesign 11.1; audio-setup mockup `status-bar`):
+// the device segment is the mockup's button.devseg, which opens Studio Setup;
+// its states carry the mockup's markup (the dot, <b>, .tag.warn) and words.
+const RUNNING_NO_INPUT = parseEngineStatus({
+  device: { id: 'Windows Audio/Speakers (Realtek)', sampleRate: 48000, bufferFrames: 480, inputLatencyFrames: 0, outputLatencyFrames: 2400, input: null },
+  xruns: '0',
+});
+const SPEAKERS_LIST = { getSnapshot: () => ({ devices: parseDevices({ devices: [{ id: 'Windows Audio/Speakers (Realtek)', type: 'Windows Audio', name: 'Speakers (Realtek)', current: true }] }), last: null }), subscribe: () => () => undefined };
+
+function barWith(status: EngineStatus | null, onStudioSetup?: () => void, devices = SPEAKERS_LIST): string {
+  const bar = renderToStaticMarkup(
+    <CapabilitiesContext.Provider value={{ methods: ['engine.status'], features: {} }}>
+      <StatusBar client={disconnectedClient()} plans={new PlanStore()} engineStatus={statusSource(status)} devices={devices} {...(onStudioSetup ? { onStudioSetup } : {})} />
+    </CapabilitiesContext.Provider>,
+  );
+  return bar.slice(0, bar.indexOf('<dialog'));
+}
+
+test('the device segment is a button.devseg that opens Studio Setup, with the mockup\'s tag for no input', () => {
+  const t = translator('en');
+  const outside = barWith(RUNNING_NO_INPUT, () => undefined);
+  // The name is the one part that shortens and the kind is left out in a small window (span.lead and span.kind, shell.css); the whole line is the title.
+  const segment = deviceSegment(RUNNING_NO_INPUT!, SPEAKERS_LIST.getSnapshot(), 48000, false, t);
+  assert.ok(segment.tooltip.startsWith(`${t('setup.kind.shared')} · Speakers (Realtek) · 48 kHz / 480 · 50.0 ms · ${t('status.tag.noInput')}`), segment.tooltip);
+  assert.ok(
+    outside.includes(`<button type="button" class="devseg" data-part="status-device" data-testid="device" data-state="running" title="${segment.tooltip}"><span class="lead"><span class="kind">${t('setup.kind.shared')} · </span>Speakers (Realtek) · </span><b class="num">48 kHz</b> / <b class="num">480</b> · <span class="num" data-testid="latency">50.0 ms</span><span class="tag warn">${t('status.tag.noInput')}</span></button>`),
+    outside,
+  );
+  // A click opens Studio Setup.
+  let opened = 0;
+  const element = DeviceSegmentView({ segment, onOpen: () => (opened += 1) }) as ReactElement<{ onClick: () => void }>;
+  element.props.onClick();
+  assert.equal(opened, 1);
+});
+
+test('dropouts, lost, cannot open and none have the mockup\'s markup, and no engine code', () => {
+  const t = translator('en');
+  const dropouts = barWith(parseEngineStatus({ ...RUNNING_NO_INPUT, device: { id: 'fake', sampleRate: 48000, bufferFrames: 32, inputLatencyFrames: 32, outputLatencyFrames: 32, input: { id: 'fake', channels: 2, latencyFrames: 32 } }, xruns: '7' }), () => undefined);
+  assert.ok(dropouts.includes(`<span data-part="status-xruns" class="xruns-warn" title="${t('status.xrunsHint')}"><b class="num" data-testid="xruns">7</b> ${t('status.xrunsUnit')} · ${t('status.xrunsHint')}</span>`), dropouts);
+  const lost = barWith(parseEngineStatus({ device: null, deviceError: { code: 'device_lost', message: 'gone' }, xruns: '0' }), () => undefined);
+  assert.ok(lost.includes(`<button type="button" class="devseg warn" data-part="status-device" data-testid="device" data-state="lost" title="${t('status.lost.title', { device: 'Speakers (Realtek)' })} · ${t('status.lost.rest')}\n${t('status.openSetup')}"><span class="dot warn pulse"></span><b>${t('status.lost.title', { device: 'Speakers (Realtek)' })}</b> · ${t('status.lost.rest')}</button>`), lost);
+  const failed = barWith(parseEngineStatus({ device: null, deviceError: { code: 'device_open_failed', message: 'held' }, xruns: '0' }), () => undefined);
+  assert.ok(failed.includes(`class="devseg err" data-part="status-device" data-testid="device" data-state="failed" title="${t('status.failed.title', { device: 'Speakers (Realtek)' })} · ${t('status.failed.rest')}\n${t('status.openSetup')}"><span class="dot err"></span><b>${t('status.failed.title', { device: 'Speakers (Realtek)' })}</b> · ${t('status.failed.rest')}</button>`), failed);
+  const none = barWith(parseEngineStatus({ device: null, deviceError: { code: 'no_device', message: 'none' }, xruns: '0' }), () => undefined);
+  assert.ok(none.includes(`<span class="dot err"></span><b>${t('status.none.title')}</b> · ${t('status.none.rest')}</button>`), none);
+  for (const html of [lost, failed, none]) {
+    assert.ok(!/device_lost|device_open_failed|no_device/.test(html), html);
+    // Only a running device shows the xruns.
+    assert.ok(!html.includes('data-part="status-xruns"'), html);
   }
 });

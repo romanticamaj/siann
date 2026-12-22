@@ -12,7 +12,6 @@
 // it on a channel of its own, for the top bar to write through refs, and only
 // for an engine that lists features.load.
 
-import type { T } from '../i18n/t';
 import type { SessionClient } from './session-client';
 
 export const ENGINE_STATUS_POLL_MS = 1000;
@@ -43,9 +42,10 @@ function parseInput(value: unknown): EngineInput | null {
 }
 
 export interface EngineStatus {
-  // null when no device runs; deviceError then says why.
+  // null when no device runs; deviceError then says why: its code, and the
+  // engine's message for Studio Setup's Details (m5c-ui-status-first-run).
   readonly device: EngineDevice | null;
-  readonly deviceError: { readonly code: string } | null;
+  readonly deviceError: { readonly code: string; readonly message: string } | null;
   // The deadline-miss count, a decimal string as the engine reports it.
   readonly xruns: string | null;
   // One row per plugin slot of the heard document (m5b-ui-inserts-master;
@@ -136,8 +136,8 @@ export function parseEngineStatus(value: unknown): EngineStatus | null {
       });
     }
   }
-  const error = raw.deviceError as { code?: unknown } | null | undefined;
-  const deviceError = error && typeof error.code === 'string' ? Object.freeze({ code: error.code }) : null;
+  const error = raw.deviceError as { code?: unknown; message?: unknown } | null | undefined;
+  const deviceError = error && typeof error.code === 'string' ? Object.freeze({ code: error.code, message: typeof error.message === 'string' ? error.message : '' }) : null;
   return Object.freeze({ device, deviceError, xruns: typeof raw.xruns === 'string' ? raw.xruns : null, plugins: parsePlugins(raw.plugins) });
 }
 
@@ -149,40 +149,6 @@ export function parseEngineLoad(value: unknown): EngineLoad | null {
   const average = finite((load as Record<string, unknown>).average);
   const peak = finite((load as Record<string, unknown>).peak);
   return average === null || peak === null ? null : Object.freeze({ average, peak });
-}
-
-// The status bar's device segment, the mockup's "type · name · kHz / buffer
-// · latency ms" (UI redesign 2.1; 10.7, 1): type and name from the device id
-// <type>/<name> (the name alone, shown once, for an id without a slash), the
-// sample rate in kHz, the buffer in frames, and one latency, the round trip
-// (input plus output) in ms with one decimal. Without a device: the device
-// error's code, or the catalog's "no device", as the name, and nothing else.
-export interface StatusFields {
-  readonly type: string | null;
-  readonly name: string;
-  readonly rate: string;
-  readonly buffer: string;
-  readonly latency: string;
-  readonly xruns: string;
-}
-
-// 48000 -> 48, 44100 -> 44.1, 22050 -> 22.05.
-const khz = (sampleRate: number) => String(Math.round(sampleRate) / 1000);
-
-export function statusFields(status: EngineStatus | null, t: T): StatusFields {
-  const device = status?.device ?? null;
-  const xruns = status?.xruns ?? '';
-  if (!device) return { type: null, name: status?.deviceError?.code ?? t('status.noDevice'), rate: '', buffer: '', latency: '', xruns };
-  const slash = device.id.indexOf('/');
-  const roundTrip = ((device.inputLatencyFrames + device.outputLatencyFrames) * 1000) / device.sampleRate;
-  return {
-    type: slash > 0 ? device.id.slice(0, slash) : null,
-    name: slash > 0 ? device.id.slice(slash + 1) : device.id,
-    rate: t('status.sampleRate', { khz: khz(device.sampleRate) }),
-    buffer: String(device.bufferFrames),
-    latency: t('status.latencyValue', { ms: roundTrip.toFixed(1) }),
-    xruns,
-  };
 }
 
 export interface EngineStatusStoreOptions {

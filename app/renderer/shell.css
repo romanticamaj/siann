@@ -32,10 +32,10 @@
 /* The app's controls, outside what the mockup ports. A button the mockup
    draws as a span (.tbtn, .iconbtn, .aibtn, the about line, the lower zone's
    .tab, a strip's .msr and .pk, the project zone toolbar's tools .b and
-   fields .field, the track list's .add, a menu's .mi, a switch's .segc buttons) takes none of
+   fields .field, the track list's .add, a menu's .mi, the status bar's .devseg, a switch's .segc buttons) takes none of
    these: the shared rules draw it, over the reset below. */
 button, select, input { font: inherit; color: inherit; }
-button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .segc > button)) {
+button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .devseg, .segc > button)) {
   white-space: nowrap;
   min-height: var(--control-h);
   padding: 0 calc(var(--space) * 2);
@@ -44,7 +44,7 @@ button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t
   border-radius: var(--radius-m);
   cursor: pointer;
 }
-button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .segc > button)):hover:not(:disabled) { background: var(--bg-5); }
+button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .devseg, .segc > button)):hover:not(:disabled) { background: var(--bg-5); }
 button:disabled { color: var(--tx-4); cursor: default; }
 /* A transport button without a device is the way into Studio Setup
    (m5b-ui-project): aria-disabled, so it still takes the click, and drawn as
@@ -53,11 +53,11 @@ button[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 /* Record too (m5b-ui-recording): the shared .tbtn.rec red (0,2,0) outweighs
    the two rules above, so a disabled Record is dimmed by its own state. */
 .tbtn.rec[aria-disabled="true"], .tbtn.rec:disabled { color: var(--tx-4); }
-button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .segc > button))[aria-pressed="true"] { background: var(--bg-5); border-color: var(--tx-3); }
+button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .devseg, .segc > button))[aria-pressed="true"] { background: var(--bg-5); border-color: var(--tx-3); }
 /* A ported button: Chromium's button rules undone (padding, border,
    background, and the letter spacing and case it resets, both compared
    styles), at no specificity, so every shared rule wins. */
-:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, .segc > button) {
+:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, button.devseg, .segc > button) {
   margin: 0;
   padding: 0;
   border: 0;
@@ -67,8 +67,8 @@ button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t
   text-align: inherit;
   cursor: pointer;
 }
-:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, .segc > button):disabled { cursor: default; }
-:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, .segc > button)[aria-disabled="true"] { cursor: default; }
+:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, button.devseg, .segc > button):disabled { cursor: default; }
+:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, button.devseg, .segc > button)[aria-disabled="true"] { cursor: default; }
 select, input:not([type]), input[type="text"] {
   min-height: var(--control-h);
   background: var(--bg-3);
@@ -909,6 +909,19 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
   cursor: pointer;
 }
 .statusbar .loc:has(select:focus-visible) { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
+/* The device segment (m5c-ui-status-first-run; ui/status-bar.css draws .devseg,
+   a ported button above): its focus ring, the mockup's dot and its pulse, and
+   the xruns in the warning colour. A state other than running is a sentence
+   ("reconnecting…", "click to fix", "click to set up") in --tx-2, where the
+   mockup has --tx-3, for a contrast of 4.5:1 on the bar (UI redesign 11.2). */
+.statusbar .devseg:not([data-state="running"]) { color: var(--tx-2); }
+.statusbar button.devseg:focus-visible { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
+.devseg .dot { width: var(--status-dot); height: var(--status-dot); flex: none; border-radius: var(--radius-round); background: var(--ok); }
+.devseg .dot.warn { background: var(--warn); }
+.devseg .dot.err { background: var(--err); }
+.devseg .dot.pulse { animation: setup-pulse 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .devseg .dot.pulse { animation: none; } }
+.statusbar .xruns-warn, .statusbar .xruns-warn b { color: var(--warn-2); }
 /* The licence line (2.1): the right-hand group and the about button give
    way when the bar is short, and then only the start of the line clips:
    the licence and the source never shrink. Laid out on one baseline, it
@@ -997,6 +1010,12 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .setup-f .big.warn { color: var(--warn-2); }
 .setup-f .done { margin-left: auto; border-color: var(--tx-3); align-self: center; min-height: calc(var(--space) * 7); padding: 0 calc(var(--space) * 4.5); }
 .setup-confirm { display: contents; }
+/* No audio device (m5c-ui-status-first-run; the audio-setup mockup's .ports > .empty), and the strong button of a banner or of it. */
+.studio-setup .ports { padding: 0 var(--space-4) var(--space-3); }
+.studio-setup .empty { padding: calc(var(--space) * 8) var(--space-4); text-align: center; color: var(--tx-3); display: grid; gap: var(--space-2h); justify-items: center; border: var(--hairline) dashed var(--line-2); border-radius: var(--radius-m); }
+.studio-setup .empty b { color: var(--tx-1); font-size: var(--fs-session); font-weight: 600; }
+.studio-setup .empty ul { color: var(--tx-2); margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-half); font-size: var(--fs-small); }
+.studio-setup button.strong { border-color: var(--tx-3); color: var(--tx-0); }
 
 /* The accepted design's dialogs (m5c-ui-export): the shared rules draw the
    panel; what is here is the window's, the browser's dialog rules undone, the
@@ -1089,6 +1108,17 @@ dialog.dlg:focus { outline: none; }
 .start-path { overflow: hidden; text-overflow: ellipsis; color: var(--tx-3); font-size: var(--fs-small); }
 .start-empty { margin: 0; color: var(--tx-3); }
 .start-error { margin: calc(var(--space) * 3) 0 0; color: var(--err); overflow-wrap: anywhere; }
+/* The audio row (m5c-ui-status-first-run; the audio-setup mockup's .audio-row).
+   The ASIO and microphone line is in --tx-2, where the mockup has --tx-3, for
+   a contrast of 4.5:1 on the panel (UI redesign 11.2). */
+.start-view .audio-row { margin-top: calc(var(--space) * 4); padding-top: calc(var(--space) * 3); border-top: var(--hairline) solid var(--line); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space) var(--space-2h); align-items: center; }
+.start-view .audio-row .what { min-width: 0; }
+.start-view .audio-row .what div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.start-view .audio-row .lab { color: var(--tx-3); margin-right: var(--space-2); }
+.start-view .audio-row .tipline { grid-column: 2 / -1; color: var(--tx-2); font-size: var(--fs-small); display: flex; gap: var(--space-2); align-items: center; }
+.start-view .audio-row .dot { width: var(--status-dot); height: var(--status-dot); flex: none; border-radius: var(--radius-round); }
+.start-view .audio-row .dot.warn { background: var(--warn); }
+.start-view .audio-row .dot.off { background: var(--tx-4); }
 
 /* ---- the plan review in place (m5b-ui-ghosts; UI redesign 4.2, 1.6). The
    shared rules draw the ghosts the mockup has (.th.ghost, .msr.ghost,
@@ -1265,7 +1295,25 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
   .lcd .cell[data-part="display-locators"], .lcd .display-locators-empty, .lcd .cell[data-part="display-tempo"], .lcd .cell[data-part="display-signature"] { display: none; }
   .lcd .cell[data-part="display-time"] { border-right: 0; }
   .brand { display: none; }
-  .statusbar [data-part="status-device"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* What gives way in the status bar, in order (UI redesign 11.1, the status
+     bar's decisions of 2026-12-22). The device segment leaves its kind out.
+     Then the start of the about line shortens (its name, version and commit;
+     the licence and the source never do): the right-hand group shrinks before
+     anything else, down to its smallest width. Then the device's name
+     shortens (the name of a running device, .lead; the bold title of another
+     state). The figures and the tags never shrink, so "No input" and the
+     converted rate stay in sight, and the whole line is the segment's
+     tooltip. Each shortened text is one clamped line that breaks at any
+     character, so its smallest width is a character with the ellipsis, which
+     is what gives the right-hand group a smallest width (min-content) to stop
+     at. Past all of that (the pseudo-locale, dropouts with both tags) the
+     segment is cut from its start, so the tags are the last to go. */
+  .statusbar .right:has(> .about) { min-width: min-content; flex-shrink: 10000; }
+  .statusbar .about-summary, .statusbar [data-part="status-device"] > :is(.lead, b:not(.num)) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; min-width: 0; overflow: hidden; white-space: normal; word-break: break-all; }
+  .statusbar [data-part="status-device"] { min-width: 0; overflow: hidden; justify-content: flex-end; }
+  .statusbar [data-part="status-device"] > :not(.lead, b:not(.num)) { flex: none; }
+  .statusbar [data-part="status-device"] .kind { display: none; }
+  .statusbar .xruns-warn { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
 
 /* ---- adding a track (m5c-ui-add-track; UI redesign 11.1, 5A), ported from

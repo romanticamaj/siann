@@ -20,6 +20,13 @@
 // and Escape only close. The dialog's own keydown handler keeps every key from
 // the shell's dispatcher. Absent on an engine that does not list
 // engine.devices and engine.select_device (spec 3.0).
+//
+// The states of engine.status (m5c-ui-status-first-run; the mockup's
+// setup-lost, setup-busy, setup-none, setup-mac): a lost device (warn, Retry
+// now and Use <the default output>), one that cannot open (err, Retry and Use
+// another, the code and message only behind Details), a media code (err, its
+// sentence), no device (the empty state with two checks and Rescan), and the
+// microphone macOS refused (warn, a button to System Settings).
 
 import { useEffect, useRef, useSyncExternalStore, type KeyboardEvent } from 'react';
 
@@ -27,7 +34,7 @@ import type { MessageKey } from '../i18n/en';
 import { useT, type T } from '../i18n/t';
 import { currentDevice, deviceKinds, deviceName, kindOf, type AudioDevice, type DeviceKind } from '../model/device-groups';
 import type { EngineStatusSource } from '../model/engine-status';
-import { noticeParts, reasonLine, setupFields, setupPhase, shownSelection, studioSetupAvailable, type SetupBanner, type SetupPhase, type StudioSetupController } from '../model/studio-setup';
+import { noticeParts, reasonLine, setupBanner, setupFields, setupPhase, shownSelection, studioSetupAvailable, type SetupPhase, type ShownBanner, type StudioSetupController } from '../model/studio-setup';
 import { useCapabilities } from './Capable';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Icon } from './icons';
@@ -39,6 +46,10 @@ export interface StudioSetupProps {
   // The session's sample rate (root.sampleRate), against the device's.
   readonly sessionRate: number | null;
   readonly onClose: () => void;
+  // The computer, for the empty state's second check.
+  readonly platform?: 'win' | 'mac' | 'other';
+  // macOS: opens the microphone's pane of System Settings.
+  readonly onMicrophoneSettings?: () => void;
 }
 
 export function StudioSetup(props: StudioSetupProps) {
@@ -47,10 +58,11 @@ export function StudioSetup(props: StudioSetupProps) {
   return <StudioSetupDialog {...props} />;
 }
 
-const DOTS: Readonly<Record<SetupPhase, string>> = { running: 'dot', opening: 'dot warn pulse', failed: 'dot err', none: 'dot err' };
+const DOTS: Readonly<Record<SetupPhase, string>> = { running: 'dot', opening: 'dot warn pulse', lost: 'dot warn pulse', failed: 'dot err', none: 'dot err' };
 const STATES: Readonly<Record<SetupPhase, MessageKey>> = {
   running: 'setup.state.running',
   opening: 'setup.state.opening',
+  lost: 'setup.state.lost',
   failed: 'setup.state.failed',
   none: 'setup.state.none',
 };
@@ -60,33 +72,137 @@ const NO_FIGURE = '—';
 
 const kindLabel = (kind: DeviceKind, t: T) => (kind.label ? t(kind.label) : kind.type);
 
-function Banner({ banner, disabled, onRetry }: { banner: SetupBanner; disabled: boolean; onRetry: () => void }) {
+interface BannerAct {
+  readonly id: string;
+  readonly label: string;
+  readonly strong?: boolean;
+  readonly run: () => void;
+}
+
+interface BannerHandlers {
+  readonly disabled: boolean;
+  readonly onRetry: () => void;
+  readonly onFallback: () => void;
+  readonly onMicrophoneSettings: () => void;
+}
+
+// The banner's class, by its tone.
+const BANNER_CLASS: Readonly<Record<'warn' | 'err', string>> = { warn: 'banner warn', err: 'banner err' };
+
+interface BannerParts {
+  readonly tone: 'warn' | 'err';
+  readonly title: string;
+  readonly text: string;
+  readonly details: { readonly code: string; readonly message?: string } | null;
+  readonly acts: readonly BannerAct[];
+}
+
+// The banner's words and buttons, by its kind.
+function bannerParts(banner: ShownBanner, h: BannerHandlers, t: T): BannerParts {
+  const retry = (label: MessageKey): BannerAct => ({ id: 'setup-retry', label: t(label), run: h.onRetry });
+  const device = (name: string | null) => name ?? t('status.theDevice');
+  switch (banner.kind) {
+    case 'refused': {
+      const detail = banner.returned === null ? '' : t('setup.refused.returned', { device: banner.returned });
+      return {
+        tone: 'err',
+        title: t('setup.refused.title', { device: banner.device }),
+        text: t('setup.notice.line', { title: reasonLine(banner.code, t), detail }).trim(),
+        details: banner,
+        acts: [retry('setup.retry')],
+      };
+    }
+    case 'notice': {
+      const { notice } = banner;
+      const parts = noticeParts(notice, t);
+      const acts: BannerAct[] = notice.reason === 'microphone' ? [{ id: 'setup-mic-settings', label: t('setup.mic.open'), strong: true, run: h.onMicrophoneSettings }] : notice.retry ? [retry('setup.retry')] : [];
+      const text = notice.code !== undefined ? t('setup.notice.line', { title: reasonLine(notice.code, t), detail: parts.detail }).trim() : parts.detail;
+      return { tone: 'warn', title: parts.title, text, details: notice.code !== undefined ? { code: notice.code, message: notice.message ?? '' } : null, acts };
+    }
+    case 'lost':
+      return {
+        tone: 'warn',
+        title: t('setup.lost.title', { device: device(banner.device) }),
+        text: t('setup.lost.text'),
+        details: null,
+        acts: [
+          ...(banner.retry ? [retry('setup.retryNow')] : []),
+          ...(banner.fallback ? [{ id: 'setup-fallback', label: t('setup.useDevice', { device: banner.fallback.device }), strong: true, run: h.onFallback }] : []),
+        ],
+      };
+    case 'failed':
+      return {
+        tone: 'err',
+        title: t('setup.refused.title', { device: device(banner.device) }),
+        text: reasonLine(banner.code, t),
+        details: banner,
+        acts: [
+          ...(banner.retry ? [retry('setup.retry')] : []),
+          ...(banner.fallback ? [{ id: 'setup-fallback', label: t('setup.useDevice', { device: banner.fallback.device }), run: h.onFallback }] : []),
+        ],
+      };
+    case 'media':
+      return { tone: 'err', title: t('status.media.title'), text: t(MEDIA_TEXT[banner.code] ?? 'setup.media.load_failed'), details: banner, acts: [] };
+  }
+}
+
+function Banner({ banner, ...handlers }: { banner: ShownBanner } & BannerHandlers) {
   const t = useT();
-  const refused = banner.kind === 'refused';
-  const parts = refused
-    ? { title: t('setup.refused.title', { device: banner.device }), detail: banner.returned === null ? '' : t('setup.refused.returned', { device: banner.returned }) }
-    : noticeParts(banner.notice, t);
-  const { code, message, retry } = refused ? banner : banner.notice;
+  const parts = bannerParts(banner, handlers, t);
   return (
-    <div className={refused ? 'banner err' : 'banner warn'} role={refused ? 'alert' : 'status'} data-testid="setup-banner">
+    <div className={BANNER_CLASS[parts.tone]} role={banner.kind === 'notice' ? 'status' : 'alert'} data-testid="setup-banner" data-kind={banner.kind}>
       <Icon name="warn" />
       <div>
         <b>{parts.title}</b>
-        <p>{code !== undefined ? t('setup.notice.line', { title: reasonLine(code, t), detail: parts.detail }).trim() : parts.detail}</p>
-        {code !== undefined ? (
+        <p>{parts.text}</p>
+        {parts.details ? (
           <details>
             <summary>{t('setup.details')}</summary>
-            <code>{message ? `${code}: ${message}` : code}</code>
+            <code>{parts.details.message ? `${parts.details.code}: ${parts.details.message}` : parts.details.code}</code>
           </details>
         ) : null}
       </div>
-      {retry ? (
+      {parts.acts.length > 0 ? (
         <div className="acts">
-          <button type="button" data-testid="setup-retry" disabled={disabled} onClick={onRetry}>
-            {t('setup.retry')}
-          </button>
+          {parts.acts.map((act) => (
+            <button key={act.id} type="button" className={act.strong ? 'strong' : undefined} data-testid={act.id} disabled={handlers.disabled} onClick={act.run}>
+              {act.label}
+            </button>
+          ))}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+// A media code's sentence (model/device-segment.ts MEDIA_CODES).
+const MEDIA_TEXT: Readonly<Record<string, MessageKey>> = {
+  media_missing: 'setup.media.media_missing',
+  media_hash_mismatch: 'setup.media.media_hash_mismatch',
+  media_mismatch: 'setup.media.media_mismatch',
+  unsupported_media: 'setup.media.unsupported_media',
+  decode_failed: 'setup.media.decode_failed',
+  too_large: 'setup.media.too_large',
+  load_failed: 'setup.media.load_failed',
+};
+
+const CHECKS: Readonly<Record<'win' | 'mac' | 'other', MessageKey>> = { win: 'setup.none.checkWindows', mac: 'setup.none.checkMac', other: 'setup.none.checkOther' };
+
+// No audio device (the mockup's setup-none): what to check, and Rescan.
+function EmptyState({ platform, scanning, onRescan }: { platform: 'win' | 'mac' | 'other'; scanning: boolean; onRescan: () => void }) {
+  const t = useT();
+  return (
+    <div className="ports">
+      <div className="empty" data-testid="setup-empty">
+        <b>{t('setup.noneFound')}</b>
+        <ul>
+          <li>{t('setup.none.check1')}</li>
+          <li>{t(CHECKS[platform])}</li>
+        </ul>
+        <button type="button" className="strong" data-testid="setup-rescan" disabled={scanning} onClick={onRescan}>
+          {t(scanning ? 'setup.rescanning' : 'setup.rescan')}
+        </button>
+      </div>
     </div>
   );
 }
@@ -98,11 +214,11 @@ const options = (devices: readonly AudioDevice[]) =>
     </option>
   ));
 
-function StudioSetupDialog({ open, controller, engineStatus, sessionRate, onClose }: StudioSetupProps) {
+function StudioSetupDialog({ open, controller, engineStatus, sessionRate, onClose, platform = 'other', onMicrophoneSettings }: StudioSetupProps) {
   const t = useT();
   const ref = useRef<HTMLDialogElement | null>(null);
   // The control a choice was made with, to give the focus back to.
-  const used = useRef<'kind' | 'output' | 'input' | 'retry' | null>(null);
+  const used = useRef<'kind' | 'output' | 'input' | 'retry' | 'fallback' | null>(null);
   const view = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const status = useSyncExternalStore(
     (listener) => engineStatus.subscribe(listener),
@@ -110,6 +226,7 @@ function StudioSetupDialog({ open, controller, engineStatus, sessionRate, onClos
     () => engineStatus.getSnapshot(),
   );
   const phase = setupPhase(view, status);
+  const banner = setupBanner(view, status);
   const busy = phase === 'opening';
   const asking = view.confirm !== null;
   useEffect(() => {
@@ -136,7 +253,7 @@ function StudioSetupDialog({ open, controller, engineStatus, sessionRate, onClos
     const find = (selector: string) => dialog.querySelector<HTMLElement>(selector);
     (find(control === 'kind' ? '[role="radio"][aria-checked="true"]' : `[data-testid="setup-${control}"]`) ?? find('[data-testid="setup-output"]'))?.focus();
   }, [busy, asking]);
-  const choose = (control: 'kind' | 'output' | 'input' | 'retry', send: () => Promise<boolean>) => {
+  const choose = (control: 'kind' | 'output' | 'input' | 'retry' | 'fallback', send: () => Promise<boolean>) => {
     used.current = control;
     void send();
   };
@@ -159,8 +276,9 @@ function StudioSetupDialog({ open, controller, engineStatus, sessionRate, onClos
     const next = kinds[(index + step + kinds.length) % kinds.length]!;
     choose('kind', () => controller.chooseKind(next.type));
   };
-  // While a device opens, engine.status still describes the one before it.
-  const fields = busy ? null : setupFields(status, sessionRate, t);
+  // While a device opens, engine.status still describes the one before it;
+  // with no device listed there is nothing to describe.
+  const fields = busy || phase === 'none' ? null : setupFields(status, sessionRate, t);
   const state = (
     <span className="state" data-testid="setup-state" data-phase={phase} role="status">
       <span className={DOTS[phase]} />
@@ -256,7 +374,16 @@ function StudioSetupDialog({ open, controller, engineStatus, sessionRate, onClos
             </>
           ) : null}
         </div>
-        {view.banner ? <Banner banner={view.banner} disabled={busy} onRetry={() => choose('retry', () => controller.retry())} /> : null}
+        {banner ? (
+          <Banner
+            banner={banner}
+            disabled={busy}
+            onRetry={() => choose('retry', () => controller.retry())}
+            onFallback={() => choose('fallback', () => controller.useFallback())}
+            onMicrophoneSettings={() => onMicrophoneSettings?.()}
+          />
+        ) : null}
+        {phase === 'none' && view.loaded ? <EmptyState platform={platform} scanning={view.scanning} onRescan={() => void controller.rescan()} /> : null}
         <div className="setup-f">
           <div className="ff" data-testid="setup-rate">
             <span className="lab">{t('setup.sampleRate')}</span>

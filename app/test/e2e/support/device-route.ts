@@ -5,7 +5,9 @@
 // the list the unit tests use (test/unit/support/devices.ts). Everything else
 // goes to the engine and back unchanged. A selection can be held (the opening
 // state) or refused. The page is reloaded, since a route applies to sockets
-// made after it.
+// made after it. Setting `lost` makes engine.status say device_lost, as a
+// device unplugged while it ran (m5c-ui-status-first-run); clearing it brings
+// the device back.
 
 import { expect, type Page } from '@playwright/test';
 
@@ -18,6 +20,8 @@ export interface DeviceRoute {
   readonly refused: Set<string>;
   // Holds the next selection until the returned function is called.
   hold(): () => void;
+  // engine.status says device_lost while true.
+  lost: boolean;
 }
 
 export async function routeDevices(page: Page, running: { id: string; inputId: string | null }, list: readonly DeviceRow[] = WINDOWS.devices): Promise<DeviceRoute> {
@@ -25,6 +29,19 @@ export async function routeDevices(page: Page, running: { id: string; inputId: s
   let gate: Promise<void> | null = null;
   const selects: DeviceRoute['selects'] = [];
   const refused = new Set<string>();
+  const route: DeviceRoute = {
+    selects,
+    refused,
+    lost: false,
+    hold() {
+      let open: () => void = () => undefined;
+      gate = new Promise<void>((resolve) => (open = resolve));
+      return () => {
+        gate = null;
+        open();
+      };
+    },
+  };
   await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:\d+\/$/, (ws) => {
     const server = ws.connectToServer();
     const statuses = new Set<string>();
@@ -43,6 +60,7 @@ export async function routeDevices(page: Page, running: { id: string; inputId: s
           return;
         }
         current = { id: params.id, inputId: params.inputId ?? null };
+        route.lost = false;
         answer({ ok: true, result: statusOf(current.id, current.inputId).device });
       } else {
         if (message.method === 'engine.status' && message.requestId) statuses.add(message.requestId);
@@ -52,22 +70,12 @@ export async function routeDevices(page: Page, running: { id: string; inputId: s
     server.onMessage((frame) => {
       const message = JSON.parse(String(frame)) as { requestId?: string; result?: Record<string, unknown> };
       if (!message.requestId || !statuses.delete(message.requestId) || !message.result) return ws.send(frame);
-      const device = current ? statusOf(current.id, current.inputId).device : null;
-      ws.send(JSON.stringify({ ...message, result: { ...message.result, device, deviceError: device ? null : { code: 'device_open_failed', message: 'held' } } }));
+      const device = current && !route.lost ? statusOf(current.id, current.inputId).device : null;
+      const deviceError = device ? null : route.lost ? { code: 'device_lost', message: 'the device was disconnected' } : { code: 'device_open_failed', message: 'held' };
+      ws.send(JSON.stringify({ ...message, result: { ...message.result, device, deviceError } }));
     });
   });
   await page.reload();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
-  return {
-    selects,
-    refused,
-    hold() {
-      let open: () => void = () => undefined;
-      gate = new Promise<void>((resolve) => (open = resolve));
-      return () => {
-        gate = null;
-        open();
-      };
-    },
-  };
+  return route;
 }

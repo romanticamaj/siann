@@ -29,6 +29,8 @@ interface Options {
   // The engine opens the output, and no channel of the input.
   silent?: boolean;
   caps?: Capabilities;
+  // macOS's microphone permission: the answer, or absent for none asked.
+  microphone?: boolean;
 }
 
 function rig(options: Options = {}) {
@@ -65,6 +67,7 @@ function rig(options: Options = {}) {
     },
   };
   let checks = 0;
+  let asked = 0;
   const choice = new DeviceChoice({
     client: client as never,
     store: { load: async () => options.kept ?? null, save: (next) => void saved.push(next) },
@@ -73,6 +76,14 @@ function rig(options: Options = {}) {
     onCheck: () => void (checks += 1),
     onOpening: (on) => opening.push(on),
     refresh: async () => void (refreshed += 1),
+    ...(options.microphone === undefined
+      ? {}
+      : {
+          microphone: async () => {
+            asked += 1;
+            return options.microphone === true;
+          },
+        }),
   });
   return {
     choice,
@@ -82,6 +93,7 @@ function rig(options: Options = {}) {
     opening,
     refreshed: () => refreshed,
     checks: () => checks,
+    asked: () => asked,
     running: () => (status as { device: { id: string } | null }).device?.id ?? null,
     // The engine restarted: its default runs again.
     restart() {
@@ -262,4 +274,54 @@ test('only keep() writes the kept choice, and it ends a deferred input', async (
   r.choice.keep({ output: 'CoreAudio/Scarlett 4i4', input: null });
   assert.deepEqual(r.saved, [{ output: 'CoreAudio/Scarlett 4i4', input: null }]);
   assert.equal(r.choice.pending(), false);
+});
+
+// m5c-ui-status-first-run (architecture spec, "Frontend", the microphone on
+// macOS): the deferred input asks macOS for the microphone first; a refusal
+// opens no input and raises the `microphone` notice; Windows and Linux never
+// ask. The start view reads what waits and whether a choice is kept.
+test('macOS: the deferred input asks for the microphone first; a refusal opens nothing and raises the microphone notice', async () => {
+  const refusedMic = rig({ platform: 'mac', devices: MAC, microphone: false });
+  refusedMic.choice.start();
+  await refusedMic.choice.settled();
+  assert.deepEqual(refusedMic.choice.waiting(), { output: 'CoreAudio/MacBook Pro Speakers', input: 'CoreAudio/MacBook Pro Microphone' });
+  await refusedMic.choice.open();
+  assert.equal(refusedMic.asked(), 1);
+  assert.deepEqual(refusedMic.selects, []);
+  assert.equal(refusedMic.choice.pending(), false);
+  assert.equal(refusedMic.choice.waiting(), null);
+  assert.deepEqual(refusedMic.notices.map((n) => n.reason), ['microphone']);
+  assert.equal(refusedMic.notices[0]!.device, 'MacBook Pro Microphone');
+  assert.deepEqual(refusedMic.saved, []);
+  const granted = rig({ platform: 'mac', devices: MAC, microphone: true });
+  granted.choice.start();
+  await granted.choice.settled();
+  await granted.choice.open();
+  assert.equal(granted.asked(), 1);
+  assert.deepEqual(granted.selects, [{ id: 'CoreAudio/MacBook Pro Speakers', inputId: 'CoreAudio/MacBook Pro Microphone' }]);
+});
+
+test('Windows and Linux never ask for the microphone', async () => {
+  const r = rig({ microphone: false });
+  r.choice.start();
+  await r.choice.settled();
+  await r.choice.open();
+  assert.equal(r.asked(), 0);
+  assert.equal(r.selects.length, 1);
+  assert.equal(r.choice.waiting(), null);
+});
+
+test('kept() says whether a choice was kept, once the store answered', async () => {
+  const fresh = rig();
+  assert.equal(fresh.choice.kept(), null);
+  fresh.choice.start();
+  await fresh.choice.settled();
+  assert.equal(fresh.choice.kept(), false);
+  fresh.choice.keep({ output: SPEAKERS, input: MIC });
+  assert.equal(fresh.choice.kept(), true);
+  const kept = rig({ kept: { output: SPEAKERS, input: MIC } });
+  kept.choice.start();
+  await kept.choice.settled();
+  assert.equal(kept.choice.kept(), true);
+  assert.equal(ASIO.length > 0, true);
 });
