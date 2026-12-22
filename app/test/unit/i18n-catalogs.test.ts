@@ -34,6 +34,9 @@ const SAME_AS_ENGLISH: ReadonlySet<Key> = new Set<Key>([
   'session.unsavedMark',
   // The driver kind's own name (m5c-ui-device-choice).
   'setup.kind.asio',
+  // A buffer size's estimated round trip and a list option "<size> · <round trip>", figures and the mockup's separator (m5c-ui-setup-complete).
+  'setup.estimate',
+  'setup.bufferOption',
   // The Media tab's sample rate in kHz (m5b-ui-media).
   'media.rate',
   // The agent's transport is the protocol's name, MCP in every locale (the mockup's).

@@ -157,6 +157,8 @@ export interface AppProps {
   readonly deviceList?: DeviceListStore;
   readonly deviceChoice?: DeviceChoice | null;
   readonly onMicrophoneSettings?: () => void;
+  // macOS: opens Audio MIDI Setup (m5c-ui-setup-complete).
+  readonly onAudioMidiSetup?: () => void;
   // The insert racks' plugin actions, picker and slot states (m5b-ui-inserts-master).
   readonly inserts?: InsertsHost;
   // Importing audio and the Media tab (m5b-ui-media).
@@ -214,6 +216,7 @@ export function App({
   deviceList,
   deviceChoice = null,
   onMicrophoneSettings,
+  onAudioMidiSetup,
   inserts,
   media = null,
   record = null,
@@ -540,6 +543,7 @@ export function App({
               onClose={closeSetup}
               platform={setupPlatform}
               {...(onMicrophoneSettings ? { onMicrophoneSettings } : {})}
+              {...(onAudioMidiSetup ? { onAudioMidiSetup } : {})}
             />
           }
           saved={saved}

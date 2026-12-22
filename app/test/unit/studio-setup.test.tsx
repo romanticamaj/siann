@@ -756,7 +756,7 @@ test('the footer is setupHTML()\'s: .ff with select.sel, .seg radios, .scale, .b
   assert.match(buffer, /<span class="seg" role="radiogroup" aria-labelledby="setup-buffer-label">/);
   const radios = [...buffer.matchAll(/<button[^>]*role="radio"[^>]*>(\d+)</g)].map((m) => m[0]);
   assert.deepEqual(radios.map((b) => /aria-checked="true"/.test(b)), [false, false, true, false, false]);
-  assert.deepEqual(radios.map((b) => />(\d+)$/.exec(b)![1]), ['64', '128', '256', '512', '1024']);
+  assert.deepEqual(radios.map((b) => />(\d+)<$/.exec(b)![1]), ['64', '128', '256', '512', '1024']);
   assert.deepEqual(radios.map((b) => /tabindex="(-?\d)"/.exec(b)![1]), ['-1', '-1', '0', '-1', '-1']);
   // The open size is measured, the others are estimates (≈).
   assert.ok(radios[2]!.includes(`title="${t('setup.bufferRadio', { size: '256', ms: '10.7 ms' })}"`), radios[2]);

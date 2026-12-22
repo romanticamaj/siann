@@ -367,7 +367,7 @@ test('the kept device running at another buffer is selected with the remembered 
 
 test('a remembered value the device refuses is dropped with the device open, through the store', async () => {
   const kept = { output: 'fake', input: 'fake' };
-  const r = rig({ devices: ONLY_FAKE, status: statusOf('fake', null), kept, settings: { fake: { bufferFrames: 2048 } }, refuse: (p) => (p.bufferFrames === 2048 ? refused('device_open_failed', 'buffer size 2048 not supported') : null) });
+  const r = rig({ devices: ONLY_FAKE, status: statusOf('fake', null), kept, settings: { fake: { bufferFrames: 2048 } }, refuse: (p) => (p.bufferFrames === 2048 ? refused('device_open_failed') : null) });
   r.choice.start();
   await r.choice.settled();
   assert.deepEqual(r.selects, [{ id: 'fake', inputId: 'fake', bufferFrames: 2048 }, { id: 'fake', inputId: 'fake' }]);

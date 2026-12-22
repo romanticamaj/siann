@@ -2164,7 +2164,7 @@ test('Studio Setup second phase tour (m5c-ui-setup-complete)', async () => {
     await setup();
     await phase('running');
     await expect(page.getByTestId('setup-panel')).toBeVisible();
-    await shoot(page, 'Studio Setup: ASIO with its Control Panel', 'The ASIO driver runs: Control Panel… on the device line (the driver has one and the engine can show it), the driver\'s four rates, its six sizes a row. A size changed in the panel becomes the remembered one.', { number: next(), ...feature });
+    await shoot(page, 'Studio Setup: ASIO with its Control Panel', 'The ASIO driver runs: its control panel button on the device line (the driver has one and the engine can show it), the driver\'s four rates, its six sizes a row. A size changed in the panel becomes the remembered one.', { number: next(), ...feature });
     await page.getByTestId('setup-kind-shared').click();
     await phase('running');
     await expect(page.getByTestId('setup-rate').locator('select')).toBeDisabled();

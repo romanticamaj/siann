@@ -66,9 +66,10 @@ import {
   type IpcMainEvent,
   type IpcMainInvokeEvent,
 } from 'electron';
-import { readAudioChoice, writeAudioChoice, type AudioChoiceFs } from './audio-choice';
+import { keepAudioSettings, readAudioRecord, writeAudioChoice, type AudioChoiceFs } from './audio-choice';
+import { audioMidiSetupHandler } from './audio-midi-setup';
 import { microphoneHandlers } from './microphone';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
@@ -98,6 +99,8 @@ const IPC_PROJECT_CHANGED = 'siann:project:changed';
 const IPC_MEDIA_CHOOSE = 'siann:media:choose';
 const IPC_AUDIO_CHOICE = 'siann:audio:choice';
 const IPC_AUDIO_KEEP = 'siann:audio:keep';
+const IPC_AUDIO_KEEP_SETTINGS = 'siann:audio:keep-settings';
+const IPC_AUDIO_MIDI_SETUP = 'siann:audio:audio-midi-setup';
 const IPC_AUDIO_MICROPHONE = 'siann:audio:microphone';
 const IPC_AUDIO_ASK_MICROPHONE = 'siann:audio:ask-microphone';
 const IPC_AUDIO_MICROPHONE_SETTINGS = 'siann:audio:microphone-settings';
@@ -318,10 +321,26 @@ ipcMain.handle(IPC_PROJECT_STATE, (event) => (fromApp(event) ? projectState() : 
 
 // The kept audio device (m5c-ui-device-choice): this computer's, in user data.
 const audioFs: AudioChoiceFs = { readText: projectsFs.readText, writeText: projectsFs.writeText, rename: (from, to) => fs.renameSync(from, to) };
-ipcMain.handle(IPC_AUDIO_CHOICE, (event) => (fromApp(event) ? readAudioChoice(app.getPath('userData'), audioFs) : null));
+ipcMain.handle(IPC_AUDIO_CHOICE, (event) => (fromApp(event) ? readAudioRecord(app.getPath('userData'), audioFs) : null));
 ipcMain.on(IPC_AUDIO_KEEP, (event, choice: unknown) => {
   if (fromApp(event)) writeAudioChoice(app.getPath('userData'), choice, audioFs);
 });
+// m5c-ui-setup-complete: a device's remembered rate and buffer size, or null to forget them.
+ipcMain.on(IPC_AUDIO_KEEP_SETTINGS, (event, id: unknown, values: unknown) => {
+  if (fromApp(event)) keepAudioSettings(app.getPath('userData'), id, values, audioFs);
+});
+// macOS: Audio MIDI Setup in place of an engine control panel (m5c-ui-setup-complete).
+const audioMidiSetup = audioMidiSetupHandler(
+  {
+    platform: process.platform,
+    open: (bundle) =>
+      new Promise<void>((resolve, reject) => {
+        execFile('open', ['-b', bundle], (error) => (error ? reject(error) : resolve()));
+      }),
+  },
+  (event) => fromApp(event as IpcMainInvokeEvent),
+);
+ipcMain.handle(IPC_AUDIO_MIDI_SETUP, (event) => audioMidiSetup(event));
 // macOS's microphone permission (m5c-ui-status-first-run): its status, asking once, and its pane of System Settings.
 const microphone = microphoneHandlers(
   {
