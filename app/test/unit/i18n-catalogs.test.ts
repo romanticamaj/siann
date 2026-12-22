@@ -57,6 +57,7 @@ const SENTINELS: Partial<Record<Key, Record<string, string | number>>> = {
   'tracklist.count': { tracks: 7, clips: 17 },
   'media.inUse': { count: 7 },
   'takes.count': { n: 7 },
+  'takes.countShort': { n: 7 },
 };
 
 // Simplified / Traditional pairs (spec 6.3 and the glossary of 6.5).
@@ -514,7 +515,7 @@ test('the take lanes\' words are in every catalog, takes-a\'s in zh-Hant and the
   const words: Array<[Key, string, string, string]> = [
     ['takes.use', 'Use', '選用', '选用'],
     ['takes.used', 'Used', '已選用', '已选用'],
-    ['takes.keep', 'Keep the chosen one', '只保留選用的', '只保留选用的'],
+    ['takes.keep', 'Keep chosen', '只保留選用的', '只保留选用的'],
     ['takes.toTracks', 'Takes to tracks', '拆成音軌', '拆成音轨'],
     ['takes.take', 'Take {n}', '第 {n} 次', '第 {n} 次'],
     ['takes.menuTitle', 'Which take to use', '這一段要用哪一次', '这一段要用哪一次'],
@@ -529,6 +530,12 @@ test('the take lanes\' words are in every catalog, takes-a\'s in zh-Hant and the
   assert.equal(en['takes.count']({ n: 4 }), '4 takes');
   assert.equal(zhHant['takes.count']({ n: 4 }), '4 次');
   assert.equal(zhHans['takes.count']({ n: 4 }), '4 次');
+  // The header's button shows takes-a's "N 次" in Chinese and the number alone
+  // in English, so the header keeps its meter (UI redesign 3.5); its accessible
+  // name is takes.count.
+  assert.equal(en['takes.countShort']({ n: 4 }), '4');
+  assert.equal(zhHant['takes.countShort']({ n: 4 }), '4 次');
+  assert.equal(zhHans['takes.countShort']({ n: 4 }), '4 次');
   const keys: Key[] = ['takes.toggle', 'takes.trackName', 'command.take.previous', 'command.take.next', 'glue.refused.other_lane'];
   for (const [name, catalog] of [['en', en] as const, ['zh-Hant', zhHant] as const, ['zh-Hans', zhHans] as const]) {
     for (const key of keys) assert.ok(typeof catalog[key] === 'string' && (catalog[key] as string).length > 0, `${name} ${key}`);

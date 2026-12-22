@@ -696,12 +696,16 @@ test('the mockup\'s takes() draws the markup this port follows (guard on the ref
 test('the header of a track with lanes carries takes-a\'s button after its mono or stereo label, with the count and aria-expanded', () => {
   const open = renderTakes();
   const r2 = elements(find(takeHeader(open), byClass('r2')));
-  assert.deepEqual(r2.slice(0, 2).map((el) => `${el.tag}.${classes(el).join('.')}`), ['span.cfg', 'button.pickbtn']);
+  // takes-a's second row: the label, the button, the gain and the meter, and
+  // no pan, so the meter keeps a well beside the button (UI redesign 3.5).
+  assert.deepEqual(r2.map((el) => `${el.tag}.${classes(el).join('.')}`), ['span.cfg', 'button.pickbtn', 'span.db.num', 'span.hmeter']);
   const button = r2[1]!;
   assert.equal(button.attrs['aria-expanded'], 'true');
   assert.equal(button.attrs['data-testid'], 'track-takes-trk_v');
-  assert.equal(text(button), '3 takes');
-  assert.equal(findAll(button, (el) => el.tag === 'svg').length, 2, 'the grid icon and the chevron');
+  // In English the number alone, named "3 takes"; the chevron, without the grid icon.
+  assert.equal(text(button), '3');
+  assert.equal(button.attrs['aria-label'], '3 takes');
+  assert.equal(findAll(button, (el) => el.tag === 'svg').length, 1, 'the chevron');
   assert.ok(button.attrs.title, 'titled');
   assert.equal(find(takeHeader(renderTakes({ open: false })), byClass('pickbtn')).attrs['aria-expanded'], 'false');
   assert.equal(findAll(find(open, byAttr('data-testid', 'track-header-trk_a')), byClass('pickbtn')).length, 0, 'no lanes, no button');
@@ -729,7 +733,10 @@ test('the take lanes follow takes-a\'s markup: one .tk-head per lane in use and 
   assert.deepEqual(rows.slice(0, 3).map((head) => text(find(head, (el) => el.tag === 'small'))), ['1.0.0.0', '1.0.0.0', '1.0.0.0']);
   const foot = rows[3]!;
   assert.deepEqual(elements(foot).map((el) => `${el.tag}.${classes(el).join('.')}`), ['button.pickbtn', 'button.pickbtn']);
-  assert.deepEqual(elements(foot).map(text), ['Keep the chosen one', 'Takes to tracks']);
+  assert.deepEqual(elements(foot).map(text), ['Keep chosen', 'Takes to tracks']);
+  // A take's name and the foot's commands shorten with an ellipsis, their whole text in the title.
+  assert.deepEqual(elements(foot).map((el) => el.attrs.title), ['Keep chosen', 'Takes to tracks']);
+  assert.deepEqual(rows.slice(0, 3).map((head) => elements(elements(head)[2]!)[0]!.attrs.title), ['Take 1', 'Take 2', 'Take 3']);
   // The header leaves the rows' height free below it.
   assert.equal(styleOf(takeHeader(root), 'margin-bottom'), `${3 * 40 + 26}px`);
 });
@@ -744,6 +751,7 @@ test('closed, no row is in the DOM and the header keeps its own height', () => {
 test('in Traditional Chinese the words are takes-a\'s', () => {
   const root = renderTakes({ locale: 'zh-Hant' });
   assert.equal(text(find(takeHeader(root), byClass('pickbtn'))), '3 次');
+  assert.equal(find(takeHeader(root), byClass('pickbtn')).attrs['aria-label'], '3 次');
   assert.deepEqual(findAll(root, byClass('tk-head')).map((head) => text(elements(elements(head)[2]!)[0]!)), ['第 1 次', '第 2 次', '第 3 次']);
   assert.deepEqual(findAll(root, byClass('use')).map(text), ['選用', '選用', '已選用']);
   assert.deepEqual(elements(find(root, byClass('tk-foot'))).map(text), ['只保留選用的', '拆成音軌']);
@@ -766,7 +774,7 @@ test('Keep the chosen one leaves with clip.remove or clip.set_lane, Takes to tra
   const without = (...ops: string[]) => ({ ...FULL, commands: (FULL.commands ?? []).filter((c) => !ops.includes(c)) });
   const foot = (caps: Capabilities) => elements(find(renderTakes({ caps }), byClass('tk-foot'))).map(text);
   assert.deepEqual(foot(without('clip.remove')), ['Takes to tracks']);
-  assert.deepEqual(foot(without('track.add')), ['Keep the chosen one']);
+  assert.deepEqual(foot(without('track.add')), ['Keep chosen']);
   assert.deepEqual(foot(without('clip.set_lane')), []);
 });
 
