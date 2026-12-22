@@ -6,6 +6,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -99,6 +100,7 @@ struct Rig {
         options.pluginDirs = {std::filesystem::path(SIANN_TEST_PLUGIN_CLAP).parent_path().string()};
         options.diagnostic = [this](const std::string& line) { diagnostics.push_back(line); };
         options.midiInboxCapacity = inboxCapacity;
+        options.takeWorker = [](std::function<void()> work) { work(); };  // a take commits as its recording ends
         if (withMidi) {
             options.midiDevices = midi;
         }
@@ -314,41 +316,223 @@ TEST_CASE("auto thru of an armed instrument track carries on across a record sta
     CHECK(rig.heldNotes("slt_keys") == Approx(0.0));
 }
 
-// With a punch-in thru follows the capture window, as audio monitoring does: the
-// track plays its clips up to the punch and takes the keyboard from there.
-TEST_CASE("auto thru of an armed instrument track waits for a punch-in", "[engine][host][midi][record][monitor]") {
-    constexpr std::int64_t kLeft = 8 * kBlock;
+namespace {
+
+// What an armed auto track of the rig heard while a recording started: the fewest
+// and the most notes its plugin held after a callback.
+struct Heard {
+    double least = 1e9;
+    double most = -1.0;
+    void note(double held) {
+        least = std::min(least, held);
+        most = std::max(most, held);
+    }
+};
+
+// Auto on trk_keys, its input open, the track armed and a triad held, stopped.
+void holdTriad(Rig& rig) {
+    rig.fixture.exec(R"({"op":"track.set_monitor","trackId":"trk_keys","monitor":"auto"})");
+    rig.host->auditionPort()->mainCommitted();
+    rig.host->selectMidiInputs({"keys"});
+    rig.pump(4);
+    rig.host->arm("trk_keys", true);
+    rig.pump(1);
+    for (const int key : {60, 64, 67}) {
+        rig.play("keys", 0x90, static_cast<std::uint8_t>(key));
+    }
+    rig.pump(1);
+    REQUIRE(rig.heldNotes("slt_keys") == Approx(3.0));
+}
+
+// The keys of the note-ons in the one MIDI clip of `takeId`.
+std::vector<int> keysRecorded(const Rig& rig, const std::string& takeId) {
+    const model::MidiClip* clip = rig.fixture.doc().midiClip("mclp_" + takeId);
+    REQUIRE(clip != nullptr);
+    std::vector<int> keys;
+    for (const model::MidiEvent& event : clip->events) {
+        if ((event.status & 0xF0) == 0x90 && event.data2 > 0) {
+            keys.push_back(event.data1);
+        }
+    }
+    return keys;
+}
+
+}  // namespace
+
+// Accepted by the maintainer, 2026-12-21 (spec, "MIDI recording", Thru across the
+// record start): a count-in from stop does not close thru at R. The chord held
+// through the count-in sounds on over R, with no note-off there, and the take is
+// what it was: a key held over R is not in it.
+TEST_CASE("auto thru of an armed instrument track stays open through a count-in and the record start",
+          "[engine][host][midi][record][monitor][countin]") {
+    Rig rig;
+    holdTriad(rig);
+    rig.host->setCountIn(true, 1);
+    auto& driver = rig.host->playback().driver();
+    const std::int64_t recordAt = driver.playhead();
+    const std::int64_t past = recordAt + driver.latency().midiRecordOffsetFrames + 8 * kBlock;
+    rig.host->record(true);
+    Heard heard;
+    bool counted = false;
+    for (int i = 0; i < 4'000 && driver.playhead() < past; ++i) {
+        if (driver.countingIn() && !counted) {
+            counted = true;
+            rig.play("keys", 0x90, 72);  // struck during the count-in
+            rig.pump(1);
+            heard = {};  // from the struck key on
+            heard.note(rig.heldNotes("slt_keys"));
+            continue;
+        }
+        rig.pump(1);
+        heard.note(rig.heldNotes("slt_keys"));
+    }
+    REQUIRE(counted);
+    REQUIRE(driver.playhead() >= past);
+    CHECK(heard.least == Approx(4.0));  // no note-off at R, nor silence after it
+    CHECK(heard.most == Approx(4.0));
+
+    // The take: the key struck after R, none of those held over it.
+    REQUIRE(rig.host->recordState().takes.size() == 1);
+    const std::string takeId = rig.host->recordState().takes[0].takeId;
+    rig.play("keys", 0x90, 76);
+    rig.pump(2);
+    rig.play("keys", 0x80, 60);
+    rig.pump(2);
+    CHECK(rig.heldNotes("slt_keys") == Approx(4.0));
+    rig.host->record(false);
+    CHECK(keysRecorded(rig, takeId) == std::vector<int>{76});
+    rig.pump(2);
+    CHECK(rig.heldNotes("slt_keys") == Approx(0.0));  // playing and not recording
+}
+
+// The same with a pre-roll from stop: the keyboard sounds while the bar before R
+// plays, and on over R.
+TEST_CASE("auto thru of an armed instrument track stays open through a pre-roll and the record start",
+          "[engine][host][midi][record][monitor][preroll]") {
+    constexpr std::int64_t kBar = 96'000;  // 120 BPM at 48 kHz
+    constexpr std::int64_t kRecordAt = 2 * kBar;
+    Rig rig;
+    rig.host->locate(kRecordAt);
+    rig.pump(4);
+    holdTriad(rig);
+    rig.host->setPreroll(true, 1);
+    auto& driver = rig.host->playback().driver();
+    const std::int64_t past = kRecordAt + driver.latency().midiRecordOffsetFrames + 8 * kBlock;
+    CHECK(rig.host->record(true).position == kRecordAt - kBar);
+    Heard heard;
+    bool struck = false;
+    for (int i = 0; i < 4'000 && driver.playhead() < past; ++i) {
+        const std::int64_t playhead = driver.playhead();
+        if (!struck && playhead > kRecordAt - kBar / 2 && playhead < kRecordAt - 8 * kBlock) {
+            // Rolling through the pre-roll, the chord still held.
+            CHECK(heard.least == Approx(3.0));
+            CHECK(heard.most == Approx(3.0));
+            struck = true;
+            rig.play("keys", 0x90, 72);
+            rig.pump(1);
+            heard = {};
+            heard.note(rig.heldNotes("slt_keys"));
+            continue;
+        }
+        rig.pump(1);
+        heard.note(rig.heldNotes("slt_keys"));
+    }
+    REQUIRE(struck);
+    REQUIRE(driver.playhead() >= past);
+    CHECK(heard.least == Approx(4.0));  // through the rest of the pre-roll and over R
+    CHECK(heard.most == Approx(4.0));
+
+    REQUIRE(rig.host->recordState().takes.size() == 1);
+    const std::string takeId = rig.host->recordState().takes[0].takeId;
+    rig.play("keys", 0x90, 76);
+    rig.pump(2);
+    rig.host->record(false);
+    CHECK(keysRecorded(rig, takeId) == std::vector<int>{76});
+}
+
+// Decided by Fable, delegated by the maintainer, 2026-12-22: with a punch-in too
+// thru follows the record enable, not the capture window. From stop the chord held
+// as record is pressed sounds on while the transport runs up to the punch and over
+// it; the track plays its clips beside the keyboard, and the take starts at the punch.
+TEST_CASE("auto thru of an armed instrument track does not wait for a punch-in",
+          "[engine][host][midi][record][monitor][punch]") {
+    constexpr std::int64_t kLeft = 60 * kBlock;
+    Rig rig;
+    rig.fixture.exec(R"({"op":"session.set_locators","left":")" + std::to_string(kLeft) + R"(","right":")" +
+                     std::to_string(kLeft + 400 * kBlock) + R"("})");
+    rig.host->setPunch(true, false);
+    holdTriad(rig);
+    auto& driver = rig.host->playback().driver();
+    const std::int64_t past = kLeft + driver.latency().midiRecordOffsetFrames + 8 * kBlock;
+    rig.host->record(true);
+    Heard heard;
+    bool struck = false;
+    for (int i = 0; i < 4'000 && driver.playhead() < past; ++i) {
+        const std::int64_t playhead = driver.playhead();
+        if (!struck && playhead > 8 * kBlock && playhead < kLeft - 8 * kBlock) {
+            CHECK(heard.least == Approx(3.0));  // rolling before the punch
+            CHECK(heard.most == Approx(3.0));
+            struck = true;
+            rig.play("keys", 0x90, 72);
+            rig.pump(1);
+            heard = {};
+            heard.note(rig.heldNotes("slt_keys"));
+            continue;
+        }
+        rig.pump(1);
+        heard.note(rig.heldNotes("slt_keys"));
+    }
+    REQUIRE(struck);
+    REQUIRE(driver.playhead() >= past);
+    CHECK(heard.least == Approx(4.0));
+    CHECK(heard.most == Approx(4.0));
+
+    REQUIRE(rig.host->recordState().takes.size() == 1);
+    const std::string takeId = rig.host->recordState().takes[0].takeId;
+    rig.play("keys", 0x90, 76);
+    rig.pump(2);
+    rig.host->record(false);
+    CHECK(keysRecorded(rig, takeId) == std::vector<int>{76});  // 72 was struck before the punch
+}
+
+// Record pressed while playing, before the punch: the keyboard is silent while the
+// armed track only plays, and sounds from the press on, not from the punch.
+TEST_CASE("auto thru of an armed instrument track opens when record is pressed while playing before a punch-in",
+          "[engine][host][midi][record][monitor][punch]") {
+    constexpr std::int64_t kLeft = 200 * kBlock;
     Rig rig;
     rig.fixture.exec(R"({"op":"track.set_monitor","trackId":"trk_keys","monitor":"auto"})");
     rig.fixture.exec(R"({"op":"session.set_locators","left":")" + std::to_string(kLeft) + R"(","right":")" +
-                     std::to_string(kLeft + 100 * kBlock) + R"("})");
+                     std::to_string(kLeft + 400 * kBlock) + R"("})");
     rig.host->auditionPort()->mainCommitted();
     rig.host->selectMidiInputs({"keys"});
     rig.pump(4);
     rig.host->setPunch(true, false);
     rig.host->arm("trk_keys", true);
-    rig.pump(1);
+    auto& driver = rig.host->playback().driver();
+    rig.host->play();
+    for (int i = 0; i < 200 && driver.playhead() < 4 * kBlock; ++i) {
+        rig.pump(1);
+    }
+    REQUIRE(driver.playhead() >= 4 * kBlock);
     rig.play("keys", 0x90, 60);
-    rig.pump(1);
-    REQUIRE(rig.heldNotes("slt_keys") == Approx(1.0));  // stopped and armed
+    rig.pump(2);
+    CHECK(rig.heldNotes("slt_keys") == Approx(0.0));  // playing, armed, not recording
 
     rig.host->record(true);
-    const auto playhead = [&rig] { return rig.host->playback().driver().playhead(); };
-    for (int i = 0; i < 200 && playhead() < 2 * kBlock; ++i) {
-        rig.pump(1);
-    }
-    REQUIRE(playhead() >= 2 * kBlock);
-    REQUIRE(playhead() < kLeft);
-    CHECK(rig.heldNotes("slt_keys") == Approx(0.0));  // rolling before the punch
+    rig.pump(2);
+    REQUIRE(driver.playhead() < kLeft - 16 * kBlock);
     rig.play("keys", 0x90, 62);
     rig.pump(1);
-    CHECK(rig.heldNotes("slt_keys") == Approx(0.0));
-    // Past the punch by more than any MIDI record offset of this rig.
-    for (int i = 0; i < 200 && playhead() < kLeft + 8 * kBlock; ++i) {
+    CHECK(rig.heldNotes("slt_keys") == Approx(1.0));  // long before the punch
+    Heard heard;
+    const std::int64_t past = kLeft + driver.latency().midiRecordOffsetFrames + 8 * kBlock;
+    for (int i = 0; i < 4'000 && driver.playhead() < past; ++i) {
         rig.pump(1);
+        heard.note(rig.heldNotes("slt_keys"));
     }
-    rig.play("keys", 0x90, 64);
-    rig.pump(1);
-    CHECK(rig.heldNotes("slt_keys") == Approx(1.0));
+    REQUIRE(driver.playhead() >= past);
+    CHECK(heard.least == Approx(1.0));
+    CHECK(heard.most == Approx(1.0));
     rig.host->record(false);
 }
