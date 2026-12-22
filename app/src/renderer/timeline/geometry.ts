@@ -234,6 +234,13 @@ export function titleStrip(box: Box): Box {
   return { x: box.x, y: box.y, width: box.width, height: Math.min(CLIP_TITLE_HEIGHT, box.height) };
 }
 
+// Where a clip's waveform is drawn: below the title strip, or over the whole
+// box of a clip without one (a clip in a take lane row, m6b-ui-take-lanes).
+export function clipWaveArea(box: Box, titled = true): { readonly y: number; readonly height: number } {
+  const strip = titled ? CLIP_TITLE_HEIGHT : 0;
+  return { y: box.y + strip, height: box.height - strip };
+}
+
 // fillRect(x-1, y+h-6, 6, 6) and fillRect(x+w-5, y+h-6, 6, 6).
 export function cornerHandles(box: Box): [Box, Box] {
   const y = box.y + box.height - CORNER_HANDLE;
