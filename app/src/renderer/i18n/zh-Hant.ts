@@ -759,6 +759,8 @@ export const zhHant: Catalog = {
   'transport.leftLocatorField': '輸入左定位點（小節.拍）',
   'transport.rightLocatorField': '輸入右定位點（小節.拍）',
   'transport.locatorInvalid': '請輸入「小節.拍」，例如 9.1；左定位點要在右定位點之前',
+  'transport.locatorUnset': '未設定',
+  'transport.locatorNoRight': '請先設定右定位點：還沒有定位點時，左定位點沒有右端可以配對',
   'transport.tempoInvalid': '速度要在 1.00 到 999.99 之間',
   // (end m5c-ui-transport)
   'record.ended.overflow': '{track} 的錄音已停止：輸入溢位（遺失 {frames} 個取樣）',

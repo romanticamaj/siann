@@ -69,9 +69,10 @@
 //   transport.changed, method results), are disabled with the reason without
 //   a device, as the transport buttons are, and the metronome's caret (the
 //   mockup's data-m=click), its right-click and the menu key open its level.
-//   The locator display reads the range (above) and exists only while the
-//   session has locators. Whatever the engine's capabilities do not list is absent and
-//   its box stays empty
+//   The locator display reads the range (above); in a session without
+//   locators it is drawn all the same, each value reading –.– and typed from
+//   there (m5c-ui-transport; transport-a). Whatever the engine's capabilities
+//   do not list is absent and its box stays empty
 //   (spec 3.0): an element of the part's size with no role, no focus, no
 //   data-part, hidden from assistive technology; the locator display's empty
 //   box is --display-locators-empty-w wide.
@@ -289,6 +290,10 @@ function isSeparator(piece: string): boolean {
   return piece === '.' || piece === '–' || piece === '/';
 }
 
+// A locator value without locators: bar.beat with nothing in it, dimmed
+// (every piece a separator).
+const UNSET_LOCATOR = '\u2013.\u2013';
+
 function lcdDigits(text: string) {
   return lcdPieces(text).map((piece, index) => (isSeparator(piece) ? <em key={index}>{piece}</em> : piece));
 }
@@ -319,6 +324,12 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
   const recordHost = record && recordGates(useCapabilities()).record ? record : null;
   const { cycle, click, gain } = useTransportState(loopClick);
   const locatorText = useLocatorText(client);
+  // Without locators the cell is drawn all the same (transport-a; UI redesign
+  // 3.2, 11.1): each value reads –.–, is named "not set" and opens an empty field.
+  const unset = t('transport.locatorUnset');
+  const locatorShown = locatorText ?? { left: UNSET_LOCATOR, right: UNSET_LOCATOR, leftFull: '', rightFull: '' };
+  const leftName = locatorText ? locatorText.leftFull : unset;
+  const rightName = locatorText ? locatorText.rightFull : unset;
   // The click level control (right-click on the metronome), where it opened.
   const [level, setLevel] = useState<{ x: number; y: number } | null>(null);
   const closeLevel = useCallback(() => setLevel(null), []);
@@ -341,7 +352,8 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
   const [tempoInvalid, setTempoInvalid] = useState(false);
   // The locator being typed (a click on its value), and whether its text was refused.
   const [editingLocator, setEditingLocator] = useState<'left' | 'right' | null>(null);
-  const [locatorInvalid, setLocatorInvalid] = useState(false);
+  // 'noRight': the left one typed without locators (there is no right end).
+  const [locatorInvalid, setLocatorInvalid] = useState<boolean | 'noRight'>(false);
   // The cell a field gives the focus back to on Enter or Escape (not when it is left).
   const positionCellRef = useRef<HTMLButtonElement | null>(null);
   const tempoCellRef = useRef<HTMLButtonElement | null>(null);
@@ -508,7 +520,7 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
     const shown = locatorText ? (which === 'left' ? locatorText.leftFull : locatorText.rightFull) : '';
     const next = editLocator(event.currentTarget.value, shown, which, now, snapshot?.root?.tempo ?? [], snapshot?.root?.sampleRate ?? DEFAULT_RATE);
     if (!next) {
-      setLocatorInvalid(true);
+      setLocatorInvalid(now === null && which === 'left' ? 'noRight' : true);
       return;
     }
     refocus.current = back;
@@ -634,7 +646,7 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
             <span className="val" data-testid="position-primary" ref={primaryRef} />
           </button>
         )}
-        {gates.locators && locatorText !== null ? (
+        {gates.locators ? (
           <div
             className="cell"
             data-part="display-locators"
@@ -651,28 +663,28 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
                 type="button"
                 data-testid="locator-left"
                 ref={leftRef}
-                title={`${t('transport.leftLocator')}\n${locatorText.leftFull}`}
-                aria-label={`${t('transport.leftLocator')} ${locatorText.leftFull}`}
+                title={`${t('transport.leftLocator')}\n${leftName}`}
+                aria-label={`${t('transport.leftLocator')} ${leftName}`}
                 onClick={() => {
                   setLocatorInvalid(false);
                   setEditingLocator('left');
                 }}
               >
-                {lcdDigits(locatorText.left)}
+                {lcdDigits(locatorShown.left)}
               </button>
               <em>–</em>
               <button
                 type="button"
                 data-testid="locator-right"
                 ref={rightRef}
-                title={`${t('transport.rightLocator')}\n${locatorText.rightFull}`}
-                aria-label={`${t('transport.rightLocator')} ${locatorText.rightFull}`}
+                title={`${t('transport.rightLocator')}\n${rightName}`}
+                aria-label={`${t('transport.rightLocator')} ${rightName}`}
                 onClick={() => {
                   setLocatorInvalid(false);
                   setEditingLocator('right');
                 }}
               >
-                {lcdDigits(locatorText.right)}
+                {lcdDigits(locatorShown.right)}
               </button>
             </span>
             {editingLocator ? (
@@ -681,8 +693,8 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
                 data-testid={`locator-field-${editingLocator}`}
                 aria-label={t(editingLocator === 'left' ? 'transport.leftLocatorField' : 'transport.rightLocatorField')}
                 aria-invalid={locatorInvalid ? 'true' : undefined}
-                title={locatorInvalid ? t('transport.locatorInvalid') : undefined}
-                defaultValue={editingLocator === 'left' ? locatorText.leftFull : locatorText.rightFull}
+                title={locatorInvalid ? t(locatorInvalid === 'noRight' ? 'transport.locatorNoRight' : 'transport.locatorInvalid') : undefined}
+                defaultValue={editingLocator === 'left' ? locatorShown.leftFull : locatorShown.rightFull}
                 autoFocus
                 spellCheck={false}
                 onFocus={(event) => event.currentTarget.select()}

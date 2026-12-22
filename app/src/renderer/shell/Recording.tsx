@@ -312,7 +312,7 @@ export interface RecordOptionsProps {
   readonly onClose: () => void;
 }
 
-function BarsField({ testId, label, bars, disabled, onChoose }: { testId: string; label: string; bars: number; disabled: boolean; onChoose: (bars: number) => void }) {
+function BarsField({ testId, label, bars, disabled, onChoose, className }: { testId: string; label: string; bars: number; disabled: boolean; onChoose: (bars: number) => void; className: string }) {
   const [text, setText] = useState(String(bars));
   useEffect(() => setText(String(bars)), [bars]);
   const commit = (value: string) => {
@@ -328,7 +328,7 @@ function BarsField({ testId, label, bars, disabled, onChoose }: { testId: string
   return (
     <input
       type="number"
-      className="record-bars"
+      className={className}
       data-testid={testId}
       aria-label={label}
       min={MIN_BARS}
@@ -403,7 +403,7 @@ export function RecordOptions({ loopClick, x, y, onClose }: RecordOptionsProps) 
             <input type="checkbox" data-testid="record-option-preroll" checked={preroll.enabled} disabled={!ready} onChange={(event) => void loopClick.setPreroll(event.currentTarget.checked)} />
             {t('record.option.preroll')}
           </label>
-          <BarsField testId="record-option-preroll-bars" label={t('record.option.prerollBars')} bars={preroll.bars} disabled={!ready} onChoose={(bars) => void loopClick.setPrerollBars(bars)} />
+          <BarsField className="record-bars" testId="record-option-preroll-bars" label={t('record.option.prerollBars')} bars={preroll.bars} disabled={!ready} onChoose={(bars) => void loopClick.setPrerollBars(bars)} />
           <span className="record-bars-unit">{t('record.option.barsUnit')}</span>
         </div>
       ) : null}
@@ -413,7 +413,7 @@ export function RecordOptions({ loopClick, x, y, onClose }: RecordOptionsProps) 
             <input type="checkbox" data-testid="record-option-count-in" checked={countIn.enabled} disabled={!ready} onChange={(event) => void loopClick.setCountIn(event.currentTarget.checked)} />
             {t('record.option.countIn')}
           </label>
-          <BarsField testId="record-option-count-in-bars" label={t('record.option.countInBars')} bars={countIn.bars} disabled={!ready} onChoose={(bars) => void loopClick.setCountInBars(bars)} />
+          <BarsField className="record-bars" testId="record-option-count-in-bars" label={t('record.option.countInBars')} bars={countIn.bars} disabled={!ready} onChoose={(bars) => void loopClick.setCountInBars(bars)} />
           <span className="record-bars-unit">{t('record.option.barsUnit')}</span>
         </div>
       ) : null}
@@ -521,14 +521,16 @@ export function RecordBarsPopover({ loopClick, which, x, y, onClose }: RecordBar
   );
   const ready = loopClick.deviceReady();
   const [at, setAt] = useState({ x, y });
-  usePopupDismiss(ref, x, y, setAt, onClose, 'input.record-bars');
+  usePopupDismiss(ref, x, y, setAt, onClose, 'input.input');
   const countIn = which === 'countIn';
   const name = t(countIn ? 'record.option.countIn' : 'record.option.preroll');
+  // bars() of transport-a: .frow with the switch and its name, then the
+  // field and "bars"; the hint under them.
   return (
     <div className="pop record-bars-pop" data-testid="record-bars-pop" role="dialog" aria-label={name} style={{ left: at.x, top: at.y }} ref={ref}>
       {option ? (
-        <div className="record-option">
-          <label className="record-option record-bars-name">
+        <div className="frow">
+          <label>
             <input
               type="checkbox"
               data-testid="record-bars-enabled"
@@ -538,11 +540,13 @@ export function RecordBarsPopover({ loopClick, which, x, y, onClose }: RecordBar
             />
             {name}
           </label>
-          <BarsField testId="record-bars-input" label={t(countIn ? 'record.option.countInBars' : 'record.option.prerollBars')} bars={option.bars} disabled={!ready} onChoose={(bars) => void (countIn ? loopClick.setCountInBars(bars) : loopClick.setPrerollBars(bars))} />
-          <span className="record-bars-unit">{t('record.option.barsUnit')}</span>
+          <span>
+            <BarsField className="input mono" testId="record-bars-input" label={t(countIn ? 'record.option.countInBars' : 'record.option.prerollBars')} bars={option.bars} disabled={!ready} onChoose={(bars) => void (countIn ? loopClick.setCountInBars(bars) : loopClick.setPrerollBars(bars))} />
+            <span className="hint">{t('record.option.barsUnit')}</span>
+          </span>
         </div>
       ) : null}
-      <div className="record-bars-hint">{t(countIn ? 'record.toggle.countInHint' : 'record.toggle.prerollHint')}</div>
+      <div className="hint">{t(countIn ? 'record.toggle.countInHint' : 'record.toggle.prerollHint')}</div>
     </div>
   );
 }

@@ -237,21 +237,21 @@ code, dd { font-family: var(--font-mono); }
 .transport .tbtn.reclit { color: var(--rec-ink); background: var(--rec); border-color: var(--rec-line); }
 .transport .tbtn.record-options-all { display: none; }
 .transport .rec-count { min-width: var(--space-3); height: var(--space-3); padding: 0 var(--space-3q); border-radius: var(--radius-7); background: var(--solo); color: var(--solo-ink); font: var(--fw-bold) var(--fs-9)/var(--space-3) var(--font-ui); text-align: center; }
-/* A toggle's bar count (its caret; transport-a-state2): the shared .pop draws
-   it (the Overlay puts it in <body>, over the zones); this holds what .pop
-   does not: fixed where it opened, a column, the mockup's width. The name at
-   the left, the field and "bars" at the right with the mockup's 8 px between
-   them, the hint wrapped under them. */
-.record-bars-pop {
-  position: fixed;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  max-width: calc(var(--space) * 62);
-}
-.record-bars-pop > .record-option { gap: var(--space-1h); }
-.record-bars-pop .record-bars-name { flex: 1 1 auto; margin-right: var(--space-half); color: var(--tx-1); white-space: nowrap; }
-.record-bars-pop .record-bars-hint { color: var(--tx-hint); font-size: var(--fs-small); }
+/* A toggle's bar count (its caret; transport-a-state2), ported from bars()
+   of arrange/mockup.html: the shared .pop draws the panel (the Overlay puts
+   it in <body>, over the zones); this holds what .pop does not, fixed where it
+   opened and the mockup's width, so the hint wraps as it does there. The
+   mockup's .frow (two columns, the name and the field), .input (the 54 px
+   field, mono) and .hint are not shared rules, so they are styled under the
+   panel only (11.1, adding a track). */
+.record-bars-pop { position: fixed; max-width: calc(var(--space) * 62); }
+.record-bars-pop .frow { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--fs-body); color: var(--tx-2); }
+.record-bars-pop .frow > label { display: flex; gap: var(--space-2); align-items: center; color: var(--tx-1); white-space: nowrap; }
+.record-bars-pop .frow > span { display: flex; gap: var(--space-1h); align-items: center; }
+.record-bars-pop .input { width: calc(var(--space) * 13.5); height: calc(var(--space) * 6.5); padding: 0 var(--space-2); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-m); background: var(--bg-slot); color: var(--tx-1); font-size: var(--fs-body); }
+.record-bars-pop .input:focus { border-color: var(--lit-line); }
+.record-bars-pop .hint { color: var(--tx-hint); font-size: var(--fs-small); }
+.record-bars-pop > .hint { margin-top: var(--space-2); }
 /* The line under the top bar that says what Record will do: in the banner
    row, centred, the lead in the secondary colour and the options in the
    primary one. */
@@ -1334,6 +1334,15 @@ header.topbar { grid-template-columns: auto auto minmax(0, 1fr); }
 @media (max-width: 1360px) {
   [data-part="branch-chip"], .dsp, .dsp-load-empty, .transport .tbtn.record-toggle { display: none; }
   .transport .tbtn.record-options-all { display: flex; }
+}
+/* The position cell in the time format (00:00:00.000, `.`) is about 29 px
+   wider than in Bars+Beats, and with the Time cell gone it is where a user
+   reads the clock (11.1): with it primary the same collapse comes at 1400 px
+   and less, so the right group keeps the DSP load inside it. */
+@media (max-width: 1400px) {
+  .topbar:has(.lcd[data-primary="seconds"]) :is([data-part="branch-chip"], .dsp, .dsp-load-empty) { display: none; }
+  .transport:has(> .lcd[data-primary="seconds"]) .tbtn.record-toggle { display: none; }
+  .transport:has(> .lcd[data-primary="seconds"]) .tbtn.record-options-all { display: flex; }
 }
 @media (max-width: 1300px) {
   /* Record's box on an engine without features.recording goes as its hold

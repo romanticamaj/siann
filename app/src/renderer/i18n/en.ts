@@ -821,6 +821,8 @@ export const en = {
   'transport.leftLocatorField': 'Type the left locator (bar.beat)',
   'transport.rightLocatorField': 'Type the right locator (bar.beat)',
   'transport.locatorInvalid': 'Type bar.beat, for example 9.1; the left locator stays before the right one',
+  'transport.locatorUnset': 'not set',
+  'transport.locatorNoRight': 'Set the right locator first: without locators the left one has no right end to pair with',
   'transport.tempoInvalid': 'Type a tempo from 1.00 to 999.99',
   // (end m5c-ui-transport)
   'record.ended.overflow': 'Recording on {track} stopped: the input overflowed ({frames} frames lost)',

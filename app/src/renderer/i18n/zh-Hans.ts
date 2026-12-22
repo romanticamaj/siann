@@ -759,6 +759,8 @@ export const zhHans: Catalog = {
   'transport.leftLocatorField': '输入左定位器（小节.拍）',
   'transport.rightLocatorField': '输入右定位器（小节.拍）',
   'transport.locatorInvalid': '请输入“小节.拍”，例如 9.1；左定位器要在右定位器之前',
+  'transport.locatorUnset': '未设置',
+  'transport.locatorNoRight': '请先设置右定位器：还没有定位器时，左定位器没有右端可以配对',
   'transport.tempoInvalid': '速度要在 1.00 到 999.99 之间',
   // (end m5c-ui-transport)
   'record.ended.overflow': '{track} 的录音已停止：输入溢出（丢失 {frames} 个采样）',
