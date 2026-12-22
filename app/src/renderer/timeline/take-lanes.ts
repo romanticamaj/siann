@@ -262,6 +262,17 @@ export function takeLaneGates(can: CapabilitySelector): TakeLaneGates {
   };
 }
 
+// What the message says when the lanes open by themselves (3.5; takes-a's
+// status line, "循環錄了 4 次，目前聽到第 4 次"): the rows the button counts
+// and the heard take, the last row that is on, as the lane plus one; null when
+// nothing is heard; no message without take lanes.
+export function loopTakesMessage(snapshot: Snapshot, trackId: string): { n: number; take: number | null } | null {
+  const rows = takeLaneRows(snapshot, trackId);
+  if (rows.length === 0) return null;
+  const heard = rows.filter((row) => row.on).at(-1);
+  return { n: rows.length, take: heard ? heard.lane + 1 : null };
+}
+
 // The lanes open once by themselves after a loop recording (3.5): while the
 // record state has a loop, its takes are noted; when a snapshot holds a noted
 // take's first clip (clp_<takeId>) the take is spent, and its track is given

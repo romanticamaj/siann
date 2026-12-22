@@ -109,7 +109,7 @@ import { TrackList } from './TrackList';
 import { TrackListDivider } from './TrackListDivider';
 import { TrackMenu } from './TrackMenu';
 import { TakeMenu } from './TakeMenu';
-import { chooseClipsCommand, takeLaneGates, takeMenuItems, TakeLaneLatch } from './take-lanes';
+import { chooseClipsCommand, loopTakesMessage, takeLaneGates, takeMenuItems, TakeLaneLatch } from './take-lanes';
 import { canDuplicate, trackMenuItems, type TrackMenuId } from './track-menu';
 import { MAX_FRAMES_PER_PIXEL } from './zoom';
 import { markersEnabled } from './markers';
@@ -636,14 +636,30 @@ export function Timeline({
   }, [timeline, bandGate, markerGate, lanesGate, takesGate]);
   // The take lanes open once by themselves after a loop recording (m6b-ui-take-lanes; 3.5):
   // the latch notes the takes of a recording with a loop and gives back each
-  // track whose take clips have arrived; a later close stays closed.
+  // track whose take clips have arrived; a later close stays closed. Each
+  // track that opens so says how many takes the loop recorded and which one is
+  // heard (takes-a's status line), in a toast until the message area of
+  // m5c-ui-feedback-window takes the window's messages; with the track's name
+  // when several open at once.
   useEffect(() => {
     if (!recordStore || !takesGate || sessionId === null) return undefined;
     const latch = new TakeLaneLatch();
     const opened = () => {
       const current = client.model.getSnapshot();
       if (!current) return;
-      for (const trackId of latch.snapshot(current)) layout.dispatch({ type: 'takeLanes', sessionId, trackId, open: true });
+      const tracks = latch.snapshot(current);
+      for (const trackId of tracks) {
+        layout.dispatch({ type: 'takeLanes', sessionId, trackId, open: true });
+        const said = loopTakesMessage(current, trackId);
+        if (!said) continue;
+        const name = (current.entities[`track:${trackId}`] as TrackEntity | undefined)?.name ?? trackId;
+        const text = (locale: Parameters<typeof translator>[0]) => {
+          const t = translator(locale);
+          if (tracks.length > 1) return said.take === null ? t('takes.openedOnNone', { track: name, n: said.n }) : t('takes.openedOn', { track: name, n: said.n, take: said.take });
+          return said.take === null ? t('takes.openedNone', { n: said.n }) : t('takes.opened', { n: said.n, take: said.take });
+        };
+        toastsRef.current?.push(text(localeStore().getSnapshot()), text);
+      }
     };
     const noted = () => {
       latch.record(recordStore.getSnapshot());

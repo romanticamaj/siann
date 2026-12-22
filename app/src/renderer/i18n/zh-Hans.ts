@@ -1006,6 +1006,10 @@ export const zhHans: Catalog = {
   'takes.trackName': '{track} 第 {n} 次',
   'takes.menuTitle': '这一段要用哪一次',
   'takes.showLanes': '显示分次轨',
+  'takes.opened': ({ n, take }) => `循环录了 ${n} 次，目前听到第 ${take} 次`,
+  'takes.openedNone': ({ n }) => `循环录了 ${n} 次，目前没有选用任何一次`,
+  'takes.openedOn': ({ track, n, take }) => `${track}：循环录了 ${n} 次，目前听到第 ${take} 次`,
+  'takes.openedOnNone': ({ track, n }) => `${track}：循环录了 ${n} 次，目前没有选用任何一次`,
   'command.take.previous': '上一次',
   'command.take.next': '下一次',
 };

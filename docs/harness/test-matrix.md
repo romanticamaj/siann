@@ -1388,8 +1388,10 @@ opens them, the title menu and Up and Down change the take ..."; `track-list-por
 header of a track with lanes carries takes-a's button ...", "the take lanes follow
 takes-a's markup ... without the listen button", "closed, no row is in the DOM ...";
 `take-lanes` "Up and Down with one take clip selected ...", "Up and Down without a take
-clip selected ...", "a take clip's title names its take ..."; `layout` "the take lanes
-open once after a loop recording ...". 2 `timeline-geometry` "open take rows and their
+clip selected ...", "a take clip's title names its take ...", "when the lanes open by
+themselves the message counts the rows and names the heard take ..."; `layout` "the take
+lanes open once after a loop recording ..."; `take-lanes.spec` "a take control below the
+view that takes the focus scrolls the lanes, and the headers stay beside their rows". 2 `timeline-geometry` "open take rows and their
 foot row sit under the track's lane ...", "open, each clip on a lane has a rect in its
 own row ..."; `take-lanes` "one row per lane in use, in lane order ...", "sparse lanes
 give only the rows in use ..."; `take-lanes.spec` "after a three-pass loop recording the

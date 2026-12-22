@@ -1735,6 +1735,15 @@ export class TimelineCanvas {
     if (move) this.#setView({ ...view, scrollY: (view.scrollY ?? 0) + move.dy });
   }
 
+  // Scrolls the lanes, which the track list follows, by `dy` pixels within
+  // their height, as the vertical wheel does: where the track list's own
+  // native scroll goes (a control below the view that takes the focus,
+  // TrackList.tsx; m6b-ui-take-lanes).
+  scrollLanesBy(dy: number): void {
+    const order = this.#options.model.getSnapshot()?.trackOrder ?? [];
+    this.#setView(scrollYBy(this.#view, dy, lanesHeight(order, this.#view) + this.#ghostLanes * this.#view.laneHeight));
+  }
+
   // The ghost source changed: new ghosts redraw the content, a new outline the overlay.
   #ghostsChanged(): void {
     const source = this.#options.ghosts;

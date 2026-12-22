@@ -2099,7 +2099,8 @@ test('Take lanes tour (m6b-ui-take-lanes)', async () => {
     await page.mouse.wheel(0, 600);
     await expect(page.getByTestId('take-lanes-trk_take')).toBeInViewport();
     await page.getByTestId('track-header-trk_take').locator('.name').click();
-    await shoot(page, 'Take lanes: open after a loop recording', `The ${passes} passes of the loop recording opened in ${passes} take lanes under the track (they open once by themselves): each lane's head has its colour bar, number, "Take N", its length and Use, the heard one lit (Used); its clip is drawn full, the others dimmed. The header's button reads "${passes} takes"; the foot holds Keep the chosen one and Takes to tracks. The listen button of the mockup is left out (3.5). Reference: arrange/shots/takes-a.png.`, { number: next(), feature: TAKES_FEATURE });
+    await expect(page.getByTestId('toast-message').filter({ hasText: String(passes) })).toHaveCount(1);
+    await shoot(page, 'Take lanes: open after a loop recording', `The ${passes} passes of the loop recording opened in ${passes} take lanes under the track (they open once by themselves), and a message says so, takes-a's status line ("Loop recorded ${passes} takes; take ${passes} is heard"): each lane's head has its colour bar, number, "Take N", its length and Use, the heard one lit (Used); its clip is drawn full, the others dimmed. The header's button reads "${passes} takes"; the foot holds Keep the chosen one and Takes to tracks. The listen button of the mockup is left out (3.5). Reference: arrange/shots/takes-a.png.`, { number: next(), feature: TAKES_FEATURE });
 
     await page.getByTestId('track-takes-trk_take').click();
     await expect(page.getByTestId('take-lanes-trk_take')).toHaveCount(0);

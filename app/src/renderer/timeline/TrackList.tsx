@@ -8,7 +8,10 @@
 // memoized by track id, so a commit re-renders the headers whose track
 // changed. They are not a DOM scroll: the column is translated by the event
 // display's vertical scroll from the canvas's view listener, in the same
-// animation frame the canvas draws. The mini meters are one canvas over the
+// animation frame the canvas draws. The body is overflow: hidden but still
+// scrolls natively when a control below the view takes the focus (Tab, or a
+// scroll into view before a click); that scroll goes to the lanes, and the
+// body goes back to 0, so the headers stay beside their lanes. The mini meters are one canvas over the
 // column (HeaderMeters) that paints inside each .hmeter well, with no React
 // commit.
 //
@@ -242,6 +245,22 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
     return timeline.subscribeView(follow);
   }, [timeline, surface]);
 
+  // A native scroll of the body (a focused control below the view) scrolls the
+  // lanes by as much instead, and the column follows them at once, so the
+  // control stays where the scroll brought it (m6b-ui-take-lanes, fix round 2).
+  const onNativeScroll = useCallback(() => {
+    const el = body.current;
+    if (!el || (el.scrollTop === 0 && el.scrollLeft === 0)) return;
+    const dy = el.scrollTop;
+    el.scrollTop = 0;
+    el.scrollLeft = 0;
+    if (!timeline || dy === 0) return;
+    timeline.scrollLanesBy(dy);
+    const columnEl = column.current;
+    if (columnEl) columnEl.style.transform = `translateY(${-(timeline.getView().scrollY ?? 0)}px)`;
+    surface?.remeasure();
+  }, [timeline, surface]);
+
   // The mini meters: one canvas over the column, painting in each header's well.
   useEffect(() => {
     const canvas = meters.current;
@@ -359,6 +378,7 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
         data-testid="track-list-body"
         data-addable={canAdd ? 'true' : undefined}
         onDoubleClick={canAdd ? addOnEmptySpace : undefined}
+        onScroll={onNativeScroll}
         ref={body}
       >
         <div className="track-list-column" ref={column}>
