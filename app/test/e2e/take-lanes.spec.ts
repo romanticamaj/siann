@@ -7,7 +7,10 @@
 // - The lanes open once by themselves when the recording's clips arrive; one
 //   row per pass, each clip selectable in its own row; the header's button
 //   closes and opens them, and a closed track stays closed after a later
-//   revision.
+//   revision. When they open so, a message says how many takes the loop
+//   recorded and which one is heard (takes-a's status line).
+// - A take control below the view that takes the focus scrolls the lanes, not
+//   the list, so every header stays beside its row.
 // - Closed, the clip's title opens the take menu (the shared .menu / .mi with
 //   .chk on the heard take), which changes the take; Up and Down move the
 //   choice and the selection.
@@ -201,6 +204,9 @@ test('after a three-pass loop recording the lanes open once, each pass in its ow
 
   // Open by themselves, one row per pass, takes-a's words.
   await expect(lanes(page)).toBeVisible();
+  // And say so: takes-a's line, "循環錄了 4 次，目前聽到第 4 次".
+  const said = (await heardLanes())[0]! + 1;
+  await expect(page.getByTestId('toast-message').filter({ hasText: en['takes.opened']({ n: passes, take: said }) })).toHaveCount(1);
   await expect(button).toHaveAttribute('aria-expanded', 'true');
   await expect(button).toHaveText(String(passes));
   await expect(button).toHaveAccessibleName(`${passes} takes`);
@@ -305,6 +311,61 @@ test('after a three-pass loop recording the lanes open once, each pass in its ow
   await button.click();
   await expect(button).toHaveAttribute('aria-expanded', 'true');
   await expect(lanes(page).locator('.tk-head')).toHaveCount(passes);
+});
+
+// The list is no DOM scroll (TrackList.tsx): its column follows the lanes'
+// scroll by a transform. A control below the view that takes the focus (Tab,
+// or the scroll into view before a click) scrolls the list natively; that
+// scroll goes to the lanes, so the list stays at 0 and every header stays
+// beside its row (fix round 2: the tour's state after Takes to tracks had the
+// headers two rows off their lanes).
+test('a take control below the view that takes the focus scrolls the lanes, and the headers stay beside their rows', async () => {
+  await launch();
+  await recordPasses();
+  await expect(lanes(page)).toBeVisible();
+  // A short window puts the lanes' foot below the event display.
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1440, 480));
+  const body = page.getByTestId('track-list-body');
+  const split = page.getByTestId('take-split-trk_rec');
+  const below = async () => {
+    const box = (await body.boundingBox())!;
+    return (await split.boundingBox())!.y >= box.y + box.height;
+  };
+  await expect.poll(below).toBe(true);
+  const aligned = async () => {
+    await painted();
+    expect(await body.evaluate((el) => el.scrollTop), 'the list keeps no native scroll').toBe(0);
+    const scrollY = (await hook<{ scrollY?: number }>('view')).scrollY ?? 0;
+    expect(scrollY, 'the lanes scrolled instead').toBeGreaterThan(0);
+    expect(await page.locator('.track-list-column').evaluate((el) => (el as HTMLElement).style.transform)).toBe(`translateY(${-scrollY}px)`);
+    const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
+    const rows = await hook<TakeRow[]>('takeRows');
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      const head = (await page.getByTestId(`take-head-trk_rec-${row.lane}`).boundingBox())!;
+      expect(Math.abs(head.y - (canvas.y + row.y)), `take ${row.lane + 1}'s header beside its row`).toBeLessThanOrEqual(1);
+    }
+    const box = (await body.boundingBox())!;
+    const shown = (await split.boundingBox())!;
+    expect(shown.y + shown.height, 'the focused control is in view').toBeLessThanOrEqual(box.y + box.height + 1);
+  };
+
+  // The keyboard's way: the focus lands on the foot's button below the view.
+  await split.focus();
+  await expect(split).toBeFocused();
+  await expect.poll(async () => (await hook<{ scrollY?: number }>('view')).scrollY ?? 0).toBeGreaterThan(0);
+  await aligned();
+
+  // Back to the top, then the pointer's way, as the tour takes it: the scroll
+  // into view before the click (here alone, without the click's revision).
+  const middle = await canvasAt(200, 100);
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.wheel(0, -2000);
+  await expect.poll(async () => (await hook<{ scrollY?: number }>('view')).scrollY ?? 0).toBe(0);
+  await expect.poll(below).toBe(true);
+  await split.scrollIntoViewIfNeeded();
+  await expect.poll(async () => (await hook<{ scrollY?: number }>('view')).scrollY ?? 0).toBeGreaterThan(0);
+  await aligned();
 });
 
 test('Keep the chosen one and Takes to tracks are one revision and one undo each, and the media stays in the session', async () => {

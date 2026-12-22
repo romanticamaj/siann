@@ -20,6 +20,7 @@ import {
   hasTakeLanes,
   isTakeClip,
   keepChosenCommand,
+  loopTakesMessage,
   stepTake,
   takeLaneGates,
   takeLaneRows,
@@ -286,6 +287,20 @@ test('Takes to tracks adds a track per lane above 0 after the track and moves ea
   ]);
   assert.ok(split.commands.every((c) => !String(c.op).startsWith('media.')), 'the media stays');
   assert.equal(takesToTracksCommand(snapshot, 'trk_o', () => 'trk_x', String), null);
+});
+
+// ---- the message when the lanes open by themselves (takes-a's status line)
+
+test('when the lanes open by themselves the message counts the rows and names the heard take, the last one that is on', () => {
+  assert.deepEqual(loopTakesMessage(threePasses(), 'trk_v'), { n: 3, take: 3 });
+  // The heard take is the lane plus one, whichever lane holds it.
+  const second = threePasses({ clp_t_2: { muted: undefined }, clp_t_3: { muted: true } });
+  assert.deepEqual(loopTakesMessage(second, 'trk_v'), { n: 3, take: 2 });
+  // Nothing heard: the count alone.
+  const none = threePasses({ clp_t_3: { muted: true } });
+  assert.deepEqual(loopTakesMessage(none, 'trk_v'), { n: 3, take: null });
+  // A track without take lanes has no message.
+  assert.equal(loopTakesMessage(threePasses(), 'trk_o'), null);
 });
 
 // ---- the clip's title and the gates
