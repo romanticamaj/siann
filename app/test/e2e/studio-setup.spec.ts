@@ -525,3 +525,50 @@ test('a Windows computer: Windows audio\'s rate and size are read-only and say s
   await phase('running');
   await expect(size).toHaveValue('128');
 });
+
+test('a rate or a size the running device refuses: the host goes back, nothing more is sent, the record is kept and the banner names the value', async () => {
+  const asio = 'ASIO/Focusrite USB ASIO';
+  await launch({ audio: { output: asio, input: asio } });
+  const route = await routeDevices(page, { id: asio, inputId: asio });
+  await openFromMenu();
+  await phase('running');
+  const radios = page.getByTestId('setup-buffer').getByRole('radio');
+  await expect(radios).toHaveText(['32', '64', '128', '256', '512', '1024']);
+  await expect(radios.nth(3)).toHaveAttribute('aria-checked', 'true');
+  const before = fs.readFileSync(audioChoicePath(userData), 'utf8');
+  route.refuseValue = (selection) => selection.bufferFrames === 1024 || selection.sampleRate === 96000;
+  const banner = page.getByTestId('setup-banner');
+  const q = (key: 'setup.refused.buffer' | 'setup.refused.rate' | 'setup.refused.kept', values: Record<string, string>) => Object.entries(values).reduce((text, [k, v]) => text.replace(`{${k}}`, v), en[key] as string);
+
+  await radios.nth(5).click();
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText(q('setup.refused.buffer', { device: 'Focusrite USB ASIO', size: '1024' }));
+  await expect(banner).toContainText(q('setup.refused.kept', { device: 'Focusrite USB ASIO' }));
+  await expect(banner).toContainText(en['setup.reason.value']);
+  await expect(banner).not.toContainText(en['setup.reason.inUse']);
+  await expect(banner.locator('summary')).toBeVisible();
+  await phase('running');
+  await expect(radios.nth(3)).toHaveAttribute('aria-checked', 'true');
+  // One request, no bare selection after it (it would reset the device), and the record as it was.
+  expect(route.selects).toEqual([{ id: asio, inputId: asio, sampleRate: 48000, bufferFrames: 1024 }]);
+  expect(fs.readFileSync(audioChoicePath(userData), 'utf8')).toBe(before);
+
+  // A rate: the same, and the banner says the rate.
+  const rate = page.getByTestId('setup-rate').locator('select');
+  await rate.selectOption('96000');
+  await expect(banner).toContainText(q('setup.refused.rate', { device: 'Focusrite USB ASIO', khz: '96' }));
+  await expect(banner).toContainText(en['setup.reason.value']);
+  await expect(rate).toHaveValue('48000');
+  expect(route.selects).toEqual([
+    { id: asio, inputId: asio, sampleRate: 48000, bufferFrames: 1024 },
+    { id: asio, inputId: asio, sampleRate: 96000, bufferFrames: 256 },
+  ]);
+  expect(fs.readFileSync(audioChoicePath(userData), 'utf8')).toBe(before);
+
+  // A size the device takes clears the banner.
+  route.refuseValue = null;
+  await radios.nth(2).click();
+  await phase('running');
+  await expect(banner).toHaveCount(0);
+  await expect(radios.nth(2)).toHaveAttribute('aria-checked', 'true');
+});

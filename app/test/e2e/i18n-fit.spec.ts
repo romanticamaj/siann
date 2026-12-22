@@ -516,6 +516,20 @@ test('Studio Setup\'s driver kinds, states, banners and question fit in every lo
     await expect(page.getByTestId('setup-banner')).toBeVisible();
     await page.getByTestId('setup-banner').locator('summary').click();
     await check('refused', next);
+    // A size, then a rate, the running device refuses: the banner names the value and says it runs as before.
+    route.refused.clear();
+    await page.getByTestId('setup-kind-asio').click();
+    await phase('running');
+    await expect(page.getByTestId('setup-banner')).toHaveCount(0);
+    route.refuseValue = (selection) => selection.bufferFrames === 1024 || selection.sampleRate === 96000;
+    await page.getByTestId('setup-buffer').getByRole('radio').last().click();
+    await expect(page.getByTestId('setup-banner')).toContainText(translator(next as Locale)('setup.reason.value'));
+    await page.getByTestId('setup-banner').locator('summary').click();
+    await check('refused size', next);
+    await page.getByTestId('setup-rate').locator('select').selectOption('96000');
+    await expect(page.getByTestId('setup-banner')).toContainText(translator(next as Locale)('setup.refused.rate', { device: 'Focusrite USB ASIO', khz: '96' }));
+    await check('refused rate', next);
+    route.refuseValue = null;
   }
   // Nothing runs: "Could not open" and the line asking for a device.
   for (const id of ['Windows Audio/Speakers (Realtek)', 'Windows Audio/Monitor (HDMI)']) route.refused.add(id);

@@ -2115,7 +2115,8 @@ test('Transport tour (m5c-ui-transport)', async () => {
 // second phase's list; the accepted mockup's audio-setup-a footer and
 // setup-options), appended after the transport's: the rate and the buffer
 // choosers on the fake device, a converted rate with the round trip in the
-// warning colour, Windows audio read-only, ASIO with its Control Panel and
+// warning colour, ASIO with its Control Panel and a size it refuses (the
+// host's return, named in the banner), Windows audio read-only and
 // exclusive mode's list of sizes (support/device-route.ts), and macOS with
 // Audio MIDI Setup (the window told it runs on a Mac, as the setup-mac state
 // is raised on any computer).
@@ -2168,11 +2169,18 @@ test('Studio Setup second phase tour (m5c-ui-setup-complete)', async () => {
 
     const asio = 'ASIO/Focusrite USB ASIO';
     await start({ output: asio, input: asio });
-    await routeDevices(page, { id: asio, inputId: asio });
+    const route = await routeDevices(page, { id: asio, inputId: asio });
     await setup();
     await phase('running');
     await expect(page.getByTestId('setup-panel')).toBeVisible();
     await shoot(page, 'Studio Setup: ASIO with its Control Panel', 'The ASIO driver runs: its control panel button on the device line (the driver has one and the engine can show it), the driver\'s four rates, its six sizes a row. A size changed in the panel becomes the remembered one.', { number: next(), ...feature });
+    // The driver refuses 1024 samples: the host goes back to 256 (item 44).
+    route.refuseValue = (selection) => selection.bufferFrames === 1024;
+    await page.getByTestId('setup-buffer').getByRole('radio').last().click();
+    await expect(page.getByTestId('setup-banner')).toContainText(translator(LOCALE as Locale)('setup.reason.value'));
+    await phase('running');
+    await shoot(page, 'Studio Setup: a size the running device refuses', 'The driver did not take 1024 samples: the host went back to what ran, so 256 stays selected, nothing more is sent and the remembered values stay. The error banner names the size ("could not run at a buffer of 1024 samples"), says the device did not accept the setting and that it runs as before, with the code behind Details and Retry. A refused rate reads the same with the rate.', { number: next(), ...feature });
+    route.refuseValue = null;
     await page.getByTestId('setup-kind-shared').click();
     await phase('running');
     await expect(page.getByTestId('setup-rate').locator('select')).toBeDisabled();

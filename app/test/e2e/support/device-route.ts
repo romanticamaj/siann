@@ -15,7 +15,10 @@
 // then reports (a rate Windows audio sets itself is not asked, as item 44
 // says), engine.open_control_panel is answered and counted, and
 // engine.capabilities lists it with features.deviceConfig and
-// features.deviceControlPanel, as a desktop build on Windows does.
+// features.deviceControlPanel, as a desktop build on Windows does. A selection
+// `refuseValue` matches is refused with device_open_failed and the device that
+// ran keeps running, as the host goes back to it after a rate or a size the
+// driver does not take (item 44).
 
 import { expect, type Page } from '@playwright/test';
 
@@ -35,6 +38,8 @@ export interface DeviceRoute {
   panels: number;
   // Ids whose open is refused with device_open_failed.
   readonly refused: Set<string>;
+  // A selection this matches is refused, and what ran runs on (the host's return).
+  refuseValue: ((selection: Selection) => boolean) | null;
   // Holds the next selection until the returned function is called.
   hold(): () => void;
   // engine.status says device_lost while true.
@@ -58,6 +63,7 @@ export async function routeDevices(page: Page, running: { id: string; inputId: s
     selects,
     panels: 0,
     refused,
+    refuseValue: null,
     lost: false,
     hold() {
       let open: () => void = () => undefined;
@@ -85,6 +91,10 @@ export async function routeDevices(page: Page, running: { id: string; inputId: s
         const params = message.params!;
         selects.push({ ...params });
         if (gate) await gate;
+        if (route.refuseValue?.(params)) {
+          answer({ ok: false, error: { code: 'device_open_failed', message: 'the driver does not support this setting' } });
+          return;
+        }
         if (refused.has(params.id) || refused.has(params.inputId ?? '')) {
           current = null;
           answer({ ok: false, error: { code: 'device_open_failed', message: 'the driver reported that the device is in use' } });
