@@ -1186,6 +1186,7 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 | m6b-midi-graph (MIDI clips play an instrument, `features.midiPlayback`, `midiEventsDropped`) | Y (`[midi]` in graph `midi_source_test`, engine `plugin_graph_test` and `offline_test`, `clap_plugin_host_test`, playback `midi_playback_test`, realtime `midi_notes_test`, `midi_methods_test`, `transport_methods_test`, `mcp_adapter_test`, engine `engine_plugins_test`) | Y (graph, playback and realtime tests with `siann_rt_alloc_guard`) | Y (`juce_plugin_host_test`: VST3 on all three; `juce_plugin_host_mac_test`: AU) | Y (`midi-fixtures` against `scripts/generate-midi-fixtures.js`, `protocol-parity`; app unit `capabilities`) | 3; AU macOS only (3.1) | - (no new method, so no MCP tool (rule 2); JUCE's growth of the VST3 input list is read, not measured (ADR-0018, Amendment 4); no MIDI UI and no part of the mockup; tour states changed: none) |
 | m6b-midi-input (`engine.midi_inputs`, `engine.select_midi_inputs`, `midiInbox`, thru, `features.midiInput`) | Y (`[midi]` in `fake_midi_device_test`, realtime `midi_inbox_test` and `midi_input_test`, graph `midi_input_node_test`, playback `midi_thru_test`, `midi_input_methods_test`, `transport_methods_test`, `mcp_adapter_test`, `engine_midi_input_test`, `engine_launch_test`) | Y (realtime, graph, playback and engine host tests with `siann_rt_alloc_guard`; SiannNoLocks) | Y (`juce_midi_device_test`: the forwarder alone and a device on a MIDI system of the test's own; the list and the `not_found` refusal on this machine's own MIDI system, with or without devices) | Y (`midi-input-fixtures` against `scripts/generate-midi-input-fixtures.js`, `protocol-parity`; app unit `capabilities`) | 3 | - (a real keyboard is the maintainer's, 3.2; opening a real `juce::MidiInput` runs nowhere else; no UI and no part of the mockup; tour states changed: none) |
 | m6b-midi-record (MIDI takes, `kind`, `features.midiRecording`, `siann.midi_take.v1`, `--test-midi-script`) | Y (`[midi]` in realtime `midi_record_test`, session `midi_takes_test`, `engine_record_test`, `record_methods_test`, `mcp_adapter_test`, `engine_launch_test`; `[midi][record][monitor]` in `engine_midi_input_test`) | Y (`midi_record_test`, `engine_record_test` and `engine_midi_input_test` with `siann_rt_alloc_guard`) | - (no device of its own: the fake MIDI input and a scripted one) | Y (`protocol-parity`; app unit `capabilities`) | 3 | - (no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
+| m6b-ui-take-lanes | - (no engine change) | - | Y (`take-lanes`, `timeline-geometry`, `glue-commands`, `track-list-port`, `capabilities`, `layout`, `key-preset`, `key-audit`, `key-commands-list`, `i18n-catalogs`; e2e `take-lanes.spec`, `i18n-fit.spec`) | Y (`protocol-parity` with `capabilities-no-clip-lanes.json`, `ui-tokens`, `mockup-fidelity`) | 3 | - (no new method, so no MCP tool (rule 2); F: the arrange mockup's `takes-a` carries no `data-part` ids (UI redesign 11.2), so the structure tests and the side-by-side screenshots against `takes-a.png` and `takes-a-state1.png` stand for it; tour states added, `feature: 'm6b-ui-take-lanes'`: lanes open, lanes closed with the title menu, after Takes to tracks) |
 
 Per acceptance item (`m6b-writer-stall`): 1 `recording_test` "drain keeps
 appending and rewriting the header while a flush is held", "a failed flush ends
@@ -1379,6 +1380,25 @@ catalogs), `i18n-describe`. 7 e2e "against capabilities without
 features.loopRecording the app is M5b's ..."; `record-store`. 8 `i18n-fit.spec`
 "Record, the In row while a recording commits and the toast ..."; `ux-tour.spec`
 "Loop recording tour".
+
+Per acceptance item (`m6b-ui-take-lanes`; e2e is `take-lanes.spec`, after a three-pass
+loop recording): 1 e2e "the lanes open once by themselves ...", "the header's button
+closes and opens them ...", "closed, the title menu changes the take ...", "Up and Down
+move the choice ..."; `track-list-port` "the take lanes follow takes-a's markup ..." (no
+listen button); `take-lanes` `stepTake`; `layout` "the lanes open once after a loop
+recording ...". 2 `timeline-geometry` "open take lanes give each lane a row ...",
+"closed, a track's clips stay in its one row ..."; `take-lanes` `takeLaneRows`; the e2e
+"three rows, each clip selectable in its own row". 3 `take-lanes` `chooseClipCommand`,
+`chooseLaneCommand`; e2e "a choice is one revision and one undo restores it". 4
+`take-lanes` `keepChosenCommand`, `takesToTracksCommand`; e2e "Keep the chosen one ..."
+and "Takes to tracks ..." (one revision, one undo, the media stays). 5 `glue-commands`
+"glue looks only at the clips of the same lane ...", "edit.glue on a selection never
+joins across lanes". 6 e2e "against capabilities without features.clipLanes ..."
+(`capabilities-no-clip-lanes.json`); `capabilities` "the take lanes' gates ...";
+`track-list-port` "nothing is rendered without features.clipLanes". 7 `ui-tokens` and
+`mockup-fidelity` (root, no token and no literal added), `i18n-catalogs`, `i18n-fit.spec`
+"the take lanes' controls fit ...", `ux-tour.spec` "Take lanes tour", the screenshots in
+the pull request (manual, the maintainer, gate `take-lanes-ui`).
 
 Per acceptance item (`m6b-hour-run`): 1 `long-record-run` (a fake recording engine on
 a virtual clock): "the run sets 16 tracks up, records, edits, kills and recovers, in
