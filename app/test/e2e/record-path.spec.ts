@@ -7,12 +7,17 @@
 //    project and the recording is one command.execute (track.add with its
 //    track.set_input), one record.arm and one transport.record, with no
 //    engine.select_device and no Studio Setup; after a restart with the same
-//    user data the same actions record again;
+//    user data the same actions record again. On macOS the input waits for
+//    the first record enable (UI redesign 11.1, macOS; device-choice.ts): the
+//    track is added without an input, and R opens the input, gives the track
+//    the first free port and arms it, still one action: one
+//    engine.select_device and one track.set_input more, no card;
 // b. Record without an input open, by mouse and by keyboard: the card, its
 //    focus, Escape, its action opening Studio Setup; Ctrl+Shift+R opens it too;
 // c. nothing armed: the card's action arms the selected track;
 // d. a track without an input: the input card from the header and from R,
-//    the listbox's keys, a choice is one track.set_input and one record.arm;
+//    the listbox's keys, a choice is one track.set_input and one record.arm
+//    (on every OS: with a kept choice the input opens at once on macOS too);
 // e. no device (every open of the fake device fails): the card;
 // f. monitor: the menu (right-click, Shift+F10), the notice once per run and
 //    never again after a restart, the latency row against engine.status and
@@ -20,7 +25,7 @@
 //
 // Waits are condition polls, never sleeps.
 
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -31,7 +36,8 @@ import { engineClient, type EngineClient } from './support/engine-client';
 import { FAKE_INPUT, type AudioChoice } from './support/launch';
 import { launchApp, seedBundle, type SeedTrack } from './support/seed';
 
-const MOD = process.platform === 'darwin' ? 'Meta' : 'Control';
+const MAC = process.platform === 'darwin';
+const MOD = MAC ? 'Meta' : 'Control';
 const RATE = 48000;
 const t = translator('en');
 
@@ -98,6 +104,21 @@ async function armed(): Promise<string[]> {
 }
 
 const card = () => page.getByTestId('record-card');
+
+// A card's actions sit flush under its sentence, as the mockup's
+// `.pop .acts{display:flex;gap:6px;flex-wrap:wrap}`: no line above them, no
+// inset, nothing below (not the Plans tab's .acts).
+async function actsFlush(root: Locator): Promise<void> {
+  const acts = root.locator('.acts');
+  const style = await acts.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { border: cs.borderTopWidth, padding: [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].join(' ') };
+  });
+  expect(style).toEqual({ border: '0px', padding: '0px 0px 0px 0px' });
+  const text = (await root.locator('p').boundingBox())!;
+  const button = (await acts.locator('button').first().boundingBox())!;
+  expect(Math.abs(button.x - text.x)).toBeLessThan(1);
+}
 const header = (id: string) => page.getByTestId(`track-header-${id}`);
 
 async function focusProject(): Promise<void> {
@@ -125,7 +146,9 @@ async function threeActions(): Promise<string> {
   await focusProject();
   await page.keyboard.press('KeyT');
   // The panel proposes the first input no track uses (m0, then m1 after a restart that kept the first track).
-  await expect(page.getByTestId('add-track-input')).toHaveValue(/^m\d$/, { timeout: 15_000 });
+  // On macOS no input is open yet: the panel has no port to propose.
+  if (MAC) await expect(page.getByTestId('add-track-panel')).toBeVisible({ timeout: 15_000 });
+  else await expect(page.getByTestId('add-track-input')).toHaveValue(/^m\d$/, { timeout: 15_000 });
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('add-track-panel')).toBeHidden();
   const order = async () => ((await engine!.call('session.sync')).chunk as { root: { trackOrder: string[] } }).root.trackOrder;
@@ -137,8 +160,18 @@ async function threeActions(): Promise<string> {
   await page.getByTestId('transport-record').click();
   await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'true');
   const caused = gestures((await sent()).slice(before));
-  expect(caused.map((r) => r.method)).toEqual(['command.execute', 'record.arm', 'transport.record']);
-  expect((caused[0]!.params.commands as Array<{ op: string }>).map((c) => c.op)).toEqual(['track.add', 'track.set_input']);
+  if (MAC) {
+    // R opened the waiting input, the track took the first free port and was armed: no card.
+    expect(caused.map((r) => r.method)).toEqual(['command.execute', 'engine.select_device', 'command.execute', 'record.arm', 'transport.record']);
+    expect((caused[0]!.params.commands as Array<{ op: string }>).map((c) => c.op)).toEqual(['track.add']);
+    expect(caused[1]!.params).toEqual({ id: 'fake', inputId: 'fake' });
+    expect(caused[2]!.params.commands).toEqual([{ op: 'track.set_input', trackId: added, input: expect.objectContaining({ port: expect.any(Number) }) }]);
+    expect(caused[3]!.params).toMatchObject({ trackId: added, armed: true });
+    await expect(card()).toBeHidden();
+  } else {
+    expect(caused.map((r) => r.method)).toEqual(['command.execute', 'record.arm', 'transport.record']);
+    expect((caused[0]!.params.commands as Array<{ op: string }>).map((c) => c.op)).toEqual(['track.add', 'track.set_input']);
+  }
   await expect(page.getByTestId('studio-setup')).toBeHidden();
   await page.getByTestId('transport-stop').click();
   await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-pressed', 'false');
@@ -146,23 +179,33 @@ async function threeActions(): Promise<string> {
   return added;
 }
 
+// A first start's input: open at once on Windows and Linux; on macOS it waits
+// for the first record enable, and Record says nothing is armed meanwhile.
+async function firstStartInput(): Promise<void> {
+  if (!MAC) return inputOpen();
+  // The window read the device list (device-choice.ts) and the engine runs its device without an input.
+  await expect.poll(async () => (await sent()).some((r) => r.method === 'engine.devices'), { timeout: 20_000 }).toBe(true);
+  await expect.poll(async () => ((await engine!.call('engine.status')).device as { input: unknown } | null)?.input ?? 'none', { timeout: 20_000 }).toBeNull();
+  await expect(page.getByTestId('transport-record')).toHaveAttribute('title', en['record.reason.nothingArmed'], { timeout: 20_000 });
+  expect((await sent()).filter((r) => r.method === 'engine.select_device')).toEqual([]);
+}
+
 test('a: from a first start with an interface, T, Enter, R and Record record; after a restart nothing has to be set again', async () => {
-  test.skip(process.platform === 'darwin', 'macOS opens the input at the first record enable: its arm is one more request (UI redesign 11.1, macOS)');
   seed([]);
-  // A first start: no kept device, so the window opens the fake device with its input.
+  // A first start: no kept device, so the window opens the fake device with its input (on macOS at R).
   await launch({ audio: null });
-  await inputOpen();
+  await firstStartInput();
   await expect(page.getByTestId('start-view')).toBeHidden();
   const selectsBefore = (await sent()).filter((r) => r.method === 'engine.select_device').length;
   await threeActions();
-  expect((await sent()).filter((r) => r.method === 'engine.select_device').length).toBe(selectsBefore);
+  expect((await sent()).filter((r) => r.method === 'engine.select_device').length).toBe(selectsBefore + (MAC ? 1 : 0));
   await page.keyboard.press(`${MOD}+KeyS`);
   await quit();
 
   // The same user data: SIANN's own choice was not kept (only the user's is),
   // so the restart opens the device with its input again, by itself.
   await launch({ audio: null });
-  await inputOpen();
+  await firstStartInput();
   await threeActions();
   expect((await sent()).filter((r) => r.method === 'engine.select_device' && r.params.inputId !== 'fake')).toEqual([]);
 });
@@ -182,6 +225,7 @@ test('b: Record without an input open opens its card by mouse and by keyboard; E
   await expect(card().locator('p')).toHaveText(t('record.card.noInput', { device: await deviceName() }));
   await expect(page.getByTestId('record-card-action')).toBeFocused();
   await expect(page.getByTestId('record-card-action')).toHaveText(t('record.card.studioSetup'));
+  await actsFlush(card());
   // The card is labelled and described by its text.
   await expect(card()).toHaveAccessibleName(t('record.card.title'));
   await page.keyboard.press('Escape');
@@ -224,7 +268,6 @@ test('c: nothing armed: the card names the selected track and its action arms it
 });
 
 test('d: a track without an input: the input card from its record enable and from R; a choice sets the input and arms it', async () => {
-  test.skip(process.platform === 'darwin', 'macOS: the first record enable opens the input and takes the first free port (UI redesign 11.1, macOS)');
   seed([
     { id: 'trk_a', name: 'Alpha' },
     { id: 'trk_m', name: 'Bare' },
@@ -315,6 +358,7 @@ test('f: the monitor menu, the notice once per run and never after Don\'t remind
   await expect(notice).toBeVisible();
   await expect(notice.locator('b.t')).toHaveText(t('monitor.notice.title', { track: 'Vox' }));
   await expect(page.getByTestId('monitor-notice-ok')).toBeFocused();
+  await actsFlush(notice);
   // The latency row: the engine's round trip at the session rate.
   const frames = (await engine!.call('engine.status')).monitorRoundTripFrames as number;
   expect(frames).toBeGreaterThan(0);

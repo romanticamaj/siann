@@ -567,3 +567,16 @@ test('--popover-w is 264 px, and the record path\'s rules sit under their roots 
   assert.ok(!/\.(record-card|monitor-menu|monitor-latency)\b/.test(UI_CSS));
   assert.ok(!/--popover-w/.test(UI_CSS), 'no shared rule names --popover-w');
 });
+
+// The card's actions sit flush under its sentence, as the mockup's
+// `.pop .acts{display:flex;gap:6px;flex-wrap:wrap}`: the Plans tab's unscoped
+// `.acts` (right-zone.css: padding and a top border) does not reach them, as
+// `.banner .acts` resets it for the dialogs' banner.
+test('the record card\'s .acts resets the Plans tab\'s padding and top border', () => {
+  assert.ok(/(^|\})\s*\.acts\s*\{[^}]*border-top:/.test(UI_CSS), 'the shared .acts draws a top border');
+  const shell = noComments(read('app', 'renderer', 'shell.css'));
+  const rule = shell.match(/\.record-card \.acts\s*\{([^}]*)\}/);
+  assert.ok(rule, 'shell.css has a .record-card .acts rule');
+  assert.match(rule[1], /(^|;)\s*padding:\s*0\s*(;|$)/, 'no padding around the actions');
+  assert.match(rule[1], /(^|;)\s*border:\s*0\s*(;|$)/, 'no line above the actions');
+});

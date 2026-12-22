@@ -345,3 +345,13 @@ test('section 3.2 says the tour runs nightly in three locales', () => {
   assert.match(row, /nightly/);
   for (const locale of ['en', 'zh-Hant', 'zh-Hans']) assert.ok(row.includes(locale), locale);
 });
+
+// Rule 8.4 for an OS: an app e2e spec that skips a test on a platform
+// (`test.skip(process.platform ...)`) is named in section 3.1, so the matrix
+// says what never runs where.
+test('every app e2e spec that skips a test on a platform is named in section 3.1', () => {
+  const text = section('### 3.1 ');
+  const skipping = fs.readdirSync(E2E).filter((name) => name.endsWith('.ts') && /test\.skip\(\s*process\.platform\b/.test(fs.readFileSync(path.join(E2E, name), 'utf8')));
+  assert.ok(skipping.includes('i18n.spec.ts'), 'the scan finds the known skip');
+  for (const spec of skipping) assert.ok(text.includes(`\`${spec}\``), `${spec} skips a test on a platform: section 3.1 names it`);
+});

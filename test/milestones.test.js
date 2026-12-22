@@ -109,3 +109,16 @@ test('the workflow and runbook point at files that exist', () => {
     assert.ok(fs.existsSync(path.join(ROOT, rel)), rel);
   }
 });
+
+// M5c: record-path's latency row links to Studio Setup "with a way to change
+// the buffer" (its acceptance item 3), and the buffer is chosen there only once
+// m5c-ui-setup-complete has landed (UI redesign 11.1, "The monitoring
+// latency"): the record path lands after it.
+test('m5c-ui-record-path depends on m5c-ui-setup-complete, which chooses the buffer its latency row links to', () => {
+  const features = new Map(load('M5c').features.map((f) => [f.id, f]));
+  const recordPath = features.get('m5c-ui-record-path');
+  assert.ok(recordPath, 'M5c has m5c-ui-record-path');
+  assert.match(recordPath.acceptance.join('\n'), /a way to change the buffer/);
+  assert.match(features.get('m5c-ui-setup-complete').acceptance.join('\n'), /buffer are chosen/);
+  assert.ok(recordPath.dependsOn.includes('m5c-ui-setup-complete'), 'm5c-ui-record-path depends on m5c-ui-setup-complete');
+});
