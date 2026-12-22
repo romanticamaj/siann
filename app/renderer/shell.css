@@ -224,10 +224,52 @@ code, dd { font-family: var(--font-mono); }
 .record-option { display: flex; align-items: center; gap: var(--space); }
 .record-bars { width: 6ch; min-height: var(--control-h); padding: 0 var(--space); background: var(--bg-2); color: inherit; font: inherit; border: var(--hairline) solid var(--line-2); border-radius: var(--radius-s); }
 .record-bars-unit { color: var(--tx-3); }
+/* The record options in the bar (m5c-ui-transport; transport-a): the
+   mockup's .tbtn.wide (the bar count and a caret, weight 500 as every
+   --font-num rule), the punch toggles in the record colours while on
+   (.reclit), and the collapsed button that stands in for the four at 1360 px
+   and less (below). */
+.tbtn.wide { width: auto; padding: 0 var(--space-1h); display: flex; align-items: center; gap: var(--space); white-space: nowrap; font: var(--fw-ui) var(--fs-small) var(--font-num); }
+.transport .record-toggle, [data-part="transport-metronome"] { position: relative; }
+.tbtn .caret { position: absolute; right: var(--hairline); bottom: var(--hairline); width: 0; height: 0; border-left: var(--space) solid transparent; border-bottom: var(--space) solid currentColor; opacity: .55; }
+.tbtn.reclit { color: var(--rec-ink); background: var(--rec); border-color: var(--rec-line); }
+.transport .record-options-all { display: none; }
+.rec-count { min-width: var(--space-3); height: var(--space-3); padding: 0 var(--space-3q); border-radius: var(--radius-7); background: var(--solo); color: var(--solo-ink); font: var(--fw-bold) var(--fs-9)/var(--space-3) var(--font-ui); text-align: center; }
+/* A toggle's bar count (its caret; transport-a-state2): the mockup's .pop. */
+.record-bars-pop {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: calc(var(--space) * 62);
+  padding: var(--space-3);
+  background: var(--bg-2);
+  border: var(--hairline) solid var(--line-2);
+  border-radius: var(--radius-l);
+  box-shadow: var(--menu-shadow);
+}
+.record-bars-name { color: var(--tx-1); white-space: nowrap; }
+.record-bars-hint { color: var(--tx-hint); font-size: var(--fs-small); }
+/* The line under the top bar that says what Record will do: in the banner
+   row, centred, the lead in the secondary colour and the options in the
+   primary one. */
+.record-line { padding: var(--space-half) var(--space-2); text-align: center; font-size: var(--fs-small); color: var(--tx-2); overflow-wrap: anywhere; }
+.record-line b { color: var(--tx-1); }
 /* Playing: the start button pressed. */
 .tbtn.play[aria-pressed="true"] { box-shadow: 0 0 var(--space-3h) var(--play-a350), inset 0 var(--hairline) 0 var(--white-a350), 0 0 0 var(--hairline) var(--play-line); }
-/* The position field over the position cell (Shift+P). */
-.lcd .cell[data-part="display-position"] { position: relative; }
+/* The position and the tempo are button.cell (m5c-ui-transport): a click
+   opens their field. The locators are the .loc's two buttons; the Sig cell is
+   .static, a readout. */
+.lcd button.cell { min-height: 0; padding: 0 var(--space-11q); background: none; border: 0; border-right: var(--hairline) solid var(--display-line); border-radius: 0; white-space: nowrap; text-align: left; cursor: pointer; }
+.lcd button.cell:hover:not([aria-disabled="true"]) { background: var(--bg-2); }
+.lcd .loc { display: flex; gap: var(--space-1h); align-items: baseline; }
+.lcd .loc > em { font-style: normal; color: var(--tx-3); }
+.lcd .loc button { min-height: 0; padding: 0 var(--space-half); background: none; border: 0; border-radius: var(--radius-s); font: var(--fw-ui) var(--fs-session)/1.4 var(--font-num); color: var(--tx-2); }
+.lcd .loc button:hover { color: var(--tx-0); background: var(--bg-3); }
+.lcd .cell.static .val { color: var(--tx-3); }
+/* The position field over the position cell (Shift+P, or a click). */
+.lcd .cell[data-part="display-position"], .lcd .cell[data-part="display-locators"] { position: relative; }
 .lcd[data-editing="true"] [data-testid="position-primary"] { visibility: hidden; }
 .position-field {
   position: absolute;
@@ -243,11 +285,12 @@ code, dd { font-family: var(--font-mono); }
   color: var(--tx-0);
 }
 .position-field[aria-invalid="true"] { border-color: var(--err); }
-/* The tempo field over the tempo cell (Shift+T; m5b-ui-keymap): the position
-   field's look, in the tempo value's size. */
+/* The tempo field over the tempo cell (Shift+T or a click; m5b-ui-keymap):
+   the position field's look, in the tempo value's size; a locator's field
+   over the locator cell the same. */
 .lcd .cell[data-part="display-tempo"] { position: relative; }
 .lcd .cell[data-part="display-tempo"][data-editing="true"] [data-testid="transport-tempo"] { visibility: hidden; }
-.position-field.tempo-field { padding: 0 var(--space); font-size: var(--fs-session); }
+.position-field.tempo-field, .position-field.locator-field { padding: 0 var(--space); font-size: var(--fs-session); }
 /* The metronome's level (right-click on its button). */
 .click-level {
   position: fixed;
@@ -1279,13 +1322,19 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 .picker-state { color: var(--warn); }
 .picker-approve { flex: none; white-space: nowrap; }
 
-/* Small windows (2.4). Under 1100 px the top bar drops the locator, tempo
-   and signature displays, and the boxes of the parts not built yet; under
-   1300 px the bars give their side groups only what they hold, the left one
-   first. */
+/* Small windows (2.4). At every width the top bar's columns give the side
+   groups only what they hold, the left one first: the transport is not
+   centred (m5c-ui-transport; 11.1, the transport's decisions of 2026-12-22).
+   At 1360 px and less the record options collapse into one button and the
+   branch chip and the DSP load go; under 1300 px Record's held box goes and
+   the session's name shortens; under 1100 px the top bar drops the locator,
+   tempo and signature displays. */
+header.topbar { grid-template-columns: auto auto minmax(0, 1fr); }
+@media (max-width: 1360px) {
+  [data-part="branch-chip"], .dsp, .dsp-load-empty, .transport .record-toggle { display: none; }
+  .transport .record-options-all { display: flex; }
+}
 @media (max-width: 1300px) {
-  .topbar { grid-template-columns: auto auto minmax(0, 1fr); }
-  [data-part="branch-chip"], .dsp, .dsp-load-empty { display: none; }
   /* Record's box on an engine without features.recording goes as its hold
      did; a working Record button is never hidden (m5b-ui-recording). */
   [data-part="transport-buttons"] > .transport-hold-tbtn:last-child { display: none; }
@@ -1293,7 +1342,7 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 }
 @media (max-width: 1100px) {
   .lcd .cell[data-part="display-locators"], .lcd .display-locators-empty, .lcd .cell[data-part="display-tempo"], .lcd .cell[data-part="display-signature"] { display: none; }
-  .lcd .cell[data-part="display-time"] { border-right: 0; }
+  .lcd .cell[data-part="display-position"] { border-right: 0; }
   .brand { display: none; }
   /* What gives way in the status bar, in order (UI redesign 11.1, the status
      bar's decisions of 2026-12-22). The device segment leaves its kind out.

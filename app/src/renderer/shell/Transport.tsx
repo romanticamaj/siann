@@ -4,16 +4,17 @@
 // (agent-rules "UI fidelity"). Auto-scroll is the project zone toolbar's
 // (Timeline.tsx), as in the mockup.
 //
-// - The position display shows the project cursor in the primary format over
-//   the secondary one (Bars+Beats and Seconds; the period key exchanges
-//   them; so does its right-click menu). Its digits are written with
+// - The position display shows the project cursor in the primary format
+//   (Bars+Beats or Seconds; the period key changes it; so does its
+//   right-click menu). Since m5c-ui-transport there is no secondary time cell
+//   at any width (UI redesign 2.4, 11.1). Its digits are written with
 //   textContent from one animation-frame loop, never through React state
 //   (ADR-0019 point 3), so a playing transport causes no React commit. The
 //   loop runs on every animation frame while playing, from the extrapolating
 //   clock (transport/playhead-clock.ts: the realtime channel ticks slower
 //   than the display), and once after a frame changed while stopped. React
 //   hears of the transport only when the playing flag flips (the start
-//   button's pressed state), the formats are exchanged or the field opens.
+//   button's pressed state), the format changes or a field opens.
 //   Beside it, the tempo in force at the cursor (root.tempo), written the
 //   same way, and last the Sig cell (m5b-ui-signature;
 //   spec UR-15, 3.1): the metre bars are counted in, read from
@@ -21,6 +22,15 @@
 //   disagree with them. It is a readout, not a control (no role, no focus, no
 //   key: Shift+C stays unbound until E-10), and its tooltip says this version
 //   counts every project in 4/4 (spec 3.0).
+// - The position and the tempo are button.cell, as in transport-a
+//   (m5c-ui-transport; spec 3.1): a click opens the same field as Shift+P or
+//   Shift+T, Enter or Escape gives the focus back to the cell. While a field
+//   is open its cell is a div.cell (an input cannot sit in a button). The
+//   locator values are the .loc's two buttons: a click opens a field over the
+//   cell (bar.beat, as far as bar.beat.sixteenth.tick; timeline/locators.ts
+//   parseLocator); Enter sends one session.set_locators (one revision), a
+//   bad value or a left locator at or after the right one marks the field and
+//   sends nothing, Escape cancels. The Sig cell is .static: shown, not edited.
 // - Shift+P opens a real text field over the display, so the dispatcher's
 //   text-field rule keeps every key in it; Enter locates to the typed
 //   position (read in the primary format), Escape or leaving it cancels, and
@@ -84,9 +94,9 @@ import type { SessionClient } from '../model/session-client';
 import type { TransportController } from '../model/transport';
 import type { UndoHistory } from '../model/undo-history';
 import { frameMarks } from '../perf/frame-marks';
-import { formatLocators, rangeOf } from '../timeline/locators';
+import { barBeat, parseLocator, rangeOf, sameRange, type LocatorRange } from '../timeline/locators';
 import { formatSignature } from '../timeline/musical-time';
-import { formatPosition, formatTempo, otherFormat, parsePosition, tempoAt, type TimeFormat } from '../timeline/transport-time';
+import { formatPosition, formatTempo, parsePosition, tempoAt, type TimeFormat } from '../timeline/transport-time';
 import { parseTempo, tempoCommand, tempoEntryAllowed } from '../timeline/tempo-edit';
 import { PlayheadClock } from '../transport/playhead-clock';
 import { useCapabilities } from './Capable';
@@ -96,7 +106,7 @@ import type { LayoutStore } from './layout-store';
 import { Hold } from './Hold';
 import { recordGates } from '../model/record';
 import { useRecordHost } from './record-context';
-import { RecordButton } from './Recording';
+import { RecordButton, RecordToggles } from './Recording';
 
 const DEFAULT_RATE = 48000;
 const TRANSPORT_METHODS = ['transport.play', 'transport.stop', 'transport.locate'];
@@ -236,14 +246,20 @@ function useTransportState(loopClick: LoopClickController) {
   return { cycle, click, gain };
 }
 
-// The locator display's text ("9.1 – 13.1"), or null without locators.
-function useLocatorText(client: SessionClient): string | null {
+// The locators in bars and beats ("9.1" and "13.1"), or null without them.
+function useLocatorText(client: SessionClient): { left: string; right: string } | null {
   const read = () => {
     const snapshot = client.model.getSnapshot();
     const range = rangeOf(snapshot?.locators);
-    return range ? formatLocators(range, snapshot?.root?.tempo ?? [], snapshot?.root?.sampleRate ?? DEFAULT_RATE) : null;
+    if (!range) return '';
+    const tempo = snapshot?.root?.tempo ?? [];
+    const rate = snapshot?.root?.sampleRate ?? DEFAULT_RATE;
+    return `${barBeat(range.left, tempo, rate)} ${barBeat(range.right, tempo, rate)}`;
   };
-  return useSyncExternalStore((listener) => client.model.subscribe(listener), read, read);
+  const text = useSyncExternalStore((listener) => client.model.subscribe(listener), read, read);
+  if (text === '') return null;
+  const [left = '', right = ''] = text.split(' ');
+  return { left, right };
 }
 
 // A display value as the mockup writes it: the digits, and each separator
@@ -303,10 +319,25 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
     () => layout.getSnapshot().layout.timeFormat,
   );
   const primaryRef = useRef<HTMLSpanElement | null>(null);
-  const secondaryRef = useRef<HTMLSpanElement | null>(null);
   const tempoRef = useRef<HTMLSpanElement | null>(null);
   const [editing, setEditing] = useState(false);
   const [invalid, setInvalid] = useState(false);
+  const [editingTempo, setEditingTempo] = useState(false);
+  const [tempoInvalid, setTempoInvalid] = useState(false);
+  // The locator being typed (a click on its value), and whether its text was refused.
+  const [editingLocator, setEditingLocator] = useState<'left' | 'right' | null>(null);
+  const [locatorInvalid, setLocatorInvalid] = useState(false);
+  // The cell a field gives the focus back to on Enter or Escape (not when it is left).
+  const positionCellRef = useRef<HTMLButtonElement | null>(null);
+  const tempoCellRef = useRef<HTMLButtonElement | null>(null);
+  const leftRef = useRef<HTMLButtonElement | null>(null);
+  const rightRef = useRef<HTMLButtonElement | null>(null);
+  const refocus = useRef<{ current: HTMLButtonElement | null } | null>(null);
+  useEffect(() => {
+    if (editing || editingTempo || editingLocator || !refocus.current) return;
+    refocus.current.current?.focus();
+    refocus.current = null;
+  }, [editing, editingTempo, editingLocator]);
   // The time format menu (right-click on the display), where it opened.
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const enabledRef = useRef(enabled);
@@ -317,12 +348,11 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
   // change while stopped.
   useEffect(() => {
     const primaryEl = primaryRef.current;
-    const secondaryEl = secondaryRef.current;
     const tempoEl = tempoRef.current;
-    if (!primaryEl || !secondaryEl || !tempoEl) return undefined;
-    // A format exchange rewrites both cells.
+    if (!primaryEl || !tempoEl) return undefined;
+    // A format change, or a cell rendered anew (a field opened or closed), rewrites the cells.
     delete primaryEl.dataset.text;
-    delete secondaryEl.dataset.text;
+    delete tempoEl.dataset.text;
     const clock = new PlayheadClock({ now: () => performance.now() });
     let frame: number | null = null;
     const write = () => {
@@ -334,10 +364,8 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
       const rate = root?.sampleRate ?? DEFAULT_RATE;
       const tempo = root?.tempo ?? [];
       const position = clock.position(rate) ?? '0';
-      const first = writeLcd(primaryEl, formatPosition(position, tempo, rate, primary));
-      const second = writeLcd(secondaryEl, formatPosition(position, tempo, rate, otherFormat(primary)));
+      if (writeLcd(primaryEl, formatPosition(position, tempo, rate, primary))) writes += 1;
       writeLcd(tempoEl, formatTempo(tempoAt(position, tempo, rate)));
-      if (first || second) writes += 1;
       frameMarks().end();
       if (clock.playing()) schedule();
     };
@@ -350,11 +378,9 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
       for (const off of offs) off?.();
       if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [client, realtime, primary]);
+  }, [client, realtime, primary, editing, editingTempo]);
 
   // Shift+T (m5b-ui-keymap): the tempo field, where the engine lists session.set_tempo.
-  const [editingTempo, setEditingTempo] = useState(false);
-  const [tempoInvalid, setTempoInvalid] = useState(false);
   const tempoAllowed = tempoEntryAllowed(useCapabilities());
   const tempoAllowedRef = useRef(tempoAllowed);
   tempoAllowedRef.current = tempoAllowed;
@@ -372,10 +398,16 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
     setEditingTempo(false);
     setTempoInvalid(false);
   };
+  const openTempo = () => {
+    if (!tempoAllowed || !client.model.getSnapshot()?.root) return;
+    setTempoInvalid(false);
+    setEditingTempo(true);
+  };
   const onTempoKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
+      refocus.current = tempoCellRef;
       closeTempo();
       return;
     }
@@ -390,6 +422,7 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
     }
     const at = realtime?.playhead()?.playheadSamples ?? '0';
     const command = tempoCommand(snapshot, /^\d+$/.test(at) ? BigInt(at) : 0n, milliBpm);
+    refocus.current = tempoCellRef;
     closeTempo();
     if (command) void transport.execute(command);
   };
@@ -410,11 +443,17 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
     setEditing(false);
     setInvalid(false);
   };
+  const openPosition = () => {
+    if (!enabledRef.current) return;
+    setInvalid(false);
+    setEditing(true);
+  };
   const closeMenu = useCallback(() => setMenu(null), []);
   const onFieldKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
+      refocus.current = positionCellRef;
       close();
       return;
     }
@@ -427,14 +466,51 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
       setInvalid(true);
       return;
     }
+    refocus.current = positionCellRef;
     close();
     void transport.locate(frames);
+  };
+
+  // A locator typed (m5c-ui-transport): one session.set_locators, or the field marked.
+  const closeLocator = () => {
+    setEditingLocator(null);
+    setLocatorInvalid(false);
+  };
+  const onLocatorKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Escape' && event.key !== 'Enter') return;
+    event.preventDefault();
+    event.stopPropagation();
+    const which = editingLocator;
+    if (!which) return;
+    const back = which === 'left' ? leftRef : rightRef;
+    if (event.key === 'Escape') {
+      refocus.current = back;
+      closeLocator();
+      return;
+    }
+    const snapshot = client.model.getSnapshot();
+    const now = rangeOf(snapshot?.locators);
+    const next: LocatorRange | null = parseLocator(event.currentTarget.value, which, now, snapshot?.root?.tempo ?? [], snapshot?.root?.sampleRate ?? DEFAULT_RATE);
+    if (!next) {
+      setLocatorInvalid(true);
+      return;
+    }
+    refocus.current = back;
+    closeLocator();
+    if (!sameRange(next, now)) void loopClick.setLocators(next);
   };
 
   const availability: TransportAvailability = { enabled, reason, noDevice: noDeviceNow };
   const button = (label: string, action: () => void, which: TransportAvailability = availability, command?: CommandId) =>
     transportButton(which, label, action, onStudioSetup, t, command ? tipWithKey(t, label, command) : label);
   const label = (format: TimeFormat) => t(format === 'bars' ? 'transport.labelBars' : 'transport.labelTime');
+  // The record toggles' availability: a running device (as the panel's), or the reason.
+  const optionsAvailability: TransportAvailability = loopClick.deviceReady()
+    ? { enabled: true, reason: null }
+    : clickAvailability.enabled
+      ? { enabled: false, reason: t('transport.noDevice'), noDevice: true }
+      : clickAvailability;
+  const optionButton = (text: string, action: () => void, tip: string) => transportButton(optionsAvailability, text, action, onStudioSetup, t, tip);
   return (
     <div className="transport" data-testid="transport" data-part="transport" role="group" aria-label={t('transport.label')}>
       {/* The mockup's order: go to start, cycle, stop, start, record. */}
@@ -485,7 +561,7 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
         >
           <Icon name="play" />
         </button>
-        {recordHost ? <RecordButton host={recordHost} loopClick={loopClick} onStudioSetup={onStudioSetup} /> : <Hold className="transport-hold transport-hold-tbtn" />}
+        {recordHost ? <RecordButton host={recordHost} client={client} loopClick={loopClick} onStudioSetup={onStudioSetup} /> : <Hold className="transport-hold transport-hold-tbtn" />}
       </div>
       <div
         className="lcd"
@@ -500,12 +576,12 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
           setMenu({ x: event.clientX, y: event.clientY });
         }}
       >
-        <div className="cell" data-part="display-position">
-          <span className="lbl" aria-hidden="true">
-            {label(primary)}
-          </span>
-          <span className="val" data-testid="position-primary" ref={primaryRef} />
-          {editing ? (
+        {editing ? (
+          <div className="cell" data-part="display-position" data-editing="true">
+            <span className="lbl" aria-hidden="true">
+              {label(primary)}
+            </span>
+            <span className="val" data-testid="position-primary" ref={primaryRef} />
             <input
               className="position-field"
               data-testid="position-field"
@@ -519,48 +595,97 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
               onKeyDown={onFieldKey}
               onBlur={close}
             />
-          ) : null}
-        </div>
-        <div className="cell" data-part="display-time">
-          <span className="lbl" aria-hidden="true">
-            {label(otherFormat(primary))}
-          </span>
-          <span className="val sm" data-testid="position-secondary" ref={secondaryRef} />
-        </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="cell"
+            data-part="display-position"
+            ref={positionCellRef}
+            title={enabled ? tipWithKey(t, t('transport.positionClick'), 'transport.enterPosition') : (reason ?? t('transport.positionClick'))}
+            aria-label={t('transport.positionField')}
+            aria-disabled={enabled ? undefined : 'true'}
+            onClick={openPosition}
+          >
+            <span className="lbl" aria-hidden="true">
+              {label(primary)}
+            </span>
+            <span className="val" data-testid="position-primary" ref={primaryRef} />
+          </button>
+        )}
         {gates.locators && locatorText !== null ? (
           <div
             className="cell"
-            data-testid="display-locators"
             data-part="display-locators"
-            title={t('transport.locators')}
-            aria-label={`${t('transport.locators')} ${locatorText}`}
+            data-testid="display-locators"
+            data-editing={editingLocator ? 'true' : undefined}
+            role="group"
+            aria-label={t('transport.locators')}
           >
             <span className="lbl" aria-hidden="true">
               {t('transport.locators')}
             </span>
-            <span className="val sm" data-testid="display-locators-value">
-              {lcdDigits(locatorText)}
+            <span className="loc" data-testid="display-locators-value">
+              <button
+                type="button"
+                data-testid="locator-left"
+                ref={leftRef}
+                title={t('transport.leftLocator')}
+                aria-label={`${t('transport.leftLocator')} ${locatorText.left}`}
+                onClick={() => {
+                  setLocatorInvalid(false);
+                  setEditingLocator('left');
+                }}
+              >
+                {lcdDigits(locatorText.left)}
+              </button>
+              <em>–</em>
+              <button
+                type="button"
+                data-testid="locator-right"
+                ref={rightRef}
+                title={t('transport.rightLocator')}
+                aria-label={`${t('transport.rightLocator')} ${locatorText.right}`}
+                onClick={() => {
+                  setLocatorInvalid(false);
+                  setEditingLocator('right');
+                }}
+              >
+                {lcdDigits(locatorText.right)}
+              </button>
             </span>
+            {editingLocator ? (
+              <input
+                className="position-field locator-field"
+                data-testid={`locator-field-${editingLocator}`}
+                aria-label={t(editingLocator === 'left' ? 'transport.leftLocatorField' : 'transport.rightLocatorField')}
+                aria-invalid={locatorInvalid ? 'true' : undefined}
+                title={locatorInvalid ? t('transport.locatorInvalid') : undefined}
+                defaultValue={editingLocator === 'left' ? locatorText.left : locatorText.right}
+                autoFocus
+                spellCheck={false}
+                onFocus={(event) => event.currentTarget.select()}
+                onChange={() => setLocatorInvalid(false)}
+                onKeyDown={onLocatorKey}
+                onBlur={closeLocator}
+              />
+            ) : null}
           </div>
         ) : (
           <Hold className="cell display-locators-empty" />
         )}
-        <div
-          className="cell"
-          data-part="display-tempo"
-          data-editing={editingTempo ? 'true' : undefined}
-          title={tempoAllowed ? tipWithKey(t, t('transport.tempo'), 'transport.enterTempo') : t('transport.tempo')}
-        >
-          <span className="lbl" aria-hidden="true">
-            {t('transport.labelTempo')}
-          </span>
-          <span className="val sm" data-testid="transport-tempo" ref={tempoRef} />
-          {editingTempo ? (
+        {editingTempo ? (
+          <div className="cell" data-part="display-tempo" data-editing="true">
+            <span className="lbl" aria-hidden="true">
+              {t('transport.labelTempo')}
+            </span>
+            <span className="val sm" data-testid="transport-tempo" ref={tempoRef} />
             <input
               className="position-field tempo-field"
               data-testid="tempo-field"
               aria-label={t('transport.tempoField')}
               aria-invalid={tempoInvalid ? 'true' : undefined}
+              title={tempoInvalid ? t('transport.tempoInvalid') : undefined}
               inputMode="decimal"
               defaultValue={tempoRef.current?.textContent ?? ''}
               autoFocus
@@ -570,10 +695,26 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
               onKeyDown={onTempoKey}
               onBlur={closeTempo}
             />
-          ) : null}
-        </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="cell"
+            data-part="display-tempo"
+            ref={tempoCellRef}
+            title={tempoAllowed ? tipWithKey(t, t('transport.tempoClick'), 'transport.enterTempo') : t('transport.tempo')}
+            aria-label={t('transport.tempo')}
+            aria-disabled={tempoAllowed ? undefined : 'true'}
+            onClick={openTempo}
+          >
+            <span className="lbl" aria-hidden="true">
+              {t('transport.labelTempo')}
+            </span>
+            <span className="val sm" data-testid="transport-tempo" ref={tempoRef} />
+          </button>
+        )}
         <div
-          className="cell"
+          className="cell static"
           data-part="display-signature"
           data-testid="display-signature"
           title={t('transport.fourFour')}
@@ -616,6 +757,7 @@ function TransportBar({ client, realtime, engineStatus, layout, commands, transp
           >
             <Icon name="metro" />
           </button>
+          <RecordToggles loopClick={loopClick} button={optionButton} />
         </div>
       ) : (
         <Hold className="transport-hold transport-hold-tgroup" />

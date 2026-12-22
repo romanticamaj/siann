@@ -20,7 +20,7 @@
 import type { TempoPoint } from '../model/document';
 import { RULER_UPPER, frameToX, xToFrame, type Viewport } from './geometry';
 import { TOKENS } from '../tokens';
-import { TICKS_PER_BAR, TICKS_PER_QUARTER, framesToTicks } from './musical-time';
+import { TICKS_PER_BAR, TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, framesToTicks, ticksToFrames } from './musical-time';
 import type { Snapper } from './snap';
 
 export interface LocatorRange {
@@ -172,7 +172,27 @@ export function rangeOf(entity: { readonly left: string; readonly right: string 
   return { left: BigInt(entity.left), right: BigInt(entity.right) };
 }
 
-// Stub (m5c-ui-transport): a typed locator. Implemented in the next commit.
-export function parseLocator(_text: string, _which: 'left' | 'right', _range: LocatorRange | null, _tempo: readonly TempoPoint[], _sampleRate: number): LocatorRange | null {
-  return null;
+// A locator typed in the top bar (m5c-ui-transport; UI redesign 3.1, the
+// Locators row): bar, bar.beat, bar.beat.sixteenth or bar.beat.sixteenth.tick,
+// 1-based like the display and the info line (beat 1 to 4 in 4/4, sixteenth
+// 1 to 4, tick 0 to 479), turned into frames through the tempo map and set
+// through setLeft or setRight. Anything else, and a pair the engine refuses
+// (the left locator at or after the right one), gives null: the field is
+// marked and nothing is sent.
+const LOCATOR_TEXT = /^(\d+)(?:\.(\d+)(?:\.(\d+)(?:\.(\d+))?)?)?$/;
+
+export function parseLocator(text: string, which: 'left' | 'right', range: LocatorRange | null, tempo: readonly TempoPoint[], sampleRate: number): LocatorRange | null {
+  const match = LOCATOR_TEXT.exec(text.trim());
+  if (!match) return null;
+  const bar = Number(match[1]);
+  const beat = match[2] === undefined ? 1 : Number(match[2]);
+  const sixteenth = match[3] === undefined ? 1 : Number(match[3]);
+  const tick = match[4] === undefined ? 0 : Number(match[4]);
+  const beatsPerBar = TICKS_PER_BAR / TICKS_PER_QUARTER;
+  const sixteenthsPerBeat = TICKS_PER_QUARTER / TICKS_PER_SIXTEENTH;
+  if (bar < 1 || beat < 1 || beat > beatsPerBar || sixteenth < 1 || sixteenth > sixteenthsPerBeat || tick >= TICKS_PER_SIXTEENTH) return null;
+  const ticks = (bar - 1) * TICKS_PER_BAR + (beat - 1) * TICKS_PER_QUARTER + (sixteenth - 1) * TICKS_PER_SIXTEENTH + tick;
+  if (!Number.isSafeInteger(ticks)) return null;
+  const at = BigInt(ticksToFrames(ticks, tempo, sampleRate));
+  return which === 'left' ? setLeft(range, at) : setRight(range, at);
 }
