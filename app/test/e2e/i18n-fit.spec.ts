@@ -110,15 +110,13 @@ async function layOut(size: { width: number; height: number }, zones: readonly S
 // device segment (m5c-ui-status-first-run) is measured at both sizes: under
 // 1100 px its device name shortens with an ellipsis inside it (span.lead, or
 // the bold title of a state that does not run), so the segment itself never
-// holds more than its box (UI redesign 11.2). The pseudo-locale's 40 % is more
-// than the status bar holds at 1024 px once the name is gone: there the bar
-// itself is not measured; its parts are, and the three real locales in full.
+// holds more than its box (UI redesign 11.1, the status bar's decisions of
+// 2026-12-22).
 async function overflowing(within: string = LABELLED): Promise<string[]> {
   return page.evaluate((selector) => {
     const out: string[] = [];
     for (const el of document.querySelectorAll<HTMLElement>(selector)) {
       if (el.getClientRects().length === 0) continue;
-      if (el.classList.contains('statusbar') && window.innerWidth <= 1100 && document.documentElement.dataset.locale === 'pseudo') continue;
       if (el.scrollWidth > el.clientWidth) {
         const id = el.dataset.testid ? `[data-testid=${el.dataset.testid}]` : '';
         out.push(`${el.tagName.toLowerCase()}${id} "${(el.textContent ?? '').trim().slice(0, 40)}" ${el.scrollWidth} > ${el.clientWidth}`);
@@ -544,16 +542,20 @@ test('the device segment, Studio Setup\'s lost, none and microphone states and t
   await page.getByTestId('setup-close').click();
   await expect(page.locator('.devseg .tag.warn')).toBeVisible();
   // At 1024x700 the kind is left out and the name is what shortens: the tag,
-  // the figures and the xruns stay whole and inside the bar (UI redesign 11.2).
+  // the figures and the xruns stay whole and inside the bar, and the about
+  // line keeps its licence and source (UI redesign 11.1). The pseudo-locale's
+  // 40 % is more than the bar holds there once the about line's start and the
+  // name are gone: the segment is then cut from its start, so the figures are
+  // measured in the three real locales and the tag in all four.
   const whole = async (what: string, next: string) => {
     await layOut(SIZES[1]!);
     await expect(page.locator('.devseg .tag.warn')).toBeVisible();
-    const problems = await page.evaluate(() => {
+    const problems = await page.evaluate((figures) => {
       const out: string[] = [];
       const segment = document.querySelector<HTMLElement>('[data-part=status-device]')!;
       const box = segment.getBoundingClientRect();
       const bar = segment.closest<HTMLElement>('.statusbar')!.getBoundingClientRect();
-      const parts = [...segment.querySelectorAll<HTMLElement>('.tag, b, [data-testid=latency]'), ...document.querySelectorAll<HTMLElement>('[data-part=status-xruns]')];
+      const parts = [...segment.querySelectorAll<HTMLElement>(figures ? '.tag, b, [data-testid=latency]' : '.tag'), ...document.querySelectorAll<HTMLElement>('[data-part=status-xruns], .about-tail')];
       if (!segment.querySelector('.tag')) out.push('no tag');
       for (const el of parts) {
         const r = el.getBoundingClientRect();
@@ -574,9 +576,9 @@ test('the device segment, Studio Setup\'s lost, none and microphone states and t
       const kind = segment.querySelector<HTMLElement>('.kind');
       if (!kind) out.push('no .kind');
       else if (kind.getClientRects().length !== 0) out.push('the kind is shown');
-      if (lead && lead.getBoundingClientRect().width < 1) out.push('the name has no width');
+      if (figures && lead && lead.getBoundingClientRect().width < 1) out.push('the name has no width');
       return out;
-    });
+    }, next !== 'pseudo');
     for (const entry of problems) failures.push(`${what} ${next} 1024x700: ${entry}`);
   };
   for (const next of LOCALES) {
