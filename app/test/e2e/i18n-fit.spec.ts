@@ -106,7 +106,12 @@ async function layOut(size: { width: number; height: number }, zones: readonly S
   await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === 'running').length)).toBe(0);
 }
 
-// Labelled controls whose content is wider than their box.
+// Labelled controls whose content is wider than their box. The status bar's
+// device segment (m5c-ui-status-first-run) is measured at both sizes: under
+// 1100 px its device name shortens with an ellipsis inside it (span.lead, or
+// the bold title of a state that does not run), so the segment itself never
+// holds more than its box (UI redesign 11.1, the status bar's decisions of
+// 2026-12-22).
 async function overflowing(within: string = LABELLED): Promise<string[]> {
   return page.evaluate((selector) => {
     const out: string[] = [];
@@ -478,6 +483,147 @@ test('Studio Setup\'s driver kinds, states, banners and question fit in every lo
   for (const next of LOCALES) {
     await locale(next);
     await check('failed', next);
+  }
+  expect(failures).toEqual([]);
+});
+
+// m5c-ui-status-first-run: the status bar's device segment (running with its
+// tag, lost), Studio Setup's lost, no-device and microphone states, and the
+// start view's audio row with its ASIO line, in the four locales at both
+// sizes. The devices are support/device-route.ts's; no device is the
+// test-only --test-device-list with an empty list; macOS's refusal is the
+// window's notice, raised through the test hook.
+test('the device segment, Studio Setup\'s lost, none and microphone states and the start view\'s audio row fit in every locale at either window size', async () => {
+  test.setTimeout(300_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-status-'));
+  const ONE = '.devseg, .devseg .tag, .studio-setup button, .studio-setup .state, .studio-setup .banner b, .studio-setup .empty b, .studio-setup .empty li, .audio-row button, .audio-row .what div, [data-testid=toast-action]';
+  const ALL = `${ONE}, .statusbar, .studio-setup, .studio-setup .banner p, .audio-row, .audio-row .tipline`;
+  const failures: string[] = [];
+  const check = async (what: string, locale: string, dialog = true) => {
+    for (const size of SIZES) {
+      await layOut(size);
+      for (const entry of await overflowing(ALL)) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
+      for (const entry of await wrapped(ONE)) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
+      if (!dialog) continue;
+      const inside = await page.getByTestId('studio-setup').evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5;
+      });
+      if (!inside) failures.push(`${what} ${locale} ${size.width}x${size.height}: the dialog leaves the window`);
+    }
+  };
+  const locale = async (next: string) => {
+    await page.evaluate((to) => window.__siannLocale!.setLocale(to as never), next);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', next);
+  };
+  const setup = async () => {
+    await expect.poll(() => app!.evaluate(({ Menu }) => Boolean(Menu.getApplicationMenu()?.getMenuItemById('studio.setup')))).toBe(true);
+    await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
+    await expect(page.getByTestId('studio-setup')).toBeVisible();
+  };
+  const phase = (value: string) => expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', value);
+
+  // The start view on a Windows computer that lists an ASIO driver, without a kept choice.
+  const userData = path.join(scratch, 'user-data');
+  app = await launchApp({ sessionDir: null, userData, languages: ['en-US'], audio: null });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const speakers = { id: 'Windows Audio/Speakers (Realtek)', inputId: 'Windows Audio/Microphone (Realtek)' };
+  const route = await routeDevices(page, speakers);
+  await expect(page.getByTestId('start-asio')).toBeVisible();
+  for (const next of LOCALES) {
+    await locale(next);
+    await check('start view audio row', next, false);
+  }
+  // Running without an input: the No input tag.
+  await page.getByTestId('start-audio-setup').click();
+  await page.getByTestId('setup-input').selectOption('');
+  await phase('running');
+  await page.getByTestId('setup-close').click();
+  await expect(page.locator('.devseg .tag.warn')).toBeVisible();
+  // At 1024x700 the kind is left out and the name is what shortens: the tag,
+  // the figures and the xruns stay whole and inside the bar, and the about
+  // line keeps its licence and source (UI redesign 11.1). The pseudo-locale's
+  // 40 % is more than the bar holds there once the about line's start and the
+  // name are gone: the segment is then cut from its start, so the figures are
+  // measured in the three real locales and the tag in all four.
+  const whole = async (what: string, next: string) => {
+    await layOut(SIZES[1]!);
+    await expect(page.locator('.devseg .tag.warn')).toBeVisible();
+    const problems = await page.evaluate((figures) => {
+      const out: string[] = [];
+      const segment = document.querySelector<HTMLElement>('[data-part=status-device]')!;
+      const box = segment.getBoundingClientRect();
+      const bar = segment.closest<HTMLElement>('.statusbar')!.getBoundingClientRect();
+      const parts = [...segment.querySelectorAll<HTMLElement>(figures ? '.tag, b, [data-testid=latency]' : '.tag'), ...document.querySelectorAll<HTMLElement>('[data-part=status-xruns], .about-tail')];
+      if (!segment.querySelector('.tag')) out.push('no tag');
+      for (const el of parts) {
+        const r = el.getBoundingClientRect();
+        const within = el.closest('[data-part=status-device]') ? box : bar;
+        const label = `"${(el.textContent ?? '').trim()}"`;
+        if (r.width === 0) out.push(`${label} has no width`);
+        else if (r.left < within.left - 0.5 || r.right > within.right + 0.5 || r.right > window.innerWidth) out.push(`${label} ${Math.round(r.left)}..${Math.round(r.right)} leaves ${Math.round(within.left)}..${Math.round(within.right)}`);
+        if (el.classList.contains('tag') && el.scrollWidth > el.clientWidth) out.push(`${label} is cut`);
+      }
+      // The next part of the bar starts after the segment.
+      const after = segment.nextElementSibling?.getBoundingClientRect();
+      if (after && after.width > 0 && after.left < box.right - 0.5) out.push('the segment runs under the part after it');
+      // The whole line is in the tooltip.
+      const lead = segment.querySelector<HTMLElement>('.lead');
+      if (!lead) out.push('no .lead');
+      else if (!segment.title.startsWith(lead.textContent ?? '')) out.push(`the title ${JSON.stringify(segment.title)} lacks the name`);
+      // The kind is left out, so the room goes to the device's name.
+      const kind = segment.querySelector<HTMLElement>('.kind');
+      if (!kind) out.push('no .kind');
+      else if (kind.getClientRects().length !== 0) out.push('the kind is shown');
+      if (figures && lead && lead.getBoundingClientRect().width < 1) out.push('the name has no width');
+      return out;
+    }, next !== 'pseudo');
+    for (const entry of problems) failures.push(`${what} ${next} 1024x700: ${entry}`);
+  };
+  for (const next of LOCALES) {
+    await locale(next);
+    await check('device segment, no input', next, false);
+    await whole('device segment, no input', next);
+    // The tag is the segment's message: Chinese text is at least 11 px (UI redesign 11.2).
+    if (next.startsWith('zh')) {
+      const size = await page.locator('.devseg .tag.warn').evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+      if (size < 11) failures.push(`device segment, no input ${next}: the tag is ${size} px`);
+    }
+  }
+  // Lost: the segment, the toast and Studio Setup's banner.
+  route.lost = true;
+  await expect(page.getByTestId('device')).toHaveAttribute('data-state', 'lost');
+  await setup();
+  await phase('lost');
+  for (const next of LOCALES) {
+    await locale(next);
+    await check('lost', next);
+  }
+  route.lost = false;
+  await phase('running');
+  // macOS refused the microphone (the notice the window raises there).
+  await page.evaluate(() => window.__siannSetup!.notice({ reason: 'microphone', role: 'input', device: 'MacBook Pro Microphone', used: 'MacBook Pro Speakers' }));
+  await expect(page.getByTestId('setup-mic-settings')).toBeVisible();
+  for (const next of LOCALES) {
+    await locale(next);
+    await check('microphone', next);
+  }
+  await app.close();
+
+  // No device: an empty list.
+  const list = path.join(scratch, 'devices.json');
+  fs.writeFileSync(list, '[]');
+  const sessionDir = seedBundle(scratch, [{ id: 'trk_a', name: 'Alpha' }]);
+  app = await launchApp({ sessionDir, userData, languages: ['en-US'], extraEngineArgs: ['--test-device-list', list] });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  await expect(page.getByTestId('device')).toHaveAttribute('data-state', 'none');
+  await setup();
+  await phase('none');
+  for (const next of LOCALES) {
+    await locale(next);
+    await check('none', next);
   }
   expect(failures).toEqual([]);
 });

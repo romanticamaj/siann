@@ -119,7 +119,8 @@ import type { MessageKey } from '../i18n/en';
 // The rack switches' labels (m5b-ui-sends-buses), a literal table.
 const RACK_LABELS: Readonly<Record<Rack, MessageKey>> = { routing: 'racks.routing', inserts: 'racks.inserts', sends: 'racks.sends' };
 import { Icon } from './icons';
-import { StatusBar } from './StatusBar';
+import { StatusBar, type PendingInputSource } from './StatusBar';
+import type { DeviceListSource } from '../model/device-list';
 import type { ToastStore } from './toast-store';
 import { Toasts } from './Toasts';
 import { TopBar } from './TopBar';
@@ -255,8 +256,11 @@ export interface ShellProps {
   readonly studioSetup?: ReactNode;
   // The saved mark, for the top bar's session name and the status bar's saved revision.
   readonly saved?: { getSnapshot(): boolean; savedRevision(): string | null; subscribe(listener: () => void): () => void };
-  // Opens Studio Setup (a transport button without a device).
+  // Opens Studio Setup (a transport button without a device, the status bar's device segment).
   readonly onStudioSetup?: () => void;
+  // The device list and the macOS input that waits, for the status bar's device segment (m5c-ui-status-first-run).
+  readonly devices?: DeviceListSource;
+  readonly pendingInput?: PendingInputSource;
 }
 
 interface ZoneFrameProps {
@@ -442,6 +446,8 @@ export function Shell({
   studioSetup = null,
   saved,
   onStudioSetup,
+  devices,
+  pendingInput,
 }: ShellProps) {
   const t = useT();
   const can = useCapabilities();
@@ -932,7 +938,7 @@ export function Shell({
       >
         {shownRight === 'media' ? rightMedia : shownRight === 'meter' ? rightMeter : right}
       </ZoneFrame>
-      <StatusBar client={client} plans={plans} engineStatus={engineStatus} saved={saved} />
+      <StatusBar client={client} plans={plans} engineStatus={engineStatus} saved={saved} {...(devices ? { devices } : {})} {...(pendingInput ? { pendingInput } : {})} {...(onStudioSetup ? { onStudioSetup } : {})} />
       {startView}
       {studioSetup}
       <Toasts store={toasts} />

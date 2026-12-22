@@ -62,10 +62,12 @@ import {
   protocol,
   session,
   shell,
+  systemPreferences,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
 } from 'electron';
 import { readAudioChoice, writeAudioChoice, type AudioChoiceFs } from './audio-choice';
+import { microphoneHandlers } from './microphone';
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -96,6 +98,9 @@ const IPC_PROJECT_CHANGED = 'siann:project:changed';
 const IPC_MEDIA_CHOOSE = 'siann:media:choose';
 const IPC_AUDIO_CHOICE = 'siann:audio:choice';
 const IPC_AUDIO_KEEP = 'siann:audio:keep';
+const IPC_AUDIO_MICROPHONE = 'siann:audio:microphone';
+const IPC_AUDIO_ASK_MICROPHONE = 'siann:audio:ask-microphone';
+const IPC_AUDIO_MICROPHONE_SETTINGS = 'siann:audio:microphone-settings';
 const IPC_EXPORT_EXISTS = 'siann:export:exists';
 const IPC_SHELL_SHOW = 'siann:shell:show';
 const IPC_MENU_SET = 'siann:menu:set';
@@ -317,6 +322,22 @@ ipcMain.handle(IPC_AUDIO_CHOICE, (event) => (fromApp(event) ? readAudioChoice(ap
 ipcMain.on(IPC_AUDIO_KEEP, (event, choice: unknown) => {
   if (fromApp(event)) writeAudioChoice(app.getPath('userData'), choice, audioFs);
 });
+// macOS's microphone permission (m5c-ui-status-first-run): its status, asking once, and its pane of System Settings.
+const microphone = microphoneHandlers(
+  {
+    platform: process.platform,
+    systemPreferences: {
+      // Electron has these on macOS only; elsewhere microphone.ts never calls them.
+      getMediaAccessStatus: (type) => systemPreferences.getMediaAccessStatus(type),
+      askForMediaAccess: (type) => systemPreferences.askForMediaAccess(type),
+    },
+    shell: { openExternal: (url) => shell.openExternal(url) },
+  },
+  (event) => fromApp(event as IpcMainInvokeEvent),
+);
+ipcMain.handle(IPC_AUDIO_MICROPHONE, (event) => microphone.status(event));
+ipcMain.handle(IPC_AUDIO_ASK_MICROPHONE, (event) => microphone.ask(event));
+ipcMain.handle(IPC_AUDIO_MICROPHONE_SETTINGS, (event) => microphone.openSettings(event));
 
 // New: a folder that does not exist yet, named <name>.siann unless the user gave an extension.
 ipcMain.handle(IPC_PROJECT_CHOOSE_NEW, async (event) => {

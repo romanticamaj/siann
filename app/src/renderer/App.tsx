@@ -67,7 +67,10 @@ import type { RealtimeClient } from './model/realtime-client';
 import type { SessionClient } from './model/session-client';
 import type { LoopClickController } from './model/loop-click';
 import type { ProjectController, SavedMark } from './model/project';
-import { studioSetupAvailable, type StudioSetupController } from './model/studio-setup';
+import { chooseInSetup, studioSetupAvailable, type StudioSetupController } from './model/studio-setup';
+import type { DeviceChoice } from './model/device-choice';
+import type { DeviceSelection } from './model/device-groups';
+import type { DeviceListStore } from './model/device-list';
 import { MeterStore } from './model/meter-store';
 import type { UndoHistory } from './model/undo-history';
 import type { TransportController } from './model/transport';
@@ -150,6 +153,10 @@ export interface AppProps {
   readonly exporting?: ExportController | null;
   readonly renaming?: RenameController;
   readonly studioSetup: StudioSetupController;
+  // The device list, the device at connect and macOS's microphone settings (m5c-ui-status-first-run).
+  readonly deviceList?: DeviceListStore;
+  readonly deviceChoice?: DeviceChoice | null;
+  readonly onMicrophoneSettings?: () => void;
   // The insert racks' plugin actions, picker and slot states (m5b-ui-inserts-master).
   readonly inserts?: InsertsHost;
   // Importing audio and the Media tab (m5b-ui-media).
@@ -204,6 +211,9 @@ export function App({
   exporting = null,
   renaming,
   studioSetup,
+  deviceList,
+  deviceChoice = null,
+  onMicrophoneSettings,
   inserts,
   media = null,
   record = null,
@@ -339,6 +349,7 @@ export function App({
   const [setupOpen, setSetupOpen] = useState(false);
   const openSetup = useCallback(() => setSetupOpen(true), []);
   const closeSetup = useCallback(() => setSetupOpen(false), []);
+  const chooseThroughSetup = useMemo(() => chooseInSetup(openSetup, studioSetup), [openSetup, studioSetup]);
   const setupAvailable = studioSetupAvailable(capabilitySelector(capabilities));
   useEffect(
     () =>
@@ -372,6 +383,16 @@ export function App({
       }),
     [commands],
   );
+  // The start view's audio row (m5c-ui-status-first-run): Use it opens Studio Setup and makes its choice there.
+  const startAudio = useMemo(
+    () =>
+      deviceList
+        ? { engineStatus, devices: deviceList, choice: deviceChoice, platform, onStudioSetup: openSetup, onUse: (choice: DeviceSelection) => void chooseThroughSetup(choice) }
+        : null,
+    [deviceList, engineStatus, deviceChoice, platform, openSetup, chooseThroughSetup],
+  );
+  // The empty state's check: Windows by its drivers, else macOS or another system.
+  const setupPlatform = platform === 'mac' ? 'mac' : typeof navigator !== 'undefined' && /^Win/.test(navigator.platform) ? 'win' : 'other';
   const sessionRate = useSyncExternalStore(
     (listener) => client.model.subscribe(listener),
     () => client.model.getSnapshot()?.root?.sampleRate ?? null,
@@ -509,10 +530,22 @@ export function App({
           rightMedia={<MediaTab key={epoch} client={client} media={media} />}
           rightMeter={<MeterPanel client={client} realtime={realtime} store={meterStore} />}
           rightHead={<HearingSwitch client={client} plans={plans} />}
-          startView={startView ? <StartView project={project} /> : null}
-          studioSetup={<StudioSetup open={setupOpen} controller={studioSetup} engineStatus={engineStatus} sessionRate={sessionRate} onClose={closeSetup} />}
+          startView={startView ? <StartView project={project} audio={startAudio} /> : null}
+          studioSetup={
+            <StudioSetup
+              open={setupOpen}
+              controller={studioSetup}
+              engineStatus={engineStatus}
+              sessionRate={sessionRate}
+              onClose={closeSetup}
+              platform={setupPlatform}
+              {...(onMicrophoneSettings ? { onMicrophoneSettings } : {})}
+            />
+          }
           saved={saved}
           onStudioSetup={setupAvailable ? openSetup : undefined}
+          {...(deviceList ? { devices: deviceList } : {})}
+          {...(deviceChoice ? { pendingInput: deviceChoice } : {})}
         />
         <KeyCommands open={keysOpen} onClose={closeKeys} />
         {exporting ? <ExportDialog controller={exporting} client={client} bundle={bundle} platform={platform} /> : null}
