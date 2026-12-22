@@ -1448,7 +1448,9 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
    - .record-card: a blocked button's card and the feedback notice, fixed
      under their button: b.t, p, .acts with the ordinary strong and quiet
      buttons (never violet), and the input card's listbox of [role=option]
-     rows (.pn, the name);
+     rows (.pn, the name); its .acts is the mockup's `.pop .acts`, flush
+     under the sentence: the Plans tab's unscoped .acts (right-zone.css) puts
+     padding and a top border on it, reset here as .banner .acts does;
    - .monitor-menu: the monitor button's menu, its Auto item wrapping its
      sentence;
    - .monitor-latency: the Inspector's monitoring latency row (.mini), Chinese
@@ -1456,7 +1458,7 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
 .record-card { position: fixed; width: var(--popover-w); min-width: min-content; max-width: 100vw; padding: var(--space-2h) var(--space-3); font-size: var(--fs-small); line-height: 1.5; color: var(--tx-1); outline: none; }
 .record-card b.t { display: block; margin-bottom: var(--space-half); font-size: var(--fs-body); font-weight: var(--fw-strong); }
 .record-card p { margin: 0 0 var(--space-2); color: var(--tx-2); }
-.record-card .acts { display: flex; flex-wrap: wrap; gap: var(--space-1h); }
+.record-card .acts { display: flex; flex-wrap: wrap; gap: var(--space-1h); padding: 0; border: 0; }
 .record-card .btn0 { font-size: var(--fs-small); color: var(--tx-1); }
 .record-card .btn0.strong { border-color: var(--tx-3); }
 .record-card .btn0.quiet { background: transparent; border-color: transparent; color: var(--tx-2); }
