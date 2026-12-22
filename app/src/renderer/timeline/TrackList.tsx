@@ -30,12 +30,16 @@
 //
 // The take lanes (m6b-ui-take-lanes; UI redesign 3.5; the arrange mockup's
 // takes-a): a track with clips on take lanes carries takes-a's button after
-// its mono or stereo label (.pickbtn, "N takes", aria-expanded), which opens
-// and closes them, kept per session id in siann.layout.v1. Open, the header
-// leaves their height free below it, and one .take-lanes per track, after
-// every .th and .lane-head in the DOM, holds a .tk-head per lane in use (the
-// colour bar, the take's number, "Take N", its length and Use, lit while it
-// is heard) and the .tk-foot with Keep the chosen one and Takes to tracks.
+// its mono or stereo label (.pickbtn, aria-expanded), which opens and closes
+// them, kept per session id in siann.layout.v1. The button shows "N 次" in
+// Chinese and the number alone in English, named "N takes", with the chevron
+// and without takes-a's grid icon, and the row has no pan, as takes-a draws
+// it: so the meter keeps a well beside the button. Open, the header leaves
+// their height free below it, and one .take-lanes per track, after every .th
+// and .lane-head in the DOM, holds a .tk-head per lane in use (the colour
+// bar, the take's number, "Take N", its length and Use, lit while it is
+// heard) and the .tk-foot with Keep chosen and Takes to tracks; a take's name
+// and the foot's commands shorten with an ellipsis, their text in the title.
 // Nothing of it exists without features.clipLanes and clip.set_mute (11.2),
 // and the commands are disabled with the edit guard's reason.
 //
@@ -429,7 +433,7 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
                     <i className="col" />
                     <span className="n">{row.lane + 1}</span>
                     <div className="b">
-                      <span {...ISOLATE}>{t('takes.take', { n: row.lane + 1 })}</span>
+                      <span {...ISOLATE} title={t('takes.take', { n: row.lane + 1 })}>{t('takes.take', { n: row.lane + 1 })}</span>
                       <small>{row.length}</small>
                       <button
                         type="button"
@@ -447,7 +451,7 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
                 ))}
                 <div className="tk-foot">
                   {takeGates.keep ? (
-                    <button type="button" className="pickbtn" data-testid={`take-keep-${trackId}`} disabled={guard !== null} title={guard ?? undefined} onClick={() => runTake((current) => keepChosenCommand(current, trackId))}>
+                    <button type="button" className="pickbtn" data-testid={`take-keep-${trackId}`} disabled={guard !== null} title={guard ?? t('takes.keep')} onClick={() => runTake((current) => keepChosenCommand(current, trackId))}>
                       {t('takes.keep')}
                     </button>
                   ) : null}
@@ -457,7 +461,7 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
                       className="pickbtn"
                       data-testid={`take-split-${trackId}`}
                       disabled={guard !== null}
-                      title={guard ?? undefined}
+                      title={guard ?? t('takes.toTracks')}
                       onClick={() => runTake((current) => takesToTracksCommand(current, trackId, newTrackId, (n) => t('takes.trackName', { track: track.name, n })))}
                     >
                       {t('takes.toTracks')}
@@ -705,11 +709,11 @@ export function TrackHeaderView({ track, number, height, dimmed, selected, canRe
               className="pickbtn"
               data-testid={`track-takes-${id}`}
               aria-expanded={takesOpen}
+              aria-label={t('takes.count', { n: takeCount })}
               title={t('takes.toggle')}
               onClick={() => onToggleTakes?.(id)}
             >
-              <Icon name="grid" small />
-              {t('takes.count', { n: takeCount })}
+              {t('takes.countShort', { n: takeCount })}
               <Icon name="chev" small />
             </button>
           ) : null}
@@ -717,9 +721,11 @@ export function TrackHeaderView({ track, number, height, dimmed, selected, canRe
             {gain ? `${bareDb(gain.mode === 'solid' ? track.gainMilliDb : (gain.before ?? track.gainMilliDb))} ` : formatDb(track.gainMilliDb)}
             {gain ? <span className="ghost-to">{`→ ${bareDb(gain.after)}`}</span> : null}
           </span>
-          <span className="pan num" data-testid={`track-pan-${id}`} data-part-of="pan">
-            {formatPan(track.pan)}
-          </span>
+          {takeCount === null ? (
+            <span className="pan num" data-testid={`track-pan-${id}`} data-part-of="pan">
+              {formatPan(track.pan)}
+            </span>
+          ) : null}
           <span
             className="hmeter"
             ref={meterRef}

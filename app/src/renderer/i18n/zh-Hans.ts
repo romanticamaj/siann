@@ -996,6 +996,7 @@ export const zhHans: Catalog = {
   'command.edit.insertSilence': '插入静音',
   'command.edit.crop': '裁剪',
   'takes.count': ({ n }) => `${n} 次`,
+  'takes.countShort': ({ n }) => `${n} 次`,
   'takes.toggle': '显示 / 隐藏分次轨',
   'takes.take': '第 {n} 次',
   'takes.use': '选用',

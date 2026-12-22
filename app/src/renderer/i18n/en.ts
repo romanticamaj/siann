@@ -1060,11 +1060,13 @@ export const en = {
   'command.edit.crop': 'Crop',
   // m6b-ui-take-lanes (UI redesign 3.5, 3.6, 6.5).
   'takes.count': ({ n }: { n: number }): string => plural('en', n, { one: `${n} take`, other: `${n} takes` }),
+  // The header's button: the number alone, so the header keeps its meter (UI redesign 3.5).
+  'takes.countShort': ({ n }: { n: number }): string => String(n),
   'takes.toggle': 'Show or hide the take lanes',
   'takes.take': 'Take {n}',
   'takes.use': 'Use',
   'takes.used': 'Used',
-  'takes.keep': 'Keep the chosen one',
+  'takes.keep': 'Keep chosen',
   'takes.toTracks': 'Takes to tracks',
   'takes.trackName': '{track} Take {n}',
   'takes.menuTitle': 'Which take to use',

@@ -1599,9 +1599,12 @@ test('Record, the In row while a recording commits and the toast of a continued 
 // overflowing() does not see: takesInside() keeps every part of the take
 // lanes' rows and of the header's second row inside the track list and its own
 // row, and the header's mini meter a well at least half as wide as the one of
-// a track without takes (takes-a draws it beside the button).
-async function takesInside(): Promise<string[]> {
-  return page.evaluate(() => {
+// a track without takes (takes-a draws it beside the button). In the
+// pseudo-locale the padded mono or stereo label already leaves a track without
+// takes a 17 px meter, so there the well only has to show (4 px inside its
+// border).
+async function takesInside(pseudo: boolean): Promise<string[]> {
+  return page.evaluate((pseudoLocale) => {
     const out: string[] = [];
     const list = document.querySelector<HTMLElement>('[data-part=track-list]')!.getBoundingClientRect();
     const describe = (el: Element) => `${el.tagName.toLowerCase()}.${[...el.classList].join('.')} "${(el.textContent ?? '').trim().slice(0, 30)}"`;
@@ -1625,9 +1628,10 @@ async function takesInside(): Promise<string[]> {
       within(el, list, 'the track list');
     }
     const meter = (id: string) => document.querySelector<HTMLElement>(`[data-testid=track-meter-${id}]`)!.getBoundingClientRect().width;
-    if (meter('trk_vox') < meter('trk_keys') / 2) out.push(`the meter of the track with takes is ${meter('trk_vox').toFixed(1)} px, the other track's ${meter('trk_keys').toFixed(1)} px`);
+    const least = pseudoLocale ? 6 : meter('trk_keys') / 2;
+    if (meter('trk_vox') < least) out.push(`the meter of the track with takes is ${meter('trk_vox').toFixed(1)} px, the other track's ${meter('trk_keys').toFixed(1)} px`);
     return out;
-  });
+  }, pseudo);
 }
 
 test('the take lanes\' controls fit in every locale at either window size', async () => {
@@ -1674,7 +1678,7 @@ test('the take lanes\' controls fit in every locale at either window size', asyn
       const untitled = await page.evaluate((selector) => [...document.querySelectorAll<HTMLElement>(selector)].filter((el) => el.title !== (el.textContent ?? '').trim()).map((el) => `"${el.textContent}" titled "${el.title}"`), SHORTENS);
       for (const entry of untitled) failures.push(`${locale} ${size.width}x${size.height} (take lanes): ${entry}`);
       for (const entry of await wrapped(TAKES)) failures.push(`${locale} ${size.width}x${size.height} (take lanes): ${entry}`);
-      for (const entry of await takesInside()) failures.push(`${locale} ${size.width}x${size.height} (take lanes): ${entry}`);
+      for (const entry of await takesInside(locale === 'pseudo')) failures.push(`${locale} ${size.width}x${size.height} (take lanes): ${entry}`);
       // Closed: the take menu from the heard clip's title.
       await page.getByTestId('track-takes-trk_vox').click();
       await expect(page.locator('.tk-head')).toHaveCount(0);
