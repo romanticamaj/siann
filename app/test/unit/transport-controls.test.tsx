@@ -39,12 +39,14 @@ const read = (name: string) => JSON.parse(fs.readFileSync(path.join(FIXTURES, na
 const FULL = read('capabilities-full.json');
 const REDUCED = read('capabilities-reduced.json');
 // The full engine without E-1 (m5-ui-loop-click): no set_cycle, set_click,
-// session.set_locators, nor their features.
+// session.set_locators, nor their features; and so without the record options
+// that came after it (m5b-engine-punch-count-in), which share the click group.
+const LATER = ['transport.set_punch', 'transport.set_preroll', 'transport.set_count_in'];
 const WITHOUT_E1: Capabilities = {
   ...FULL,
-  methods: FULL.methods!.filter((m) => m !== 'transport.set_cycle' && m !== 'transport.set_click'),
+  methods: FULL.methods!.filter((m) => m !== 'transport.set_cycle' && m !== 'transport.set_click' && !LATER.includes(m)),
   commands: FULL.commands!.filter((c) => c !== 'session.set_locators'),
-  features: Object.fromEntries(Object.entries(FULL.features!).filter(([name]) => !['locators', 'cycle', 'click'].includes(name))),
+  features: Object.fromEntries(Object.entries(FULL.features!).filter(([name]) => !['locators', 'cycle', 'click', 'punch', 'preroll', 'countIn'].includes(name))),
 };
 
 const WITH_DEVICE = parseEngineStatus({
@@ -163,7 +165,8 @@ test('with no device the rendered buttons are disabled and their title gives the
   assert.ok(tag(markup, 'display-signature').includes(`title="${sentence}"`), tag(markup, 'display-signature'));
   assert.match(sentence, /every project in 4\/4/);
   tag(markup, 'position-primary');
-  tag(markup, 'position-secondary');
+  // m5c-ui-transport: no secondary time cell.
+  assert.ok(!markup.includes('position-secondary') && !markup.includes('display-time'));
   assert.ok(!markup.includes('data-testid="auto-scroll"'));
 });
 
@@ -181,13 +184,13 @@ test('the transport parts carry the mockup ids in the mockup order', () => {
     ['redo', 'redo'],
   ];
   for (const [id, part] of parts) assert.ok(tag(markup, id).includes(`data-part="${part}"`), `${id}: data-part="${part}"`);
-  // The values sit in the mockup's cells, which carry the ids: .cell > .lbl + .val.
+  // The values sit in the mockup's cells, which carry the ids: .cell > .lbl + .val;
+  // the position and the tempo are button.cell (m5c-ui-transport, transport-a).
   for (const [id, part] of [
     ['position-primary', 'display-position'],
-    ['position-secondary', 'display-time'],
     ['transport-tempo', 'display-tempo'],
   ] as const) {
-    assert.match(markup, new RegExp(`<div class="cell" data-part="${part}"[^>]*><span class="lbl" aria-hidden="true">[^<]+</span><span class="val[^"]*" data-testid="${id}">`), id);
+    assert.match(markup, new RegExp(`<button type="button" class="cell" data-part="${part}"[^>]*><span class="lbl" aria-hidden="true">[^<]+</span><span class="val[^"]*" data-testid="${id}">`), id);
   }
   assert.ok(markup.includes('data-part="transport-buttons"'));
   const order = ['transport-start', 'transport-stop', 'transport-play'].map((part) => markup.indexOf(`data-part="${part}"`));
@@ -350,22 +353,30 @@ test('the empty boxes take their size from the shell\'s rules: the button\'s rul
   assert.doesNotMatch(css, /\.transport-locators/);
 });
 
-test('with full capabilities and no locators the locator cell is the empty box; with locators it reads bars and beats', () => {
+test('with full capabilities and no locators the locator cell is drawn with both values to type; with locators it reads bars and beats', () => {
+  // transport-a draws the cell always (UI redesign 3.2, 11.1): without
+  // locators each value is a button reading –.–, named "not set".
   const none = render(FULL, WITH_DEVICE, { state: OFF, snapshot: sampleSnapshot() });
-  assert.ok(!none.includes('data-part="display-locators"'));
-  assert.ok(none.includes('<span class="cell display-locators-empty" aria-hidden="true"></span>'));
+  assert.ok(none.includes('data-part="display-locators"'));
+  assert.ok(!none.includes('display-locators-empty'));
+  const t = translator('en');
+  assert.match(none, /<span class="loc" data-testid="display-locators-value"><button type="button"[^>]*data-testid="locator-left"[^>]*><em>\u2013<\/em><em>\.<\/em><em>\u2013<\/em><\/button><em>\u2013<\/em><button type="button"[^>]*data-testid="locator-right"[^>]*><em>\u2013<\/em><em>\.<\/em><em>\u2013<\/em><\/button><\/span>/);
+  const leftTag = /<button[^>]*data-testid="locator-left"[^>]*>/.exec(none)![0];
+  assert.ok(leftTag.includes(`aria-label="${t('transport.leftLocator')} ${t('transport.locatorUnset')}"`), leftTag);
+  assert.ok(leftTag.includes(`title="${t('transport.leftLocator')}\n${t('transport.locatorUnset')}"`), leftTag);
   // 120 BPM at 48 kHz: bars 9.1 and 13.1.
   const set = render(FULL, WITH_DEVICE, { state: OFF, snapshot: withLocators(String(8 * 96000), String(12 * 96000)) });
   const cell = tag(set, 'display-locators');
   assert.ok(cell.includes('data-part="display-locators"'));
-  assert.ok(set.includes('>9<em>.</em>1 <em>\u2013</em> 13<em>.</em>1<'), set);
+  // Each value is a button of the mockup's .loc (m5c-ui-transport), the dash an <em> between them.
+  assert.match(set, /<span class="loc" data-testid="display-locators-value"><button type="button"[^>]*data-testid="locator-left"[^>]*>9<em>\.<\/em>1<\/button><em>\u2013<\/em><button type="button"[^>]*data-testid="locator-right"[^>]*>13<em>\.<\/em>1<\/button><\/span>/);
   // The mockup's markup: an .lcd .cell with a .lbl over a .val.sm.
   assert.match(cell, /^<div class="cell"/);
   // One .lcd: the locator cell sits between the time and the tempo, with no wrapper of its own.
   assert.ok(!set.includes('transport-locators'), set);
   const where = (part: string) => set.indexOf(`data-part="${part}"`);
-  assert.ok(where('display-time') < where('display-locators') && where('display-locators') < where('display-tempo'));
-  assert.ok(set.includes('<span class="lbl" aria-hidden="true">Locators</span><span class="val sm" data-testid="display-locators-value">'), set);
+  assert.ok(where('display-position') < where('display-locators') && where('display-locators') < where('display-tempo'));
+  assert.ok(set.includes('<span class="lbl" aria-hidden="true">Locators</span><span class="loc" data-testid="display-locators-value">'), set);
   assert.ok(!set.includes('display-locators-empty'));
   // Across a tempo change: 60 BPM from bar 3, a beat is 1 s.
   const base = sampleSnapshot();
@@ -375,7 +386,7 @@ test('with full capabilities and no locators the locator cell is the empty box; 
   ];
   const slow = { ...base, root: { ...base.root!, tempo } };
   const changed = render(FULL, WITH_DEVICE, { state: OFF, snapshot: withLocators('192000', String(192000 + 5 * 48000), slow) });
-  assert.ok(changed.includes('>3<em>.</em>1 <em>\u2013</em> 4<em>.</em>2<'), changed);
+  assert.match(changed, />3<em>\.<\/em>1<\/button><em>\u2013<\/em><button[^>]*>4<em>\.<\/em>2<\/button>/);
 });
 
 test('the metronome\'s level control: a fader from -60 to 0 dB showing the engine\'s level', () => {

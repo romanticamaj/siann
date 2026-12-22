@@ -901,6 +901,23 @@ revision and the document hash unchanged); 3 `app-menu`, `key-preset`,
 `mockup-fidelity`, e2e `i18n-fit`, `ux-tour`, and the side-by-side
 screenshots by eye.
 
+| Feature | N | D | U | E | F | M (tour) | Platforms | Gaps |
+|---|---|---|---|---|---|---|---|---|
+| m5c-ui-transport (UI redesign 11.1, 2A and 2B, the transport's decisions of 2026-12-22; `transport-a`) | | | Y (`record-line`: the line for all sixteen combinations with and without locators in en and zh-Hant, singular and plural, null with none on, the idle sentence, `optionsCount`; `transport-options`: the toggles, the collapsed button, a toggle absent without its method, the line in `.shell-banner`; `locator-entry`: `parseLocator`, `locatorPosition` (bar.beat.sixteenth.tick), `editLocator` (an untouched `Enter` sends nothing); `transport-options` also: the bars popover is `bars()`'s markup (`.frow` with the switch's `label` and a `span` of `input.input.mono` and `span.hint`, then `div.hint`), `.record-bars-pop` holds only what `.pop` does not draw and its `.frow`, `.input` and `.hint` are styled under it only, the module's classes scoped under `.transport`, the metronome's caret, a locator's cell in bar.beat with bar.beat.sixteenth.tick in its tooltip and name; `top-bar`, `transport-controls`: the locator cell drawn without locators (`–.–`, "not set") and the empty box only without `session.set_locators`, no time cell, `button.cell` position and tempo, `.loc`, `.cell.static`; `i18n-catalogs`); Node `mockup-fidelity`: the breakpoints 1400 (the time format), 1360, 1300 and 1100, the columns at every width, the 2.4 wording; `ui-tokens`: no new token | Y (`transport-options.spec`, real engine and fake device: the toggles, the popovers, the keys, the line, the collapsed button at 1360, Record's context menu, typed position, tempo and locators with one revision each and none for an untouched `Enter`, also off the tick grid; a session without locators: the cell drawn, the right one typed gives the range from 0, the left one alone refused with its reason; the bars popover's field 54 by 26 px, mono, 6 px before "bars", the hint 8 px under the row; the bars popover, the options panel and the metronome's level in `<body>`, nothing drawn over them and their text inside; the metronome's caret opening its level; `shell-layout.spec`: no overlap at 1440, 1361, 1360 and 1280 in three locales with every option on, in Bars+Beats and in the time format (and at 1401 and 1400 there, where the time collapses the bar); `transport.spec`; `i18n-fit`) | - (the accepted mockup is the UX review's, not the fidelity gate's; a report against the old one) | Y (the toggles lit with the line, the bars popover, a refused tempo, the collapsed button at 1280 with its panel, appended) | 3 | - |
+
+Per acceptance item (`m5c-ui-transport`): 1 `record-line` (every combination,
+both locales), `transport-options` (the toggles' markup, the line's place),
+e2e `transport-options.spec` (a click sends one method and lights the toggle,
+the carets' popovers, I and O, the line follows the state); 2 `locator-entry`,
+`tempo-entry`, `top-bar`, `transport-controls`, e2e `transport-options.spec`
+(position, tempo and locators typed: one revision each, undo, Escape, a refused
+value, the Sig cell no field); 3 `mockup-fidelity`, `transport-options` (the
+collapsed button), e2e `shell-layout.spec` (boxes at 1440, 1361, 1360 and 1280
+in en, zh-Hant and zh-Hans), `transport-options.spec` (the collapsed button,
+Record's context menu and menu key, Shift+P, Shift+T, `.`, C, I, O, Num *);
+4 `i18n-catalogs`, `ui-tokens`, e2e `i18n-fit`, `ux-tour`, and the side-by-side
+screenshots by eye.
+
 | Feature | N (ctest) | R | U (app unit) | B (Node) | OS | Gaps |
 |---|---|---|---|---|---|---|
 | m5c-engine-device-config (E3, E4 of the audio setup review; spec Protocol v0 item 44) | Y (`fake_device_test`, `engine_host_test`, `engine_record_test`, `transport_methods_test` and `mcp_adapter_test` `[device_config]`, `engine_launch_test` `[devices][device_config]`; layer D: `juce_device_info_test` `[device_config]`) | p (the configured selection plays under the allocation guard in `engine_host_test`; the JUCE callback's gate is atomics only) | - (no UI in this feature; the capabilities fixtures carry the method and the two features) | Y (`protocol-parity`) | 3 | - (a real ASIO panel is the maintainer's, 3.2; `engine.open_control_panel` has no MCP tool, by `kNotMcp`; tour states changed: none) |

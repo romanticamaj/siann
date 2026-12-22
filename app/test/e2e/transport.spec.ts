@@ -168,7 +168,6 @@ async function transportRequests(): Promise<number> {
 
 const playButton = () => page.getByTestId('transport-play');
 const primary = () => page.getByTestId('position-primary');
-const secondary = () => page.getByTestId('position-secondary');
 
 // The realtime playing flag as the start/stop button shows it.
 async function expectPlaying(playing: boolean): Promise<void> {
@@ -323,13 +322,11 @@ test('the cursor and the position display run at display rate with zero React co
   const before = { transport: await commits('transport'), timeline: await commits('timeline'), dsp: await commits('dsp-load'), root: await commits() };
   const xruns = await page.getByTestId('xruns').textContent();
   const text = await primary().textContent();
-  const secondText = await secondary().textContent();
   const x = await cursorX();
   // Longer than the status bar's 1 s engine.status poll.
   const draws = await hook<number>('overlayDraws');
   await expect.poll(() => hook<number>('overlayDraws'), { timeout: 20_000 }).toBeGreaterThan(draws + 120);
   await expect(primary()).not.toHaveText(text ?? '');
-  await expect(secondary()).not.toHaveText(secondText ?? '');
   expect(await cursorX()).not.toBe(x);
   // The status bar did commit (new xruns); the transport bar and the timeline did not.
   await expect(page.getByTestId('xruns')).not.toHaveText(xruns ?? '');
@@ -436,16 +433,18 @@ test('Shift+P types a position in the primary format; Enter locates, Escape canc
   await expect(primary()).toHaveText('3.1.000');
 });
 
-test('the period key exchanges the primary and the secondary format', async () => {
+// m5c-ui-transport: the top bar has one position cell (no secondary time
+// cell, UI redesign 11.1); the period key changes its format.
+test('the period key changes the position cell\'s format', async () => {
   await launch();
   await locate(4 * RATE, '3.1.000');
-  await expect(secondary()).toHaveText('00:00:04.000');
+  await expect(page.getByTestId('position-secondary')).toHaveCount(0);
+  await expect(page.locator('[data-part=display-time]')).toHaveCount(0);
   // The tempo at the cursor (a new session's 120 BPM).
   await expect(page.getByTestId('transport-tempo')).toHaveText('120.00');
   await focusProject();
   await page.keyboard.press('Period');
   await expect(primary()).toHaveText('00:00:04.000');
-  await expect(secondary()).toHaveText('3.1.000');
   // Shift+P now reads seconds.
   await page.keyboard.press('Shift+KeyP');
   const field = page.getByTestId('position-field');
@@ -455,7 +454,6 @@ test('the period key exchanges the primary and the secondary format', async () =
   await expect(primary()).toHaveText('00:00:02.000');
   await page.keyboard.press('Period');
   await expect(primary()).toHaveText('2.1.000');
-  await expect(secondary()).toHaveText('00:00:02.000');
 });
 
 test('a right-click on the position display opens the time format menu; choosing a format makes it primary', async () => {
@@ -469,7 +467,6 @@ test('a right-click on the position display opens the time format menu; choosing
   await page.getByTestId('time-format-seconds').click();
   await expect(menu).toBeHidden();
   await expect(primary()).toHaveText('00:00:04.000');
-  await expect(secondary()).toHaveText('3.1.000');
   // Escape closes it without a change.
   await page.getByTestId('position-display').click({ button: 'right' });
   await expect(page.getByTestId('time-format-seconds')).toHaveAttribute('aria-checked', 'true');

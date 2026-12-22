@@ -44,8 +44,8 @@ const MEDIA = '[data-part=tab-media], [data-testid=media-import], [data-testid=m
 // the proposed strip's NEW · STEP label.
 const GHOSTS = '.overlaypill, .overlaypill .tog, .step .go, .th.ghost .r1 > span, .th.ghost .r2 > span, .strip.ghost .btns > span';
 // The track list head (m5-ui-port-track-list): the .add button is a button; its count is text that must fit too.
-const LABELLED = `button, select, summary, label, th, dt, [role=tab], [role=button], [role=menuitemradio], [data-testid^=position-], [data-testid=transport-tempo], [data-testid=display-locators], [data-testid=display-signature], [data-testid=track-count], ${PLANS}, ${MIXER}, ${TOOLBAR}, ${GHOSTS}, ${MEDIA}`;
-const ONE_LINE = `button, summary, th, dt, [role=tab], [role=menuitemradio], [data-testid^=position-], [data-testid=transport-tempo], [data-testid=display-locators-value], [data-testid=display-signature-value], [data-testid=track-count], ${PLANS}, ${MIXER}, ${TOOLBAR}, ${GHOSTS}, ${MEDIA}`;
+const LABELLED = `button, select, summary, label, th, dt, [role=tab], [role=button], [role=menuitemradio], [data-testid^=position-], [data-testid=transport-tempo], [data-testid=display-locators], [data-testid=display-signature], [data-testid=track-count], [data-testid=record-line], ${PLANS}, ${MIXER}, ${TOOLBAR}, ${GHOSTS}, ${MEDIA}`;
+const ONE_LINE = `button, summary, th, dt, [role=tab], [role=menuitemradio], [data-testid^=position-], [data-testid=transport-tempo], [data-testid=display-locators-value], [data-testid=display-signature-value], [data-testid=track-count], [data-testid=record-line], ${PLANS}, ${MIXER}, ${TOOLBAR}, ${GHOSTS}, ${MEDIA}`;
 
 // The tour's tracks (ux-tour.spec.ts), without the audio.
 const TRACKS = [
@@ -240,13 +240,27 @@ test('no labelled control overflows or wraps its label in any locale at either w
   // (the session has locators: set by a second connection).
   const engine = await engineClient(page);
   await engine.call('command.execute', { commands: [{ op: 'session.set_locators', left: '768000', right: '1152000' }] });
+  // m5c-ui-transport: every record option on, so the toggles are lit with
+  // their bar counts and the line under the top bar shows; at 1024x700 the
+  // collapsed button stands in for the toggles and is measured instead.
+  await engine.call('transport.set_punch', { in: true, out: true });
+  await engine.call('transport.set_preroll', { enabled: true, bars: 2 });
+  await engine.call('transport.set_count_in', { enabled: true, bars: 2 });
   engine.close();
+  await expect(page.getByTestId('record-toggle-punch-out')).toHaveAttribute('aria-pressed', 'true');
   for (const id of [
     'transport-to-start',
     'transport-play',
     'transport-stop',
     'position-primary',
-    'position-secondary',
+    // The locator values, each a button (m5c-ui-transport); no time cell.
+    'locator-left',
+    'locator-right',
+    'record-toggle-count-in',
+    'record-toggle-preroll',
+    'record-toggle-punch-in',
+    'record-toggle-punch-out',
+    'record-line',
     'transport-tempo',
     'auto-scroll',
     'undo',
@@ -294,6 +308,9 @@ test('no labelled control overflows or wraps its label in any locale at either w
     await expect(page.getByTestId('time-format-menu')).toBeVisible();
     for (const size of SIZES) {
       await resize(size);
+      // m5c-ui-transport: the toggles at 1440 px, the collapsed button at 1024 px, the line at both.
+      await expect(page.getByTestId(size.width > 1360 ? 'record-toggle-count-in' : 'record-options-button')).toBeVisible();
+      await expect(page.getByTestId('record-line')).toBeVisible();
       for (const entry of await overflowing()) failures.push(`${locale} ${size.width}x${size.height}: ${entry}`);
       for (const entry of await wrapped()) failures.push(`${locale} ${size.width}x${size.height}: ${entry}`);
       for (const entry of await chipFits()) failures.push(`${locale} ${size.width}x${size.height}: ${entry}`);

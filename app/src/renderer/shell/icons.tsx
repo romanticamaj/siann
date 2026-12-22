@@ -205,6 +205,22 @@ const PATHS = {
       <path d="M13 3v10" />
     </>
   ),
+  // Punch in and out (m5c-ui-transport): the arrange mockup's 14-unit symbols,
+  // path for path, centred on the 16-unit grid.
+  punchin: (
+    <g transform="translate(1 1)">
+      <path d="M2 7h5M5 4.8L7.2 7 5 9.2" />
+      <path d="M9 3v8" />
+      <circle cx="11.3" cy="7" r="1.2" fill="currentColor" stroke="none" />
+    </g>
+  ),
+  punchout: (
+    <g transform="translate(1 1)">
+      <circle cx="2.7" cy="7" r="1.2" fill="currentColor" stroke="none" />
+      <path d="M5 3v8" />
+      <path d="M7 7h5M10 4.8L12.2 7 10 9.2" />
+    </g>
+  ),
   // The "ask the agent" box's send control (m5b-ui-composer).
   send: (
     <>

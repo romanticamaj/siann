@@ -119,6 +119,7 @@ import type { MessageKey } from '../i18n/en';
 // The rack switches' labels (m5b-ui-sends-buses), a literal table.
 const RACK_LABELS: Readonly<Record<Rack, MessageKey>> = { routing: 'racks.routing', inserts: 'racks.inserts', sends: 'racks.sends' };
 import { Icon } from './icons';
+import { RecordLine } from './Recording';
 import { StatusBar, type PendingInputSource } from './StatusBar';
 import type { DeviceListSource } from '../model/device-list';
 import type { ToastStore } from './toast-store';
@@ -874,6 +875,8 @@ export function Shell({
         onStudioSetup={onStudioSetup}
       />
       <div className="shell-banner">
+        {/* What Record will do, while a record option is on (m5c-ui-transport). */}
+        <RecordLine client={client} loopClick={loopClick} />
         {offline ? (
           <div className="connection-banner" data-testid="connection-banner" role="status">
             {t('connection.banner')}
