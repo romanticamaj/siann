@@ -2147,7 +2147,7 @@ test('Record path tour (m5c-ui-record-path)', async () => {
     await page.keyboard.press('Escape');
     await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
     await expect.poll(async () => ((await engine!.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
-    await expect(record).toHaveAttribute('title', /record-enabled/);
+    await expect(record).toHaveAttribute('title', translator(LOCALE as Locale)('record.reason.nothingArmed'));
     await record.click({ force: true });
     await expect(card).toBeVisible();
     await shoot(page, 'Record path: nothing armed', 'The input is open and no track is record-enabled: the card names the selected track and its action record-enables it.', { number: next(), ...feature });
