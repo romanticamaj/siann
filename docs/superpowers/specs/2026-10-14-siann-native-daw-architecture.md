@@ -5748,7 +5748,11 @@ MySong.siann/                    a directory
   (`window.siann.audio.askMicrophone()`, "Process model", Permissions). A
   refusal (`denied`, `restricted`) opens no input: the output runs alone, a
   toast says so with a Studio Setup button, and Studio Setup's banner carries
-  Open System Settings. Windows and Linux never ask.
+  Open System Settings. An input chosen in Studio Setup is kept in the record
+  with its output all the same (UI redesign 11.1, decided 2026-12-22): the
+  engine opens the output alone this time, and at the start after access is
+  granted the kept input opens with it. The deferred input of the first start
+  is SIANN's own selection and is never kept. Windows and Linux never ask.
 - The device list (m5c-ui-status-first-run): the renderer subscribes to
   `engine.devices_changed` whatever `features.deviceListEvents` says, and then
   reads `engine.devices` and `engine.status` again (Protocol v0 item 39), so
