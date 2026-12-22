@@ -49,6 +49,8 @@ interface Options {
   rounds?: (asked: number) => number;
   // The platform the dialog renders for.
   platform?: 'win' | 'mac' | 'other';
+  // A refused selection with a rate or a size: the host could not reopen what ran (item 44).
+  noReturn?: boolean;
 }
 
 // A fake engine: a selection moves `current` and engine.status, as the host does.
@@ -82,7 +84,10 @@ function rig(options: Options = {}) {
       const chosen = params as { id: string; inputId?: string; sampleRate?: number; bufferFrames?: number };
       const refusal = options.refuse?.(chosen, selects.length);
       if (refusal) {
-        status = NO_DEVICE;
+        // Protocol v0 item 44: refused with a rate or a size, the host has already
+        // gone back to what ran (its rate and size included); without them, closed.
+        const withValues = chosen.sampleRate !== undefined || chosen.bufferFrames !== undefined;
+        if (!withValues || options.noReturn || !(status as { device?: unknown }).device) status = NO_DEVICE;
         throw refusal;
       }
       const bufferFrames = chosen.bufferFrames === undefined ? undefined : (options.rounds?.(chosen.bufferFrames) ?? chosen.bufferFrames);
@@ -670,15 +675,58 @@ test('a size the driver rounds is remembered as it opened, and the one asked is 
   assert.deepEqual(r.memory, { fake: { sampleRate: 48000 } });
 });
 
-test('a refused value: once more without the values; opened, they are dropped and the device runs', async () => {
-  const r = rig({ ...FAKE_RUNNING(), settings: { fake: { bufferFrames: 128 } }, refuse: (p) => (p.bufferFrames === 1024 ? refused('device_open_failed', 'size not supported') : null) });
+test('a refused value on the running device: the host has gone back to what ran (item 44), so nothing more is sent, nothing is forgotten, and the banner names the value', async () => {
+  const r = rig({ devices: runningIn(ONLY_FAKE, 'fake'), status: statusOf('fake', 'fake', {}, { bufferFrames: 128 }), caps: CONFIG, settings: { fake: { sampleRate: 48000, bufferFrames: 128 } }, refuse: (p) => (p.bufferFrames === 1024 || p.sampleRate === 96000 ? refused('device_open_failed', 'size not supported') : null) });
   await r.controller.load();
   assert.equal(await r.controller.chooseBuffer(1024), false);
-  assert.deepEqual(r.selects, [{ id: 'fake', inputId: 'fake', sampleRate: 48000, bufferFrames: 1024 }, { id: 'fake', inputId: 'fake' }]);
-  assert.deepEqual(r.memory, {}, 'the values were the cause');
+  // A bare selection of the same device would reset it to the launch defaults.
+  assert.deepEqual(r.selects, [{ id: 'fake', inputId: 'fake', sampleRate: 48000, bufferFrames: 1024 }]);
+  assert.deepEqual(r.memory, { fake: { sampleRate: 48000, bufferFrames: 128 } }, 'the values that work stay remembered');
+  assert.deepEqual(r.kept, []);
   assert.equal(r.phase(), 'running');
+  assert.equal(r.source.getSnapshot()?.device?.bufferFrames, 128);
   const banner = r.controller.getSnapshot().banner;
-  assert.equal(banner?.kind === 'refused' && banner.returned, 'fake', 'the device runs again');
+  assert.ok(banner?.kind === 'refused');
+  assert.deepEqual(banner.value, { bufferFrames: 1024 });
+  assert.equal(banner.returned, 'fake');
+  const html = r.html();
+  const shown = html.slice(html.indexOf('class="banner err"'), html.indexOf('class="setup-f"'));
+  const q = (text: string) => text.replace(/"/g, '&quot;').replace(/'/g, '&#x27;');
+  assert.ok(shown.includes(q(t('setup.refused.buffer', { device: 'fake', size: '1024' }))), shown);
+  assert.ok(shown.includes(q(t('setup.refused.kept', { device: 'fake' }))), shown);
+  assert.ok(shown.includes(t('setup.reason.value')), shown);
+  assert.ok(!shown.includes(q(t('setup.refused.title', { device: 'fake' }))), shown);
+  assert.ok(!shown.includes(t('setup.reason.inUse')), 'not another program: the value');
+  // A rate: the same, and the banner says the rate.
+  assert.equal(await r.controller.chooseRate(96000), false);
+  assert.deepEqual(r.selects.at(-1), { id: 'fake', inputId: 'fake', sampleRate: 96000, bufferFrames: 128 });
+  assert.equal(r.selects.length, 2);
+  assert.deepEqual(r.memory, { fake: { sampleRate: 48000, bufferFrames: 128 } });
+  const rate = r.controller.getSnapshot().banner;
+  assert.ok(rate?.kind === 'refused');
+  assert.deepEqual(rate.value, { sampleRate: 96000 });
+  assert.ok(r.html().includes(q(t('setup.refused.rate', { device: 'fake', khz: '96' }))));
+});
+
+test('a refused value the host could not go back from: nothing is sent, the backoff retries what ran, and the banner says nothing runs', async () => {
+  const r = rig({ devices: runningIn(ONLY_FAKE, 'fake'), status: statusOf('fake', 'fake', {}, { bufferFrames: 128 }), caps: CONFIG, settings: { fake: { bufferFrames: 128 } }, noReturn: true, refuse: (p) => (p.bufferFrames === 1024 ? refused('device_open_failed', 'size not supported') : null) });
+  await r.controller.load();
+  assert.equal(await r.controller.chooseBuffer(1024), false);
+  assert.deepEqual(r.selects, [{ id: 'fake', inputId: 'fake', sampleRate: 48000, bufferFrames: 1024 }]);
+  assert.deepEqual(r.memory, { fake: { bufferFrames: 128 } });
+  const banner = r.controller.getSnapshot().banner;
+  assert.ok(banner?.kind === 'refused');
+  assert.equal(banner.returned, null);
+});
+
+test('a device choice whose remembered values are refused: once more without them; opened, they are dropped and the device runs', async () => {
+  const r = rig({ ...ASIO_RUNNING(), settings: { [SPEAKERS]: { bufferFrames: 2048 } }, refuse: (p) => (p.bufferFrames === 2048 ? refused('device_open_failed', 'size not supported') : null) });
+  await r.controller.load();
+  assert.equal(await r.controller.chooseOutput(SPEAKERS), true);
+  assert.deepEqual(r.selects, [{ id: SPEAKERS, bufferFrames: 2048 }, { id: SPEAKERS }]);
+  assert.deepEqual(r.memory, {}, 'the values were the cause');
+  assert.equal(r.controller.getSnapshot().banner, null);
+  assert.equal(r.source.getSnapshot()?.device?.id, SPEAKERS);
 });
 
 test('refused with and without the values: the values are kept and the previous device returns with its own', async () => {

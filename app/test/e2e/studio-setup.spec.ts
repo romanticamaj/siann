@@ -417,6 +417,8 @@ test('rate and buffer are chosen from the device\'s own values, follow engine.st
   await expect(radios.nth(2)).toHaveAttribute('title', en['setup.bufferRadio'].replace('{size}', '256').replace('{ms}', '10.7 ms'));
   await expect(radios.nth(1)).toHaveAttribute('title', en['setup.bufferRadio'].replace('{size}', '128').replace('{ms}', en['setup.estimate'].replace('{ms}', '5.3')));
   await expect(page.getByTestId('setup-panel')).toHaveCount(0);
+  // An unselected size is small text that carries meaning (UI redesign 11.2).
+  expect(await contrastOf(radios.nth(0))).toBeGreaterThanOrEqual(4.5);
 
   await radios.nth(1).click();
   await expect.poll(async () => (await selects()).at(-1)).toEqual({ id: 'fake', inputId: 'fake', sampleRate: 48000, bufferFrames: 128 });
@@ -507,6 +509,9 @@ test('a Windows computer: Windows audio\'s rate and size are read-only and say s
   await expect(rate).toHaveText(fixed('48 kHz'));
   await expect(size).toBeDisabled();
   await expect(size).toHaveText(fixed('480'));
+  // A read-only value's text is the whole message: it keeps 4.5:1 (UI redesign 11.2).
+  expect(await contrastOf(rate)).toBeGreaterThanOrEqual(4.5);
+  expect(await contrastOf(size)).toBeGreaterThanOrEqual(4.5);
   await expect(page.getByTestId('setup-buffer').getByRole('radio')).toHaveCount(0);
   expect(route.selects.at(-1)).toEqual({ id: 'Windows Audio/Speakers (Realtek)', inputId: 'Windows Audio/Microphone (Realtek)' });
 
