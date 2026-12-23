@@ -530,6 +530,9 @@ test('Studio Setup\'s driver kinds, states, banners and question fit in every lo
     await expect(page.getByTestId('setup-banner')).toContainText(translator(next as Locale)('setup.refused.rate', { device: 'Focusrite USB ASIO', khz: '96' }));
     await check('refused rate', next);
     route.refuseValue = null;
+    // Back on Windows audio, where the refusal above left it.
+    await page.getByTestId('setup-kind-shared').click();
+    await phase('running');
   }
   // Nothing runs: "Could not open" and the line asking for a device.
   for (const id of ['Windows Audio/Speakers (Realtek)', 'Windows Audio/Monitor (HDMI)']) route.refused.add(id);
