@@ -155,9 +155,7 @@ const snare = (): TrackEntity => ({ ...track('trk_b'), name: 'Snare', gainMilliD
 test('a strip has strip()\'s rows in its order and classes, the track colour as --c', () => {
   const app = strips(render([kick(), snare()]))[0]!;
   const mockup = mockupStrip(0);
-  // .bus (m5c-ui-sends): the mix-ai mockup's dark name tag with the colour bar (shell.css, .strip.bus .nametag).
-  assert.ok(classes(app).includes('bus'));
-  assert.equal(sig(app).replace('.bus', ''), sig(mockup));
+  assert.equal(sig(app), sig(mockup));
   assert.deepEqual(elements(app).map(sig), elements(mockup).map(sig));
   assert.deepEqual(elements(app).map(sig), ['div.ins', 'div.panrow', 'div.btns', 'div.fad', 'div.readout', 'div.btns', 'div.nametag']);
   // trk_a hashes to palette entry 8 (timeline-colour.test.ts).
@@ -813,7 +811,9 @@ test('a bus strip has strip()\'s rows in its order and classes, its colour the p
   const root = renderBuses([kick()], [verb()], []);
   const app = busStrips(root)[0]!;
   const mockup = mockupStrip(0);
-  assert.equal(sig(app), sig(mockup));
+  // .bus (m5c-ui-sends): the mix-ai mockup's dark name tag with the colour bar (shell.css, .strip.bus .nametag).
+  assert.ok(classes(app).includes('bus'));
+  assert.equal(sig(app).replace('.bus', ''), sig(mockup));
   assert.deepEqual(elements(app).map(sig), ['div.ins', 'div.panrow', 'div.btns', 'div.fad', 'div.readout', 'div.btns', 'div.nametag']);
   assert.equal(styleOf(app, '--c'), `var(${trackColourVar('bus_v')})`);
   assert.equal(app.attrs['data-part-item'], 'strip');
@@ -913,14 +913,14 @@ test('the Sends rack (m5c-ui-sends): a .slot.send-slot is the on dot, the name a
   const [one, two, three] = strips(root);
   const rack = find(one!, byClass('ins'));
   // Two sends: every slot in the track's sends order, then one empty slot.
-  assert.deepEqual(elements(rack).map(sig), ['div.off.send-pre.send-slot.slot', 'div.send-slot.slot', 'div.empty.slot']);
+  assert.deepEqual(elements(rack).map(sig), ['div.off.send-slot.slot', 'div.send-slot.slot', 'div.empty.slot']);
   const [off, on, empty] = elements(rack);
   assert.equal(off!.attrs.title, 'Delay · -12.0 dB · PRE');
   assert.equal(on!.attrs.title, 'Verb · -6.0 dB · POST');
   // sends-a's slot: .pw, .n, .v, in that order (the drag tooltip after them).
   const parts = (slot: Element) => elements(slot).filter((el) => !classes(el).includes('value-tooltip'));
-  assert.deepEqual(parts(on!).map((el) => `${el.tag}.${classes(el).join('.')}`), ['button.on.pw', 'span.n.send-level', 'span.v']);
-  assert.deepEqual(parts(off!).map((el) => `${el.tag}.${classes(el).join('.')}`), ['button.pw', 'span.n.send-level', 'span.v']);
+  assert.deepEqual(parts(on!).map(sig), ['button.on.pw', 'span.n.send-level', 'span.v']);
+  assert.deepEqual(parts(off!).map(sig), ['button.pw', 'span.n.send-level', 'span.v']);
   // The dot is the on switch.
   const dot = find(on!, byClass('pw'));
   assert.equal(dot.attrs['data-testid'], 'send-on-snd_1');
@@ -943,7 +943,6 @@ test('the Sends rack (m5c-ui-sends): a .slot.send-slot is the on dot, the name a
   // No PRE/POST and no Remove button in the strip's slot; the menu holds them.
   assert.deepEqual(findAll(rack, (el) => el.tag === 'button').map((b) => b.attrs['data-testid']), ['send-on-snd_2', 'send-on-snd_1']);
   assert.equal(on!.attrs['aria-haspopup'], undefined);
-  assert.equal(level.attrs['aria-haspopup'], 'menu');
   // The empty slot opens the menu: enabled with buses, and with none when bus.add is listed.
   assert.equal(empty!.attrs.role, 'button');
   assert.equal(empty!.attrs['aria-label'], 'Add send from Kick');

@@ -1,24 +1,26 @@
-// The output selector (m5b-ui-sends-buses; UI redesign 3.4; 10.11, 25): the
-// Routing rack of a strip and the Inspector's Out row.
+// The output selector (m5b-ui-sends-buses, m5c-ui-sends; UI redesign 3.4,
+// 11.1; 10.11, 25): the Routing rack of a strip and the Inspector's Out row.
 //
 // - RoutingRack: the strip's rack row with the Routing switch lit, strip()'s
 //   .ins holding one .slot: the name of the bus the track or bus outputs to,
-//   or the master's, with a native <select> over it, invisible, so a press on
-//   the slot opens the list (the master, then the buses in busOrder; on a bus
-//   strip the other buses). A choice sends one track.set_output or
-//   bus.set_output. The second position of the row is an empty box, unless
-//   the engine refused the last choice: then it holds the refusal line (the
-//   error's code and its catalog text, e.g. routing_cycle for a bus routed
-//   into a loop), and the selector keeps its committed value.
+//   or the master's, with a button over it, invisible, that opens the output
+//   menu at the slot (SendMenu.tsx: the master, then the buses in busOrder,
+//   the current one checked; on a bus strip the other buses, a bus whose
+//   output already reaches this one disabled with the reason). A choice
+//   sends one track.set_output or bus.set_output. The second position of the
+//   row is an empty box, unless the engine refused the last choice (a change
+//   from elsewhere closed the loop first): then it holds the refusal line
+//   (the error's code and its catalog text, routing_cycle), and the selector
+//   keeps its committed value.
 // - OutputRow: sec('Routing')'s second .irow, the label Out and the .pick
-//   with the name and ic('chev','s'), the same selector over it, for the
+//   with the name and ic('chev','s'), the same button over it, for the
 //   selected track.
 //
 // The edit guard (4.5 C5): while a proposal is heard both are disabled with
-// the reason; they commit onto main. The select is controlled by what the
-// engine committed: a refused choice snaps back.
+// the reason; they commit onto main. The name shows what the engine
+// committed: a refused choice snaps back.
 
-import { useState, useSyncExternalStore } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 
 import { refusalLine } from '../i18n/errors';
 import { useLocale, useT } from '../i18n/t';
@@ -28,7 +30,9 @@ import { Icon } from '../shell/icons';
 import { useCapabilities } from '../shell/Capable';
 import type { TimelineCommand } from '../timeline/commands';
 import { busOutputCommand, trackOutputCommand } from './bus-commands';
-import { outputChoices, outputOf, type OutputOwner } from './routing';
+import { outputChoices, outputOf, type OutputChoice, type OutputOwner } from './routing';
+import { below, OutputMenu } from './SendMenu';
+import type { PopupPosition } from '../timeline/popup';
 
 function useSnapshot(client: SessionClient) {
   return useSyncExternalStore(
@@ -51,10 +55,10 @@ async function sendCommand(client: SessionClient, command: TimelineCommand | nul
 }
 
 interface SelectorState {
-  readonly value: string;
+  readonly value: string | null;
   readonly current: string;
-  readonly options: ReadonlyArray<{ readonly value: string; readonly name: string }>;
-  readonly choose: (value: string) => void;
+  readonly choices: readonly OutputChoice[];
+  readonly choose: (busId: string | null) => void;
   readonly refusal: string | null;
   readonly guard: string | null;
 }
@@ -69,27 +73,58 @@ function useOutput(client: SessionClient, owner: OutputOwner): SelectorState {
   const master = t('routing.master');
   const choices = snapshot ? outputChoices(snapshot, owner) : [];
   const busId = snapshot ? outputOf(snapshot, owner) : null;
-  const options = choices.map((c) => ({ value: c.busId ?? '', name: c.name ?? master }));
-  const current = options.find((o) => o.value === (busId ?? ''))?.name ?? master;
-  const choose = (value: string) => {
+  const current = choices.find((c) => c.busId === busId)?.name ?? master;
+  const choose = (target: string | null) => {
     const now = client.model.getSnapshot();
     if (!now || guard !== null) return;
-    const target = value === '' ? null : value;
     const command = owner.kind === 'track' ? trackOutputCommand(now, owner.id, target) : busOutputCommand(now, owner.id, target);
     setRefused(null);
     void sendCommand(client, command).then((refusal) => setRefused(refusal));
   };
-  return { value: busId ?? '', current, options, choose, refusal: refused ? refusalLine(refused.code, refused.message, locale) : null, guard };
+  return { value: busId, current, choices, choose, refusal: refused ? refusalLine(refused.code, refused.message, locale) : null, guard };
 }
 
-function Options({ options }: { options: SelectorState['options'] }) {
+// The invisible button over a slot or a .pick that opens the output menu.
+function MenuButton({ className, testId, owner, ownerName, output, disabled, title }: { className: string; testId: string; owner: OutputOwner; ownerName: string; output: SelectorState; disabled: boolean; title?: string }) {
+  const t = useT();
+  const button = useRef<HTMLButtonElement | null>(null);
+  const [at, setAt] = useState<PopupPosition | null>(null);
+  const menuId = `output-menu-${testId}`;
+  const anchor = () => button.current?.parentElement ?? button.current;
   return (
     <>
-      {options.map((o) => (
-        <option key={o.value || 'master'} value={o.value}>
-          {o.name}
-        </option>
-      ))}
+      <button
+        ref={button}
+        type="button"
+        className={className}
+        data-testid={testId}
+        aria-label={t('routing.select', { owner: ownerName })}
+        aria-haspopup="menu"
+        aria-expanded={at !== null}
+        aria-controls={menuId}
+        disabled={disabled}
+        title={title}
+        onClick={() => {
+          const el = anchor();
+          setAt((open) => (open !== null || !el ? null : below(el)));
+        }}
+      />
+      {at !== null ? (
+        <OutputMenu
+          id={menuId}
+          at={at}
+          owner={ownerName}
+          ownerId={owner.id}
+          choices={output.choices}
+          current={output.value}
+          guard={output.guard}
+          onClose={() => setAt(null)}
+          onChoose={(busId) => {
+            setAt(null);
+            output.choose(busId);
+          }}
+        />
+      ) : null}
     </>
   );
 }
@@ -104,16 +139,7 @@ export function RoutingRack({ client, owner, name, prefix = '' }: { client: Sess
     <div className="ins" role="group" aria-label={t('routing.rack', { owner: name })}>
       <div className="slot" title={output.guard ?? output.current}>
         <span className="slot-name">{output.current}</span>
-        <select
-          className="slot-select"
-          data-testid={`${prefix}output-${owner.id}`}
-          aria-label={t('routing.select', { owner: name })}
-          value={output.value}
-          disabled={output.guard !== null}
-          onChange={(event) => output.choose(event.currentTarget.value)}
-        >
-          <Options options={output.options} />
-        </select>
+        <MenuButton className="slot-open" testId={`${prefix}output-${owner.id}`} owner={owner} ownerName={name} output={output} disabled={output.guard !== null} />
       </div>
       {output.refusal !== null ? (
         <div className="rack-refusal" role="alert" data-testid={`${prefix}output-refusal-${owner.id}`} title={output.refusal}>
@@ -137,17 +163,15 @@ export function OutputRow({ client, trackId, name }: { client: SessionClient; tr
           {output.current}
         </span>
         <Icon name="chev" small />
-        <select
+        <MenuButton
           className="pick-select"
-          data-testid="inspector-output"
-          aria-label={t('routing.select', { owner: name })}
-          value={output.value}
+          testId="inspector-output"
+          owner={{ kind: 'track', id: trackId }}
+          ownerName={name}
+          output={output}
           disabled={output.guard !== null || !can.command('track.set_output')}
           title={output.guard ?? output.refusal ?? undefined}
-          onChange={(event) => output.choose(event.currentTarget.value)}
-        >
-          <Options options={output.options} />
-        </select>
+        />
       </span>
     </div>
   );

@@ -89,6 +89,27 @@ export function addSendCommand(snapshot: Snapshot, trackId: string, busId: strin
   return command(snapshot, { op: 'send.add', sendId: sendId(), trackId, busId, levelMilliDb: 0, pre: false });
 }
 
+// "Add bus and send" (m5c-ui-sends; UI redesign 3.4, 11.1): one command.execute
+// of bus.add and a send.add to that bus, post-fader at 0 dB, so one revision
+// and one undo; both ids are the client's. Null for a track the snapshot does
+// not hold.
+export function addBusAndSendCommand(
+  snapshot: Snapshot,
+  trackId: string,
+  name: string,
+  ids: { readonly busId?: () => string; readonly sendId?: () => string } = {},
+): TimelineCommand | null {
+  if (!trackOf(snapshot, trackId)) return null;
+  const busId = (ids.busId ?? newBusId)();
+  return {
+    expectedRevision: snapshot.revision,
+    commands: [
+      { op: 'bus.add', busId, name },
+      { op: 'send.add', sendId: (ids.sendId ?? newSendId)(), trackId, busId, levelMilliDb: 0, pre: false },
+    ],
+  };
+}
+
 export function sendPreCommand(snapshot: Snapshot, sendId: string, pre: boolean): TimelineCommand | null {
   const send = sendOf(snapshot, sendId);
   if (!send || send.pre === pre) return null;

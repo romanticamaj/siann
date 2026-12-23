@@ -964,6 +964,20 @@ refused size among the states), e2e `studio-setup.spec` (an unselected size
 and a read-only value at 4.5:1 as drawn, a disabled select's opacity
 included, UI redesign 11.2), and the side-by-side screenshots by eye.
 
+| Feature | N | D | U | E | F | M (tour) | Platforms | Gaps |
+|---|---|---|---|---|---|---|---|---|
+| m5c-ui-sends (UI redesign 3.4, 11.1; the mix-ai mockup's `sends-a` and dialogs) | | | Y (`bus-commands`: `addBusAndSendCommand`, one command.execute of `bus.add` and `send.add` post-fader at 0 dB with fresh ids, null for an unknown track; `routing`: the `loop` of a bus's output choices through a chain, none on a track, a missing bus or another loop ending the walk; `send-menu`: the add menu's items (the buses, then add-and-send last, alone with no bus, absent without `bus.add`), the send menu's items, roles, checks, hints and guard, what each item sends; `send-menu-port`: the three menus against the mockup's `#sd-menu`, the send menu and the output menu; `strip-port`: the send slot's dot, name and value, the pre mark, no PRE/Remove in the strip, the empty slot's menu and its aria-disabled reason, Add Bus before the master, the bus strip's `.bus`, the output selector a menu button; `inspector-port`: the Out row a menu button, the Inspector slot's value; `edit-guard-ui`: the empty slot and Add Bus held; `i18n-catalogs`) | Y (`sends-buses` (k): from an empty project the empty slot's menu at the slot, add-and-send one revision and one undo, the new name in its rename field, the keys of the menu; (l): the value at rest, by drag, typing and keys, the menu by right-click and Shift+F10, each item one revision, Delete; (b): the looping destination disabled with the reason, a second client's `routing_cycle`; (a), (c), (f), (g), (i) through the menus and Add Bus; the walkthrough; `i18n-fit`: the slot's name and value, the three menus and Add Bus in three locales) | report (`send-menu`, `lower-zone.output-menu`, `lower-zone.sends` in en and zh-TW beside the mix-ai mockup's `sends-a.png` and `dialogs.png`) | 38's note; five states appended (the add menu without a bus, the name being edited, the send menu, the output menu, Add Bus) | 3 | - (the screenshots, by eye (maintainer)) |
+
+Per acceptance item (`m5c-ui-sends`): 1 `bus-commands` "addBusAndSendCommand",
+`send-menu` "addSendItems", `strip-port` (the empty slot under full and
+reduced capabilities), e2e `sends-buses` (k); 2 `send-menu`, `send-menu-port`,
+`routing` (the loop), `strip-port` (the slot, Add Bus), `inspector-port`,
+`edit-guard-ui`, e2e `sends-buses` (b), (f), (l), (e) (Add Bus); 3
+`i18n-catalogs`, `ui-tokens` (no new token or shared rule), e2e `i18n-fit`,
+`ux-tour` (the appended states), the fidelity run's screenshots and the
+side-by-side pairs by eye.
+
+
 | Feature | N (ctest) | R | U (app unit) | B (Node) | OS | Gaps |
 |---|---|---|---|---|---|---|
 | m5c-engine-device-config (E3, E4 of the audio setup review; spec Protocol v0 item 44) | Y (`fake_device_test`, `engine_host_test`, `engine_record_test`, `transport_methods_test` and `mcp_adapter_test` `[device_config]`, `engine_launch_test` `[devices][device_config]`; layer D: `juce_device_info_test` `[device_config]`) | p (the configured selection plays under the allocation guard in `engine_host_test`; the JUCE callback's gate is atomics only) | - (no UI in this feature; the capabilities fixtures carry the method and the two features) | Y (`protocol-parity`) | 3 | - (a real ASIO panel is the maintainer's, 3.2; `engine.open_control_panel` has no MCP tool, by `kNotMcp`; tour states changed: none) |

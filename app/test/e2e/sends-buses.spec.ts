@@ -152,7 +152,8 @@ async function addBusFromMenu(): Promise<string> {
 }
 
 async function addSend(trackId: string, busName: string): Promise<string> {
-  await rackSwitch('sends').click();
+  // The layout keeps the lit switch between launches; a lit switch pressed turns it off.
+  if ((await rackSwitch('sends').getAttribute('aria-pressed')) !== 'true') await rackSwitch('sends').click();
   await expect(rackSwitch('sends')).toHaveAttribute('aria-pressed', 'true');
   await oneRevision(async () => {
     await page.getByTestId(`mixer-strip-${trackId}`).locator('.ins .slot.empty').first().click();
@@ -312,8 +313,9 @@ test('(c) removing a bus with a send asks, naming the track; one revision; one u
   // dialog names Keys alone.
   await rackSwitch('routing').click();
   await expect(page.getByTestId(`mixer-strip-${PAD}`).locator('.ins .slot-name')).toHaveText('Bus 1');
-  // Remove Bus acts on the selected bus: disabled until a bus strip is pressed.
-  expect(await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('mixer.bus.remove')?.enabled ?? null)).toBe(false);
+  // Remove Bus acts on the selected bus; Add Bus selected the bus it added (m5c-ui-sends), so it is enabled.
+  await expect(busStrip(bus)).toHaveClass(/\bsel\b/);
+  await expect.poll(() => app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('mixer.bus.remove')?.enabled ?? null)).toBe(true);
   await busStrip(bus).locator('.scale').click();
   await expect(busStrip(bus)).toHaveClass(/\bsel\b/);
   await expect(busStrip(bus)).toHaveAttribute('aria-selected', 'true');
@@ -708,7 +710,7 @@ function gap(a: { x: number; y: number; width: number; height: number }, b: { x:
 test('(k) from an empty project: the empty slot\'s menu adds a bus and sends to it in one revision, the name being edited; one undo removes both; the keys', async () => {
   await launch({}, [{ id: KEYS, name: 'Keys' }]);
   expect(await busIds()).toEqual([]);
-  await rackSwitch('sends').click();
+  if ((await rackSwitch('sends').getAttribute('aria-pressed')) !== 'true') await rackSwitch('sends').click();
   await expect(rackSwitch('sends')).toHaveAttribute('aria-pressed', 'true');
   const slot = page.getByTestId(`mixer-strip-${KEYS}`).locator('.ins .slot.empty').first();
   await expect(slot).not.toHaveAttribute('aria-disabled', 'true');

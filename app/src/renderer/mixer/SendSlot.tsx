@@ -1,36 +1,38 @@
-// The send slots (m5b-ui-sends-buses; UI redesign 3.4, 4.2; 10.11, 25): a
-// track strip's Sends rack (strip()'s .ins with the Sends switch lit) and the
-// Inspector's sec('Sends', body, count). A send slot is the insert slot's
-// markup (.slot / .islot) with the elements this feature adds, on the
-// shell.css rules the insert slot already has (.slot-btn / .islot-btn,
-// .slot-name / .islot-name): an on button (send.set_enabled, pressed while
-// on), the target bus's name, which is the level control (a horizontal drag
-// is one gesture on {ref: send:<id>, param: level} and one revision, Shift
-// fine, Ctrl-click 0 dB, a double-click types a value, an arrow key steps,
-// the value in its tooltip and aria-valuetext; the level fills the name's
-// box from the left at the fader's taper), a pre/post switch (send.set_pre,
-// reading PRE or POST) and Remove (send.remove). The rack follows the insert
-// rack's two-slot rule (mixer/inserts.ts): with fewer than two sends the
-// remaining positions are empty + slots, with two or more every send then one
-// empty slot; the Inspector lists every send, then one .islot.empty
-// "+ Add send". An empty slot opens the bus picker (BusPicker: the plugin
-// picker's dialog without the search field), which lists the buses in
-// busOrder and sends one send.add post-fader at 0 dB; with no bus it is
-// aria-disabled with the reason.
+// The send slots (m5b-ui-sends-buses, m5c-ui-sends; UI redesign 3.4, 4.2,
+// 11.1; 10.11, 25): a track strip's Sends rack (strip()'s .ins with the Sends
+// switch lit) and the Inspector's sec('Sends', body, count).
+//
+// A strip's send slot is the UX review's sends-a slot (mix-ai/mockup.html):
+// .slot.send-slot holding the on dot (.pw, a button: send.set_enabled,
+// pressed while on), the bus's name (.n), which is the level control (a
+// horizontal drag is one gesture on {ref: send:<id>, param: level} and one
+// revision, Shift fine, Ctrl-click 0 dB, an arrow key steps; the value in
+// aria-valuetext; the level fills the slot from the left at the fader's
+// taper), and the level's value (.v), always shown, with the catalog's pre
+// mark before it for a pre-fader send; a double-click on the value types
+// one. A right-click, Shift+F10 or the menu key opens the send's menu
+// (SendMenu.tsx: on, post, pre, 0 dB, type, remove); Delete on a focused
+// slot removes the send. The strip's slot has no PRE/POST or Remove button.
+// The Inspector's slot (.islot) keeps its on, PRE/POST and Remove buttons
+// (until m5c-ui-channel-inspector) and gains the value and the menu.
+//
+// The rack follows the insert rack's two-slot rule (mixer/inserts.ts): with
+// fewer than two sends the remaining positions are empty + slots, with two
+// or more every send then one empty slot; the Inspector lists every send,
+// then one .islot.empty "+ Add send". An empty slot opens the send menu at
+// the slot: the buses in busOrder, then "Add bus and send" (one
+// command.execute of bus.add and send.add, after which the new bus's name
+// is being edited); a bus chosen sends one send.add post-fader at 0 dB. The
+// slot is aria-disabled only while the edit guard holds, or on an engine
+// that lists neither a bus nor bus.add.
 //
 // The plan under review (4.2): a proposed send is a dashed slot numbered by
 // its step (at the end of the sends), a removed one dims (a bus.remove's
 // cascade too). The edit guard (4.5 C5): while a proposal is heard on, pre,
 // Remove and the empty slot are disabled with the reason; the level is a
 // gesture and stays.
-//
-// In a strip's 80 px slot the level keeps the room (shell.css, .send-slot):
-// hover or focus shows on and Remove beside the bus name, never PRE / POST,
-// which shows there only while it holds the keyboard focus (it stays in the
-// tab order; the Inspector's slot always shows it); a pre-fader send's name
-// is set in italics, and the slot's tooltip names PRE or POST.
 
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 
 import { useT } from '../i18n/t';
 import type { BusEntity, Entity, SendEntity, TrackEntity } from '../model/document';
@@ -39,10 +41,16 @@ import type { SessionClient } from '../model/session-client';
 import { ghostAttrs, type GhostView } from '../plans/ghost-context';
 import { sendGhosts, type Ghost, type SendGhosts } from '../plans/ghosts';
 import { useEditGuard } from '../plans/heard-context';
+import { useCapabilities } from '../shell/Capable';
 import { Icon } from '../shell/icons';
 import type { TimelineCommand } from '../timeline/commands';
-import { addSendCommand, removeSendCommand, sendEnabledCommand, sendPreCommand } from './bus-commands';
+import type { PopupPosition } from '../timeline/popup';
+import { addBusAndSendCommand, addSendCommand, nextBusName, removeSendCommand, sendEnabledCommand, sendPreCommand } from './bus-commands';
+import { busReveal } from './bus-reveal';
 import { RACK_POSITIONS } from './inserts';
+import { busesListed } from './routing';
+import { addSendItems, runSendMenuItem, sendMenuItems, sendValueText, type AddSendItem } from './send-menu';
+import { AddSendMenu, below, SendOptionsMenu } from './SendMenu';
 import { MINUS_INFINITY_MILLI_DB, milliDbToPosition } from './taper';
 import { TypedValue } from './ValueControl';
 import { commitValue, formatValue, showTooltip, useValueGesture } from './value-gesture';
@@ -87,10 +95,15 @@ const activate = (fn: () => void) => (event: KeyboardEvent<HTMLElement>) => {
   }
 };
 
+// The keys that ask for a control's menu (as a track header's, timeline/TrackList.tsx).
+const asksForMenu = (event: KeyboardEvent<HTMLElement>) => event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
+const removes = (event: KeyboardEvent<HTMLElement>) => (event.key === 'Delete' || event.key === 'Backspace') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+const inField = (target: EventTarget) => (target as Element).closest?.('input') != null;
+
 // The classes of the strip's and the Inspector's slots, as literal tables.
 const SLOT_CLASS = { strip: 'slot', inspector: 'islot' } as const;
-const BUTTON_CLASS = { strip: 'slot-btn', inspector: 'islot-btn' } as const;
-const NAME_CLASS = { strip: 'slot-name', inspector: 'islot-name' } as const;
+const NAME_CLASS = { strip: 'n', inspector: 'islot-name' } as const;
+const GHOST_NAME_CLASS = { strip: 'slot-name', inspector: 'islot-name' } as const;
 const TEST_PREFIX = { strip: '', inspector: 'islot-' } as const;
 
 type Variant = 'strip' | 'inspector';
@@ -102,18 +115,20 @@ interface SlotProps {
   readonly sendId: string;
   readonly entity: SendEntity | undefined;
   readonly busName: string;
+  readonly trackName: string;
   readonly ghosts: SendGhosts;
   readonly view: GhostView;
   // Before every test id (the Channel zone's strip: 'channel-'; m5b-ui-editor-channel).
   readonly prefix?: string;
 }
 
-function FilledSlot({ variant, client, gestures, sendId, entity, busName, ghosts, view, prefix: before = '' }: SlotProps) {
+function FilledSlot({ variant, client, gestures, sendId, entity, busName, trackName, ghosts, view, prefix: before = '' }: SlotProps) {
   const t = useT();
   const guard = useEditGuard();
-  const name = useRef<HTMLSpanElement | null>(null);
+  const slot = useRef<HTMLDivElement | null>(null);
   const tooltip = useRef<HTMLSpanElement | null>(null);
   const [editing, setEditing] = useState(false);
+  const [menuAt, setMenuAt] = useState<PopupPosition | null>(null);
   const level = entity?.levelMilliDb ?? 0;
   const enabled = entity?.enabled !== false;
   const pre = entity?.pre === true;
@@ -125,37 +140,70 @@ function FilledSlot({ variant, client, gestures, sendId, entity, busName, ghosts
     entityRef: ref,
     value: level,
     gestures,
-    travel: () => name.current?.clientWidth ?? 1,
-    preview: (_next, at) => name.current?.style.setProperty('--send-fill', percent(at)),
+    travel: () => slot.current?.clientWidth ?? 1,
+    preview: (_next, at) => slot.current?.style.setProperty('--send-fill', percent(at)),
     tooltip: (text) => showTooltip(tooltip.current, text),
   });
   const removal = ghosts.remove.find((g) => g.sendId === sendId);
   const prefix = `${before}${TEST_PREFIX[variant]}`;
-  const btn = BUTTON_CLASS[variant];
-  const classes = [SLOT_CLASS[variant], 'send-slot', enabled ? '' : 'off', pre ? 'send-pre' : '', removal ? 'ghost-removed' : ''].filter(Boolean).join(' ');
+  const strip = variant === 'strip';
+  const classes = [SLOT_CLASS[variant], 'send-slot', enabled ? '' : 'off', removal ? 'ghost-removed' : ''].filter(Boolean).join(' ');
   const text = formatValue('gain', level);
   const mode = pre ? t('send.pre') : t('send.post');
   const snapshot = () => client.model.getSnapshot();
   const fill = { '--send-fill': percent(milliDbToPosition(level)) } as CSSProperties;
-  return (
-    <div className={classes} data-testid={`${prefix}send-${sendId}`} data-send-id={sendId} title={`${busName} · ${text} · ${mode}`} {...(removal ? ghostAttrs(view, [removal.step], removal.mode) : {})}>
-      <button
-        type="button"
-        className={`${BUTTON_CLASS[variant]}${enabled ? ' on' : ''}`}
-        data-testid={`${prefix}send-on-${sendId}`}
-        aria-pressed={enabled}
-        aria-label={t('send.on', { bus: busName })}
-        title={guard ?? t('send.on', { bus: busName })}
-        disabled={guard !== null}
-        onClick={() => {
-          const now = snapshot();
-          if (now) send(client, sendEnabledCommand(now, sendId, !enabled));
-        }}
-      >
-        <Icon name="power" small />
-      </button>
+  const menuId = `send-options-${prefix}${sendId}`;
+  const openMenu = () => {
+    if (slot.current) setMenuAt(below(slot.current));
+  };
+  const remove = () => {
+    const now = snapshot();
+    if (now && guard === null) send(client, removeSendCommand(now, sendId));
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (inField(event.target)) return;
+    if (asksForMenu(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      openMenu();
+    } else if (removes(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      remove();
+    }
+  };
+  const on = (
+    <button
+      type="button"
+      className={[strip ? 'pw' : 'islot-btn', enabled ? 'on' : ''].filter(Boolean).join(' ')}
+      data-testid={`${prefix}send-on-${sendId}`}
+      aria-pressed={enabled}
+      aria-label={t('send.on', { bus: busName })}
+      title={guard ?? t('send.on', { bus: busName })}
+      disabled={guard !== null}
+      onClick={() => {
+        const now = snapshot();
+        if (now) send(client, sendEnabledCommand(now, sendId, !enabled));
+      }}
+    >
+      {strip ? null : <Icon name="power" small />}
+    </button>
+  );
+  const typed = (
+    <TypedValue
+      kind="gain"
+      initial={text}
+      testId={`${prefix}send-level-input-${sendId}`}
+      label={t('send.levelInput', { bus: busName })}
+      onDone={(value) => {
+        setEditing(false);
+        if (value !== null) commitValue(gestures, ref, 'gain', value, 'levelMilliDb');
+      }}
+    />
+  );
+  const shown = (
+    <>
       <span
-        ref={name}
         className={`${NAME_CLASS[variant]} send-level`}
         data-testid={`${prefix}send-level-${sendId}`}
         role="slider"
@@ -166,55 +214,80 @@ function FilledSlot({ variant, client, gestures, sendId, entity, busName, ghosts
         aria-valuemax={6000}
         aria-valuenow={level}
         aria-valuetext={text}
-        style={fill}
         {...handlers}
-        onDoubleClick={() => setEditing(true)}
       >
-        {editing ? (
-          <TypedValue
-            kind="gain"
-            initial={text}
-            testId={`${prefix}send-level-input-${sendId}`}
-            label={t('send.levelInput', { bus: busName })}
-            onDone={(typed) => {
-              setEditing(false);
-              if (typed !== null) commitValue(gestures, ref, 'gain', typed, 'levelMilliDb');
-            }}
-          />
-        ) : (
-          busName
-        )}
+        {busName}
       </span>
+      <span className="v" data-testid={`${prefix}send-value-${sendId}`} onDoubleClick={() => setEditing(true)}>
+        {pre ? <span className="pre">{t('send.preMark')}</span> : null}
+        {sendValueText(level)}
+      </span>
+    </>
+  );
+  return (
+    <div
+      ref={slot}
+      className={classes}
+      data-testid={`${prefix}send-${sendId}`}
+      data-send-id={sendId}
+      title={`${busName} · ${text} · ${mode}`}
+      style={fill}
+      onContextMenu={(event) => {
+        if (inField(event.target)) return;
+        event.preventDefault();
+        openMenu();
+      }}
+      onKeyDown={onKeyDown}
+      {...(removal ? ghostAttrs(view, [removal.step], removal.mode) : {})}
+    >
+      {on}
+      {editing ? typed : shown}
       <span ref={tooltip} className="value-tooltip" data-testid={`${prefix}send-level-tooltip-${sendId}`} role="status" hidden />
-      <button
-        type="button"
-        className={`${BUTTON_CLASS[variant]} pre${pre ? ' on' : ''}`}
-        data-testid={`${prefix}send-pre-${sendId}`}
-        aria-pressed={pre}
-        aria-label={t('send.preLabel', { bus: busName })}
-        title={guard ?? t('send.preLabel', { bus: busName })}
-        disabled={guard !== null}
-        onClick={() => {
-          const now = snapshot();
-          if (now) send(client, sendPreCommand(now, sendId, !pre));
-        }}
-      >
-        {mode}
-      </button>
-      <button
-        type="button"
-        className={btn}
-        data-testid={`${prefix}send-remove-${sendId}`}
-        aria-label={t('send.remove', { bus: busName })}
-        title={guard ?? t('send.remove', { bus: busName })}
-        disabled={guard !== null}
-        onClick={() => {
-          const now = snapshot();
-          if (now) send(client, removeSendCommand(now, sendId));
-        }}
-      >
-        <Icon name="x" small />
-      </button>
+      {strip ? null : (
+        <>
+          <button
+            type="button"
+            className={`islot-btn pre${pre ? ' on' : ''}`}
+            data-testid={`${prefix}send-pre-${sendId}`}
+            aria-pressed={pre}
+            aria-label={t('send.preLabel', { bus: busName })}
+            title={guard ?? t('send.preLabel', { bus: busName })}
+            disabled={guard !== null}
+            onClick={() => {
+              const now = snapshot();
+              if (now) send(client, sendPreCommand(now, sendId, !pre));
+            }}
+          >
+            {mode}
+          </button>
+          <button
+            type="button"
+            className="islot-btn"
+            data-testid={`${prefix}send-remove-${sendId}`}
+            aria-label={t('send.remove', { bus: busName })}
+            title={guard ?? t('send.remove', { bus: busName })}
+            disabled={guard !== null}
+            onClick={remove}
+          >
+            <Icon name="x" small />
+          </button>
+        </>
+      )}
+      {menuAt !== null ? (
+        <SendOptionsMenu
+          id={menuId}
+          at={menuAt}
+          track={trackName}
+          bus={busName}
+          items={sendMenuItems({ enabled, pre }, { guarded: guard !== null })}
+          guard={guard}
+          onClose={() => setMenuAt(null)}
+          onChoose={(id) => {
+            setMenuAt(null);
+            runSendMenuItem(id, sendId, { snapshot, execute: (command) => send(client, command), gestures, type: () => setEditing(true) });
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -223,100 +296,74 @@ function GhostSlot({ variant, ghost, view, prefix = '' }: { variant: Variant; gh
   return (
     <div className={`${SLOT_CLASS[variant]} ghost`} data-testid={`${prefix}${TEST_PREFIX[variant]}send-ghost-${ghost.step}`} {...ghostAttrs(view, [ghost.step], ghost.mode)} title={ghost.busName} onClick={() => view.pin(ghost.step)}>
       <span className="stepn">{String(ghost.step)}</span>
-      <span className={NAME_CLASS[variant]}>{ghost.busName}</span>
+      <span className={GHOST_NAME_CLASS[variant]}>{ghost.busName}</span>
     </div>
   );
 }
 
-// The bus picker: the plugin picker's dialog (shell.css .plugin-picker) without its search field.
-export function BusPicker({ client, track, onClose }: { client: SessionClient; track: Pick<TrackEntity, 'id' | 'name'>; onClose: () => void }) {
-  const t = useT();
-  const guard = useEditGuard();
-  const buses = useBuses(client);
-  const dialog = useRef<HTMLDialogElement | null>(null);
-  useEffect(() => {
-    const el = dialog.current;
-    if (el && !el.open) el.showModal?.();
-    return () => {
-      if (el?.open) el.close();
-    };
-  }, []);
-  return (
-    <dialog
-      ref={dialog}
-      className="plugin-picker bus-picker"
-      data-testid="bus-picker"
-      aria-labelledby="bus-picker-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      // The dialog sits inside the empty slot it opens from: its clicks stay its own.
-      onClick={(event) => event.stopPropagation()}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          onClose();
-        }
-      }}
-    >
-      <div className="picker-head">
-        <span id="bus-picker-title" className="picker-title">
-          {t('busPicker.title', { track: track.name })}
-        </span>
-        <button type="button" className="picker-close" data-testid="picker-close" aria-label={t('picker.close')} onClick={onClose}>
-          <Icon name="x" small />
-        </button>
-      </div>
-      <ul className="picker-list">
-        {buses.map((bus) => (
-          <li key={bus.id} className="picker-row">
-            <button
-              type="button"
-              className="picker-choose"
-              data-testid="bus-picker-choose"
-              data-bus-id={bus.id}
-              disabled={guard !== null}
-              title={guard ?? bus.name}
-              onClick={() => {
-                const now = client.model.getSnapshot();
-                if (now) send(client, addSendCommand(now, track.id, bus.id));
-                onClose();
-              }}
-            >
-              <span className="picker-name">{bus.name}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </dialog>
-  );
-}
-
-// An empty slot: the bus picker for the track, or aria-disabled with the reason (no bus, the guard).
+// An empty slot: the send menu at the slot, or aria-disabled with the reason
+// (the edit guard; no bus and no bus.add).
 function EmptySlot({ variant, client, track, id, children, prefix = '' }: { variant: Variant; client: SessionClient; track: Pick<TrackEntity, 'id' | 'name'>; id: string; children: ReactNode; prefix?: string }) {
   const t = useT();
+  const can = useCapabilities();
   const guard = useEditGuard();
   const buses = useBuses(client);
-  const [open, setOpen] = useState(false);
-  const reason = guard ?? (buses.length === 0 ? t('sends.noBus') : null);
+  const box = useRef<HTMLDivElement | null>(null);
+  const [at, setAt] = useState<PopupPosition | null>(null);
+  const canAdd = busesListed(can) && can.command('bus.add');
+  const reason = guard ?? (buses.length === 0 && !canAdd ? t('sends.noBus') : null);
+  const testId = `${prefix}${TEST_PREFIX[variant]}send-add-${id}`;
+  const menuId = `send-menu-${testId}`;
   const press = () => {
-    if (reason === null) setOpen(true);
+    if (reason !== null) return;
+    setAt((open) => (open !== null || !box.current ? null : below(box.current)));
+  };
+  const choose = (item: AddSendItem) => {
+    setAt(null);
+    const now = client.model.getSnapshot();
+    if (!now) return;
+    if (item.kind === 'bus') {
+      send(client, addSendCommand(now, track.id, item.busId));
+      return;
+    }
+    const command = addBusAndSendCommand(now, track.id, nextBusName(now, (n) => t('bus.default', { n })));
+    if (!command) return;
+    const busId = (command.commands[0] as { busId: string }).busId;
+    void client.execute(command.commands, command.expectedRevision).then(
+      () => busReveal.request(busId, true),
+      () => undefined,
+    );
   };
   return (
     <div
+      ref={box}
       className={`${SLOT_CLASS[variant]} empty`}
       role="button"
       tabIndex={0}
       aria-label={t('sends.addFrom', { track: track.name })}
+      aria-haspopup="menu"
+      aria-expanded={at !== null}
+      aria-controls={menuId}
       {...(reason !== null ? { 'aria-disabled': true, title: reason } : {})}
-      data-testid={`${prefix}${TEST_PREFIX[variant]}send-add-${id}`}
+      data-testid={testId}
       onClick={press}
       onKeyDown={activate(press)}
     >
       {children}
-      {open ? <BusPicker client={client} track={track} onClose={() => setOpen(false)} /> : null}
+      {at !== null ? (
+        <AddSendMenu
+          id={menuId}
+          at={at}
+          track={track.name}
+          items={(() => {
+            const now = client.model.getSnapshot();
+            return now ? addSendItems(now, can) : [];
+          })()}
+          guard={guard}
+          onClose={() => setAt(null)}
+          onChoose={choose}
+        />
+      ) : null}
     </div>
   );
 }
@@ -360,7 +407,7 @@ function Slots({ variant, client, gestures = NO_GESTURES, track, view, positions
     <>
       {rows(ids, entities, ghosts, positions).map((row, i) =>
         row.kind === 'send' ? (
-          <FilledSlot key={row.sendId} variant={variant} client={client} gestures={gestures} sendId={row.sendId} entity={row.entity} busName={busName(row.entity?.busId)} ghosts={ghosts} view={view} prefix={prefix} />
+          <FilledSlot key={row.sendId} variant={variant} client={client} gestures={gestures} sendId={row.sendId} entity={row.entity} busName={busName(row.entity?.busId)} trackName={track.name} ghosts={ghosts} view={view} prefix={prefix} />
         ) : row.kind === 'ghost' ? (
           <GhostSlot key={`g${row.ghost.step}`} variant={variant} ghost={row.ghost} view={view} prefix={prefix} />
         ) : (

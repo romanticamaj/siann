@@ -24,6 +24,8 @@ const KEYS = Object.keys(en) as Key[];
 // The click level is a number and dB, the same symbol in every locale (spec 6.2).
 const SAME_AS_ENGLISH: ReadonlySet<Key> = new Set<Key>([
   'app.title',
+  // A send's menu header "{track} → {bus}", the mockup's arrow in every locale (m5c-ui-sends).
+  'send.menu.title',
   'transport.clickLevelValue',
   // The status bar's units, the mockup's in every locale (m5-ui-alignment-chrome).
   'status.sampleRate',

@@ -780,7 +780,7 @@ test('the Sends section is sec(\'Sends\', body, count): a .islot per send with i
     const [mHead] = elements(mockup);
     assert.deepEqual(elements(head!).map(sig), elements(mHead!).map(sig));
     assert.equal(text(head!), text(mHead!).replace(/0$/, '2'), `${locale}: the title and the count`);
-    assert.deepEqual(elements(body!).map(sig), ['div.islot.off.send-pre.send-slot', 'div.islot.send-slot', 'div.empty.islot']);
+    assert.deepEqual(elements(body!).map(sig), ['div.islot.off.send-slot', 'div.islot.send-slot', 'div.empty.islot']);
     const [first, second, empty] = elements(body!);
     assert.equal(text(find(first!, byClass('islot-name'))), 'Delay', 'the track\'s sends order');
     // The Inspector's slot keeps PRE/POST and Remove (until m5c-ui-channel-inspector) and gains the value (m5c-ui-sends).
