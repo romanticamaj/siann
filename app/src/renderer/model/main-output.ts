@@ -5,8 +5,9 @@
 // that pair is not open (first != wanted). The pair the user chose is kept
 // per device with the names (io-names-store.ts), so after each device open (a
 // new connection, or another device) whose kept pair differs from wanted the
-// keeper sends it once. Choosing a pair in Studio Setup sends it and keeps it
-// for that device. Nothing is sent to an engine without features.mainOutput.
+// keeper sends it once; a device with no kept pair counts as keeping 1/2.
+// Choosing a pair in Studio Setup sends it and keeps it for that device.
+// Nothing is sent to an engine without features.mainOutput.
 
 import { capabilitySelector, type Capabilities } from './capabilities';
 import type { EngineStatus } from './engine-status';
@@ -77,8 +78,10 @@ export class MainOutputKeeper {
     if (this.#sentFor === key) return;
     this.#sentFor = key;
     if (!mainOutputAvailable(state.capabilities)) return;
-    const kept = this.#names.outputsOf(view.outputId)?.main;
-    if (kept === undefined || kept === device.mainOutput.wanted) return;
+    // A device with no kept pair keeps 1/2: the engine carries wanted across
+    // engine.select_device, and another device's pair must not play here.
+    const kept = this.#names.outputsOf(view.outputId)?.main ?? 0;
+    if (kept === device.mainOutput.wanted) return;
     void this.#client.request('engine.set_main_output', { first: kept }).catch(() => undefined);
   }
 }

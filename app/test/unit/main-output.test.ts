@@ -68,7 +68,7 @@ test('the kept pair is sent once after the device opens when it differs from wan
   assert.deepEqual(sets(client), [2, 2]);
 });
 
-test('nothing is sent when the kept pair equals wanted, when nothing is kept, or without features.mainOutput', async () => {
+test('nothing is sent when the kept pair equals wanted, when nothing is kept and wanted is 1/2, or without features.mainOutput', async () => {
   for (const [kept, status, caps] of [
     [{ fake: { outputs: { names: {}, main: 2 } } }, statusOf('fake', 2, 2), IO_CAPS],
     [{}, statusOf('fake', 0, 0), IO_CAPS],
@@ -80,6 +80,21 @@ test('nothing is sent when the kept pair equals wanted, when nothing is kept, or
     await settle();
     assert.deepEqual(sets(client), [], JSON.stringify(kept));
   }
+});
+
+test('a device with no kept pair counts as 1/2: wanted carried over from another device is sent back to 0', async () => {
+  // Device A keeps 3/4 and the engine plays it; B keeps nothing.
+  const { client, statusSource } = rig({ fake: { outputs: { names: {}, main: 2 } } }, statusOf('fake', 2, 2));
+  await settle();
+  assert.deepEqual(sets(client), []);
+  // engine.select_device keeps wanted, so B opens on 3/4.
+  statusSource.set(statusOf('ASIO/B', 2, 2, 8));
+  await settle();
+  assert.deepEqual(sets(client), [0]);
+  // Back to A: its own pair once more.
+  statusSource.set(statusOf('fake', 0, 0));
+  await settle();
+  assert.deepEqual(sets(client), [0, 2]);
 });
 
 test('another device opened: its own kept pair is sent', async () => {

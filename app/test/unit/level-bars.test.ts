@@ -104,3 +104,23 @@ test('one loop for every bar shown; a mono bar writes both channels\' louder lev
   offB();
   assert.equal(frames.next.length, 0);
 });
+
+test('a bar taken off the loop is left idle: no figure, no width, no tick (a disarmed track, another track selected)', () => {
+  const frames = new Frames();
+  const meters = new Meters();
+  const bars = new LevelBars(meters, frames);
+  const root = el();
+  const bar = el();
+  const hold = el();
+  const figure = el();
+  meters.values.set('input:trk_a', reading(-12, -12, -12));
+  const remove = bars.add({ ref: 'input:trk_a', root, bars: [bar], hold, figure });
+  frames.run(1000);
+  assert.equal(figure.textContent, '-12');
+  assert.notEqual(bar.style.width, '0.0%');
+  remove();
+  assert.equal(root.classes.has('idle'), true);
+  assert.equal(figure.textContent, '', 'the figure is cleared');
+  assert.equal(bar.style.width, '0.0%');
+  assert.equal(hold.style.visibility, 'hidden');
+});

@@ -75,6 +75,7 @@ export class LevelBars {
     if (this.#handle === null) this.#handle = this.#frames.request(this.#tick);
     return () => {
       this.#targets.delete(target);
+      LevelBars.#clear(target);
       if (this.#targets.size === 0 && this.#handle !== null) {
         this.#frames.cancel(this.#handle);
         this.#handle = null;
@@ -93,6 +94,19 @@ export class LevelBars {
     for (const target of this.#targets) this.#write(target);
     this.#handle = this.#frames.request(this.#tick);
   };
+
+  // A bar off the loop (its track disarmed, another track selected) is
+  // idle: nothing else clears what the loop wrote, since React renders the
+  // bar and the figure without children.
+  static #clear(target: LevelTarget): void {
+    target.root.classList.toggle('idle', true);
+    if (target.figure) target.figure.textContent = '';
+    for (const bar of target.bars) bar.style.width = percent(0);
+    if (target.hold) {
+      target.hold.style.left = percent(0);
+      target.hold.style.visibility = 'hidden';
+    }
+  }
 
   #write(target: LevelTarget): void {
     const reading = this.#meters.read(target.ref);
