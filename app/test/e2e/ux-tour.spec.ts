@@ -2173,6 +2173,10 @@ test('Record path tour (m5c-ui-record-path)', async () => {
     await shoot(page, 'Record path: recording', 'Record pressed with Vox Lead record-enabled: the take grows on its lane. Reference: audio-setup/shots/record-path.step4-recording.png.', { number: next(), ...feature });
     await page.getByTestId('transport-stop').click();
     await expect(record).toHaveAttribute('aria-pressed', 'false');
+    // The take commits after the stop (Record is blocked meanwhile); closing before
+    // that leaves it pending, and the next start would open the pending takes dialog
+    // over Record (seen on the Windows installer job).
+    await expect(record).not.toHaveAttribute('aria-disabled', 'true', { timeout: 30_000 });
     // No device: every open of the fake device fails.
     engine.close();
     engine = undefined;
