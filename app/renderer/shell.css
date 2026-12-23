@@ -1367,7 +1367,7 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 .slot.send-slot > .n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .send-slot > .v { flex: none; font: var(--fw-ui) var(--fs-micro) var(--font-num); color: var(--tx-2); cursor: text; }
 .slot.send-slot.off > .v { color: var(--tx-4); }
-.send-slot > .v > .pre { margin-inline-end: var(--space-half); font-family: var(--font-ui); }
+.send-slot > .v > .pre { font-family: var(--font-ui); }
 :lang(zh) .send-slot > .v > .pre { font-size: var(--fs-small); }
 .send-slot > .value-input { flex: 1 1 auto; min-width: 0; }
 /* The send menus and the output menu (m5c-ui-sends; the mix-ai mockup's

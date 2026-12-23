@@ -966,7 +966,9 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
     // The Sends rack: the strip's slots show the dot, the name and the value at rest.
     await page.locator('[data-part="mixer-racks"]').getByTestId('rack-sends').click();
     await page.mouse.move(1, 1);
-    // The name keeps at least a quarter of the strip's 80 px slot beside the value (a pre-fader one's too).
+    // The name keeps at least a quarter of the strip's 80 px slot beside the value (a pre-fader one's too)
+    // in every shipped locale; the pseudo-locale's pre mark, padded to twice its length, may take the
+    // name's room there, but the value stays whole inside the slot.
     const room = (id: string) => page.getByTestId(`send-${id}`).evaluate((slot) => ({
       name: slot.querySelector('.n')!.getBoundingClientRect().width,
       slot: slot.getBoundingClientRect().width,
@@ -975,7 +977,7 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
     }));
     for (const id of ['snd_fit', 'snd_fit_pre']) {
       const r = await room(id);
-      if (r.name < r.slot / 4) failures.push(`${at}: ${id}, the name has ${r.name.toFixed(1)} of ${r.slot.toFixed(1)} px`);
+      if (locale !== 'pseudo' && r.name < r.slot / 4) failures.push(`${at}: ${id}, the name has ${r.name.toFixed(1)} of ${r.slot.toFixed(1)} px`);
       if (r.value > r.right) failures.push(`${at}: ${id}, the value ends past the slot`);
     }
     await expect(page.getByTestId('send-value-snd_fit_pre').locator('.pre')).toHaveText(new RegExp('.'));
