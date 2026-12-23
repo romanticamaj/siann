@@ -118,6 +118,8 @@ test('record enable on a track without an input lists the open input\'s ports, t
     );
     // m5c-ui-io-names: each option reads its device channel's level.
     assert.deepEqual(action.options.map((o) => o.ref), ['device_input:0', 'device_input:1', 'device_input:2', 'device_input:3', 'device_input:0', 'device_input:2']);
+    // The engine meters each channel mono: a stereo option's second bar reads its second channel.
+    assert.deepEqual(action.options.map((o) => o.pair), [null, null, null, null, 'device_input:1', 'device_input:3']);
   }
   // m5c-ui-io-names: with the device's names, the options carry them (portName, 11.1).
   const named = cardOptions(2, 1, translator('en'), { open: 2, driver: ['Fake In 1', 'Fake In 2'], side: { names: { '0': 'Vox mic' } } });

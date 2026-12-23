@@ -342,3 +342,45 @@ test('h. the Inspector\'s level row lines up with In\'s picker and clears its fi
   await expect(level().locator('.lvl')).toHaveClass(/idle/);
   await expect(level().locator('small')).toHaveText('');
 });
+
+// The colour zones of every level variant (the UX review's audio-setup
+// mockup: a variant resizes the bar, and its gradient with it): the gradient
+// of each bar is as wide as the bar, so a full bar ends in red at every size,
+// and the Inspector's wider bar does not start over in green past 96 px. A
+// linked input pair reads its second channel's own mono entry
+// (protocol-engine-v0.md, engine.input_meters).
+test('i. every level\'s gradient spans its own bar (Studio Setup, the main output, the menu, the Inspector), and a linked pair reads both channels', async () => {
+  await launch();
+  await inputOpen();
+  const spans = (scope: ReturnType<Page['locator']>) =>
+    scope.locator('.lvl').evaluateAll((els) =>
+      els.map((el) => ({ cls: el.className, width: el.clientWidth, size: parseFloat(getComputedStyle(el.querySelector('i')!).backgroundSize) })),
+    );
+  const check = (found: Array<{ cls: string; width: number; size: number }>, count: number) => {
+    expect(found.length).toBeGreaterThanOrEqual(count);
+    for (const bar of found) expect(Math.abs(bar.size - bar.width), `${bar.cls}: gradient ${bar.size} px on a ${bar.width} px bar`).toBeLessThanOrEqual(0.5);
+  };
+  await openSetup();
+  const dialog = page.getByTestId('studio-setup');
+  await page.getByTestId('io-link-in-0').click();
+  await expect(page.getByTestId('io-link-in-0')).toHaveAttribute('aria-pressed', 'true');
+  const pair = dialog.locator('.pcol').nth(0).locator('.prow .lvl');
+  await expect(pair).toHaveCount(1);
+  await expect(pair).toHaveAttribute('data-ref', 'device_input:0');
+  await expect(pair).toHaveAttribute('data-pair', 'device_input:1');
+  await expect(dialog.locator('.lvl.short')).toHaveCount(1);
+  check(await spans(dialog), 2);
+  await closeSetup();
+
+  await engine!.call('command.execute', { commands: [{ op: 'track.set_input', trackId: 'trk_mono', input: { port: 0, channels: 1 } }] });
+  await engine!.call('record.arm', { trackId: 'trk_mono', armed: true });
+  await selectTrack('trk_mono');
+  await expect(page.getByTestId('inspector-input-level').locator('.lvl')).not.toHaveClass(/idle/);
+  check(await spans(page.getByTestId('inspector-input-level')), 1);
+  await page.getByTestId('inspector-input').click();
+  const menu = page.locator('.input-menu');
+  await expect(menu).toBeVisible();
+  await expect(menu.locator('.lvl.two')).toHaveAttribute('data-pair', 'device_input:1');
+  check(await spans(menu), 3);
+  await page.keyboard.press('Escape');
+});

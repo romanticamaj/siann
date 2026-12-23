@@ -111,6 +111,8 @@ test('the input rows are rowsHTML()\'s: unlinked pairs two rows under a link but
   // Each level reads the device's channel, device_input:<0-based>.
   assert.deepEqual(rows.map((r) => find(r, byClass('lvl')).attrs['data-ref']), ['device_input:0', 'device_input:1', 'device_input:2', 'device_input:4', 'device_input:5']);
   assert.ok(classes(find(rows[2]!, byClass('lvl'))).includes('two'));
+  // The engine meters each channel mono: a linked pair's second bar reads its second channel.
+  assert.deepEqual(rows.map((r) => find(r, byClass('lvl')).attrs['data-pair']), [undefined, undefined, 'device_input:3', undefined, undefined]);
 });
 
 test('the output rows: the mark on each pair\'s first row, the master\'s short level beside the mark that plays, Test on every row', () => {

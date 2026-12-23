@@ -117,6 +117,7 @@ test('the input card is popup(\'arm\'): b.t, p, then a listbox of [role=option] 
   // m5c-ui-io-names: each row ends in its level, the menu's .lvl (.two on a pair), reading device_input:<n>.
   assert.deepEqual(options.map((o) => elements(o).map((el) => classes(el).filter((c) => c !== 'idle').join('.'))), [['pn', '', 'lvl'], ['pn', '', 'lvl'], ['pn', '', 'lvl.two']]);
   assert.deepEqual(options.map((o) => find(o, byClass('lvl')).attrs['data-ref']), ['device_input:0', 'device_input:1', 'device_input:0']);
+  assert.deepEqual(options.map((o) => find(o, byClass('lvl')).attrs['data-pair']), [undefined, undefined, 'device_input:1']);
   // Without features.inputMeters (levels false) no level.
   const quiet = find(render(<RecordCardView card={card} levels={false} onAction={() => undefined} onChoose={() => undefined} />, 'zh-Hant'), byClass('pop'));
   assert.equal(findAll(quiet, byClass('lvl')).length, 0);

@@ -65,9 +65,9 @@ test('each frame writes the width of each channel\'s bar, the hold tick and the 
   const right = el();
   const hold = el();
   const figure = el();
-  const remove = bars.add({ ref: 'device_input:2', root, bars: [left, right], hold, figure });
+  const remove = bars.add({ ref: 'master', root, bars: [left, right], hold, figure });
   assert.equal(frames.next.length, 1);
-  meters.values.set('device_input:2', reading(-14, -30, -10));
+  meters.values.set('master', reading(-14, -30, -10));
   frames.run(1000);
   frames.run(1016);
   assert.equal(left.style.width, `${(levelFraction(-14) * 100).toFixed(1)}%`);
@@ -77,7 +77,7 @@ test('each frame writes the width of each channel\'s bar, the hold tick and the 
   assert.equal(root.classes.has('idle'), false);
   assert.ok(meters.advanced.length >= 1);
   // A ref the legend does not hold: an idle bar.
-  meters.values.delete('device_input:2');
+  meters.values.delete('master');
   frames.run(1032);
   assert.equal(root.classes.has('idle'), true);
   assert.equal(figure.textContent, '-inf');
@@ -123,4 +123,37 @@ test('a bar taken off the loop is left idle: no figure, no width, no tick (a dis
   assert.equal(figure.textContent, '', 'the figure is cleared');
   assert.equal(bar.style.width, '0.0%');
   assert.equal(hold.style.visibility, 'hidden');
+});
+
+test('a pair of mono entries (a linked input, a stereo option): each bar reads its own channel\'s entry; the second alone still shows', () => {
+  // protocol-engine-v0.md, engine.input_meters: device_input:<n> is one mono entry per channel.
+  const mono = (db: number) => reading(db, db, db);
+  const frames = new Frames();
+  const meters = new Meters();
+  const bars = new LevelBars(meters, frames);
+  const root = el();
+  const left = el();
+  const right = el();
+  bars.add({ ref: 'device_input:2', pair: 'device_input:3', root, bars: [left, right] });
+  meters.values.set('device_input:2', mono(-14));
+  meters.values.set('device_input:3', mono(-30));
+  frames.run(1000);
+  assert.equal(left.style.width, `${(levelFraction(-14) * 100).toFixed(1)}%`);
+  assert.equal(right.style.width, `${(levelFraction(-30) * 100).toFixed(1)}%`);
+  // A signal on the second channel alone.
+  meters.values.set('device_input:2', mono(FLOOR_DB));
+  meters.values.set('device_input:3', mono(-6));
+  frames.run(1016);
+  assert.equal(left.style.width, '0.0%');
+  assert.equal(right.style.width, `${(levelFraction(-6) * 100).toFixed(1)}%`);
+  assert.equal(root.classes.has('idle'), false);
+  // Only the second metered: the first bar is empty, the pair is not idle.
+  meters.values.delete('device_input:2');
+  frames.run(1032);
+  assert.equal(left.style.width, '0.0%');
+  assert.equal(right.style.width, `${(levelFraction(-6) * 100).toFixed(1)}%`);
+  assert.equal(root.classes.has('idle'), false);
+  meters.values.delete('device_input:3');
+  frames.run(1048);
+  assert.equal(root.classes.has('idle'), true);
 });

@@ -77,6 +77,8 @@ test('the options: number, name and level; the track\'s width first; the current
   assert.deepEqual(options.map((o) => text(elements(o)[1]!)), ['Vox mic', 'Inst 2', 'Keys L', 'Keys R', 'Vox mic + Inst 2', 'Keys']);
   assert.deepEqual(options.map((o) => find(o, byClass('lvl')).attrs['data-ref']), ['device_input:0', 'device_input:1', 'device_input:2', 'device_input:3', 'device_input:0', 'device_input:2']);
   assert.ok(classes(find(options[5]!, byClass('lvl'))).includes('two'));
+  // device_input:<n> is mono: a stereo option's second bar reads its second channel.
+  assert.deepEqual(options.map((o) => find(o, byClass('lvl')).attrs['data-pair']), [undefined, undefined, undefined, undefined, 'device_input:1', 'device_input:3']);
   assert.deepEqual(options.map((o) => o.attrs['aria-selected']), ['true', 'false', 'false', 'false', 'false', 'false']);
   // A stereo track: stereo first.
   const stereo = findAll(menu({ width: 2, current: { port: 2, channels: 2 } }), (el) => el.attrs.role === 'option' && !classes(el).includes('dimmed'));
