@@ -1,11 +1,13 @@
 // Output routing and the rack switches' gates (m5b-ui-sends-buses; UI
 // redesign 3.4, 3.0, 10.11, 25): the output selector of a track lists the
 // master, then every bus in busOrder; a bus's lists the master and the other
-// buses, every one of them (the engine refuses a loop with routing_cycle,
-// the UI does not guess it). A switch is rendered only where its rack can be:
-// Routing with features.buses and track.set_output, Sends with features.sends
-// and send.add, Inserts as before; a stored rack the engine cannot show reads
-// as none lit.
+// buses. m5c-ui-sends (3.4, 11.1): on a bus's menu a bus whose output chain
+// already reaches the owner, directly or through other buses, would close a
+// loop, so it carries the name of the bus it outputs to (the reason's
+// target) and is disabled; the master and a track's choices never are. A
+// switch is rendered only where its rack can be: Routing with features.buses
+// and track.set_output, Sends with features.sends and send.add, Inserts as
+// before; a stored rack the engine cannot show reads as none lit.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -30,26 +32,49 @@ const snap = () =>
     [track('trk_a'), { ...track('trk_b'), output: { busId: 'bus_a' } }],
   );
 
-test('a track\'s output choices: the master, then every bus in busOrder', () => {
+test('a track\'s output choices: the master, then every bus in busOrder, none of them a loop', () => {
   assert.deepEqual(outputChoices(snap(), { kind: 'track', id: 'trk_a' }), [
-    { busId: null, name: null },
-    { busId: 'bus_b', name: 'Verb' },
-    { busId: 'bus_a', name: 'Delay' },
-    { busId: 'bus_c', name: 'Room' },
+    { busId: null, name: null, loop: null },
+    { busId: 'bus_b', name: 'Verb', loop: null },
+    { busId: 'bus_a', name: 'Delay', loop: null },
+    { busId: 'bus_c', name: 'Room', loop: null },
   ]);
   assert.equal(outputOf(snap(), { kind: 'track', id: 'trk_a' }), null, 'the master');
   assert.equal(outputOf(snap(), { kind: 'track', id: 'trk_b' }), 'bus_a');
 });
 
-test('a bus\'s output choices: the master and the other buses, a loop among them too', () => {
-  // bus_c feeds bus_b, so bus_b to bus_c would close a loop: offered all the same.
+test('a bus\'s output choices: the master and the other buses; one that already outputs to this bus would loop', () => {
+  // bus_c (Room) outputs to bus_b (Verb), so Verb to Room would close a loop.
   assert.deepEqual(outputChoices(snap(), { kind: 'bus', id: 'bus_b' }), [
-    { busId: null, name: null },
-    { busId: 'bus_a', name: 'Delay' },
-    { busId: 'bus_c', name: 'Room' },
+    { busId: null, name: null, loop: null },
+    { busId: 'bus_a', name: 'Delay', loop: null },
+    { busId: 'bus_c', name: 'Room', loop: 'Verb' },
   ]);
+  // Room's own menu: Verb does not reach Room, so nothing loops.
+  assert.deepEqual(outputChoices(snap(), { kind: 'bus', id: 'bus_c' }).map((c) => c.loop), [null, null, null]);
   assert.equal(outputOf(snap(), { kind: 'bus', id: 'bus_c' }), 'bus_b');
   assert.equal(outputOf(snap(), { kind: 'bus', id: 'bus_x' }), null);
+});
+
+test('a loop through a chain of three buses carries the name of the bus the candidate outputs to', () => {
+  // A -> B -> C: on C's menu A and B would loop, each naming its own output.
+  const chain = busSnapshot([{ ...bus('bus_1', 'A'), output: { busId: 'bus_2' } }, { ...bus('bus_2', 'B'), output: { busId: 'bus_3' } }, bus('bus_3', 'C'), bus('bus_4', 'D')], []);
+  assert.deepEqual(outputChoices(chain, { kind: 'bus', id: 'bus_3' }), [
+    { busId: null, name: null, loop: null },
+    { busId: 'bus_1', name: 'A', loop: 'B' },
+    { busId: 'bus_2', name: 'B', loop: 'C' },
+    { busId: 'bus_4', name: 'D', loop: null },
+  ]);
+  // On A's menu nothing reaches A.
+  assert.deepEqual(outputChoices(chain, { kind: 'bus', id: 'bus_1' }).map((c) => c.loop), [null, null, null, null]);
+});
+
+test('a chain that names a missing bus, or loops already elsewhere, does not throw and is no loop for the owner', () => {
+  const broken = busSnapshot([{ ...bus('bus_1', 'A'), output: { busId: 'bus_gone' } }, bus('bus_2', 'B')], []);
+  assert.deepEqual(outputChoices(broken, { kind: 'bus', id: 'bus_2' }).map((c) => c.loop), [null, null]);
+  // X <-> Y (a state the engine refuses, from a stale snapshot) must not hang the walk.
+  const cycle = busSnapshot([{ ...bus('bus_x', 'X'), output: { busId: 'bus_y' } }, { ...bus('bus_y', 'Y'), output: { busId: 'bus_x' } }, bus('bus_z', 'Z')], []);
+  assert.deepEqual(outputChoices(cycle, { kind: 'bus', id: 'bus_z' }).map((c) => c.loop), [null, null, null]);
 });
 
 test('the gates: buses, routing and sends listed on the full engine, none on the reduced one', () => {

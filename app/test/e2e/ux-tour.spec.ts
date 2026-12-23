@@ -1280,7 +1280,7 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Bus strip and send slot',
-    'A bus (Verb, bus.add) has its strip after the tracks\' strips and before the master, with the track strip\'s controls: pan, M and S, the fader to +6 dB on bus:<id> with its meter, the level and peak values and its name tag in the palette colour of its id; its e, R, W and record boxes stay empty. The Sends switch is lit: each track strip\'s rack row is its sends rack, Vox Lead\'s holding one send slot to Verb at -6.0 dB (on, the bus name as the level control, POST and Remove, added to the mockup\'s .slot) above one empty + slot; a bus\'s Sends rack is an empty box. The Inspector\'s Sends section lists the same send and "+ Add send", open where the mockup draws it shut. App-only parts: the review reads them by eye.',
+    'A bus (Verb, bus.add) has its strip after the tracks\' strips and before the master, with the track strip\'s controls: pan, M and S, the fader to +6 dB on bus:<id> with its meter, the level and peak values and its name tag, the mix-ai mockup\'s dark tag with the bar in the palette colour of its id (m5c-ui-sends); its e and record boxes stay empty. The Sends switch is lit: each track strip\'s rack row is its sends rack, Vox Lead\'s holding one send slot to Verb, sends-a\'s slot (m5c-ui-sends): the on dot, the bus name as the level control with its fill, and the value -6.0 always shown (pre and post, 0 dB and Remove are in its menu), above one empty + slot that opens the send menu; a bus\'s Sends rack is an empty box. The Add Bus button stands before the master. The Inspector\'s Sends section lists the same send and "+ Add send", open where the mockup draws it shut. App-only parts: the review reads them by eye.',
     { number: 38 },
   );
   await page.locator('[data-part="mixer-racks"]').getByTestId('rack-inserts').click();
@@ -2485,4 +2485,70 @@ test('Inputs and outputs tour (m5c-ui-io-names)', async () => {
   }
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: inputs and outputs states to ${number - 1} in ${OUT}`);
+});
+
+// Sends and buses (m5c-ui-sends; UI redesign 3.4, 11.1; the UX review's
+// mix-ai mockup, sends-a and dialogs), appended after Studio Setup's: the
+// empty send slot's menu in a project without a bus, the name of the bus
+// that "Add bus and send" made being edited, a send slot with its value and
+// its menu open, a bus's output menu with a looping destination disabled,
+// and the MixConsole's Add Bus button.
+const SENDS_FEATURE = 'm5c-ui-sends';
+
+test('Sends and buses tour (m5c-ui-sends)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== SENDS_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(64, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: SENDS_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-sends-'));
+  let engine: EngineClient | undefined;
+  try {
+    const bundle = prepareBundle();
+    await launch(path.dirname(bundle), {}, FAKE_INPUT);
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    engine = await engineClient(page);
+    await expect(page.getByTestId('mixer-strip-trk_voxlead')).toBeVisible();
+    await expect(page.locator('[data-testid^="mixer-strip-bus-"]')).toHaveCount(0);
+    await page.locator('[data-part="mixer-racks"]').getByTestId('rack-sends').click();
+    await scrollTo('mixer');
+    const slot = page.getByTestId('mixer-strip-trk_voxlead').locator('.ins .slot.empty').first();
+    await slot.click();
+    await expect(page.getByTestId('send-menu')).toBeVisible();
+    await shoot(page, 'Sends: the empty slot\'s menu, no bus yet', 'A project without a bus: the empty send slot opens a menu at the slot whose only item is "Add bus and send", never a dead end. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/sends-a.png (with buses, the add item comes last).', { number: next(), ...feature });
+    await page.getByTestId('send-menu-add-bus').click();
+    await expect(page.locator('[data-testid^="bus-rename-"]')).toBeFocused();
+    await shoot(page, 'Sends: added a bus and sent to it, its name being edited', 'One revision added "Bus 1" and a post-fader send at 0 dB to it (one undo removes both); the new bus\'s name is in its rename field with the text selected, and its strip scrolled into view.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    const busId = ((await engine.call('session.fetch', { refs: ['root:root'] })) as { entities: Array<{ entity?: { busOrder?: string[] } }> }).entities[0]!.entity!.busOrder![0]!;
+    const sendId = await page.getByTestId('mixer-strip-trk_voxlead').locator('.send-slot').first().getAttribute('data-send-id');
+    await engine.call('command.execute', { commands: [{ op: 'send.set_level', sendId, levelMilliDb: -6000 }, { op: 'bus.add', busId: 'bus_tour_delay', name: 'Delay' }, { op: 'bus.set_output', busId: 'bus_tour_delay', output: { busId } }] });
+    await expect(page.getByTestId(`send-value-${sendId}`)).toHaveText('-6.0');
+    await page.getByTestId(`send-level-${sendId}`).click({ button: 'right' });
+    await expect(page.getByTestId('send-options-menu')).toBeVisible();
+    await shoot(page, 'Sends: a send slot with its value and its menu', 'A send slot: the on dot, the bus name (drag, Shift fine, Ctrl-click 0 dB, the arrow keys) and the value, always shown. A right-click, Shift+F10 or the menu key opens its menu: on, post-fader, pre-fader, 0 dB, type the level and Remove, with their hints. Reference: mix-ai/shots/dialogs.png (the send slot\'s options).', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await page.locator('[data-part="mixer-racks"]').getByTestId('rack-routing').click();
+    await page.getByTestId(`output-${busId}`).click();
+    await expect(page.getByTestId('output-menu-bus_tour_delay')).toBeDisabled();
+    await shoot(page, 'Routing: a bus\'s output menu with a looping destination', 'Bus 1\'s output menu at its routing slot: the master checked, Delay disabled because it already outputs to Bus 1, with the reason. Reference: mix-ai/shots/dialogs.png (the output menu) and sends-a\'s #rt-menu.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await page.getByTestId('mixer-add-bus').hover();
+    await shoot(page, 'MixConsole: the Add Bus button', 'The button before the master adds "Bus N", selects it and scrolls to it, as Project > Add Bus does. Reference: mix-ai/shots/sends-a.png.', { number: next(), ...feature });
+  } finally {
+    engine?.close();
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: sends states to ${number - 1} in ${OUT}`);
 });

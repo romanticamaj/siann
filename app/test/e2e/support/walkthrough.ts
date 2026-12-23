@@ -1163,9 +1163,9 @@ export class Walkthrough {
     await expect(page.getByTestId('rack-sends')).toHaveAttribute('aria-pressed', 'true');
     await this.oneRevision('send', async () => {
       await strip.locator('.ins .slot.empty').first().click();
-      const busPicker = page.getByTestId('bus-picker');
-      await expect(busPicker).toBeVisible();
-      await busPicker.getByTestId('bus-picker-choose').first().click();
+      const sendMenu = page.getByTestId('send-menu');
+      await expect(sendMenu).toBeVisible();
+      await sendMenu.getByTestId(`send-menu-bus-${this.bus}`).click();
     });
     const sends = (await this.track(this.trackA)).sends ?? [];
     expect(sends).toHaveLength(1);

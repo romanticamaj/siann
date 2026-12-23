@@ -2,9 +2,13 @@
 // rack switches (m5b-ui-sends-buses; UI redesign 3.0, 3.4; 10.11, 25).
 //
 // An output selector lists the master first, then the buses in busOrder: on
-// a track every bus, on a bus every other bus. A bus whose choice would close
-// a loop is offered too: the engine refuses it with routing_cycle and the UI
-// shows that refusal, it does not guess the graph.
+// a track every bus, on a bus every other bus. On a bus's menu a bus whose
+// output already reaches the owner, directly or through other buses, would
+// close a loop (m5c-ui-sends; 3.4, 11.1): its choice carries the name of the
+// bus it outputs to, the reason's target, and the menu disables it. The
+// engine's routing_cycle stays the rule, for a change from elsewhere that
+// closes the loop first. A track's choices never loop: nothing routes into a
+// track.
 //
 // The gates (3.0): bus strips, the bus menu items and every output selector
 // need features.buses (an output selector also its command); the sends
@@ -20,20 +24,42 @@ import { pluginsListed } from './inserts';
 
 export type OutputOwner = { readonly kind: 'track'; readonly id: string } | { readonly kind: 'bus'; readonly id: string };
 
-// A choice of a selector: a bus, or the master (busId null, its name the catalog's).
+// A choice of a selector: a bus, or the master (busId null, its name the
+// catalog's). loop: the name of the bus this one outputs to when choosing it
+// would close a loop, else null.
 export interface OutputChoice {
   readonly busId: string | null;
   readonly name: string | null;
+  readonly loop: string | null;
 }
 
-const MASTER: OutputChoice = Object.freeze({ busId: null, name: null });
+const MASTER: OutputChoice = Object.freeze({ busId: null, name: null, loop: null });
+
+const busOf = (snapshot: Snapshot, id: string) => snapshot.entities[`bus:${id}`] as BusEntity | undefined;
+
+// Whether the output chain from a bus reaches the owner (a missing bus or a
+// chain that loops elsewhere ends the walk).
+function reaches(snapshot: Snapshot, from: string, owner: string): boolean {
+  const seen = new Set<string>();
+  let at: string | null = from;
+  while (at !== null && !seen.has(at)) {
+    if (at === owner) return true;
+    seen.add(at);
+    at = busOf(snapshot, at)?.output?.busId ?? null;
+  }
+  return false;
+}
 
 export function outputChoices(snapshot: Snapshot, owner: OutputOwner): OutputChoice[] {
   const buses = snapshot.busOrder
     .filter((id) => !(owner.kind === 'bus' && id === owner.id))
-    .map((id) => snapshot.entities[`bus:${id}`] as BusEntity | undefined)
+    .map((id) => busOf(snapshot, id))
     .filter((bus): bus is BusEntity => bus !== undefined)
-    .map((bus) => ({ busId: bus.id, name: bus.name }));
+    .map((bus) => {
+      const target = bus.output?.busId ?? null;
+      const loop = owner.kind === 'bus' && target !== null && reaches(snapshot, target, owner.id) ? (busOf(snapshot, target)?.name ?? target) : null;
+      return { busId: bus.id, name: bus.name, loop };
+    });
   return [MASTER, ...buses];
 }
 

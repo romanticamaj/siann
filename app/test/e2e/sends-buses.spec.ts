@@ -5,13 +5,17 @@
 // it, so the meters read while the tests act:
 //
 // (a) Add Bus from the application menu is one bus.add ("Bus 1"); a send from
-//     the Sends rack's empty slot is one send.add post-fader at 0 dB; the bus
+//     the Sends rack's empty slot (its menu, m5c-ui-sends) is one send.add
+//     post-fader at 0 dB; the bus
 //     meter (bus:<id>) reads the track; the track fader lowered, it falls;
 //     the send switched to pre, it reads again; the track routed to the bus
-//     from the Routing rack is one track.set_output; Ctrl+Z undoes each, one
-//     revision per step.
-// (b) Two buses: A to B, then B to A is refused with routing_cycle, shown at
-//     B's selector, which keeps its value; no revision.
+//     from the Routing rack's output menu is one track.set_output; Ctrl+Z
+//     undoes each, one revision per step; the MixConsole's Add Bus button is
+//     one bus.add, the new bus selected and scrolled into view.
+// (b) Two buses, A to B: B's output menu shows A disabled with the reason
+//     ("would loop back") and choosing it sends nothing; a second client that
+//     closes the loop still gets routing_cycle from the engine, and B's
+//     selector keeps its value.
 // (c) Removing a bus with a send asks first, naming the track; one revision,
 //     and one undo restores the bus, its send and the routing.
 // (d) The send level (the Inspector's slot): a drag is one revision, Shift is
@@ -19,13 +23,15 @@
 //     and one revision at release; the bus is renamed by a double-click on its name.
 // (e) Every data-part id of the feature is in the window; with capabilities
 //     without features.buses and features.sends (capabilities-reduced.json,
-//     the override inserts.spec.ts uses) none of it is in the DOM.
-// (f) The strip's send slot: the level (the bus name) keeps its room at rest,
-//     hovered and focused; a drag, Ctrl-click and a typed value on it; PRE /
-//     POST by the keyboard; on and Remove, one revision each.
+//     the override inserts.spec.ts uses) none of it is in the DOM, the Add Bus
+//     button neither.
+// (f) The strip's send slot (m5c-ui-sends): the on dot, the name and the
+//     value, with no PRE / POST or Remove button; the name keeps its room;
+//     a drag and Ctrl-click on it; on by the dot and Remove by the menu, one
+//     revision each.
 // (g) A bus strip's fader is one gesture on bus:<id> (gain) and one
 //     revision; M and S one revision each; Escape clears the bus selection;
-//     the Inspector's Out row routes the track to the bus.
+//     the Inspector's Out row (its output menu) routes the track to the bus.
 // (h) SIANN_TEST_PLUGIN_CLAP: an insert on a bus strip is one
 //     plugin.instantiate with its busId.
 // (i) While a proposal is heard (the edit guard, 4.5 C5): Add Bus and Remove
@@ -37,6 +43,15 @@
 //     a track routed to the bus while it is open makes Remove ask again,
 //     naming the track, with no revision; a proposal heard before Remove
 //     closes it with no revision.
+// (k) From an empty project (m5c-ui-sends): the empty send slot opens a menu
+//     at the slot whose only item adds a bus and sends to it, one
+//     command.execute and one revision; the new bus's name is then being
+//     edited; one Ctrl+Z removes both. With two buses the menu lists them in
+//     busOrder and the add item last, and the keys move, choose and close.
+// (l) The send's value is shown at rest and follows a drag, a typed value and
+//     the arrow keys; a right-click or Shift+F10 opens the send's menu, whose
+//     on and off, pre and post, 0 dB and Remove are one revision each; Delete
+//     on the focused slot removes the send.
 //
 // Waits are Playwright condition waits; none sleeps.
 
@@ -71,9 +86,9 @@ test.afterEach(async () => {
   scratch = '';
 });
 
-async function launch(env: Record<string, string> = {}): Promise<void> {
+async function launch(env: Record<string, string> = {}, tracks: ReadonlyArray<{ id: string; name: string }> = [{ id: KEYS, name: 'Keys' }, { id: PAD, name: 'Pad' }]): Promise<void> {
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-buses-'));
-  const sessionDir = seedBundle(scratch, [{ id: KEYS, name: 'Keys' }, { id: PAD, name: 'Pad' }], [{ id: 'clp_keys', trackId: KEYS, at: 0 }]);
+  const sessionDir = seedBundle(scratch, tracks, tracks.some((t) => t.id === KEYS) ? [{ id: 'clp_keys', trackId: KEYS, at: 0 }] : []);
   app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], hook: true, env });
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
@@ -137,16 +152,49 @@ async function addBusFromMenu(): Promise<string> {
 }
 
 async function addSend(trackId: string, busName: string): Promise<string> {
-  await rackSwitch('sends').click();
+  // The layout keeps the lit switch between launches; a lit switch pressed turns it off.
+  if ((await rackSwitch('sends').getAttribute('aria-pressed')) !== 'true') await rackSwitch('sends').click();
   await expect(rackSwitch('sends')).toHaveAttribute('aria-pressed', 'true');
   await oneRevision(async () => {
     await page.getByTestId(`mixer-strip-${trackId}`).locator('.ins .slot.empty').first().click();
-    const picker = page.getByTestId('bus-picker');
-    await expect(picker).toBeVisible();
-    await picker.locator('[data-testid="bus-picker-choose"]', { hasText: busName }).click();
+    const menu = page.getByTestId('send-menu');
+    await expect(menu).toBeVisible();
+    await menu.locator('[data-testid^="send-menu-bus-"]', { hasText: busName }).click();
+    await expect(menu).toHaveCount(0);
   });
   const sends = ((await entity(`track:${trackId}`))?.sends as string[] | undefined) ?? [];
   return sends.at(-1)!;
+}
+
+// The output menu of a selector (a strip's Routing rack, the Inspector's Out row): opened, then a choice.
+async function chooseOutput(opener: Locator, busId: string | null): Promise<void> {
+  await opener.click();
+  const menu = page.getByTestId('output-menu');
+  await expect(menu).toBeVisible();
+  await menu.getByTestId(busId === null ? 'output-menu-master' : `output-menu-${busId}`).click();
+  await expect(menu).toHaveCount(0);
+}
+
+// A send's menu, opened by a right-click on its name.
+async function sendMenu(sendId: string): Promise<Locator> {
+  await page.getByTestId(`send-level-${sendId}`).click({ button: 'right' });
+  const menu = page.getByTestId('send-options-menu');
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+type Sent = Array<{ method: string; params: Record<string, unknown> }>;
+async function sentRequests(): Promise<Sent> {
+  return page.evaluate(() => (window as unknown as { __siannClient: { sent(): Sent } }).__siannClient.sent());
+}
+
+// The Add Bus button before the master: one bus.add; the new bus.
+async function addBusFromButton(): Promise<string> {
+  const before = await busIds();
+  await oneRevision(() => page.getByTestId('mixer-add-bus').click());
+  const id = (await busIds()).find((b) => !before.includes(b))!;
+  await expect(busStrip(id)).toBeVisible();
+  return id;
 }
 
 test('(a) a bus from the menu, a post-fader send, the bus meter following the fader, pre, routing, and undo of each', async () => {
@@ -163,7 +211,7 @@ test('(a) a bus from the menu, a post-fader send, the bus meter following the fa
   // A send: post-fader at 0 dB.
   const sendId = await addSend(KEYS, 'Bus 1');
   expect(await entity(`send:${sendId}`)).toMatchObject({ trackId: KEYS, busId: bus, levelMilliDb: 0, pre: false, enabled: true });
-  await expect(page.getByTestId(`send-pre-${sendId}`)).toHaveText('POST');
+  await expect(page.getByTestId(`send-value-${sendId}`)).toHaveText('0.0');
 
   // The bus meter reads the track; the track fader lowered, it falls.
   await expect.poll(() => meterPeak(`bus:${bus}`), { timeout: 10_000 }).toBeGreaterThan(0.2);
@@ -177,8 +225,9 @@ test('(a) a bus from the menu, a post-fader send, the bus meter following the fa
   // Pre-fader (the Inspector's slot, which always shows the switch): the bus reads the track before its fader again.
   await page.getByTestId(`track-header-${KEYS}`).click();
   await oneRevision(() => page.getByTestId(`islot-send-pre-${sendId}`).click());
-  await expect(page.getByTestId(`send-pre-${sendId}`)).toHaveText('PRE');
-  await expect(page.getByTestId(`send-pre-${sendId}`)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId(`islot-send-pre-${sendId}`)).toHaveText('PRE');
+  await expect(page.getByTestId(`islot-send-pre-${sendId}`)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId(`send-value-${sendId}`)).toHaveText(`${t('send.preMark')}0.0`);
   await expect.poll(() => meterPeak(`bus:${bus}`), { timeout: 10_000 }).toBeGreaterThan(0.2);
 
   // Route Pad to the bus from the Routing rack.
@@ -186,7 +235,7 @@ test('(a) a bus from the menu, a post-fader send, the bus meter following the fa
   await expect(rackSwitch('sends')).toHaveAttribute('aria-pressed', 'false');
   const selector = page.getByTestId(`output-${PAD}`);
   await expect(page.getByTestId(`mixer-strip-${PAD}`).locator('.ins .slot-name')).toHaveText('Master');
-  await oneRevision(() => selector.selectOption(bus));
+  await oneRevision(() => chooseOutput(selector, bus));
   expect((await entity(`track:${PAD}`))?.output).toEqual({ busId: bus });
   await expect(page.getByTestId(`mixer-strip-${PAD}`).locator('.ins .slot-name')).toHaveText('Bus 1');
 
@@ -203,29 +252,51 @@ test('(a) a bus from the menu, a post-fader send, the bus meter following the fa
   await undo();
   expect(await busIds()).toEqual([]);
   await expect(page.locator('[data-testid^="mixer-strip-bus-"]')).toHaveCount(0);
+
+  // The MixConsole's Add Bus button, before the master: one bus.add, the new bus selected and in view.
+  const order2 = await page.locator('[data-testid="mixer"] > *').evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')).filter(Boolean));
+  expect(order2.slice(0, 4)).toEqual([`mixer-strip-${KEYS}`, `mixer-strip-${PAD}`, 'mixer-add-bus', 'mixer-strip-master']);
+  const added = await addBusFromButton();
+  expect((await entity(`bus:${added}`))?.name).toBe('Bus 1');
+  await expect(busStrip(added)).toHaveAttribute('aria-selected', 'true');
+  await expect(busStrip(added)).toBeInViewport();
+  const busAdds = (await sentRequests()).filter((r) => r.method === 'command.execute' && (r.params.commands as Array<{ op: string }>).some((c) => c.op === 'bus.add'));
+  expect(busAdds.at(-1)!.params.commands).toEqual([{ op: 'bus.add', busId: added, name: 'Bus 1' }]);
 });
 
-test('(b) a bus routed into a loop is refused with routing_cycle at its selector, and nothing changes', async () => {
+test('(b) a bus whose output reaches this bus is disabled in its output menu with the reason; the engine still refuses a loop with routing_cycle', async () => {
   await launch();
   const a = await addBusFromMenu();
   const b = await addBusFromMenu();
   await expect(busStrip(b).locator('.nametag')).toHaveText('Bus 2');
   await rackSwitch('routing').click();
   // A to B.
-  await oneRevision(() => page.getByTestId(`output-${a}`).selectOption(b));
+  await oneRevision(() => chooseOutput(page.getByTestId(`output-${a}`), b));
   expect((await entity(`bus:${a}`))?.output).toEqual({ busId: b });
-  // The window has that revision too, or its next command is refused as revision_mismatch.
   await expect(busStrip(a).locator('.ins .slot-name')).toHaveText('Bus 2');
-  // B to A is offered, and refused.
+  // B's output menu: the master checked, A disabled with the reason; choosing it sends nothing.
   const before = await revisions();
-  const selector = page.getByTestId(`output-${b}`);
-  await expect(selector.locator('option')).toHaveCount(2);
-  await selector.selectOption(a);
-  const refusal = page.getByTestId(`output-refusal-${b}`);
-  await expect(refusal).toBeVisible();
-  await expect(refusal).toContainText('routing_cycle');
-  await expect(selector).toHaveValue('');
+  const sentBefore = (await sentRequests()).length;
+  const opener = page.getByTestId(`output-${b}`);
+  await opener.click();
+  const menu = page.getByTestId('output-menu');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByTestId('output-menu-master')).toHaveAttribute('aria-checked', 'true');
+  const looping = menu.getByTestId(`output-menu-${a}`);
+  await expect(looping).toBeDisabled();
+  const reason = t('routing.loop', { bus: 'Bus 1', target: 'Bus 2' });
+  await expect(looping.locator('small')).toHaveText(reason);
+  await expect(looping).toHaveAccessibleDescription(reason);
+  await looping.click({ force: true });
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  expect(await revisions()).toBe(before);
+  expect((await sentRequests()).slice(sentBefore).filter((r) => r.method === 'command.execute')).toEqual([]);
+  // A second client that tries to close the loop is refused by the engine; B keeps the master.
+  expect(await client!.refused('command.execute', { commands: [{ op: 'bus.set_output', busId: b, output: { busId: a } }] })).toBe('routing_cycle');
   await expect(busStrip(b).locator('.ins .slot-name')).toHaveText('Master');
+  await expect(page.getByTestId(`output-refusal-${b}`)).toHaveCount(0);
   expect(await revisions()).toBe(before);
   expect((await entity(`bus:${b}`))?.output).toBeUndefined();
 });
@@ -242,8 +313,9 @@ test('(c) removing a bus with a send asks, naming the track; one revision; one u
   // dialog names Keys alone.
   await rackSwitch('routing').click();
   await expect(page.getByTestId(`mixer-strip-${PAD}`).locator('.ins .slot-name')).toHaveText('Bus 1');
-  // Remove Bus acts on the selected bus: disabled until a bus strip is pressed.
-  expect(await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('mixer.bus.remove')?.enabled ?? null)).toBe(false);
+  // Remove Bus acts on the selected bus; Add Bus selected the bus it added (m5c-ui-sends), so it is enabled.
+  await expect(busStrip(bus)).toHaveClass(/\bsel\b/);
+  await expect.poll(() => app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('mixer.bus.remove')?.enabled ?? null)).toBe(true);
   await busStrip(bus).locator('.scale').click();
   await expect(busStrip(bus)).toHaveClass(/\bsel\b/);
   await expect(busStrip(bus)).toHaveAttribute('aria-selected', 'true');
@@ -409,6 +481,7 @@ test('(e) every data-part id of the feature is in the window; reduced capabiliti
   await expect(page.getByTestId('inspector-out-row')).toBeVisible();
   // The Routing section keeps the mockup's box (91 px) and the Sends section is open.
   await expect(page.locator('[data-part="inspector-sends"] .islot.empty')).toHaveCount(1);
+  await expect(page.getByTestId('mixer-add-bus')).toBeVisible();
   await app!.close();
   app = undefined;
   fs.rmSync(scratch, { recursive: true, force: true });
@@ -420,6 +493,7 @@ test('(e) every data-part id of the feature is in the window; reduced capabiliti
   await expect(page.locator('[data-testid^="mixer-strip-bus-"]')).toHaveCount(0);
   await expect(page.locator('[data-testid^="output-"], [data-testid^="send-"], [data-testid^="islot-send-"]')).toHaveCount(0);
   await expect(page.getByTestId('inspector-out-row')).toHaveCount(0);
+  await expect(page.getByTestId('mixer-add-bus')).toHaveCount(0);
   expect(await app!.evaluate(({ Menu }) => [Menu.getApplicationMenu()?.getMenuItemById('mixer.bus.add') ?? null, Menu.getApplicationMenu()?.getMenuItemById('mixer.bus.remove') ?? null])).toEqual([null, null]);
   // The Routing box keeps its size.
   const hold = page.locator('.inspector-hold.routing');
@@ -428,14 +502,13 @@ test('(e) every data-part id of the feature is in the window; reduced capabiliti
 });
 
 // A send in the strip's 80 px slot, en and zh-TW measured by i18n-fit.spec.ts:
-// the level (the bus name) keeps the room at rest, hovered and focused, with
-// on and Remove beside it; PRE / POST shows there only while it holds the
-// keyboard focus.
+// the on dot, the name (the level control) and the value; the name keeps a
+// usable width beside the value.
 async function levelWidth(sendId: string): Promise<number> {
   return page.getByTestId(`send-level-${sendId}`).evaluate((el) => el.getBoundingClientRect().width);
 }
 
-test('(f) the strip\'s send slot: the level keeps its room; drag, Ctrl-click and a typed value; on, PRE by the keyboard, and Remove', async () => {
+test('(f) the strip\'s send slot: the dot, the name and the value; the name keeps its room; drag and Ctrl-click; on by the dot, Remove by the menu', async () => {
   await launch();
   const bus = await addBusFromMenu();
   const sendId = await addSend(KEYS, 'Bus 1');
@@ -443,17 +516,15 @@ test('(f) the strip\'s send slot: the level keeps its room; drag, Ctrl-click and
   const level = page.getByTestId(`send-level-${sendId}`);
   await page.mouse.move(1, 1);
   const slotWidth = await slot.evaluate((el) => el.getBoundingClientRect().width);
-  const rest = await levelWidth(sendId);
-  expect(rest, 'the level at rest').toBeGreaterThan(slotWidth / 2);
+  expect(await levelWidth(sendId), 'the name beside the value').toBeGreaterThan(slotWidth / 3);
   await expect(level).toHaveText('Bus 1');
-  // Hovered: on and Remove show, PRE / POST does not, and the level keeps more than a third of the slot.
+  await expect(page.getByTestId(`send-value-${sendId}`)).toHaveText('0.0');
+  // No PRE / POST and no Remove button in the strip's slot, hovered or not.
   await slot.hover();
-  await expect(page.getByTestId(`send-remove-${sendId}`)).toBeVisible();
-  const hovered = await levelWidth(sendId);
-  expect(hovered, 'the level hovered').toBeGreaterThan(slotWidth / 3);
-  expect(await page.getByTestId(`send-pre-${sendId}`).evaluate((el) => el.getBoundingClientRect().width)).toBe(0);
-  for (const id of [`send-on-${sendId}`, `send-remove-${sendId}`]) expect(await page.getByTestId(id).evaluate((el) => el.getBoundingClientRect().width), id).toBeGreaterThan(0);
-  // A drag on the strip's level is one revision.
+  await expect(slot.locator('button')).toHaveCount(1);
+  await expect(page.getByTestId(`send-pre-${sendId}`)).toHaveCount(0);
+  await expect(page.getByTestId(`send-remove-${sendId}`)).toHaveCount(0);
+  // A drag on the strip's name is one revision.
   await oneRevision(() => dragBy(level, -40));
   expect((await entity(`send:${sendId}`))!.levelMilliDb as number).toBeLessThan(0);
   // Ctrl-click: 0 dB.
@@ -463,41 +534,14 @@ test('(f) the strip\'s send slot: the level keeps its room; drag, Ctrl-click and
     await page.keyboard.up('Control');
   });
   expect((await entity(`send:${sendId}`))!.levelMilliDb).toBe(0);
-  // A double-click types a value.
-  await oneRevision(async () => {
-    await level.dblclick();
-    await page.getByTestId(`send-level-input-${sendId}`).fill('-12');
-    await page.getByTestId(`send-level-input-${sendId}`).press('Enter');
-  });
-  expect((await entity(`send:${sendId}`))!.levelMilliDb).toBe(-12000);
-  // Focused (the keyboard): the level keeps its room too.
-  await page.mouse.move(1, 1);
-  await level.focus();
-  expect(await levelWidth(sendId), 'the level focused').toBeGreaterThan(slotWidth / 3);
-  // PRE / POST by the keyboard: it shows while focused, and Enter switches it (Space is the transport's).
-  await page.keyboard.press('Tab');
-  await expect(page.getByTestId(`send-pre-${sendId}`)).toBeFocused();
-  expect(await page.getByTestId(`send-pre-${sendId}`).evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(0);
-  await oneRevision(() => page.keyboard.press('Enter'));
-  expect((await entity(`send:${sendId}`))!.pre).toBe(true);
-  // A pre-fader send at rest: PRE does not take the level's room; the name is in italics and the tooltip says PRE.
-  await page.mouse.move(1, 1);
-  await page.getByTestId('mixer').click({ position: { x: 2, y: 2 } });
-  expect(await levelWidth(sendId), 'a pre send at rest').toBeGreaterThan(slotWidth / 2);
-  expect(await level.evaluate((el) => getComputedStyle(el).fontStyle)).toBe('italic');
-  await expect(slot).toHaveAttribute('title', /PRE$/);
-  // The on button: one send.set_enabled.
-  await oneRevision(async () => {
-    await slot.hover();
-    await page.getByTestId(`send-on-${sendId}`).click();
-  });
+  // The dot: one send.set_enabled.
+  await oneRevision(() => page.getByTestId(`send-on-${sendId}`).click());
   expect((await entity(`send:${sendId}`))!.enabled).toBe(false);
   await expect(page.getByTestId(`send-on-${sendId}`)).toHaveAttribute('aria-pressed', 'false');
-  // Remove: one send.remove; the rack has two empty slots again.
-  await oneRevision(async () => {
-    await slot.hover();
-    await page.getByTestId(`send-remove-${sendId}`).click();
-  });
+  await expect(slot).toHaveClass(/\boff\b/);
+  // Remove from the send's menu: one send.remove; the rack has two empty slots again.
+  const menu = await sendMenu(sendId);
+  await oneRevision(() => menu.getByTestId('send-options-remove').click());
   expect(await entity(`send:${sendId}`)).toBeNull();
   await expect(page.getByTestId(`mixer-strip-${KEYS}`).locator('.ins .slot.empty')).toHaveCount(2);
   expect((await entity(`bus:${bus}`))?.name).toBe('Bus 1');
@@ -535,7 +579,7 @@ test('(g) a bus strip: the fader is one bus gain gesture, M and S one revision e
   // The Inspector's Out row: Keys to the bus, one track.set_output.
   await page.getByTestId(`track-header-${KEYS}`).click();
   await expect(page.getByTestId('inspector-output-name')).toHaveText('Master');
-  await oneRevision(() => page.getByTestId('inspector-output').selectOption(bus));
+  await oneRevision(() => chooseOutput(page.getByTestId('inspector-output'), bus));
   expect((await entity(`track:${KEYS}`))?.output).toEqual({ busId: bus });
   await expect(page.getByTestId('inspector-output-name')).toHaveText('Bus 1');
 });
@@ -592,15 +636,20 @@ test('(i) while a proposal is heard every bus, send and routing control is disab
     await expect(page.getByTestId(`strip-name-${bus}`)).toHaveAttribute('title', reason);
     await page.getByTestId(`strip-name-${bus}`).dblclick();
     await expect(page.getByTestId(`bus-rename-${bus}`)).toHaveCount(0);
-    // The Sends rack: on, PRE / POST and Remove; the empty slot.
+    // The Sends rack: the on dot, the send's menu (on, pre, post and Remove held; 0 dB and typing are gestures); the empty slot; Add Bus.
     await expect(rackSwitch('sends')).toHaveAttribute('aria-pressed', 'true');
-    await page.getByTestId(`send-${sendId}`).hover();
-    for (const id of [`send-on-${sendId}`, `send-pre-${sendId}`, `send-remove-${sendId}`]) await guarded(id);
+    await guarded(`send-on-${sendId}`);
+    const menu = await sendMenu(sendId);
+    for (const id of ['on', 'post', 'pre', 'remove']) await guarded(`send-options-${id}`);
+    for (const id of ['zero', 'type']) await expect(menu.getByTestId(`send-options-${id}`), id).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
     const empty = page.getByTestId(`mixer-strip-${PAD}`).locator('.ins .slot.empty').first();
     await expect(empty).toHaveAttribute('aria-disabled', 'true');
     await expect(empty).toHaveAttribute('title', reason);
     await empty.click({ force: true });
-    await expect(page.getByTestId('bus-picker')).toHaveCount(0);
+    await expect(page.getByTestId('send-menu')).toHaveCount(0);
+    await guarded('mixer-add-bus');
     // The Inspector: its send's buttons and its Out row.
     await page.getByTestId(`track-header-${KEYS}`).click();
     for (const id of [`islot-send-on-${sendId}`, `islot-send-pre-${sendId}`, `islot-send-remove-${sendId}`]) await guarded(id);
@@ -609,6 +658,7 @@ test('(i) while a proposal is heard every bus, send and routing control is disab
     // The Routing rack: every output selector.
     await rackSwitch('routing').click();
     for (const id of [`output-${KEYS}`, `output-${PAD}`, `output-${bus}`]) await expect(page.getByTestId(id), id).toBeDisabled();
+    await expect(page.getByTestId('output-menu')).toHaveCount(0);
     // The Out slot (the In slot before it is m5c-ui-io-names').
     await expect(page.getByTestId(`mixer-strip-${KEYS}`).locator('.ins div.slot')).toHaveAttribute('title', reason);
     // Nothing reached main.
@@ -642,11 +692,188 @@ test('(i) while a proposal is heard every bus, send and routing control is disab
     // With main heard everything is enabled again.
     await watcher.call('audition.hear', { side: 'main' });
     await expect(page.getByTestId('shell')).not.toHaveAttribute('data-hearing', 'proposal');
-    for (const id of [`mute-${bus}`, `islot-send-on-${sendId}`, `output-${bus}`, 'inspector-output']) await expect(page.getByTestId(id), id).toBeEnabled();
+    for (const id of [`mute-${bus}`, `islot-send-on-${sendId}`, `output-${bus}`, 'inspector-output', 'mixer-add-bus']) await expect(page.getByTestId(id), id).toBeEnabled();
     await expect(page.getByTestId(`pan-${bus}`)).not.toHaveAttribute('aria-disabled', 'true');
     // Remove Bus is disabled again for its own reason: the track's selection cleared the bus's.
     await expect.poll(items).toEqual([[true, t('menu.addBus')], [false, t('menu.removeBus')]]);
   } finally {
     watcher.close();
   }
+});
+
+// The distance between two boxes, 0 when they touch or overlap.
+function gap(a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }): number {
+  const dx = Math.max(0, a.x - (b.x + b.width), b.x - (a.x + a.width));
+  const dy = Math.max(0, a.y - (b.y + b.height), b.y - (a.y + a.height));
+  return Math.hypot(dx, dy);
+}
+
+test('(k) from an empty project: the empty slot\'s menu adds a bus and sends to it in one revision, the name being edited; one undo removes both; the keys', async () => {
+  await launch({}, [{ id: KEYS, name: 'Keys' }]);
+  expect(await busIds()).toEqual([]);
+  if ((await rackSwitch('sends').getAttribute('aria-pressed')) !== 'true') await rackSwitch('sends').click();
+  await expect(rackSwitch('sends')).toHaveAttribute('aria-pressed', 'true');
+  const slot = page.getByTestId(`mixer-strip-${KEYS}`).locator('.ins .slot.empty').first();
+  await expect(slot).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(slot).toHaveAttribute('aria-haspopup', 'menu');
+  await slot.click();
+  const menu = page.getByTestId('send-menu');
+  await expect(menu).toBeVisible();
+  await expect(slot).toHaveAttribute('aria-expanded', 'true');
+  // At the slot, inside the window.
+  const slotBox = (await slot.boundingBox())!;
+  const menuBox = (await menu.boundingBox())!;
+  expect(gap(menuBox, slotBox), 'the menu touches the slot').toBeLessThanOrEqual(2);
+  const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(viewport.width);
+  expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(viewport.height);
+  // Its only item: add a bus and send to it.
+  await expect(menu.getByRole('menuitem')).toHaveCount(1);
+  const add = menu.getByTestId('send-menu-add-bus');
+  await expect(add).toHaveText(t('sends.addBusAndSend'));
+  await expect(add).toBeFocused();
+  // One command.execute, one revision.
+  const from = (await sentRequests()).length;
+  await oneRevision(() => add.click());
+  const executed = (await sentRequests()).slice(from).filter((r) => r.method === 'command.execute');
+  expect(executed).toHaveLength(1);
+  expect((executed[0]!.params.commands as Array<{ op: string }>).map((c) => c.op)).toEqual(['bus.add', 'send.add']);
+  const [bus] = await busIds();
+  expect((await entity(`bus:${bus}`))?.name).toBe('Bus 1');
+  const sendId = ((await entity(`track:${KEYS}`))?.sends as string[])[0]!;
+  expect(await entity(`send:${sendId}`)).toMatchObject({ trackId: KEYS, busId: bus, levelMilliDb: 0, pre: false });
+  await expect(page.locator('[data-testid^="mixer-strip-bus-"]')).toHaveCount(1);
+  await expect(page.getByTestId(`send-value-${sendId}`)).toHaveText('0.0');
+  // The new bus's name is being edited, its text selected.
+  const rename = page.getByTestId(`bus-rename-${bus}`);
+  await expect(rename).toBeFocused();
+  await expect(rename).toHaveValue('Bus 1');
+  expect(await rename.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd])).toEqual([0, 5]);
+  await expect(busStrip(bus!)).toBeInViewport();
+  // Escape keeps "Bus 1".
+  const kept = await revisions();
+  await rename.press('Escape');
+  await expect(rename).toHaveCount(0);
+  await expect(page.getByTestId(`strip-name-${bus}`)).toHaveText('Bus 1');
+  expect(await revisions()).toBe(kept);
+  // One Ctrl+Z removes both the send and the bus.
+  await undo();
+  expect(await busIds()).toEqual([]);
+  expect(((await entity(`track:${KEYS}`))?.sends as string[] | undefined) ?? []).toEqual([]);
+  await expect(page.locator('[data-testid^="mixer-strip-bus-"]')).toHaveCount(0);
+
+  // Two buses: the menu lists them in busOrder, then the add item.
+  const one = await addBusFromButton();
+  const two = await addBusFromButton();
+  await slot.click();
+  await expect(menu).toBeVisible();
+  const items = menu.getByRole('menuitem');
+  await expect(items).toHaveText(['Bus 1', 'Bus 2', t('sends.addBusAndSend')]);
+  await expect(menu.getByTestId(`send-menu-bus-${one}`)).toBeFocused();
+  // Arrow keys, Home and End move; Escape closes and the focus goes back to the slot.
+  await page.keyboard.press('ArrowDown');
+  await expect(menu.getByTestId(`send-menu-bus-${two}`)).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(add).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(menu.getByTestId(`send-menu-bus-${one}`)).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(add).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(menu.getByTestId(`send-menu-bus-${one}`)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(slot).toBeFocused();
+  // Enter on the slot opens it; ArrowDown and Enter choose Bus 2: one send.add.
+  await page.keyboard.press('Enter');
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await oneRevision(() => page.keyboard.press('Enter'));
+  await expect(menu).toHaveCount(0);
+  const sends = ((await entity(`track:${KEYS}`))?.sends as string[]) ?? [];
+  expect(sends).toHaveLength(1);
+  expect(await entity(`send:${sends[0]}`)).toMatchObject({ busId: two, levelMilliDb: 0, pre: false });
+});
+
+test('(l) the send\'s value at rest, by drag, typing and keys; its menu by right-click and Shift+F10; each item one revision; Delete removes', async () => {
+  await launch();
+  const bus = await addBusFromButton();
+  let sendId = await addSend(KEYS, 'Bus 1');
+  const level = () => page.getByTestId(`send-level-${sendId}`);
+  const value = () => page.getByTestId(`send-value-${sendId}`);
+  const stored = async () => (await entity(`send:${sendId}`))!;
+  // At rest, no hover: the value is visible.
+  await page.mouse.move(1, 1);
+  await expect(value()).toBeVisible();
+  await expect(value()).toHaveText('0.0');
+  // A drag: the value reads the new level.
+  await oneRevision(() => dragBy(level(), -40));
+  const dragged = (await stored()).levelMilliDb as number;
+  expect(dragged).toBeLessThan(0);
+  await expect(value()).not.toHaveText('0.0');
+  expect((await level().getAttribute('aria-valuetext'))!.startsWith((await value().textContent())!), 'the value reads the level').toBe(true);
+  // A double-click on the value types a level.
+  await oneRevision(async () => {
+    await value().dblclick();
+    await page.getByTestId(`send-level-input-${sendId}`).fill('-12');
+    await page.getByTestId(`send-level-input-${sendId}`).press('Enter');
+  });
+  expect((await stored()).levelMilliDb).toBe(-12000);
+  await expect(value()).toHaveText('-12');
+  // An arrow key steps.
+  await level().focus();
+  await oneRevision(() => page.keyboard.press('ArrowRight'));
+  expect((await stored()).levelMilliDb as number).toBeGreaterThan(-12000);
+  // The menu: a right-click, then Shift+F10 on the focused slot.
+  let menu = await sendMenu(sendId);
+  await expect(menu.locator('.mh')).toHaveText(`Keys → Bus 1`);
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await level().focus();
+  await page.keyboard.press('Shift+F10');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByTestId('send-options-on')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(level()).toBeFocused();
+  // Off, then on.
+  for (const enabled of [false, true]) {
+    menu = await sendMenu(sendId);
+    await expect(menu.getByTestId('send-options-on')).toHaveAttribute('aria-checked', String(!enabled));
+    await oneRevision(() => menu.getByTestId('send-options-on').click());
+    expect((await stored()).enabled).toBe(enabled);
+  }
+  // Pre, then post.
+  menu = await sendMenu(sendId);
+  await oneRevision(() => menu.getByTestId('send-options-pre').click());
+  expect((await stored()).pre).toBe(true);
+  await expect(value()).toHaveText(new RegExp(`^${t('send.preMark')}`));
+  menu = await sendMenu(sendId);
+  await expect(menu.getByTestId('send-options-pre')).toHaveAttribute('aria-checked', 'true');
+  await oneRevision(() => menu.getByTestId('send-options-post').click());
+  expect((await stored()).pre).toBe(false);
+  // 0 dB: one revision.
+  menu = await sendMenu(sendId);
+  await oneRevision(() => menu.getByTestId('send-options-zero').click());
+  expect((await stored()).levelMilliDb).toBe(0);
+  await expect(value()).toHaveText('0.0');
+  // Type the level from the menu.
+  menu = await sendMenu(sendId);
+  await menu.getByTestId('send-options-type').click();
+  await expect(page.getByTestId(`send-level-input-${sendId}`)).toBeFocused();
+  await oneRevision(async () => {
+    await page.getByTestId(`send-level-input-${sendId}`).fill('-6');
+    await page.getByTestId(`send-level-input-${sendId}`).press('Enter');
+  });
+  expect((await stored()).levelMilliDb).toBe(-6000);
+  // Remove: one revision.
+  menu = await sendMenu(sendId);
+  await oneRevision(() => menu.getByTestId('send-options-remove').click());
+  expect(await entity(`send:${sendId}`)).toBeNull();
+  // Delete on the focused slot removes a send, and nothing else.
+  sendId = await addSend(KEYS, 'Bus 1');
+  await level().focus();
+  await oneRevision(() => page.keyboard.press('Delete'));
+  expect(await entity(`send:${sendId}`)).toBeNull();
+  expect(await busIds()).toEqual([bus]);
+  await expect(page.getByTestId(`mixer-strip-${KEYS}`).locator('.ins .slot.empty')).toHaveCount(2);
 });

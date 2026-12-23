@@ -20,7 +20,7 @@
 // and the pan are gestures and stay (on an engine whose bus pan is none, the
 // knob is aria-disabled with the reason as its tooltip).
 
-import { memo, useSyncExternalStore, useState, type CSSProperties, type PointerEvent } from 'react';
+import { memo, useEffect, useRef, useSyncExternalStore, useState, type CSSProperties, type PointerEvent } from 'react';
 
 import { useT } from '../i18n/t';
 import type { BusEntity } from '../model/document';
@@ -37,6 +37,7 @@ import type { Rack } from '../shell/layout';
 import type { TimelineCommand } from '../timeline/commands';
 import { trackColourVar } from '../timeline/track-colour';
 import { busPanCommand, busToggleCommand, renameBusCommand } from './bus-commands';
+import { busReveal } from './bus-reveal';
 import { InsertRack } from './InsertSlot';
 import { pluginsListed } from './inserts';
 import { RoutingRack } from './OutputSelector';
@@ -84,6 +85,12 @@ function NameTag({ client, bus }: { client: SessionClient; bus: BusEntity }) {
   const guard = useEditGuard();
   const [renaming, setRenaming] = useState(false);
   const renamable = can.command('bus.rename') && guard === null;
+  const reveal = useSyncExternalStore(busReveal.subscribe, busReveal.getSnapshot, busReveal.getSnapshot);
+  // "Add bus and send" made this bus: its name is being edited (m5c-ui-sends; 3.4).
+  // A child's effect runs before the strip's, which clears the request.
+  useEffect(() => {
+    if (reveal?.busId === bus.id && reveal.rename && renamable) setRenaming(true);
+  }, [reveal, bus.id, renamable]);
   const finish = (name: string | null) => {
     setRenaming(false);
     const snapshot = client.model.getSnapshot();
@@ -129,6 +136,15 @@ export const BusStrip = memo(function BusStrip({ busId, client, gestures, select
       if (snapshot) send(client, busPanCommand(snapshot, busId, value));
     }),
   );
+  const root = useRef<HTMLDivElement | null>(null);
+  const reveal = useSyncExternalStore(busReveal.subscribe, busReveal.getSnapshot, busReveal.getSnapshot);
+  const present = bus !== undefined;
+  // A new bus scrolls into view once it is drawn (m5c-ui-sends; 3.4): Add Bus, the menu command, add-and-send.
+  useEffect(() => {
+    if (reveal?.busId !== busId || !present) return;
+    root.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    busReveal.clear(busId);
+  }, [reveal, busId, present]);
   if (!bus) return null;
   const removal = busGhosts(view.ghosts, busId).remove;
   const ref = `bus:${busId}`;
@@ -137,7 +153,7 @@ export const BusStrip = memo(function BusStrip({ busId, client, gestures, select
   const panGesture = gesturable && can.feature('automationWritePasses');
   const panListed = can.command('bus.set_pan');
   const style = { '--c': `var(${trackColourVar(busId)})` } as CSSProperties;
-  const classes = ['strip', bus.mute ? 'muted' : '', selected ? 'sel' : '', removal ? 'ghost-removed' : ''].filter(Boolean).join(' ');
+  const classes = ['strip', 'bus', bus.mute ? 'muted' : '', selected ? 'sel' : '', removal ? 'ghost-removed' : ''].filter(Boolean).join(' ');
   const toggle = (field: 'mute' | 'solo') => {
     const snapshot = client.model.getSnapshot();
     if (snapshot) send(client, busToggleCommand(snapshot, busId, field));
@@ -148,6 +164,7 @@ export const BusStrip = memo(function BusStrip({ busId, client, gestures, select
   };
   return (
     <div
+      ref={root}
       className={classes}
       data-testid={`mixer-strip-bus-${busId}`}
       data-part-item="strip"

@@ -32,6 +32,13 @@
 // rack row of every strip shows the lit rack switch's rack (racks.shown),
 // when the engine can show it. The meters are measured again when the
 // strips move: a new track or bus order, or proposed strips.
+//
+// Add Bus (m5c-ui-sends; UI redesign 3.4, 11.1; the mix-ai mockup's .addbus):
+// a button before the master, on an engine that lists buses and bus.add,
+// runs the menu command mixer.bus.add (onAddBus, which App registers): a
+// "Bus N", selected and scrolled to. Its label is the mockup's short word
+// ("Bus", "匯流排"), "Add bus" its tooltip and name. The edit guard
+// disables it with the reason.
 
 import { useContext, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 
@@ -50,6 +57,8 @@ import { BusStrip } from './BusStrip';
 import type { BusSelection } from './bus-selection';
 import { availableRacks, busesListed, shownRack } from './routing';
 import { useCapabilities } from '../shell/Capable';
+import { Icon } from '../shell/icons';
+import { useEditGuard } from '../plans/heard-context';
 import type { Rack } from '../shell/layout';
 import { useRecordHost } from '../shell/record-context';
 import { ReviewContext, useGhostView } from '../plans/ghost-context';
@@ -65,6 +74,8 @@ export interface MixerProps {
   readonly racks?: { readonly shown: Rack | null };
   // The selected bus (m5b-ui-sends-buses).
   readonly busSelection?: BusSelection;
+  // Add Bus's press: the menu command mixer.bus.add (m5c-ui-sends).
+  readonly onAddBus?: () => void;
   // The meter store the Meter tab shares (m5b-ui-meter); one of its own otherwise.
   readonly meterStore?: MeterStore;
   // The track the Channel zone shows while it is shown (its strip's e is lit), and e's press.
@@ -106,9 +117,10 @@ export function useMeterBoard(
 const NO_BUSES: readonly string[] = Object.freeze([]);
 const NO_SELECTION = { subscribe: () => () => undefined, getSnapshot: () => null, set: () => undefined };
 
-export function Mixer({ client, gestures, realtime, selectedTrackId = null, onMeterHooks, racks, meterStore, busSelection, channelTrackId = null, onEditChannel }: MixerProps) {
+export function Mixer({ client, gestures, realtime, selectedTrackId = null, onMeterHooks, racks, meterStore, busSelection, channelTrackId = null, onEditChannel, onAddBus }: MixerProps) {
   const t = useT();
   const can = useCapabilities();
+  const guard = useEditGuard();
   const selection = busSelection ?? NO_SELECTION;
   const selectedBus = useSyncExternalStore(selection.subscribe, selection.getSnapshot, selection.getSnapshot);
   const busOrder = useSyncExternalStore(
@@ -178,6 +190,12 @@ export function Mixer({ client, gestures, realtime, selectedTrackId = null, onMe
         ))}
         {view.ghosts.map((g) => (g.kind === 'track-add' ? <GhostStrip key={`ghost-${g.trackId}`} ghost={g} view={view} /> : null))}
         {busesListed(can) ? view.ghosts.map((g) => (g.kind === 'bus-add' ? <GhostStrip key={`ghost-bus-${g.busId}`} ghost={g} view={view} /> : null)) : null}
+        {busesListed(can) && can.command('bus.add') ? (
+          <button type="button" className="addbus" data-testid="mixer-add-bus" title={guard ?? t('mixer.addBus')} aria-label={t('mixer.addBus')} disabled={guard !== null} onClick={() => onAddBus?.()}>
+            <Icon name="plus" small />
+            <span>{t('mixer.addBusLabel')}</span>
+          </button>
+        ) : null}
         {hasMaster ? <MasterStrip client={client} gestures={gestures} /> : null}
         <KnobGradient />
         <canvas className="mixer-meters" data-testid="mixer-meters" ref={canvas} aria-hidden="true" />

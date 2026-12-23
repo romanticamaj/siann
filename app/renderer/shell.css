@@ -22,7 +22,7 @@
 /* The app's overlays, which the mockup does not draw, keep the plain text
    styles of the page before the port: every zone takes base.css's body text,
    as the mockup does. */
-.toasts, .about-panel, .confirm-dialog, .studio-setup, .start-view, .time-format-menu, .grid-type-menu, .event-display-menu, .click-level, .record-options, .pending-takes, .key-commands, .track-menu, .take-menu, .add-track-pop, dialog.dlg {
+.toasts, .about-panel, .confirm-dialog, .studio-setup, .start-view, .time-format-menu, .grid-type-menu, .event-display-menu, .click-level, .record-options, .pending-takes, .key-commands, .track-menu, .take-menu, .add-track-pop, .send-menu, .output-menu, dialog.dlg {
   line-height: var(--line-height);
   letter-spacing: normal;
   font-variant-numeric: tabular-nums;
@@ -1338,35 +1338,64 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 .slot.ghost::before, .islot.ghost::before { display: none; }
 .slot.ghost > .stepn, .islot.ghost > .stepn { flex: none; }
 .slot-btn.ghost, .islot-btn.ghost { outline: var(--hairline-1h) dashed var(--ai); outline-offset: calc(var(--hairline) * -1); }
-/* The output selector of a strip's Routing rack (m5b-ui-sends-buses): the
-   mockup's .slot with the bus's name, the native select over it, invisible;
-   the refusal line of a refused choice (routing_cycle) in the second
-   position, on the error colour. */
-.ins > .slot:has(> .slot-select) { position: relative; cursor: pointer; }
-.slot > .slot-select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.slot > .slot-select:disabled { cursor: default; }
-.ins > .slot:has(> .slot-select:focus-visible) { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
+/* The output selector of a strip's Routing rack (m5b-ui-sends-buses,
+   m5c-ui-sends): the mockup's .slot with the bus's name, a button over it,
+   invisible, that opens the output menu; the refusal line of a refused
+   choice (routing_cycle) in the second position, on the error colour. */
+.ins > .slot:has(> .slot-open) { position: relative; cursor: pointer; }
+.slot > .slot-open { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.slot > .slot-open:disabled { cursor: default; }
+.ins > .slot:has(> .slot-open:focus-visible) { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
 .rack-refusal { flex: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--err); font-size: var(--fs-9h); }
-/* A send slot (m5b-ui-sends-buses): the insert slot's rules, the level filling
-   the bus name's box from the left at the fader's taper (--send-fill, set
-   inline), a send that is off dimmed as a bypassed insert, PRE / POST a word
-   in the slot's buttons. */
-.send-level { cursor: ew-resize; touch-action: none; user-select: none; background: linear-gradient(to right, var(--bg-5) var(--send-fill), transparent var(--send-fill)); }
+/* A send slot (m5b-ui-sends-buses, m5c-ui-sends; the mix-ai mockup's sends-a
+   slot): the level fills the slot from the left at the fader's taper on
+   --bg-5 (UI redesign 11.1); in a strip's slot that is sends-a's span.fill
+   (its width inline), under the name and the value, and an off send draws
+   none. A send that is off dims its dot to --tx-4 and its name to --tx-hint
+   (sends-a's --tx-label: the name says which bus, 4.5:1 on the slot, 11.2),
+   and its value stays at --tx-2 as sends-a draws it. A strip's slot draws
+   the on dot (.pw, a button, for the slot's ::before), the bus's name (.n),
+   the level control, and the value (.v), always shown, with the pre mark
+   before it; the Inspector's slot keeps its buttons, the fill on the name
+   (--send-fill, set inline). */
+.send-level { cursor: ew-resize; touch-action: none; user-select: none; }
+.ins > .slot.send-slot { position: relative; }
+.send-slot > .fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--bg-5); pointer-events: none; }
+.send-slot > .pw, .send-slot > .n, .send-slot > .v, .send-slot > .value-input { position: relative; z-index: 1; }
+.islot .send-level { background: linear-gradient(to right, var(--bg-5) var(--send-fill), transparent var(--send-fill)); }
 .slot.off, .islot.off { color: var(--tx-4); }
 .slot.off::before, .islot.off::before { background: var(--tx-4); }
+.slot.send-slot.off, .islot.send-slot.off { color: var(--tx-hint); }
 .slot-btn.pre, .islot-btn.pre { font-size: var(--fs-micro); }
-/* In a strip's 80 px slot the level keeps the room (fix round 1): on, the
-   name and PRE / POST with Remove do not fit together, so hover and focus
-   show on and Remove beside the name and PRE / POST shows only while it holds
-   the keyboard focus (the Inspector's slot always shows it); a hidden button
-   gives back the slot's gap, and a pre-fader send's name is set in italics. */
-.ins > .slot.send-slot > .slot-btn:not(.on, .ghost) { margin-inline-start: calc(var(--space) * -1); }
-.ins > .slot.send-slot:hover > .slot-btn, .ins > .slot.send-slot:focus-within > .slot-btn { margin-inline-start: 0; }
-.ins > .slot.send-slot > .slot-btn.pre:not(:focus) { width: 0; overflow: hidden; margin-inline-start: calc(var(--space) * -1); }
-.ins > .slot.send-slot.send-pre > .send-level { font-style: italic; }
-/* The bus picker of a send's empty slot (m5b-ui-sends-buses): the plugin picker's dialog without
-   its search field; its list starts under the head. */
-.bus-picker .picker-list { margin-top: var(--space-half); }
+.ins > .slot.send-slot::before { display: none; }
+.slot.send-slot > .pw { flex: none; width: var(--insert-slot-dot); height: var(--insert-slot-dot); min-height: 0; padding: 0; border: 0; border-radius: var(--radius-round); background: var(--tx-4); cursor: pointer; }
+.slot.send-slot > .pw.on { background: var(--ok); }
+.slot.send-slot > .pw:disabled { cursor: default; }
+.slot.send-slot > .n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.send-slot > .v { flex: none; font: var(--fw-ui) var(--fs-micro) var(--font-num); color: var(--tx-2); cursor: text; }
+.send-slot > .v > .pre { font-family: var(--font-ui); }
+:lang(zh) .send-slot > .v > .pre { font-size: var(--fs-small); }
+.send-slot > .value-input { flex: 1 1 auto; min-width: 0; }
+/* The send menus and the output menu (m5c-ui-sends; the mix-ai mockup's
+   sends-a and dialogs): the shared .menu, its hint in small on the right as
+   the mockup's .menu button small, Remove on the error colour, a disabled
+   item dimmed with its reason still read. */
+.send-menu .mh, .output-menu .mh { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.send-menu .mi small, .output-menu .mi small { margin-left: auto; padding-left: var(--space-2); color: var(--tx-hint); font-size: var(--fs-10h); }
+.send-menu .mi.danger { color: var(--err-2); }
+.send-menu .mi:disabled, .output-menu .mi:disabled { color: var(--tx-4); background: none; }
+.send-menu .mi > svg.i.s { flex: none; }
+/* The MixConsole's Add Bus (m5c-ui-sends; the mix-ai mockup's .addbus): a
+   narrow column before the master, its short label set vertically in
+   --tx-hint (the mockup's --tx-label; 4.5:1 on --bg-1, 11.2). */
+.mixer > .addbus { flex: none; width: calc(var(--space) * 7.5); min-height: 0; padding: 0; border: 0; border-right: var(--hairline) solid var(--divider); border-radius: 0; background: var(--bg-1); color: var(--tx-hint); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); font-size: var(--fs-small); }
+.mixer > .addbus:hover:not(:disabled) { background: var(--bg-3); color: var(--tx-1); }
+.mixer > .addbus:disabled { color: var(--tx-4); }
+.addbus > span { writing-mode: vertical-rl; letter-spacing: var(--letter-spacing-10); }
+/* A bus strip's name tag (m5c-ui-sends; the mix-ai mockup's .strip.bus): dark,
+   the bus's colour in its text and a bar at its start. */
+.strip.bus .nametag { background: var(--bg-4); color: var(--c); box-shadow: inset calc(var(--hairline) * 3) 0 0 var(--c); }
+.strip.bus.muted .nametag { color: var(--tx-3); }
 /* A bus strip's name tag while it is renamed (m5b-ui-sends-buses). */
 .nametag > .bus-rename { width: 100%; min-width: 0; height: 100%; padding: 0; font: inherit; }
 /* The rack switches at the end of the lower zone's tab row: the mockup's
@@ -1457,7 +1486,7 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
    .segc (ui/base.css). Both open at client coordinates (timeline/popup.ts).
    What the mockup draws and its report does not list as shared (.frow, .hint,
    .input, .pick, the buttons) is styled under the panel only (11.1). */
-.add-track-pop, .track-menu, .take-menu { position: fixed; outline: none; }
+.add-track-pop, .track-menu, .take-menu, .send-menu, .output-menu { position: fixed; outline: none; }
 /* The labels' column is the widest label's, so a longer language widens the panel;
    a long bus name in a list does not. */
 .add-track-pop { display: grid; grid-template-columns: minmax(calc(var(--field-h) * 3), auto) 1fr; column-gap: var(--space-2); width: max-content; min-width: calc(var(--field-h) * 13.75); max-width: 100vw; }
