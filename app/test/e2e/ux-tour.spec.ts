@@ -1363,10 +1363,10 @@ test('Cubase walkthrough tour', async () => {
   const index = path.join(OUT, 'index.json');
   if (shots.length === 0 && fs.existsSync(index)) {
     for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) {
-      if (shot.file === null || Number(shot.file.slice(0, 2)) < 46) shots.push(shot);
+      if (shot.file === null || parseInt(shot.file, 10) < 46) shots.push(shot);
     }
   }
-  for (let i = shots.length - 1; i >= 0; i -= 1) if (shots[i]!.file !== null && Number(shots[i]!.file!.slice(0, 2)) >= 46) shots.splice(i, 1);
+  for (let i = shots.length - 1; i >= 0; i -= 1) if (shots[i]!.file !== null && parseInt(shots[i]!.file!, 10) >= 46) shots.splice(i, 1);
   const walkScratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-walk-'));
   let number = 46;
   const walk = new Walkthrough({
@@ -1410,7 +1410,7 @@ test('Tools tour (m6a-ui-tools)', async () => {
     if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
     shots.splice(i, 1);
   }
-  let number = Math.max(45, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  let number = Math.max(45, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
   const next = () => number++;
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-tools-'));
   try {
@@ -1490,7 +1490,7 @@ test('Automation tour (m6a-ui-automation)', async () => {
     if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
     shots.splice(i, 1);
   }
-  let number = Math.max(49, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  let number = Math.max(49, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
   const next = () => number++;
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-automation-'));
   let engine: EngineClient | undefined;
@@ -1556,7 +1556,7 @@ test('Loop recording tour (m6b-ui-loop-record)', async () => {
     if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
     shots.splice(i, 1);
   }
-  let number = Math.max(53, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  let number = Math.max(53, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
   const next = () => number++;
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-loop-'));
   const gate = path.join(scratch, 'commit-now');
@@ -1673,7 +1673,7 @@ test('Studio Setup tour (m5c-ui-device-choice)', async () => {
     if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
     shots.splice(i, 1);
   }
-  let number = Math.max(57, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  let number = Math.max(57, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
   const next = () => number++;
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-devices-'));
   const start = async (sessionDir: string, name: string, audio: { output: string; input: string | null }) => {
@@ -1763,7 +1763,7 @@ test('Add track tour (m5c-ui-add-track)', async () => {
     if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
     shots.splice(i, 1);
   }
-  let number = Math.max(57, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  let number = Math.max(57, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
   const next = () => number++;
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-add-track-'));
   let engine: EngineClient | undefined;
@@ -1818,7 +1818,7 @@ test('Export tour (m5c-ui-export)', async () => {
     if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
     shots.splice(i, 1);
   }
-  let number = Math.max(57, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  let number = Math.max(57, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
   const next = () => number++;
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-export-'));
   try {
@@ -1885,7 +1885,7 @@ test('Status bar and first start tour (m5c-ui-status-first-run)', async () => {
     if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
     shots.splice(i, 1);
   }
-  let number = Math.max(57, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  let number = Math.max(57, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
   const next = () => number++;
   const feature = { feature: STATUS_FEATURE };
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-status-'));
@@ -2056,7 +2056,7 @@ test('Transport tour (m5c-ui-transport)', async () => {
     if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
     shots.splice(i, 1);
   }
-  let number = Math.max(57, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  let number = Math.max(57, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
   const next = () => number++;
   const feature = { feature: TRANSPORT_FEATURE };
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-transport-'));
@@ -2126,7 +2126,7 @@ test('Record path tour (m5c-ui-record-path)', async () => {
     if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
     shots.splice(i, 1);
   }
-  let number = Math.max(57, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  let number = Math.max(57, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
   const next = () => number++;
   const feature = { feature: RECORD_PATH_FEATURE };
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-record-path-'));
@@ -2143,7 +2143,7 @@ test('Record path tour (m5c-ui-record-path)', async () => {
     const card = page.getByTestId('record-card');
     await record.click({ force: true });
     await expect(card).toBeVisible();
-    await shoot(page, 'Record path: Record without an input', `Record is blocked (no input open on the running device); a press opens a card under it with the reason and one action, Open Studio Setup, which has the focus: "${(await card.locator('p').textContent()) ?? ''}". Reference: audio-setup/shots/record-path.png.`, { number: next(), ...feature });
+    await shoot(page, 'Record path: Record without an input', `Record is blocked (no input open on the running device); a press opens a card under it with the reason and one action, Open Studio Setup, which has the focus: "${(await card.locator('p').textContent()) ?? ''}". Reference: audio-setup/shots/record-path.step1-record-blocked.png.`, { number: next(), ...feature });
     await page.keyboard.press('Escape');
     await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
     await expect.poll(async () => ((await engine!.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
@@ -2154,7 +2154,7 @@ test('Record path tour (m5c-ui-record-path)', async () => {
     await page.keyboard.press('Escape');
     await page.getByTestId('track-record-trk_voxlead').click({ force: true });
     await expect(card.getByRole('option').first()).toBeFocused({ timeout: 15_000 });
-    await shoot(page, 'Record path: a track without an input', 'Vox Lead has no input: its record enable opens the input card, the open input\'s ports with the track\'s width first. A choice sets the input and record-enables the track in one action. Reference: audio-setup/shots/record-path-state1.png.', { number: next(), ...feature });
+    await shoot(page, 'Record path: a track without an input', 'Vox Lead has no input: its record enable opens the input card, the open input\'s ports with the track\'s width first. A choice sets the input and record-enables the track in one action. Reference: audio-setup/shots/record-path.png (the cards row).', { number: next(), ...feature });
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('track-record-trk_voxlead')).toHaveAttribute('aria-pressed', 'true');
     const monitor = page.locator('[data-part="inspector-monitor"]');
@@ -2164,15 +2164,30 @@ test('Record path tour (m5c-ui-record-path)', async () => {
     await page.keyboard.press('Escape');
     await monitor.click();
     await expect(page.getByTestId('monitor-notice')).toBeVisible();
-    await shoot(page, 'Record path: the feedback notice', 'The first turn-on in a run: a notice under the monitor about feedback through speakers, with Got it and Don\'t remind again. Reference: audio-setup/shots/record-path-state2.png.', { number: next(), ...feature });
+    await shoot(page, 'Record path: the feedback notice', 'The first turn-on in a run: a notice under the monitor about feedback through speakers, with Got it and Don\'t remind again. Reference: audio-setup/shots/record-path.step3-monitor-notice.png.', { number: next(), ...feature });
     await page.getByTestId('monitor-notice-ok').click();
     await expect(page.getByTestId('monitor-latency')).toBeVisible();
     await shoot(page, 'Record path: monitoring with its latency', `Vox Lead monitors its input: the Routing section's last row shows the engine's round trip as the monitoring latency (${(await page.getByTestId('monitor-latency').locator('b.num').textContent()) ?? ''}) with Adjust buffer, which opens Studio Setup.`, { number: next(), ...feature });
     await record.click();
     await expect(record).toHaveAttribute('aria-pressed', 'true');
-    await shoot(page, 'Record path: recording', 'Record pressed with Vox Lead record-enabled: the take grows on its lane.', { number: next(), ...feature });
+    await shoot(page, 'Record path: recording', 'Record pressed with Vox Lead record-enabled: the take grows on its lane. Reference: audio-setup/shots/record-path.step4-recording.png.', { number: next(), ...feature });
     await page.getByTestId('transport-stop').click();
     await expect(record).toHaveAttribute('aria-pressed', 'false');
+    // No device: every open of the fake device fails.
+    engine.close();
+    engine = undefined;
+    await app!.close();
+    app = undefined;
+    await launch(path.dirname(bundle), { SIANN_ENGINE_TEST_ARGS: JSON.stringify(['--device', 'fake', '--fake-open-failures', '1000']) });
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    const blocked = page.getByTestId('transport-record');
+    await expect(blocked).toHaveAttribute('title', translator(LOCALE as Locale)('record.reason.noDevice'));
+    await blocked.click({ force: true });
+    await expect(page.getByTestId('record-card')).toBeVisible();
+    await expect(page.getByTestId('record-card-action')).toBeFocused();
+    await shoot(page, 'Record path: Record without a device', 'No audio device runs: Record\'s card says so and its one action opens Studio Setup. Record enable on a track opens the same card.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
   } finally {
     engine?.close();
     await app?.close().catch(() => undefined);
@@ -2204,7 +2219,7 @@ test('Studio Setup second phase tour (m5c-ui-setup-complete)', async () => {
     if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
     shots.splice(i, 1);
   }
-  let number = Math.max(57, ...shots.map((s) => (s.file ? Number(s.file.slice(0, 2)) : 0))) + 1;
+  let number = Math.max(57, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
   const next = () => number++;
   const feature = { feature: SETUP_FEATURE };
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-setup-complete-'));

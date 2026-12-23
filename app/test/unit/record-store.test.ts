@@ -1012,7 +1012,7 @@ test('setMonitor tells its caller whether the engine accepted the mode: after th
   const answers: boolean[] = [];
   const r = rig({ tracks: [monoTrack('trk_1', { port: 0, channels: 1 })] });
   assert.equal(r.controller.setMonitor('trk_1', 'input', (ok) => answers.push(ok)), true);
-  assert.deepEqual(answers, [], 'not before the engine answered');
+  assert.equal(answers.length, 0, 'not before the engine answered');
   await settle();
   assert.deepEqual(answers, [true]);
   const refusing = rig({ tracks: [monoTrack('trk_1', { port: 0, channels: 1 })], answer: (method) => (method === 'command.execute' ? new ProtocolError('invalid_params', 'no') : {}) });

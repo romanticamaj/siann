@@ -421,6 +421,11 @@ test('the monitoring latency is the Routing section\'s last row: the mockup\'s .
   assert.equal(text(elements(span)[0]!), '10.7 ms');
   assert.equal(text(elements(row)[1]!), t('monitor.adjustBuffer'));
   assert.equal(row.attrs['aria-hidden'], undefined);
+  // One line under the pickers at the Inspector's width: English says "Latency" on the row and the whole term in the tooltip.
+  assert.equal(t('monitor.latency'), 'Latency');
+  assert.equal(span.attrs.title, t('monitor.latency.hint'));
+  assert.match(t('monitor.latency.hint'), /^Monitoring latency/);
+  assert.equal(translator('zh-Hant')('monitor.latency'), '監聽延遲');
   // Auto while armed monitors too.
   const auto = elements(find(find(inspectorOf('trk_c', { state: { ...ARMED, armed: ['trk_c'] } }), byAttr('data-part', 'inspector-routing')), byClass('sec-b'))).at(-1)!;
   assert.equal(text(elements(auto)[0]!), `${t('monitor.latency')} 10.7 ms`);

@@ -1149,6 +1149,8 @@ test('the record options panel, Record and the In row fit in every locale at eit
   const engine = await engineClient(page);
   await expect.poll(async () => ((await engine.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
   await page.getByTestId('track-header-trk_vox').locator('.name').click();
+  // The engine has the input, and the window knows once its engine.status says so: until then record enable is aria-disabled with "No audio input is open".
+  await expect(page.getByTestId('track-record-trk_vox')).not.toHaveAttribute('aria-disabled', 'true');
   await page.getByTestId('track-record-trk_vox').click();
   await expect(page.getByTestId('track-record-trk_vox')).toHaveAttribute('aria-pressed', 'true');
   const RECORD = '[data-testid=record-options] label, [data-testid=record-options] input, [data-part=transport-record], .irow .pick';
@@ -1523,6 +1525,14 @@ test('the record path\'s cards, the monitor menu, the notice and the latency row
       await expect(page.getByTestId('monitor-notice')).toBeHidden();
       await expect(page.getByTestId('monitor-latency')).toBeVisible();
       await check(`${where} (latency row)`, LATENCY, 'monitor-latency');
+      // The mockup's .mini is one line: the figure, then the link. Only the pseudo-locale's long words may wrap it.
+      if (locale !== 'pseudo') {
+        const oneLine = await page.getByTestId('monitor-latency').evaluate((el) => {
+          const [a, b] = [el.children[0]!.getBoundingClientRect(), el.children[1]!.getBoundingClientRect()];
+          return b.top < a.bottom && a.top < b.bottom && b.left >= a.right - 0.5;
+        });
+        if (!oneLine) failures.push(`${where} (latency row): the figure and the link are not on one line`);
+      }
       await monitor.click();
       await expect(monitor).toHaveAttribute('aria-pressed', 'false');
     }
@@ -1544,6 +1554,8 @@ test('the pending takes dialog fits in every locale at either window size', asyn
   const engine = await engineClient(page, { events: true });
   await expect.poll(async () => ((await engine.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
   await page.getByTestId('track-header-trk_vox').locator('.name').click();
+  // The engine has the input, and the window knows once its engine.status says so: until then record enable is aria-disabled with "No audio input is open".
+  await expect(page.getByTestId('track-record-trk_vox')).not.toHaveAttribute('aria-disabled', 'true');
   await page.getByTestId('track-record-trk_vox').click();
   await expect(page.getByTestId('track-record-trk_vox')).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('transport-record').click();
@@ -1694,6 +1706,8 @@ test('Record, the In row while a recording commits and the toast of a continued 
   await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
   await expect.poll(async () => ((await engine.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
   await page.getByTestId('track-header-trk_vox').locator('.name').click();
+  // The engine has the input, and the window knows once its engine.status says so: until then record enable is aria-disabled with "No audio input is open".
+  await expect(page.getByTestId('track-record-trk_vox')).not.toHaveAttribute('aria-disabled', 'true');
   await page.getByTestId('track-record-trk_vox').click();
   await expect(page.getByTestId('track-record-trk_vox')).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('transport-record').click();

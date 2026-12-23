@@ -121,6 +121,18 @@ async function actsFlush(root: Locator): Promise<void> {
 }
 const header = (id: string) => page.getByTestId(`track-header-${id}`);
 
+// The latency row is the mockup's .mini (`display:flex;justify-content:
+// space-between;padding:2px 0 0 46px`): it starts under the In picker, past
+// the label column, and the figure and the link stand on one line.
+async function latencyRowAsDrawn(latency: Locator): Promise<void> {
+  const figure = (await latency.locator('> span').boundingBox())!;
+  const link = (await latency.getByRole('button').boundingBox())!;
+  const pick = (await page.locator('[data-part="inspector-routing"] .irow .pick').first().boundingBox())!;
+  expect(Math.abs(figure.x - pick.x), 'indented under the picker').toBeLessThan(1);
+  expect(link.x, 'the link after the figure').toBeGreaterThanOrEqual(figure.x + figure.width - 0.5);
+  expect(link.y < figure.y + figure.height && figure.y < link.y + link.height, 'one line').toBe(true);
+}
+
 async function focusProject(): Promise<void> {
   const box = (await page.getByTestId('timeline-canvas').boundingBox())!;
   await page.mouse.click(box.x + 20, box.y + box.height - 10);
@@ -340,6 +352,9 @@ test('f: the monitor menu, the notice once per run and never after Don\'t remind
   await expect(monitor).toHaveAttribute('aria-haspopup', 'menu');
   await expect(latency).toBeHidden();
   await expect(latency).toHaveAttribute('aria-hidden', 'true');
+  // Its kept box is one line of the row's small text, not a field's height.
+  const kept = { height: await latency.evaluate((el) => el.getBoundingClientRect().height) };
+  expect(kept.height).toBeLessThan((await page.locator('[data-part="inspector-routing"] .irow .pick').first().boundingBox())!.height);
 
   // The menu: a right-click; Off is checked.
   await monitor.click({ button: 'right' });
@@ -364,6 +379,8 @@ test('f: the monitor menu, the notice once per run and never after Don\'t remind
   expect(frames).toBeGreaterThan(0);
   await expect(latency).toBeVisible();
   await expect(latency.locator('b.num')).toHaveText(`${((frames / RATE) * 1000).toFixed(1)} ms`);
+  await latencyRowAsDrawn(latency);
+  expect((await latency.boundingBox())!.height, 'shown or hidden, the row is as high').toBeCloseTo(kept.height, 0);
   await page.getByTestId('monitor-notice-ok').click();
   await expect(notice).toBeHidden();
   // Off and on again: no notice in this run.
@@ -386,7 +403,21 @@ test('f: the monitor menu, the notice once per run and never after Don\'t remind
   await expect(latency).toBeVisible();
   await latency.getByRole('button', { name: t('monitor.adjustBuffer') }).click();
   await expect(page.getByTestId('studio-setup')).toBeVisible();
-  await page.keyboard.press('Escape');
+  // The buffer is chosen there (m5c-ui-setup-complete): another size of the
+  // fake device, and the row shows the engine's new round trip.
+  const sizes = page.getByTestId('setup-buffer').getByRole('radio');
+  await expect(sizes.first()).toBeEnabled();
+  const other = page.getByTestId('setup-buffer').locator('[role="radio"][aria-checked="false"]').last();
+  const size = (await other.textContent())!;
+  await other.click();
+  await expect(page.getByTestId('setup-buffer').locator('[role="radio"][aria-checked="true"]')).toHaveText(size);
+  await expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', 'running');
+  await expect.poll(async () => ((await engine!.call('engine.status')).device as { bufferFrames: number } | null)?.bufferFrames).toBe(Number(size));
+  await page.getByTestId('setup-close').click();
+  await expect(page.getByTestId('studio-setup')).toBeHidden();
+  await expect.poll(async () => (await engine!.call('engine.status')).monitorRoundTripFrames as number).not.toBe(frames);
+  const after = (await engine!.call('engine.status')).monitorRoundTripFrames as number;
+  await expect(latency.locator('b.num')).toHaveText(`${((after / RATE) * 1000).toFixed(1)} ms`);
   await monitor.click();
   await expect(monitor).toHaveAttribute('aria-pressed', 'false');
   await quit();
