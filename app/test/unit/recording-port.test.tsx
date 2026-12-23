@@ -390,7 +390,7 @@ test('record enable on a track without an input is aria-disabled with the reason
   assert.equal(find(markup, byAttr('data-part', 'inspector-monitor')).attrs['aria-haspopup'], 'menu');
 });
 
-function inspectorOf(trackId: string, options: { caps?: Capabilities; status?: EngineStatus | null; state?: RecordState } = {}): Element {
+function inspectorOf(trackId: string, options: { caps?: Capabilities; status?: EngineStatus | null; state?: RecordState; noSetup?: boolean } = {}): Element {
   const caps = options.caps ?? FULL;
   const tracks = [vox(), keys(), { ...track('trk_c'), name: 'Auto', monitor: 'auto' } as TrackEntity];
   const snap = snapshotOf(tracks.map((t) => t.id), tracks, [], []);
@@ -398,7 +398,7 @@ function inspectorOf(trackId: string, options: { caps?: Capabilities; status?: E
   return parse(
     renderToStaticMarkup(
       <CapabilitiesContext.Provider value={caps}>
-        <RecordContext.Provider value={host(snap, caps, options.state ?? ARMED, status)}>
+        <RecordContext.Provider value={{ ...host(snap, caps, options.state ?? ARMED, status), ...(options.noSetup ? {} : { onStudioSetup: () => undefined }) }}>
           <Inspector client={fakeClient(snap, caps)} gestures={{} as unknown as GestureController} trackId={trackId} />
         </RecordContext.Provider>
       </CapabilitiesContext.Provider>,
@@ -424,6 +424,18 @@ test('the monitoring latency is the Routing section\'s last row: the mockup\'s .
   // Auto while armed monitors too.
   const auto = elements(find(find(inspectorOf('trk_c', { state: { ...ARMED, armed: ['trk_c'] } }), byAttr('data-part', 'inspector-routing')), byClass('sec-b'))).at(-1)!;
   assert.equal(text(elements(auto)[0]!), `${t('monitor.latency')} 10.7 ms`);
+});
+
+test('on an engine without Studio Setup the latency row is the figure alone: no Adjust buffer that does nothing', () => {
+  const t = translator('en');
+  const row = elements(find(find(inspectorOf('trk_b', { noSetup: true }), byAttr('data-part', 'inspector-routing')), byClass('sec-b'))).at(-1)!;
+  assert.equal(row.attrs['data-testid'], 'monitor-latency');
+  assert.deepEqual(elements(row).map((el) => el.tag), ['span']);
+  assert.equal(text(row), `${t('monitor.latency')} 10.7 ms`);
+  // Its hidden box holds the same words, so the same line.
+  const hidden = elements(find(find(inspectorOf('trk_a', { noSetup: true }), byAttr('data-part', 'inspector-routing')), byClass('sec-b'))).at(-1)!;
+  assert.equal(elements(hidden).length, 1);
+  assert.equal(elements(elements(find(find(inspectorOf('trk_a'), byAttr('data-part', 'inspector-routing')), byClass('sec-b'))).at(-1)!).length, 2);
 });
 
 test('while the track does not monitor, or the engine has no figure, the row keeps its box, empty and hidden from assistive technology; without features.monitoring it is absent', () => {

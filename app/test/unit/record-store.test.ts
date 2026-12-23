@@ -1008,6 +1008,33 @@ test('setMonitor sends one track.set_monitor for off, auto and input, nothing fo
   assert.equal(without.controller.setMonitor('trk_1', 'input'), false);
 });
 
+test('setMonitor tells its caller whether the engine accepted the mode: after the command, after a refusal, and when the guard holds it once the input opened', async () => {
+  const answers: boolean[] = [];
+  const r = rig({ tracks: [monoTrack('trk_1', { port: 0, channels: 1 })] });
+  assert.equal(r.controller.setMonitor('trk_1', 'input', (ok) => answers.push(ok)), true);
+  assert.deepEqual(answers, [], 'not before the engine answered');
+  await settle();
+  assert.deepEqual(answers, [true]);
+  const refusing = rig({ tracks: [monoTrack('trk_1', { port: 0, channels: 1 })], answer: (method) => (method === 'command.execute' ? new ProtocolError('invalid_params', 'no') : {}) });
+  assert.equal(refusing.controller.setMonitor('trk_1', 'input', (ok) => answers.push(ok)), true);
+  await settle();
+  assert.deepEqual(answers, [true, false]);
+  assert.equal(refusing.toasts.length, 1);
+  // Nothing sent: no answer.
+  assert.equal(r.controller.setMonitor('trk_x', 'input', (ok) => answers.push(ok)), false);
+  await settle();
+  assert.deepEqual(answers, [true, false]);
+  // macOS: the guard came while the input opened, so nothing is sent.
+  let heard = false;
+  const d = deferralOf(2);
+  const waiting = rig({ status: NO_INPUT, deferred: d.hook, tracks: [monoTrack('trk_1')], blocked: () => heard });
+  assert.equal(waiting.controller.setMonitor('trk_1', 'input', (ok) => answers.push(ok)), true);
+  heard = true;
+  await settle();
+  assert.deepEqual(answers, [true, false, false]);
+  assert.deepEqual(commandsOf(waiting.sent), []);
+});
+
 test('setMonitor opens the waiting input first for auto and input, and not for off', async () => {
   const d = deferralOf(2);
   const r = rig({ status: NO_INPUT, deferred: d.hook, tracks: [monoTrack('trk_1'), { ...monoTrack('trk_2'), monitor: 'input' } as TrackEntity] });

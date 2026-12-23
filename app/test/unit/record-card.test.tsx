@@ -29,7 +29,7 @@ import type { Locale, LocaleStore } from '../../src/renderer/i18n/locale';
 import { recordCard, armCard, type CardContext } from '../../src/renderer/model/record-card';
 import type { TrackEntity } from '../../src/renderer/model/document';
 import { cardPlace, listKey, MonitorMenuView, NoticeCardView, RecordCardView } from '../../src/renderer/shell/RecordCard';
-import { RecordCards } from '../../src/renderer/shell/record-context';
+import { NoticeRequest, RecordCards } from '../../src/renderer/shell/record-context';
 import { byAttr, byClass, classes, elements, find, findAll, parse, text, type Element } from './support/mockup';
 import { snapshotOf, track } from './support/timeline';
 
@@ -41,7 +41,7 @@ const CARDS = findAll(parse(SECTION.slice(SECTION.indexOf('<div class="cards">')
 const template = (kind: string) => parse(new RegExp(`${kind}:\\[\\d+,\\d+,\`([^\`]*)\`\\]`).exec(HTML)![1]!);
 
 const vox = (): TrackEntity => ({ ...track('trk_a'), name: 'Vox Lead', channels: 1 });
-const ctx = (locale: Locale = 'en', tracks: TrackEntity[] = [vox()]): CardContext => ({ t: translator(locale), snapshot: snapshotOf(tracks.map((t) => t.id), tracks, [], []), selectedTrack: null, device: 'Scarlett 4i4 USB', open: 2 });
+const ctx = (locale: Locale = 'en', tracks: TrackEntity[] = [vox()]): CardContext => ({ t: translator(locale), snapshot: snapshotOf(tracks.map((t) => t.id), tracks, [], []), selectedTrack: null, device: 'Scarlett 4i4 USB', open: 2, studioSetup: true });
 
 function render(node: ReactNode, locale: Locale = 'en'): Element {
   const before = localeStore();
@@ -73,7 +73,7 @@ test('a reason card is the mockup\'s: div.pop[role=dialog] with b.t, p and div.a
     assert.equal(pop.attrs['aria-describedby'], sentence.attrs.id);
     const button = find(find(pop, byClass('acts')), (el) => el.tag === 'button');
     assert.deepEqual(classes(button).sort(), ['btn0', 'strong']);
-    assert.equal(text(button), card.action.label);
+    assert.equal(text(button), card.action!.label);
   }
 });
 
@@ -117,6 +117,69 @@ test('the input card is popup(\'arm\'): b.t, p, then a listbox of [role=option] 
   // One row takes the tab stop (roving), the rest -1.
   assert.deepEqual(options.map((o) => o.attrs.tabindex), ['0', '-1', '-1']);
   assert.equal(findAll(pop, byClass('acts')).length, 0, 'the list is the action');
+});
+
+test('a card without an action is its title and sentence alone, and takes the focus itself', () => {
+  for (const block of ['noDevice', 'noInput'] as const) {
+    const card = recordCard(block, { ...ctx(), studioSetup: false })!;
+    const pop = find(render(<RecordCardView card={card} onAction={() => undefined} onChoose={() => undefined} />), byClass('pop'));
+    assert.deepEqual(elements(pop).map((el) => el.tag), ['b', 'p'], block);
+    assert.equal(findAll(pop, (el) => el.tag === 'button').length, 0, 'nothing that does nothing when pressed');
+    assert.equal(pop.attrs.tabindex, '-1', 'Escape and the reader still have a place');
+    assert.equal(pop.attrs.role, 'dialog');
+  }
+  // With an action the card is not a tab stop itself.
+  const withAction = find(render(<RecordCardView card={recordCard('noDevice', ctx())!} onAction={() => undefined} onChoose={() => undefined} />), byClass('pop'));
+  assert.equal(withAction.attrs.tabindex, undefined);
+});
+
+// UI redesign 3.0: a blocked control says why. While a proposal is heard the
+// input cannot change (the edit guard), so the card's options are
+// aria-disabled with the guard's reason instead of closing silently.
+test('under the edit guard the input card\'s options are aria-disabled with the guard\'s reason', () => {
+  const reason = translator('en')('guard.structural');
+  const card = armCard('noTrackInput', 'trk_a', ctx())!;
+  const held = find(render(<RecordCardView card={card} blocked={reason} onAction={() => undefined} onChoose={() => undefined} />), byClass('pop'));
+  const options = findAll(held, byAttr('role', 'option'));
+  assert.equal(options.length, 3);
+  for (const option of options) {
+    assert.equal(option.attrs['aria-disabled'], 'true');
+    assert.equal(option.attrs.title, reason);
+  }
+  assert.deepEqual(options.map((o) => o.attrs.tabindex), ['0', '-1', '-1'], 'still reachable, so the reason can be read');
+  const free = findAll(find(render(<RecordCardView card={card} onAction={() => undefined} onChoose={() => undefined} />), byClass('pop')), byAttr('role', 'option'));
+  for (const option of free) assert.ok(!('aria-disabled' in option.attrs) && !('title' in option.attrs));
+});
+
+// The notice follows the press that asked for it (UI redesign 11.1: not a
+// mode set by a plan or another connection): it is due only when the mode
+// that follows on that track is the one the press requested.
+test('the notice is due only for the mode its press requested: a refusal, another mode or another track ends the wait', () => {
+  const ask = new NoticeRequest();
+  assert.equal(ask.report('trk_a', 'off'), false, 'nothing was asked');
+  assert.equal(ask.report('trk_a', 'input'), false, 'a mode set elsewhere');
+  // The press, then the document says so.
+  ask.request('trk_a', 'off', 'input');
+  assert.equal(ask.report('trk_a', 'off'), false, 'not yet');
+  assert.equal(ask.report('trk_a', 'input'), true);
+  assert.equal(ask.report('trk_a', 'input'), false, 'once');
+  // Refused: a later mode from a plan or another connection opens nothing.
+  const refused = ask.request('trk_a', 'off', 'input');
+  ask.refused(refused);
+  assert.equal(ask.report('trk_a', 'input'), false);
+  // An older press's refusal does not end a newer press's wait.
+  const older = ask.request('trk_a', 'off', 'input');
+  ask.request('trk_a', 'off', 'input');
+  ask.refused(older);
+  assert.equal(ask.report('trk_a', 'input'), true);
+  // Another mode than the one requested.
+  ask.request('trk_a', 'off', 'input');
+  assert.equal(ask.report('trk_a', 'auto'), false);
+  assert.equal(ask.report('trk_a', 'input'), false, 'the wait ended');
+  // Another track selected.
+  ask.request('trk_a', 'off', 'input');
+  assert.equal(ask.report('trk_b', 'input'), false);
+  assert.equal(ask.report('trk_a', 'input'), false);
 });
 
 test('the notice is popup(\'mon\'): b.t, p, Got it (strong) and Don\'t remind again (quiet)', () => {
