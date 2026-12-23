@@ -7,7 +7,10 @@
 // state) or refused. The page is reloaded, since a route applies to sockets
 // made after it. Setting `lost` makes engine.status say device_lost, as a
 // device unplugged while it ran (m5c-ui-status-first-run); clearing it brings
-// the device back.
+// the device back. Setting `xruns` makes engine.status report that count in
+// place of the engine's own (a loaded computer's engine counts real ones, so
+// a test that measures the status bar sets "0", and one that measures the
+// dropouts sets a count).
 //
 // m5c-ui-setup-complete: the running entry carries its kind's details
 // (sampleRates, bufferSizes, hasControlPanel: test/unit/support/devices.ts
@@ -44,6 +47,8 @@ export interface DeviceRoute {
   hold(): () => void;
   // engine.status says device_lost while true.
   lost: boolean;
+  // engine.status' xruns, in place of the engine's own; null leaves them.
+  xruns: string | null;
 }
 
 export async function routeDevices(page: Page, running: { id: string; inputId: string | null }, list: readonly DeviceRow[] = WINDOWS.devices): Promise<DeviceRoute> {
@@ -65,6 +70,7 @@ export async function routeDevices(page: Page, running: { id: string; inputId: s
     refused,
     refuseValue: null,
     lost: false,
+    xruns: null,
     hold() {
       let open: () => void = () => undefined;
       gate = new Promise<void>((resolve) => (open = resolve));
@@ -121,7 +127,7 @@ export async function routeDevices(page: Page, running: { id: string; inputId: s
       if (!message.requestId || !statuses.delete(message.requestId) || !message.result) return ws.send(frame);
       const device = current && !route.lost ? statusNow() : null;
       const deviceError = device ? null : route.lost ? { code: 'device_lost', message: 'the device was disconnected' } : { code: 'device_open_failed', message: 'held' };
-      ws.send(JSON.stringify({ ...message, result: { ...message.result, device, deviceError } }));
+      ws.send(JSON.stringify({ ...message, result: { ...message.result, device, deviceError, ...(route.xruns !== null ? { xruns: route.xruns } : {}) } }));
     });
   });
   await page.reload();

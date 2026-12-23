@@ -588,6 +588,9 @@ test('the device segment, Studio Setup\'s lost, none and microphone states and t
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   const speakers = { id: 'Windows Audio/Speakers (Realtek)', inputId: 'Windows Audio/Microphone (Realtek)' };
   const route = await routeDevices(page, speakers);
+  // No dropouts, whatever the engine counted on this computer: the bar with
+  // them is the next test's.
+  route.xruns = '0';
   await expect(page.getByTestId('start-asio')).toBeVisible();
   for (const next of LOCALES) {
     await locale(next);
@@ -682,6 +685,89 @@ test('the device segment, Studio Setup\'s lost, none and microphone states and t
   for (const next of LOCALES) {
     await locale(next);
     await check('none', next);
+  }
+  expect(failures).toEqual([]);
+});
+
+// The status bar with dropouts and the No input tag (UI redesign 11.1, the
+// status bar's decisions of 2026-12-22 and 2026-12-23): the xruns' hint makes
+// the bar's longest line, and the bar gives way by what fits at any width, so
+// nothing leaves it at 1440x900 either (the pseudo-locale did, by 133 px, on
+// a CI runner whose engine counted real xruns). The count is the route's, not
+// the engine's, so the check is the same on any computer.
+test('the status bar with dropouts and the No input tag holds its parts and keeps its tags whole in every locale at either window size', async () => {
+  test.setTimeout(180_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-dropouts-'));
+  app = await launchApp({ sessionDir: null, userData: path.join(scratch, 'user-data'), languages: ['en-US'], audio: null });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const route = await routeDevices(page, { id: 'Windows Audio/Speakers (Realtek)', inputId: 'Windows Audio/Microphone (Realtek)' });
+  route.xruns = '7';
+  await page.getByTestId('start-audio-setup').click();
+  await page.getByTestId('setup-input').selectOption('');
+  await expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', 'running');
+  await page.getByTestId('setup-close').click();
+  await expect(page.locator('.devseg .tag.warn')).toBeVisible();
+  await expect(page.getByTestId('xruns')).toHaveText('7');
+  await expect(page.locator('.xruns-warn')).toBeVisible();
+  const failures: string[] = [];
+  for (const next of LOCALES) {
+    await page.evaluate((to) => window.__siannLocale!.setLocale(to as never), next);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', next);
+    for (const size of SIZES) {
+      await layOut(size);
+      await expect(page.locator('.xruns-warn')).toBeVisible();
+      // With room (the three catalogs at 1440 px) nothing is shortened.
+      const roomy = next !== 'pseudo' && size.width === 1440;
+      const problems = await page.evaluate((roomy) => {
+        const out: string[] = [];
+        const bar = document.querySelector<HTMLElement>('footer.statusbar')!;
+        const box = bar.getBoundingClientRect();
+        const text = (el: Element) => `"${(el.textContent ?? '').trim().slice(0, 40)}"`;
+        if (document.documentElement.scrollWidth > window.innerWidth) out.push(`the window scrolls sideways: ${document.documentElement.scrollWidth} > ${window.innerWidth}`);
+        if (bar.scrollWidth > bar.clientWidth) out.push(`the bar holds ${bar.scrollWidth} in ${bar.clientWidth}`);
+        // Each part is inside the bar, and after the part before it.
+        let edge = box.left;
+        for (const part of bar.children) {
+          const r = part.getBoundingClientRect();
+          if (r.width === 0 || part.tagName === 'DIALOG') continue;
+          if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push(`${text(part)} ${Math.round(r.left)}..${Math.round(r.right)} leaves the bar ${Math.round(box.left)}..${Math.round(box.right)}`);
+          if (r.left < edge - 0.5) out.push(`${text(part)} starts at ${Math.round(r.left)}, under the part before it, which ends at ${Math.round(edge)}`);
+          edge = r.right;
+        }
+        // The tag, the xruns' count and the about line's licence and source are whole.
+        const segment = bar.querySelector<HTMLElement>('[data-part=status-device]')!;
+        const within = segment.getBoundingClientRect();
+        const tags = [...segment.querySelectorAll<HTMLElement>('.tag')];
+        if (tags.length !== 1) out.push(`${tags.length} tags`);
+        for (const tag of tags) {
+          const r = tag.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(tag);
+          if (r.width === 0) out.push(`the tag ${text(tag)} has no width`);
+          else if (r.left < within.left - 0.5 || r.right > within.right + 0.5) out.push(`the tag ${text(tag)} ${Math.round(r.left)}..${Math.round(r.right)} leaves the segment ${Math.round(within.left)}..${Math.round(within.right)}`);
+          if (tag.scrollWidth > tag.clientWidth || range.getBoundingClientRect().width > r.width + 0.5 || range.getClientRects().length !== 1) out.push(`the tag ${text(tag)} is cut`);
+        }
+        for (const el of bar.querySelectorAll<HTMLElement>('[data-testid=xruns], .about-tail')) {
+          const r = el.getBoundingClientRect();
+          const parent = el.parentElement!.getBoundingClientRect();
+          if (r.width === 0) out.push(`${text(el)} has no width`);
+          else if (r.left < Math.max(box.left, parent.left) - 0.5 || r.right > Math.min(box.right, parent.right) + 0.5) out.push(`${text(el)} ${Math.round(r.left)}..${Math.round(r.right)} is not whole in the bar`);
+        }
+        if (!bar.querySelector('.xruns-warn')) out.push('no dropouts');
+        if (roomy) {
+          // Whole: no text is wider than its box, and the kind is shown.
+          for (const el of bar.querySelectorAll<HTMLElement>('.about-summary, [data-part=status-device], [data-part=status-device] .lead, [data-part=status-xruns]')) {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            if (el.scrollWidth > el.clientWidth || range.getBoundingClientRect().width > el.getBoundingClientRect().width + 0.5) out.push(`${text(el)} is shortened with room in the bar`);
+          }
+          if (segment.querySelector<HTMLElement>('.kind')?.getClientRects().length === 0) out.push('the kind is left out with room in the bar');
+        }
+        return out;
+      }, roomy);
+      for (const entry of problems) failures.push(`dropouts, no input ${next} ${size.width}x${size.height}: ${entry}`);
+    }
   }
   expect(failures).toEqual([]);
 });
