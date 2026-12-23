@@ -964,6 +964,13 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
       }
       return out;
     }, selector);
+    // A menu's hints and reasons carry meaning: Chinese text is at least 11 px (UI redesign 11.2).
+    const zhSmall = async (what: string, root: string) => {
+      if (locale !== 'zh-Hant' && locale !== 'zh-Hans') return;
+      const sizes = await page.locator(`.${root} .mi small`).evaluateAll((els) => els.map((el) => `${(el.textContent ?? '').trim()}: ${parseFloat(getComputedStyle(el).fontSize)}`));
+      if (sizes.length === 0) failures.push(`${at}: ${what} has no hint to measure`);
+      for (const entry of sizes) if (parseFloat(entry.slice(entry.lastIndexOf(':') + 1)) < 11) failures.push(`${at}: ${what} hint "${entry}" px under 11 px`);
+    };
     // The Sends rack: the strip's slots show the dot, the name and the value at rest.
     await page.locator('[data-part="mixer-racks"]').getByTestId('rack-sends').click();
     await page.mouse.move(1, 1);
@@ -987,6 +994,7 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
     await page.getByTestId('send-level-snd_fit').click({ button: 'right' });
     await expect(page.getByTestId('send-options-menu')).toBeVisible();
     for (const entry of await measure(MENU('send-menu'))) failures.push(`${at}: send menu ${entry}`);
+    await zhSmall('send menu', 'send-menu');
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('send-options-menu')).toHaveCount(0);
     // The empty slot's menu: the buses and add-bus-and-send.
@@ -1011,6 +1019,8 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
     await expect(page.getByTestId('output-menu')).toBeVisible();
     await expect(page.getByTestId('output-menu-bus_fit_pre').locator('small')).toBeVisible();
     for (const entry of await measure(MENU('output-menu'))) failures.push(`${at}: output menu ${entry}`);
+    // The loop reason on the disabled destination is the only explanation of why it cannot be chosen.
+    await zhSmall('output menu, the loop reason', 'output-menu');
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('output-menu')).toHaveCount(0);
     // The menu labels: the catalog's words, different from the English ones in Chinese.
