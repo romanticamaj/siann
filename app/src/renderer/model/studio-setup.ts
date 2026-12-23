@@ -42,7 +42,10 @@
 // device choice refused with its remembered values is sent once more without
 // them: opened, the values are dropped and the device runs; refused too, the
 // values stay and the device that ran goes back with its own. A media code
-// drops nothing. The Control Panel sends
+// drops nothing. Retry of such a refusal, or of a start-up notice, is the
+// device choice again (the banner keeps it without values), so the
+// remembered values go as remembered and the same rule holds; Retry of a
+// refused value the user chose asks that value again as the user's. The Control Panel sends
 // engine.open_control_panel; when the same device then runs at another rate
 // or size (the host reopened it at the driver's values and said the devices
 // changed), those become its remembered values.
@@ -445,7 +448,12 @@ export class StudioSetupController {
   retry(): Promise<boolean> {
     const banner = setupBanner(this.#view, this.#options.status.getSnapshot());
     const choice = !banner || banner.kind === 'media' ? null : banner.kind === 'notice' ? banner.notice.retry : banner.retry;
-    return choice ? this.choose(choice) : Promise.resolve(false);
+    if (!choice) return Promise.resolve(false);
+    // A value the user chose is asked again as the user's. Any other Retry is
+    // the device choice: its values are the remembered ones, read again, so
+    // one the device refuses is dropped with the device open.
+    if (banner?.kind === 'refused' && banner.value) return this.#choose(choice, banner.value);
+    return this.choose(bare(choice));
   }
 
   #shown() {
@@ -512,7 +520,7 @@ export class StudioSetupController {
       if (!ok) {
         // The same output with another input: the input is what was refused.
         const refused = choice.output === ran.output && choice.input !== null && choice.input !== ran.input ? choice.input : choice.output;
-        banner = { kind: 'refused', device: name(refused), returned, ...refusal, retry: choice, statusKey: '', ...(explicit ? { value: explicit } : {}) };
+        banner = { kind: 'refused', device: name(refused), returned, ...refusal, retry: explicit ? choice : bare(choice), statusKey: '', ...(explicit ? { value: explicit } : {}) };
       }
     }
     await status.refresh?.();

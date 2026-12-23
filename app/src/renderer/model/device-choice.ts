@@ -49,7 +49,8 @@ export interface DeviceNotice {
   readonly device: string;
   // The output that runs, or null when none does.
   readonly used: string | null;
-  // The refusal, and what Retry selects.
+  // The refusal, and what Retry selects: the devices alone, since Studio
+  // Setup's Retry reads the remembered values again.
   readonly code?: string;
   readonly message?: string;
   readonly retry?: DeviceSelection;
@@ -320,13 +321,13 @@ export class DeviceChoice {
     }
     if (target.input !== null) {
       const second = await open({ ...target, input: null });
-      if (!second.refusal) return { reason: 'refused', role: 'input', device: name(target.input), used: name(target.output), ...refusal, retry: target };
+      if (!second.refusal) return { reason: 'refused', role: 'input', device: name(target.input), used: name(target.output), ...refusal, retry: bare(target) };
       refusal = second.refusal;
       if (refusal.code === 'disconnected') return null;
     }
     const back = before && before.output !== target.output ? await open(before) : null;
     const used = back && !back.refusal ? name(before!.output) : null;
-    return { reason: 'refused', role: 'output', device: name(target.output), used, ...refusal, retry: target };
+    return { reason: 'refused', role: 'output', device: name(target.output), used, ...refusal, retry: bare(target) };
   }
 
   #defer(plan: Plan | null): void {

@@ -5771,7 +5771,12 @@ MySong.siann/                    a directory
   cause: they are dropped from the record and the device stays open. If it is
   refused too, the device is the cause: the values are kept and the refusal
   path above runs, going back to the device that ran with its own remembered
-  values. A media code or `disconnected` drops nothing. After `engine.open_control_panel` sent from Studio Setup,
+  values. Retry of that refusal, or of a start-up notice, is the same device
+  choice again: it carries the remembered values as remembered, never as
+  values the user chose, so the rule above holds for it (a value refused while
+  the selection without it opens is dropped, the device stays open and is
+  kept, and no refusal is shown). Retry of a refused value the user chose
+  asks that value again. A media code or `disconnected` drops nothing. After `engine.open_control_panel` sent from Studio Setup,
   when the same device runs with another rate or buffer size at the following
   `engine.devices_changed` (the host reopened it at the driver's values), those
   values become the device's remembered ones, so the next start does not undo
