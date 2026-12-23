@@ -875,6 +875,7 @@ export const zhHans: Catalog = {
   'routing.loop': '{bus} 已输出到 {target}，会绕回自己',
   'routing.menu': '{owner} 的输出选项',
   'mixer.addBus': '添加总线',
+  'mixer.addBusLabel': '总线',
   'bus.rename': '重命名 {bus}',
   'bus.confirmRemove': '移除总线 {bus}？',
   'bus.confirmSends': '{names} 发送到它的发送会被移除。',

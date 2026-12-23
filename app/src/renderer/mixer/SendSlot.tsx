@@ -3,12 +3,13 @@
 // switch lit) and the Inspector's sec('Sends', body, count).
 //
 // A strip's send slot is the UX review's sends-a slot (mix-ai/mockup.html):
-// .slot.send-slot holding the on dot (.pw, a button: send.set_enabled,
+// .slot.send-slot holding the level's fill (span.fill, its width inline at
+// the fader's taper; none while the send is off, as sends-a's off slot), the
+// on dot (.pw, a button: send.set_enabled,
 // pressed while on), the bus's name (.n), which is the level control (a
 // horizontal drag is one gesture on {ref: send:<id>, param: level} and one
 // revision, Shift fine, Ctrl-click 0 dB, an arrow key steps; the value in
-// aria-valuetext; the level fills the slot from the left at the fader's
-// taper), and the level's value (.v), always shown, with the catalog's pre
+// aria-valuetext), and the level's value (.v), always shown, with the catalog's pre
 // mark before it for a pre-fader send; a double-click on the value types
 // one. A right-click, Shift+F10 or the menu key opens the send's menu
 // (SendMenu.tsx: on, post, pre, 0 dB, type, remove); Delete on a focused
@@ -127,6 +128,7 @@ function FilledSlot({ variant, client, gestures, sendId, entity, busName, trackN
   const guard = useEditGuard();
   const slot = useRef<HTMLDivElement | null>(null);
   const tooltip = useRef<HTMLSpanElement | null>(null);
+  const fillBar = useRef<HTMLSpanElement | null>(null);
   const [editing, setEditing] = useState(false);
   const [menuAt, setMenuAt] = useState<PopupPosition | null>(null);
   const level = entity?.levelMilliDb ?? 0;
@@ -141,7 +143,10 @@ function FilledSlot({ variant, client, gestures, sendId, entity, busName, trackN
     value: level,
     gestures,
     travel: () => slot.current?.clientWidth ?? 1,
-    preview: (_next, at) => slot.current?.style.setProperty('--send-fill', percent(at)),
+    preview: (_next, at) => {
+      slot.current?.style.setProperty('--send-fill', percent(at));
+      if (fillBar.current) fillBar.current.style.width = percent(at);
+    },
     tooltip: (text) => showTooltip(tooltip.current, text),
   });
   const removal = ghosts.remove.find((g) => g.sendId === sendId);
@@ -240,6 +245,7 @@ function FilledSlot({ variant, client, gestures, sendId, entity, busName, trackN
       onKeyDown={onKeyDown}
       {...(removal ? ghostAttrs(view, [removal.step], removal.mode) : {})}
     >
+      {strip && enabled ? <span ref={fillBar} className="fill" style={{ width: percent(milliDbToPosition(level)) }} /> : null}
       {on}
       {editing ? typed : shown}
       <span ref={tooltip} className="value-tooltip" data-testid={`${prefix}send-level-tooltip-${sendId}`} role="status" hidden />

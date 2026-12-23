@@ -939,6 +939,7 @@ export const en = {
   'routing.loop': '{bus} already outputs to {target}: it would loop back',
   'routing.menu': 'Outputs of {owner}',
   'mixer.addBus': 'Add bus',
+  'mixer.addBusLabel': 'Bus',
   'bus.rename': 'Rename {bus}',
   'bus.confirmRemove': 'Remove bus {bus}?',
   'bus.confirmSends': 'The sends from {names} to it are removed.',

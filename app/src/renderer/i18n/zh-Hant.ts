@@ -875,6 +875,7 @@ export const zhHant: Catalog = {
   'routing.loop': '{bus} 已輸出到 {target}，會繞回自己',
   'routing.menu': '{owner} 的輸出選項',
   'mixer.addBus': '新增匯流排',
+  'mixer.addBusLabel': '匯流排',
   'bus.rename': '重新命名 {bus}',
   'bus.confirmRemove': '移除匯流排 {bus}？',
   'bus.confirmSends': '{names} 傳送到它的傳送會被移除。',

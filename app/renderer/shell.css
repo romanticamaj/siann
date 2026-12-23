@@ -1348,18 +1348,24 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 .ins > .slot:has(> .slot-open:focus-visible) { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
 .rack-refusal { flex: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--err); font-size: var(--fs-9h); }
 /* A send slot (m5b-ui-sends-buses, m5c-ui-sends; the mix-ai mockup's sends-a
-   slot): the level fills the slot from the left at the fader's taper
-   (--send-fill, set inline) on the slot's own --bg-5 (UI redesign 11.1); a
-   send that is off dims its dot and name as a bypassed insert, and its
-   value stays at --tx-2 as sends-a draws it. A strip's slot draws the on
-   dot (.pw, a button, for the slot's ::before), the bus's name (.n), the
-   level control, and the value (.v), always shown, with the pre mark before
-   it; the Inspector's slot keeps its buttons, the fill on the name. */
+   slot): the level fills the slot from the left at the fader's taper on
+   --bg-5 (UI redesign 11.1); in a strip's slot that is sends-a's span.fill
+   (its width inline), under the name and the value, and an off send draws
+   none. A send that is off dims its dot to --tx-4 and its name to --tx-hint
+   (sends-a's --tx-label: the name says which bus, 4.5:1 on the slot, 11.2),
+   and its value stays at --tx-2 as sends-a draws it. A strip's slot draws
+   the on dot (.pw, a button, for the slot's ::before), the bus's name (.n),
+   the level control, and the value (.v), always shown, with the pre mark
+   before it; the Inspector's slot keeps its buttons, the fill on the name
+   (--send-fill, set inline). */
 .send-level { cursor: ew-resize; touch-action: none; user-select: none; }
-.ins > .slot.send-slot { background-image: linear-gradient(to right, var(--bg-5) var(--send-fill), transparent var(--send-fill)); }
+.ins > .slot.send-slot { position: relative; }
+.send-slot > .fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--bg-5); pointer-events: none; }
+.send-slot > .pw, .send-slot > .n, .send-slot > .v, .send-slot > .value-input { position: relative; z-index: 1; }
 .islot .send-level { background: linear-gradient(to right, var(--bg-5) var(--send-fill), transparent var(--send-fill)); }
 .slot.off, .islot.off { color: var(--tx-4); }
 .slot.off::before, .islot.off::before { background: var(--tx-4); }
+.slot.send-slot.off, .islot.send-slot.off { color: var(--tx-hint); }
 .slot-btn.pre, .islot-btn.pre { font-size: var(--fs-micro); }
 .ins > .slot.send-slot::before { display: none; }
 .slot.send-slot > .pw { flex: none; width: var(--insert-slot-dot); height: var(--insert-slot-dot); min-height: 0; padding: 0; border: 0; border-radius: var(--radius-round); background: var(--tx-4); cursor: pointer; }
@@ -1380,8 +1386,9 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 .send-menu .mi:disabled, .output-menu .mi:disabled { color: var(--tx-4); background: none; }
 .send-menu .mi > svg.i.s { flex: none; }
 /* The MixConsole's Add Bus (m5c-ui-sends; the mix-ai mockup's .addbus): a
-   narrow column before the master, its words set vertically. */
-.mixer > .addbus { flex: none; width: calc(var(--space) * 7.5); min-height: 0; padding: 0; border: 0; border-right: var(--hairline) solid var(--divider); border-radius: 0; background: var(--bg-1); color: var(--tx-3); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); font-size: var(--fs-small); }
+   narrow column before the master, its short label set vertically in
+   --tx-hint (the mockup's --tx-label; 4.5:1 on --bg-1, 11.2). */
+.mixer > .addbus { flex: none; width: calc(var(--space) * 7.5); min-height: 0; padding: 0; border: 0; border-right: var(--hairline) solid var(--divider); border-radius: 0; background: var(--bg-1); color: var(--tx-hint); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); font-size: var(--fs-small); }
 .mixer > .addbus:hover:not(:disabled) { background: var(--bg-3); color: var(--tx-1); }
 .mixer > .addbus:disabled { color: var(--tx-4); }
 .addbus > span { writing-mode: vertical-rl; letter-spacing: var(--letter-spacing-10); }

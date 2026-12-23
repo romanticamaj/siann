@@ -36,8 +36,9 @@
 // Add Bus (m5c-ui-sends; UI redesign 3.4, 11.1; the mix-ai mockup's .addbus):
 // a button before the master, on an engine that lists buses and bus.add,
 // runs the menu command mixer.bus.add (onAddBus, which App registers): a
-// "Bus N", selected and scrolled to. The edit guard disables it with the
-// reason.
+// "Bus N", selected and scrolled to. Its label is the mockup's short word
+// ("Bus", "匯流排"), "Add bus" its tooltip and name. The edit guard
+// disables it with the reason.
 
 import { useContext, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 
@@ -192,7 +193,7 @@ export function Mixer({ client, gestures, realtime, selectedTrackId = null, onMe
         {busesListed(can) && can.command('bus.add') ? (
           <button type="button" className="addbus" data-testid="mixer-add-bus" title={guard ?? t('mixer.addBus')} aria-label={t('mixer.addBus')} disabled={guard !== null} onClick={() => onAddBus?.()}>
             <Icon name="plus" small />
-            <span>{t('mixer.addBus')}</span>
+            <span>{t('mixer.addBusLabel')}</span>
           </button>
         ) : null}
         {hasMaster ? <MasterStrip client={client} gestures={gestures} /> : null}
