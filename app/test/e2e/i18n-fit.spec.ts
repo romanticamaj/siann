@@ -904,17 +904,21 @@ test('the rack switch, the slots, the Inspector\'s Inserts section and the picke
 
 
 // m5b-ui-sends-buses (UI redesign 3.4, 6.3): the three rack switches, a send
-// slot's controls (on, PRE / POST, Remove) and the empty slot's +, the output
-// selector's slot, the Inspector's Routing and Sends sections, the bus
-// picker and the Add Bus and Remove Bus menu labels fit in en, zh-TW, zh-CN
-// and the pseudo-locale at 1440x900 and 1024x700, the lower and the left zone
-// shown (a small window starts with them collapsed). The bus name in a slot ellipsises inside its box by
-// design, so the check is on the controls, and on the room the name keeps
-// in a strip's slot (a strip's PRE / POST is measured focused, where it shows).
-const SENDS = '[data-part=mixer-racks] button, .slot:hover button:not(.pre), .slot.empty, .islot button, .islot.empty, [data-part=inspector-routing] .irow > span:first-child, [data-part=inspector-sends] .sec-h, [data-part=inspector-routing] .sec-h';
+// slot's controls and the empty slot's +, the output selector's slot, the
+// Inspector's Routing and Sends sections and the Add Bus and Remove Bus menu
+// labels fit in en, zh-TW, zh-CN and the pseudo-locale at 1440x900 and
+// 1024x700, the lower and the left zone shown (a small window starts with
+// them collapsed). m5c-ui-sends (11.1, 11.2): the strip's send slot is the
+// on dot, the name and the value (.v, with the pre mark), the name keeping a
+// measured minimum width beside the value in the 80 px slot; the three menus
+// (the empty slot's, a send's, a bus's output menu with its loop reason) and
+// the MixConsole's Add Bus button fit too. The bus name in a slot ellipsises
+// inside its box by design, so the check is on the controls and the value.
+const SENDS = '[data-part=mixer-racks] button, .send-slot .v, .slot.empty, .islot button, .islot.empty, [data-part=inspector-routing] .irow > span:first-child, [data-part=inspector-sends] .sec-h, [data-part=inspector-routing] .sec-h';
 const ROUTING = '.ins .slot, [data-part=inspector-routing] .pick';
+const MENU = (root: string) => `.${root} .mh, .${root} .mi, .${root} .mi small, .${root} .mi kbd`;
 
-test('the rack switches, the send slots, the output selector, the Routing and Sends sections and the bus picker fit in every locale at either window size', async () => {
+test('the rack switches, the send slots, the output selector, the Routing and Sends sections, the send and output menus and Add Bus fit in every locale at either window size', async () => {
   test.setTimeout(240_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-sends-'));
   const sessionDir = seedBundle(scratch, TRACKS);
@@ -927,7 +931,9 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
       { op: 'bus.add', busId: 'bus_fit', name: 'Verb' },
       { op: 'send.add', sendId: 'snd_fit', trackId: 'trk_keys', busId: 'bus_fit', levelMilliDb: 0, pre: false },
       { op: 'bus.add', busId: 'bus_fit_pre', name: 'Delay' },
-      { op: 'send.add', sendId: 'snd_fit_pre', trackId: 'trk_bass', busId: 'bus_fit_pre', levelMilliDb: 0, pre: true },
+      { op: 'send.add', sendId: 'snd_fit_pre', trackId: 'trk_bass', busId: 'bus_fit_pre', levelMilliDb: -12000, pre: true },
+      // Delay outputs to Verb: Verb's output menu shows Delay disabled with the loop reason.
+      { op: 'bus.set_output', busId: 'bus_fit_pre', output: { busId: 'bus_fit' } },
     ],
   });
   engine.close();
@@ -957,39 +963,53 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
       }
       return out;
     }, selector);
-    // The Sends rack, its slot hovered (its buttons show then).
+    // The Sends rack: the strip's slots show the dot, the name and the value at rest.
     await page.locator('[data-part="mixer-racks"]').getByTestId('rack-sends').click();
-    // The level (the bus name) keeps its room in the strip's 80 px slot: more
-    // than half of it at rest, a pre-fader send's too, and more than a third
-    // hovered, beside on and Remove (fix round 1).
-    const room = (id: string) => page.getByTestId(`send-${id}`).evaluate((slot) => {
-      const level = slot.querySelector('.send-level')!;
-      return level.getBoundingClientRect().width / slot.getBoundingClientRect().width;
-    });
     await page.mouse.move(1, 1);
+    // The name keeps at least a quarter of the strip's 80 px slot beside the value (a pre-fader one's too).
+    const room = (id: string) => page.getByTestId(`send-${id}`).evaluate((slot) => ({
+      name: slot.querySelector('.n')!.getBoundingClientRect().width,
+      slot: slot.getBoundingClientRect().width,
+      value: (slot.querySelector('.v') as HTMLElement).getBoundingClientRect().right,
+      right: slot.getBoundingClientRect().right,
+    }));
     for (const id of ['snd_fit', 'snd_fit_pre']) {
-      const share = await room(id);
-      if (share <= 0.5) failures.push(`${at}: ${id} at rest, the level has ${share.toFixed(2)} of the slot`);
-      await page.getByTestId(`send-${id}`).hover();
-      const hovered = await room(id);
-      if (hovered <= 1 / 3) failures.push(`${at}: ${id} hovered, the level has ${hovered.toFixed(2)} of the slot`);
+      const r = await room(id);
+      if (r.name < r.slot / 4) failures.push(`${at}: ${id}, the name has ${r.name.toFixed(1)} of ${r.slot.toFixed(1)} px`);
+      if (r.value > r.right) failures.push(`${at}: ${id}, the value ends past the slot`);
     }
-    await page.getByTestId('send-snd_fit').hover();
-    await expect(page.getByTestId('send-snd_fit').locator('button')).toHaveCount(3);
+    await expect(page.getByTestId('send-value-snd_fit_pre').locator('.pre')).toHaveText(new RegExp('.'));
     for (const entry of await measure(SENDS)) failures.push(`${at}: ${entry}`);
-    // A strip's PRE / POST shows while it holds the keyboard focus.
-    await page.getByTestId('send-pre-snd_fit').focus();
-    for (const entry of await measure('.ins > .slot:focus-within > button.pre')) failures.push(`${at}: ${entry}`);
-    expect(await page.getByTestId('send-pre-snd_fit').evaluate((el) => el.getBoundingClientRect().width), `${at}: PRE / POST focused`).toBeGreaterThan(0);
-    // The bus picker of an empty slot.
-    await page.getByTestId('mixer-strip-trk_bass').locator('.slot.empty').first().click();
-    await expect(page.getByTestId('bus-picker')).toBeVisible();
-    for (const entry of await measure('.bus-picker button, .bus-picker .picker-title')) failures.push(`${at}: ${entry}`);
-    await page.getByTestId('bus-picker').getByTestId('picker-close').click();
-    await expect(page.getByTestId('bus-picker')).toBeHidden();
+    // A send's menu (a right-click on its name).
+    await page.getByTestId('send-level-snd_fit').click({ button: 'right' });
+    await expect(page.getByTestId('send-options-menu')).toBeVisible();
+    for (const entry of await measure(MENU('send-menu'))) failures.push(`${at}: send menu ${entry}`);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('send-options-menu')).toHaveCount(0);
+    // The empty slot's menu: the buses and add-bus-and-send.
+    await page.getByTestId('mixer-strip-trk_kick').locator('.slot.empty').first().click();
+    await expect(page.getByTestId('send-menu')).toBeVisible();
+    await expect(page.getByTestId('send-menu-add-bus')).toBeVisible();
+    for (const entry of await measure(MENU('send-menu'))) failures.push(`${at}: add menu ${entry}`);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('send-menu')).toHaveCount(0);
+    // The Add Bus button before the master: its words stay inside it.
+    const addBus = await page.getByTestId('mixer-add-bus').evaluate((button) => {
+      const box = button.getBoundingClientRect();
+      const words = button.querySelector('span')!.getBoundingClientRect();
+      return words.left >= box.left - 0.5 && words.right <= box.right + 0.5 && words.top >= box.top - 0.5 && words.bottom <= box.bottom + 0.5;
+    });
+    if (!addBus) failures.push(`${at}: the Add Bus button's words leave it`);
     // The Routing rack: the output selectors' slots and the Inspector's Out row.
     await page.locator('[data-part="mixer-racks"]').getByTestId('rack-routing').click();
     for (const entry of await measure(ROUTING)) failures.push(`${at}: ${entry}`);
+    // Verb's output menu: Delay disabled with the loop reason.
+    await page.getByTestId('output-bus_fit').click();
+    await expect(page.getByTestId('output-menu')).toBeVisible();
+    await expect(page.getByTestId('output-menu-bus_fit_pre').locator('small')).toBeVisible();
+    for (const entry of await measure(MENU('output-menu'))) failures.push(`${at}: output menu ${entry}`);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('output-menu')).toHaveCount(0);
     // The menu labels: the catalog's words, different from the English ones in Chinese.
     const labels = await app.evaluate(({ Menu }) => ['mixer.bus.add', 'mixer.bus.remove'].map((id) => Menu.getApplicationMenu()?.getMenuItemById(id)?.label ?? null));
     expect(labels.every((l) => typeof l === 'string' && l.length > 0), `${at}: ${labels.join(', ')}`).toBe(true);

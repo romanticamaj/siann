@@ -28,7 +28,7 @@ import type { Locale, LocaleStore } from '../../src/renderer/i18n/locale';
 import { installLocaleStore, localeStore } from '../../src/renderer/i18n/t';
 import { Mixer } from '../../src/renderer/mixer/Mixer';
 import { percent, Strip } from '../../src/renderer/mixer/Strip';
-import { milliDbToPosition } from '../../src/renderer/mixer/taper';
+import { MINUS_INFINITY_MILLI_DB, milliDbToPosition } from '../../src/renderer/mixer/taper';
 import type { Capabilities } from '../../src/renderer/model/capabilities';
 import type { AutomationLaneEntity, BusEntity, PluginSlotEntity, SendEntity, TrackEntity } from '../../src/renderer/model/document';
 import type { GestureController } from '../../src/renderer/model/gesture-controller';
@@ -155,7 +155,9 @@ const snare = (): TrackEntity => ({ ...track('trk_b'), name: 'Snare', gainMilliD
 test('a strip has strip()\'s rows in its order and classes, the track colour as --c', () => {
   const app = strips(render([kick(), snare()]))[0]!;
   const mockup = mockupStrip(0);
-  assert.equal(sig(app), sig(mockup));
+  // .bus (m5c-ui-sends): the mix-ai mockup's dark name tag with the colour bar (shell.css, .strip.bus .nametag).
+  assert.ok(classes(app).includes('bus'));
+  assert.equal(sig(app).replace('.bus', ''), sig(mockup));
   assert.deepEqual(elements(app).map(sig), elements(mockup).map(sig));
   assert.deepEqual(elements(app).map(sig), ['div.ins', 'div.panrow', 'div.btns', 'div.fad', 'div.readout', 'div.btns', 'div.nametag']);
   // trk_a hashes to palette entry 8 (timeline-colour.test.ts).
@@ -805,6 +807,7 @@ function renderBuses(
 const busStrips = (root: Element) => strips(root).filter((s) => (s.attrs['data-testid'] ?? '').startsWith('mixer-strip-bus-'));
 const verb = (): BusEntity => ({ ...bus('bus_v', 'Verb'), gainMilliDb: -6000, pan: -2500 });
 const delay = (): BusEntity => ({ ...bus('bus_d', 'Delay'), mute: true });
+const NO_BUS_ADD: Capabilities = { ...FULL, commands: (FULL.commands ?? []).filter((c) => c !== 'bus.add') };
 
 test('a bus strip has strip()\'s rows in its order and classes, its colour the palette entry of its id', () => {
   const root = renderBuses([kick()], [verb()], []);
@@ -891,47 +894,94 @@ test('the Routing rack: one .slot, the output selector naming the master or the 
   assert.deepEqual(elements(rack).map(sig), ['div.slot']);
   const slot = elements(rack)[0]!;
   assert.equal(text(find(slot, byClass('slot-name'))), 'Master');
-  const select = find(slot, (el) => el.tag === 'select');
-  assert.equal(select.attrs['data-testid'], 'output-trk_a');
-  assert.deepEqual(findAll(select, (el) => el.tag === 'option').map((o) => [o.attrs.value, text(o)]), [['', 'Master'], ['bus_v', 'Verb'], ['bus_d', 'Delay']]);
+  // m5c-ui-sends: a button that opens the output menu at the slot (no native select).
+  assert.equal(findAll(root, (el) => el.tag === 'select').length, 0);
+  const opener = find(slot, byAttr('data-testid', 'output-trk_a'));
+  assert.equal(opener.tag, 'button');
+  assert.equal(opener.attrs['aria-haspopup'], 'menu');
+  assert.equal(opener.attrs['aria-expanded'], 'false');
+  assert.equal(opener.attrs['aria-label'], 'Output of Kick');
   assert.equal(text(find(find(two!, byClass('ins')), byClass('slot-name'))), 'Verb');
-  // A bus's selector: the master and the other buses.
   const delayStrip = busStrips(root)[1]!;
-  const busSelect = find(find(delayStrip, byClass('ins')), (el) => el.tag === 'select');
-  assert.deepEqual(findAll(busSelect, (el) => el.tag === 'option').map((o) => o.attrs.value), ['', 'bus_v']);
+  assert.equal(find(find(delayStrip, byClass('ins')), byAttr('data-testid', 'output-bus_d')).attrs['aria-haspopup'], 'menu');
   assert.equal(text(find(find(delayStrip, byClass('ins')), byClass('slot-name'))), 'Verb');
 });
 
-test('the Sends rack: a .slot per send with on, the bus name as the level, pre/post and Remove; the two-slot rule; a bus\'s is empty', () => {
-  const sends = [send('snd_1', 'trk_a', 'bus_v', -6000, false, true), send('snd_2', 'trk_a', 'bus_d', 0, true, false)];
-  const root = renderBuses([{ ...kick(), sends: ['snd_2', 'snd_1'] }, snare()], [verb(), delay()], sends, { racks: { shown: 'sends' } });
-  const [one, two] = strips(root);
+test('the Sends rack (m5c-ui-sends): a .slot.send-slot is the on dot, the name as the level and the value, always shown; the two-slot rule; a bus\'s is empty', () => {
+  const sends = [send('snd_1', 'trk_a', 'bus_v', -6000, false, true), send('snd_2', 'trk_a', 'bus_d', -12000, true, false), send('snd_3', 'trk_b', 'bus_v', MINUS_INFINITY_MILLI_DB)];
+  const root = renderBuses([{ ...kick(), sends: ['snd_2', 'snd_1'] }, { ...snare(), sends: ['snd_3'] }, { ...track('trk_c'), name: 'Pad' }], [verb(), delay()], sends, { racks: { shown: 'sends' } });
+  const [one, two, three] = strips(root);
   const rack = find(one!, byClass('ins'));
   // Two sends: every slot in the track's sends order, then one empty slot.
-  // A send slot carries .send-slot (shell.css keeps its level the room in the
-  // strip's 80 px), a pre-fader one .send-pre too; its tooltip names PRE or POST.
   assert.deepEqual(elements(rack).map(sig), ['div.off.send-pre.send-slot.slot', 'div.send-slot.slot', 'div.empty.slot']);
   const [off, on, empty] = elements(rack);
-  assert.equal(off!.attrs.title, 'Delay · 0.0 dB · PRE');
+  assert.equal(off!.attrs.title, 'Delay · -12.0 dB · PRE');
   assert.equal(on!.attrs.title, 'Verb · -6.0 dB · POST');
-  assert.deepEqual(findAll(off!, (el) => el.tag === 'button').map((b) => b.attrs['data-testid']), ['send-on-snd_2', 'send-pre-snd_2', 'send-remove-snd_2']);
-  assert.equal(find(off!, byAttr('data-testid', 'send-on-snd_2')).attrs['aria-pressed'], 'false');
-  assert.equal(text(find(off!, byAttr('data-testid', 'send-pre-snd_2'))), 'PRE');
-  assert.equal(text(find(on!, byAttr('data-testid', 'send-pre-snd_1'))), 'POST');
+  // sends-a's slot: .pw, .n, .v, in that order (the drag tooltip after them).
+  const parts = (slot: Element) => elements(slot).filter((el) => !classes(el).includes('value-tooltip'));
+  assert.deepEqual(parts(on!).map((el) => `${el.tag}.${classes(el).join('.')}`), ['button.on.pw', 'span.n.send-level', 'span.v']);
+  assert.deepEqual(parts(off!).map((el) => `${el.tag}.${classes(el).join('.')}`), ['button.pw', 'span.n.send-level', 'span.v']);
+  // The dot is the on switch.
+  const dot = find(on!, byClass('pw'));
+  assert.equal(dot.attrs['data-testid'], 'send-on-snd_1');
+  assert.equal(dot.attrs['aria-pressed'], 'true');
+  assert.equal(dot.attrs['aria-label'], 'Send to Verb on');
+  assert.equal(find(off!, byClass('pw')).attrs['aria-pressed'], 'false');
+  // The name is the level control.
   const level = find(on!, byAttr('data-testid', 'send-level-snd_1'));
-  assert.ok(classes(level).includes('slot-name'));
   assert.equal(text(level), 'Verb');
   assert.equal(level.attrs.role, 'slider');
   assert.equal(level.attrs['aria-valuetext'], '-6.0 dB');
   assert.equal(level.attrs.tabindex, '0');
+  // The value, always rendered: -6.0; a pre-fader send's with the pre mark; -inf at the minimum.
+  assert.equal(text(find(on!, byClass('v'))), '-6.0');
+  assert.equal(find(on!, byClass('v')).attrs['data-testid'], 'send-value-snd_1');
+  assert.equal(text(find(off!, byClass('v'))), 'pre-12');
+  assert.equal(text(find(find(off!, byClass('v')), byClass('pre'))), 'pre');
+  const lone = find(two!, byClass('ins'));
+  assert.equal(text(find(lone, byClass('v'))), '-inf');
+  // No PRE/POST and no Remove button in the strip's slot; the menu holds them.
+  assert.deepEqual(findAll(rack, (el) => el.tag === 'button').map((b) => b.attrs['data-testid']), ['send-on-snd_2', 'send-on-snd_1']);
+  assert.equal(on!.attrs['aria-haspopup'], undefined);
+  assert.equal(level.attrs['aria-haspopup'], 'menu');
+  // The empty slot opens the menu: enabled with buses, and with none when bus.add is listed.
   assert.equal(empty!.attrs.role, 'button');
   assert.equal(empty!.attrs['aria-label'], 'Add send from Kick');
+  assert.equal(empty!.attrs['aria-haspopup'], 'menu');
+  assert.ok(!('aria-disabled' in empty!.attrs));
   // No send: two empty slots.
-  assert.deepEqual(elements(find(two!, byClass('ins'))).map(sig), ['div.empty.slot', 'div.empty.slot']);
+  assert.deepEqual(elements(find(three!, byClass('ins'))).map(sig), ['div.empty.slot', 'div.empty.slot']);
   // A bus strip's Sends rack: the empty box.
   assertEmptyBox(find(busStrips(root)[0]!, byClass('ins')), 'a bus\'s sends rack');
   // None lit: every rack row the empty box.
   for (const strip of strips(renderBuses([kick()], [verb()], [], { racks: { shown: null } })).slice(0, 2)) assertEmptyBox(find(strip, byClass('ins')), 'none lit');
+});
+
+test('the empty send slot with no bus: enabled while bus.add is listed (the menu adds one); aria-disabled with the reason without it', () => {
+  const slot = (caps: Capabilities) => find(find(strips(renderBuses([kick()], [], [], { caps, racks: { shown: 'sends' } }))[0]!, byClass('ins')), byClass('empty'));
+  assert.ok(!('aria-disabled' in slot(FULL).attrs));
+  const without = slot(NO_BUS_ADD);
+  assert.equal(without.attrs['aria-disabled'], 'true');
+  assert.equal(without.attrs.title, 'Add a bus to send to');
+});
+
+test('the Add Bus button stands after the last bus or ghost strip, before the master; absent without bus.add or features.buses', () => {
+  const ghosts: Ghost[] = [{ kind: 'bus-add', step: 2, busId: 'bus_n', name: 'Hall', key: 'bus-ghost' }];
+  const root = renderBuses([kick()], [verb()], [], { ghosts });
+  const mixer = find(root, byClass('mixer'));
+  const order = elements(mixer).filter((el) => el.tag !== 'svg' && el.tag !== 'canvas').map((el) => el.attrs['data-testid']);
+  assert.deepEqual(order, ['mixer-strip-trk_a', 'mixer-strip-bus-bus_v', 'mixer-strip-bus-ghost', 'mixer-add-bus', 'mixer-strip-master']);
+  const button = find(mixer, byAttr('data-testid', 'mixer-add-bus'));
+  assert.equal(button.tag, 'button');
+  assert.deepEqual(classes(button), ['addbus']);
+  assert.equal(button.attrs.title, 'Add bus');
+  assert.ok(find(button, (el) => el.tag === 'svg'), 'the plus icon');
+  assert.equal(text(find(button, (el) => el.tag === 'span')), 'Add bus');
+  assert.equal(text(find(find(renderBuses([kick()], [], [], { locale: 'zh-Hant' }), byAttr('data-testid', 'mixer-add-bus')), (el) => el.tag === 'span')), '新增匯流排');
+  // Without a bus, still there.
+  assert.equal(findAll(renderBuses([kick()], [], []), byAttr('data-testid', 'mixer-add-bus')).length, 1);
+  const reduced = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'capabilities-reduced.json'), 'utf8')) as Capabilities;
+  for (const caps of [reduced, NO_BUS_ADD]) assert.equal(findAll(renderBuses([kick()], [], [], { caps }), byAttr('data-testid', 'mixer-add-bus')).length, 0);
 });
 
 test('a send ghost: a dashed slot numbered by step in the sends rack; a removed send\'s slot dims', () => {
@@ -956,7 +1006,7 @@ test('without features.buses no bus strip, routing selector or sends rack is in 
     for (const shown of ['routing', 'sends'] as const) {
       const root = renderBuses([{ ...kick(), sends: ['snd_1'] }], [verb()], sends, { caps, racks: { shown } });
       assert.deepEqual(busStrips(root), [], `${what}: no bus strip`);
-      assert.equal(findAll(root, (el) => el.tag === 'select').length, 0, `${what}: no selector`);
+      assert.equal(findAll(root, (el) => el.tag === 'select' || (el.attrs['data-testid'] ?? '').startsWith('output-')).length, 0, `${what}: no selector`);
       assert.equal(findAll(root, (el) => (el.attrs['data-testid'] ?? '').startsWith('send-')).length, 0, `${what}: no send slot`);
       assertEmptyBox(find(strips(root)[0]!, byClass('ins')), `${what} ${shown}: the empty rack box`);
     }

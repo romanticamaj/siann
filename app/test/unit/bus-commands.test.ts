@@ -13,6 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  addBusAndSendCommand,
   addBusCommand,
   addSendCommand,
   busOutputCommand,
@@ -117,4 +118,31 @@ test('the removal summary names the sends\' tracks and the tracks and buses rout
   const spare = removalSummary('bus_c', snap);
   assert.deepEqual(spare, { sends: [], tracks: [], buses: [] });
   assert.equal(needsConfirmation(spare), false);
+});
+
+// m5c-ui-sends (UI redesign 3.4, 11.1; mix-ai report 3A): "Add bus and send"
+// in the empty send slot's menu is one command.execute of bus.add and a
+// send.add to that same bus, post-fader at 0 dB, so one revision and one
+// undo (protocol-engine-v0.md: both take client-chosen ids, and a batch that
+// adds a bus and a send to it in one request is accepted).
+test('add bus and send: one command.execute of bus.add then send.add to the same bus, post-fader at 0 dB', () => {
+  const snap = busSnapshot([bus('bus_a', 'Bus 1')], [], [{ ...track('trk_a'), name: 'Vox BG' }]);
+  const busName = nextBusName(snap, name);
+  assert.equal(busName, 'Bus 2', 'the lowest free Bus N');
+  assert.deepEqual(addBusAndSendCommand(snap, 'trk_a', busName, { busId: () => 'bus_new', sendId: () => 'snd_new' }), {
+    expectedRevision: 'r7',
+    commands: [
+      { op: 'bus.add', busId: 'bus_new', name: 'Bus 2' },
+      { op: 'send.add', sendId: 'snd_new', trackId: 'trk_a', busId: 'bus_new', levelMilliDb: 0, pre: false },
+    ],
+  });
+  // Fresh ids by default, the send naming the bus the same command adds.
+  const fresh = addBusAndSendCommand(busSnapshot([], [], [track('trk_a')]), 'trk_a', 'Bus 1')!;
+  assert.equal(fresh.commands.length, 2);
+  const [added, sent] = fresh.commands as Array<Record<string, unknown>>;
+  assert.match(added!.busId as string, /^bus_[0-9a-f]{16}$/);
+  assert.equal(sent!.busId, added!.busId);
+  assert.match(sent!.sendId as string, /^snd_[0-9a-f]{16}$/);
+  // A track the snapshot does not hold sends nothing.
+  assert.equal(addBusAndSendCommand(snap, 'trk_x', 'Bus 2'), null);
 });

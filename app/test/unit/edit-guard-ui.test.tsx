@@ -251,7 +251,8 @@ test('a bus strip\'s M, S, pan and name, the output selectors and a send\'s butt
   const routing = busMixer('p1', 'routing');
   for (const id of ['output-trk_a', 'output-bus_v']) assert.ok('disabled' in find(routing, byAttr('data-testid', id)).attrs, id);
   const sends = busMixer('p1', 'sends');
-  for (const id of ['send-on-snd_1', 'send-pre-snd_1', 'send-remove-snd_1']) {
+  // The strip's slot holds the on dot (m5c-ui-sends; pre and remove are in its menu, held there too: send-menu-port.test.tsx).
+  for (const id of ['send-on-snd_1']) {
     const button = find(sends, byAttr('data-testid', id));
     assert.ok('disabled' in button.attrs, id);
     assert.equal(button.attrs.title, REASON, id);
@@ -260,6 +261,11 @@ test('a bus strip\'s M, S, pan and name, the output selectors and a send\'s butt
   const empty = find(sends, byAttr('data-testid', 'send-add-trk_a-1'));
   assert.equal(empty.attrs['aria-disabled'], 'true');
   assert.equal(empty.attrs.title, REASON);
+  // The Add Bus button (m5c-ui-sends) is structural: held with the reason.
+  const addBus = find(sends, byAttr('data-testid', 'mixer-add-bus'));
+  assert.ok('disabled' in addBus.attrs);
+  assert.equal(addBus.attrs.title, REASON);
   const free = busMixer('main', 'sends');
-  for (const id of ['send-on-snd_1', 'send-pre-snd_1', 'send-remove-snd_1']) assert.ok(!('disabled' in find(free, byAttr('data-testid', id)).attrs), id);
+  for (const id of ['send-on-snd_1', 'mixer-add-bus']) assert.ok(!('disabled' in find(free, byAttr('data-testid', id)).attrs), id);
+  assert.ok(!('aria-disabled' in find(free, byAttr('data-testid', 'send-add-trk_a-1')).attrs));
 });
