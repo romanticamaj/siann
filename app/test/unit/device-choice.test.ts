@@ -395,6 +395,8 @@ test('refused with and without the values: the device is the cause, the values a
   ]);
   assert.deepEqual(r.settingsSaved, []);
   assert.deepEqual(r.notices.map((n) => [n.reason, n.role, n.used]), [['refused', 'output', 'Speakers (Realtek)']]);
+  // Retry is the device choice: Studio Setup reads the values from the record again, as remembered.
+  assert.deepEqual(r.notices[0]!.retry, { output: ASIO, input: ASIO });
 });
 
 test('a media code or the engine going away drops nothing', async () => {

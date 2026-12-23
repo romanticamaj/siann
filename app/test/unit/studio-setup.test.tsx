@@ -737,6 +737,59 @@ test('refused with and without the values: the values are kept and the previous 
   assert.deepEqual(r.memory, { [ASIO]: { bufferFrames: 64 }, [SPEAKERS]: { bufferFrames: 480 } });
 });
 
+// Retry is a choice of the user, so what it opens is kept (UI redesign 11.1);
+// the values it carries are still the remembered ones, not values the user
+// chose: refused again while the bare selection opens, they are dropped and
+// the device stays open with no refusal (architecture spec, "Frontend").
+test('Retry after a choice refused with and without its remembered values: the device now free but the value still refused, it runs, is kept, the value is dropped and no banner stays', async () => {
+  let busy = true;
+  const r = rig({ ...ASIO_RUNNING(), settings: { [SPEAKERS]: { bufferFrames: 2048 } }, refuse: (p) => (p.id === SPEAKERS && (busy || p.bufferFrames === 2048) ? refused('device_open_failed', busy ? 'held by another application' : 'size not supported') : null) });
+  await r.controller.load();
+  assert.equal(await r.controller.chooseOutput(SPEAKERS), false);
+  assert.deepEqual(r.selects, [{ id: SPEAKERS, bufferFrames: 2048 }, { id: SPEAKERS }, { id: ASIO, inputId: ASIO }]);
+  assert.deepEqual(r.memory, { [SPEAKERS]: { bufferFrames: 2048 } }, 'the device was the cause: the values stay');
+  const first = r.controller.getSnapshot().banner;
+  assert.ok(first?.kind === 'refused');
+  assert.deepEqual(first.retry, { output: SPEAKERS, input: null }, 'Retry is the device choice; its values are read from the record again');
+  assert.equal(first.value, undefined);
+  busy = false;
+  r.selects.length = 0;
+  assert.equal(await r.controller.retry(), true);
+  assert.deepEqual(r.selects, [{ id: SPEAKERS, bufferFrames: 2048 }, { id: SPEAKERS }]);
+  assert.deepEqual(r.kept, [{ output: SPEAKERS, input: null }]);
+  assert.deepEqual(r.memory, {}, 'the value was the cause');
+  assert.equal(r.controller.getSnapshot().banner, null);
+  assert.equal(r.source.getSnapshot()?.device?.id, SPEAKERS);
+  assert.ok(!r.html().includes('class="banner err"'));
+});
+
+test('Retry on a start-up notice sends the device with its remembered values as remembered, whatever the notice carries', async () => {
+  const r = rig({ ...ASIO_RUNNING(), settings: { [SPEAKERS]: { bufferFrames: 2048 } }, refuse: (p) => (p.bufferFrames === 2048 ? refused('device_open_failed', 'size not supported') : null) });
+  await r.controller.load();
+  r.controller.notice({ reason: 'refused', role: 'output', device: 'Speakers (Realtek)', used: 'Focusrite USB ASIO', code: 'device_open_failed', message: 'held by another application', retry: { output: SPEAKERS, input: null, bufferFrames: 2048 } });
+  assert.equal(await r.controller.retry(), true);
+  assert.deepEqual(r.selects, [{ id: SPEAKERS, bufferFrames: 2048 }, { id: SPEAKERS }]);
+  assert.deepEqual(r.kept, [{ output: SPEAKERS, input: null }]);
+  assert.deepEqual(r.memory, {});
+  assert.equal(r.controller.getSnapshot().banner, null);
+});
+
+test('Retry of a refused value the user chose asks that value again, as the user\'s', async () => {
+  let refuse = true;
+  const r = rig({ devices: runningIn(ONLY_FAKE, 'fake'), status: statusOf('fake', 'fake', {}, { bufferFrames: 128 }), caps: CONFIG, settings: { fake: { bufferFrames: 128 } }, refuse: (p) => (refuse && p.bufferFrames === 1024 ? refused('device_open_failed', 'size not supported') : null) });
+  await r.controller.load();
+  assert.equal(await r.controller.chooseBuffer(1024), false);
+  assert.equal(await r.controller.retry(), false);
+  assert.deepEqual(r.selects, [{ id: 'fake', inputId: 'fake', sampleRate: 48000, bufferFrames: 1024 }, { id: 'fake', inputId: 'fake', sampleRate: 48000, bufferFrames: 1024 }], 'refused again on the running device: nothing more is sent');
+  const again = r.controller.getSnapshot().banner;
+  assert.ok(again?.kind === 'refused');
+  assert.deepEqual(again.value, { bufferFrames: 1024 });
+  assert.deepEqual(r.memory, { fake: { bufferFrames: 128 } });
+  refuse = false;
+  assert.equal(await r.controller.retry(), true);
+  assert.deepEqual(r.memory, { fake: { sampleRate: 48000, bufferFrames: 1024 } });
+});
+
 test('a media code drops nothing and sends nothing more; choosing a size while recording asks first', async () => {
   const r = rig({ ...FAKE_RUNNING(), settings: { fake: { bufferFrames: 128 } }, refuse: () => refused('media_missing', 'media/a.wav') });
   await r.controller.load();
