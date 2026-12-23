@@ -384,3 +384,68 @@ test('i. every level\'s gradient spans its own bar (Studio Setup, the main outpu
   check(await spans(menu), 3);
   await page.keyboard.press('Escape');
 });
+
+const setLocale = async (locale: string): Promise<void> => {
+  await page.evaluate((next) => (window as unknown as { __siannLocale: { setLocale(l: string): void } }).__siannLocale.setLocale(next), locale);
+  await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+};
+
+test('j. a bus strip keeps the In slot\'s row empty, so its Out lines up with the tracks\' Out', async () => {
+  await launch();
+  await inputOpen();
+  await engine!.call('command.execute', { commands: [{ op: 'bus.add', busId: 'bus_io', name: 'Delay' }] });
+  await page.locator('[data-part="mixer-racks"]').getByTestId('rack-routing').click();
+  await expect(page.getByTestId('strip-input-trk_mono')).toBeVisible();
+  const track = page.getByTestId('mixer-strip-trk_mono').locator('.ins');
+  const bus = page.getByTestId('mixer-strip-bus-bus_io').locator('.ins');
+  for (const locale of ['en', 'zh-Hant']) {
+    await setLocale(locale);
+    const top = async (slot: ReturnType<Page['locator']>) => Math.round((await slot.boundingBox())!.y);
+    const trackIn = await top(page.getByTestId('strip-input-trk_mono'));
+    const trackOut = await top(track.locator('div.slot'));
+    expect(trackOut, `${locale}: the track's Out is under its In`).toBeGreaterThan(trackIn);
+    // The bus: an empty box on In's row, hidden from assistive technology and not focusable, then Out.
+    const hold = bus.locator('.slot.hold');
+    await expect(hold, locale).toHaveCount(1);
+    await expect(hold).toHaveAttribute('aria-hidden', 'true');
+    expect(await hold.evaluate((el) => ({ tag: el.tagName, text: el.textContent, tab: (el as HTMLElement).tabIndex, shown: getComputedStyle(el).visibility, role: el.getAttribute('role') }))).toEqual({ tag: 'DIV', text: '', tab: -1, shown: 'hidden', role: null });
+    expect(await top(hold), `${locale}: the empty box is on In's row`).toBe(trackIn);
+    expect(await top(bus.locator('.slot:not(.hold)')), `${locale}: the bus's Out is on the tracks' Out row`).toBe(trackOut);
+  }
+});
+
+test('k. the record path\'s input card draws each option on one row, its level right of the name', async () => {
+  await launch();
+  await inputOpen();
+  // Keys has no input, so its record enable opens the card.
+  await page.getByTestId('track-record-trk_st').click({ force: true });
+  const card = page.getByTestId('record-card');
+  await expect(card.getByRole('option').first()).toBeVisible({ timeout: 15_000 });
+  for (const locale of ['en', 'zh-Hant']) {
+    await setLocale(locale);
+    const rows = await card.getByRole('option').evaluateAll((els) =>
+      els.map((el) => {
+        const box = (part: Element) => {
+          const r = part.getBoundingClientRect();
+          return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+        };
+        const [number, name, level] = Array.from(el.children);
+        return { row: box(el), number: box(number!), name: box(name!), level: level?.classList.contains('lvl') ? box(level) : null, two: level?.classList.contains('two') ?? false };
+      }),
+    );
+    expect(rows.length, locale).toBeGreaterThanOrEqual(3);
+    for (const [i, r] of rows.entries()) {
+      const at = `${locale}, option ${i}`;
+      // The mockup's .menu [role=option]: 24 px high, 26px 1fr auto, the .lvl 56x4 (two bars: 9) at the right end.
+      expect(r.row.height, `${at}: one row`).toBe(24);
+      expect(r.level, `${at}: a level`).not.toBeNull();
+      expect(r.level!.left, `${at}: the level is right of the name`).toBeGreaterThanOrEqual(r.name.right);
+      expect(r.name.left, `${at}: the name is right of the number`).toBeGreaterThanOrEqual(r.number.right);
+      expect(r.level!.top, at).toBeGreaterThanOrEqual(r.row.top);
+      expect(r.level!.bottom, at).toBeLessThanOrEqual(r.row.bottom);
+      expect(r.level!.right, at).toBeLessThanOrEqual(r.row.right);
+      expect(Math.round(r.level!.width), `${at}: the menu's small level`).toBe(56);
+      expect(Math.round(r.level!.height), at).toBe(r.two ? 9 : 4);
+    }
+  }
+});
