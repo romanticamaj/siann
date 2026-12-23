@@ -5,12 +5,20 @@
 //   dot (<i>), lit (.on, aria-pressed) while the engine says the track is
 //   armed; a click sends one record.arm. Blocked (no device, no input open,
 //   a track without an input or with one beyond the open input, recording)
-//   it is aria-disabled with the reason in its tooltip and sends nothing.
+//   it is aria-disabled with the reason in its tooltip and sends nothing;
+//   for the card cases (m5c-ui-record-path; UI redesign 11.1) a press opens
+//   the card (aria-haspopup=dialog, aria-expanded), RecordCard.tsx.
 // - MonitorButton: the Inspector's `.msr` holding ic('mon','s'); a click sends
 //   one track.set_monitor (off to input, input or auto to off); lit (.on,
 //   aria-pressed) while the document's mode is not off, the mode in its
 //   tooltip. Its classes are the mockup's; the app-only lit rule (shell.css)
-//   selects [data-part="inspector-monitor"].on.
+//   selects [data-part="inspector-monitor"].on. Since m5c-ui-record-path a
+//   right-click, the menu key, Shift+F10 or a 500 ms press opens its menu
+//   (off, auto, always input), and the first turn-on in a run shows the
+//   feedback notice once monitoring is on.
+// - MonitorLatencyRow: the Routing section's last row while the track
+//   monitors, the mockup's .mini: the engine's monitorRoundTripFrames in ms
+//   and Adjust buffer (Studio Setup); its box kept, hidden, while it does not.
 // - InputRow: the first .irow of sec('Routing'): the label In and the .pick
 //   with the input's name and ic('chev','s'), a native <select> over it (the
 //   open input's mono ports and stereo pairs, and no input) that sends one
@@ -18,11 +26,10 @@
 //   while its take commits (m6b-ui-loop-record) aria-disabled with the reason:
 //   it keeps the focus, does not open and sends nothing.
 // - RecordButton: the transport's `.tbtn.rec` holding ic('rec'), pressed
-//   while recording; a click sends transport.record. Without a device or an
-//   input it is the way into Studio Setup (aria-disabled, the reason and the
-//   hint, a click opens it), as the other transport buttons; with nothing
-//   armed, and while the last recording commits, it is aria-disabled with
-//   that reason. Its tooltip says what it will do: the line under the top
+//   while recording; a click sends transport.record. Without a device, an
+//   input or an armed track it is aria-disabled with the reason, and a press
+//   opens the card of that case (m5c-ui-record-path), whose action leads on;
+//   while the last recording commits, aria-disabled with that reason. Its tooltip says what it will do: the line under the top
 //   bar (RecordLine), or that it starts at once when no option is on
 //   (m5c-ui-transport). A right-click (or the menu key) opens RecordOptions.
 // - RecordToggles (m5c-ui-transport; UI redesign 11.1, 2A and 2B): count-in,
@@ -48,7 +55,7 @@
 // disabled with the guard's reason (useEditGuard); record enable and Discard
 // commit nothing onto main and stay.
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 
 import type { MessageKey } from '../i18n/en';
 import { useT, type T } from '../i18n/t';
@@ -58,7 +65,8 @@ import { GUARD_REASON } from '../model/edit-guard';
 import { inputLabel, inputPorts, portKey, portOfKey } from '../model/input-ports';
 import { clampBars, MAX_BARS, MIN_BARS, type BarsOption, type LoopClickController } from '../model/loop-click';
 import type { PendingTake } from '../model/pending-takes';
-import { monitorOf, type ArmBlock, type InputBlock, type RecordBlock, type RecordController } from '../model/record';
+import { monitorLatency } from '../model/monitor-latency';
+import { armCase, isMonitoring, monitorOf, nextMonitor, recordCase, type ArmBlock, type InputBlock, type MonitorMode, type RecordBlock, type RecordController } from '../model/record';
 import { optionsCount, recordIdle, recordLineParts, type RecordLineParts } from '../model/record-line';
 import type { SessionClient } from '../model/session-client';
 import { useEditGuard } from '../plans/heard-context';
@@ -66,7 +74,9 @@ import { rangeOf } from '../timeline/locators';
 import { formatPosition } from '../timeline/transport-time';
 import { Icon } from './icons';
 import { Overlay } from './Overlay';
-import { useRecordValue, type RecordHost } from './record-context';
+import { LongPress } from './long-press';
+import { MonitorMenuView, usePopupAt } from './RecordCard';
+import { NoticeRequest, useRecordValue, type CardAt, type RecordHost } from './record-context';
 import type { TransportButtonProps } from './Transport';
 
 const ARM_REASONS: Readonly<Record<ArmBlock, MessageKey>> = {
@@ -100,49 +110,203 @@ export interface RecordEnableProps {
   readonly part?: string;
 }
 
+// The card RecordCards holds is open at `matches`.
+function useCardOpenAt(host: RecordHost, matches: (at: CardAt) => boolean): boolean {
+  const cards = host.cards;
+  return useSyncExternalStore(
+    cards ? cards.subscribe : noSubscribe,
+    () => {
+      const open = cards?.getSnapshot();
+      return open !== null && open !== undefined && open.kind === 'card' && matches(open.at);
+    },
+    () => false,
+  );
+}
+
+const noSubscribe = () => () => undefined;
+
+// A blocked button's press: its card, or closes it when it is open there.
+function toggleCard(host: RecordHost, at: CardAt, open: boolean, element: HTMLElement): void {
+  if (open) host.cards?.close();
+  else host.cards?.open(at, 'card', element);
+}
+
 export function RecordEnable({ host, track, testId, partOf, part }: RecordEnableProps) {
   const t = useT();
   const armed = useRecordValue(host, (c) => c.isArmed(track.id), false);
   const block = useRecordValue<ArmBlock | null>(host, (c) => c.armBlock(track.id), null);
+  const card = armCase(block) !== null;
+  const expanded = useCardOpenAt(host, (at) => at.button === 'arm' && at.trackId === track.id);
   const label = t('record.enable', { track: track.name });
   return (
     <button
       type="button"
       className={`msr r${armed ? ' on' : ''}`}
       data-testid={testId}
+      data-record-of={track.id}
       {...(partOf ? { 'data-part-of': partOf } : {})}
       {...(part ? { 'data-part': part } : {})}
       aria-pressed={armed}
       aria-label={label}
       {...(block ? { 'aria-disabled': 'true' as const } : {})}
+      {...(card ? { 'aria-haspopup': 'dialog' as const, 'aria-expanded': expanded } : {})}
       title={block ? armReason(block, track.name, t) : label}
-      onClick={() => host.controller.toggleArm(track.id)}
+      onClick={(event) => {
+        if (card) toggleCard(host, { button: 'arm', trackId: track.id }, expanded, event.currentTarget);
+        else host.controller.toggleArm(track.id);
+      }}
     >
       <i />
     </button>
   );
 }
 
+const MODE_KEYS: Readonly<Record<MonitorMode, MessageKey>> = { input: 'monitor.mode.input', auto: 'monitor.mode.auto', off: 'monitor.mode.off' };
+
+const timer = (fn: () => void, ms: number) => {
+  const id = setTimeout(fn, ms);
+  return () => clearTimeout(id);
+};
+
 export function MonitorButton({ host, track }: { host: RecordHost; track: TrackEntity }) {
   const t = useT();
   const guard = useEditGuard();
   const mode = monitorOf(track);
   const on = mode !== 'off';
-  return (
-    <button
-      type="button"
-      className={`msr${on ? ' on' : ''}`}
-      data-testid="inspector-monitor"
-      data-part="inspector-monitor"
-      aria-pressed={on}
-      aria-label={t('monitor.label', { track: track.name })}
-      disabled={guard !== null}
-      title={guard ?? t('monitor.tooltip', { mode: t(mode === 'input' ? 'monitor.mode.input' : mode === 'auto' ? 'monitor.mode.auto' : 'monitor.mode.off') })}
-      onClick={() => host.controller.toggleMonitor(track.id)}
-    >
-      <Icon name="mon" small />
-    </button>
+  const ref = useRef<HTMLButtonElement | null>(null);
+  const [menu, setMenu] = useState(false);
+  // A long press opened the menu: its release is no click.
+  const held = useRef(false);
+  const press = useMemo(
+    () =>
+      new LongPress(host.schedule ?? timer, () => {
+        held.current = true;
+        setMenu(true);
+      }),
+    [host],
   );
+  useEffect(() => () => press.cancel(), [press]);
+  // A press here turned monitoring on: the notice once the document says the
+  // mode that press requested. A refused press, or a mode set by a plan or
+  // another connection, opens none (NoticeRequest).
+  const notice = useMemo(() => new NoticeRequest(), []);
+  useEffect(() => {
+    if (notice.report(track.id, mode) && host.cards?.wantsNotice()) host.cards.open({ button: 'monitor', trackId: track.id }, 'notice', ref.current);
+  }, [mode, host, track.id, notice]);
+  const choose = (next: MonitorMode) => {
+    const turnsOn = mode === 'off' && next !== 'off';
+    let asked: number | null = null;
+    const sent = host.controller.setMonitor(track.id, next, (accepted) => {
+      if (!accepted && asked !== null) notice.refused(asked);
+    });
+    if (sent && turnsOn && host.cards?.wantsNotice()) asked = notice.request(track.id, mode, next);
+  };
+  const closeMenu = useCallback(() => {
+    setMenu(false);
+    ref.current?.focus();
+  }, []);
+  return (
+    <>
+      <button
+        type="button"
+        className={`msr${on ? ' on' : ''}`}
+        data-testid="inspector-monitor"
+        data-part="inspector-monitor"
+        aria-pressed={on}
+        aria-label={t('monitor.label', { track: track.name })}
+        aria-haspopup="menu"
+        aria-expanded={menu}
+        disabled={guard !== null}
+        title={guard ?? t('monitor.tooltip', { mode: t(MODE_KEYS[mode]) })}
+        ref={ref}
+        onPointerDown={(event: ReactPointerEvent<HTMLButtonElement>) => {
+          if (event.button !== 0) return;
+          held.current = false;
+          press.down();
+        }}
+        onPointerUp={() => press.up()}
+        onPointerLeave={() => press.cancel()}
+        onPointerCancel={() => press.cancel()}
+        onClick={() => {
+          if (held.current) {
+            held.current = false;
+            return;
+          }
+          choose(nextMonitor(mode));
+        }}
+        onContextMenu={(event: MouseEvent<HTMLButtonElement>) => {
+          event.preventDefault();
+          press.cancel();
+          setMenu(true);
+        }}
+        onKeyDown={(event: KeyboardEvent<HTMLButtonElement>) => {
+          if (!isMenuKey(event)) return;
+          event.preventDefault();
+          setMenu(true);
+        }}
+      >
+        <Icon name="mon" small />
+      </button>
+      {menu ? (
+        <Overlay>
+          <MonitorMenu
+            anchor={ref.current}
+            track={track.name}
+            mode={mode}
+            onClose={closeMenu}
+            onChoose={(next) => {
+              closeMenu();
+              if (next !== mode) choose(next);
+            }}
+          />
+        </Overlay>
+      ) : null}
+    </>
+  );
+}
+
+function MonitorMenu({ anchor, track, mode, onClose, onChoose }: { anchor: HTMLElement | null; track: string; mode: MonitorMode; onClose: () => void; onChoose: (mode: MonitorMode) => void }) {
+  const popup = usePopupAt(anchor, onClose, '[aria-checked="true"]');
+  return <MonitorMenuView track={track} mode={mode} onChoose={onChoose} popup={popup} />;
+}
+
+// The monitoring latency row (m5c-ui-record-path): the mockup's .mini, the
+// figure while the track monitors, else its box kept (the same words, so the
+// same line) with nothing to see or press. The mockup's <a> is a <button>
+// here, so the keyboard reaches it; on an engine without Studio Setup
+// (`onAdjust` absent) the row is the figure alone.
+export function MonitorLatencyView({ text, onAdjust }: { readonly text: string | null; readonly onAdjust?: () => void }) {
+  const t = useT();
+  if (text === null) {
+    return (
+      <div className="mini monitor-latency" data-testid="monitor-latency" aria-hidden="true" style={{ visibility: 'hidden' }}>
+        <span>
+          {t('monitor.latency')} <b className="num">{t('status.latencyValue', { ms: '0.0' })}</b>
+        </span>
+        {onAdjust ? <span>{t('monitor.adjustBuffer')}</span> : null}
+      </div>
+    );
+  }
+  return (
+    <div className="mini monitor-latency" data-testid="monitor-latency">
+      <span title={t('monitor.latency.hint')}>
+        {t('monitor.latency')} <b className="num">{text}</b>
+      </span>
+      {onAdjust ? (
+        <button type="button" onClick={onAdjust}>
+          {t('monitor.adjustBuffer')}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+export function MonitorLatencyRow({ host, track }: { host: RecordHost; track: TrackEntity }) {
+  const t = useT();
+  const armed = useRecordValue(host, (c) => c.isArmed(track.id), false);
+  const frames = useRecordValue<number | null>(host, (c) => c.status.getSnapshot()?.monitorRoundTripFrames ?? null, null);
+  const rate = useRecordValue<number>(host, (c) => c.snapshot()?.root?.sampleRate ?? c.status.getSnapshot()?.device?.sampleRate ?? 0, 0);
+  return <MonitorLatencyView text={monitorLatency(frames, rate, isMonitoring(monitorOf(track), armed), t)} onAdjust={host.onStudioSetup} />;
 }
 
 export function InputRow({ host, track }: { host: RecordHost; track: TrackEntity }) {
@@ -237,10 +401,9 @@ export interface RecordButtonProps {
   readonly host: RecordHost;
   readonly client: SessionClient;
   readonly loopClick: LoopClickController;
-  readonly onStudioSetup?: () => void;
 }
 
-export function RecordButton({ host, client, loopClick, onStudioSetup }: RecordButtonProps) {
+export function RecordButton({ host, client, loopClick }: RecordButtonProps) {
   const t = useT();
   const recording = useRecordValue(host, (c) => c.recording(), false);
   const read = useRecordValue<RecordBlock | null>(host, (c) => c.recordBlock(), null);
@@ -254,18 +417,19 @@ export function RecordButton({ host, client, loopClick, onStudioSetup }: RecordB
   const hasOptions = gates.punch || gates.preroll || gates.countIn;
   // Its key from the preset (m5b-ui-keymap: tipWithKey), then what it will do.
   const tip = tipWithKey(t, label, 'transport.record');
+  const card = recordCase(block) !== null;
+  const expanded = useCardOpenAt(host, (at) => at.button === 'record');
   let title = `${tip}\n${line ? `${line.lead}${line.options}` : recordIdle(t)}`;
-  let onClick: () => void = () => void host.controller.toggleRecord();
+  let onClick: (element: HTMLElement) => void = () => void host.controller.toggleRecord();
   let disabled: Record<string, unknown> = {};
   if (block === 'disconnected') {
     title = t('error.disconnected');
     disabled = { disabled: true };
   } else if (block) {
-    const reason = t(RECORD_REASONS[block]);
-    const setup = (block === 'noDevice' || block === 'noInput') && onStudioSetup;
-    title = setup ? `${reason}\n${t('transport.studioSetupHint')}` : reason;
-    onClick = setup ? onStudioSetup : () => undefined;
-    disabled = { 'aria-disabled': 'true' };
+    // The card of its case says what to do (no Studio Setup hint: its action opens it).
+    title = t(RECORD_REASONS[block]);
+    onClick = card ? (element) => toggleCard(host, { button: 'record' }, expanded, element) : () => undefined;
+    disabled = { 'aria-disabled': 'true', ...(card ? { 'aria-expanded': expanded } : {}) };
   }
   const openAt = (x: number, y: number) => {
     if (hasOptions) setPanel({ x, y });
@@ -279,10 +443,10 @@ export function RecordButton({ host, client, loopClick, onStudioSetup }: RecordB
         data-part="transport-record"
         aria-pressed={recording}
         aria-label={label}
-        aria-haspopup={hasOptions ? 'dialog' : undefined}
+        aria-haspopup={hasOptions || card ? 'dialog' : undefined}
         title={title}
         {...disabled}
-        onClick={onClick}
+        onClick={(event) => onClick(event.currentTarget)}
         onContextMenu={(event: MouseEvent<HTMLButtonElement>) => {
           event.preventDefault();
           openAt(event.clientX, event.clientY);

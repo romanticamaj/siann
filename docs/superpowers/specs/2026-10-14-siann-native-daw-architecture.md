@@ -412,6 +412,15 @@ years. Milestones are designed so that something useful exists at every stage.
   and writes it through the preload bridge (`window.siann.audio`: `choice`,
   `keep`, and since m5c-ui-status-first-run `microphone`, `askMicrophone`,
   `openMicrophoneSettings`) and does the selecting ("Frontend").
+  Since m5c-ui-setup-complete the record also remembers a rate and a buffer
+  size per device: an optional `settings` object keyed by output device id,
+  each entry `{sampleRate?, bufferFrames?}` (positive integers). A file
+  without it reads as before; a malformed entry is ignored without losing the
+  choice; at most 32 entries are kept, the oldest dropped first. The bridge
+  gains `keepSettings(id, values | null)` (null forgets the device's values)
+  and `openAudioMidiSetup()` (macOS only: the shell opens Audio MIDI Setup),
+  and `choice()` returns `{output, input, settings}`, `output` and `input`
+  null when the file holds settings but no choice.
 - Crash-loop backoff: the shell restarts the engine after a delay that doubles from
   250 ms to a 10 s cap; the counter resets once the engine has stayed up 30 s;
   the shell allows 5 consecutive restarts (`SIANN_SHELL_MAX_RESTARTS`), so the exit
@@ -5744,11 +5753,49 @@ MySong.siann/                    a directory
   device opens. A refused selection sends the previous device again when one
   ran, and the dialog names both and gives the reason in words. Choosing while
   recording asks first, because `engine.select_device` ends the recording.
+  Since m5c-ui-setup-complete the rate and the buffer size are chosen there
+  too (UI redesign 11.1), and every selection the app sends for a device
+  carries that device's remembered `sampleRate` and `bufferFrames`
+  ("Process model", the kept audio device). A rate or a buffer size the user
+  chooses for the running device and that the device refuses sends nothing
+  more: Protocol v0 item 44 has already reopened what ran, its rate and buffer
+  size included, and a selection of it without values would reset them to the
+  defaults. The record is unchanged (the refused value was never written, and
+  the values that run stay remembered), and the dialog names the device and
+  the value refused ("could not run at 1024 samples") and says the device runs
+  as before, or nothing when the host could not reopen it (its backoff retries
+  what ran). When a selection of another device that carried remembered values
+  is refused, the app sends the same selection once more without them (item 44
+  has already reopened what ran, so a second `engine.select_device` of the
+  previous device would reset its values). If that opens, the values were the
+  cause: they are dropped from the record and the device stays open. If it is
+  refused too, the device is the cause: the values are kept and the refusal
+  path above runs, going back to the device that ran with its own remembered
+  values. Retry of that refusal, or of a start-up notice, is the same device
+  choice again: it carries the remembered values as remembered, never as
+  values the user chose, so the rule above holds for it (a value refused while
+  the selection without it opens is dropped, the device stays open and is
+  kept, and no refusal is shown). Retry of a refused value the user chose
+  asks that value again. A media code or `disconnected` drops nothing. After `engine.open_control_panel` sent from Studio Setup,
+  when the same device runs with another rate or buffer size at the following
+  `engine.devices_changed` (the host reopened it at the driver's values), those
+  values become the device's remembered ones, so the next start does not undo
+  the panel. The Control Panel button shows only while the running entry's
+  `hasControlPanel` is true and the engine lists `engine.open_control_panel`
+  with `features.deviceControlPanel`, and takes no space otherwise; on macOS,
+  in the Electron app only, the button reads "Audio MIDI Setup…" and the shell
+  opens that application.
 - The device at connect (m5c-ui-device-choice): once per engine connection the
   renderer reads `engine.devices`, `engine.status` and the kept choice
   ("Process model") and sends at most one selection, unless it is refused:
   - A kept choice that is listed is selected, only when it is not what runs, so
-    a reconnect to the same engine changes nothing. A kept output that is not
+    a reconnect to the same engine changes nothing; since m5c-ui-setup-complete
+    it is also selected when the running device's `sampleRate` or
+    `bufferFrames` differs from a value the record remembers for it. After an
+    open that succeeded with another value than asked (item 44: a driver that
+    rounds), that remembered value is dropped, so a reconnect sends nothing
+    again. The first-start and fallback selections (SIANN's own) carry the
+    remembered values of the device they open and write nothing. A kept output that is not
     listed leaves the engine on its default under the first-start rule, and a
     kept input that is not listed leaves the output without an input; the
     window says which device is missing.
@@ -5791,7 +5838,13 @@ MySong.siann/                    a directory
   `engine.status` at connect and after a reconnect, from each transport and
   record method's result and from `record.changed`, so a change made by
   another connection shows. The Inspector's monitor button sends one
-  `track.set_monitor` (off to input, input or auto to off) and its input
+  `track.set_monitor` (off to input, input or auto to off), and its menu
+  (m5c-ui-record-path) chooses off, auto or input; while the selected track
+  monitors, the Routing section shows `engine.status` `monitorRoundTripFrames`
+  as the monitoring latency in milliseconds. A blocked Record or record enable
+  opens a card with the reason and one action (Studio Setup, arming the
+  selected track, or the open input's ports, a choice being one
+  `track.set_input` and then one `record.arm`). Its input
   selector, the In row of the Routing section, one `track.set_input` over the
   open input's mono ports and stereo pairs; both read the document. Record on
   the transport bar (`Num *`, `Ctrl+Shift+R`) sends `transport.record`; its

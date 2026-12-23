@@ -109,3 +109,28 @@ test('the workflow and runbook point at files that exist', () => {
     assert.ok(fs.existsSync(path.join(ROOT, rel)), rel);
   }
 });
+
+// M5c: record-path's latency row links to Studio Setup, where the buffer is
+// chosen only once m5c-ui-setup-complete has landed. Both are wave 3 and
+// neither waits for the other, so record-path's acceptance and the UI spec
+// say that the buffer control is setup-complete's, not that record-path
+// changes the buffer (UI redesign 11.1, "The monitoring latency").
+test('m5c-ui-record-path leaves the buffer control to m5c-ui-setup-complete, in its acceptance and in the UI spec', () => {
+  const features = new Map(load('M5c').features.map((f) => [f.id, f]));
+  const recordPath = features.get('m5c-ui-record-path');
+  const setup = features.get('m5c-ui-setup-complete');
+  assert.ok(recordPath && setup, 'M5c has both features');
+  assert.match(setup.acceptance.join('\n'), /buffer are chosen/);
+  const monitor = recordPath.acceptance.find((item) => /monitorRoundTripFrames/.test(item));
+  assert.ok(monitor, 'the monitoring item');
+  assert.doesNotMatch(monitor, /a way to change the buffer/, 'record-path does not promise the buffer control');
+  assert.match(monitor, /Studio Setup/);
+  assert.match(monitor, /m5c-ui-setup-complete/);
+  if (!recordPath.dependsOn.includes('m5c-ui-setup-complete')) {
+    const spec = fs.readFileSync(path.join(ROOT, 'docs', 'superpowers', 'specs', '2026-11-13-siann-ui-redesign.md'), 'utf8');
+    const latency = spec.split('\n').find((line) => line.startsWith('- **The monitoring latency.**'));
+    assert.ok(latency, 'the UI spec has the monitoring latency');
+    assert.doesNotMatch(latency, /with or before this feature/, 'the spec does not rely on a landing order the manifest does not set');
+    assert.match(latency, /m5c-ui-setup-complete/);
+  }
+});

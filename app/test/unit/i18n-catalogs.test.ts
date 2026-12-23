@@ -34,6 +34,9 @@ const SAME_AS_ENGLISH: ReadonlySet<Key> = new Set<Key>([
   'session.unsavedMark',
   // The driver kind's own name (m5c-ui-device-choice).
   'setup.kind.asio',
+  // A buffer size's estimated round trip and a list option "<size> · <round trip>", figures and the mockup's separator (m5c-ui-setup-complete).
+  'setup.estimate',
+  'setup.bufferOption',
   // The Media tab's sample rate in kHz (m5b-ui-media).
   'media.rate',
   // The agent's transport is the protocol's name, MCP in every locale (the mockup's).
@@ -201,6 +204,40 @@ test('Studio Setup has its strings in the three catalogs, in the mockup\'s words
   for (const [name, catalog] of [['en', en] as const, ...CHINESE]) {
     for (const gone of ['setup.apply', 'setup.devices', 'setup.type', 'setup.inputs', 'setup.latencyValue', 'setup.srcActive']) assert.ok(!(gone in catalog), `${name} ${gone}`);
   }
+});
+
+// m5c-ui-record-path: the record path's words, the mockup's (audio-setup,
+// record-path) where 11.1 keeps them, and the Studio Setup name on the cards.
+test('the record path\'s cards, monitor menu, notice and latency row have their strings in the three catalogs, in the mockup\'s words', () => {
+  const words: Record<string, string> = {
+    'record.card.title': '還不能錄音',
+    'record.card.studioSetup': '開啟工作室設定',
+    'record.card.nothingArmed': '沒有啟用錄音的音軌。',
+    'record.card.arm': '啟用「{track}」的錄音',
+    'record.card.trackInputTitle': '「{track}」還沒有輸入',
+    'record.card.trackInput': '選一個輸入，就會同時啟用錄音。',
+    'monitor.menu.off': '關閉',
+    'monitor.menu.auto': '自動',
+    'monitor.menu.autoHint': '停止和錄音時聽輸入，播放時聽已錄的',
+    'monitor.menu.always': '永遠聽輸入',
+    'monitor.notice.title': '開始監聽「{track}」',
+    'monitor.notice.text': '輸入的聲音會送到輸出。用喇叭收麥克風時可能產生回授（尖銳的嘯叫），建議改用耳機。',
+    'monitor.notice.ok': '知道了',
+    'monitor.notice.never': '不再提醒',
+    'monitor.latency': '監聽延遲',
+    'monitor.adjustBuffer': '調整緩衝區',
+  };
+  for (const [key, text] of Object.entries(words)) {
+    assert.equal(zhHant[key as Key], text, key);
+    assert.ok(key in en && key in zhHans, key);
+  }
+  assert.ok(zhHant['record.card.noDevice'].startsWith('沒有執行中的音訊裝置'));
+  // The cards name the window Studio Setup, never the report's 音訊設定 or 選擇輸入裝置 (11.1).
+  for (const [name, catalog] of CHINESE) {
+    for (const key of Object.keys(catalog).filter((k) => k.startsWith('record.card.'))) assert.ok(!/音訊設定|音频设置|選擇輸入裝置/.test(catalog[key as Key] as string), `${name} ${key}`);
+  }
+  assert.equal(en['record.card.studioSetup'], 'Open Studio Setup');
+  assert.match(en['record.card.noInput'], /\{device\}/);
 });
 
 // m5c-ui-export: the mockup's own words (UX review, arrange, menu-export).

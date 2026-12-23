@@ -278,3 +278,16 @@ test('without features.load the store publishes no load, though engine.status an
   assert.equal(loads, 0);
   store.destroy();
 });
+
+// m5c-ui-record-path (UI redesign 11.1): the monitoring latency the Inspector
+// shows is engine.status's monitorRoundTripFrames (protocol-engine-v0.md:
+// session frames, null while no input is open).
+test('monitorRoundTripFrames is a number, or null when absent, null or not a number', () => {
+  const device = { id: 'fake', sampleRate: 48000, bufferFrames: 256, inputLatencyFrames: 256, outputLatencyFrames: 256, input: null };
+  assert.equal(parseEngineStatus({ device, monitorRoundTripFrames: 512 })?.monitorRoundTripFrames, 512);
+  assert.equal(parseEngineStatus({ device, monitorRoundTripFrames: 0 })?.monitorRoundTripFrames, 0);
+  assert.equal(parseEngineStatus({ device })?.monitorRoundTripFrames, null);
+  assert.equal(parseEngineStatus({ device, monitorRoundTripFrames: null })?.monitorRoundTripFrames, null);
+  assert.equal(parseEngineStatus({ device, monitorRoundTripFrames: '512' })?.monitorRoundTripFrames, null);
+  assert.equal(parseEngineStatus({ device, monitorRoundTripFrames: Number.NaN })?.monitorRoundTripFrames, null);
+});

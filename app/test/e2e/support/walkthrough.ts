@@ -609,13 +609,16 @@ export class Walkthrough {
     await page.keyboard.press('Enter');
   }
 
-  // A click on Record while no input is open opens Studio Setup; the input fake (the output already runs), Done.
+  // A click on Record while no input is open opens its card, whose action opens Studio Setup
+  // (m5c-ui-record-path); the input fake (the output already runs), Done.
   async openStudioSetupFromRecord(): Promise<void> {
     const { page } = this;
     const record = page.getByTestId('transport-record');
     await expect(record).toHaveAttribute('aria-disabled', 'true');
     // aria-disabled: Playwright's actionability check refuses it, a person's click does not.
     await record.click({ force: true });
+    await expect(page.getByTestId('record-card')).toBeVisible();
+    await page.getByTestId('record-card-action').click();
     const setup = page.getByTestId('studio-setup');
     await expect(setup).toBeVisible();
     await expect(page.getByTestId('setup-output')).toHaveValue('fake');

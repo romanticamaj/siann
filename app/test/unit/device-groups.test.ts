@@ -19,9 +19,22 @@ test('the devices parse with their channel counts, null where unknown', () => {
     ['Windows Audio/Speakers', null, null, false],
     ['Windows Audio/Microphone', null, 0, false],
   ]);
-  // m5c-engine-device-info: a client of the older listing ignores the new fields.
-  const details = { isDefaultInput: true, sampleRates: [48000], bufferSizes: [256], inputChannelNames: null, outputChannelNames: ['L', 'R'], hasControlPanel: true };
-  assert.deepEqual(parseDevices({ devices: listed.map((device) => ({ ...device, ...details })) }), devices);
+  // A listing without the details (m5c-engine-device-info) reads as none known.
+  assert.deepEqual(devices.map((d) => [d.sampleRates, d.bufferSizes, d.hasControlPanel]), [
+    [null, null, null],
+    [null, null, null],
+    [null, null, null],
+  ]);
+  // m5c-ui-setup-complete: the running entry's rates, sizes and control panel.
+  const details = { isDefaultInput: true, sampleRates: [44100, 48000], bufferSizes: [64, 128, 256], inputChannelNames: null, outputChannelNames: ['L', 'R'], hasControlPanel: true };
+  const [first] = parseDevices({ devices: [{ ...listed[0]!, ...details }] });
+  assert.deepEqual([first!.sampleRates, first!.bufferSizes, first!.hasControlPanel], [[44100, 48000], [64, 128, 256], true]);
+  assert.equal(parseDevices({ devices: [{ ...listed[0]!, hasControlPanel: false }] })[0]!.hasControlPanel, false);
+  // A list that is not all positive integers is not known.
+  for (const bad of [[0, 48000], [48000.5], ['48000'], 'x', 7, [], null]) {
+    const [parsed] = parseDevices({ devices: [{ ...listed[0]!, sampleRates: bad, bufferSizes: bad, hasControlPanel: 'yes' }] });
+    assert.deepEqual([parsed!.sampleRates, parsed!.bufferSizes, parsed!.hasControlPanel], [null, null, null], JSON.stringify(bad));
+  }
   assert.deepEqual(parseDevices({ devices: [{ id: 7 }, null, 'x'] }), []);
   assert.deepEqual(parseDevices(null), []);
 });

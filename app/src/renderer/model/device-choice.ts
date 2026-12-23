@@ -19,8 +19,22 @@
 // Nothing is sent while the engine records. Only keep() writes the record:
 // what this class selects by itself is never kept, so a missing device comes
 // back once it is connected again.
+//
+// m5c-ui-setup-complete (architecture spec, "Frontend"): the record also
+// remembers a rate and a buffer size per device (settingsOf, keepSettings).
+// Every selection carries its device's remembered values (withSettings), and
+// the kept choice is selected again when the running device runs at other
+// values. A selection with values that is refused is sent once more without
+// them: opened, the values were the cause and are dropped; refused too, the
+// device is, and the refusal path above runs, the device that ran going back
+// with its own values. An open at another value than asked drops that value.
+// A media code or `disconnected` drops nothing. Only the kept choice's
+// selection writes: SIANN's own (the first start, the fallback) carry the
+// values and write nothing.
 
 import { currentDevice, defaultInput, deviceName, parseDevices, type AudioDevice, type DeviceSelection } from './device-groups';
+import { afterOpen, asksValues, bare, sameSettings, withSettings, withoutSent, type DeviceSettings, type DeviceSettingsMap } from './device-settings';
+import { MEDIA_CODES } from './device-segment';
 import { parseEngineStatus } from './engine-status';
 import type { SessionClient } from './session-client';
 
@@ -35,15 +49,25 @@ export interface DeviceNotice {
   readonly device: string;
   // The output that runs, or null when none does.
   readonly used: string | null;
-  // The refusal, and what Retry selects.
+  // The refusal, and what Retry selects: the devices alone, since Studio
+  // Setup's Retry reads the remembered values again.
   readonly code?: string;
   readonly message?: string;
   readonly retry?: DeviceSelection;
 }
 
+// What the store reads: the kept choice (output null: none) and the values remembered per device.
+export interface StoredAudio {
+  readonly output: string | null;
+  readonly input: string | null;
+  readonly settings?: DeviceSettingsMap;
+}
+
 export interface DeviceChoiceStore {
-  load(): Promise<DeviceSelection | null>;
+  load(): Promise<StoredAudio | null>;
   save(choice: DeviceSelection): void;
+  // A device's remembered values, or null to forget them (m5c-ui-setup-complete).
+  saveSettings?(id: string, values: DeviceSettings | null): void;
 }
 
 export interface DeviceChoiceOptions {
@@ -73,17 +97,36 @@ export function refusalOf(error: unknown): Refusal {
 
 type Requester = { request(method: string, params: Record<string, unknown>): Promise<unknown> };
 
-// One engine.select_device; resolves to whether an input opened.
-export async function selectDevice(client: Requester, choice: DeviceSelection): Promise<{ readonly input: boolean }> {
-  const device = await client.request('engine.select_device', { id: choice.output, ...(choice.input !== null ? { inputId: choice.input } : {}) });
-  return { input: (parseEngineStatus({ device })?.device?.input ?? null) !== null };
+export interface Opened {
+  // An input opened.
+  readonly input: boolean;
+  // What the device opened at, as the result says; null when it does not.
+  readonly sampleRate: number | null;
+  readonly bufferFrames: number | null;
 }
+
+// One engine.select_device, with the rate and buffer size it asks.
+export async function selectDevice(client: Requester, choice: DeviceSelection): Promise<Opened> {
+  const result = await client.request('engine.select_device', {
+    id: choice.output,
+    ...(choice.input !== null ? { inputId: choice.input } : {}),
+    ...(choice.sampleRate !== undefined ? { sampleRate: choice.sampleRate } : {}),
+    ...(choice.bufferFrames !== undefined ? { bufferFrames: choice.bufferFrames } : {}),
+  });
+  const device = parseEngineStatus({ device: result })?.device ?? null;
+  return { input: (device?.input ?? null) !== null, sampleRate: device?.sampleRate ?? null, bufferFrames: device?.bufferFrames ?? null };
+}
+
+// A refusal the values cannot have caused: the session's media, or the engine gone.
+export const valuesInnocent = (code: string) => code === 'disconnected' || MEDIA_CODES.has(code);
 
 interface Plan {
   readonly target: DeviceSelection;
   // What ran before, or null.
   readonly before: DeviceSelection | null;
   readonly devices: readonly AudioDevice[];
+  // The kept choice's selection, which writes what it learns of the values.
+  readonly kept?: boolean;
 }
 
 export class DeviceChoice {
@@ -95,6 +138,8 @@ export class DeviceChoice {
   #opening: Promise<void> | null = null;
   // Whether the record held a choice at the last connection; null before.
   #kept: boolean | null = null;
+  // The values remembered per device, as the store read them and as kept since.
+  #settings: Record<string, DeviceSettings> | null = null;
 
   constructor(options: DeviceChoiceOptions) {
     this.#options = options;
@@ -139,9 +184,23 @@ export class DeviceChoice {
 
   // The user's choice, after the engine opened it.
   keep(choice: DeviceSelection): void {
-    this.#options.store.save(choice);
+    this.#options.store.save(bare(choice));
     this.#kept = true;
     this.#defer(null);
+  }
+
+  // A device's remembered rate and buffer size ({} when none).
+  settingsOf(id: string): DeviceSettings {
+    return this.#settings?.[id] ?? {};
+  }
+
+  // Remembers a device's values, or forgets them (null); written through the store.
+  keepSettings(id: string, values: DeviceSettings | null): void {
+    const settings = (this.#settings ??= {});
+    if (sameSettings(settings[id], values)) return;
+    if (values === null) delete settings[id];
+    else settings[id] = values;
+    this.#options.store.saveSettings?.(id, values);
   }
 
   subscribe(listener: () => void): () => void {
@@ -165,7 +224,10 @@ export class DeviceChoice {
   async #run(connection: number): Promise<void> {
     const { client, store, onNotice, onCheck } = this.#options;
     onCheck();
-    const kept = await store.load();
+    const stored = await store.load();
+    const kept: DeviceSelection | null = stored && stored.output !== null ? { output: stored.output, input: stored.input } : null;
+    // Read once: after that this class keeps them as it writes them.
+    if (this.#settings === null) this.#settings = { ...stored?.settings };
     if (this.#kept !== true) this.#kept = kept !== null;
     const [list, answer] = await Promise.all([client.request('engine.devices', {}), client.request('engine.status', {})]);
     const state = client.getState();
@@ -183,9 +245,11 @@ export class DeviceChoice {
       return;
     }
     const gone = kept.input !== null && !devices.some((d) => d.id === kept.input && d.inputChannels !== 0);
-    const target = gone ? { output: kept.output, input: null } : kept;
+    const target = withSettings(gone ? { output: kept.output, input: null } : kept, this.#settings ?? {}, devices);
     // The engine retries the device it was given by itself, so a current entry that has not opened yet counts as well.
-    if (current?.id !== target.output || input !== target.input) await this.#select({ target, before, devices });
+    const other = (asked: number | undefined, runs: number | undefined) => asked !== undefined && asked !== runs;
+    const values = other(target.sampleRate, device?.sampleRate) || other(target.bufferFrames, device?.bufferFrames);
+    if (current?.id !== target.output || input !== target.input || values) await this.#select({ target, before: before && withSettings(before, this.#settings ?? {}, devices), devices, kept: true });
     if (gone) onNotice({ reason: 'missing', role: 'input', device: deviceName(kept.input!, devices), used: deviceName(kept.output, devices) });
   }
 
@@ -193,7 +257,7 @@ export class DeviceChoice {
     if (!before || before.input !== null) return;
     const input = defaultInput(devices, before.output);
     if (input === null) return;
-    const plan: Plan = { target: { output: before.output, input }, before, devices };
+    const plan: Plan = { target: withSettings({ output: before.output, input }, this.#settings ?? {}, devices), before: withSettings(before, this.#settings ?? {}, devices), devices };
     if (this.#options.platform === 'mac') this.#defer(plan);
     else await this.#select(plan);
   }
@@ -226,31 +290,44 @@ export class DeviceChoice {
     if (notice) onNotice(notice);
   }
 
-  async #attempt({ target, before, devices }: Plan): Promise<DeviceNotice | null> {
+  async #attempt({ target, before, devices, kept }: Plan): Promise<DeviceNotice | null> {
     const name = (id: string) => deviceName(id, devices);
-    const open = async (choice: DeviceSelection): Promise<{ input: boolean; refusal: Refusal | null }> => {
+    const open = async (choice: DeviceSelection): Promise<Opened & { refusal: Refusal | null }> => {
       try {
         return { ...(await selectDevice(this.#options.client, choice)), refusal: null };
       } catch (error) {
-        return { input: false, refusal: refusalOf(error) };
+        return { input: false, sampleRate: null, bufferFrames: null, refusal: refusalOf(error) };
       }
     };
+    const silent = (opened: Opened) => (target.input !== null && !opened.input ? ({ reason: 'silent', role: 'input', device: name(target.input), used: name(target.output) } as const) : null);
     const first = await open(target);
     if (!first.refusal) {
-      return target.input !== null && !first.input ? { reason: 'silent', role: 'input', device: name(target.input), used: name(target.output) } : null;
+      // A driver that opened at another value than asked: that value is dropped.
+      if (kept && asksValues(target)) this.keepSettings(target.output, afterOpen(target, first, this.settingsOf(target.output)));
+      return silent(first);
     }
     let refusal: Refusal = first.refusal;
     // The engine went away: the next connection starts over.
     if (refusal.code === 'disconnected') return null;
+    // The values may be what the device refuses: once more without them.
+    if (asksValues(target) && !valuesInnocent(refusal.code)) {
+      const plain = await open(bare(target));
+      if (!plain.refusal) {
+        if (kept) this.keepSettings(target.output, withoutSent(target, this.settingsOf(target.output)));
+        return silent(plain);
+      }
+      refusal = plain.refusal;
+      if (refusal.code === 'disconnected') return null;
+    }
     if (target.input !== null) {
-      const second = await open({ output: target.output, input: null });
-      if (!second.refusal) return { reason: 'refused', role: 'input', device: name(target.input), used: name(target.output), ...refusal, retry: target };
+      const second = await open({ ...target, input: null });
+      if (!second.refusal) return { reason: 'refused', role: 'input', device: name(target.input), used: name(target.output), ...refusal, retry: bare(target) };
       refusal = second.refusal;
       if (refusal.code === 'disconnected') return null;
     }
     const back = before && before.output !== target.output ? await open(before) : null;
     const used = back && !back.refusal ? name(before!.output) : null;
-    return { reason: 'refused', role: 'output', device: name(target.output), used, ...refusal, retry: target };
+    return { reason: 'refused', role: 'output', device: name(target.output), used, ...refusal, retry: bare(target) };
   }
 
   #defer(plan: Plan | null): void {

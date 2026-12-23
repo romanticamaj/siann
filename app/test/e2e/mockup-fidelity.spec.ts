@@ -336,6 +336,13 @@ async function recordingStates(page: Page, dir: string, locale: string, notes: s
     const monitor = page.locator('[data-part="inspector-monitor"]');
     await monitor.click();
     await expect(monitor).toHaveAttribute('aria-pressed', 'true');
+    // The run's first monitor shows the feedback notice (m5c-ui-record-path) over the Inspector: dismissed before the shot.
+    const feedback = page.getByTestId('monitor-notice');
+    await feedback
+      .waitFor({ state: 'visible', timeout: 5_000 })
+      .then(() => page.getByTestId('monitor-notice-ok').click())
+      .catch(() => undefined);
+    await expect(feedback).toBeHidden();
     await shootRegion('left-zone', 'left-zone.monitor-on.app.png');
     notes.push(`The Inspector with Vox Lead's monitor on (input; lit by the app-only rule .i-btns > [data-part="inspector-monitor"].on) is ${locale}/left-zone.monitor-on.app.png, the app's alone: the mockup draws the monitor off. Compare it with ${locale}/left-zone.mockup.png.`);
     await monitor.click();

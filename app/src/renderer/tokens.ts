@@ -203,6 +203,7 @@ export const TOKENS = {
   "right-zone-w": "348px",
   "lower-zone-h": "280px",
   "track-list-w": "216px",
+  "popover-w": "264px",
   "zone-head": "32px",
   "marker-h": "20px",
   "strip-master-w": "112px",

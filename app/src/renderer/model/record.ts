@@ -45,7 +45,7 @@ import { formatMs } from '../timeline/fades';
 import { capabilitySelector, type CapabilitySelector } from './capabilities';
 import type { TrackEntity } from './document';
 import type { EngineStatusSource } from './engine-status';
-import { inputAvailable, inputCommand, sameInput, type InputPort } from './input-ports';
+import { firstFreeInput, inputAvailable, inputCommand, sameInput, type InputPort } from './input-ports';
 import { POLL_MS } from './media-import';
 import type { PendingTake } from './pending-takes';
 import type { Snapshot } from './read-model';
@@ -382,6 +382,27 @@ export type ArmBlock = 'disconnected' | 'noDevice' | 'noInput' | 'noTrackInput' 
 export type RecordBlock = 'disconnected' | 'guard' | 'committing' | 'noDevice' | 'noInput' | 'nothingArmed';
 export type InputBlock = 'recording' | 'committing' | 'guard';
 
+// The blocks that open a card (m5c-ui-record-path; UI redesign 11.1,
+// model/record-card.ts); every other one keeps its tooltip alone.
+export type CardCase = 'noDevice' | 'noInput' | 'nothingArmed' | 'trackInput';
+// The button a card opens at: the transport's Record, or a track's record enable.
+export type CardAnchor = { readonly button: 'record' } | { readonly button: 'arm'; readonly trackId: string };
+
+export function armCase(block: ArmBlock | null): CardCase | null {
+  if (block === 'noDevice' || block === 'noInput') return block;
+  if (block === 'noTrackInput' || block === 'inputUnavailable') return 'trackInput';
+  return null;
+}
+
+export function recordCase(block: RecordBlock | null): CardCase | null {
+  return block === 'noDevice' || block === 'noInput' || block === 'nothingArmed' ? block : null;
+}
+
+// The track hears its input: monitor input, or auto while armed.
+export function isMonitoring(mode: MonitorMode, armed: boolean): boolean {
+  return mode === 'input' || (mode === 'auto' && armed);
+}
+
 export interface RecordToasts {
   push(text: string, reword?: (locale: Locale) => string): number;
 }
@@ -397,7 +418,7 @@ export interface DeferredInput {
 
 export interface RecordControllerOptions {
   readonly client: Pick<SessionClient, 'request' | 'execute' | 'getState' | 'subscribe'>;
-  readonly model: { getSnapshot(): Snapshot | null };
+  readonly model: { getSnapshot(): Snapshot | null; subscribe?(listener: () => void): () => void };
   readonly store: RecordStore;
   readonly status: EngineStatusSource;
   readonly capabilities: () => CapabilitySelector;
@@ -418,6 +439,7 @@ export class RecordController {
   readonly #options: RecordControllerOptions;
   readonly #decided = new Set<string>();
   readonly #pendingListeners = new Set<() => void>();
+  readonly #blockedListeners = new Set<(card: CardCase, anchor: CardAnchor) => void>();
   // The deferred input is being opened: another click waits for it.
   #openingInput = false;
 
@@ -459,6 +481,15 @@ export class RecordController {
       then();
     });
     return true;
+  }
+
+  // The document, for the cards (m5c-ui-record-path).
+  snapshot(): Snapshot | null {
+    return this.#options.model.getSnapshot();
+  }
+
+  subscribeModel(listener: () => void): () => void {
+    return this.#options.model.subscribe?.(listener) ?? (() => undefined);
   }
 
   recording(): boolean {
@@ -533,7 +564,10 @@ export class RecordController {
     if (!this.gates().record || this.armBlock(trackId) !== null) return false;
     if (!this.isArmed(trackId) && this.#inputWaits()) {
       return this.#withInput(() => {
-        if (this.armBlock(trackId) === null && !this.isArmed(trackId)) this.#arm(trackId);
+        if (this.isArmed(trackId)) return;
+        const block = this.armBlock(trackId);
+        if (block === null) this.#arm(trackId);
+        else if (block === 'noTrackInput') this.#takeFirstFree(trackId);
       });
     }
     this.#arm(trackId);
@@ -561,19 +595,61 @@ export class RecordController {
     return true;
   }
 
-  toggleMonitor(trackId: string): boolean {
+  // macOS: the input opened at a record enable of a track without an input.
+  // The track takes the first free port of its width (add-track's rule) and is
+  // armed, one action; with no such port, or under the edit guard, its card.
+  #takeFirstFree(trackId: string): void {
+    const track = this.#track(trackId);
+    if (!track) return;
+    const port = firstFreeInput(this.#options.model.getSnapshot()?.tracks ?? [], this.openChannels(), track.channels === 2 ? 2 : 1);
+    if (port === null || !this.chooseInputAndArm(trackId, port)) this.#blocked('trackInput', { button: 'arm', trackId });
+  }
+
+  #blocked(card: CardCase, anchor: CardAnchor): void {
+    for (const listener of [...this.#blockedListeners]) listener(card, anchor);
+  }
+
+  // A card case found after the click (macOS: the input opened and the track has no port of its width).
+  onBlocked(listener: (card: CardCase, anchor: CardAnchor) => void): () => void {
+    this.#blockedListeners.add(listener);
+    return () => this.#blockedListeners.delete(listener);
+  }
+
+  // The input card's choice: one track.set_input and, once it succeeded, one
+  // record.arm {armed: true}; a refusal is one toast and arms nothing.
+  chooseInputAndArm(trackId: string, input: InputPort): boolean {
+    const gates = this.gates();
+    if (!gates.input || !gates.record || this.guarded() || this.inputBlock(trackId) !== null || this.recording()) return false;
+    if (!this.#track(trackId)) return false;
+    void this.#execute([inputCommand(trackId, input)]).then((ok) => {
+      if (ok && !this.isArmed(trackId)) void this.#request('record.arm', { trackId, armed: true }, (result) => this.store.apply(result));
+    });
+    return true;
+  }
+
+  // One track.set_monitor (nothing for the mode already set); auto and input
+  // open the waiting input first. The edit guard holds it. True: something
+  // was started; `done` then says whether the engine accepted the mode (false
+  // for a refusal, or when the guard came while the input opened).
+  setMonitor(trackId: string, monitor: MonitorMode, done?: (accepted: boolean) => void): boolean {
     if (!this.gates().monitor || this.guarded()) return false;
     const track = this.#track(trackId);
-    if (!track) return false;
-    const monitor = nextMonitor(monitorOf(track));
-    const send = () => void this.#execute([{ op: 'track.set_monitor', trackId, monitor }]);
+    if (!track || monitorOf(track) === monitor) return false;
+    const send = () => void this.#execute([{ op: 'track.set_monitor', trackId, monitor }]).then((ok) => done?.(ok));
     if (monitor !== 'off' && this.#inputWaits()) {
       return this.#withInput(() => {
         if (!this.guarded()) send();
+        else done?.(false);
       });
     }
     send();
     return true;
+  }
+
+  // The button's click: off to input, input or auto to off.
+  toggleMonitor(trackId: string): boolean {
+    const track = this.#track(trackId);
+    return track !== null && this.setMonitor(trackId, nextMonitor(monitorOf(track)));
   }
 
   // The pending takes not yet decided here and not being recorded.
@@ -656,15 +732,28 @@ export class RecordController {
 export interface RecordBindings {
   // The primary selected track, or null.
   readonly selectedTrack: () => string | null;
+  // A card case blocks R or Record: the card at its button (m5c-ui-record-path).
+  readonly onBlocked?: (card: CardCase, anchor: CardAnchor) => void;
 }
 
 export function bindRecordCommands(commands: CommandRegistry, controller: RecordController, bindings: RecordBindings): () => void {
   const offs = [
     commands.register('project', 'track.recordEnable', () => {
       const id = bindings.selectedTrack();
-      return id !== null && controller.toggleArm(id);
+      if (id === null) return false;
+      if (controller.toggleArm(id)) return true;
+      const card = controller.gates().record ? armCase(controller.armBlock(id)) : null;
+      if (card === null || !bindings.onBlocked) return false;
+      bindings.onBlocked(card, { button: 'arm', trackId: id });
+      return true;
     }),
-    commands.register('window', 'transport.record', () => controller.toggleRecord()),
+    commands.register('window', 'transport.record', () => {
+      if (controller.toggleRecord()) return true;
+      const card = controller.gates().record ? recordCase(controller.recordBlock()) : null;
+      if (card === null || !bindings.onBlocked) return false;
+      bindings.onBlocked(card, { button: 'record' });
+      return true;
+    }),
   ];
   return () => offs.forEach((off) => off());
 }

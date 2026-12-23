@@ -133,7 +133,8 @@ test('the transport is enabled with a device and disabled with the reason withou
     assert.deepEqual(transportAvailability(WITH_DEVICE, t), { enabled: true, reason: null }, locale);
     const none = transportAvailability(NO_DEVICE, t);
     assert.equal(none.enabled, false);
-    assert.equal(none.reason, `device_open_failed: ${t('transport.noDevice')}`, locale);
+    assert.equal(none.reason, t('transport.noDevice'), locale);
+    assert.ok(!none.reason!.includes('device_open_failed'), `${locale}: no engine code (11.1)`);
     // No error code: the catalog's text alone. Both are "no device" (m5b-ui-project: the way into Studio Setup).
     assert.equal(none.noDevice, true);
     assert.deepEqual(transportAvailability(NO_DEVICE_NO_ERROR, t), { enabled: false, reason: t('transport.noDevice'), noDevice: true });
@@ -150,7 +151,7 @@ test('the transport is enabled with a device and disabled with the reason withou
 
 test('with no device the rendered buttons are disabled and their title gives the reason', () => {
   const markup = render(FULL, NO_DEVICE);
-  const reason = `device_open_failed: ${translator('en')('transport.noDevice')}`;
+  const reason = `${translator('en')('transport.noDevice')}`;
   for (const id of CONTROLS) {
     const button = tag(markup, id);
     assert.match(button, /^<button/, id);
@@ -282,7 +283,7 @@ test('without a device cycle and the metronome are disabled with the reason, in 
     for (const [id, key] of [['transport-cycle', 'transport.noDeviceCycle'], ['transport-metronome', 'transport.noDeviceClick']] as const) {
       const button = tag(markup, id);
       assert.match(button, /disabled=""/, id);
-      assert.ok(button.includes(`title="device_open_failed: ${t(key)}"`), `${id}: ${button}`);
+      assert.ok(button.includes(`title="${t(key)}"`), `${id}: ${button}`);
     }
   }
   for (const key of ['transport.noDeviceCycle', 'transport.noDeviceClick'] as const) {
@@ -428,13 +429,13 @@ test('with no device and Studio Setup the buttons are aria-disabled, name Studio
     const button = tag(markup, id);
     assert.ok(!/disabled=""/.test(button), `${id} is not natively disabled: ${button}`);
     assert.match(button, /aria-disabled="true"/, id);
-    assert.ok(button.includes(`title="device_open_failed: ${t(key)}
+    assert.ok(button.includes(`title="${t(key)}
 ${t('transport.studioSetupHint')}"`), `${id}: ${button}`);
   }
   for (const locale of LOCALES) {
     const tl = translator(locale);
     const props = transportButton(transportAvailability(NO_DEVICE, tl), tl('transport.startStop'), () => assert.fail('the action must not run'), () => (opened += 1), tl);
-    assert.equal(props.title, `device_open_failed: ${tl('transport.noDevice')}
+    assert.equal(props.title, `${tl('transport.noDevice')}
 ${tl('transport.studioSetupHint')}`, locale);
     assert.equal(props['aria-disabled'], 'true');
     assert.equal(props.disabled, false);
@@ -452,7 +453,7 @@ test('disconnected, or without Studio Setup, the buttons stay disabled and a cli
   disconnected.onClick();
   const noSetup = transportButton(transportAvailability(NO_DEVICE, t), t('transport.stop'), () => undefined, undefined, t);
   assert.equal(noSetup.disabled, true);
-  assert.equal(noSetup.title, `device_open_failed: ${t('transport.noDevice')}`);
+  assert.equal(noSetup.title, `${t('transport.noDevice')}`);
   noSetup.onClick();
   assert.equal(opened, 0);
   let ran = 0;

@@ -59,6 +59,7 @@ const FULL = read('capabilities-full.json');
 const REDUCED = read('capabilities-reduced.json');
 const MANIFEST = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'test', 'fidelity', 'manifest.json'), 'utf8')) as { gates: Record<string, string> };
 const MOCKUP = loadMockup('en');
+const SECTION_RECORD_PATH = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', '..', 'docs', 'superpowers', 'specs', '2026-12-20-siann-ux-review', 'audio-setup', 'mockup.html'), 'utf8');
 const LEGEND: MeterLegend = { epoch: '1', entities: ['master', 'track:trk_a', 'track:trk_b'] };
 
 const DEVICE = { id: 'fake', sampleRate: 48000, bufferFrames: 256, inputLatencyFrames: 256, outputLatencyFrames: 256, input: { id: 'fake', channels: 2, latencyFrames: 256 } };
@@ -303,7 +304,8 @@ test('the In row is sec(\'Routing\')\'s first .irow', () => {
   // m5b-ui-sends-buses ported the section around it: the In row, then the Out row.
   const routing = find(find(inspector, byAttr('data-part', 'inspector-routing')), byClass('sec-b'));
   const rows = elements(routing);
-  assert.equal(rows.length, 2, 'the In row and the Out row');
+  // m5c-ui-record-path: the monitoring latency's .mini after them, its box kept while monitoring is off.
+  assert.equal(rows.length, 3, 'the In row, the Out row and the monitoring latency');
   const row = rows[0]!;
   assert.equal(row.attrs['data-testid'], 'inspector-in-row');
   const mRouting = find(mockupZone(), byAttr('data-part', 'inspector-routing'));
@@ -341,17 +343,116 @@ test('transport-record is the mockup\'s .tbtn.rec holding ic(\'rec\'), fifth in 
   assert.equal(recording.attrs['aria-pressed'], 'true');
 });
 
-test('Record is aria-disabled with the reason: nothing armed; no input open (with the Studio Setup hint); no device', () => {
+test('Record is aria-disabled with the reason: nothing armed; no input open; no device; each opens its card (m5c-ui-record-path: no Studio Setup hint)', () => {
   const t = translator('en');
   const nothing = find(renderTransport({ state: { recording: false, committing: false, armed: [], loop: null, takes: [] } }), byAttr('data-part', 'transport-record'));
   assert.equal(nothing.attrs['aria-disabled'], 'true');
   assert.equal(nothing.attrs.title, t('record.reason.nothingArmed'));
   const noInput = find(renderTransport({ status: parseEngineStatus({ device: { ...DEVICE, input: null } }) }), byAttr('data-part', 'transport-record'));
   assert.equal(noInput.attrs['aria-disabled'], 'true');
-  assert.equal(noInput.attrs.title, `${t('record.reason.noInput')}\n${t('transport.studioSetupHint')}`);
+  assert.equal(noInput.attrs.title, t('record.reason.noInput'));
   const noDevice = find(renderTransport({ status: parseEngineStatus({ device: null }) }), byAttr('data-part', 'transport-record'));
   assert.equal(noDevice.attrs['aria-disabled'], 'true');
-  assert.ok((noDevice.attrs.title ?? '').endsWith(t('transport.studioSetupHint')));
+  assert.equal(noDevice.attrs.title, t('record.reason.noDevice'));
+  // A card case: the button says it opens a dialog, shut until pressed.
+  for (const button of [nothing, noInput, noDevice]) {
+    assert.equal(button.attrs['aria-haspopup'], 'dialog');
+    assert.equal(button.attrs['aria-expanded'], 'false');
+  }
+  // While a proposal is heard (the guard) the tooltip stays alone: no card.
+  const guarded = find(renderTransport({ heard: 'prp_1' }), byAttr('data-part', 'transport-record'));
+  assert.equal(guarded.attrs['aria-expanded'], undefined);
+});
+
+test('record enable on a track without an input is aria-disabled with the reason, and says it opens a dialog (m5c-ui-record-path)', () => {
+  const caps = FULL;
+  const tracks = [vox(), { ...keys(), input: undefined } as TrackEntity];
+  const snap = snapshotOf(tracks.map((t) => t.id), tracks, [], []);
+  const markup = parse(
+    renderToStaticMarkup(
+      <CapabilitiesContext.Provider value={caps}>
+        <RecordContext.Provider value={host(snap, caps, { recording: false, committing: false, armed: [], loop: null, takes: [] })}>
+          <Inspector client={fakeClient(snap, caps)} gestures={{} as unknown as GestureController} trackId="trk_b" />
+        </RecordContext.Provider>
+      </CapabilitiesContext.Provider>,
+    ),
+  );
+  const record = find(markup, byAttr('data-part', 'inspector-record'));
+  assert.equal(record.attrs['aria-disabled'], 'true');
+  assert.equal(record.attrs['aria-haspopup'], 'dialog');
+  assert.equal(record.attrs['aria-expanded'], 'false');
+  assert.equal(record.attrs['data-record-of'], 'trk_b');
+  // A track that can arm has no popup.
+  const { inspector } = renderZones();
+  const armable = find(inspector, byAttr('data-part', 'inspector-record'));
+  assert.equal(armable.attrs['aria-haspopup'], undefined);
+  // The monitor has its menu.
+  assert.equal(find(markup, byAttr('data-part', 'inspector-monitor')).attrs['aria-haspopup'], 'menu');
+});
+
+function inspectorOf(trackId: string, options: { caps?: Capabilities; status?: EngineStatus | null; state?: RecordState; noSetup?: boolean } = {}): Element {
+  const caps = options.caps ?? FULL;
+  const tracks = [vox(), keys(), { ...track('trk_c'), name: 'Auto', monitor: 'auto' } as TrackEntity];
+  const snap = snapshotOf(tracks.map((t) => t.id), tracks, [], []);
+  const status = options.status === undefined ? parseEngineStatus({ device: DEVICE, xruns: '0', monitorRoundTripFrames: 512 }) : options.status;
+  return parse(
+    renderToStaticMarkup(
+      <CapabilitiesContext.Provider value={caps}>
+        <RecordContext.Provider value={{ ...host(snap, caps, options.state ?? ARMED, status), ...(options.noSetup ? {} : { onStudioSetup: () => undefined }) }}>
+          <Inspector client={fakeClient(snap, caps)} gestures={{} as unknown as GestureController} trackId={trackId} />
+        </RecordContext.Provider>
+      </CapabilitiesContext.Provider>,
+    ),
+  );
+}
+
+test('the monitoring latency is the Routing section\'s last row: the mockup\'s .mini with the figure and Adjust buffer while the track monitors', () => {
+  const t = translator('en');
+  const routing = find(find(inspectorOf('trk_b'), byAttr('data-part', 'inspector-routing')), byClass('sec-b'));
+  const row = elements(routing).at(-1)!;
+  assert.equal(row.attrs['data-testid'], 'monitor-latency');
+  assert.deepEqual(classes(row).sort(), ['mini', 'monitor-latency']);
+  // The mockup: <div class="mini"><span>監聽延遲 <b class="num">5.3 ms</b></span><a>調整緩衝區</a></div>.
+  assert.match(SECTION_RECORD_PATH, /<div class="mini" id="d-lat"[^>]*><span>監聽延遲 <b class="num"[^>]*>[^<]*<\/b><\/span><a data-goto="studio-setup">調整緩衝區<\/a><\/div>/);
+  assert.deepEqual(elements(row).map((el) => el.tag), ['span', 'button']);
+  const span = elements(row)[0]!;
+  assert.equal(text(span), `${t('monitor.latency')} 10.7 ms`);
+  assert.deepEqual(elements(span).map(sig), ['b.num']);
+  assert.equal(text(elements(span)[0]!), '10.7 ms');
+  assert.equal(text(elements(row)[1]!), t('monitor.adjustBuffer'));
+  assert.equal(row.attrs['aria-hidden'], undefined);
+  // One line under the pickers at the Inspector's width: English says "Latency" on the row and the whole term in the tooltip.
+  assert.equal(t('monitor.latency'), 'Latency');
+  assert.equal(span.attrs.title, t('monitor.latency.hint'));
+  assert.match(t('monitor.latency.hint'), /^Monitoring latency/);
+  assert.equal(translator('zh-Hant')('monitor.latency'), '監聽延遲');
+  // Auto while armed monitors too.
+  const auto = elements(find(find(inspectorOf('trk_c', { state: { ...ARMED, armed: ['trk_c'] } }), byAttr('data-part', 'inspector-routing')), byClass('sec-b'))).at(-1)!;
+  assert.equal(text(elements(auto)[0]!), `${t('monitor.latency')} 10.7 ms`);
+});
+
+test('on an engine without Studio Setup the latency row is the figure alone: no Adjust buffer that does nothing', () => {
+  const t = translator('en');
+  const row = elements(find(find(inspectorOf('trk_b', { noSetup: true }), byAttr('data-part', 'inspector-routing')), byClass('sec-b'))).at(-1)!;
+  assert.equal(row.attrs['data-testid'], 'monitor-latency');
+  assert.deepEqual(elements(row).map((el) => el.tag), ['span']);
+  assert.equal(text(row), `${t('monitor.latency')} 10.7 ms`);
+  // Its hidden box holds the same words, so the same line.
+  const hidden = elements(find(find(inspectorOf('trk_a', { noSetup: true }), byAttr('data-part', 'inspector-routing')), byClass('sec-b'))).at(-1)!;
+  assert.equal(elements(hidden).length, 1);
+  assert.equal(elements(elements(find(find(inspectorOf('trk_a'), byAttr('data-part', 'inspector-routing')), byClass('sec-b'))).at(-1)!).length, 2);
+});
+
+test('while the track does not monitor, or the engine has no figure, the row keeps its box, empty and hidden from assistive technology; without features.monitoring it is absent', () => {
+  for (const [trackId, options] of [['trk_a', {}], ['trk_c', {}], ['trk_b', { status: parseEngineStatus({ device: DEVICE, xruns: '0', monitorRoundTripFrames: null }) }]] as const) {
+    const row = elements(find(find(inspectorOf(trackId, options), byAttr('data-part', 'inspector-routing')), byClass('sec-b'))).at(-1)!;
+    assert.equal(row.attrs['data-testid'], 'monitor-latency', trackId);
+    assert.equal(row.attrs['aria-hidden'], 'true', trackId);
+    assert.equal(findAll(row, (el) => el.tag === 'button').length, 0, `${trackId}: nothing to press`);
+    assert.match(row.attrs.style ?? '', /visibility:hidden/);
+  }
+  const without = { ...FULL, features: { ...FULL.features, monitoring: false } };
+  assert.deepEqual(findAll(inspectorOf('trk_b', { caps: without }), byAttr('data-testid', 'monitor-latency')), []);
 });
 
 test('against capabilities without features.recording none of the parts is in the DOM and every box stays', () => {

@@ -17,6 +17,7 @@ import * as path from 'node:path';
 import type { Locale } from '../../src/renderer/i18n/locale';
 import { planArrivedMessage } from '../../src/renderer/i18n/messages';
 import { translator } from '../../src/renderer/i18n/t';
+import { MAC } from '../unit/support/devices';
 import { routeDevices } from './support/device-route';
 import { engineClient } from './support/engine-client';
 import { FAKE_INPUT } from './support/launch';
@@ -107,11 +108,11 @@ async function layOut(size: { width: number; height: number }, zones: readonly S
 }
 
 // Labelled controls whose content is wider than their box. The status bar's
-// device segment (m5c-ui-status-first-run) is measured at both sizes: under
-// 1100 px its device name shortens with an ellipsis inside it (span.lead, or
-// the bold title of a state that does not run), so the segment itself never
-// holds more than its box (UI redesign 11.1, the status bar's decisions of
-// 2026-12-22).
+// device segment (m5c-ui-status-first-run) is measured at both sizes: in a
+// bar that lacks room its device name shortens with an ellipsis inside it
+// (span.lead, or the bold title of a state that does not run), so the segment
+// itself never holds more than its box (UI redesign 11.1, the status bar's
+// decisions of 2026-12-22 and 2026-12-23).
 async function overflowing(within: string = LABELLED): Promise<string[]> {
   return page.evaluate((selector) => {
     const out: string[] = [];
@@ -515,6 +516,23 @@ test('Studio Setup\'s driver kinds, states, banners and question fit in every lo
     await expect(page.getByTestId('setup-banner')).toBeVisible();
     await page.getByTestId('setup-banner').locator('summary').click();
     await check('refused', next);
+    // A size, then a rate, the running device refuses: the banner names the value and says it runs as before.
+    route.refused.clear();
+    await page.getByTestId('setup-kind-asio').click();
+    await phase('running');
+    await expect(page.getByTestId('setup-banner')).toHaveCount(0);
+    route.refuseValue = (selection) => selection.bufferFrames === 1024 || selection.sampleRate === 96000;
+    await page.getByTestId('setup-buffer').getByRole('radio').last().click();
+    await expect(page.getByTestId('setup-banner')).toContainText(translator(next as Locale)('setup.reason.value'));
+    await page.getByTestId('setup-banner').locator('summary').click();
+    await check('refused size', next);
+    await page.getByTestId('setup-rate').locator('select').selectOption('96000');
+    await expect(page.getByTestId('setup-banner')).toContainText(translator(next as Locale)('setup.refused.rate', { device: 'Focusrite USB ASIO', khz: '96' }));
+    await check('refused rate', next);
+    route.refuseValue = null;
+    // Back on Windows audio, where the refusal above left it.
+    await page.getByTestId('setup-kind-shared').click();
+    await phase('running');
   }
   // Nothing runs: "Could not open" and the line asking for a device.
   for (const id of ['Windows Audio/Speakers (Realtek)', 'Windows Audio/Monitor (HDMI)']) route.refused.add(id);
@@ -570,6 +588,9 @@ test('the device segment, Studio Setup\'s lost, none and microphone states and t
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   const speakers = { id: 'Windows Audio/Speakers (Realtek)', inputId: 'Windows Audio/Microphone (Realtek)' };
   const route = await routeDevices(page, speakers);
+  // No dropouts, whatever the engine counted on this computer: the bar with
+  // them is the next test's.
+  route.xruns = '0';
   await expect(page.getByTestId('start-asio')).toBeVisible();
   for (const next of LOCALES) {
     await locale(next);
@@ -664,6 +685,89 @@ test('the device segment, Studio Setup\'s lost, none and microphone states and t
   for (const next of LOCALES) {
     await locale(next);
     await check('none', next);
+  }
+  expect(failures).toEqual([]);
+});
+
+// The status bar with dropouts and the No input tag (UI redesign 11.1, the
+// status bar's decisions of 2026-12-22 and 2026-12-23): the xruns' hint makes
+// the bar's longest line, and the bar gives way by what fits at any width, so
+// nothing leaves it at 1440x900 either (the pseudo-locale did, by 133 px, on
+// a CI runner whose engine counted real xruns). The count is the route's, not
+// the engine's, so the check is the same on any computer.
+test('the status bar with dropouts and the No input tag holds its parts and keeps its tags whole in every locale at either window size', async () => {
+  test.setTimeout(180_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-dropouts-'));
+  app = await launchApp({ sessionDir: null, userData: path.join(scratch, 'user-data'), languages: ['en-US'], audio: null });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const route = await routeDevices(page, { id: 'Windows Audio/Speakers (Realtek)', inputId: 'Windows Audio/Microphone (Realtek)' });
+  route.xruns = '7';
+  await page.getByTestId('start-audio-setup').click();
+  await page.getByTestId('setup-input').selectOption('');
+  await expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', 'running');
+  await page.getByTestId('setup-close').click();
+  await expect(page.locator('.devseg .tag.warn')).toBeVisible();
+  await expect(page.getByTestId('xruns')).toHaveText('7');
+  await expect(page.locator('.xruns-warn')).toBeVisible();
+  const failures: string[] = [];
+  for (const next of LOCALES) {
+    await page.evaluate((to) => window.__siannLocale!.setLocale(to as never), next);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', next);
+    for (const size of SIZES) {
+      await layOut(size);
+      await expect(page.locator('.xruns-warn')).toBeVisible();
+      // With room (the three catalogs at 1440 px) nothing is shortened.
+      const roomy = next !== 'pseudo' && size.width === 1440;
+      const problems = await page.evaluate((roomy) => {
+        const out: string[] = [];
+        const bar = document.querySelector<HTMLElement>('footer.statusbar')!;
+        const box = bar.getBoundingClientRect();
+        const text = (el: Element) => `"${(el.textContent ?? '').trim().slice(0, 40)}"`;
+        if (document.documentElement.scrollWidth > window.innerWidth) out.push(`the window scrolls sideways: ${document.documentElement.scrollWidth} > ${window.innerWidth}`);
+        if (bar.scrollWidth > bar.clientWidth) out.push(`the bar holds ${bar.scrollWidth} in ${bar.clientWidth}`);
+        // Each part is inside the bar, and after the part before it.
+        let edge = box.left;
+        for (const part of bar.children) {
+          const r = part.getBoundingClientRect();
+          if (r.width === 0 || part.tagName === 'DIALOG') continue;
+          if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push(`${text(part)} ${Math.round(r.left)}..${Math.round(r.right)} leaves the bar ${Math.round(box.left)}..${Math.round(box.right)}`);
+          if (r.left < edge - 0.5) out.push(`${text(part)} starts at ${Math.round(r.left)}, under the part before it, which ends at ${Math.round(edge)}`);
+          edge = r.right;
+        }
+        // The tag, the xruns' count and the about line's licence and source are whole.
+        const segment = bar.querySelector<HTMLElement>('[data-part=status-device]')!;
+        const within = segment.getBoundingClientRect();
+        const tags = [...segment.querySelectorAll<HTMLElement>('.tag')];
+        if (tags.length !== 1) out.push(`${tags.length} tags`);
+        for (const tag of tags) {
+          const r = tag.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(tag);
+          if (r.width === 0) out.push(`the tag ${text(tag)} has no width`);
+          else if (r.left < within.left - 0.5 || r.right > within.right + 0.5) out.push(`the tag ${text(tag)} ${Math.round(r.left)}..${Math.round(r.right)} leaves the segment ${Math.round(within.left)}..${Math.round(within.right)}`);
+          if (tag.scrollWidth > tag.clientWidth || range.getBoundingClientRect().width > r.width + 0.5 || range.getClientRects().length !== 1) out.push(`the tag ${text(tag)} is cut`);
+        }
+        for (const el of bar.querySelectorAll<HTMLElement>('[data-testid=xruns], .about-tail')) {
+          const r = el.getBoundingClientRect();
+          const parent = el.parentElement!.getBoundingClientRect();
+          if (r.width === 0) out.push(`${text(el)} has no width`);
+          else if (r.left < Math.max(box.left, parent.left) - 0.5 || r.right > Math.min(box.right, parent.right) + 0.5) out.push(`${text(el)} ${Math.round(r.left)}..${Math.round(r.right)} is not whole in the bar`);
+        }
+        if (!bar.querySelector('.xruns-warn')) out.push('no dropouts');
+        if (roomy) {
+          // Whole: no text is wider than its box, and the kind is shown.
+          for (const el of bar.querySelectorAll<HTMLElement>('.about-summary, [data-part=status-device], [data-part=status-device] .lead, [data-part=status-xruns]')) {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            if (el.scrollWidth > el.clientWidth || range.getBoundingClientRect().width > el.getBoundingClientRect().width + 0.5) out.push(`${text(el)} is shortened with room in the bar`);
+          }
+          if (segment.querySelector<HTMLElement>('.kind')?.getClientRects().length === 0) out.push('the kind is left out with room in the bar');
+        }
+        return out;
+      }, roomy);
+      for (const entry of problems) failures.push(`dropouts, no input ${next} ${size.width}x${size.height}: ${entry}`);
+    }
   }
   expect(failures).toEqual([]);
 });
@@ -1131,6 +1235,8 @@ test('the record options panel, Record and the In row fit in every locale at eit
   const engine = await engineClient(page);
   await expect.poll(async () => ((await engine.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
   await page.getByTestId('track-header-trk_vox').locator('.name').click();
+  // The engine has the input, and the window knows once its engine.status says so: until then record enable is aria-disabled with "No audio input is open".
+  await expect(page.getByTestId('track-record-trk_vox')).not.toHaveAttribute('aria-disabled', 'true');
   await page.getByTestId('track-record-trk_vox').click();
   await expect(page.getByTestId('track-record-trk_vox')).toHaveAttribute('aria-pressed', 'true');
   const RECORD = '[data-testid=record-options] label, [data-testid=record-options] input, [data-part=transport-record], .irow .pick';
@@ -1426,6 +1532,101 @@ test('the add track panel and the track menu fit in every locale at either windo
   expect(failures).toEqual([]);
 });
 
+// The record path (m5c-ui-record-path; UI redesign 11.1): Record's card with
+// no input open (the longest reason, naming the device), the nothing-armed
+// card, the input card of a track without an input, the monitor menu, the
+// feedback notice and the monitoring latency row. Their buttons, options and
+// menu items fit and stand on one line, and each popup stays in the window.
+test('the record path\'s cards, the monitor menu, the notice and the latency row fit in every locale at either window size', async () => {
+  test.setTimeout(240_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-record-path-'));
+  const sessionDir = seedBundle(scratch, [
+    { id: 'trk_vox', name: 'Vox Lead', input: { port: 0, channels: 1 } },
+    { id: 'trk_bare', name: 'Vox BG' },
+  ]);
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], hook: true });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const engine = await engineClient(page);
+  const CARD = '[data-testid=record-card] button, [data-testid=record-card] [role=option] > span';
+  const MENU = '[data-testid=monitor-menu] .mh, [data-testid=monitor-menu] .mi > span:first-child';
+  const NOTICE = '[data-testid=monitor-notice] button';
+  const LATENCY = '[data-testid=monitor-latency] > span, [data-testid=monitor-latency] button';
+  const failures: string[] = [];
+  const check = async (what: string, selector: string, box: string) => {
+    for (const entry of [...(await overflowing(selector)), ...(await wrapped(selector))]) failures.push(`${what}: ${entry}`);
+    const inside = await page.getByTestId(box).evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5 && el.scrollWidth <= el.clientWidth;
+    });
+    if (!inside) failures.push(`${what}: it leaves the window or its box`);
+  };
+  const record = page.getByTestId('transport-record');
+  // No input open: Record's card, in every locale and size.
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    for (const size of SIZES) {
+      await layOut(size);
+      await record.click({ force: true });
+      await expect(page.getByTestId('record-card')).toBeVisible();
+      await check(`${locale} ${size.width}x${size.height} (no input card)`, CARD, 'record-card');
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('record-card')).toBeHidden();
+    }
+  }
+  await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
+  await expect.poll(async () => ((await engine.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
+  await expect(record).toHaveAttribute('title', translator('pseudo' as Locale)('record.reason.nothingArmed'));
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    for (const size of SIZES) {
+      const where = `${locale} ${size.width}x${size.height}`;
+      // The Inspector is in the left zone, collapsed under 1100 px.
+      await layOut(size, ['left']);
+      await page.getByTestId('track-header-trk_vox').locator('.name').click();
+      await record.click({ force: true });
+      await expect(page.getByTestId('record-card')).toBeVisible();
+      await check(`${where} (nothing armed card)`, CARD, 'record-card');
+      await page.keyboard.press('Escape');
+      await page.getByTestId('track-record-trk_bare').click({ force: true });
+      await expect(page.getByTestId('record-card').getByRole('option')).toHaveCount(3, { timeout: 15_000 });
+      await check(`${where} (input card)`, CARD, 'record-card');
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('record-card')).toBeHidden();
+      await page.getByTestId('track-header-trk_vox').locator('.name').click();
+      const monitor = page.locator('[data-part="inspector-monitor"]');
+      await monitor.click({ button: 'right' });
+      await expect(page.getByTestId('monitor-menu')).toBeVisible();
+      await check(`${where} (monitor menu)`, MENU, 'monitor-menu');
+      await page.keyboard.press('Escape');
+      await monitor.click();
+      await expect(monitor).toHaveAttribute('aria-pressed', 'true');
+      // The notice shows once per run: the test hook shows it again in each locale.
+      if (!(await page.getByTestId('monitor-notice').isVisible())) await page.evaluate(() => (window as unknown as { __siannRecordPath: { showNotice(trackId: string): void } }).__siannRecordPath.showNotice('trk_vox'));
+      await expect(page.getByTestId('monitor-notice')).toBeVisible();
+      await check(`${where} (notice)`, NOTICE, 'monitor-notice');
+      await page.getByTestId('monitor-notice-ok').click();
+      await expect(page.getByTestId('monitor-notice')).toBeHidden();
+      await expect(page.getByTestId('monitor-latency')).toBeVisible();
+      await check(`${where} (latency row)`, LATENCY, 'monitor-latency');
+      // The mockup's .mini is one line: the figure, then the link. Only the pseudo-locale's long words may wrap it.
+      if (locale !== 'pseudo') {
+        const oneLine = await page.getByTestId('monitor-latency').evaluate((el) => {
+          const [a, b] = [el.children[0]!.getBoundingClientRect(), el.children[1]!.getBoundingClientRect()];
+          return b.top < a.bottom && a.top < b.bottom && b.left >= a.right - 0.5;
+        });
+        if (!oneLine) failures.push(`${where} (latency row): the figure and the link are not on one line`);
+      }
+      await monitor.click();
+      await expect(monitor).toHaveAttribute('aria-pressed', 'false');
+    }
+  }
+  engine.close();
+  expect(failures).toEqual([]);
+});
+
 // The pending takes dialog (m5b-ui-recording): a take recorded with a durable
 // second when the engine is killed; the restarted engine lists it, and the
 // dialog with Keep, Discard and Later fits in every locale at both sizes.
@@ -1439,6 +1640,8 @@ test('the pending takes dialog fits in every locale at either window size', asyn
   const engine = await engineClient(page, { events: true });
   await expect.poll(async () => ((await engine.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
   await page.getByTestId('track-header-trk_vox').locator('.name').click();
+  // The engine has the input, and the window knows once its engine.status says so: until then record enable is aria-disabled with "No audio input is open".
+  await expect(page.getByTestId('track-record-trk_vox')).not.toHaveAttribute('aria-disabled', 'true');
   await page.getByTestId('track-record-trk_vox').click();
   await expect(page.getByTestId('track-record-trk_vox')).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('transport-record').click();
@@ -1589,6 +1792,8 @@ test('Record, the In row while a recording commits and the toast of a continued 
   await engine.call('engine.select_device', { id: 'fake', inputId: 'fake' });
   await expect.poll(async () => ((await engine.call('engine.status')).device as { input: unknown } | null)?.input ?? null).not.toBeNull();
   await page.getByTestId('track-header-trk_vox').locator('.name').click();
+  // The engine has the input, and the window knows once its engine.status says so: until then record enable is aria-disabled with "No audio input is open".
+  await expect(page.getByTestId('track-record-trk_vox')).not.toHaveAttribute('aria-disabled', 'true');
   await page.getByTestId('track-record-trk_vox').click();
   await expect(page.getByTestId('track-record-trk_vox')).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('transport-record').click();
@@ -1734,6 +1939,97 @@ test('the take lanes\' controls fit in every locale at either window size', asyn
       await page.keyboard.press('Escape');
       await expect(page.getByTestId('take-menu')).toHaveCount(0);
     }
+  }
+  expect(failures).toEqual([]);
+});
+
+// m5c-ui-setup-complete: Studio Setup's rate and buffer size (a list of
+// rates, a row of six sizes with the scale under it, a list of nine sizes,
+// both read-only with who sets them), the Control Panel and macOS's Audio
+// MIDI Setup, in the four locales at 1440x900 and 1024x700. The devices are
+// support/device-route.ts's; macOS is the window told it runs there
+// (navigator.platform), so the button the Electron app shows on a Mac is the
+// one measured.
+test('Studio Setup\'s rate, buffer sizes, scale, read-only values and control panel button fit in every locale at either window size', async () => {
+  test.setTimeout(300_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-setup-complete-'));
+  const ONE = '.studio-setup button, .studio-setup .ff .lab, .studio-setup .ff small, .studio-setup .scale span, .studio-setup .big, .studio-setup .state';
+  const ALL = `${ONE}, .studio-setup, .studio-setup select, .studio-setup .ff, .studio-setup .scale, .studio-setup .setup-dev .line`;
+  const failures: string[] = [];
+  const check = async (what: string, locale: string) => {
+    for (const size of SIZES) {
+      await layOut(size);
+      for (const entry of await overflowing(ALL)) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
+      for (const entry of await wrapped(ONE)) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
+      const inside = await page.getByTestId('studio-setup').evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5;
+      });
+      if (!inside) failures.push(`${what} ${locale} ${size.width}x${size.height}: the dialog leaves the window`);
+      // The scale's two ends stand on one line, apart.
+      const scale = page.locator('.studio-setup .scale');
+      if ((await scale.count()) > 0) {
+        const apart = await scale.evaluate((el) => {
+          const [a, b] = [...el.children].map((c) => c.getBoundingClientRect());
+          return !!a && !!b && a.right <= b.left + 0.5 && Math.abs(a.top - b.top) < 1;
+        });
+        if (!apart) failures.push(`${what} ${locale} ${size.width}x${size.height}: the scale's ends overlap or wrap`);
+      }
+    }
+  };
+  const locale = async (next: string) => {
+    await page.evaluate((to) => window.__siannLocale!.setLocale(to as never), next);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', next);
+  };
+  const setup = async () => {
+    await expect.poll(() => app!.evaluate(({ Menu }) => Boolean(Menu.getApplicationMenu()?.getMenuItemById('studio.setup')))).toBe(true);
+    await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
+    await expect(page.getByTestId('studio-setup')).toBeVisible();
+  };
+  const phase = (value: string) => expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', value);
+  const sessionDir = seedBundle(scratch, [{ id: 'trk_vox', name: 'Vox' }]);
+  const asio = 'ASIO/Focusrite USB ASIO';
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], audio: { output: asio, input: asio } });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  await routeDevices(page, { id: asio, inputId: asio });
+  await setup();
+  await phase('running');
+  await expect(page.getByTestId('setup-panel')).toBeVisible();
+  for (const kind of ['asio', 'shared', 'exclusive'] as const) {
+    if (kind !== 'asio') {
+      await page.getByTestId(`setup-kind-${kind}`).click();
+      await phase('running');
+    }
+    for (const next of LOCALES) {
+      await locale(next);
+      await check(`kind ${kind}`, next);
+    }
+    await locale('en');
+  }
+  // A rate other than the project's and a round trip in the warning colour, in the row.
+  await page.getByTestId('setup-kind-asio').click();
+  await phase('running');
+  await page.getByTestId('setup-rate').locator('select').selectOption('96000');
+  await phase('running');
+  await page.getByTestId('setup-buffer').getByRole('radio').last().click();
+  await phase('running');
+  await expect(page.getByTestId('setup-roundtrip').locator('.big')).toHaveClass(/\bwarn\b/);
+  for (const next of LOCALES) {
+    await locale(next);
+    await check('converted, warning', next);
+  }
+  await locale('en');
+  await page.getByTestId('setup-close').click();
+  // macOS: Audio MIDI Setup in place of the engine's panel.
+  await page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'MacIntel' }));
+  await routeDevices(page, { id: 'CoreAudio/MacBook Pro Speakers', inputId: null }, MAC.devices);
+  await setup();
+  await phase('running');
+  await expect(page.getByTestId('setup-panel')).toBeVisible();
+  for (const next of LOCALES) {
+    await locale(next);
+    await check('macOS', next);
   }
   expect(failures).toEqual([]);
 });

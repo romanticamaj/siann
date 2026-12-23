@@ -11,9 +11,8 @@
 //   message behind Details, Retry) or of the start (a missing device);
 // - the figures of the running device, read-only, and Done.
 //
-// The mockup's control panel, rescan, channel names, input levels, test tone
-// and the choices of rate and buffer wait for their engine features (M5c's
-// second phase) and are absent. A choice takes effect at once
+// The mockup's channel names, input levels and test tone wait for their
+// engine features and are absent. A choice takes effect at once
 // (model/studio-setup.ts); while a device opens the controls are disabled and
 // the focus waits on the dialog, then returns to the control that was used.
 // Choosing while recording asks first (ConfirmDialog). Done, the close button
@@ -27,14 +26,27 @@
 // another, the code and message only behind Details), a media code (err, its
 // sentence), no device (the empty state with two checks and Rescan), and the
 // microphone macOS refused (warn, a button to System Settings).
+//
+// The second phase (m5c-ui-setup-complete; UI redesign 11.1, its list): the
+// footer of setupHTML() with real values. The rate is a select.sel of the
+// running device's rates, the project's marked; the buffer sizes are a .seg
+// radio group (up to six, each radio's tooltip and accessible name carrying
+// its round trip, the arrow keys moving the choice) or a select.sel whose
+// options read "<size> · <round trip>", above the .scale; a value the system
+// or the driver fixes is a disabled select.sel reading "<value> (<who>)".
+// Without features.deviceConfig, or while no device runs, both stay figures.
+// The Control Panel (the running entry has one and the engine can show it),
+// or Audio MIDI Setup on macOS, stands on the device line after the list and
+// takes no space otherwise.
 
 import { useEffect, useRef, useSyncExternalStore, type KeyboardEvent } from 'react';
 
 import type { MessageKey } from '../i18n/en';
 import { useT, type T } from '../i18n/t';
 import { currentDevice, deviceKinds, deviceName, kindOf, type AudioDevice, type DeviceKind } from '../model/device-groups';
-import type { EngineStatusSource } from '../model/engine-status';
-import { noticeParts, reasonLine, setupBanner, setupFields, setupPhase, shownSelection, studioSetupAvailable, type SetupPhase, type ShownBanner, type StudioSetupController } from '../model/studio-setup';
+import { bufferControl, rateControl, roundTripOf, type FixedBy, type SettingControl } from '../model/device-settings';
+import type { EngineDevice, EngineStatusSource } from '../model/engine-status';
+import { khz, noticeParts, panelAction, reasonLine, setupBanner, setupFields, setupPhase, shownSelection, stepValue, studioSetupAvailable, type SetupPhase, type ShownBanner, type StudioSetupController } from '../model/studio-setup';
 import { useCapabilities } from './Capable';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Icon } from './icons';
@@ -50,6 +62,8 @@ export interface StudioSetupProps {
   readonly platform?: 'win' | 'mac' | 'other';
   // macOS: opens the microphone's pane of System Settings.
   readonly onMicrophoneSettings?: () => void;
+  // macOS, in the Electron app: opens Audio MIDI Setup (m5c-ui-setup-complete).
+  readonly onAudioMidiSetup?: () => void;
 }
 
 export function StudioSetup(props: StudioSetupProps) {
@@ -103,11 +117,20 @@ function bannerParts(banner: ShownBanner, h: BannerHandlers, t: T): BannerParts 
   const device = (name: string | null) => name ?? t('status.theDevice');
   switch (banner.kind) {
     case 'refused': {
-      const detail = banner.returned === null ? '' : t('setup.refused.returned', { device: banner.returned });
+      // A rate or a size the user chose: the title names it, and the device runs as before.
+      const value = banner.value ?? null;
+      const detail = banner.returned === null ? '' : t(value ? 'setup.refused.kept' : 'setup.refused.returned', { device: banner.returned });
+      const title =
+        value?.bufferFrames !== undefined && value.sampleRate === undefined
+          ? t('setup.refused.buffer', { device: banner.device, size: String(value.bufferFrames) })
+          : value?.sampleRate !== undefined && value.bufferFrames === undefined
+            ? t('setup.refused.rate', { device: banner.device, khz: khz(value.sampleRate) })
+            : t('setup.refused.title', { device: banner.device });
+      const reason = value && banner.code === 'device_open_failed' ? t('setup.reason.value') : reasonLine(banner.code, t);
       return {
         tone: 'err',
-        title: t('setup.refused.title', { device: banner.device }),
-        text: t('setup.notice.line', { title: reasonLine(banner.code, t), detail }).trim(),
+        title,
+        text: t('setup.notice.line', { title: reason, detail }).trim(),
         details: banner,
         acts: [retry('setup.retry')],
       };
@@ -188,6 +211,35 @@ const MEDIA_TEXT: Readonly<Record<string, MessageKey>> = {
 
 const CHECKS: Readonly<Record<'win' | 'mac' | 'other', MessageKey>> = { win: 'setup.none.checkWindows', mac: 'setup.none.checkMac', other: 'setup.none.checkOther' };
 
+const FIXED_BY: Readonly<Record<FixedBy, MessageKey>> = { windows: 'setup.fixedBy.windows', panel: 'setup.fixedBy.panel', mac: 'setup.fixedBy.mac', device: 'setup.fixedBy.device' };
+
+const rateText = (rate: number, t: T) => t('status.sampleRate', { khz: khz(rate) });
+
+// A size's round trip in words: measured, or "≈" for an estimate; null without one.
+function roundTripText(size: number, running: EngineDevice | null, t: T): string | null {
+  const trip = running ? roundTripOf(size, running) : null;
+  if (!trip) return null;
+  const ms = trip.ms.toFixed(1);
+  return trip.estimate ? t('setup.estimate', { ms }) : t('status.latencyValue', { ms });
+}
+
+// A control's value while a choice that asks one opens.
+function shownValue(control: SettingControl, asked: number | undefined): SettingControl {
+  if (asked === undefined || (control.kind !== 'row' && control.kind !== 'list')) return control;
+  return { ...control, value: asked, values: control.values.includes(asked) ? control.values : [...control.values, asked].sort((a, b) => a - b) };
+}
+
+// The scale under the buffer sizes.
+function Scale() {
+  const t = useT();
+  return (
+    <div className="scale">
+      <span>{t('setup.scale.low')}</span>
+      <span>{t('setup.scale.stable')}</span>
+    </div>
+  );
+}
+
 // No audio device (the mockup's setup-none): what to check, and Rescan.
 function EmptyState({ platform, scanning, onRescan }: { platform: 'win' | 'mac' | 'other'; scanning: boolean; onRescan: () => void }) {
   const t = useT();
@@ -214,11 +266,25 @@ const options = (devices: readonly AudioDevice[]) =>
     </option>
   ));
 
-function StudioSetupDialog({ open, controller, engineStatus, sessionRate, onClose, platform = 'other', onMicrophoneSettings }: StudioSetupProps) {
+type Used = 'kind' | 'output' | 'input' | 'retry' | 'fallback' | 'rate' | 'buffer';
+
+// Where the focus goes back to after a choice made with a control.
+const FOCUS: Readonly<Record<Used, string>> = {
+  kind: '[role="radiogroup"] [role="radio"][aria-checked="true"]',
+  output: '[data-testid="setup-output"]',
+  input: '[data-testid="setup-input"]',
+  retry: '[data-testid="setup-retry"]',
+  fallback: '[data-testid="setup-fallback"]',
+  rate: '#setup-rate-select',
+  buffer: '[data-testid="setup-buffer"] [role="radio"][aria-checked="true"], [data-testid="setup-buffer"] select',
+};
+
+function StudioSetupDialog({ open, controller, engineStatus, sessionRate, onClose, platform = 'other', onMicrophoneSettings, onAudioMidiSetup }: StudioSetupProps) {
   const t = useT();
+  const can = useCapabilities();
   const ref = useRef<HTMLDialogElement | null>(null);
   // The control a choice was made with, to give the focus back to.
-  const used = useRef<'kind' | 'output' | 'input' | 'retry' | 'fallback' | null>(null);
+  const used = useRef<Used | null>(null);
   const view = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const status = useSyncExternalStore(
     (listener) => engineStatus.subscribe(listener),
@@ -251,9 +317,9 @@ function StudioSetupDialog({ open, controller, engineStatus, sessionRate, onClos
     if (control === null) return;
     used.current = null;
     const find = (selector: string) => dialog.querySelector<HTMLElement>(selector);
-    (find(control === 'kind' ? '[role="radio"][aria-checked="true"]' : `[data-testid="setup-${control}"]`) ?? find('[data-testid="setup-output"]'))?.focus();
+    (find(FOCUS[control]) ?? find('[data-testid="setup-output"]'))?.focus();
   }, [busy, asking]);
-  const choose = (control: 'kind' | 'output' | 'input' | 'retry' | 'fallback', send: () => Promise<boolean>) => {
+  const choose = (control: Used, send: () => Promise<boolean>) => {
     used.current = control;
     void send();
   };
@@ -279,6 +345,25 @@ function StudioSetupDialog({ open, controller, engineStatus, sessionRate, onClos
   // While a device opens, engine.status still describes the one before it;
   // with no device listed there is nothing to describe.
   const fields = busy || phase === 'none' ? null : setupFields(status, sessionRate, t);
+  // The rate and the buffer of the device that runs (while one opens, of the one before it, locked).
+  const running = phase === 'none' ? null : (status?.device ?? null);
+  const entry = running ? currentDevice(view.devices) : null;
+  const controlOptions = { config: can.feature('deviceConfig'), platform: platform === 'mac' ? 'mac' : 'other' } as const;
+  const rate = shownValue(rateControl(entry, running, controlOptions), view.opening?.sampleRate);
+  const buffer = shownValue(bufferControl(entry, running, controlOptions), view.opening?.bufferFrames);
+  const fixedText = (value: string, by: FixedBy) => t('setup.fixed', { value, by: t(FIXED_BY[by]) });
+  const panel = panelAction({ platform, device: running && phase === 'running' ? entry : null, can, controller, ...(onAudioMidiSetup ? { onAudioMidiSetup } : {}) });
+  const panelButton = panel ? (
+    <button type="button" data-testid="setup-panel" disabled={busy} onClick={panel.run}>
+      {t(panel.label)}
+    </button>
+  ) : null;
+  const onBufferKey = (event: KeyboardEvent<HTMLButtonElement>, values: readonly number[], value: number) => {
+    const next = stepValue(values, value, event.key);
+    if (next === null) return;
+    event.preventDefault();
+    choose('buffer', () => controller.chooseBuffer(next));
+  };
   const state = (
     <span className="state" data-testid="setup-state" data-phase={phase} role="status">
       <span className={DOTS[phase]} />
@@ -352,6 +437,7 @@ function StudioSetupDialog({ open, controller, engineStatus, sessionRate, onClos
               ) : null}
               {kind ? options(kind.outputs) : null}
             </select>
+            {panelButton}
             {state}
           </div>
           {kind && !kind.joint ? (
@@ -386,13 +472,87 @@ function StudioSetupDialog({ open, controller, engineStatus, sessionRate, onClos
         {phase === 'none' && view.loaded ? <EmptyState platform={platform} scanning={view.scanning} onRescan={() => void controller.rescan()} /> : null}
         <div className="setup-f">
           <div className="ff" data-testid="setup-rate">
-            <span className="lab">{t('setup.sampleRate')}</span>
-            <span className="fig">{fields?.rate ?? NO_FIGURE}</span>
+            {rate.kind === 'figure' ? (
+              <>
+                <span className="lab">{t('setup.sampleRate')}</span>
+                <span className="fig">{fields?.rate ?? NO_FIGURE}</span>
+              </>
+            ) : (
+              <>
+                <label className="lab" htmlFor="setup-rate-select">
+                  {t('setup.sampleRate')}
+                </label>
+                {rate.kind === 'fixed' ? (
+                  <select id="setup-rate-select" className="sel" disabled>
+                    <option>{fixedText(rateText(rate.value, t), rate.by)}</option>
+                  </select>
+                ) : (
+                  <select id="setup-rate-select" className="sel" value={String(rate.value)} disabled={busy} onChange={(event) => choose('rate', () => controller.chooseRate(Number(event.target.value)))}>
+                    {rate.values.map((value) => (
+                      <option key={value} value={String(value)}>
+                        {value === sessionRate ? t('setup.projectRate', { khz: khz(value) }) : rateText(value, t)}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </>
+            )}
             <small>{fields?.rateNote}</small>
           </div>
           <div className="ff" data-testid="setup-buffer">
-            <span className="lab">{t('setup.buffer')}</span>
-            <span className="fig">{fields?.buffer ?? NO_FIGURE}</span>
+            <span className="lab" id="setup-buffer-label">
+              {t('setup.buffer')}
+            </span>
+            {buffer.kind === 'figure' ? <span className="fig">{fields?.buffer ?? NO_FIGURE}</span> : null}
+            {buffer.kind === 'fixed' ? (
+              <select className="sel" disabled aria-labelledby="setup-buffer-label">
+                <option>{fixedText(String(buffer.value), buffer.by)}</option>
+              </select>
+            ) : null}
+            {buffer.kind === 'row' ? (
+              <>
+                <span className="seg" role="radiogroup" aria-labelledby="setup-buffer-label">
+                  {buffer.values.map((value) => {
+                    const trip = roundTripText(value, running, t);
+                    const label = trip ? t('setup.bufferRadio', { size: String(value), ms: trip }) : t('setup.bufferRadioBare', { size: String(value) });
+                    const on = value === buffer.value;
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        className={on ? 'b num on' : 'b num'}
+                        role="radio"
+                        aria-checked={on}
+                        tabIndex={on ? 0 : -1}
+                        title={label}
+                        aria-label={label}
+                        disabled={busy}
+                        onClick={() => choose('buffer', () => controller.chooseBuffer(value))}
+                        onKeyDown={(event) => onBufferKey(event, buffer.values, buffer.value)}
+                      >
+                        {value}
+                      </button>
+                    );
+                  })}
+                </span>
+                <Scale />
+              </>
+            ) : null}
+            {buffer.kind === 'list' ? (
+              <>
+                <select className="sel" aria-labelledby="setup-buffer-label" value={String(buffer.value)} disabled={busy} onChange={(event) => choose('buffer', () => controller.chooseBuffer(Number(event.target.value)))}>
+                  {buffer.values.map((value) => {
+                    const trip = roundTripText(value, running, t);
+                    return (
+                      <option key={value} value={String(value)}>
+                        {trip ? t('setup.bufferOption', { size: String(value), ms: trip }) : String(value)}
+                      </option>
+                    );
+                  })}
+                </select>
+                <Scale />
+              </>
+            ) : null}
           </div>
           <div className="ff" data-testid="setup-roundtrip">
             <span className="lab">{t('setup.roundTrip')}</span>

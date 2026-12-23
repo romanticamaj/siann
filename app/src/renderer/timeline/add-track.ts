@@ -12,7 +12,7 @@
 
 import type { T } from '../i18n/t';
 import type { BusEntity, TrackEntity } from '../model/document';
-import { inputAvailable, inputCommand, inputPorts, type InputPort } from '../model/input-ports';
+import { firstFreeInput as firstFreeOf, inputAvailable, inputCommand, inputPorts, type InputPort } from '../model/input-ports';
 import type { Snapshot } from '../model/read-model';
 import { newBusId, newSendId, nextBusNames } from '../mixer/bus-commands';
 import type { RememberedAddTrack } from '../shell/layout';
@@ -49,9 +49,7 @@ export function portsOf(open: number | null, channels: 1 | 2): InputPort[] {
 }
 
 export function firstFreeInput(snapshot: Snapshot, open: number | null, channels: 1 | 2): InputPort | null {
-  const ports = portsOf(open, channels);
-  const used = (port: InputPort) => snapshot.tracks.some((t) => t.input !== undefined && t.input.port < port.port + port.channels && port.port < t.input.port + t.input.channels);
-  return ports.find((port) => !used(port)) ?? ports[0] ?? null;
+  return firstFreeOf(snapshot.tracks, open, channels);
 }
 
 // The input the first new track takes: the chosen one while it is one of the

@@ -857,7 +857,7 @@ and the realtime libraries are unchanged); the allocation-guard tests stay green
 | Feature | N | D | U | E | F | M (tour) | Platforms | Gaps |
 |---|---|---|---|---|---|---|---|---|
 | m5c-ui-device-choice | | | Y (`device-groups`, `device-choice`, `studio-setup`, `audio-choice`, `record-store`, `engine-status`, `toasts`, `i18n-catalogs`) | Y (`studio-setup`, `i18n-fit`, `shell`: the preload surface) | - (the accepted mockup is the UX review's, not the fidelity gate's) | Y (30 retaken, 65 to 71 appended in a full run) | 3 | a real device is never opened: a Windows computer's list is answered by `support/device-route.ts`; the macOS microphone prompt is the gate `macos-microphone` |
-| m5c-ui-status-first-run (UI redesign 11.1, `status-bar`, `first-run`, `setup-*`) | Y (`engine_launch_test` `[devices][test_device_list]`: the option's usage rules, the listed entries, one `engine.devices_changed` per rewrite, a listed id opens the fake device) | | Y (`engine-status`, `device-segment`: one test per state, no engine code in three catalogs; `device-list`; `device-segment` also: the kind's part of the lead and the whole line as the tooltip; `status-bar`: the `.devseg` button with its `.lead` and `.kind`, the hint as the xruns' tooltip; `studio-setup`: lost, failed, none, microphone banners, the chosen input kept after a refused microphone, live lists, Retry through `choose`, the start view's Use it opening the window before it chooses (`chooseInSetup`); `toasts`; `start-view`: the audio row and the ASIO line; `microphone`; `device-choice`: macOS asks first; `i18n-catalogs`); Node `mac-usage-text` | Y (`status-bar.spec`: running with No input, cannot open, none, the sentences at 4.5:1; `studio-setup.spec`: the list follows the file, the engine's own retry clears the failed banner, none and Rescan, lost over the routed socket, the start view's Use it opening Studio Setup with a busy ASIO driver's refusal and return, the ASIO line at 4.5:1; `i18n-fit`: the segment at both sizes with no exemption under 1100 px, and at 1024x700 without an input the tag, the figures, the xruns and the about line's licence and source whole and inside the bar, the kind left out and the whole line in the tooltip, in the four locales (the pseudo-locale without the figures, which it cuts from the start); `shell`: the preload surface) | - (the accepted mockup is the UX review's, not the fidelity gate's) | Y (the segment's seven states, no input and the converted rate at 1024x700 as well, Studio Setup lost, busy and none, the start view's audio row with and without ASIO, the macOS refusal, appended) | 3 | the macOS microphone prompt and the usage text in a bundle: the manual gate `macos-microphone` on a Mac before M5c's exit (the siann-macos session or the maintainer); no real device list changes in CI: `--test-device-list` stands in for it |
+| m5c-ui-status-first-run (UI redesign 11.1, `status-bar`, `first-run`, `setup-*`) | Y (`engine_launch_test` `[devices][test_device_list]`: the option's usage rules, the listed entries, one `engine.devices_changed` per rewrite, a listed id opens the fake device) | | Y (`engine-status`, `device-segment`: one test per state, no engine code in three catalogs; `device-list`; `device-segment` also: the kind's part of the lead and the whole line as the tooltip; `status-bar`: the `.devseg` button with its `.lead` and `.kind`, the hint as the xruns' tooltip; `studio-setup`: lost, failed, none, microphone banners, the chosen input kept after a refused microphone, live lists, Retry through `choose`, the start view's Use it opening the window before it chooses (`chooseInSetup`); `toasts`; `start-view`: the audio row and the ASIO line; `microphone`; `device-choice`: macOS asks first; `i18n-catalogs`); Node `mac-usage-text` | Y (`status-bar.spec`: running with No input, cannot open, none, the sentences at 4.5:1; `studio-setup.spec`: the list follows the file, the engine's own retry clears the failed banner, none and Rescan, lost over the routed socket, the start view's Use it opening Studio Setup with a busy ASIO driver's refusal and return, the ASIO line at 4.5:1; `i18n-fit`: the segment at both sizes with no exemption under 1100 px, and at 1024x700 without an input the tag, the figures, the xruns and the about line's licence and source whole and inside the bar, the kind left out and the whole line in the tooltip, in the four locales (the pseudo-locale without the figures, which it cuts from the start); with dropouts (the device route's xruns, never the engine's) and "No input", in the four locales at both sizes, nothing leaves the bar, no part runs under another, the tag, the count and the licence and source are whole, and the three catalogs at 1440x900 shorten nothing; `shell`: the preload surface) | - (the accepted mockup is the UX review's, not the fidelity gate's) | Y (the segment's seven states, no input and the converted rate at 1024x700 as well, Studio Setup lost, busy and none, the start view's audio row with and without ASIO, the macOS refusal, appended) | 3 | the macOS microphone prompt and the usage text in a bundle: the manual gate `macos-microphone` on a Mac before M5c's exit (the siann-macos session or the maintainer); no real device list changes in CI: `--test-device-list` stands in for it |
 | m5c-ui-add-track (UI redesign 11.1, 5A) | | | Y (`ui-tokens`: the two new tokens and the shared rules; app unit `add-track-commands`: the first free input, the inputs of several tracks and their hint, one command list at the right index, the default and the numbered names, buses, the remembered choice, the duplicate; `track-menu`: the items, their keys and what is absent; `add-track-panel`, `track-menu-port`: the mockup's markup; `track-list-port`: the mono or stereo label; `layout`: the stored choice; `key-audit`, `key-preset`: F2 and Alt+F2; `i18n-catalogs`) | Y (`add-track.spec`, `arrange.spec`, `audition.spec`, `cubase-walkthrough.spec`, `i18n-fit.spec`) | - (the accepted mockup is the UX review's; a report against the old one) | Y (the panel, several stereo tracks, the menu and the header labels, appended) | 3 | move, colour: no engine command |
 | m5c-ui-export (Export Audio Mixdown, Rename Project, Show in File Manager) | | | Y (`export-model`: the name rule, the proposed and the next free name, the two ranges, `render.start`'s params; `export-job`: the job polled on an injected scheduler, its states, a failure and a refusal, no command sent; `export-dialog` and `rename-dialog`: the markup against the accepted mockup's, and the keys, an input method's composition among them; `export-shell`: the shell's path from a name; `app-menu`, `key-preset`, `project-controller`, `edit-guard`, `i18n-catalogs`); Node `spec-docs`: the specs' sections once each, the name rule, the preload bridge in the architecture spec, the dialog rules in UI redesign 11.2 | Y (`export.spec`, real engine, with a composition in the rename field; `i18n-fit`) | report | Y (`ux-tour`: the export dialog, a refused name, an existing file, done, rename) | 3 OS | A render reports no progress and cannot be cancelled (UI redesign 11.1); the native menu is not in a screenshot |
 
@@ -918,6 +918,51 @@ in en, zh-Hant, zh-Hans and the pseudo-locale, with three session names),
 Record's context menu and menu key, Shift+P, Shift+T, `.`, C, I, O, Num *);
 4 `i18n-catalogs`, `ui-tokens`, e2e `i18n-fit`, `ux-tour`, and the side-by-side
 screenshots by eye.
+
+| Feature | N | D | U | E | F | M (tour) | Platforms | Gaps |
+|---|---|---|---|---|---|---|---|---|
+| m5c-ui-record-path (UI redesign 11.1, "From plugged in to recording"; `record-path`) | | | Y (`record-cards`: the card of each case (no device, no input open with the device's name, nothing armed with the selected, the first or no audio track, a track without an input with its ports and its width first, inputUnavailable), Record's cards for record enable under no device and no input, null for recording, the guard, committing and disconnected; `record-store`: `chooseInputAndArm` (one `track.set_input`, then one `record.arm`; a refusal one toast and no arm; the guard sends nothing), the macOS first free input on a record enable, `setMonitor` (off, auto, input; nothing for the same mode; the waiting input first; the guard; its answer once the engine accepted or refused), `onBlocked` of R and Num *; `engine-status`: `monitorRoundTripFrames`; `monitor-latency`: frames to ms at the session rate, null while off; `layout`: `monitorNotice`; `record-card`, `recording-port`: the card's, the menu's, the notice's and the latency row's markup against `record-path`, the blocked button's ARIA, the listbox and menu keys, the long press on an injected clock, the notice once per run and never again and only for the mode its press requested (`NoticeRequest`), no action and no Adjust buffer without Studio Setup, the input card's options `aria-disabled` with the reason under the edit guard; `transport-controls`, `play-tool`: no engine code in the no-device tooltips; `i18n-catalogs`; Node `ui-tokens`: `--popover-w` and the module's rules) | Y (`record-path.spec`, real engine and fake device: three actions from a first start and again after a restart, the request count, no Studio Setup; Record without an input by mouse and keyboard; nothing armed; a track without an input; no device (`device-route` lost); monitor's menu, the notice kept after a restart, the latency against `engine.status`, its row on one line under the picker and one line high when hidden, its link to Studio Setup and another buffer size chosen there; `i18n-fit`: the four cards, the menu, the notice and the latency row at 1440x900 and 1024x700 in four locales) | - (the accepted mockup is the UX review's; a report against the old one) | Y (Record blocked without an input, nothing armed, the input card, the monitor menu, the notice, monitoring with the latency row, recording, Record without a device; appended) | 3 (`record-path.spec` a takes the macOS deferred input on darwin: R opens it and takes the first free port; 3.1) | levels in the card and under In: `m5c-ui-io-names`; the input card under the edit guard and the cards without Studio Setup have unit tests only (no e2e hears a proposal or runs a reduced engine here) |
+
+Per acceptance item (`m5c-ui-record-path`): 1 `record-cards`, `record-store`
+(`chooseInputAndArm`, the macOS arm, `onBlocked`), `record-card`,
+`recording-port`, `transport-controls`, `play-tool`, e2e `record-path.spec` (b,
+c, d, e: mouse and keyboard; b and f: the card's and the notice's `.acts`
+flush under the sentence); 2 e2e `record-path.spec` (a: three actions, the
+requests counted, a restart; on macOS the first record enable opens the input
+and takes the first free port); 3 `record-store` (`setMonitor`), `engine-status`,
+`monitor-latency`, `layout`, `recording-port`, `record-card` (`NoticeRequest`),
+e2e `record-path.spec` (f: the link opens Studio Setup and another buffer size
+is chosen there); 4
+`i18n-catalogs`, `ui-tokens`, e2e `i18n-fit`, `ux-tour`, and the side-by-side
+screenshots by eye.
+
+| Feature | N | D | U | E | F | M (tour) | Platforms | Gaps |
+|---|---|---|---|---|---|---|---|---|
+| m5c-ui-setup-complete (UI redesign 11.1, the second phase's list; `audio-setup-a`, `setup-options`, `setup-mac`) | | | Y (`device-settings`: the rate and buffer controls (figure, fixed with who sets it, a row up to six, a list past it), the round trip measured and estimated, `withSettings`, `afterOpen`, `withoutSent`; `audio-choice`: the record's `settings` read and written beside the choice, a malformed entry ignored, 32 at most, atomic; `audio-midi-setup`: the shell opens Audio MIDI Setup only on macOS and only for the window's page; `device-groups`: the running entry's details; `device-choice`: the kept device at other values selected again, a refused value sent once more without it and dropped, a rounded value dropped, the first start carrying values and writing nothing; `studio-setup`: `chooseRate`, `chooseBuffer`, the retry without values of a device choice, a refused value on the running device left to the host and named, the control panel and its follow-up, the footer against `setupHTML()`, the warning colour, the list past six, Windows audio read-only, the panel button and Audio MIDI Setup, the arrow keys; `i18n-catalogs`, `key-literals`) | Y (`studio-setup.spec`, real engine and fake device: the sizes and rates, a click sends one `engine.select_device` with both values, the warning colour, the values remembered and opened at a restart, a remembered 2048 dropped with the device open; a routed Windows computer: ASIO's control panel, Windows audio read-only (its text at 4.5:1 as drawn, with the select's opacity), exclusive mode's list, a size and a rate ASIO refuses with the device running on (the banner names the value, one request, the record unchanged); `i18n-fit`: the footer and the device line at both sizes in four locales, macOS's button among them, and the refused size's and rate's banners) | - (the accepted mockup is the UX review's, not the fidelity gate's) | Y (the choosers, a converted rate with a slow round trip, ASIO with its control panel, a size ASIO refuses, Windows audio read-only, exclusive mode's list, macOS with Audio MIDI Setup, appended) | 3 | a real driver's control panel and its rate change are never opened: the routed socket counts `engine.open_control_panel` and the unit tests feed the status change; Audio MIDI Setup itself opens only on a Mac (the shell's handler is unit tested with an injected opener) |
+
+Per acceptance item (`m5c-ui-setup-complete`): 1 `device-settings`,
+`studio-setup` "the footer is setupHTML()'s", "more than six sizes are a
+list", "Windows audio: the rate and the size read-only, with who sets them",
+e2e `studio-setup.spec` (the fake device's sizes and rates, and the routed
+Windows computer, since no CI computer has ASIO or exclusive mode); 2
+`studio-setup` "above 15 ms the round trip turns to the warning colour",
+"the Control Panel: only with the running entry's panel and the engine's
+capability", "macOS: the button is "Audio MIDI Setup…" and calls the
+shell", `audio-midi-setup`,
+e2e `studio-setup.spec` (the warning colour is `--warn-2`, the panel clicks
+counted over the routed socket); 3 `audio-choice`, `device-choice`,
+`studio-setup` (a device choice's refused values retried without them; a
+value chosen for the running device refused with nothing more sent, the
+record kept and the value named; "Retry after a choice refused with and
+without its remembered values", "Retry on a start-up notice", "Retry of a
+refused value the user chose"), e2e `studio-setup.spec`
+(a restart opens the remembered values, a remembered 2048 is dropped with the
+device open, a size and a rate the routed ASIO refuses leave it running and
+are named in the banner); 4 `i18n-catalogs`, `key-literals`, `ui-tokens`, e2e
+`i18n-fit` (the refused-value banners among the states), `ux-tour` (the
+refused size among the states), e2e `studio-setup.spec` (an unselected size
+and a read-only value at 4.5:1 as drawn, a disabled select's opacity
+included, UI redesign 11.2), and the side-by-side screenshots by eye.
 
 | Feature | N (ctest) | R | U (app unit) | B (Node) | OS | Gaps |
 |---|---|---|---|---|---|---|
@@ -1605,7 +1650,8 @@ onto session.create, media.import, plans, session.save and render.start.
 
 - **Windows only**: editor ownership through `GWLP_HWNDPARENT` (JUCE and CLAP:
   `juce_plugin_host_test`, `engine_launch_test`, `editor.spec.ts` in the desktop
-  job); `disableCrashDialogs` (elsewhere `SUCCEED()`).
+  job, and `inserts.spec.ts`'s editor test); `disableCrashDialogs` (elsewhere
+  `SUCCEED()`).
 - **macOS only**: AU hosting (`juce_plugin_host_mac_test.mm`, pluginval on the
   `.component`; since m6a-precision also an AU's lane values through
   `AudioUnitSetParameter`, "a parameter event reaches an AU at its block's
@@ -1627,6 +1673,14 @@ onto session.create, media.import, plans, session.save and render.start.
   `macos-microphone` (3.2), run before M5c's exit by the siann-macos session or
   the maintainer; the tour shows the refusal through a stubbed bridge under
   `SIANN_SHELL_TEST`.
+- **Per OS, no skip** (m5c-ui-record-path): `record-path.spec.ts` runs every
+  test on the three OSes. Test a branches on macOS, where a first start's input
+  waits for the first record enable (`device-choice.ts`): the track is added
+  without an input and R opens the input, gives it the first free port and
+  arms it (one `engine.select_device` and one `track.set_input` more, no card);
+  elsewhere the input is open from the start. Test d is the same on every OS
+  (with a kept choice the input opens at once on macOS too). The macOS branch
+  runs in CI's macOS jobs only (nightly and manual).
 - **Linux only**: RTSan (the whole suite); the nightly ASAN + UBSAN suite (A), the
   libFuzzer targets (Z; the seeded smoke test runs on all three), native coverage
   (C), the UX tour in three locales (T) and the performance scenario (Pf): Clang's

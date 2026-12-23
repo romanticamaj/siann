@@ -118,7 +118,12 @@ export interface Layout {
   readonly inspector: InspectorSections;
   // What the add track panel was last used for (m5c-ui-add-track, 11.1).
   readonly addTrack: RememberedAddTrack;
+  // The monitoring feedback notice (m5c-ui-record-path, 11.1): 'never' once
+  // "Don't remind again" was pressed.
+  readonly monitorNotice: MonitorNotice;
 }
+
+export type MonitorNotice = 'ask' | 'never';
 
 // The add panel's choice as it is kept: no name, count or input port, which
 // start again each time (timeline/add-track.ts).
@@ -189,7 +194,9 @@ export type ViewAction =
   // An Inspector section's head (m5b-ui-notepad): flipped, or set with `open`.
   | { readonly type: 'section'; readonly section: InspectorSection; readonly open?: boolean }
   // The add track panel added with this choice (m5c-ui-add-track).
-  | { readonly type: 'rememberAddTrack'; readonly choice: RememberedAddTrack };
+  | { readonly type: 'rememberAddTrack'; readonly choice: RememberedAddTrack }
+  // "Don't remind again" on the monitoring notice (m5c-ui-record-path).
+  | { readonly type: 'monitorNotice'; readonly value: MonitorNotice };
 
 // The track list boundary and the lane heights (m5-ui-arrange): no zone, no viewport.
 export type TrackListAction =
@@ -271,6 +278,7 @@ export const DEFAULT_LAYOUT: Layout = Object.freeze({
   racks: DEFAULT_RACKS,
   inspector: DEFAULT_SECTIONS,
   addTrack: DEFAULT_ADD_TRACK,
+  monitorNotice: 'ask',
 });
 
 function isZone(zone: unknown): zone is Zone {
@@ -405,7 +413,7 @@ function reduceTrackList(state: ShellState, action: TrackListAction): ShellState
 }
 
 function isViewAction(action: ShellAction): action is ViewAction {
-  return action.type === 'autoScroll' || action.type === 'exchangeFormats' || action.type === 'rack' || action.type === 'section' || action.type === 'rememberAddTrack';
+  return action.type === 'autoScroll' || action.type === 'exchangeFormats' || action.type === 'rack' || action.type === 'section' || action.type === 'rememberAddTrack' || action.type === 'monitorNotice';
 }
 
 function reduceView(state: ShellState, action: ViewAction): ShellState {
@@ -434,6 +442,8 @@ function reduceView(state: ShellState, action: ViewAction): ShellState {
       if (last.kind === kind && last.channels === channels && last.output === output && last.noInput === noInput) return state;
       return withLayout(state, { addTrack: { kind, channels, output, noInput } });
     }
+    case 'monitorNotice':
+      return state.layout.monitorNotice === action.value ? state : withLayout(state, { monitorNotice: action.value });
   }
 }
 
@@ -547,6 +557,7 @@ export function serializeLayout(layout: Layout): string {
     racks: layout.racks,
     inspector: layout.inspector,
     addTrack: layout.addTrack,
+    monitorNotice: layout.monitorNotice,
   });
 }
 
@@ -655,6 +666,7 @@ export function parseLayout(text: string | null): Layout {
     racks: parseRacks(object.racks),
     inspector: parseSections(object.inspector),
     addTrack: parseAddTrack(object.addTrack),
+    monitorNotice: object.monitorNotice === 'never' ? 'never' : 'ask',
   };
 }
 
@@ -681,6 +693,7 @@ export function viewFor(
     racks: layout.racks,
     inspector: layout.inspector,
     addTrack: layout.addTrack,
+    monitorNotice: layout.monitorNotice,
     trackHeights: (sessionId !== null ? layout.trackHeights[sessionId] : undefined) ?? {},
     automationLanes: (sessionId !== null ? layout.automationLanes[sessionId] : undefined) ?? NO_TRACKS,
     takeLanes: (sessionId !== null ? layout.takeLanes[sessionId] : undefined) ?? NO_TRACKS,

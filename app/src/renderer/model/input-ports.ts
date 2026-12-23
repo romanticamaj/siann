@@ -57,6 +57,16 @@ export function portOfKey(key: string): InputPort | null {
   return { port: Number(match[2]), channels: match[1] === 's' ? 2 : 1 };
 }
 
+// The first port of `channels` no track's input overlaps, else the first
+// port of that width (several tracks may share an input), or null when the
+// open input has none (add-track's rule, m5c-ui-add-track; the macOS record
+// enable of m5c-ui-record-path).
+export function firstFreeInput(tracks: ReadonlyArray<{ readonly input?: { readonly port: number; readonly channels: number } }>, open: number | null, channels: 1 | 2): InputPort | null {
+  const ports = inputPorts(open ?? 0).filter((port) => port.channels === channels);
+  const used = (port: InputPort) => tracks.some((t) => t.input !== undefined && t.input.port < port.port + port.channels && port.port < t.input.port + t.input.channels);
+  return ports.find((port) => !used(port)) ?? ports[0] ?? null;
+}
+
 // The command of a choice.
 export function inputCommand(trackId: string, input: InputPort | null): { op: 'track.set_input'; trackId: string; input: InputPort | null } {
   return { op: 'track.set_input', trackId, input: input ? { port: input.port, channels: input.channels } : null };

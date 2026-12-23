@@ -714,8 +714,10 @@ test('the Routing section is sec(\'Routing\'): its head, In and Out rows of a la
     const [mHead, mBody] = elements(mockup);
     assert.deepEqual(elements(head!).map(sig), elements(mHead!).map(sig));
     assert.equal(text(head!), text(mHead!), `${locale}: the title`);
-    assert.deepEqual(elements(body!).map(sig), elements(mBody!).map(sig));
-    assert.deepEqual(elements(body!).map(sig), ['div.irow', 'div.irow']);
+    // The In and Out rows are the mockup's; the monitoring latency's .mini after
+    // them is the UX review's (audio-setup, record-path; m5c-ui-record-path).
+    assert.deepEqual(elements(body!).slice(0, 2).map(sig), elements(mBody!).map(sig));
+    assert.deepEqual(elements(body!).map(sig), ['div.irow', 'div.irow', 'div.mini.monitor-latency']);
     const [inRow, outRow] = elements(body!);
     const [, mOut] = elements(mBody!);
     for (const [row, m] of [[inRow!, elements(mBody!)[0]!], [outRow!, mOut!]] as const) {
