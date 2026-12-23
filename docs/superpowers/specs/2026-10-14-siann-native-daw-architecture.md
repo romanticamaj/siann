@@ -5835,8 +5835,11 @@ MySong.siann/                    a directory
   (`mainOutput.wanted`), so after each device open (a new connection, or
   another device in `engine.status`) whose kept pair differs from
   `mainOutput.wanted` the renderer sends that pair once with
-  `engine.set_main_output {first}`; choosing a pair in Studio Setup sends it
-  and keeps it for that device only. Levels without arming
+  `engine.set_main_output {first}`. A device with no kept pair counts as
+  keeping 1/2 (`first` 0): the engine carries `wanted` across
+  `engine.select_device`, so without that a pair chosen for one device would
+  play the next one's master. Choosing a pair in Studio Setup sends it and
+  keeps it for that device only. Levels without arming
   (`engine.input_meters`) have one counted asker in the renderer: Studio
   Setup's input rows, an open input menu and the record-path input card each
   hold it while they show, `{enabled: true}` goes with the first and
