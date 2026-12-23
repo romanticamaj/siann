@@ -934,6 +934,31 @@ and takes the first free port); 3 `record-store` (`setMonitor`), `engine-status`
 `i18n-catalogs`, `ui-tokens`, e2e `i18n-fit`, `ux-tour`, and the side-by-side
 screenshots by eye.
 
+| Feature | N | D | U | E | F | M (tour) | Platforms | Gaps |
+|---|---|---|---|---|---|---|---|---|
+| m5c-ui-setup-complete (UI redesign 11.1, the second phase's list; `audio-setup-a`, `setup-options`, `setup-mac`) | | | Y (`device-settings`: the rate and buffer controls (figure, fixed with who sets it, a row up to six, a list past it), the round trip measured and estimated, `withSettings`, `afterOpen`, `withoutSent`; `audio-choice`: the record's `settings` read and written beside the choice, a malformed entry ignored, 32 at most, atomic; `audio-midi-setup`: the shell opens Audio MIDI Setup only on macOS and only for the window's page; `device-groups`: the running entry's details; `device-choice`: the kept device at other values selected again, a refused value sent once more without it and dropped, a rounded value dropped, the first start carrying values and writing nothing; `studio-setup`: `chooseRate`, `chooseBuffer`, the retry without values of a device choice, a refused value on the running device left to the host and named, the control panel and its follow-up, the footer against `setupHTML()`, the warning colour, the list past six, Windows audio read-only, the panel button and Audio MIDI Setup, the arrow keys; `i18n-catalogs`, `key-literals`) | Y (`studio-setup.spec`, real engine and fake device: the sizes and rates, a click sends one `engine.select_device` with both values, the warning colour, the values remembered and opened at a restart, a remembered 2048 dropped with the device open; a routed Windows computer: ASIO's control panel, Windows audio read-only (its text at 4.5:1 as drawn, with the select's opacity), exclusive mode's list, a size and a rate ASIO refuses with the device running on (the banner names the value, one request, the record unchanged); `i18n-fit`: the footer and the device line at both sizes in four locales, macOS's button among them, and the refused size's and rate's banners) | - (the accepted mockup is the UX review's, not the fidelity gate's) | Y (the choosers, a converted rate with a slow round trip, ASIO with its control panel, a size ASIO refuses, Windows audio read-only, exclusive mode's list, macOS with Audio MIDI Setup, appended) | 3 | a real driver's control panel and its rate change are never opened: the routed socket counts `engine.open_control_panel` and the unit tests feed the status change; Audio MIDI Setup itself opens only on a Mac (the shell's handler is unit tested with an injected opener) |
+
+Per acceptance item (`m5c-ui-setup-complete`): 1 `device-settings`,
+`studio-setup` "the footer is setupHTML()'s", "more than six sizes are a
+list", "Windows audio: the rate and the size read-only, with who sets them",
+e2e `studio-setup.spec` (the fake device's sizes and rates, and the routed
+Windows computer, since no CI computer has ASIO or exclusive mode); 2
+`studio-setup` "above 15 ms the round trip turns to the warning colour",
+"the Control Panel: only with the running entry's panel and the engine's
+capability", "macOS: the button is Audio MIDI Setup", `audio-midi-setup`,
+e2e `studio-setup.spec` (the warning colour is `--warn-2`, the panel clicks
+counted over the routed socket); 3 `audio-choice`, `device-choice`,
+`studio-setup` (a device choice's refused values retried without them; a
+value chosen for the running device refused with nothing more sent, the
+record kept and the value named), e2e `studio-setup.spec`
+(a restart opens the remembered values, a remembered 2048 is dropped with the
+device open, a size and a rate the routed ASIO refuses leave it running and
+are named in the banner); 4 `i18n-catalogs`, `key-literals`, `ui-tokens`, e2e
+`i18n-fit` (the refused-value banners among the states), `ux-tour` (the
+refused size among the states), e2e `studio-setup.spec` (an unselected size
+and a read-only value at 4.5:1 as drawn, a disabled select's opacity
+included, UI redesign 11.2), and the side-by-side screenshots by eye.
+
 | Feature | N (ctest) | R | U (app unit) | B (Node) | OS | Gaps |
 |---|---|---|---|---|---|---|
 | m5c-engine-device-config (E3, E4 of the audio setup review; spec Protocol v0 item 44) | Y (`fake_device_test`, `engine_host_test`, `engine_record_test`, `transport_methods_test` and `mcp_adapter_test` `[device_config]`, `engine_launch_test` `[devices][device_config]`; layer D: `juce_device_info_test` `[device_config]`) | p (the configured selection plays under the allocation guard in `engine_host_test`; the JUCE callback's gate is atomics only) | - (no UI in this feature; the capabilities fixtures carry the method and the two features) | Y (`protocol-parity`) | 3 | - (a real ASIO panel is the maintainer's, 3.2; `engine.open_control_panel` has no MCP tool, by `kNotMcp`; tour states changed: none) |

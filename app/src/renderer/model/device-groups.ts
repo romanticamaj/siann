@@ -11,6 +11,9 @@
 //   may have inputs, so it stays in the input list, after the devices that
 //   only record.
 // - A device is shown by its name, never by its id.
+// - m5c-ui-setup-complete: the running entry's rates, buffer sizes and whether
+//   its driver has a control panel (m5c-engine-device-info's details, null on
+//   any other entry and on an engine without them).
 
 import type { MessageKey } from '../i18n/en';
 
@@ -22,15 +25,25 @@ export interface AudioDevice {
   readonly current: boolean;
   readonly inputChannels: number | null;
   readonly outputChannels: number | null;
+  readonly sampleRates: readonly number[] | null;
+  readonly bufferSizes: readonly number[] | null;
+  readonly hasControlPanel: boolean | null;
 }
 
-// What engine.select_device takes: the output, and the input or none.
+// What engine.select_device takes: the output, and the input or none; since
+// m5c-ui-setup-complete the device's rate and buffer size, when asked.
 export interface DeviceSelection {
   readonly output: string;
   readonly input: string | null;
+  readonly sampleRate?: number;
+  readonly bufferFrames?: number;
 }
 
 const count = (value: unknown): number | null => (typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null);
+
+// A list of positive integers, or null.
+const values = (value: unknown): readonly number[] | null =>
+  Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === 'number' && Number.isInteger(v) && v > 0) ? Object.freeze([...(value as number[])]) : null;
 
 // The name in an id, <type>/<name>.
 const nameInId = (id: string) => id.slice(id.indexOf('/') + 1);
@@ -52,6 +65,9 @@ export function parseDevices(value: unknown): AudioDevice[] {
         current: d.current === true,
         inputChannels: count(d.inputChannels),
         outputChannels: count(d.outputChannels),
+        sampleRates: values(d.sampleRates),
+        bufferSizes: values(d.bufferSizes),
+        hasControlPanel: typeof d.hasControlPanel === 'boolean' ? d.hasControlPanel : null,
       }),
     );
   }

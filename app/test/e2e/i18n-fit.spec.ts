@@ -17,6 +17,7 @@ import * as path from 'node:path';
 import type { Locale } from '../../src/renderer/i18n/locale';
 import { planArrivedMessage } from '../../src/renderer/i18n/messages';
 import { translator } from '../../src/renderer/i18n/t';
+import { MAC } from '../unit/support/devices';
 import { routeDevices } from './support/device-route';
 import { engineClient } from './support/engine-client';
 import { FAKE_INPUT } from './support/launch';
@@ -515,6 +516,23 @@ test('Studio Setup\'s driver kinds, states, banners and question fit in every lo
     await expect(page.getByTestId('setup-banner')).toBeVisible();
     await page.getByTestId('setup-banner').locator('summary').click();
     await check('refused', next);
+    // A size, then a rate, the running device refuses: the banner names the value and says it runs as before.
+    route.refused.clear();
+    await page.getByTestId('setup-kind-asio').click();
+    await phase('running');
+    await expect(page.getByTestId('setup-banner')).toHaveCount(0);
+    route.refuseValue = (selection) => selection.bufferFrames === 1024 || selection.sampleRate === 96000;
+    await page.getByTestId('setup-buffer').getByRole('radio').last().click();
+    await expect(page.getByTestId('setup-banner')).toContainText(translator(next as Locale)('setup.reason.value'));
+    await page.getByTestId('setup-banner').locator('summary').click();
+    await check('refused size', next);
+    await page.getByTestId('setup-rate').locator('select').selectOption('96000');
+    await expect(page.getByTestId('setup-banner')).toContainText(translator(next as Locale)('setup.refused.rate', { device: 'Focusrite USB ASIO', khz: '96' }));
+    await check('refused rate', next);
+    route.refuseValue = null;
+    // Back on Windows audio, where the refusal above left it.
+    await page.getByTestId('setup-kind-shared').click();
+    await phase('running');
   }
   // Nothing runs: "Could not open" and the line asking for a device.
   for (const id of ['Windows Audio/Speakers (Realtek)', 'Windows Audio/Monitor (HDMI)']) route.refused.add(id);
@@ -1715,5 +1733,96 @@ test('Record, the In row while a recording commits and the toast of a continued 
   }
   fs.writeFileSync(gate, '');
   engine.close();
+  expect(failures).toEqual([]);
+});
+
+// m5c-ui-setup-complete: Studio Setup's rate and buffer size (a list of
+// rates, a row of six sizes with the scale under it, a list of nine sizes,
+// both read-only with who sets them), the Control Panel and macOS's Audio
+// MIDI Setup, in the four locales at 1440x900 and 1024x700. The devices are
+// support/device-route.ts's; macOS is the window told it runs there
+// (navigator.platform), so the button the Electron app shows on a Mac is the
+// one measured.
+test('Studio Setup\'s rate, buffer sizes, scale, read-only values and control panel button fit in every locale at either window size', async () => {
+  test.setTimeout(300_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-setup-complete-'));
+  const ONE = '.studio-setup button, .studio-setup .ff .lab, .studio-setup .ff small, .studio-setup .scale span, .studio-setup .big, .studio-setup .state';
+  const ALL = `${ONE}, .studio-setup, .studio-setup select, .studio-setup .ff, .studio-setup .scale, .studio-setup .setup-dev .line`;
+  const failures: string[] = [];
+  const check = async (what: string, locale: string) => {
+    for (const size of SIZES) {
+      await layOut(size);
+      for (const entry of await overflowing(ALL)) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
+      for (const entry of await wrapped(ONE)) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
+      const inside = await page.getByTestId('studio-setup').evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5;
+      });
+      if (!inside) failures.push(`${what} ${locale} ${size.width}x${size.height}: the dialog leaves the window`);
+      // The scale's two ends stand on one line, apart.
+      const scale = page.locator('.studio-setup .scale');
+      if ((await scale.count()) > 0) {
+        const apart = await scale.evaluate((el) => {
+          const [a, b] = [...el.children].map((c) => c.getBoundingClientRect());
+          return !!a && !!b && a.right <= b.left + 0.5 && Math.abs(a.top - b.top) < 1;
+        });
+        if (!apart) failures.push(`${what} ${locale} ${size.width}x${size.height}: the scale's ends overlap or wrap`);
+      }
+    }
+  };
+  const locale = async (next: string) => {
+    await page.evaluate((to) => window.__siannLocale!.setLocale(to as never), next);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', next);
+  };
+  const setup = async () => {
+    await expect.poll(() => app!.evaluate(({ Menu }) => Boolean(Menu.getApplicationMenu()?.getMenuItemById('studio.setup')))).toBe(true);
+    await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
+    await expect(page.getByTestId('studio-setup')).toBeVisible();
+  };
+  const phase = (value: string) => expect(page.getByTestId('setup-state')).toHaveAttribute('data-phase', value);
+  const sessionDir = seedBundle(scratch, [{ id: 'trk_vox', name: 'Vox' }]);
+  const asio = 'ASIO/Focusrite USB ASIO';
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], audio: { output: asio, input: asio } });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  await routeDevices(page, { id: asio, inputId: asio });
+  await setup();
+  await phase('running');
+  await expect(page.getByTestId('setup-panel')).toBeVisible();
+  for (const kind of ['asio', 'shared', 'exclusive'] as const) {
+    if (kind !== 'asio') {
+      await page.getByTestId(`setup-kind-${kind}`).click();
+      await phase('running');
+    }
+    for (const next of LOCALES) {
+      await locale(next);
+      await check(`kind ${kind}`, next);
+    }
+    await locale('en');
+  }
+  // A rate other than the project's and a round trip in the warning colour, in the row.
+  await page.getByTestId('setup-kind-asio').click();
+  await phase('running');
+  await page.getByTestId('setup-rate').locator('select').selectOption('96000');
+  await phase('running');
+  await page.getByTestId('setup-buffer').getByRole('radio').last().click();
+  await phase('running');
+  await expect(page.getByTestId('setup-roundtrip').locator('.big')).toHaveClass(/\bwarn\b/);
+  for (const next of LOCALES) {
+    await locale(next);
+    await check('converted, warning', next);
+  }
+  await locale('en');
+  await page.getByTestId('setup-close').click();
+  // macOS: Audio MIDI Setup in place of the engine's panel.
+  await page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'MacIntel' }));
+  await routeDevices(page, { id: 'CoreAudio/MacBook Pro Speakers', inputId: null }, MAC.devices);
+  await setup();
+  await phase('running');
+  await expect(page.getByTestId('setup-panel')).toBeVisible();
+  for (const next of LOCALES) {
+    await locale(next);
+    await check('macOS', next);
+  }
   expect(failures).toEqual([]);
 });

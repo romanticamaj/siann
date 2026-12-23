@@ -79,8 +79,9 @@ import { AutomationController } from './model/automation-control';
 import { RecordController, RecordStore, continuedLine, earlyEndLine } from './model/record';
 import { capabilitySelector, type Capabilities } from './model/capabilities';
 import { ProjectController, SavedMark, type ShellPort, type ShellProjectState } from './model/project';
-import { DeviceChoice, type DeviceNotice } from './model/device-choice';
+import { DeviceChoice, type DeviceNotice, type StoredAudio } from './model/device-choice';
 import type { DeviceSelection } from './model/device-groups';
+import type { DeviceSettings } from './model/device-settings';
 import { StudioSetupController, noticeLine } from './model/studio-setup';
 import { appMenuModel, runMenuCommand, type MenuModel } from './shell/app-menu';
 import { TransportController } from './model/transport';
@@ -131,9 +132,12 @@ declare global {
       power?: { recording(on: boolean): void };
       // The kept audio device (m5c-ui-device-choice).
       // macOS's microphone permission (m5c-ui-status-first-run): its status, asking once, and System Settings.
+      // m5c-ui-setup-complete: the rate and buffer size remembered per device, and Audio MIDI Setup.
       audio?: {
-        choice(): Promise<DeviceSelection | null>;
+        choice(): Promise<StoredAudio | null>;
         keep(choice: DeviceSelection): void;
+        keepSettings?(id: string, values: DeviceSettings | null): void;
+        openAudioMidiSetup?(): Promise<boolean>;
         microphone?(): Promise<string | null>;
         askMicrophone?(): Promise<string | null>;
         openMicrophoneSettings?(): Promise<void>;
@@ -333,6 +337,7 @@ const deviceList = new DeviceListStore({ client, onChanged: () => void engineSta
 const onMac = platformOf(navigator.platform) === 'mac';
 const askMicrophone = onMac && audioBridge?.askMicrophone ? async () => (await audioBridge.askMicrophone!()) === 'granted' : undefined;
 const openMicrophoneSettings = audioBridge?.openMicrophoneSettings ? () => void audioBridge.openMicrophoneSettings!() : undefined;
+const openAudioMidiSetup = onMac && audioBridge?.openAudioMidiSetup ? () => void audioBridge.openAudioMidiSetup!() : undefined;
 const studioSetup: StudioSetupController = new StudioSetupController({
   client,
   status: engineStatus,
@@ -340,6 +345,7 @@ const studioSetup: StudioSetupController = new StudioSetupController({
   recording: () => recordStore.getSnapshot()?.recording === true,
   keep: (choice) => deviceChoice?.keep(choice),
   ...(askMicrophone ? { microphone: askMicrophone } : {}),
+  settings: { of: (id) => deviceChoice?.settingsOf(id) ?? {}, keep: (id, values) => deviceChoice?.keepSettings(id, values) },
 });
 // A device lost while it ran, and its return: a toast with Studio Setup.
 announceDeviceChanges(engineStatus, deviceList, toasts, { locale: () => locales.getSnapshot(), openSetup: () => void runMenuCommand(commands, 'studio.setup') });
@@ -347,7 +353,11 @@ if (testHooks) window.__siannSetup = { notice: (notice) => studioSetup.notice(no
 const deviceChoice = audioBridge
   ? new DeviceChoice({
       client,
-      store: { load: () => audioBridge.choice(), save: (choice) => audioBridge.keep(choice) },
+      store: {
+        load: () => audioBridge.choice(),
+        save: (choice) => audioBridge.keep(choice),
+        saveSettings: (id, values) => audioBridge.keepSettings?.(id, values),
+      },
       platform: platformOf(navigator.platform),
       refresh: () => engineStatus.refresh(),
       ...(askMicrophone ? { microphone: askMicrophone } : {}),
@@ -629,6 +639,7 @@ const app = (
     deviceList={deviceList}
     deviceChoice={deviceChoice}
     {...(openMicrophoneSettings ? { onMicrophoneSettings: openMicrophoneSettings } : {})}
+    {...(openAudioMidiSetup ? { onAudioMidiSetup: openAudioMidiSetup } : {})}
     inserts={inserts}
     media={media}
     record={record}

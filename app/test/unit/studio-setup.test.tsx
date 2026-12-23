@@ -19,11 +19,12 @@ import { capabilitySelector, type Capabilities } from '../../src/renderer/model/
 import type { DeviceSelection } from '../../src/renderer/model/device-groups';
 import { parseEngineStatus } from '../../src/renderer/model/engine-status';
 import { ProtocolError } from '../../src/renderer/model/session-client';
-import { StudioSetupController, chooseInSetup, noticeLine, setupBanner, setupFields, setupPhase, studioSetupAvailable } from '../../src/renderer/model/studio-setup';
+import { StudioSetupController, chooseInSetup, noticeLine, panelAction, setupBanner, setupFields, setupPhase, stepValue, studioSetupAvailable } from '../../src/renderer/model/studio-setup';
+import type { DeviceSettings } from '../../src/renderer/model/device-settings';
 import { DeviceListStore } from '../../src/renderer/model/device-list';
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
 import { StudioSetup } from '../../src/renderer/shell/StudioSetup';
-import { EXCLUSIVE, MAC, NO_DEVICE, ONLY_FAKE, SHARED, statusOf, WINDOWS, type DeviceRow } from './support/devices';
+import { EXCLUSIVE, MAC, NO_DEVICE, ONLY_FAKE, runningIn, SHARED, statusOf, WINDOWS, type DeviceRow } from './support/devices';
 
 const CAPS: Capabilities = { methods: ['engine.devices', 'engine.select_device', 'engine.status'] };
 const SPEAKERS = `${SHARED}/Speakers (Realtek)`;
@@ -35,11 +36,21 @@ const t = translator('en');
 interface Options {
   devices?: { devices: DeviceRow[] };
   status?: unknown;
-  refuse?: (params: { id: string; inputId?: string }, call: number) => ProtocolError | null;
+  refuse?: (params: { id: string; inputId?: string; sampleRate?: number; bufferFrames?: number }, call: number) => ProtocolError | null;
   recording?: boolean;
   silent?: boolean;
   // macOS: the input asks for the microphone first.
   mac?: boolean;
+  // The engine's capabilities the dialog renders with.
+  caps?: Capabilities;
+  // The remembered values per device (m5c-ui-setup-complete).
+  settings?: Record<string, DeviceSettings>;
+  // The device opens at another size than asked.
+  rounds?: (asked: number) => number;
+  // The platform the dialog renders for.
+  platform?: 'win' | 'mac' | 'other';
+  // A refused selection with a rate or a size: the host could not reopen what ran (item 44).
+  noReturn?: boolean;
 }
 
 // A fake engine: a selection moves `current` and engine.status, as the host does.
@@ -50,6 +61,7 @@ function rig(options: Options = {}) {
   const selects: Array<Record<string, unknown>> = [];
   const methods: string[] = [];
   const kept: DeviceSelection[] = [];
+  const memory: Record<string, DeviceSettings> = { ...options.settings };
   const listeners = new Set<() => void>();
   const source = {
     getSnapshot: () => snapshot,
@@ -65,16 +77,21 @@ function rig(options: Options = {}) {
       methods.push(method);
       if (method === 'engine.devices') return devices;
       if (method === 'engine.status') return status;
+      if (method === 'engine.open_control_panel') return { opened: true };
       assert.equal(method, 'engine.select_device');
       selects.push(params);
       if (gate) await gate;
-      const chosen = params as { id: string; inputId?: string };
+      const chosen = params as { id: string; inputId?: string; sampleRate?: number; bufferFrames?: number };
       const refusal = options.refuse?.(chosen, selects.length);
       if (refusal) {
-        status = NO_DEVICE;
+        // Protocol v0 item 44: refused with a rate or a size, the host has already
+        // gone back to what ran (its rate and size included); without them, closed.
+        const withValues = chosen.sampleRate !== undefined || chosen.bufferFrames !== undefined;
+        if (!withValues || options.noReturn || !(status as { device?: unknown }).device) status = NO_DEVICE;
         throw refusal;
       }
-      status = statusOf(chosen.id, options.silent ? null : (chosen.inputId ?? null));
+      const bufferFrames = chosen.bufferFrames === undefined ? undefined : (options.rounds?.(chosen.bufferFrames) ?? chosen.bufferFrames);
+      status = statusOf(chosen.id, options.silent ? null : (chosen.inputId ?? null), {}, { ...(chosen.sampleRate ? { sampleRate: chosen.sampleRate } : {}), ...(bufferFrames ? { bufferFrames } : {}) });
       devices = { devices: devices.devices.map((d) => ({ ...d, current: d.id === chosen.id })) };
       return (status as { device: unknown }).device;
     },
@@ -84,6 +101,13 @@ function rig(options: Options = {}) {
     status: { ...source, refresh: async () => void (snapshot = parseEngineStatus(status)) },
     recording: () => options.recording === true,
     keep: (choice) => kept.push(choice),
+    settings: {
+      of: (id) => memory[id] ?? {},
+      keep: (id, values) => {
+        if (values === null) delete memory[id];
+        else memory[id] = values;
+      },
+    },
     ...(options.mac
       ? {
           microphone: async () => {
@@ -98,6 +122,7 @@ function rig(options: Options = {}) {
     selects,
     methods,
     kept,
+    memory,
     source,
     microphone,
     // engine.status changes by itself (a device lost, the engine's own retry).
@@ -119,10 +144,18 @@ function rig(options: Options = {}) {
         open();
       };
     },
-    html: () =>
+    html: (extra: { sessionRate?: number; onAudioMidiSetup?: () => void } = {}) =>
       renderToStaticMarkup(
-        <CapabilitiesContext.Provider value={CAPS}>
-          <StudioSetup open={false} controller={controller} engineStatus={source} sessionRate={48000} onClose={() => undefined} />
+        <CapabilitiesContext.Provider value={options.caps ?? CAPS}>
+          <StudioSetup
+            open={false}
+            controller={controller}
+            engineStatus={source}
+            sessionRate={extra.sessionRate ?? 48000}
+            onClose={() => undefined}
+            {...(options.platform ? { platform: options.platform } : {})}
+            {...(extra.onAudioMidiSetup ? { onAudioMidiSetup: extra.onAudioMidiSetup } : {})}
+          />
         </CapabilitiesContext.Provider>,
       ),
   };
@@ -423,7 +456,7 @@ test('rate, buffer and round trip are figures: kHz, samples and ms, and never "f
   for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) assert.doesNotMatch(JSON.stringify(setupFields(status, 48000, translator(locale))), /frame|取樣框|帧/);
 });
 
-test('the footer holds figures and Done, and no control of the second phase', async () => {
+test('on an engine without features.deviceConfig the footer holds figures and Done, and no control of the second phase', async () => {
   const r = rig();
   await r.controller.load();
   const html = r.html();
@@ -584,4 +617,298 @@ test('macOS: choosing an input asks for the microphone first; a refusal opens th
   await win.controller.load();
   await win.controller.choose({ output: MONITOR, input: MIC });
   assert.equal(win.microphone.asked, 0);
+});
+
+// ---- m5c-ui-setup-complete: rate, buffer and the control panel (UI redesign
+// 11.1, the second phase's list; audio-setup-a's setupHTML() footer and
+// setup-options; Protocol engine v0, engine.select_device {sampleRate,
+// bufferFrames}, engine.open_control_panel, features.deviceConfig and
+// features.deviceControlPanel).
+
+const CONFIG: Capabilities = { methods: [...CAPS.methods!, 'engine.open_control_panel'], features: { deviceConfig: true, deviceControlPanel: true } };
+const FAKE_RUNNING = () => ({ devices: runningIn(ONLY_FAKE, 'fake'), status: statusOf('fake', 'fake'), caps: CONFIG });
+const ASIO_RUNNING = () => ({ devices: runningIn(WINDOWS, ASIO), status: statusOf(ASIO, ASIO), caps: CONFIG });
+
+test('choosing a size or a rate is one engine.select_device with the device, the input and both values; locked while it opens; kept on success', async () => {
+  const r = rig(FAKE_RUNNING());
+  await r.controller.load();
+  const release = r.hold();
+  const done = r.controller.chooseBuffer(128);
+  assert.equal(r.phase(), 'opening');
+  assert.deepEqual(r.controller.getSnapshot().opening, { output: 'fake', input: 'fake', sampleRate: 48000, bufferFrames: 128 });
+  // Locked: every radio and list disabled, and another choice sends nothing.
+  const busy = r.html();
+  for (const control of [...busy.matchAll(/<(?:select|button)[^>]*>/g)].map((m) => m[0])) assert.equal(/ disabled=""/.test(control), !/setup-close|setup-x/.test(control), control);
+  assert.match(busy, /role="radio"[^>]*aria-checked="true"[^>]*>128</, 'the size being opened is shown');
+  assert.equal(await r.controller.chooseRate(44100), false);
+  release();
+  assert.equal(await done, true);
+  assert.deepEqual(r.selects, [{ id: 'fake', inputId: 'fake', sampleRate: 48000, bufferFrames: 128 }]);
+  assert.deepEqual(r.kept, [{ output: 'fake', input: 'fake' }]);
+  assert.deepEqual(r.memory, { fake: { sampleRate: 48000, bufferFrames: 128 } });
+  assert.equal(await r.controller.chooseRate(44100), true);
+  assert.deepEqual(r.selects.at(-1), { id: 'fake', inputId: 'fake', sampleRate: 44100, bufferFrames: 128 });
+  assert.deepEqual(r.memory, { fake: { sampleRate: 44100, bufferFrames: 128 } });
+  // What runs already: nothing is sent.
+  assert.equal(await r.controller.chooseBuffer(128), false);
+  assert.equal(r.selects.length, 2);
+});
+
+test('a fixed value is never sent nor remembered: Windows audio\'s rate and its one size', async () => {
+  const r = rig({ devices: runningIn(WINDOWS, SPEAKERS), status: statusOf(SPEAKERS, MIC, {}, { bufferFrames: 480 }), caps: CONFIG });
+  await r.controller.load();
+  assert.equal(await r.controller.chooseRate(44100), false);
+  assert.equal(await r.controller.chooseBuffer(256), false);
+  assert.deepEqual(r.selects, []);
+  // Exclusive mode lists its own: the rate and the size are sent.
+  const exclusive = `${EXCLUSIVE}/Speakers (Realtek)`;
+  const x = rig({ devices: runningIn(WINDOWS, exclusive), status: statusOf(exclusive, null, {}, { bufferFrames: 480 }), caps: CONFIG });
+  await x.controller.load();
+  await x.controller.chooseBuffer(128);
+  assert.deepEqual(x.selects, [{ id: exclusive, sampleRate: 48000, bufferFrames: 128 }]);
+});
+
+test('a size the driver rounds is remembered as it opened, and the one asked is not', async () => {
+  const r = rig({ ...FAKE_RUNNING(), rounds: () => 512 });
+  await r.controller.load();
+  await r.controller.chooseBuffer(1024);
+  assert.deepEqual(r.memory, { fake: { sampleRate: 48000 } });
+});
+
+test('a refused value on the running device: the host has gone back to what ran (item 44), so nothing more is sent, nothing is forgotten, and the banner names the value', async () => {
+  const r = rig({ devices: runningIn(ONLY_FAKE, 'fake'), status: statusOf('fake', 'fake', {}, { bufferFrames: 128 }), caps: CONFIG, settings: { fake: { sampleRate: 48000, bufferFrames: 128 } }, refuse: (p) => (p.bufferFrames === 1024 || p.sampleRate === 96000 ? refused('device_open_failed', 'size not supported') : null) });
+  await r.controller.load();
+  assert.equal(await r.controller.chooseBuffer(1024), false);
+  // A bare selection of the same device would reset it to the launch defaults.
+  assert.deepEqual(r.selects, [{ id: 'fake', inputId: 'fake', sampleRate: 48000, bufferFrames: 1024 }]);
+  assert.deepEqual(r.memory, { fake: { sampleRate: 48000, bufferFrames: 128 } }, 'the values that work stay remembered');
+  assert.deepEqual(r.kept, []);
+  assert.equal(r.phase(), 'running');
+  assert.equal(r.source.getSnapshot()?.device?.bufferFrames, 128);
+  const banner = r.controller.getSnapshot().banner;
+  assert.ok(banner?.kind === 'refused');
+  assert.deepEqual(banner.value, { bufferFrames: 1024 });
+  assert.equal(banner.returned, 'fake');
+  const html = r.html();
+  const shown = html.slice(html.indexOf('class="banner err"'), html.indexOf('class="setup-f"'));
+  const q = (text: string) => text.replace(/"/g, '&quot;').replace(/'/g, '&#x27;');
+  assert.ok(shown.includes(q(t('setup.refused.buffer', { device: 'fake', size: '1024' }))), shown);
+  assert.ok(shown.includes(q(t('setup.refused.kept', { device: 'fake' }))), shown);
+  assert.ok(shown.includes(t('setup.reason.value')), shown);
+  assert.ok(!shown.includes(q(t('setup.refused.title', { device: 'fake' }))), shown);
+  assert.ok(!shown.includes(t('setup.reason.inUse')), 'not another program: the value');
+  // A rate: the same, and the banner says the rate.
+  assert.equal(await r.controller.chooseRate(96000), false);
+  assert.deepEqual(r.selects.at(-1), { id: 'fake', inputId: 'fake', sampleRate: 96000, bufferFrames: 128 });
+  assert.equal(r.selects.length, 2);
+  assert.deepEqual(r.memory, { fake: { sampleRate: 48000, bufferFrames: 128 } });
+  const rate = r.controller.getSnapshot().banner;
+  assert.ok(rate?.kind === 'refused');
+  assert.deepEqual(rate.value, { sampleRate: 96000 });
+  assert.ok(r.html().includes(q(t('setup.refused.rate', { device: 'fake', khz: '96' }))));
+});
+
+test('a refused value the host could not go back from: nothing is sent, the backoff retries what ran, and the banner says nothing runs', async () => {
+  const r = rig({ devices: runningIn(ONLY_FAKE, 'fake'), status: statusOf('fake', 'fake', {}, { bufferFrames: 128 }), caps: CONFIG, settings: { fake: { bufferFrames: 128 } }, noReturn: true, refuse: (p) => (p.bufferFrames === 1024 ? refused('device_open_failed', 'size not supported') : null) });
+  await r.controller.load();
+  assert.equal(await r.controller.chooseBuffer(1024), false);
+  assert.deepEqual(r.selects, [{ id: 'fake', inputId: 'fake', sampleRate: 48000, bufferFrames: 1024 }]);
+  assert.deepEqual(r.memory, { fake: { bufferFrames: 128 } });
+  const banner = r.controller.getSnapshot().banner;
+  assert.ok(banner?.kind === 'refused');
+  assert.equal(banner.returned, null);
+});
+
+test('a device choice whose remembered values are refused: once more without them; opened, they are dropped and the device runs', async () => {
+  const r = rig({ ...ASIO_RUNNING(), settings: { [SPEAKERS]: { bufferFrames: 2048 } }, refuse: (p) => (p.bufferFrames === 2048 ? refused('device_open_failed', 'size not supported') : null) });
+  await r.controller.load();
+  assert.equal(await r.controller.chooseOutput(SPEAKERS), true);
+  assert.deepEqual(r.selects, [{ id: SPEAKERS, bufferFrames: 2048 }, { id: SPEAKERS }]);
+  assert.deepEqual(r.memory, {}, 'the values were the cause');
+  assert.equal(r.controller.getSnapshot().banner, null);
+  assert.equal(r.source.getSnapshot()?.device?.id, SPEAKERS);
+});
+
+test('refused with and without the values: the values are kept and the previous device returns with its own', async () => {
+  const r = rig({ ...ASIO_RUNNING(), settings: { [ASIO]: { bufferFrames: 64 }, [SPEAKERS]: { bufferFrames: 480 } }, refuse: (p) => (p.id === SPEAKERS ? refused() : null) });
+  await r.controller.load();
+  assert.equal(await r.controller.chooseOutput(SPEAKERS), false);
+  assert.deepEqual(r.selects, [{ id: SPEAKERS, bufferFrames: 480 }, { id: SPEAKERS }, { id: ASIO, inputId: ASIO, bufferFrames: 64 }]);
+  assert.deepEqual(r.memory, { [ASIO]: { bufferFrames: 64 }, [SPEAKERS]: { bufferFrames: 480 } });
+});
+
+test('a media code drops nothing and sends nothing more; choosing a size while recording asks first', async () => {
+  const r = rig({ ...FAKE_RUNNING(), settings: { fake: { bufferFrames: 128 } }, refuse: () => refused('media_missing', 'media/a.wav') });
+  await r.controller.load();
+  await r.controller.chooseBuffer(512);
+  assert.deepEqual(r.selects[0], { id: 'fake', inputId: 'fake', sampleRate: 48000, bufferFrames: 512 });
+  assert.ok(!r.selects.slice(1).some((p) => p.bufferFrames === undefined && p.id === 'fake' && p.inputId === 'fake'), JSON.stringify(r.selects));
+  assert.deepEqual(r.memory, { fake: { bufferFrames: 128 } });
+  const recording = rig({ ...FAKE_RUNNING(), recording: true });
+  await recording.controller.load();
+  assert.equal(await recording.controller.chooseBuffer(512), false);
+  assert.deepEqual(recording.selects, []);
+  assert.deepEqual(recording.controller.getSnapshot().confirm, { output: 'fake', input: 'fake', sampleRate: 48000, bufferFrames: 512 });
+  assert.equal(await recording.controller.confirm(), true);
+  assert.deepEqual(recording.selects, [{ id: 'fake', inputId: 'fake', sampleRate: 48000, bufferFrames: 512 }]);
+});
+
+test('changing the input or the device carries that device\'s remembered values', async () => {
+  const r = rig({ devices: runningIn(ONLY_FAKE, 'fake'), status: statusOf('fake', null), caps: CONFIG, settings: { fake: { bufferFrames: 512 } } });
+  await r.controller.load();
+  await r.controller.chooseInput('fake');
+  assert.deepEqual(r.selects, [{ id: 'fake', inputId: 'fake', bufferFrames: 512 }]);
+  const w = rig({ ...ASIO_RUNNING(), settings: { [`${EXCLUSIVE}/Speakers (Realtek)`]: { sampleRate: 96000, bufferFrames: 160 } } });
+  await w.controller.load();
+  await w.controller.chooseKind(EXCLUSIVE);
+  assert.deepEqual(w.selects, [{ id: `${EXCLUSIVE}/Speakers (Realtek)`, inputId: `${EXCLUSIVE}/Microphone (Realtek)`, sampleRate: 96000, bufferFrames: 160 }]);
+});
+
+test('a size changed in the control panel becomes the remembered one once the engine says the devices changed', async () => {
+  const r = rig({ ...ASIO_RUNNING(), settings: { [ASIO]: { bufferFrames: 256 } } });
+  await r.controller.load();
+  await r.controller.openControlPanel();
+  assert.ok(r.methods.includes('engine.open_control_panel'));
+  // The panel closed without a change: nothing.
+  r.setStatus(statusOf(ASIO, ASIO));
+  assert.deepEqual(r.memory, { [ASIO]: { bufferFrames: 256 } });
+  // The host reopened the driver at the panel's size (engine.devices_changed, then engine.status).
+  r.setStatus(statusOf(ASIO, ASIO, {}, { bufferFrames: 512 }));
+  assert.deepEqual(r.memory, { [ASIO]: { sampleRate: 48000, bufferFrames: 512 } });
+  // Only once: a later change is not the panel's.
+  r.setStatus(statusOf(ASIO, ASIO, {}, { bufferFrames: 1024 }));
+  assert.deepEqual(r.memory[ASIO], { sampleRate: 48000, bufferFrames: 512 });
+});
+
+const between = (html: string, from: string, to: string) => html.slice(html.indexOf(from), to ? html.indexOf(to, html.indexOf(from)) : undefined);
+
+test('the footer is setupHTML()\'s: .ff with select.sel, .seg radios, .scale, .big; the project\'s rate marked', async () => {
+  const source = fs.readFileSync(MOCKUP, 'utf8');
+  const setup = source.slice(source.indexOf('function setupHTML(s)'), source.indexOf('function statusHTML(s)'));
+  const r = rig(FAKE_RUNNING());
+  await r.controller.load();
+  const html = r.html();
+  const foot = between(html, 'class="setup-f"', '');
+  for (const name of ['ff', 'sel', 'seg', 'scale', 'big']) {
+    assert.match(setup, new RegExp(`class="[^"]*\\b${name}\\b`), `the mockup draws .${name}`);
+    assert.match(foot, new RegExp(`class="[^"]*\\b${name}\\b`), `the footer has .${name}`);
+  }
+  // The rate: a list of the device's rates, the project's marked.
+  const rate = between(foot, 'data-testid="setup-rate"', 'data-testid="setup-buffer"');
+  assert.match(rate, /<select[^>]*class="sel"/);
+  assert.deepEqual([...rate.matchAll(/<option[^>]*>([^<]*)</g)].map((m) => m[1]), ['44.1 kHz', t('setup.projectRate', { khz: '48' }), '96 kHz']);
+  assert.match(rate, /<option value="48000" selected="">/);
+  assert.ok(rate.includes(t('setup.rateSame')));
+  // The buffer: a radio group of the five sizes, each with its round trip, above the scale.
+  const buffer = between(foot, 'data-testid="setup-buffer"', 'data-testid="setup-roundtrip"');
+  assert.match(buffer, /<span class="seg" role="radiogroup" aria-labelledby="setup-buffer-label">/);
+  const radios = [...buffer.matchAll(/<button[^>]*role="radio"[^>]*>(\d+)</g)].map((m) => m[0]);
+  assert.deepEqual(radios.map((b) => /aria-checked="true"/.test(b)), [false, false, true, false, false]);
+  assert.deepEqual(radios.map((b) => />(\d+)<$/.exec(b)![1]), ['64', '128', '256', '512', '1024']);
+  assert.deepEqual(radios.map((b) => /tabindex="(-?\d)"/.exec(b)![1]), ['-1', '-1', '0', '-1', '-1']);
+  // The open size is measured, the others are estimates (≈).
+  assert.ok(radios[2]!.includes(`title="${t('setup.bufferRadio', { size: '256', ms: '10.7 ms' })}"`), radios[2]);
+  assert.ok(radios[0]!.includes(`title="${t('setup.bufferRadio', { size: '64', ms: t('setup.estimate', { ms: '2.7' }) })}"`), radios[0]);
+  assert.ok(radios[0]!.includes('aria-label='), 'the round trip is in the accessible name');
+  assert.match(buffer, new RegExp(`<div class="scale"><span>${escaped(t('setup.scale.low'))}</span><span>${escaped(t('setup.scale.stable'))}</span></div>`));
+  // The round trip: the big figure, not yet the warning colour.
+  assert.match(foot, /class="big">10\.7 ms</);
+});
+
+test('above 15 ms the round trip turns to the warning colour; a rate other than the project\'s says SIANN converts', async () => {
+  const r = rig({ ...FAKE_RUNNING(), status: statusOf('fake', 'fake', {}, { sampleRate: 44100, bufferFrames: 1024 }) });
+  await r.controller.load();
+  const html = r.html();
+  assert.match(html, /class="big warn">46\.4 ms</);
+  assert.ok(html.includes(t('setup.rateDiffers', { khz: '48' })));
+  assert.match(html, /<option value="44100" selected="">44\.1 kHz</);
+  // Only the big figure: the radios' figures carry no warning class.
+  assert.equal([...html.matchAll(/warn/g)].length, 1);
+});
+
+test('more than six sizes are a list whose options carry the round trip', async () => {
+  const exclusive = `${EXCLUSIVE}/Speakers (Realtek)`;
+  const r = rig({ devices: runningIn(WINDOWS, exclusive), status: statusOf(exclusive, null, {}, { bufferFrames: 480 }), caps: CONFIG });
+  await r.controller.load();
+  const buffer = between(r.html(), 'data-testid="setup-buffer"', 'data-testid="setup-roundtrip"');
+  assert.doesNotMatch(buffer, /role="radio"/);
+  assert.match(buffer, /<select[^>]*class="sel"[^>]*aria-labelledby="setup-buffer-label"/);
+  const options = [...buffer.matchAll(/<option[^>]*>([^<]*)</g)].map((m) => m[1]);
+  assert.equal(options.length, 9);
+  assert.equal(options[7], t('setup.bufferOption', { size: '480', ms: '10.0 ms' }));
+  assert.equal(options[6], t('setup.bufferOption', { size: '320', ms: t('setup.estimate', { ms: '3.3' }) }));
+  // 480 + 2 x (128 - 480) frames is not positive: the size without a figure.
+  assert.equal(options[2], '128');
+  assert.match(buffer, /class="scale"/);
+});
+
+test('Windows audio: the rate and the size read-only, with who sets them', async () => {
+  const r = rig({ devices: runningIn(WINDOWS, SPEAKERS), status: statusOf(SPEAKERS, MIC, {}, { bufferFrames: 480 }), caps: CONFIG, platform: 'win' });
+  await r.controller.load();
+  const foot = between(r.html(), 'class="setup-f"', '');
+  const fixed = [...foot.matchAll(/<select[^>]*class="sel"[^>]*disabled=""[^>]*><option[^>]*>([^<]*)</g)].map((m) => m[1]);
+  assert.deepEqual(fixed, [t('setup.fixed', { value: '48 kHz', by: t('setup.fixedBy.windows') }), t('setup.fixed', { value: '480', by: t('setup.fixedBy.windows') })]);
+  assert.doesNotMatch(foot, /role="radio"|class="scale"/);
+});
+
+test('without features.deviceConfig, or while no device runs, rate and buffer are figures', async () => {
+  const old = rig({ devices: runningIn(ONLY_FAKE, 'fake'), status: statusOf('fake', 'fake') });
+  await old.controller.load();
+  assert.doesNotMatch(between(old.html(), 'class="setup-f"', ''), /<select|role="radio"/);
+  const none = rig({ devices: ONLY_FAKE, status: NO_DEVICE, caps: CONFIG });
+  await none.controller.load();
+  assert.equal([...none.html().matchAll(/class="(?:fig|big)">—</g)].length, 3);
+});
+
+test('the Control Panel: only with the running entry\'s panel and the engine\'s capability; it sends engine.open_control_panel', async () => {
+  const panel = (html: string) => /data-testid="setup-panel"/.test(html);
+  const r = rig({ ...ASIO_RUNNING(), platform: 'win' });
+  await r.controller.load();
+  const html = r.html();
+  assert.ok(panel(html));
+  // On the device line, after the list and before the state, as the mockup draws it.
+  const line = between(html, 'id="setup-output"', 'data-testid="setup-state"');
+  assert.match(line, new RegExp(`<button type="button" data-testid="setup-panel">${escaped(t('setup.controlPanel'))}</button>`));
+  for (const caps of [CAPS, { ...CONFIG, features: { deviceConfig: true } }, { ...CONFIG, methods: CAPS.methods! }]) {
+    const without = rig({ ...ASIO_RUNNING(), caps, platform: 'win' });
+    await without.controller.load();
+    assert.ok(!panel(without.html()), JSON.stringify(caps));
+  }
+  const noPanel = rig({ devices: runningIn(WINDOWS, ASIO, { hasControlPanel: false }), status: statusOf(ASIO, ASIO), caps: CONFIG, platform: 'win' });
+  await noPanel.controller.load();
+  assert.ok(!panel(noPanel.html()));
+  const fake = rig({ ...FAKE_RUNNING(), platform: 'win' });
+  await fake.controller.load();
+  assert.ok(!panel(fake.html()), 'the fake device has none');
+  // Pressed: one request, and the panel's values wait for devices_changed.
+  const action = panelAction({ platform: 'win', device: r.controller.getSnapshot().devices.find((d) => d.current) ?? null, can: capabilitySelector(CONFIG), controller: r.controller });
+  assert.equal(action?.label, 'setup.controlPanel');
+  action!.run();
+  await r.controller.settled();
+  assert.deepEqual(r.methods.filter((m) => m === 'engine.open_control_panel'), ['engine.open_control_panel']);
+});
+
+test('macOS: the button is "Audio MIDI Setup…" and calls the shell, with or without an engine panel', async () => {
+  let opened = 0;
+  const onAudioMidiSetup = () => void (opened += 1);
+  const r = rig({ devices: runningIn(MAC, 'CoreAudio/MacBook Pro Speakers'), status: statusOf('CoreAudio/MacBook Pro Speakers', null), caps: CONFIG, platform: 'mac' });
+  await r.controller.load();
+  assert.match(r.html({ onAudioMidiSetup }), new RegExp(`data-testid="setup-panel">${escaped(t('setup.audioMidiSetup'))}</button>`));
+  // A plain browser tab has no shell: no button.
+  assert.doesNotMatch(r.html(), /setup-panel/);
+  const action = panelAction({ platform: 'mac', device: null, can: capabilitySelector(CAPS), controller: r.controller, onAudioMidiSetup });
+  assert.equal(action?.label, 'setup.audioMidiSetup');
+  action!.run();
+  assert.equal(opened, 1);
+  assert.ok(!r.methods.includes('engine.open_control_panel'));
+});
+
+test('the arrow keys move the size\'s choice as a radio group does', () => {
+  const values = [64, 128, 256, 512, 1024];
+  assert.equal(stepValue(values, 256, 'ArrowRight'), 512);
+  assert.equal(stepValue(values, 256, 'ArrowDown'), 512);
+  assert.equal(stepValue(values, 256, 'ArrowLeft'), 128);
+  assert.equal(stepValue(values, 1024, 'ArrowRight'), 64);
+  assert.equal(stepValue(values, 64, 'ArrowUp'), 1024);
+  assert.equal(stepValue(values, 256, 'Enter'), null);
 });

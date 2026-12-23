@@ -132,17 +132,28 @@ contextBridge.exposeInMainWorld('siann', {
     },
   },
   // The kept audio device (m5c-ui-device-choice): the shell's record in user
-  // data, {output, input | null} or null; the main process checks what is kept.
+  // data, {output, input | null, settings} or null; the main process checks
+  // what is kept. m5c-ui-setup-complete: `settings` holds the rate and buffer
+  // size remembered per device ({} when none), and output and input are null
+  // when the record holds settings without a choice.
   audio: {
-    choice: async (): Promise<{ output: string; input: string | null } | null> => {
+    choice: async (): Promise<{ output: string | null; input: string | null; settings: Record<string, { sampleRate?: number; bufferFrames?: number }> } | null> => {
       const value: unknown = await ipcRenderer.invoke('siann:audio:choice');
       if (typeof value !== 'object' || value === null) return null;
-      const { output, input } = value as Record<string, unknown>;
-      return typeof output === 'string' && (input === null || typeof input === 'string') ? { output, input } : null;
+      const { output, input, settings } = value as Record<string, unknown>;
+      if (!(output === null || typeof output === 'string') || !(input === null || typeof input === 'string')) return null;
+      const kept = settings !== null && typeof settings === 'object' ? (settings as Record<string, { sampleRate?: number; bufferFrames?: number }>) : {};
+      return { output, input: output === null ? null : input, settings: kept };
     },
     keep: (choice: { output: string; input: string | null }): void => {
       ipcRenderer.send('siann:audio:keep', { output: choice.output, input: choice.input });
     },
+    keepSettings: (id: string, values: { sampleRate?: number; bufferFrames?: number } | null): void => {
+      const sent = values === null ? null : { ...(values.sampleRate !== undefined ? { sampleRate: values.sampleRate } : {}), ...(values.bufferFrames !== undefined ? { bufferFrames: values.bufferFrames } : {}) };
+      ipcRenderer.send('siann:audio:keep-settings', id, sent);
+    },
+    // macOS: opens Audio MIDI Setup; false elsewhere.
+    openAudioMidiSetup: async (): Promise<boolean> => (await ipcRenderer.invoke('siann:audio:audio-midi-setup')) === true,
     // macOS's microphone permission (m5c-ui-status-first-run): granted,
     // denied, restricted or not-determined (granted off macOS); asking once;
     // and the microphone's pane of System Settings.
