@@ -6,7 +6,10 @@
 //   action (div.acts > button.btn0.strong), labelled by its title and
 //   described by its sentence. The input card holds instead the open
 //   input's ports as a listbox of [role=option] rows (span.pn, then the
-//   name), one tab stop that the arrows move (listKey).
+//   name), one tab stop that the arrows move (listKey); under the edit guard
+//   the rows are aria-disabled with the guard's reason (UI redesign 3.0) and
+//   choose nothing. A card without an action (no Studio Setup on this
+//   engine) is its title and sentence, and takes the focus itself.
 // - NoticeCardView: the feedback notice at the monitor button, Got it
 //   (strong) and Don't remind again (quiet).
 // - MonitorMenuView: the monitor button's menu, the shared .pop.menu with the
@@ -23,6 +26,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 
 import { useT } from '../i18n/t';
+import { useEditGuard } from '../plans/heard-context';
 import type { TrackEntity } from '../model/document';
 import { armCase, recordCase, type MonitorMode } from '../model/record';
 import { armCard, recordCard, type CardContext, type CardOption, type RecordCardModel } from '../model/record-card';
@@ -61,8 +65,11 @@ export function listKey(key: string, index: number, count: number): number | 'ch
   }
 }
 
-function OptionList({ label, options, onChoose }: { label: string; options: readonly CardOption[]; onChoose: (option: CardOption) => void }) {
+function OptionList({ label, options, blocked, onChoose }: { label: string; options: readonly CardOption[]; blocked: string | null; onChoose: (option: CardOption) => void }) {
   const [at, setAt] = useState(0);
+  const choose = (option: CardOption) => {
+    if (blocked === null) onChoose(option);
+  };
   const rows = useRef<Array<HTMLDivElement | null>>([]);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const next = listKey(event.key, at, options.length);
@@ -70,7 +77,7 @@ function OptionList({ label, options, onChoose }: { label: string; options: read
     event.preventDefault();
     if (next === 'choose') {
       const option = options[at];
-      if (option) onChoose(option);
+      if (option) choose(option);
       return;
     }
     setAt(next);
@@ -88,8 +95,9 @@ function OptionList({ label, options, onChoose }: { label: string; options: read
           ref={(el) => {
             rows.current[i] = el;
           }}
+          {...(blocked !== null ? { 'aria-disabled': true, title: blocked } : {})}
           onFocus={() => setAt(i)}
-          onClick={() => onChoose(option)}
+          onClick={() => choose(option)}
         >
           <span className="pn">{option.number}</span>
           <span>{option.label}</span>
@@ -103,20 +111,22 @@ export interface RecordCardViewProps {
   readonly card: RecordCardModel;
   readonly onAction: () => void;
   readonly onChoose: (option: CardOption) => void;
+  // The edit guard's reason while it holds the input card's choice, or null.
+  readonly blocked?: string | null;
   readonly popup?: PopupPlace;
 }
 
-export function RecordCardView({ card, onAction, onChoose, popup }: RecordCardViewProps) {
+export function RecordCardView({ card, onAction, onChoose, blocked = null, popup }: RecordCardViewProps) {
   const id = useId();
   const { action } = card;
   return (
-    <div className="pop record-card" data-testid="record-card" role="dialog" aria-labelledby={`${id}t`} aria-describedby={`${id}p`} {...placed(popup)}>
+    <div className="pop record-card" data-testid="record-card" role="dialog" aria-labelledby={`${id}t`} aria-describedby={`${id}p`} {...(action === null ? { tabIndex: -1 } : {})} {...placed(popup)}>
       <b className="t" id={`${id}t`}>
         {card.title}
       </b>
       <p id={`${id}p`}>{card.text}</p>
-      {action.kind === 'input' ? (
-        <OptionList label={action.label} options={action.options} onChoose={onChoose} />
+      {action === null ? null : action.kind === 'input' ? (
+        <OptionList label={action.label} options={action.options} blocked={blocked} onChoose={onChoose} />
       ) : (
         <div className="acts">
           <button type="button" className="btn0 strong" data-testid="record-card-action" onClick={onAction}>
@@ -250,7 +260,7 @@ export function usePopupAt(anchor: HTMLElement | null, onClose: () => void, focu
   const ready = place !== null || !anchor;
   useEffect(() => {
     if (!ready) return;
-    (ref.current?.querySelector<HTMLElement>(focus) ?? ref.current?.querySelector<HTMLElement>('button, [tabindex="0"]'))?.focus();
+    (ref.current?.querySelector<HTMLElement>(focus) ?? ref.current?.querySelector<HTMLElement>('button, [tabindex="0"]') ?? ref.current)?.focus();
   }, [ready, focus]);
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -280,6 +290,7 @@ function contextOf(host: RecordHost, t: CardContext['t']): CardContext {
     selectedTrack: host.selectedTrack?.() ?? null,
     device: host.deviceName?.() ?? null,
     open: host.controller.openChannels(),
+    studioSetup: host.onStudioSetup !== undefined,
   };
 }
 
@@ -315,6 +326,7 @@ export function RecordCardLayer() {
 function OpenCardView({ host, open }: { host: RecordHost; open: OpenCard }) {
   const t = useT();
   const cards = host.cards!;
+  const guard = useEditGuard();
   const anchor = anchorOf(open.at, open.element);
   // The model as a primitive: re-read whenever the record state, engine.status, the connection or the document changes.
   const key = useSyncExternalStore(
@@ -361,6 +373,7 @@ function OpenCardView({ host, open }: { host: RecordHost; open: OpenCard }) {
     const onAction = () => {
       const { action } = card;
       close();
+      if (action === null) return;
       if (action.kind === 'studioSetup') host.onStudioSetup?.();
       else if (action.kind === 'addTrack') host.onAddTrack?.();
       else if (action.kind === 'arm') {
@@ -370,11 +383,11 @@ function OpenCardView({ host, open }: { host: RecordHost; open: OpenCard }) {
       }
     };
     const onChoose = (option: CardOption) => {
-      if (card.action.kind !== 'input') return;
+      if (card.action?.kind !== 'input') return;
       host.controller.chooseInputAndArm(card.action.trackId, option.port);
       close();
     };
-    body = <RecordCardView card={card} popup={popup} onAction={onAction} onChoose={onChoose} />;
+    body = <RecordCardView card={card} popup={popup} blocked={guard} onAction={onAction} onChoose={onChoose} />;
   }
   return <Overlay>{body}</Overlay>;
 }

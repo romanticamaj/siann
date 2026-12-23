@@ -7,7 +7,9 @@
 //
 // - noDevice and noInput: Record's cards, also for record enable; the action
 //   opens Studio Setup. The no-input sentence names the running device (its
-//   listed name, never an id or a code).
+//   listed name, never an id or a code). On an engine without Studio Setup
+//   (no engine.devices or engine.select_device) they have no action: the
+//   reason alone, never a button that does nothing.
 // - nothingArmed: the action arms the target track: the selected track when
 //   it is an audio track, else the first audio track in track order (a bus
 //   or an instrument track is skipped); with no audio track it adds one.
@@ -42,7 +44,8 @@ export interface RecordCardModel {
   readonly kind: CardKind;
   readonly title: string;
   readonly text: string;
-  readonly action: CardAction;
+  // Null: the reason alone (no Studio Setup to open).
+  readonly action: CardAction | null;
 }
 
 export interface CardContext {
@@ -54,6 +57,8 @@ export interface CardContext {
   readonly device: string | null;
   // The open input's channels, or null without an input.
   readonly open: number | null;
+  // Studio Setup exists on this engine (studioSetupAvailable).
+  readonly studioSetup: boolean;
 }
 
 const isAudio = (track: TrackEntity | undefined): track is TrackEntity => track !== undefined && track.kind !== 'instrument';
@@ -89,16 +94,16 @@ export function cardOptions(open: number | null, channels: number, t: T): CardOp
   }));
 }
 
-const studioSetup = (t: T): CardAction => ({ kind: 'studioSetup', label: t('record.card.studioSetup') });
+const studioSetup = (ctx: CardContext): CardAction | null => (ctx.studioSetup ? { kind: 'studioSetup', label: ctx.t('record.card.studioSetup') } : null);
 
 export function recordCard(block: RecordBlock | null, ctx: CardContext): RecordCardModel | null {
   const { t } = ctx;
   const title = t('record.card.title');
   switch (block) {
     case 'noDevice':
-      return { kind: 'noDevice', title, text: t('record.card.noDevice'), action: studioSetup(t) };
+      return { kind: 'noDevice', title, text: t('record.card.noDevice'), action: studioSetup(ctx) };
     case 'noInput':
-      return { kind: 'noInput', title, text: t('record.card.noInput', { device: ctx.device ?? t('status.theDevice') }), action: studioSetup(t) };
+      return { kind: 'noInput', title, text: t('record.card.noInput', { device: ctx.device ?? t('status.theDevice') }), action: studioSetup(ctx) };
     case 'nothingArmed': {
       const target = cardTarget(ctx.snapshot, ctx.selectedTrack);
       const action: CardAction = target ? { kind: 'arm', trackId: target.id, label: t('record.card.arm', { track: target.name }) } : { kind: 'addTrack', label: t('record.card.addTrack') };

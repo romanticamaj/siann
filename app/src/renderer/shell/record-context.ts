@@ -13,7 +13,7 @@
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
 import type { EngineStatusSource } from '../model/engine-status';
-import type { CardAnchor, RecordController } from '../model/record';
+import type { CardAnchor, MonitorMode, RecordController } from '../model/record';
 import type { MonitorNotice } from './layout';
 
 // Where a card opens: a blocked button's, or the monitor button's notice.
@@ -70,11 +70,42 @@ export class RecordCards {
   }
 }
 
+// The notice a press of the monitor button asked for (UI redesign 11.1: not
+// a mode set by a plan or another connection). It is due only when the mode
+// that follows on that track is the one the press requested; a refusal of
+// the press, another mode or another track ends the wait.
+export class NoticeRequest {
+  #wait: { readonly id: number; readonly trackId: string; readonly from: MonitorMode; readonly to: MonitorMode } | null = null;
+  #ids = 0;
+
+  // A press sent `to` for a track whose mode was `from`; the id names it to refused().
+  request(trackId: string, from: MonitorMode, to: MonitorMode): number {
+    this.#ids += 1;
+    this.#wait = { id: this.#ids, trackId, from, to };
+    return this.#ids;
+  }
+
+  // The engine refused that press.
+  refused(id: number): void {
+    if (this.#wait?.id === id) this.#wait = null;
+  }
+
+  // The shown track's mode as the document has it: true when the notice is due.
+  report(trackId: string, mode: MonitorMode): boolean {
+    const wait = this.#wait;
+    if (!wait) return false;
+    if (wait.trackId === trackId && mode === wait.from) return false;
+    this.#wait = null;
+    return wait.trackId === trackId && mode === wait.to;
+  }
+}
+
 export interface RecordHost {
   readonly controller: RecordController;
   readonly status: EngineStatusSource;
   readonly cards?: RecordCards;
   // The cards' actions: Studio Setup and the add-track panel (the command T runs).
+  // Absent on an engine without Studio Setup: nothing then offers to open it.
   readonly onStudioSetup?: () => void;
   readonly onAddTrack?: () => void;
   // The primary selected track, for the nothing-armed card.

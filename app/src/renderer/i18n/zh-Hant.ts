@@ -812,6 +812,7 @@ export const zhHant: Catalog = {
   'monitor.notice.ok': '知道了',
   'monitor.notice.never': '不再提醒',
   'monitor.latency': '監聽延遲',
+  'monitor.latency.hint': '監聽延遲：聽到輸入聲音的延後時間',
   'monitor.adjustBuffer': '調整緩衝區',
   // (end m5c-ui-record-path)
   'input.label': '輸入',

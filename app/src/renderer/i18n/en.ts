@@ -875,7 +875,8 @@ export const en = {
   'monitor.notice.text': 'The input is sent to the outputs. A microphone near speakers can feed back (a loud squeal); headphones are safer.',
   'monitor.notice.ok': 'Got it',
   'monitor.notice.never': 'Don\'t remind again',
-  'monitor.latency': 'Monitoring latency',
+  'monitor.latency': 'Latency',
+  'monitor.latency.hint': 'Monitoring latency: how late you hear the input',
   'monitor.adjustBuffer': 'Adjust buffer',
   // (end m5c-ui-record-path)
   'input.label': 'In',

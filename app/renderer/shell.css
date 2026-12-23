@@ -1475,8 +1475,13 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
      padding and a top border on it, reset here as .banner .acts does;
    - .monitor-menu: the monitor button's menu, its Auto item wrapping its
      sentence;
-   - .monitor-latency: the Inspector's monitoring latency row (.mini), Chinese
-     at --fs-small (11.2). */
+   - .monitor-latency: the Inspector's monitoring latency row, the mockup's
+     `.mini{display:flex;justify-content:space-between;padding:2px 0 0 46px}`:
+     indented under the In and Out pickers (the label column and its gap),
+     the figure and the link on one line, one line high whether shown or
+     hidden; Chinese at --fs-small (11.2). The link is a <button> drawn as
+     the mockup's `.mini a`. It may wrap only when a locale's words do not
+     fit the Inspector (the pseudo-locale). */
 .record-card { position: fixed; width: var(--popover-w); min-width: min-content; max-width: 100vw; padding: var(--space-2h) var(--space-3); font-size: var(--fs-small); line-height: 1.5; color: var(--tx-1); outline: none; }
 .record-card b.t { display: block; margin-bottom: var(--space-half); font-size: var(--fs-body); font-weight: var(--fw-strong); }
 .record-card p { margin: 0 0 var(--space-2); color: var(--tx-2); }
@@ -1487,14 +1492,16 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
 .record-card .menu { position: static; min-width: 0; margin: 0 calc(var(--space-2) * -1); padding: 0; border: 0; background: none; box-shadow: none; font-size: var(--fs-small); }
 .record-card [role="option"] { display: grid; grid-template-columns: calc(var(--space) * 6.5) 1fr; gap: var(--space-1h); align-items: center; min-height: calc(var(--space) * 6); padding: 0 var(--space-2); border-radius: var(--radius-4); color: var(--tx-1); cursor: pointer; outline: none; }
 .record-card [role="option"]:hover, .record-card [role="option"]:focus-visible { background: var(--bg-5); }
+.record-card [role="option"][aria-disabled="true"] { color: var(--tx-4); cursor: default; }
+.record-card [role="option"][aria-disabled="true"]:hover { background: none; }
 .record-card [role="option"] .pn { font-family: var(--font-num); color: var(--tx-3); }
 .monitor-menu { position: fixed; width: var(--popover-w); max-width: 100vw; padding: var(--space); line-height: var(--line-height); outline: none; }
 .monitor-menu .mi { flex-wrap: wrap; column-gap: var(--space-2); height: auto; min-height: var(--field-h); white-space: normal; }
 .monitor-menu .mi > span:first-child { white-space: nowrap; }
 .monitor-menu .mi .sub { color: var(--tx-3); font-size: var(--fs-small); }
-.monitor-latency.mini { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; column-gap: var(--space-2); min-height: var(--field-h); padding: var(--space-half) 0 0; font-size: var(--fs-micro); color: var(--tx-3); }
+.monitor-latency.mini { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; column-gap: var(--space); padding: var(--space-half) 0 0 calc(var(--inspector-routing-label-w) + var(--space-1h)); font-size: var(--fs-micro); color: var(--tx-3); }
 .monitor-latency b.num, .monitor-latency > :last-child { white-space: nowrap; }
 :lang(zh) .monitor-latency.mini { font-size: var(--fs-small); }
 .monitor-latency b.num { font-family: var(--font-num); font-weight: var(--fw-ui); color: var(--tx-2); }
-.monitor-latency button { min-height: 0; padding: 0; border: 0; background: none; color: var(--tx-2); font: inherit; text-decoration: underline; cursor: pointer; }
+.monitor-latency button { min-height: 0; padding: 0; border: 0; background: none; color: var(--tx-2); font: inherit; text-decoration: underline; text-decoration-color: var(--tx-4); text-underline-offset: var(--space-half); cursor: pointer; }
 .monitor-latency button:hover:not(:disabled) { background: none; color: var(--tx-1); }

@@ -76,7 +76,7 @@ import { Icon } from './icons';
 import { Overlay } from './Overlay';
 import { LongPress } from './long-press';
 import { MonitorMenuView, usePopupAt } from './RecordCard';
-import { useRecordValue, type CardAt, type RecordHost } from './record-context';
+import { NoticeRequest, useRecordValue, type CardAt, type RecordHost } from './record-context';
 import type { TransportButtonProps } from './Transport';
 
 const ARM_REASONS: Readonly<Record<ArmBlock, MessageKey>> = {
@@ -186,16 +186,20 @@ export function MonitorButton({ host, track }: { host: RecordHost; track: TrackE
     [host],
   );
   useEffect(() => () => press.cancel(), [press]);
-  // A press here turned monitoring on: the notice once the document says it is on.
-  const notice = useRef(false);
+  // A press here turned monitoring on: the notice once the document says the
+  // mode that press requested. A refused press, or a mode set by a plan or
+  // another connection, opens none (NoticeRequest).
+  const notice = useMemo(() => new NoticeRequest(), []);
   useEffect(() => {
-    if (!notice.current || mode === 'off') return;
-    notice.current = false;
-    host.cards?.open({ button: 'monitor', trackId: track.id }, 'notice', ref.current);
-  }, [mode, host, track.id]);
+    if (notice.report(track.id, mode) && host.cards?.wantsNotice()) host.cards.open({ button: 'monitor', trackId: track.id }, 'notice', ref.current);
+  }, [mode, host, track.id, notice]);
   const choose = (next: MonitorMode) => {
     const turnsOn = mode === 'off' && next !== 'off';
-    if (host.controller.setMonitor(track.id, next) && turnsOn && host.cards?.wantsNotice()) notice.current = true;
+    let asked: number | null = null;
+    const sent = host.controller.setMonitor(track.id, next, (accepted) => {
+      if (!accepted && asked !== null) notice.refused(asked);
+    });
+    if (sent && turnsOn && host.cards?.wantsNotice()) asked = notice.request(track.id, mode, next);
   };
   const closeMenu = useCallback(() => {
     setMenu(false);
@@ -268,7 +272,9 @@ function MonitorMenu({ anchor, track, mode, onClose, onChoose }: { anchor: HTMLE
 
 // The monitoring latency row (m5c-ui-record-path): the mockup's .mini, the
 // figure while the track monitors, else its box kept (the same words, so the
-// same lines) with nothing to see or press.
+// same line) with nothing to see or press. The mockup's <a> is a <button>
+// here, so the keyboard reaches it; on an engine without Studio Setup
+// (`onAdjust` absent) the row is the figure alone.
 export function MonitorLatencyView({ text, onAdjust }: { readonly text: string | null; readonly onAdjust?: () => void }) {
   const t = useT();
   if (text === null) {
@@ -277,18 +283,20 @@ export function MonitorLatencyView({ text, onAdjust }: { readonly text: string |
         <span>
           {t('monitor.latency')} <b className="num">{t('status.latencyValue', { ms: '0.0' })}</b>
         </span>
-        <span>{t('monitor.adjustBuffer')}</span>
+        {onAdjust ? <span>{t('monitor.adjustBuffer')}</span> : null}
       </div>
     );
   }
   return (
     <div className="mini monitor-latency" data-testid="monitor-latency">
-      <span>
+      <span title={t('monitor.latency.hint')}>
         {t('monitor.latency')} <b className="num">{text}</b>
       </span>
-      <button type="button" onClick={onAdjust}>
-        {t('monitor.adjustBuffer')}
-      </button>
+      {onAdjust ? (
+        <button type="button" onClick={onAdjust}>
+          {t('monitor.adjustBuffer')}
+        </button>
+      ) : null}
     </div>
   );
 }

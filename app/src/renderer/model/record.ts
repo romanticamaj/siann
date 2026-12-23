@@ -628,15 +628,18 @@ export class RecordController {
   }
 
   // One track.set_monitor (nothing for the mode already set); auto and input
-  // open the waiting input first. The edit guard holds it.
-  setMonitor(trackId: string, monitor: MonitorMode): boolean {
+  // open the waiting input first. The edit guard holds it. True: something
+  // was started; `done` then says whether the engine accepted the mode (false
+  // for a refusal, or when the guard came while the input opened).
+  setMonitor(trackId: string, monitor: MonitorMode, done?: (accepted: boolean) => void): boolean {
     if (!this.gates().monitor || this.guarded()) return false;
     const track = this.#track(trackId);
     if (!track || monitorOf(track) === monitor) return false;
-    const send = () => void this.#execute([{ op: 'track.set_monitor', trackId, monitor }]);
+    const send = () => void this.#execute([{ op: 'track.set_monitor', trackId, monitor }]).then((ok) => done?.(ok));
     if (monitor !== 'off' && this.#inputWaits()) {
       return this.#withInput(() => {
         if (!this.guarded()) send();
+        else done?.(false);
       });
     }
     send();
