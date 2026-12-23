@@ -1553,7 +1553,10 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
    - .irow.meter and .io-set-to: the Inspector's level row under In and the
      track's setting while no input is open;
    - .ins > .slot: the MixConsole's In and Out slots. */
-.studio-setup .ports:has(> .pcol) { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); min-height: 0; }
+/* The output column is the wider one: its main pair's row holds the main
+   mark, a level and Test, and its name field still shows a default name such
+   as "Stereo Out 1/2" whole in every locale (11.2). */
+.studio-setup .ports:has(> .pcol) { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 5fr); gap: var(--space-3); min-height: 0; }
 .studio-setup .pcol { border: var(--hairline) solid var(--line); border-radius: var(--radius-m); background: var(--bg-alt); min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .studio-setup .pcol-h { height: calc(var(--control-h) + var(--space-2)); display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2h); border-bottom: var(--hairline) solid var(--line); flex: none; }
 .studio-setup .pcol-h h3 { margin: 0; font-size: var(--fs-small); font-weight: var(--fw-strong); color: var(--tx-1); }
@@ -1566,7 +1569,7 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
 .studio-setup .prow .n { font: var(--fw-ui) var(--fs-small) var(--font-num); color: var(--tx-2); text-align: right; }
 .studio-setup .prow .d { color: var(--tx-2); font-size: var(--fs-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .studio-setup .prow .tail { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
-.studio-setup .pname { width: 100%; height: var(--control-h); background: transparent; border: var(--hairline) solid transparent; border-radius: var(--radius-4); padding: 0 var(--space-1h); color: var(--tx-1); font: inherit; font-size: var(--fs-small); min-width: 0; }
+.studio-setup .pname { width: 100%; height: var(--control-h); background: transparent; border: var(--hairline) solid transparent; border-radius: var(--radius-4); padding: 0 var(--space-1h); color: var(--tx-1); font: inherit; font-size: var(--fs-small); min-width: 0; text-overflow: ellipsis; }
 .studio-setup .pname::placeholder { color: var(--tx-hint); }
 .studio-setup .pname:hover { border-color: var(--line-2); background: var(--bg-3); }
 .studio-setup .pname:focus { border-color: var(--tx-3); background: var(--bg-3); outline: none; }
@@ -1584,7 +1587,7 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
 :lang(zh) .studio-setup .mainmark { font-size: var(--fs-small); }
 .input-menu { position: fixed; min-width: calc(var(--space) * 60); max-width: 100vw; padding: var(--space); outline: none; }
 .input-menu .gh { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-5q) var(--space-2) var(--space-half); color: var(--tx-2); font-size: var(--fs-micro); }
-:lang(zh) .input-menu .gh { font-size: var(--fs-small); }
+:lang(zh) .input-menu .gh, :lang(zh) .input-menu .mi > span + span { font-size: var(--fs-small); }
 .input-menu [role="option"], .input-menu .mi { display: grid; grid-template-columns: calc(var(--space) * 6.5) 1fr auto; gap: var(--space-1h); align-items: center; height: var(--field-h); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-4); background: none; color: var(--tx-1); font: inherit; width: 100%; text-align: left; white-space: nowrap; cursor: pointer; outline: none; }
 .input-menu [role="option"] .pn { font-family: var(--font-num); color: var(--tx-2); }
 .input-menu [role="option"] .lvl { width: calc(var(--level-w) * 7 / 12); height: calc(var(--level-h) * 2 / 3); }
@@ -1599,14 +1602,19 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
 .irow .pick > .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .irow .pick .pn { font-family: var(--font-num); color: var(--tx-2); margin-right: var(--space-5q); }
 .irow .pick.unset { color: var(--warn-2); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
-.irow.meter { margin-top: calc(var(--hairline) * -1); }
+/* The strip meter's .meter (ui/lower-zone.css, later in the cascade) would
+   make the row a centred flex box; it stays the .irow grid, so the bar starts
+   where In's picker starts, with or without its figure. */
+.irow.meter { display: grid; justify-content: normal; gap: var(--space-1h); margin-top: calc(var(--hairline) * -1); }
 .irow.meter small { font: var(--fw-ui) var(--fs-micro) var(--font-num); color: var(--tx-2); text-align: right; }
 .irow.meter .lvl { width: 100%; max-width: calc(var(--level-w) * 19 / 12); height: calc(var(--level-h) * 2 / 3); }
 .io-set-to.mini { padding: var(--space-half) 0 0 calc(var(--inspector-routing-label-w) + var(--space-1h)); font-size: var(--fs-micro); color: var(--tx-2); }
 :lang(zh) .io-set-to.mini { font-size: var(--fs-small); }
 .ins > button.slot { min-height: 0; height: var(--insert-slot-h); font: inherit; font-size: var(--fs-9h); text-align: left; cursor: pointer; }
 .ins > button.slot:disabled, .ins > button.slot[aria-disabled="true"] { cursor: default; }
-.ins > .slot > em { font-style: normal; color: var(--tx-3); flex: none; }
+.ins > .slot > em { font-style: normal; color: var(--tx-2); flex: none; }
 .ins > .slot > em + span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.ins > .slot.unset { border-style: dashed; background: transparent; color: var(--tx-3); }
+.ins > .slot.unset { border-style: dashed; background: transparent; color: var(--tx-hint); }
+/* Chinese text of at least 11 px (11.2): the In and Out slots' label and port name. */
+:lang(zh) .ins > .slot:has(> em) { font-size: var(--fs-small); }
 .ins > .slot.unset::before { display: none; }

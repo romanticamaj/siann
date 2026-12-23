@@ -73,6 +73,8 @@ function NameField({ side, row, onRename }: { side: Side; row: PortRow; onRename
       value={draft}
       onChange={(event) => setDraft(event.currentTarget.value)}
       placeholder={row.placeholder}
+      // Its whole text while the field shortens it (11.2).
+      title={draft || row.placeholder}
       aria-label={t(side === 'inputs' ? 'io.nameOf' : 'io.nameOfOut', { n: row.number })}
       spellCheck={false}
       maxLength={MAX_NAME}
