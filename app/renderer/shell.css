@@ -1378,12 +1378,15 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 .send-slot > .value-input { flex: 1 1 auto; min-width: 0; }
 /* The send menus and the output menu (m5c-ui-sends; the mix-ai mockup's
    sends-a and dialogs): the shared .menu, its hint in small on the right as
-   the mockup's .menu button small, Remove on the error colour, a disabled
-   item dimmed with its reason still read. */
+   the mockup's .menu button small (11 px in Chinese, the mockup's size;
+   11.2), Remove on the error colour, a disabled item in --tx-hint (the
+   mockup's --tx-label), so the name of the bus that cannot be chosen reads
+   beside its reason. */
 .send-menu .mh, .output-menu .mh { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .send-menu .mi small, .output-menu .mi small { margin-left: auto; padding-left: var(--space-2); color: var(--tx-hint); font-size: var(--fs-10h); }
+:lang(zh) .send-menu .mi small, :lang(zh) .output-menu .mi small { font-size: var(--fs-small); }
 .send-menu .mi.danger { color: var(--err-2); }
-.send-menu .mi:disabled, .output-menu .mi:disabled { color: var(--tx-4); background: none; }
+.send-menu .mi:disabled, .output-menu .mi:disabled { color: var(--tx-hint); background: none; }
 .send-menu .mi > svg.i.s { flex: none; }
 /* The MixConsole's Add Bus (m5c-ui-sends; the mix-ai mockup's .addbus): a
    narrow column before the master, its short label set vertically in
