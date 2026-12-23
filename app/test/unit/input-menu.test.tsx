@@ -109,9 +109,9 @@ test('the option list, its keys, and one choice calls onChoose once', () => {
   assert.equal(listKey('Escape', 3, options.length), 'close');
   const chosen: unknown[] = [];
   chooseOption(options, 1, (port) => chosen.push(port));
-  assert.deepEqual(chosen, [{ port: 2, channels: 2 }]);
+  assert.deepEqual([...chosen], [{ port: 2, channels: 2 }]);
   chooseOption(options, options.length - 1, (port) => chosen.push(port));
-  assert.deepEqual(chosen, [{ port: 2, channels: 2 }, null]);
+  assert.deepEqual([...chosen], [{ port: 2, channels: 2 }, null]);
   chooseOption(options, 99, (port) => chosen.push(port));
   assert.equal(chosen.length, 2, 'out of range chooses nothing');
 });

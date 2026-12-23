@@ -160,7 +160,7 @@ export class MeterStore {
       if (index >= this.peak.length) continue;
       if (monitored) {
         const ref = this.#entities[index]!;
-        if (!ref.startsWith('input:') && !(ref.startsWith('track:') && monitored.includes(ref.slice('track:'.length)))) continue;
+        if (!ref.startsWith('input:') && !ref.startsWith('device_input:') && !(ref.startsWith('track:') && monitored.includes(ref.slice('track:'.length)))) continue;
       }
       let peak = 0;
       let rms = 0;

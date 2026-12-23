@@ -23,13 +23,18 @@
 //
 // Their rules are shell.css's under .record-card and .monitor-menu.
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 
 import { useT } from '../i18n/t';
 import { useEditGuard } from '../plans/heard-context';
 import type { TrackEntity } from '../model/document';
 import { armCase, recordCase, type MonitorMode } from '../model/record';
 import { armCard, recordCard, type CardContext, type CardOption, type RecordCardModel } from '../model/record-card';
+import { inputLevelsAvailable } from '../model/input-levels';
+import type { PortNaming } from '../model/io-names';
+import { CapabilitiesContext } from './Capable';
+import { useIoView, useLevelsWhile } from './io-context';
+import { Level } from './Level';
 import { Overlay } from './Overlay';
 import { useRecordHost, type CardAt, type OpenCard, type RecordHost } from './record-context';
 
@@ -65,8 +70,10 @@ export function listKey(key: string, index: number, count: number): number | 'ch
   }
 }
 
-function OptionList({ label, options, blocked, onChoose }: { label: string; options: readonly CardOption[]; blocked: string | null; onChoose: (option: CardOption) => void }) {
+function OptionList({ label, options, blocked, levels, onChoose }: { label: string; options: readonly CardOption[]; blocked: string | null; levels: boolean; onChoose: (option: CardOption) => void }) {
   const [at, setAt] = useState(0);
+  // m5c-ui-io-names: the levels are asked for while the card shows them.
+  useLevelsWhile(levels);
   const choose = (option: CardOption) => {
     if (blocked === null) onChoose(option);
   };
@@ -101,6 +108,7 @@ function OptionList({ label, options, blocked, onChoose }: { label: string; opti
         >
           <span className="pn">{option.number}</span>
           <span>{option.label}</span>
+          {levels ? <Level meter={option.ref} two={option.port.channels === 2} /> : null}
         </div>
       ))}
     </div>
@@ -114,9 +122,11 @@ export interface RecordCardViewProps {
   // The edit guard's reason while it holds the input card's choice, or null.
   readonly blocked?: string | null;
   readonly popup?: PopupPlace;
+  // features.inputMeters: each option's level (m5c-ui-io-names).
+  readonly levels?: boolean;
 }
 
-export function RecordCardView({ card, onAction, onChoose, blocked = null, popup }: RecordCardViewProps) {
+export function RecordCardView({ card, onAction, onChoose, blocked = null, popup, levels = true }: RecordCardViewProps) {
   const id = useId();
   const { action } = card;
   return (
@@ -126,7 +136,7 @@ export function RecordCardView({ card, onAction, onChoose, blocked = null, popup
       </b>
       <p id={`${id}p`}>{card.text}</p>
       {action === null ? null : action.kind === 'input' ? (
-        <OptionList label={action.label} options={action.options} blocked={blocked} onChoose={onChoose} />
+        <OptionList label={action.label} options={action.options} blocked={blocked} levels={levels} onChoose={onChoose} />
       ) : (
         <div className="acts">
           <button type="button" className="btn0 strong" data-testid="record-card-action" onClick={onAction}>
@@ -283,8 +293,9 @@ export function usePopupAt(anchor: HTMLElement | null, onClose: () => void, focu
   return { ref, style: place ? { left: place.left, top: place.top } : { left: 0, top: 0, visibility: 'hidden' } };
 }
 
-function contextOf(host: RecordHost, t: CardContext['t']): CardContext {
+function contextOf(host: RecordHost, t: CardContext['t'], naming?: PortNaming): CardContext {
   return {
+    ...(naming ? { naming } : {}),
     t,
     snapshot: host.controller.snapshot(),
     selectedTrack: host.selectedTrack?.() ?? null,
@@ -295,7 +306,7 @@ function contextOf(host: RecordHost, t: CardContext['t']): CardContext {
 }
 
 // The card's model where it is open, or null once its case no longer holds.
-function modelOf(host: RecordHost, at: CardAt, t: CardContext['t']): RecordCardModel | null {
+function modelOf(host: RecordHost, at: CardAt, t: CardContext['t'], naming?: PortNaming): RecordCardModel | null {
   const controller = host.controller;
   if (at.button === 'record') {
     const block = controller.recordBlock();
@@ -303,7 +314,7 @@ function modelOf(host: RecordHost, at: CardAt, t: CardContext['t']): RecordCardM
   }
   if (at.button === 'arm') {
     const block = controller.armBlock(at.trackId);
-    return armCase(block) ? armCard(block, at.trackId, contextOf(host, t)) : null;
+    return armCase(block) ? armCard(block, at.trackId, contextOf(host, t, naming)) : null;
   }
   return null;
 }
@@ -327,6 +338,9 @@ function OpenCardView({ host, open }: { host: RecordHost; open: OpenCard }) {
   const t = useT();
   const cards = host.cards!;
   const guard = useEditGuard();
+  const levels = inputLevelsAvailable(useContext(CapabilitiesContext));
+  const view = useIoView();
+  const naming: PortNaming | undefined = view.inputCount === null ? undefined : { open: view.inputCount, driver: view.inputNames, side: view.inputs };
   const anchor = anchorOf(open.at, open.element);
   // The model as a primitive: re-read whenever the record state, engine.status, the connection or the document changes.
   const key = useSyncExternalStore(
@@ -339,7 +353,7 @@ function OpenCardView({ host, open }: { host: RecordHost; open: OpenCard }) {
         const track = open.at.button === 'monitor' ? trackOf(host, open.at.trackId) : null;
         return track ? JSON.stringify({ notice: track.name }) : '';
       }
-      const model = modelOf(host, open.at, t);
+      const model = modelOf(host, open.at, t, naming);
       return model ? JSON.stringify(model) : '';
     },
   );
@@ -387,7 +401,7 @@ function OpenCardView({ host, open }: { host: RecordHost; open: OpenCard }) {
       host.controller.chooseInputAndArm(card.action.trackId, option.port);
       close();
     };
-    body = <RecordCardView card={card} popup={popup} blocked={guard} onAction={onAction} onChoose={onChoose} />;
+    body = <RecordCardView card={card} popup={popup} blocked={guard} levels={levels} onAction={onAction} onChoose={onChoose} />;
   }
   return <Overlay>{body}</Overlay>;
 }

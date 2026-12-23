@@ -113,6 +113,11 @@
   --fader-cap-h: calc(24px * var(--scale));
   --fader-cap-w: calc(20px * var(--scale));
   --meter-w: calc(6px * var(--scale));
+  /* a port row of Studio Setup and a horizontal level meter in a list
+     (m5c-ui-io-names; the audio-setup mockup's tokens) */
+  --port-row-h: calc(28px * var(--scale));
+  --level-w: calc(96px * var(--scale));
+  --level-h: calc(6px * var(--scale));
   --track-h: calc(53px * var(--scale));
   /* the ruler: two halves (locators above, cursor and zoom below); the
      canvas's RULER_HEIGHT, RULER_UPPER and RULER_LOWER, and the track list's

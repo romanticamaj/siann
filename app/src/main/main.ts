@@ -66,7 +66,7 @@ import {
   type IpcMainEvent,
   type IpcMainInvokeEvent,
 } from 'electron';
-import { keepAudioSettings, readAudioRecord, writeAudioChoice, type AudioChoiceFs } from './audio-choice';
+import { keepAudioIo, keepAudioSettings, readAudioRecord, writeAudioChoice, type AudioChoiceFs } from './audio-choice';
 import { audioMidiSetupHandler } from './audio-midi-setup';
 import { microphoneHandlers } from './microphone';
 import { execFile, spawn } from 'node:child_process';
@@ -100,6 +100,7 @@ const IPC_MEDIA_CHOOSE = 'siann:media:choose';
 const IPC_AUDIO_CHOICE = 'siann:audio:choice';
 const IPC_AUDIO_KEEP = 'siann:audio:keep';
 const IPC_AUDIO_KEEP_SETTINGS = 'siann:audio:keep-settings';
+const IPC_AUDIO_KEEP_IO = 'siann:audio:keep-io';
 const IPC_AUDIO_MIDI_SETUP = 'siann:audio:audio-midi-setup';
 const IPC_AUDIO_MICROPHONE = 'siann:audio:microphone';
 const IPC_AUDIO_ASK_MICROPHONE = 'siann:audio:ask-microphone';
@@ -328,6 +329,10 @@ ipcMain.on(IPC_AUDIO_KEEP, (event, choice: unknown) => {
 // m5c-ui-setup-complete: a device's remembered rate and buffer size, or null to forget them.
 ipcMain.on(IPC_AUDIO_KEEP_SETTINGS, (event, id: unknown, values: unknown) => {
   if (fromApp(event)) keepAudioSettings(app.getPath('userData'), id, values, audioFs);
+});
+// m5c-ui-io-names: a device's channel names, linked pairs and main pair, or null to forget them.
+ipcMain.on(IPC_AUDIO_KEEP_IO, (event, id: unknown, entry: unknown) => {
+  if (fromApp(event)) keepAudioIo(app.getPath('userData'), id, entry, audioFs);
 });
 // macOS: Audio MIDI Setup in place of an engine control panel (m5c-ui-setup-complete).
 const audioMidiSetup = audioMidiSetupHandler(

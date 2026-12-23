@@ -31,7 +31,7 @@ function source<V>(value: V) {
 }
 
 const statusOf = (id: string, first: number, wanted: number, outputChannels = 4): EngineStatus =>
-  parseEngineStatus({ device: { id, sampleRate: 48000, bufferFrames: 256, inputLatencyFrames: 0, outputLatencyFrames: 0, outputChannels, mainOutput: { first, wanted } }, xruns: '0' });
+  parseEngineStatus({ device: { id, sampleRate: 48000, bufferFrames: 256, inputLatencyFrames: 0, outputLatencyFrames: 0, outputChannels, mainOutput: { first, wanted } }, xruns: '0' })!;
 
 function rig(kept: Record<string, IoEntry>, status: EngineStatus | null, caps = IO_CAPS) {
   const client = new IoClient(caps);

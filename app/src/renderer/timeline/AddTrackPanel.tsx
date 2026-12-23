@@ -6,17 +6,20 @@
 // (timeline/add-track.ts). A bus has no channels and no input, and a row
 // whose command the engine lacks is absent.
 
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { useContext, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 
 import { useT, type T } from '../i18n/t';
 import { CANCEL_CHORD, COMMIT_CHORD, currentPlatform, formatChord } from '../keys/chord-label';
 import { composingKey } from '../keys/dispatcher';
 import { outputChoices } from '../mixer/routing';
 import type { CapabilitySelector } from '../model/capabilities';
-import { inputLabel, portKey, portOfKey } from '../model/input-ports';
+import { InputPicker } from '../shell/InputMenu';
+import { RecordContext } from '../shell/record-context';
+import { studioSetupAvailable } from '../model/studio-setup';
+import { useCapabilities } from '../shell/Capable';
 import type { Snapshot } from '../model/read-model';
 import { ISOLATE } from '../plans/isolate';
-import { chosenInput, clampCount, inputsForCount, inputsHint, MAX_NEW_TRACKS, newNames, portsOf, type AddTrackChoice } from './add-track';
+import { chosenInput, clampCount, inputsForCount, inputsHint, MAX_NEW_TRACKS, newNames, type AddTrackChoice } from './add-track';
 import { stepFocus, usePopup, type PopupPosition } from './popup';
 
 export const ADD_TRACK_PANEL_ID = 'add-track-panel';
@@ -55,6 +58,8 @@ interface ViewProps {
   readonly position?: { readonly left: number; readonly top: number };
   readonly popRef?: Ref<HTMLDivElement>;
   readonly onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
+  // The input menu's last item (m5c-ui-io-names); null without Studio Setup.
+  readonly onStudioSetup?: (() => void) | null;
 }
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -87,7 +92,7 @@ function Segments<V extends string | number>({ name, label, value, options, onCh
   );
 }
 
-export function AddTrackPanelView({ t, snapshot, choice, open, gates, onChange, onAdd, onClose, position, popRef, onKeyDown }: ViewProps) {
+export function AddTrackPanelView({ t, snapshot, choice, open, gates, onChange, onAdd, onClose, position, popRef, onKeyDown, onStudioSetup = null }: ViewProps) {
   const audio = choice.kind === 'audio';
   const count = clampCount(choice.count);
   const first = gates.input ? chosenInput(snapshot, choice, open) : null;
@@ -136,14 +141,19 @@ export function AddTrackPanelView({ t, snapshot, choice, open, gates, onChange, 
       ) : null}
       {audio && gates.input ? (
         <Row label={t('addTrack.input')}>
-          <select className="pick" data-testid="add-track-input" aria-label={t('addTrack.input')} value={portKey(first)} onChange={(event) => onChange({ input: portOfKey(event.currentTarget.value) })}>
-            {portsOf(open, choice.channels).map((port) => (
-              <option key={portKey(port)} value={portKey(port)}>
-                {inputLabel(port, open, t)}
-              </option>
-            ))}
-            <option value={portKey(null)}>{t('input.none')}</option>
-          </select>
+          {/* m5c-ui-io-names: the shared input picker; a port of the other width takes the track to it. */}
+          <InputPicker
+            id="add-track-input"
+            kind="pick"
+            testId="add-track-input"
+            label={t('addTrack.input')}
+            width={choice.channels}
+            current={first}
+            open={open}
+            t={t}
+            onStudioSetup={onStudioSetup}
+            onChoose={(port) => onChange(port ? { input: port, channels: port.channels } : { input: null })}
+          />
         </Row>
       ) : null}
       {(audio ? gates.output : gates.busOutput) ? (
@@ -216,6 +226,9 @@ export function AddTrackPanel({ snapshot, initial, open, gates, at, onAdd, onClo
   // A kind the engine cannot add is never the choice.
   const choice: AddTrackChoice = stored.kind === 'bus' && !gates.bus ? { ...stored, kind: 'audio' } : stored;
   const position = usePopup(ref, at, onClose);
+  const record = useContext(RecordContext);
+  const can = useCapabilities();
+  const studioSetup = studioSetupAvailable(can) ? () => record?.onStudioSetup?.() : null;
   // After usePopup's effects, which note where the focus was.
   useLayoutEffect(() => {
     ref.current?.querySelector<HTMLElement>('input')?.focus({ preventScroll: true });
@@ -227,6 +240,8 @@ export function AddTrackPanel({ snapshot, initial, open, gates, at, onAdd, onClo
   // and the two buttons of the foot keep their own.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     event.stopPropagation();
+    // The input picker's menu is drawn at the page's level and keeps its own keys.
+    if (!event.currentTarget.contains(event.target as Node)) return;
     if (composingKey(event.nativeEvent)) return;
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -234,7 +249,7 @@ export function AddTrackPanel({ snapshot, initial, open, gates, at, onAdd, onClo
     } else if (event.key === 'Tab') {
       event.preventDefault();
       stepFocus(Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button, select, input')), event.shiftKey ? -1 : 1);
-    } else if (event.key === 'Enter' && !(event.target as Element).closest('select, .pop-btn')) {
+    } else if (event.key === 'Enter' && !(event.target as Element).closest('select, .pop-btn, [aria-haspopup]')) {
       event.preventDefault();
       add();
     }
@@ -252,6 +267,7 @@ export function AddTrackPanel({ snapshot, initial, open, gates, at, onAdd, onClo
       position={position}
       popRef={ref}
       onKeyDown={onKeyDown}
+      onStudioSetup={studioSetup}
     />
   );
 }

@@ -18,7 +18,7 @@
 // the reason; they commit onto main. The select is controlled by what the
 // engine committed: a refused choice snaps back.
 
-import { useState, useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore, type ReactNode } from 'react';
 
 import { refusalLine } from '../i18n/errors';
 import { useLocale, useT } from '../i18n/t';
@@ -97,12 +97,15 @@ function Options({ options }: { options: SelectorState['options'] }) {
 // A strip's Routing rack: one .slot, the output selector, and the refusal line
 // in the second position. prefix goes before its test ids (the Channel zone's
 // strip: 'channel-'; m5b-ui-editor-channel).
-export function RoutingRack({ client, owner, name, prefix = '' }: { client: SessionClient; owner: OutputOwner; name: string; prefix?: string }) {
+// m5c-ui-io-names: a track's input slot first (track-io's strips), the mockup's em on both.
+export function RoutingRack({ client, owner, name, prefix = '', input = null }: { client: SessionClient; owner: OutputOwner; name: string; prefix?: string; input?: ReactNode }) {
   const t = useT();
   const output = useOutput(client, owner);
   return (
     <div className="ins" role="group" aria-label={t('routing.rack', { owner: name })}>
+      {input}
       <div className="slot" title={output.guard ?? output.current}>
+        <em>{t('io.slotOut')}</em>
         <span className="slot-name">{output.current}</span>
         <select
           className="slot-select"

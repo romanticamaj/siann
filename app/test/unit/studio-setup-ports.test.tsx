@@ -104,8 +104,10 @@ test('the input rows are rowsHTML()\'s: unlinked pairs two rows under a link but
   assert.deepEqual(fields.map((f) => f.attrs.value), ['Vox mic', '', 'Keys', '', '']);
   assert.deepEqual(fields.map((f) => f.attrs.placeholder), ['Input 1', 'Input 2', 'Stereo In 3/4', 'Input 5', 'Input 6']);
   assert.equal(fields[0]!.attrs['aria-label'], 'Name of input 1');
-  assert.equal(fields[0]!.attrs.spellcheck, 'false');
-  assert.equal(fields[0]!.attrs.maxlength, '64');
+  // React writes the attributes' DOM spelling (spellCheck, maxLength); HTML ignores their case.
+  const attr = (el: Element, name: string) => Object.entries(el.attrs).find(([k]) => k.toLowerCase() === name)?.[1];
+  assert.equal(attr(fields[0]!, 'spellcheck'), 'false');
+  assert.equal(attr(fields[0]!, 'maxlength'), '64');
   // Each level reads the device's channel, device_input:<0-based>.
   assert.deepEqual(rows.map((r) => find(r, byClass('lvl')).attrs['data-ref']), ['device_input:0', 'device_input:1', 'device_input:2', 'device_input:4', 'device_input:5']);
   assert.ok(classes(find(rows[2]!, byClass('lvl'))).includes('two'));

@@ -63,8 +63,9 @@ test.afterEach(async () => {
   scratch = '';
 });
 
-async function launch(audio: AudioChoice | null = FAKE_INPUT): Promise<void> {
-  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], audio, extraEngineArgs: ['--fake-outputs', '4'] });
+// `kept`: the audio file the last run wrote stays as it is (names, pairs and the main pair in it).
+async function launch(audio: AudioChoice | null = FAKE_INPUT, kept = false): Promise<void> {
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], audio: kept ? undefined : audio, extraEngineArgs: ['--fake-outputs', '4'] });
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   engine = await engineClient(page);
@@ -154,7 +155,7 @@ test('b. a rename, a link and the main output on 3/4 are kept across a restart; 
   expect((await sent()).filter((r) => r.method === 'command.execute').length).toBe(executed);
 
   await quit();
-  await launch();
+  await launch(FAKE_INPUT, true);
   await inputOpen();
   // The engine restarted with 1/2; the kept pair is sent once after the open.
   await expect.poll(async () => ((await status()).mainOutput as { first: number }).first, { timeout: 20_000 }).toBe(2);
@@ -246,11 +247,11 @@ test('e. with no input open In opens Studio Setup and the track keeps its input'
   await selectTrack('trk_mono');
   const pick = page.getByTestId('inspector-input');
   await expect(pick).toHaveClass(/unset/);
-  await expect(page.locator('[data-part="inspector-routing"] .mini').first()).toContainText('Mono In 2');
+  await expect(page.locator('[data-part="inspector-routing"] .mini').first()).toContainText('Input 2');
   await pick.click();
   await expect(page.getByTestId('studio-setup')).toBeVisible();
   await closeSetup();
-  const track = ((await engine!.call('session.sync')).chunk as { entities: Record<string, { input?: unknown }> }).entities['track:trk_mono'];
+  const track = ((await engine!.call('session.sync')).chunk as { tracks: Array<{ id: string; input?: unknown }> }).tracks.find((t) => t.id === 'trk_mono');
   expect(track?.input).toEqual({ port: 1, channels: 1 });
 });
 

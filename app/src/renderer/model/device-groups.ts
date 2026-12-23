@@ -28,6 +28,11 @@ export interface AudioDevice {
   readonly sampleRates: readonly number[] | null;
   readonly bufferSizes: readonly number[] | null;
   readonly hasControlPanel: boolean | null;
+  // m5c-ui-io-names: the driver's channel names, on the open input's entry
+  // and the running entry; null where the engine gives none, a channel
+  // without a name null in its place.
+  readonly inputChannelNames: ReadonlyArray<string | null> | null;
+  readonly outputChannelNames: ReadonlyArray<string | null> | null;
 }
 
 // What engine.select_device takes: the output, and the input or none; since
@@ -44,6 +49,9 @@ const count = (value: unknown): number | null => (typeof value === 'number' && N
 // A list of positive integers, or null.
 const values = (value: unknown): readonly number[] | null =>
   Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === 'number' && Number.isInteger(v) && v > 0) ? Object.freeze([...(value as number[])]) : null;
+
+// Channel names, or null; an entry that is not a string is null in its place.
+const channelNames = (value: unknown): ReadonlyArray<string | null> | null => (Array.isArray(value) ? Object.freeze(value.map((v) => (typeof v === 'string' ? v : null))) : null);
 
 // The name in an id, <type>/<name>.
 const nameInId = (id: string) => id.slice(id.indexOf('/') + 1);
@@ -68,6 +76,8 @@ export function parseDevices(value: unknown): AudioDevice[] {
         sampleRates: values(d.sampleRates),
         bufferSizes: values(d.bufferSizes),
         hasControlPanel: typeof d.hasControlPanel === 'boolean' ? d.hasControlPanel : null,
+        inputChannelNames: channelNames(d.inputChannelNames),
+        outputChannelNames: channelNames(d.outputChannelNames),
       }),
     );
   }

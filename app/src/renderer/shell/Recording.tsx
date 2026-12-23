@@ -19,10 +19,12 @@
 // - MonitorLatencyRow: the Routing section's last row while the track
 //   monitors, the mockup's .mini: the engine's monitorRoundTripFrames in ms
 //   and Adjust buffer (Studio Setup); its box kept, hidden, while it does not.
-// - InputRow: the first .irow of sec('Routing'): the label In and the .pick
-//   with the input's name and ic('chev','s'), a native <select> over it (the
-//   open input's mono ports and stereo pairs, and no input) that sends one
-//   track.set_input. Disabled while the track records (track_recording);
+// - InputRow: the first .irow of sec('Routing'): the label In and the
+//   shared input picker (m5c-ui-io-names, track-io's button.pick with the
+//   port's number and name and ic('chev','s'), its listbox of the open input's
+//   ports with names and levels) that sends one track.set_input; under it the
+//   level row (.irow.meter). With no input open, .pick.unset opens Studio
+//   Setup and .mini names the track's setting. Disabled while the track records (track_recording);
 //   while its take commits (m6b-ui-loop-record) aria-disabled with the reason:
 //   it keeps the focus, does not open and sends nothing.
 // - RecordButton: the transport's `.tbtn.rec` holding ic('rec'), pressed
@@ -62,7 +64,9 @@ import { useT, type T } from '../i18n/t';
 import { tipWithKey } from '../keys/chord-label';
 import type { TrackEntity } from '../model/document';
 import { GUARD_REASON } from '../model/edit-guard';
-import { inputLabel, inputPorts, portKey, portOfKey } from '../model/input-ports';
+import { portKey, portOfKey } from '../model/input-ports';
+import { portName } from '../model/io-names';
+import { studioSetupAvailable } from '../model/studio-setup';
 import { clampBars, MAX_BARS, MIN_BARS, type BarsOption, type LoopClickController } from '../model/loop-click';
 import type { PendingTake } from '../model/pending-takes';
 import { monitorLatency } from '../model/monitor-latency';
@@ -72,7 +76,10 @@ import type { SessionClient } from '../model/session-client';
 import { useEditGuard } from '../plans/heard-context';
 import { rangeOf } from '../timeline/locators';
 import { formatPosition } from '../timeline/transport-time';
+import { useCapabilities } from './Capable';
 import { Icon } from './icons';
+import { InputPicker } from './InputMenu';
+import { Level } from './Level';
 import { Overlay } from './Overlay';
 import { LongPress } from './long-press';
 import { MonitorMenuView, usePopupAt } from './RecordCard';
@@ -311,44 +318,75 @@ export function MonitorLatencyRow({ host, track }: { host: RecordHost; track: Tr
 
 export function InputRow({ host, track }: { host: RecordHost; track: TrackEntity }) {
   const t = useT();
+  const can = useCapabilities();
   const open = useRecordValue<number | null>(host, (c) => c.openChannels(), null);
+  const armed = useRecordValue(host, (c) => c.isArmed(track.id), false);
   const guard = useEditGuard();
   const block = useRecordValue<InputBlock | null>(host, (c) => c.inputBlock(track.id), null);
   const recording = block === 'recording';
   const committing = block === 'committing';
-  const current = track.input ?? null;
-  const ports = inputPorts(open ?? 0);
-  const currentKey = portKey(current);
-  const listed = current === null || ports.some((p) => portKey(p) === currentKey);
+  const current = portOfKey(portKey(track.input));
+  const studio = studioSetupAvailable(can);
+  if (open === null) {
+    // No input open (m5c-ui-io-names): Studio Setup, and the track's setting kept and named.
+    return (
+      <>
+        <div className="irow" data-testid="inspector-in-row">
+          <span>{t('input.label')}</span>
+          {studio ? (
+            <button type="button" className="pick unset" data-testid="inspector-input" aria-label={t('input.select', { track: track.name })} onClick={() => host.onStudioSetup?.()}>
+              <span className="nm">{t('io.unset')}</span>
+              <Icon name="chevRight" small />
+            </button>
+          ) : (
+            <span className="pick unset" data-testid="inspector-input">
+              <span className="nm">{t('io.unset')}</span>
+            </span>
+          )}
+        </div>
+        {current ? (
+          <div className="mini io-set-to">
+            <span>{t('io.setTo', { input: portName(current, { open: null, driver: null }, t) })}</span>
+          </div>
+        ) : null}
+      </>
+    );
+  }
   return (
-    <div className="irow" data-testid="inspector-in-row">
-      <span>{t('input.label')}</span>
-      <span className="pick">
-        <span className="pick-name" data-testid="inspector-input-name">
-          {inputLabel(current, open, t)}
-        </span>
-        <Icon name="chev" small />
-        <select
-          className="pick-select"
-          data-testid="inspector-input"
-          aria-label={t('input.select', { track: track.name })}
-          value={currentKey}
+    <>
+      <div className="irow" data-testid="inspector-in-row">
+        <span>{t('input.label')}</span>
+        <InputPicker
+          id={`inspector-input-${track.id}`}
+          kind="pick"
+          testId="inspector-input"
+          label={t('input.select', { track: track.name })}
+          width={track.channels === 2 ? 2 : 1}
+          current={current}
+          open={open}
           disabled={recording || guard !== null}
-          {...(committing && guard === null ? { 'aria-disabled': 'true' as const } : {})}
+          ariaDisabled={committing && guard === null}
           title={recording ? t('input.reason.recording') : (guard ?? (committing ? t('input.reason.committing') : undefined))}
-          onMouseDown={committing ? (event) => event.preventDefault() : undefined}
-          onKeyDown={committing ? (event) => event.key !== 'Tab' && event.preventDefault() : undefined}
-          onChange={(event) => host.controller.setInput(track.id, portOfKey(event.currentTarget.value))}
-        >
-          <option value="none">{t('input.none')}</option>
-          {listed ? null : <option value={currentKey}>{inputLabel(current, open, t)}</option>}
-          {ports.map((port) => (
-            <option key={portKey(port)} value={portKey(port)}>
-              {inputLabel(port, open, t)}
-            </option>
-          ))}
-        </select>
-      </span>
+          onStudioSetup={studio ? () => host.onStudioSetup?.() : null}
+          onChoose={(port) => host.controller.setInput(track.id, port)}
+        />
+      </div>
+      <InputLevelRow trackId={track.id} armed={armed && current !== null} />
+    </>
+  );
+}
+
+// The figure is the level row's <small>, the bar's sibling before it.
+const figureOf = (root: HTMLElement): HTMLElement | null => (root.previousElementSibling as HTMLElement | null) ?? null;
+
+// The level under In (record-path's .irow.meter): the armed track's own
+// input:<trackId> meter with its dB figure; idle while the track is not armed.
+// It reads the meter the armed track already has, and asks for nothing.
+function InputLevelRow({ trackId, armed }: { trackId: string; armed: boolean }) {
+  return (
+    <div className="irow meter" data-testid="inspector-input-level">
+      <small />
+      <Level meter={armed ? `input:${trackId}` : null} figure={figureOf} />
     </div>
   );
 }

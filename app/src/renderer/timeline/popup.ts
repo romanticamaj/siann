@@ -4,7 +4,8 @@
 // data-popup, so the shell's focus keys leave it alone (Shell.tsx placeOf),
 // and tabIndex -1, so a press on its own background keeps the focus in it.
 // A press on the control that opened it (aria-controls names the popup's id)
-// is that control's to answer.
+// is that control's to answer, and so is a press in a menu one of its
+// controls opened at the page's level (data-child-popup, the input picker's).
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
@@ -39,7 +40,7 @@ export function usePopup(ref: RefObject<HTMLElement | null>, { x, y }: PopupPosi
     const onDown = (event: PointerEvent) => {
       const target = event.target as Element;
       const popup = ref.current;
-      if (!popup || popup.contains(target) || target.closest?.(`[aria-controls="${popup.id}"]`)) return;
+      if (!popup || popup.contains(target) || target.closest?.(`[aria-controls="${popup.id}"]`) || target.closest?.('[data-child-popup]')) return;
       close.current();
     };
     window.addEventListener('pointerdown', onDown, true);

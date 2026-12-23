@@ -97,15 +97,16 @@ test('each control is labelled by its row', () => {
 });
 
 test('the input shown is the first free one of the chosen width, by number and name; none without an open input (m5c-ui-io-names)', () => {
-  const picked = (root: Element) => {
-    const button = find(row(root, '輸入'), byAttr('data-testid', 'add-track-input'));
+  const picked = (root: Element, name = '輸入') => {
+    const button = find(row(root, name), byAttr('data-testid', 'add-track-input'));
     return [text(findAll(button, byClass('pn'))[0] ?? { tag: 'x', attrs: {}, children: [] }), text(find(button, byClass('pick-name')))];
   };
   assert.deepEqual(picked(render()), ['2', '輸入 2'], 'input 1 is the first track\'s');
-  assert.deepEqual(picked(render({ channels: 2 })), ['1/2', '立體聲輸入 1/2']);
+  // Input 1 is the first track's, so the first free pair is 3/4.
+  assert.deepEqual(picked(render({ channels: 2 })), ['3/4', '立體聲輸入 3/4']);
   assert.deepEqual(picked(render({ input: null })), ['', '無輸入']);
   assert.deepEqual(picked(render({}, { open: null })), ['', '無輸入']);
-  assert.deepEqual(picked(render({}, { locale: 'en' })), ['2', 'Input 2']);
+  assert.deepEqual(picked(render({}, { locale: 'en' }), 'Input'), ['2', 'Input 2']);
 });
 
 test('the outputs are the master and the buses; the default name is the name\'s placeholder', () => {

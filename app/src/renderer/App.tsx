@@ -107,6 +107,8 @@ import { MediaTab, type MediaHost } from './media/MediaTab';
 import { bindRecordCommands, monitoredTracks, recordGates, type CardAnchor, type CardCase } from './model/record';
 import { AutomationContext } from './shell/automation-context';
 import type { AutomationController } from './model/automation-control';
+import { IoContext, type IoHost } from './shell/io-context';
+import { levelBars, LevelBarsContext } from './shell/level-bars';
 import { RecordContext, type RecordHost } from './shell/record-context';
 import { RecordCardLayer } from './shell/RecordCard';
 import { PendingTakes } from './shell/Recording';
@@ -157,6 +159,8 @@ export interface AppProps {
   // The device list, the device at connect and macOS's microphone settings (m5c-ui-status-first-run).
   readonly deviceList?: DeviceListStore;
   readonly deviceChoice?: DeviceChoice | null;
+  // Names, pairs and levels of the device's channels (m5c-ui-io-names).
+  readonly io?: IoHost | null;
   readonly onMicrophoneSettings?: () => void;
   // macOS: opens Audio MIDI Setup (m5c-ui-setup-complete).
   readonly onAudioMidiSetup?: () => void;
@@ -215,6 +219,7 @@ export function App({
   renaming,
   studioSetup,
   deviceList,
+  io = null,
   deviceChoice = null,
   onMicrophoneSettings,
   onAudioMidiSetup,
@@ -246,6 +251,8 @@ export function App({
         monitored: () => monitoredTracks(client.model.getSnapshot()?.tracks ?? [], recordRef.current?.controller.store.getSnapshot()?.armed ?? []),
       }),
   );
+  // The level bars of ports and inputs (m5c-ui-io-names): one frame loop, no React commit per frame.
+  const [bars] = useState(() => levelBars(meterStore));
   const [tracks, setTracks] = useState<TrackSelection>(NO_TRACKS);
   // The selected clips, sent with a request from the "ask the agent" box (m5b-ui-composer).
   const [clips, setClips] = useState<readonly string[]>([]);
@@ -497,6 +504,8 @@ export function App({
   return (
     <CapabilitiesContext.Provider value={capabilities}>
      <RecordContext.Provider value={recordHost}>
+     <IoContext.Provider value={io}>
+     <LevelBarsContext.Provider value={bars}>
      <AutomationContext.Provider value={automation}>
      <InsertsContext.Provider value={inserts ?? null}>
       <TimeFormatContext.Provider value={timeFormat}>
@@ -599,6 +608,8 @@ export function App({
       </TimeFormatContext.Provider>
      </InsertsContext.Provider>
      </AutomationContext.Provider>
+     </LevelBarsContext.Provider>
+     </IoContext.Provider>
      </RecordContext.Provider>
     </CapabilitiesContext.Provider>
   );

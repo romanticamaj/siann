@@ -714,14 +714,16 @@ test('the Routing section is sec(\'Routing\'): its head, In and Out rows of a la
     const [mHead, mBody] = elements(mockup);
     assert.deepEqual(elements(head!).map(sig), elements(mHead!).map(sig));
     assert.equal(text(head!), text(mHead!), `${locale}: the title`);
-    // The In and Out rows are the mockup's; the monitoring latency's .mini after
-    // them is the UX review's (audio-setup, record-path; m5c-ui-record-path).
-    assert.deepEqual(elements(body!).slice(0, 2).map(sig), elements(mBody!).map(sig));
-    assert.deepEqual(elements(body!).map(sig), ['div.irow', 'div.irow', 'div.mini.monitor-latency']);
-    const [inRow, outRow] = elements(body!);
-    const [, mOut] = elements(mBody!);
-    for (const [row, m] of [[inRow!, elements(mBody!)[0]!], [outRow!, mOut!]] as const) {
-      assert.deepEqual(elements(row).map(sig), elements(m).map(sig), locale);
+    // The In and Out rows are the mockup's; the level row under In
+    // (m5c-ui-io-names) and the monitoring latency's .mini after them are the
+    // UX review's (audio-setup, record-path and track-io; m5c-ui-record-path).
+    // The In row's .pick is track-io's button (recording-port.test.tsx).
+    assert.deepEqual([elements(body!)[0]!, elements(body!)[2]!].map(sig), elements(mBody!).map(sig));
+    assert.deepEqual(elements(body!).map(sig), ['div.irow', 'div.irow.meter', 'div.irow', 'div.mini.monitor-latency']);
+    const [inRow, , outRow] = elements(body!);
+    const [mIn, mOut] = elements(mBody!);
+    assert.deepEqual(elements(outRow!).map(sig), elements(mOut!).map(sig), locale);
+    for (const [row, m] of [[inRow!, mIn!], [outRow!, mOut!]] as const) {
       assert.equal(text(elements(row)[0]!), text(elements(m)[0]!), `${locale}: the label`);
       assert.ok(findAll(find(row, byClass('pick')), (el) => el.tag === 'svg').length === 1, 'the chevron');
     }
@@ -752,7 +754,8 @@ test('the Routing section by capability: In only, Out only, both; neither is the
   // In only: the Out row an empty .irow box.
   const inOnly = rows(noBuses)!;
   assert.equal(inOnly[0]!.attrs['data-testid'], 'inspector-in-row');
-  assertEmptyBox(inOnly[1]!, 'the Out row without buses');
+  assert.equal(inOnly[1]!.attrs['data-testid'], 'inspector-input-level');
+  assertEmptyBox(inOnly[2]!, 'the Out row without buses');
   // Neither: no section, the box of the shell.css calc() (the 91 px the mockup measures).
   for (const caps of [neither, null]) {
     assert.equal(rows(caps), null);

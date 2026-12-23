@@ -16,6 +16,16 @@
 // most MAX_AUDIO_SETTINGS entries are kept, the oldest (first) dropped. Every
 // write keeps the rest of the record, and settings may stand in a file without
 // a choice (the device the engine runs by default).
+//
+// m5c-ui-io-names: an optional "io" object keyed by device id keeps the names
+// of a device's channels, its linked pairs and its main output pair, each
+// entry {inputs?: {names: {<0-based channel>: string}, pairs?: [<even first
+// channel>]}, outputs?: {names, pairs?, main?: <even first channel>}}. A name
+// is trimmed, at most MAX_PORT_NAME characters, without control characters;
+// an empty name removes it, and an entry left empty forgets the device. At
+// most MAX_AUDIO_IO devices are kept, the oldest dropped; a malformed entry is
+// ignored without losing the choice or the settings. Names never reach a
+// session: the document stores channel numbers.
 
 import * as path from 'node:path';
 
@@ -23,6 +33,8 @@ export const AUDIO_CHOICE_SCHEMA = 'siann.audio-device.v1';
 const AUDIO_CHOICE_FILE = 'audio-device.json';
 
 export const MAX_AUDIO_SETTINGS = 32;
+export const MAX_AUDIO_IO = 32;
+export const MAX_PORT_NAME = 64;
 
 export interface AudioChoice {
   readonly output: string;
@@ -41,11 +53,29 @@ export interface KeptAudioChoice extends AudioChoice {
   readonly settings: AudioSettingsMap;
 }
 
-// What the renderer reads: the choice, or none (null fields), and the settings.
+// One side of a device: the user's names by 0-based channel, the linked
+// pairs by their even first channel (absent: the side's default), and for
+// outputs the main pair.
+export interface IoSide {
+  readonly names: Readonly<Record<string, string>>;
+  readonly pairs?: readonly number[];
+  readonly main?: number;
+}
+
+export interface IoEntry {
+  readonly inputs?: IoSide;
+  readonly outputs?: IoSide;
+}
+
+export type AudioIoMap = Readonly<Record<string, IoEntry>>;
+
+// What the renderer reads: the choice, or none (null fields), the settings,
+// and the channels' names when any are kept.
 export interface AudioRecord {
   readonly output: string | null;
   readonly input: string | null;
   readonly settings: AudioSettingsMap;
+  readonly io?: AudioIoMap;
 }
 
 export interface AudioChoiceFs {
@@ -92,6 +122,54 @@ export function parseAudioSettings(value: unknown): Record<string, AudioSettings
   return Object.fromEntries(entries.slice(-MAX_AUDIO_SETTINGS));
 }
 
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+const evenChannel = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value % 2 === 0;
+const plainObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+// One side out of an untrusted value: undefined when it holds nothing, null when malformed.
+function parseIoSide(value: unknown, outputs: boolean): IoSide | undefined | null {
+  if (!plainObject(value)) return null;
+  const { names: rawNames, pairs: rawPairs, main } = value;
+  if (rawNames !== undefined && !plainObject(rawNames)) return null;
+  const names: Record<string, string> = {};
+  for (const [channel, raw] of Object.entries(rawNames ?? {})) {
+    if (!/^\d+$/.test(channel) || typeof raw !== 'string' || CONTROL.test(raw)) return null;
+    const name = raw.trim();
+    if ([...name].length > MAX_PORT_NAME) return null;
+    if (name) names[String(Number(channel))] = name;
+  }
+  let pairs: number[] | undefined;
+  if (rawPairs !== undefined) {
+    if (!Array.isArray(rawPairs) || !rawPairs.every(evenChannel)) return null;
+    pairs = [...new Set(rawPairs)].sort((a, b) => a - b);
+  }
+  if (main !== undefined && (!outputs || !evenChannel(main))) return null;
+  if (Object.keys(names).length === 0 && pairs === undefined && main === undefined) return undefined;
+  return { names, ...(pairs ? { pairs } : {}), ...(main !== undefined ? { main } : {}) };
+}
+
+// A device's entry out of an untrusted value: null when malformed, {} when it holds nothing.
+export function parseIoEntry(value: unknown): IoEntry | null {
+  if (!plainObject(value)) return null;
+  const inputs = value.inputs === undefined ? undefined : parseIoSide(value.inputs, false);
+  const outputs = value.outputs === undefined ? undefined : parseIoSide(value.outputs, true);
+  if (inputs === null || outputs === null) return null;
+  return { ...(inputs ? { inputs } : {}), ...(outputs ? { outputs } : {}) };
+}
+
+const emptyEntry = (entry: IoEntry) => !entry.inputs && !entry.outputs;
+
+// The io object out of an untrusted value: malformed and empty entries left out, the last MAX_AUDIO_IO kept.
+export function parseAudioIo(value: unknown): Record<string, IoEntry> {
+  if (!plainObject(value)) return {};
+  const entries: Array<[string, IoEntry]> = [];
+  for (const [id, raw] of Object.entries(value)) {
+    const entry = parseIoEntry(raw);
+    if (id.length > 0 && entry && !emptyEntry(entry)) entries.push([id, entry]);
+  }
+  return Object.fromEntries(entries.slice(-MAX_AUDIO_IO));
+}
+
 // The file's object, or null when there is none, it is malformed or of another schema.
 function readObject(userData: string, fs: AudioChoiceFs): Record<string, unknown> | null {
   const text = fs.readText(audioChoiceFile(userData));
@@ -116,12 +194,13 @@ export function readAudioRecord(userData: string, fs: AudioChoiceFs): AudioRecor
   const value = readObject(userData, fs);
   if (!value) return null;
   const choice = parseAudioChoice(value);
-  return { output: choice?.output ?? null, input: choice?.input ?? null, settings: parseAudioSettings(value.settings) };
+  const io = parseAudioIo(value.io);
+  return { output: choice?.output ?? null, input: choice?.input ?? null, settings: parseAudioSettings(value.settings), ...(Object.keys(io).length > 0 ? { io } : {}) };
 }
 
-function write(userData: string, choice: AudioChoice | null, settings: Record<string, AudioSettings>, fs: AudioChoiceFs): boolean {
+function write(userData: string, choice: AudioChoice | null, settings: AudioSettingsMap, io: AudioIoMap, fs: AudioChoiceFs): boolean {
   const file = audioChoiceFile(userData);
-  const record = { schema: AUDIO_CHOICE_SCHEMA, ...(choice ?? {}), ...(Object.keys(settings).length > 0 ? { settings } : {}) };
+  const record = { schema: AUDIO_CHOICE_SCHEMA, ...(choice ?? {}), ...(Object.keys(settings).length > 0 ? { settings } : {}), ...(Object.keys(io).length > 0 ? { io } : {}) };
   try {
     fs.writeText(`${file}.tmp`, `${JSON.stringify(record, null, 2)}\n`);
     fs.rename(`${file}.tmp`, file);
@@ -136,7 +215,8 @@ function write(userData: string, choice: AudioChoice | null, settings: Record<st
 export function writeAudioChoice(userData: string, value: unknown, fs: AudioChoiceFs): boolean {
   const choice = parseAudioChoice(value);
   if (!choice) return false;
-  return write(userData, choice, readAudioRecord(userData, fs)?.settings ?? {}, fs);
+  const record = readAudioRecord(userData, fs);
+  return write(userData, choice, record?.settings ?? {}, record?.io ?? {}, fs);
 }
 
 // Remembers a device's values (the newest last), or forgets them (null); the choice stays.
@@ -149,6 +229,21 @@ export function keepAudioSettings(userData: string, id: unknown, values: unknown
   delete settings[id];
   if (entry) settings[id] = entry;
   const kept = Object.fromEntries(Object.entries(settings).slice(-MAX_AUDIO_SETTINGS));
-  const choice = record && record.output !== null ? { output: record.output, input: record.input } : null;
-  return write(userData, choice, kept, fs);
+  return write(userData, choiceOf(record), kept, record?.io ?? {}, fs);
+}
+
+const choiceOf = (record: AudioRecord | null): AudioChoice | null => (record && record.output !== null ? { output: record.output, input: record.input } : null);
+
+// Keeps a device's names, pairs and main pair (the newest last), or forgets
+// them (null, or an entry that holds nothing); the choice and the settings stay.
+export function keepAudioIo(userData: string, id: unknown, value: unknown, fs: AudioChoiceFs): boolean {
+  if (typeof id !== 'string' || id.length === 0) return false;
+  const entry = value === null ? null : parseIoEntry(value);
+  if (value !== null && !entry) return false;
+  const record = readAudioRecord(userData, fs);
+  const io: Record<string, IoEntry> = { ...record?.io };
+  delete io[id];
+  if (entry && !emptyEntry(entry)) io[id] = entry;
+  const kept = Object.fromEntries(Object.entries(io).slice(-MAX_AUDIO_IO));
+  return write(userData, choiceOf(record), record?.settings ?? {}, kept, fs);
 }

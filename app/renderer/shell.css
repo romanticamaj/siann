@@ -1536,3 +1536,72 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
 .monitor-latency b.num { font-family: var(--font-num); font-weight: var(--fw-ui); color: var(--tx-2); }
 .monitor-latency button { min-height: 0; padding: 0; border: 0; background: none; color: var(--tx-2); font: inherit; text-decoration: underline; text-decoration-color: var(--tx-4); text-underline-offset: var(--space-half); cursor: pointer; }
 .monitor-latency button:hover:not(:disabled) { background: none; color: var(--tx-1); }
+
+/* Names, stereo pairs and levels of inputs and outputs (m5c-ui-io-names; UI
+   redesign 11.1; the UX review's audio-setup mockup, audio-setup-a and
+   track-io). The shared .lvl is base.css's, on --level-w, --level-h and
+   --port-row-h; its sizes here are calc() of them. What else the mockup
+   draws is styled under the module's roots, and the driver's name, the
+   group heads and the dB figure are --tx-2 for contrast:
+   - .studio-setup: the two port columns (.ports > .pcol), their rows, the
+     link button, the main output mark and Test;
+   - .input-menu: the input picker's listbox, at the page's level;
+   - .irow.meter and .io-set-to: the Inspector's level row under In and the
+     track's setting while no input is open;
+   - .ins > .slot: the MixConsole's In and Out slots. */
+.studio-setup .ports:has(> .pcol) { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); min-height: 0; }
+.studio-setup .pcol { border: var(--hairline) solid var(--line); border-radius: var(--radius-m); background: var(--bg-alt); min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.studio-setup .pcol-h { height: calc(var(--control-h) + var(--space-2)); display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2h); border-bottom: var(--hairline) solid var(--line); flex: none; }
+.studio-setup .pcol-h h3 { margin: 0; font-size: var(--fs-small); font-weight: var(--fw-strong); color: var(--tx-1); }
+.studio-setup .pcol-h span { color: var(--tx-2); font-size: var(--fs-small); white-space: nowrap; }
+.studio-setup .pcol-h .r { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
+.studio-setup .plist { overflow: auto; max-height: calc(var(--port-row-h) * 6 + var(--space-2)); padding: var(--space) 0; }
+.studio-setup .pgrp { position: relative; }
+.studio-setup .prow { height: var(--port-row-h); display: grid; grid-template-columns: calc(var(--space) * 6.5) calc(var(--space) * 7.5) calc(var(--space) * 17) minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; padding: 0 var(--space-2h) 0 0; }
+.studio-setup .pgrp.linked .prow { height: calc(var(--port-row-h) + var(--space)); }
+.studio-setup .prow .n { font: var(--fw-ui) var(--fs-small) var(--font-num); color: var(--tx-2); text-align: right; }
+.studio-setup .prow .d { color: var(--tx-2); font-size: var(--fs-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.studio-setup .prow .tail { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
+.studio-setup .pname { width: 100%; height: var(--control-h); background: transparent; border: var(--hairline) solid transparent; border-radius: var(--radius-4); padding: 0 var(--space-1h); color: var(--tx-1); font: inherit; font-size: var(--fs-small); min-width: 0; }
+.studio-setup .pname::placeholder { color: var(--tx-3); }
+.studio-setup .pname:hover { border-color: var(--line-2); background: var(--bg-3); }
+.studio-setup .pname:focus { border-color: var(--tx-3); background: var(--bg-3); outline: none; }
+.studio-setup .link { position: absolute; left: var(--space-5q); top: 50%; transform: translateY(-50%); width: calc(var(--space) * 4.5); height: var(--control-h); min-height: 0; display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--tx-3); border-radius: var(--radius-s); cursor: pointer; }
+.studio-setup .link:hover { color: var(--tx-1); background: var(--bg-4); }
+.studio-setup .link[aria-pressed="true"] { color: var(--tx-1); }
+.studio-setup .mainmark { min-height: 0; height: var(--space-4); display: inline-flex; align-items: center; padding: 0 var(--space-1h); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-9); background: none; color: var(--tx-1); font: inherit; font-size: var(--fs-micro); white-space: nowrap; cursor: default; }
+.studio-setup .mainmark.quiet { border-style: dashed; color: var(--tx-2); cursor: pointer; }
+.studio-setup .mainmark.quiet:hover:not(:disabled) { color: var(--tx-1); background: var(--bg-4); }
+.studio-setup .mainmark:disabled { color: var(--tx-4); cursor: default; }
+.studio-setup .btn0.test { min-height: calc(var(--space) * 5); padding: 0 var(--space-1h); font-size: var(--fs-small); display: inline-flex; align-items: center; gap: var(--space-3q); }
+.studio-setup .btn0.test svg { width: var(--space-9q); height: var(--space-9q); fill: currentColor; stroke: none; }
+.studio-setup .btn0.test.on { background: var(--bg-5); border-color: var(--tx-3); }
+.studio-setup .io-none { padding: var(--space-3) var(--space-2h); color: var(--tx-2); font-size: var(--fs-small); line-height: 1.5; }
+:lang(zh) .studio-setup .mainmark { font-size: var(--fs-small); }
+.input-menu { position: fixed; min-width: calc(var(--space) * 60); max-width: 100vw; padding: var(--space); outline: none; }
+.input-menu .gh { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-5q) var(--space-2) var(--space-half); color: var(--tx-2); font-size: var(--fs-micro); }
+:lang(zh) .input-menu .gh { font-size: var(--fs-small); }
+.input-menu [role="option"], .input-menu .mi { display: grid; grid-template-columns: calc(var(--space) * 6.5) 1fr auto; gap: var(--space-1h); align-items: center; height: var(--field-h); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-4); background: none; color: var(--tx-1); font: inherit; width: 100%; text-align: left; white-space: nowrap; cursor: pointer; outline: none; }
+.input-menu [role="option"] .pn { font-family: var(--font-num); color: var(--tx-2); }
+.input-menu [role="option"] .lvl { width: calc(var(--level-w) * 7 / 12); height: calc(var(--level-h) * 2 / 3); }
+.input-menu [role="option"] .lvl.two { height: calc(var(--level-h) * 4 / 3 + var(--hairline)); }
+.input-menu [role="option"].dimmed { color: var(--tx-2); }
+.input-menu [role="option"]:hover, .input-menu [role="option"].act, .input-menu .mi:hover { background: var(--bg-4); }
+.input-menu [role="option"][aria-selected="true"] { background: var(--bg-5); }
+.input-menu .mi { grid-template-columns: 1fr auto; padding: 0 var(--space-2); color: var(--tx-1); }
+.input-menu .mi > span + span { color: var(--tx-hint); font-size: var(--fs-micro); }
+.irow button.pick { width: 100%; font-family: inherit; text-align: left; cursor: pointer; gap: var(--space-1h); }
+.irow button.pick:disabled, .irow button.pick[aria-disabled="true"] { cursor: default; color: var(--tx-4); }
+.irow .pick > .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.irow .pick .pn { font-family: var(--font-num); color: var(--tx-2); margin-right: var(--space-5q); }
+.irow .pick.unset { color: var(--warn-2); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.irow.meter { margin-top: calc(var(--hairline) * -1); }
+.irow.meter small { font: var(--fw-ui) var(--fs-micro) var(--font-num); color: var(--tx-2); text-align: right; }
+.irow.meter .lvl { width: 100%; max-width: calc(var(--level-w) * 19 / 12); height: calc(var(--level-h) * 2 / 3); }
+.io-set-to.mini { padding: var(--space-half) 0 0 calc(var(--inspector-routing-label-w) + var(--space-1h)); font-size: var(--fs-micro); color: var(--tx-2); }
+:lang(zh) .io-set-to.mini { font-size: var(--fs-small); }
+.ins > button.slot { font: inherit; font-size: var(--fs-9h); text-align: left; cursor: pointer; }
+.ins > button.slot:disabled, .ins > button.slot[aria-disabled="true"] { cursor: default; }
+.ins > .slot > em { font-style: normal; color: var(--tx-3); flex: none; }
+.ins > .slot > em + span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ins > .slot.unset { border-style: dashed; background: transparent; color: var(--tx-3); }

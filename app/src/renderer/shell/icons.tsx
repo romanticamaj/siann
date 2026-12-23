@@ -43,6 +43,20 @@ const PATHS = {
     </>
   ),
   chev: <path d="M4.5 6.5 8 10l3.5-3.5" />,
+  // m5c-ui-io-names: the chevron to a dialog (track-io's unset In), a linked and an unlinked pair (audio-setup-a).
+  chevRight: <path d="M6.5 4.5 10 8l-3.5 3.5" />,
+  link: (
+    <>
+      <rect x="5.5" y="1.5" width="5" height="7.5" rx="2.5" />
+      <rect x="5.5" y="7" width="5" height="7.5" rx="2.5" />
+    </>
+  ),
+  unlink: (
+    <>
+      <rect x="5.5" y="1" width="5" height="5.5" rx="2.5" />
+      <rect x="5.5" y="9.5" width="5" height="5.5" rx="2.5" />
+    </>
+  ),
   // The branch chip's icon (m5b-ui-audition).
   branch: (
     <>
