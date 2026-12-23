@@ -921,7 +921,7 @@ screenshots by eye.
 
 | Feature | N | D | U | E | F | M (tour) | Platforms | Gaps |
 |---|---|---|---|---|---|---|---|---|
-| m5c-ui-record-path (UI redesign 11.1, "From plugged in to recording"; `record-path`) | | | Y (`record-cards`: the card of each case (no device, no input open with the device's name, nothing armed with the selected, the first or no audio track, a track without an input with its ports and its width first, inputUnavailable), Record's cards for record enable under no device and no input, null for recording, the guard, committing and disconnected; `record-store`: `chooseInputAndArm` (one `track.set_input`, then one `record.arm`; a refusal one toast and no arm; the guard sends nothing), the macOS first free input on a record enable, `setMonitor` (off, auto, input; nothing for the same mode; the waiting input first; the guard), `onBlocked` of R and Num *; `engine-status`: `monitorRoundTripFrames`; `monitor-latency`: frames to ms at the session rate, null while off; `layout`: `monitorNotice`; `record-card`, `recording-port`: the card's, the menu's, the notice's and the latency row's markup against `record-path`, the blocked button's ARIA, the listbox and menu keys, the long press on an injected clock, the notice once per run and never again; `transport-controls`, `play-tool`: no engine code in the no-device tooltips; `i18n-catalogs`; Node `ui-tokens`: `--popover-w` and the module's rules) | Y (`record-path.spec`, real engine and fake device: three actions from a first start and again after a restart, the request count, no Studio Setup; Record without an input by mouse and keyboard; nothing armed; a track without an input; no device (`device-route` lost); monitor's menu, the notice kept after a restart, the latency against `engine.status`; `i18n-fit`: the four cards, the menu, the notice and the latency row at 1440x900 and 1024x700 in four locales) | - (the accepted mockup is the UX review's; a report against the old one) | Y (Record blocked without an input, nothing armed, the input card, the monitor menu, the notice, monitoring with the latency row, recording; appended) | 3 (`record-path.spec` a takes the macOS deferred input on darwin: R opens it and takes the first free port; 3.1) | levels in the card and under In: `m5c-ui-io-names`; the buffer control the latency link opens: `m5c-ui-setup-complete` |
+| m5c-ui-record-path (UI redesign 11.1, "From plugged in to recording"; `record-path`) | | | Y (`record-cards`: the card of each case (no device, no input open with the device's name, nothing armed with the selected, the first or no audio track, a track without an input with its ports and its width first, inputUnavailable), Record's cards for record enable under no device and no input, null for recording, the guard, committing and disconnected; `record-store`: `chooseInputAndArm` (one `track.set_input`, then one `record.arm`; a refusal one toast and no arm; the guard sends nothing), the macOS first free input on a record enable, `setMonitor` (off, auto, input; nothing for the same mode; the waiting input first; the guard; its answer once the engine accepted or refused), `onBlocked` of R and Num *; `engine-status`: `monitorRoundTripFrames`; `monitor-latency`: frames to ms at the session rate, null while off; `layout`: `monitorNotice`; `record-card`, `recording-port`: the card's, the menu's, the notice's and the latency row's markup against `record-path`, the blocked button's ARIA, the listbox and menu keys, the long press on an injected clock, the notice once per run and never again and only for the mode its press requested (`NoticeRequest`), no action and no Adjust buffer without Studio Setup, the input card's options `aria-disabled` with the reason under the edit guard; `transport-controls`, `play-tool`: no engine code in the no-device tooltips; `i18n-catalogs`; Node `ui-tokens`: `--popover-w` and the module's rules) | Y (`record-path.spec`, real engine and fake device: three actions from a first start and again after a restart, the request count, no Studio Setup; Record without an input by mouse and keyboard; nothing armed; a track without an input; no device (`device-route` lost); monitor's menu, the notice kept after a restart, the latency against `engine.status`, its row on one line under the picker and one line high when hidden, its link to Studio Setup and another buffer size chosen there; `i18n-fit`: the four cards, the menu, the notice and the latency row at 1440x900 and 1024x700 in four locales) | - (the accepted mockup is the UX review's; a report against the old one) | Y (Record blocked without an input, nothing armed, the input card, the monitor menu, the notice, monitoring with the latency row, recording, Record without a device; appended) | 3 (`record-path.spec` a takes the macOS deferred input on darwin: R opens it and takes the first free port; 3.1) | levels in the card and under In: `m5c-ui-io-names`; the input card under the edit guard and the cards without Studio Setup have unit tests only (no e2e hears a proposal or runs a reduced engine here) |
 
 Per acceptance item (`m5c-ui-record-path`): 1 `record-cards`, `record-store`
 (`chooseInputAndArm`, the macOS arm, `onBlocked`), `record-card`,
@@ -930,7 +930,9 @@ c, d, e: mouse and keyboard; b and f: the card's and the notice's `.acts`
 flush under the sentence); 2 e2e `record-path.spec` (a: three actions, the
 requests counted, a restart; on macOS the first record enable opens the input
 and takes the first free port); 3 `record-store` (`setMonitor`), `engine-status`,
-`monitor-latency`, `layout`, `recording-port`, e2e `record-path.spec` (f); 4
+`monitor-latency`, `layout`, `recording-port`, `record-card` (`NoticeRequest`),
+e2e `record-path.spec` (f: the link opens Studio Setup and another buffer size
+is chosen there); 4
 `i18n-catalogs`, `ui-tokens`, e2e `i18n-fit`, `ux-tour`, and the side-by-side
 screenshots by eye.
 
@@ -945,12 +947,15 @@ e2e `studio-setup.spec` (the fake device's sizes and rates, and the routed
 Windows computer, since no CI computer has ASIO or exclusive mode); 2
 `studio-setup` "above 15 ms the round trip turns to the warning colour",
 "the Control Panel: only with the running entry's panel and the engine's
-capability", "macOS: the button is Audio MIDI Setup", `audio-midi-setup`,
+capability", "macOS: the button is "Audio MIDI Setup…" and calls the
+shell", `audio-midi-setup`,
 e2e `studio-setup.spec` (the warning colour is `--warn-2`, the panel clicks
 counted over the routed socket); 3 `audio-choice`, `device-choice`,
 `studio-setup` (a device choice's refused values retried without them; a
 value chosen for the running device refused with nothing more sent, the
-record kept and the value named), e2e `studio-setup.spec`
+record kept and the value named; "Retry after a choice refused with and
+without its remembered values", "Retry on a start-up notice", "Retry of a
+refused value the user chose"), e2e `studio-setup.spec`
 (a restart opens the remembered values, a remembered 2048 is dropped with the
 device open, a size and a rate the routed ASIO refuses leave it running and
 are named in the banner); 4 `i18n-catalogs`, `key-literals`, `ui-tokens`, e2e

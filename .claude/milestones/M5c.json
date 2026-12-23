@@ -231,7 +231,7 @@
       "acceptance": [
         "Record and record enable, when blocked, open a small card with one reason and one action, for each case of record-path (UX review audio-setup/report.md, module 5): no device, no input open, no armed track, a track without an input. Choosing an input on the card also arms the track. Keyboard and screen reader reach it (unit test per case, e2e).",
         "With an interface connected and an empty project, adding a track, arming it and pressing Record makes a recording; after a restart nothing has to be set again (e2e that counts the actions: at most three after the project is open).",
-        "Monitor offers off, auto and always, where it only had on and off. The first time it is turned on, a notice warns of feedback and can be dismissed for good. While it is on, the engine's monitorRoundTripFrames is shown as the monitoring latency with a link to Studio Setup, where the buffer is chosen once m5c-ui-setup-complete lands (that control is its acceptance, not this one's).",
+        "Monitor offers off, auto and always, where it only had on and off. The first time it is turned on, a notice warns of feedback and can be dismissed for good. While it is on, the engine's monitorRoundTripFrames is shown as the monitoring latency with a link that opens Studio Setup, where the buffer is chosen (m5c-ui-setup-complete's control; e2e follows the link and changes the buffer).",
         "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
       ]
     },
