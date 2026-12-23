@@ -1836,6 +1836,113 @@ test('Record, the In row while a recording commits and the toast of a continued 
   expect(failures).toEqual([]);
 });
 
+// m6b-ui-take-lanes: the header's take button, the take lanes' heads with Use
+// and Used, the foot's Keep the chosen one and Takes to tracks, and the
+// closed track's take menu, in every locale at both sizes. Three clips at the
+// same place on three lanes, the last one heard, as a loop recording leaves them.
+// A control can be whole and still cut by the box it sits in, which
+// overflowing() does not see: takesInside() keeps every part of the take
+// lanes' rows and of the header's second row inside the track list and its own
+// row, and the header's mini meter a well at least half as wide as the one of
+// a track without takes (takes-a draws it beside the button). In the
+// pseudo-locale the padded mono or stereo label already leaves a track without
+// takes a 17 px meter, so there the well only has to show (4 px inside its
+// border).
+async function takesInside(pseudo: boolean): Promise<string[]> {
+  return page.evaluate((pseudoLocale) => {
+    const out: string[] = [];
+    const list = document.querySelector<HTMLElement>('[data-part=track-list]')!.getBoundingClientRect();
+    const describe = (el: Element) => `${el.tagName.toLowerCase()}.${[...el.classList].join('.')} "${(el.textContent ?? '').trim().slice(0, 30)}"`;
+    const within = (el: Element, box: DOMRect, what: string) => {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0) out.push(`${describe(el)} has no width`);
+      else if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push(`${describe(el)} ${Math.round(r.left)}..${Math.round(r.right)} leaves ${what} ${Math.round(box.left)}..${Math.round(box.right)}`);
+    };
+    for (const row of document.querySelectorAll('.tk-head, .tk-foot')) {
+      within(row, list, 'the track list');
+      const box = row.getBoundingClientRect();
+      for (const el of row.querySelectorAll('.b > span, .b small, .use, .pickbtn')) {
+        within(el, box, 'its row');
+        within(el, list, 'the track list');
+      }
+    }
+    const header = document.querySelector<HTMLElement>('[data-testid=track-takes-trk_vox]')!.closest<HTMLElement>('.th')!;
+    const r2 = header.querySelector<HTMLElement>('.r2')!;
+    for (const el of r2.children) {
+      within(el, header.getBoundingClientRect(), 'its header');
+      within(el, list, 'the track list');
+    }
+    const meter = (id: string) => document.querySelector<HTMLElement>(`[data-testid=track-meter-${id}]`)!.getBoundingClientRect().width;
+    const least = pseudoLocale ? 6 : meter('trk_keys') / 2;
+    if (meter('trk_vox') < least) out.push(`the meter of the track with takes is ${meter('trk_vox').toFixed(1)} px, the other track's ${meter('trk_keys').toFixed(1)} px`);
+    return out;
+  }, pseudo);
+}
+
+test('the take lanes\' controls fit in every locale at either window size', async () => {
+  test.setTimeout(150_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-takes-'));
+  const sessionDir = seedBundle(scratch, [{ id: 'trk_vox', name: 'Vox Lead' }, { id: 'trk_keys', name: 'Keys' }], [
+    { id: 'clp_t', trackId: 'trk_vox', at: 1 },
+    { id: 'clp_t_2', trackId: 'trk_vox', at: 1 },
+    { id: 'clp_t_3', trackId: 'trk_vox', at: 1 },
+  ]);
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'] });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const engine = await engineClient(page);
+  await engine.call('command.execute', {
+    commands: [
+      { op: 'clip.set_lane', clipId: 'clp_t_2', lane: 1 },
+      { op: 'clip.set_lane', clipId: 'clp_t_3', lane: 2 },
+      { op: 'clip.set_mute', clipId: 'clp_t', muted: true },
+      { op: 'clip.set_mute', clipId: 'clp_t_2', muted: true },
+    ],
+  });
+  engine.close();
+  await page.getByTestId('track-takes-trk_vox').click();
+  await expect(page.locator('.tk-head')).toHaveCount(3);
+  const TAKES = '.th .r2 .pickbtn, .tk-head .b > span, .tk-head .b small, .tk-head .use, .tk-foot .pickbtn';
+  const MENU = '[data-testid=take-menu] .mi, [data-testid=take-menu] .mh';
+  const failures: string[] = [];
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    for (const size of SIZES) {
+      await layOut(size, size.width < 1100 ? ['left', 'lower'] : []);
+      if ((await page.getByTestId('track-takes-trk_vox').getAttribute('aria-expanded')) !== 'true') await page.getByTestId('track-takes-trk_vox').click();
+      await expect(page.locator('.tk-head')).toHaveCount(3);
+      // A take's name and the foot's two commands shorten with an ellipsis
+      // and keep their whole text in their title (UI redesign 11.2): in the
+      // three locales nothing is cut; the pseudo-locale's 40 % is more than
+      // the 216 px list holds, so there they may be cut, never their figures,
+      // Use or the header's button.
+      const SHORTENS = '.tk-head .b > span, .tk-foot .pickbtn';
+      const whole = locale === 'pseudo' ? '.th .r2 .pickbtn, .tk-head .b small, .tk-head .use' : TAKES;
+      for (const entry of await overflowing(whole)) failures.push(`${locale} ${size.width}x${size.height} (take lanes): ${entry}`);
+      const untitled = await page.evaluate((selector) => [...document.querySelectorAll<HTMLElement>(selector)].filter((el) => el.title !== (el.textContent ?? '').trim()).map((el) => `"${el.textContent}" titled "${el.title}"`), SHORTENS);
+      for (const entry of untitled) failures.push(`${locale} ${size.width}x${size.height} (take lanes): ${entry}`);
+      for (const entry of await wrapped(TAKES)) failures.push(`${locale} ${size.width}x${size.height} (take lanes): ${entry}`);
+      for (const entry of await takesInside(locale === 'pseudo')) failures.push(`${locale} ${size.width}x${size.height} (take lanes): ${entry}`);
+      // Closed: the take menu from the heard clip's title.
+      await page.getByTestId('track-takes-trk_vox').click();
+      await expect(page.locator('.tk-head')).toHaveCount(0);
+      const titled = await expect
+        .poll(() => page.evaluate(() => (window as unknown as { __siannTimeline: { clips(): Array<{ takeMenu?: boolean }> } }).__siannTimeline.clips().filter((r) => r.takeMenu === true).length))
+        .toBeGreaterThan(0)
+        .then(() => page.evaluate(() => (window as unknown as { __siannTimeline: { clips(): Array<{ takeMenu?: boolean; x: number; y: number; width: number }> } }).__siannTimeline.clips().filter((r) => r.takeMenu === true).at(-1)!));
+      const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
+      await page.mouse.click(canvas.x + Math.max(titled.x, 0) + Math.min(12, titled.width / 2), canvas.y + titled.y + 9);
+      await expect(page.getByTestId('take-menu'), `${locale} ${size.width}x${size.height}`).toBeVisible();
+      for (const entry of await overflowing(MENU)) failures.push(`${locale} ${size.width}x${size.height} (take menu): ${entry}`);
+      for (const entry of await wrapped(MENU)) failures.push(`${locale} ${size.width}x${size.height} (take menu): ${entry}`);
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('take-menu')).toHaveCount(0);
+    }
+  }
+  expect(failures).toEqual([]);
+});
+
 // m5c-ui-setup-complete: Studio Setup's rate and buffer size (a list of
 // rates, a row of six sizes with the scale under it, a list of nine sizes,
 // both read-only with who sets them), the Control Panel and macOS's Audio

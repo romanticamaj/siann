@@ -33,6 +33,11 @@ export interface Viewport {
   // Track id -> its open automation rows, DEFAULT_LANE_HEIGHT each, under its
   // lane (m6a-ui-automation); none when absent.
   readonly laneRows?: Readonly<Record<string, number>>;
+  // Track id -> its open take lanes (m6b-ui-take-lanes): that many
+  // TAKE_LANE_HEIGHT rows under its lane, then the TAKE_FOOT_HEIGHT row of
+  // Keep the chosen one and Takes to tracks, before its automation rows. None
+  // when absent or 0.
+  readonly takeRows?: Readonly<Record<string, number>>;
   // Pixels the lanes are scrolled up under the ruler, at least 0.
   readonly scrollY?: number;
   readonly width: number;
@@ -69,9 +74,24 @@ export function laneHeightOf(trackId: string, view: Viewport): number {
   return clampLaneHeight(height ?? view.laneHeight);
 }
 
-// The height of a track's open automation rows.
+// A take lane's row (UI redesign 3.5, "Rows"; the arrange mockup's .tk-head,
+// 40 px): ten --space whatever the track's height, and the foot row of Keep
+// the chosen one and Takes to tracks, --zone-foot-h (the mockup's .tk-foot).
+export const TAKE_LANE_HEIGHT = 10 * Number.parseFloat(TOKENS.space);
+export const TAKE_FOOT_HEIGHT = Number.parseFloat(TOKENS['zone-foot-h']);
+// A clip in a take row is inset this much top and bottom (.tlane .clip).
+const TAKE_CLIP_INSET = Number.parseFloat(TOKENS.space) / 2;
+
+// The height of a track's open take lanes with their foot row (0 closed).
+export function takeBlockHeightOf(trackId: string, view: Viewport): number {
+  const rows = view.takeRows?.[trackId] ?? 0;
+  return rows > 0 ? rows * TAKE_LANE_HEIGHT + TAKE_FOOT_HEIGHT : 0;
+}
+
+// The height of everything under a track's lane: its open take lanes and its
+// open automation rows.
 export function rowsHeightOf(trackId: string, view: Viewport): number {
-  return (view.laneRows?.[trackId] ?? 0) * DEFAULT_LANE_HEIGHT;
+  return takeBlockHeightOf(trackId, view) + (view.laneRows?.[trackId] ?? 0) * DEFAULT_LANE_HEIGHT;
 }
 
 // Where the lanes begin: below the ruler and the marker track row.
@@ -96,9 +116,44 @@ export function lanesHeight(trackOrder: readonly string[], view: Viewport): numb
   return trackOrder.reduce((sum, trackId) => sum + laneHeightOf(trackId, view) + rowsHeightOf(trackId, view), 0);
 }
 
-// The top of a track's automation row, in canvas pixels.
+// The top of a track's automation row, in canvas pixels (under its take lanes).
 export function laneRowTop(trackOrder: readonly string[], trackId: string, index: number, view: Viewport): number {
-  return laneTops(trackOrder, view)[trackOrder.indexOf(trackId)]! + laneHeightOf(trackId, view) + index * DEFAULT_LANE_HEIGHT;
+  return laneTops(trackOrder, view)[trackOrder.indexOf(trackId)]! + laneHeightOf(trackId, view) + takeBlockHeightOf(trackId, view) + index * DEFAULT_LANE_HEIGHT;
+}
+
+// The top of a track's take lane row, and of its foot row, in canvas pixels.
+export function takeRowTop(trackOrder: readonly string[], trackId: string, index: number, view: Viewport): number {
+  return laneTops(trackOrder, view)[trackOrder.indexOf(trackId)]! + laneHeightOf(trackId, view) + index * TAKE_LANE_HEIGHT;
+}
+
+export function takeFootTop(trackOrder: readonly string[], trackId: string, view: Viewport): number {
+  return takeRowTop(trackOrder, trackId, view.takeRows?.[trackId] ?? 0, view);
+}
+
+export interface TakeRowAt {
+  readonly trackId: string;
+  // The row's index among the track's take lanes; the foot row's is their count.
+  readonly index: number;
+  readonly y: number;
+  readonly height: number;
+  readonly foot: boolean;
+}
+
+// The take lane row (or foot row) under y, or null.
+export function takeRowAt(trackOrder: readonly string[], y: number, view: Viewport): TakeRowAt | null {
+  if (!view.takeRows || y < lanesTopOf(view)) return null;
+  const tops = laneTops(trackOrder, view);
+  for (let i = 0; i < tops.length; i += 1) {
+    const trackId = trackOrder[i]!;
+    const first = tops[i]! + laneHeightOf(trackId, view);
+    if (y < first) return null;
+    const rows = view.takeRows[trackId] ?? 0;
+    if (rows === 0 || y >= first + takeBlockHeightOf(trackId, view)) continue;
+    const index = Math.min(rows, Math.floor((y - first) / TAKE_LANE_HEIGHT));
+    const foot = index === rows;
+    return { trackId, index, y: first + index * TAKE_LANE_HEIGHT, height: foot ? TAKE_FOOT_HEIGHT : TAKE_LANE_HEIGHT, foot };
+  }
+  return null;
 }
 
 export interface LaneRowAt {
@@ -114,9 +169,11 @@ export function laneRowAt(trackOrder: readonly string[], y: number, view: Viewpo
   const tops = laneTops(trackOrder, view);
   for (let i = 0; i < tops.length; i += 1) {
     const trackId = trackOrder[i]!;
-    const first = tops[i]! + laneHeightOf(trackId, view);
+    const lane = tops[i]! + laneHeightOf(trackId, view);
+    if (y < lane) return null;
+    const first = lane + takeBlockHeightOf(trackId, view);
     if (y < first) return null;
-    if (y >= first + rowsHeightOf(trackId, view)) continue;
+    if (y >= lane + rowsHeightOf(trackId, view)) continue;
     const index = Math.floor((y - first) / DEFAULT_LANE_HEIGHT);
     return { trackId, index, y: first + index * DEFAULT_LANE_HEIGHT, height: DEFAULT_LANE_HEIGHT };
   }
@@ -137,6 +194,11 @@ export interface ClipRect {
   // The clip's fades (m5b-ui-fades), present only while the clip has them.
   readonly fadeIn?: ClipFade;
   readonly fadeOut?: ClipFade;
+  // m6b-ui-take-lanes: the index of the take lane row this rect is drawn in
+  // (absent in the track's own row), and, in the track's own row while its
+  // lanes are closed, true on a take clip (its title strip opens the take menu).
+  readonly takeRow?: number;
+  readonly takeMenu?: boolean;
 }
 
 export interface Box {
@@ -172,6 +234,13 @@ export function titleStrip(box: Box): Box {
   return { x: box.x, y: box.y, width: box.width, height: Math.min(CLIP_TITLE_HEIGHT, box.height) };
 }
 
+// Where a clip's waveform is drawn: below the title strip, or over the whole
+// box of a clip without one (a clip in a take lane row, m6b-ui-take-lanes).
+export function clipWaveArea(box: Box, titled = true): { readonly y: number; readonly height: number } {
+  const strip = titled ? CLIP_TITLE_HEIGHT : 0;
+  return { y: box.y + strip, height: box.height - strip };
+}
+
 // fillRect(x-1, y+h-6, 6, 6) and fillRect(x+w-5, y+h-6, 6, 6).
 export function cornerHandles(box: Box): [Box, Box] {
   const y = box.y + box.height - CORNER_HANDLE;
@@ -188,7 +257,7 @@ export function cornerHandles(box: Box): [Box, Box] {
 // handles ('fadeIn', 'fadeOut': draw()'s triangles at the fades' ends, with
 // the 4 px margin) and the shaded areas ('fadeInArea', 'fadeOutArea': a
 // double-click there switches the curve; a drag moves as the body does).
-export type HitPart = 'body' | 'left' | 'right' | 'cornerLeft' | 'cornerRight' | 'gain' | 'repeat' | 'fadeIn' | 'fadeOut' | 'fadeInArea' | 'fadeOutArea';
+export type HitPart = 'takeMenu' | 'body' | 'left' | 'right' | 'cornerLeft' | 'cornerRight' | 'gain' | 'repeat' | 'fadeIn' | 'fadeOut' | 'fadeInArea' | 'fadeOutArea';
 export type TrimEdge = 'left' | 'right';
 
 // The width of the resize target along each edge, in pixels.
@@ -282,7 +351,13 @@ export function trackAt(snapshot: Snapshot, y: number, view: Viewport): string |
 // A track's clips go by position, the later one over the earlier; with
 // `mutedUnder` (m6b-ui-loop-record) its muted ones come first, so the heard
 // pass of a loop recording is the one drawn on top and hit.
-export function clipRects(snapshot: Snapshot, view: Viewport, options: { readonly mutedUnder?: boolean } = {}): ClipRect[] {
+//
+// With `takeLanes` (m6b-ui-take-lanes: features.clipLanes and clip.set_mute),
+// a track whose take lanes are open (view.takeRows) has a rect for each clip
+// in the row of its lane as well, after every own-row rect, inset
+// TAKE_CLIP_INSET top and bottom in its TAKE_LANE_HEIGHT row; while they are
+// closed its take clips carry takeMenu in the track's own row.
+export function clipRects(snapshot: Snapshot, view: Viewport, options: { readonly mutedUnder?: boolean; readonly takeLanes?: boolean } = {}): ClipRect[] {
   const lanes = new Map(snapshot.trackOrder.map((id, index) => [id, index]));
   const tops = laneTops(snapshot.trackOrder, view);
   const rects: ClipRect[] = [];
@@ -307,7 +382,39 @@ export function clipRects(snapshot: Snapshot, view: Viewport, options: { readonl
     });
   }
   rects.sort((a, b) => lanes.get(a.trackId)! - lanes.get(b.trackId)! || Number(over.has(a.clipId)) - Number(over.has(b.clipId)) || a.x - b.x);
-  return rects;
+  if (!options.takeLanes) return rects;
+  // Per track with a clip on a lane above 0: its lanes in use and its take clips.
+  const byTrack = new Map<string, ClipEntity[]>();
+  for (const clip of snapshot.clips) {
+    if (clip.position.domain !== 'audio' || !lanes.has(clip.trackId)) continue;
+    const list = byTrack.get(clip.trackId) ?? [];
+    list.push(clip);
+    byTrack.set(clip.trackId, list);
+  }
+  const laneOf = (clip: ClipEntity) => clip.lane ?? 0;
+  const byId = new Map(snapshot.clips.map((clip) => [clip.id, clip]));
+  const takes = new Set<string>();
+  const used = new Map<string, number[]>();
+  for (const [trackId, clips] of byTrack) {
+    if (!clips.some((c) => laneOf(c) > 0)) continue;
+    used.set(trackId, [...new Set(clips.map(laneOf))].sort((a, b) => a - b));
+    for (const a of clips) {
+      const start = big(a.position.value);
+      const end = start + big(a.length);
+      if (clips.some((b) => b !== a && laneOf(b) !== laneOf(a) && big(b.position.value) < end && start < big(b.position.value) + big(b.length))) takes.add(a.id);
+    }
+  }
+  const open = (trackId: string) => (view.takeRows?.[trackId] ?? 0) > 0 && used.has(trackId);
+  const marked = rects.map((rect) => (!open(rect.trackId) && takes.has(rect.clipId) ? { ...rect, takeMenu: true } : rect));
+  const rows: ClipRect[] = [];
+  for (const rect of rects) {
+    if (!open(rect.trackId)) continue;
+    const clip = byId.get(rect.clipId)!;
+    const index = used.get(rect.trackId)!.indexOf(laneOf(clip));
+    const top = tops[lanes.get(rect.trackId)!]! + laneHeightOf(rect.trackId, view) + index * TAKE_LANE_HEIGHT;
+    rows.push({ ...rect, y: top + TAKE_CLIP_INSET - CLIP_INSET_TOP, height: TAKE_LANE_HEIGHT - 2 * TAKE_CLIP_INSET + CLIP_INSET_H, takeRow: index });
+  }
+  return [...marked, ...rows];
 }
 
 // Frames per pixel of a clip's rectangle (its length over its width).
@@ -333,10 +440,14 @@ export function hitTest(rects: readonly ClipRect[], x: number, y: number, option
     const rect = rects[i]!;
     const box = clipBox(rect);
     if (x < box.x || x >= box.x + box.width || y < box.y || y >= box.y + box.height) continue;
+    // A clip in a take lane row is chosen and selected, never edited there.
+    if (rect.takeRow !== undefined) return { rect, part: 'body' };
     if (options.fades) {
       const side = fadeHandleAt(box, rect, rectFramesPerPixel(rect), x, y);
       if (side) return { rect, part: side };
     }
+    // Closed take lanes: a take clip's title strip opens the take menu.
+    if (rect.takeMenu && y < box.y + titleStrip(box).height) return { rect, part: 'takeMenu' };
     const corner = cornerSize(box);
     if (y >= box.y + box.height - corner) {
       if (x < box.x + corner) return { rect, part: 'cornerLeft' };

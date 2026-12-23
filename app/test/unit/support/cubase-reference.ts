@@ -216,7 +216,10 @@ export const CUBASE_REFERENCE: readonly ReferenceRow[] = [
   // 7.7 Navigation. The research writes the first row's key without
   // backticks ("Arrow keys"): one row per arrow; arrow-key stepping is phase 3
   // (UI redesign 3.3, select).
-  ...(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'] as const).map((arrow): ReferenceRow => ({ section: '7.7', command: 'Select next / previous event; step tracks', key: 'Arrow keys', chord: arrow, reason: nb('phase 3') })),
+  ...(['ArrowLeft', 'ArrowRight'] as const).map((arrow): ReferenceRow => ({ section: '7.7', command: 'Select next / previous event; step tracks', key: 'Arrow keys', chord: arrow, reason: nb('phase 3') })),
+  // Up and Down: the take lanes' second meaning in the project zone (m6b-ui-take-lanes; 3.5 (c), 3.6), handled only where a take is chosen, so phase 3's stepping keeps them elsewhere.
+  { section: '7.7', command: 'Select next / previous event; step tracks', key: 'Arrow keys', chord: 'ArrowUp', reason: sa('Previous / next take, Up / Down (take.previous; project zone, m6b-ui-take-lanes)') },
+  { section: '7.7', command: 'Select next / previous event; step tracks', key: 'Arrow keys', chord: 'ArrowDown', reason: sa('Previous / next take, Up / Down (take.next; project zone, m6b-ui-take-lanes)') },
   ...(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'] as const).map((arrow): ReferenceRow => ({ section: '7.7', command: 'Extend selection', key: 'Shift+Arrow', chord: `Shift+${arrow}`, reason: nb('phase 3') })),
   { section: '7.7', command: 'Top track in the track list', key: 'Home', chord: 'Home', reason: nb('phase 3') },
   { section: '7.7', command: 'Bottom track in the track list', key: 'End', chord: 'End', reason: nb('phase 3') },
@@ -295,4 +298,6 @@ export const DIFFERENCES: readonly Difference[] = [
   { chord: 'F6', scope: 'window', commandId: 'focus.nextZone', cubase: 'Automation panel', why: 'zone focus (2.1, 3.6); the Automation panel takes another chord in M6a' },
   { chord: 'Mod+P', scope: 'window', commandId: 'media.open', cubase: 'Open Pool', why: 'the Media tab replaced the Pool (UR-5; 10.8, 1)' },
   { chord: 'Enter', scope: 'window', commandId: 'focus.enterZone', cubase: 'Open/Close Editor', why: 'the focus key, which opens the editor from the project zone with a clip selected (2.1, 3.6)' },
+  { chord: 'ArrowUp', scope: 'project', commandId: 'take.previous', cubase: 'Select next / previous event; step tracks', why: 'the take lanes\' Up: the previous take where one is chosen (3.5 (c), 3.6); elsewhere the key is left to phase 3\'s stepping' },
+  { chord: 'ArrowDown', scope: 'project', commandId: 'take.next', cubase: 'Select next / previous event; step tracks', why: 'the take lanes\' Down: the next take where one is chosen (3.5 (c), 3.6); elsewhere the key is left to phase 3\'s stepping' },
 ];

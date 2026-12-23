@@ -434,3 +434,12 @@ test('8 is the Draw tool in the project zone; R stays record enable, W, Alt+R an
   assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'R').map((b) => b.commandId), ['track.recordEnable']);
   for (const chord of ['W', 'Alt+R', 'Alt+W']) assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === chord), [], chord);
 });
+
+// m6b-ui-take-lanes (UI redesign 3.5 (c), 3.6): Up and Down choose the previous and the next take, in the project zone only.
+test('Up and Down are take.previous and take.next in the project zone, and nowhere else', () => {
+  assert.ok(COMMAND_IDS.includes('take.previous') && COMMAND_IDS.includes('take.next'));
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'ArrowUp' || b.chord === 'ArrowDown').map((b) => [b.chord, b.scope, b.commandId]), [
+    ['ArrowUp', 'project', 'take.previous'],
+    ['ArrowDown', 'project', 'take.next'],
+  ]);
+});

@@ -40,6 +40,7 @@ import type { Snapshot } from '../../src/renderer/model/read-model';
 import type { SessionClient } from '../../src/renderer/model/session-client';
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
 import { RecordContext } from '../../src/renderer/shell/record-context';
+import { HeardContext } from '../../src/renderer/plans/heard-context';
 import { AutomationContext } from '../../src/renderer/shell/automation-context';
 import type { ArmedTarget } from '../../src/renderer/model/automation';
 import { automationHost, withoutAutomation } from './support/automation-host';
@@ -628,4 +629,160 @@ test('an instrument track has the header of any track', () => {
   const keys = rendered(instrument('trk_b'));
   assert.deepEqual(keys, rendered(track('trk_b')));
   assert.equal(text(find(keys, byClass('name'))), 'trk_b');
+});
+
+// ---- m6b-ui-take-lanes (UI redesign 3.5; the arrange mockup's takes-a,
+// docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/mockup.html):
+// takes() writes, for the track with lanes, `.th .r2 > .cfg + button.pickbtn
+// [aria-expanded]` (the grid icon, "N 次", the chevron) and, open, one
+// `.tk-head[.on]` per lane (`i.col + span.n + div.b > span + small +
+// button.use[.on]`) and the `.tk-foot` with two `button.pickbtn`. The listen
+// button (`button.msr.s[data-aud]`) is left out (3.5). The rows sit after every
+// .th in the app, as the automation lanes' heads do, inside one .take-lanes
+// per track placed under its header.
+
+const TAKES_A = (() => {
+  const source = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', '..', 'docs', 'superpowers', 'specs', '2026-12-20-siann-ux-review', 'arrange', 'mockup.html'), 'utf8');
+  const fn = source.slice(source.indexOf('function takes(id,swipe)'), source.indexOf('const TKA='));
+  return {
+    pickbtn: /<button class="pickbtn" data-a="tog" aria-expanded="\$\{open\}"[^>]*>\$\{ic\('grid','i s'\)\}\$\{N\} 次<svg class="i s"/.test(fn),
+    head: /<div class="tk-head \$\{used\?'on':''\}"[^>]*><i class="col"><\/i><span class="n">\$\{i\+1\}<\/span><div class="b"><span>第 \$\{i\+1\} 次<\/span><small>/.test(fn),
+    use: /<button class="use \$\{w===i\?'on':''\}"[^>]*>\$\{w===i\?'已選用'/.test(fn),
+    listen: /<button class="msr s \$\{aud===i\?'on':''\}" data-aud=/.test(fn),
+    foot: fn.includes('<div class="tk-foot"><button class="pickbtn">只保留選用的</button><button class="pickbtn">拆成音軌</button></div>'),
+  };
+})();
+
+function takesSnapshot(): Snapshot {
+  const at = (c: ClipEntity, over: Partial<ClipEntity>): ClipEntity => ({ ...c, ...over });
+  return snapshotOf(
+    ['trk_a', 'trk_v'],
+    [track('trk_a'), { ...track('trk_v'), name: 'Vox', channels: 1 }],
+    [media('med_t', '400000')],
+    [
+      clip('clp_a', 'trk_a', 'med_t', '0', '0', '96000'),
+      at(clip('clp_t', 'trk_v', 'med_t', '96000', '0', '96000'), { muted: true }),
+      at(clip('clp_t_2', 'trk_v', 'med_t', '96000', '96000', '96000'), { muted: true, lane: 1 }),
+      at(clip('clp_t_3', 'trk_v', 'med_t', '96000', '192000', '96000'), { lane: 2 }),
+    ],
+  );
+}
+
+function renderTakes(options: { open?: boolean; caps?: Capabilities | null; locale?: Locale; heard?: string | null } = {}): Element {
+  const snap = takesSnapshot();
+  const layout = createLayoutStore({ storage: null });
+  if (options.open !== false) layout.dispatch({ type: 'takeLanes', sessionId: 'ses_1', trackId: 'trk_v', open: true });
+  const caps = options.caps === undefined ? FULL : options.caps;
+  const node: ReactNode = (
+    <CapabilitiesContext.Provider value={caps}>
+      <HeardContext.Provider value={options.heard ?? null}>
+        <RecordContext.Provider value={recordHost(snap, caps)}>
+          <AutomationContext.Provider value={automationHost(snap, caps)}>
+            <TrackList client={fakeClient(snap)} realtime={null} timeline={null} layout={layout} sessionId="ses_1" selectedTrackId="trk_v" onSelectTrack={() => undefined} />
+          </AutomationContext.Provider>
+        </RecordContext.Provider>
+      </HeardContext.Provider>
+    </CapabilitiesContext.Provider>
+  );
+  return withLocale(options.locale, () => parse(renderToStaticMarkup(node)));
+}
+
+const takeHeader = (root: Element) => find(root, byAttr('data-testid', 'track-header-trk_v'));
+
+test('the mockup\'s takes() draws the markup this port follows (guard on the reference)', () => {
+  assert.deepEqual(TAKES_A, { pickbtn: true, head: true, use: true, listen: true, foot: true });
+});
+
+test('the header of a track with lanes carries takes-a\'s button after its mono or stereo label, with the count and aria-expanded', () => {
+  const open = renderTakes();
+  const r2 = elements(find(takeHeader(open), byClass('r2')));
+  // takes-a's second row: the label, the button, the gain and the meter, and
+  // no pan, so the meter keeps a well beside the button (UI redesign 3.5).
+  assert.deepEqual(r2.map((el) => `${el.tag}.${classes(el).join('.')}`), ['span.cfg', 'button.pickbtn', 'span.db.num', 'span.hmeter']);
+  const button = r2[1]!;
+  assert.equal(button.attrs['aria-expanded'], 'true');
+  assert.equal(button.attrs['data-testid'], 'track-takes-trk_v');
+  // In English the number alone, named "3 takes"; the chevron, without the grid icon.
+  assert.equal(text(button), '3');
+  assert.equal(button.attrs['aria-label'], '3 takes');
+  assert.equal(findAll(button, (el) => el.tag === 'svg').length, 1, 'the chevron');
+  assert.ok(button.attrs.title, 'titled');
+  assert.equal(find(takeHeader(renderTakes({ open: false })), byClass('pickbtn')).attrs['aria-expanded'], 'false');
+  assert.equal(findAll(find(open, byAttr('data-testid', 'track-header-trk_a')), byClass('pickbtn')).length, 0, 'no lanes, no button');
+});
+
+test('the take lanes follow takes-a\'s markup: one .tk-head per lane in use and the .tk-foot, after every .th, without the listen button', () => {
+  const root = renderTakes();
+  const column = elements(find(root, byClass('track-list-column')));
+  assert.deepEqual(column.map((el) => classes(el)[0]), ['th', 'th', 'take-lanes']);
+  const block = column[2]!;
+  assert.equal(block.attrs['data-testid'], 'take-lanes-trk_v');
+  const rows = elements(block);
+  assert.deepEqual(rows.map((el) => classes(el).join('.')), ['tk-head', 'tk-head', 'tk-head.on', 'tk-foot']);
+  for (const [i, head] of rows.slice(0, 3).entries()) {
+    assert.equal(styleOf(head, '--c'), `var(${trackColourVar('trk_v')})`);
+    assert.deepEqual(elements(head).map((el) => `${el.tag}.${classes(el).join('.')}`), ['i.col', 'span.n', 'div.b']);
+    assert.equal(text(elements(head)[1]!), String(i + 1));
+    const b = elements(elements(head)[2]!);
+    assert.deepEqual(b.map((el) => `${el.tag}${classes(el).length ? '.' : ''}${classes(el).join('.')}`), ['span', 'small', i === 2 ? 'button.use.on' : 'button.use']);
+    assert.equal(text(b[0]!), `Take ${i + 1}`);
+    assert.equal(text(b[2]!), i === 2 ? 'Used' : 'Use');
+    assert.equal(findAll(head, byClass('msr')).length, 0, 'no listen button');
+  }
+  // The length in the info line's length format: the passes are 2 bars long.
+  assert.deepEqual(rows.slice(0, 3).map((head) => text(find(head, (el) => el.tag === 'small'))), ['1.0.0.0', '1.0.0.0', '1.0.0.0']);
+  const foot = rows[3]!;
+  assert.deepEqual(elements(foot).map((el) => `${el.tag}.${classes(el).join('.')}`), ['button.pickbtn', 'button.pickbtn']);
+  assert.deepEqual(elements(foot).map(text), ['Keep chosen', 'Takes to tracks']);
+  // A take's name and the foot's commands shorten with an ellipsis, their whole text in the title.
+  assert.deepEqual(elements(foot).map((el) => el.attrs.title), ['Keep chosen', 'Takes to tracks']);
+  assert.deepEqual(rows.slice(0, 3).map((head) => elements(elements(head)[2]!)[0]!.attrs.title), ['Take 1', 'Take 2', 'Take 3']);
+  // The header leaves the rows' height free below it.
+  assert.equal(styleOf(takeHeader(root), 'margin-bottom'), `${3 * 40 + 26}px`);
+});
+
+test('closed, no row is in the DOM and the header keeps its own height', () => {
+  const root = renderTakes({ open: false });
+  assert.equal(findAll(root, byClass('take-lanes')).length, 0);
+  assert.equal(findAll(root, byClass('tk-head')).length, 0);
+  assert.equal(styleOf(takeHeader(root), 'margin-bottom'), undefined);
+});
+
+test('in Traditional Chinese the words are takes-a\'s', () => {
+  const root = renderTakes({ locale: 'zh-Hant' });
+  assert.equal(text(find(takeHeader(root), byClass('pickbtn'))), '3 次');
+  assert.equal(find(takeHeader(root), byClass('pickbtn')).attrs['aria-label'], '3 次');
+  assert.deepEqual(findAll(root, byClass('tk-head')).map((head) => text(elements(elements(head)[2]!)[0]!)), ['第 1 次', '第 2 次', '第 3 次']);
+  assert.deepEqual(findAll(root, byClass('use')).map(text), ['選用', '選用', '已選用']);
+  assert.deepEqual(elements(find(root, byClass('tk-foot'))).map(text), ['只保留選用的', '拆成音軌']);
+  const hans = renderTakes({ locale: 'zh-Hans' });
+  assert.deepEqual(elements(find(hans, byClass('tk-foot'))).map(text), ['只保留选用的', '拆成音轨']);
+});
+
+test('without features.clipLanes, or without clip.set_mute, nothing of the take lanes is rendered and no box is held (UI redesign 11.2)', () => {
+  const noLanes = { ...FULL, features: { ...FULL.features, clipLanes: false } };
+  const noMute = { ...FULL, commands: (FULL.commands ?? []).filter((c) => c !== 'clip.set_mute') };
+  for (const caps of [noLanes, noMute]) {
+    const root = renderTakes({ caps });
+    assert.equal(findAll(root, (el) => /pickbtn|take-lanes|tk-head|tk-foot|use/.test(classes(el).join(' '))).length, 0);
+    assert.deepEqual(elements(find(takeHeader(root), byClass('r2'))).map((el) => classes(el)[0]), ['cfg', 'db', 'pan', 'hmeter']);
+    assert.equal(styleOf(takeHeader(root), 'margin-bottom'), undefined);
+  }
+});
+
+test('Keep the chosen one leaves with clip.remove or clip.set_lane, Takes to tracks with track.add, clip.move or clip.set_lane', () => {
+  const without = (...ops: string[]) => ({ ...FULL, commands: (FULL.commands ?? []).filter((c) => !ops.includes(c)) });
+  const foot = (caps: Capabilities) => elements(find(renderTakes({ caps }), byClass('tk-foot'))).map(text);
+  assert.deepEqual(foot(without('clip.remove')), ['Takes to tracks']);
+  assert.deepEqual(foot(without('track.add')), ['Keep chosen']);
+  assert.deepEqual(foot(without('clip.set_lane')), []);
+});
+
+test('while a proposal is heard the edit guard disables Use and the foot\'s buttons with its reason; the lanes still open and close', () => {
+  const root = renderTakes({ heard: 'br_1' });
+  for (const button of [...findAll(root, byClass('use')), ...elements(find(root, byClass('tk-foot')))]) {
+    assert.ok('disabled' in button.attrs, text(button));
+    assert.ok(button.attrs.title && button.attrs.title.length > 0);
+  }
+  assert.ok(!('disabled' in find(takeHeader(root), byClass('pickbtn')).attrs));
 });

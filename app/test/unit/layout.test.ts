@@ -39,6 +39,11 @@ import {
   type Zone,
 } from '../../src/renderer/shell/layout';
 import { createLayoutStore } from '../../src/renderer/shell/layout-store';
+import type { ClipEntity } from '../../src/renderer/model/document';
+import type { Snapshot } from '../../src/renderer/model/read-model';
+import type { RecordState } from '../../src/renderer/model/record';
+import { TakeLaneLatch } from '../../src/renderer/timeline/take-lanes';
+import { clip, snapshotOf, track } from './support/timeline';
 
 const WIDE: Viewport = { width: 1440, height: 900 };
 
@@ -301,7 +306,7 @@ test('serialize and parse one object; unknown or corrupt JSON falls back to the 
   const withHeights: Layout = { ...changed, stripWidth: 'narrow', trackHeights: { ses_a: { trk_1: 96 } } };
   const text = serializeLayout(withHeights);
   const object = JSON.parse(text) as Record<string, unknown>;
-  assert.deepEqual(Object.keys(object).sort(), ['addTrack', 'autoScroll', 'automationLanes', 'collapsed', 'inspector', 'monitorNotice', 'racks', 'sizes', 'snap', 'stripWidth', 'tabs', 'timeFormat', 'trackHeights', 'trackList']);
+  assert.deepEqual(Object.keys(object).sort(), ['addTrack', 'autoScroll', 'automationLanes', 'collapsed', 'inspector', 'monitorNotice', 'racks', 'sizes', 'snap', 'stripWidth', 'tabs', 'takeLanes', 'timeFormat', 'trackHeights', 'trackList']);
   assert.deepEqual(parseLayout(text), withHeights);
   for (const bad of [null, '', '{', 'null', '42', '[]', '"x"']) assert.deepEqual(parseLayout(bad), DEFAULT_LAYOUT, String(bad));
   // Field by field: a bad field falls back, the rest is kept.
@@ -792,4 +797,56 @@ test('monitorNotice is ask by default, an unknown value reads as ask, never is w
   const first = createLayoutStore({ storage });
   first.dispatch({ type: 'monitorNotice', value: 'never' });
   assert.equal(createLayoutStore({ storage }).getSnapshot().layout.monitorNotice, 'never');
+});
+
+// m6b-ui-take-lanes (UI redesign 3.5): open take lanes are a view setting, per
+// session and track, in siann.layout.v1, as the automation lanes are.
+test('open take lanes: none by default, toggled or set per track and session, stored and parsed', () => {
+  assert.deepEqual(DEFAULT_LAYOUT.takeLanes, {});
+  const toggle = (sessionId: string, trackId: string, open?: boolean): ShellAction => ({ type: 'takeLanes', sessionId, trackId, ...(open === undefined ? {} : { open }) });
+  const two = run(start(), toggle('ses_a', 'trk_1'), toggle('ses_a', 'trk_2', true), toggle('ses_b', 'trk_1'));
+  assert.deepEqual(two.layout.takeLanes, { ses_a: ['trk_1', 'trk_2'], ses_b: ['trk_1'] });
+  assert.equal(reduce(two, toggle('ses_a', 'trk_1', true)), two, 'open already');
+  const shut = reduce(two, toggle('ses_a', 'trk_1'));
+  assert.deepEqual(shut.layout.takeLanes, { ses_a: ['trk_2'], ses_b: ['trk_1'] });
+  assert.equal(reduce(shut, toggle('ses_a', 'trk_1', false)), shut, 'closed already');
+  assert.equal(reduce(shut, toggle('', 'trk_1')), shut, 'no session');
+  assert.deepEqual(two.layout.automationLanes, {}, 'the automation lanes are apart');
+  assert.deepEqual(viewFor(two.layout, 'ses_a').takeLanes, ['trk_1', 'trk_2']);
+  assert.deepEqual(viewFor(two.layout, null).takeLanes, []);
+  assert.deepEqual(parseLayout(serializeLayout(two.layout)), two.layout);
+  assert.deepEqual(parseLayout(JSON.stringify({ takeLanes: { s: ['a', 3, 'a'], t: 'x' } })).takeLanes, { s: ['a'] });
+  assert.deepEqual(parseLayout('{}').takeLanes, {}, 'a layout stored before take lanes');
+});
+
+// The lanes open once by themselves when a loop recording ends (3.5): the
+// record state had a `loop`, then the document holds the take's committed clip
+// (clp_<takeId>) with a lane above 0 on its track. A close after that stays.
+test('the take lanes open once after a loop recording, and a later close stays closed', () => {
+  const pass = (id: string, lane: number, muted: boolean): ClipEntity => ({ ...clip(id, 'trk_v', 'med_tk1', '0', '0', '48000'), ...(lane > 0 ? { lane } : {}), ...(muted ? { muted: true as const } : {}) });
+  const before = snapshotOf(['trk_v', 'trk_o'], [track('trk_v'), track('trk_o')], [], []);
+  const after = snapshotOf(['trk_v', 'trk_o'], [track('trk_v'), track('trk_o')], [], [pass('clp_tk1', 0, true), pass('clp_tk1_2', 1, false)]);
+  const take = { takeId: 'tk1', trackId: 'trk_v', startFrame: '0', durableFrames: '96000', pass: 2, firstPass: 1, endedBy: null, overflows: null };
+  const recording: RecordState = { recording: true, committing: false, armed: ['trk_v'], loop: { left: '0', right: '48000' }, takes: [take] };
+  const store = createLayoutStore({ storage: null });
+  const latch = new TakeLaneLatch();
+  const open = (snapshot: Snapshot) => {
+    for (const trackId of latch.snapshot(snapshot)) store.dispatch({ type: 'takeLanes', sessionId: 'ses_1', trackId, open: true });
+    return store.getSnapshot().layout.takeLanes.ses_1 ?? [];
+  };
+  latch.record(recording);
+  assert.deepEqual(open(before), [], 'nothing before the commit');
+  latch.record({ ...recording, recording: false, committing: true, takes: [{ ...take, endedBy: 'stop' }] });
+  assert.deepEqual(open(after), ['trk_v'], 'open once the take\'s clips arrive');
+  store.dispatch({ type: 'takeLanes', sessionId: 'ses_1', trackId: 'trk_v' });
+  latch.record({ ...recording, recording: false, committing: false, takes: [{ ...take, endedBy: 'stop' }] });
+  assert.deepEqual(open(after), [], 'a later close stays closed');
+  // A recording without a loop opens nothing, and neither does a loop of one pass.
+  const plain = new TakeLaneLatch();
+  plain.record({ ...recording, loop: null });
+  assert.deepEqual(plain.snapshot(after), []);
+  const single = new TakeLaneLatch();
+  single.record(recording);
+  assert.deepEqual(single.snapshot(snapshotOf(['trk_v'], [track('trk_v')], [], [pass('clp_tk1', 0, false)])), []);
+  assert.deepEqual(single.snapshot(after), [], 'the take was seen committed: the latch is spent');
 });
