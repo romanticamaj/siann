@@ -805,6 +805,30 @@ function renderBuses(
 const busStrips = (root: Element) => strips(root).filter((s) => (s.attrs['data-testid'] ?? '').startsWith('mixer-strip-bus-'));
 const verb = (): BusEntity => ({ ...bus('bus_v', 'Verb'), gainMilliDb: -6000, pan: -2500 });
 const delay = (): BusEntity => ({ ...bus('bus_d', 'Delay'), mute: true });
+// The UX review's mix-ai mockup: sends-a's slots as its reading example draws
+// them ("傳送格的讀法": an on send, a pre-fader send, an off send), and the
+// contrast of a colour token on another (tokens.css, WCAG relative luminance).
+const MIX_AI = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', '..', 'docs', 'superpowers', 'specs', '2026-12-20-siann-ux-review', 'mix-ai', 'mockup.html'), 'utf8').replace(/\r\n/g, '\n');
+const SENDS_A_SLOTS = findAll(parse(/傳送格的讀法[^<]*<\/p>\s*(<div[^>]*>[\s\S]*?<\/div>\s*<\/div>)/.exec(MIX_AI)![1]!), byClass('slot'));
+const RENDERER = path.resolve(__dirname, '..', '..', '..', 'renderer');
+const TOKENS = fs.readFileSync(path.join(RENDERER, 'tokens.css'), 'utf8');
+function contrast(fgToken: string, bgToken: string): number {
+  const lum = (name: string) => {
+    const m = new RegExp(`${name}:\\s*#([0-9A-Fa-f]{6})`).exec(TOKENS);
+    assert.ok(m, name);
+    const [r, g, b] = [0, 2, 4].map((i) => parseInt(m![1]!.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const [fg, bg] = [lum(fgToken), lum(bgToken)];
+  return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+}
+// The rules of shell.css, comments stripped, by selector.
+const SHELL_RULES = [...fs.readFileSync(path.join(RENDERER, 'shell.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({ selectors: m[1]!.split(',').map((x) => x.trim()), body: m[2]! }));
+const colourOf = (selector: string) => {
+  const rules = SHELL_RULES.filter((r) => r.selectors.includes(selector) && /(^|;)\s*color\s*:/.test(r.body));
+  assert.ok(rules.length > 0, `no colour for ${selector}`);
+  return /(?:^|;)\s*color\s*:\s*var\((--[\w-]+)\)/.exec(rules[rules.length - 1]!.body)![1]!;
+};
 const NO_BUS_ADD: Capabilities = { ...FULL, commands: (FULL.commands ?? []).filter((c) => c !== 'bus.add') };
 
 test('a bus strip has strip()\'s rows in its order and classes, its colour the palette entry of its id', () => {
@@ -917,10 +941,24 @@ test('the Sends rack (m5c-ui-sends): a .slot.send-slot is the on dot, the name a
   const [off, on, empty] = elements(rack);
   assert.equal(off!.attrs.title, 'Delay · -12.0 dB · PRE');
   assert.equal(on!.attrs.title, 'Verb · -6.0 dB · POST');
-  // sends-a's slot: .pw, .n, .v, in that order (the drag tooltip after them).
+  // sends-a's slot, compared with the mockup's own markup ("傳送格的讀法"):
+  // span.fill, .pw, .n, .v for a send that is on, and .pw, .n, .v for one that
+  // is off (no fill); the drag tooltip after them. The app's .pw is a button
+  // (the on switch) and its .n carries send-level, beside the mockup's classes.
   const parts = (slot: Element) => elements(slot).filter((el) => !classes(el).includes('value-tooltip'));
-  assert.deepEqual(parts(on!).map(sig), ['button.on.pw', 'span.n.send-level', 'span.v']);
-  assert.deepEqual(parts(off!).map(sig), ['button.pw', 'span.n.send-level', 'span.v']);
+  const [mockOn, , mockOff] = SENDS_A_SLOTS;
+  const sameShape = (app: Element, mock: Element, what: string) => {
+    assert.equal(parts(app).length, elements(mock).length, `${what}: ${parts(app).map(sig).join(' ')} against ${elements(mock).map(sig).join(' ')}`);
+    elements(mock).forEach((m, i) => {
+      for (const c of classes(m)) assert.ok(classes(parts(app)[i]!).includes(c), `${what}: child ${i} (${sig(parts(app)[i]!)}) lacks .${c}`);
+    });
+  };
+  sameShape(on!, mockOn!, 'an on send');
+  sameShape(off!, mockOff!, 'an off send');
+  assert.equal(parts(on!)[0]!.tag, elements(mockOn!)[0]!.tag, 'the fill is a span');
+  // The fill's width is set inline from the fader's taper, as the mockup's.
+  assert.equal(styleOf(find(on!, byClass('fill')), 'width'), `${(milliDbToPosition(-6000) * 100).toFixed(1)}%`);
+  assert.equal(findAll(off!, byClass('fill')).length, 0, 'an off send draws no fill');
   // The dot is the on switch.
   const dot = find(on!, byClass('pw'));
   assert.equal(dot.attrs['data-testid'], 'send-on-snd_1');
@@ -956,30 +994,19 @@ test('the Sends rack (m5c-ui-sends): a .slot.send-slot is the on dot, the name a
   for (const strip of strips(renderBuses([kick()], [verb()], [], { racks: { shown: null } })).slice(0, 2)) assertEmptyBox(find(strip, byClass('ins')), 'none lit');
 });
 
-test('a send that is off keeps its value at --tx-2 as sends-a draws it (only the dot and the name dim), at least 4.5:1 on the slot (UI redesign 11.2)', () => {
-  const renderer = path.resolve(__dirname, '..', '..', '..', 'renderer');
-  const css = fs.readFileSync(path.join(renderer, 'shell.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  const rules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({ selectors: m[1]!.split(',').map((s) => s.trim()), body: m[2]! }));
+test('a send that is off: the value stays --tx-2 and the name --tx-hint, as sends-a draws them (--tx-label), each at least 4.5:1 on the slot; only the dot takes --tx-4 (UI redesign 11.2)', () => {
   // No rule recolours the value of an off slot.
-  const offValue = rules.filter((r) => r.selectors.some((s) => /\.off\b/.test(s) && /\.v\b/.test(s)) && /(^|;)\s*color\s*:/.test(r.body));
+  const offValue = SHELL_RULES.filter((r) => r.selectors.some((x) => /\.off\b/.test(x) && /\.v\b/.test(x)) && /(^|;)\s*color\s*:/.test(r.body));
   assert.deepEqual(offValue.map((r) => r.selectors.join(', ')), [], 'a rule recolours the value of an off send');
-  // The value's own colour is --tx-2.
-  const value = rules.find((r) => r.selectors.includes('.send-slot > .v'));
-  assert.ok(value, '.send-slot > .v');
-  assert.match(value!.body, /(^|;)\s*color\s*:\s*var\(--tx-2\)/);
-  // --tx-2 on the slot's --bg-4 (tokens.css): WCAG relative-luminance contrast of at least 4.5:1.
-  const tokens = fs.readFileSync(path.join(renderer, 'tokens.css'), 'utf8');
-  const hex = (name: string) => {
-    const m = new RegExp(`${name}:\\s*#([0-9A-Fa-f]{6})`).exec(tokens);
-    assert.ok(m, name);
-    return [0, 2, 4].map((i) => parseInt(m![1]!.slice(i, i + 2), 16) / 255);
-  };
-  const lum = (rgb: number[]) => {
-    const [r, g, b] = rgb.map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
-  };
-  const [fg, bg] = [lum(hex('--tx-2')), lum(hex('--bg-4'))];
-  assert.ok((Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05) >= 4.5);
+  assert.equal(colourOf('.send-slot > .v'), '--tx-2');
+  assert.ok(contrast('--tx-2', '--bg-4') >= 4.5, 'the value on the slot');
+  // The name of an off send (the slot's colour, which .n inherits): the bus it goes to, readable.
+  const name = colourOf('.slot.send-slot.off');
+  assert.ok(contrast(name, '--bg-4') >= 4.5, `the off send's name ${name} on --bg-4: ${contrast(name, '--bg-4').toFixed(2)}:1`);
+  assert.equal(colourOf('.islot.send-slot.off'), name, 'the Inspector\'s off send too');
+  assert.ok(!SHELL_RULES.some((r) => r.selectors.some((x) => /\.off\b/.test(x) && /\.n\b/.test(x)) && /(^|;)\s*color\s*:/.test(r.body)), 'no rule dims the name below the slot\'s colour');
+  // The mockup's off slot (sends-a's reading example) has the off class on the slot.
+  assert.ok(classes(SENDS_A_SLOTS[2]!).includes('off'));
 });
 
 test('the empty send slot with no bus: enabled while bus.add is listed (the menu adds one); aria-disabled with the reason without it', () => {
@@ -1000,9 +1027,18 @@ test('the Add Bus button stands after the last bus or ghost strip, before the ma
   assert.equal(button.tag, 'button');
   assert.deepEqual(classes(button), ['addbus']);
   assert.equal(button.attrs.title, 'Add bus');
+  assert.equal(button.attrs['aria-label'], 'Add bus');
   assert.ok(find(button, (el) => el.tag === 'svg'), 'the plus icon');
-  assert.equal(text(find(button, (el) => el.tag === 'span')), 'Add bus');
-  assert.equal(text(find(find(renderBuses([kick()], [], [], { locale: 'zh-Hant' }), byAttr('data-testid', 'mixer-add-bus')), (el) => el.tag === 'span')), '新增匯流排');
+  // The mockup's label is the short word, "匯流排", with "新增匯流排" its tooltip.
+  const mock = find(parse(/(<button class="addbus"[\s\S]*?<\/button>)/.exec(MIX_AI)![1]!.replace(/\$\{svg\('plus'\)\}/, '<svg></svg>')), byClass('addbus'));
+  const zhButton = find(renderBuses([kick()], [], [], { locale: 'zh-Hant' }), byAttr('data-testid', 'mixer-add-bus'));
+  assert.equal(text(find(zhButton, (el) => el.tag === 'span')), text(find(mock, (el) => el.tag === 'span')));
+  assert.equal(zhButton.attrs.title, mock.attrs.title);
+  assert.equal(text(find(button, (el) => el.tag === 'span')), 'Bus');
+  assert.equal(text(find(find(renderBuses([kick()], [], [], { locale: 'zh-Hans' }), byAttr('data-testid', 'mixer-add-bus')), (el) => el.tag === 'span')), '总线');
+  // Its 11 px label at 4.5:1 on --bg-1 (UI redesign 11.2; the mockup's --tx-label).
+  const label = colourOf('.mixer > .addbus');
+  assert.ok(contrast(label, '--bg-1') >= 4.5, `Add Bus's label ${label} on --bg-1: ${contrast(label, '--bg-1').toFixed(2)}:1`);
   // Without a bus, still there.
   assert.equal(findAll(renderBuses([kick()], [], []), byAttr('data-testid', 'mixer-add-bus')).length, 1);
   const reduced = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'capabilities-reduced.json'), 'utf8')) as Capabilities;
