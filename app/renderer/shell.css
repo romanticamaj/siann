@@ -984,11 +984,36 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
    way when the bar is short, and then only the start of the line clips:
    the licence and the source never shrink. Laid out on one baseline, it
    draws as the mockup's inline line does. */
-.statusbar .right:has(> .about) { min-width: 0; }
 .statusbar .about { display: flex; align-items: baseline; min-width: 0; color: inherit; }
 .statusbar .about:hover:not(:disabled) { color: var(--tx-2); }
 .about-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .about-tail { flex: none; white-space: pre; }
+/* What gives way in a status bar that lacks room, in order, at any width (UI
+   redesign 11.1, the status bar's decisions of 2026-12-22 and 2026-12-23: a
+   bar with dropouts and a tag is wider than 1440 px in the pseudo-locale, so
+   the order is by what fits and not by the window's width; with room nothing
+   here shows). The start of the about line shortens first (its name, version
+   and commit; the licence and the source never do): the right-hand group
+   shrinks before anything else, down to its smallest width. Then the device's
+   name shortens (the name of a running device, .lead; the bold title of
+   another state), and the dropouts' hint with it. The figures and the tags
+   never shrink, so "No input" and the converted rate stay in sight, and the
+   whole line is the segment's tooltip. Each shortened text is one clamped
+   line that breaks at any character, so its smallest width is a character
+   with the ellipsis, which is what gives the right-hand group a smallest
+   width (min-content) to stop at. Past all of that (the pseudo-locale,
+   dropouts with both tags) the segment is cut from its start, so the tags are
+   the last to go. At 1100 px and less the segment's kind is left out before
+   any of this (the media rule below). */
+.statusbar .right:has(> .about) { min-width: min-content; flex-shrink: 10000; }
+.statusbar .about-summary, .statusbar [data-part="status-device"] > :is(.lead, b:not(.num)) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; min-width: 0; overflow: hidden; white-space: normal; word-break: break-all; }
+/* A clamped box clips at its padding edge, and a glyph's antialiasing can
+   reach a fraction of a pixel past the text's own edge: a hairline of padding,
+   taken back by the margin, keeps the name's pixels what they are unclipped. */
+.statusbar [data-part="status-device"] > :is(.lead, b:not(.num)) { padding-inline: var(--hairline); margin-inline: calc(var(--hairline) * -1); }
+.statusbar [data-part="status-device"] { min-width: 0; overflow: hidden; justify-content: flex-end; }
+.statusbar [data-part="status-device"] > :not(.lead, b:not(.num)) { flex: none; }
+.statusbar .xruns-warn { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .about-panel, .confirm-dialog, .studio-setup, .pending-takes, .key-commands {
   width: min(var(--dialog-w), calc(100vw - var(--dialog-margin)));
   max-height: calc(100vh - var(--dialog-margin));
@@ -1400,25 +1425,11 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
   .lcd .cell[data-part="display-locators"], .lcd .display-locators-empty, .lcd .cell[data-part="display-tempo"], .lcd .cell[data-part="display-signature"] { display: none; }
   .lcd .cell[data-part="display-position"] { border-right: 0; }
   .brand { display: none; }
-  /* What gives way in the status bar, in order (UI redesign 11.1, the status
-     bar's decisions of 2026-12-22). The device segment leaves its kind out.
-     Then the start of the about line shortens (its name, version and commit;
-     the licence and the source never do): the right-hand group shrinks before
-     anything else, down to its smallest width. Then the device's name
-     shortens (the name of a running device, .lead; the bold title of another
-     state). The figures and the tags never shrink, so "No input" and the
-     converted rate stay in sight, and the whole line is the segment's
-     tooltip. Each shortened text is one clamped line that breaks at any
-     character, so its smallest width is a character with the ellipsis, which
-     is what gives the right-hand group a smallest width (min-content) to stop
-     at. Past all of that (the pseudo-locale, dropouts with both tags) the
-     segment is cut from its start, so the tags are the last to go. */
-  .statusbar .right:has(> .about) { min-width: min-content; flex-shrink: 10000; }
-  .statusbar .about-summary, .statusbar [data-part="status-device"] > :is(.lead, b:not(.num)) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; min-width: 0; overflow: hidden; white-space: normal; word-break: break-all; }
-  .statusbar [data-part="status-device"] { min-width: 0; overflow: hidden; justify-content: flex-end; }
-  .statusbar [data-part="status-device"] > :not(.lead, b:not(.num)) { flex: none; }
+  /* The device segment leaves its kind out, the first thing the status bar
+     gives up (UI redesign 11.1): by the window's width, because the kind is
+     part of the name's text run and not a box the bar can shrink. The rest of
+     the order is by what fits, with the status bar's other rules above. */
   .statusbar [data-part="status-device"] .kind { display: none; }
-  .statusbar .xruns-warn { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
 
 /* ---- adding a track (m5c-ui-add-track; UI redesign 11.1, 5A), ported from

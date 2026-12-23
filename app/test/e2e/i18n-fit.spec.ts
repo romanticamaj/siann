@@ -108,11 +108,11 @@ async function layOut(size: { width: number; height: number }, zones: readonly S
 }
 
 // Labelled controls whose content is wider than their box. The status bar's
-// device segment (m5c-ui-status-first-run) is measured at both sizes: under
-// 1100 px its device name shortens with an ellipsis inside it (span.lead, or
-// the bold title of a state that does not run), so the segment itself never
-// holds more than its box (UI redesign 11.1, the status bar's decisions of
-// 2026-12-22).
+// device segment (m5c-ui-status-first-run) is measured at both sizes: in a
+// bar that lacks room its device name shortens with an ellipsis inside it
+// (span.lead, or the bold title of a state that does not run), so the segment
+// itself never holds more than its box (UI redesign 11.1, the status bar's
+// decisions of 2026-12-22 and 2026-12-23).
 async function overflowing(within: string = LABELLED): Promise<string[]> {
   return page.evaluate((selector) => {
     const out: string[] = [];
