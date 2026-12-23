@@ -1350,7 +1350,8 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 /* A send slot (m5b-ui-sends-buses, m5c-ui-sends; the mix-ai mockup's sends-a
    slot): the level fills the slot from the left at the fader's taper
    (--send-fill, set inline) on the slot's own --bg-5 (UI redesign 11.1); a
-   send that is off dimmed as a bypassed insert. A strip's slot draws the on
+   send that is off dims its dot and name as a bypassed insert, and its
+   value stays at --tx-2 as sends-a draws it. A strip's slot draws the on
    dot (.pw, a button, for the slot's ::before), the bus's name (.n), the
    level control, and the value (.v), always shown, with the pre mark before
    it; the Inspector's slot keeps its buttons, the fill on the name. */
@@ -1366,7 +1367,6 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 .slot.send-slot > .pw:disabled { cursor: default; }
 .slot.send-slot > .n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .send-slot > .v { flex: none; font: var(--fw-ui) var(--fs-micro) var(--font-num); color: var(--tx-2); cursor: text; }
-.slot.send-slot.off > .v { color: var(--tx-4); }
 .send-slot > .v > .pre { font-family: var(--font-ui); }
 :lang(zh) .send-slot > .v > .pre { font-size: var(--fs-small); }
 .send-slot > .value-input { flex: 1 1 auto; min-width: 0; }

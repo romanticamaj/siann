@@ -956,6 +956,32 @@ test('the Sends rack (m5c-ui-sends): a .slot.send-slot is the on dot, the name a
   for (const strip of strips(renderBuses([kick()], [verb()], [], { racks: { shown: null } })).slice(0, 2)) assertEmptyBox(find(strip, byClass('ins')), 'none lit');
 });
 
+test('a send that is off keeps its value at --tx-2 as sends-a draws it (only the dot and the name dim), at least 4.5:1 on the slot (UI redesign 11.2)', () => {
+  const renderer = path.resolve(__dirname, '..', '..', '..', 'renderer');
+  const css = fs.readFileSync(path.join(renderer, 'shell.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({ selectors: m[1]!.split(',').map((s) => s.trim()), body: m[2]! }));
+  // No rule recolours the value of an off slot.
+  const offValue = rules.filter((r) => r.selectors.some((s) => /\.off\b/.test(s) && /\.v\b/.test(s)) && /(^|;)\s*color\s*:/.test(r.body));
+  assert.deepEqual(offValue.map((r) => r.selectors.join(', ')), [], 'a rule recolours the value of an off send');
+  // The value's own colour is --tx-2.
+  const value = rules.find((r) => r.selectors.includes('.send-slot > .v'));
+  assert.ok(value, '.send-slot > .v');
+  assert.match(value!.body, /(^|;)\s*color\s*:\s*var\(--tx-2\)/);
+  // --tx-2 on the slot's --bg-4 (tokens.css): WCAG relative-luminance contrast of at least 4.5:1.
+  const tokens = fs.readFileSync(path.join(renderer, 'tokens.css'), 'utf8');
+  const hex = (name: string) => {
+    const m = new RegExp(`${name}:\\s*#([0-9A-Fa-f]{6})`).exec(tokens);
+    assert.ok(m, name);
+    return [0, 2, 4].map((i) => parseInt(m![1]!.slice(i, i + 2), 16) / 255);
+  };
+  const lum = (rgb: number[]) => {
+    const [r, g, b] = rgb.map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const [fg, bg] = [lum(hex('--tx-2')), lum(hex('--bg-4'))];
+  assert.ok((Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05) >= 4.5);
+});
+
 test('the empty send slot with no bus: enabled while bus.add is listed (the menu adds one); aria-disabled with the reason without it', () => {
   const slot = (caps: Capabilities) => find(find(strips(renderBuses([kick()], [], [], { caps, racks: { shown: 'sends' } }))[0]!, byClass('ins')), byClass('empty'));
   assert.ok(!('aria-disabled' in slot(FULL).attrs));
