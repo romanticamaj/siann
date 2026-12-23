@@ -549,8 +549,8 @@ if (process.argv.includes('--print-literals')) console.log(JSON.stringify(render
 // (264 px), and the record path's rules are shell.css's under the module's
 // roots (.record-card, .monitor-menu, .monitor-latency), on existing tokens.
 // m5c-ui-io-names adds its roots: Studio Setup's ports (.studio-setup), the
-// input picker (.input-menu), the Inspector's In row (.irow) and the track's
-// setting under it (.io-set-to).
+// input picker (.input-menu), the Inspector's In row (.irow), the track's
+// setting under it (.io-set-to) and the add-track panel's Input (.add-track-pop).
 test('--popover-w is 264 px, and the record path\'s rules sit under their roots in shell.css', () => {
   assert.ok(tokens.has('popover-w'), 'tokens.css declares --popover-w');
   assert.ok(/--popover-w:\s*calc\(264px \* var\(--scale\)\);/.test(TOKENS_CSS), 'tokens.css declares --popover-w');
@@ -563,7 +563,7 @@ test('--popover-w is 264 px, and the record path\'s rules sit under their roots 
     const selectors = rule.slice(0, -1).split(',').map((x) => x.trim());
     for (const selector of selectors) {
       if (!/\.(btn0|pn|mini)(?![\w-])|\bb\.t(?![\w-])/.test(selector)) continue;
-      assert.ok(/^(:lang\(zh\)\s+)?\.(record-card|monitor-menu|monitor-latency|studio-setup|input-menu|irow|io-set-to)\b/.test(selector), `${selector} is under the module's root`);
+      assert.ok(/^(:lang\(zh\)\s+)?\.(record-card|monitor-menu|monitor-latency|studio-setup|input-menu|irow|io-set-to|add-track-pop)\b/.test(selector), `${selector} is under the module's root`);
     }
   }
   // Not in the shared rules, and not in the old mockup.

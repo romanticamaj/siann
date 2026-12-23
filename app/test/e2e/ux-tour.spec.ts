@@ -2390,3 +2390,99 @@ test('Studio Setup second phase tour (m5c-ui-setup-complete)', async () => {
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: Studio Setup second phase states to ${number - 1} in ${OUT}`);
 });
+
+// Names, stereo pairs and levels of inputs and outputs (m5c-ui-io-names; UI
+// redesign 11.1, "Names, pairs and levels"), appended after the others: Studio
+// Setup's port columns on the fake device with four outputs, a renamed and
+// linked input pair, the one input picker in the Inspector, the add-track
+// panel and the MixConsole's In slot, and the In row with no input open.
+// References: 2026-12-20-siann-ux-review/audio-setup/shots/audio-setup-a.png
+// and track-io.png.
+const IO_FEATURE = 'm5c-ui-io-names';
+
+test('Inputs and outputs tour (m5c-ui-io-names)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== IO_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(57, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: IO_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-io-names-'));
+  const t = translator(LOCALE as Locale);
+  const setup = async () => {
+    await expect.poll(() => app!.evaluate(({ Menu }) => Boolean(Menu.getApplicationMenu()?.getMenuItemById('studio.setup')))).toBe(true);
+    await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
+    await expect(page.getByTestId('studio-setup')).toBeVisible();
+  };
+  let run = 0;
+  const start = async (audio: AudioChoice) => {
+    await app?.close().catch(() => undefined);
+    run += 1;
+    const sessionDir = seedBundle(path.join(scratch, `run-${run}`), [
+      { id: 'trk_vox', name: 'Vox Lead', input: { port: 0, channels: 1 } },
+      { id: 'trk_keys', name: 'Keys' },
+    ]);
+    app = await launchApp({ sessionDir, userData: path.join(scratch, `user-data-${run}`), languages: LANGUAGES, audio, extraEngineArgs: ['--fake-outputs', '4'] });
+    page = await app.firstWindow();
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  };
+  try {
+    await start(FAKE_INPUT);
+    await setup();
+    await expect(page.getByTestId('io-ports')).toBeVisible();
+    await expect(page.getByTestId('io-main-0')).toHaveAttribute('aria-pressed', 'true');
+    await shoot(page, 'Studio Setup: inputs and outputs', 'The fake device\'s two inputs with their live levels and its four outputs as two pairs: each row the channel, the driver\'s name and a name field with the default as placeholder; the pair that plays carries the main output mark and the master\'s level, the other pair a quiet Set as main output; every output row has Test. Reference: audio-setup/shots/audio-setup-a.png.', { number: next(), ...feature });
+    await page.getByTestId('io-name-in-0').fill('Vox mic');
+    await page.getByTestId('io-name-in-0').press('Enter');
+    await page.getByTestId('io-link-in-0').click();
+    await expect(page.getByTestId('io-link-in-0')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('io-name-out-2').fill(LOCALE === 'en' ? 'Phones' : '耳機');
+    await page.getByTestId('io-name-out-2').press('Enter');
+    await shoot(page, 'Studio Setup: a named stereo pair', 'Inputs 1 and 2 linked: one row with a two-bar level, the name "Vox mic" kept for this device on this computer only; output 3/4 named too. Nothing of it reaches the project.', { number: next(), ...feature });
+    await page.getByTestId('setup-close').click();
+    await expect(page.getByTestId('studio-setup')).toBeHidden();
+
+    await page.getByTestId('track-header-trk_vox').locator('.name').click();
+    await page.getByTestId('inspector-input').click();
+    await expect(page.locator('.input-menu')).toBeVisible();
+    await shoot(page, 'Input picker: the Inspector', `The In row's picker: the open device's inputs by name with live levels, the track's own width first (a seeded track is stereo: the pair "Vox mic", then its sides "${t('io.left', { name: 'Vox mic' })}" and the right), No input, and Studio Setup… to rename or pair. Reference: audio-setup/shots/track-io.png.`, { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.input-menu')).toBeHidden();
+
+    await page.locator('[data-part="mixer-racks"]').getByTestId('rack-routing').click();
+    await expect(page.getByTestId('strip-input-trk_vox')).toBeVisible();
+    await shoot(page, 'MixConsole: the In slot', 'The routing rack of each audio track: In first, with the port\'s number and name, then Out. A bus has no In slot. The slot opens the same picker.', { number: next(), ...feature });
+    await page.getByTestId('strip-input-trk_keys').click();
+    await expect(page.locator('.input-menu')).toBeVisible();
+    await shoot(page, 'MixConsole: the In slot\'s picker', 'Keys is stereo: the pair first, then the mono inputs, each with its level.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.input-menu')).toBeHidden();
+    await page.getByTestId('track-header-trk_keys').locator('.name').click();
+    await page.keyboard.press('KeyT');
+    await expect(page.getByTestId('add-track-panel')).toBeVisible();
+    await page.getByTestId('add-track-input').click();
+    await expect(page.locator('.input-menu')).toBeVisible();
+    await shoot(page, 'Add track: the input picker', 'The add-track panel\'s Input is the same picker over the panel, which stays open: the proposed track\'s width first, the first free port chosen; a port of the other width takes the new track to it.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('add-track-panel')).toBeHidden();
+
+    await start({ output: 'fake', input: null });
+    await page.getByTestId('track-header-trk_vox').locator('.name').click();
+    await expect(page.getByTestId('inspector-input')).toHaveClass(/unset/);
+    await shoot(page, 'Inspector: no input device open', `No input is open: the In row reads "${t('io.unset')}" and opens Studio Setup; the line under it keeps the track's own setting, which nothing changed.`, { number: next(), ...feature });
+  } finally {
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: inputs and outputs states to ${number - 1} in ${OUT}`);
+});

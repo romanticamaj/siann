@@ -19,6 +19,7 @@ import { planArrivedMessage } from '../../src/renderer/i18n/messages';
 import { translator } from '../../src/renderer/i18n/t';
 import { MAC } from '../unit/support/devices';
 import { routeDevices } from './support/device-route';
+import { contrastOf } from './support/contrast';
 import { engineClient } from './support/engine-client';
 import { FAKE_INPUT } from './support/launch';
 import { Agent, agentFor, launchApp, seedBundle, selectPlan } from './support/seed';
@@ -2030,6 +2031,116 @@ test('Studio Setup\'s rate, buffer sizes, scale, read-only values and control pa
   for (const next of LOCALES) {
     await locale(next);
     await check('macOS', next);
+  }
+  expect(failures).toEqual([]);
+});
+
+// m5c-ui-io-names (UI redesign 11.1, "Names, pairs and levels"): Studio
+// Setup's port columns on the fake device with four outputs, the input
+// picker from the Inspector and from the MixConsole's In slot, and the In
+// row with no input open fit in every locale at either window size. A
+// driver's name and a slot's port name end in an ellipsis by design; the
+// words around them do not.
+test('Studio Setup\'s ports, the input picker, the In slot and the In row with no input fit in every locale at either window size', async () => {
+  test.setTimeout(300_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-io-names-'));
+  const PORTS = '.studio-setup .pcol-h h3, .studio-setup .pcol-h > span:not(.r), .studio-setup .prow .n, .studio-setup .mainmark, .studio-setup .btn0.test, .studio-setup .io-none';
+  const MENU = '.input-menu [role=option] > span, .input-menu .gh > span, .input-menu .mi > span';
+  const SLOT = '[data-part="mixer-racks"] .ins > .slot > em';
+  // The picker's words end in its ellipsis (.nm); the setting's sentence may
+  // wrap only where a locale's words do not fit the Inspector (the pseudo-locale).
+  const UNSET = '.irow .pick.unset';
+  const SET_TO = '.io-set-to > span';
+  const failures: string[] = [];
+  const check = async (what: string, selector: string) => {
+    for (const entry of [...(await overflowing(selector)), ...(await wrapped(selector))]) failures.push(`${what}: ${entry}`);
+  };
+  const inside = async (what: string, selector: string) => {
+    const ok = await page.locator(selector).first().evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5;
+    });
+    if (!ok) failures.push(`${what}: it leaves the window`);
+  };
+  const locale = async (next: string) => {
+    await page.evaluate((to) => window.__siannLocale!.setLocale(to as never), next);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', next);
+  };
+  const setup = async () => {
+    await expect.poll(() => app!.evaluate(({ Menu }) => Boolean(Menu.getApplicationMenu()?.getMenuItemById('studio.setup')))).toBe(true);
+    await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
+    await expect(page.getByTestId('studio-setup')).toBeVisible();
+  };
+  const start = async (run: string, audio: { output: string; input: string | null }) => {
+    await app?.close().catch(() => undefined);
+    const sessionDir = seedBundle(path.join(scratch, run), [
+      { id: 'trk_vox', name: 'Vox Lead', input: { port: 0, channels: 1 } },
+      { id: 'trk_keys', name: 'Keys' },
+    ]);
+    app = await launchApp({ sessionDir, userData: path.join(scratch, `user-data-${run}`), languages: ['en-US'], audio, extraEngineArgs: ['--fake-outputs', '4'] });
+    page = await app.firstWindow();
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  };
+  await start('open', FAKE_INPUT);
+  await setup();
+  await expect(page.getByTestId('io-ports')).toBeVisible();
+  await page.getByTestId('io-link-in-0').click();
+  // Small text that carries meaning has at least 4.5:1 (11.2): the driver's
+  // name, the channel count, the channel number and the headings.
+  for (const selector of ['.studio-setup .prow .d', '.studio-setup .pcol-h > span:not(.r)', '.studio-setup .prow .n', '.studio-setup .pcol-h h3', '.studio-setup .pcol-h .r']) {
+    const ratio = await contrastOf(page.locator(selector).first());
+    if (ratio < 4.5) failures.push(`${selector}: contrast ${ratio.toFixed(2)} under 4.5`);
+  }
+  for (const next of LOCALES) {
+    await locale(next);
+    for (const size of SIZES) {
+      await layOut(size);
+      await check(`${next} ${size.width}x${size.height} (ports)`, PORTS);
+      await inside(`${next} ${size.width}x${size.height} (ports)`, '[data-testid=studio-setup]');
+    }
+  }
+  await locale('en');
+  await page.getByTestId('setup-close').click();
+  await expect(page.getByTestId('studio-setup')).toBeHidden();
+  for (const next of LOCALES) {
+    await locale(next);
+    for (const size of SIZES) {
+      const where = `${next} ${size.width}x${size.height}`;
+      // The Inspector is in the left zone, collapsed under 1100 px.
+      await layOut(size, ['left']);
+      await page.getByTestId('track-header-trk_vox').locator('.name').click();
+      await page.getByTestId('inspector-input').click();
+      await expect(page.locator('.input-menu')).toBeVisible();
+      await check(`${where} (Inspector's picker)`, MENU);
+      await inside(`${where} (Inspector's picker)`, '.input-menu');
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.input-menu')).toBeHidden();
+      const racks = page.locator('[data-part="mixer-racks"]');
+      if ((await racks.count()) > 0 && (await racks.isVisible())) {
+        const routing = racks.getByTestId('rack-routing');
+        if ((await routing.getAttribute('aria-pressed')) !== 'true') await routing.click();
+        await expect(page.getByTestId('strip-input-trk_keys')).toBeVisible();
+        await check(`${where} (In slot)`, SLOT);
+        await page.getByTestId('strip-input-trk_keys').click();
+        await expect(page.locator('.input-menu')).toBeVisible();
+        await check(`${where} (In slot's picker)`, MENU);
+        await inside(`${where} (In slot's picker)`, '.input-menu');
+        await page.keyboard.press('Escape');
+        await expect(page.locator('.input-menu')).toBeHidden();
+      }
+    }
+  }
+  // No input open: the In row opens Studio Setup and names the track's setting.
+  await start('none', { output: 'fake', input: null });
+  for (const next of LOCALES) {
+    await locale(next);
+    for (const size of SIZES) {
+      await layOut(size, ['left']);
+      await page.getByTestId('track-header-trk_vox').locator('.name').click();
+      await expect(page.getByTestId('inspector-input')).toHaveClass(/unset/);
+      await check(`${next} ${size.width}x${size.height} (no input)`, UNSET);
+      for (const entry of next === 'pseudo' ? await overflowing(SET_TO) : [...(await overflowing(SET_TO)), ...(await wrapped(SET_TO))]) failures.push(`${next} ${size.width}x${size.height} (the track's setting): ${entry}`);
+    }
   }
   expect(failures).toEqual([]);
 });

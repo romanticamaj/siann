@@ -64,8 +64,9 @@ test.afterEach(async () => {
 });
 
 // `kept`: the audio file the last run wrote stays as it is (names, pairs and the main pair in it).
-async function launch(audio: AudioChoice | null = FAKE_INPUT, kept = false): Promise<void> {
-  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], audio: kept ? undefined : audio, extraEngineArgs: ['--fake-outputs', '4'] });
+// `hook`: the renderer's test hooks, the React commit count among them.
+async function launch(audio: AudioChoice | null = FAKE_INPUT, kept = false, hook = false): Promise<void> {
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], audio: kept ? undefined : audio, extraEngineArgs: ['--fake-outputs', '4'], hook });
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   engine = await engineClient(page);
@@ -212,6 +213,15 @@ test('c. levels are asked for while Studio Setup, a menu or the input card shows
   await expect.poll(meters).toEqual([true, false, true, false, true, false, true]);
   await page.keyboard.press('Escape');
   await expect.poll(meters).toEqual([true, false, true, false, true, false, true, false]);
+
+  // The record path's input card: Keys has no input, so its record enable opens it.
+  await page.getByTestId('track-record-trk_st').click({ force: true });
+  await expect(page.getByTestId('record-card').getByRole('option').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('record-card').locator('.lvl').first()).toBeVisible();
+  await expect.poll(meters).toEqual([true, false, true, false, true, false, true, false, true]);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('record-card')).toBeHidden();
+  await expect.poll(meters).toEqual([true, false, true, false, true, false, true, false, true, false]);
 });
 
 test('d. the menu\'s keys and width order; a choice is one track.set_input', async () => {
@@ -269,4 +279,23 @@ test('f. Test sends engine.test_tone with the row\'s first channel and width, an
   await openSetup();
   await expect(page.getByTestId('io-test-0')).toBeDisabled();
   await expect(page.getByTestId('io-test-0')).toHaveAttribute('title', en['io.recordingReason']);
+});
+
+test('g. the levels move with no React commit per frame, in Studio Setup and in the open menu', async () => {
+  await launch(FAKE_INPUT, false, true);
+  await inputOpen();
+  const commits = () => page.evaluate(() => (window as unknown as { __siannCommits?: number }).__siannCommits ?? 0);
+  await openSetup();
+  await expect.poll(meters).toEqual([true]);
+  let before = await commits();
+  await page.waitForTimeout(1000);
+  expect(await commits()).toBeLessThanOrEqual(before + 2);
+  await closeSetup();
+  await selectTrack('trk_mono');
+  await page.getByTestId('inspector-input').click();
+  await expect(page.locator('.input-menu')).toBeVisible();
+  await expect.poll(meters).toEqual([true, false, true]);
+  before = await commits();
+  await page.waitForTimeout(1000);
+  expect(await commits()).toBeLessThanOrEqual(before + 2);
 });
