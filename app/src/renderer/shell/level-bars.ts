@@ -14,7 +14,7 @@ import { milliDbToPosition } from '../mixer/taper';
 import type { MeterReading } from '../model/meter-store';
 
 export interface LevelElement {
-  readonly style: { width: string; left: string };
+  readonly style: { width: string; left: string; visibility?: string };
   textContent: string | null;
   readonly classList: { toggle(name: string, force?: boolean): boolean };
 }
