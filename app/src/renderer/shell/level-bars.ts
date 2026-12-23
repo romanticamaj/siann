@@ -101,7 +101,11 @@ export class LevelBars {
     if (!reading) return;
     if (target.bars.length > 1) target.bars.forEach((bar, i) => (bar.style.width = percent(levelFraction(reading.channels[i]?.level ?? FLOOR_DB))));
     else if (target.bars[0]) target.bars[0].style.width = percent(levelFraction(Math.max(reading.channels[0].level, reading.channels[1].level)));
-    if (target.hold) target.hold.style.left = percent(levelFraction(reading.hold));
+    if (target.hold) {
+      // No tick at the floor: a silent port shows an empty bar.
+      target.hold.style.left = percent(levelFraction(reading.hold));
+      target.hold.style.visibility = reading.hold > FLOOR_DB ? '' : 'hidden';
+    }
   }
 }
 
