@@ -22,7 +22,7 @@
 /* The app's overlays, which the mockup does not draw, keep the plain text
    styles of the page before the port: every zone takes base.css's body text,
    as the mockup does. */
-.toasts, .about-panel, .confirm-dialog, .studio-setup, .start-view, .time-format-menu, .grid-type-menu, .event-display-menu, .click-level, .record-options, .pending-takes, .key-commands, .track-menu, .add-track-pop, dialog.dlg {
+.toasts, .about-panel, .confirm-dialog, .studio-setup, .start-view, .time-format-menu, .grid-type-menu, .event-display-menu, .click-level, .record-options, .pending-takes, .key-commands, .track-menu, .take-menu, .add-track-pop, dialog.dlg {
   line-height: var(--line-height);
   letter-spacing: normal;
   font-variant-numeric: tabular-nums;
@@ -607,6 +607,26 @@ input.marker-rename {
   font-size: var(--fs-small);
 }
 .lane-head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The take lanes (m6b-ui-take-lanes; UI redesign 3.5; the arrange mockup's
+   takes-a): one .take-lanes per track with open take lanes, after every .th
+   and .lane-head, placed under its header as the automation rows' heads are;
+   ui/project-zone.css draws its .tk-head rows and Use. The foot holds Keep the
+   chosen one and Takes to tracks; the header's second row the .pickbtn that
+   opens and closes them (takes-a's, its chevron turned while closed). */
+.take-lanes { position: absolute; left: 0; right: 0; }
+.tk-foot { box-sizing: border-box; height: var(--zone-foot-h); display: flex; align-items: center; gap: var(--space-1h); padding: 0 var(--space-2) 0 calc(var(--track-colour-w) + var(--track-number-w) + var(--space)); border-bottom: var(--hairline) solid var(--divider); background: var(--lane-odd); }
+.take-lanes .pickbtn, .th .r2 .pickbtn { flex: none; height: var(--ms-h); border-radius: var(--radius-s); background: var(--bg-3); border: var(--hairline) solid var(--line-2); padding: 0 var(--space-5q); display: inline-flex; align-items: center; gap: var(--space-3q); font-size: var(--fs-10h); color: var(--tx-1); white-space: nowrap; }
+.take-lanes .pickbtn:hover:not(:disabled), .th .r2 .pickbtn:hover { background: var(--bg-5); }
+.th .r2 .pickbtn[aria-expanded="false"] > svg:last-child { transform: rotate(-90deg); }
+/* The room they need in the 216 px list: beside the button the gain takes its
+   text's width, as takes-a's does (the row has no pan), so the meter keeps a
+   well; a take's name and the foot's two commands shorten with an ellipsis,
+   their whole text in their title, and its figures and Use never do (11.2). */
+.th .r2 > .pickbtn ~ .db { width: auto; flex: none; }
+.take-lanes .tk-foot .pickbtn { display: block; flex: 0 1 auto; min-width: 0; line-height: calc(var(--ms-h) - 2 * var(--hairline)); overflow: hidden; text-overflow: ellipsis; }
+.take-lanes .tk-head div > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.take-lanes .tk-head small, .take-lanes .tk-head .use { flex: none; }
+:lang(zh) .take-lanes .pickbtn, :lang(zh) .th .r2 .pickbtn, :lang(zh) .tk-head .use, :lang(zh) .tk-head small { font-size: var(--fs-small); }
 /* The mini meters: one canvas over the column, painting only inside the wells. */
 .track-meters { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
 /* At the narrow end the header keeps colour, name, M and S (spec 2.3). Record
@@ -1404,13 +1424,13 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
    .segc (ui/base.css). Both open at client coordinates (timeline/popup.ts).
    What the mockup draws and its report does not list as shared (.frow, .hint,
    .input, .pick, the buttons) is styled under the panel only (11.1). */
-.add-track-pop, .track-menu { position: fixed; outline: none; }
+.add-track-pop, .track-menu, .take-menu { position: fixed; outline: none; }
 /* The labels' column is the widest label's, so a longer language widens the panel;
    a long bus name in a list does not. */
 .add-track-pop { display: grid; grid-template-columns: minmax(calc(var(--field-h) * 3), auto) 1fr; column-gap: var(--space-2); width: max-content; min-width: calc(var(--field-h) * 13.75); max-width: 100vw; }
 .track-menu { max-width: calc(var(--space) * 80); }
 .track-menu .mh { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.track-menu .mi:disabled { color: var(--tx-4); background: none; }
+.track-menu .mi:disabled, .take-menu .mi:disabled { color: var(--tx-4); background: none; }
 .add-track-pop .segc > button { white-space: nowrap; }
 .add-track-pop .frow { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; margin: 0 0 var(--space-2); font-size: var(--fs-body); color: var(--tx-2); }
 .add-track-pop .hint { color: var(--tx-hint); font-size: var(--fs-small); white-space: nowrap; }

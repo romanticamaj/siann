@@ -146,6 +146,7 @@ export const en = {
   'glue.refused.other_media': 'Glue: the next clip plays other media',
   'glue.refused.source_not_continuous': 'Glue: the next clip does not continue in the media',
   'glue.refused.other_track': 'Glue: the clips are on different tracks',
+  'glue.refused.other_lane': 'Glue: the next clip is on another lane',
   'glue.refused.selection': 'Glue: no two adjacent pieces of the same media are selected',
   'repeat.title': 'Repeat',
   'repeat.count': 'Number of copies',
@@ -1086,6 +1087,30 @@ export const en = {
   'command.edit.deleteTime': 'Delete Time',
   'command.edit.insertSilence': 'Insert Silence',
   'command.edit.crop': 'Crop',
+  // m6b-ui-take-lanes (UI redesign 3.5, 3.6, 6.5).
+  'takes.count': ({ n }: { n: number }): string => plural('en', n, { one: `${n} take`, other: `${n} takes` }),
+  // The header's button: the number alone, so the header keeps its meter (UI redesign 3.5).
+  'takes.countShort': ({ n }: { n: number }): string => String(n),
+  'takes.toggle': 'Show or hide the take lanes',
+  'takes.take': 'Take {n}',
+  'takes.use': 'Use',
+  'takes.used': 'Used',
+  'takes.keep': 'Keep chosen',
+  'takes.toTracks': 'Takes to tracks',
+  'takes.trackName': '{track} Take {n}',
+  'takes.menuTitle': 'Which take to use',
+  'takes.showLanes': 'Show take lanes',
+  // When the lanes open by themselves after a loop recording (takes-a's status
+  // line); with the track's name first when several open at once.
+  'takes.opened': ({ n, take }: { n: number; take: number }): string =>
+    plural('en', n, { one: `Loop recorded ${n} take; take ${take} is heard`, other: `Loop recorded ${n} takes; take ${take} is heard` }),
+  'takes.openedNone': ({ n }: { n: number }): string => plural('en', n, { one: `Loop recorded ${n} take; none is heard`, other: `Loop recorded ${n} takes; none is heard` }),
+  'takes.openedOn': ({ track, n, take }: { track: string; n: number; take: number }): string =>
+    plural('en', n, { one: `${track}: loop recorded ${n} take; take ${take} is heard`, other: `${track}: loop recorded ${n} takes; take ${take} is heard` }),
+  'takes.openedOnNone': ({ track, n }: { track: string; n: number }): string =>
+    plural('en', n, { one: `${track}: loop recorded ${n} take; none is heard`, other: `${track}: loop recorded ${n} takes; none is heard` }),
+  'command.take.previous': 'Previous Take',
+  'command.take.next': 'Next Take',
 };
 
 export type Catalog = typeof en;

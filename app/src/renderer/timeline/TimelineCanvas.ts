@@ -241,6 +241,7 @@ import {
   RULER_LOWER,
   RULER_UPPER,
   clipBox,
+  clipWaveArea,
   clipRects,
   cornerHandles,
   deltaFrames,
@@ -255,6 +256,10 @@ import {
   lanesTopOf,
   rowsHeightOf,
   repeatHandle,
+  TAKE_FOOT_HEIGHT,
+  TAKE_LANE_HEIGHT,
+  takeBlockHeightOf,
+  takeRowAt,
   snapMove,
   snapTrim,
   titleStrip,
@@ -337,6 +342,11 @@ import { cropCommand, cutTimeCommand, deleteTimeCommand, insertSilenceCommand, s
 import { TOOL_ORDER, type Tool } from './tools';
 import { frameMarks } from '../perf/frame-marks';
 import { LayeredSurface } from './LayeredSurface';
+import { chooseClipCommand, chooseLaneCommand, stepTake as takeStep, takeLaneRows, takeTitle, type TakeLaneRow } from './take-lanes';
+
+// m6b-ui-take-lanes (the arrange mockup's .tlane .clip.dim): a muted clip in a
+// take lane row is drawn at 34 %; the heard one carries the lit outline.
+const TAKE_DIMMED_ALPHA = 0.34;
 
 // The tools (tools.ts; UI redesign spec 3.2): of P1-8 1 Object Selection and 3
 // Split; of m5b-ui-edit-more 4 Glue and 5 Erase; of m6a-ui-tools 2 Range
@@ -409,6 +419,16 @@ export interface TimelineCanvasOptions {
   // The tracks whose automation lanes are open (m6a-ui-automation), and its
   // changes; none when absent or on an engine without the lanes.
   readonly automationLanes?: { open(): readonly string[]; subscribe(listener: () => void): () => void };
+  // Takes in lanes (m6b-ui-take-lanes; UI redesign 3.5): whether the engine
+  // lists them (features.clipLanes and clip.set_mute), the tracks whose take
+  // lanes are open and its changes, and the take menu a closed track's take
+  // clip title opens (at client coordinates). None when absent.
+  readonly takeLanes?: {
+    enabled(): boolean;
+    open(): readonly string[];
+    subscribe(listener: () => void): () => void;
+    onMenu?(trackId: string, clipId: string, clientX: number, clientY: number): void;
+  };
   // The drag tooltip: shown, worded and placed by the overlay while dragging.
   readonly tooltip?: HTMLElement | null;
   // Which key is Mod for the tool modifiers ('other' when absent).
@@ -599,7 +619,18 @@ export interface TimelineTestHooks {
   clipAlpha(clipId: string): number | null;
   // The open automation rows (m6a-ui-automation) and the selected points' frames.
   laneRows(): LaneRowDrawn[];
+  // The open take lane rows as last drawn (m6b-ui-take-lanes), the foot rows apart.
+  takeRows(): TakeRowDrawn[];
   selectedPoints(): string[];
+}
+
+// An open take lane row as last drawn (m6b-ui-take-lanes; the e2e reads it).
+export interface TakeRowDrawn {
+  readonly trackId: string;
+  readonly index: number;
+  readonly lane: number;
+  readonly y: number;
+  readonly height: number;
 }
 
 // An open automation row as last drawn (m6a-ui-automation; the e2e reads it).
@@ -769,6 +800,8 @@ interface Palette {
   readonly barLine: string;
   readonly barLine4: string;
   readonly divider: string;
+  // The heard take's outline in a take lane row (m6b-ui-take-lanes).
+  readonly takeLit: string;
   readonly rulerUpper: string;
   readonly rulerLine: string;
   readonly rulerMajor: string;
@@ -958,6 +991,8 @@ export class TimelineCanvas {
   #alphas = new Map<string, number>();
   // The automation lanes (m6a-ui-automation): the open rows of the snapshot, the selected points (of one lane) and an open gesture.
   #laneRows: ReadonlyMap<string, readonly LaneRow[]> = new Map();
+  // The open take lane rows per track (m6b-ui-take-lanes), as last drawn.
+  #takeRows: ReadonlyMap<string, readonly TakeLaneRow[]> = new Map();
   #selectedPoints: { readonly key: string; readonly positions: ReadonlySet<string> } | null = null;
   #laneDrag: LaneDrag | null = null;
 
@@ -996,6 +1031,7 @@ export class TimelineCanvas {
       this.#unsubscribe.push(source.subscribe(() => this.#setView({ ...this.#view, laneHeights: source.get() })));
     }
     if (options.automationLanes) this.#unsubscribe.push(options.automationLanes.subscribe(() => this.invalidate()));
+    if (options.takeLanes) this.#unsubscribe.push(options.takeLanes.subscribe(() => this.invalidate()));
     const overlay = this.#overlay;
     const down = (e: PointerEvent) => this.#pointerDown(e);
     const move = (e: PointerEvent) => this.#pointerMove(e);
@@ -1512,6 +1548,14 @@ export class TimelineCanvas {
   testHooks(): TimelineTestHooks {
     return {
       clips: () => this.#rects.map((r) => ({ ...r, title: this.#titles.get(r.clipId) ?? r.mediaId })),
+      takeRows: () => {
+        const order = this.#options.model.getSnapshot()?.trackOrder ?? [];
+        const tops = laneTops(order, this.#view);
+        return [...this.#takeRows].flatMap(([trackId, rows]) => {
+          const top = tops[order.indexOf(trackId)]! + laneHeightOf(trackId, this.#view);
+          return rows.map((row, index) => ({ trackId, index, lane: row.lane, y: top + index * TAKE_LANE_HEIGHT, height: TAKE_LANE_HEIGHT }));
+        });
+      },
       peakColumns: (clipId) => ({ ...(this.#columns.get(clipId) ?? { drawn: 0, nonZero: 0 }) }),
       waveColumns: (clipId) => [...(this.#waves.get(clipId) ?? [])],
       parts: () => {
@@ -1596,7 +1640,7 @@ export class TimelineCanvas {
 
   // The clips in the one order they are drawn and hit in.
   #clipRects(snapshot: Snapshot): ClipRect[] {
-    return clipRects(snapshot, this.#view, { mutedUnder: this.#options.mutedUnder?.() === true });
+    return clipRects(snapshot, this.#view, { mutedUnder: this.#options.mutedUnder?.() === true, takeLanes: this.#takeLanesOn() });
   }
 
   // A double-click on a fade handle or inside a fade's shaded area switches
@@ -1691,6 +1735,15 @@ export class TimelineCanvas {
     const box = { x: 0, y: laneTops(order, view)[at]!, width: 0, height: laneHeightOf(trackId, view) };
     const move = revealScroll(box, view, lanesTopOf(view), maxScrollY(view, lanesHeight(order, view)));
     if (move) this.#setView({ ...view, scrollY: (view.scrollY ?? 0) + move.dy });
+  }
+
+  // Scrolls the lanes, which the track list follows, by `dy` pixels within
+  // their height, as the vertical wheel does: where the track list's own
+  // native scroll goes (a control below the view that takes the focus,
+  // TrackList.tsx; m6b-ui-take-lanes).
+  scrollLanesBy(dy: number): void {
+    const order = this.#options.model.getSnapshot()?.trackOrder ?? [];
+    this.#setView(scrollYBy(this.#view, dy, lanesHeight(order, this.#view) + this.#ghostLanes * this.#view.laneHeight));
   }
 
   // The ghost source changed: new ghosts redraw the content, a new outline the overlay.
@@ -1925,8 +1978,19 @@ export class TimelineCanvas {
     }
     const flags = this.#flags(e);
     const mods = toolModifiers(flags, this.#platform());
-    const found = hitTest(this.#clipRects(snapshot), x, y, { fades: this.#fadeHits() });
+    // A take lane row (m6b-ui-take-lanes): chooses, with every tool but Draw.
+    if (this.#state.tool !== 'draw' && this.#takeRows.size > 0 && this.#takeRowDown(snapshot, x, y)) return;
+    const found = hitTest(this.#clipRects(snapshot).filter((r) => r.takeRow === undefined), x, y, { fades: this.#fadeHits() });
     const hit = found ? { rect: found.rect, part: found.part } : null;
+    // Closed take lanes: a take clip's title opens the take menu with the Object Selection tool.
+    if (hit && hit.part === 'takeMenu') {
+      if (this.#state.tool === 'select' && !flags.shiftKey && !flags.ctrlKey && !flags.metaKey && this.#options.takeLanes?.onMenu) {
+        this.#select([hit.rect.clipId], hit.rect.clipId);
+        this.#options.takeLanes.onMenu(hit.rect.trackId, hit.rect.clipId, e.clientX, e.clientY);
+        return;
+      }
+      hit.part = 'body';
+    }
     // A fade's shaded area is the body for a press (its double-click is #doubleClick's).
     if (hit && (hit.part === 'fadeInArea' || hit.part === 'fadeOutArea')) hit.part = 'body';
     // The original of a moved, trimmed or removed clip is a clip: it selects as before, and pins its step.
@@ -2164,7 +2228,7 @@ export class TimelineCanvas {
     const gain = hit?.part === 'gain';
     const title = gain ? (this.#options.locale?.t() ?? translator('en'))('clip.gainControl', { key: formatModifier(TOOL_MODIFIERS.fine, this.#platform()) }) : '';
     if (this.#overlay.title !== title) this.#overlay.title = title;
-    this.#overlay.style.cursor = onRow ?? this.#cursorFor(hit?.part ?? null, y, e.altKey === true, x);
+    this.#overlay.style.cursor = onRow ?? this.#cursorFor(hit?.rect.takeRow !== undefined ? 'takeMenu' : (hit?.part ?? null), y, e.altKey === true, x);
   }
 
   #cursorFor(part: HitPart | null, y: number, alt: boolean, x = 0): string {
@@ -2196,6 +2260,9 @@ export class TimelineCanvas {
         return alt ? 'copy' : 'grab';
       case 'gain':
         return 'ns-resize';
+      // A take clip's title (the take menu) or a clip in a take lane row (m6b-ui-take-lanes).
+      case 'takeMenu':
+        return 'pointer';
       case 'repeat':
         return this.#hoverClipId !== null && this.#state.selectedClipIds.includes(this.#hoverClipId) ? 'copy' : 'ew-resize';
       case 'cornerLeft':
@@ -2924,6 +2991,78 @@ export class TimelineCanvas {
     }
   }
 
+  // m6b-ui-take-lanes: the engine lists take lanes.
+  #takeLanesOn(): boolean {
+    return this.#options.takeLanes?.enabled() === true;
+  }
+
+  // The open take lane rows of each open track that has take lanes.
+  #openTakeRows(snapshot: Snapshot | null): Map<string, readonly TakeLaneRow[]> {
+    const rows = new Map<string, readonly TakeLaneRow[]>();
+    if (!snapshot || !this.#takeLanesOn()) return rows;
+    for (const trackId of this.#options.takeLanes?.open() ?? []) {
+      if (!snapshot.entities[`track:${trackId}`]) continue;
+      const lanes = takeLaneRows(snapshot, trackId);
+      if (lanes.length > 0) rows.set(trackId, lanes);
+    }
+    return rows;
+  }
+
+  // A clip's title; a take clip's names its take, with the menu mark while
+  // its track's lanes are closed (UI redesign 3.5).
+  #clipTitle(snapshot: Snapshot, rect: ClipRect, t: T): string {
+    const base = clipTitle(snapshot, rect);
+    if (!this.#takeLanesOn()) return base;
+    const open = this.#takeRows.has(rect.trackId);
+    if (!open && !rect.takeMenu) return base;
+    const clip = snapshot.entities[`clip:${rect.clipId}`] as ClipEntity | undefined;
+    const rows = this.#takeRows.get(rect.trackId);
+    const lane = clip?.lane ?? 0;
+    if (open && !rows?.some((row) => row.takeClipIds.includes(rect.clipId))) return base;
+    return takeTitle(base, lane, !open, t);
+  }
+
+  // A press in a take lane row (m6b-ui-take-lanes; 3.5 (b)): on a clip it is
+  // selected and chosen; on the row's empty space the row's take is chosen;
+  // the foot row takes nothing.
+  #takeRowDown(snapshot: Snapshot, x: number, y: number): boolean {
+    const at = takeRowAt(snapshot.trackOrder, y, this.#view);
+    if (!at) return false;
+    if (at.foot) return true;
+    const found = hitTest(this.#rects.filter((r) => r.takeRow !== undefined), x, y);
+    if (found) {
+      const clipId = found.rect.clipId;
+      this.#select([clipId], clipId);
+      void this.#send(() => chooseClipCommand(snapshot, clipId));
+      return true;
+    }
+    const row = this.#takeRows.get(at.trackId)?.[at.index];
+    if (row) void this.#send(() => chooseLaneCommand(snapshot, at.trackId, row.lane));
+    return true;
+  }
+
+  // Up and Down (take.previous, take.next; 3.5 (c)): the previous or the next
+  // take, of the selected take clip or of the selected track's open lanes.
+  // False when the rule does not apply, so the key keeps its other meaning.
+  stepTake(direction: -1 | 1, trackId: string | null): boolean {
+    const snapshot = this.#options.model.getSnapshot();
+    if (!snapshot || !this.#takeLanesOn()) return false;
+    const open = trackId !== null && (this.#options.takeLanes?.open() ?? []).includes(trackId);
+    const step = takeStep(snapshot, { trackId, selectedClipIds: this.#state.selectedClipIds, open, direction });
+    if (!step) return false;
+    if (step.select !== null) this.#select([step.select], step.select);
+    if (step.command) {
+      const command = step.command;
+      void this.#send(() => command);
+    }
+    return true;
+  }
+
+  // Selects one clip (the take menu's choice keeps the chosen take selected).
+  selectClip(clipId: string): void {
+    this.#select([clipId], clipId);
+  }
+
   #allows(op: string): boolean {
     return this.#options.allows ? this.#options.allows(op) : true;
   }
@@ -2975,6 +3114,7 @@ export class TimelineCanvas {
       barLine: read('--white-a060'),
       barLine4: read('--white-a110'),
       divider: read('--divider'),
+      takeLit: read('--white-a550'),
       rulerUpper: read('--ruler-upper'),
       rulerLine: read('--white-a050'),
       rulerMajor: read('--ruler-major'),
@@ -3043,7 +3183,8 @@ export class TimelineCanvas {
     this.#ghostLanes = adds.length;
     // The open automation rows (m6a-ui-automation), as the snapshot has them now.
     this.#laneRows = openLaneRows(snapshot, this.#options.automationLanes?.open() ?? []);
-    this.#view = { ...this.#view, laneRows: rowCounts(this.#laneRows) };
+    this.#takeRows = this.#openTakeRows(snapshot);
+    this.#view = { ...this.#view, laneRows: rowCounts(this.#laneRows), takeRows: Object.fromEntries([...this.#takeRows].map(([id, rows]) => [id, rows.length])) };
     // The scroll stays inside the lanes (the proposed ones too) when tracks go or shrink.
     const limit = maxScrollY(this.#view, lanesHeight(order, this.#view) + adds.length * this.#view.laneHeight);
     if ((this.#view.scrollY ?? 0) > limit) this.#view = { ...this.#view, scrollY: limit };
@@ -3079,10 +3220,12 @@ export class TimelineCanvas {
     const ghostDraw = snapshot ? this.#ghostShapes(ghosts, lanesOf, view, snapshot, parts) : { shapes: [], originals: new Map<string, number>(), outlined: new Set<string>(), removed: new Map<string, { step: number; mode?: 'solid' }>(), lanesRemoved: [], fades: [] as FadeGhostShape[] };
     const masks: Array<Omit<SurfacePart, 'id'>> = [];
     this.#rects.forEach((rect, index) => {
+      // A clip in a take lane row is drawn again from its own row: no part of the mockup's.
+      if (rect.takeRow !== undefined) return;
       const box = clipBox(rect);
       parts.push({ id: `clip-${index + 1}`, x: box.x, y: box.y, w: box.width, h: box.height });
       masks.push({ x: box.x, y: box.y + CLIP_TITLE_HEIGHT, w: box.width, h: Math.max(0, box.height - CLIP_TITLE_HEIGHT) });
-      if (snapshot) titles.set(rect.clipId, clipTitle(snapshot, rect));
+      if (snapshot) titles.set(rect.clipId, this.#clipTitle(snapshot, rect, words));
     });
     this.#contentParts = parts;
     this.#masks = masks;
@@ -3110,6 +3253,13 @@ export class TimelineCanvas {
         if (laneTop + laneHeight + rowsHeightOf(trackId, view) < top || laneTop > height) return;
         ctx.fillStyle = index % 2 ? palette.laneOdd : palette.laneEven;
         ctx.fillRect(0, laneTop, width, laneHeight + rowsHeightOf(trackId, view));
+        // The open take lane rows and their foot (m6b-ui-take-lanes) on
+        // --lane-even, takes-a's .tlane: under the tint and the grid, which
+        // run through each take row as through a lane.
+        const block = takeBlockHeightOf(trackId, view);
+        if (block === 0) return;
+        ctx.fillStyle = palette.laneEven;
+        ctx.fillRect(0, laneTop + laneHeight, width, block);
       });
       ghostLanes.forEach((lane, i) => {
         ctx.fillStyle = (order.length + i) % 2 ? palette.laneOdd : palette.laneEven;
@@ -3131,9 +3281,21 @@ export class TimelineCanvas {
         ctx.fillStyle = (barOf(mark) - 1) % BARS_PER_MAJOR === 0 ? palette.barLine4 : palette.barLine;
         ctx.fillRect(Math.round(mark.x), top, 1, height - top);
       }
+      // The foot row of open take lanes is no lane: plain --lane-even over the
+      // tint and the grid (takes-a's foot has no gridLines). Then the dividers
+      // under the lane, each take row, the foot row and each automation row.
+      ctx.fillStyle = palette.laneEven;
+      order.forEach((trackId, index) => {
+        const takes = view.takeRows?.[trackId] ?? 0;
+        if (takes > 0) ctx.fillRect(0, tops[index]! + laneHeightOf(trackId, view) + takes * TAKE_LANE_HEIGHT, width, TAKE_FOOT_HEIGHT);
+      });
       ctx.fillStyle = palette.divider;
       order.forEach((trackId, index) => {
-        for (let row = 0; row <= (view.laneRows?.[trackId] ?? 0); row += 1) ctx.fillRect(0, tops[index]! + laneHeightOf(trackId, view) + row * DEFAULT_LANE_HEIGHT - 1, width, 1);
+        const lane = tops[index]! + laneHeightOf(trackId, view);
+        const takes = view.takeRows?.[trackId] ?? 0;
+        for (let row = 1; row <= takes; row += 1) ctx.fillRect(0, lane + row * TAKE_LANE_HEIGHT - 1, width, 1);
+        const first = lane + takeBlockHeightOf(trackId, view);
+        for (let row = 0; row <= (view.laneRows?.[trackId] ?? 0); row += 1) ctx.fillRect(0, first + row * DEFAULT_LANE_HEIGHT - 1, width, 1);
       });
       this.#drawGhostLanes(ctx, ghostLanes, adds.map((g) => g.mode), palette);
       this.#drawRemovedLanes(ctx, ghostDraw.lanesRemoved, palette);
@@ -3155,9 +3317,23 @@ export class TimelineCanvas {
           waves.set(rect.clipId, []);
           continue;
         }
+        const mutedClip = (snapshot.entities[`clip:${rect.clipId}`] as ClipEntity | undefined)?.muted === true;
+        if (rect.takeRow !== undefined) {
+          // A take lane row (m6b-ui-take-lanes): a muted take at 34 %, the heard one lit.
+          const dim = dimmed.has(rect.trackId) || mutedClip;
+          this.#drawClip(ctx, snapshot, rect, palette, selected.has(rect.clipId), dim, titles.get(rect.clipId) ?? rect.mediaId, mutedClip ? TAKE_DIMMED_ALPHA : undefined);
+          if (!mutedClip) {
+            const box = clipBox(rect);
+            ctx.beginPath();
+            ctx.roundRect(box.x + OUTLINE_INSET, box.y + OUTLINE_INSET, box.width - 2 * OUTLINE_INSET, box.height - 2 * OUTLINE_INSET, box.radius);
+            ctx.strokeStyle = palette.takeLit;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+          continue;
+        }
         const ghostOriginal = ghostDraw.originals.has(rect.clipId) || ghostDraw.removed.has(rect.clipId);
         // A muted clip (m6a-ui-tools) is dimmed as a clip of a muted track is.
-        const mutedClip = (snapshot.entities[`clip:${rect.clipId}`] as ClipEntity | undefined)?.muted === true;
         const dim = dimmed.has(rect.trackId) || mutedClip;
         alphas.set(rect.clipId, ghostOriginal ? MOVED_ORIGINAL_ALPHA : dim ? CLIP_DIMMED_ALPHA : 1);
         const drawn = this.#drawClip(ctx, snapshot, rect, palette, selected.has(rect.clipId), dim, titles.get(rect.clipId) ?? rect.mediaId, ghostOriginal ? MOVED_ORIGINAL_ALPHA : undefined);
@@ -3276,7 +3452,9 @@ export class TimelineCanvas {
   // draw()'s clip(): the rounded body, then inside it the title strip, the
   // waveform in two tones and the title, then the outline; a selected clip in
   // its selected palette with its two lower corner squares; a dimmed track's
-  // clip at 50 %. Returns the waveform's columns.
+  // clip at 50 %. A clip in a take lane row (m6b-ui-take-lanes) is takes-a's
+  // piece() with an empty title: no strip, no title and no fade drawn, the
+  // waveform over the whole box. Returns the waveform's columns.
   #drawClip(ctx: CanvasRenderingContext2D, snapshot: Snapshot, rect: ClipRect, palette: Palette, selected: boolean, dimmed: boolean, title: string, override?: number): WaveColumn[] {
     const box = clipBox(rect);
     const tones = clipPalette(palette.track(rect.trackId), { bgWell: palette.bgWell, select: palette.select, outline: palette.clipOutline }, selected);
@@ -3292,20 +3470,23 @@ export class TimelineCanvas {
     ctx.beginPath();
     ctx.roundRect(box.x, box.y, box.width, box.height, box.radius);
     ctx.clip();
-    const strip = titleStrip(box);
-    ctx.fillStyle = tones.title;
-    ctx.fillRect(strip.x, strip.y, strip.width, strip.height);
-    const columns = this.#drawWaveform(ctx, snapshot, rect, box, tones, alpha);
+    const titled = rect.takeRow === undefined;
+    if (titled) {
+      const strip = titleStrip(box);
+      ctx.fillStyle = tones.title;
+      ctx.fillRect(strip.x, strip.y, strip.width, strip.height);
+    }
+    const columns = this.#drawWaveform(ctx, snapshot, rect, box, tones, alpha, titled);
     // The fades (m5b-ui-fades): draw()'s shade and curve, at the real length.
     for (const side of FADE_SIDES) {
       const fade = rect[side];
-      if (fade) this.#drawFade(ctx, box, side, fadePx(fade.length, this.#view.framesPerPixel), fade.curve, palette);
+      if (fade && titled) this.#drawFade(ctx, box, side, fadePx(fade.length, this.#view.framesPerPixel), fade.curve, palette);
     }
     ctx.font = `${TOKENS['fw-strong']} ${TOKENS['fs-micro']} ${palette.font}`;
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.fillStyle = tones.titleText;
-    if (box.width > TITLE_MIN_W) {
+    if (titled && box.width > TITLE_MIN_W) {
       // The title stays in view when the clip begins left of the canvas.
       const x = Math.max(box.x, 0) + TITLE_X;
       ctx.fillText(title, x, box.y + TITLE_Y, Math.max(0, box.x + box.width - x - TITLE_X));
@@ -3326,7 +3507,7 @@ export class TimelineCanvas {
       ctx.arc(handle.x, handle.y, handle.radius, 0, 2 * Math.PI);
       ctx.fill();
       // draw()'s fade triangles at the fades' ends (m5b-ui-fades).
-      if (this.#fadesOn()) this.#drawFadeHandles(ctx, box, rect, palette);
+      if (titled && this.#fadesOn()) this.#drawFadeHandles(ctx, box, rect, palette);
     }
     ctx.restore();
     return columns;
@@ -3742,14 +3923,16 @@ export class TimelineCanvas {
   // device pixel (waveform.ts): the outer layer fills between the min and the
   // max at half the clip's alpha, the inner layer the same range at 52 %.
   // Nothing before the peaks arrive.
-  #drawWaveform(ctx: CanvasRenderingContext2D, snapshot: Snapshot, rect: ClipRect, box: Box, tones: ClipPalette, alpha: number): WaveColumn[] {
+  #drawWaveform(ctx: CanvasRenderingContext2D, snapshot: Snapshot, rect: ClipRect, box: Box, tones: ClipPalette, alpha: number, titled = true): WaveColumn[] {
     const media = snapshot.entities[`media:${rect.mediaId}`] as MediaEntity | undefined;
     if (!media) return [];
     const pyramid = this.#options.peaks.get(media.contentHash);
     if (!pyramid) return [];
-    const half = (box.height - CLIP_TITLE_HEIGHT) / 2 - WAVE_MARGIN;
+    // Below the title strip; over the whole box of a clip without one.
+    const area = clipWaveArea(box, titled);
+    const half = area.height / 2 - WAVE_MARGIN;
     if (!(half > 0)) return [];
-    const mid = box.y + CLIP_TITLE_HEIGHT + (box.height - CLIP_TITLE_HEIGHT) / 2;
+    const mid = area.y + area.height / 2;
     const { columns: unfaded } = waveformColumns(pyramid, {
       sourceStart: Number(rect.sourceStart),
       length: Number(rect.length),

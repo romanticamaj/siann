@@ -44,6 +44,8 @@ test('every command is in exactly one category, the ten in their order', () => {
   // m6a-ui-tools: the four tools and F9 / F10 are Tools, the range and mute commands Edit.
   for (const id of ['tool.range', 'tool.zoom', 'tool.mute', 'tool.draw', 'tool.play', 'tool.previous', 'tool.next'] as const) assert.equal(categoryOf(id), 'tools', id);
   for (const id of ['edit.splitRange', 'edit.crop', 'edit.deleteTime', 'edit.cutTime', 'edit.insertSilence', 'edit.muteClips', 'edit.unmuteClips', 'edit.toggleMuteClips'] as const) assert.equal(categoryOf(id), 'edit', id);
+  // m6b-ui-take-lanes: the previous and the next take are Edit.
+  for (const id of ['take.previous', 'take.next'] as const) assert.equal(categoryOf(id), 'edit', id);
   assert.equal(categoryOf('track.add'), 'track');
   assert.equal(categoryOf('view.zoomIn'), 'zoom');
   assert.equal(categoryOf('focus.nextZone'), 'navigate');

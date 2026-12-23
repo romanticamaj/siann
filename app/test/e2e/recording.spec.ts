@@ -581,9 +581,9 @@ test('a loop recording: the red clip is the running pass; three passes become th
 
   // In the range every pass shares, a click takes the heard one.
   const rects = await expect
-    .poll(async () => (await hook<Array<{ clipId: string }>>('clips')).filter((r) => r.clipId.startsWith('clp_take_')).length)
+    .poll(async () => (await hook<Array<{ clipId: string; takeRow?: number }>>('clips')).filter((r) => r.clipId.startsWith('clp_take_') && r.takeRow === undefined).length)
     .toBe(passes)
-    .then(() => hook<Array<{ clipId: string; x: number; y: number; width: number; height: number; length: string }>>('clips'));
+    .then(async () => (await hook<Array<{ clipId: string; x: number; y: number; width: number; height: number; length: string; takeRow?: number }>>('clips')).filter((r) => r.takeRow === undefined));
   const rect = rects.find((r) => r.clipId === heard[0]!.id)!;
   const x = rect.x + (rect.width * (BAR / 4)) / Number(rect.length);
   const under = rects.filter((r) => r.clipId.startsWith('clp_take_') && x >= r.x && x < r.x + r.width);

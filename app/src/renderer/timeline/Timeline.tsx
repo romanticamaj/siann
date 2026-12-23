@@ -108,6 +108,8 @@ import { AddTrackPanel, addTrackGates } from './AddTrackPanel';
 import { TrackList } from './TrackList';
 import { TrackListDivider } from './TrackListDivider';
 import { TrackMenu } from './TrackMenu';
+import { TakeMenu } from './TakeMenu';
+import { chooseClipsCommand, loopTakesMessage, takeLaneGates, takeMenuItems, TakeLaneLatch } from './take-lanes';
 import { canDuplicate, trackMenuItems, type TrackMenuId } from './track-menu';
 import { MAX_FRAMES_PER_PIXEL } from './zoom';
 import { markersEnabled } from './markers';
@@ -187,6 +189,7 @@ const GLUE_REFUSED: Readonly<Record<GlueRefusal | 'selection', MessageKey>> = {
   other_media: 'glue.refused.other_media',
   source_not_continuous: 'glue.refused.source_not_continuous',
   other_track: 'glue.refused.other_track',
+  other_lane: 'glue.refused.other_lane',
   selection: 'glue.refused.selection',
 };
 
@@ -433,6 +436,8 @@ export function Timeline({
   // selected once the model has them.
   const [adding, setAdding] = useState<{ after: string | null; x: number; y: number } | null>(null);
   const [menu, setMenu] = useState<{ trackId: string; x: number; y: number } | null>(null);
+  // The take menu of a closed track's take clip (m6b-ui-take-lanes), at client coordinates.
+  const [takeMenu, setTakeMenu] = useState<{ trackId: string; clipId: string; x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [fresh, setFresh] = useState<ReadonlySet<string> | undefined>(undefined);
   const pendingTracks = useRef<readonly string[]>(NO_IDS);
@@ -531,6 +536,25 @@ export function Timeline({
           });
         },
       },
+      // m6b-ui-take-lanes: the open take lanes of this session, while the engine lists them.
+      takeLanes: {
+        enabled: () => takeLaneGates(canRef.current).lanes,
+        open: () => (sessionId !== null ? layout.getSnapshot().layout.takeLanes[sessionId] : undefined) ?? NO_IDS,
+        subscribe: (listener) => {
+          const lanes = () => layout.getSnapshot().layout.takeLanes;
+          let last = lanes();
+          return layout.subscribe(() => {
+            if (lanes() === last) return;
+            last = lanes();
+            listener();
+          });
+        },
+        onMenu: (trackId, clipId, x, y) => {
+          setMenu(null);
+          // After the press: the zone (tabIndex -1) takes the focus on it, which the menu then takes back.
+          window.setTimeout(() => setTakeMenu({ trackId, clipId, x, y }), 0);
+        },
+      },
       // m6a-ui-automation: the open lanes of this session, while the engine lists them.
       automationLanes: {
         open: () => (sessionId !== null && automationGates(canRef.current).lanes ? layout.getSnapshot().layout.automationLanes[sessionId] : undefined) ?? NO_IDS,
@@ -606,9 +630,49 @@ export function Timeline({
   const bandGate = loopClickGates(can).locators;
   const markerGate = markersEnabled(can);
   const lanesGate = automationGates(can).lanes;
+  const takesGate = takeLaneGates(can).lanes;
   useEffect(() => {
     timeline?.invalidate();
-  }, [timeline, bandGate, markerGate, lanesGate]);
+  }, [timeline, bandGate, markerGate, lanesGate, takesGate]);
+  // The take lanes open once by themselves after a loop recording (m6b-ui-take-lanes; 3.5):
+  // the latch notes the takes of a recording with a loop and gives back each
+  // track whose take clips have arrived; a later close stays closed. Each
+  // track that opens so says how many takes the loop recorded and which one is
+  // heard (takes-a's status line), in a toast until the message area of
+  // m5c-ui-feedback-window takes the window's messages; with the track's name
+  // when several open at once.
+  useEffect(() => {
+    if (!recordStore || !takesGate || sessionId === null) return undefined;
+    const latch = new TakeLaneLatch();
+    const opened = () => {
+      const current = client.model.getSnapshot();
+      if (!current) return;
+      const tracks = latch.snapshot(current);
+      for (const trackId of tracks) {
+        layout.dispatch({ type: 'takeLanes', sessionId, trackId, open: true });
+        const said = loopTakesMessage(current, trackId);
+        if (!said) continue;
+        const name = (current.entities[`track:${trackId}`] as TrackEntity | undefined)?.name ?? trackId;
+        const text = (locale: Parameters<typeof translator>[0]) => {
+          const t = translator(locale);
+          if (tracks.length > 1) return said.take === null ? t('takes.openedOnNone', { track: name, n: said.n }) : t('takes.openedOn', { track: name, n: said.n, take: said.take });
+          return said.take === null ? t('takes.openedNone', { n: said.n }) : t('takes.opened', { n: said.n, take: said.take });
+        };
+        toastsRef.current?.push(text(localeStore().getSnapshot()), text);
+      }
+    };
+    const noted = () => {
+      latch.record(recordStore.getSnapshot());
+      opened();
+    };
+    noted();
+    const offRecord = recordStore.subscribe(noted);
+    const offModel = client.model.subscribe(opened);
+    return () => {
+      offRecord();
+      offModel();
+    };
+  }, [recordStore, takesGate, sessionId, client, layout]);
   // The marker keys (m5b-ui-markers; window commands, as the locator keys):
   // Insert adds a position marker at the cursor (held while a proposal is
   // heard, the edit guard), Shift+3..9 and Num 3..9 go to position markers 3
@@ -859,8 +923,14 @@ export function Timeline({
     if (canAdd) offs.push(commands.register('project', 'track.add', () => openAdd()));
     if (canRef.current.command('track.rename')) offs.push(commands.register('project', 'track.rename', () => startRename(primaryRef.current)));
     if (canDuplicate(canRef.current)) offs.push(commands.register('project', 'track.duplicate', () => duplicateTrack(primaryRef.current)));
+    // m6b-ui-take-lanes (3.5 (c)): Up and Down choose the previous and the next
+    // take where one is chosen, and leave the key alone elsewhere.
+    if (takeLaneGates(canRef.current).lanes) {
+      offs.push(commands.register('project', 'take.previous', () => timeline.stepTake(-1, primaryRef.current)));
+      offs.push(commands.register('project', 'take.next', () => timeline.stepTake(1, primaryRef.current)));
+    }
     return () => offs.forEach((off) => off());
-  }, [timeline, commands, gateKey, canAdd, client, layout, openAdd, startRename, duplicateTrack]);
+  }, [timeline, commands, gateKey, canAdd, client, layout, openAdd, startRename, duplicateTrack, takesGate]);
 
   // Confirm rechecks the capability, the edit guard and the tracks
   // (model/recheck.ts): a changed set is shown and asked again; a reconnect
@@ -889,6 +959,7 @@ export function Timeline({
     setRemoving(null);
     setAdding(null);
     setMenu(null);
+    setTakeMenu(null);
     setRenaming(null);
   }, [timeline, reconnects]);
 
@@ -1104,6 +1175,25 @@ export function Timeline({
           at={adding}
           onAdd={addTracks}
           onClose={() => setAdding(null)}
+        />
+      ) : null}
+      {takeMenu && snapshot && takesGate && takeMenuItems(snapshot, takeMenu.clipId).length > 0 ? (
+        <TakeMenu
+          key={takeMenu.clipId}
+          items={takeMenuItems(snapshot, takeMenu.clipId)}
+          guard={guarded ? t(GUARD_REASON) : null}
+          at={takeMenu}
+          onChoose={(item) => {
+            setTakeMenu(null);
+            const current = client.model.getSnapshot();
+            if (!current || !allowed('clip.set_mute')) return;
+            if (send(client, chooseClipsCommand(current, item.clipIds))) timeline?.selectClip(item.clipIds[0]!);
+          }}
+          onShowLanes={() => {
+            setTakeMenu(null);
+            if (sessionId !== null) layout.dispatch({ type: 'takeLanes', sessionId, trackId: takeMenu.trackId, open: true });
+          }}
+          onClose={() => setTakeMenu(null)}
         />
       ) : null}
       {menu && menuTrack ? (

@@ -25,7 +25,8 @@ const FULL = 'app/test/unit/fixtures/capabilities-full.json';
 const REDUCED = 'app/test/unit/fixtures/capabilities-reduced.json';
 // m6b-ui-loop-record: an engine that records but has no loop recording.
 const NO_LOOP = 'app/test/unit/fixtures/capabilities-no-loop-recording.json';
-const SUBSETS = ['app/test/unit/fixtures/capabilities-no-plugins.json', 'app/test/unit/fixtures/capabilities-no-master.json', NO_LOOP];
+const NO_CLIP_LANES = 'app/test/unit/fixtures/capabilities-no-clip-lanes.json';
+const SUBSETS = ['app/test/unit/fixtures/capabilities-no-plugins.json', 'app/test/unit/fixtures/capabilities-no-master.json', NO_LOOP, NO_CLIP_LANES];
 const DOCS_PLACE = 'docs/schemas/protocol-*.md';
 
 const DOTTED = /^[a-z_]+\.[a-z_]+$/;
@@ -839,6 +840,17 @@ test('loop recording is documented and in the fixtures', () => {
   assert.match(engine, /clp_<takeId>_<n>/);
   assert.match(read('docs/schemas/protocol-core-v0.md'), /`loopRecording`/);
   assert.match(read(EVENTS_DOC), /"loop": \{"left": "\d+", "right": "\d+"\}/);
+});
+
+// m6b-ui-take-lanes: the fixture without take lanes is the full one less
+// features.clipLanes and the command clip.set_lane, so the app's take lanes are
+// absent against it (UI redesign 3.5, 11.2).
+test('the reduced fixture without take lanes is the full one less features.clipLanes and clip.set_lane', () => {
+  const full = JSON.parse(read(FULL));
+  const { clipLanes, ...features } = full.features;
+  assert.equal(clipLanes, true);
+  assert.ok(full.commands.includes('clip.set_lane'));
+  assert.deepEqual(JSON.parse(read(NO_CLIP_LANES)), { ...full, features, commands: full.commands.filter((c) => c !== 'clip.set_lane') });
 });
 
 // m6b-midi-record: the feature in every fixture that records, `kind` on the takes of

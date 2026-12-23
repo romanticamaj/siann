@@ -382,9 +382,10 @@ export function recheckTrackRemoval(shown: TrackRemoval, snapshot: Snapshot | nu
 
 // Why two clips do not glue: the next clip is on another track, it does not
 // start where the first ends (a gap or an overlap), it plays other media, or
-// its source position does not continue the first's. no_next: nothing follows
-// on the track.
-export type GlueRefusal = 'no_next' | 'gap' | 'other_media' | 'source_not_continuous' | 'other_track';
+// its source position does not continue the first's; other_lane: the two are
+// on different take lanes of the track (m6b-ui-take-lanes, Clip.lane). no_next:
+// nothing follows on the track's lane.
+export type GlueRefusal = 'no_next' | 'gap' | 'other_media' | 'source_not_continuous' | 'other_track' | 'other_lane';
 
 export interface GlueRefused {
   readonly refused: GlueRefusal;
@@ -398,6 +399,7 @@ export function isGlueRefused(value: unknown): value is GlueRefused {
 // the same media, the source running on. Null when they glue.
 export function glueCheck(first: ClipEntity, next: ClipEntity): GlueRefusal | null {
   if (first.trackId !== next.trackId) return 'other_track';
+  if ((first.lane ?? 0) !== (next.lane ?? 0)) return 'other_lane';
   const end = BigInt(first.position.value) + BigInt(first.length);
   if (BigInt(next.position.value) !== end) return 'gap';
   if (next.mediaId !== first.mediaId) return 'other_media';
@@ -405,14 +407,18 @@ export function glueCheck(first: ClipEntity, next: ClipEntity): GlueRefusal | nu
   return null;
 }
 
-// The audio clips of each track, by start (then id).
+// A track's take lane (m6b-ui-take-lanes): the clips glue goes along.
+const laneKey = (trackId: string, lane: number): string => `${trackId} ${lane}`;
+
+// The audio clips of each lane of each track (laneKey), by start (then id).
 function lanesOf(snapshot: Snapshot): Map<string, ClipEntity[]> {
   const lanes = new Map<string, ClipEntity[]>();
   for (const clip of snapshot.clips) {
     if (clip.schema !== 'siann.entity.clip.v1' || clip.position.domain !== 'audio') continue;
-    const lane = lanes.get(clip.trackId) ?? [];
+    const key = laneKey(clip.trackId, clip.lane ?? 0);
+    const lane = lanes.get(key) ?? [];
     lane.push(clip);
-    lanes.set(clip.trackId, lane);
+    lanes.set(key, lane);
   }
   for (const lane of lanes.values()) {
     lane.sort((a, b) => {
@@ -423,7 +429,7 @@ function lanesOf(snapshot: Snapshot): Map<string, ClipEntity[]> {
   return lanes;
 }
 
-// The clip after `clip` on its track: the nearest later start.
+// The clip after `clip` on its track's lane: the nearest later start.
 function nextOnTrack(lane: readonly ClipEntity[], clip: ClipEntity): ClipEntity | null {
   const index = lane.findIndex((c) => c.id === clip.id);
   return index >= 0 ? (lane[index + 1] ?? null) : null;
@@ -451,7 +457,7 @@ function joinRun(run: readonly ClipEntity[]): Command[] {
 export function glueCommand(snapshot: Snapshot, clipId: string, options: { readonly all?: boolean } = {}): TimelineCommand | GlueRefused | null {
   const clip = audioClip(snapshot, clipId);
   if (!clip) return null;
-  const lane = lanesOf(snapshot).get(clip.trackId) ?? [];
+  const lane = lanesOf(snapshot).get(laneKey(clip.trackId, clip.lane ?? 0)) ?? [];
   const run = [clip];
   for (;;) {
     const last = run[run.length - 1]!;
@@ -468,18 +474,21 @@ export function glueCommand(snapshot: Snapshot, clipId: string, options: { reado
 }
 
 // edit.glue: each run of consecutive selected pieces that glue, per track in
-// track order; a selected clip with no selected neighbour to join is left alone.
+// track order and per lane in lane order; a selected clip with no selected
+// neighbour to join is left alone.
 export function glueSelectionCommand(snapshot: Snapshot, clipIds: readonly string[]): TimelineCommand | null {
   const wanted = new Set(audioClips(snapshot, clipIds).map((c) => c.id));
   const lanes = lanesOf(snapshot);
   const commands: Command[] = [];
-  for (const trackId of snapshot.trackOrder) {
+  const lanesInUse = (trackId: string) =>
+    [...new Set(snapshot.clips.filter((c) => c.trackId === trackId).map((c) => c.lane ?? 0))].sort((a, b) => a - b).map((lane) => lanes.get(laneKey(trackId, lane)) ?? []);
+  for (const lane of snapshot.trackOrder.flatMap(lanesInUse)) {
     let run: ClipEntity[] = [];
     const flush = () => {
       if (run.length > 1) commands.push(...joinRun(run));
       run = [];
     };
-    for (const clip of lanes.get(trackId) ?? []) {
+    for (const clip of lane) {
       if (!wanted.has(clip.id)) {
         flush();
         continue;

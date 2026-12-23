@@ -137,8 +137,9 @@ test('the Ardour-era rows are gone: section 3.2 has no engine-gated row and sect
 // "Per acceptance item (`<feature>`):" maps the manifest's items, in order, to
 // the tests that cover them; a quoted title belongs to the last test file named
 // before it and must be a title in that file ("..." elides part of it). Every
-// native test the feature's row credits is one the paragraph cites.
-const REQUIRE_ITEM_PARAGRAPH = ['m5b-engine-monitoring'];
+// native test the feature's row credits is one the paragraph cites. An app e2e
+// spec is named `<name>.spec`.
+const REQUIRE_ITEM_PARAGRAPH = ['m5b-engine-monitoring', 'm6b-ui-take-lanes'];
 
 function walk(dir, out) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -160,6 +161,11 @@ function testFileIndex() {
   for (const file of walk(path.join(ROOT, 'app', 'test', 'unit'), [])) {
     const match = /^(.+)\.test\.tsx?$/.exec(path.basename(file));
     if (match && !files.has(match[1])) files.set(match[1], { file, native: false });
+  }
+  // An app e2e spec is cited as `<name>.spec` (m6b-ui-take-lanes).
+  for (const name of fs.readdirSync(path.join(ROOT, 'app', 'test', 'e2e'))) {
+    const match = /^(.+\.spec)\.ts$/.exec(name);
+    if (match && !files.has(match[1])) files.set(match[1], { file: path.join(ROOT, 'app', 'test', 'e2e', name), native: false });
   }
   for (const name of fs.readdirSync(path.join(ROOT, 'test'))) {
     const match = /^(.+)\.test\.js$/.exec(name);
