@@ -17,7 +17,7 @@
 import { useCallback, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 
 import { useT, type T } from '../i18n/t';
-import { inputLevelsAvailable } from '../model/input-levels';
+import { inputLevelRefs, inputLevelsAvailable } from '../model/input-levels';
 import { menuGroups, portName, portNumber } from '../model/io-names';
 import type { IoView } from '../model/io-names-store';
 import { portKey, sameInput, type InputPort } from '../model/input-ports';
@@ -35,6 +35,8 @@ export interface MenuOption {
   readonly name: string;
   // The meter of the port's first channel (device_input:<n>), null for No input.
   readonly meter: string | null;
+  // A stereo port's second channel (device_input:<n+1>), else null.
+  readonly pair: string | null;
   readonly two: boolean;
   // The width group it heads, when it is a group's first option.
   readonly group: 1 | 2 | null;
@@ -48,10 +50,10 @@ export function inputMenuOptions(view: Naming, width: 1 | 2, t: T): MenuOption[]
   const options: MenuOption[] = [];
   for (const group of menuGroups(width, view.inputCount)) {
     group.ports.forEach((port, i) =>
-      options.push({ key: portKey(port), port, number: portNumber(port), name: portName(port, naming, t), meter: `device_input:${port.port}`, two: port.channels === 2, group: i === 0 ? group.width : null }),
+      options.push({ key: portKey(port), port, number: portNumber(port), name: portName(port, naming, t), ...inputLevelRefs(port.port, port.channels), two: port.channels === 2, group: i === 0 ? group.width : null }),
     );
   }
-  options.push({ key: portKey(null), port: null, number: '', name: t('input.none'), meter: null, two: false, group: null });
+  options.push({ key: portKey(null), port: null, number: '', name: t('input.none'), meter: null, pair: null, two: false, group: null });
   return options;
 }
 
@@ -113,7 +115,7 @@ export function InputMenuView(props: InputMenuViewProps) {
       >
         <span className="pn">{option.number}</span>
         <span>{option.name}</span>
-        {option.port === null ? <span /> : levels ? <Level meter={option.meter} two={option.two} /> : null}
+        {option.port === null ? <span /> : levels ? <Level meter={option.meter} pair={option.pair} two={option.two} /> : null}
       </div>,
     );
   });

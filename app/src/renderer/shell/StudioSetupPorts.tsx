@@ -21,7 +21,7 @@
 import { useContext, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import { useT } from '../i18n/t';
-import { inputLevelsAvailable } from '../model/input-levels';
+import { inputLevelRefs, inputLevelsAvailable } from '../model/input-levels';
 import { portGroups, type PortGroup, type PortRow, type Side } from '../model/io-names';
 import type { IoView } from '../model/io-names-store';
 import { mainOutputAvailable, mainPair } from '../model/main-output';
@@ -110,7 +110,8 @@ export function PortColumns({ view, mainFirst, recording, actions, lit = null }:
     const first = r.channels[0]!;
     let tail = null;
     if (side === 'inputs') {
-      tail = meters ? <Level meter={`device_input:${first}`} two={r.channels.length === 2} /> : null;
+      const refs = inputLevelRefs(first, r.channels.length);
+      tail = meters ? <Level meter={refs.meter} pair={refs.pair} two={r.channels.length === 2} /> : null;
     } else {
       const marked = main && group.canLink && index === 0;
       const playing = marked && mainFirst === group.first;

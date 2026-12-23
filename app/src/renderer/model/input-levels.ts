@@ -16,6 +16,13 @@ export interface InputLevelsClient {
   subscribe(listener: () => void): () => void;
 }
 
+// The meters of an input port's level: engine.input_meters publishes
+// device_input:<n> as one mono entry per channel, so a stereo port's second
+// bar reads its second channel's entry (pair), never its first one twice.
+export function inputLevelRefs(first: number, channels: number): { readonly meter: string; readonly pair: string | null } {
+  return { meter: `device_input:${first}`, pair: channels === 2 ? `device_input:${first + 1}` : null };
+}
+
 export function inputLevelsAvailable(capabilities: Capabilities | null): boolean {
   const can = capabilitySelector(capabilities);
   return can.has('engine.input_meters') && can.feature('inputMeters');

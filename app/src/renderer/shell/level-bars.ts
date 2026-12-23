@@ -21,6 +21,10 @@ export interface LevelElement {
 
 export interface LevelTarget {
   readonly ref: string;
+  // A pair of mono entries (a linked input, a stereo option): the second
+  // bar's own ref; the first bar reads `ref`. Absent: `ref` is one entry with
+  // both channels (master) or a mono bar.
+  readonly pair?: string | null;
   // The `.lvl` itself (idle while its ref is not metered).
   readonly root: LevelElement;
   // One bar (the louder channel's), or a stereo pair's two.
@@ -109,6 +113,10 @@ export class LevelBars {
   }
 
   #write(target: LevelTarget): void {
+    if (target.pair) {
+      this.#writePair(target, target.pair);
+      return;
+    }
     const reading = this.#meters.read(target.ref);
     target.root.classList.toggle('idle', reading === null);
     if (target.figure) target.figure.textContent = levelFigure(reading?.hold ?? FLOOR_DB);
@@ -121,6 +129,24 @@ export class LevelBars {
       target.hold.style.visibility = reading.hold > FLOOR_DB ? '' : 'hidden';
     }
   }
+
+  #writePair(target: LevelTarget, pair: string): void {
+    const first = this.#meters.read(target.ref);
+    const second = this.#meters.read(pair);
+    target.root.classList.toggle('idle', first === null && second === null);
+    if (target.figure) target.figure.textContent = levelFigure(Math.max(first?.hold ?? FLOOR_DB, second?.hold ?? FLOOR_DB));
+    if (first === null && second === null) return;
+    [first, second].forEach((reading, i) => {
+      const bar = target.bars[i];
+      if (bar) bar.style.width = percent(levelFraction(loudest(reading)));
+    });
+  }
+}
+
+// A pair of mono entries: each bar its own channel's (louder side of a mono
+// entry, which carries it in both); idle only while neither is metered.
+function loudest(reading: MeterReading | null): number {
+  return reading ? Math.max(reading.channels[0].level, reading.channels[1].level) : FLOOR_DB;
 }
 
 const browserFrames: LevelFrames = {
@@ -138,7 +164,7 @@ export const LevelBarsContext = createContext<LevelBars | null>(null);
 
 // A ref callback for a `.lvl`: its <i> bars, its <u> tick and the figure in
 // the given sibling, written while it is mounted.
-export function useLevelRef(ref: string | null, figureOf?: (root: HTMLElement) => HTMLElement | null): (el: HTMLElement | null) => void {
+export function useLevelRef(ref: string | null, figureOf?: (root: HTMLElement) => HTMLElement | null, pair: string | null = null): (el: HTMLElement | null) => void {
   const bars = useContext(LevelBarsContext);
   const off = useRef<(() => void) | null>(null);
   return useCallback(
@@ -148,6 +174,7 @@ export function useLevelRef(ref: string | null, figureOf?: (root: HTMLElement) =
       if (!el || !bars || ref === null) return;
       const target: LevelTarget = {
         ref,
+        pair,
         root: el,
         bars: Array.from(el.querySelectorAll('i')),
         hold: el.querySelector('u'),
@@ -155,6 +182,6 @@ export function useLevelRef(ref: string | null, figureOf?: (root: HTMLElement) =
       };
       off.current = bars.add(target);
     },
-    [bars, ref, figureOf],
+    [bars, ref, figureOf, pair],
   );
 }

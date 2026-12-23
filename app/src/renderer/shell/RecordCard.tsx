@@ -108,7 +108,7 @@ function OptionList({ label, options, blocked, levels, onChoose }: { label: stri
         >
           <span className="pn">{option.number}</span>
           <span>{option.label}</span>
-          {levels ? <Level meter={option.ref} two={option.port.channels === 2} /> : null}
+          {levels ? <Level meter={option.ref} pair={option.pair} two={option.port.channels === 2} /> : null}
         </div>
       ))}
     </div>

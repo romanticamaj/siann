@@ -22,6 +22,7 @@
 import type { T } from '../i18n/t';
 import type { TrackEntity } from './document';
 import { inputLabel, inputPorts, type InputPort } from './input-ports';
+import { inputLevelRefs } from './input-levels';
 import { portName, type PortNaming } from './io-names';
 import type { Snapshot } from './read-model';
 import type { ArmBlock, RecordBlock } from './record';
@@ -35,6 +36,8 @@ export interface CardOption {
   readonly label: string;
   // The meter of the port's first channel (m5c-ui-io-names): device_input:<n>.
   readonly ref: string;
+  // A stereo port's second channel, device_input:<n+1> (one mono entry per channel); else null.
+  readonly pair: string | null;
 }
 
 export type CardAction =
@@ -92,12 +95,16 @@ export function cardOptions(open: number | null, channels: number, t: T, naming:
   const ports = inputPorts(open ?? 0);
   const width = channels === 2 ? 2 : 1;
   const ordered = [...ports.filter((p) => p.channels === width), ...ports.filter((p) => p.channels !== width)];
-  return ordered.map((port) => ({
-    port,
-    number: port.channels === 2 ? `${port.port + 1}/${port.port + 2}` : String(port.port + 1),
-    label: portName(port, naming, t),
-    ref: `device_input:${port.port}`,
-  }));
+  return ordered.map((port) => {
+    const { meter, pair } = inputLevelRefs(port.port, port.channels);
+    return {
+      port,
+      number: port.channels === 2 ? `${port.port + 1}/${port.port + 2}` : String(port.port + 1),
+      label: portName(port, naming, t),
+      ref: meter,
+      pair,
+    };
+  });
 }
 
 const studioSetup = (ctx: CardContext): CardAction | null => (ctx.studioSetup ? { kind: 'studioSetup', label: ctx.t('record.card.studioSetup') } : null);
