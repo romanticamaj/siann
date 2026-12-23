@@ -134,6 +134,17 @@ test('a. Studio Setup lists the fake device\'s inputs with levels and its four o
   await expect(outputs.locator('.mainmark[aria-pressed=true]')).toHaveCount(1);
   await expect(page.getByTestId('io-main-0')).toHaveAttribute('aria-pressed', 'true');
   await expect(outputs.locator('button.test')).toHaveCount(2);
+  // The main output pair's field shows its whole default name, and keeps it in its tooltip.
+  const field = page.getByTestId('io-name-out-0');
+  await expect(field).toHaveAttribute('placeholder', 'Stereo Out 1/2');
+  await expect(field).toHaveAttribute('title', 'Stereo Out 1/2');
+  const room = await field.evaluate((el: HTMLInputElement) => {
+    const style = getComputedStyle(el);
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    return el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - ctx.measureText(el.placeholder).width;
+  });
+  expect(room, 'the default name fits the main pair\'s field').toBeGreaterThanOrEqual(0);
 });
 
 test('b. a rename, a link and the main output on 3/4 are kept across a restart; the document is untouched', async () => {
@@ -298,4 +309,36 @@ test('g. the levels move with no React commit per frame, in Studio Setup and in 
   before = await commits();
   await page.waitForTimeout(1000);
   expect(await commits()).toBeLessThanOrEqual(before + 2);
+});
+
+// The Inspector's level row (track-io): the bar starts where In's picker
+// starts, armed or not, and it is idle with no figure once the track is
+// disarmed or another, unarmed track is selected (UI redesign 11.1, "Levels
+// only while shown").
+test('h. the Inspector\'s level row lines up with In\'s picker and clears its figure when the track is disarmed', async () => {
+  await launch();
+  await inputOpen();
+  await engine!.call('command.execute', { commands: [{ op: 'track.set_input', trackId: 'trk_mono', input: { port: 0, channels: 1 } }] });
+  await selectTrack('trk_mono');
+  const level = () => page.getByTestId('inspector-input-level');
+  const lined = async () => {
+    const pick = (await page.getByTestId('inspector-input').boundingBox())!;
+    const bar = (await level().locator('.lvl').boundingBox())!;
+    return Math.abs(bar.x - pick.x);
+  };
+  await expect(level().locator('.lvl')).toHaveClass(/idle/);
+  expect(await lined()).toBeLessThanOrEqual(0.5);
+  await engine!.call('record.arm', { trackId: 'trk_mono', armed: true });
+  await expect(level().locator('.lvl')).not.toHaveClass(/idle/);
+  await expect(level().locator('small')).toHaveText(/\S/);
+  expect(await lined()).toBeLessThanOrEqual(0.5);
+  await engine!.call('record.arm', { trackId: 'trk_mono', armed: false });
+  await expect(level().locator('.lvl')).toHaveClass(/idle/);
+  await expect(level().locator('small')).toHaveText('');
+  expect(await lined()).toBeLessThanOrEqual(0.5);
+  await engine!.call('record.arm', { trackId: 'trk_mono', armed: true });
+  await expect(level().locator('small')).toHaveText(/\S/);
+  await selectTrack('trk_st');
+  await expect(level().locator('.lvl')).toHaveClass(/idle/);
+  await expect(level().locator('small')).toHaveText('');
 });

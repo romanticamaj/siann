@@ -2046,7 +2046,7 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-io-names-'));
   const PORTS = '.studio-setup .pcol-h h3, .studio-setup .pcol-h > span:not(.r), .studio-setup .prow .n, .studio-setup .mainmark, .studio-setup .btn0.test, .studio-setup .io-none';
   const MENU = '.input-menu [role=option] > span, .input-menu .gh > span, .input-menu .mi > span';
-  const SLOT = '[data-part="mixer-racks"] .ins > .slot > em';
+  const SLOT = '.strip .ins > .slot > em';
   // The picker's words end in its ellipsis (.nm); the setting's sentence may
   // wrap only where a locale's words do not fit the Inspector (the pseudo-locale).
   const UNSET = '.irow .pick.unset';
@@ -2065,6 +2065,37 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
   const locale = async (next: string) => {
     await page.evaluate((to) => window.__siannLocale!.setLocale(to as never), next);
     await expect(page.locator('html')).toHaveAttribute('data-locale', next);
+  };
+  // Each port's name field (.pname) shows its name or its default name
+  // whole; only the pseudo-locale's may shorten, with an ellipsis, and every
+  // field keeps its whole text in its tooltip (11.2).
+  const names = async (what: string, whole: boolean) => {
+    const found = await page.locator('.studio-setup .pname').evaluateAll((els) =>
+      (els as HTMLInputElement[]).map((el) => {
+        const style = getComputedStyle(el);
+        const ctx = document.createElement('canvas').getContext('2d')!;
+        ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const text = el.value || el.placeholder;
+        const room = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        return { id: el.dataset.testid ?? '', text, room, width: ctx.measureText(text).width, title: el.title, ellipsis: style.textOverflow === 'ellipsis' };
+      }),
+    );
+    for (const f of found) {
+      if (f.title !== f.text) failures.push(`${what}: ${f.id} "${f.text}" has the tooltip "${f.title}"`);
+      if (!f.ellipsis) failures.push(`${what}: ${f.id} does not shorten with an ellipsis`);
+      if (whole && f.width > f.room + 0.5) failures.push(`${what}: ${f.id} "${f.text}" ${f.width.toFixed(1)} > ${f.room.toFixed(1)}`);
+    }
+  };
+  // Chinese text of at least 11 px (11.2).
+  const zhSize = async (what: string, selector: string) => {
+    for (const size of await page.locator(selector).evaluateAll((els) => els.map((el) => parseFloat(getComputedStyle(el).fontSize)))) {
+      if (size < 11) failures.push(`${what}: ${selector} at ${size}px under 11px`);
+    }
+  };
+  // Small text that carries meaning: at least 4.5:1 (11.2).
+  const contrast = async (what: string, selector: string) => {
+    const ratio = await contrastOf(page.locator(selector).first());
+    if (ratio < 4.5) failures.push(`${what}: ${selector}: contrast ${ratio.toFixed(2)} under 4.5`);
   };
   const setup = async () => {
     await expect.poll(() => app!.evaluate(({ Menu }) => Boolean(Menu.getApplicationMenu()?.getMenuItemById('studio.setup')))).toBe(true);
@@ -2096,6 +2127,7 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
     for (const size of SIZES) {
       await layOut(size);
       await check(`${next} ${size.width}x${size.height} (ports)`, PORTS);
+      await names(`${next} ${size.width}x${size.height} (names)`, next !== 'pseudo');
       await inside(`${next} ${size.width}x${size.height} (ports)`, '[data-testid=studio-setup]');
     }
   }
@@ -2121,9 +2153,15 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
         if ((await routing.getAttribute('aria-pressed')) !== 'true') await routing.click();
         await expect(page.getByTestId('strip-input-trk_keys')).toBeVisible();
         await check(`${where} (In slot)`, SLOT);
+        // The slot's In and Out labels and its port name: 4.5:1 and, in Chinese, 11 px.
+        if (next.startsWith('zh')) await zhSize(`${where} (In slot)`, `${SLOT}, .strip .ins > .slot > em + span`);
+        await contrast(`${where} (In slot)`, SLOT);
         await page.getByTestId('strip-input-trk_keys').click();
         await expect(page.locator('.input-menu')).toBeVisible();
         await check(`${where} (In slot's picker)`, MENU);
+        // The menu's Studio Setup hint.
+        if (next.startsWith('zh')) await zhSize(`${where} (In slot's picker)`, '.input-menu .mi > span + span');
+        await contrast(`${where} (In slot's picker)`, '.input-menu .mi > span + span');
         await inside(`${where} (In slot's picker)`, '.input-menu');
         await page.keyboard.press('Escape');
         await expect(page.locator('.input-menu')).toBeHidden();
@@ -2139,6 +2177,16 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
       await page.getByTestId('track-header-trk_vox').locator('.name').click();
       await expect(page.getByTestId('inspector-input')).toHaveClass(/unset/);
       await check(`${next} ${size.width}x${size.height} (no input)`, UNSET);
+      // The MixConsole's In slot with no input open: its state at 4.5:1 and, in Chinese, 11 px.
+      const racks = page.locator('[data-part="mixer-racks"]');
+      if ((await racks.count()) > 0 && (await racks.isVisible())) {
+        const routing = racks.getByTestId('rack-routing');
+        if ((await routing.getAttribute('aria-pressed')) !== 'true') await routing.click();
+        await expect(page.getByTestId('strip-input-trk_keys')).toHaveClass(/unset/);
+        const unset = '.strip .ins > .slot.unset > span';
+        if (next.startsWith('zh')) await zhSize(`${next} ${size.width}x${size.height} (no input)`, unset);
+        await contrast(`${next} ${size.width}x${size.height} (no input)`, unset);
+      }
       for (const entry of next === 'pseudo' ? await overflowing(SET_TO) : [...(await overflowing(SET_TO)), ...(await wrapped(SET_TO))]) failures.push(`${next} ${size.width}x${size.height} (the track's setting): ${entry}`);
     }
   }
