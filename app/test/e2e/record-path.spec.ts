@@ -316,7 +316,8 @@ test('d: a track without an input: the input card from its record enable and fro
   await page.keyboard.press('Enter');
   await expect(card()).toBeHidden();
   await expect(button).toHaveAttribute('aria-pressed', 'true');
-  const caused = gestures((await sent()).slice(before));
+  // The card's levels (engine.input_meters while it shows them, m5c-ui-io-names) are no gesture.
+  const caused = gestures((await sent()).slice(before)).filter((r) => r.method !== 'engine.input_meters');
   expect(caused.map((r) => r.method)).toEqual(['command.execute', 'record.arm']);
   expect(caused[0]!.params.commands).toEqual([{ op: 'track.set_input', trackId: 'trk_m', input: { port: 0, channels: 2 } }]);
   expect(caused[1]!.params).toMatchObject({ trackId: 'trk_m', armed: true });

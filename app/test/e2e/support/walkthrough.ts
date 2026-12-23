@@ -605,7 +605,7 @@ export class Walkthrough {
     const { page } = this;
     await page.keyboard.press('KeyT');
     await expect(page.getByTestId('add-track-name')).toBeFocused();
-    await expect(page.getByTestId('add-track-input')).toHaveValue(input);
+    await expect(page.getByTestId('add-track-input')).toHaveAttribute('data-value', input);
     await page.keyboard.press('Enter');
   }
 
@@ -849,7 +849,7 @@ export class Walkthrough {
     // input (the first one, from the add panel), armed with R. Its input meter is what the loopback carries,
     // which is how the click and the count-in are heard below.
     await this.selectTrack(this.trackC);
-    await expect(page.getByTestId('inspector-input')).toHaveValue('m0');
+    await expect(page.getByTestId('inspector-input')).toHaveAttribute('data-value', 'm0');
     expect((await this.track(this.trackC)).input).toEqual({ port: 0, channels: 1 });
     await this.focusProject();
     await this.selectTrack(this.trackC);
@@ -1196,7 +1196,11 @@ export class Walkthrough {
     this.trackD = (await this.hook<string[]>('lanes')).find((id) => ![this.trackA, this.trackB, this.trackC].includes(id))!;
     expect(this.trackD).toBeTruthy();
     await this.selectTrack(this.trackD);
-    await this.oneRevision('input', () => page.getByTestId('inspector-input').selectOption('m0'));
+    // The input picker (m5c-ui-io-names): its menu, then mono input 1.
+    await this.oneRevision('input', async () => {
+      await page.getByTestId('inspector-input').click();
+      await page.getByTestId('input-option-m0').click();
+    });
     await this.oneRevision('fader -20 dB', async () => {
       await page.getByTestId(`fader-value-${this.trackD}`).dblclick();
       await this.typeInFocused(page.getByTestId(`gain-input-${this.trackD}`), '-20');

@@ -73,7 +73,8 @@ test('choosing the input takes effect at once, is kept, and is selected again af
   await expect(page.getByTestId('setup-input').locator('option:checked')).toHaveText(en['setup.noInput']);
   // One kind of device: no driver row (the footer's buffer sizes are the one radio group). No Apply, and no control panel.
   await expect(dialog.locator('.setup-dev').getByRole('radiogroup')).toHaveCount(0);
-  await expect(dialog.getByRole('button')).toHaveText(['', en['setup.done']]);
+  // The port columns' own buttons (link, main output, Test; m5c-ui-io-names) aside.
+  await expect(dialog.locator('button:not([role]):not([data-testid=io-ports] button)')).toHaveText(['', en['setup.done']]);
   expect(await selects()).toEqual([]);
 
   await page.getByTestId('setup-input').selectOption('fake');

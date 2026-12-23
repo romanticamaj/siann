@@ -609,7 +609,8 @@ test('(i) while a proposal is heard every bus, send and routing control is disab
     // The Routing rack: every output selector.
     await rackSwitch('routing').click();
     for (const id of [`output-${KEYS}`, `output-${PAD}`, `output-${bus}`]) await expect(page.getByTestId(id), id).toBeDisabled();
-    await expect(page.getByTestId(`mixer-strip-${KEYS}`).locator('.ins .slot')).toHaveAttribute('title', reason);
+    // The Out slot (the In slot before it is m5c-ui-io-names').
+    await expect(page.getByTestId(`mixer-strip-${KEYS}`).locator('.ins div.slot')).toHaveAttribute('title', reason);
     // Nothing reached main.
     expect((await watcher.call('session.inspect')).revision).toBe(mainHead);
     expect((await entity(`bus:${bus}`))!.pan).toBe(0);
