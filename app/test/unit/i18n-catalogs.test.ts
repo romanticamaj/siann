@@ -68,6 +68,8 @@ const SENTINELS: Partial<Record<Key, Record<string, string | number>>> = {
   'takes.count': { n: 7 },
   'takes.countShort': { n: 7 },
   'takes.opened': { n: 7, take: 5 },
+  // m5c-ui-io-names: a column's channel count.
+  'io.channels': { count: 7 },
   'takes.openedNone': { n: 7 },
   'takes.openedOn': { track: 'Zq', n: 7, take: 5 },
   'takes.openedOnNone': { track: 'Zq', n: 7 },
@@ -634,4 +636,52 @@ test('the take lanes\' words are in every catalog, takes-a\'s in zh-Hant and the
   for (const [name, catalog] of [['en', en] as const, ['zh-Hant', zhHant] as const, ['zh-Hans', zhHans] as const]) {
     for (const key of keys) assert.ok(typeof catalog[key] === 'string' && (catalog[key] as string).length > 0, `${name} ${key}`);
   }
+});
+
+// m5c-ui-io-names: the port columns', the input picker's and the slot's words,
+// the mockup's (audio-setup, audio-setup-a and track-io) where 11.1 keeps
+// them, and the window's name, Studio Setup, for the menu's last item.
+test('the names, pairs and levels have their strings in the three catalogs, in the mockup\'s words', () => {
+  const words: Record<string, string> = {
+    'io.in': '輸入 {n}',
+    'io.inPair': '立體聲輸入 {first}/{second}',
+    'io.out': '輸出 {n}',
+    'io.outPair': '立體聲輸出 {first}/{second}',
+    'io.left': '{name} 左',
+    'io.right': '{name} 右',
+    'io.inputs': '輸入',
+    'io.outputs': '輸出',
+    'io.live': '即時音量',
+    'io.kept': '名稱只存在這台電腦',
+    'io.noInput': '沒有開啟輸入裝置，所以不能錄音。',
+    'io.noInputHint': '在上方的「輸入裝置」選一個。',
+    'io.nameOf': '輸入 {n} 的名稱',
+    'io.nameOfOut': '輸出 {n} 的名稱',
+    'io.link': '把 {first} 和 {second} 配成立體聲',
+    'io.linkTitle': '配成立體聲',
+    'io.unlink': '{pair} 立體聲配對',
+    'io.unlinkTitle': '立體聲：按一下拆成兩個單聲道',
+    'io.test': '測試',
+    'io.main': '主輸出',
+    'io.menuHead': '{device} 的輸入',
+    'io.studioSetup': '工作室設定…',
+    'io.studioSetupHint': '改名稱、配立體聲',
+    'io.unset': '尚未開啟輸入裝置',
+    'io.setTo': '音軌原本設定的是「{input}」',
+    'io.slotIn': '入',
+    'io.slotOut': '出',
+  };
+  for (const [key, text] of Object.entries(words)) {
+    assert.equal(zhHant[key as Key], text, key);
+    assert.ok(key in en && key in zhHans, key);
+  }
+  assert.equal((zhHant['io.channels'] as (p: { count: number }) => string)({ count: 6 }), '6 個聲道');
+  assert.equal((en['io.channels'] as (p: { count: number }) => string)({ count: 1 }), '1 channel');
+  assert.equal((en['io.channels'] as (p: { count: number }) => string)({ count: 6 }), '6 channels');
+  for (const key of ['io.setMain', 'io.recordingReason', 'io.slotNoDevice']) assert.ok(key in en && key in zhHant && key in zhHans, key);
+  // The menu names the window Studio Setup, never the mockup's 音訊設定 (11.1).
+  for (const [name, catalog] of CHINESE) for (const key of Object.keys(catalog).filter((k) => k.startsWith('io.'))) assert.ok(!/音訊設定|音频设置/.test(catalog[key as Key] as string), `${name} ${key}`);
+  assert.equal(en['io.studioSetup'], 'Studio Setup…');
+  assert.equal(en['io.left'], '{name} L');
+  assert.equal(en['io.right'], '{name} R');
 });

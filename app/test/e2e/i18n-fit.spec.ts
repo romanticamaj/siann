@@ -1511,7 +1511,7 @@ test('the add track panel and the track menu fit in every locale at either windo
       await page.getByTestId('track-add').click();
       await expect(page.getByTestId('add-track-panel')).toBeVisible();
       await page.getByTestId('add-track-channels-2').click();
-      await expect(page.getByTestId('add-track-input')).toHaveValue('s0', { timeout: 15_000 });
+      await expect(page.getByTestId('add-track-input')).toHaveAttribute('data-value', 's0', { timeout: 15_000 });
       await page.getByTestId('add-track-count').fill('16');
       await expect(page.getByTestId('add-track-hint')).toHaveText(/\S/);
       await check(`${where} (panel, 16 stereo tracks)`, PANEL, 'add-track-panel');

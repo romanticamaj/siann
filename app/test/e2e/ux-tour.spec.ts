@@ -1777,7 +1777,7 @@ test('Add track tour (m5c-ui-add-track)', async () => {
     await page.keyboard.press('KeyT');
     const panel = page.getByTestId('add-track-panel');
     await expect(panel).toBeVisible();
-    await expect(page.getByTestId('add-track-input')).toHaveValue('m0', { timeout: 15_000 });
+    await expect(page.getByTestId('add-track-input')).toHaveAttribute('data-value', 'm0', { timeout: 15_000 });
     await shoot(page, 'Add track: the panel', 'T, or the + button, opens the panel under the button: type, channels, input (the first one no track uses), output, name (its placeholder is the default name) and count. Reference: 2026-12-20-siann-ux-review/arrange/shots/add-track-a.png.', { number: next(), feature: ADD_TRACK_FEATURE });
     await page.getByTestId('add-track-channels-2').click();
     await page.getByTestId('add-track-name').fill('Gtr');

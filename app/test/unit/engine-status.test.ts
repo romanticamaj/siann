@@ -291,3 +291,21 @@ test('monitorRoundTripFrames is a number, or null when absent, null or not a num
   assert.equal(parseEngineStatus({ device, monitorRoundTripFrames: '512' })?.monitorRoundTripFrames, null);
   assert.equal(parseEngineStatus({ device, monitorRoundTripFrames: Number.NaN })?.monitorRoundTripFrames, null);
 });
+
+// m5c-ui-io-names (UI redesign 11.1, "Names, pairs and levels"): the output's
+// channel count and the main pair (first plays, wanted was asked), absent on
+// an engine that does not report them.
+test('outputChannels and mainOutput {first, wanted} are read; an older engine has neither', () => {
+  const base = { id: 'fake', sampleRate: 48000, bufferFrames: 256, inputLatencyFrames: 256, outputLatencyFrames: 256, input: null };
+  const device = parseEngineStatus({ device: { ...base, outputChannels: 4, mainOutput: { first: 0, wanted: 2 } } })!.device!;
+  assert.equal(device.outputChannels, 4);
+  assert.deepEqual(device.mainOutput, { first: 0, wanted: 2 });
+  const older = parseEngineStatus({ device: base })!.device!;
+  assert.equal('outputChannels' in older, false);
+  assert.equal('mainOutput' in older, false);
+  for (const bad of [{ outputChannels: -1 }, { outputChannels: 2.5 }, { outputChannels: '4' }, { mainOutput: { first: 1, wanted: 0 } }, { mainOutput: { first: 0 } }, { mainOutput: 'x' }]) {
+    const parsed = parseEngineStatus({ device: { ...base, ...bad } })!.device!;
+    assert.equal('outputChannels' in parsed, false, JSON.stringify(bad));
+    assert.equal('mainOutput' in parsed, false, JSON.stringify(bad));
+  }
+});

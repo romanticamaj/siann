@@ -160,7 +160,7 @@ async function threeActions(): Promise<string> {
   // The panel proposes the first input no track uses (m0, then m1 after a restart that kept the first track).
   // On macOS no input is open yet: the panel has no port to propose.
   if (MAC) await expect(page.getByTestId('add-track-panel')).toBeVisible({ timeout: 15_000 });
-  else await expect(page.getByTestId('add-track-input')).toHaveValue(/^m\d$/, { timeout: 15_000 });
+  else await expect(page.getByTestId('add-track-input')).toHaveAttribute('data-value', /^m\d$/, { timeout: 15_000 });
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('add-track-panel')).toBeHidden();
   const order = async () => ((await engine!.call('session.sync')).chunk as { root: { trackOrder: string[] } }).root.trackOrder;
@@ -295,7 +295,8 @@ test('d: a track without an input: the input card from its record enable and fro
   const list = card().getByRole('listbox');
   const options = list.getByRole('option');
   // The track's width first (a seeded track is stereo): the pair, then the two mono ports.
-  await expect(options).toHaveText([/Stereo In 1\/2/, /Mono In 1/, /Mono In 2/]);
+  // m5c-ui-io-names: the fake device's channel names, the pair's their stem.
+  await expect(options).toHaveText([/1\/2\s*Fake In$/, /1\s*Fake In 1$/, /2\s*Fake In 2$/]);
   await expect(options.first()).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(options.nth(1)).toBeFocused();

@@ -232,15 +232,17 @@ test('record enable from the header, the strip, the Inspector and R; another cli
   await engine!.call('record.arm', { trackId: 'trk_src', armed: true });
   await expect(page.getByTestId('track-record-trk_src')).toHaveAttribute('aria-pressed', 'true');
   await selectTrack('trk_src');
-  await expect(page.getByTestId('inspector-input-name')).toHaveText('Mono In 2');
+  // m5c-ui-io-names: the port's number and the fake device's channel name.
+  await expect(page.getByTestId('inspector-input-name')).toHaveText('Fake In 2');
 
-  // The input selector: the open input's mono ports and its stereo pair.
+  // The input picker (track-io's listbox): the open input's mono ports, its stereo pair and No input.
   await selectTrack('trk_rec2');
   const select = page.getByTestId('inspector-input');
-  await expect(select.locator('option')).toHaveCount(4);
-  await select.selectOption({ label: 'Stereo In 1/2' });
+  await select.click();
+  await expect(page.locator('.input-menu [role=option]')).toHaveCount(4);
+  await page.getByTestId('input-option-s0').click();
   await expect.poll(async () => (await commands('track.set_input')).at(-1)).toEqual({ op: 'track.set_input', trackId: 'trk_rec2', input: { port: 0, channels: 2 } });
-  await expect(page.getByTestId('inspector-input-name')).toHaveText('Stereo In 1/2');
+  await expect(page.getByTestId('inspector-input-name')).toHaveText('Fake In');
 });
 
 test('Record is disabled with its reason: no input open opens its card; nothing armed', async () => {
@@ -648,7 +650,8 @@ test('while a recording commits Record and the In selector of its track are disa
   await expect(record).not.toHaveAttribute('aria-disabled', 'true');
   await expect(select).not.toHaveAttribute('aria-disabled', 'true');
   await expect.poll(async () => (await redClips()).length).toBe(0);
-  await select.selectOption({ label: 'Mono In 2' });
+  await select.click();
+  await page.getByTestId('input-option-m1').click();
   await expect.poll(async () => (await commands('track.set_input')).length).toBe(1);
   watcher.close();
 });

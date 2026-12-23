@@ -42,6 +42,7 @@ import { AutomationContext } from '../../src/renderer/shell/automation-context';
 import type { ArmedTarget } from '../../src/renderer/model/automation';
 import { automationHost, withoutAutomation } from './support/automation-host';
 import { recordHost } from './support/record-host';
+import { shape, TRACK_IO } from './support/io-mockup';
 import { GhostContext, type GhostView } from '../../src/renderer/plans/ghost-context';
 import type { Ghost } from '../../src/renderer/plans/ghosts';
 import { byAttr, byClass, classes, elements, find, findAll, loadMockup, parse, sig, styleOf, text, type Element } from './support/mockup';
@@ -888,8 +889,9 @@ test('the Routing rack: one .slot, the output selector naming the master or the 
   const [one, two] = strips(root);
   const rack = find(one!, byClass('ins'));
   assert.equal(rack.attrs.role, 'group');
-  assert.deepEqual(elements(rack).map(sig), ['div.slot']);
-  const slot = elements(rack)[0]!;
+  // m5c-ui-io-names: a track's input slot first (track-io's strips), then its output.
+  assert.deepEqual(elements(rack).map(sig), ['button.slot.unset', 'div.slot']);
+  const slot = elements(rack)[1]!;
   assert.equal(text(find(slot, byClass('slot-name'))), 'Master');
   const select = find(slot, (el) => el.tag === 'select');
   assert.equal(select.attrs['data-testid'], 'output-trk_a');
@@ -900,6 +902,34 @@ test('the Routing rack: one .slot, the output selector naming the master or the 
   const busSelect = find(find(delayStrip, byClass('ins')), (el) => el.tag === 'select');
   assert.deepEqual(findAll(busSelect, (el) => el.tag === 'option').map((o) => o.attrs.value), ['', 'bus_v']);
   assert.equal(text(find(find(delayStrip, byClass('ins')), byClass('slot-name'))), 'Verb');
+  // A bus strip has no input slot and keeps no box for it.
+  assert.deepEqual(elements(find(delayStrip, byClass('ins'))).map(sig), ['div.slot']);
+});
+
+test('the routing rack\'s input slot is track-io\'s button.slot: em In, then the port\'s number and name; .slot.unset without an input; a listbox popup (m5c-ui-io-names)', () => {
+  const withInput: TrackEntity = { ...kick(), input: { port: 0, channels: 2 } };
+  const root = renderBuses([withInput, snare()], [verb()], [], { racks: { shown: 'routing' } });
+  const [one, two] = strips(root);
+  const slot = elements(find(one!, byClass('ins')))[0]!;
+  const mSlots = findAll(parse(TRACK_IO), (el) => el.tag === 'button' && classes(el).includes('slot'));
+  assert.equal(shape(slot, (c) => c.startsWith('slot-')), shape(mSlots[0]!, () => false), 'button.slot > em, span');
+  assert.equal(text(find(slot, (el) => el.tag === 'em')), 'In');
+  assert.equal(text(find(slot, (el) => el.tag === 'span')), '1/2 Stereo In 1/2');
+  assert.equal(slot.attrs['aria-haspopup'], 'listbox');
+  assert.equal(slot.attrs['data-testid'], 'strip-input-trk_a');
+  assert.ok(!classes(slot).includes('unset'));
+  // No input: .slot.unset "No input", the mockup's third strip.
+  const unset = elements(find(two!, byClass('ins')))[0]!;
+  assert.ok(classes(unset).includes('unset'));
+  assert.equal(text(find(unset, (el) => el.tag === 'span')), 'No input');
+  // The output slot carries the mockup's em too.
+  assert.equal(text(find(elements(find(one!, byClass('ins')))[1]!, (el) => el.tag === 'em')), 'Out');
+  // zh-TW: 入 and 出.
+  const zh = strips(renderBuses([withInput], [], [], { racks: { shown: 'routing' }, locale: 'zh-Hant' }))[0]!;
+  assert.deepEqual(findAll(find(zh, byClass('ins')), (el) => el.tag === 'em').map(text), ['入', '出']);
+  // Without features.recording no input slot.
+  const reduced = strips(renderBuses([withInput], [verb()], [], { racks: { shown: 'routing' }, caps: { ...FULL, features: { ...FULL.features, recording: false } } }))[0]!;
+  assert.deepEqual(elements(find(reduced, byClass('ins'))).map(sig), ['div.slot']);
 });
 
 test('the Sends rack: a .slot per send with on, the bus name as the level, pre/post and Remove; the two-slot rule; a bus\'s is empty', () => {
