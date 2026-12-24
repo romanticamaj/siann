@@ -1280,10 +1280,11 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Bus strip and send slot',
-    'A bus (Verb, bus.add) has its strip after the tracks\' strips and before the master, with the track strip\'s controls: pan, M and S, the fader to +6 dB on bus:<id> with its meter, the level and peak values and its name tag, the mix-ai mockup\'s dark tag with the bar in the palette colour of its id (m5c-ui-sends); its e and record boxes stay empty. The Sends switch is lit: each track strip\'s rack row is its sends rack, Vox Lead\'s holding one send slot to Verb, sends-a\'s slot (m5c-ui-sends): the on dot, the bus name as the level control with its fill, and the value -6.0 always shown (pre and post, 0 dB and Remove are in its menu), above one empty + slot that opens the send menu; a bus\'s Sends rack is an empty box. The Add Bus button stands before the master. The Inspector\'s Sends section lists the same send and "+ Add send", open where the mockup draws it shut. App-only parts: the review reads them by eye.',
+    'A bus (Verb, bus.add) has its strip after the tracks\' strips and before the master, with the track strip\'s controls: pan, M and S, the fader to +6 dB on bus:<id> with its meter, the level and peak values and its name tag, the mix-ai mockup\'s dark tag with the bar in the palette colour of its id (m5c-ui-sends); its e and record boxes stay empty. The Sends switch is lit beside Inserts (two racks at most, m5c-ui-mixconsole): each track strip shows its insert rack, then its sends rack, Vox Lead\'s holding one send slot to Verb, sends-a\'s slot (m5c-ui-sends): the on dot, the bus name as the level control with its fill, and the value -6.0 always shown (pre and post, 0 dB and Remove are in its menu), above one empty + slot that opens the send menu; a bus\'s Sends rack is an empty box. The Add Bus button stands before the master. The Inspector\'s Sends section lists the same send and "+ Add send", open where the mockup draws it shut. App-only parts: the review reads them by eye.',
     { number: 38 },
   );
-  await page.locator('[data-part="mixer-racks"]').getByTestId('rack-inserts').click();
+  // Sends pressed again turns it off: Inserts alone, as before.
+  await page.locator('[data-part="mixer-racks"]').getByTestId('rack-sends').click();
 
   // ---- 39 (m5b-ui-keymap; UI redesign 3.6, UR-11; numbered explicitly):
   // Help > Key Commands, the read-only list of every command with its keys
@@ -2534,7 +2535,7 @@ test('Sends and buses tour (m5c-ui-sends)', async () => {
     await expect(page.locator('[data-testid^="mixer-strip-bus-"]')).toHaveCount(0);
     await page.locator('[data-part="mixer-racks"]').getByTestId('rack-sends').click();
     await scrollTo('mixer');
-    const slot = page.getByTestId('mixer-strip-trk_voxlead').locator('.ins .slot.empty').first();
+    const slot = page.getByTestId('mixer-strip-trk_voxlead').locator('.ins[data-rack="sends"] .slot.empty').first();
     await slot.click();
     await expect(page.getByTestId('send-menu')).toBeVisible();
     await shoot(page, 'Sends: the empty slot\'s menu, no bus yet', 'A project without a bus: the empty send slot opens a menu at the slot whose only item is "Add bus and send", never a dead end. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/sends-a.png (with buses, the add item comes last).', { number: next(), ...feature });
@@ -2565,4 +2566,102 @@ test('Sends and buses tour (m5c-ui-sends)', async () => {
   }
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: sends states to ${number - 1} in ${OUT}`);
+});
+
+// ---- 72 to 74 (m5c-ui-mixconsole; UI redesign 3.4, 11.1 "MixConsole
+// strips"; the mix-ai mockup's mixconsole-a): the MixConsole with 24 tracks
+// and two buses, two racks lit (Inserts and Sends); the 24 strips scrolled
+// to the buses at the lower zone's 372 px with the master pinned at the
+// right; a strip clicked and selected. Appended after the sends states.
+const MIXCONSOLE_FEATURE = 'm5c-ui-mixconsole';
+
+test('MixConsole tour (m5c-ui-mixconsole)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== MIXCONSOLE_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(71, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: MIXCONSOLE_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-mixconsole-'));
+  let engine: EngineClient | undefined;
+  try {
+    const bundle = prepareBundle();
+    await launch(path.dirname(bundle), {}, FAKE_INPUT);
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    engine = await engineClient(page);
+    await expect(page.getByTestId('mixer-strip-trk_voxlead')).toBeVisible();
+    // 24 tracks in all and two buses, a send from Vox Lead to each.
+    const extra = Array.from({ length: 24 - TRACKS.length }, (_, i) => ({ op: 'track.add', trackId: `trk_mx${String(i + 1).padStart(2, '0')}`, name: `Track ${TRACKS.length + i + 1}`, channels: 1 }));
+    await engine.call('command.execute', {
+      commands: [
+        ...extra,
+        { op: 'bus.add', busId: 'bus_mx_verb', name: 'Verb' },
+        { op: 'bus.add', busId: 'bus_mx_delay', name: 'Delay' },
+        { op: 'send.add', sendId: 'snd_mx_verb', trackId: 'trk_voxlead', busId: 'bus_mx_verb', levelMilliDb: -6000, pre: false },
+        { op: 'send.add', sendId: 'snd_mx_delay', trackId: 'trk_voxlead', busId: 'bus_mx_delay', levelMilliDb: -12000, pre: true },
+      ],
+    });
+    await expect(page.locator('[data-part-item="strip"]:not([data-part-key])')).toHaveCount(24);
+    const racks = page.locator('[data-part="mixer-racks"]');
+    await racks.getByTestId('rack-sends').click();
+    await expect(racks.locator('button[aria-pressed="true"]')).toHaveCount(2);
+    await scrollTo('mixer');
+    await shoot(
+      page,
+      'MixConsole: two racks lit',
+      'mixconsole-a: the rack switches as a labelled segmented control, Inserts and Sends lit (two at most; a third lit drops the earliest), each strip showing its insert rack and then its sends rack in boxes of the same height, Vox Lead\'s sends to Verb and Delay, a bus\'s Sends and the master\'s racks empty boxes. The scale reads +6, 0, -6, -12, -24, -40, -60 with signs; at the default 280 px the labels that would collide leave. The master stays at the right with a shadow on its left. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/mixconsole-a.png.',
+      { number: next(), ...feature },
+    );
+    // The lower zone at 372 px: the fader grows to two cap heights and the scale shows every label.
+    const separator = page.getByTestId('separator-lower');
+    const zone = page.getByTestId('zone-lower');
+    const height = async () => Math.round((await zone.boundingBox())!.height);
+    const resizeLower = async (to: number) => {
+      const box = (await separator.boundingBox())!;
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      const delta = to - (await height());
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y - delta / 2, { steps: 4 });
+      await page.mouse.move(x, y - delta, { steps: 4 });
+      await page.mouse.up();
+      await expect.poll(height).toBeGreaterThanOrEqual(to - 1);
+      await expect.poll(height).toBeLessThanOrEqual(to + 1);
+    };
+    await resizeLower(372);
+    await page.getByTestId('mixer-scroll').evaluate((el) => (el.scrollLeft = el.scrollWidth));
+    await shoot(
+      page,
+      'MixConsole: the lower zone at 372 px, scrolled to the buses',
+      'The same at a taller lower zone: the fixed rows first, then the fader up to two cap heights, then the two racks at their full 40 px. Scrolled to the end, the buses and Add Bus meet the pinned master, which never scrolls away. Reference: mix-ai/shots/mixconsole-a.png.',
+      { number: next(), ...feature },
+    );
+    await resizeLower(280);
+    await page.getByTestId('mixer-scroll').evaluate((el) => (el.scrollLeft = 0));
+    await page.getByTestId('mixer-strip-trk_voxlead').locator('.nametag').click();
+    await expect(page.getByTestId('mixer-strip-trk_voxlead')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('track-header-trk_voxlead')).toHaveClass(/\bsel\b/);
+    await shoot(
+      page,
+      'MixConsole: a strip clicked and selected',
+      'A click on Vox Lead\'s name tag (or the strip\'s blank area) selects the track, as a click on its header does: the strip\'s top line and aria-selected, the header\'s selection, the Inspector and the Channel zone follow. Ctrl toggles and Shift extends as in the track list; a fader, a button, a knob or a slot selects nothing. Reference: mix-ai/shots/mixconsole-a.png (the selected strip).',
+      { number: next(), ...feature },
+    );
+    await racks.getByTestId('rack-sends').click();
+  } finally {
+    engine?.close();
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: MixConsole states to ${number - 1} in ${OUT}`);
 });

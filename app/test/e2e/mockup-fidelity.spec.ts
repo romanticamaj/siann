@@ -444,10 +444,10 @@ async function sendsBusesStates(page: Page, dir: string, locale: string, notes: 
     await racks.getByTestId('rack-sends').click();
     await expect(page.getByTestId('send-snd_fid_verb')).toBeVisible();
     await shootRegion('lower-zone', 'lower-zone.sends.app.png');
-    notes.push(`The Sends rack lit (Vox Lead's send slots, sends-a's: the on dot, the name and the value, Verb -6.0 post-fader and Delay "pre-12" pre-fader with the catalog's pre mark; the other tracks' two empty slots; the bus strips' empty Sends box) with the bus strips Verb and Delay after the tracks is ${locale}/lower-zone.sends.app.png, the app's alone: the mockup draws Inserts lit and no bus strip. Compare it with ${locale}/lower-zone.mockup.png.`);
+    notes.push(`The Sends rack lit beside Inserts (two racks at most, m5c-ui-mixconsole; Vox Lead's send slots, sends-a's: the on dot, the name and the value, Verb -6.0 post-fader and Delay "pre-12" pre-fader with the catalog's pre mark; the other tracks' two empty slots; the bus strips' empty Sends box) with the bus strips Verb and Delay after the tracks is ${locale}/lower-zone.sends.app.png, the app's alone: the mockup draws Inserts lit and no bus strip. Compare it with ${locale}/lower-zone.mockup.png.`);
 
     // The send menu of an empty send slot (m5c-ui-sends): the buses, then add-bus-and-send.
-    await page.getByTestId(`mixer-strip-${TRACK_IDS[0]!}`).locator('.ins .slot.empty').first().click();
+    await page.getByTestId(`mixer-strip-${TRACK_IDS[0]!}`).locator('.ins[data-rack="sends"] .slot.empty').first().click();
     await expect(page.getByTestId('send-menu')).toBeVisible();
     await shootWindow('send-menu.app.png');
     notes.push(`The menu of an empty send slot, at the slot (the buses in busOrder, then "Add bus and send"), is ${locale}/send-menu.app.png, the app's alone: the redesign mockup has no such menu; compare it with docs/superpowers/specs/2026-12-20-siann-ux-review/mix-ai/shots/sends-a.png.`);
@@ -480,8 +480,10 @@ async function sendsBusesStates(page: Page, dir: string, locale: string, notes: 
     await confirm.getByTestId('confirm-cancel').click();
     await expect(confirm).toHaveCount(0);
 
-    // Back as before: Inserts lit, the bus selection cleared, the five commands taken back.
+    // Back as before: Inserts lit alone (Inserts lit drops Sends, the earliest; Routing pressed again turns it off), the bus selection cleared, the five commands taken back.
     await racks.getByTestId('rack-inserts').click();
+    await racks.getByTestId('rack-routing').click();
+    await expect(racks.locator('button[aria-pressed="true"]')).toHaveCount(1);
     await page.keyboard.press('Escape');
     // One command.execute was one revision; the disabled routing sent none.
     expect((await engine.call('session.inspect')).revisions).toBe(before + 1);

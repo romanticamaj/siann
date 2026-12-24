@@ -915,8 +915,8 @@ test('the rack switch, the slots, the Inspector\'s Inserts section and the picke
 // (the empty slot's, a send's, a bus's output menu with its loop reason) and
 // the MixConsole's Add Bus button fit too. The bus name in a slot ellipsises
 // inside its box by design, so the check is on the controls and the value.
-const SENDS = '[data-part=mixer-racks] button, .send-slot .v, .slot.empty, .islot button, .islot.empty, [data-part=inspector-routing] .irow > span:first-child, [data-part=inspector-sends] .sec-h, [data-part=inspector-routing] .sec-h';
-const ROUTING = '.ins .slot, [data-part=inspector-routing] .pick';
+const SENDS = '[data-part=mixer-racks] button, [data-part=mixer-racks] .seglab, .send-slot .v, .slot.empty, .islot button, .islot.empty, [data-part=inspector-routing] .irow > span:first-child, [data-part=inspector-sends] .sec-h, [data-part=inspector-routing] .sec-h';
+const ROUTING = '.ins[data-rack=routing] .slot, [data-part=inspector-routing] .pick';
 const MENU = (root: string) => `.${root} .mh, .${root} .mi, .${root} .mi small, .${root} .mi kbd`;
 
 test('the rack switches, the send slots, the output selector, the Routing and Sends sections, the send and output menus and Add Bus fit in every locale at either window size', async () => {
@@ -972,8 +972,17 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
       for (const entry of sizes) if (parseFloat(entry.slice(entry.lastIndexOf(':') + 1)) < 11) failures.push(`${at}: ${what} hint "${entry}" px under 11 px`);
     };
     // The Sends rack: the strip's slots show the dot, the name and the value at rest.
+    // Inserts and Sends lit (two racks at most, m5c-ui-mixconsole; the loop ends with Routing and Inserts).
     await page.locator('[data-part="mixer-racks"]').getByTestId('rack-sends').click();
+    await expect(page.locator('[data-part="mixer-racks"] button[aria-pressed="true"]')).toHaveCount(2);
     await page.mouse.move(1, 1);
+    // The rack label and the switches stay inside the tab row (m5c-ui-mixconsole): nothing overflows it.
+    const tabRow = await page.locator('[data-part="lower-tabs"]').evaluate((row) => {
+      const box = row.getBoundingClientRect();
+      const group = row.querySelector('[data-part="mixer-racks"]')!.getBoundingClientRect();
+      return { over: row.scrollWidth - row.clientWidth, inside: group.left >= box.left - 0.5 && group.right <= box.right + 0.5 };
+    });
+    if (tabRow.over > 0 || !tabRow.inside) failures.push(`${at}: the tab row overflows by ${tabRow.over} px with the rack switches`);
     // The name keeps at least a quarter of the strip's 80 px slot beside the value (a pre-fader one's too)
     // in every shipped locale; the pseudo-locale's pre mark, padded to twice its length, may take the
     // name's room there, but the value stays whole inside the slot.
@@ -998,7 +1007,7 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('send-options-menu')).toHaveCount(0);
     // The empty slot's menu: the buses and add-bus-and-send.
-    await page.getByTestId('mixer-strip-trk_kick').locator('.slot.empty').first().click();
+    await page.getByTestId('mixer-strip-trk_kick').locator('.ins[data-rack="sends"] .slot.empty').first().click();
     await expect(page.getByTestId('send-menu')).toBeVisible();
     await expect(page.getByTestId('send-menu-add-bus')).toBeVisible();
     for (const entry of await measure(MENU('send-menu'))) failures.push(`${at}: add menu ${entry}`);
@@ -2078,7 +2087,7 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-io-names-'));
   const PORTS = '.studio-setup .pcol-h h3, .studio-setup .pcol-h > span:not(.r), .studio-setup .prow .n, .studio-setup .mainmark, .studio-setup .btn0.test, .studio-setup .io-none';
   const MENU = '.input-menu [role=option] > span, .input-menu .gh > span, .input-menu .mi > span';
-  const SLOT = '.strip .ins > .slot > em';
+  const SLOT = '.strip .ins[data-rack=routing] > .slot > em';
   // The picker's words end in its ellipsis (.nm); the setting's sentence may
   // wrap only where a locale's words do not fit the Inspector (the pseudo-locale).
   const UNSET = '.irow .pick.unset';
@@ -2186,7 +2195,7 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
         await expect(page.getByTestId('strip-input-trk_keys')).toBeVisible();
         await check(`${where} (In slot)`, SLOT);
         // The slot's In and Out labels and its port name: 4.5:1 and, in Chinese, 11 px.
-        if (next.startsWith('zh')) await zhSize(`${where} (In slot)`, `${SLOT}, .strip .ins > .slot > em + span`);
+        if (next.startsWith('zh')) await zhSize(`${where} (In slot)`, `${SLOT}, .strip .ins[data-rack=routing] > .slot > em + span`);
         await contrast(`${where} (In slot)`, SLOT);
         await page.getByTestId('strip-input-trk_keys').click();
         await expect(page.locator('.input-menu')).toBeVisible();
@@ -2215,7 +2224,7 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
         const routing = racks.getByTestId('rack-routing');
         if ((await routing.getAttribute('aria-pressed')) !== 'true') await routing.click();
         await expect(page.getByTestId('strip-input-trk_keys')).toHaveClass(/unset/);
-        const unset = '.strip .ins > .slot.unset > span';
+        const unset = '.strip .ins[data-rack=routing] > .slot.unset > span';
         if (next.startsWith('zh')) await zhSize(`${next} ${size.width}x${size.height} (no input)`, unset);
         await contrast(`${next} ${size.width}x${size.height} (no input)`, unset);
       }

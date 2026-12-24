@@ -86,7 +86,7 @@ interface RenderOptions {
   locale?: Locale;
   // m5b-ui-inserts-master: the plugin slots in the session, and the Inserts rack switch.
   slots?: PluginSlotEntity[];
-  racks?: { shown: 'routing' | 'inserts' | 'sends' | null };
+  racks?: { shown: readonly ('routing' | 'inserts' | 'sends')[] };
   // m5b-ui-editor-channel: the track the Channel zone shows (its e lit).
   channelTrackId?: string | null;
   // m6a-ui-automation: the lanes in the session and the armed targets.
@@ -144,6 +144,13 @@ function appIds(strip: Element, key: string): string[] {
 }
 
 // An empty box (UI redesign 3.0): no child, no text, no role, no focus, no id, hidden from assistive technology.
+// The signed label of a scale step (m5c-ui-mixconsole): the old mockup writes
+// the magnitude, the mix-ai mockup and the app the sign (+6, 0, -6, ...).
+function signed(db: number, mockupText: string): string {
+  assert.equal(mockupText, String(Math.abs(db)), 'the old mockup writes the magnitude');
+  return db > 0 ? `+${db}` : String(db);
+}
+
 function assertEmptyBox(el: Element, what: string): void {
   assert.deepEqual(el.children, [], `${what}: nothing in it`);
   assert.equal(el.attrs['aria-hidden'], 'true', `${what}: aria-hidden`);
@@ -261,8 +268,9 @@ test('the fader area: the scale at the taper\'s positions, the fader with its un
   assert.deepEqual(elements(app).map(sig), elements(mockup).map(sig));
   const [scale, fader, meter] = elements(app);
   const [mScale, mFader, mMeter] = elements(mockup);
-  // The labels, and where they sit: the mockup's table is the taper's (UI redesign 4.5 C7).
-  assert.deepEqual(elements(scale!).map((el) => [text(el), styleOf(el, 'bottom')]), elements(mScale!).map((el) => [text(el), styleOf(el, 'bottom')]));
+  // The labels, and where they sit: the mockup's table is the taper's (UI redesign 4.5 C7); the
+  // labels are signed since m5c-ui-mixconsole (11.1, the mix-ai mockup's scale), where the old mockup drew 6 twice.
+  assert.deepEqual(elements(scale!).map((el) => [text(el), styleOf(el, 'bottom')]), elements(mScale!).map((el, i) => [signed(MOCKUP.SCALE[i]![0], text(el)), styleOf(el, 'bottom')]));
   assert.deepEqual(
     elements(scale!).map((el) => styleOf(el, 'bottom')),
     MOCKUP.SCALE.map(([db]) => `${(milliDbToPosition(db * 1000) * 100).toFixed(1)}%`),
@@ -352,7 +360,7 @@ test('the master strip is the mockup\'s .strip.master: its loudness row, scale, 
   for (const el of pair) assert.ok(!('data-part-of' in el.attrs) && !('data-part' in el.attrs));
   const [mScale, mFader] = elements(elements(mockup)[3]!);
   const [scale, fader, meter] = elements(fad!);
-  assert.deepEqual(elements(scale!).map((el) => [text(el), styleOf(el, 'bottom')]), elements(mScale!).map((el) => [text(el), styleOf(el, 'bottom')]));
+  assert.deepEqual(elements(scale!).map((el) => [text(el), styleOf(el, 'bottom')]), elements(mScale!).map((el, i) => [signed(MOCKUP.SCALE[i]![0], text(el)), styleOf(el, 'bottom')]));
   // m5b-ui-inserts-master: the mockup's .ftrack with its unity line and its cap, at 0 dB (75.0 %) while master:master is absent.
   assert.equal(sig(fader!), sig(mFader!));
   assert.equal(fader!.attrs['data-part-of'], 'fader');
@@ -460,7 +468,8 @@ test('the rack: no insert is two empty slots; two or more are every slot then on
   assert.equal(find(rack, byAttr('data-testid', 'slot-bypass-slt_2')).attrs['aria-pressed'], 'true');
 });
 
-test('the rack is an empty box without plugins, without plugin.instantiate or plugin.registry, or with the Inserts switch off', () => {
+// m5c-ui-mixconsole (UI redesign 3.4): with no rack the engine can show lit, there is no rack row at all.
+test('no rack row without plugins, without plugin.instantiate or plugin.registry, or with the Inserts switch off', () => {
   const noPlugins = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'capabilities-no-plugins.json'), 'utf8')) as Capabilities;
   const withOne: TrackEntity = { ...kick(), inserts: ['slt_1'] };
   const slots = [pluginSlot('slt_1', 'trk_a', 'Transient')];
@@ -468,10 +477,11 @@ test('the rack is an empty box without plugins, without plugin.instantiate or pl
     ['no features.plugins', { caps: noPlugins }],
     ['no plugin.instantiate', { caps: { ...FULL, methods: (FULL.methods ?? []).filter((m) => m !== 'plugin.instantiate') } }],
     ['no plugin.registry', { caps: { ...FULL, methods: (FULL.methods ?? []).filter((m) => m !== 'plugin.registry') } }],
-    ['the switch off', { racks: { shown: null } }],
+    ['the switch off', { racks: { shown: [] } }],
   ] as const) {
     const strip = strips(render([withOne], { slots, ...options }))[0]!;
-    assertEmptyBox(find(strip, byClass('ins')), `${what}: .ins`);
+    assert.equal(findAll(strip, byClass('ins')).length, 0, `${what}: no .ins`);
+    assert.equal(strip.attrs['data-racks'], '0', what);
     assert.ok(!appIds(strip, '1').includes('strip-1-inserts'), what);
   }
 });
@@ -529,11 +539,14 @@ test('a gain ghost: strip()\'s badge, the line from the real cap to the ghost ca
   const root = renderGhosts([keys(), voxBg(), fx()], MOCKUP_GHOSTS);
   const app = stripOf(root, 'Vox BG');
   const mockup = mockupStrip(5);
-  assert.deepEqual(elements(app).map(sig), elements(mockup).map(sig));
-  const [appBadge] = elements(app);
+  // m5c-ui-mixconsole (UI redesign 11.1): the badge sits in the fader area, so it stays beside the fader
+  // whatever racks show; the strip's rows are the mockup's less the badge.
+  assert.deepEqual(elements(app).map(sig), elements(mockup).slice(1).map(sig));
+  const appBadge = find(find(app, byClass('fad')), byAttr('data-part-of', 'gain-step-ghost'));
   const [mockBadge] = elements(mockup);
-  assert.equal(text(appBadge!), '3');
-  for (const property of ['right', 'top']) assert.equal(styleOf(appBadge!, property), styleOf(mockBadge!, property), property);
+  assert.equal(sig(appBadge), sig(mockBadge!));
+  assert.equal(text(appBadge), '3');
+  assert.equal(styleOf(appBadge, 'right'), styleOf(mockBadge!, 'right'), 'right');
   const fader = (strip: Element) => elements(find(strip, byClass('ftrack'))).filter((el) => !classes(el).includes('value-tooltip'));
   assert.deepEqual(fader(app).map(sig), fader(mockup).map(sig));
   const [, appLine, appGhost, appCap] = fader(app);
@@ -775,7 +788,7 @@ function renderBuses(
   tracks: TrackEntity[],
   buses: BusEntity[],
   sends: SendEntity[],
-  options: { caps?: Capabilities | null; racks?: { shown: 'routing' | 'inserts' | 'sends' | null }; ghosts?: readonly Ghost[]; selectedBus?: string | null; locale?: Locale } = {},
+  options: { caps?: Capabilities | null; racks?: { shown: readonly ('routing' | 'inserts' | 'sends')[] }; ghosts?: readonly Ghost[]; selectedBus?: string | null; locale?: Locale } = {},
 ): Element {
   const snap = busSnapshot(buses, sends, tracks);
   const caps = options.caps === undefined ? FULL : options.caps;
@@ -912,7 +925,7 @@ test('a proposed bus is a dashed strip labelled new after the bus strips, keyed 
 
 test('the Routing rack: one .slot, the output selector naming the master or the bus; the list offers the master and the buses', () => {
   const tracks: TrackEntity[] = [kick(), { ...snare(), output: { busId: 'bus_v' } }];
-  const root = renderBuses(tracks, [verb(), { ...delay(), output: { busId: 'bus_v' } }], [], { racks: { shown: 'routing' } });
+  const root = renderBuses(tracks, [verb(), { ...delay(), output: { busId: 'bus_v' } }], [], { racks: { shown: ['routing'] } });
   const [one, two] = strips(root);
   const rack = find(one!, byClass('ins'));
   assert.equal(rack.attrs.role, 'group');
@@ -936,13 +949,13 @@ test('the Routing rack: one .slot, the output selector naming the master or the 
   const hold = elements(find(delayStrip, byClass('ins')))[0]!;
   assert.deepEqual({ hidden: hold.attrs['aria-hidden'], role: hold.attrs.role, tab: hold.attrs.tabindex, id: hold.attrs['data-testid'], text: text(hold), children: elements(hold).length }, { hidden: 'true', role: undefined, tab: undefined, id: undefined, text: '', children: 0 });
   // Without the input slot on the engine the bus keeps no box either (11.2).
-  const plain = busStrips(renderBuses(tracks, [verb()], [], { racks: { shown: 'routing' }, caps: { ...FULL, features: { ...FULL.features, recording: false } } }))[0]!;
+  const plain = busStrips(renderBuses(tracks, [verb()], [], { racks: { shown: ['routing'] }, caps: { ...FULL, features: { ...FULL.features, recording: false } } }))[0]!;
   assert.deepEqual(elements(find(plain, byClass('ins'))).map(sig), ['div.slot']);
 });
 
 test('the routing rack\'s input slot is track-io\'s button.slot: em In, then the port\'s number and name; .slot.unset without an input; a listbox popup (m5c-ui-io-names)', () => {
   const withInput: TrackEntity = { ...kick(), input: { port: 0, channels: 2 } };
-  const root = renderBuses([withInput, snare()], [verb()], [], { racks: { shown: 'routing' } });
+  const root = renderBuses([withInput, snare()], [verb()], [], { racks: { shown: ['routing'] } });
   const [one, two] = strips(root);
   const slot = elements(find(one!, byClass('ins')))[0]!;
   const mSlots = findAll(parse(TRACK_IO), (el) => el.tag === 'button' && classes(el).includes('slot'));
@@ -959,16 +972,16 @@ test('the routing rack\'s input slot is track-io\'s button.slot: em In, then the
   // The output slot carries the mockup's em too.
   assert.equal(text(find(elements(find(one!, byClass('ins')))[1]!, (el) => el.tag === 'em')), 'Out');
   // zh-TW: 入 and 出.
-  const zh = strips(renderBuses([withInput], [], [], { racks: { shown: 'routing' }, locale: 'zh-Hant' }))[0]!;
+  const zh = strips(renderBuses([withInput], [], [], { racks: { shown: ['routing'] }, locale: 'zh-Hant' }))[0]!;
   assert.deepEqual(findAll(find(zh, byClass('ins')), (el) => el.tag === 'em').map(text), ['入', '出']);
   // Without features.recording no input slot.
-  const reduced = strips(renderBuses([withInput], [verb()], [], { racks: { shown: 'routing' }, caps: { ...FULL, features: { ...FULL.features, recording: false } } }))[0]!;
+  const reduced = strips(renderBuses([withInput], [verb()], [], { racks: { shown: ['routing'] }, caps: { ...FULL, features: { ...FULL.features, recording: false } } }))[0]!;
   assert.deepEqual(elements(find(reduced, byClass('ins'))).map(sig), ['div.slot']);
 });
 
 test('the Sends rack (m5c-ui-sends): a .slot.send-slot is the on dot, the name as the level and the value, always shown; the two-slot rule; a bus\'s is empty', () => {
   const sends = [send('snd_1', 'trk_a', 'bus_v', -6000, false, true), send('snd_2', 'trk_a', 'bus_d', -12000, true, false), send('snd_3', 'trk_b', 'bus_v', MINUS_INFINITY_MILLI_DB)];
-  const root = renderBuses([{ ...kick(), sends: ['snd_2', 'snd_1'] }, { ...snare(), sends: ['snd_3'] }, { ...track('trk_c'), name: 'Pad' }], [verb(), delay()], sends, { racks: { shown: 'sends' } });
+  const root = renderBuses([{ ...kick(), sends: ['snd_2', 'snd_1'] }, { ...snare(), sends: ['snd_3'] }, { ...track('trk_c'), name: 'Pad' }], [verb(), delay()], sends, { racks: { shown: ['sends'] } });
   const [one, two, three] = strips(root);
   const rack = find(one!, byClass('ins'));
   // Two sends: every slot in the track's sends order, then one empty slot.
@@ -1025,8 +1038,8 @@ test('the Sends rack (m5c-ui-sends): a .slot.send-slot is the on dot, the name a
   assert.deepEqual(elements(find(three!, byClass('ins'))).map(sig), ['div.empty.slot', 'div.empty.slot']);
   // A bus strip's Sends rack: the empty box.
   assertEmptyBox(find(busStrips(root)[0]!, byClass('ins')), 'a bus\'s sends rack');
-  // None lit: every rack row the empty box.
-  for (const strip of strips(renderBuses([kick()], [verb()], [], { racks: { shown: null } })).slice(0, 2)) assertEmptyBox(find(strip, byClass('ins')), 'none lit');
+  // None lit: no rack row (m5c-ui-mixconsole).
+  for (const strip of strips(renderBuses([kick()], [verb()], [], { racks: { shown: [] } })).slice(0, 2)) assert.equal(findAll(strip, byClass('ins')).length, 0, 'none lit');
 });
 
 test('a send that is off: the value stays --tx-2 and the name --tx-hint, as sends-a draws them (--tx-label), each at least 4.5:1 on the slot; only the dot takes --tx-4 (UI redesign 11.2)', () => {
@@ -1045,7 +1058,7 @@ test('a send that is off: the value stays --tx-2 and the name --tx-hint, as send
 });
 
 test('the empty send slot with no bus: enabled while bus.add is listed (the menu adds one); aria-disabled with the reason without it', () => {
-  const slot = (caps: Capabilities) => find(find(strips(renderBuses([kick()], [], [], { caps, racks: { shown: 'sends' } }))[0]!, byClass('ins')), byClass('empty'));
+  const slot = (caps: Capabilities) => find(find(strips(renderBuses([kick()], [], [], { caps, racks: { shown: ['sends'] } }))[0]!, byClass('ins')), byClass('empty'));
   assert.ok(!('aria-disabled' in slot(FULL).attrs));
   const without = slot(NO_BUS_ADD);
   assert.equal(without.attrs['aria-disabled'], 'true');
@@ -1086,7 +1099,7 @@ test('a send ghost: a dashed slot numbered by step in the sends rack; a removed 
     { kind: 'send-add', step: 2, sendId: 'snd_9', trackId: 'trk_a', busId: 'bus_v', busName: 'Verb' },
     { kind: 'send-remove', step: 3, sendId: 'snd_1', trackId: 'trk_a', busId: 'bus_v', cascade: false },
   ];
-  const rack = find(strips(renderBuses([{ ...kick(), sends: ['snd_1'] }], [verb()], sends, { racks: { shown: 'sends' }, ghosts }))[0]!, byClass('ins'));
+  const rack = find(strips(renderBuses([{ ...kick(), sends: ['snd_1'] }], [verb()], sends, { racks: { shown: ['sends'] }, ghosts }))[0]!, byClass('ins'));
   assert.deepEqual(elements(rack).map(sig), ['div.ghost-removed.send-slot.slot', 'div.ghost.slot', 'div.empty.slot']);
   const added = elements(rack)[1]!;
   assert.equal(text(find(added, byClass('stepn'))), '2');
@@ -1100,7 +1113,7 @@ test('without features.buses no bus strip, routing selector or sends rack is in 
   const sends = [send('snd_1', 'trk_a', 'bus_v')];
   for (const [what, caps] of [['reduced', reduced], ['no features.buses', noBuses]] as const) {
     for (const shown of ['routing', 'sends'] as const) {
-      const root = renderBuses([{ ...kick(), sends: ['snd_1'] }], [verb()], sends, { caps, racks: { shown } });
+      const root = renderBuses([{ ...kick(), sends: ['snd_1'] }], [verb()], sends, { caps, racks: { shown: [shown] } });
       assert.deepEqual(busStrips(root), [], `${what}: no bus strip`);
       assert.equal(findAll(root, (el) => el.tag === 'select' || (el.attrs['data-testid'] ?? '').startsWith('output-')).length, 0, `${what}: no selector`);
       assert.equal(findAll(root, (el) => (el.attrs['data-testid'] ?? '').startsWith('send-')).length, 0, `${what}: no send slot`);
