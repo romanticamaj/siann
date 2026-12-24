@@ -857,9 +857,10 @@ for (const [locale, setting] of Object.entries(MANIFEST.locales)) {
     }
 
     // m5b-ui-sends-buses' states the mockup does not draw, the app's alone:
-    // the Sends section open with sends, the Sends rack at rest and hovered,
-    // the bus picker, the Routing rack with a selected bus strip, the
-    // routing_cycle refusal and the removal confirmation (taken back after).
+    // the Sends section open with sends, the Sends rack, an empty send
+    // slot's menu, the Routing rack with a selected bus strip, a bus's output
+    // menu with its looping destination disabled (m5c-ui-sends) and the
+    // removal confirmation (taken back after).
     await sendsBusesStates(page, dir, locale, notes, mockupParts.parts);
 
     // m6a-ui-automation's states the mockup does not draw, the app's alone:

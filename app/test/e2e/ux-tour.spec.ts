@@ -2395,7 +2395,8 @@ test('Studio Setup second phase tour (m5c-ui-setup-complete)', async () => {
 // redesign 11.1, "Names, pairs and levels"), appended after the others: Studio
 // Setup's port columns on the fake device with four outputs, a renamed and
 // linked input pair, the one input picker in the Inspector, the add-track
-// panel and the MixConsole's In slot, and the In row with no input open.
+// panel and the MixConsole's In slot, the record path's input card with its
+// levels, the level row under In, and the In row with no input open.
 // References: 2026-12-20-siann-ux-review/audio-setup/shots/audio-setup-a.png
 // and track-io.png.
 const IO_FEATURE = 'm5c-ui-io-names';
@@ -2458,7 +2459,7 @@ test('Inputs and outputs tour (m5c-ui-io-names)', async () => {
 
     await page.locator('[data-part="mixer-racks"]').getByTestId('rack-routing').click();
     await expect(page.getByTestId('strip-input-trk_vox')).toBeVisible();
-    await shoot(page, 'MixConsole: the In slot', 'The routing rack of each audio track: In first, with the port\'s number and name, then Out. A bus has no In slot. The slot opens the same picker.', { number: next(), ...feature });
+    await shoot(page, 'MixConsole: the In slot', 'The routing rack of each audio track: In first, with the port\'s number and name, then Out. A bus has no input: its strip keeps In\'s row empty, so Out lines up across the strips. The slot opens the same picker.', { number: next(), ...feature });
     await page.getByTestId('strip-input-trk_keys').click();
     await expect(page.locator('.input-menu')).toBeVisible();
     await shoot(page, 'MixConsole: the In slot\'s picker', 'Keys is stereo: the pair first, then the mono inputs, each with its level.', { number: next(), ...feature });
@@ -2473,6 +2474,19 @@ test('Inputs and outputs tour (m5c-ui-io-names)', async () => {
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('add-track-panel')).toBeHidden();
+
+    // The record path's input card: Keys has no input, so its record enable opens it.
+    await page.getByTestId('track-record-trk_keys').click({ force: true });
+    await expect(page.getByTestId('record-card').getByRole('option').first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('record-card').locator('.lvl').first()).toBeVisible();
+    await shoot(page, 'Record enable: the input card with levels', 'Keys has no input, so its record enable opens the card: each input on one row, its number, its name and its live level at the right end in the menu\'s small size, the track\'s own width first. Reference: audio-setup/shots/record-path.png (the card) and the mockup\'s popup().', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('record-card')).toBeHidden();
+    // The level row under In reads the armed track's own meter.
+    await page.getByTestId('track-record-trk_vox').click({ force: true });
+    await page.getByTestId('track-header-trk_vox').locator('.name').click();
+    await expect(page.getByTestId('inspector-input-level').locator('.lvl')).not.toHaveClass(/idle/);
+    await shoot(page, 'Inspector: the level under In', 'Vox Lead is record-enabled: the row under In draws its input\'s level with the dB figure, starting where In\'s picker starts (the fake device is silent, so the bar is empty and the figure reads -inf); it is idle with no figure while the track is not armed. Reference: audio-setup/shots/track-io.png.', { number: next(), ...feature });
 
     await start({ output: 'fake', input: null });
     await page.getByTestId('track-header-trk_vox').locator('.name').click();
@@ -2505,7 +2519,7 @@ test('Sends and buses tour (m5c-ui-sends)', async () => {
     if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
     shots.splice(i, 1);
   }
-  let number = Math.max(64, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  let number = Math.max(66, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
   const next = () => number++;
   const feature = { feature: SENDS_FEATURE };
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-sends-'));
