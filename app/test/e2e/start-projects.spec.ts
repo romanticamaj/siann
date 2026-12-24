@@ -119,6 +119,14 @@ test('(a) a first launch: the name field has the focus; a name and Enter create 
   const name = page.getByTestId('start-name');
   await expect(name).toBeFocused();
   await expect(name).toHaveValue(`${en['start.untitled']} 1`);
+  // The default name is selected when the field takes focus: typing replaces it.
+  const selection = () => name.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd, el.value.length]);
+  await expect.poll(async () => { const [from, to, length] = await selection(); return from === 0 && to === length; }).toBe(true);
+  await page.getByTestId('start-tempo').focus();
+  await name.focus();
+  await expect.poll(async () => { const [from, to, length] = await selection(); return from === 0 && to === length; }).toBe(true);
+  await page.keyboard.type('Typed');
+  await expect(name).toHaveValue('Typed');
   await expect(page.getByTestId('start-place')).toHaveValue(projects);
   // Over the start view the top bar has no transport.
   await expect(page.getByTestId('transport-play')).toHaveCount(0);

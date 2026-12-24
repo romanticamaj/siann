@@ -415,6 +415,22 @@ test('the start view, the project menu and Studio Setup fit in every locale at e
   await expect(page.getByTestId('start-clash')).toBeVisible();
 
   const failures: string[] = [];
+  // Small text that carries meaning has at least 4.5:1 (11.2; start view,
+  // "Styles"): the folder line and a missing project's name, on the list and
+  // on a hovered row's --bg-3, and the hints.
+  const contrastFails = async () => {
+    for (const selector of ['.start-view .rec-list small', '.start-view .rec-list li.missing b', '.start-view .hint']) {
+      for (const one of await page.locator(selector).all()) {
+        const ratio = await contrastOf(one);
+        if (ratio < 4.5) failures.push(`${selector}: contrast ${ratio.toFixed(2)} under 4.5`);
+      }
+    }
+  };
+  await contrastFails();
+  await page.getByTestId('start-recent-1').hover();
+  await contrastFails();
+  await page.getByTestId('start-recent-2').hover();
+  await contrastFails();
   const check = async (what: string, locale: string) => {
     for (const size of SIZES) {
       // Measured once the shell has laid the size out (its data-viewport), not
