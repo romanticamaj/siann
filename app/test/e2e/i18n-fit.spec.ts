@@ -417,14 +417,30 @@ test('the start view, the project menu and Studio Setup fit in every locale at e
   const failures: string[] = [];
   // Small text that carries meaning has at least 4.5:1 (11.2; start view,
   // "Styles"): the folder line and a missing project's name, on the list and
-  // on a hovered row's --bg-3, and the hints.
+  // on a hovered row's --bg-3, the hints, the chord in Open Other Project…
+  // (the Plans tab's unscoped ".btn kbd" would fade it) and the filter's
+  // placeholder, the field's only visible label.
   const contrastFails = async () => {
-    for (const selector of ['.start-view .rec-list small', '.start-view .rec-list li.missing b', '.start-view .hint']) {
-      for (const one of await page.locator(selector).all()) {
+    for (const selector of ['.start-view .rec-list small', '.start-view .rec-list li.missing b', '.start-view .hint', '.start-view kbd']) {
+      const all = await page.locator(selector).all();
+      if (selector.endsWith('kbd') && all.length === 0) failures.push('no chord in the start view to measure');
+      for (const one of all) {
         const ratio = await contrastOf(one);
         if (ratio < 4.5) failures.push(`${selector}: contrast ${ratio.toFixed(2)} under 4.5`);
       }
     }
+    const placeholder = await page.getByTestId('start-filter').evaluate((input) => {
+      const lum = (colour: string) => {
+        const [r, g, b] = (colour.match(/[\d.]+/g) ?? []).slice(0, 3).map((v) => {
+          const c = Number(v) / 255;
+          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      const [text, ground] = [lum(getComputedStyle(input, '::placeholder').color), lum(getComputedStyle(input).backgroundColor)];
+      return (Math.max(text, ground) + 0.05) / (Math.min(text, ground) + 0.05);
+    });
+    if (placeholder < 4.5) failures.push(`the filter's placeholder: contrast ${placeholder.toFixed(2)} under 4.5`);
   };
   await contrastFails();
   await page.getByTestId('start-recent-1').hover();

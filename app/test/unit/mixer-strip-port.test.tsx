@@ -211,6 +211,12 @@ test('a bus strip\'s Sends, the master\'s racks and a ghost strip\'s racks are e
   assert.equal(first!.attrs['data-part-of'], 'inserts');
   assertEmptyBox({ ...first!, attrs: Object.fromEntries(Object.entries(first!.attrs).filter(([k]) => k !== 'data-part-of')) }, 'the ghost\'s rack 1');
   assertEmptyBox(second!, 'the ghost\'s rack 2');
+  // The id is the Inserts box's alone: with Routing and Sends lit no box of the ghost carries it.
+  const other = find(render([kick()], [verb()], [], { racks: ['routing', 'sends'], ghosts }), byAttr('data-part-key', 'ghost'));
+  assert.equal(racksOf(other).length, 2);
+  for (const [i, box] of racksOf(other).entries()) assertEmptyBox(box, `the ghost's rack ${i + 1} without Inserts`);
+  const late = racksOf(find(render([kick()], [verb()], [], { racks: ['routing', 'inserts'], ghosts }), byAttr('data-part-key', 'ghost')));
+  assert.deepEqual(late.map((box) => box.attrs['data-part-of']), [undefined, 'inserts']);
   // Every strip has the same number of rack rows.
   assert.deepEqual([...new Set(strips(root).map((s) => s.attrs['data-racks']))], ['2']);
 });

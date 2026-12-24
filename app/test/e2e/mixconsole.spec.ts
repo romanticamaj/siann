@@ -255,6 +255,22 @@ test('(3) a click on a strip\'s blank area or name tag selects its track; Ctrl t
   await expect(strip(SECOND).locator('.nametag')).toHaveAttribute('aria-pressed', 'true');
   await expect(strip(SECOND)).toHaveClass(/\bsel\b/);
   await expect(page.getByTestId('inspector-track')).toContainText('Track 2');
+  // The empty slot's faint frame reads on the selected strip (--bg-selected) no worse than on a plain one.
+  const frame = (id: string) =>
+    strip(id).locator('.ins > .slot.empty').first().evaluate((slot) => {
+      const lum = (colour: string) => {
+        const [r, g, b] = (colour.match(/[\d.]+/g) ?? []).slice(0, 3).map((v) => {
+          const c = Number(v) / 255;
+          return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      const line = lum(getComputedStyle(slot).borderTopColor);
+      const ground = lum(getComputedStyle(slot.closest('.strip')!).backgroundColor);
+      return (Math.max(line, ground) + 0.05) / (Math.min(line, ground) + 0.05);
+    });
+  await page.mouse.move(0, 0);
+  expect(await frame(SECOND), 'the selected strip').toBeGreaterThanOrEqual((await frame(FIRST)) - 0.01);
   // The name tag.
   await strip(FIRST).locator('.nametag').click();
   await selected(FIRST);
