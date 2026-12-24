@@ -329,3 +329,32 @@ test('(f) the project menu: Save clears the dot, the first line before and after
   await expect(page.getByTestId('session-name')).toHaveAttribute('data-name', 'Menu Song');
   expect((await sentParams('session.open')).at(-1)).toEqual({ path: bundle });
 });
+
+test('(g) the shell takes no path on the window\'s word: a folder it did not issue, a share and an invented bundle are refused, and the record does not change', async () => {
+  const elsewhere = path.join(scratch, 'Elsewhere');
+  fs.mkdirSync(elsewhere);
+  await launch();
+  await startView();
+  type Bridge = { siann: { project: { newTarget(request: { folder: string; name: string }): Promise<{ path: string | null } | null>; opened(path: string, created?: boolean): void; state(): Promise<{ current: string | null; startView: boolean; folder: string } | null> } } };
+  const target = (folder: string) => page.evaluate(async (f) => (await (window as unknown as Bridge).siann.project.newTarget({ folder: f, name: 'Song' }))?.path ?? null, folder);
+  // The default folder answers; a folder the window made up and a share do not.
+  expect(await target(projects)).toBe(path.join(projects, 'Song.siann'));
+  expect(await target(elsewhere)).toBeNull();
+  expect(await target('\\\\server\\share\\Songs')).toBeNull();
+  expect(await target('//server/share/Songs')).toBeNull();
+  // An invented bundle reported opened, as a New: not current, not recent, no folder kept.
+  const invented = path.join(elsewhere, 'Invented.siann');
+  await page.evaluate((bundle) => (window as unknown as Bridge).siann.project.opened(bundle, true), invented);
+  await page.evaluate(() => (window as unknown as Bridge).siann.project.opened('\\\\server\\share\\x.siann', true));
+  // A later call answers after the two sends were handled: the state is unchanged.
+  const state = await page.evaluate(() => (window as unknown as Bridge).siann.project.state());
+  expect(state).toMatchObject({ current: null, startView: true, folder: projects });
+  expect(fs.existsSync(path.join(userData, 'recent-projects.json'))).toBe(false);
+  // Browse… answered it: now it is a folder for a new project.
+  await app!.evaluate(({ dialog }, folder) => {
+    (dialog as unknown as Record<string, unknown>).showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
+  }, elsewhere);
+  await page.getByTestId('start-browse').click();
+  await expect(page.getByTestId('start-place')).toHaveValue(elsewhere);
+  expect(await target(elsewhere)).toBe(path.join(elsewhere, 'Song.siann'));
+});
