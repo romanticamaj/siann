@@ -208,6 +208,8 @@ export class Walkthrough {
     delete env.SIANN_SESSION_DIR;
     delete env.ELECTRON_RUN_AS_NODE;
     env.SIANN_USER_DATA = this.#userData;
+    // The start view's folder (m5c-ui-start-projects), standing in for Documents.
+    env.SIANN_PROJECTS_DIR = path.dirname(this.#bundle);
     env.SIANN_SHELL_TEST = '1';
     env.SIANN_SHELL_BACKOFF_MS = '50';
     env.SIANN_ENGINE_TEST_ARGS = JSON.stringify(['--device', 'fake', '--plugin-dir', path.dirname(plugin)]);
@@ -241,7 +243,7 @@ export class Walkthrough {
   async relaunch(): Promise<void> {
     await this.quit();
     await this.launch();
-    await expect(this.page.getByTestId('session-name')).toHaveAttribute('title', 'Walk');
+    await expect(this.page.getByTestId('session-name')).toHaveAttribute('data-name', 'Walk');
   }
 
   async #state(criterion: Criterion, name: string, notes: string): Promise<void> {
@@ -463,12 +465,11 @@ export class Walkthrough {
     await this.app.evaluate(({ Menu }, itemId) => Menu.getApplicationMenu()!.getMenuItemById(itemId)!.click(), id);
   }
 
-  // The shell's native dialogs answer these paths from now on (10.11, 27).
-  async dialogsAnswer(answers: { save?: string; open?: readonly string[] }): Promise<void> {
-    await this.app.evaluate(({ dialog }, { save, open }) => {
+  // The shell's open dialog answers these paths from now on (10.11, 27).
+  async dialogsAnswer(answers: { open: readonly string[] }): Promise<void> {
+    await this.app.evaluate(({ dialog }, { open }) => {
       const d = dialog as unknown as Record<string, unknown>;
-      if (save !== undefined) d.showSaveDialog = async () => ({ canceled: false, filePath: save });
-      if (open !== undefined) d.showOpenDialog = async () => ({ canceled: false, filePaths: open });
+      d.showOpenDialog = async () => ({ canceled: false, filePaths: open });
     }, answers);
   }
 
@@ -511,10 +512,14 @@ export class Walkthrough {
     await expect(this.read.call('command.execute', { commands: [] })).rejects.toThrow(/only reads/);
     await expect(page.getByTestId('start-view')).toBeVisible();
 
-    // New Project: Mod+N with the save dialog answered.
-    await this.dialogsAnswer({ save: this.#bundle });
-    await page.keyboard.press(`${MOD}+KeyN`);
-    await expect(page.getByTestId('session-name')).toHaveAttribute('title', 'Walk');
+    // New Project: the start view's form, its name and Enter (m5c-ui-start-projects).
+    await expect(page.getByTestId('start-name')).toBeFocused();
+    // The field has the focus with the default name: select it all and type over it, as a user does.
+    await page.keyboard.press(`${MOD}+KeyA`);
+    await page.keyboard.type('Walk');
+    await expect(page.getByTestId('start-where')).toHaveText(this.#bundle);
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('session-name')).toHaveAttribute('data-name', 'Walk');
     await expect(page.getByTestId('start-view')).toHaveCount(0);
     expect(fs.existsSync(path.join(this.#bundle, 'session.json'))).toBe(true);
     // The engine serves the new session: the read client connects to it.

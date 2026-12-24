@@ -78,6 +78,7 @@ import { ArmStore, passRefusalLine } from './model/arm-store';
 import { AutomationController } from './model/automation-control';
 import { RecordController, RecordStore, continuedLine, earlyEndLine } from './model/record';
 import { capabilitySelector, type Capabilities } from './model/capabilities';
+import type { NewTarget } from './model/new-project';
 import { ProjectController, SavedMark, type ShellPort, type ShellProjectState } from './model/project';
 import { DeviceChoice, type DeviceNotice, type StoredAudio } from './model/device-choice';
 import { deviceName, type DeviceSelection } from './model/device-groups';
@@ -119,12 +120,18 @@ declare global {
         current(): Promise<EngineEndpoint | null>;
         onChange(callback: (next: EngineEndpoint | null) => void): void;
       };
-      // The shell's record of bundles and its folder dialogs (m5b-ui-project).
+      // The shell's record of bundles, its folder dialogs and the paths it
+      // makes (m5b-ui-project, m5c-ui-start-projects).
       project?: {
         state(): Promise<ShellProjectState | null>;
-        chooseNew(): Promise<string | null>;
+        chooseFolder(): Promise<string | null>;
+        newTarget(request: { folder: string; name: string; numbered?: boolean }): Promise<NewTarget | null>;
         chooseOpen(): Promise<string | null>;
-        opened(path: string): void;
+        opened(path: string, created?: boolean): void;
+        forget(path: string): Promise<void>;
+        show(path: string): Promise<boolean>;
+        scratch(): Promise<{ path: string; exists: boolean } | null>;
+        closed(): void;
         onChange(callback: (state: ShellProjectState) => void): void;
       };
       // Importing audio (m5b-ui-media): the shell's file dialog and a dropped file's path.
@@ -473,23 +480,64 @@ function connect(next: EngineEndpoint | null): void {
 
 const layout = createLayoutStore({ storage: localStorageOrNull() });
 
-// Projects (m5b-ui-project).
+// Projects (m5b-ui-project, m5c-ui-start-projects).
 const projectBridge = bridge?.project;
 const showBridge = bridge?.shell;
-const EMPTY_PROJECTS: ShellProjectState = { current: null, startView: false, recent: [] };
+const EMPTY_PROJECTS: ShellProjectState = { current: null, startView: false, folder: null, recent: [] };
 const shellPort: ShellPort | null = projectBridge
   ? {
       state: async () => (await projectBridge.state()) ?? EMPTY_PROJECTS,
-      chooseNew: () => projectBridge.chooseNew(),
+      chooseFolder: () => projectBridge.chooseFolder(),
+      newTarget: (request) => projectBridge.newTarget(request),
       chooseOpen: () => projectBridge.chooseOpen(),
-      opened: (path) => projectBridge.opened(path),
+      opened: (path, created) => projectBridge.opened(path, created),
+      forget: (path) => projectBridge.forget(path),
+      show: (path) => projectBridge.show(path),
+      scratch: async () => {
+        const scratch = await projectBridge.scratch();
+        if (!scratch) throw new Error('the shell names no scratch bundle');
+        return scratch;
+      },
+      closed: () => projectBridge.closed(),
       onChange: (listener) => projectBridge.onChange(listener),
       ...(showBridge ? { showProject: () => showBridge.show({ kind: 'project' }) } : {}),
     }
   : null;
 const saved = new SavedMark(client);
-const project = new ProjectController({ client, shell: shellPort, locale: () => locales.getSnapshot(), toasts, saved });
+// How long a create waits for the client to name the new session.
+const SERVED_WAIT_MS = 5000;
+const project = new ProjectController({
+  client,
+  shell: shellPort,
+  locale: () => locales.getSnapshot(),
+  toasts,
+  saved,
+  // Close Project and New with a project open wait for a recording and its commit.
+  recordingBusy: () => {
+    const record = recordStore.getSnapshot();
+    return record?.recording === true || record?.committing === true;
+  },
+  // The client adopts a created session from its session.opened event; at most a few seconds' wait.
+  served: (sessionId) =>
+    new Promise<void>((resolve) => {
+      if (client.getState().sessionId === sessionId) {
+        resolve();
+        return;
+      }
+      const done = () => {
+        off();
+        clearTimeout(timer);
+        resolve();
+      };
+      const off = client.subscribe(() => {
+        if (client.getState().sessionId === sessionId) done();
+      });
+      const timer = setTimeout(done, SERVED_WAIT_MS);
+    }),
+});
 void project.start();
+// A folder may have gone or come back while the window was in the background: the recent list asks again.
+if (shellPort) window.addEventListener('focus', () => void project.refresh());
 // Export Audio Mixdown and Rename Project (m5c-ui-export). The export needs the shell to look at the project's folder.
 const exportsBridge = bridge?.exports;
 const exporting =
@@ -525,6 +573,7 @@ if (menuBridge) {
       // The edit guard (4.5 C5): Add Bus and Remove Bus are disabled with its reason while a proposal is heard.
       guard: structuralBlocked(plans.getSnapshot().heard) ? translator(locales.getSnapshot())(GUARD_REASON) : null,
       platform: platformOf(navigator.platform),
+      closeBlocked: project.closeBlocked(),
     });
     const text = JSON.stringify(model);
     if (text === sentMenu) return;
@@ -536,6 +585,7 @@ if (menuBridge) {
   client.subscribe(pushMenu);
   busSelection.subscribe(pushMenu);
   plans.subscribe(pushMenu);
+  recordStore.subscribe(pushMenu);
   pushMenu();
   // A click runs the handler the command's key runs, in its key's scope (m5b-ui-keymap).
   menuBridge.onCommand((command) => {

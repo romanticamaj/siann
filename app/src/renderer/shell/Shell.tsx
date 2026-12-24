@@ -119,6 +119,7 @@ import { StatusBar, type PendingInputSource } from './StatusBar';
 import type { DeviceListSource } from '../model/device-list';
 import type { ToastStore } from './toast-store';
 import { Toasts } from './Toasts';
+import type { ProjectMenuEntry } from './ProjectMenu';
 import { TopBar } from './TopBar';
 import { transportEnabled, type TransportPlayhead } from './Transport';
 
@@ -252,6 +253,9 @@ export interface ShellProps {
   readonly studioSetup?: ReactNode;
   // The saved mark, for the top bar's session name and the status bar's saved revision.
   readonly saved?: { getSnapshot(): boolean; savedRevision(): string | null; subscribe(listener: () => void): () => void };
+  // The project menu under the session's name (m5c-ui-start-projects): its entries and what a pick does.
+  readonly projectMenu?: () => readonly ProjectMenuEntry[];
+  readonly onProjectMenuPick?: (entry: ProjectMenuEntry) => void;
   // Opens Studio Setup (a transport button without a device, the status bar's device segment).
   readonly onStudioSetup?: () => void;
   // The device list and the macOS input that waits, for the status bar's device segment (m5c-ui-status-first-run).
@@ -441,6 +445,8 @@ export function Shell({
   startView = null,
   studioSetup = null,
   saved,
+  projectMenu,
+  onProjectMenuPick,
   onStudioSetup,
   devices,
   pendingInput,
@@ -848,6 +854,9 @@ export function Shell({
         history={history}
         saved={saved}
         nameHidden={covered}
+        covered={covered}
+        {...(projectMenu ? { menuEntries: projectMenu } : {})}
+        {...(onProjectMenuPick ? { onMenuPick: onProjectMenuPick } : {})}
         onStudioSetup={onStudioSetup}
       />
       <div className="shell-banner">

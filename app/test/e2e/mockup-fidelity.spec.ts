@@ -67,6 +67,7 @@ import {
   type LocaleReport,
   type Manifest,
   type Part,
+  type Image,
   type Rect,
   type RegionReport,
 } from './support/fidelity-core';
@@ -245,6 +246,57 @@ async function openMockupInApp(electronApp: ElectronApplication, root: string, q
 
 let app: ElectronApplication | undefined;
 let scratch = '';
+// The folder the seeded projects stand in (seedProjects), outside the home
+// folder where the system allows it.
+let projectsRoot = '';
+
+// A scratch folder whose path names no user: on Windows the temporary folder
+// is under the user's profile, so the seeded projects go to the system
+// drive's root (any signed-in user may make a folder there), falling back to
+// the temporary folder; elsewhere the temporary folder (/tmp, or macOS's
+// /var/folders) names no user either.
+function neutralScratch(): string {
+  if (process.platform === 'win32') {
+    try {
+      return fs.mkdtempSync(path.join(`${process.env.SystemDrive ?? 'C:'}\\`, 'siann-fidelity-'));
+    } catch {
+      // Not allowed here: the temporary folder.
+    }
+  }
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fidelity-projects-'));
+}
+
+// The recent projects start-a lists (m5c-ui-start-projects): three bundles in
+// the projects folder and one elsewhere, opened today, yesterday, last week and
+// a month ago, and a fourth whose folder is gone, so the start view and the
+// project menu's "Recent projects" are set beside the mockup with rows. A
+// bundle is listed as there when it has its session.json; none is opened.
+// The record goes to <dir>/user-data, the bundles to a neutralScratch()
+// folder, so no home path shows in the screenshots. Returns the projects
+// folder (SIANN_PROJECTS_DIR).
+const SEEDED_RECENT = ['UX Tour', 'Walk', 'Demo Pack'] as const;
+function seedProjects(dir: string): string {
+  projectsRoot = neutralScratch();
+  const projects = path.join(projectsRoot, 'projects');
+  const samples = path.join(projectsRoot, 'samples');
+  const userData = path.join(dir, 'user-data');
+  for (const folder of [projects, samples, userData]) fs.mkdirSync(folder, { recursive: true });
+  const bundles = [path.join(projects, `${SEEDED_RECENT[0]}.siann`), path.join(projects, `${SEEDED_RECENT[1]}.siann`), path.join(samples, `${SEEDED_RECENT[2]}.siann`)];
+  for (const bundle of bundles) {
+    fs.mkdirSync(bundle, { recursive: true });
+    fs.writeFileSync(path.join(bundle, 'session.json'), '{}');
+  }
+  const day = 86_400_000;
+  const now = Date.now();
+  const recent = [
+    { path: bundles[0]!, openedAt: new Date(now - 3_600_000).toISOString() },
+    { path: bundles[1]!, openedAt: new Date(now - day).toISOString() },
+    { path: bundles[2]!, openedAt: new Date(now - 6 * day).toISOString() },
+    { path: path.join(projectsRoot, 'backup', 'Old laptop song.siann'), openedAt: new Date(now - 30 * day).toISOString() },
+  ];
+  fs.writeFileSync(path.join(userData, 'recent-projects.json'), JSON.stringify({ schema: 'siann.recent.v2', recent, folder: projects }));
+  return projects;
+}
 
 // `beforeSetup` runs once the app's window is up and sized, before the spec
 // touches it (the gate measures the mockup there, in the same Electron).
@@ -252,6 +304,7 @@ async function openApp(locale: string, languages: readonly string[], notes: stri
   if (!fs.existsSync(MAIN)) throw new Error(`${MAIN} is missing: run npm run build first`);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fidelity-run-'));
   const sessionDir = prepareBundle(scratch);
+  const projects = seedProjects(scratch);
   app = await launchElectron({
     args: ['--force-device-scale-factor=1', MAIN],
     languages,
@@ -262,6 +315,10 @@ async function openApp(locale: string, languages: readonly string[], notes: stri
       SIANN_ENGINE_EXE: exeFromEnv('SIANN_ENGINE_EXE'),
       SIANN_SESSION_DIR: sessionDir,
       SIANN_USER_DATA: path.join(scratch, 'user-data'),
+      // The form's folder is the scratch one, not the machine's Documents:
+      // the default name does not depend on what is there, and no home path
+      // reaches a screenshot (architecture spec, SIANN_PROJECTS_DIR).
+      SIANN_PROJECTS_DIR: projects,
       SIANN_SHELL_BACKOFF_MS: '50',
       SIANN_SHELL_TEST: '1',
       // The test plugin's directory, for the mockup's insert racks (m5b-ui-inserts-master).
@@ -288,7 +345,64 @@ test.afterEach(async () => {
   // The engine may still hold the bundle for a moment after the window closes.
   if (scratch) fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   scratch = '';
+  if (projectsRoot) fs.rmSync(projectsRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  projectsRoot = '';
 });
+
+// Two images side by side, the mockup's on the left, on the window's
+// background colour where one is shorter (m5c-ui-start-projects).
+function sideBySide(left: Image, right: Image): Image {
+  const gap = 16;
+  const width = left.width + gap + right.width;
+  const height = Math.max(left.height, right.height);
+  const data = new Uint8Array(width * height * 4);
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = 9;
+    data[i + 1] = 10;
+    data[i + 2] = 13;
+    data[i + 3] = 255;
+  }
+  const blit = (image: Image, x0: number) => {
+    for (let y = 0; y < image.height; y += 1) data.set(image.data.subarray(y * image.width * 4, (y + 1) * image.width * 4), (y * width + x0) * 4);
+  };
+  blit(left, 0);
+  blit(right, left.width + gap);
+  return { width, height, data };
+}
+
+// m5c-ui-start-projects' states, beside the arrange mockup's shots (the
+// mockup is Chinese only, 11.2): the project menu open on the session name
+// (transport-a state 3), then Close Project and the start view (start-a).
+// Last, as Close Project leaves the measured session.
+async function startProjectStates(page: Page, dir: string, locale: string, notes: string[]): Promise<void> {
+  const shots = path.join(REPO, 'docs', 'superpowers', 'specs', '2026-12-20-siann-ux-review', 'arrange', 'shots');
+  const pair = async (file: string, mockup: string) => {
+    await painted(page);
+    const app = decodePng(await page.screenshot());
+    fs.writeFileSync(path.join(dir, `${file}.app.png`), encodePng(app));
+    fs.writeFileSync(path.join(dir, `${file}.side-by-side.png`), encodePng(sideBySide(decodePng(fs.readFileSync(path.join(shots, mockup))), app)));
+  };
+  const name = page.getByTestId('session-name');
+  await expect(name).toHaveAttribute('aria-haspopup', 'menu');
+  await name.click();
+  await expect(page.getByTestId('project-menu')).toBeVisible();
+  // The menu's "Recent projects" lists the seeded bundles (seedProjects).
+  await expect(page.getByTestId('project-menu-recent-1')).toBeVisible();
+  await expect(page.locator('[data-testid^="project-menu-recent-"]', { hasText: SEEDED_RECENT[0] })).toHaveCount(1);
+  await pair('project-menu', 'transport-a-state3.png');
+  notes.push(`The project menu open on the session name (the saved state in words, Save, Rename, Show in File Manager, Export Audio Mixdown, the recent projects, Close Project) is ${locale}/project-menu.app.png; ${locale}/project-menu.side-by-side.png sets it beside docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/shots/transport-a-state3.png (left).`);
+  await page.getByTestId('project-menu-project.close').click();
+  await expect(page.getByTestId('start-view')).toBeVisible();
+  await expect(page.getByTestId('start-name')).not.toHaveValue('');
+  // start-a's right half with rows: the seeded bundles, the missing one, and
+  // the form in the scratch projects folder (seedProjects), whose path names no user.
+  await expect(page.getByTestId('start-place')).toHaveValue(path.join(projectsRoot, 'projects'));
+  for (const bundle of SEEDED_RECENT) await expect(page.locator('.start-view .rec-list li[role="option"]', { hasText: bundle })).toHaveCount(1);
+  await expect(page.locator('.start-view .rec-list li.missing', { hasText: 'Old laptop song' })).toHaveCount(1);
+  await page.mouse.move(VIEW.width - 2, 1);
+  await pair('start-view', 'start-a.png');
+  notes.push(`The start view after Close Project (the new project form and the recent projects, the audio row under them; the top bar the brand, SIANN and the hint) is ${locale}/start-view.app.png, with seeded recent projects (three there, one missing) and the form in a scratch projects folder; ${locale}/start-view.side-by-side.png sets it beside docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/shots/start-a.png (left). The mockup has no audio row (m5c-ui-status-first-run's) and draws the time signature, which this version leaves out (11.3).`);
+}
 
 // m5b-ui-recording's app-only states (see the call in the gate's test). Vox
 // Lead is armed on Mono In 1 with the fake device's input open (stageSession).
@@ -877,6 +991,11 @@ for (const [locale, setting] of Object.entries(MANIFEST.locales)) {
     // nothing armed, and the pending takes dialog after the engine is killed
     // while recording (the restarted engine lists the take).
     await recordingStates(page, dir, locale, notes, mockupParts.parts);
+
+    // m5c-ui-start-projects' states beside the arrange mockup's shots: the
+    // project menu, then Close Project and the start view (last, as it
+    // leaves the session).
+    await startProjectStates(page, dir, locale, notes);
 
     const entry: LocaleReport = { locale, comparison, regions, extra, notes };
     report.locales.push(entry);

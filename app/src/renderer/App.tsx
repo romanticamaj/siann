@@ -52,6 +52,8 @@ import { ChannelZone } from './mixer/ChannelZone';
 import { effectiveLayout } from './shell/layout';
 
 import { localeStore } from './i18n/t';
+import { runMenuCommand } from './shell/app-menu';
+import { projectMenuEntries, type ProjectMenuEntry } from './shell/ProjectMenu';
 import type { CommandRegistry } from './keys/commands';
 import type { ConnectionPhaseStore } from './model/connection-phase';
 import type { EngineStatusSource } from './model/engine-status';
@@ -60,7 +62,8 @@ import type { PeaksCache } from './model/peaks-cache';
 import type { AgentStore } from './model/agents';
 import type { RequestStore } from './model/request-store';
 import { capabilitySelector } from './model/capabilities';
-import { structuralBlocked } from './model/edit-guard';
+import { GUARD_REASON, structuralBlocked } from './model/edit-guard';
+import { savedLine } from './model/saved-words';
 import type { PlanStore } from './model/plan-store';
 import type { ReviewStore } from './model/review-store';
 import type { RealtimeClient } from './model/realtime-client';
@@ -367,6 +370,31 @@ export function App({
   // Projects: the key commands and menu items, and the start view.
   useEffect(() => project.bind(commands, () => capabilitySelector(client.getState().capabilities)), [project, commands, client]);
   const startView = useSyncExternalStore(project.subscribe, () => project.getSnapshot().shell && project.getSnapshot().startView);
+  // The project menu under the session's name (m5c-ui-start-projects): read
+  // when the top bar renders, so its first line says the saved state now.
+  const projectMenu = useCallback((): readonly ProjectMenuEntry[] => {
+    const view = project.getSnapshot();
+    const locale = localeStore().getSnapshot();
+    const name = client.model.getSnapshot()?.root?.name ?? '';
+    return projectMenuEntries({
+      t,
+      can: capabilitySelector(client.getState().capabilities),
+      shell: view.shell,
+      current: view.current,
+      recent: view.recent,
+      head: savedLine({ name, marked: saved.getSnapshot(), savedAt: saved.savedAt(), changes: saved.changes() }, locale, new Date()),
+      guard: structuralBlocked(plans.getSnapshot().heard) ? t(GUARD_REASON) : null,
+      closeBlocked: project.closeBlocked(),
+      platform,
+    });
+  }, [project, client, saved, plans, t, platform]);
+  const pickProjectMenu = useCallback(
+    (entry: ProjectMenuEntry) => {
+      if (entry.kind === 'command') runMenuCommand(commands, entry.command);
+      else if (entry.kind === 'recent') void project.openPath(entry.path);
+    },
+    [commands, project],
+  );
   // Studio Setup: studio.setup, and the transport's buttons without a device.
   const [setupOpen, setSetupOpen] = useState(false);
   const openSetup = useCallback(() => setSetupOpen(true), []);
@@ -593,6 +621,8 @@ export function App({
             />
           }
           saved={saved}
+          projectMenu={projectMenu}
+          onProjectMenuPick={pickProjectMenu}
           onStudioSetup={setupAvailable ? openSetup : undefined}
           {...(deviceList ? { devices: deviceList } : {})}
           {...(deviceChoice ? { pendingInput: deviceChoice } : {})}

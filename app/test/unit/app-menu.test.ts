@@ -33,8 +33,8 @@ const say = (t: unknown, key: string): string => (t as (k: string) => string)(ke
 const FIXTURES = path.resolve(__dirname, '..', '..', '..', 'test', 'unit', 'fixtures');
 const FULL = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'capabilities-full.json'), 'utf8')) as Capabilities;
 const RECENT = [
-  { path: path.resolve('/music/Night Drive.siann'), name: 'Night Drive' },
-  { path: path.resolve('/music/Demo.siann'), name: 'Demo' },
+  { path: path.resolve('/music/Night Drive.siann'), name: 'Night Drive', folder: path.resolve('/music'), openedAt: null, missing: false },
+  { path: path.resolve('/music/Demo.siann'), name: 'Demo', folder: path.resolve('/music'), openedAt: null, missing: false },
 ];
 
 function commands(items: readonly MenuItemModel[]): Array<{ command: string; label: string; chord?: string }> {
@@ -55,7 +55,7 @@ function model(locale: Locale, shell: boolean, platform: 'mac' | 'other' = 'othe
 }
 
 const EXPECTED: Readonly<Record<string, readonly string[]>> = {
-  file: ['project.new', 'project.open', 'project.openRecent.1', 'project.openRecent.2', 'project.save', 'project.rename', 'project.showInFolder', 'project.exportAudio'],
+  file: ['project.new', 'project.open', 'project.openRecent.1', 'project.openRecent.2', 'project.save', 'project.rename', 'project.showInFolder', 'project.exportAudio', 'project.close'],
   edit: ['edit.undo', 'edit.redo', 'edit.cut', 'edit.copy', 'edit.paste', 'edit.pasteAtOrigin', 'edit.delete', 'edit.duplicate', 'edit.repeat', 'edit.splitAtCursor', 'edit.glue', 'edit.splitRange', 'edit.crop', 'edit.deleteTime', 'edit.cutTime', 'edit.insertSilence', 'edit.muteClips', 'edit.unmuteClips', 'edit.toggleMuteClips', 'edit.selectAll', 'edit.selectNone'],
   project: ['track.add', 'track.removeSelected', 'mixer.bus.add', 'mixer.bus.remove', 'marker.insert', 'media.open'],
   transport: [
@@ -169,7 +169,7 @@ test('without a shell port New, Open and the recent list are absent; with no rec
   assert.deepEqual(ids(m, 'file'), ['project.save', 'project.rename']);
   assert.ok(!m.menus[0]!.items.some((item) => item.type === 'submenu'), 'no Open Recent');
   const empty = appMenuModel({ t: translator('en'), recent: [], shell: true, can: capabilitySelector(FULL) });
-  assert.deepEqual(ids(empty, 'file'), ['project.new', 'project.open', 'project.save', 'project.rename', 'project.showInFolder', 'project.exportAudio']);
+  assert.deepEqual(ids(empty, 'file'), ['project.new', 'project.open', 'project.save', 'project.rename', 'project.showInFolder', 'project.exportAudio', 'project.close']);
 });
 
 test('an engine that cannot run a command has no item for it (UI redesign 3.0)', () => {
@@ -223,7 +223,7 @@ test('an engine that cannot run a command has no item for it (UI redesign 3.0)',
 test('File groups the project\'s items, then the export, then Quit; the same in the three locales', () => {
   const shape = (locale: Locale) =>
     model(locale, true).menus[0]!.items.map((i) => (i.type === 'command' ? i.command : i.type === 'submenu' ? ['recent', ...commands(i.items).map((c) => c.command)] : i.type === 'role' ? i.role : '-'));
-  assert.deepEqual(shape('en'), ['project.new', 'project.open', ['recent', 'project.openRecent.1', 'project.openRecent.2'], '-', 'project.save', 'project.rename', 'project.showInFolder', '-', 'project.exportAudio', '-', 'quit']);
+  assert.deepEqual(shape('en'), ['project.new', 'project.open', ['recent', 'project.openRecent.1', 'project.openRecent.2'], '-', 'project.save', 'project.rename', 'project.showInFolder', '-', 'project.exportAudio', '-', 'project.close', '-', 'quit']);
   for (const locale of ['zh-Hant', 'zh-Hans'] as const) {
     assert.deepEqual(shape(locale), shape('en'), locale);
     assert.deepEqual(model(locale, true).menus.map((m) => commands(m.items).map((c) => c.command)), model('en', true).menus.map((m) => commands(m.items).map((c) => c.command)), locale);
@@ -234,7 +234,7 @@ test('File groups the project\'s items, then the export, then Quit; the same in 
   assert.equal(label('zh-Hant', 'other', 'project.exportAudio'), '匯出音訊混音…');
   // Absent until the app can do them.
   const every = [...COMMAND_IDS].join(' ');
-  assert.doesNotMatch(every, /saveAs|dawproject|project\.close/i);
+  assert.doesNotMatch(every, /saveAs|dawproject/i);
 });
 
 test('the export needs a render job, Rename session.rename, and all three a project', () => {
@@ -243,6 +243,31 @@ test('the export needs a render job, Rename session.rename, and all three a proj
   assert.ok(!file({ ...FULL, features: { ...FULL.features, render: false } }).includes('project.exportAudio'));
   assert.ok(!file({ ...FULL, commands: (FULL.commands ?? []).filter((c) => c !== 'session.rename') }).includes('project.rename'));
   assert.deepEqual(file(FULL, true), ['project.new', 'project.open', 'project.save']);
+});
+
+// m5c-ui-start-projects (UI redesign 11.1): Close Project in File, after the
+// export; disabled with its reason while recording or committing; the recent
+// entries count only the projects that are not missing.
+test('Close Project is in File with a project open, disabled with its reason while recording; the recent entries skip missing projects', () => {
+  const t = translator('en');
+  const file = (options: { startView?: boolean; closeBlocked?: string | null; recent?: typeof RECENT } = {}) =>
+    appMenuModel({ t, recent: options.recent ?? RECENT, shell: true, startView: options.startView, closeBlocked: options.closeBlocked, can: capabilitySelector(FULL) }).menus[0]!.items;
+  const close = (items: readonly MenuItemModel[]) => items.find((i) => i.type === 'command' && i.command === 'project.close');
+  assert.ok(close(file()));
+  assert.equal(close(file())!.type === 'command' && (close(file()) as { label: string }).label, t('command.project.close'));
+  assert.equal(close(file({ startView: true })), undefined, 'nothing to close over the start view');
+  const blocked = close(file({ closeBlocked: t('project.closeRecording') })) as { label: string; enabled?: boolean };
+  assert.equal(blocked.enabled, false);
+  assert.equal(blocked.label, t('menu.guarded', { label: t('command.project.close'), reason: t('project.closeRecording') }));
+  // New with a project open closes it first, so it is held the same way.
+  const fresh = file({ closeBlocked: t('project.closeRecording') }).find((i) => i.type === 'command' && i.command === 'project.new') as { enabled?: boolean };
+  assert.equal(fresh.enabled, false);
+  const missing = [{ ...RECENT[0]!, missing: true }, RECENT[1]!];
+  const submenu = file({ recent: missing }).find((i) => i.type === 'submenu');
+  assert.ok(submenu && submenu.type === 'submenu');
+  assert.deepEqual(commands(submenu.items).map((c) => [c.command, c.label]), [['project.openRecent.1', RECENT[1]!.path]]);
+  // Without a shell there is nothing to close to.
+  assert.ok(!ids(appMenuModel({ t, recent: RECENT, shell: false, can: capabilitySelector(FULL) }), 'file').includes('project.close'));
 });
 
 test('Remove Bus is disabled while no bus is selected', () => {
