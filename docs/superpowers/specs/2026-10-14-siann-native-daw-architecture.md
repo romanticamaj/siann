@@ -5943,32 +5943,35 @@ MySong.siann/                    a directory
   whose ids its change carries (a cascade, such as the clips, plugin slots and
   sends `track.remove` removes), else in an "Other changes" row (UI redesign
   10.10, P1-13 notes, c). Only the actions valid in the plan's
-  state are rendered, with one primary (redesign 4.5 C4):
-  - a validated plan offers "Approve N of M" (primary, N the ticked steps,
-    "Approve 6 of 6" with all ticked: `plan.approve`, then `plan.apply`; with
-    a proper subset `plan.approve {steps}`, then `plan.apply` of the sub-plan
-    whose hash that answer names), "Audition" (`plan.approve`,
-    `plan.propose`, then `audition.hear {side: branch}`; the card then reads
-    "approved for audition") and Reject (`plan.reject` with a note);
-  - an approved plan offers Apply (primary, `plan.apply`), Audition
-    (`plan.propose`, then `audition.hear`) and Reject (`plan.reject`, which the
-    protocol allows on an approved plan);
-  - a proposed plan (approved, with a `proposalBranch`) offers Merge (primary,
-    `proposal.merge`, which lands the plan), Hear main or Hear proposal
-    (`audition.hear`, whichever side is not heard) and Discard
-    (`proposal.discard`, the plan stays approved). While proposed, `plan.apply`
-    and `plan.reject` are `invalid_state` and the plan lands through
-    `proposal.merge`.
+  state are rendered, with one primary (redesign 4.5 C4; since m5c-ui-plans,
+  UI redesign 11.1, "AI plans", the words of the mix-ai review's plans-a):
+  - a validated plan offers the A/B switch, "Apply N / M" and "Reject...".
+    B is `audition.preview {plan, steps?}` with the ticked steps (absent when
+    every step is ticked), never `plan.approve`: the plan stays validated and
+    whole; A, or Stop listening, is `audition.hear {side: "main"}`. "Apply N /
+    M" (primary, N the ticked steps) is `plan.approve`, with `{steps}` for a
+    proper subset, then `plan.apply` of the plan or of the sub-plan whose hash
+    that answer names. "Reject..." is `plan.reject` with the note;
+  - an applied plan offers "Undo this plan" (`plan.rollback {plan}`);
+  - a plan another client left approved offers Apply (`plan.apply`) and
+    Reject (`plan.reject`, which the protocol allows on an approved plan); one
+    proposed on a branch (approved, with a `proposalBranch`) offers the A/B
+    switch (`audition.hear` of main or of the branch), Apply
+    (`proposal.merge`, which lands the plan) and Reject (`proposal.discard`;
+    `plan.apply` and `plan.reject` are `invalid_state` while it is proposed),
+    under the same words.
+  The words approve, merge, proposal and main are not shown.
   A chain stops at the first refusal, shows it, retries nothing and leaves the
   plan in the state the engine reports: a refused `plan.apply` leaves it
-  approved, a refused `audition.hear` leaves it proposed. A valid action that
-  cannot run now is disabled with the reason as its tooltip (redesign 3.0): a
-  stale plan's approve, apply and audition; with no step ticked, the approve.
-  Audition and the Hear buttons need an auditioner: while the side heard is
-  unknown (no audition port, or not yet read) they are not offered. The UI shows
+  approved. A valid action that cannot run now is disabled with the reason as
+  its tooltip (redesign 3.0): a stale plan ("needs update") cannot be applied or
+  heard; with no step ticked, Apply and B; while a preview is heard the ticks
+  are locked. The A/B switch needs an auditioner: while the side heard is
+  unknown (no audition port, or not yet read) it is not offered. The UI shows
   which side is heard from the event `audition.changed {heard}` (Protocol v0
-  item 25), published whenever the heard side changes, whoever asked (an
-  agent's MCP `audition` too); the renderer never guesses it. The model follows
+  item 25; `{heard: "preview", plan, steps}` for a plan preview), published
+  whenever the heard side changes, whoever asked (an agent's MCP `audition`
+  too); the renderer never guesses it. The model follows
   `session.changed` and `plan.changed`, never an optimistic plan state. A
   refusal is shown as its code and the catalog's text in every locale, not the
   engine's message (which names entity ids); a `plan_stale` answer names its
@@ -5977,13 +5980,16 @@ MySong.siann/                    a directory
   behind the refusal line's disclosure (P1-5: no entity id is visible without
   opening one). An applied or rolled-back plan is not previewed (its effects are
   already in the head, so a plan that added an entity would answer
-  `already_exists`); the UI shows "applied at <revision>" (`appliedRevision`)
-  instead.
+  `already_exists`); its history row shows the version (`appliedRevision`), and
+  the card shows no hash and no revision: those are behind its closed
+  "Technical details".
 - The step list is numbered from 1 with every step ticked by default, and Select
   all / Select none (protocol step indexes stay 0-based; only the display is
-  1-based). The default approves the whole plan; unticking steps lowers N,
+  1-based). The default applies the whole plan; unticking steps lowers N,
   partial approval of a non-empty proper subset
-  (m5-plan-review: "approve, reject and partial approve"; redesign 4.5 C1).
+  (m5-plan-review: "approve, reject and partial approve"; redesign 4.5 C1),
+  which the card says before the press: the unticked changes go back to the
+  plan's author and this plan closes.
 - Reusing open-source web DAW UI code requires a license check first (openDAW is
   AGPL).
 
