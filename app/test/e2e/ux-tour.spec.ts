@@ -2688,7 +2688,9 @@ test('Start view and project menu tour (m5c-ui-start-projects)', async () => {
   let number = Math.max(74, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
   const next = () => number++;
   const feature = { feature: START_FEATURE };
-  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-start-'));
+  // The start view shows its folders: SIANN_UX_SCRATCH names a folder to seed them in, so that
+  // no home path is in a screenshot meant for a public pull request (default: the temp folder).
+  scratch = fs.mkdtempSync(path.join(process.env.SIANN_UX_SCRATCH || os.tmpdir(), 'siann-ux-start-'));
   try {
     const bundle = prepareBundle();
     const projectsDir = path.join(scratch, 'projects');
@@ -2753,7 +2755,7 @@ test('Start view and project menu tour (m5c-ui-start-projects)', async () => {
     await expect(name).toHaveAttribute('data-unsaved', 'true');
     await name.click();
     await expect(page.getByTestId('project-menu')).toBeVisible();
-    await shoot(page, 'Project menu: changed since the save', 'A click on the project\'s name (its dot: changed since the last save) opens its menu: the first line says the saved state in words (no Save yet in this run, so "1 change since it was opened"; after a Save, "Last saved 14:02, 1 change since"), then Save, Rename Project…, Show in folder, Export Audio…, the recent projects and Close Project. Reference: arrange/shots/transport-a-state3.png.', { number: next(), ...feature });
+    await shoot(page, 'Project menu: changed since the save', 'A click on the project\'s name (its dot: changed since the last save) opens its menu: the first line says the saved state in words (no Save yet in this run, so "1 change since it was opened"; after a Save, "Last saved 14:02, 1 change since"), then Save, Rename Project…, Show in File Manager, Export Audio Mixdown… and Close Project; the recent projects stand before Close Project when another one can be opened (none here: the only other entry is missing). Reference: arrange/shots/transport-a-state3.png.', { number: next(), ...feature });
     await page.getByTestId('project-menu-project.save').click();
     await expect(name).not.toHaveAttribute('data-unsaved', 'true');
     await name.click();
