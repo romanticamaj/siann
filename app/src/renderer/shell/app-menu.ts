@@ -87,6 +87,9 @@ export interface AppMenuOptions {
   readonly guard?: string | null;
   // macOS closes the window where Windows and Linux quit.
   readonly platform?: 'mac' | 'other';
+  // Why Close Project (and New, which closes the open project) cannot run
+  // now: a recording or a take being committed (m5c-ui-start-projects).
+  readonly closeBlocked?: string | null;
 }
 
 // Where a command without a key is registered (its handler's scope).
@@ -172,7 +175,7 @@ const MENU_TITLES: Readonly<Record<MenuId, 'menu.file' | 'menu.edit' | 'menu.pro
 // Menu groups: commands, with a separator between groups that have items.
 type Group = ReadonlyArray<readonly [CommandId, boolean]>;
 
-export function appMenuModel({ t, recent, shell, startView = false, can, preset = CUBASE_PRESET, busSelected = false, guard = null, platform = 'other' }: AppMenuOptions): MenuModel {
+export function appMenuModel({ t, recent, shell, startView = false, can, preset = CUBASE_PRESET, busSelected = false, guard = null, platform = 'other', closeBlocked = null }: AppMenuOptions): MenuModel {
   const item = (command: CommandId, label?: string, enabled = true): MenuCommandItem => {
     const key = chordsOf(command, preset)[0];
     const name = label ?? (MENU_LABELS[command] ? t(MENU_LABELS[command]!) : commandName(t, command));
@@ -192,21 +195,30 @@ export function appMenuModel({ t, recent, shell, startView = false, can, preset 
     return out;
   };
 
-  // File: New, Open, Open Recent; Save, Rename, Show; Export; then Quit or
-  // Close. No Save As, Export DAWproject or Close Project until the app can do
-  // them (UI redesign 11.1).
+  // A command a recording holds: disabled with its reason.
+  const held = (command: CommandId): MenuCommandItem => {
+    const base = item(command);
+    return closeBlocked === null ? base : { ...base, label: t('menu.guarded', { label: base.label, reason: closeBlocked }), enabled: false };
+  };
+
+  // File: New, Open, Open Recent; Save, Rename, Show; Export; Close Project;
+  // then Quit or Close. No Save As or Export DAWproject until the app can do
+  // them (UI redesign 11.1). The recent entries are the projects that are
+  // not missing (m5c-ui-start-projects).
   const file: MenuItemModel[] = [];
-  if (shell && can.has('session.create')) file.push(item('project.new'));
+  if (shell && can.has('session.create')) file.push(startView ? item('project.new') : held('project.new'));
   if (shell && can.has('session.open')) {
     file.push(item('project.open'));
-    const entries = recent.slice(0, RECENT_COMMANDS.length).map((entry, i) => item(RECENT_COMMANDS[i]!, entry.path));
+    const live = recent.filter((entry) => !entry.missing);
+    const entries = live.slice(0, RECENT_COMMANDS.length).map((entry, i) => item(RECENT_COMMANDS[i]!, entry.path));
     file.push({ type: 'submenu', label: t('menu.openRecent'), items: entries });
   }
   const open: MenuItemModel[] = [];
   if (can.has('session.save')) open.push(item('project.save'));
   if (!startView && can.command('session.rename')) open.push(item('project.rename'));
   if (!startView && shell) open.push(item('project.showInFolder', platform === 'mac' ? t('menu.showInFinder') : undefined));
-  for (const block of [open, !startView && shell && exportAvailable(can) ? [item('project.exportAudio')] : []]) {
+  const closable = !startView && shell && (can.has('session.open') || can.has('session.create'));
+  for (const block of [open, !startView && shell && exportAvailable(can) ? [item('project.exportAudio')] : [], closable ? [held('project.close')] : []]) {
     if (block.length === 0) continue;
     if (file.length > 0) file.push({ type: 'separator' });
     file.push(...block);

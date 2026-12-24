@@ -35,7 +35,7 @@
    fields .field, the track list's .add, a menu's .mi, the status bar's .devseg, a switch's .segc buttons) takes none of
    these: the shared rules draw it, over the reset below. */
 button, select, input { font: inherit; color: inherit; }
-button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .devseg, .segc > button)) {
+button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .session, .devseg, .segc > button)) {
   white-space: nowrap;
   min-height: var(--control-h);
   padding: 0 calc(var(--space) * 2);
@@ -44,7 +44,7 @@ button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t
   border-radius: var(--radius-m);
   cursor: pointer;
 }
-button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .devseg, .segc > button)):hover:not(:disabled) { background: var(--bg-5); }
+button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .session, .devseg, .segc > button)):hover:not(:disabled) { background: var(--bg-5); }
 button:disabled { color: var(--tx-4); cursor: default; }
 /* A transport button without a device is the way into Studio Setup
    (m5b-ui-project): aria-disabled, so it still takes the click, and drawn as
@@ -53,11 +53,11 @@ button[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 /* Record too (m5b-ui-recording): the shared .tbtn.rec red (0,2,0) outweighs
    the two rules above, so a disabled Record is dimmed by its own state. */
 .tbtn.rec[aria-disabled="true"], .tbtn.rec:disabled { color: var(--tx-4); }
-button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .devseg, .segc > button))[aria-pressed="true"] { background: var(--bg-5); border-color: var(--tx-3); }
+button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .session, .devseg, .segc > button))[aria-pressed="true"] { background: var(--bg-5); border-color: var(--tx-3); }
 /* A ported button: Chromium's button rules undone (padding, border,
    background, and the letter spacing and case it resets, both compared
    styles), at no specificity, so every shared rule wins. */
-:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, button.devseg, .segc > button) {
+:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, button.session, button.devseg, .segc > button) {
   margin: 0;
   padding: 0;
   border: 0;
@@ -67,8 +67,8 @@ button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t
   text-align: inherit;
   cursor: pointer;
 }
-:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, button.devseg, .segc > button):disabled { cursor: default; }
-:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, button.devseg, .segc > button)[aria-disabled="true"] { cursor: default; }
+:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, button.session, button.devseg, .segc > button):disabled { cursor: default; }
+:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, button.session, button.devseg, .segc > button)[aria-disabled="true"] { cursor: default; }
 select, input:not([type]), input[type="text"] {
   min-height: var(--control-h);
   background: var(--bg-3);
@@ -181,11 +181,11 @@ code, dd { font-family: var(--font-mono); }
    size, while the name itself (overflow: hidden) asks for none. So the left
    group's smallest width is real, and the bar's columns (below, with the
    small windows) never give the right group less than it holds. */
-.session:has(> span) { display: grid; grid-auto-flow: column; grid-template-columns: auto; grid-auto-columns: max-content; }
-.session:has(> span)::before, .session > span { grid-area: 1 / 1; }
-.session > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.session:has(> span)::before, [data-part="branch-chip"]:where([data-heard="proposal"])::before { max-width: var(--session-name-min-w); height: 0; overflow: clip; visibility: hidden; }
-.session:has(> span)::before { content: attr(data-name); }
+.session:has(> span:not(.dot)) { display: grid; grid-auto-flow: column; grid-template-columns: auto; grid-auto-columns: max-content; }
+.session:has(> span:not(.dot))::before, .session > span:not(.dot) { grid-area: 1 / 1; }
+.session > span:not(.dot) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.session:has(> span:not(.dot))::before, [data-part="branch-chip"]:where([data-heard="proposal"])::before { max-width: var(--session-name-min-w); height: 0; overflow: clip; visibility: hidden; }
+.session:has(> span:not(.dot))::before { content: attr(data-name); }
 /* The name takes the whole shrink before the chip takes any: a flex weight
    shares it, and an ellipsis shows at any fraction of a pixel, so the weight
    is large enough that the chip's share is under a layout unit. */
@@ -1200,43 +1200,112 @@ dialog.dlg:focus { outline: none; }
 }
 .key-commands-none { margin: 0; color: var(--tx-3); }
 
-/* The start view (m5b-ui-project): over the zones, between the top bar and
-   the status bar, while the shell runs its scratch bundle. A panel on the
-   dialogs' chrome with New, Open and the recent list. The mockup has none. */
+/* The start view (m5b-ui-project, m5c-ui-start-projects; the arrange
+   mockup's start-a, UI redesign 11.1): over the zones, between the top bar
+   and the status bar, while the shell serves its scratch bundle. start-a's
+   .start-wrap is .start-view (its radial light drawn from --bg-1 to --bg-0,
+   the nearest tokens), .start its two columns: form.new on --bg-2 and
+   div.rec. The mockup's .btn, .input, .hint and kbd are its page-wide rules;
+   the app has them only in its dialogs (layout.css .dlg) and the plan
+   panel's own .btn, so they are drawn here for the view alone. Sizes are
+   start-a's in --space units: the panel 900 px, the form column 360 px, the
+   padding 22 px, the list column at least 430 px, the filter 150 px. */
 .start-view {
   position: absolute;
   inset: var(--top-bar) 0 var(--status-bar) 0;
   z-index: 2;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: var(--bg-0);
-}
-.start-panel {
-  width: min(var(--dialog-w), calc(100vw - var(--dialog-margin)));
-  max-height: calc(100% - var(--dialog-margin));
+  gap: var(--space-3);
   overflow: auto;
-  padding: calc(var(--space) * 4);
-  background: var(--bg-1);
   color: var(--tx-1);
+  font-size: var(--fs-body);
+  background: radial-gradient(calc(var(--space) * 225) calc(var(--space) * 125) at 50% 40%, var(--bg-1) 0, var(--bg-0) 70%);
+}
+.start-view .start {
+  width: min(calc(var(--space) * 225), calc(100% - var(--space-4) * 2));
+  display: grid;
+  grid-template-columns: calc(var(--space) * 90) minmax(0, 1fr);
+  background: var(--bg-1);
   border: var(--hairline) solid var(--line-2);
   border-radius: var(--radius-l);
-  font-size: var(--fs-body);
+  overflow: hidden;
+  box-shadow: 0 calc(var(--space) * 5) calc(var(--space) * 15) var(--black-a550);
 }
-.start-panel h2 { margin: 0 0 calc(var(--space) * 3); font-size: var(--fs-plan); font-weight: 600; }
-.start-panel h3 { margin: calc(var(--space) * 4) 0 var(--space); font-size: var(--fs-small); font-weight: 600; color: var(--tx-2); }
-.start-actions { display: flex; gap: calc(var(--space) * 2); }
-.start-actions .start-primary { border-color: var(--tx-3); }
-.start-recent { display: grid; gap: var(--space-half); margin: 0; padding: 0; list-style: none; }
-.start-recent button { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; padding: var(--space) calc(var(--space) * 2); text-align: start; }
-.start-recent b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
-.start-path { overflow: hidden; text-overflow: ellipsis; color: var(--tx-3); font-size: var(--fs-small); }
-.start-empty { margin: 0; color: var(--tx-3); }
-.start-error { margin: calc(var(--space) * 3) 0 0; color: var(--err); overflow-wrap: anywhere; }
+.start-view .start:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
+.start-view h2 { font-size: var(--fs-plan); font-weight: 600; margin: 0 0 var(--space-3h); }
+.start-view .new { padding: calc(var(--space) * 5.5); border-right: var(--hairline) solid var(--divider); background: var(--bg-2); min-width: 0; }
+.start-view .rec { padding: calc(var(--space) * 5.5) var(--space-3h) var(--space-3h) calc(var(--space) * 5.5); min-height: calc(var(--space) * 107.5); display: flex; flex-direction: column; min-width: 0; }
+.start-view label { display: block; color: var(--tx-2); font-size: var(--fs-small); margin: 0 0 var(--space); }
+.start-view .fld { margin: 0 0 var(--space-3h); }
+.start-view .path { display: flex; gap: var(--space-1h); }
+.start-view .where { color: var(--tx-hint); font-size: var(--fs-small); margin-top: var(--space-5q); word-break: break-all; }
+.start-view .where b { color: var(--tx-2); font-weight: 500; }
+.start-view .err { color: var(--err-2); font-size: var(--fs-small); margin-top: var(--space-5q); overflow-wrap: anywhere; }
+.start-view .err button { margin: 0 0 0 var(--space); padding: 0; min-height: 0; border: 0; background: none; text-decoration: underline; color: var(--tx-1); white-space: normal; }
+.start-view .facts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2h); margin: 0 0 calc(var(--space) * 4.5); }
+.start-view .facts > .rate { grid-column: 1 / 3; }
+.start-view .facts > .rate:only-child { grid-column: 1 / -1; }
+.start-view .ro { height: calc(var(--space) * 6.5); display: flex; align-items: center; gap: var(--space-1h); color: var(--tx-2); font-size: var(--fs-body); min-width: 0; }
+.start-view .ro .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.start-view .create { display: flex; gap: var(--space-2); align-items: center; }
+.start-view .hint { color: var(--tx-hint); font-size: var(--fs-small); }
+.start-view kbd { font: var(--fw-ui) var(--fs-9h) var(--font-num); color: var(--tx-hint); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-s); padding: 0 var(--space-3q); background: var(--bg-1); }
+.start-view .btn { display: inline-flex; align-items: center; gap: var(--space-1h); height: calc(var(--space) * 6.5); padding: 0 var(--space-3); border-radius: var(--radius-m); background: var(--bg-4); border: var(--hairline) solid var(--line-2); color: var(--tx-1); font-size: var(--fs-body); font-weight: 400; white-space: nowrap; }
+.start-view .btn:hover:not(:disabled) { background: var(--bg-5); }
+.start-view .btn.primary { background: linear-gradient(var(--lit-0), var(--lit-1)); border-color: var(--lit-line); color: var(--bg-well); font-weight: 600; box-shadow: none; }
+.start-view .btn:disabled { opacity: .45; color: inherit; cursor: default; }
+.start-view .btn.primary:disabled { color: var(--bg-well); }
+.start-view .input { height: calc(var(--space) * 6.5); border-radius: var(--radius-m); background: var(--bg-slot); border: var(--hairline) solid var(--line-2); color: var(--tx-1); padding: 0 var(--space-2); font-size: var(--fs-body); width: 100%; min-width: 0; }
+.start-view .input:focus { outline: none; border-color: var(--lit-line); }
+.start-view .input.bad { border-color: var(--err); }
+.start-view .input[readonly] { text-overflow: ellipsis; }
+.start-view .rec-head { display: flex; align-items: center; gap: var(--space-2); margin: 0 var(--space-2) var(--space-2h) 0; }
+.start-view .rec-head h2 { margin: 0; flex: 1; min-width: 0; }
+.start-view .rec-head .input { width: calc(var(--space) * 37.5); flex: none; }
+.start-view .rec-list { list-style: none; margin: 0; padding: 0 var(--space-2) 0 0; overflow: auto; flex: 1; }
+.start-view .rec-list li { display: grid; grid-template-columns: calc(var(--space) * 7) minmax(0, 1fr) auto; gap: var(--space-2h); align-items: center; padding: var(--space-7q) var(--space-2); border-radius: var(--radius-6); cursor: pointer; border: var(--hairline) solid transparent; }
+.start-view .rec-list li:hover, .start-view .rec-list li:focus-visible, .start-view .rec-list li[aria-selected="true"] { background: var(--bg-3); border-color: var(--line-2); }
+.start-view .rec-list li:focus-visible { outline: none; border-color: var(--lit-line); }
+.start-view .rec-list li.none { cursor: default; background: none; border-color: transparent; }
+.start-view .rec-list .ic { width: calc(var(--space) * 7); height: calc(var(--space) * 7); border-radius: var(--radius-6); background: var(--bg-4); display: grid; place-items: center; color: var(--tx-2); }
+.start-view .rec-list li > span:nth-child(2) { min-width: 0; }
+.start-view .rec-list b { display: block; font-size: var(--fs-session); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.start-view .rec-list small { display: block; color: var(--tx-3); font-size: var(--fs-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: calc(var(--space) * 82.5); }
+.start-view .rec-list .when { display: flex; align-items: center; gap: var(--space); }
+.start-view .rec-list time { color: var(--tx-2); font-size: var(--fs-small); white-space: nowrap; }
+.start-view .rec-list .more { visibility: hidden; }
+.start-view .rec-list li:hover .more, .start-view .rec-list li:focus-within .more, .start-view .rec-list li[aria-selected="true"] .more { visibility: visible; }
+.start-view .rec-list li.missing b { color: var(--tx-3); }
+.start-view .rec-list li.missing time { color: var(--warn-2); }
+.start-view .rec-foot { display: flex; align-items: center; gap: var(--space-2h); border-top: var(--hairline) solid var(--line); padding: var(--space-3) var(--space-2) 0 0; margin-top: var(--space-2); min-width: 0; }
+.start-view .rec-foot .hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.start-view .start-error { margin: 0; max-width: calc(var(--space) * 225); color: var(--err-2); overflow-wrap: anywhere; }
+/* The top bar over the start view (start-a): the brand, SIANN in --tx-2 and
+   the hint on the right. */
+.topbar .product { font-weight: 600; font-size: var(--fs-session); color: var(--tx-2); padding: 0 var(--space-2); }
+.topbar .tb-right > .hint { color: var(--tx-hint); font-size: var(--fs-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* The session name as the project menu's button (transport-a): the
+   mockup's hover and open state, its border drawn inside (top-bar.css's
+   .session has none, so the box does not change), and the saved dot. */
+button.session { cursor: pointer; border-radius: var(--radius-m); }
+button.session:hover, button.session[aria-expanded="true"] { background: var(--bg-3); box-shadow: inset 0 0 0 var(--hairline) var(--line-2); }
+.session .dot { width: var(--space-1h); height: var(--space-1h); flex: none; border-radius: var(--radius-round); background: var(--warn); }
+/* The project menu and the recent row's menu (the shared .menu, placed by
+   usePopupAt): the head line ellipsized, an item a recording blocks .off in
+   --tx-hint with its reason small on the right, as the send menus. */
+.project-menu, .recent-menu { position: fixed; max-width: calc(var(--space) * 90); }
+.project-menu .mh { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-menu .mi { overflow: hidden; text-overflow: ellipsis; }
+.project-menu .mi.off { color: var(--tx-hint); background: none; cursor: default; }
+.project-menu .mi small { margin-left: auto; padding-left: var(--space-2); color: var(--tx-hint); font-size: var(--fs-10h); overflow: hidden; text-overflow: ellipsis; }
+:lang(zh) .project-menu .mi small { font-size: var(--fs-small); }
 /* The audio row (m5c-ui-status-first-run; the audio-setup mockup's .audio-row).
    The ASIO and microphone line is in --tx-2, where the mockup has --tx-3, for
    a contrast of 4.5:1 on the panel (UI redesign 11.2). */
-.start-view .audio-row { margin-top: calc(var(--space) * 4); padding-top: calc(var(--space) * 3); border-top: var(--hairline) solid var(--line); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space) var(--space-2h); align-items: center; }
+.start-view .audio-row { width: min(calc(var(--space) * 225), calc(100% - var(--space-4) * 2)); padding: var(--space-3) calc(var(--space) * 5.5); background: var(--bg-1); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-l); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space) var(--space-2h); align-items: center; }
 .start-view .audio-row .what { min-width: 0; }
 .start-view .audio-row .what div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .start-view .audio-row .lab { color: var(--tx-3); margin-right: var(--space-2); }
