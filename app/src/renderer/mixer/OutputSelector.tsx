@@ -7,11 +7,14 @@
 //   menu at the slot (SendMenu.tsx: the master, then the buses in busOrder,
 //   the current one checked; on a bus strip the other buses, a bus whose
 //   output already reaches this one disabled with the reason). A choice
-//   sends one track.set_output or bus.set_output. The second position of the
-//   row is an empty box, unless the engine refused the last choice (a change
-//   from elsewhere closed the loop first): then it holds the refusal line
-//   (the error's code and its catalog text, routing_cycle), and the selector
-//   keeps its committed value.
+//   sends one track.set_output or bus.set_output. When the engine refused
+//   the last choice (a change from elsewhere closed the loop first) the rack
+//   holds the refusal line (the error's code and its catalog text,
+//   routing_cycle), and the selector keeps its committed value.
+//   m5c-ui-io-names: a track's rack is its input slot, then Out; a bus has no
+//   input and keeps that row as an empty box (track-io's hidden slot), so Out
+//   is on the same row on every strip. A bus's refusal line takes the empty
+//   row; a track's follows Out.
 // - OutputRow: sec('Routing')'s second .irow, the label Out and the .pick
 //   with the name and ic('chev','s'), the same button over it, for the
 //   selected track.
@@ -32,6 +35,7 @@ import type { TimelineCommand } from '../timeline/commands';
 import { busOutputCommand, trackOutputCommand } from './bus-commands';
 import { outputChoices, outputOf, type OutputChoice, type OutputOwner } from './routing';
 import { below, OutputMenu } from './SendMenu';
+import { InputSlotHold, useInputSlotListed } from './InputSlot';
 import type { PopupPosition } from '../timeline/popup';
 
 function useSnapshot(client: SessionClient) {
@@ -132,23 +136,27 @@ function MenuButton({ className, testId, owner, ownerName, output, disabled, tit
 // A strip's Routing rack: one .slot, the output selector, and the refusal line
 // in the second position. prefix goes before its test ids (the Channel zone's
 // strip: 'channel-'; m5b-ui-editor-channel).
-// m5c-ui-io-names: a track's input slot first (track-io's strips), the mockup's em on both.
+// m5c-ui-io-names: a track's input slot first (track-io's strips), the mockup's em on both;
+// a bus keeps that row empty where tracks have the slot, or shows its refusal line there.
 export function RoutingRack({ client, owner, name, prefix = '', input = null }: { client: SessionClient; owner: OutputOwner; name: string; prefix?: string; input?: ReactNode }) {
   const t = useT();
   const output = useOutput(client, owner);
+  const holds = useInputSlotListed() && owner.kind === 'bus';
+  const refusal =
+    output.refusal !== null ? (
+      <div className="rack-refusal" role="alert" data-testid={`${prefix}output-refusal-${owner.id}`} title={output.refusal}>
+        {output.refusal}
+      </div>
+    ) : null;
   return (
     <div className="ins" role="group" aria-label={t('routing.rack', { owner: name })}>
-      {input}
+      {holds ? (refusal ?? <InputSlotHold />) : input}
       <div className="slot" title={output.guard ?? output.current}>
         <em>{t('io.slotOut')}</em>
         <span className="slot-name">{output.current}</span>
         <MenuButton className="slot-open" testId={`${prefix}output-${owner.id}`} owner={owner} ownerName={name} output={output} disabled={output.guard !== null} />
       </div>
-      {output.refusal !== null ? (
-        <div className="rack-refusal" role="alert" data-testid={`${prefix}output-refusal-${owner.id}`} title={output.refusal}>
-          {output.refusal}
-        </div>
-      ) : null}
+      {holds ? null : refusal}
     </div>
   );
 }

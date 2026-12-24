@@ -931,8 +931,13 @@ test('the Routing rack: one .slot, the output selector naming the master or the 
   const delayStrip = busStrips(root)[1]!;
   assert.equal(find(find(delayStrip, byClass('ins')), byAttr('data-testid', 'output-bus_d')).attrs['aria-haspopup'], 'menu');
   assert.equal(text(find(find(delayStrip, byClass('ins')), byClass('slot-name'))), 'Verb');
-  // A bus strip has no input slot and keeps no box for it.
-  assert.deepEqual(elements(find(delayStrip, byClass('ins'))).map(sig), ['div.slot']);
+  // A bus has no input: its strip keeps the slot's row as an empty box (track-io's hidden slot), then Out.
+  assert.deepEqual(elements(find(delayStrip, byClass('ins'))).map(sig), ['div.hold.slot', 'div.slot']);
+  const hold = elements(find(delayStrip, byClass('ins')))[0]!;
+  assert.deepEqual({ hidden: hold.attrs['aria-hidden'], role: hold.attrs.role, tab: hold.attrs.tabindex, id: hold.attrs['data-testid'], text: text(hold), children: elements(hold).length }, { hidden: 'true', role: undefined, tab: undefined, id: undefined, text: '', children: 0 });
+  // Without the input slot on the engine the bus keeps no box either (11.2).
+  const plain = busStrips(renderBuses(tracks, [verb()], [], { racks: { shown: 'routing' }, caps: { ...FULL, features: { ...FULL.features, recording: false } } }))[0]!;
+  assert.deepEqual(elements(find(plain, byClass('ins'))).map(sig), ['div.slot']);
 });
 
 test('the routing rack\'s input slot is track-io\'s button.slot: em In, then the port\'s number and name; .slot.unset without an input; a listbox popup (m5c-ui-io-names)', () => {

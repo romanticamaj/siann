@@ -3,7 +3,10 @@
 // strip's first slot, track-io's `button.slot > em, span` with the port's
 // number and name, opening the shared input menu; `.slot.unset` "No input"
 // without one. With no input open it opens Studio Setup (the track's setting
-// in its tooltip) and sends nothing. A bus strip has none.
+// in its tooltip) and sends nothing. A bus has no input: its strip keeps the
+// slot's box empty (track-io's hidden slot on the Delay strip), so Out stands
+// on the same row on every strip; the box is there only where a track strip
+// has the slot (useInputSlotListed), and takes no space otherwise (11.2).
 
 import { useT } from '../i18n/t';
 import type { TrackEntity } from '../model/document';
@@ -15,6 +18,19 @@ import { useCapabilities } from '../shell/Capable';
 import { InputPicker } from '../shell/InputMenu';
 import { useRecordHost, useRecordValue, type RecordHost } from '../shell/record-context';
 import { useEditGuard } from '../plans/heard-context';
+
+// Whether a track strip's routing rack has the input slot on this engine.
+export function useInputSlotListed(): boolean {
+  const can = useCapabilities();
+  const host = useRecordHost();
+  return host !== null && recordGates(can).input;
+}
+
+// The empty box a bus strip keeps on the input slot's row: no role, no text,
+// not focusable, hidden from assistive technology (agent rules, "UI fidelity").
+export function InputSlotHold() {
+  return <div className="slot hold" aria-hidden="true" />;
+}
 
 export function InputSlot({ track, prefix = '' }: { track: TrackEntity; prefix?: string }) {
   const can = useCapabilities();
