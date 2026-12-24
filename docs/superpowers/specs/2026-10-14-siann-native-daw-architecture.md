@@ -4493,7 +4493,10 @@ Protocol v0, launcher (decided with m0-electron-shell):
     launch: exit 1 with `session_locked` (m5-engine-sessions-devices; "Session
     bundle", `lock`). Electron reads the ready line and exposes only
     `{port, token}` to the renderer through the preload bridge; `mcpToken` stays
-    in the main process.
+    in the main process. The Plans tab's Copy connection settings asks the main
+    process to write the MCP address and `mcpToken` to the system clipboard; the
+    key is never sent to the renderer or drawn (decided by the maintainer,
+    2026-12-25, m5c-ui-plans).
 
 Protocol v0, transport and engine status (decided with m4-engine-device):
 
