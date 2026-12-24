@@ -263,7 +263,7 @@ test('(a) a bus from the menu, a post-fader send, the bus meter following the fa
   expect(order2.slice(0, 4)).toEqual([`mixer-strip-${KEYS}`, `mixer-strip-${PAD}`, 'mixer-add-bus', 'mixer-strip-master']);
   const added = await addBusFromButton();
   expect((await entity(`bus:${added}`))?.name).toBe('Bus 1');
-  await expect(busStrip(added)).toHaveAttribute('aria-selected', 'true');
+  await expect(busStrip(added).locator('.nametag')).toHaveAttribute('aria-pressed', 'true');
   await expect(busStrip(added)).toBeInViewport();
   const busAdds = (await sentRequests()).filter((r) => r.method === 'command.execute' && (r.params.commands as Array<{ op: string }>).some((c) => c.op === 'bus.add'));
   expect(busAdds.at(-1)!.params.commands).toEqual([{ op: 'bus.add', busId: added, name: 'Bus 1' }]);
@@ -323,7 +323,7 @@ test('(c) removing a bus with a send asks, naming the track; one revision; one u
   await expect.poll(() => app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('mixer.bus.remove')?.enabled ?? null)).toBe(true);
   await busStrip(bus).locator('.scale').click();
   await expect(busStrip(bus)).toHaveClass(/\bsel\b/);
-  await expect(busStrip(bus)).toHaveAttribute('aria-selected', 'true');
+  await expect(busStrip(bus).locator('.nametag')).toHaveAttribute('aria-pressed', 'true');
   const before = await revisions();
   await clickMenu('mixer.bus.remove');
   const dialog = page.locator('dialog[open][data-testid="confirm-dialog"]');
@@ -577,9 +577,9 @@ test('(g) a bus strip: the fader is one bus gain gesture, M and S one revision e
   await expect(busStrip(bus)).toHaveClass(/\bmuted\b/);
   // A press outside the controls selects the bus; Escape in the lower zone clears it.
   await busStrip(bus).locator('.scale').click();
-  await expect(busStrip(bus)).toHaveAttribute('aria-selected', 'true');
+  await expect(busStrip(bus).locator('.nametag')).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('Escape');
-  await expect(busStrip(bus)).toHaveAttribute('aria-selected', 'false');
+  await expect(busStrip(bus).locator('.nametag')).toHaveAttribute('aria-pressed', 'false');
   await expect(busStrip(bus)).not.toHaveClass(/\bsel\b/);
   // The Inspector's Out row: Keys to the bus, one track.set_output.
   await page.getByTestId(`track-header-${KEYS}`).click();
@@ -632,7 +632,7 @@ test('(i) while a proposal is heard every bus, send and routing control is disab
     };
     // The menu: Add Bus and Remove Bus disabled, the reason in their label.
     await busStrip(bus).locator('.scale').click();
-    await expect(busStrip(bus)).toHaveAttribute('aria-selected', 'true');
+    await expect(busStrip(bus).locator('.nametag')).toHaveAttribute('aria-pressed', 'true');
     const items = () => app!.evaluate(({ Menu }) => ['mixer.bus.add', 'mixer.bus.remove'].map((id) => { const item = Menu.getApplicationMenu()?.getMenuItemById(id); return item ? [item.enabled, item.label] : null; }));
     await expect.poll(items).toEqual([[false, t('menu.guarded', { label: t('menu.addBus'), reason })], [false, t('menu.guarded', { label: t('menu.removeBus'), reason })]]);
     // The bus strip: M, S and the name tag.

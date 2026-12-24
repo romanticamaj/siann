@@ -2650,7 +2650,7 @@ test('MixConsole tour (m5c-ui-mixconsole)', async () => {
     await resizeLower(280);
     await page.getByTestId('mixer-scroll').evaluate((el) => (el.scrollLeft = 0));
     await page.getByTestId('mixer-strip-trk_voxlead').locator('.nametag').click();
-    await expect(page.getByTestId('mixer-strip-trk_voxlead')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('mixer-strip-trk_voxlead').locator('.nametag')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId('track-header-trk_voxlead')).toHaveClass(/\bsel\b/);
     await shoot(
       page,

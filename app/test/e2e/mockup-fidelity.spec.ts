@@ -572,7 +572,7 @@ async function sendsBusesStates(page: Page, dir: string, locale: string, notes: 
     await racks.getByTestId('rack-routing').click();
     await expect(page.getByTestId('output-bus_fid_delay')).toBeVisible();
     await page.getByTestId('mixer-strip-bus-bus_fid_delay').locator('.scale').click();
-    await expect(page.getByTestId('mixer-strip-bus-bus_fid_delay')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('mixer-strip-bus-bus_fid_delay').locator('.nametag')).toHaveAttribute('aria-pressed', 'true');
     await shootRegion('lower-zone', 'lower-zone.routing.app.png');
     notes.push(`The Routing rack lit (each strip's output selector: the tracks to the master, Verb to Delay, Delay to the master) with the bus strip Delay selected (.sel) is ${locale}/lower-zone.routing.app.png, the app's alone: the mockup draws Inserts lit and no bus strip.`);
 

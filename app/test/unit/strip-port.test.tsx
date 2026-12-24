@@ -904,9 +904,15 @@ test('the strips stand tracks, buses in busOrder, ghost strips, then the master;
   const [d, v] = busStrips(root);
   assert.ok(classes(d!).includes('muted'));
   assert.ok(!classes(d!).includes('sel'));
-  assert.equal(d!.attrs['aria-selected'], 'false');
   assert.ok(classes(v!).includes('sel'));
-  assert.equal(v!.attrs['aria-selected'], 'true');
+  // The name tag is the button that says it (aria-selected is no state of a group).
+  for (const [strip, pressed] of [[d!, 'false'], [v!, 'true']] as const) {
+    const tag = find(strip, byClass('nametag'));
+    assert.equal(tag.attrs.role, 'button');
+    assert.equal(tag.attrs.tabindex, '0');
+    assert.equal(tag.attrs['aria-pressed'], pressed);
+    assert.ok(!('aria-selected' in strip.attrs));
+  }
   assert.equal(find(d!, byAttr('data-testid', 'mute-bus_d')).attrs['aria-pressed'], 'true');
 });
 

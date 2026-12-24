@@ -244,7 +244,7 @@ test('(2) the master stays at the right edge while the strips scroll; its meter 
   }).toBe(true);
 });
 
-test('(3) a click on a strip\'s blank area or name tag selects its track; Ctrl toggles; a fader, M or a slot selects nothing; a track click clears the bus selection', async () => {
+test('(3) a click on a strip\'s blank area or name tag selects its track; Ctrl toggles; Enter on the name tag selects too; a fader, M or a slot selects nothing; a track click clears the bus selection', async () => {
   await launch();
   await twoRacks();
   const selected = (id: string) => expect(page.getByTestId(`track-header-${id}`)).toHaveClass(/\bsel\b/);
@@ -252,7 +252,7 @@ test('(3) a click on a strip\'s blank area or name tag selects its track; Ctrl t
   // The blank area: the fader column beside the scale (the .fad's free part right of the meter).
   await strip(SECOND).locator('.readout').click({ position: { x: 2, y: 2 } });
   await selected(SECOND);
-  await expect(strip(SECOND)).toHaveAttribute('aria-selected', 'true');
+  await expect(strip(SECOND).locator('.nametag')).toHaveAttribute('aria-pressed', 'true');
   await expect(strip(SECOND)).toHaveClass(/\bsel\b/);
   await expect(page.getByTestId('inspector-track')).toContainText('Track 2');
   // The name tag.
@@ -285,11 +285,27 @@ test('(3) a click on a strip\'s blank area or name tag selects its track; Ctrl t
   await expect(page.getByTestId(`fader-${third}`)).not.toHaveAttribute('aria-valuenow', before ?? '');
   await notSelected(third);
   await selected(FIRST);
+  // From the keyboard: the name tag is a button, Enter or Space on it selects, Ctrl toggles.
+  await strip(third).locator('.nametag').focus();
+  await expect(strip(third).locator('.nametag')).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.press('Enter');
+  await selected(third);
+  await notSelected(FIRST);
+  await expect(strip(third).locator('.nametag')).toHaveAttribute('aria-pressed', 'true');
+  await expect(strip(third).locator('.nametag')).toBeFocused();
+  await strip(FIRST).locator('.nametag').focus();
+  await page.keyboard.press('ControlOrMeta+Space');
+  await selected(FIRST);
+  await selected(third);
+  await strip(FIRST).locator('.nametag').click();
+  await notSelected(third);
+  // No strip is a group with aria-selected, which a group does not support.
+  await expect(page.locator('.strip[aria-selected]')).toHaveCount(0);
   // A bus selected, then a track strip clicked: the bus selection clears.
   await page.getByTestId('mixer-strip-bus-bus_verb').locator('.scale').click();
-  await expect(page.getByTestId('mixer-strip-bus-bus_verb')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('mixer-strip-bus-bus_verb').locator('.nametag')).toHaveAttribute('aria-pressed', 'true');
   await strip(SECOND).locator('.nametag').click();
-  await expect(page.getByTestId('mixer-strip-bus-bus_verb')).toHaveAttribute('aria-selected', 'false');
+  await expect(page.getByTestId('mixer-strip-bus-bus_verb').locator('.nametag')).toHaveAttribute('aria-pressed', 'false');
   await selected(SECOND);
 });
 

@@ -7,9 +7,11 @@
 //   (the mockup's .rack is the app's .ins, the box the shared rules draw);
 //   a bus strip's Sends, the master's racks and a ghost strip's racks are
 //   empty boxes; with none lit there is no rack row at all;
-// - the selected track's strip carries .sel and aria-selected; a press on its
-//   name tag or its blank area selects with the track list's modifiers, a
-//   press on a control, a slot, the fader or the knob does not;
+// - the selected track's strip carries .sel, and its name tag is the
+//   mockup's button, pressed (aria-pressed; aria-selected is no state of a
+//   group): a press on the tag or the strip's blank area selects with the
+//   track list's modifiers, Enter or Space on the focused tag too, a press
+//   on a control, a slot, the fader or the knob does not;
 // - the master stands outside the scroller, the last strip in DOM order;
 // - a gain step's badge is placed in the fader area, beside the fader;
 // - the rack switches are the mockup's .seglab and .seg, aria-pressed each.
@@ -25,7 +27,7 @@ import { installLocaleStore, localeStore } from '../../src/renderer/i18n/t';
 import type { Locale, LocaleStore } from '../../src/renderer/i18n/locale';
 import { Mixer } from '../../src/renderer/mixer/Mixer';
 import { BusSelection } from '../../src/renderer/mixer/bus-selection';
-import { STRIP_CONTROLS, stripPressMode } from '../../src/renderer/mixer/strip-select';
+import { STRIP_CONTROLS, stripKeyMode, stripPressMode } from '../../src/renderer/mixer/strip-select';
 import type { Capabilities } from '../../src/renderer/model/capabilities';
 import type { BusEntity, SendEntity, TrackEntity } from '../../src/renderer/model/document';
 import type { GestureController } from '../../src/renderer/model/gesture-controller';
@@ -239,17 +241,43 @@ test('the default is Inserts alone: one rack row', () => {
 
 // ---- selection
 
-test('the selected tracks\' strips carry .sel and aria-selected; the others aria-selected false', () => {
+test('the selected tracks\' strips carry .sel and their name tag is a pressed button; no group carries aria-selected', () => {
   const root = render([kick(), snare()], [verb()], [], { selected: ['trk_b'] });
   const [a, b] = [stripById(root, 'mixer-strip-trk_a'), stripById(root, 'mixer-strip-trk_b')];
+  const tag = (strip: Element) => find(strip, byClass('nametag'));
   assert.ok(!classes(a).includes('sel'));
-  assert.equal(a.attrs['aria-selected'], 'false');
   assert.ok(classes(b).includes('sel'));
-  assert.equal(b.attrs['aria-selected'], 'true');
+  // The mockup's button.nametag: focusable, named by the track, pressed when selected.
+  for (const [strip, pressed] of [[a, 'false'], [b, 'true']] as const) {
+    assert.equal(tag(strip).attrs.role, 'button');
+    assert.equal(tag(strip).attrs.tabindex, '0');
+    assert.equal(tag(strip).attrs['aria-pressed'], pressed);
+  }
   const both = render([kick(), snare()], [], [], { selected: ['trk_a', 'trk_b'] });
-  for (const id of ['trk_a', 'trk_b']) assert.equal(stripById(both, `mixer-strip-${id}`).attrs['aria-selected'], 'true', id);
-  // The master is not selectable.
-  assert.ok(!('aria-selected' in stripById(root, 'mixer-strip-master').attrs));
+  for (const id of ['trk_a', 'trk_b']) assert.equal(tag(stripById(both, `mixer-strip-${id}`)).attrs['aria-pressed'], 'true', id);
+  // aria-selected is a state of option, row, tab and gridcell, not of a group (WAI-ARIA 1.2).
+  for (const strip of strips(root)) {
+    assert.equal(strip.attrs.role, 'group');
+    assert.ok(!('aria-selected' in strip.attrs), strip.attrs['data-testid']);
+  }
+  // The master is not selectable: its tag is no button.
+  const master = tag(stripById(root, 'mixer-strip-master'));
+  assert.ok(!('role' in master.attrs) && !('tabindex' in master.attrs) && !('aria-pressed' in master.attrs));
+});
+
+test('Enter or Space on the focused name tag selects with the modifier\'s mode; another key, or a key in a field inside the tag, does not', () => {
+  const tag = {};
+  const key = (k: string, mods: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean } = {}, target: unknown = tag) =>
+    stripKeyMode({ key: k, target, currentTarget: tag, ctrlKey: false, metaKey: false, shiftKey: false, ...mods });
+  for (const k of ['Enter', ' ']) {
+    assert.equal(key(k), 'replace', k);
+    assert.equal(key(k, { ctrlKey: true }), 'toggle', k);
+    assert.equal(key(k, { metaKey: true }), 'toggle', k);
+    assert.equal(key(k, { shiftKey: true }), 'range', k);
+  }
+  for (const k of ['a', 'Tab', 'Escape', 'ArrowLeft', 'F2']) assert.equal(key(k), null, k);
+  // The bus's rename field sits inside the tag: its Enter is its own.
+  assert.equal(key('Enter', {}, {}), null);
 });
 
 // A minimal Element.closest() over the parsed markup, for the selector list
@@ -266,9 +294,10 @@ function withParents(root: Element): Map<Element, Element | null> {
   return parents;
 }
 function matches(el: Element, selector: string): boolean {
-  const re = /^([a-z][\w-]*)?((?:\.[\w-]+)*)((?:\[[\w-]+="[^"]*"\])*)$/;
+  const re = /^([a-z][\w-]*)?((?:\.[\w-]+)*)((?:\[[\w-]+="[^"]*"\])*)(?::not\(\.([\w-]+)\))?$/;
   const m = re.exec(selector.trim());
   assert.ok(m, `selector ${selector}`);
+  if (m[4] && classes(el).includes(m[4])) return false;
   if (m[1] && el.tag !== m[1]) return false;
   for (const cls of (m[2] ?? '').split('.').filter(Boolean)) if (!classes(el).includes(cls)) return false;
   for (const a of (m[3] ?? '').matchAll(/\[([\w-]+)="([^"]*)"\]/g)) if (el.attrs[a[1]!] !== a[2]) return false;
