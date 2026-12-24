@@ -16,6 +16,11 @@
 //   driver's (a stereo port: the two names without their trailing numbers
 //   when those agree, else both joined by " + "); else the numbered default.
 //   With no input open the names are the numbered defaults.
+// - A name is one the shell keeps (main/audio-choice.ts, parseIoEntry):
+//   trimmed, at most 64 characters, without control characters. The shell
+//   refuses a device's whole entry for one name that is not, so every name
+//   made here follows the rule: a typed or pasted name is cleaned, and a
+//   split name shortens its stem to leave room for L or R.
 // - A name never changes the document: nothing here builds a request.
 
 import type { T } from '../i18n/t';
@@ -60,6 +65,16 @@ export interface PortNaming {
   readonly open: number | null;
   readonly driver: DriverNames;
   readonly side?: IoSide | undefined;
+}
+
+// The shell's rule for a kept name (MAX_PORT_NAME and CONTROL of main/audio-choice.ts).
+export const PORT_NAME_MAX = 64;
+const CONTROLS = /[\u0000-\u001f\u007f-\u009f]+/g;
+const clip = (name: string, max: number) => [...name].slice(0, Math.max(0, max)).join('').trimEnd();
+
+// A typed or pasted name as the shell keeps it: control characters become a space, trimmed, 64 characters.
+export function cleanPortName(name: string): string {
+  return clip(name.replace(CONTROLS, ' ').trim(), PORT_NAME_MAX);
 }
 
 const count = (n: number | null | undefined) => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
@@ -164,17 +179,20 @@ export function unlinkPair(side: Side, channels: number, kept: IoSide | undefine
   const names: Record<string, string> = { ...kept?.names };
   const name = names[String(first)];
   if (name) {
-    names[String(first)] = t('io.left', { name });
-    names[String(first + 1)] = t('io.right', { name });
+    // The stem leaves room for the longer of the two marks within the shell's 64 characters.
+    const marks = Math.max([...t('io.left', { name: '' })].length, [...t('io.right', { name: '' })].length);
+    const stem = clip(name, PORT_NAME_MAX - marks);
+    names[String(first)] = t('io.left', { name: stem });
+    names[String(first + 1)] = t('io.right', { name: stem });
   }
   const pairs = linkedPairs(side, channels, kept).filter((p) => p !== first);
   return withNames(kept, names, pairs);
 }
 
-// A channel's name, trimmed; an empty name removes it.
+// A channel's name, cleaned to the shell's rule; an empty name removes it.
 export function renamePort(kept: IoSide | undefined, channel: number, name: string): IoSide {
   const names: Record<string, string> = { ...kept?.names };
-  const trimmed = name.trim();
+  const trimmed = cleanPortName(name);
   if (trimmed) names[String(channel)] = trimmed;
   else delete names[String(channel)];
   return withNames(kept, names, undefined);

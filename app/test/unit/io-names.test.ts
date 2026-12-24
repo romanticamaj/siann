@@ -26,6 +26,7 @@ import { zhHans } from '../../src/renderer/i18n/zh-Hans';
 import { zhHant } from '../../src/renderer/i18n/zh-Hant';
 import { translator } from '../../src/renderer/i18n/t';
 import * as io from '../../src/renderer/model/io-names';
+import { MAX_PORT_NAME, parseIoEntry } from '../../src/main/audio-choice';
 import { linkedPairs, linkPair, menuGroups, portGroups, portName, portNumber, renamePort, unlinkPair, type IoSide } from '../../src/renderer/model/io-names';
 
 const t = translator('en');
@@ -104,6 +105,30 @@ test('a rename trims, and an empty name removes the channel\'s name', () => {
   assert.deepEqual(renamePort(undefined, 0, '  Vox  '), { names: { '0': 'Vox' } });
   assert.deepEqual(renamePort({ names: { '0': 'Vox', '1': 'DI' }, pairs: [] }, 0, '   '), { names: { '1': 'DI' }, pairs: [] });
   assert.deepEqual(renamePort({ names: {}, main: 2 }, 2, 'Phones'), { names: { '2': 'Phones' }, main: 2 });
+});
+
+// The shell keeps a name only when it is trimmed, at most 64 characters and
+// free of control characters, and refuses the device's whole entry otherwise
+// (parseIoEntry): every name the module makes passes that rule.
+test('every name the module makes is one the shell keeps: no control character, at most 64 characters, a split name included', () => {
+  const kept = (side: IoSide) => parseIoEntry({ inputs: side });
+  assert.equal(io.PORT_NAME_MAX, MAX_PORT_NAME, 'the renderer\'s limit is the shell\'s');
+  const tabbed = renamePort(undefined, 0, ' Vox\tmic\u0007\n ');
+  assert.deepEqual(tabbed, { names: { '0': 'Vox mic' } });
+  assert.notEqual(kept(tabbed), null);
+  const long = 'n'.repeat(70);
+  assert.equal(renamePort(undefined, 0, long).names['0'], 'n'.repeat(MAX_PORT_NAME));
+  assert.equal([...renamePort(undefined, 0, '鍵'.repeat(70)).names['0']!].length, MAX_PORT_NAME);
+  assert.deepEqual(renamePort({ names: { '0': 'Vox' } }, 0, '\t\n'), { names: {} }, 'only control characters: no name');
+  for (const [locale, tr] of [['en', t], ['zh-Hant', translator('zh-Hant')], ['zh-Hans', translator('zh-Hans')]] as const) {
+    const name = 'k'.repeat(MAX_PORT_NAME);
+    const split = unlinkPair('inputs', 2, linkPair('inputs', 2, renamePort(undefined, 0, name), 0, tr), 0, tr);
+    for (const channel of ['0', '1']) assert.ok([...split.names[channel]!].length <= MAX_PORT_NAME, `${locale}: ${[...split.names[channel]!].length}`);
+    assert.equal(split.names['0'], tr('io.left', { name: 'k'.repeat(MAX_PORT_NAME - [...tr('io.left', { name: '' })].length) }));
+    assert.notEqual(kept(split), null, locale);
+    // Linking again finds the stem the split kept.
+    assert.equal(linkPair('inputs', 2, split, 0, tr).names['0'], 'k'.repeat(MAX_PORT_NAME - [...tr('io.left', { name: '' })].length));
+  }
 });
 
 test('a port\'s number: "1" for a mono port, "3/4" for a stereo pair', () => {
