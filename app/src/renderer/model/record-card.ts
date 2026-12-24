@@ -22,6 +22,8 @@
 import type { T } from '../i18n/t';
 import type { TrackEntity } from './document';
 import { inputLabel, inputPorts, type InputPort } from './input-ports';
+import { inputLevelRefs } from './input-levels';
+import { portName, type PortNaming } from './io-names';
 import type { Snapshot } from './read-model';
 import type { ArmBlock, RecordBlock } from './record';
 
@@ -32,6 +34,10 @@ export interface CardOption {
   // The port's number as the mockup's .pn shows it: "1", "1/2".
   readonly number: string;
   readonly label: string;
+  // The meter of the port's first channel (m5c-ui-io-names): device_input:<n>.
+  readonly ref: string;
+  // A stereo port's second channel, device_input:<n+1> (one mono entry per channel); else null.
+  readonly pair: string | null;
 }
 
 export type CardAction =
@@ -59,6 +65,8 @@ export interface CardContext {
   readonly open: number | null;
   // Studio Setup exists on this engine (studioSetupAvailable).
   readonly studioSetup: boolean;
+  // The names of the open input's ports (m5c-ui-io-names), else the defaults.
+  readonly naming?: PortNaming;
 }
 
 const isAudio = (track: TrackEntity | undefined): track is TrackEntity => track !== undefined && track.kind !== 'instrument';
@@ -83,15 +91,20 @@ export function cardTarget(snapshot: CardContext['snapshot'], selected: string |
 }
 
 // The open input's ports as the card lists them, the given width first.
-export function cardOptions(open: number | null, channels: number, t: T): CardOption[] {
+export function cardOptions(open: number | null, channels: number, t: T, naming: PortNaming = { open, driver: null }): CardOption[] {
   const ports = inputPorts(open ?? 0);
   const width = channels === 2 ? 2 : 1;
   const ordered = [...ports.filter((p) => p.channels === width), ...ports.filter((p) => p.channels !== width)];
-  return ordered.map((port) => ({
-    port,
-    number: port.channels === 2 ? `${port.port + 1}/${port.port + 2}` : String(port.port + 1),
-    label: inputLabel(port, open, t),
-  }));
+  return ordered.map((port) => {
+    const { meter, pair } = inputLevelRefs(port.port, port.channels);
+    return {
+      port,
+      number: port.channels === 2 ? `${port.port + 1}/${port.port + 2}` : String(port.port + 1),
+      label: portName(port, naming, t),
+      ref: meter,
+      pair,
+    };
+  });
 }
 
 const studioSetup = (ctx: CardContext): CardAction | null => (ctx.studioSetup ? { kind: 'studioSetup', label: ctx.t('record.card.studioSetup') } : null);
@@ -120,7 +133,7 @@ export function armCard(block: ArmBlock | null, trackId: string, ctx: CardContex
   if (block !== 'noTrackInput' && block !== 'inputUnavailable') return null;
   const track = trackOf(ctx.snapshot, trackId);
   if (!track) return null;
-  const options = cardOptions(ctx.open, track.channels, t);
+  const options = cardOptions(ctx.open, track.channels, t, ctx.naming);
   const action: CardAction = { kind: 'input', trackId, label: t('record.card.inputs', { track: track.name }), options };
   if (block === 'inputUnavailable' && track.input) {
     return { kind: 'trackInput', title: t('record.card.unavailableTitle', { track: track.name }), text: t('record.card.unavailable', { input: portLabel(track.input, t) }), action };

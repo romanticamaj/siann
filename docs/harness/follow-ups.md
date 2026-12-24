@@ -394,6 +394,23 @@ No owner yet for any of these.
 5. The take lanes show a pass's length, not the clock time of the recording, which
    the document does not hold (UI redesign 3.5). An engine field would be needed.
 
+## After m5c-ui-sends (decided in its spec check)
+
+For `m5c-ui-mixconsole`, which owns the MixConsole's geometry:
+
+1. The send slot keeps the insert slot's height and the strip's rack rows; the
+   mix-ai mockup's rack heights (18 px a slot) and its dividers between strips
+   are left to it, as is the master pinned at the right while the strips scroll.
+   The slot's text goes with its height: the shared `.slot` is 9.5 px
+   (`--fs-9h`), where sends-a draws 11 px in a 16 px slot, so a Chinese bus
+   name in a send slot ("匯流排 1") is under the 11 px minimum of 11.2 until
+   the slot grows (the whole name is in its tooltip).
+2. The send's fill keeps `--bg-5` on the slot; the mockup draws a translucent
+   blue with a line at its end, which would need a new token.
+3. The bus strip keeps the track strip's background; the mockup's darker bus
+   strip would need a new token or a shared rule. Only the name tag is ported
+   (`.strip.bus .nametag`).
+
 ## Where tests run
 
 - GitHub Actions is the required gate. It has no audio device and no third-party

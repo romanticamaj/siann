@@ -31,3 +31,13 @@ svg.i.s{width:var(--icon-s);height:var(--icon-s)}
 .menu .mh{padding:var(--space) var(--space-2) var(--space-half);color:var(--tx-hint);font-size:var(--fs-10h)}
 :lang(zh) .menu .mh{font-size:var(--fs-small)}
 .pop{position:absolute;z-index:30;background:var(--bg-2);border:var(--hairline) solid var(--line-2);border-radius:var(--radius-l);box-shadow:var(--menu-shadow);padding:var(--space-3)}
+/* the horizontal level of a port or an input (audio-setup, m5c-ui-io-names): two bars on a stereo pair; .short beside the main output. The bar is its own inline-size container and the gradient is 100cqw wide, so every variant's width (.short, the menu's, the Inspector's) moves its colour zones with it, as the mockup's --level-w does */
+.lvl{position:relative;display:block;height:var(--level-h);width:var(--level-w);background:var(--bg-slot);border:var(--hairline) solid var(--divider);border-radius:var(--radius-2);overflow:hidden;flex:none;container-type:inline-size}
+.lvl i{position:absolute;left:0;top:0;bottom:0;width:0;background:linear-gradient(90deg,var(--meter-low) 0 68%,var(--meter-mid) 68% 88%,var(--rec) 88%);background-size:100cqw 100%;background-repeat:no-repeat}
+.lvl u{position:absolute;top:0;bottom:0;width:var(--hairline);background:var(--tx-0);left:0;opacity:.9}
+.lvl.two{height:calc(var(--level-h) * 2 + var(--hairline))}
+.lvl.two i{bottom:auto;height:calc(var(--level-h) - var(--hairline))}
+.lvl.two i+i{top:calc(var(--level-h) + var(--hairline))}
+.lvl.two::after{content:"";position:absolute;left:0;right:0;top:calc(var(--level-h) - var(--hairline));height:var(--hairline);background:var(--divider)}
+.lvl.short{width:calc(var(--level-w) * 2 / 3)}
+.lvl.idle i,.lvl.idle u{display:none}

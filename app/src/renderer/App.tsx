@@ -107,13 +107,16 @@ import { MediaTab, type MediaHost } from './media/MediaTab';
 import { bindRecordCommands, monitoredTracks, recordGates, type CardAnchor, type CardCase } from './model/record';
 import { AutomationContext } from './shell/automation-context';
 import type { AutomationController } from './model/automation-control';
+import { IoContext, type IoHost } from './shell/io-context';
+import { levelBars, LevelBarsContext } from './shell/level-bars';
 import { RecordContext, type RecordHost } from './shell/record-context';
 import { RecordCardLayer } from './shell/RecordCard';
 import { PendingTakes } from './shell/Recording';
 import type { TimelineTestHooks } from './timeline/TimelineCanvas';
 import type { MeterTestHooks } from './mixer/MixerMeters';
 import { BusSelection } from './mixer/bus-selection';
-import { addBusCommand, busRemoval, needsConfirmation, nextBusName, recheckBusRemoval, removeBusCommand, type BusRemoval, type RemovalSummary } from './mixer/bus-commands';
+import { addBusCommand, busRemoval, needsConfirmation, newBusId, nextBusName, recheckBusRemoval, removeBusCommand, type BusRemoval, type RemovalSummary } from './mixer/bus-commands';
+import { busReveal } from './mixer/bus-reveal';
 import { busesListed } from './mixer/routing';
 import { ConfirmDialog } from './shell/ConfirmDialog';
 import { useT } from './i18n/t';
@@ -157,6 +160,8 @@ export interface AppProps {
   // The device list, the device at connect and macOS's microphone settings (m5c-ui-status-first-run).
   readonly deviceList?: DeviceListStore;
   readonly deviceChoice?: DeviceChoice | null;
+  // Names, pairs and levels of the device's channels (m5c-ui-io-names).
+  readonly io?: IoHost | null;
   readonly onMicrophoneSettings?: () => void;
   // macOS: opens Audio MIDI Setup (m5c-ui-setup-complete).
   readonly onAudioMidiSetup?: () => void;
@@ -215,6 +220,7 @@ export function App({
   renaming,
   studioSetup,
   deviceList,
+  io = null,
   deviceChoice = null,
   onMicrophoneSettings,
   onAudioMidiSetup,
@@ -246,6 +252,8 @@ export function App({
         monitored: () => monitoredTracks(client.model.getSnapshot()?.tracks ?? [], recordRef.current?.controller.store.getSnapshot()?.armed ?? []),
       }),
   );
+  // The level bars of ports and inputs (m5c-ui-io-names): one frame loop, no React commit per frame.
+  const [bars] = useState(() => levelBars(meterStore));
   const [tracks, setTracks] = useState<TrackSelection>(NO_TRACKS);
   // The selected clips, sent with a request from the "ask the agent" box (m5b-ui-composer).
   const [clips, setClips] = useState<readonly string[]>([]);
@@ -306,7 +314,17 @@ export function App({
     const offAdd = commands.register('window', 'mixer.bus.add', () => {
       const snapshot = client.model.getSnapshot();
       if (!snapshot || !busesListed(can()) || !can().command('bus.add') || structuralBlocked(plans.getSnapshot().heard)) return false;
-      return sendCommand(client, addBusCommand(snapshot, nextBusName(snapshot, (n) => t('bus.default', { n }))));
+      // The new bus is selected and scrolled to once the engine has it (m5c-ui-sends; 3.4).
+      const busId = newBusId();
+      const command = addBusCommand(snapshot, nextBusName(snapshot, (n) => t('bus.default', { n })), () => busId);
+      void client.execute(command.commands, command.expectedRevision).then(
+        () => {
+          buses.set(busId);
+          busReveal.request(busId, false);
+        },
+        () => undefined,
+      );
+      return true;
     });
     const offRemove = commands.register('window', 'mixer.bus.remove', () => {
       const snapshot = client.model.getSnapshot();
@@ -497,6 +515,8 @@ export function App({
   return (
     <CapabilitiesContext.Provider value={capabilities}>
      <RecordContext.Provider value={recordHost}>
+     <IoContext.Provider value={io}>
+     <LevelBarsContext.Provider value={bars}>
      <AutomationContext.Provider value={automation}>
      <InsertsContext.Provider value={inserts ?? null}>
       <TimeFormatContext.Provider value={timeFormat}>
@@ -552,7 +572,7 @@ export function App({
           }
           lower={
             <Counted id="mixer">
-              <Mixer client={client} gestures={gestures} realtime={realtime} selectedTrackId={tracks.primary} onMeterHooks={onMeterHooks} racks={racks} meterStore={meterStore} busSelection={buses} channelTrackId={channelVisible ? tracks.primary : null} onEditChannel={onEditChannel} />
+              <Mixer onAddBus={() => void commands.run('window', 'mixer.bus.add')} client={client} gestures={gestures} realtime={realtime} selectedTrackId={tracks.primary} onMeterHooks={onMeterHooks} racks={racks} meterStore={meterStore} busSelection={buses} channelTrackId={channelVisible ? tracks.primary : null} onEditChannel={onEditChannel} />
             </Counted>
           }
           right={<PlanPanel key={epoch} client={client} plans={plans} agents={agents} requests={requests} selection={selection} review={review} reconnects={reconnects} commands={commands} />}
@@ -599,6 +619,8 @@ export function App({
       </TimeFormatContext.Provider>
      </InsertsContext.Provider>
      </AutomationContext.Provider>
+     </LevelBarsContext.Provider>
+     </IoContext.Provider>
      </RecordContext.Provider>
     </CapabilitiesContext.Provider>
   );

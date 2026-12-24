@@ -273,3 +273,27 @@ test('the level and hold of each channel: stereo apart, mono in both, carried ac
   assert.equal(store.channelHold[3], FLOOR_DB);
   near(store.channelHold[0]!, db(0.1));
 });
+
+// m5c-ui-io-names (architecture spec, "Frontend"; protocol engine.input_meters):
+// while levels are asked for, the legend adds device_input:<n> after the
+// tracks' input:<trackId>; like an armed input it is live while stopped, and
+// an entry that comes with a new legend starts at silence.
+test('device_input:<n> is metered while stopped and starts at silence on the legend that adds it', () => {
+  const source = new FakeSource();
+  source.legendValue = { epoch: '1', entities: ['master', 'track:a'] };
+  const store = new MeterStore(source);
+  source.push([[0, [0.5]], [1, [0.4]]]);
+  store.sync();
+  store.advance(0.01);
+  source.legendValue = { epoch: '1', entities: ['master', 'track:a', 'device_input:0', 'device_input:1'] };
+  store.sync();
+  assert.equal(store.read('device_input:0')!.peak, 0);
+  assert.equal(store.read('device_input:1')!.hold, FLOOR_DB);
+  source.push([[0, [0.9]], [1, [0.9]], [2, [0.25]], [3, [0.5]]], false);
+  store.sync();
+  assert.ok(Math.abs(store.read('device_input:0')!.peak - 0.25) < 1e-6);
+  assert.ok(Math.abs(store.read('device_input:1')!.peak - 0.5) < 1e-6);
+  assert.equal(store.read('master')!.peak, 0, 'the graph still reads silence while stopped');
+  store.advance(0.01);
+  assert.ok(store.read('device_input:1')!.level > FLOOR_DB);
+});

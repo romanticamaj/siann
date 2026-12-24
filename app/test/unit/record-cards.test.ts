@@ -108,15 +108,22 @@ test('record enable on a track without an input lists the open input\'s ports, t
     assert.deepEqual(
       action.options.map((o) => [o.number, o.label]),
       [
-        ['1', t('input.mono', { n: '1' })],
-        ['2', t('input.mono', { n: '2' })],
-        ['3', t('input.mono', { n: '3' })],
-        ['4', t('input.mono', { n: '4' })],
-        ['1/2', t('input.stereo', { first: '1', second: '2' })],
-        ['3/4', t('input.stereo', { first: '3', second: '4' })],
+        ['1', t('io.in', { n: '1' })],
+        ['2', t('io.in', { n: '2' })],
+        ['3', t('io.in', { n: '3' })],
+        ['4', t('io.in', { n: '4' })],
+        ['1/2', t('io.inPair', { first: '1', second: '2' })],
+        ['3/4', t('io.inPair', { first: '3', second: '4' })],
       ],
     );
+    // m5c-ui-io-names: each option reads its device channel's level.
+    assert.deepEqual(action.options.map((o) => o.ref), ['device_input:0', 'device_input:1', 'device_input:2', 'device_input:3', 'device_input:0', 'device_input:2']);
+    // The engine meters each channel mono: a stereo option's second bar reads its second channel.
+    assert.deepEqual(action.options.map((o) => o.pair), [null, null, null, null, 'device_input:1', 'device_input:3']);
   }
+  // m5c-ui-io-names: with the device's names, the options carry them (portName, 11.1).
+  const named = cardOptions(2, 1, translator('en'), { open: 2, driver: ['Fake In 1', 'Fake In 2'], side: { names: { '0': 'Vox mic' } } });
+  assert.deepEqual(named.map((o) => o.label), ['Vox mic', 'Fake In 2', 'Vox mic + Fake In 2']);
   // A stereo track: the pairs first.
   const stereo = armCard('noTrackInput', 'trk_b', ctx())!;
   assert.ok(stereo.action?.kind === 'input');

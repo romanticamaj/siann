@@ -12,7 +12,7 @@
 
 import type { T } from '../i18n/t';
 import type { BusEntity, TrackEntity } from '../model/document';
-import { firstFreeInput as firstFreeOf, inputAvailable, inputCommand, inputPorts, type InputPort } from '../model/input-ports';
+import { firstFreeInput as firstFreeOf, inputAvailable, inputCommand, type InputPort } from '../model/input-ports';
 import type { Snapshot } from '../model/read-model';
 import { newBusId, newSendId, nextBusNames } from '../mixer/bus-commands';
 import type { RememberedAddTrack } from '../shell/layout';
@@ -43,10 +43,6 @@ export function clampCount(count: number): number {
   return Number.isFinite(count) ? Math.min(MAX_NEW_TRACKS, Math.max(1, Math.trunc(count))) : 1;
 }
 
-// The open input's ports of one width, in order.
-export function portsOf(open: number | null, channels: 1 | 2): InputPort[] {
-  return inputPorts(open ?? 0).filter((port) => port.channels === channels);
-}
 
 export function firstFreeInput(snapshot: Snapshot, open: number | null, channels: 1 | 2): InputPort | null {
   return firstFreeOf(snapshot.tracks, open, channels);

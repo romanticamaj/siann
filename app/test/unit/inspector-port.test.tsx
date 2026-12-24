@@ -714,22 +714,26 @@ test('the Routing section is sec(\'Routing\'): its head, In and Out rows of a la
     const [mHead, mBody] = elements(mockup);
     assert.deepEqual(elements(head!).map(sig), elements(mHead!).map(sig));
     assert.equal(text(head!), text(mHead!), `${locale}: the title`);
-    // The In and Out rows are the mockup's; the monitoring latency's .mini after
-    // them is the UX review's (audio-setup, record-path; m5c-ui-record-path).
-    assert.deepEqual(elements(body!).slice(0, 2).map(sig), elements(mBody!).map(sig));
-    assert.deepEqual(elements(body!).map(sig), ['div.irow', 'div.irow', 'div.mini.monitor-latency']);
-    const [inRow, outRow] = elements(body!);
-    const [, mOut] = elements(mBody!);
-    for (const [row, m] of [[inRow!, elements(mBody!)[0]!], [outRow!, mOut!]] as const) {
-      assert.deepEqual(elements(row).map(sig), elements(m).map(sig), locale);
+    // The In and Out rows are the mockup's; the level row under In
+    // (m5c-ui-io-names) and the monitoring latency's .mini after them are the
+    // UX review's (audio-setup, record-path and track-io; m5c-ui-record-path).
+    // The In row's .pick is track-io's button (recording-port.test.tsx).
+    assert.deepEqual([elements(body!)[0]!, elements(body!)[2]!].map(sig), elements(mBody!).map(sig));
+    assert.deepEqual(elements(body!).map(sig), ['div.irow', 'div.irow.meter', 'div.irow', 'div.mini.monitor-latency']);
+    const [inRow, , outRow] = elements(body!);
+    const [mIn, mOut] = elements(mBody!);
+    assert.deepEqual(elements(outRow!).map(sig), elements(mOut!).map(sig), locale);
+    for (const [row, m] of [[inRow!, mIn!], [outRow!, mOut!]] as const) {
       assert.equal(text(elements(row)[0]!), text(elements(m)[0]!), `${locale}: the label`);
       assert.ok(findAll(find(row, byClass('pick')), (el) => el.tag === 'svg').length === 1, 'the chevron');
     }
     assert.equal(outRow!.attrs['data-testid'], 'inspector-out-row');
     assert.equal(text(find(outRow!, byClass('pick-name'))), 'Verb');
-    const select = find(outRow!, (el) => el.tag === 'select');
-    assert.equal(select.attrs['data-testid'], 'inspector-output');
-    assert.deepEqual(findAll(select, (el) => el.tag === 'option').map((o) => o.attrs.value), ['', 'bus_d', 'bus_v']);
+    // m5c-ui-sends: a button over the .pick that opens the output menu.
+    const opener = find(outRow!, byAttr('data-testid', 'inspector-output'));
+    assert.equal(opener.tag, 'button');
+    assert.equal(opener.attrs['aria-haspopup'], 'menu');
+    assert.equal(findAll(outRow!, (el) => el.tag === 'select').length, 0);
   }
   // A track on the master reads the master's name.
   const master = find(render([vox()], { buses: [bus('bus_v', 'Verb')] }), byAttr('data-testid', 'inspector-out-row'));
@@ -752,7 +756,8 @@ test('the Routing section by capability: In only, Out only, both; neither is the
   // In only: the Out row an empty .irow box.
   const inOnly = rows(noBuses)!;
   assert.equal(inOnly[0]!.attrs['data-testid'], 'inspector-in-row');
-  assertEmptyBox(inOnly[1]!, 'the Out row without buses');
+  assert.equal(inOnly[1]!.attrs['data-testid'], 'inspector-input-level');
+  assertEmptyBox(inOnly[2]!, 'the Out row without buses');
   // Neither: no section, the box of the shell.css calc() (the 91 px the mockup measures).
   for (const caps of [neither, null]) {
     assert.equal(rows(caps), null);
@@ -778,21 +783,31 @@ test('the Sends section is sec(\'Sends\', body, count): a .islot per send with i
     const [mHead] = elements(mockup);
     assert.deepEqual(elements(head!).map(sig), elements(mHead!).map(sig));
     assert.equal(text(head!), text(mHead!).replace(/0$/, '2'), `${locale}: the title and the count`);
-    assert.deepEqual(elements(body!).map(sig), ['div.islot.off.send-pre.send-slot', 'div.islot.send-slot', 'div.empty.islot']);
+    assert.deepEqual(elements(body!).map(sig), ['div.islot.off.send-slot', 'div.islot.send-slot', 'div.empty.islot']);
     const [first, second, empty] = elements(body!);
     assert.equal(text(find(first!, byClass('islot-name'))), 'Delay', 'the track\'s sends order');
+    // The Inspector's slot keeps PRE/POST and Remove (until m5c-ui-channel-inspector) and gains the value (m5c-ui-sends).
     assert.deepEqual(findAll(second!, (el) => el.tag === 'button').map((b) => b.attrs['data-testid']), ['islot-send-on-snd_1', 'islot-send-pre-snd_1', 'islot-send-remove-snd_1']);
     const level = find(second!, byClass('islot-name'));
     assert.equal(level.attrs.role, 'slider');
     assert.equal(level.attrs['aria-valuetext'], '-6.0 dB');
+    assert.equal(text(find(second!, byClass('v'))), '-6.0');
+    assert.equal(find(second!, byClass('v')).attrs['data-testid'], 'islot-send-value-snd_1');
+    assert.equal(text(find(first!, byClass('v'))), `${locale === 'en' ? 'pre' : '前'}0.0`);
+    assert.deepEqual(elements(second!).filter((el) => !classes(el).includes('value-tooltip')).map((el) => classes(el)[0]), ['islot-btn', 'islot-name', 'v', 'islot-btn', 'islot-btn']);
     assert.equal(empty!.attrs.role, 'button');
     assert.equal(empty!.attrs['data-testid'], 'islot-send-add-trk_a');
     assert.ok(text(empty!).startsWith('+ '), locale);
   }
-  // No bus to send to: the empty slot is aria-disabled with the reason.
+  // No bus to send to: the empty slot opens the menu that adds one (m5c-ui-sends);
+  // on an engine without bus.add it is aria-disabled with the reason.
   const lone = find(find(render([vox()]), byAttr('data-part', 'inspector-sends')), byClass('empty'));
-  assert.equal(lone.attrs['aria-disabled'], 'true');
-  assert.equal(lone.attrs.title, 'Add a bus to send to');
+  assert.ok(!('aria-disabled' in lone.attrs));
+  assert.equal(lone.attrs['aria-haspopup'], 'menu');
+  const noBusAdd: Capabilities = { ...FULL, commands: (FULL.commands ?? []).filter((c) => c !== 'bus.add') };
+  const stuck = find(find(render([vox()], { caps: noBusAdd }), byAttr('data-part', 'inspector-sends')), byClass('empty'));
+  assert.equal(stuck.attrs['aria-disabled'], 'true');
+  assert.equal(stuck.attrs.title, 'Add a bus to send to');
 });
 
 test('without features.sends or send.add the Sends section is the shut empty box, with no id', () => {

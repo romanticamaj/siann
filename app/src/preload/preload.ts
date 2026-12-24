@@ -135,15 +135,21 @@ contextBridge.exposeInMainWorld('siann', {
   // data, {output, input | null, settings} or null; the main process checks
   // what is kept. m5c-ui-setup-complete: `settings` holds the rate and buffer
   // size remembered per device ({} when none), and output and input are null
-  // when the record holds settings without a choice.
+  // when the record holds settings without a choice. m5c-ui-io-names: `io`
+  // holds the channels' names, linked pairs and main pair per device ({} when
+  // none); the renderer checks each entry again (model/io-names.ts).
   audio: {
-    choice: async (): Promise<{ output: string | null; input: string | null; settings: Record<string, { sampleRate?: number; bufferFrames?: number }> } | null> => {
+    choice: async (): Promise<{ output: string | null; input: string | null; settings: Record<string, { sampleRate?: number; bufferFrames?: number }>; io: Record<string, unknown> } | null> => {
       const value: unknown = await ipcRenderer.invoke('siann:audio:choice');
       if (typeof value !== 'object' || value === null) return null;
-      const { output, input, settings } = value as Record<string, unknown>;
+      const { output, input, settings, io } = value as Record<string, unknown>;
       if (!(output === null || typeof output === 'string') || !(input === null || typeof input === 'string')) return null;
       const kept = settings !== null && typeof settings === 'object' ? (settings as Record<string, { sampleRate?: number; bufferFrames?: number }>) : {};
-      return { output, input: output === null ? null : input, settings: kept };
+      const names = io !== null && typeof io === 'object' && !Array.isArray(io) ? (io as Record<string, unknown>) : {};
+      return { output, input: output === null ? null : input, settings: kept, io: names };
+    },
+    keepIo: (id: string, entry: unknown): void => {
+      ipcRenderer.send('siann:audio:keep-io', id, entry === null ? null : JSON.parse(JSON.stringify(entry)));
     },
     keep: (choice: { output: string; input: string | null }): void => {
       ipcRenderer.send('siann:audio:keep', { output: choice.output, input: choice.input });

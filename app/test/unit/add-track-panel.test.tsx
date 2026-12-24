@@ -70,7 +70,12 @@ test('the panel is the mockup\'s .pop dialog with its six rows in order and thei
     assert.deepEqual(buttons(mine).map(text), buttons(theirs).map(text), name);
     assert.deepEqual(buttons(mine).map((b) => b.attrs['aria-pressed']), buttons(theirs).map((b) => b.attrs['aria-pressed']), name);
   }
-  for (const name of ['輸入', '輸出']) assert.equal(findAll(row(app, name), (e) => e.tag === 'select' && classes(e).includes('pick')).length, 1, name);
+  assert.equal(findAll(row(app, '輸出'), (e) => e.tag === 'select' && classes(e).includes('pick')).length, 1, '輸出');
+  // m5c-ui-io-names: the input is the shared input picker, a button.pick that opens track-io's listbox (11.1).
+  const picker = find(row(app, '輸入'), (e) => e.tag === 'button' && classes(e).includes('pick'));
+  assert.equal(picker.attrs['aria-haspopup'], 'listbox');
+  assert.equal(picker.attrs['data-testid'], 'add-track-input');
+  assert.equal(findAll(row(app, '輸入'), (e) => e.tag === 'select').length, 0, 'no native list: it cannot show levels');
   assert.equal(findAll(row(app, '名稱'), (e) => e.tag === 'input' && classes(e).includes('input')).length, 1);
   const count = find(row(app, '數量'), (e) => e.tag === 'input');
   assert.deepEqual([count.attrs.type, count.attrs.min, count.attrs.max, count.attrs.value], ['number', '1', '16', '1']);
@@ -91,13 +96,17 @@ test('each control is labelled by its row', () => {
   for (const group of findAll(app, byClass('segc'))) assert.equal(group.attrs.role, 'group');
 });
 
-test('the inputs are the open ones of the chosen width, the first free one chosen, then No input', () => {
-  const app = render();
-  assert.deepEqual(options(app, '輸入'), ['單聲道輸入 1', '單聲道輸入 2', '單聲道輸入 3', '單聲道輸入 4', '無輸入']);
-  const chosen = findAll(row(app, '輸入'), (e) => e.tag === 'option' && 'selected' in e.attrs).map(text);
-  assert.deepEqual(chosen, ['單聲道輸入 2'], 'input 1 is the first track\'s');
-  assert.deepEqual(options(render({ channels: 2 }), '輸入'), ['立體聲輸入 1/2', '立體聲輸入 3/4', '無輸入']);
-  assert.deepEqual(options(render({}, { open: null }), '輸入'), ['無輸入']);
+test('the input shown is the first free one of the chosen width, by number and name; none without an open input (m5c-ui-io-names)', () => {
+  const picked = (root: Element, name = '輸入') => {
+    const button = find(row(root, name), byAttr('data-testid', 'add-track-input'));
+    return [text(findAll(button, byClass('pn'))[0] ?? { tag: 'x', attrs: {}, children: [] }), text(find(button, byClass('pick-name')))];
+  };
+  assert.deepEqual(picked(render()), ['2', '輸入 2'], 'input 1 is the first track\'s');
+  // Input 1 is the first track's, so the first free pair is 3/4.
+  assert.deepEqual(picked(render({ channels: 2 })), ['3/4', '立體聲輸入 3/4']);
+  assert.deepEqual(picked(render({ input: null })), ['', '無輸入']);
+  assert.deepEqual(picked(render({}, { open: null })), ['', '無輸入']);
+  assert.deepEqual(picked(render({}, { locale: 'en' }), 'Input'), ['2', 'Input 2']);
 });
 
 test('the outputs are the master and the buses; the default name is the name\'s placeholder', () => {

@@ -421,6 +421,20 @@ years. Milestones are designed so that something useful exists at every stage.
   and `openAudioMidiSetup()` (macOS only: the shell opens Audio MIDI Setup),
   and `choice()` returns `{output, input, settings}`, `output` and `input`
   null when the file holds settings but no choice.
+  Since m5c-ui-io-names the record also keeps the names of the device's
+  channels: an optional `io` object keyed by device id (inputs under the open
+  input's id, outputs under the output's id; an ASIO device holds both), each
+  entry `{inputs?: {names: {<0-based channel>: string}, pairs: [<even first
+  channel>]}, outputs?: {names, pairs, main?: <even first channel>}}`. `pairs`
+  lists the linked pairs; without it a side has its default (outputs linked,
+  inputs not). A name is trimmed, at most 64 characters, without control
+  characters, and an empty name removes the entry. At most 32 devices are
+  kept, the oldest dropped. A malformed entry is ignored without losing the
+  choice or the settings, and every write keeps the rest of the record. The
+  bridge gains `keepIo(id, entry | null)` (IPC `siann:audio:keep-io`), and
+  `choice()` returns `io` with the rest. A plain browser tab has no shell, so
+  names last for the page only. Names never reach a session, a command or the
+  agent: the document stores channel numbers.
 - Crash-loop backoff: the shell restarts the engine after a delay that doubles from
   250 ms to a 10 s cap; the counter resets once the engine has stayed up 30 s;
   the shell allows 5 consecutive restarts (`SIANN_SHELL_MAX_RESTARTS`), so the exit
@@ -5812,6 +5826,27 @@ MySong.siann/                    a directory
   Only a choice the user made that succeeded is kept; a selection this rule
   makes never is, so a missing device comes back once it is connected again.
   A plain browser tab has no kept choice and sends nothing.
+- Inputs and outputs (m5c-ui-io-names; UI redesign 11.1, "Names, pairs and
+  levels"): Studio Setup lists the open input's and the output's channels
+  with the driver's names (`engine.devices` `inputChannelNames`,
+  `outputChannelNames`) and the user's, kept per device in the record's `io`
+  ("Process model"); a name changes no document. The main pair is engine
+  state that the engine keeps only for the life of its process
+  (`mainOutput.wanted`), so after each device open (a new connection, or
+  another device in `engine.status`) whose kept pair differs from
+  `mainOutput.wanted` the renderer sends that pair once with
+  `engine.set_main_output {first}`. A device with no kept pair counts as
+  keeping 1/2 (`first` 0): the engine carries `wanted` across
+  `engine.select_device`, so without that a pair chosen for one device would
+  play the next one's master. Choosing a pair in Studio Setup sends it and
+  keeps it for that device only. Levels without arming
+  (`engine.input_meters`) have one counted asker in the renderer: Studio
+  Setup's input rows, an open input menu and the record-path input card each
+  hold it while they show, `{enabled: true}` goes with the first and
+  `{enabled: false}` with the last, and it asks again after a reconnect while
+  one still holds it. The Inspector's level row reads the armed track's own
+  `input:<trackId>` and never asks. The bars are written from one animation
+  frame loop over the meter store, never through React.
 - The microphone on macOS (m5c-ui-status-first-run): before the renderer opens
   an input on macOS (the deferred input of the first start, or an input chosen
   in Studio Setup) it asks the shell for the microphone permission

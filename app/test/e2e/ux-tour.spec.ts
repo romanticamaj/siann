@@ -1280,7 +1280,7 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Bus strip and send slot',
-    'A bus (Verb, bus.add) has its strip after the tracks\' strips and before the master, with the track strip\'s controls: pan, M and S, the fader to +6 dB on bus:<id> with its meter, the level and peak values and its name tag in the palette colour of its id; its e, R, W and record boxes stay empty. The Sends switch is lit: each track strip\'s rack row is its sends rack, Vox Lead\'s holding one send slot to Verb at -6.0 dB (on, the bus name as the level control, POST and Remove, added to the mockup\'s .slot) above one empty + slot; a bus\'s Sends rack is an empty box. The Inspector\'s Sends section lists the same send and "+ Add send", open where the mockup draws it shut. App-only parts: the review reads them by eye.',
+    'A bus (Verb, bus.add) has its strip after the tracks\' strips and before the master, with the track strip\'s controls: pan, M and S, the fader to +6 dB on bus:<id> with its meter, the level and peak values and its name tag, the mix-ai mockup\'s dark tag with the bar in the palette colour of its id (m5c-ui-sends); its e and record boxes stay empty. The Sends switch is lit: each track strip\'s rack row is its sends rack, Vox Lead\'s holding one send slot to Verb, sends-a\'s slot (m5c-ui-sends): the on dot, the bus name as the level control with its fill, and the value -6.0 always shown (pre and post, 0 dB and Remove are in its menu), above one empty + slot that opens the send menu; a bus\'s Sends rack is an empty box. The Add Bus button stands before the master. The Inspector\'s Sends section lists the same send and "+ Add send", open where the mockup draws it shut. App-only parts: the review reads them by eye.',
     { number: 38 },
   );
   await page.locator('[data-part="mixer-racks"]').getByTestId('rack-inserts').click();
@@ -1777,7 +1777,7 @@ test('Add track tour (m5c-ui-add-track)', async () => {
     await page.keyboard.press('KeyT');
     const panel = page.getByTestId('add-track-panel');
     await expect(panel).toBeVisible();
-    await expect(page.getByTestId('add-track-input')).toHaveValue('m0', { timeout: 15_000 });
+    await expect(page.getByTestId('add-track-input')).toHaveAttribute('data-value', 'm0', { timeout: 15_000 });
     await shoot(page, 'Add track: the panel', 'T, or the + button, opens the panel under the button: type, channels, input (the first one no track uses), output, name (its placeholder is the default name) and count. Reference: 2026-12-20-siann-ux-review/arrange/shots/add-track-a.png.', { number: next(), feature: ADD_TRACK_FEATURE });
     await page.getByTestId('add-track-channels-2').click();
     await page.getByTestId('add-track-name').fill('Gtr');
@@ -2389,4 +2389,180 @@ test('Studio Setup second phase tour (m5c-ui-setup-complete)', async () => {
   }
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: Studio Setup second phase states to ${number - 1} in ${OUT}`);
+});
+
+// Names, stereo pairs and levels of inputs and outputs (m5c-ui-io-names; UI
+// redesign 11.1, "Names, pairs and levels"), appended after the others: Studio
+// Setup's port columns on the fake device with four outputs, a renamed and
+// linked input pair, the one input picker in the Inspector, the add-track
+// panel and the MixConsole's In slot, the record path's input card with its
+// levels, the level row under In, and the In row with no input open.
+// References: 2026-12-20-siann-ux-review/audio-setup/shots/audio-setup-a.png
+// and track-io.png.
+const IO_FEATURE = 'm5c-ui-io-names';
+
+test('Inputs and outputs tour (m5c-ui-io-names)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== IO_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(57, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: IO_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-io-names-'));
+  const t = translator(LOCALE as Locale);
+  const setup = async () => {
+    await expect.poll(() => app!.evaluate(({ Menu }) => Boolean(Menu.getApplicationMenu()?.getMenuItemById('studio.setup')))).toBe(true);
+    await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
+    await expect(page.getByTestId('studio-setup')).toBeVisible();
+  };
+  let run = 0;
+  const start = async (audio: AudioChoice) => {
+    await app?.close().catch(() => undefined);
+    run += 1;
+    const sessionDir = seedBundle(path.join(scratch, `run-${run}`), [
+      { id: 'trk_vox', name: 'Vox Lead', input: { port: 0, channels: 1 } },
+      { id: 'trk_keys', name: 'Keys' },
+    ]);
+    app = await launchApp({ sessionDir, userData: path.join(scratch, `user-data-${run}`), languages: LANGUAGES, audio, extraEngineArgs: ['--fake-outputs', '4'] });
+    page = await app.firstWindow();
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  };
+  try {
+    await start(FAKE_INPUT);
+    await setup();
+    await expect(page.getByTestId('io-ports')).toBeVisible();
+    await expect(page.getByTestId('io-main-0')).toHaveAttribute('aria-pressed', 'true');
+    await shoot(page, 'Studio Setup: inputs and outputs', 'The fake device\'s two inputs with their live levels and its four outputs as two pairs: each row the channel, the driver\'s name and a name field with the default as placeholder; the pair that plays carries the main output mark and the master\'s level, the other pair a quiet Set as main output; every output row has Test. Reference: audio-setup/shots/audio-setup-a.png.', { number: next(), ...feature });
+    await page.getByTestId('io-name-in-0').fill('Vox mic');
+    await page.getByTestId('io-name-in-0').press('Enter');
+    await page.getByTestId('io-link-in-0').click();
+    await expect(page.getByTestId('io-link-in-0')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('io-name-out-2').fill(LOCALE === 'en' ? 'Phones' : '耳機');
+    await page.getByTestId('io-name-out-2').press('Enter');
+    await shoot(page, 'Studio Setup: a named stereo pair', 'Inputs 1 and 2 linked: one row with a two-bar level, the name "Vox mic" kept for this device on this computer only; output 3/4 named too. Nothing of it reaches the project.', { number: next(), ...feature });
+    await page.getByTestId('setup-close').click();
+    await expect(page.getByTestId('studio-setup')).toBeHidden();
+
+    await page.getByTestId('track-header-trk_vox').locator('.name').click();
+    await page.getByTestId('inspector-input').click();
+    await expect(page.locator('.input-menu')).toBeVisible();
+    await shoot(page, 'Input picker: the Inspector', `The In row's picker: the open device's inputs by name with live levels, the track's own width first (a seeded track is stereo: the pair "Vox mic", then its sides "${t('io.left', { name: 'Vox mic' })}" and the right), No input, and Studio Setup… to rename or pair. Reference: audio-setup/shots/track-io.png.`, { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.input-menu')).toBeHidden();
+
+    await page.locator('[data-part="mixer-racks"]').getByTestId('rack-routing').click();
+    await expect(page.getByTestId('strip-input-trk_vox')).toBeVisible();
+    await shoot(page, 'MixConsole: the In slot', 'The routing rack of each audio track: In first, with the port\'s number and name, then Out. A bus has no input: its strip keeps In\'s row empty, so Out lines up across the strips. The slot opens the same picker.', { number: next(), ...feature });
+    await page.getByTestId('strip-input-trk_keys').click();
+    await expect(page.locator('.input-menu')).toBeVisible();
+    await shoot(page, 'MixConsole: the In slot\'s picker', 'Keys is stereo: the pair first, then the mono inputs, each with its level.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.input-menu')).toBeHidden();
+    await page.getByTestId('track-header-trk_keys').locator('.name').click();
+    await page.keyboard.press('KeyT');
+    await expect(page.getByTestId('add-track-panel')).toBeVisible();
+    await page.getByTestId('add-track-input').click();
+    await expect(page.locator('.input-menu')).toBeVisible();
+    await shoot(page, 'Add track: the input picker', 'The add-track panel\'s Input is the same picker over the panel, which stays open: the proposed track\'s width first, the first free port chosen; a port of the other width takes the new track to it.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('add-track-panel')).toBeHidden();
+
+    // The record path's input card: Keys has no input, so its record enable opens it.
+    await page.getByTestId('track-record-trk_keys').click({ force: true });
+    await expect(page.getByTestId('record-card').getByRole('option').first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('record-card').locator('.lvl').first()).toBeVisible();
+    await shoot(page, 'Record enable: the input card with levels', 'Keys has no input, so its record enable opens the card: each input on one row, its number, its name and its live level at the right end in the menu\'s small size, the track\'s own width first. Reference: audio-setup/shots/record-path.png (the card) and the mockup\'s popup().', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('record-card')).toBeHidden();
+    // The level row under In reads the armed track's own meter.
+    await page.getByTestId('track-record-trk_vox').click({ force: true });
+    await page.getByTestId('track-header-trk_vox').locator('.name').click();
+    await expect(page.getByTestId('inspector-input-level').locator('.lvl')).not.toHaveClass(/idle/);
+    await shoot(page, 'Inspector: the level under In', 'Vox Lead is record-enabled: the row under In draws its input\'s level with the dB figure, starting where In\'s picker starts (the fake device is silent, so the bar is empty and the figure reads -inf); it is idle with no figure while the track is not armed. Reference: audio-setup/shots/track-io.png.', { number: next(), ...feature });
+
+    await start({ output: 'fake', input: null });
+    await page.getByTestId('track-header-trk_vox').locator('.name').click();
+    await expect(page.getByTestId('inspector-input')).toHaveClass(/unset/);
+    await shoot(page, 'Inspector: no input device open', `No input is open: the In row reads "${t('io.unset')}" and opens Studio Setup; the line under it keeps the track's own setting, which nothing changed.`, { number: next(), ...feature });
+  } finally {
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: inputs and outputs states to ${number - 1} in ${OUT}`);
+});
+
+// Sends and buses (m5c-ui-sends; UI redesign 3.4, 11.1; the UX review's
+// mix-ai mockup, sends-a and dialogs), appended after Studio Setup's: the
+// empty send slot's menu in a project without a bus, the name of the bus
+// that "Add bus and send" made being edited, a send slot with its value and
+// its menu open, a bus's output menu with a looping destination disabled,
+// and the MixConsole's Add Bus button.
+const SENDS_FEATURE = 'm5c-ui-sends';
+
+test('Sends and buses tour (m5c-ui-sends)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== SENDS_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(66, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: SENDS_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-sends-'));
+  let engine: EngineClient | undefined;
+  try {
+    const bundle = prepareBundle();
+    await launch(path.dirname(bundle), {}, FAKE_INPUT);
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    engine = await engineClient(page);
+    await expect(page.getByTestId('mixer-strip-trk_voxlead')).toBeVisible();
+    await expect(page.locator('[data-testid^="mixer-strip-bus-"]')).toHaveCount(0);
+    await page.locator('[data-part="mixer-racks"]').getByTestId('rack-sends').click();
+    await scrollTo('mixer');
+    const slot = page.getByTestId('mixer-strip-trk_voxlead').locator('.ins .slot.empty').first();
+    await slot.click();
+    await expect(page.getByTestId('send-menu')).toBeVisible();
+    await shoot(page, 'Sends: the empty slot\'s menu, no bus yet', 'A project without a bus: the empty send slot opens a menu at the slot whose only item is "Add bus and send", never a dead end. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/sends-a.png (with buses, the add item comes last).', { number: next(), ...feature });
+    await page.getByTestId('send-menu-add-bus').click();
+    await expect(page.locator('[data-testid^="bus-rename-"]')).toBeFocused();
+    await shoot(page, 'Sends: added a bus and sent to it, its name being edited', 'One revision added "Bus 1" and a post-fader send at 0 dB to it (one undo removes both); the new bus\'s name is in its rename field with the text selected, and its strip scrolled into view.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    const busId = ((await engine.call('session.fetch', { refs: ['root:root'] })) as { entities: Array<{ entity?: { busOrder?: string[] } }> }).entities[0]!.entity!.busOrder![0]!;
+    const sendId = await page.getByTestId('mixer-strip-trk_voxlead').locator('.send-slot').first().getAttribute('data-send-id');
+    await engine.call('command.execute', { commands: [{ op: 'send.set_level', sendId, levelMilliDb: -6000 }, { op: 'bus.add', busId: 'bus_tour_delay', name: 'Delay' }, { op: 'bus.set_output', busId: 'bus_tour_delay', output: { busId } }] });
+    await expect(page.getByTestId(`send-value-${sendId}`)).toHaveText('-6.0');
+    await page.getByTestId(`send-level-${sendId}`).click({ button: 'right' });
+    await expect(page.getByTestId('send-options-menu')).toBeVisible();
+    await shoot(page, 'Sends: a send slot with its value and its menu', 'A send slot: the on dot, the bus name (drag, Shift fine, Ctrl-click 0 dB, the arrow keys) and the value, always shown. A right-click, Shift+F10 or the menu key opens its menu: on, post-fader, pre-fader, 0 dB, type the level and Remove, with their hints. Reference: mix-ai/shots/dialogs.png (the send slot\'s options).', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await page.locator('[data-part="mixer-racks"]').getByTestId('rack-routing').click();
+    await page.getByTestId(`output-${busId}`).click();
+    await expect(page.getByTestId('output-menu-bus_tour_delay')).toBeDisabled();
+    await shoot(page, 'Routing: a bus\'s output menu with a looping destination', 'Bus 1\'s output menu at its routing slot: the master checked, Delay disabled because it already outputs to Bus 1, with the reason. Reference: mix-ai/shots/dialogs.png (the output menu) and sends-a\'s #rt-menu.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await page.getByTestId('mixer-add-bus').hover();
+    await shoot(page, 'MixConsole: the Add Bus button', 'The button before the master adds "Bus N", selects it and scrolls to it, as Project > Add Bus does. Reference: mix-ai/shots/sends-a.png.', { number: next(), ...feature });
+  } finally {
+    engine?.close();
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: sends states to ${number - 1} in ${OUT}`);
 });

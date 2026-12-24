@@ -26,6 +26,24 @@ export interface EngineDevice {
   // channels the device opened and its latency in frames (Studio Setup,
   // m5b-ui-project).
   readonly input: EngineInput | null;
+  // m5c-ui-io-names: the output's channel count and the main pair the master
+  // plays on (first, 0-based and even) against the pair asked for (wanted);
+  // absent on an engine that does not report them.
+  readonly outputChannels?: number;
+  readonly mainOutput?: MainOutput;
+}
+
+export interface MainOutput {
+  readonly first: number;
+  readonly wanted: number;
+}
+
+const even = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value % 2 === 0;
+
+function parseMainOutput(value: unknown): MainOutput | null {
+  if (value === null || typeof value !== 'object') return null;
+  const { first, wanted } = value as Record<string, unknown>;
+  return even(first) && even(wanted) ? Object.freeze({ first, wanted }) : null;
 }
 
 export interface EngineInput {
@@ -137,6 +155,8 @@ export function parseEngineStatus(value: unknown): EngineStatus | null {
         inputLatencyFrames: finite(d.inputLatencyFrames) ?? 0,
         outputLatencyFrames: finite(d.outputLatencyFrames) ?? 0,
         input: parseInput(d.input),
+        ...(typeof d.outputChannels === 'number' && Number.isInteger(d.outputChannels) && d.outputChannels >= 0 ? { outputChannels: d.outputChannels } : {}),
+        ...((main) => (main ? { mainOutput: main } : {}))(parseMainOutput(d.mainOutput)),
       });
     }
   }

@@ -109,3 +109,16 @@ test('a device is named by its name, and one that is not listed by its id withou
   assert.equal(currentDevice(devices)?.name, 'Speakers (Realtek)');
   assert.equal(currentDevice([]), null);
 });
+
+// m5c-ui-io-names: the driver's channel names, on the open input's entry and
+// the running entry (protocol-engine-v0.md, engine.devices); null where the
+// engine gives none, and a channel without a name kept as null in its place.
+test('the channel names are read, null where absent, a nameless channel kept as null', () => {
+  const [entry] = parseDevices({ devices: [{ ...FAKE({ current: true }), inputChannelNames: ['Fake In 1', 'Fake In 2'], outputChannelNames: ['Fake Out 1', null, 7] }] });
+  assert.deepEqual(entry!.inputChannelNames, ['Fake In 1', 'Fake In 2']);
+  assert.deepEqual(entry!.outputChannelNames, ['Fake Out 1', null, null]);
+  const [plain] = parseDevices({ devices: [FAKE({ current: true })] });
+  assert.equal(plain!.inputChannelNames, null);
+  assert.equal(plain!.outputChannelNames, null);
+  for (const bad of [null, 'x', 7, {}]) assert.equal(parseDevices({ devices: [{ ...FAKE(), inputChannelNames: bad }] })[0]!.inputChannelNames, null, JSON.stringify(bad));
+});

@@ -88,7 +88,7 @@ test('T opens the panel on the name; Enter adds a mono track with the first free
   await expect(page.getByTestId('add-track-name')).toBeFocused();
   await expect(page.getByTestId('track-add')).toHaveAttribute('aria-expanded', 'true');
   // The panel opens on the remembered type; the input is the first one no track uses.
-  await expect(page.getByTestId('add-track-input')).toHaveValue('m0', { timeout: 15_000 });
+  await expect(page.getByTestId('add-track-input')).toHaveAttribute('data-value', 'm0', { timeout: 15_000 });
   await page.keyboard.press('Enter');
   await expect(panel()).toBeHidden();
   await expect(page.getByTestId('revision')).toHaveText(`r${before + 1}`);
@@ -103,7 +103,7 @@ test('T opens the panel on the name; Enter adds a mono track with the first free
 
   // T, Enter: one more like it, on the next input.
   await page.keyboard.press('KeyT');
-  await expect(page.getByTestId('add-track-input')).toHaveValue('m1');
+  await expect(page.getByTestId('add-track-input')).toHaveAttribute('data-value', 'm1');
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('revision')).toHaveText(`r${before + 2}`);
   expect((await tracks()).slice(2).map((t) => [t.name, t.channels, t.input ?? null])).toEqual([
@@ -158,7 +158,7 @@ test('three stereo tracks are one revision below the selected track, and one und
   const before = await revision();
   await page.keyboard.press('KeyT');
   await page.getByTestId('add-track-channels-2').click();
-  await expect(page.getByTestId('add-track-input')).toHaveValue('s0', { timeout: 15_000 });
+  await expect(page.getByTestId('add-track-input')).toHaveAttribute('data-value', 's0', { timeout: 15_000 });
   await page.getByTestId('add-track-name').fill('Gtr');
   await page.getByTestId('add-track-count').fill('3');
   await expect(page.getByTestId('add-track-hint')).toHaveText('Inputs in order: 1/2');

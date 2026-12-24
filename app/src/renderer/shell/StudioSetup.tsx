@@ -50,6 +50,8 @@ import { khz, noticeParts, panelAction, reasonLine, setupBanner, setupFields, se
 import { useCapabilities } from './Capable';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Icon } from './icons';
+import { useRecordHost, useRecordValue } from './record-context';
+import { IoPorts } from './StudioSetupPorts';
 
 export interface StudioSetupProps {
   readonly open: boolean;
@@ -294,6 +296,8 @@ function StudioSetupDialog({ open, controller, engineStatus, sessionRate, onClos
   const phase = setupPhase(view, status);
   const banner = setupBanner(view, status);
   const busy = phase === 'opening';
+  // m5c-ui-io-names: Test and the main output wait while a take records or commits.
+  const recording = useRecordValue(useRecordHost(), (c) => c.recording() || c.recordBlock() === 'committing', false);
   const asking = view.confirm !== null;
   useEffect(() => {
     const dialog = ref.current;
@@ -470,6 +474,7 @@ function StudioSetupDialog({ open, controller, engineStatus, sessionRate, onClos
           />
         ) : null}
         {phase === 'none' && view.loaded ? <EmptyState platform={platform} scanning={view.scanning} onRescan={() => void controller.rescan()} /> : null}
+        {open && phase !== 'none' && !busy ? <IoPorts status={status} recording={recording} /> : null}
         <div className="setup-f">
           <div className="ff" data-testid="setup-rate">
             {rate.kind === 'figure' ? (

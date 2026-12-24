@@ -19,6 +19,7 @@ import { planArrivedMessage } from '../../src/renderer/i18n/messages';
 import { translator } from '../../src/renderer/i18n/t';
 import { MAC } from '../unit/support/devices';
 import { routeDevices } from './support/device-route';
+import { contrastOf } from './support/contrast';
 import { engineClient } from './support/engine-client';
 import { FAKE_INPUT } from './support/launch';
 import { Agent, agentFor, launchApp, seedBundle, selectPlan } from './support/seed';
@@ -904,17 +905,21 @@ test('the rack switch, the slots, the Inspector\'s Inserts section and the picke
 
 
 // m5b-ui-sends-buses (UI redesign 3.4, 6.3): the three rack switches, a send
-// slot's controls (on, PRE / POST, Remove) and the empty slot's +, the output
-// selector's slot, the Inspector's Routing and Sends sections, the bus
-// picker and the Add Bus and Remove Bus menu labels fit in en, zh-TW, zh-CN
-// and the pseudo-locale at 1440x900 and 1024x700, the lower and the left zone
-// shown (a small window starts with them collapsed). The bus name in a slot ellipsises inside its box by
-// design, so the check is on the controls, and on the room the name keeps
-// in a strip's slot (a strip's PRE / POST is measured focused, where it shows).
-const SENDS = '[data-part=mixer-racks] button, .slot:hover button:not(.pre), .slot.empty, .islot button, .islot.empty, [data-part=inspector-routing] .irow > span:first-child, [data-part=inspector-sends] .sec-h, [data-part=inspector-routing] .sec-h';
+// slot's controls and the empty slot's +, the output selector's slot, the
+// Inspector's Routing and Sends sections and the Add Bus and Remove Bus menu
+// labels fit in en, zh-TW, zh-CN and the pseudo-locale at 1440x900 and
+// 1024x700, the lower and the left zone shown (a small window starts with
+// them collapsed). m5c-ui-sends (11.1, 11.2): the strip's send slot is the
+// on dot, the name and the value (.v, with the pre mark), the name keeping a
+// measured minimum width beside the value in the 80 px slot; the three menus
+// (the empty slot's, a send's, a bus's output menu with its loop reason) and
+// the MixConsole's Add Bus button fit too. The bus name in a slot ellipsises
+// inside its box by design, so the check is on the controls and the value.
+const SENDS = '[data-part=mixer-racks] button, .send-slot .v, .slot.empty, .islot button, .islot.empty, [data-part=inspector-routing] .irow > span:first-child, [data-part=inspector-sends] .sec-h, [data-part=inspector-routing] .sec-h';
 const ROUTING = '.ins .slot, [data-part=inspector-routing] .pick';
+const MENU = (root: string) => `.${root} .mh, .${root} .mi, .${root} .mi small, .${root} .mi kbd`;
 
-test('the rack switches, the send slots, the output selector, the Routing and Sends sections and the bus picker fit in every locale at either window size', async () => {
+test('the rack switches, the send slots, the output selector, the Routing and Sends sections, the send and output menus and Add Bus fit in every locale at either window size', async () => {
   test.setTimeout(240_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-sends-'));
   const sessionDir = seedBundle(scratch, TRACKS);
@@ -927,7 +932,9 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
       { op: 'bus.add', busId: 'bus_fit', name: 'Verb' },
       { op: 'send.add', sendId: 'snd_fit', trackId: 'trk_keys', busId: 'bus_fit', levelMilliDb: 0, pre: false },
       { op: 'bus.add', busId: 'bus_fit_pre', name: 'Delay' },
-      { op: 'send.add', sendId: 'snd_fit_pre', trackId: 'trk_bass', busId: 'bus_fit_pre', levelMilliDb: 0, pre: true },
+      { op: 'send.add', sendId: 'snd_fit_pre', trackId: 'trk_bass', busId: 'bus_fit_pre', levelMilliDb: -12000, pre: true },
+      // Delay outputs to Verb: Verb's output menu shows Delay disabled with the loop reason.
+      { op: 'bus.set_output', busId: 'bus_fit_pre', output: { busId: 'bus_fit' } },
     ],
   });
   engine.close();
@@ -957,39 +964,65 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
       }
       return out;
     }, selector);
-    // The Sends rack, its slot hovered (its buttons show then).
+    // A menu's hints and reasons carry meaning: Chinese text is at least 11 px (UI redesign 11.2).
+    const zhSmall = async (what: string, root: string) => {
+      if (locale !== 'zh-Hant' && locale !== 'zh-Hans') return;
+      const sizes = await page.locator(`.${root} .mi small`).evaluateAll((els) => els.map((el) => `${(el.textContent ?? '').trim()}: ${parseFloat(getComputedStyle(el).fontSize)}`));
+      if (sizes.length === 0) failures.push(`${at}: ${what} has no hint to measure`);
+      for (const entry of sizes) if (parseFloat(entry.slice(entry.lastIndexOf(':') + 1)) < 11) failures.push(`${at}: ${what} hint "${entry}" px under 11 px`);
+    };
+    // The Sends rack: the strip's slots show the dot, the name and the value at rest.
     await page.locator('[data-part="mixer-racks"]').getByTestId('rack-sends').click();
-    // The level (the bus name) keeps its room in the strip's 80 px slot: more
-    // than half of it at rest, a pre-fader send's too, and more than a third
-    // hovered, beside on and Remove (fix round 1).
-    const room = (id: string) => page.getByTestId(`send-${id}`).evaluate((slot) => {
-      const level = slot.querySelector('.send-level')!;
-      return level.getBoundingClientRect().width / slot.getBoundingClientRect().width;
-    });
     await page.mouse.move(1, 1);
+    // The name keeps at least a quarter of the strip's 80 px slot beside the value (a pre-fader one's too)
+    // in every shipped locale; the pseudo-locale's pre mark, padded to twice its length, may take the
+    // name's room there, but the value stays whole inside the slot.
+    const room = (id: string) => page.getByTestId(`send-${id}`).evaluate((slot) => ({
+      name: slot.querySelector('.n')!.getBoundingClientRect().width,
+      slot: slot.getBoundingClientRect().width,
+      value: (slot.querySelector('.v') as HTMLElement).getBoundingClientRect().right,
+      right: slot.getBoundingClientRect().right,
+    }));
     for (const id of ['snd_fit', 'snd_fit_pre']) {
-      const share = await room(id);
-      if (share <= 0.5) failures.push(`${at}: ${id} at rest, the level has ${share.toFixed(2)} of the slot`);
-      await page.getByTestId(`send-${id}`).hover();
-      const hovered = await room(id);
-      if (hovered <= 1 / 3) failures.push(`${at}: ${id} hovered, the level has ${hovered.toFixed(2)} of the slot`);
+      const r = await room(id);
+      if (locale !== 'pseudo' && r.name < r.slot / 4) failures.push(`${at}: ${id}, the name has ${r.name.toFixed(1)} of ${r.slot.toFixed(1)} px`);
+      if (r.value > r.right) failures.push(`${at}: ${id}, the value ends past the slot`);
     }
-    await page.getByTestId('send-snd_fit').hover();
-    await expect(page.getByTestId('send-snd_fit').locator('button')).toHaveCount(3);
+    await expect(page.getByTestId('send-value-snd_fit_pre').locator('.pre')).toHaveText(new RegExp('.'));
     for (const entry of await measure(SENDS)) failures.push(`${at}: ${entry}`);
-    // A strip's PRE / POST shows while it holds the keyboard focus.
-    await page.getByTestId('send-pre-snd_fit').focus();
-    for (const entry of await measure('.ins > .slot:focus-within > button.pre')) failures.push(`${at}: ${entry}`);
-    expect(await page.getByTestId('send-pre-snd_fit').evaluate((el) => el.getBoundingClientRect().width), `${at}: PRE / POST focused`).toBeGreaterThan(0);
-    // The bus picker of an empty slot.
-    await page.getByTestId('mixer-strip-trk_bass').locator('.slot.empty').first().click();
-    await expect(page.getByTestId('bus-picker')).toBeVisible();
-    for (const entry of await measure('.bus-picker button, .bus-picker .picker-title')) failures.push(`${at}: ${entry}`);
-    await page.getByTestId('bus-picker').getByTestId('picker-close').click();
-    await expect(page.getByTestId('bus-picker')).toBeHidden();
+    // A send's menu (a right-click on its name).
+    await page.getByTestId('send-level-snd_fit').click({ button: 'right' });
+    await expect(page.getByTestId('send-options-menu')).toBeVisible();
+    for (const entry of await measure(MENU('send-menu'))) failures.push(`${at}: send menu ${entry}`);
+    await zhSmall('send menu', 'send-menu');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('send-options-menu')).toHaveCount(0);
+    // The empty slot's menu: the buses and add-bus-and-send.
+    await page.getByTestId('mixer-strip-trk_kick').locator('.slot.empty').first().click();
+    await expect(page.getByTestId('send-menu')).toBeVisible();
+    await expect(page.getByTestId('send-menu-add-bus')).toBeVisible();
+    for (const entry of await measure(MENU('send-menu'))) failures.push(`${at}: add menu ${entry}`);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('send-menu')).toHaveCount(0);
+    // The Add Bus button before the master: its words stay inside it.
+    const addBus = await page.getByTestId('mixer-add-bus').evaluate((button) => {
+      const box = button.getBoundingClientRect();
+      const words = button.querySelector('span')!.getBoundingClientRect();
+      return words.left >= box.left - 0.5 && words.right <= box.right + 0.5 && words.top >= box.top - 0.5 && words.bottom <= box.bottom + 0.5;
+    });
+    if (!addBus) failures.push(`${at}: the Add Bus button's words leave it`);
     // The Routing rack: the output selectors' slots and the Inspector's Out row.
     await page.locator('[data-part="mixer-racks"]').getByTestId('rack-routing').click();
     for (const entry of await measure(ROUTING)) failures.push(`${at}: ${entry}`);
+    // Verb's output menu: Delay disabled with the loop reason.
+    await page.getByTestId('output-bus_fit').click();
+    await expect(page.getByTestId('output-menu')).toBeVisible();
+    await expect(page.getByTestId('output-menu-bus_fit_pre').locator('small')).toBeVisible();
+    for (const entry of await measure(MENU('output-menu'))) failures.push(`${at}: output menu ${entry}`);
+    // The loop reason on the disabled destination is the only explanation of why it cannot be chosen.
+    await zhSmall('output menu, the loop reason', 'output-menu');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('output-menu')).toHaveCount(0);
     // The menu labels: the catalog's words, different from the English ones in Chinese.
     const labels = await app.evaluate(({ Menu }) => ['mixer.bus.add', 'mixer.bus.remove'].map((id) => Menu.getApplicationMenu()?.getMenuItemById(id)?.label ?? null));
     expect(labels.every((l) => typeof l === 'string' && l.length > 0), `${at}: ${labels.join(', ')}`).toBe(true);
@@ -1511,7 +1544,7 @@ test('the add track panel and the track menu fit in every locale at either windo
       await page.getByTestId('track-add').click();
       await expect(page.getByTestId('add-track-panel')).toBeVisible();
       await page.getByTestId('add-track-channels-2').click();
-      await expect(page.getByTestId('add-track-input')).toHaveValue('s0', { timeout: 15_000 });
+      await expect(page.getByTestId('add-track-input')).toHaveAttribute('data-value', 's0', { timeout: 15_000 });
       await page.getByTestId('add-track-count').fill('16');
       await expect(page.getByTestId('add-track-hint')).toHaveText(/\S/);
       await check(`${where} (panel, 16 stereo tracks)`, PANEL, 'add-track-panel');
@@ -2030,6 +2063,164 @@ test('Studio Setup\'s rate, buffer sizes, scale, read-only values and control pa
   for (const next of LOCALES) {
     await locale(next);
     await check('macOS', next);
+  }
+  expect(failures).toEqual([]);
+});
+
+// m5c-ui-io-names (UI redesign 11.1, "Names, pairs and levels"): Studio
+// Setup's port columns on the fake device with four outputs, the input
+// picker from the Inspector and from the MixConsole's In slot, and the In
+// row with no input open fit in every locale at either window size. A
+// driver's name and a slot's port name end in an ellipsis by design; the
+// words around them do not.
+test('Studio Setup\'s ports, the input picker, the In slot and the In row with no input fit in every locale at either window size', async () => {
+  test.setTimeout(300_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-io-names-'));
+  const PORTS = '.studio-setup .pcol-h h3, .studio-setup .pcol-h > span:not(.r), .studio-setup .prow .n, .studio-setup .mainmark, .studio-setup .btn0.test, .studio-setup .io-none';
+  const MENU = '.input-menu [role=option] > span, .input-menu .gh > span, .input-menu .mi > span';
+  const SLOT = '.strip .ins > .slot > em';
+  // The picker's words end in its ellipsis (.nm); the setting's sentence may
+  // wrap only where a locale's words do not fit the Inspector (the pseudo-locale).
+  const UNSET = '.irow .pick.unset';
+  const SET_TO = '.io-set-to > span';
+  const failures: string[] = [];
+  const check = async (what: string, selector: string) => {
+    for (const entry of [...(await overflowing(selector)), ...(await wrapped(selector))]) failures.push(`${what}: ${entry}`);
+  };
+  const inside = async (what: string, selector: string) => {
+    const ok = await page.locator(selector).first().evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5;
+    });
+    if (!ok) failures.push(`${what}: it leaves the window`);
+  };
+  const locale = async (next: string) => {
+    await page.evaluate((to) => window.__siannLocale!.setLocale(to as never), next);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', next);
+  };
+  // Each port's name field (.pname) shows its name or its default name
+  // whole; only the pseudo-locale's may shorten, with an ellipsis, and every
+  // field keeps its whole text in its tooltip (11.2).
+  const names = async (what: string, whole: boolean) => {
+    const found = await page.locator('.studio-setup .pname').evaluateAll((els) =>
+      (els as HTMLInputElement[]).map((el) => {
+        const style = getComputedStyle(el);
+        const ctx = document.createElement('canvas').getContext('2d')!;
+        ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const text = el.value || el.placeholder;
+        const room = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        return { id: el.dataset.testid ?? '', text, room, width: ctx.measureText(text).width, title: el.title, ellipsis: style.textOverflow === 'ellipsis' };
+      }),
+    );
+    for (const f of found) {
+      if (f.title !== f.text) failures.push(`${what}: ${f.id} "${f.text}" has the tooltip "${f.title}"`);
+      if (!f.ellipsis) failures.push(`${what}: ${f.id} does not shorten with an ellipsis`);
+      if (whole && f.width > f.room + 0.5) failures.push(`${what}: ${f.id} "${f.text}" ${f.width.toFixed(1)} > ${f.room.toFixed(1)}`);
+    }
+  };
+  // Chinese text of at least 11 px (11.2).
+  const zhSize = async (what: string, selector: string) => {
+    for (const size of await page.locator(selector).evaluateAll((els) => els.map((el) => parseFloat(getComputedStyle(el).fontSize)))) {
+      if (size < 11) failures.push(`${what}: ${selector} at ${size}px under 11px`);
+    }
+  };
+  // Small text that carries meaning: at least 4.5:1 (11.2).
+  const contrast = async (what: string, selector: string) => {
+    const ratio = await contrastOf(page.locator(selector).first());
+    if (ratio < 4.5) failures.push(`${what}: ${selector}: contrast ${ratio.toFixed(2)} under 4.5`);
+  };
+  const setup = async () => {
+    await expect.poll(() => app!.evaluate(({ Menu }) => Boolean(Menu.getApplicationMenu()?.getMenuItemById('studio.setup')))).toBe(true);
+    await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
+    await expect(page.getByTestId('studio-setup')).toBeVisible();
+  };
+  const start = async (run: string, audio: { output: string; input: string | null }) => {
+    await app?.close().catch(() => undefined);
+    const sessionDir = seedBundle(path.join(scratch, run), [
+      { id: 'trk_vox', name: 'Vox Lead', input: { port: 0, channels: 1 } },
+      { id: 'trk_keys', name: 'Keys' },
+    ]);
+    app = await launchApp({ sessionDir, userData: path.join(scratch, `user-data-${run}`), languages: ['en-US'], audio, extraEngineArgs: ['--fake-outputs', '4'] });
+    page = await app.firstWindow();
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  };
+  await start('open', FAKE_INPUT);
+  await setup();
+  await expect(page.getByTestId('io-ports')).toBeVisible();
+  await page.getByTestId('io-link-in-0').click();
+  // Small text that carries meaning has at least 4.5:1 (11.2): the driver's
+  // name, the channel count, the channel number and the headings.
+  for (const selector of ['.studio-setup .prow .d', '.studio-setup .pcol-h > span:not(.r)', '.studio-setup .prow .n', '.studio-setup .pcol-h h3', '.studio-setup .pcol-h .r']) {
+    const ratio = await contrastOf(page.locator(selector).first());
+    if (ratio < 4.5) failures.push(`${selector}: contrast ${ratio.toFixed(2)} under 4.5`);
+  }
+  for (const next of LOCALES) {
+    await locale(next);
+    for (const size of SIZES) {
+      await layOut(size);
+      await check(`${next} ${size.width}x${size.height} (ports)`, PORTS);
+      await names(`${next} ${size.width}x${size.height} (names)`, next !== 'pseudo');
+      await inside(`${next} ${size.width}x${size.height} (ports)`, '[data-testid=studio-setup]');
+    }
+  }
+  await locale('en');
+  await page.getByTestId('setup-close').click();
+  await expect(page.getByTestId('studio-setup')).toBeHidden();
+  for (const next of LOCALES) {
+    await locale(next);
+    for (const size of SIZES) {
+      const where = `${next} ${size.width}x${size.height}`;
+      // The Inspector is in the left zone, collapsed under 1100 px.
+      await layOut(size, ['left']);
+      await page.getByTestId('track-header-trk_vox').locator('.name').click();
+      await page.getByTestId('inspector-input').click();
+      await expect(page.locator('.input-menu')).toBeVisible();
+      await check(`${where} (Inspector's picker)`, MENU);
+      await inside(`${where} (Inspector's picker)`, '.input-menu');
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.input-menu')).toBeHidden();
+      const racks = page.locator('[data-part="mixer-racks"]');
+      if ((await racks.count()) > 0 && (await racks.isVisible())) {
+        const routing = racks.getByTestId('rack-routing');
+        if ((await routing.getAttribute('aria-pressed')) !== 'true') await routing.click();
+        await expect(page.getByTestId('strip-input-trk_keys')).toBeVisible();
+        await check(`${where} (In slot)`, SLOT);
+        // The slot's In and Out labels and its port name: 4.5:1 and, in Chinese, 11 px.
+        if (next.startsWith('zh')) await zhSize(`${where} (In slot)`, `${SLOT}, .strip .ins > .slot > em + span`);
+        await contrast(`${where} (In slot)`, SLOT);
+        await page.getByTestId('strip-input-trk_keys').click();
+        await expect(page.locator('.input-menu')).toBeVisible();
+        await check(`${where} (In slot's picker)`, MENU);
+        // The menu's Studio Setup hint.
+        if (next.startsWith('zh')) await zhSize(`${where} (In slot's picker)`, '.input-menu .mi > span + span');
+        await contrast(`${where} (In slot's picker)`, '.input-menu .mi > span + span');
+        await inside(`${where} (In slot's picker)`, '.input-menu');
+        await page.keyboard.press('Escape');
+        await expect(page.locator('.input-menu')).toBeHidden();
+      }
+    }
+  }
+  // No input open: the In row opens Studio Setup and names the track's setting.
+  await start('none', { output: 'fake', input: null });
+  for (const next of LOCALES) {
+    await locale(next);
+    for (const size of SIZES) {
+      await layOut(size, ['left']);
+      await page.getByTestId('track-header-trk_vox').locator('.name').click();
+      await expect(page.getByTestId('inspector-input')).toHaveClass(/unset/);
+      await check(`${next} ${size.width}x${size.height} (no input)`, UNSET);
+      // The MixConsole's In slot with no input open: its state at 4.5:1 and, in Chinese, 11 px.
+      const racks = page.locator('[data-part="mixer-racks"]');
+      if ((await racks.count()) > 0 && (await racks.isVisible())) {
+        const routing = racks.getByTestId('rack-routing');
+        if ((await routing.getAttribute('aria-pressed')) !== 'true') await routing.click();
+        await expect(page.getByTestId('strip-input-trk_keys')).toHaveClass(/unset/);
+        const unset = '.strip .ins > .slot.unset > span';
+        if (next.startsWith('zh')) await zhSize(`${next} ${size.width}x${size.height} (no input)`, unset);
+        await contrast(`${next} ${size.width}x${size.height} (no input)`, unset);
+      }
+      for (const entry of next === 'pseudo' ? await overflowing(SET_TO) : [...(await overflowing(SET_TO)), ...(await wrapped(SET_TO))]) failures.push(`${next} ${size.width}x${size.height} (the track's setting): ${entry}`);
+    }
   }
   expect(failures).toEqual([]);
 });

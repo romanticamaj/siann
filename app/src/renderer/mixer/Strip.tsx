@@ -94,6 +94,7 @@ import { RecordEnable } from '../shell/Recording';
 import { trackColourVar } from '../timeline/track-colour';
 import { InsertRack } from './InsertSlot';
 import { pluginsListed } from './inserts';
+import { InputSlot } from './InputSlot';
 import { RoutingRack } from './OutputSelector';
 import { routingListed, sendsListed } from './routing';
 import { SendRack } from './SendSlot';
@@ -430,7 +431,7 @@ export function PanRow({ id, name, value, entityRef, gestures, listed, disabledR
 function TrackRack({ client, gestures, track, rack, view, prefix }: { client: SessionClient; gestures: GestureController; track: TrackEntity; rack: Rack | null; view: GhostView; prefix: string }) {
   const can = useCapabilities();
   if (rack === 'inserts' && pluginsListed(can)) return <InsertRack client={client} owner={{ kind: 'track', id: track.id, name: track.name, inserts: track.inserts }} view={view} prefix={prefix} />;
-  if (rack === 'routing' && routingListed(can)) return <RoutingRack client={client} owner={{ kind: 'track', id: track.id }} name={track.name} prefix={prefix} />;
+  if (rack === 'routing' && routingListed(can)) return <RoutingRack client={client} owner={{ kind: 'track', id: track.id }} name={track.name} prefix={prefix} input={<InputSlot track={track} prefix={prefix} />} />;
   if (rack === 'sends' && sendsListed(can)) return <SendRack client={client} gestures={gestures} track={track} view={view} prefix={prefix} />;
   return <div className="ins" aria-hidden="true" />;
 }

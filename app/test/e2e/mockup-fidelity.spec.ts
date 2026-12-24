@@ -440,22 +440,19 @@ async function sendsBusesStates(page: Page, dir: string, locale: string, notes: 
     await shootRegion('left-zone', 'left-zone.sends.app.png');
     notes.push(`The Inspector's Sends section open with Vox Lead's two sends (Verb post-fader, Delay pre-fader) and "+ Add send", under the Routing section's In and Out rows, is ${locale}/left-zone.sends.app.png, the app's alone. The mockup draws the Sends section shut (sec('Sends','','0')); the app draws it open with its body whenever the engine lists features.sends and send.add, so left-zone.app.png has it open, with no send, where left-zone.mockup.png has it shut, and the geometry row of inspector-sends shows the difference (UI redesign 3.4; 10.11, 25). Compare it with ${locale}/left-zone.mockup.png.`);
 
-    // The Sends rack: the strips' send slots, at rest and with Vox Lead's Verb slot hovered (on and Remove beside the level).
+    // The Sends rack: the strips' send slots (m5c-ui-sends: the on dot, the name and the value, always shown).
     await racks.getByTestId('rack-sends').click();
     await expect(page.getByTestId('send-snd_fid_verb')).toBeVisible();
     await shootRegion('lower-zone', 'lower-zone.sends.app.png');
-    notes.push(`The Sends rack lit (Vox Lead's send slots: Verb at -6 dB post-fader, Delay at -12 dB pre-fader in italics; the other tracks' two empty slots; the bus strips' empty Sends box) with the bus strips Verb and Delay after the tracks is ${locale}/lower-zone.sends.app.png, the app's alone: the mockup draws Inserts lit and no bus strip. Compare it with ${locale}/lower-zone.mockup.png.`);
-    await page.getByTestId('send-snd_fid_verb').hover();
-    await shootRegion('lower-zone', 'lower-zone.sends-hover.app.png', false);
-    notes.push(`Vox Lead's Verb send slot hovered (on and Remove beside the level, which keeps its room; PRE / POST shows in a strip's slot only with the keyboard focus) is ${locale}/lower-zone.sends-hover.app.png, the app's alone.`);
+    notes.push(`The Sends rack lit (Vox Lead's send slots, sends-a's: the on dot, the name and the value, Verb -6.0 post-fader and Delay "pre-12" pre-fader with the catalog's pre mark; the other tracks' two empty slots; the bus strips' empty Sends box) with the bus strips Verb and Delay after the tracks is ${locale}/lower-zone.sends.app.png, the app's alone: the mockup draws Inserts lit and no bus strip. Compare it with ${locale}/lower-zone.mockup.png.`);
 
-    // The bus picker of an empty send slot.
+    // The send menu of an empty send slot (m5c-ui-sends): the buses, then add-bus-and-send.
     await page.getByTestId(`mixer-strip-${TRACK_IDS[0]!}`).locator('.ins .slot.empty').first().click();
-    await expect(page.getByTestId('bus-picker')).toBeVisible();
-    await shootWindow('bus-picker.app.png');
-    notes.push(`The bus picker of an empty send slot (the buses in busOrder) is ${locale}/bus-picker.app.png, the app's alone: the mockup has no such list.`);
-    await page.getByTestId('bus-picker').getByTestId('picker-close').click();
-    await expect(page.getByTestId('bus-picker')).toBeHidden();
+    await expect(page.getByTestId('send-menu')).toBeVisible();
+    await shootWindow('send-menu.app.png');
+    notes.push(`The menu of an empty send slot, at the slot (the buses in busOrder, then "Add bus and send"), is ${locale}/send-menu.app.png, the app's alone: the redesign mockup has no such menu; compare it with docs/superpowers/specs/2026-12-20-siann-ux-review/mix-ai/shots/sends-a.png.`);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('send-menu')).toHaveCount(0);
 
     // The Routing rack: every strip's output selector (Verb routed to Delay); a selected bus strip.
     await racks.getByTestId('rack-routing').click();
@@ -465,11 +462,13 @@ async function sendsBusesStates(page: Page, dir: string, locale: string, notes: 
     await shootRegion('lower-zone', 'lower-zone.routing.app.png');
     notes.push(`The Routing rack lit (each strip's output selector: the tracks to the master, Verb to Delay, Delay to the master) with the bus strip Delay selected (.sel) is ${locale}/lower-zone.routing.app.png, the app's alone: the mockup draws Inserts lit and no bus strip.`);
 
-    // Delay to Verb closes a loop: the engine refuses it (routing_cycle), shown at Delay's selector.
-    await page.getByTestId('output-bus_fid_delay').selectOption('bus_fid_verb');
-    await expect(page.getByTestId('output-refusal-bus_fid_delay')).toBeVisible();
-    await shootRegion('lower-zone', 'lower-zone.routing-refusal.app.png');
-    notes.push(`Delay routed to Verb, which routes to Delay: the engine's routing_cycle refusal line at Delay's output selector, which keeps the master, is ${locale}/lower-zone.routing-refusal.app.png, the app's alone.`);
+    // Delay's output menu (m5c-ui-sends): Verb, which routes to Delay, is disabled with the reason.
+    await page.getByTestId('output-bus_fid_delay').click();
+    await expect(page.getByTestId('output-menu-bus_fid_verb')).toBeDisabled();
+    await shootRegion('lower-zone', 'lower-zone.output-menu.app.png');
+    notes.push(`Delay's output menu at its routing slot: the master checked, Verb disabled because it already outputs to Delay, with the reason, is ${locale}/lower-zone.output-menu.app.png, the app's alone; compare it with docs/superpowers/specs/2026-12-20-siann-ux-review/mix-ai/shots/dialogs.png (the output menu).`);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('output-menu')).toHaveCount(0);
 
     // Remove Bus on the selected Delay, which has a send and a bus routed to it: the confirmation names them.
     await page.getByTestId('mixer-strip-bus-bus_fid_delay').locator('.scale').click();
@@ -484,7 +483,7 @@ async function sendsBusesStates(page: Page, dir: string, locale: string, notes: 
     // Back as before: Inserts lit, the bus selection cleared, the five commands taken back.
     await racks.getByTestId('rack-inserts').click();
     await page.keyboard.press('Escape');
-    // One command.execute was one revision; the refused routing made none.
+    // One command.execute was one revision; the disabled routing sent none.
     expect((await engine.call('session.inspect')).revisions).toBe(before + 1);
     await engine.call('session.undo');
     await expect(page.locator('[data-testid^="mixer-strip-bus-"]')).toHaveCount(0);
@@ -858,9 +857,10 @@ for (const [locale, setting] of Object.entries(MANIFEST.locales)) {
     }
 
     // m5b-ui-sends-buses' states the mockup does not draw, the app's alone:
-    // the Sends section open with sends, the Sends rack at rest and hovered,
-    // the bus picker, the Routing rack with a selected bus strip, the
-    // routing_cycle refusal and the removal confirmation (taken back after).
+    // the Sends section open with sends, the Sends rack, an empty send
+    // slot's menu, the Routing rack with a selected bus strip, a bus's output
+    // menu with its looping destination disabled (m5c-ui-sends) and the
+    // removal confirmation (taken back after).
     await sendsBusesStates(page, dir, locale, notes, mockupParts.parts);
 
     // m6a-ui-automation's states the mockup does not draw, the app's alone:

@@ -109,11 +109,18 @@ test('the input card is popup(\'arm\'): b.t, p, then a listbox of [role=option] 
   assert.deepEqual(
     options.map((o) => [text(find(o, byClass('pn'))), text(elements(o)[1]!)]),
     [
-      ['1', t('input.mono', { n: '1' })],
-      ['2', t('input.mono', { n: '2' })],
-      ['1/2', t('input.stereo', { first: '1', second: '2' })],
+      ['1', t('io.in', { n: '1' })],
+      ['2', t('io.in', { n: '2' })],
+      ['1/2', t('io.inPair', { first: '1', second: '2' })],
     ],
   );
+  // m5c-ui-io-names: each row ends in its level, the menu's .lvl (.two on a pair), reading device_input:<n>.
+  assert.deepEqual(options.map((o) => elements(o).map((el) => classes(el).filter((c) => c !== 'idle').join('.'))), [['pn', '', 'lvl'], ['pn', '', 'lvl'], ['pn', '', 'lvl.two']]);
+  assert.deepEqual(options.map((o) => find(o, byClass('lvl')).attrs['data-ref']), ['device_input:0', 'device_input:1', 'device_input:0']);
+  assert.deepEqual(options.map((o) => find(o, byClass('lvl')).attrs['data-pair']), [undefined, undefined, 'device_input:1']);
+  // Without features.inputMeters (levels false) no level.
+  const quiet = find(render(<RecordCardView card={card} levels={false} onAction={() => undefined} onChoose={() => undefined} />, 'zh-Hant'), byClass('pop'));
+  assert.equal(findAll(quiet, byClass('lvl')).length, 0);
   // One row takes the tab stop (roving), the rest -1.
   assert.deepEqual(options.map((o) => o.attrs.tabindex), ['0', '-1', '-1']);
   assert.equal(findAll(pop, byClass('acts')).length, 0, 'the list is the action');

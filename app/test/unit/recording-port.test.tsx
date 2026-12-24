@@ -52,6 +52,10 @@ import { Transport } from '../../src/renderer/shell/Transport';
 import { TrackList } from '../../src/renderer/timeline/TrackList';
 import { byAttr, byClass, classes, elements, find, findAll, loadMockup, parse, sig, text, type Element } from './support/mockup';
 import { snapshotOf, track } from './support/timeline';
+import { shape, TRACK_IO } from './support/io-mockup';
+
+// The app's own classes and the state classes the mockup's script sets.
+const ioSkip = (c: string) => c.startsWith('pick-') || c === 'idle' || c === 'on';
 
 const FIXTURES = path.resolve(__dirname, '..', '..', '..', 'test', 'unit', 'fixtures');
 const read = (name: string) => JSON.parse(fs.readFileSync(path.join(FIXTURES, name), 'utf8')) as Capabilities;
@@ -299,29 +303,67 @@ test('a monitored track\'s monitor is lit with its mode in the tooltip', () => {
   assert.ok((monitor.attrs.title ?? '').includes(translator('en')('monitor.mode.input')));
 });
 
-test('the In row is sec(\'Routing\')\'s first .irow', () => {
+test('the In row is sec(\'Routing\')\'s first .irow: track-io\'s button.pick with the port\'s number and name, a listbox popup (m5c-ui-io-names)', () => {
   const { inspector } = renderZones();
   // m5b-ui-sends-buses ported the section around it: the In row, then the Out row.
   const routing = find(find(inspector, byAttr('data-part', 'inspector-routing')), byClass('sec-b'));
   const rows = elements(routing);
-  // m5c-ui-record-path: the monitoring latency's .mini after them, its box kept while monitoring is off.
-  assert.equal(rows.length, 3, 'the In row, the Out row and the monitoring latency');
+  // m5c-ui-record-path: the monitoring latency's .mini after them; m5c-ui-io-names: the level row under In.
+  assert.equal(rows.length, 4, 'the In row, its level row, the Out row and the monitoring latency');
   const row = rows[0]!;
   assert.equal(row.attrs['data-testid'], 'inspector-in-row');
-  const mRouting = find(mockupZone(), byAttr('data-part', 'inspector-routing'));
-  const mRow = findAll(mRouting, byClass('irow'))[0]!;
-  assert.equal(sig(row), sig(mRow));
-  assert.deepEqual(elements(row).map((el) => sig(el)), elements(mRow).map((el) => sig(el)), 'span, then .pick');
-  assert.equal(text(elements(row)[0]!), text(elements(mRow)[0]!), 'the label In');
+  const mRow = findAll(find(parse(TRACK_IO), byClass('sec-b')), byClass('irow'))[0]!;
+  assert.equal(shape(row, ioSkip), shape(mRow, ioSkip), 'span, then button.pick > span.nm > (span.pn, span)');
+  assert.equal(text(elements(row)[0]!), 'In', 'the label In');
   const pick = elements(row)[1]!;
-  // The mockup's "Mono In 1": Vox Lead's input, port 0, mono.
-  assert.ok(text(pick).startsWith(text(elements(mRow)[1]!)), `the input's name: ${text(pick)}`);
+  assert.equal(pick.tag, 'button');
+  assert.equal(pick.attrs['data-testid'], 'inspector-input');
+  assert.equal(pick.attrs['aria-haspopup'], 'listbox');
+  assert.equal(pick.attrs['aria-expanded'], 'false');
+  assert.equal(pick.attrs['aria-label'], translator('en')('input.select', { track: 'Vox Lead' }));
+  // Vox Lead's input, port 0, mono: its number and, without a device name, the default name.
+  assert.equal(text(find(pick, byClass('pn'))), '1');
+  assert.equal(text(find(pick, byAttr('data-testid', 'inspector-input-name'))), 'Input 1');
   const chev = find(pick, (el) => el.tag === 'svg');
   assert.equal(sig(chev), sig(svgOf(MOCKUP.ic('chev', 's'))));
-  // The choice is a native select over the .pick: the open input's two mono ports, one stereo pair and none.
-  const select = find(pick, (el) => el.tag === 'select');
-  assert.equal(select.attrs['data-testid'], 'inspector-input');
-  assert.equal(findAll(select, (el) => el.tag === 'option').length, 4);
+  assert.equal(findAll(inspector, (el) => el.tag === 'select').filter((el) => el.attrs['data-testid'] === 'inspector-input').length, 0, 'no native list');
+});
+
+test('the level row under In is record-path\'s .irow.meter: idle while the track is not armed, the armed track\'s input:<trackId> when armed (m5c-ui-io-names)', () => {
+  const armed = find(renderZones().inspector, byClass('meter'));
+  const mMeter = find(parse(TRACK_IO), byClass('meter'));
+  assert.equal(shape(armed, ioSkip), shape(mMeter, ioSkip), 'small, then span.lvl > i, u');
+  assert.ok(classes(armed).includes('irow'));
+  const bar = find(armed, byClass('lvl'));
+  assert.equal(bar.attrs['data-ref'], 'input:trk_a');
+  assert.ok(!classes(bar).includes('idle'));
+  assert.equal(armed.attrs['data-testid'], 'inspector-input-level');
+  const idle = find(renderZones({ state: { ...ARMED, armed: [] } }).inspector, byClass('meter'));
+  assert.ok(classes(find(idle, byClass('lvl'))).includes('idle'), 'no bar while not armed');
+  assert.equal(text(find(idle, (el) => el.tag === 'small')), '', 'no figure');
+  assert.equal(find(idle, byClass('lvl')).attrs['data-ref'], undefined, 'reads nothing');
+});
+
+test('with no input open In is .pick.unset that opens Studio Setup, and .mini names the track\'s setting; nothing to choose (m5c-ui-io-names)', () => {
+  const noInput = parseEngineStatus({ device: { ...DEVICE, input: null }, xruns: '0' });
+  const { inspector } = renderZones({ status: noInput });
+  const routing = find(find(inspector, byAttr('data-part', 'inspector-routing')), byClass('sec-b'));
+  const pick = find(routing, byAttr('data-testid', 'inspector-input'));
+  assert.equal(pick.tag, 'button');
+  assert.ok(classes(pick).includes('unset'));
+  assert.equal(pick.attrs['aria-haspopup'], undefined, 'it opens a dialog, not a list');
+  assert.equal(text(pick), 'No input device open');
+  const mUnset = findAll(parse(TRACK_IO), byClass('unset'))[0]!;
+  assert.equal(shape(pick, ioSkip), shape(mUnset, ioSkip));
+  const mini = find(routing, byClass('mini'));
+  assert.equal(text(mini), 'This track is set to Input 1');
+  assert.equal(findAll(routing, byClass('meter')).length, 0, 'no level row');
+  // A track without an input: no .mini.
+  // Without Studio Setup on the engine the label is not a button.
+  const bare = renderZones({ status: noInput, caps: { ...FULL, methods: (FULL.methods ?? []).filter((m) => m !== 'engine.select_device') } }).inspector;
+  const label = find(bare, byAttr('data-testid', 'inspector-input'));
+  assert.equal(label.tag, 'span');
+  assert.ok(classes(label).includes('unset'));
 });
 
 test('transport-record is the mockup\'s .tbtn.rec holding ic(\'rec\'), fifth in the transport buttons', () => {

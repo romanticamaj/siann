@@ -80,7 +80,12 @@ import { RecordController, RecordStore, continuedLine, earlyEndLine } from './mo
 import { capabilitySelector, type Capabilities } from './model/capabilities';
 import { ProjectController, SavedMark, type ShellPort, type ShellProjectState } from './model/project';
 import { DeviceChoice, type DeviceNotice, type StoredAudio } from './model/device-choice';
-import type { DeviceSelection } from './model/device-groups';
+import { deviceName, type DeviceSelection } from './model/device-groups';
+import { InputLevels } from './model/input-levels';
+import type { IoEntry } from './model/io-names';
+import { IoNamesStore } from './model/io-names-store';
+import { MainOutputKeeper } from './model/main-output';
+import type { IoHost } from './shell/io-context';
 import type { DeviceSettings } from './model/device-settings';
 import { StudioSetupController, noticeLine } from './model/studio-setup';
 import { appMenuModel, runMenuCommand, type MenuModel } from './shell/app-menu';
@@ -137,6 +142,8 @@ declare global {
         choice(): Promise<StoredAudio | null>;
         keep(choice: DeviceSelection): void;
         keepSettings?(id: string, values: DeviceSettings | null): void;
+        // m5c-ui-io-names: a device's names, stereo pairs and main pair (null forgets them).
+        keepIo?(id: string, entry: IoEntry | null): void;
         openAudioMidiSetup?(): Promise<boolean>;
         microphone?(): Promise<string | null>;
         askMicrophone?(): Promise<string | null>;
@@ -347,6 +354,29 @@ const studioSetup: StudioSetupController = new StudioSetupController({
   ...(askMicrophone ? { microphone: askMicrophone } : {}),
   settings: { of: (id) => deviceChoice?.settingsOf(id) ?? {}, keep: (id, values) => deviceChoice?.keepSettings(id, values) },
 });
+// The names, stereo pairs and main pair of the device's channels, the input
+// levels while something shows them, and the kept main pair sent after an
+// open (m5c-ui-io-names). Without the preload bridge nothing is kept.
+const ioNames = new IoNamesStore({
+  status: engineStatus,
+  list: deviceList,
+  bridge: audioBridge?.keepIo
+    ? {
+        load: async () => ((await audioBridge.choice()) as { io?: Readonly<Record<string, unknown>> } | null)?.io ?? null,
+        keep: (id, entry) => audioBridge.keepIo!(id, entry),
+      }
+    : null,
+});
+const io: IoHost = {
+  names: ioNames,
+  levels: new InputLevels({ client }),
+  main: new MainOutputKeeper({ client, status: engineStatus, names: ioNames }),
+  request: (method, params) => client.request(method, params),
+  deviceName: () => {
+    const id = engineStatus.getSnapshot()?.device?.input?.id;
+    return id ? deviceName(id, deviceList.getSnapshot().devices ?? []) : null;
+  },
+};
 // A device lost while it ran, and its return: a toast with Studio Setup.
 announceDeviceChanges(engineStatus, deviceList, toasts, { locale: () => locales.getSnapshot(), openSetup: () => void runMenuCommand(commands, 'studio.setup') });
 if (testHooks) window.__siannSetup = { notice: (notice) => studioSetup.notice(notice) };
@@ -638,6 +668,7 @@ const app = (
     studioSetup={studioSetup}
     deviceList={deviceList}
     deviceChoice={deviceChoice}
+    io={io}
     {...(openMicrophoneSettings ? { onMicrophoneSettings: openMicrophoneSettings } : {})}
     {...(openAudioMidiSetup ? { onAudioMidiSetup: openAudioMidiSetup } : {})}
     inserts={inserts}

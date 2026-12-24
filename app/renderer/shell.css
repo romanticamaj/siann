@@ -22,7 +22,7 @@
 /* The app's overlays, which the mockup does not draw, keep the plain text
    styles of the page before the port: every zone takes base.css's body text,
    as the mockup does. */
-.toasts, .about-panel, .confirm-dialog, .studio-setup, .start-view, .time-format-menu, .grid-type-menu, .event-display-menu, .click-level, .record-options, .pending-takes, .key-commands, .track-menu, .take-menu, .add-track-pop, dialog.dlg {
+.toasts, .about-panel, .confirm-dialog, .studio-setup, .start-view, .time-format-menu, .grid-type-menu, .event-display-menu, .click-level, .record-options, .pending-takes, .key-commands, .track-menu, .take-menu, .add-track-pop, .send-menu, .output-menu, dialog.dlg {
   line-height: var(--line-height);
   letter-spacing: normal;
   font-variant-numeric: tabular-nums;
@@ -1338,35 +1338,67 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 .slot.ghost::before, .islot.ghost::before { display: none; }
 .slot.ghost > .stepn, .islot.ghost > .stepn { flex: none; }
 .slot-btn.ghost, .islot-btn.ghost { outline: var(--hairline-1h) dashed var(--ai); outline-offset: calc(var(--hairline) * -1); }
-/* The output selector of a strip's Routing rack (m5b-ui-sends-buses): the
-   mockup's .slot with the bus's name, the native select over it, invisible;
-   the refusal line of a refused choice (routing_cycle) in the second
-   position, on the error colour. */
-.ins > .slot:has(> .slot-select) { position: relative; cursor: pointer; }
-.slot > .slot-select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.slot > .slot-select:disabled { cursor: default; }
-.ins > .slot:has(> .slot-select:focus-visible) { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
+/* The output selector of a strip's Routing rack (m5b-ui-sends-buses,
+   m5c-ui-sends): the mockup's .slot with the bus's name, a button over it,
+   invisible, that opens the output menu; the refusal line of a refused
+   choice (routing_cycle) in the second position, on the error colour. */
+.ins > .slot:has(> .slot-open) { position: relative; cursor: pointer; }
+.slot > .slot-open { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.slot > .slot-open:disabled { cursor: default; }
+.ins > .slot:has(> .slot-open:focus-visible) { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
 .rack-refusal { flex: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--err); font-size: var(--fs-9h); }
-/* A send slot (m5b-ui-sends-buses): the insert slot's rules, the level filling
-   the bus name's box from the left at the fader's taper (--send-fill, set
-   inline), a send that is off dimmed as a bypassed insert, PRE / POST a word
-   in the slot's buttons. */
-.send-level { cursor: ew-resize; touch-action: none; user-select: none; background: linear-gradient(to right, var(--bg-5) var(--send-fill), transparent var(--send-fill)); }
+/* A send slot (m5b-ui-sends-buses, m5c-ui-sends; the mix-ai mockup's sends-a
+   slot): the level fills the slot from the left at the fader's taper on
+   --bg-5 (UI redesign 11.1); in a strip's slot that is sends-a's span.fill
+   (its width inline), under the name and the value, and an off send draws
+   none. A send that is off dims its dot to --tx-4 and its name to --tx-hint
+   (sends-a's --tx-label: the name says which bus, 4.5:1 on the slot, 11.2),
+   and its value stays at --tx-2 as sends-a draws it. A strip's slot draws
+   the on dot (.pw, a button, for the slot's ::before), the bus's name (.n),
+   the level control, and the value (.v), always shown, with the pre mark
+   before it; the Inspector's slot keeps its buttons, the fill on the name
+   (--send-fill, set inline). */
+.send-level { cursor: ew-resize; touch-action: none; user-select: none; }
+.ins > .slot.send-slot { position: relative; }
+.send-slot > .fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--bg-5); pointer-events: none; }
+.send-slot > .pw, .send-slot > .n, .send-slot > .v, .send-slot > .value-input { position: relative; z-index: 1; }
+.islot .send-level { background: linear-gradient(to right, var(--bg-5) var(--send-fill), transparent var(--send-fill)); }
 .slot.off, .islot.off { color: var(--tx-4); }
 .slot.off::before, .islot.off::before { background: var(--tx-4); }
+.slot.send-slot.off, .islot.send-slot.off { color: var(--tx-hint); }
 .slot-btn.pre, .islot-btn.pre { font-size: var(--fs-micro); }
-/* In a strip's 80 px slot the level keeps the room (fix round 1): on, the
-   name and PRE / POST with Remove do not fit together, so hover and focus
-   show on and Remove beside the name and PRE / POST shows only while it holds
-   the keyboard focus (the Inspector's slot always shows it); a hidden button
-   gives back the slot's gap, and a pre-fader send's name is set in italics. */
-.ins > .slot.send-slot > .slot-btn:not(.on, .ghost) { margin-inline-start: calc(var(--space) * -1); }
-.ins > .slot.send-slot:hover > .slot-btn, .ins > .slot.send-slot:focus-within > .slot-btn { margin-inline-start: 0; }
-.ins > .slot.send-slot > .slot-btn.pre:not(:focus) { width: 0; overflow: hidden; margin-inline-start: calc(var(--space) * -1); }
-.ins > .slot.send-slot.send-pre > .send-level { font-style: italic; }
-/* The bus picker of a send's empty slot (m5b-ui-sends-buses): the plugin picker's dialog without
-   its search field; its list starts under the head. */
-.bus-picker .picker-list { margin-top: var(--space-half); }
+.ins > .slot.send-slot::before { display: none; }
+.slot.send-slot > .pw { flex: none; width: var(--insert-slot-dot); height: var(--insert-slot-dot); min-height: 0; padding: 0; border: 0; border-radius: var(--radius-round); background: var(--tx-4); cursor: pointer; }
+.slot.send-slot > .pw.on { background: var(--ok); }
+.slot.send-slot > .pw:disabled { cursor: default; }
+.slot.send-slot > .n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.send-slot > .v { flex: none; font: var(--fw-ui) var(--fs-micro) var(--font-num); color: var(--tx-2); cursor: text; }
+.send-slot > .v > .pre { font-family: var(--font-ui); }
+:lang(zh) .send-slot > .v > .pre { font-size: var(--fs-small); }
+.send-slot > .value-input { flex: 1 1 auto; min-width: 0; }
+/* The send menus and the output menu (m5c-ui-sends; the mix-ai mockup's
+   sends-a and dialogs): the shared .menu, its hint in small on the right as
+   the mockup's .menu button small (11 px in Chinese, the mockup's size;
+   11.2), Remove on the error colour, a disabled item in --tx-hint (the
+   mockup's --tx-label), so the name of the bus that cannot be chosen reads
+   beside its reason. */
+.send-menu .mh, .output-menu .mh { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.send-menu .mi small, .output-menu .mi small { margin-left: auto; padding-left: var(--space-2); color: var(--tx-hint); font-size: var(--fs-10h); }
+:lang(zh) .send-menu .mi small, :lang(zh) .output-menu .mi small { font-size: var(--fs-small); }
+.send-menu .mi.danger { color: var(--err-2); }
+.send-menu .mi:disabled, .output-menu .mi:disabled { color: var(--tx-hint); background: none; }
+.send-menu .mi > svg.i.s { flex: none; }
+/* The MixConsole's Add Bus (m5c-ui-sends; the mix-ai mockup's .addbus): a
+   narrow column before the master, its short label set vertically in
+   --tx-hint (the mockup's --tx-label; 4.5:1 on --bg-1, 11.2). */
+.mixer > .addbus { flex: none; width: calc(var(--space) * 7.5); min-height: 0; padding: 0; border: 0; border-right: var(--hairline) solid var(--divider); border-radius: 0; background: var(--bg-1); color: var(--tx-hint); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); font-size: var(--fs-small); }
+.mixer > .addbus:hover:not(:disabled) { background: var(--bg-3); color: var(--tx-1); }
+.mixer > .addbus:disabled { color: var(--tx-4); }
+.addbus > span { writing-mode: vertical-rl; letter-spacing: var(--letter-spacing-10); }
+/* A bus strip's name tag (m5c-ui-sends; the mix-ai mockup's .strip.bus): dark,
+   the bus's colour in its text and a bar at its start. */
+.strip.bus .nametag { background: var(--bg-4); color: var(--c); box-shadow: inset calc(var(--hairline) * 3) 0 0 var(--c); }
+.strip.bus.muted .nametag { color: var(--tx-3); }
 /* A bus strip's name tag while it is renamed (m5b-ui-sends-buses). */
 .nametag > .bus-rename { width: 100%; min-width: 0; height: 100%; padding: 0; font: inherit; }
 /* The rack switches at the end of the lower zone's tab row: the mockup's
@@ -1457,7 +1489,7 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
    .segc (ui/base.css). Both open at client coordinates (timeline/popup.ts).
    What the mockup draws and its report does not list as shared (.frow, .hint,
    .input, .pick, the buttons) is styled under the panel only (11.1). */
-.add-track-pop, .track-menu, .take-menu { position: fixed; outline: none; }
+.add-track-pop, .track-menu, .take-menu, .send-menu, .output-menu { position: fixed; outline: none; }
 /* The labels' column is the widest label's, so a longer language widens the panel;
    a long bus name in a list does not. */
 .add-track-pop { display: grid; grid-template-columns: minmax(calc(var(--field-h) * 3), auto) 1fr; column-gap: var(--space-2); width: max-content; min-width: calc(var(--field-h) * 13.75); max-width: 100vw; }
@@ -1478,6 +1510,10 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
   background-repeat: no-repeat;
 }
 .add-track-pop .input::placeholder { color: var(--tx-hint); }
+/* m5c-ui-io-names: the Input row is the shared input picker, a button with its own chevron. */
+.add-track-pop button.pick { display: flex; align-items: center; justify-content: space-between; gap: var(--space-1h); padding-right: var(--space-2); background-image: none; font-family: inherit; text-align: left; cursor: pointer; }
+.add-track-pop .pick > .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.add-track-pop .pick .pn { font-family: var(--font-num); color: var(--tx-2); margin-right: var(--space-5q); }
 .add-track-count { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .add-track-count > .input { width: calc(var(--space) * 16); min-width: 0; flex: none; }
 .add-track-foot { display: flex; grid-column: 1 / -1; align-items: center; gap: var(--space-2); margin-top: var(--space-3); }
@@ -1521,11 +1557,17 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
 .record-card .btn0.strong { border-color: var(--tx-3); }
 .record-card .btn0.quiet { background: transparent; border-color: transparent; color: var(--tx-2); }
 .record-card .menu { position: static; min-width: 0; margin: 0 calc(var(--space-2) * -1); padding: 0; border: 0; background: none; box-shadow: none; font-size: var(--fs-small); }
-.record-card [role="option"] { display: grid; grid-template-columns: calc(var(--space) * 6.5) 1fr; gap: var(--space-1h); align-items: center; min-height: calc(var(--space) * 6); padding: 0 var(--space-2); border-radius: var(--radius-4); color: var(--tx-1); cursor: pointer; outline: none; }
+.record-card [role="option"] { display: grid; grid-template-columns: calc(var(--space) * 6.5) 1fr auto; gap: var(--space-1h); align-items: center; min-height: calc(var(--space) * 6); white-space: nowrap; padding: 0 var(--space-2); border-radius: var(--radius-4); color: var(--tx-1); cursor: pointer; outline: none; }
 .record-card [role="option"]:hover, .record-card [role="option"]:focus-visible { background: var(--bg-5); }
 .record-card [role="option"][aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .record-card [role="option"][aria-disabled="true"]:hover { background: none; }
 .record-card [role="option"] .pn { font-family: var(--font-num); color: var(--tx-3); }
+/* m5c-ui-io-names: each option's live level at the row's right end, in the
+   menu's small size (the mockup's `.menu [role=option] .lvl`, 56x4), as the
+   input menu's. A name stays on its line, as the input menu's: the card,
+   min-content wide at least, grows for a long one. */
+.record-card [role="option"] .lvl { width: calc(var(--level-w) * 7 / 12); height: calc(var(--level-h) * 2 / 3); }
+.record-card [role="option"] .lvl.two { height: calc(var(--level-h) * 4 / 3 + var(--hairline)); }
 .monitor-menu { position: fixed; width: var(--popover-w); max-width: 100vw; padding: var(--space); line-height: var(--line-height); outline: none; }
 .monitor-menu .mi { flex-wrap: wrap; column-gap: var(--space-2); height: auto; min-height: var(--field-h); white-space: normal; }
 .monitor-menu .mi > span:first-child { white-space: nowrap; }
@@ -1536,3 +1578,89 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
 .monitor-latency b.num { font-family: var(--font-num); font-weight: var(--fw-ui); color: var(--tx-2); }
 .monitor-latency button { min-height: 0; padding: 0; border: 0; background: none; color: var(--tx-2); font: inherit; text-decoration: underline; text-decoration-color: var(--tx-4); text-underline-offset: var(--space-half); cursor: pointer; }
 .monitor-latency button:hover:not(:disabled) { background: none; color: var(--tx-1); }
+
+/* Names, stereo pairs and levels of inputs and outputs (m5c-ui-io-names; UI
+   redesign 11.1; the UX review's audio-setup mockup, audio-setup-a and
+   track-io). The shared .lvl is base.css's, on --level-w, --level-h and
+   --port-row-h; its sizes here are calc() of them. What else the mockup
+   draws is styled under the module's roots, and the driver's name, the
+   group heads and the dB figure are --tx-2 for contrast:
+   - .studio-setup: the two port columns (.ports > .pcol), their rows, the
+     link button, the main output mark and Test;
+   - .input-menu: the input picker's listbox, at the page's level;
+   - .irow.meter and .io-set-to: the Inspector's level row under In and the
+     track's setting while no input is open;
+   - .ins > .slot: the MixConsole's In and Out slots. */
+/* The output column is the wider one: its main pair's row holds the main
+   mark, a level and Test, and its name field still shows a default name such
+   as "Stereo Out 1/2" whole in every locale (11.2). */
+.studio-setup .ports:has(> .pcol) { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 5fr); gap: var(--space-3); min-height: 0; }
+.studio-setup .pcol { border: var(--hairline) solid var(--line); border-radius: var(--radius-m); background: var(--bg-alt); min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.studio-setup .pcol-h { height: calc(var(--control-h) + var(--space-2)); display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2h); border-bottom: var(--hairline) solid var(--line); flex: none; }
+.studio-setup .pcol-h h3 { margin: 0; font-size: var(--fs-small); font-weight: var(--fw-strong); color: var(--tx-1); }
+.studio-setup .pcol-h span { color: var(--tx-2); font-size: var(--fs-small); white-space: nowrap; }
+.studio-setup .pcol-h .r { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
+.studio-setup .plist { overflow: auto; max-height: calc(var(--port-row-h) * 6 + var(--space-2)); padding: var(--space) 0; }
+.studio-setup .pgrp { position: relative; }
+.studio-setup .prow { height: var(--port-row-h); display: grid; grid-template-columns: calc(var(--space) * 6.5) calc(var(--space) * 7.5) calc(var(--space) * 17) minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; padding: 0 var(--space-2h) 0 0; }
+.studio-setup .pgrp.linked .prow { height: calc(var(--port-row-h) + var(--space)); }
+.studio-setup .prow .n { font: var(--fw-ui) var(--fs-small) var(--font-num); color: var(--tx-2); text-align: right; }
+.studio-setup .prow .d { color: var(--tx-2); font-size: var(--fs-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.studio-setup .prow .tail { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
+.studio-setup .pname { width: 100%; height: var(--control-h); background: transparent; border: var(--hairline) solid transparent; border-radius: var(--radius-4); padding: 0 var(--space-1h); color: var(--tx-1); font: inherit; font-size: var(--fs-small); min-width: 0; text-overflow: ellipsis; }
+.studio-setup .pname::placeholder { color: var(--tx-hint); }
+.studio-setup .pname:hover { border-color: var(--line-2); background: var(--bg-3); }
+.studio-setup .pname:focus { border-color: var(--tx-3); background: var(--bg-3); outline: none; }
+.studio-setup .link { position: absolute; left: var(--space-5q); top: 50%; transform: translateY(-50%); width: calc(var(--space) * 4.5); height: var(--control-h); min-height: 0; display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--tx-3); border-radius: var(--radius-s); cursor: pointer; }
+.studio-setup .link:hover { color: var(--tx-1); background: var(--bg-4); }
+.studio-setup .link[aria-pressed="true"] { color: var(--tx-1); }
+.studio-setup .mainmark { min-height: 0; height: var(--space-4); display: inline-flex; align-items: center; padding: 0 var(--space-1h); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-9); background: none; color: var(--tx-1); font: inherit; font-size: var(--fs-micro); white-space: nowrap; cursor: default; }
+.studio-setup .mainmark.quiet { border-style: dashed; color: var(--tx-2); cursor: pointer; }
+.studio-setup .mainmark.quiet:hover:not(:disabled) { color: var(--tx-1); background: var(--bg-4); }
+.studio-setup .mainmark:disabled { color: var(--tx-4); cursor: default; }
+.studio-setup .btn0.test { min-height: calc(var(--space) * 5); padding: 0 var(--space-1h); font-size: var(--fs-small); display: inline-flex; align-items: center; gap: var(--space-3q); }
+.studio-setup .btn0.test svg { width: var(--space-9q); height: var(--space-9q); fill: currentColor; stroke: none; }
+.studio-setup .btn0.test.on { background: var(--bg-5); border-color: var(--tx-3); }
+.studio-setup .io-none { padding: var(--space-3) var(--space-2h); color: var(--tx-2); font-size: var(--fs-small); line-height: 1.5; }
+:lang(zh) .studio-setup .mainmark { font-size: var(--fs-small); }
+.input-menu { position: fixed; min-width: calc(var(--space) * 60); max-width: 100vw; padding: var(--space); outline: none; }
+.input-menu .gh { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-5q) var(--space-2) var(--space-half); color: var(--tx-2); font-size: var(--fs-micro); }
+:lang(zh) .input-menu .gh, :lang(zh) .input-menu .mi > span + span { font-size: var(--fs-small); }
+.input-menu [role="option"], .input-menu .mi { display: grid; grid-template-columns: calc(var(--space) * 6.5) 1fr auto; gap: var(--space-1h); align-items: center; height: var(--field-h); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-4); background: none; color: var(--tx-1); font: inherit; width: 100%; text-align: left; white-space: nowrap; cursor: pointer; outline: none; }
+.input-menu [role="option"] .pn { font-family: var(--font-num); color: var(--tx-2); }
+.input-menu [role="option"] .lvl { width: calc(var(--level-w) * 7 / 12); height: calc(var(--level-h) * 2 / 3); }
+.input-menu [role="option"] .lvl.two { height: calc(var(--level-h) * 4 / 3 + var(--hairline)); }
+.input-menu [role="option"].dimmed { color: var(--tx-2); }
+.input-menu [role="option"]:hover, .input-menu [role="option"].act, .input-menu .mi:hover { background: var(--bg-4); }
+.input-menu [role="option"][aria-selected="true"] { background: var(--bg-5); }
+.input-menu .mi { grid-template-columns: 1fr auto; padding: 0 var(--space-2); color: var(--tx-1); }
+.input-menu .mi > span + span { color: var(--tx-hint); font-size: var(--fs-micro); }
+.irow button.pick { width: 100%; font-family: inherit; text-align: left; cursor: pointer; gap: var(--space-1h); }
+.irow button.pick:disabled, .irow button.pick[aria-disabled="true"] { cursor: default; color: var(--tx-4); }
+.irow .pick > .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.irow .pick .pn { font-family: var(--font-num); color: var(--tx-2); margin-right: var(--space-5q); }
+.irow .pick.unset { color: var(--warn-2); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+/* The strip meter's .meter (ui/lower-zone.css, later in the cascade) would
+   make the row a centred flex box; it stays the .irow grid, so the bar starts
+   where In's picker starts, with or without its figure. */
+.irow.meter { display: grid; justify-content: normal; gap: var(--space-1h); margin-top: calc(var(--hairline) * -1); }
+.irow.meter small { font: var(--fw-ui) var(--fs-micro) var(--font-num); color: var(--tx-2); text-align: right; }
+.irow.meter .lvl { width: 100%; max-width: calc(var(--level-w) * 19 / 12); height: calc(var(--level-h) * 2 / 3); }
+.io-set-to.mini { padding: var(--space-half) 0 0 calc(var(--inspector-routing-label-w) + var(--space-1h)); font-size: var(--fs-micro); color: var(--tx-2); }
+:lang(zh) .io-set-to.mini { font-size: var(--fs-small); }
+.ins > button.slot { min-height: 0; height: var(--insert-slot-h); font: inherit; font-size: var(--fs-9h); text-align: left; cursor: pointer; }
+.ins > button.slot:disabled, .ins > button.slot[aria-disabled="true"] { cursor: default; }
+.ins > .slot > em { font-style: normal; color: var(--tx-2); flex: none; }
+.ins > .slot > em + span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ins > .slot.unset { border-style: dashed; background: transparent; color: var(--tx-hint); }
+/* Chinese text of at least 11 px (11.2): the In and Out slots' label and port name. */
+:lang(zh) .ins > .slot:has(> em) { font-size: var(--fs-small); }
+.ins > .slot.unset::before { display: none; }
+/* track-io's In and Out slots are the label and the name with no dot: the
+   shared rack slot's dot would take the room of the port's name. */
+.ins > .slot:has(> em)::before { display: none; }
+/* A bus strip's routing rack keeps the In slot's row as an empty box
+   (track-io's hidden slot), so Out is on the same row on every strip; a
+   refusal of the bus's output takes that row. */
+.ins > .slot.hold { visibility: hidden; }
+.ins > .rack-refusal:first-child { height: var(--insert-slot-h); line-height: var(--insert-slot-h); }
