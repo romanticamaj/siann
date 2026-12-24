@@ -1248,8 +1248,9 @@ dialog.dlg:focus { outline: none; }
 .start-view .facts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2h); margin: 0 0 calc(var(--space) * 4.5); }
 .start-view .facts > .rate { grid-column: 1 / 3; }
 .start-view .facts > .rate:only-child { grid-column: 1 / -1; }
-.start-view .ro { height: calc(var(--space) * 6.5); display: flex; align-items: center; gap: var(--space-1h); color: var(--tx-2); font-size: var(--fs-body); min-width: 0; }
-.start-view .ro .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.start-view .ro { min-height: calc(var(--space) * 6.5); display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-1h); color: var(--tx-2); font-size: var(--fs-body); min-width: 0; }
+/* A device name too long for the row puts the hint on a line of its own. */
+.start-view .ro .hint { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .start-view .create { display: flex; gap: var(--space-2); align-items: center; }
 .start-view .hint { color: var(--tx-hint); font-size: var(--fs-small); }
 .start-view kbd { font: var(--fw-ui) var(--fs-9h) var(--font-num); color: var(--tx-hint); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-s); padding: 0 var(--space-3q); background: var(--bg-1); }
@@ -1280,8 +1281,9 @@ dialog.dlg:focus { outline: none; }
 .start-view .rec-list li:hover .more, .start-view .rec-list li:focus-within .more, .start-view .rec-list li[aria-selected="true"] .more { visibility: visible; }
 .start-view .rec-list li.missing b { color: var(--tx-3); }
 .start-view .rec-list li.missing time { color: var(--warn-2); }
-.start-view .rec-foot { display: flex; align-items: center; gap: var(--space-2h); border-top: var(--hairline) solid var(--line); padding: var(--space-3) var(--space-2) 0 0; margin-top: var(--space-2); min-width: 0; }
-.start-view .rec-foot .hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.start-view .rec-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1h) var(--space-2h); border-top: var(--hairline) solid var(--line); padding: var(--space-3) var(--space-2) 0 0; margin-top: var(--space-2); min-width: 0; }
+/* A count too long beside the button takes a line of its own. */
+.start-view .rec-foot .hint { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .start-view .start-error { margin: 0; max-width: calc(var(--space) * 225); color: var(--err-2); overflow-wrap: anywhere; }
 /* The top bar over the start view (start-a): the brand, SIANN in --tx-2 and
    the hint on the right. */
@@ -1294,10 +1296,10 @@ button.session { cursor: pointer; border-radius: var(--radius-m); }
 button.session:hover, button.session[aria-expanded="true"] { background: var(--bg-3); box-shadow: inset 0 0 0 var(--hairline) var(--line-2); }
 .session .dot { width: var(--space-1h); height: var(--space-1h); flex: none; border-radius: var(--radius-round); background: var(--warn); }
 /* The project menu and the recent row's menu (the shared .menu, placed by
-   usePopupAt): the head line ellipsized, an item a recording blocks .off in
+   usePopupAt): the head line wrapping when long, an item a recording blocks .off in
    --tx-hint with its reason small on the right, as the send menus. */
 .project-menu, .recent-menu { position: fixed; max-width: calc(var(--space) * 90); }
-.project-menu .mh { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-menu .mh { white-space: normal; overflow-wrap: anywhere; }
 .project-menu .mi { overflow: hidden; text-overflow: ellipsis; }
 .project-menu .mi.off { color: var(--tx-hint); background: none; cursor: default; }
 .project-menu .mi small { margin-left: auto; padding-left: var(--space-2); color: var(--tx-hint); font-size: var(--fs-10h); overflow: hidden; text-overflow: ellipsis; }
