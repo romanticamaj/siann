@@ -61,6 +61,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { translator } from '../../src/renderer/i18n/t';
+import { formatDb } from '../../src/renderer/format';
+import { sendValueText } from '../../src/renderer/mixer/send-menu';
 import { engineClient, type EngineClient } from './support/engine-client';
 import { agentFor, APP_DIR, launchApp, seedBundle, selectPlan } from './support/seed';
 
@@ -811,8 +813,10 @@ test('(l) the send\'s value at rest, by drag, typing and keys; its menu by right
   const dragged = (await stored()).levelMilliDb as number;
   expect(dragged).toBeLessThan(0);
   await expect(value()).not.toHaveText('0.0');
-  // The two are read apart, so wait until the drag's last frame has reached both.
-  await expect.poll(async () => (await level().getAttribute('aria-valuetext'))!.startsWith((await value().textContent())!), { message: 'the value reads the level' }).toBe(true);
+  // Each reads the stored level in its own format: the slot drops the decimal
+  // from 10 dB on (sends-a's fmtS), the label keeps it (a drag can pass -10 dB).
+  await expect(value(), 'the value reads the level').toHaveText(sendValueText(dragged));
+  await expect(level(), 'the label reads the level').toHaveAttribute('aria-valuetext', formatDb(dragged));
   // A double-click on the value types a level.
   await oneRevision(async () => {
     await value().dblclick();
