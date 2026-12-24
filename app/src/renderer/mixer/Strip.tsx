@@ -70,11 +70,12 @@
 // .ins box of --strip-rack-h (shell.css, by data-racks); with none lit, or
 // none the engine can show, there is no rack row. A gain step's badge sits in
 // the fader area. A press on the MixConsole strip outside its controls selects
-// its track (onSelect, strip-select.ts); the strip carries aria-selected. A bus strip
+// its track (onSelect, strip-select.ts), and so do Enter and Space on its
+// name tag, a role=button whose aria-pressed says the strip is selected. A bus strip
 // (mixer/BusStrip.tsx) shares the pan row, the fader, the scale, the meter
 // and the readout of this file.
 
-import { memo, useContext, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { memo, useContext, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent } from 'react';
 
 import { formatDb, formatPan } from '../format';
 import { useT } from '../i18n/t';
@@ -105,7 +106,7 @@ import { Knob } from './Knob';
 import { knobPaths } from './knob-paths';
 import { SCALE_LABELS } from './fader-scale';
 import { MetersContext } from './meters-context';
-import { stripPressMode } from './strip-select';
+import { stripKeyMode, stripPressMode } from './strip-select';
 import type { TrackSelectMode } from '../timeline/selection';
 import { isAboveCap, MINUS_INFINITY_MILLI_DB, milliDbToPosition } from './taper';
 import { TypedValue, ValueReadout } from './ValueControl';
@@ -483,7 +484,6 @@ export const Strip = memo(function Strip({ trackId, client, gestures, selected =
       data-part-item={variant === 'channel' ? undefined : 'strip'}
       role="group"
       aria-label={track.name}
-      {...(variant === 'mixer' ? { 'aria-selected': selected } : {})}
       data-racks={racks.length}
       style={style}
       {...(ghosts.steps.length > 0 ? ghostAttrs(view, ghosts.steps) : {})}
@@ -578,7 +578,27 @@ export const Strip = memo(function Strip({ trackId, client, gestures, selected =
       ) : (
         <div className="btns" aria-hidden="true" />
       )}
-      <div className="nametag" data-testid={tid(`strip-name-${trackId}`)} data-part-of="name" dir={ISOLATE.dir} style={{ ...ISOLATE.style }} title={renameTitle(track.name, rename?.after)}>
+      <div
+        className="nametag"
+        data-testid={tid(`strip-name-${trackId}`)}
+        data-part-of="name"
+        dir={ISOLATE.dir}
+        style={{ ...ISOLATE.style }}
+        title={renameTitle(track.name, rename?.after)}
+        {...(variant === 'mixer' && onSelect
+          ? {
+              role: 'button',
+              tabIndex: 0,
+              'aria-pressed': selected,
+              onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
+                const mode = stripKeyMode(event);
+                if (!mode) return;
+                event.preventDefault();
+                onSelect(trackId, mode);
+              },
+            }
+          : {})}
+      >
         {rename ? <RenameGhost before={track.name} after={rename.after} step={rename.step} view={view} /> : track.name}
       </div>
     </div>
@@ -609,9 +629,9 @@ export function GhostStrip({ ghost, view, racks = DEFAULT_RACKS }: { ghost: Extr
       {...ghostAttrs(view, [ghost.step], ghost.mode)}
       onClick={() => view.pin(ghost.step)}
     >
-      {racks.map((rack, i) => (
-        // The first box keeps the mockup's data-part-of (the ghost's inserts id), the rest are bare boxes.
-        <div key={rack} className="ins" data-rack={rack} {...(i === 0 ? { 'data-part-of': 'inserts' } : {})} aria-hidden="true" />
+      {racks.map((rack) => (
+        // The Inserts box keeps the mockup's data-part-of (the ghost's inserts id), the others are bare boxes.
+        <div key={rack} className="ins" data-rack={rack} {...(rack === 'inserts' ? { 'data-part-of': 'inserts' } : {})} aria-hidden="true" />
       ))}
       <div className="panrow" data-part-of="pan">
         <span className="lab" style={label}>

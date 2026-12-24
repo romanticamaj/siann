@@ -13,14 +13,15 @@
 // one bus.rename, Escape cancels, an empty or unchanged name sends nothing).
 //
 // A press on the strip outside its controls selects the bus (mixer/
-// bus-selection.ts): .sel and aria-selected, the track selection unchanged.
+// bus-selection.ts), and so do Enter and Space on its name tag: .sel, and the
+// tag's aria-pressed (strip-select.ts), the track selection unchanged.
 // A plan's bus.remove dims the strip with its step badge (.ghost-removed, as
 // a removed track's strip). The edit guard (4.5 C5): M, S, R, the selector and
 // the rename are disabled with the reason while a proposal is heard; the fader
 // and the pan are gestures and stay (on an engine whose bus pan is none, the
 // knob is aria-disabled with the reason as its tooltip).
 
-import { memo, useEffect, useRef, useSyncExternalStore, useState, type CSSProperties, type PointerEvent } from 'react';
+import { memo, useEffect, useRef, useSyncExternalStore, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 
 import { useT } from '../i18n/t';
 import type { BusEntity } from '../model/document';
@@ -42,7 +43,7 @@ import { InsertRack } from './InsertSlot';
 import { pluginsListed } from './inserts';
 import { RoutingRack } from './OutputSelector';
 import { Fader, Meter, PanRow, PeakValue, Scale, STEP_BADGE } from './Strip';
-import { STRIP_CONTROLS } from './strip-select';
+import { STRIP_CONTROLS, stripKeyMode } from './strip-select';
 import { ValueReadout } from './ValueControl';
 import { releaseCommit } from './value-gesture';
 
@@ -81,7 +82,7 @@ function BusRack({ client, bus, rack }: { client: SessionClient; bus: BusEntity;
   return <div className="ins" data-rack={rack} aria-hidden="true" />;
 }
 
-function NameTag({ client, bus }: { client: SessionClient; bus: BusEntity }) {
+function NameTag({ client, bus, selected, onSelect }: { client: SessionClient; bus: BusEntity; selected: boolean; onSelect?: (busId: string) => void }) {
   const t = useT();
   const can = useCapabilities();
   const guard = useEditGuard();
@@ -99,7 +100,28 @@ function NameTag({ client, bus }: { client: SessionClient; bus: BusEntity }) {
     if (name !== null && snapshot) send(client, renameBusCommand(snapshot, bus.id, name));
   };
   return (
-    <div className="nametag" data-testid={`strip-name-${bus.id}`} data-part-of="name" dir={ISOLATE.dir} style={{ ...ISOLATE.style }} title={guard ?? bus.name} onDoubleClick={renamable ? () => setRenaming(true) : undefined}>
+    <div
+      className="nametag"
+      data-testid={`strip-name-${bus.id}`}
+      data-part-of="name"
+      dir={ISOLATE.dir}
+      style={{ ...ISOLATE.style }}
+      title={guard ?? bus.name}
+      onDoubleClick={renamable ? () => setRenaming(true) : undefined}
+      // The tag is the button that selects the bus and says it is selected; while its name is edited it is the field's box.
+      {...(renaming || !onSelect
+        ? {}
+        : {
+            role: 'button',
+            tabIndex: 0,
+            'aria-pressed': selected,
+            onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
+              if (!stripKeyMode(event)) return;
+              event.preventDefault();
+              onSelect(bus.id);
+            },
+          })}
+    >
       {renaming ? (
         <input
           type="text"
@@ -174,7 +196,6 @@ export const BusStrip = memo(function BusStrip({ busId, client, gestures, select
       data-part-key={`bus-${busId}`}
       role="group"
       aria-label={bus.name}
-      aria-selected={selected}
       data-racks={racks.length}
       style={style}
       {...(removal ? ghostAttrs(view, [removal.step], removal.mode) : {})}
@@ -231,7 +252,7 @@ export const BusStrip = memo(function BusStrip({ busId, client, gestures, select
       ) : (
         <div className="btns" aria-hidden="true" />
       )}
-      <NameTag client={client} bus={bus} />
+      <NameTag client={client} bus={bus} selected={selected} onSelect={onSelect} />
     </div>
   );
 });
