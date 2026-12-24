@@ -811,7 +811,8 @@ test('(l) the send\'s value at rest, by drag, typing and keys; its menu by right
   const dragged = (await stored()).levelMilliDb as number;
   expect(dragged).toBeLessThan(0);
   await expect(value()).not.toHaveText('0.0');
-  expect((await level().getAttribute('aria-valuetext'))!.startsWith((await value().textContent())!), 'the value reads the level').toBe(true);
+  // The two are read apart, so wait until the drag's last frame has reached both.
+  await expect.poll(async () => (await level().getAttribute('aria-valuetext'))!.startsWith((await value().textContent())!), { message: 'the value reads the level' }).toBe(true);
   // A double-click on the value types a level.
   await oneRevision(async () => {
     await value().dblclick();
