@@ -1,8 +1,8 @@
 // A bus strip (m5b-ui-sends-buses; UI redesign 3.4, 3.0, 4.2; 10.11, 25):
 // strip() for a bus, with the track strip's controls from Strip.tsx. Top to
-// bottom: the rack row (Inserts: the bus's insert rack; Routing: its output
-// selector, the master or another bus; Sends: an empty box, since a send goes
-// from a track), the pan row (a gesture on bus:<id> where the engine lists the
+// bottom: the racks shown (up to two, m5c-ui-mixconsole; Routing: its output
+// selector, the master or another bus; Inserts: the bus's insert rack; Sends:
+// an empty box, since a send goes from a track), the pan row (a gesture on bus:<id> where the engine lists the
 // write passes, m6a-ui-automation; from an older engine its drag shows at once
 // and commits one bus.set_pan when it ends),
 // M and S (bus.set_mute, bus.set_solo) and the empty box of e, the fader to
@@ -41,9 +41,12 @@ import { busReveal } from './bus-reveal';
 import { InsertRack } from './InsertSlot';
 import { pluginsListed } from './inserts';
 import { RoutingRack } from './OutputSelector';
-import { Fader, Meter, PanRow, PeakValue, Scale } from './Strip';
+import { Fader, Meter, PanRow, PeakValue, Scale, STEP_BADGE } from './Strip';
+import { STRIP_CONTROLS } from './strip-select';
 import { ValueReadout } from './ValueControl';
 import { releaseCommit } from './value-gesture';
+
+const DEFAULT_RACKS: readonly Rack[] = Object.freeze(['inserts'] as Rack[]);
 
 function send(client: SessionClient, command: TimelineCommand | null): void {
   if (command) void client.execute(command.commands, command.expectedRevision).catch(() => undefined);
@@ -59,24 +62,23 @@ function useBus(client: SessionClient, busId: string): BusEntity | undefined {
   );
 }
 
-// A press on a control is the control's; anywhere else on the strip selects the bus.
-const CONTROLS = 'button, select, input, [role="slider"], [role="button"], dialog, .ftrack, svg.knob';
 
 export interface BusStripProps {
   readonly busId: string;
   readonly client: SessionClient;
   readonly gestures: GestureController;
   readonly selected?: boolean;
-  readonly rack?: Rack | null;
+  // The racks the strip shows, in their fixed order (m5c-ui-mixconsole): none, no rack row.
+  readonly racks?: readonly Rack[];
   readonly onSelect?: (busId: string) => void;
 }
 
-function BusRack({ client, bus, rack }: { client: SessionClient; bus: BusEntity; rack: Rack | null }) {
+function BusRack({ client, bus, rack }: { client: SessionClient; bus: BusEntity; rack: Rack }) {
   const can = useCapabilities();
   const view = useGhostView();
   if (rack === 'inserts' && pluginsListed(can)) return <InsertRack client={client} owner={{ kind: 'bus', id: bus.id, name: bus.name, inserts: bus.inserts }} view={view} />;
   if (rack === 'routing' && can.command('bus.set_output')) return <RoutingRack client={client} owner={{ kind: 'bus', id: bus.id }} name={bus.name} />;
-  return <div className="ins" aria-hidden="true" />;
+  return <div className="ins" data-rack={rack} aria-hidden="true" />;
 }
 
 function NameTag({ client, bus }: { client: SessionClient; bus: BusEntity }) {
@@ -122,7 +124,7 @@ function NameTag({ client, bus }: { client: SessionClient; bus: BusEntity }) {
   );
 }
 
-export const BusStrip = memo(function BusStrip({ busId, client, gestures, selected = false, rack = 'inserts', onSelect }: BusStripProps) {
+export const BusStrip = memo(function BusStrip({ busId, client, gestures, selected = false, racks = DEFAULT_RACKS, onSelect }: BusStripProps) {
   const t = useT();
   const can = useCapabilities();
   const guard = useEditGuard();
@@ -158,8 +160,9 @@ export const BusStrip = memo(function BusStrip({ busId, client, gestures, select
     const snapshot = client.model.getSnapshot();
     if (snapshot) send(client, busToggleCommand(snapshot, busId, field));
   };
+  // A press on a control (a slot too) is the control's; anywhere else on the strip selects the bus.
   const select = (event: PointerEvent<HTMLDivElement>) => {
-    if ((event.target as Element).closest?.(CONTROLS)) return;
+    if (event.button !== 0 || (event.target as Element).closest?.(STRIP_CONTROLS)) return;
     onSelect?.(busId);
   };
   return (
@@ -172,16 +175,14 @@ export const BusStrip = memo(function BusStrip({ busId, client, gestures, select
       role="group"
       aria-label={bus.name}
       aria-selected={selected}
+      data-racks={racks.length}
       style={style}
       {...(removal ? ghostAttrs(view, [removal.step], removal.mode) : {})}
       onPointerDown={select}
     >
-      {removal ? (
-        <span className="stepn" {...ghostAttrs(view, [removal.step])} style={{ right: 'var(--space)', top: 'var(--strip-gain-step-top)' }} onClick={() => view.pin(removal.step)}>
-          {String(removal.step)}
-        </span>
-      ) : null}
-      <BusRack client={client} bus={bus} rack={rack} />
+      {racks.map((rack) => (
+        <BusRack key={rack} client={client} bus={bus} rack={rack} />
+      ))}
       <PanRow id={busId} name={bus.name} value={bus.pan} entityRef={ref} gestures={panGesture ? gestures : pan} listed={panListed} disabledReason={panGesture ? null : guard} view={view} />
       <div className="btns" data-part-of="buttons">
         {can.command('bus.set_mute') ? (
@@ -201,6 +202,11 @@ export const BusStrip = memo(function BusStrip({ busId, client, gestures, select
         <Hold className="msr-box" />
       </div>
       <div className="fad" data-part-of="fader-area">
+        {removal ? (
+          <span className="stepn" {...ghostAttrs(view, [removal.step])} style={STEP_BADGE} onClick={() => view.pin(removal.step)}>
+            {String(removal.step)}
+          </span>
+        ) : null}
         <Scale />
         {faderListed ? <Fader entityRef={ref} value={bus.gainMilliDb} id={busId} label={t('strip.gainLabel', { track: bus.name })} gestures={gestures} ghosts={[]} view={view} /> : <div aria-hidden="true" />}
         <Meter meterRef={ref} testId={`meter-${busId}`} />

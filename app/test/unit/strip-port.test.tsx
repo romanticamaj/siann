@@ -741,7 +741,8 @@ test('without features.loudness the master\'s loudness row is the empty .panrow 
   const noLoudness: Capabilities = { ...FULL, features: { ...FULL.features, loudness: false } };
   for (const caps of [noLoudness, null]) {
     const master = find(render([kick()], { caps }), (el) => classes(el).includes('master'));
-    const row = elements(master)[1]!;
+    // The first row that is no rack box (with no rack the engine can show there is none, m5c-ui-mixconsole).
+    const row = elements(master).filter((el) => !classes(el).includes('ins'))[0]!;
     assert.equal(sig(row), 'div.panrow');
     assertEmptyBox(row, 'the master loudness row');
     assert.ok(!appIds(master, 'master').includes('strip-master-loudness'));
@@ -758,7 +759,8 @@ test('reduced capabilities still remove the controls, and the boxes stay', () =>
   for (const box of elements(btns).slice(0, 2)) assertEmptyBox(box, 'an unlisted button');
   const bare = strips(render([kick()], { caps: null }))[0]!;
   assert.equal(findAll(bare, (el) => el.attrs.role === 'slider').length, 0);
-  assert.deepEqual(elements(bare).map(sig), ['div.ins', 'div.panrow', 'div.btns', 'div.fad', 'div.readout', 'div.btns', 'div.nametag']);
+  // No rack the engine can show: no rack row (m5c-ui-mixconsole); the other boxes stay.
+  assert.deepEqual(elements(bare).map(sig), ['div.panrow', 'div.btns', 'div.fad', 'div.readout', 'div.btns', 'div.nametag']);
 });
 
 test('a stored gain above +6 dB pins the cap at the top and warns on the fader and the level', () => {
@@ -1069,7 +1071,8 @@ test('the Add Bus button stands after the last bus or ghost strip, before the ma
   const ghosts: Ghost[] = [{ kind: 'bus-add', step: 2, busId: 'bus_n', name: 'Hall', key: 'bus-ghost' }];
   const root = renderBuses([kick()], [verb()], [], { ghosts });
   const mixer = find(root, byClass('mixer'));
-  const order = elements(mixer).filter((el) => el.tag !== 'svg' && el.tag !== 'canvas').map((el) => el.attrs['data-testid']);
+  // The strips and Add Bus in the scroller, then the pinned master (m5c-ui-mixconsole).
+  const order = [...elements(find(mixer, byClass('mixer-scroll'))), ...elements(mixer).slice(1)].filter((el) => el.tag !== 'svg' && el.tag !== 'canvas').map((el) => el.attrs['data-testid']);
   assert.deepEqual(order, ['mixer-strip-trk_a', 'mixer-strip-bus-bus_v', 'mixer-strip-bus-ghost', 'mixer-add-bus', 'mixer-strip-master']);
   const button = find(mixer, byAttr('data-testid', 'mixer-add-bus'));
   assert.equal(button.tag, 'button');
@@ -1117,7 +1120,7 @@ test('without features.buses no bus strip, routing selector or sends rack is in 
       assert.deepEqual(busStrips(root), [], `${what}: no bus strip`);
       assert.equal(findAll(root, (el) => el.tag === 'select' || (el.attrs['data-testid'] ?? '').startsWith('output-')).length, 0, `${what}: no selector`);
       assert.equal(findAll(root, (el) => (el.attrs['data-testid'] ?? '').startsWith('send-')).length, 0, `${what}: no send slot`);
-      assertEmptyBox(find(strips(root)[0]!, byClass('ins')), `${what} ${shown}: the empty rack box`);
+      assert.equal(findAll(strips(root)[0]!, byClass('ins')).length, 0, `${what} ${shown}: no rack row (m5c-ui-mixconsole)`);
     }
   }
 });

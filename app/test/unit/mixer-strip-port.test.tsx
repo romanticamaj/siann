@@ -201,10 +201,14 @@ test('a bus strip\'s Sends, the master\'s racks and a ghost strip\'s racks are e
   assert.equal(racksOf(master).length, 2);
   assert.equal(elements(mMaster).filter((el) => classes(el).includes('rack')).length, 2);
   for (const [i, box] of racksOf(master).entries()) assertEmptyBox(box, `the master's rack ${i + 1}`);
-  // A proposed track: both racks empty, no data-part.
+  // A proposed track: both racks empty, no role or data-part; the first keeps the old mockup's
+  // data-part-of (strip-ghost-inserts, the part id the fidelity check finds).
   const ghost = find(root, byAttr('data-part-key', 'ghost'));
   assert.equal(racksOf(ghost).length, 2);
-  for (const [i, box] of racksOf(ghost).entries()) assertEmptyBox(box, `the ghost's rack ${i + 1}`);
+  const [first, second] = racksOf(ghost);
+  assert.equal(first!.attrs['data-part-of'], 'inserts');
+  assertEmptyBox({ ...first!, attrs: Object.fromEntries(Object.entries(first!.attrs).filter(([k]) => k !== 'data-part-of')) }, 'the ghost\'s rack 1');
+  assertEmptyBox(second!, 'the ghost\'s rack 2');
   // Every strip has the same number of rack rows.
   assert.deepEqual([...new Set(strips(root).map((s) => s.attrs['data-racks']))], ['2']);
 });

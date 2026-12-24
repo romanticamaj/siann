@@ -63,11 +63,14 @@
 // insert row an empty box and nothing to operate. A click on a ghost pins its
 // step (plans/ghost-context.ts).
 //
-// The rack row (m5b-ui-sends-buses; UI redesign 3.4; 10.11, 25) shows the
-// rack of the lit switch, one at a time: Inserts (the insert rack), Routing
-// (mixer/OutputSelector.tsx: one .slot, the output selector) or Sends
-// (mixer/SendSlot.tsx: a .slot per send by the two-slot rule); with none
-// lit, or a rack the engine cannot show, it is the empty box. A bus strip
+// The racks (m5b-ui-sends-buses, m5c-ui-mixconsole; UI redesign 3.4, 11.1):
+// the strip shows up to two, in the fixed order Routing (mixer/
+// OutputSelector.tsx: the In and Out slots), Inserts (the insert rack) and
+// Sends (mixer/SendSlot.tsx: a .slot per send by the two-slot rule), each an
+// .ins box of --strip-rack-h (shell.css, by data-racks); with none lit, or
+// none the engine can show, there is no rack row. A gain step's badge sits in
+// the fader area. A press on the MixConsole strip outside its controls selects
+// its track (onSelect, strip-select.ts); the strip carries aria-selected. A bus strip
 // (mixer/BusStrip.tsx) shares the pan row, the fader, the scale, the meter
 // and the readout of this file.
 
@@ -100,7 +103,10 @@ import { routingListed, sendsListed } from './routing';
 import { SendRack } from './SendSlot';
 import { Knob } from './Knob';
 import { knobPaths } from './knob-paths';
+import { SCALE_LABELS } from './fader-scale';
 import { MetersContext } from './meters-context';
+import { stripPressMode } from './strip-select';
+import type { TrackSelectMode } from '../timeline/selection';
 import { isAboveCap, MINUS_INFINITY_MILLI_DB, milliDbToPosition } from './taper';
 import { TypedValue, ValueReadout } from './ValueControl';
 import { commitValue, formatValue, showTooltip, useValueGesture, type ValueGestures } from './value-gesture';
@@ -109,11 +115,14 @@ export interface StripProps {
   readonly trackId: string;
   readonly client: SessionClient;
   readonly gestures: GestureController;
-  // The track list's selected track (the mockup's .sel).
+  // One of the track list's selected tracks (the mockup's .sel).
   readonly selected?: boolean;
-  // The rack the rack row shows (the lit rack switch; m5b-ui-inserts-master,
-  // m5b-ui-sends-buses), or none: the empty box.
-  readonly rack?: Rack | null;
+  // The racks the strip shows (the lit rack switches the engine can show, in
+  // the fixed order Routing, Inserts, Sends; m5c-ui-mixconsole): none, no rack row.
+  readonly racks?: readonly Rack[];
+  // A press on the MixConsole strip's name tag or blank area (m5c-ui-mixconsole):
+  // the track and the track list's selection mode (strip-select.ts).
+  readonly onSelect?: (trackId: string, mode: TrackSelectMode) => void;
   // The MixConsole's strip, or the Channel zone's (m5b-ui-editor-channel).
   readonly variant?: 'mixer' | 'channel';
   // e: lit while the Channel zone shows this track; a press reports the track.
@@ -138,17 +147,6 @@ export function toggleTrack(client: SessionClient, track: TrackEntity, op: 'trac
   void client.execute([{ op, trackId: track.id, [field]: !track[field] }], revision).catch(() => undefined);
 }
 
-// The mockup's SCALE: the dB of each label and its text (no sign, as on a console).
-const SCALE: ReadonlyArray<readonly [number, string]> = [
-  [6, '6'],
-  [0, '0'],
-  [-6, '6'],
-  [-12, '12'],
-  [-24, '24'],
-  [-40, '40'],
-  [-60, '60'],
-];
-
 // A position of the travel as the mockup writes it in a bottom (or a left, a
 // width): one decimal of a percent.
 export const percent = (position: number) => `${(position * 100).toFixed(1)}%`;
@@ -157,9 +155,9 @@ export const percent = (position: number) => `${(position * 100).toFixed(1)}%`;
 export function Scale() {
   return (
     <div className="scale" data-part-of="scale" aria-hidden="true">
-      {SCALE.map(([db, label]) => (
-        <span key={db} style={{ bottom: percent(milliDbToPosition(db * 1000)) }}>
-          {label}
+      {SCALE_LABELS.map((l) => (
+        <span key={l.db} data-db={l.db} style={{ bottom: percent(l.position) }}>
+          {l.text}
         </span>
       ))}
     </div>
@@ -426,17 +424,35 @@ export function PanRow({ id, name, value, entityRef, gestures, listed, disabledR
   );
 }
 
-// A track strip's rack row: the rack of the lit switch, when the engine can show it.
-// prefix goes before its test ids (the Channel zone's strip).
-function TrackRack({ client, gestures, track, rack, view, prefix }: { client: SessionClient; gestures: GestureController; track: TrackEntity; rack: Rack | null; view: GhostView; prefix: string }) {
+// One of a track strip's racks, when the engine can show it (the strips are
+// given only those; the empty box is the fallback). prefix goes before its
+// test ids (the Channel zone's strip).
+function TrackRack({ client, gestures, track, rack, view, prefix }: { client: SessionClient; gestures: GestureController; track: TrackEntity; rack: Rack; view: GhostView; prefix: string }) {
   const can = useCapabilities();
   if (rack === 'inserts' && pluginsListed(can)) return <InsertRack client={client} owner={{ kind: 'track', id: track.id, name: track.name, inserts: track.inserts }} view={view} prefix={prefix} />;
   if (rack === 'routing' && routingListed(can)) return <RoutingRack client={client} owner={{ kind: 'track', id: track.id }} name={track.name} prefix={prefix} input={<InputSlot track={track} prefix={prefix} />} />;
   if (rack === 'sends' && sendsListed(can)) return <SendRack client={client} gestures={gestures} track={track} view={view} prefix={prefix} />;
-  return <div className="ins" aria-hidden="true" />;
+  return <EmptyRack rack={rack} />;
 }
 
-export const Strip = memo(function Strip({ trackId, client, gestures, selected = false, rack = 'inserts', variant = 'mixer', editLit = false, onEdit }: StripProps) {
+// A rack's empty box (spec 3.0): a bus's Sends, the master's racks, a ghost strip's.
+export function EmptyRack({ rack }: { rack: Rack }) {
+  return <div className="ins" data-rack={rack} aria-hidden="true" />;
+}
+
+const DEFAULT_RACKS: readonly Rack[] = Object.freeze(['inserts'] as Rack[]);
+
+// A gain step's badge (UI redesign 4.2): in the fader area since
+// m5c-ui-mixconsole, beside the fader at strip()'s height whatever racks show
+// (the old offset from the strip's top less the rows above the fader area).
+export const STEP_BADGE: CSSProperties = {
+  position: 'absolute',
+  zIndex: 2,
+  right: 'var(--space)',
+  top: 'calc(var(--strip-gain-step-top) - var(--strip-inserts-h) - var(--strip-pan-h) - var(--strip-row-h))',
+};
+
+export const Strip = memo(function Strip({ trackId, client, gestures, selected = false, racks = DEFAULT_RACKS, variant = 'mixer', editLit = false, onEdit, onSelect }: StripProps) {
   const t = useT();
   const can = useCapabilities();
   const record = useRecordHost();
@@ -467,15 +483,22 @@ export const Strip = memo(function Strip({ trackId, client, gestures, selected =
       data-part-item={variant === 'channel' ? undefined : 'strip'}
       role="group"
       aria-label={track.name}
+      {...(variant === 'mixer' ? { 'aria-selected': selected } : {})}
+      data-racks={racks.length}
       style={style}
       {...(ghosts.steps.length > 0 ? ghostAttrs(view, ghosts.steps) : {})}
+      onPointerDown={
+        variant === 'mixer' && onSelect
+          ? (event) => {
+              const mode = stripPressMode(event);
+              if (mode) onSelect(trackId, mode);
+            }
+          : undefined
+      }
     >
-      {gain && gain.step > 0 ? (
-        <span className="stepn" data-part-of="gain-step-ghost" {...ghostAttrs(view, [gain.step])} style={{ right: 'var(--space)', top: 'var(--strip-gain-step-top)' }} onClick={() => view.pin(gain.step)}>
-          {String(gain.step)}
-        </span>
-      ) : null}
-      <TrackRack client={client} gestures={gestures} track={track} rack={rack} view={view} prefix={prefix} />
+      {racks.map((rack) => (
+        <TrackRack key={rack} client={client} gestures={gestures} track={track} rack={rack} view={view} prefix={prefix} />
+      ))}
       <PanRow id={track.id} name={track.name} value={track.pan} entityRef={ref} gestures={gestures} listed={panListed} ghost={ghosts.pan.at(-1)} view={view} prefix={prefix} />
       <div className="btns" data-part-of="buttons">
         {mute && mute.step > 0 ? (
@@ -516,6 +539,11 @@ export const Strip = memo(function Strip({ trackId, client, gestures, selected =
         </button>
       </div>
       <div className="fad" data-part-of="fader-area">
+        {gain && gain.step > 0 ? (
+          <span className="stepn" data-part-of="gain-step-ghost" {...ghostAttrs(view, [gain.step])} style={STEP_BADGE} onClick={() => view.pin(gain.step)}>
+            {String(gain.step)}
+          </span>
+        ) : null}
         <Scale />
         {faderListed ? (
           <Fader entityRef={ref} value={track.gainMilliDb} id={trackId} label={t('strip.gainLabel', { track: track.name })} gestures={gestures} ghosts={ghosts.gain} view={view} prefix={prefix} />
@@ -563,7 +591,7 @@ export const Strip = memo(function Strip({ trackId, client, gestures, selected =
 // box (a proposed track has no slots) and nothing to operate. A click pins
 // its step.
 // A proposed bus (m5b-ui-sends-buses) is the same dashed strip, after the bus strips.
-export function GhostStrip({ ghost, view }: { ghost: Extract<Ghost, { kind: 'track-add' | 'bus-add' }>; view: GhostView }) {
+export function GhostStrip({ ghost, view, racks = DEFAULT_RACKS }: { ghost: Extract<Ghost, { kind: 'track-add' | 'bus-add' }>; view: GhostView; racks?: readonly Rack[] }) {
   const t = useT();
   const locale = useLocale();
   const label: CSSProperties = { textAlign: 'right', color: 'var(--tx-4)', fontSize: locale.startsWith('zh') ? 'var(--fs-10h)' : 'var(--fs-micro)' };
@@ -577,11 +605,15 @@ export function GhostStrip({ ghost, view }: { ghost: Extract<Ghost, { kind: 'tra
       data-part-key={ghost.key}
       role="group"
       aria-label={t(ghost.kind === 'bus-add' ? 'ghost.proposedBus' : 'ghost.proposedTrack', { name: ghost.name })}
+      data-racks={racks.length}
       style={{ '--c': 'var(--ai)' } as CSSProperties}
       {...ghostAttrs(view, [ghost.step], ghost.mode)}
       onClick={() => view.pin(ghost.step)}
     >
-      <div className="ins" data-part-of="inserts" aria-hidden="true" />
+      {racks.map((rack, i) => (
+        // The first box keeps the mockup's data-part-of (the ghost's inserts id), the rest are bare boxes.
+        <div key={rack} className="ins" data-rack={rack} {...(i === 0 ? { 'data-part-of': 'inserts' } : {})} aria-hidden="true" />
+      ))}
       <div className="panrow" data-part-of="pan">
         <span className="lab" style={label}>
           {t('strip.panRow')}
@@ -653,7 +685,7 @@ function LoudnessRow() {
 // stay empty boxes. Its automation row holds R and W (m6a-ui-automation), as
 // the mockup's two spans without ids. A plan's master.set_gain adds
 // the ghost cap joined to the real cap and both values (UI redesign 4.2).
-export function MasterStrip({ client, gestures }: { client: SessionClient; gestures: GestureController }) {
+export function MasterStrip({ client, gestures, racks = DEFAULT_RACKS }: { client: SessionClient; gestures: GestureController; racks?: readonly Rack[] }) {
   const t = useT();
   const can = useCapabilities();
   const view = useGhostView();
@@ -672,10 +704,13 @@ export function MasterStrip({ client, gestures }: { client: SessionClient; gestu
       data-part-key="master"
       role="group"
       aria-label={name}
+      data-racks={racks.length}
       style={style}
       {...(ghosts.length > 0 ? ghostAttrs(view, ghosts.map((g) => g.step)) : {})}
     >
-      <div className="ins" aria-hidden="true" />
+      {racks.map((rack) => (
+        <EmptyRack key={rack} rack={rack} />
+      ))}
       <LoudnessRow />
       <div className="btns" aria-hidden="true" />
       <div className="fad" data-part-of="fader-area">

@@ -766,6 +766,48 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .zone-lower .mixer { position: relative; height: 100%; }
 .mixer-meters { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; }
 .knob-defs { position: absolute; }
+
+/* ---- the MixConsole strips (m5c-ui-mixconsole; UI redesign 3.4, 11.1
+   "MixConsole strips"; the mix-ai mockup's mixconsole-a). The tracks', buses'
+   and ghosts' strips and Add Bus scroll sideways in .mixer-scroll (no
+   scrollbar drawn: the wheel, a focused control and a reveal scroll it), with
+   their meter canvas; the master stands after it at the right edge, its
+   shadow over the strips, with a canvas of its own. The zone body no longer
+   scrolls. */
+.zone-lower > .zone-body { overflow: hidden; }
+.mixer-scroll { position: relative; display: flex; flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.mixer-scroll::-webkit-scrollbar { display: none; }
+.mixer > .strip.master { z-index: 2; box-shadow: calc(var(--space-2h) * -1) 0 var(--space-3h) var(--black-a550); }
+.master-meters { position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none; }
+/* The strip's rows with 0, 1 or 2 racks (data-racks): the fixed rows first,
+   then the fader up to two cap heights and never under one, then the racks
+   (each a --strip-rack-h box, cut at its bottom when the zone is short); the
+   fader takes what is left. With no rack there is no rack row. */
+.strip[data-racks="0"] { grid-template-rows: var(--strip-pan-h) var(--strip-row-h) minmax(clamp(var(--fader-cap-h), calc(100% - var(--strip-pan-h) - var(--strip-row-h) * 3 - var(--strip-readout-h)), calc(var(--fader-cap-h) * 2)), 1fr) var(--strip-readout-h) var(--strip-row-h) var(--strip-row-h); }
+.strip[data-racks="1"] { grid-template-rows: minmax(0, var(--strip-rack-h)) var(--strip-pan-h) var(--strip-row-h) minmax(clamp(var(--fader-cap-h), calc(100% - var(--strip-pan-h) - var(--strip-row-h) * 3 - var(--strip-readout-h)), calc(var(--fader-cap-h) * 2)), 1fr) var(--strip-readout-h) var(--strip-row-h) var(--strip-row-h); }
+.strip[data-racks="2"] { grid-template-rows: minmax(0, var(--strip-rack-h)) minmax(0, var(--strip-rack-h)) var(--strip-pan-h) var(--strip-row-h) minmax(clamp(var(--fader-cap-h), calc(100% - var(--strip-pan-h) - var(--strip-row-h) * 3 - var(--strip-readout-h)), calc(var(--fader-cap-h) * 2)), 1fr) var(--strip-readout-h) var(--strip-row-h) var(--strip-row-h); }
+.strip .ins { overflow: hidden auto; }
+.strip .ins + .ins { border-top: var(--hairline) solid var(--line); }
+.strip .ins > .slot, .ins > button.slot { font-size: var(--fs-small); }
+/* The empty slot: a faint solid frame, its + shown on hover and focus. */
+.strip .ins > .slot.empty { border-style: solid; border-color: var(--line); color: transparent; }
+.strip .ins > .slot.empty:hover, .strip .ins > .slot.empty:focus-visible { color: var(--tx-1); border-color: var(--line-2); background: var(--bg-3); }
+/* The selected track's strip: the mockup's top line on --bg-selected. */
+.mixer-scroll > .strip.sel { box-shadow: inset 0 var(--space-half) 0 var(--tx-1); }
+/* The first bus strip after the tracks: the mockup's three-hairline divider. */
+.strip:not(.bus) + .strip.bus { border-left: calc(var(--hairline) * 3) solid var(--divider); }
+/* The fader area holds a gain step's badge (placed inline); the scale is the
+   mockup's: 24 px (26 on the master), signed labels at --fs-micro in
+   --font-num and --tx-hint, each with its tick. Labels that would come nearer
+   than their height leave by the scale's height (mixer/fader-scale.ts). */
+.strip .fad { position: relative; grid-template-columns: calc(var(--fader-scale-w) + var(--space)) var(--fader-track-w) 1fr; }
+.mixer > .strip.master .fad { grid-template-columns: calc(var(--master-scale-w) + var(--space)) var(--master-fader-w) 1fr; }
+.strip .scale { container: fader-scale / size; font: var(--fw-ui) var(--fs-micro) var(--font-num); color: var(--tx-hint); }
+.strip .scale > span { right: var(--space); }
+.strip .scale > span::after { content: ""; position: absolute; right: calc(var(--space) * -1); top: 50%; width: var(--space-half); height: var(--hairline); background: var(--tx-3); }
+@container fader-scale (height < 100px) { .scale > [data-db="-40"] { display: none; } }
+@container fader-scale (height < 80px) { .scale > [data-db="-6"] { display: none; } }
+@container fader-scale (height < 50px) { .scale > [data-db="-24"] { display: none; } }
 /* The box of a button that is absent (spec 3.0): e until m5b-ui-inserts-master,
    or M and S when the engine does not list their commands; in the Inspector
    also record, monitor, read and write; in a track header record, read and
@@ -1317,8 +1359,8 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 .ins > .slot > .slot-btn:not(.on, .ghost) { width: 0; overflow: hidden; }
 .ins > .slot:hover > .slot-btn, .ins > .slot:focus-within > .slot-btn { width: auto; overflow: visible; }
 /* Over the app's button reset (its minimum height, and the fill of a pressed or hovered button). */
-.slot-btn, .islot-btn, .rack-switch, .picker-close, .picker-choose { min-height: 0; border-radius: 0; }
-.slot-btn[aria-pressed], .islot-btn[aria-pressed], .rack-switch[aria-pressed], .slot-btn:hover, .islot-btn:hover, .rack-switch:hover, .picker-close:hover, .picker-choose:hover { background: none; border: 0; }
+.slot-btn, .islot-btn, .picker-close, .picker-choose { min-height: 0; border-radius: 0; }
+.slot-btn[aria-pressed], .islot-btn[aria-pressed], .slot-btn:hover, .islot-btn:hover, .picker-close:hover, .picker-choose:hover { background: none; border: 0; }
 .slot-btn > svg.i.s { width: var(--space-2h); height: var(--space-2h); }
 .slot-btn.edit, .islot-btn.edit { font-style: italic; font-family: Georgia, serif; font-weight: var(--fw-bold); }
 .slot-btn.edit { font-size: var(--fs-9h); }
@@ -1401,11 +1443,14 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 .strip.bus.muted .nametag { color: var(--tx-3); }
 /* A bus strip's name tag while it is renamed (m5b-ui-sends-buses). */
 .nametag > .bus-rename { width: 100%; min-width: 0; height: 100%; padding: 0; font: inherit; }
-/* The rack switches at the end of the lower zone's tab row: the mockup's
-   inline layout, the lit switch in --tx-1 as the mockup draws Inserts. */
-.mixer-racks { display: flex; gap: var(--space-2h); align-items: center; padding-right: var(--space-1h); }
-.rack-switch { padding: 0; border: 0; background: none; font: inherit; color: var(--tx-4); cursor: pointer; }
-.rack-switch.on { color: var(--tx-1); }
+/* The rack switches at the end of the lower zone's tab row (m5c-ui-mixconsole):
+   the mix-ai mockup's visible label and segmented control on the shared .seg,
+   each lit switch on --bg-5 (aria-pressed). */
+.mixer-racks { display: flex; gap: var(--space-1h); align-items: center; padding-right: var(--space-1h); white-space: nowrap; }
+.mixer-racks .seglab { font-size: var(--fs-small); color: var(--tx-hint); }
+.mixer-racks button { min-height: 0; height: var(--space-4); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-s); background: none; font: inherit; font-size: var(--fs-small); color: var(--tx-hint); white-space: nowrap; cursor: pointer; }
+.mixer-racks button[aria-pressed="true"] { background: var(--bg-5); color: var(--tx-0); }
+.mixer-racks button:hover:not([aria-pressed="true"]) { background: var(--bg-3); color: var(--tx-1); }
 /* The plugin picker (mixer/PluginPicker.tsx), a dialog the mockup does not draw. */
 .plugin-picker {
   width: min(var(--dialog-w), calc(100vw - var(--dialog-margin)));

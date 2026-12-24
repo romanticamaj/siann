@@ -230,7 +230,7 @@ test('(2) the master stays at the right edge while the strips scroll; its meter 
   const agent = await agentFor(app!);
   const plan = (await agent.tool('submit_plan', { steps: [{ op: 'track.add', trackId: 'trk_new', name: 'New', channels: 2 }] })).hash as string;
   await selectPlan(page, plan);
-  await page.getByTestId('step-1').hover();
+  await page.getByTestId('step-0').hover();
   const ghost = page.locator('[data-part-item="strip"][data-part-key="ghost"]');
   await expect(ghost).toBeVisible();
   await expect.poll(async () => {
@@ -265,19 +265,20 @@ test('(3) a click on a strip\'s blank area or name tag selects its track; Ctrl t
   await selected(SECOND);
   await strip(SECOND).locator('.nametag').click({ modifiers: ['ControlOrMeta'] });
   await notSelected(SECOND);
-  // A fader drag, an M click and a slot click on another strip select nothing.
+  // An M click, a slot click and a fader drag on another strip select nothing.
   const third = TRACKS[2]!.id;
-  const cap = strip(third).locator('.cap');
-  const box = (await cap.boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 10, { steps: 3 });
-  await page.mouse.up();
   await page.getByTestId(`mute-${third}`).click();
   await expect(page.getByTestId(`mute-${third}`)).toHaveAttribute('aria-pressed', 'true');
   await strip(third).locator('.ins[data-rack="sends"] .slot.empty').first().click();
   await expect(page.getByTestId('send-menu')).toBeVisible();
   await page.keyboard.press('Escape');
+  const before = await page.getByTestId(`fader-${third}`).getAttribute('aria-valuenow');
+  const box = (await strip(third).locator('.cap').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 10, { steps: 3 });
+  await page.mouse.up();
+  await expect(page.getByTestId(`fader-${third}`)).not.toHaveAttribute('aria-valuenow', before ?? '');
   await notSelected(third);
   await selected(FIRST);
   // A bus selected, then a track strip clicked: the bus selection clears.
@@ -342,7 +343,7 @@ test('(4) the scale is signed, 10 px, --tx-hint at 4.5:1 on the strip; no label 
 test('(5) at the lower zone\'s minimum height with two racks the name tag and the automation row stay inside the zone', async () => {
   await launch();
   await twoRacks();
-  await dragLower(60);
+  await dragLower(160);
   await expect.poll(lowerHeight).toBeLessThanOrEqual(161);
   const zone = (await page.getByTestId('zone-lower').boundingBox())!;
   for (const s of [strip(FIRST), master()]) {
@@ -353,9 +354,9 @@ test('(5) at the lower zone\'s minimum height with two racks the name tag and th
       expect(box.y + box.height, `${part} inside the zone`).toBeLessThanOrEqual(zone.y + zone.height + 0.5);
       expect(box.height, `${part} not squashed`).toBeGreaterThan(0);
     }
-    // The fader keeps at least one cap height.
-    const track = await s.locator('.ftrack').evaluate((el) => el.getBoundingClientRect().height);
-    expect(track).toBeGreaterThanOrEqual(24);
+    // The fader's row keeps at least one cap height.
+    const row = await s.locator('.fad').evaluate((el) => el.getBoundingClientRect().height);
+    expect(row).toBeGreaterThanOrEqual(24 - 0.5);
   }
 });
 
