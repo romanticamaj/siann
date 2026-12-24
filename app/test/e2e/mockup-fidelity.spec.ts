@@ -246,17 +246,39 @@ async function openMockupInApp(electronApp: ElectronApplication, root: string, q
 
 let app: ElectronApplication | undefined;
 let scratch = '';
+// The folder the seeded projects stand in (seedProjects), outside the home
+// folder where the system allows it.
+let projectsRoot = '';
+
+// A scratch folder whose path names no user: on Windows the temporary folder
+// is under the user's profile, so the seeded projects go to the system
+// drive's root (any signed-in user may make a folder there), falling back to
+// the temporary folder; elsewhere the temporary folder (/tmp, or macOS's
+// /var/folders) names no user either.
+function neutralScratch(): string {
+  if (process.platform === 'win32') {
+    try {
+      return fs.mkdtempSync(path.join(`${process.env.SystemDrive ?? 'C:'}\\`, 'siann-fidelity-'));
+    } catch {
+      // Not allowed here: the temporary folder.
+    }
+  }
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fidelity-projects-'));
+}
 
 // The recent projects start-a lists (m5c-ui-start-projects): three bundles in
 // the projects folder and one elsewhere, opened today, yesterday, last week and
 // a month ago, and a fourth whose folder is gone, so the start view and the
 // project menu's "Recent projects" are set beside the mockup with rows. A
 // bundle is listed as there when it has its session.json; none is opened.
-// Returns the projects folder (SIANN_PROJECTS_DIR).
+// The record goes to <dir>/user-data, the bundles to a neutralScratch()
+// folder, so no home path shows in the screenshots. Returns the projects
+// folder (SIANN_PROJECTS_DIR).
 const SEEDED_RECENT = ['UX Tour', 'Walk', 'Demo Pack'] as const;
 function seedProjects(dir: string): string {
-  const projects = path.join(dir, 'projects');
-  const samples = path.join(dir, 'samples');
+  projectsRoot = neutralScratch();
+  const projects = path.join(projectsRoot, 'projects');
+  const samples = path.join(projectsRoot, 'samples');
   const userData = path.join(dir, 'user-data');
   for (const folder of [projects, samples, userData]) fs.mkdirSync(folder, { recursive: true });
   const bundles = [path.join(projects, `${SEEDED_RECENT[0]}.siann`), path.join(projects, `${SEEDED_RECENT[1]}.siann`), path.join(samples, `${SEEDED_RECENT[2]}.siann`)];
@@ -270,7 +292,7 @@ function seedProjects(dir: string): string {
     { path: bundles[0]!, openedAt: new Date(now - 3_600_000).toISOString() },
     { path: bundles[1]!, openedAt: new Date(now - day).toISOString() },
     { path: bundles[2]!, openedAt: new Date(now - 6 * day).toISOString() },
-    { path: path.join(dir, 'backup', 'Old laptop song.siann'), openedAt: new Date(now - 30 * day).toISOString() },
+    { path: path.join(projectsRoot, 'backup', 'Old laptop song.siann'), openedAt: new Date(now - 30 * day).toISOString() },
   ];
   fs.writeFileSync(path.join(userData, 'recent-projects.json'), JSON.stringify({ schema: 'siann.recent.v2', recent, folder: projects }));
   return projects;
@@ -323,6 +345,8 @@ test.afterEach(async () => {
   // The engine may still hold the bundle for a moment after the window closes.
   if (scratch) fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   scratch = '';
+  if (projectsRoot) fs.rmSync(projectsRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  projectsRoot = '';
 });
 
 // Two images side by side, the mockup's on the left, on the window's
@@ -363,7 +387,7 @@ async function startProjectStates(page: Page, dir: string, locale: string, notes
   await name.click();
   await expect(page.getByTestId('project-menu')).toBeVisible();
   // The menu's "Recent projects" lists the seeded bundles (seedProjects).
-  await expect(page.getByTestId('project-menu-recent-0')).toBeVisible();
+  await expect(page.getByTestId('project-menu-recent-1')).toBeVisible();
   await expect(page.locator('[data-testid^="project-menu-recent-"]', { hasText: SEEDED_RECENT[0] })).toHaveCount(1);
   await pair('project-menu', 'transport-a-state3.png');
   notes.push(`The project menu open on the session name (the saved state in words, Save, Rename, Show in File Manager, Export Audio Mixdown, the recent projects, Close Project) is ${locale}/project-menu.app.png; ${locale}/project-menu.side-by-side.png sets it beside docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/shots/transport-a-state3.png (left).`);
@@ -371,8 +395,8 @@ async function startProjectStates(page: Page, dir: string, locale: string, notes
   await expect(page.getByTestId('start-view')).toBeVisible();
   await expect(page.getByTestId('start-name')).not.toHaveValue('');
   // start-a's right half with rows: the seeded bundles, the missing one, and
-  // the form in the scratch projects folder (seedProjects).
-  await expect(page.getByTestId('start-place')).toHaveValue(path.join(scratch, 'projects'));
+  // the form in the scratch projects folder (seedProjects), whose path names no user.
+  await expect(page.getByTestId('start-place')).toHaveValue(path.join(projectsRoot, 'projects'));
   for (const bundle of SEEDED_RECENT) await expect(page.locator('.start-view .rec-list li[role="option"]', { hasText: bundle })).toHaveCount(1);
   await expect(page.locator('.start-view .rec-list li.missing', { hasText: 'Old laptop song' })).toHaveCount(1);
   await page.mouse.move(VIEW.width - 2, 1);
