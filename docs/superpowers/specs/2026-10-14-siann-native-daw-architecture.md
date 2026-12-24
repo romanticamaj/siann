@@ -404,10 +404,12 @@ years. Milestones are designed so that something useful exists at every stage.
   answers `{current, startView, folder, recent: [{path, name, folder,
   openedAt, missing}]}`. `chooseFolder(current)` is the shell's
   `dialog.showOpenDialog` (`openDirectory`, `createDirectory`) and answers a
-  folder or null; `newTarget({folder, name})` answers `{folder, path, exists,
-  free, reason}`: the shell makes `<folder>/<name>.siann`, as it makes export
-  paths, `free` is the first of `name`, `name 2`, `name 3`... whose bundle does
-  not exist, and `reason` is null or why the name cannot be a folder name
+  folder or null; `newTarget({folder, name, numbered?})` answers `{folder,
+  path, exists, free, reason}`: the shell makes `<folder>/<name>.siann`, as it
+  makes export paths, `free` is the first of `name`, `name 2`, `name 3`...
+  whose bundle does not exist (with `numbered`, the form's default name, the
+  first of `name 1`, `name 2`...; a folder that is not absolute or a name that
+  is not a string answers null), and `reason` is null or why the name cannot be a folder name
   (empty, over 64 characters, a control character or one of
   `< > : " / \ | ? *`, a trailing dot or space, a Windows device name).
   `forget(path)` removes one entry; `show(path)` shows a path of the record in
@@ -415,7 +417,9 @@ years. Milestones are designed so that something useful exists at every stage.
   for the scratch bundle and `closed()` makes it current again (Close
   Project). The default folder of the form is the kept `folder` when it is
   still a directory, else `app.getPath('documents')`; `SIANN_PROJECTS_DIR`
-  overrides it for tests, so no test writes to the real Documents folder. The
+  takes the place of Documents for tests (read only under `SIANN_SHELL_TEST`,
+  and a kept folder still wins over it), so no test writes to the real
+  Documents folder. The
   open dialog is the shell's (`dialog.showOpenDialog` on a directory); the
   save dialog of m5b-ui-project is gone. The application menu
   is Electron's native menu, built by the shell from a model the renderer
@@ -5784,7 +5788,13 @@ MySong.siann/                    a directory
   the name, then, only when the tempo is not 120 and the engine lists the
   command `session.set_tempo`, one `command.execute [session.set_tempo]` with
   `expectedRevision` the create's revision, then `session.save`, so a new
-  project opens without the saved mark. `session.create` takes no tempo and
+  project opens without the saved mark. The create's answer names the new
+  session (`sessionId`), and the client adopts it only from the engine's
+  `session.opened` event, which may come after that answer: the tempo and the
+  Save wait until the client names it (at most a few seconds), or the engine
+  would refuse them (`session_mismatch`); the saved mark keeps a Save made
+  for the project being served across that session's one epoch, so the menu
+  says "Saved" at once. `session.create` takes no tempo and
   UI redesign 11.3 adds no engine work, so the tempo is that one command (and
   one undo step). A create the engine refuses sends nothing more; a tempo it
   refuses leaves the new project open with a toast. `project.new` over the
