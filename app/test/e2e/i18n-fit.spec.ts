@@ -374,33 +374,45 @@ test('no labelled control overflows or wraps its label in any locale at either w
   expect(failures).toEqual([]);
 });
 
-// m5b-ui-project: the start view (its New and Open buttons, its recent row)
-// and Studio Setup (its lists, figures and buttons) in the four locales at both sizes.
-test('the start view and Studio Setup fit in every locale at either window size', async () => {
-  test.setTimeout(150_000);
+// m5b-ui-project, m5c-ui-start-projects: the start view (its form with the
+// clash line, its recent list with a missing row, the row's menu), Studio
+// Setup (its lists, figures and buttons) and the project menu in the four
+// locales at both sizes. The start view's words the generic selectors miss
+// (the headings, the hints, the "Will create" line, the times, the count)
+// are measured too; the names and folders of projects are the user's and
+// shorten with their whole text in the tooltip, so they are not.
+const START_TEXT = '.start-view h2, .start-view .hint, .start-view .err, .start-view time, .start-view .where, [data-testid=start-count], [data-testid=project-menu] .mh, [data-testid=top-bar-hint]';
+const START_LINE = '.start-view h2, .start-view .hint, .start-view time, [data-testid=start-count], [data-testid=top-bar-hint]';
+
+test('the start view, the project menu and Studio Setup fit in every locale at either window size', async () => {
+  test.setTimeout(240_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-project-'));
   const userData = path.join(scratch, 'user-data');
-  // One recent bundle, gone, and a launch with no bundle: the start view with an empty list;
-  // then New gives the list a row for the next launch.
-  app = await launchApp({ sessionDir: null, userData, languages: ['en-US'] });
+  const projects = path.join(scratch, 'projects');
+  fs.mkdirSync(projects);
+  const launchProjects = () => launchApp({ sessionDir: null, userData, languages: ['en-US'], env: { SIANN_PROJECTS_DIR: projects } });
+  // A launch with no bundle: the start view with an empty list; the form makes
+  // a bundle with a long name, which the next launch lists beside a gone one.
+  app = await launchProjects();
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
-  const bundle = path.join(scratch, 'A project with a long name.siann');
-  await app.evaluate(({ dialog }, file) => {
-    (dialog as unknown as Record<string, unknown>).showSaveDialog = async () => ({ canceled: false, filePath: file });
-  }, bundle);
-  await page.getByTestId('start-new').click();
+  await expect(page.getByTestId('start-where')).toHaveText(/\.siann$/);
+  await page.getByTestId('start-name').fill('A project with a long name');
+  await page.getByTestId('start-name').press('Enter');
   await expect(page.getByTestId('start-view')).toHaveCount(0);
   await app.close();
-  // The bundle moved away: the next launch shows the start view, and New made a record of another one.
-  const other = path.join(scratch, 'Other.siann');
-  fs.renameSync(bundle, other);
-  fs.writeFileSync(path.join(userData, 'recent-projects.json'), JSON.stringify({ schema: 'siann.recent.v1', recent: [path.join(scratch, 'Gone.siann'), other] }));
-  app = await launchApp({ sessionDir: null, userData, languages: ['en-US'] });
+  const bundle = path.join(projects, 'A project with a long name.siann');
+  fs.writeFileSync(path.join(userData, 'recent-projects.json'), JSON.stringify({ schema: 'siann.recent.v2', recent: [{ path: path.join(projects, 'Gone.siann'), openedAt: new Date().toISOString() }, { path: bundle, openedAt: new Date(Date.now() - 86_400_000).toISOString() }], folder: projects }));
+  // The last bundle is gone: the start view.
+  app = await launchProjects();
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   await expect(page.getByTestId('start-view')).toBeVisible();
-  await expect(page.getByTestId('start-recent-1')).toBeVisible();
+  await expect(page.getByTestId('start-recent-1')).toHaveClass(/missing/);
+  await expect(page.getByTestId('start-recent-2')).toBeVisible();
+  // The clash line in the form: the bundle's own name.
+  await page.getByTestId('start-name').fill('A project with a long name');
+  await expect(page.getByTestId('start-clash')).toBeVisible();
 
   const failures: string[] = [];
   const check = async (what: string, locale: string) => {
@@ -410,12 +422,21 @@ test('the start view and Studio Setup fit in every locale at either window size'
       await layOut(size);
       for (const entry of await overflowing()) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
       for (const entry of await wrapped()) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
+      for (const entry of await overflowing(START_TEXT)) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
+      for (const entry of await wrapped(START_LINE)) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
     }
   };
   for (const locale of LOCALES) {
     await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
     await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
     await check('start view', locale);
+    // The live row's menu (Open, Show in folder, Remove from list).
+    await page.getByTestId('start-recent-2').hover();
+    await page.getByTestId('start-more-2').click();
+    await expect(page.getByTestId('start-row-menu')).toBeVisible();
+    await check('start view row menu', locale);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('start-row-menu')).toHaveCount(0);
     await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
     await expect(page.getByTestId('studio-setup')).toBeVisible();
     // The lists stand once engine.devices has answered, the figures once
@@ -426,6 +447,20 @@ test('the start view and Studio Setup fit in every locale at either window size'
     await check('Studio Setup', locale);
     await page.getByTestId('setup-close').click();
     await expect(page.getByTestId('studio-setup')).toBeHidden();
+  }
+  // The project open: its menu, with a change since the save (the longest first line).
+  await page.getByTestId('start-recent-2').click();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('session-name')).toHaveAttribute('data-name', 'A project with a long name');
+  await page.evaluate(() => window.__siannLocale!.setLocale('en'));
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    await page.getByTestId('session-name').click();
+    await expect(page.getByTestId('project-menu')).toBeVisible();
+    await check('project menu', locale);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('project-menu')).toHaveCount(0);
   }
   expect(failures).toEqual([]);
 });

@@ -1313,12 +1313,15 @@ test('UX screenshot tour', async () => {
   fs.mkdirSync(projectData, { recursive: true });
   fs.writeFileSync(
     path.join(projectData, 'recent-projects.json'),
-    JSON.stringify({ schema: 'siann.recent.v1', recent: [path.join(scratch, 'Deleted song.siann'), bundle] }),
+    JSON.stringify({ schema: 'siann.recent.v2', recent: [{ path: path.join(scratch, 'Deleted song.siann'), openedAt: new Date(Date.now() - 600_000).toISOString() }, { path: bundle, openedAt: new Date(Date.now() - 86_400_000).toISOString() }] }),
   );
+  const projectsDir = path.join(scratch, 'projects');
+  fs.mkdirSync(projectsDir, { recursive: true });
   const projectEnv: Record<string, string | undefined> = {
     ...process.env,
     SIANN_ENGINE_EXE: exeFromEnv('SIANN_ENGINE_EXE'),
     SIANN_USER_DATA: projectData,
+    SIANN_PROJECTS_DIR: projectsDir,
     SIANN_SHELL_BACKOFF_MS: '50',
     SIANN_SHELL_TEST: '1',
     SIANN_ENGINE_TEST_ARGS: JSON.stringify(['--device', 'fake']),
@@ -1333,7 +1336,7 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Start view',
-    'A launch whose last bundle was deleted (no SIANN_SESSION_DIR): the engine runs on a scratch bundle in user data, never listed as recent, and the start view over the zones offers New Project (Ctrl+N), Open (Ctrl+O) and the recent list (the bundle that is gone was dropped from it). The top bar shows no session name. App-only state: the mockup has no start view.',
+    'A launch whose last bundle was deleted (no SIANN_SESSION_DIR): the engine runs on a scratch bundle in user data, never listed as recent, and the start view over the zones has the new project form (name, place, tempo; the name field focused with "Untitled Project 1" and the path it will create) and the recent projects with when each was opened; the deleted one stays listed as "Folder not found" until Remove from list. The top bar has the brand and "No project open", no transport. Reference: arrange/shots/start-a.png (m5c-ui-start-projects).',
     { number: 29 },
   );
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
@@ -2565,4 +2568,103 @@ test('Sends and buses tour (m5c-ui-sends)', async () => {
   }
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: sends states to ${number - 1} in ${OUT}`);
+});
+
+// ---- m5c-ui-start-projects (UI redesign 11.1): the start view's form and
+// recent list, its states, and the project menu, appended after the states
+// before it (state 29 shows the start view on a relaunch). References:
+// arrange/shots/start-a.png and transport-a-state3.png.
+const START_FEATURE = 'm5c-ui-start-projects';
+
+test('Start view and project menu tour (m5c-ui-start-projects)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== START_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(66, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: START_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-start-'));
+  try {
+    const bundle = prepareBundle();
+    const projectsDir = path.join(scratch, 'projects');
+    fs.mkdirSync(projectsDir, { recursive: true });
+    const userData = path.join(scratch, 'user-data-start');
+    fs.mkdirSync(userData, { recursive: true });
+    const day = 86_400_000;
+    fs.writeFileSync(
+      path.join(userData, 'recent-projects.json'),
+      JSON.stringify({
+        schema: 'siann.recent.v2',
+        recent: [
+          { path: path.join(scratch, 'Deleted song.siann'), openedAt: new Date(Date.now() - 3_600_000).toISOString() },
+          { path: bundle, openedAt: new Date(Date.now() - day).toISOString() },
+        ],
+        folder: projectsDir,
+      }),
+    );
+    const env: Record<string, string | undefined> = {
+      ...process.env,
+      SIANN_ENGINE_EXE: exeFromEnv('SIANN_ENGINE_EXE'),
+      SIANN_USER_DATA: userData,
+      SIANN_PROJECTS_DIR: projectsDir,
+      SIANN_SHELL_BACKOFF_MS: '50',
+      SIANN_SHELL_TEST: '1',
+      SIANN_ENGINE_TEST_ARGS: JSON.stringify(['--device', 'fake']),
+    };
+    delete env.SIANN_SESSION_DIR;
+    app = await launchElectron({ args: [MAIN], languages: LANGUAGES, cwd: APP_DIR, env });
+    page = await app.firstWindow();
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await expect(page.getByTestId('start-where')).toHaveText(/\.siann$/);
+    await page.getByTestId('start-recent-2').hover();
+    await shoot(page, 'Start view: the form and the recent list', 'The new project form (its name, its place with Browse…, "Will create" and the full path, the tempo and the device\'s sample rate, Create with Enter) beside the recent projects: a filter, each row its name over its folder and when it was opened (the full date in the tooltip), the missing one as "Folder not found", the row under the pointer with its ⋯ button, Open other… with its key and the count. Reference: arrange/shots/start-a.png.', { number: next(), ...feature });
+    // A name that exists: the clash line with the free name.
+    fs.mkdirSync(path.join(projectsDir, 'Night Drive.siann'), { recursive: true });
+    fs.writeFileSync(path.join(projectsDir, 'Night Drive.siann', 'session.json'), '{}');
+    await page.getByTestId('start-name').fill('Night Drive');
+    await expect(page.getByTestId('start-clash')).toBeVisible();
+    await shoot(page, 'Start view: a name that is taken', '"Night Drive" exists in the folder: Create is disabled, nothing is sent and nothing on disk changes; the line under the name says so and offers the first free name ("Night Drive 2") as a button. Reference: arrange/mockup.html, start-a\'s name check.', { number: next(), ...feature });
+    await page.getByTestId('start-name').fill('Night Drive Remix');
+    // The filter with nothing matching.
+    await page.getByTestId('start-filter').fill('zzz');
+    await shoot(page, 'Start view: a filter with no match', 'The filter narrows the list by name; with nothing left, one quiet row says so. The count stays the whole list\'s.', { number: next(), ...feature });
+    await page.getByTestId('start-filter').fill('');
+    // The missing row's menu.
+    await page.getByTestId('start-recent-1').click();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('start-row-menu')).toBeVisible();
+    await shoot(page, 'Start view: a missing project\'s menu', 'Enter on a project whose folder is gone opens its menu at the row, which holds Remove from list alone: the record loses the entry, the disk is not touched. A live row\'s menu has Open, Show in folder and Remove from list.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    // The project open: the top bar's name with its menu.
+    await page.getByTestId('start-recent-2').click();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('start-view')).toHaveCount(0);
+    const name = page.getByTestId('session-name');
+    await expect(name).toHaveAttribute('aria-haspopup', 'menu');
+    const engine = await engineClient(page);
+    await engine.call('command.execute', { commands: [{ op: 'track.add', trackId: 'trk_tour_new', name: 'New idea', channels: 2 }] });
+    engine.close();
+    await expect(name).toHaveAttribute('data-unsaved', 'true');
+    await name.click();
+    await expect(page.getByTestId('project-menu')).toBeVisible();
+    await shoot(page, 'Project menu: changed since the save', 'A click on the project\'s name (its dot: changed since the last save) opens its menu: the first line says the saved state in words ("Last saved 14:02, 1 change since"), then Save, Rename Project…, Show in folder, Export Audio…, the recent projects and Close Project. Reference: arrange/shots/transport-a-state3.png.', { number: next(), ...feature });
+    await page.getByTestId('project-menu-project.save').click();
+    await expect(name).not.toHaveAttribute('data-unsaved', 'true');
+    await name.click();
+    await shoot(page, 'Project menu: saved', 'After Save the dot is gone and the first line reads "Saved" with the time.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+  } finally {
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: start view states to ${number - 1} in ${OUT}`);
 });

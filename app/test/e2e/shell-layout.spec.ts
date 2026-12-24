@@ -847,9 +847,15 @@ test(`with every record option on and the session named "${sessionName}", nothin
           return { text: range.getBoundingClientRect().width, shown: el.getBoundingClientRect().width };
         };
         const session = document.querySelector<HTMLElement>('[data-testid=session-name]')!;
+        // The saved dot (m5c-ui-start-projects) is shown: the edits above changed the session.
+        if (session.dataset.unsaved !== 'true' || !session.querySelector('.dot')) out.push('the session shows no saved dot after an edit');
         const name = cut(session.querySelector(':scope > span')!);
         if (name.text > name.shown + 0.01) {
-          if (!session.title.includes(sessionName)) out.push(`the shortened name's tooltip is ${JSON.stringify(session.title)}`);
+          // Changed since the save (the edits above), the tooltip holds the
+          // saved state's words and the accessible name the whole name
+          // (m5c-ui-start-projects); unchanged, the tooltip is the name.
+          const whole = session.dataset.unsaved === 'true' ? session.getAttribute('aria-label') ?? '' : session.title;
+          if (!whole.includes(sessionName)) out.push(`the shortened name's tooltip or label is ${JSON.stringify(whole)}`);
           if (name.shown < Math.min(name.text, nameMin) - 0.5) out.push(`the session's name is ${name.shown.toFixed(1)} px wide, under its smallest width`);
         }
         for (const el of document.querySelectorAll('[data-part=branch-chip] > span, [data-part=dsp-load] *')) {

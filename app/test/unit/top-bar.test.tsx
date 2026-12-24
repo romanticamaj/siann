@@ -38,6 +38,7 @@ import { effectiveLayout } from '../../src/renderer/shell/layout';
 import { createLayoutStore } from '../../src/renderer/shell/layout-store';
 import { ToastStore } from '../../src/renderer/shell/toast-store';
 import { TopBar } from '../../src/renderer/shell/TopBar';
+import type { ProjectMenuEntry } from '../../src/renderer/shell/ProjectMenu';
 import { translator } from '../../src/renderer/i18n/t';
 import { formatSignature } from '../../src/renderer/timeline/musical-time';
 import { namesFromSnapshot } from '../../src/renderer/plans/describe';
@@ -97,7 +98,11 @@ function fixedHistory(value: UndoAvailability): Pick<UndoHistory, 'getSnapshot' 
   return { getSnapshot: () => value, subscribe: () => () => undefined };
 }
 
-function render(options: { snapshot?: Snapshot | null; history?: UndoAvailability; status?: EngineStatus | null; plans?: PlanStore; marked?: boolean; nameHidden?: boolean; capabilities?: Capabilities; load?: CountingLoad; channel?: boolean } = {}): string {
+// The project menu's entries the bar gets (m5c-ui-start-projects): Save, by default.
+const SAVE_ENTRY: ProjectMenuEntry = { kind: 'command', command: 'project.save', label: 'Save', chord: 'Ctrl+S', reason: null };
+const MENU: readonly ProjectMenuEntry[] = [{ kind: 'head', text: 'Song · Saved 14:32' }, SAVE_ENTRY];
+
+function render(options: { snapshot?: Snapshot | null; history?: UndoAvailability; status?: EngineStatus | null; plans?: PlanStore; marked?: boolean; nameHidden?: boolean; capabilities?: Capabilities; load?: CountingLoad; channel?: boolean; menu?: readonly ProjectMenuEntry[]; covered?: boolean } = {}): string {
   const snapshot = options.snapshot === undefined ? withLocators(sampleSnapshot()) : options.snapshot;
   const model = { getSnapshot: () => snapshot, subscribe: () => () => undefined } as unknown as ReadModel;
   const session = new SessionClient({
@@ -143,6 +148,9 @@ function render(options: { snapshot?: Snapshot | null; history?: UndoAvailabilit
         history={fixedHistory(options.history ?? { undo: 'yes', redo: 'no' })}
         saved={options.marked === undefined ? undefined : { getSnapshot: () => options.marked === true, subscribe: () => () => undefined }}
         nameHidden={options.nameHidden}
+        menuEntries={options.menu ?? MENU}
+        onMenuPick={() => undefined}
+        covered={options.covered}
       />
     </CapabilitiesContext.Provider>,
   );
@@ -190,19 +198,19 @@ test('the top bar has the mockup\'s structure: header.topbar > .tb-left + .trans
   assert.deepEqual(children(markup, /<div class="tb-left">/), [
     'h1.visually-hidden',
     'div.brand[brand]',
-    'div.session[session-name]',
+    'button.session[session-name]',
     'span.chip[branch-chip]',
     'span.sep',
     'button.iconbtn[undo]',
     'button.iconbtn.dim[redo]',
   ]);
   assert.match(markup, /<div class="brand" data-part="brand"><b><i><\/i><\/b><\/div>/);
-  assert.match(markup, /<div class="session" data-part="session-name" data-testid="session-name"[^>]*><span[^>]*>Song<\/span> <svg class="i s" viewBox="0 0 16 16"/);
+  assert.match(markup, /<button type="button" class="session" data-part="session-name" data-testid="session-name"[^>]*><span[^>]*>Song<\/span><svg class="i s" viewBox="0 0 16 16"/);
   // The name again as data-name, and whole in the tooltip: shell.css reads
   // the name's smallest width from the first when it shortens the name
   // (UI redesign 11.1, the top bar's order of 2026-12-22). No step is taken
   // before the bar is laid out.
-  assert.match(markup, /<div class="session" data-part="session-name" data-testid="session-name" title="Song" data-name="Song">/);
+  assert.match(markup, /<button type="button" class="session" data-part="session-name" data-testid="session-name" aria-haspopup="menu" aria-expanded="false" title="Song" data-name="Song">/);
   assert.doesNotMatch(markup, /data-tight/);
   assert.deepEqual(children(markup, /<div class="transport" /), ['div.tgroup[transport-buttons]', 'div.lcd[display]', 'div.tgroup[transport-click]']);
   assert.deepEqual(children(markup, /<div class="tgroup" data-part="transport-buttons"/), [
@@ -541,23 +549,41 @@ test('before the first snapshot the session name is empty and the chip is absent
   }
 });
 
-// m5b-ui-project (UI redesign UR-4): the session's name with the saved mark,
-// a bullet after the name inside the same .session part (no new element), and
-// no name over the start view's scratch bundle.
-test('the session name carries the saved mark while the head is newer than the last save, and none over the start view', () => {
+// m5c-ui-start-projects (UI redesign 11.1, the saved state in words; the
+// arrange mockup's transport-a): the session's name is button.session, which
+// opens the project menu; a changed session shows span.dot inside it, and the
+// words are its tooltip and accessible name; the text mark "•" is gone. With
+// no menu entry the name is plain text without the chevron.
+test('the session name is button.session with the dot while changed, the words in its tooltip and name, and no "•"', () => {
   const t = translator('en');
   const clean = render({ marked: false });
-  assert.match(clean, /<div class="session" data-part="session-name" data-testid="session-name" title="Song" data-name="Song"><span[^>]*>Song<\/span> <svg/);
+  assert.match(clean, /<button type="button" class="session" data-part="session-name" data-testid="session-name" aria-haspopup="menu" aria-expanded="false" title="Song" data-name="Song"><span[^>]*>Song<\/span><svg/);
+  assert.ok(!clean.includes('class="dot"'));
   const marked = render({ marked: true });
-  const session = /<div class="session"[^>]*>[\s\S]*?<\/div>/.exec(marked)![0];
+  const session = /<button type="button" class="session"[^>]*>[\s\S]*?<\/button>/.exec(marked)![0];
   assert.match(session, /data-unsaved="true"/);
-  assert.ok(session.includes(`title="${t('session.unsavedTitle', { name: 'Song' })}"`), session);
-  assert.match(session, /<span[^>]*>Song<\/span>(<!-- -->)? •(<!-- -->)? <svg/, session);
-  // data-name is the name alone, without the mark's sentence: shell.css takes the name's smallest width from it.
+  assert.ok(session.includes(`title="${t('session.changedTitle')}"`), session);
+  assert.ok(session.includes(`aria-label="${t('session.changedLabel', { name: 'Song' })}"`), session);
+  assert.match(session, /<span[^>]*>Song<\/span><span class="dot"><\/span><svg/, session);
+  assert.ok(!session.includes('•'), 'no text mark');
+  // data-name is the name alone: shell.css takes the name's smallest width from it.
   assert.match(session, / data-name="Song">/);
-  // The structure stays the mockup's: the name's span and the chevron, nothing more.
-  assert.deepEqual(children(marked, /<div class="session"/), ['span', 'svg.i.s']);
-  assert.equal(t('session.unsavedMark'), '•');
+  assert.deepEqual(children(marked, /<button type="button" class="session"/), ['span', 'span.dot', 'svg.i.s']);
+  // Over the start view the scratch bundle is nobody's: no name, no menu.
   const hidden = render({ nameHidden: true, marked: true });
-  assert.match(hidden, /<div class="session" data-part="session-name" data-testid="session-name" title="" data-name=""><span[^>]*><\/span> <svg/);
+  assert.match(hidden, /<div class="session" data-part="session-name" data-testid="session-name" title="" data-name=""><span[^>]*><\/span><\/div>/);
+  // No menu entry: plain text, no chevron, no popup.
+  const plain = render({ menu: [], marked: true });
+  assert.match(plain, /<div class="session" data-part="session-name" data-testid="session-name"[^>]*><span[^>]*>Song<\/span><span class="dot"><\/span><\/div>/);
+  assert.ok(!plain.includes('aria-haspopup="menu"'));
+});
+
+test('over the start view the top bar is the brand, SIANN and the hint, nothing else', () => {
+  const t = translator('en');
+  const markup = render({ covered: true });
+  assert.deepEqual(children(markup, /<header /), ['div.tb-left', 'div.tb-right']);
+  assert.deepEqual(children(markup, /<div class="tb-left">/), ['h1.visually-hidden', 'div.brand[brand]', 'span.product']);
+  assert.ok(markup.includes('<span class="product">SIANN</span>'), markup);
+  assert.ok(markup.includes(`<div class="tb-right"><span class="hint" data-testid="top-bar-hint">${t('topbar.noProject')}</span></div>`), markup);
+  for (const gone of ['session-name', 'branch-chip', 'data-part="undo"', 'transport', 'dsp-load', 'zone-buttons', 'plans-button']) assert.ok(!markup.includes(gone), gone);
 });

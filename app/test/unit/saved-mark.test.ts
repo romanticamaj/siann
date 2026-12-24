@@ -115,3 +115,39 @@ test('the saved revision is the baseline: the status bar names it, never an unsa
   assert.equal(mark.savedRevision(), 'r12');
   mark.destroy();
 });
+
+// m5c-ui-start-projects (UI redesign 11.1, the saved state in words): the
+// time of the last Save in this run, from an injected clock, and the changes
+// since the baseline (the head's revision number minus the baseline's), both
+// reset at an epoch.
+test('savedAt comes from the injected clock at saved(); the changes count is the head minus the baseline; both reset at an epoch', () => {
+  const engine = fakeClient();
+  let now = new Date('2026-12-24T06:32:00.000Z');
+  const mark = new SavedMark(engine.client, () => now);
+  assert.equal(mark.savedAt(), null);
+  assert.equal(mark.changes(), null, 'nothing synced');
+  engine.sync('r9');
+  assert.equal(mark.savedAt(), null, 'no save in this run yet');
+  assert.equal(mark.changes(), 0);
+  engine.head('r12');
+  assert.equal(mark.changes(), 3);
+  mark.saved('r12');
+  assert.deepEqual(mark.savedAt(), new Date('2026-12-24T06:32:00.000Z'));
+  assert.equal(mark.changes(), 0);
+  now = new Date('2026-12-24T07:00:00.000Z');
+  engine.head('r14');
+  assert.equal(mark.changes(), 2);
+  assert.deepEqual(mark.savedAt(), new Date('2026-12-24T06:32:00.000Z'), 'an edit does not move the time');
+  // An undo below the baseline: not a positive count.
+  engine.head('r11');
+  assert.equal(mark.changes(), -1);
+  // A revision that is not rN: no count.
+  engine.head('x');
+  assert.equal(mark.changes(), null);
+  engine.epoch();
+  assert.equal(mark.savedAt(), null);
+  assert.equal(mark.changes(), null);
+  engine.sync('r40');
+  assert.equal(mark.changes(), 0);
+  mark.destroy();
+});
