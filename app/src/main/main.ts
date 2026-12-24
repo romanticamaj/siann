@@ -88,7 +88,8 @@ import { focusFirstWindow } from './focus';
 import { chosenPaths, mediaDialogOptions, mediaFormats, mediaLabel } from './media';
 import { menuTemplate, parseMenuModel, type MenuModel } from './menu';
 import { IPC_RECORDING, PowerSaveHandler } from './power-save';
-import { addRecent, bundleExists, defaultFolder, forgetRecent, isBundlePath, launchSession, newTarget, recentState, scratchBundle, writeRecord, type ProjectsFs, type RecentRecord } from './projects';
+import { ProjectAccess } from './project-access';
+import { addRecent, bundleExists, defaultFolder, forgetRecent, isBundlePath, launchSession, recentState, scratchBundle, writeRecord, type ProjectsFs, type RecentRecord } from './projects';
 import { rendererRequestPath } from './serve';
 import { DEFAULT_BACKOFF, EngineSupervisor, type Backoff, type EngineGaveUp, type EngineReady } from './supervisor';
 
@@ -208,6 +209,9 @@ const launchChoice = launchSession({ sessionDir: process.env.SIANN_SESSION_DIR |
 let currentBundle = launchChoice.bundle;
 let startView = launchChoice.startView;
 let record: RecentRecord = launchChoice.record;
+// The paths this run issued to the renderer: the only ones it may hand back
+// for a new project's folder or as the bundle the engine opened.
+const access = new ProjectAccess(projectsFs);
 
 function writeRecent(): void {
   try {
@@ -400,17 +404,18 @@ ipcMain.handle(IPC_AUDIO_MICROPHONE_SETTINGS, (event) => microphone.openSettings
 // The start view's Browse…: a folder for new projects (m5c-ui-start-projects).
 ipcMain.handle(IPC_PROJECT_CHOOSE_FOLDER, async (event) => {
   if (!fromApp(event) || !mainWindow) return null;
-  const result = await dialog.showOpenDialog(mainWindow, { defaultPath: projectsFolder(), properties: ['openDirectory', 'createDirectory'] });
-  const chosen = result.canceled ? undefined : result.filePaths[0];
-  return isBundlePath(chosen) ? path.resolve(chosen) : null;
+  const result = await dialog.showOpenDialog(mainWindow, { defaultPath: access.browseFrom(projectsFolder()), properties: ['openDirectory', 'createDirectory'] });
+  return access.chosenFolder(result.canceled ? undefined : result.filePaths[0]);
 });
 
 // The form's name in a folder: the path the shell makes, whether something is
-// there, the first free name, or why a folder cannot carry the name.
+// there, the first free name, or why a folder cannot carry the name. The
+// folder is the default or one Browse… returned in this run; for any other
+// the answer is null and the disk is not asked (project-access.ts).
 ipcMain.handle(IPC_PROJECT_NEW_TARGET, (event, request: unknown) => {
   if (!fromApp(event) || typeof request !== 'object' || request === null) return null;
   const asked = request as { folder?: unknown; name?: unknown; numbered?: unknown };
-  return newTarget({ folder: asked.folder, name: asked.name, numbered: asked.numbered === true }, projectsFs);
+  return access.newTarget({ folder: asked.folder, name: asked.name, numbered: asked.numbered === true }, projectsFolder());
 });
 
 // Remove from list: the record loses the entry; nothing on disk changes.
@@ -449,8 +454,7 @@ ipcMain.on(IPC_PROJECT_CLOSED, (event) => {
 ipcMain.handle(IPC_PROJECT_CHOOSE_OPEN, async (event) => {
   if (!fromApp(event) || !mainWindow) return null;
   const result = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory'] });
-  const chosen = result.canceled ? undefined : result.filePaths[0];
-  return isBundlePath(chosen) ? chosen : null;
+  return access.chosenBundle(result.canceled ? undefined : result.filePaths[0]);
 });
 
 // The Media tab's Import (m5b-ui-media): one or more audio files of the
@@ -474,14 +478,16 @@ ipcMain.handle(IPC_SHELL_SHOW, (event, target: unknown) => {
 
 // The engine created or opened the bundle: it is the current one (an engine
 // restart opens it) and the newest of the record; a New keeps its folder for
-// the next one.
+// the next one. Only a path this run issued is taken (a new target, the Open
+// dialog's, a recent entry), and the folder only from a new target's.
 ipcMain.on(IPC_PROJECT_OPENED, (event, bundle: unknown, created: unknown) => {
-  if (!fromApp(event) || !isBundlePath(bundle)) return;
-  currentBundle = path.resolve(bundle);
+  const opened = fromApp(event) ? access.opened(bundle, created, record.recent) : null;
+  if (opened === null) return;
+  currentBundle = opened.bundle;
   startView = false;
   record = {
     recent: addRecent(record.recent, currentBundle, new Date(), scratchBundle(app.getPath('userData'))),
-    folder: created === true ? path.dirname(currentBundle) : record.folder,
+    folder: opened.folder ?? record.folder,
   };
   writeRecent();
   notifyProject();

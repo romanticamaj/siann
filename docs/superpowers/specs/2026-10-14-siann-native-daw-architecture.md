@@ -402,9 +402,17 @@ years. Milestones are designed so that something useful exists at every stage.
   `onChange`); the shell keeps it as the current bundle, which the next engine
   restart is launched on, writes the record and rebuilds the menu. `state()`
   answers `{current, startView, folder, recent: [{path, name, folder,
-  openedAt, missing}]}`. `chooseFolder(current)` is the shell's
-  `dialog.showOpenDialog` (`openDirectory`, `createDirectory`) and answers a
-  folder or null; `newTarget({folder, name, numbered?})` answers `{folder,
+  openedAt, missing}]}`. `chooseFolder()` is the shell's
+  `dialog.showOpenDialog` (`openDirectory`, `createDirectory`), opened at the
+  folder it answered last in this run, else at `folder`, and answers a
+  folder or null. The shell takes no path on the window's word: a share or a
+  Windows device path (`\\server\share`, `//server`, `\\?\`, `\\.\`) is
+  refused before any file system call, in the record, in a dialog's answer
+  and in every call below; `newTarget` answers null for a folder that is
+  neither `folder` nor one `chooseFolder` answered in this run; and `opened`
+  is ignored unless the shell issued the path (a `newTarget` path, a
+  `chooseOpen` answer, an entry of the record), the folder of the next New
+  being kept from a created `newTarget` path only. `newTarget({folder, name, numbered?})` answers `{folder,
   path, exists, free, reason}`: the shell makes `<folder>/<name>.siann`, as it
   makes export paths, `free` is the first of `name`, `name 2`, `name 3`...
   whose bundle does not exist (with `numbered`, the form's default name, the

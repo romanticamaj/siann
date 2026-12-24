@@ -93,19 +93,45 @@ export interface NewTarget {
 }
 
 // The path as one entry: resolved, without a trailing separator.
-function normal(bundle: string): string {
+export function normal(bundle: string): string {
   const resolved = path.resolve(bundle);
   const root = path.parse(resolved).root;
   return resolved.length > root.length ? resolved.replace(/[\\/]+$/, '') : resolved;
 }
 
 // Windows and macOS file systems compare names without case by default.
-function same(a: string, b: string, platform: NodeJS.Platform): boolean {
+export function same(a: string, b: string, platform: NodeJS.Platform): boolean {
   return platform === 'linux' ? a === b : a.toLowerCase() === b.toLowerCase();
 }
 
-export function isBundlePath(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && path.isAbsolute(value) && !value.includes('\0');
+const SEPARATOR = /[\\/]/;
+
+// A share or a Windows device namespace, whichever separators it mixes: two
+// leading separators (\\server\share, //server, \\?\UNC\..., \\?\C:\...,
+// \\.\pipe\...) and the NT object namespace (\??\...); on Windows also one
+// leading separator before a segment of dots or question marks (\.\pipe,
+// \?\C:), a device prefix with a separator missing. The engine's rule for
+// the paths it is given (native/libs/model, isShareOrDevicePath; Protocol v0
+// item 21), applied here to the text alone, before any file system call.
+export function isShareOrDevicePath(value: string, platform: NodeJS.Platform = process.platform): boolean {
+  const separator = (i: number) => i < value.length && SEPARATOR.test(value[i]!);
+  if (separator(0) && separator(1)) return true;
+  if (separator(0) && value[1] === '?' && value[2] === '?' && separator(3)) return true;
+  if (platform === 'win32' && separator(0)) {
+    const first = value.slice(1).split(SEPARATOR)[0]!;
+    if (first.length > 0 && /^[.?]+$/.test(first)) return true;
+  }
+  return false;
+}
+
+// A path the shell stores, stats or hands to the engine: absolute, local (no
+// share, no device path), and on Windows on a named drive.
+export function isBundlePath(value: unknown, platform: NodeJS.Platform = process.platform): value is string {
+  if (typeof value !== 'string' || value.length === 0 || value.includes('\0')) return false;
+  if (isShareOrDevicePath(value, platform)) return false;
+  // \Songs is absolute for Node on Windows, on whichever drive is current: not a path to keep.
+  if (platform === 'win32' && path.sep === '\\' && !/^[A-Za-z]:[\\/]/.test(value)) return false;
+  return path.isAbsolute(value);
 }
 
 function isInstant(value: unknown): value is string {
@@ -142,13 +168,13 @@ export function parseRecent(text: string | null, platform: NodeJS.Platform = pro
   const out: RecentEntry[] = [];
   for (const raw of record.recent) {
     const value = v1 ? raw : raw !== null && typeof raw === 'object' ? (raw as { path?: unknown }).path : undefined;
-    if (!isBundlePath(value)) continue;
+    if (!isBundlePath(value, platform)) continue;
     const bundle = normal(value);
     if (out.some((other) => same(other.path, bundle, platform))) continue;
     const openedAt = v1 ? null : (raw as { openedAt?: unknown }).openedAt;
     out.push({ path: bundle, openedAt: isInstant(openedAt) ? openedAt : null });
   }
-  const folder = !v1 && isBundlePath(record.folder) ? normal(record.folder) : null;
+  const folder = !v1 && isBundlePath(record.folder, platform) ? normal(record.folder) : null;
   return { recent: out.slice(0, RECENT_MAX), folder };
 }
 
@@ -201,9 +227,10 @@ export function nameReason(name: string): NameReason | null {
 }
 
 // The new project's target: the shell makes the path, so the renderer never
-// builds one. Null when the folder is not absolute or the name no string.
-export function newTarget(request: { folder: unknown; name: unknown; numbered?: boolean }, fs: Pick<ProjectsFs, 'exists'>): NewTarget | null {
-  if (!isBundlePath(request.folder) || typeof request.name !== 'string') return null;
+// builds one. Null when the folder is not an absolute local path (a share
+// or a device path is refused before the disk is asked) or the name no string.
+export function newTarget(request: { folder: unknown; name: unknown; numbered?: boolean }, fs: Pick<ProjectsFs, 'exists'>, platform: NodeJS.Platform = process.platform): NewTarget | null {
+  if (!isBundlePath(request.folder, platform) || typeof request.name !== 'string') return null;
   const folder = normal(request.folder);
   const name = request.name;
   const reason = nameReason(name);
