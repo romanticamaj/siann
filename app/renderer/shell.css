@@ -1274,12 +1274,13 @@ dialog.dlg:focus { outline: none; }
 .start-view .rec-list .ic { width: calc(var(--space) * 7); height: calc(var(--space) * 7); border-radius: var(--radius-6); background: var(--bg-4); display: grid; place-items: center; color: var(--tx-2); }
 .start-view .rec-list li > span:nth-child(2) { min-width: 0; }
 .start-view .rec-list b { display: block; font-size: var(--fs-session); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.start-view .rec-list small { display: block; color: var(--tx-3); font-size: var(--fs-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: calc(var(--space) * 82.5); }
+.start-view .rec-list small { display: block; color: var(--tx-hint); font-size: var(--fs-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: calc(var(--space) * 82.5); }
 .start-view .rec-list .when { display: flex; align-items: center; gap: var(--space); }
 .start-view .rec-list time { color: var(--tx-2); font-size: var(--fs-small); white-space: nowrap; }
 .start-view .rec-list .more { visibility: hidden; }
 .start-view .rec-list li:hover .more, .start-view .rec-list li:focus-within .more, .start-view .rec-list li[aria-selected="true"] .more { visibility: visible; }
-.start-view .rec-list li.missing b { color: var(--tx-3); }
+/* The folder line and a missing project's name at 4.5:1 on a hovered row's --bg-3 (11.2). */
+.start-view .rec-list li.missing b { color: var(--tx-hint); }
 .start-view .rec-list li.missing time { color: var(--warn-2); }
 .start-view .rec-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1h) var(--space-2h); border-top: var(--hairline) solid var(--line); padding: var(--space-3) var(--space-2) 0 0; margin-top: var(--space-2); min-width: 0; }
 /* A count too long beside the button takes a line of its own. */

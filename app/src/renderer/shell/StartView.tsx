@@ -206,6 +206,8 @@ export function NewProjectForm({ name, folder, target, tempoText, withTempo, rat
           aria-describedby={line ? 'start-name-err' : undefined}
           value={name}
           onChange={(event) => onName(event.target.value)}
+          // The name is selected when the field takes focus: typing replaces it.
+          onFocus={(event) => event.currentTarget.select()}
         />
         {line}
       </div>
