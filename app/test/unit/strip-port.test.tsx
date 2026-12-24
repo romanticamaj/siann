@@ -171,7 +171,7 @@ test('a strip has strip()\'s rows in its order and classes, the track colour as 
   assert.equal(text(find(app, byClass('nametag'))), 'Kick');
 });
 
-test('the pan row: the PAN label as the mockup styles it, the knob, the value', () => {
+test('the pan row: the PAN label right-aligned as the mockup has it, its colour and size left to shell.css (mixconsole-a, 11.2), the knob, the value', () => {
   for (const [locale, lang] of [['en', 'en'], ['zh-Hant', 'zh-TW']] as const) {
     // Keys in the mockup carries a ghost (m5b-ui-ghosts); the plain label is Kick's.
     const plain = find(find(parse(loadMockup(lang).strip(MOCKUP.T[0]!, 0)), byClass('strip')), byClass('panrow'));
@@ -180,7 +180,10 @@ test('the pan row: the PAN label as the mockup styles it, the knob, the value', 
     assert.deepEqual(elements(app).filter((el) => !classes(el).includes('value-tooltip')).map(sig), elements(plain).map(sig), locale);
     const [label, knob, value] = elements(app);
     const [mLabel] = elements(plain);
-    for (const property of ['text-align', 'color', 'font-size']) assert.equal(styleOf(label!, property), styleOf(mLabel!, property), `${locale} ${property}`);
+    assert.equal(styleOf(label!, 'text-align'), styleOf(mLabel!, 'text-align'), locale);
+    // The old mockup's --tx-4 and 10.5 px are below 11.2; shell.css's .strip rule
+    // sets --tx-hint at --fs-small (mixconsole e2e (9) measures it).
+    for (const property of ['color', 'font-size']) assert.equal(styleOf(label!, property), undefined, `${locale} ${property}`);
     assert.equal(text(label!), text(mLabel!), locale);
     assert.equal(knob!.tag, 'svg');
     assert.equal(knob!.attrs.role, 'slider');
@@ -346,7 +349,8 @@ test('the master strip is the mockup\'s .strip.master: its loudness row, scale, 
   assert.deepEqual(elements(loudness!).map(sig), elements(mockLoudness).map(sig));
   const [label, value] = elements(loudness!);
   assert.equal(text(label!), 'LUFS-S');
-  assert.equal(styleOf(label!, 'color'), styleOf(elements(mockLoudness)[0]!, 'color'));
+  // The label's colour is shell.css's --tx-hint (mixconsole-a, 11.2), not the old mockup's inline --tx-4.
+  assert.equal(styleOf(label!, 'color'), undefined);
   assert.equal(styleOf(value!, 'color'), styleOf(elements(mockLoudness)[1]!, 'color'));
   assert.equal(text(value!), '', 'the value is written by the meter surface, not React');
   assert.equal(value!.attrs['data-testid'], 'strip-master-lufs');

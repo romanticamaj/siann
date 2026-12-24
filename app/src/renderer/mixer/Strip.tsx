@@ -77,7 +77,7 @@
 import { memo, useContext, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 
 import { formatDb, formatPan } from '../format';
-import { useLocale, useT } from '../i18n/t';
+import { useT } from '../i18n/t';
 import type { MasterEntity, TrackEntity } from '../model/document';
 import type { GestureController } from '../model/gesture-controller';
 import type { LoudnessField } from '../model/loudness-store';
@@ -322,7 +322,6 @@ export interface PanRowProps {
 // track's and a bus's alike.
 export function PanRow({ id, name, value, entityRef, gestures, listed, disabledReason = null, ghost, view, prefix = '' }: PanRowProps) {
   const t = useT();
-  const locale = useLocale();
   const row = useRef<HTMLDivElement | null>(null);
   const knob = useRef<SVGSVGElement | null>(null);
   const tooltip = useRef<HTMLSpanElement | null>(null);
@@ -344,8 +343,9 @@ export function PanRow({ id, name, value, entityRef, gestures, listed, disabledR
     tooltip: (text) => showTooltip(tooltip.current, text),
   });
   const text = formatPan(value);
-  // The mockup's label: right-aligned in --tx-4, the micro size in Latin, the 10.5 px size in Chinese.
-  const label: CSSProperties = { textAlign: 'right', color: 'var(--tx-4)', fontSize: locale.startsWith('zh') ? 'var(--fs-10h)' : 'var(--fs-micro)' };
+  // The mockup's label, right-aligned; its colour and size are shell.css's
+  // (mixconsole-a's: --tx-hint at --fs-small, readable in every locale, 11.2).
+  const label: CSSProperties = { textAlign: 'right' };
   return (
     <div className="panrow" data-part-of="pan" ref={row}>
       {ghost && ghost.step > 0 ? (
@@ -593,8 +593,7 @@ export const Strip = memo(function Strip({ trackId, client, gestures, selected =
 // A proposed bus (m5b-ui-sends-buses) is the same dashed strip, after the bus strips.
 export function GhostStrip({ ghost, view, racks = DEFAULT_RACKS }: { ghost: Extract<Ghost, { kind: 'track-add' | 'bus-add' }>; view: GhostView; racks?: readonly Rack[] }) {
   const t = useT();
-  const locale = useLocale();
-  const label: CSSProperties = { textAlign: 'right', color: 'var(--tx-4)', fontSize: locale.startsWith('zh') ? 'var(--fs-10h)' : 'var(--fs-micro)' };
+  const label: CSSProperties = { textAlign: 'right' };
   const tag: CSSProperties = { fontSize: 'var(--fs-9h)', color: 'var(--ai-2)', fontWeight: 'var(--fw-strong)', letterSpacing: 'var(--letter-spacing-04)' } as CSSProperties;
   const unity = percent(milliDbToPosition(0));
   return (
@@ -668,7 +667,7 @@ function LoudnessRow() {
   if (!can.feature('loudness')) return <div className="panrow" aria-hidden="true" />;
   return (
     <div className="panrow" data-part-of="loudness" data-testid="strip-master-loudness">
-      <span style={{ color: 'var(--tx-4)' }}>{t('strip.loudnessShortTerm')}</span>
+      <span>{t('strip.loudnessShortTerm')}</span>
       <LoudnessValue field="shortTerm" testId="strip-master-lufs" style={{ color: 'var(--tx-1)' }} />
     </div>
   );

@@ -796,6 +796,14 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .mixer-scroll > .strip.sel { box-shadow: inset 0 var(--space-half) 0 var(--tx-1); }
 /* The first bus strip after the tracks: the mockup's three-hairline divider. */
 .strip:not(.bus) + .strip.bus { border-left: calc(var(--hairline) * 3) solid var(--divider); }
+/* The small labels that carry meaning, as mixconsole-a draws them: the pan
+   row, the readout and the name tag at --fs-small (11 px, Chinese text not
+   under 11 px), the pan label, the master's LUFS-S label and the peak value
+   in --tx-hint (the mockup's --tx-label), 4.5:1 or more on the strip, the
+   selected strip and the master (UI redesign 11.2). A clipped peak keeps
+   --err (the .pk.clip rule below). */
+.strip .panrow, .strip .readout, .strip .nametag { font-size: var(--fs-small); }
+.strip .panrow > .lab, .strip [data-part-of="loudness"] > :first-child, .strip .readout .pk { color: var(--tx-hint); }
 /* The fader area holds a gain step's badge (placed inline); the scale is the
    mockup's: 24 px (26 on the master), signed labels at --fs-micro in
    --font-num and --tx-hint, each with its tick. Labels that would come nearer
