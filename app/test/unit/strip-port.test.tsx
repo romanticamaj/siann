@@ -1088,7 +1088,7 @@ test('the Add Bus button stands after the last bus or ghost strip, before the ma
   assert.equal(text(find(button, (el) => el.tag === 'span')), 'Bus');
   assert.equal(text(find(find(renderBuses([kick()], [], [], { locale: 'zh-Hans' }), byAttr('data-testid', 'mixer-add-bus')), (el) => el.tag === 'span')), '总线');
   // Its 11 px label at 4.5:1 on --bg-1 (UI redesign 11.2; the mockup's --tx-label).
-  const label = colourOf('.mixer > .addbus');
+  const label = colourOf('.mixer-scroll > .addbus');
   assert.ok(contrast(label, '--bg-1') >= 4.5, `Add Bus's label ${label} on --bg-1: ${contrast(label, '--bg-1').toFixed(2)}:1`);
   // Without a bus, still there.
   assert.equal(findAll(renderBuses([kick()], [], []), byAttr('data-testid', 'mixer-add-bus')).length, 1);

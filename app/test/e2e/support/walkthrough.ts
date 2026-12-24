@@ -1136,7 +1136,7 @@ export class Walkthrough {
     const plugin = path.basename(testPlugin());
     const strip = page.getByTestId(`mixer-strip-${this.trackA}`);
     await expect(page.getByTestId('rack-inserts')).toHaveAttribute('aria-pressed', 'true');
-    await strip.locator('.ins .slot.empty').first().click();
+    await strip.locator('.ins[data-rack="inserts"] .slot.empty').first().click();
     const picker = page.getByTestId('plugin-picker');
     await expect(picker).toBeVisible();
     const row = picker.locator(`[data-testid="picker-install"][data-file="${plugin}"]`);
@@ -1148,7 +1148,7 @@ export class Walkthrough {
     }
     await this.oneRevision('insert', () => row.getByTestId('picker-choose').click());
     await expect(picker).toBeHidden();
-    const slot = strip.locator('.ins .slot:not(.empty)');
+    const slot = strip.locator('.ins[data-rack="inserts"] .slot:not(.empty)');
     await expect(slot).toHaveCount(1);
     const slotId = (await slot.first().getAttribute('data-slot-id'))!;
     expect(await this.entity(`plugin_slot:${slotId}`)).toMatchObject({ trackId: this.trackA });
@@ -1162,7 +1162,8 @@ export class Walkthrough {
     await page.getByTestId('rack-sends').click();
     await expect(page.getByTestId('rack-sends')).toHaveAttribute('aria-pressed', 'true');
     await this.oneRevision('send', async () => {
-      await strip.locator('.ins .slot.empty').first().click();
+      // Two racks lit now (m5c-ui-mixconsole): the Sends rack's slot.
+      await strip.locator('.ins[data-rack="sends"] .slot.empty').first().click();
       const sendMenu = page.getByTestId('send-menu');
       await expect(sendMenu).toBeVisible();
       await sendMenu.getByTestId(`send-menu-bus-${this.bus}`).click();
@@ -1171,11 +1172,13 @@ export class Walkthrough {
     expect(sends).toHaveLength(1);
     expect(await this.entity(`send:${sends[0]}`)).toMatchObject({ trackId: this.trackA, busId: this.bus });
 
-    // The bus fader and the master fader: one revision per gesture each.
+    // The bus fader and the master fader: one revision per gesture each. A short
+    // drag: with two racks lit the fader is shorter (m5c-ui-mixconsole), and the
+    // master must stay loud enough for F's loopback.
     for (const [testId, ref] of [[`fader-${this.bus}`, `bus:${this.bus}`], ['fader-master', 'master:master']] as const) {
       await this.oneRevision(testId, async () => {
         const cap = await this.capCentre(page.getByTestId(testId));
-        await this.drag(cap, 0, 30);
+        await this.drag(cap, 0, 10);
       });
       await this.gestureIdle();
       expect(((await this.entity(ref))?.gainMilliDb as number | undefined) ?? 0).toBeLessThan(0);

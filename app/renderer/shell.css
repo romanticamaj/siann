@@ -772,9 +772,9 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
    and ghosts' strips and Add Bus scroll sideways in .mixer-scroll (no
    scrollbar drawn: the wheel, a focused control and a reveal scroll it), with
    their meter canvas; the master stands after it at the right edge, its
-   shadow over the strips, with a canvas of its own. The zone body no longer
-   scrolls. */
-.zone-lower > .zone-body { overflow: hidden; }
+   shadow over the strips, with a canvas of its own. The mixer clips what the
+   zone's height cannot hold (racks first, by the rows below). */
+.zone-lower .mixer { overflow: hidden; }
 .mixer-scroll { position: relative; display: flex; flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .mixer-scroll::-webkit-scrollbar { display: none; }
 .mixer > .strip.master { z-index: 2; box-shadow: calc(var(--space-2h) * -1) 0 var(--space-3h) var(--black-a550); }
@@ -1433,9 +1433,9 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 /* The MixConsole's Add Bus (m5c-ui-sends; the mix-ai mockup's .addbus): a
    narrow column before the master, its short label set vertically in
    --tx-hint (the mockup's --tx-label; 4.5:1 on --bg-1, 11.2). */
-.mixer > .addbus { flex: none; width: calc(var(--space) * 7.5); min-height: 0; padding: 0; border: 0; border-right: var(--hairline) solid var(--divider); border-radius: 0; background: var(--bg-1); color: var(--tx-hint); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); font-size: var(--fs-small); }
-.mixer > .addbus:hover:not(:disabled) { background: var(--bg-3); color: var(--tx-1); }
-.mixer > .addbus:disabled { color: var(--tx-4); }
+.mixer-scroll > .addbus { flex: none; width: calc(var(--space) * 7.5); min-height: 0; padding: 0; border: 0; border-right: var(--hairline) solid var(--divider); border-radius: 0; background: var(--bg-1); color: var(--tx-hint); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); font-size: var(--fs-small); }
+.mixer-scroll > .addbus:hover:not(:disabled) { background: var(--bg-3); color: var(--tx-1); }
+.mixer-scroll > .addbus:disabled { color: var(--tx-4); }
 .addbus > span { writing-mode: vertical-rl; letter-spacing: var(--letter-spacing-10); }
 /* A bus strip's name tag (m5c-ui-sends; the mix-ai mockup's .strip.bus): dark,
    the bus's colour in its text and a bar at its start. */

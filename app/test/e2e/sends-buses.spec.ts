@@ -258,7 +258,8 @@ test('(a) a bus from the menu, a post-fader send, the bus meter following the fa
   await expect(page.locator('[data-testid^="mixer-strip-bus-"]')).toHaveCount(0);
 
   // The MixConsole's Add Bus button, before the master: one bus.add, the new bus selected and in view.
-  const order2 = await page.locator('[data-testid="mixer"] > *').evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')).filter(Boolean));
+  // The scroller's strips, then the pinned master (m5c-ui-mixconsole).
+  const order2 = await page.locator('[data-testid="mixer-scroll"] > *, [data-testid="mixer"] > *').evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')).filter((id) => id && !['mixer-scroll', 'mixer-meters', 'master-meters'].includes(id)));
   expect(order2.slice(0, 4)).toEqual([`mixer-strip-${KEYS}`, `mixer-strip-${PAD}`, 'mixer-add-bus', 'mixer-strip-master']);
   const added = await addBusFromButton();
   expect((await entity(`bus:${added}`))?.name).toBe('Bus 1');
