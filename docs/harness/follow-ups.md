@@ -409,6 +409,34 @@ For `m5c-ui-mixconsole`, which owns the MixConsole's geometry:
    strip would need a new token or a shared rule. Only the name tag is ported
    (`.strip.bus .nametag`).
 
+## After interface wave 5 (m5c-ui-mixconsole, m5c-ui-start-projects)
+
+Left by the review at landing, 2026-12-24:
+
+1. The fader at the default lower zone: with two racks lit at 280 px the fader
+   is about 60 px and the scale shows five labels, where the accepted design
+   promised 140 px (UI redesign 11.1, "Heights"). A taller default is a change
+   to `--lower-zone-h`, the maintainer's.
+2. The MixConsole draws no scrollbar and the master is pinned, so nothing but a
+   strip cut under the master's shadow says that more strips or Add Bus lie to
+   the right. A scroll cue needs a look the mockup does not give.
+3. The saved state: the amber dot stays in the session button and the status
+   bar still reads "Saved · rN"; the words are the tooltip, the accessible
+   name and the menu's first line. Read strictly, acceptance item 2 of
+   `m5c-ui-start-projects` asks for words in place of both (UI redesign 11.1,
+   "The saved state in words").
+4. The fidelity run makes its seeded project folders at the system drive's root
+   on Windows (`C:\siann-fidelity-*`), so that no user name is in a
+   screenshot; a run that is killed leaves them there.
+5. The fidelity run has no state for `mixconsole-a` (two racks at 372 px, the
+   strips scrolled under the pinned master, a selected strip): only the tour
+   shoots them (72 to 74), one locale per run.
+6. A bus cannot be renamed from the keyboard: its name tag takes the focus and
+   selects, but the rename is a double-click only.
+7. A project on a network share cannot be created or listed: the shell refuses
+   a share path as the engine's `session.create` does (UI redesign 11.1,
+   "Paths from the renderer").
+
 ## Where tests run
 
 - GitHub Actions is the required gate. It has no audio device and no third-party

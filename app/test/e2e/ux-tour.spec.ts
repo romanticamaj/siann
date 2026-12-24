@@ -2655,7 +2655,7 @@ test('MixConsole tour (m5c-ui-mixconsole)', async () => {
     await shoot(
       page,
       'MixConsole: a strip clicked and selected',
-      'A click on Vox Lead\'s name tag (or the strip\'s blank area) selects the track, as a click on its header does: the strip\'s top line and aria-selected, the header\'s selection, the Inspector and the Channel zone follow. Ctrl toggles and Shift extends as in the track list; a fader, a button, a knob or a slot selects nothing. Reference: mix-ai/shots/mixconsole-a.png (the selected strip).',
+      'A click on Vox Lead\'s name tag (or the strip\'s blank area) selects the track, as a click on its header does: the strip\'s top line and its name tag pressed (aria-pressed), the header\'s selection, the Inspector and the Channel zone follow. Ctrl toggles and Shift extends as in the track list; a fader, a button, a knob or a slot selects nothing; Enter or Space on the focused name tag selects too. Reference: mix-ai/shots/mixconsole-a.png (the selected strip).',
       { number: next(), ...feature },
     );
     await racks.getByTestId('rack-sends').click();
@@ -2733,7 +2733,7 @@ test('Start view and project menu tour (m5c-ui-start-projects)', async () => {
     await page.getByTestId('start-name').fill('Night Drive Remix');
     // The filter with nothing matching.
     await page.getByTestId('start-filter').fill('zzz');
-    await shoot(page, 'Start view: a filter with no match', 'The filter narrows the list by name; with nothing left, one quiet row says so. The count stays the whole list\'s.', { number: next(), ...feature });
+    await shoot(page, 'Start view: a filter with no match', 'The filter narrows the list by name; with nothing left, one quiet row says so, and the count line counts the rows shown (0 projects), as the mockup\'s does.', { number: next(), ...feature });
     await page.getByTestId('start-filter').fill('');
     // The missing row's menu.
     await page.getByTestId('start-recent-1').click();
@@ -2753,7 +2753,7 @@ test('Start view and project menu tour (m5c-ui-start-projects)', async () => {
     await expect(name).toHaveAttribute('data-unsaved', 'true');
     await name.click();
     await expect(page.getByTestId('project-menu')).toBeVisible();
-    await shoot(page, 'Project menu: changed since the save', 'A click on the project\'s name (its dot: changed since the last save) opens its menu: the first line says the saved state in words ("Last saved 14:02, 1 change since"), then Save, Rename Project…, Show in folder, Export Audio…, the recent projects and Close Project. Reference: arrange/shots/transport-a-state3.png.', { number: next(), ...feature });
+    await shoot(page, 'Project menu: changed since the save', 'A click on the project\'s name (its dot: changed since the last save) opens its menu: the first line says the saved state in words (no Save yet in this run, so "1 change since it was opened"; after a Save, "Last saved 14:02, 1 change since"), then Save, Rename Project…, Show in folder, Export Audio…, the recent projects and Close Project. Reference: arrange/shots/transport-a-state3.png.', { number: next(), ...feature });
     await page.getByTestId('project-menu-project.save').click();
     await expect(name).not.toHaveAttribute('data-unsaved', 'true');
     await name.click();
