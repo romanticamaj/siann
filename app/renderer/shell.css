@@ -1287,6 +1287,8 @@ dialog.dlg:focus { outline: none; }
 .start-view .start-error { margin: 0; max-width: calc(var(--space) * 225); color: var(--err-2); overflow-wrap: anywhere; }
 /* The top bar over the start view (start-a): the brand, SIANN in --tx-2 and
    the hint on the right. */
+/* With no transport between them, the hint still stands in the bar's last column, at its right end. */
+.topbar > .tb-left + .tb-right { grid-column: 3; justify-self: end; }
 .topbar .product { font-weight: 600; font-size: var(--fs-session); color: var(--tx-2); padding: 0 var(--space-2); }
 .topbar .tb-right > .hint { color: var(--tx-hint); font-size: var(--fs-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 /* The session name as the project menu's button (transport-a): the
