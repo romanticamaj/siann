@@ -24,6 +24,10 @@
 //     beside the fader.
 // (8) With two racks and 24 tracks, zero React commits while playing and no
 //     meter frame while idle (profiling bundle).
+// (9) In Traditional Chinese the strip's small labels that carry meaning (the
+//     pan label, the master's LUFS-S label, the peak values) are --tx-hint at
+//     4.5:1 or more on their strip, selected or not and on the master, and
+//     they and the name tags are at least 11 px (11.2).
 //
 // Waits are Playwright condition waits; none sleeps.
 
@@ -57,10 +61,10 @@ test.afterEach(async () => {
   scratch = '';
 });
 
-async function launch(env: Record<string, string> = {}): Promise<void> {
+async function launch(env: Record<string, string> = {}, languages: readonly string[] = ['en-US']): Promise<void> {
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-mixconsole-'));
   const sessionDir = seedBundle(scratch, TRACKS, [{ id: 'clp_first', trackId: FIRST, at: 0 }]);
-  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], hook: true, env });
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages, hook: true, env });
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   await resize(WIDE);
@@ -425,4 +429,58 @@ test('(8) with two racks and 24 tracks: zero React commits while playing, no met
   await expect.poll(() => meterFrames()).toBeGreaterThan(frames + 120);
   expect(await commits()).toBe(before);
   await client!.call('transport.stop');
+});
+
+test('(9) in zh-TW the pan label, LUFS-S and the peak values are --tx-hint at 4.5:1 on their strip, and they and the name tags are 11 px or more', async () => {
+  await launch({}, ['zh-TW']);
+  await strip(SECOND).locator('.nametag').click();
+  await expect(strip(SECOND)).toHaveClass(/\bsel\b/);
+  await expect(page.getByTestId('strip-master-loudness')).toBeVisible();
+  const read = (root: Locator) =>
+    root.evaluate((s) => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--tx-hint)';
+      document.body.append(probe);
+      const hint = getComputedStyle(probe).color;
+      probe.remove();
+      const parse = (c: string) => (c.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+      const lum = (c: string) => {
+        const [r, g, b] = parse(c).map((v) => {
+          const x = v / 255;
+          return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      const back = getComputedStyle(s).backgroundColor;
+      const ratio = (c: string) => {
+        const [a, b] = [lum(c), lum(back)].sort((x, y) => y - x);
+        return (a! + 0.05) / (b! + 0.05);
+      };
+      const label = (sel: string) => {
+        const el = s.querySelector(sel);
+        if (!el) return null;
+        const style = getComputedStyle(el);
+        return { text: (el.textContent ?? '').trim(), colour: style.color, size: parseFloat(style.fontSize), ratio: ratio(style.color) };
+      };
+      return {
+        hint,
+        pan: label('.panrow > .lab'),
+        loudness: label('[data-part-of="loudness"] > span:first-child'),
+        peak: label('.readout .pk'),
+        name: label('.nametag'),
+      };
+    });
+  for (const [who, root] of [['track', strip(FIRST)], ['selected track', strip(SECOND)], ['master', page.getByTestId('mixer-strip-master')]] as const) {
+    const r = await read(root);
+    const labels = who === 'master' ? { loudness: r.loudness, peak: r.peak } : { pan: r.pan, peak: r.peak };
+    for (const [part, l] of Object.entries(labels)) {
+      expect(l, `${who} ${part}`).not.toBeNull();
+      expect(l!.colour, `${who} ${part}`).toBe(r.hint);
+      expect(l!.ratio, `${who} ${part}`).toBeGreaterThanOrEqual(4.5);
+      expect(l!.size, `${who} ${part}`).toBeGreaterThanOrEqual(11);
+    }
+    expect(r.name, `${who} name`).not.toBeNull();
+    expect(r.name!.size, `${who} name`).toBeGreaterThanOrEqual(11);
+  }
+  expect((await read(strip(FIRST))).pan!.text).toBe('聲相');
 });
