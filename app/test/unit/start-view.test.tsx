@@ -120,9 +120,13 @@ function column(props: Partial<RecentColumnProps> = {}): string {
   return renderToStaticMarkup(<RecentColumn {...base} {...props} />);
 }
 
+// React writes some attributes in their DOM property's case (noValidate,
+// autoComplete, spellCheck, readOnly, inputMode, dateTime); HTML reads them
+// without regard to case.
+//
 // The opening tags in document order, as "tag.class1.class2".
 function outline(markup: string): string[] {
-  return [...markup.matchAll(/<([a-z0-9]+)((?:\s[^>]*)?)>/g)].map(([, tag, attrs]) => {
+  return [...markup.matchAll(/<([a-z0-9]+)((?:\s[^>]*)?)\/?>/g)].map(([, tag, attrs]) => {
     const cls = /\sclass="([^"]*)"/.exec(attrs!)?.[1]?.trim().split(/\s+/).filter(Boolean) ?? [];
     return `${tag}${cls.map((c) => `.${c}`).join('')}`;
   });
@@ -134,7 +138,7 @@ function children(markup: string, open: RegExp): string[] {
   assert.ok(at >= 0, `${open} in ${markup}`);
   const out: string[] = [];
   let depth = 0;
-  const re = /<(\/?)([a-z0-9]+)((?:\s[^>]*)?)>/g;
+  const re = /<(\/?)([a-z0-9]+)((?:\s[^>]*)?)\/?>/g;
   re.lastIndex = at;
   for (let m = re.exec(markup); m; m = re.exec(markup)) {
     const [whole, close, tag] = m;
@@ -169,16 +173,16 @@ test('the form: start-a\'s fields without the time signature, the sample rate re
     try {
       const t = translator(locale);
       const markup = form();
-      assert.match(markup, /^<form class="new" data-testid="start-form" novalidate="">/);
+      assert.match(markup, /^<form class="new" data-testid="start-form" noValidate="">/);
       assert.deepEqual(children(markup, /<form /), ['h2', 'div.fld', 'div.fld', 'div.facts', 'div.create']);
       assert.ok(markup.includes(`<h2>${t('start.newTitle')}</h2>`), locale);
       // The name: label, input, no error line while there is none.
       assert.deepEqual(children(markup, /<div class="fld">/), ['label', 'input.input']);
       assert.ok(markup.includes(`<label for="start-name">${t('start.name')}</label>`), locale);
-      assert.match(markup, /<input class="input" id="start-name" data-testid="start-name" autocomplete="off" spellcheck="false" value="Untitled Project 3"/);
+      assert.match(markup, /<input class="input" id="start-name" data-testid="start-name" autoComplete="off" spellCheck="false" value="Untitled Project 3"/);
       // The place: read-only, Browse…, and the line of what will be created.
       assert.ok(markup.includes(`<label for="start-place">${t('start.place')}</label>`), locale);
-      assert.match(markup, /<div class="path"><input class="input" id="start-place" data-testid="start-place" readonly="" title="[^"]*" value="[^"]*"\/><button type="button" class="btn" data-testid="start-browse">/);
+      assert.match(markup, /<div class="path"><input class="input" id="start-place" data-testid="start-place" readOnly="" title="[^"]*" value="[^"]*"\/><button type="button" class="btn" data-testid="start-browse">/);
       assert.ok(markup.includes(`>${t('start.browse')}</button>`), locale);
       assert.ok(markup.includes(`<div class="where">${t('start.where')}<b data-testid="start-where" title="${FREE.path}">${FREE.path}</b></div>`), markup);
       // The facts: the tempo, then the sample rate as a read-only line; no time signature.
@@ -229,7 +233,7 @@ test('the recent column: rec-head with the filter, the listbox of rows with thei
       const markup = column({ locale });
       assert.match(markup, /^<div class="rec">/);
       assert.deepEqual(children(markup, /<div class="rec">/), ['div.rec-head', 'ul.rec-list', 'div.rec-foot']);
-      assert.ok(markup.includes(`<div class="rec-head"><h2 id="start-recent-title">${t('start.recent')}</h2><input class="input" data-testid="start-filter" placeholder="${t('start.filter')}" aria-label="${t('start.filter')}" autocomplete="off" spellcheck="false" value=""/></div>`), markup);
+      assert.ok(markup.includes(`<div class="rec-head"><h2 id="start-recent-title">${t('start.recent')}</h2><input class="input" data-testid="start-filter" placeholder="${t('start.filter')}" aria-label="${t('start.filter')}" autoComplete="off" spellCheck="false" value=""/></div>`), markup);
       assert.match(markup, /<ul class="rec-list" role="listbox" aria-labelledby="start-recent-title" data-testid="start-recent" tabindex="-1"[^>]*>/);
       // Each row: .ic, the name over the folder, the time and the "⋯" button.
       assert.deepEqual(children(markup, /<li role="option"[^>]*data-testid="start-recent-1"/), ['span.ic', 'span', 'span.when']);

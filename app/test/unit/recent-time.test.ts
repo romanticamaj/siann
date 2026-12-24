@@ -44,7 +44,9 @@ test('within the last 6 days the weekday and the numeric date; the same year the
     const withYear = new Intl.DateTimeFormat(lang, { year: 'numeric', month: 'numeric', day: 'numeric', timeZone: TAIPEI });
     // Friday 18 December, 6 days before.
     const friday = new Date('2026-12-18T02:00:00.000Z');
-    assert.equal(recentTime(friday.toISOString(), NOW, locale, TAIPEI)!.text, weekday.format(friday), locale);
+    // English as Intl writes it; Chinese as the mockup does, the date then the weekday ("12/18 週五", not Intl's "12/18（週五）").
+    const shortDay = new Intl.DateTimeFormat(lang, { weekday: 'short', timeZone: TAIPEI }).format(friday);
+    assert.equal(recentTime(friday.toISOString(), NOW, locale, TAIPEI)!.text, locale === 'en' ? weekday.format(friday) : `${sameYear.format(friday)} ${shortDay}`, locale);
     assert.ok(!recentTime(friday.toISOString(), NOW, locale, TAIPEI)!.text.includes('10:00'), 'no hour');
     // 7 days before: the numeric date.
     const seven = new Date('2026-12-17T02:00:00.000Z');

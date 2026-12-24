@@ -131,6 +131,31 @@ test('create sends session.create {path, name} on the shell\'s path, the tempo o
   assert.equal(project.getSnapshot().createError, null);
 });
 
+test('create waits for the client to name the created session before the tempo and the Save, and tells the saved mark a project is being served', async () => {
+  const client = scriptedClient({ 'session.create': { sessionId: 'ses_new', revision: 'r1', documentHash: 'sha256:0' } });
+  const { shell } = scriptedShell();
+  const steps: string[] = [];
+  let release: () => void = () => undefined;
+  const project = new ProjectController({
+    client: { request: (method, params, expected) => (steps.push(method), client.request(method, params, expected)) },
+    shell,
+    locale: () => 'en',
+    toasts: toasts(),
+    saved: { saved: (revision) => steps.push(`saved ${revision}`), opening: () => steps.push('opening') },
+    served: (sessionId) => {
+      steps.push(`served ${sessionId}`);
+      return new Promise<void>((resolve) => (release = resolve));
+    },
+  });
+  await project.start();
+  const created = project.create({ folder: MUSIC, name: 'Night Drive', milliBpm: 96_000 }, ALL);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(steps, ['opening', 'session.create', 'served ses_new'], 'nothing more until the client names the session');
+  release();
+  assert.equal(await created, true);
+  assert.deepEqual(steps, ['opening', 'session.create', 'served ses_new', 'command.execute', 'session.save', 'saved r2']);
+});
+
 test('create at 120, or on an engine without session.set_tempo, sends no tempo', async () => {
   for (const [milliBpm, can] of [
     [120_000, ALL],

@@ -585,5 +585,6 @@ test('over the start view the top bar is the brand, SIANN and the hint, nothing 
   assert.deepEqual(children(markup, /<div class="tb-left">/), ['h1.visually-hidden', 'div.brand[brand]', 'span.product']);
   assert.ok(markup.includes('<span class="product">SIANN</span>'), markup);
   assert.ok(markup.includes(`<div class="tb-right"><span class="hint" data-testid="top-bar-hint">${t('topbar.noProject')}</span></div>`), markup);
-  for (const gone of ['session-name', 'branch-chip', 'data-part="undo"', 'transport', 'dsp-load', 'zone-buttons', 'plans-button']) assert.ok(!markup.includes(gone), gone);
+  // (The hint's words name the transport: the bar's own markup is what must be absent.)
+  for (const gone of ['session-name', 'branch-chip', 'data-part="undo"', 'class="transport', 'data-testid="transport', 'dsp-load', 'zone-buttons', 'plans-button']) assert.ok(!markup.includes(gone), gone);
 });

@@ -151,3 +151,36 @@ test('savedAt comes from the injected clock at saved(); the changes count is the
   assert.equal(mark.changes(), 0);
   mark.destroy();
 });
+
+test('a Save made for a project being served survives its epoch, whichever comes first; a failed open and the next epoch do not keep one', () => {
+  const engine = fakeClient();
+  const now = new Date('2026-12-24T06:32:00.000Z');
+  const mark = new SavedMark(engine.client, () => now);
+  engine.sync('r3');
+  mark.saved('r3');
+  // New Project: opening(), session.create, session.save answers before the session.opened event.
+  mark.opening();
+  assert.equal(mark.savedAt(), null, 'the old project\'s Save is not the new one\'s');
+  mark.saved('r1');
+  engine.epoch();
+  engine.sync('r1');
+  assert.deepEqual(mark.savedAt(), now);
+  assert.equal(mark.getSnapshot(), false);
+  // The event first, then the Save.
+  mark.opening();
+  engine.epoch();
+  engine.sync('r1');
+  mark.saved('r1');
+  assert.deepEqual(mark.savedAt(), now);
+  // Only the one epoch keeps it: the next (an engine restart, another project) drops it.
+  engine.epoch();
+  assert.equal(mark.savedAt(), null);
+  // A failed open: the epoch after it is not the project's.
+  mark.saved('r1');
+  mark.opening();
+  mark.saved('r1');
+  mark.openFailed();
+  engine.epoch();
+  assert.equal(mark.savedAt(), null);
+  mark.destroy();
+});
