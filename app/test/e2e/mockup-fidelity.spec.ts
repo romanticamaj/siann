@@ -67,6 +67,7 @@ import {
   type LocaleReport,
   type Manifest,
   type Part,
+  type Image,
   type Rect,
   type RegionReport,
 } from './support/fidelity-core';
@@ -289,6 +290,53 @@ test.afterEach(async () => {
   if (scratch) fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   scratch = '';
 });
+
+// Two images side by side, the mockup's on the left, on the window's
+// background colour where one is shorter (m5c-ui-start-projects).
+function sideBySide(left: Image, right: Image): Image {
+  const gap = 16;
+  const width = left.width + gap + right.width;
+  const height = Math.max(left.height, right.height);
+  const data = new Uint8Array(width * height * 4);
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = 9;
+    data[i + 1] = 10;
+    data[i + 2] = 13;
+    data[i + 3] = 255;
+  }
+  const blit = (image: Image, x0: number) => {
+    for (let y = 0; y < image.height; y += 1) data.set(image.data.subarray(y * image.width * 4, (y + 1) * image.width * 4), (y * width + x0) * 4);
+  };
+  blit(left, 0);
+  blit(right, left.width + gap);
+  return { width, height, data };
+}
+
+// m5c-ui-start-projects' states, beside the arrange mockup's shots (the
+// mockup is Chinese only, 11.2): the project menu open on the session name
+// (transport-a state 3), then Close Project and the start view (start-a).
+// Last, as Close Project leaves the measured session.
+async function startProjectStates(page: Page, dir: string, locale: string, notes: string[]): Promise<void> {
+  const shots = path.join(REPO, 'docs', 'superpowers', 'specs', '2026-12-20-siann-ux-review', 'arrange', 'shots');
+  const pair = async (file: string, mockup: string) => {
+    await painted(page);
+    const app = decodePng(await page.screenshot());
+    fs.writeFileSync(path.join(dir, `${file}.app.png`), encodePng(app));
+    fs.writeFileSync(path.join(dir, `${file}.side-by-side.png`), encodePng(sideBySide(decodePng(fs.readFileSync(path.join(shots, mockup))), app)));
+  };
+  const name = page.getByTestId('session-name');
+  await expect(name).toHaveAttribute('aria-haspopup', 'menu');
+  await name.click();
+  await expect(page.getByTestId('project-menu')).toBeVisible();
+  await pair('project-menu', 'transport-a-state3.png');
+  notes.push(`The project menu open on the session name (the saved state in words, Save, Rename, Show in File Manager, Export Audio Mixdown, the recent projects, Close Project) is ${locale}/project-menu.app.png; ${locale}/project-menu.side-by-side.png sets it beside docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/shots/transport-a-state3.png (left).`);
+  await page.getByTestId('project-menu-project.close').click();
+  await expect(page.getByTestId('start-view')).toBeVisible();
+  await expect(page.getByTestId('start-name')).not.toHaveValue('');
+  await page.mouse.move(VIEW.width - 2, 1);
+  await pair('start-view', 'start-a.png');
+  notes.push(`The start view after Close Project (the new project form and the recent projects, the audio row under them; the top bar the brand, SIANN and the hint) is ${locale}/start-view.app.png; ${locale}/start-view.side-by-side.png sets it beside docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/shots/start-a.png (left). The mockup has no audio row (m5c-ui-status-first-run's) and draws the time signature, which this version leaves out (11.3).`);
+}
 
 // m5b-ui-recording's app-only states (see the call in the gate's test). Vox
 // Lead is armed on Mono In 1 with the fake device's input open (stageSession).
@@ -875,6 +923,11 @@ for (const [locale, setting] of Object.entries(MANIFEST.locales)) {
     // nothing armed, and the pending takes dialog after the engine is killed
     // while recording (the restarted engine lists the take).
     await recordingStates(page, dir, locale, notes, mockupParts.parts);
+
+    // m5c-ui-start-projects' states beside the arrange mockup's shots: the
+    // project menu, then Close Project and the start view (last, as it
+    // leaves the session).
+    await startProjectStates(page, dir, locale, notes);
 
     const entry: LocaleReport = { locale, comparison, regions, extra, notes };
     report.locales.push(entry);

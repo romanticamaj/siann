@@ -514,9 +514,11 @@ export class Walkthrough {
 
     // New Project: the start view's form, its name and Enter (m5c-ui-start-projects).
     await expect(page.getByTestId('start-name')).toBeFocused();
-    await page.getByTestId('start-name').fill('Walk');
+    // The field has the focus with the default name: select it all and type over it, as a user does.
+    await page.keyboard.press(`${MOD}+KeyA`);
+    await page.keyboard.type('Walk');
     await expect(page.getByTestId('start-where')).toHaveText(this.#bundle);
-    await page.getByTestId('start-name').press('Enter');
+    await page.keyboard.press('Enter');
     await expect(page.getByTestId('session-name')).toHaveAttribute('data-name', 'Walk');
     await expect(page.getByTestId('start-view')).toHaveCount(0);
     expect(fs.existsSync(path.join(this.#bundle, 'session.json'))).toBe(true);
