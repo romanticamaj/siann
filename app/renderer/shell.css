@@ -1557,14 +1557,15 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
 .record-card .btn0.strong { border-color: var(--tx-3); }
 .record-card .btn0.quiet { background: transparent; border-color: transparent; color: var(--tx-2); }
 .record-card .menu { position: static; min-width: 0; margin: 0 calc(var(--space-2) * -1); padding: 0; border: 0; background: none; box-shadow: none; font-size: var(--fs-small); }
-.record-card [role="option"] { display: grid; grid-template-columns: calc(var(--space) * 6.5) 1fr auto; gap: var(--space-1h); align-items: center; min-height: calc(var(--space) * 6); padding: 0 var(--space-2); border-radius: var(--radius-4); color: var(--tx-1); cursor: pointer; outline: none; }
+.record-card [role="option"] { display: grid; grid-template-columns: calc(var(--space) * 6.5) 1fr auto; gap: var(--space-1h); align-items: center; min-height: calc(var(--space) * 6); white-space: nowrap; padding: 0 var(--space-2); border-radius: var(--radius-4); color: var(--tx-1); cursor: pointer; outline: none; }
 .record-card [role="option"]:hover, .record-card [role="option"]:focus-visible { background: var(--bg-5); }
 .record-card [role="option"][aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .record-card [role="option"][aria-disabled="true"]:hover { background: none; }
 .record-card [role="option"] .pn { font-family: var(--font-num); color: var(--tx-3); }
 /* m5c-ui-io-names: each option's live level at the row's right end, in the
    menu's small size (the mockup's `.menu [role=option] .lvl`, 56x4), as the
-   input menu's. */
+   input menu's. A name stays on its line, as the input menu's: the card,
+   min-content wide at least, grows for a long one. */
 .record-card [role="option"] .lvl { width: calc(var(--level-w) * 7 / 12); height: calc(var(--level-h) * 2 / 3); }
 .record-card [role="option"] .lvl.two { height: calc(var(--level-h) * 4 / 3 + var(--hairline)); }
 .monitor-menu { position: fixed; width: var(--popover-w); max-width: 100vw; padding: var(--space); line-height: var(--line-height); outline: none; }
