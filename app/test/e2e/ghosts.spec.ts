@@ -443,21 +443,21 @@ test('the DOM ghosts fade in over 150 ms, and not at all with reduced motion', a
 test('while B plays the plan its ticked steps\' ghosts are solid; A brings them back dashed (m5c-ui-plans)', async () => {
   const modes = () => page.evaluate(() => (window as unknown as { __siannGhosts: { list(): Array<{ kind: string; step: number; mode?: string }> } }).__siannGhosts.list().map((g) => `${g.kind} ${g.step} ${g.mode ?? ''}`));
   await expect.poll(async () => (await ghosts()).length).toBe(EXPECTED.length);
-  expect((await modes()).every((m) => !m.endsWith(' solid'))).toBe(true);
+  await expect.poll(async () => (await modes()).every((m) => !m.endsWith(' solid'))).toBe(true);
   await step(2).getByRole('checkbox').uncheck();
   // step-2 is the third step (the gain on trk_a): its ghost is numbered 3.
   await expect.poll(async () => (await ghosts()).length).toBe(EXPECTED.length - 1);
-  const ticked = (await ghosts()).filter((g) => g.step !== 3);
+  const ticked = EXPECTED.filter(([, at]) => at !== 3).map(([kind, at]) => ({ kind, step: at }));
   await page.getByTestId('plan-listen-b').click();
   await expect.poll(async () => (await engine.call('session.inspect')).heard).toBe('preview');
   await expect(page.getByTestId('plan-ticks-locked')).toBeVisible();
   await expect(step(1).getByRole('checkbox')).toBeDisabled();
   await expect.poll(async () => pairs(await ghosts())).toEqual(pairs(ticked));
-  expect((await modes()).every((m) => m.endsWith(' solid'))).toBe(true);
+  await expect.poll(async () => (await modes()).every((m) => m.endsWith(' solid'))).toBe(true);
   await page.getByTestId('plan-listen-a').click();
   await expect.poll(async () => (await engine.call('session.inspect')).heard).toBe('main');
   await expect.poll(async () => pairs(await ghosts())).toEqual(pairs(ticked));
-  expect((await modes()).every((m) => !m.endsWith(' solid'))).toBe(true);
+  await expect.poll(async () => (await modes()).every((m) => !m.endsWith(' solid'))).toBe(true);
   await step(2).getByRole('checkbox').check();
   await expect.poll(async () => (await ghosts()).length).toBe(EXPECTED.length);
 });

@@ -392,10 +392,15 @@ export async function stageSession(app: ElectronApplication, page: Page, notes: 
   // The agent's text reads the mockup's in this locale (UI redesign 10.7, 3).
   await expect(page.locator('[data-part="plan-title"]')).toHaveText(text.titles.plan);
   await expect(page.locator('[data-part="plan-intent"]')).toHaveText(text.intent);
-  await expect(page.locator('[data-part-item="plan-history"] > b')).toHaveText([text.titles.applied, text.titles.rejected, text.titles.stale]);
-  await expect(page.locator('[data-part-item="plan-history"]').nth(1).locator('small')).toContainText(text.note);
+  // m5c-ui-plans: the stale plan waits (Needs update) beside the card; the
+  // applied and the rejected one are History rows, the rejection's reason
+  // under its name.
+  for (const [hash, title] of [[stale, text.titles.stale], [applied, text.titles.applied], [rejected, text.titles.rejected]] as const) {
+    await expect(page.getByTestId(`plan-${hash8(hash)}`).locator('.tt'), title).toHaveText(title);
+  }
+  await expect(page.getByTestId(`plan-detail-${hash8(rejected)}`)).toContainText(text.note);
   await expect(page.getByTestId(`plan-state-${hash8(applied)}`)).toHaveAttribute('data-state', 'applied');
-  await expect(page.getByTestId(`plan-state-${hash8(stale)}`)).toHaveAttribute('data-badge', 'stale');
+  await expect(page.getByTestId(`plan-state-${hash8(stale)}`)).toHaveAttribute('data-status', 'needsUpdate');
   // The Plans button counts the one validated plan, as the mockup's does.
   await expect(page.getByTestId('plans-count')).toHaveText('1');
   // m5b-ui-composer: the box at the tab's foot reads the mockup's text, with no request shown.

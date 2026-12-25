@@ -99,7 +99,9 @@ test('the renderer connects with the token handshake', async () => {
   // m5b-ui-recording a recording's start and end for the power-save blocker,
   // since m5c-ui-device-choice the kept audio device (read and write), since
   // m5c-ui-export whether a render exists and showing it or the project in the
-  // file manager, and nothing else; the MCP token stays in the main process.
+  // file manager, since m5c-ui-plans copyAgentConnection (the main process
+  // copies the MCP settings; only a boolean comes back), and nothing else; the
+  // MCP token stays in the main process.
   const bridge = await page.evaluate(async () => {
     const siann = (window as unknown as { siann: Record<string, Record<string, unknown>> }).siann;
     const engine = siann.engine as { current(): Promise<Record<string, unknown> | null> };
@@ -117,7 +119,7 @@ test('the renderer connects with the token handshake', async () => {
       current: current ? Object.keys(current) : null,
     };
   });
-  expect([...bridge.top].sort()).toEqual(['audio', 'engine', 'exports', 'media', 'menu', 'power', 'project', 'shell']);
+  expect([...bridge.top].sort()).toEqual(['audio', 'copyAgentConnection', 'engine', 'exports', 'media', 'menu', 'power', 'project', 'shell']);
   expect(bridge.exports).toEqual(['exists']);
   expect(bridge.shell).toEqual(['show']);
   expect([...bridge.project].sort()).toEqual(['chooseNew', 'chooseOpen', 'onChange', 'opened', 'state']);

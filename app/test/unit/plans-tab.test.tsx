@@ -164,9 +164,13 @@ test('the tab row holds the three tabs and no hearing switch; the sides are in t
   const head = find(zone, (n) => partOf(n) === 'right-tabs')!;
   assert.deepEqual(head.children.map(partOf), ['tab-plans', 'tab-media', 'tab-meter']);
   assert.ok(!find(head, hasClass('ab')), 'no .ab in the tab row');
-  assert.ok(!markup.includes('hearing-switch'), 'no hearing switch');
+  assert.ok(!find(head, (n) => partOf(n) === 'hearing-switch'), 'no hearing switch in the tab row');
+  // The old mockup's ids name their successors in the card, so the fidelity
+  // run reports them as differing (UI redesign 11.2): the A/B block, B, the
+  // meta line and the two actions.
   const card = find(zone, (n) => partOf(n) === 'plan-card')!;
   assert.ok(find(card, hasClass('ab')), 'A/B in the card');
+  for (const id of ['hearing-switch', 'plan-audition', 'plan-summary', 'plan-approve', 'plan-reject']) assert.ok(find(card, (n) => partOf(n) === id), id);
 });
 
 test("the card's structure is plans-a's: .card-h (.meta, h3, p), .steps-h, the steps, .listen, .acts", () => {
