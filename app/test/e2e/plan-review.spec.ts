@@ -286,7 +286,9 @@ test('waiting plans sit apart from history; the card has plans-a\'s parts and no
   for (const id of ['right-tabs', 'tab-plans', 'plan-card', 'plan-head', 'plan-meta', 'plan-badge', 'plan-steps', 'plan-steps-head', 'plan-actions', 'agent-row', 'plan-title', 'composer']) {
     await expect(page.locator(`[data-region="right-zone"] [data-part="${id}"]`), id).toHaveCount(1);
   }
-  await expect(page.locator('[data-part="hearing-switch"]')).toHaveCount(0);
+  // The old mockup's hearing-switch id names the card's A/B block now (11.2), never the tab row.
+  await expect(page.locator('[data-part="right-tabs"] [data-part="hearing-switch"]')).toHaveCount(0);
+  await expect(page.locator('[data-part="plan-card"] [data-part="hearing-switch"]')).toHaveCount(1);
   await expect(page.locator('[data-part="right-tabs"] .ab')).toHaveCount(0);
   for (const cls of ['grp', 'card-h', 'meta', 'steps-h', 'step', 'listen', 'ab', 'acts', 'hrow']) {
     await expect(page.locator(`[data-region="right-zone"] .${cls}`).first(), cls).toBeVisible();
