@@ -148,10 +148,12 @@ test('the arrange body is .arr-body[arrange] with the track list, its divider an
 // element is the mockup's div.mk[marker-head] (its flag icon and label).
 test("with the marker track, the track list has the mockup's div.mk[marker-head] between its head and its body", () => {
   const list = element(render(), /<div class="headers"/);
-  assert.deepEqual(children(list), ['div.corner[track-list-head]', 'div.mk[marker-head]', 'div.track-list-body']);
-  const head = element(list, /<div class="mk"/);
-  assert.deepEqual(children(head), ['svg.i']);
-  assert.match(head, />Markers<\/div>$/);
+  // m5c-ui-toolbar-ruler: .marker-head is the marker head's own root class (its buttons' scope in shell.css).
+  assert.deepEqual(children(list), ['div.corner[track-list-head]', 'div.mk.marker-head[marker-head]', 'div.track-list-body']);
+  const head = element(list, /<div class="mk marker-head"/);
+  // The flag, "Markers", the spacer and the three buttons (+ Marker, + Cycle, Go to).
+  assert.deepEqual(children(head), ['svg.i.s', 'span.mk-word', 'span.spacer', 'button.mb', 'button.mb', 'button.mb']);
+  assert.match(head, /<span class="mk-word">Markers<\/span>/);
 });
 
 test('without the marker track, the track list has one empty, hidden element in the marker row, between its head and its body', () => {
@@ -166,11 +168,9 @@ test('without the marker track, the track list has one empty, hidden element in 
   assert.doesNotMatch(row[0]![0], /role=|tabindex=|data-part|class=/);
 });
 
-// The zoom's visible handle is the mockup's u::after; the range input's thumb
-// is transparent, so the handle has to follow the value (shell.css places it
-// from --zoom-at on u). Review finding: it sat at the mockup's 40 % whatever
-// the zoom.
-test('the zoom handle follows the zoom: --zoom-at on u is the slider value as a fraction', () => {
+// The zoom slider's scale (m5c-ui-toolbar-ruler: the slider is the zoom
+// control's, .zoomer at the lower right; the scroll bar keeps its thumb only).
+test('the zoom slider\'s fraction follows the zoom; the scroll bar has no handle of its own', () => {
   assert.equal(zoomAt(MAX_FRAMES_PER_PIXEL), 0, 'all the way out: the left end');
   assert.equal(zoomAt(1), 1, 'one frame per pixel: the right end');
   assert.equal(zoomAt(2 ** 10), 0.5, 'half the octaves');
@@ -178,10 +178,7 @@ test('the zoom handle follows the zoom: --zoom-at on u is the slider value as a 
   assert.equal(zoomValue(2 ** 10), 10);
   assert.equal(zoomAt(0), 1, 'clamped');
   assert.equal(zoomAt(2 ** 30), 0, 'clamped');
-  const u = element(element(render(), /<div class="hscroll"/), /<u/);
-  assert.match(u, /^<u style="--zoom-at:[0-9.]+">/);
+  assert.doesNotMatch(element(render(), /<div class="hscroll"/), /<u/);
   const css = fs.readFileSync(path.join(ROOT, 'app', 'renderer', 'shell.css'), 'utf8');
-  assert.match(css, /\.hscroll u::after \{ left: calc\(100% \* var\(--zoom-at\) - var\(--zoom-handle\) \/ 2\);[^}]*\}/, 'shell.css places the handle from --zoom-at');
-  // The handle is drawn over the input: a press on it must reach the input.
-  assert.match(css, /\.hscroll u::after \{[^}]*pointer-events: none;[^}]*\}/, 'the handle lets the press through to the input');
+  assert.doesNotMatch(css, /\.hscroll u\b/, 'no handle rule left in shell.css');
 });

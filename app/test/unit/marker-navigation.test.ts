@@ -69,7 +69,7 @@ test('Go to lists the position markers in position order with bar.beat, then the
   const unnamed = withMarkers(session(), [...session().markers, marker('mk_e', 4, '1176000', '')]);
   const list = goToList(unnamed, en, 'other');
   assert.deepEqual(list.position.map((e) => e.markerId), ['mk_a', 'mk_b', 'mk_c', 'mk_e', 'mk_d']);
-  assert.deepEqual(list.position.map((e) => e.position), ['1.1', '5.1', '9.1', '13.1', '17.1']);
+  assert.deepEqual(list.position.map((e) => e.position), ['1.1', '5.1', '9.1', '13.2', '17.1']);
   assert.deepEqual(list.position.map((e) => e.label), ['1  Intro', '2  Verse', '3  Chorus', '4  (unnamed)', '9  Outro']);
   // The key of marker.goTo3 to 9 from the preset, and none for 1 and 2.
   assert.deepEqual(list.position.map((e) => e.key), ['', '', 'Shift+3', 'Shift+4', 'Shift+9']);

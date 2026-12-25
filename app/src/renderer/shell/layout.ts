@@ -220,7 +220,9 @@ export type TrackListAction =
   // The grid type select: Bar, Beat or Adapt to Zoom.
   | { readonly type: 'setGrid'; readonly grid: GridType }
   // The snap type menu (m5b-ui-edit-more): Grid, Grid Relative, Events or Magnetic Cursor.
-  | { readonly type: 'setSnapType'; readonly snapType: SnapType };
+  | { readonly type: 'setSnapType'; readonly snapType: SnapType }
+  // The grid menu's Triplets switch (m5c-ui-toolbar-ruler).
+  | { readonly type: 'snapTriplet' };
 
 export interface ZoneView {
   readonly visible: boolean;
@@ -409,6 +411,8 @@ function reduceTrackList(state: ShellState, action: TrackListAction): ShellState
     case 'setSnapType':
       if (!isSnapType(action.snapType) || action.snapType === (state.layout.snap.type ?? 'grid')) return state;
       return withLayout(state, { snap: { ...state.layout.snap, type: action.snapType } });
+    case 'snapTriplet':
+      return withLayout(state, { snap: { ...state.layout.snap, triplet: state.layout.snap.triplet !== true } });
   }
 }
 
@@ -603,6 +607,8 @@ function parseSnap(value: unknown): SnapSettings {
     grid: isGridType(snap.grid) ? snap.grid : DEFAULT_SNAP.grid,
     // An unknown snap type (a later version's Shuffle) reads as Grid.
     type: isSnapType(snap.type) ? snap.type : 'grid',
+    // Triplets are off unless stored as true (m5c-ui-toolbar-ruler).
+    triplet: snap.triplet === true,
   };
 }
 

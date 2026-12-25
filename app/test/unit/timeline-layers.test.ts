@@ -608,13 +608,16 @@ function bandRig(snapshot: Snapshot, band = bandSource()) {
 
 const UPPER_Y = RULER_UPPER / 2;
 
+// The band's end labels (m5c-ui-toolbar-ruler: "L 9.1" and "13.1 R" where they fit, else L and R).
+const isEnd = (text: string, end: 'L' | 'R') => text === end || (end === 'L' ? text.startsWith('L ') : text.endsWith(' R'));
+
 test('the band is drawn light with cycle on and grey with it off, no band without locators', () => {
   const r = bandRig(withLocators(sampleSnapshot(), '10000', '30000'));
   const band = r.hooks.locatorBand();
   assert.ok(band);
   assert.deepEqual({ x: band.x, y: band.y, width: band.width, height: band.height }, { ...bandRect({ left: 10000n, right: 30000n }, r.hooks.view())! });
   assert.equal(band.cycle, true);
-  assert.ok(r.surface.contentCalls.texts.includes('L') && r.surface.contentCalls.texts.includes('R'));
+  assert.ok(r.surface.contentCalls.texts.some((t) => isEnd(t, 'L')) && r.surface.contentCalls.texts.some((t) => isEnd(t, 'R')));
   r.band.setCycle(false);
   flushFrames();
   assert.equal(r.hooks.locatorBand()?.cycle, false);
@@ -638,7 +641,7 @@ test('the band fills, lines and labels in the light palette with cycle on and th
     // The band's own fills are in the ruler's upper half (the grid's bar lines share --white-a060).
     const fillAt = (style: string) => calls.fills.filter((f) => f.style === style && f.rect[1] < RULER_UPPER).map((f) => f.rect);
     const tintAt = () => calls.fills.filter((f) => f.style === '--white-a028').map((f) => f.rect);
-    const labelStyle = (text: string) => calls.labels.filter((l) => l.text === text).map((l) => l.style);
+    const labelStyle = (end: 'L' | 'R') => calls.labels.filter((l) => isEnd(l.text, end)).map((l) => l.style);
     const tint: [number, number, number, number] = [rect.x, LANES_TOP, rect.width, 300 - SCROLLBAR - LANES_TOP];
     const assertDrawn = (on: boolean) => {
       const fill = on ? '--tx-1-a200' : '--white-a060';

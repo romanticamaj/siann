@@ -152,6 +152,9 @@ export const COMMAND_IDS = [
   // marker at the cursor, go to position markers 3 to 9, the next and the
   // previous marker.
   'marker.insert',
+  // Add Cycle Marker (m5c-ui-toolbar-ruler; spec 3.6): a cycle marker over
+  // the locators, unbound as in Cubase; the Project menu and the marker head.
+  'marker.addCycle',
   'marker.goTo3',
   'marker.goTo4',
   'marker.goTo5',

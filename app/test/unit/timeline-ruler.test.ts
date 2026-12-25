@@ -146,7 +146,8 @@ test('finer marks read bar.beat.sixteenth, a 1/32 mark off the sixteenth has no 
   assert.equal(label(sixteenths, bar9 + 1920 + 480), '9.2.2');
   assert.equal(label(sixteenths, bar9 + 1920 + 1440), '9.2.4');
   // 20 frames per pixel: the 1/32 step; a mark between sixteenths draws no label.
-  const thirtySeconds = rulerMarks(view(20), T120, RATE);
+  // 2000 px at 20 frames per pixel: 3200 ticks from bar 9, past its second beat.
+  const thirtySeconds = rulerMarks({ ...view(20), width: 2000 }, T120, RATE);
   assert.equal(chooseRulerStep(12.5 / 20).ticks, 240);
   assert.equal(label(thirtySeconds, bar9 + 1920 + 240), '');
   assert.equal(label(thirtySeconds, bar9 + 1920 + 480), '9.2.2');

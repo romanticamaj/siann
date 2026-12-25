@@ -294,6 +294,7 @@ import {
   FLAG_W,
   LABEL_INSET,
   bandRect,
+  bandText,
   dragEnd,
   drawRange,
   frameAt,
@@ -312,6 +313,7 @@ import {
   MARKER_LABEL_MIX,
   MARKER_TINT_ALPHA,
   addCycleCommand,
+  addCycleFromLocatorsCommand,
   addMarkerCommand,
   clipsEnd,
   cycleBox,
@@ -1201,6 +1203,82 @@ export class TimelineCanvas {
     const snapshot = this.#options.model.getSnapshot();
     if (!snapshot || !this.#markersOn()) return false;
     return this.#locate(previousMarkerFrame(snapshot, this.#cursorFrame()));
+  }
+
+  // ---- the ruler's and the marker head's menus (m5c-ui-toolbar-ruler; UI
+  // redesign 11.1): what a right-click is on, and what their items do.
+
+  // The ruler (its frame) or a marker of the marker row under client
+  // coordinates, the marker then selected; null elsewhere.
+  contextAt(clientX: number, clientY: number): { readonly kind: 'ruler'; readonly frame: bigint } | { readonly kind: 'marker'; readonly markerId: string } | null {
+    const box = this.#overlay.getBoundingClientRect();
+    const x = clientX - box.left;
+    const y = clientY - box.top;
+    if (x < 0 || x > this.#view.width || y < 0) return null;
+    if (y < RULER_HEIGHT) return { kind: 'ruler', frame: frameAt(x, this.#view) };
+    const hit = this.#markersOn() ? markerHit(this.#markerShapes, x, y) : null;
+    if (!hit || hit.part === 'empty') return null;
+    this.#selectMarker(hit.markerId);
+    return { kind: 'marker', markerId: hit.markerId };
+  }
+
+  // The project cursor to a frame (transport.locate).
+  locateTo(frame: bigint): boolean {
+    return this.#locate(frame < 0n ? 0n : frame);
+  }
+
+  // The locators to a range (one session.set_locators, through the loop source).
+  setLocatorRange(range: LocatorRange): boolean {
+    const source = this.#options.locators;
+    if (!source || !source.enabled() || range.right <= range.left) return false;
+    source.setLocators(range);
+    return true;
+  }
+
+  // The locators as the document has them; null without.
+  locatorRange(): LocatorRange | null {
+    return rangeOf(this.#options.model.getSnapshot()?.locators);
+  }
+
+  // A position marker at a frame, as it is (the ruler's Add marker here).
+  addMarkerAt(frame: bigint): boolean {
+    const snapshot = this.#options.model.getSnapshot();
+    if (!snapshot || !this.#markersOn() || !this.#allows('marker.add')) return false;
+    void this.#send(() => addMarkerCommand(snapshot, frame < 0n ? 0n : frame, (f) => f, newMarkerId()));
+    return true;
+  }
+
+  // Add Cycle Marker: a cycle marker over the locators; false without them.
+  addCycleFromLocators(): boolean {
+    const snapshot = this.#options.model.getSnapshot();
+    if (!snapshot || !this.#markersOn() || !this.#allows('marker.add')) return false;
+    const command = addCycleFromLocatorsCommand(snapshot, rangeOf(snapshot.locators), newMarkerId());
+    if (!command) return false;
+    void this.#send(() => command);
+    return true;
+  }
+
+  // The marker menu's Rename: the in-place field over its name.
+  renameMarker(markerId: string): boolean {
+    const marker = this.#options.model.getSnapshot()?.entities[`marker:${markerId}`] as MarkerEntity | undefined;
+    if (!marker || !this.#markersOn()) return false;
+    this.#openRename(marker);
+    return true;
+  }
+
+  // The marker menu's Delete marker: one marker.remove.
+  removeMarker(markerId: string): boolean {
+    const snapshot = this.#options.model.getSnapshot();
+    if (!snapshot || !this.#markersOn() || !this.#allows('marker.remove')) return false;
+    void this.#send(() => removeMarkerCommand(snapshot, markerId));
+    return true;
+  }
+
+  // The marker menu's Zoom to this range: a cycle marker's range fits the view.
+  zoomToMarker(markerId: string): void {
+    const marker = this.#options.model.getSnapshot()?.entities[`marker:${markerId}`] as MarkerEntity | undefined;
+    const range = marker ? locatorsOf(marker) : null;
+    if (range) this.#setView(zoomToRange(this.#view, range.left, range.right));
   }
 
   // Num - and Num + (- and =; m5b-ui-keymap): the cursor a bar back or on,
@@ -3400,6 +3478,7 @@ export class TimelineCanvas {
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
       for (const mark of rulerMarks(view, tempo, rate)) {
+        if (mark.label === '') continue;
         ctx.fillStyle = mark.kind === 'bar' && (barOf(mark) - 1) % BARS_PER_MAJOR === 0 ? palette.lit1 : palette.tx3;
         ctx.fillText(mark.label, Math.round(mark.x) + LABEL_X, ru + LABEL_Y);
         labels.push(mark.label);
@@ -3441,9 +3520,18 @@ export class TimelineCanvas {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = cycle ? palette.bandLabel : palette.bandOff;
     const middle = rect.y + rect.height / 2 + 1;
-    ctx.fillText('L', x0 + LABEL_INSET, middle);
+    // "L 9.1", the word for cycle and "13.1 R", as room allows (m5c-ui-toolbar-ruler).
+    const words = this.#options.locale?.t() ?? translator('en');
+    const tempo = snapshot.root?.tempo ?? [];
+    const rate = snapshot.root?.sampleRate ?? 48000;
+    const text = bandText(range, tempo, rate, cycle, words('ruler.cycle'), rect.width, (t) => ctx.measureText(t).width);
+    ctx.fillText(text.left, x0 + LABEL_INSET, middle);
+    if (text.middle) {
+      ctx.textAlign = 'center';
+      ctx.fillText(text.middle, x0 + rect.width / 2, middle);
+    }
     ctx.textAlign = 'right';
-    ctx.fillText('R', x1 - LABEL_INSET, middle);
+    ctx.fillText(text.right, x1 - LABEL_INSET, middle);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     this.#locatorBand = { ...rect, cycle, left: range.left.toString(), right: range.right.toString() };

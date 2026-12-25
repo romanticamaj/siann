@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { translator } from '../../src/renderer/i18n/t';
+import { translator, type MessageKey } from '../../src/renderer/i18n/t';
 import { tipWithKey } from '../../src/renderer/keys/chord-label';
 import { zoomValue } from '../../src/renderer/timeline/Timeline';
 import { ZoomerView, type ZoomerProps } from '../../src/renderer/timeline/Zoomer';
@@ -54,7 +54,7 @@ test('each button names its key through tipWithKey and runs its command', () => 
   const app = render();
   for (const el of elements(app).filter((x) => x.tag === 'button')) {
     const id = el.attrs['data-command'] as Parameters<typeof tipWithKey>[2];
-    assert.equal(el.attrs.title, tipWithKey(en, en(`command.${id}` as never), id, 'other'), id);
+    assert.equal(el.attrs.title, tipWithKey(en, en(`command.${id}` as MessageKey), id, 'other'), id);
     assert.ok(el.attrs['aria-label'], id);
   }
   const ran: string[] = [];
