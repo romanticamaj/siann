@@ -110,7 +110,7 @@ const MOCKUP_LANES = (() => {
   return element(html, /<div class="lanes"/);
 })();
 
-test('the event display is the mockup\'s: .lanes holding canvas#tl first and .hscroll with i and u', () => {
+test('the event display is the mockup\'s: .lanes holding canvas#tl first, .hscroll with its i, and the zoom control', () => {
   const markup = render();
   const lanes = element(markup, /<div class="lanes"/);
   assert.match(lanes, /^<div class="lanes" data-testid="event-display" data-part="event-display"[^>]*>/);
@@ -118,16 +118,18 @@ test('the event display is the mockup\'s: .lanes holding canvas#tl first and .hs
   // The mockup draws: <canvas id="tl"> and <div class="hscroll" data-part="scroll-zoom"><i></i><u></u></div>.
   assert.deepEqual(mockup, ['canvas#tl', 'div.hscroll[scroll-zoom]']);
   const app = children(lanes);
-  const extras = ['canvas.timeline-layer.timeline-overlay', 'div.drag-tooltip'];
+  // m5c-ui-toolbar-ruler: the zoom control (.zoomer, toolbar-a) is the third extra.
+  const extras = ['canvas.timeline-layer.timeline-overlay', 'div.drag-tooltip', 'div.zoomer'];
   assert.deepEqual(app.filter((tag) => !extras.includes(tag)), mockup, 'the mockup\'s children in its order');
   assert.deepEqual(app.filter((tag) => extras.includes(tag)), extras, 'the two extras');
   assert.equal(app[0], 'canvas#tl', 'the content canvas first');
   assert.match(lanes, /<canvas id="tl" data-testid="timeline-content"><\/canvas>/);
   assert.match(lanes, /<canvas class="timeline-layer timeline-overlay" data-testid="timeline-canvas"><\/canvas>/);
-  // .hscroll: i then u, as the mockup's (the range input, when the surface is up, sits inside u).
+  // .hscroll: the mockup's i; its u (the old zoom handle) is no longer rendered
+  // since the slider moved to the zoom control (UI redesign 3.2, 11.1).
   const hscroll = element(lanes, /<div class="hscroll"/);
-  assert.deepEqual(children(hscroll).map((tag) => tag.split('[')[0]), children(element(MOCKUP_LANES, /<div class="hscroll"/)));
-  assert.deepEqual(children(hscroll), ['i', 'u']);
+  assert.deepEqual(children(element(MOCKUP_LANES, /<div class="hscroll"/)), ['i', 'u']);
+  assert.deepEqual(children(hscroll), ['i']);
   // The old classes are gone.
   assert.doesNotMatch(markup, /class="[^"]*\b(event-display|arrange|zoom-slider)\b/);
 });

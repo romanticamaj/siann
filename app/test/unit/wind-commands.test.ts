@@ -62,3 +62,17 @@ test('nudge cursor with Adapt to Zoom takes the grid step the event display show
   // A closer zoom takes a smaller step.
   assert.ok(nudgeCursorTarget(200_000n, 1, adapt, 10, STEADY, RATE) < nudgeCursorTarget(200_000n, 1, adapt, 20000, STEADY, RATE));
 });
+
+// m5c-ui-toolbar-ruler (UI redesign 11.1, "The grid"): nudge cursor takes the
+// grid value's step, Triplets included: a 1/16 is 480 ticks (6000 frames at
+// 120 BPM), a 1/16 triplet 320 ticks (4000 frames).
+test('nudge cursor follows the grid value: 1/16 and 1/16T', () => {
+  const sixteenth: SnapSettings = { on: true, grid: '1/16', type: 'grid' };
+  const triplet: SnapSettings = { on: true, grid: '1/16', triplet: true, type: 'grid' };
+  assert.equal(nudgeCursorTarget(48_000n, 1, sixteenth, 100, STEADY, RATE), 54_000n);
+  assert.equal(nudgeCursorTarget(48_000n, -1, sixteenth, 100, STEADY, RATE), 42_000n);
+  assert.equal(nudgeCursorTarget(48_000n, 1, triplet, 100, STEADY, RATE), 52_000n);
+  assert.equal(nudgeCursorTarget(48_000n, -1, triplet, 100, STEADY, RATE), 44_000n);
+  // Snap off: the same step.
+  assert.equal(nudgeCursorTarget(48_000n, 1, { ...triplet, on: false }, 100, STEADY, RATE), 52_000n);
+});

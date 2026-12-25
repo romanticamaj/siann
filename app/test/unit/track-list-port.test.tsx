@@ -148,6 +148,9 @@ const landed = (el: Element) => classes(el).filter((c) => c !== 'ghost').sort();
 // The app writes the gain with an ASCII minus; the mockup's fdb writes U+2212.
 const ascii = (s: string) => s.replace(/−/g, '-');
 
+// The text an element holds itself, without its children's (the mockup's marker head word beside its buttons).
+const own = (el: Element) => el.children.filter((c): c is string => typeof c === 'string').join('').trim();
+
 // An empty box (UI redesign 3.0): no child, no text, no role, no focus, no id, hidden from assistive technology.
 function assertEmptyBox(el: Element, what: string): void {
   assert.deepEqual(el.children, [], `${what}: nothing in it`);
@@ -194,16 +197,16 @@ test('the list is .headers holding .corner (.add, then .cnt), the marker head, t
   // The marker head (m5b-ui-markers): the mockup's div.mk[marker-head], the flag icon and "Markers".
   const mMarker = elements(mockup)[1]!;
   assert.equal(sig(mMarker), 'div.mk');
-  assert.equal(sig(marker!), sig(mMarker));
+  assert.ok(classes(marker!).includes('mk'));
   assert.equal(marker!.attrs['data-part'], 'marker-head');
   assert.equal(marker!.attrs['data-part'], mMarker.attrs['data-part']);
-  assert.deepEqual(elements(marker!).map(sig), elements(mMarker).map(sig), 'svg.i');
-  assert.deepEqual(elements(marker!).map(sig), ['svg.i']);
+  // m5c-ui-toolbar-ruler: ruler-markers' head, the flag, the word, a spacer and the three .mb buttons.
+  assert.deepEqual(elements(marker!).filter((el) => !classes(el).includes('mk-word')).map(sig), ['svg.i.s', 'span.spacer', 'button.mb', 'button.mb', 'button.mb']);
   const paths = (el: Element) => findAll(el, (e) => e.tag === 'path').map((e) => e.attrs.d);
-  assert.deepEqual(paths(marker!), paths(mMarker), "the mockup's flag");
-  assert.equal(text(marker!), 'Markers');
-  assert.equal(text(marker!), text(mMarker));
-  assert.ok(!('role' in marker!.attrs) && !('tabindex' in marker!.attrs), 'a label, not a control');
+  assert.deepEqual(paths(elements(marker!)[0]!), paths(elements(mMarker)[0]!), "the mockup's flag");
+  assert.equal(text(find(marker!, byClass('mk-word'))), 'Markers');
+  assert.equal(text(find(marker!, byClass('mk-word'))), own(mMarker));
+  assert.ok(!('role' in marker!.attrs) && !('tabindex' in marker!.attrs), 'a label holding buttons, not a control');
   // The headers, in document order, are the only children of the scroll column.
   assert.ok(classes(body!).includes('track-list-body'));
   const column = find(body!, byClass('track-list-column'));
@@ -359,8 +362,8 @@ test("the marker head's label is the mockup's L('Markers') in en and zh-TW, the 
   ] as const) {
     const marker = find(render(mockupEntities(), { locale }), byAttr('data-part', 'marker-head'));
     const mMarker = find(mockupHeaders(lang), byAttr('data-part', 'marker-head'));
-    assert.equal(text(marker), label, locale);
-    if (locale !== 'zh-Hans') assert.equal(text(marker), text(mMarker), `${locale}: the mockup's label`);
+    assert.equal(text(find(marker, byClass('mk-word'))), label, locale);
+    if (locale !== 'zh-Hans') assert.equal(text(find(marker, byClass('mk-word'))), own(mMarker), `${locale}: the mockup's label`);
   }
 });
 
@@ -376,6 +379,20 @@ test('reduced capabilities: the marker head is the empty box (no .mk, no id, no 
     assertEmptyBox(marker!, `${what}: the marker box`);
     assert.ok(!ids(list(render(mockupEntities(), { caps }))).includes('marker-head'), what);
   }
+});
+
+// m5c-ui-toolbar-ruler (UI redesign 11.1): the head's buttons exist only with
+// the marker track; the capability fixtures without the feature or without
+// the marker commands leave the row's empty box and no button.
+test('the marker head\'s buttons are absent without features.markers or the marker commands (fixtures)', () => {
+  for (const name of ['capabilities-no-markers.json', 'capabilities-markers-no-commands.json']) {
+    const caps = JSON.parse(fs.readFileSync(path.join(FIXTURES, name), 'utf8')) as Capabilities;
+    const root = render(mockupEntities(), { caps });
+    assert.equal(findAll(root, byClass('mb')).length, 0, name);
+    assert.equal(findAll(root, byClass('mk')).length, 0, name);
+  }
+  const full = render(mockupEntities());
+  assert.equal(findAll(full, byClass('mb')).length, 3);
 });
 
 test('reduced capabilities remove the add button, M and S, and their boxes stay', () => {

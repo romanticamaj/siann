@@ -1,0 +1,343 @@
+// The toolbar, the zoom control, the ruler's menu and the marker head end to
+// end (m5c-ui-toolbar-ruler; UI redesign 3.2, 3.6, 11.1). The app runs the
+// real siann-engine on the fake device under SIANN_SHELL_TEST=1 on a bundle
+// seeded with siann-cli; waits are Playwright condition waits.
+//
+// (a) The grid menu offers Bar, Beat, 1/2 to 1/32, Triplets and Adapt to Zoom;
+//     a dragged clip lands on the chosen value (1/8, then 1/8 triplet); the
+//     hint says what snapping does and the grid field reads the value.
+// (b) The tools' tooltip opens on hover and on keyboard focus: the name, the
+//     key and one sentence; the button has no title.
+// (c) With no clip selected the info line names the active tool and its
+//     sentence; with a clip its fields come back.
+// (d) The zoom control's Selection zooms to the selected clip.
+// (e) The ruler's right-click menu: Move cursor here sends one
+//     transport.locate; Set left locator here one session.set_locators;
+//     Add marker here one marker.add, undone by one Ctrl+Z; the ruler's
+//     labels never show raw ticks.
+// (f) The marker head: + Marker adds one marker at the cursor; + Cycle is
+//     aria-disabled without locators and adds one cycle marker over them with
+//     them; Go to lists the markers and moves the cursor; a marker's
+//     right-click menu renames and deletes, one revision each.
+
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+
+import { engineClient, type EngineClient } from './support/engine-client';
+import { launchApp, seedBundle } from './support/seed';
+import { chooseGrid, setTriplet } from './support/toolbar';
+
+const RATE = 48000;
+// 120 BPM: an eighth is 0.25 s, an eighth triplet a third of a beat.
+const EIGHTH = RATE / 4;
+const EIGHTH_T = RATE / 6;
+const RULER_Y = 20;
+const ROW_Y = 50;
+
+interface View {
+  readonly framesPerPixel: number;
+  readonly scrollFrames: string;
+}
+
+interface Request {
+  readonly method: string;
+  readonly params: Record<string, unknown>;
+}
+
+interface Rect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+interface Shape {
+  readonly kind: 'position' | 'cycle';
+  readonly id: string;
+  readonly number: number;
+  readonly name: string;
+  readonly position: string;
+  readonly length?: string;
+  readonly label: { readonly x: number; readonly y: number; readonly width: number };
+}
+
+let scratch = '';
+let sessionDir = '';
+let app: ElectronApplication | undefined;
+let page: Page;
+let engine: EngineClient | undefined;
+
+test.describe.configure({ mode: 'serial' });
+
+async function launch(): Promise<void> {
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], hook: true });
+  page = await app.firstWindow();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  await expect(page.getByTestId('clip-count')).toHaveText('1');
+  engine = await engineClient(page);
+}
+
+test.beforeAll(async () => {
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-toolbar-ruler-'));
+  sessionDir = seedBundle(scratch, [{ id: 'trk_a', name: 'Keys' }], [{ id: 'clp_1', trackId: 'trk_a', at: 0.5 }]);
+  await launch();
+});
+
+test.afterAll(async () => {
+  engine?.close();
+  await app?.close().catch(() => undefined);
+  fs.rmSync(scratch, { recursive: true, force: true });
+});
+
+async function hook<T>(name: string, ...args: unknown[]): Promise<T> {
+  return page.evaluate(
+    ({ name: called, args: values }) => {
+      const hooks = (window as unknown as { __siannTimeline?: Record<string, (...a: unknown[]) => unknown> }).__siannTimeline;
+      if (!hooks) throw new Error('window.__siannTimeline is missing (SIANN_SHELL_TEST=1)');
+      return hooks[called]!(...values);
+    },
+    { name, args },
+  ) as Promise<T>;
+}
+
+const view = () => hook<View>('view');
+const shapes = () => hook<Shape[]>('markers');
+
+async function canvas(): Promise<Rect> {
+  const found = await page.getByTestId('timeline-canvas').boundingBox();
+  if (!found) throw new Error('the timeline canvas is not laid out');
+  return found;
+}
+
+async function at(x: number, y: number): Promise<{ x: number; y: number }> {
+  const box = await canvas();
+  return { x: box.x + x, y: box.y + y };
+}
+
+async function xOf(frame: number | bigint): Promise<number> {
+  const v = await view();
+  return (Number(frame) - Number(v.scrollFrames)) / v.framesPerPixel;
+}
+
+async function sent(): Promise<Request[]> {
+  return page.evaluate(() => {
+    const client = (window as unknown as { __siannClient?: { sent(): Request[] } }).__siannClient;
+    if (!client) throw new Error('window.__siannClient is missing (SIANN_SHELL_TEST=1)');
+    return client.sent().map((r) => ({ method: r.method, params: r.params }));
+  });
+}
+
+const count = async (method: string) => (await sent()).filter((r) => r.method === method).length;
+
+async function head(): Promise<{ revision: string; documentHash: string }> {
+  const sync = await engine!.call('session.inspect');
+  return { revision: sync.revision as string, documentHash: sync.documentHash as string };
+}
+
+const next = (revision: string) => `r${Number(/^r(\d+)$/.exec(revision)![1]) + 1}`;
+
+async function focusProject(): Promise<void> {
+  const box = await canvas();
+  await page.mouse.click(box.x + box.width - 20, box.y + box.height - 10);
+}
+
+async function clipStart(): Promise<number> {
+  const sync = await engine!.call('session.inspect');
+  const clips = (sync.document as { clips: Array<{ id: string; position: { value: string } }> }).clips;
+  return Number(clips.find((c) => c.id === 'clp_1')!.position.value);
+}
+
+async function clipRect(): Promise<Rect> {
+  const clips = await hook<Array<Rect & { clipId: string }>>('clips');
+  return clips.find((c) => c.clipId === 'clp_1')!;
+}
+
+// One edit: one more command.execute, one revision.
+async function oneEdit(name: string, act: () => Promise<void>): Promise<void> {
+  const before = await head();
+  const wired = await count('command.execute');
+  await act();
+  await expect(page.getByTestId('revision'), name).toHaveText(next(before.revision));
+  expect(await count('command.execute'), `${name}: one command.execute`).toBe(wired + 1);
+}
+
+test('(a) the grid menu: the note values, Triplets and Adapt to Zoom; a drag lands on 1/8 and on 1/8 triplet; the hint says so', async () => {
+  const field = page.getByTestId('grid-type');
+  await field.click();
+  const menu = page.getByTestId('grid-type-menu');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitemradio')).toHaveText(['Bar', 'Beat', '1/2', '1/4', '1/8', '1/16', '1/32', /^Adapt to Zoom/]);
+  await expect(menu.getByTestId('grid-triplets')).toHaveAttribute('role', 'menuitemcheckbox');
+  // Triplets do not apply to Adapt to Zoom (the default).
+  await expect(menu.getByTestId('grid-triplets')).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+
+  await chooseGrid(page, '1/8');
+  await expect(field.locator('em')).toHaveText('1/8');
+  await expect(page.getByTestId('snap-hint')).toHaveText('Snap: Grid 1/8');
+  const drag = async (dx: number) => {
+    const r = await clipRect();
+    const box = await canvas();
+    const from = { x: box.x + r.x + r.width / 2, y: box.y + r.y + r.height / 2 };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + dx / 2, from.y, { steps: 3 });
+    await page.mouse.move(from.x + dx, from.y, { steps: 3 });
+    await page.mouse.up();
+  };
+  const before = await clipStart();
+  await drag(37);
+  await expect.poll(clipStart).not.toBe(before);
+  expect((await clipStart()) % EIGHTH).toBe(0);
+
+  await setTriplet(page, true);
+  await expect(field.locator('em')).toHaveText('1/8T');
+  await expect(page.getByTestId('snap-hint')).toHaveText('Snap: Grid 1/8 triplet');
+  const second = await clipStart();
+  await drag(23);
+  await expect.poll(clipStart).not.toBe(second);
+  expect((await clipStart()) % EIGHTH_T).toBe(0);
+  await setTriplet(page, false);
+  await chooseGrid(page, 'adapt');
+  await expect(page.getByTestId('snap-hint')).toHaveText('Snap: Grid, adapt to zoom');
+  // Snap off: the hint says how to skip snapping once.
+  await page.getByTestId('snap-toggle').click();
+  await expect(page.getByTestId('snap-hint')).toHaveText(/^Snap is off/);
+  await page.getByTestId('snap-toggle').click();
+});
+
+test('(b) the tooltip opens on hover and on keyboard focus with the name, the key and a sentence; no title', async () => {
+  const split = page.getByTestId('tool-split');
+  expect(await split.getAttribute('title')).toBeNull();
+  await split.hover();
+  const tip = page.locator('.tooltip[role="tooltip"]');
+  await expect(tip).toBeVisible();
+  await expect(tip.locator('kbd')).toHaveText('3');
+  await expect(tip.locator('small')).toHaveText(/Ctrl|⌘/);
+  await expect(split).toHaveAttribute('aria-describedby', (await tip.getAttribute('id'))!);
+  await page.mouse.move(10, 10);
+  await expect(tip).toHaveCount(0);
+  await page.getByTestId('tool-select').focus();
+  await expect(tip).toBeVisible();
+  await expect(tip.locator('kbd')).toHaveText('1');
+  await page.keyboard.press('Escape');
+  await expect(tip).toHaveCount(0);
+});
+
+test('(c) with no clip selected the info line names the tool and its sentence; a clip brings the fields back', async () => {
+  await focusProject();
+  await page.keyboard.press('Escape');
+  const line = page.locator('[data-part="info-line"]');
+  await expect(line).toHaveClass(/hintmode/);
+  await expect(line.locator('b')).toHaveText('Object Selection Tool');
+  await page.keyboard.press('Digit3');
+  await expect(line.locator('b')).toHaveText('Split Tool');
+  await page.keyboard.press('Digit1');
+  const r = await clipRect();
+  const box = await canvas();
+  await page.mouse.click(box.x + r.x + r.width / 2, box.y + r.y + r.height * 0.75);
+  await expect(line).not.toHaveClass(/hintmode/);
+  await expect(page.getByTestId('info-start')).toBeVisible();
+});
+
+test('(d) the zoom control\'s Selection zooms to the selected clip', async () => {
+  const selection = page.locator('.zoomer [data-command="view.zoomSelection"]');
+  await expect(selection).not.toHaveAttribute('aria-disabled', 'true');
+  const fpp = (await view()).framesPerPixel;
+  await selection.click();
+  await expect.poll(async () => (await view()).framesPerPixel).not.toBe(fpp);
+  await page.locator('.zoomer [data-command="view.zoomFull"]').click();
+  await focusProject();
+  await page.keyboard.press('Escape');
+  await expect(selection).toHaveAttribute('aria-disabled', 'true');
+});
+
+test('(e) the ruler\'s menu moves the cursor, sets the left locator and adds a marker; the ruler shows no raw ticks', async () => {
+  const labels = await hook<string[]>('rulerLabels');
+  expect(labels.length).toBeGreaterThan(0);
+  for (const label of labels) expect(label).toMatch(/^\d+(\.[1-4]){0,2}$/);
+  const open = async (frame: number) => {
+    const point = await at(await xOf(frame), RULER_Y);
+    await page.mouse.click(point.x, point.y, { button: 'right' });
+    const menu = page.getByTestId('ruler-menu');
+    await expect(menu).toBeVisible();
+    return menu;
+  };
+  // Move cursor here.
+  let menu = await open(RATE * 2);
+  await expect(menu.locator('.mh')).toHaveText(/^Position \d/);
+  await expect(menu.getByRole('menuitem')).toHaveText([/^Move cursor here/, /^Set left locator here/, /^Set right locator here/, /^Add marker here/]);
+  const locates = await count('transport.locate');
+  await menu.getByRole('menuitem', { name: /Move cursor here/ }).click();
+  await expect(menu).toHaveCount(0);
+  await expect.poll(() => count('transport.locate')).toBe(locates + 1);
+  // Set right, then left locator here: one session.set_locators each.
+  menu = await open(RATE * 4);
+  const setLocators = await count('session.set_locators');
+  await menu.getByRole('menuitem', { name: /Set right locator here/ }).click();
+  await expect.poll(() => count('session.set_locators')).toBe(setLocators + 1);
+  menu = await open(RATE);
+  await menu.getByRole('menuitem', { name: /Set left locator here/ }).click();
+  await expect.poll(() => count('session.set_locators')).toBe(setLocators + 2);
+  // The left locator cannot pass the right one: aria-disabled with its reason.
+  menu = await open(RATE * 5);
+  const left = menu.getByRole('menuitem', { name: /Set left locator here/ });
+  await expect(left).toHaveAttribute('aria-disabled', 'true');
+  await expect(left).toHaveAttribute('title', 'The left locator must stay before the right one');
+  await page.keyboard.press('Escape');
+  // Add marker here: one marker.add, undone by one Ctrl+Z.
+  const before = await head();
+  const markers = (await shapes()).length;
+  menu = await open(RATE * 3);
+  await oneEdit('add marker here', () => menu.getByRole('menuitem', { name: /Add marker here/ }).click());
+  await expect.poll(async () => (await shapes()).length).toBe(markers + 1);
+  await page.keyboard.press('ControlOrMeta+KeyZ');
+  await expect.poll(async () => (await head()).documentHash).toBe(before.documentHash);
+});
+
+test('(f) the marker head: + Marker, + Cycle over the locators, Go to, and a marker\'s menu renames and deletes', async () => {
+  const headEl = page.locator('[data-part="marker-head"]');
+  const add = headEl.getByTestId('marker-add');
+  const cycle = headEl.getByTestId('marker-add-cycle');
+  const goTo = headEl.getByTestId('marker-go-to');
+  // The locators were set in (e): + Cycle is enabled.
+  await expect(cycle).not.toHaveAttribute('aria-disabled', 'true');
+  const markers = (await shapes()).length;
+  await oneEdit('+ Marker', () => add.click());
+  await expect.poll(async () => (await shapes()).length).toBe(markers + 1);
+  await oneEdit('+ Cycle', () => cycle.click());
+  const made = (await shapes()).find((s) => s.kind === 'cycle')!;
+  expect(made.position).toBe(String(RATE));
+  expect(made.length).toBe(String(RATE * 3));
+  // Go to: the markers, a click moves the cursor.
+  await goTo.click();
+  const list = page.getByTestId('marker-go-menu');
+  await expect(list).toBeVisible();
+  await expect(list.locator('.mh').first()).toHaveText('Markers');
+  const locates = await count('transport.locate');
+  await list.getByRole('menuitem').first().click();
+  await expect(list).toHaveCount(0);
+  await expect.poll(() => count('transport.locate')).toBe(locates + 1);
+  // A marker's menu: Rename opens the in-place field; Delete removes it.
+  const position = (await shapes()).find((s) => s.kind === 'position')!;
+  const point = await at(position.label.x + 4, ROW_Y);
+  await page.mouse.click(point.x, point.y, { button: 'right' });
+  const menu = page.getByTestId('marker-menu');
+  await expect(menu).toBeVisible();
+  await expect(menu.locator('.mh')).toHaveText(new RegExp(`^Marker ${position.number}`));
+  await menu.getByRole('menuitem', { name: /^Rename/ }).click();
+  const field = page.getByTestId('marker-rename');
+  await expect(field).toBeFocused();
+  await oneEdit('rename', async () => {
+    await field.fill('Bridge');
+    await page.keyboard.press('Enter');
+  });
+  await page.mouse.click(point.x, point.y, { button: 'right' });
+  await expect(menu).toBeVisible();
+  await oneEdit('delete', () => menu.getByRole('menuitem', { name: /^Delete marker/ }).click());
+  expect((await shapes()).some((s) => s.id === position.id)).toBe(false);
+});

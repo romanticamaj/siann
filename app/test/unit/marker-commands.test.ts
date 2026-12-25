@@ -17,6 +17,7 @@ import type { Snapshot } from '../../src/renderer/model/read-model';
 import {
   MAX_MARKER,
   addCycleCommand,
+  addCycleFromLocatorsCommand,
   addMarkerCommand,
   locatorsOf,
   moveMarkerCommand,
@@ -139,4 +140,16 @@ test('new marker ids are mk_ and 16 hex digits, different each time', () => {
   const a = newMarkerId();
   assert.match(a, /^mk_[0-9a-f]{16}$/);
   assert.notEqual(a, newMarkerId());
+});
+
+// m5c-ui-toolbar-ruler (UI redesign 11.1, "The marker head"): "+ Cycle" adds
+// one cycle marker with the locators' position and length, unsnapped; nothing
+// without locators.
+test('add cycle from the locators: one marker.add of their range, unsnapped; null without locators', () => {
+  const snapshot = snapshotOf([], [], [], [], 'r9');
+  assert.deepEqual(addCycleFromLocatorsCommand(snapshot, { left: 384001n, right: 768003n }, 'mk_c1'), {
+    expectedRevision: 'r9',
+    commands: [{ op: 'marker.add', markerId: 'mk_c1', position: '384001', length: '384002' }],
+  });
+  assert.equal(addCycleFromLocatorsCommand(snapshot, null, 'mk_c1'), null);
 });

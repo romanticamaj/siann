@@ -939,7 +939,7 @@ test('UX screenshot tour', async () => {
   await page.mouse.click(glueBox.x + leftPiece.x + leftPiece.width / 2, glueBox.y + leftPiece.y + leftPiece.height / 2);
   await expect(page.getByTestId('clip-count')).toHaveText(String(clipsBeforeGlue - 1));
   await expect.poll(async () => (await clipRect('clp_06_keys')).width).toBeGreaterThan(leftPiece.width);
-  await page.getByTestId('snap-toggle').locator('svg').last().click();
+  await page.getByTestId('snap-type').click();
   await expect(page.getByTestId('snap-type-menu')).toBeVisible();
   await shoot(
     page,
@@ -2565,4 +2565,59 @@ test('Sends and buses tour (m5c-ui-sends)', async () => {
   }
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: sends states to ${number - 1} in ${OUT}`);
+});
+
+// The toolbar, the ruler and the marker head (m5c-ui-toolbar-ruler; UI
+// redesign 3.2, 3.6, 11.1; the UX review's arrange mockup, toolbar-a and
+// ruler-markers), appended after the sends tour's: the grid menu with its
+// note values and Triplets, a tool's tooltip, the hint line, the zoom control,
+// the ruler's menu, the marker head's Go to list and a marker's menu.
+const TOOLBAR_RULER_FEATURE = 'm5c-ui-toolbar-ruler';
+
+test('Toolbar and ruler tour (m5c-ui-toolbar-ruler)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== TOOLBAR_RULER_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(71, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: TOOLBAR_RULER_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-toolbar-ruler-'));
+  try {
+    const bundle = prepareBundle();
+    await launch(path.dirname(bundle));
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
+    await page.getByTestId('grid-type').click();
+    await expect(page.getByTestId('grid-type-menu')).toBeVisible();
+    await shoot(page, 'Toolbar: the grid menu', 'The grid field opens "Grid spacing": Bar, Beat, 1/2 to 1/32, Triplets (disabled with its reason for Bar, Beat and Adapt to Zoom) and Adapt to Zoom, the default, with "finer as you zoom in". The hint at the toolbar\'s right says what snapping does. Reference: 2026-12-20-siann-ux-review/arrange/shots/toolbar-a.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await page.getByTestId('tool-split').hover();
+    await expect(page.locator('.tooltip[role="tooltip"]')).toBeVisible();
+    await shoot(page, 'Toolbar: a tool\'s tooltip and the hint line', 'Hovering the Split tool opens the shared two-line tooltip: the name, its key from the preset and one sentence of how to use it. With no clip selected the info line names the active tool, its sentence and F9 / F10. Reference: toolbar-a.png.', { number: next(), ...feature });
+    await page.mouse.move(canvas.x + 300, canvas.y + 200);
+    await page.locator('.zoomer [data-command="view.zoomIn"]').hover();
+    await shoot(page, 'Event display: the zoom control', 'The zoom control at the event display\'s lower right: zoom out, the slider, zoom in, Full, Selection (disabled while no clip is selected), tracks shorter and taller; each names its key. Reference: toolbar-a.png.', { number: next(), ...feature });
+    await page.mouse.click(canvas.x + 300, canvas.y + 20, { button: 'right' });
+    await expect(page.getByTestId('ruler-menu')).toBeVisible();
+    await shoot(page, 'Ruler: its context menu', 'A right-click on the ruler: the position in bars and beats, Move cursor here, Set left locator here (Ctrl+click), Set right locator here (Alt+click), and Add marker here. Reference: ruler-markers.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await page.getByTestId('marker-add').click();
+    await page.getByTestId('marker-go-to').click();
+    await expect(page.getByTestId('marker-go-menu')).toBeVisible();
+    await shoot(page, 'Marker head: + Marker, + Cycle and the Go to list', 'The marker head has + Marker, + Cycle (disabled until the locators are set, with the reason) and Go to, which lists the position markers with their positions and keys, then the cycle markers. Reference: ruler-markers.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+  } finally {
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: toolbar and ruler states to ${number - 1} in ${OUT}`);
 });

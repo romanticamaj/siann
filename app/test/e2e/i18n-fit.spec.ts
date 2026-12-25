@@ -1082,12 +1082,23 @@ test('the snap type menu and the repeat dialog fit in every locale at either win
     }, locale);
     await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
     // The snap type menu, from the snap field's chevron.
-    await page.getByTestId('snap-toggle').locator('svg').last().click();
+    await page.getByTestId('snap-type').click();
     await expect(page.getByTestId('snap-type-menu')).toBeVisible();
     await expect(page.getByTestId('snap-type-menu').getByRole('menuitemradio')).toHaveCount(4);
     await check(`${locale} snap type menu`);
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('snap-type-menu')).toHaveCount(0);
+    // m5c-ui-toolbar-ruler: the grid menu, the ruler's menu and the marker head's Go to list.
+    await page.getByTestId('grid-type').click();
+    await expect(page.getByTestId('grid-type-menu')).toBeVisible();
+    await check(`${locale} grid menu`);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('grid-type-menu')).toHaveCount(0);
+    await page.mouse.click(canvas.x + 200, canvas.y + 20, { button: 'right' });
+    await expect(page.getByTestId('ruler-menu')).toBeVisible();
+    await check(`${locale} ruler menu`);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('ruler-menu')).toHaveCount(0);
     // The repeat dialog: the clip selected, Ctrl+K.
     await page.mouse.click(canvas.x + clip!.x + clip!.width / 2, canvas.y + clip!.y + clip!.height / 2);
     await expect(page.getByTestId('info-line')).toHaveAttribute('data-clip', 'clp_fit');

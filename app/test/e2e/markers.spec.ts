@@ -257,7 +257,7 @@ const grid = async () => snapperFor({ on: true, grid: 'adapt' }, (await view()).
 
 test('the marker head and the marker track are in the window; the 20 px row lines the headers up with the lanes', async () => {
   await expect(page.locator('[data-part="marker-head"]')).toHaveCount(1);
-  await expect(page.locator('[data-part="marker-head"]')).toHaveText('Markers');
+  await expect(page.locator('[data-part="marker-head"] .mk-word')).toHaveText('Markers');
   await expect.poll(async () => (await hook<Part[]>('parts')).filter((p) => p.id === 'marker-track').map((p) => [p.x, p.y, p.h])).toEqual([[0, 40, 20]]);
   const head = (await page.locator('[data-part="marker-head"]').boundingBox())!;
   expect(Math.round(head.height)).toBe(20);

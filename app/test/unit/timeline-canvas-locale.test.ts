@@ -89,3 +89,37 @@ test('without a locale the guidance is English; a session with tracks shows none
   assert.ok(!full.surface.contentCalls.texts.includes('trk_a'));
   full.timeline.destroy();
 });
+
+// m5c-ui-toolbar-ruler (UI redesign 11.1, "The ruler's text"): the locator
+// band reads its positions in bar.beat and, while cycle is on, the catalog's
+// Cycle in the middle, in the locale of the store, redrawn on a change.
+test('the locator band\'s Cycle word follows the locale; its positions are bars and beats', () => {
+  const store = createLocaleStore({ languages: ['zh-TW'], storage: null });
+  clearFrames();
+  setDevicePixelRatio(1);
+  const surface = fakeSurface(800, 300);
+  const base = sampleSnapshot();
+  const snapshot: Snapshot = { ...base, locators: { schema: 'siann.entity.locators.v1', id: 'locators', left: '0', right: '384000' } };
+  const model = { getSnapshot: () => snapshot, subscribe: () => () => undefined } as unknown as ReadModel;
+  const timeline = new TimelineCanvas({
+    content: surface.content,
+    overlay: surface.overlay,
+    container: surface.container,
+    model,
+    peaks,
+    execute: async () => undefined,
+    locale: { t: () => translator(store.getSnapshot()), subscribe: (listener) => store.subscribe(listener) },
+    locators: { enabled: () => true, cycle: () => true, subscribe: () => () => undefined, setLocators: () => undefined, toggleCycle: () => true },
+  });
+  const texts = surface.contentCalls.texts;
+  flushFrames();
+  assert.ok(texts.includes(translator('zh-Hant')('ruler.cycle')), texts.join(' | '));
+  assert.ok(texts.includes('L 1.1'), texts.join(' | '));
+  assert.ok(texts.some((text) => /^\d+\.\d R$/.test(text)), texts.join(' | '));
+  surface.contentCalls.clear();
+  store.setLocale('en');
+  flushFrames();
+  assert.ok(texts.includes(translator('en')('ruler.cycle')), texts.join(' | '));
+  assert.ok(!texts.includes(translator('zh-Hant')('ruler.cycle')));
+  timeline.destroy();
+});
