@@ -416,6 +416,9 @@ test('no labelled control overflows or wraps its label in any locale at either w
     await expect(page.getByTestId('time-format-menu')).toBeVisible();
     for (const size of SIZES) {
       await resize(size);
+      // The zones' grid is laid out for the new size (its data-viewport) and done animating to it.
+      await expect(page.getByTestId('shell')).toHaveAttribute('data-viewport', `${size.width}x${size.height}`);
+      await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === 'running').length)).toBe(0);
       // m5c-ui-transport: the toggles at 1440 px, the collapsed button at 1024 px, the line at both.
       // The pseudo-locale's bar does not hold the toggles at 1440 px: it takes
       // the 1360 px step by what fits (data-tight), so the collapsed button.
