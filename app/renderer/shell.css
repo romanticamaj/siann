@@ -430,15 +430,17 @@ code, dd { font-family: var(--font-mono); }
    holds never widens the zone under the right zone; each row gives way inside
    it (m5c-ui-toolbar-ruler; UI redesign 11.1, "What snapping does"). */
 .zone-project { grid-template-columns: minmax(0, 1fr); }
-.zone-project .infoline { min-width: 0; overflow: hidden; }
+.zone-project [data-part="info-line"] { min-width: 0; overflow: hidden; }
 .tb-port .gap { width: var(--hairline); background: var(--line-2); margin: var(--space) var(--space-half); }
 /* toolbar-a's colours: the tool icons --tx-2, a hovered tool --tx-1 on
-   --bg-3, the type's and the value's <em> --tx-2; a disabled tool --tx-4. */
-.tb-port .seg .b:not(.on) { color: var(--tx-2); }
-.tb-port .seg .b:not(.on):hover { background: var(--bg-3); color: var(--tx-1); }
-.tb-port .seg .b:not(.on)[aria-disabled="true"], .tb-port .seg .b:not(.on)[aria-disabled="true"]:hover { color: var(--tx-4); }
-.tb-port .field:hover { color: var(--tx-1); }
-.tb-port .field em { color: var(--tx-2); }
+   --bg-3, a hovered field --tx-1, the type's and the value's <em> --tx-2; a
+   disabled tool --tx-4. Named by the toolbar's own parts, so no selector
+   here is one of ui/project-zone.css's. */
+.tb-port [data-part="tools"] > button:not(.on) { color: var(--tx-2); }
+.tb-port [data-part="tools"] > button:not(.on):hover { background: var(--bg-3); color: var(--tx-1); }
+.tb-port [data-part="tools"] > button:not(.on)[aria-disabled="true"], .tb-port [data-part="tools"] > button:not(.on)[aria-disabled="true"]:hover { color: var(--tx-4); }
+.tb-port > button:hover, .tb-port .split > button:hover { color: var(--tx-1); }
+.tb-port em { color: var(--tx-2); }
 .tb-port sub { font: var(--fw-ui) var(--fs-9) var(--font-num); color: var(--tx-hint); align-self: flex-end; margin-bottom: var(--space-half); vertical-align: baseline; }
 .tb-port .on sub { color: var(--tx-2); }
 .tb-port [aria-disabled="true"], .tb-port [aria-disabled="true"] sub { color: var(--tx-4); }
