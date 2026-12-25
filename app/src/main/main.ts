@@ -19,7 +19,10 @@
 // command ids. The kept audio device (m5c-ui-device-choice; audio-choice.ts)
 // is read and written for the renderer in <userData>/audio-device.json. Every
 // IPC handler checks that the sender is the window's
-// siann://app page, and a path that it is an absolute string.
+// siann://app page, and a path that it is an absolute string. The Plans tab's
+// Copy connection settings (m5c-ui-plans; agent-connection.ts) has the main
+// process write the MCP address and key to the clipboard and answer true or
+// false: mcpToken never reaches the renderer.
 //
 // Environment:
 //   SIANN_ENGINE_EXE          the engine executable (default: the packaged
@@ -55,6 +58,7 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   Menu,
@@ -67,6 +71,7 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import { keepAudioIo, keepAudioSettings, readAudioRecord, writeAudioChoice, type AudioChoiceFs } from './audio-choice';
+import { copyConnectionHandler } from './agent-connection';
 import { audioMidiSetupHandler } from './audio-midi-setup';
 import { microphoneHandlers } from './microphone';
 import { execFile, spawn } from 'node:child_process';
@@ -110,6 +115,7 @@ const IPC_SHELL_SHOW = 'siann:shell:show';
 const IPC_MENU_SET = 'siann:menu:set';
 const IPC_MENU_COMMAND = 'siann:menu:command';
 const IPC_MENU_TEXT_FOCUS = 'siann:menu:text-focus';
+const IPC_AGENT_COPY_CONNECTION = 'siann:agent:copy-connection';
 const BUNDLE_EXTENSION = 'siann';
 // Under SIANN_SHELL_TEST=1 only: when the first ready line was read (epoch ms),
 // the start of the perf scenario's cold start (UI redesign spec 5.6).
@@ -319,6 +325,16 @@ function notifyProject(): void {
 }
 
 ipcMain.handle(IPC_PROJECT_STATE, (event) => (fromApp(event) ? projectState() : null));
+
+// The MCP connection settings on the clipboard (m5c-ui-plans): a boolean back, never the text.
+ipcMain.handle(
+  IPC_AGENT_COPY_CONNECTION,
+  copyConnectionHandler({
+    fromApp: (event) => fromApp(event as IpcMainInvokeEvent),
+    current: () => supervisor.current(),
+    writeText: (text) => clipboard.writeText(text),
+  }),
+);
 
 // The kept audio device (m5c-ui-device-choice): this computer's, in user data.
 const audioFs: AudioChoiceFs = { readText: projectsFs.readText, writeText: projectsFs.writeText, rename: (from, to) => fs.renameSync(from, to) };

@@ -5,8 +5,9 @@
 // (m5b-ui-media), a recording's start and end for the power-save blocker
 // (m5b-ui-recording), the kept audio device (m5c-ui-device-choice), and
 // whether a render exists and showing it or the project in the file manager
-// (m5c-ui-export; a name goes out, never a path), nothing else. The MCP token never leaves the
-// main process.
+// (m5c-ui-export; a name goes out, never a path), and putting the MCP
+// connection settings on the clipboard (m5c-ui-plans: the answer is true or
+// false), nothing else. The MCP token never leaves the main process.
 
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
@@ -121,6 +122,9 @@ contextBridge.exposeInMainWorld('siann', {
       return typeof exists === 'boolean' ? exists : null;
     },
   },
+  // The Plans tab's Copy connection settings (m5c-ui-plans): the main process
+  // writes the MCP address and key to the clipboard; only whether it did comes back.
+  copyAgentConnection: async (): Promise<boolean> => (await ipcRenderer.invoke('siann:agent:copy-connection')) === true,
   shell: {
     show: async (target: { kind: 'project' } | { kind: 'render'; name: string }): Promise<boolean> => (await ipcRenderer.invoke('siann:shell:show', target)) === true,
   },
