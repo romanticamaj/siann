@@ -510,7 +510,7 @@ test('a plan\'s bus.add and send.add: the dashed bus strip and the dashed send s
   expect(order.indexOf('mixer-strip-bus-ghost')).toBe(order.indexOf('mixer-strip-master') - 1);
   // The send slot: the Sends rack of Keys, and the Inspector.
   await page.locator('[data-part="mixer-racks"]').getByTestId('rack-sends').click();
-  const slot = page.getByTestId('mixer-strip-trk_a').locator('.ins .slot.ghost');
+  const slot = page.getByTestId('mixer-strip-trk_a').locator('.ins[data-rack="sends"] .slot.ghost');
   await expect(slot).toHaveCount(1);
   await expect(slot).toHaveAttribute('data-ghost', '2');
   await expect(slot.locator('.stepn')).toHaveText('2');

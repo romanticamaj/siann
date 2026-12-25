@@ -146,8 +146,10 @@ test('strips follow trackOrder; the master strip exists only with a master legen
   for (const id of ['pan-master', 'mute-master', 'solo-master']) assert.ok(!html.includes(`data-testid="${id}"`), id);
   const reduced = mixer(fakeClient(snapshot()), REDUCED);
   for (const id of ['fader-master', 'fader-value-master']) assert.ok(!reduced.includes(`data-testid="${id}"`), `${id} without features.masterGain`);
-  assert.ok(html.includes('data-testid="mixer-meters"'), 'the one meter canvas');
-  assert.equal((html.match(/<canvas/g) ?? []).length, 1, 'exactly one canvas');
+  assert.ok(html.includes('data-testid="mixer-meters"'), 'the strips\' meter canvas');
+  // m5c-ui-mixconsole: the pinned master's own canvas beside it, and no other.
+  assert.ok(html.includes('data-testid="master-meters"'), 'the master\'s meter canvas');
+  assert.equal((html.match(/<canvas/g) ?? []).length, 2, 'exactly two canvases');
 
   const noMaster = mixer(fakeClient(snapshot(), { epoch: '1', entities: ['track:trk_a'] }));
   assert.ok(!noMaster.includes('data-testid="mixer-strip-master"'));

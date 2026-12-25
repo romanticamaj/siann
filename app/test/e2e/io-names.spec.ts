@@ -396,8 +396,8 @@ test('j. a bus strip keeps the In slot\'s row empty, so its Out lines up with th
   await engine!.call('command.execute', { commands: [{ op: 'bus.add', busId: 'bus_io', name: 'Delay' }] });
   await page.locator('[data-part="mixer-racks"]').getByTestId('rack-routing').click();
   await expect(page.getByTestId('strip-input-trk_mono')).toBeVisible();
-  const track = page.getByTestId('mixer-strip-trk_mono').locator('.ins');
-  const bus = page.getByTestId('mixer-strip-bus-bus_io').locator('.ins');
+  const track = page.getByTestId('mixer-strip-trk_mono').locator('.ins[data-rack="routing"]');
+  const bus = page.getByTestId('mixer-strip-bus-bus_io').locator('.ins[data-rack="routing"]');
   for (const locale of ['en', 'zh-Hant']) {
     await setLocale(locale);
     const top = async (slot: ReturnType<Page['locator']>) => Math.round((await slot.boundingBox())!.y);

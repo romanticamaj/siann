@@ -380,20 +380,56 @@ years. Milestones are designed so that something useful exists at every stage.
   else, when no record exists yet but the M0 default
   `<userData>/sessions/Untitled.siann` does, that bundle, adopted as the last
   one; else a scratch bundle `<userData>/start.siann`, never listed as recent,
-  with the renderer's start view (New, Open, the recent list) over the window.
-  The record is `<userData>/recent-projects.json`
-  (`{"schema": "siann.recent.v1", "recent": [<absolute bundle path>, ...]}`):
-  at most ten entries, newest first, deduplicated, the first being the last
-  opened; entries whose `session.json` is gone are dropped when it is read, and
-  a malformed file or a relative entry is ignored. It lives in user data,
+  with the renderer's start view (the new project form and the recent
+  list, m5c-ui-start-projects) over the window; when the last bundle is gone
+  the start view lists it as missing. The record is
+  `<userData>/recent-projects.json` (`{"schema": "siann.recent.v2", "recent":
+  [{"path": <absolute bundle path>, "openedAt": <ISO 8601 UTC or null>}],
+  "folder": <absolute folder of the last New, or absent>}`): at most ten
+  entries, newest first, deduplicated, the first being the last opened, each
+  with the time it was last opened. A `siann.recent.v1` file (a list of paths)
+  is read with every `openedAt` null and rewritten as v2 at the next write; a
+  malformed file or a relative entry is ignored. An entry whose `session.json`
+  is gone is kept and reported `missing: true` each time the shell is asked for
+  its state; only the user's Remove from list (or the ten-entry limit) takes an
+  entry out, and that writes the record file and nothing else: no bundle is
+  ever deleted, moved or overwritten by the record. It lives in user data,
   never in the session. The protocol never tells a client the bundle's path
   (`session.opened` and `session.open`'s result carry none), so the renderer
   reports each successful `session.create` and `session.open` through the
-  preload bridge (`window.siann.project`: `state`, `chooseNew`, `chooseOpen`,
-  `opened`, `onChange`); the shell keeps it as the current bundle, which the
-  next engine restart is launched on, writes the record and rebuilds the menu.
-  The folder dialogs are the shell's (`dialog.showSaveDialog`, `.siann` by
-  default, and `dialog.showOpenDialog` on a directory). The application menu
+  preload bridge (`window.siann.project`: `state`, `chooseFolder`,
+  `newTarget`, `chooseOpen`, `opened`, `forget`, `show`, `scratch`, `closed`,
+  `onChange`); the shell keeps it as the current bundle, which the next engine
+  restart is launched on, writes the record and rebuilds the menu. `state()`
+  answers `{current, startView, folder, recent: [{path, name, folder,
+  openedAt, missing}]}`. `chooseFolder()` is the shell's
+  `dialog.showOpenDialog` (`openDirectory`, `createDirectory`), opened at the
+  folder it answered last in this run, else at `folder`, and answers a
+  folder or null. The shell takes no path on the window's word: a share or a
+  Windows device path (`\\server\share`, `//server`, `\\?\`, `\\.\`) is
+  refused before any file system call, in the record, in a dialog's answer
+  and in every call below; `newTarget` answers null for a folder that is
+  neither `folder` nor one `chooseFolder` answered in this run; and `opened`
+  is ignored unless the shell issued the path (a `newTarget` path, a
+  `chooseOpen` answer, an entry of the record), the folder of the next New
+  being kept from a created `newTarget` path only. `newTarget({folder, name, numbered?})` answers `{folder,
+  path, exists, free, reason}`: the shell makes `<folder>/<name>.siann`, as it
+  makes export paths, `free` is the first of `name`, `name 2`, `name 3`...
+  whose bundle does not exist (with `numbered`, the form's default name, the
+  first of `name 1`, `name 2`...; a folder that is not absolute or a name that
+  is not a string answers null), and `reason` is null or why the name cannot be a folder name
+  (empty, over 64 characters, a control character or one of
+  `< > : " / \ | ? *`, a trailing dot or space, a Windows device name).
+  `forget(path)` removes one entry; `show(path)` shows a path of the record in
+  the file manager, only when it exists; `scratch()` answers `{path, exists}`
+  for the scratch bundle and `closed()` makes it current again (Close
+  Project). The default folder of the form is the kept `folder` when it is
+  still a directory, else `app.getPath('documents')`; `SIANN_PROJECTS_DIR`
+  takes the place of Documents for tests (read only under `SIANN_SHELL_TEST`,
+  and a kept folder still wins over it), so no test writes to the real
+  Documents folder. The
+  open dialog is the shell's (`dialog.showOpenDialog` on a directory); the
+  save dialog of m5b-ui-project is gone. The application menu
   is Electron's native menu, built by the shell from a model the renderer
   sends (`window.siann.menu`: `set`, `onCommand`; command id, catalog label and
   chord); its accelerators are shown but not registered
@@ -5753,12 +5789,33 @@ MySong.siann/                    a directory
   that reason, and an import that began with main heard places no clip. The
   engine side, `media.import` (Jobs v0, import) and `session.create` (Protocol
   v0 item 27), exists since m5b-engine-project-media.
-- Projects and audio setup (m5b-ui-project; UI redesign UR-4): New
-  (`session.create {path}` on a folder the shell's save dialog names), Open
+- Projects and audio setup (m5b-ui-project; UI redesign UR-4): New, Open
   (`session.open {path}`), the last ten bundles and Save (`session.save`) are
   key commands (`Ctrl+N`, `Ctrl+O`, `Ctrl+S`) and items of the application
   menu; New, Open and the recent list exist only with the preload bridge (a
   plain browser tab has none), Save and Studio Setup need only the engine.
+  Since m5c-ui-start-projects (UI redesign 11.1) New is the start view's form:
+  `session.create {path, name}` on the path the shell made from the folder and
+  the name, then, only when the tempo is not 120 and the engine lists the
+  command `session.set_tempo`, one `command.execute [session.set_tempo]` with
+  `expectedRevision` the create's revision, then `session.save`, so a new
+  project opens without the saved mark. The create's answer names the new
+  session (`sessionId`), and the client adopts it only from the engine's
+  `session.opened` event, which may come after that answer: the tempo and the
+  Save wait until the client names it (at most a few seconds), or the engine
+  would refuse them (`session_mismatch`); the saved mark keeps a Save made
+  for the project being served across that session's one epoch, so the menu
+  says "Saved" at once. `session.create` takes no tempo and
+  UI redesign 11.3 adds no engine work, so the tempo is that one command (and
+  one undo step). A create the engine refuses sends nothing more; a tempo it
+  refuses leaves the new project open with a toast. `project.new` over the
+  start view puts the focus in the form's name field, and with a project open
+  it closes the project first. Close Project (`project.close`) sends
+  `session.open {path: scratch}` when the scratch bundle exists, else
+  `session.create {path: scratch}`, then tells the shell (`closed()`), which
+  makes the scratch bundle current; the start view returns. The next launch
+  still opens the bundle opened last (the record's first entry). Close Project
+  and New with a project open are declined while recording or committing.
   The window follows `session.opened`: a session epoch in the session client
   (bumped by `session.opened` and by an event that names another session, not
   by a reconnect) drops the old session's selection and view. The saved mark

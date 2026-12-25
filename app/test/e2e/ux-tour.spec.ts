@@ -1280,10 +1280,11 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Bus strip and send slot',
-    'A bus (Verb, bus.add) has its strip after the tracks\' strips and before the master, with the track strip\'s controls: pan, M and S, the fader to +6 dB on bus:<id> with its meter, the level and peak values and its name tag, the mix-ai mockup\'s dark tag with the bar in the palette colour of its id (m5c-ui-sends); its e and record boxes stay empty. The Sends switch is lit: each track strip\'s rack row is its sends rack, Vox Lead\'s holding one send slot to Verb, sends-a\'s slot (m5c-ui-sends): the on dot, the bus name as the level control with its fill, and the value -6.0 always shown (pre and post, 0 dB and Remove are in its menu), above one empty + slot that opens the send menu; a bus\'s Sends rack is an empty box. The Add Bus button stands before the master. The Inspector\'s Sends section lists the same send and "+ Add send", open where the mockup draws it shut. App-only parts: the review reads them by eye.',
+    'A bus (Verb, bus.add) has its strip after the tracks\' strips and before the master, with the track strip\'s controls: pan, M and S, the fader to +6 dB on bus:<id> with its meter, the level and peak values and its name tag, the mix-ai mockup\'s dark tag with the bar in the palette colour of its id (m5c-ui-sends); its e and record boxes stay empty. The Sends switch is lit beside Inserts (two racks at most, m5c-ui-mixconsole): each track strip shows its insert rack, then its sends rack, Vox Lead\'s holding one send slot to Verb, sends-a\'s slot (m5c-ui-sends): the on dot, the bus name as the level control with its fill, and the value -6.0 always shown (pre and post, 0 dB and Remove are in its menu), above one empty + slot that opens the send menu; a bus\'s Sends rack is an empty box. The Add Bus button stands before the master. The Inspector\'s Sends section lists the same send and "+ Add send", open where the mockup draws it shut. App-only parts: the review reads them by eye.',
     { number: 38 },
   );
-  await page.locator('[data-part="mixer-racks"]').getByTestId('rack-inserts').click();
+  // Sends pressed again turns it off: Inserts alone, as before.
+  await page.locator('[data-part="mixer-racks"]').getByTestId('rack-sends').click();
 
   // ---- 39 (m5b-ui-keymap; UI redesign 3.6, UR-11; numbered explicitly):
   // Help > Key Commands, the read-only list of every command with its keys
@@ -1313,12 +1314,15 @@ test('UX screenshot tour', async () => {
   fs.mkdirSync(projectData, { recursive: true });
   fs.writeFileSync(
     path.join(projectData, 'recent-projects.json'),
-    JSON.stringify({ schema: 'siann.recent.v1', recent: [path.join(scratch, 'Deleted song.siann'), bundle] }),
+    JSON.stringify({ schema: 'siann.recent.v2', recent: [{ path: path.join(scratch, 'Deleted song.siann'), openedAt: new Date(Date.now() - 600_000).toISOString() }, { path: bundle, openedAt: new Date(Date.now() - 86_400_000).toISOString() }] }),
   );
+  const projectsDir = path.join(scratch, 'projects');
+  fs.mkdirSync(projectsDir, { recursive: true });
   const projectEnv: Record<string, string | undefined> = {
     ...process.env,
     SIANN_ENGINE_EXE: exeFromEnv('SIANN_ENGINE_EXE'),
     SIANN_USER_DATA: projectData,
+    SIANN_PROJECTS_DIR: projectsDir,
     SIANN_SHELL_BACKOFF_MS: '50',
     SIANN_SHELL_TEST: '1',
     SIANN_ENGINE_TEST_ARGS: JSON.stringify(['--device', 'fake']),
@@ -1333,7 +1337,7 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Start view',
-    'A launch whose last bundle was deleted (no SIANN_SESSION_DIR): the engine runs on a scratch bundle in user data, never listed as recent, and the start view over the zones offers New Project (Ctrl+N), Open (Ctrl+O) and the recent list (the bundle that is gone was dropped from it). The top bar shows no session name. App-only state: the mockup has no start view.',
+    'A launch whose last bundle was deleted (no SIANN_SESSION_DIR): the engine runs on a scratch bundle in user data, never listed as recent, and the start view over the zones has the new project form (name, place, tempo; the name field focused with "Untitled Project 1" and the path it will create) and the recent projects with when each was opened; the deleted one stays listed as "Folder not found" until Remove from list. The top bar has the brand and "No project open", no transport. Reference: arrange/shots/start-a.png (m5c-ui-start-projects).',
     { number: 29 },
   );
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
@@ -2534,7 +2538,7 @@ test('Sends and buses tour (m5c-ui-sends)', async () => {
     await expect(page.locator('[data-testid^="mixer-strip-bus-"]')).toHaveCount(0);
     await page.locator('[data-part="mixer-racks"]').getByTestId('rack-sends').click();
     await scrollTo('mixer');
-    const slot = page.getByTestId('mixer-strip-trk_voxlead').locator('.ins .slot.empty').first();
+    const slot = page.getByTestId('mixer-strip-trk_voxlead').locator('.ins[data-rack="sends"] .slot.empty').first();
     await slot.click();
     await expect(page.getByTestId('send-menu')).toBeVisible();
     await shoot(page, 'Sends: the empty slot\'s menu, no bus yet', 'A project without a bus: the empty send slot opens a menu at the slot whose only item is "Add bus and send", never a dead end. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/sends-a.png (with buses, the add item comes last).', { number: next(), ...feature });
@@ -2565,4 +2569,203 @@ test('Sends and buses tour (m5c-ui-sends)', async () => {
   }
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: sends states to ${number - 1} in ${OUT}`);
+});
+
+// ---- 72 to 74 (m5c-ui-mixconsole; UI redesign 3.4, 11.1 "MixConsole
+// strips"; the mix-ai mockup's mixconsole-a): the MixConsole with 24 tracks
+// and two buses, two racks lit (Inserts and Sends); the 24 strips scrolled
+// to the buses at the lower zone's 372 px with the master pinned at the
+// right; a strip clicked and selected. Appended after the sends states.
+const MIXCONSOLE_FEATURE = 'm5c-ui-mixconsole';
+
+test('MixConsole tour (m5c-ui-mixconsole)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== MIXCONSOLE_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(71, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: MIXCONSOLE_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-mixconsole-'));
+  let engine: EngineClient | undefined;
+  try {
+    const bundle = prepareBundle();
+    await launch(path.dirname(bundle), {}, FAKE_INPUT);
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    engine = await engineClient(page);
+    await expect(page.getByTestId('mixer-strip-trk_voxlead')).toBeVisible();
+    // 24 tracks in all and two buses, a send from Vox Lead to each.
+    const extra = Array.from({ length: 24 - TRACKS.length }, (_, i) => ({ op: 'track.add', trackId: `trk_mx${String(i + 1).padStart(2, '0')}`, name: `Track ${TRACKS.length + i + 1}`, channels: 1 }));
+    await engine.call('command.execute', {
+      commands: [
+        ...extra,
+        { op: 'bus.add', busId: 'bus_mx_verb', name: 'Verb' },
+        { op: 'bus.add', busId: 'bus_mx_delay', name: 'Delay' },
+        { op: 'send.add', sendId: 'snd_mx_verb', trackId: 'trk_voxlead', busId: 'bus_mx_verb', levelMilliDb: -6000, pre: false },
+        { op: 'send.add', sendId: 'snd_mx_delay', trackId: 'trk_voxlead', busId: 'bus_mx_delay', levelMilliDb: -12000, pre: true },
+      ],
+    });
+    await expect(page.locator('[data-part-item="strip"]:not([data-part-key])')).toHaveCount(24);
+    const racks = page.locator('[data-part="mixer-racks"]');
+    await racks.getByTestId('rack-sends').click();
+    await expect(racks.locator('button[aria-pressed="true"]')).toHaveCount(2);
+    await scrollTo('mixer');
+    await shoot(
+      page,
+      'MixConsole: two racks lit',
+      'mixconsole-a: the rack switches as a labelled segmented control, Inserts and Sends lit (two at most; a third lit drops the earliest), each strip showing its insert rack and then its sends rack in boxes of the same height, Vox Lead\'s sends to Verb and Delay, a bus\'s Sends and the master\'s racks empty boxes. The scale reads +6, 0, -6, -12, -24, -40, -60 with signs; at the default 280 px the labels that would collide leave. The master stays at the right with a shadow on its left. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/mixconsole-a.png.',
+      { number: next(), ...feature },
+    );
+    // The lower zone at 372 px: the fader grows to two cap heights and the scale shows every label.
+    const separator = page.getByTestId('separator-lower');
+    const zone = page.getByTestId('zone-lower');
+    const height = async () => Math.round((await zone.boundingBox())!.height);
+    const resizeLower = async (to: number) => {
+      const box = (await separator.boundingBox())!;
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      const delta = to - (await height());
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y - delta / 2, { steps: 4 });
+      await page.mouse.move(x, y - delta, { steps: 4 });
+      await page.mouse.up();
+      await expect.poll(height).toBeGreaterThanOrEqual(to - 1);
+      await expect.poll(height).toBeLessThanOrEqual(to + 1);
+    };
+    await resizeLower(372);
+    await page.getByTestId('mixer-scroll').evaluate((el) => (el.scrollLeft = el.scrollWidth));
+    await shoot(
+      page,
+      'MixConsole: the lower zone at 372 px, scrolled to the buses',
+      'The same at a taller lower zone: the fixed rows first, then the fader up to two cap heights, then the two racks at their full 40 px. Scrolled to the end, the buses and Add Bus meet the pinned master, which never scrolls away. Reference: mix-ai/shots/mixconsole-a.png.',
+      { number: next(), ...feature },
+    );
+    await resizeLower(280);
+    await page.getByTestId('mixer-scroll').evaluate((el) => (el.scrollLeft = 0));
+    await page.getByTestId('mixer-strip-trk_voxlead').locator('.nametag').click();
+    await expect(page.getByTestId('mixer-strip-trk_voxlead').locator('.nametag')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('track-header-trk_voxlead')).toHaveClass(/\bsel\b/);
+    await shoot(
+      page,
+      'MixConsole: a strip clicked and selected',
+      'A click on Vox Lead\'s name tag (or the strip\'s blank area) selects the track, as a click on its header does: the strip\'s top line and its name tag pressed (aria-pressed), the header\'s selection, the Inspector and the Channel zone follow. Ctrl toggles and Shift extends as in the track list; a fader, a button, a knob or a slot selects nothing; Enter or Space on the focused name tag selects too. Reference: mix-ai/shots/mixconsole-a.png (the selected strip).',
+      { number: next(), ...feature },
+    );
+    await racks.getByTestId('rack-sends').click();
+  } finally {
+    engine?.close();
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: MixConsole states to ${number - 1} in ${OUT}`);
+});
+
+// ---- 75 to 80 (m5c-ui-start-projects; UI redesign 11.1): the start view's form and
+// recent list, its states, and the project menu, appended after the states
+// before it (state 29 shows the start view on a relaunch). References:
+// arrange/shots/start-a.png and transport-a-state3.png.
+const START_FEATURE = 'm5c-ui-start-projects';
+
+test('Start view and project menu tour (m5c-ui-start-projects)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== START_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(74, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: START_FEATURE };
+  // The start view shows its folders: SIANN_UX_SCRATCH names a folder to seed them in, so that
+  // no home path is in a screenshot meant for a public pull request (default: the temp folder).
+  scratch = fs.mkdtempSync(path.join(process.env.SIANN_UX_SCRATCH || os.tmpdir(), 'siann-ux-start-'));
+  try {
+    const bundle = prepareBundle();
+    const projectsDir = path.join(scratch, 'projects');
+    fs.mkdirSync(projectsDir, { recursive: true });
+    const userData = path.join(scratch, 'user-data-start');
+    fs.mkdirSync(userData, { recursive: true });
+    const day = 86_400_000;
+    fs.writeFileSync(
+      path.join(userData, 'recent-projects.json'),
+      JSON.stringify({
+        schema: 'siann.recent.v2',
+        recent: [
+          { path: path.join(scratch, 'Deleted song.siann'), openedAt: new Date(Date.now() - 3_600_000).toISOString() },
+          { path: bundle, openedAt: new Date(Date.now() - day).toISOString() },
+        ],
+        folder: projectsDir,
+      }),
+    );
+    const env: Record<string, string | undefined> = {
+      ...process.env,
+      SIANN_ENGINE_EXE: exeFromEnv('SIANN_ENGINE_EXE'),
+      SIANN_USER_DATA: userData,
+      SIANN_PROJECTS_DIR: projectsDir,
+      SIANN_SHELL_BACKOFF_MS: '50',
+      SIANN_SHELL_TEST: '1',
+      SIANN_ENGINE_TEST_ARGS: JSON.stringify(['--device', 'fake']),
+    };
+    delete env.SIANN_SESSION_DIR;
+    app = await launchElectron({ args: [MAIN], languages: LANGUAGES, cwd: APP_DIR, env });
+    page = await app.firstWindow();
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await expect(page.getByTestId('start-where')).toHaveText(/\.siann$/);
+    await page.getByTestId('start-recent-2').hover();
+    await shoot(page, 'Start view: the form and the recent list', 'The new project form (its name, its place with Browse…, "Will create" and the full path, the tempo and the device\'s sample rate, Create with Enter) beside the recent projects: a filter, each row its name over its folder and when it was opened (the full date in the tooltip), the missing one as "Folder not found", the row under the pointer with its ⋯ button, Open other… with its key and the count. Reference: arrange/shots/start-a.png.', { number: next(), ...feature });
+    // A name that exists: the clash line with the free name.
+    fs.mkdirSync(path.join(projectsDir, 'Night Drive.siann'), { recursive: true });
+    fs.writeFileSync(path.join(projectsDir, 'Night Drive.siann', 'session.json'), '{}');
+    await page.getByTestId('start-name').fill('Night Drive');
+    await expect(page.getByTestId('start-clash')).toBeVisible();
+    await shoot(page, 'Start view: a name that is taken', '"Night Drive" exists in the folder: Create is disabled, nothing is sent and nothing on disk changes; the line under the name says so and offers the first free name ("Night Drive 2") as a button. Reference: arrange/mockup.html, start-a\'s name check.', { number: next(), ...feature });
+    await page.getByTestId('start-name').fill('Night Drive Remix');
+    // The filter with nothing matching.
+    await page.getByTestId('start-filter').fill('zzz');
+    await shoot(page, 'Start view: a filter with no match', 'The filter narrows the list by name; with nothing left, one quiet row says so, and the count line counts the rows shown (0 projects), as the mockup\'s does.', { number: next(), ...feature });
+    await page.getByTestId('start-filter').fill('');
+    // The missing row's menu.
+    await page.getByTestId('start-recent-1').click();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('start-row-menu')).toBeVisible();
+    await shoot(page, 'Start view: a missing project\'s menu', 'Enter on a project whose folder is gone opens its menu at the row, which holds Remove from list alone: the record loses the entry, the disk is not touched. A live row\'s menu has Open, Show in folder and Remove from list.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    // The project open: the top bar's name with its menu.
+    await page.getByTestId('start-recent-2').click();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('start-view')).toHaveCount(0);
+    const name = page.getByTestId('session-name');
+    await expect(name).toHaveAttribute('aria-haspopup', 'menu');
+    const engine = await engineClient(page);
+    await engine.call('command.execute', { commands: [{ op: 'track.add', trackId: 'trk_tour_new', name: 'New idea', channels: 2 }] });
+    engine.close();
+    await expect(name).toHaveAttribute('data-unsaved', 'true');
+    await name.click();
+    await expect(page.getByTestId('project-menu')).toBeVisible();
+    await shoot(page, 'Project menu: changed since the save', 'A click on the project\'s name (its dot: changed since the last save) opens its menu: the first line says the saved state in words (no Save yet in this run, so "1 change since it was opened"; after a Save, "Last saved 14:02, 1 change since"), then Save, Rename Project…, Show in File Manager, Export Audio Mixdown… and Close Project; the recent projects stand before Close Project when another one can be opened (none here: the only other entry is missing). Reference: arrange/shots/transport-a-state3.png.', { number: next(), ...feature });
+    await page.getByTestId('project-menu-project.save').click();
+    await expect(name).not.toHaveAttribute('data-unsaved', 'true');
+    await name.click();
+    await shoot(page, 'Project menu: saved', 'After Save the dot is gone and the first line reads "Saved" with the time.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+  } finally {
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: start view states to ${number - 1} in ${OUT}`);
 });
