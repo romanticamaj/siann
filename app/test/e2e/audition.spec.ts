@@ -1,15 +1,18 @@
-// Plan review in place: the audition (m5b-ui-audition; UI redesign 4.3, 4.5
-// C4 and C5, 3.6, P2-3). While audition.changed reports a branch the window
-// has the 2 px violet frame (.app[data-hearing="proposal"]), the banner names
-// the plan with Hear main, Merge and Discard, the branch chip names the plan,
-// and the hearing switch and the status bar show Proposal; all of it follows
-// the event, also when a second connection flips the side. Shift+A flips the
+// Plan review in place: the audition of a proposal branch (m5b-ui-audition;
+// UI redesign 4.3, 4.5 C4 and C5, 3.6, P2-3). Since m5c-ui-plans the card's B
+// plays a preview (plan-review.spec.ts); a branch is one an agent opened, here
+// the watcher (plan.approve, plan.propose, audition.hear). While
+// audition.changed reports a branch the window has the 2 px violet frame
+// (.app[data-hearing="proposal"]), the banner names the plan with Hear
+// original, Apply and Reject, the branch chip names the plan, and the card's
+// A/B and the status bar follow; all of it follows the event, also when a
+// second connection flips the side. Shift+A flips the
 // side heard while a plan is auditioned and sends nothing otherwise;
 // Ctrl+Return in the right zone runs the selected plan's primary. While the
 // proposal is heard the ghosts are solid from the branch snapshot (with
 // main's values as the outline) and the structural edits are disabled with
-// the reason, while a fader gesture goes onto the branch. Merge and Discard
-// close the proposal; a partial approval merges only the ticked steps. The
+// the reason, while a fader gesture goes onto the branch. Apply (merge) and
+// Reject (discard) close the proposal; a partial approval merges only its steps. The
 // app runs the real siann-engine on the fake device under SIANN_SHELL_TEST=1;
 // waits are Playwright condition waits or a round-trip of the watcher.
 
@@ -96,6 +99,17 @@ async function roundTrip(): Promise<void> {
   await watcher.call('session.inspect');
 }
 
+// A proposal branch heard, as an agent opens one: plan.approve (with steps,
+// the approved sub-plan), plan.propose and audition.hear from the watcher.
+async function propose(plan: string, steps?: number[]): Promise<{ plan: string; branch: string }> {
+  const approved = (await watcher.call('plan.approve', steps ? { plan, steps } : { plan })) as Record<string, unknown>;
+  const target = steps ? (approved.hash as string) : plan;
+  const proposed = (await watcher.call('plan.propose', { plan: target })) as Record<string, unknown>;
+  const opened = proposed.branch as string;
+  await watcher.call('audition.hear', { side: opened });
+  return { plan: target, branch: opened };
+}
+
 interface GhostEntry {
   readonly kind: string;
   readonly step: number;
@@ -154,7 +168,8 @@ async function expectHearingProposal(name: RegExp | string): Promise<void> {
   await expect(shell()).toHaveAttribute('data-hearing', 'proposal');
   await expect(banner()).toBeVisible();
   await expect(chip()).toContainText(name);
-  await expect(page.getByTestId('hear-proposal')).toHaveAttribute('aria-pressed', 'true');
+  // The card's B, when the card shows the plan heard.
+  if ((await page.getByTestId('plan-listen-b').count()) > 0) await expect(page.getByTestId('plan-listen-b')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('status-heard')).toHaveText(t('status.hearProposal'));
 }
 
@@ -163,7 +178,7 @@ async function expectHearingMain(): Promise<void> {
   expect(await shell().evaluate((el) => getComputedStyle(el, '::after').borderTopStyle)).not.toBe('solid');
   await expect(banner()).toHaveCount(0);
   await expect(chip()).toContainText(/^main\s*r\d+$/);
-  await expect(page.getByTestId('hear-main')).toHaveAttribute('aria-pressed', 'true');
+  if ((await page.getByTestId('plan-listen-a').count()) > 0) await expect(page.getByTestId('plan-listen-a')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('status-heard')).toHaveText(t('status.hearMain'));
 }
 
@@ -180,17 +195,17 @@ async function focusProject(): Promise<void> {
 let branch = '';
 let hash = '';
 
-test('the frame, banner, chip and both switches follow audition.changed, also from a second client', async () => {
+test('the frame, banner, chip and the card\'s A/B follow audition.changed, also from a second client', async () => {
   // Acceptance 7: the chip's id is in the window, reading main r<head> while main is heard.
   await expect(chip()).toHaveCount(1);
   await expectHearingMain();
   await expect(chip()).toContainText(await head());
 
   hash = await submit();
-  await page.getByTestId('plan-audition').click();
+  await propose(hash);
   await expect.poll(async () => (await status(hash)).proposalBranch).toBeTruthy();
   branch = (await status(hash)).proposalBranch as string;
-  const name = /3 steps/;
+  const name = /3 changes/;
   await expectHearingProposal(name);
   // The 2 px violet frame, over the zones (the window's edge).
   const outline = await shell().evaluate((el) => {
@@ -231,7 +246,7 @@ test('Shift+A flips the side heard; Ctrl+Return in the project zone does nothing
   from = watcher.events.length;
   await page.keyboard.press('Shift+KeyA');
   await expect.poll(() => since(from, 'audition.changed').map((e) => e.heard)).toEqual([branch]);
-  await expectHearingProposal(/3 steps/);
+  await expectHearingProposal(/3 changes/);
   // Ctrl+Return outside the right zone runs nothing.
   const sent = await page.evaluate(() => (window as unknown as { __siannClient: { sent(): unknown[] } }).__siannClient.sent().length);
   await page.keyboard.press('ControlOrMeta+Enter');
@@ -258,7 +273,7 @@ test('while heard the ghosts are solid from the branch, with main\'s values as t
   await page.reload();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   await selectPlan(page, hash);
-  await expectHearingProposal(/3 steps/);
+  await expectHearingProposal(/3 changes/);
   await expect.poll(async () => (await ghosts()).map((g) => `${g.kind} ${g.step} ${g.mode ?? 'dashed'}`)).toEqual(['gain 1 dashed', 'clip-move 2 dashed', 'pan 3 dashed']);
   // The canvas has them drawn again (an empty list would not say so), none solid.
   await expect.poll(async () => (await canvasGhosts()).map((g) => g.mode ?? 'dashed')).toEqual(['dashed', 'dashed', 'dashed']);
@@ -325,12 +340,12 @@ test('structural edits are disabled with the reason; a fader gesture goes onto t
   await expectHearingMain();
   for (const id of ['track-add', 'tool-split', 'track-mute-trk_c', 'mute-trk_c']) await expect(page.getByTestId(id)).toBeEnabled();
   await watcher.call('audition.hear', { side: branch });
-  await expectHearingProposal(/3 steps/);
+  await expectHearingProposal(/3 changes/);
 });
 
 test('the primary shows its key; Ctrl+Return in the right zone merges a proposed plan', async () => {
   await selectPlan(page, hash);
-  await expect(page.getByTestId('plan-merge').locator('kbd')).toHaveText('⏎');
+  await expect(page.getByTestId('plan-approve-apply').locator('kbd')).toHaveText('⏎');
   await focusRight();
   const from = watcher.events.length;
   await page.keyboard.press('ControlOrMeta+Enter');
@@ -340,34 +355,38 @@ test('the primary shows its key; Ctrl+Return in the right zone merges a proposed
   await expect.poll(async () => (await ghosts()).filter((g) => g.mode === 'solid').length).toBe(0);
 });
 
-test('Ctrl+Return in the right zone applies a validated plan, and Shift+A with no proposal sends nothing', async () => {
+test('Shift+A plays the card\'s validated plan as a preview and back; Ctrl+Return in the right zone applies it (m5c-ui-plans)', async () => {
   const plan = await submit([{ op: 'track.set_pan', trackId: 'trk_c', pan: 3000 }]);
   await expect(page.getByTestId('plan-approve-apply').locator('kbd')).toHaveText('⏎');
-  // Shift+A while main is heard and no proposal is open: no request, no event.
-  const from = watcher.events.length;
-  const sent = await page.evaluate(() => (window as unknown as { __siannClient: { sent(): unknown[] } }).__siannClient.sent().length);
+  // Shift+A with no branch open: B, an audition.preview of the card's plan, then A.
+  let from = watcher.events.length;
   await focusProject();
   await page.keyboard.press('Shift+KeyA');
-  await roundTrip();
-  expect(since(from, 'audition.changed')).toEqual([]);
-  const after = await page.evaluate(() => (window as unknown as { __siannClient: { sent(): Array<{ method: string }> } }).__siannClient.sent().map((r) => r.method));
-  expect(after.slice(sent).filter((m) => m === 'audition.hear')).toEqual([]);
+  await expect.poll(() => since(from, 'audition.changed').map((e) => [e.heard, e.plan])).toEqual([['preview', plan]]);
+  await expect(page.getByTestId('plan-listen-b')).toHaveAttribute('aria-pressed', 'true');
+  expect((await status(plan)).state).toBe('validated');
+  from = watcher.events.length;
+  await page.keyboard.press('Shift+KeyA');
+  await expect.poll(() => since(from, 'audition.changed').map((e) => e.heard)).toEqual(['main']);
+  const sent = await page.evaluate(() => (window as unknown as { __siannClient: { sent(): Array<{ method: string }> } }).__siannClient.sent().map((r) => r.method));
+  expect(sent.filter((m) => m === 'plan.approve' || m === 'plan.propose')).toEqual([]);
   expect(await heard()).toBe('main');
   await focusRight();
   await page.keyboard.press('ControlOrMeta+Enter');
   await expect.poll(async () => (await status(plan)).state).toBe('applied');
 });
 
-test('Discard closes the proposal unmerged; the card reads Approved', async () => {
+test('Reject in the banner discards the proposal unmerged; the plan stays approved and waiting', async () => {
   const plan = await submit([{ op: 'track.set_gain', trackId: 'trk_b', gainMilliDb: -12000 }]);
-  await page.getByTestId('plan-audition').click();
-  await expectHearingProposal(/1 step/);
+  await propose(plan);
+  await expectHearingProposal(/1 change/);
   const proposed = (await status(plan)).proposalBranch as string;
   const from = watcher.events.length;
   await page.getByTestId('banner-discard').click();
   await expect.poll(() => since(from, 'proposal.closed').map((e) => [e.branch, e.merged])).toEqual([[proposed, false]]);
   await expectHearingMain();
   await expect(page.getByTestId(`plan-state-${hash8(plan)}`)).toHaveAttribute('data-state', 'approved');
+  await expect(page.getByTestId(`plan-state-${hash8(plan)}`)).toHaveText(t('planStatus.waiting'));
   await expect.poll(async () => (await ghosts()).filter((g) => g.mode === 'solid').length).toBe(0);
 });
 
@@ -378,9 +397,8 @@ test('a partial approval auditions and merges only the ticked steps', async () =
     { op: 'track.set_gain', trackId: 'trk_b', gainMilliDb: -1500 },
   ]);
   const before = (await watcher.call('session.fetch', { refs: ['track:trk_b', 'track:trk_c'] })).entities as Array<{ ref: string; entity: Record<string, unknown> }>;
-  await page.getByTestId('step-1').getByRole('checkbox').uncheck();
-  await page.getByTestId('plan-audition').click();
-  await expectHearingProposal(/2 steps/);
+  await propose(plan, [0, 2]);
+  await expectHearingProposal(/2 changes/);
   const from = watcher.events.length;
   await page.getByTestId('banner-merge').click();
   await expect.poll(() => since(from, 'proposal.closed').filter((e) => e.merged === true).length).toBe(1);
@@ -402,8 +420,8 @@ test('a partial approval auditions and merges only the ticked steps', async () =
 test('an engine crash while a proposal is heard: after the restart nothing of the branch is left', async () => {
   const plan = await submit([{ op: 'track.set_gain', trackId: 'trk_c', gainMilliDb: -9000 }]);
   const from = watcher.events.length;
-  await page.getByTestId('plan-audition').click();
-  await expectHearingProposal(/1 step/);
+  await propose(plan);
+  await expectHearingProposal(/1 change/);
   await expect.poll(() => since(from, 'proposal.changed').length).toBeGreaterThan(0);
   const branchRevision = since(from, 'proposal.changed').at(-1)!.revision as string;
   await expect.poll(async () => (await ghosts()).filter((g) => g.mode === 'solid').length).toBe(1);

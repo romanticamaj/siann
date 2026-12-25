@@ -294,6 +294,13 @@ export class SessionClient {
     };
   }
 
+  // The engine's port while a connection is open, else null: the Plans
+  // tab's MCP address (m5c-ui-plans; the engine serves POST /v0/mcp on it).
+  port(): number | null {
+    const current = this.#connection;
+    return current && !current.closed ? current.endpoint.port : null;
+  }
+
   // Connects to the endpoint the shell announces (its preload bridge's
   // current() and onChange, read in index.tsx). The same endpoint again leaves a live socket alone unless
   // forced; null disconnects.

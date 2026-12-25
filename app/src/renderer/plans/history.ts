@@ -1,83 +1,143 @@
-// The Plans tab's history rows (m5-ui-port-plans; mockup.html's .hrow; UI
-// redesign 10.10, P1-13 notes): every plan but the one on the card, newest
-// first, each one title line (plans/plan-name.ts: the plan's title with
-// features.planMetadata, m5b-ui-plan-metadata, else the first step in user
-// wording), one badge (Stale wins over Approved; the card keeps both, 4.5 C6)
-// and one detail line: the split label of a partial approval's parent, the
-// rejection note "sent to agent", the parent of a sub-plan, else the step
-// count, the agent's name for a plan an MCP agent submitted (with the
-// feature, as the mockup's rows read), and the time.
+// The Plans tab's groups (m5-ui-port-plans; m5c-ui-plans, UI redesign 11.1,
+// plans-a): "Waiting for you" (validated or approved plans) above "History"
+// (the rest), each newest first. The card is the selected waiting plan; the
+// other waiting plans are rows that select it. A partial apply's parent
+// (rejected, named by a sub-plan's parentPlan) and its sub-plan are one row,
+// the sub-plan's: "Applied 4 / 6", with "the 2 not applied went back to
+// <author>", never "Rejected" or "Split". Each row has a title line
+// (plans/plan-name.ts), one badge and one detail line:
+//
+//   waiting       "N changes · <author> · <time>"
+//   applied       "Version N · N changes · <time>", or for a partial apply
+//                 "Version N · the M not applied went back to <author>"; Undo
+//                 this plan (plan.rollback {plan})
+//   rejected      "Your reason: “...” sent to <author>", or "No reason given"
+//   undone        "Was applied in version N"
+//
+// "Version N" is the applied revision as plans-a draws it (a history row
+// only; the card shows no revision).
 
 import type { Locale } from '../i18n/locale';
 import { translator } from '../i18n/t';
 import { capabilitySelector, type CapabilitySelector } from '../model/capabilities';
 import type { PlanEntry, PlanState } from '../model/plan-store';
-import { badgeText, cardOf, type BadgeKey } from './card';
+import type { Audition } from './actions';
+import { authorOf, badgeClass, cardOf, childOf, hash8, parentOf, statusOf, statusText, timeOf, type PlanStatus } from './card';
 import type { StepNames } from './describe';
 import { isolateName } from './isolate';
-import { planName } from './plan-name';
-
-export type RowBadge = BadgeKey | 'stale';
+import { cardPlan, waiting } from './selection';
 
 export interface HistoryRow {
   readonly hash: string;
-  readonly shortHash: string;
+  // The short hash, for the test ids only (never shown).
+  readonly key: string;
   readonly state: PlanState;
   readonly title: string;
-  readonly badge: RowBadge;
-  readonly badgeText: string;
-  readonly detailKind: 'split' | 'reason' | 'partOf' | 'summary';
+  readonly status: PlanStatus;
+  readonly statusText: string;
+  readonly badgeClass: string;
   readonly detail: string;
+  // A waiting plan's row selects it onto the card.
+  readonly selects: boolean;
+  // An applied plan's row offers Undo this plan.
+  readonly undo: boolean;
 }
 
-// The rejection note as the mockup's row words it; the note is the user's
-// text, so it is its own isolate inside the sentence.
-export function rejectionLine(note: string, locale: Locale): string {
-  return translator(locale)('history.rejected', { note: isolateName(note) });
+export interface PlanGroups {
+  readonly card: PlanEntry | undefined;
+  // The waiting plans but the card's, newest first.
+  readonly waiting: readonly HistoryRow[];
+  // Every waiting plan, the card's included.
+  readonly waitingCount: number;
+  // The card's place among the waiting plans, newest first, from 1 (plans-a's
+  // "第 1 份" at the right of the group's head); null without a card.
+  readonly cardPosition: number | null;
+  readonly history: readonly HistoryRow[];
 }
 
-// "N steps", and "N steps · <agent>" for an MCP agent's plan with the feature.
-function summaryOf(plan: PlanEntry, steps: string, metadata: boolean, locale: Locale): string {
-  if (!metadata || plan.actor?.kind !== 'mcp') return steps;
-  return translator(locale)('history.summaryBy', { steps, name: isolateName(plan.actor.name) });
+// "Version 75" from the revision id "r75"; the id itself for another form.
+export function versionOf(revision: string): string {
+  const match = /^r(\d+)$/.exec(revision);
+  return match ? match[1]! : revision;
 }
 
-export function historyOf(
+// The rejection note as the history row reads it back; the note is the
+// user's text, so it is its own isolate inside the sentence.
+export function rejectionLine(note: string | undefined, author: string, locale: Locale): string {
+  const t = translator(locale);
+  return note !== undefined && note !== '' ? t('history.rejected', { note: isolateName(note), author }) : t('history.noReason');
+}
+
+export function rowOf(
+  plan: PlanEntry,
+  plans: readonly PlanEntry[],
+  audition: Audition,
+  nowMs: number,
+  firstSeen: ReadonlyMap<string, number>,
+  locale: Locale,
+  names: StepNames,
+  can: CapabilitySelector,
+): HistoryRow {
+  const t = translator(locale);
+  const card = cardOf(plan, plans, audition, nowMs, firstSeen.get(plan.hash), locale, names, can);
+  const status = statusOf(plan, audition);
+  const author = authorOf(plan, t, can).sentence;
+  const time = timeOf(plan, firstSeen.get(plan.hash), nowMs, locale);
+  const steps = t('plans.steps', { count: plan.steps.length });
+  const version = plan.appliedRevision !== undefined ? versionOf(plan.appliedRevision) : null;
+  const parent = parentOf(plan, plans);
+  const join = (...parts: Array<string | null>) => parts.filter((p): p is string => p !== null).join(' · ');
+  let detail: string;
+  switch (plan.state) {
+    case 'applied':
+      detail = parent
+        ? join(version !== null ? t('history.version', { version }) : null, t('history.returned', { count: parent.steps.length - plan.steps.length, author }))
+        : join(version !== null ? t('history.version', { version }) : null, steps, time);
+      break;
+    case 'rejected':
+      detail = rejectionLine(plan.rejectionNote, author, locale);
+      break;
+    case 'rolled_back':
+      detail = version !== null ? t('history.undone', { version }) : t('history.undoneNoVersion');
+      break;
+    default:
+      detail = join(steps, authorOf(plan, t, can).meta, time);
+  }
+  return {
+    hash: plan.hash,
+    key: hash8(plan.hash),
+    state: plan.state,
+    title: card.title,
+    status,
+    statusText: statusText(plan, status, plans, t),
+    badgeClass: badgeClass(status),
+    detail,
+    selects: waiting(plan),
+    undo: plan.state === 'applied',
+  };
+}
+
+export function groupsOf(
   plans: readonly PlanEntry[],
   selected: string | null,
+  audition: Audition,
   nowMs: number,
   firstSeen: ReadonlyMap<string, number>,
   locale: Locale,
   names: StepNames,
   // engine.capabilities (unknown: M5's rows).
   can: CapabilitySelector = capabilitySelector(null),
-): HistoryRow[] {
-  const t = translator(locale);
-  const metadata = can.feature('planMetadata');
-  return [...plans]
-    .reverse()
-    .filter((plan) => plan.hash !== selected)
-    .map((plan) => {
-      const card = cardOf(plan, plans, null, nowMs, firstSeen.get(plan.hash), locale, names);
-      const badge: RowBadge = card.stale ? 'stale' : card.badge;
-      const [detailKind, detail]: [HistoryRow['detailKind'], string] =
-        card.split !== null
-          ? ['split', card.split]
-          : card.reason !== null
-            ? ['reason', rejectionLine(card.reason, locale)]
-            : card.partOf !== null
-              ? ['partOf', card.partOf]
-              : ['summary', [summaryOf(plan, card.steps, metadata, locale), ...(card.time !== null ? [card.time] : [])].join(' · ')];
-      const name = planName(plan, t, names, can);
-      return {
-        hash: plan.hash,
-        shortHash: card.shortHash,
-        state: plan.state,
-        title: name.kind === 'title' ? name.title : card.lead,
-        badge,
-        badgeText: badgeText(plan, badge, t),
-        detailKind,
-        detail,
-      };
-    });
+): PlanGroups {
+  const card = cardPlan(plans, selected);
+  const newestFirst = [...plans].reverse();
+  const row = (plan: PlanEntry) => rowOf(plan, plans, audition, nowMs, firstSeen, locale, names, can);
+  const waitingPlans = newestFirst.filter(waiting);
+  return {
+    card,
+    waiting: waitingPlans.filter((p) => p !== card).map(row),
+    waitingCount: waitingPlans.length,
+    cardPosition: card !== undefined && waitingPlans.includes(card) ? waitingPlans.indexOf(card) + 1 : null,
+    // A partial apply's parent is its sub-plan's row.
+    history: newestFirst.filter((p) => !waiting(p) && childOf(p, plans) === undefined).map(row),
+  };
 }

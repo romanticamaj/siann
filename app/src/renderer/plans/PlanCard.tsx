@@ -1,45 +1,49 @@
-// The plan card of the Plans tab (m5-ui-port-plans; mockup.html's .card; UI
-// redesign 10.10, P1-13), the selected plan, styled by ui/right-zone.css:
+// The plan card of the Plans tab (m5c-ui-plans; the mix-ai mockup's plans-a
+// .card; UI redesign 11.1, "AI plans"), the selected waiting plan, styled by
+// ui/right-zone.css (.card, .card-h, .badge, .steps-h, .step, .acts, .btn)
+// and shell.css under the Plans tab for what right-zone.css does not draw:
 //
 //   .card[plan-card]
-//     .card-h[plan-head]  .top[plan-meta]: the state badge (and Stale beside
-//                         it, 4.5 C6), the time and base revision, the short
-//                         hash; the split, rejection or part-of row;
-//                         h3[plan-title] and p[plan-intent] (E-7,
-//                         m5b-ui-plan-metadata: with features.planMetadata the
-//                         title, or the first step for an untitled plan, and the
-//                         intent; an absent one leaves its box empty, the
-//                         intent's two lines too, so the chips do not move);
-//                         .sum[plan-summary], the count chips
-//     .steps[plan-steps]  .steps-h with one link (Select none, or Select all
-//                         while some step is unticked), a StepRow per step
-//     the app-only rows   the stale reasons, the refusal lines, "Other
-//                         changes" (the preview entities no step names or
-//                         causes, behind a disclosure; entity-homes.ts), the
-//                         reason field (opened by the first press of Reject)
-//     .acts[plan-actions] three cells: the secondary action, the primary, the
-//                         icon-only danger button (Reject or Discard)
+//     .card-h        .meta (the status badge, "<author> · <time>"), h3 (the
+//                    title), p (the intent, when the plan has one)
+//     .steps-h       "Changes · N / M selected" and Select all / none, or the
+//                    reason the ticks are locked while the plan is heard
+//     .step × M      plans/StepRow
+//     .notice        needs update: what changed since the plan was sent
+//     .listen        .lh (Listen, Shift+A), .ab (A Original | B Changed,
+//                    aria-pressed from audition.changed), p.note (what B
+//                    plays, or "You are hearing the changed version" with
+//                    Stop listening)
+//     p.rest         before a partial apply: what becomes of the rest
+//     the app's rows the refusal lines
+//     .reason        "Why not?" (opened by Reject...)
+//     .acts          Reject... (danger) and the primary: Apply N / M (Ctrl+⏎),
+//                    or Ask <agent> to redo it; Cancel and Send rejection
+//                    while the reason is open
+//     .tech          Technical details, closed: the hash, the base revision,
+//                    each step's raw JSON and the plan.preview entities
 //
-// Nothing here runs a request: PlanPanel does. No id is shown.
+// The old mockup's ids name their successors (11.2: reported as differing):
+// hearing-switch the .ab block, plan-audition B, plan-summary the meta line,
+// plan-approve the primary, plan-reject Reject... and Send rejection.
+//
+// The card shows no hash and no revision outside Technical details, and
+// nothing here runs a request: PlanPanel does.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
+import { keyOf } from '../keys/chord-label';
 import { translator, useLocale } from '../i18n/t';
 import type { PlanEntry } from '../model/plan-store';
-import { useCapabilities } from '../shell/Capable';
-import { Hold } from '../shell/Hold';
-import { Icon, type IconName } from '../shell/icons';
-import { actionCells, actionLabel, isDanger, type ActionEntry, type ActionId, type ActionSet } from './actions';
-import { badgeClass, badgeText, type PlanCardData } from './card';
-import { chipsOf } from './chips';
+import { Icon } from '../shell/icons';
+import { actionLabel, type ActionEntry, type ActionId, type ActionSet } from './actions';
+import { badgeClass, hash8, restSentence, type PlanCardData } from './card';
 import type { StepNames } from './describe';
 import { diffRows, selection, type DiffRow, type PlanPreview } from './diff';
 import { entityHomes } from './entity-homes';
-import { rejectionLine } from './history';
 import { ISOLATE } from './isolate';
-import { planName } from './plan-name';
 import { RefusalLine, type Refusal } from './RefusalLine';
-import { stepRows } from './step-rows';
+import { emphasize, segmentsOf, stepRows } from './step-rows';
 import { EntityRows, StepRow } from './StepRow';
 
 // The key the primary button shows (m5b-ui-audition; UI redesign 3.6): the
@@ -48,59 +52,46 @@ import { EntityRows, StepRow } from './StepRow';
 export const PRIMARY_KEY = '⏎';
 
 export const ACTION_TEST_IDS: Record<ActionId, string> = {
-  approveApply: 'plan-approve-apply',
-  apply: 'plan-apply',
-  audition: 'plan-audition',
+  apply: 'plan-approve-apply',
   reject: 'plan-reject',
-  merge: 'plan-merge',
-  hearMain: 'plan-hear-main',
-  hearProposal: 'plan-hear-proposal',
-  discard: 'plan-discard',
-};
-
-// The mockup's ids of the three actions it draws, on those actions only.
-const ACTION_PARTS: Partial<Record<ActionId, string>> = { audition: 'plan-audition', approveApply: 'plan-approve', reject: 'plan-reject' };
-
-const ACTION_ICONS: Record<ActionId, IconName> = {
-  approveApply: 'check',
-  apply: 'check',
-  merge: 'check',
-  audition: 'phones',
-  hearMain: 'phones',
-  hearProposal: 'phones',
-  reject: 'x',
-  discard: 'x',
+  listen: 'plan-listen-b',
+  stop: 'plan-listen-a',
+  undo: 'plan-undo',
+  redo: 'plan-redo',
 };
 
 export interface PlanCardProps {
   readonly plan: PlanEntry;
   readonly card: PlanCardData;
   readonly names: StepNames;
-  // The actions valid now, after the capability rule.
+  // The actions valid now (actionSet).
   readonly set: ActionSet;
+  // engine.capabilities lists what the action sends.
   readonly allowed: (entry: ActionEntry) => boolean;
   readonly selectable: boolean;
   // null: every step ticked.
   readonly ticked: ReadonlySet<number> | null;
+  // The ticks are locked: the plan is heard.
+  readonly locked: boolean;
   readonly busy: boolean;
   readonly note: string;
   readonly rejecting: boolean;
   readonly hotStep: number | null;
-  // The step pinned by its target button or a click on a ghost (m5b-ui-ghosts).
   readonly pinnedStep?: number | null;
   readonly error: Refusal | null;
   readonly preview: PlanPreview | null;
   readonly previewError: Refusal | null;
   readonly staleReasons: readonly string[];
-  readonly openSteps?: ReadonlySet<number>;
+  // The agent's name, for Ask <agent> to redo it.
+  readonly agentName?: string;
+  // Technical details open from the start (tests).
+  readonly openTechnical?: boolean;
   readonly openError?: boolean;
-  readonly openOther?: boolean;
   readonly onTicked: (ticked: ReadonlySet<number>) => void;
   readonly onNote: (note: string) => void;
   readonly onRun: (entry: ActionEntry) => void;
   readonly onRejecting: (open: boolean) => void;
   readonly onHotStep: (index: number | null) => void;
-  // The target button of a step (m5b-ui-ghosts): locate its ghosts.
   readonly onLocate?: (index: number) => void;
 }
 
@@ -108,23 +99,15 @@ export function PlanCard(props: PlanCardProps) {
   const { plan, card, names, set, busy, ticked } = props;
   const locale = useLocale();
   const t = translator(locale);
-  const can = useCapabilities();
-  const metadata = can.feature('planMetadata');
-  const name = planName(plan, t, names, can);
-  const [open, setOpen] = useState<ReadonlySet<number>>(() => props.openSteps ?? new Set());
-  const [otherOpen, setOtherOpen] = useState(props.openOther ?? false);
+  const [technical, setTechnical] = useState(props.openTechnical ?? false);
   const noteRef = useRef<HTMLInputElement | null>(null);
-  const id = card.shortHash;
   const total = plan.steps.length;
   const chosen = selection(ticked, total);
   const tickedSet = new Set(chosen.steps);
   const rows = stepRows(plan.steps, props.preview, names, t);
-  const diff: DiffRow[] = props.preview ? diffRows(props.preview, plan.stale) : [];
-  // Every row of the diff has a home: the disclosures of steps, or the other row.
-  const homes = entityHomes(plan.steps, diff);
-  const rowsAt = (indexes: readonly number[]) => indexes.map((at) => ({ index: at, row: diff[at]! }));
-  const cells = actionCells({ ...set, primary: set.primary && props.allowed(set.primary) ? set.primary : null, secondary: set.secondary.filter(props.allowed) });
-  const reject = cells[2]?.id === 'reject' ? cells[2] : null;
+  const reject = set.secondary.find((entry) => entry.id === 'reject' && props.allowed(entry)) ?? null;
+  const primary = set.primary && props.allowed(set.primary) ? set.primary : null;
+  const listen = set.listen && props.allowed(set.listen.a) && props.allowed(set.listen.b) ? set.listen : null;
   const noting = props.rejecting && reject !== null;
   useEffect(() => {
     if (noting) noteRef.current?.focus();
@@ -136,164 +119,136 @@ export function PlanCard(props: PlanCardProps) {
     else next.add(index);
     props.onTicked(next);
   };
-  const disclose = (index: number) =>
-    setOpen((current) => {
-      const next = new Set(current);
-      if (next.has(index)) next.delete(index);
-      else next.add(index);
-      return next;
-    });
-  const press = (entry: ActionEntry) => {
-    // Reject asks for its reason first (UI redesign 10.10, P1-13 notes, b).
-    if (entry.id === 'reject' && !props.rejecting) props.onRejecting(true);
-    else props.onRun(entry);
-  };
   const all = chosen.steps.length === total;
-  const link = props.selectable ? (
-    <a
-      role="button"
-      tabIndex={0}
-      aria-disabled={busy || undefined}
-      data-testid={all ? 'steps-none' : 'steps-all'}
-      onClick={() => {
-        if (!busy) props.onTicked(all ? new Set() : new Set(plan.steps.map((_, i) => i)));
-      }}
-      onKeyDown={(event) => {
-        if ((event.key === 'Enter' || event.key === ' ') && !busy) {
-          event.preventDefault();
-          props.onTicked(all ? new Set() : new Set(plan.steps.map((_, i) => i)));
-        }
-      }}
-    >
-      {t(all ? 'plans.selectNone' : 'plans.selectAll')}
-    </a>
-  ) : null;
+  const toggleAll = () => {
+    if (!busy) props.onTicked(all ? new Set() : new Set(plan.steps.map((_, i) => i)));
+  };
+  const lockedReason = props.locked ? t('plans.ticksLocked') : null;
 
-  const button = (entry: ActionEntry | null, cell: number): ReactNode => {
-    if (entry === null) return <span key={cell} className="acts-empty" aria-hidden="true" />;
-    const reason = set.disabled.get(entry.id);
-    const label = actionLabel(entry, total, t);
-    const danger = isDanger(entry.id);
-    const part = ACTION_PARTS[entry.id];
+  const head = props.selectable
+    ? props.locked
+      ? t('plans.changesListening', { count: chosen.steps.length })
+      : t('plans.changesSelected', { count: chosen.steps.length, total })
+    : t('plans.changes', { count: total });
+
+  const disabledTip = (id: ActionId) => {
+    const reason = set.disabled.get(id);
+    return reason !== undefined ? t(`actionReason.${reason}`) : undefined;
+  };
+
+  const actionButton = (entry: ActionEntry, kind: 'primary' | 'danger'): ReactNode => {
+    const reason = disabledTip(entry.id);
+    const icon = entry.id === 'redo' ? 'spark' : entry.id === 'undo' ? 'undo' : 'check';
     return (
       <button
-        key={cell}
+        key={entry.id}
         type="button"
-        className={cell === 1 ? 'btn primary' : danger ? 'btn danger' : 'btn'}
+        className={kind === 'primary' ? 'btn primary' : 'btn danger'}
         data-testid={ACTION_TEST_IDS[entry.id]}
-        {...(part ? { 'data-part': part } : {})}
+        data-part={entry.id === 'reject' ? 'plan-reject' : kind === 'primary' ? 'plan-approve' : undefined}
         disabled={busy || reason !== undefined}
-        title={reason !== undefined ? t(`actionReason.${reason}`) : danger ? label : undefined}
-        aria-label={danger ? label : undefined}
-        onClick={() => press(entry)}
+        title={reason}
+        onClick={() => {
+          if (entry.id === 'reject') props.onRejecting(true);
+          else props.onRun(entry);
+        }}
       >
-        <Icon name={ACTION_ICONS[entry.id]} small />
-        {danger ? null : label}
-        {cell === 1 ? (
-          <>
-            {' '}
-            <kbd>{PRIMARY_KEY}</kbd>
-          </>
-        ) : null}
+        {kind === 'primary' ? <Icon name={icon} small /> : null}
+        {actionLabel(entry, plan, t, props.agentName ?? '')}
+        {kind === 'primary' && entry.id === 'apply' ? <kbd>{PRIMARY_KEY}</kbd> : null}
       </button>
     );
   };
 
+  const note = (): ReactNode => {
+    if (!listen) return null;
+    if (listen.heard === 'b') {
+      return (
+        <>
+          {segmentsOf(t('plans.noteHearing', { side: emphasize(t('plans.noteChanged')) })).map((segment, index) =>
+            segment.kind === 'em' ? <b key={index}>{segment.text}</b> : segment.text,
+          )}{' '}
+          <a role="button" tabIndex={0} data-testid="plan-stop-listening" onClick={() => props.onRun(listen.a)} onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              props.onRun(listen.a);
+            }
+          }}>
+            {t('plans.stopListening')}
+          </a>
+        </>
+      );
+    }
+    if (chosen.steps.length === 0) return t('plans.noteNone');
+    return plan.state === 'validated' && chosen.steps.length < total ? t('plans.noteSome', { count: chosen.steps.length }) : t('plans.noteAll');
+  };
+
+  const rest = plan.state === 'validated' && !noting ? restSentence(chosen.steps.length, total, card.author, t) : null;
+  const diff: DiffRow[] = props.preview ? diffRows(props.preview, plan.stale) : [];
+  const homes = entityHomes(plan.steps, diff);
+  const rowsAt = (indexes: readonly number[]) => indexes.map((at) => ({ index: at, row: diff[at]! }));
   const base = typeof plan.raw.baseRevision === 'string' ? plan.raw.baseRevision : null;
-  const when = [card.time, base !== null ? t('card.base') : null].filter((part): part is string => part !== null).join(' · ');
-  const reasonLine = card.reason !== null ? rejectionLine(card.reason, locale) : null;
+
   return (
-    <div className="card" data-part="plan-card" data-plan={id} data-testid="plan-card">
+    <div className="card" data-part="plan-card" data-plan={hash8(plan.hash)} data-testid="plan-card" data-status={card.status}>
       <div className="card-h" data-part="plan-head">
-        <div className="top" data-part="plan-meta">
-          <span className={badgeClass(card.badge)} data-part="plan-badge" data-testid={`plan-state-${id}`} data-state={plan.state} data-badge={card.badge}>
-            {badgeText(plan, card.badge, t)}
+        <div className="meta" data-part="plan-meta">
+          <span className={badgeClass(card.status)} data-part="plan-badge" data-testid={`plan-state-${hash8(plan.hash)}`} data-state={plan.state} data-status={card.status}>
+            {card.statusText}
           </span>
-          {card.stale ? (
-            <span className={badgeClass('stale')} data-testid={`plan-stale-${id}`}>
-              {t('badge.stale')}
-            </span>
-          ) : null}
-          <span>
-            {base !== null ? `${when} ` : when}
-            {base !== null ? <span className="num">{base}</span> : null}
-          </span>
-          <span className="hash mono">{id}</span>
+          <span data-part="plan-summary" {...ISOLATE}>{card.meta}</span>
         </div>
-        {card.split !== null ? (
-          <div className="card-note" data-testid={`plan-split-${id}`}>
-            {card.split}
-          </div>
-        ) : null}
-        {reasonLine !== null ? (
-          <div className="card-note" data-testid={`plan-reason-${id}`} {...ISOLATE}>
-            {reasonLine}
-          </div>
-        ) : null}
-        {card.partOf !== null ? (
-          <div className="card-note" data-testid="plan-part-of">
-            {card.partOf}
-          </div>
-        ) : null}
-        {metadata ? (
-          <h3 data-part="plan-title" data-testid="plan-title" {...ISOLATE}>
-            {name.kind === 'title' ? name.title : card.lead}
-          </h3>
-        ) : (
-          <Hold className="plan-title-empty" />
-        )}
-        {metadata && plan.intent !== undefined ? (
+        <h3 data-part="plan-title" data-testid="plan-title" {...ISOLATE}>
+          {card.title}
+        </h3>
+        {card.intent !== null ? (
           <p data-part="plan-intent" data-testid="plan-intent" {...ISOLATE}>
-            {plan.intent}
+            {card.intent}
           </p>
-        ) : (
-          <Hold className="plan-intent-empty" />
-        )}
-        <div className="sum" data-part="plan-summary">
-          {chipsOf(plan.steps, t).map((chip) => (
-            <span key={chip.kind}>
-              <b>{chip.figure}</b>
-              {` ${chip.word}`}
-            </span>
-          ))}
-        </div>
+        ) : null}
       </div>
-      <div className="steps" data-part="plan-steps" data-testid="plan-steps" aria-label={t('plans.stepsLabel')}>
-        <div className="steps-h up" data-part="plan-steps-head">
-          {props.selectable ? t('plans.stepsHead', { count: chosen.steps.length, total }) : t('plans.stepsLabel')}
-          {link}
-        </div>
-        {plan.steps.map((step, index) => (
+      <div className="steps-h" data-part="plan-steps-head" data-testid="plan-steps-head">
+        <span>{head}</span>
+        {props.selectable && !props.locked ? (
+          <a
+            role="button"
+            tabIndex={0}
+            aria-disabled={busy || undefined}
+            data-testid={all ? 'steps-none' : 'steps-all'}
+            onClick={toggleAll}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                toggleAll();
+              }
+            }}
+          >
+            {t(all ? 'plans.selectNone' : 'plans.selectAll')}
+          </a>
+        ) : props.locked ? (
+          <span data-testid="plan-ticks-locked">{lockedReason}</span>
+        ) : null}
+      </div>
+      <div className="steps-list" data-part="plan-steps" data-testid="plan-steps" aria-label={t('plans.stepsLabel')} role="group">
+        {plan.steps.map((_, index) => (
           <StepRow
             key={index}
             index={index}
-            step={step}
             row={rows[index]!}
-            names={names}
             ticked={props.selectable ? tickedSet.has(index) : null}
-            disabled={busy}
+            disabled={busy || props.locked}
+            lockedReason={lockedReason}
             hot={props.hotStep === index || props.pinnedStep === index}
             pinned={props.pinnedStep === index}
             onLocate={() => props.onLocate?.(index)}
-            open={open.has(index)}
-            entities={rowsAt(homes.steps[index] ?? [])}
             onTick={() => tick(index)}
-            onOpen={() => disclose(index)}
             onHot={(hot) => props.onHotStep(hot ? index : null)}
           />
         ))}
       </div>
-      {homes.rest.length > 0 ? (
-        <div className="card-row" data-testid="plan-other">
-          <button type="button" className="disclosure" data-testid="plan-other-toggle" aria-expanded={otherOpen} onClick={() => setOtherOpen(!otherOpen)}>
-            {t('plans.otherChanges', { count: homes.rest.length })}
-          </button>
-          {otherOpen ? <EntityRows entities={rowsAt(homes.rest)} names={names} /> : null}
-        </div>
-      ) : null}
       {props.staleReasons.length > 0 ? (
-        <div className="card-row plan-stale-reasons" data-testid="plan-stale-reasons">
-          <b>{t('plans.staleTitle')}</b>
+        <div className="notice" data-testid="plan-stale-reasons">
+          <b>{t('plans.noticeTitle')}</b>
           <ul>
             {props.staleReasons.map((reason, index) => (
               <li key={index} {...ISOLATE}>
@@ -302,6 +257,42 @@ export function PlanCard(props: PlanCardProps) {
             ))}
           </ul>
         </div>
+      ) : null}
+      {listen ? (
+        <div className="listen" data-testid="plan-listen">
+          <div className="lh">
+            <Icon name="phones" small />
+            {t('plans.listen')}
+            <kbd>{keyOf('audition.flip')}</kbd>
+          </div>
+          <div className="ab" role="group" aria-label={t('plans.listenLabel')} data-part="hearing-switch" data-heard={listen.heard}>
+            <button type="button" data-testid={ACTION_TEST_IDS.stop} aria-pressed={listen.heard === 'a'} disabled={busy} onClick={() => listen.heard === 'b' && props.onRun(listen.a)}>
+              <i>{t('plans.keyA')}</i>
+              {t('plans.sideA')}
+            </button>
+            <button
+              type="button"
+              className="b"
+              data-part="plan-audition"
+              data-testid={ACTION_TEST_IDS.listen}
+              aria-pressed={listen.heard === 'b'}
+              disabled={busy || set.disabled.has('listen')}
+              title={disabledTip('listen')}
+              onClick={() => listen.heard === 'a' && props.onRun(listen.b)}
+            >
+              <i>{t('plans.keyB')}</i>
+              {t('plans.sideB')}
+            </button>
+          </div>
+          <p className="note" data-testid="plan-listen-note">
+            {note()}
+          </p>
+        </div>
+      ) : null}
+      {rest !== null ? (
+        <p className="rest" data-testid="plan-rest" {...ISOLATE}>
+          {rest}
+        </p>
       ) : null}
       {props.error ? (
         <RefusalLine
@@ -315,35 +306,70 @@ export function PlanCard(props: PlanCardProps) {
           open={props.openError}
         />
       ) : null}
-      {props.previewError ? (
-        <RefusalLine refusal={props.previewError} locale={locale} names={names} testId="plan-preview-error" className="card-row" />
-      ) : null}
+      {props.previewError ? <RefusalLine refusal={props.previewError} locale={locale} names={names} testId="plan-preview-error" className="card-row" /> : null}
       {noting ? (
-        <div className="card-row plan-note">
-          <label>
-            {t('plans.reason')}
-            <input
-              ref={noteRef}
-              data-testid="plan-note"
-              value={props.note}
-              disabled={busy}
-              onChange={(event) => props.onNote(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  if (reject) props.onRun(reject);
-                } else if (event.key === 'Escape') {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  props.onRejecting(false);
-                }
-              }}
-            />
-          </label>
+        <div className="reason">
+          <label htmlFor="plan-note">{t('plans.reasonAsk', { author: card.author })}</label>
+          <input
+            id="plan-note"
+            ref={noteRef}
+            data-testid="plan-note"
+            value={props.note}
+            placeholder={t('plans.reasonExample')}
+            disabled={busy}
+            onChange={(event) => props.onNote(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                if (reject) props.onRun(reject);
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                props.onRejecting(false);
+              }
+            }}
+          />
         </div>
       ) : null}
-      <div className="acts" data-part="plan-actions">
-        {cells.map((cell, index) => button(cell, index))}
+      {noting && reject ? (
+        <div className="acts" data-part="plan-actions" data-testid="plan-actions">
+          <button type="button" className="btn" data-testid="plan-reject-cancel" disabled={busy} onClick={() => props.onRejecting(false)}>
+            {t('plans.cancel')}
+          </button>
+          <button type="button" className="btn danger" data-part="plan-reject" data-testid="plan-reject" disabled={busy} onClick={() => props.onRun(reject)}>
+            {t('plans.sendReject')}
+          </button>
+        </div>
+      ) : reject || primary ? (
+        <div className="acts" data-part="plan-actions" data-testid="plan-actions">
+          {reject ? actionButton(reject, 'danger') : <span className="acts-empty" aria-hidden="true" />}
+          {primary ? actionButton(primary, 'primary') : null}
+        </div>
+      ) : null}
+      <div className="tech">
+        <button type="button" className="tech-toggle" data-testid="plan-technical" aria-expanded={technical} onClick={() => setTechnical(!technical)}>
+          {t('plans.technical')}
+        </button>
+        {technical ? (
+          <div className="tech-body" data-testid="plan-technical-body">
+            <code>{t('plans.technicalPlan', { hash: plan.hash })}</code>
+            {base !== null ? <code>{t('plans.technicalBase', { revision: base })}</code> : null}
+            {plan.steps.map((step, index) => (
+              <div key={index} className="step-more" data-testid={`step-more-${index}`}>
+                <pre className="step-raw" data-testid={`step-raw-${index}`}>
+                  {`${index + 1}. ${JSON.stringify(step)}`}
+                </pre>
+                <EntityRows entities={rowsAt(homes.steps[index] ?? [])} names={names} />
+              </div>
+            ))}
+            {homes.rest.length > 0 ? (
+              <div className="step-more" data-testid="plan-other">
+                {t('plans.otherChanges', { count: homes.rest.length })}
+                <EntityRows entities={rowsAt(homes.rest)} names={names} />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   );

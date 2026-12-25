@@ -1,9 +1,11 @@
-// A plan card (m5-ui-plan-panel; UI redesign 4.5 C1 and C6, P1-5): the lead
-// is the first step in user wording, then the step count, a relative time
-// (when this renderer first learnt of the plan, else rejectedAt or approvedAt,
-// else none), the state badge and the short hash. A rejected parent of a
-// partial approval reads "Split, N of M approved" instead of the engine's own
-// note; another rejection shows its note; a sub-plan names its parent. A stale
+// A plan card and the Plans tab's groups (m5-ui-plan-panel; plans-a since
+// m5c-ui-plans, UI redesign 11.1): the card's status in user words (Waiting
+// for you, Listening, Needs update, Applied, Rejected, Undone), "<author> ·
+// <time>" (the time when this renderer first learnt of the plan, else
+// rejectedAt or approvedAt, else none) and the title (the plan's, else its
+// first step); no hash and no revision. Only a waiting plan is the card; the
+// other waiting plans are rows under it and the rest is History, where a
+// partial apply's parent and sub-plan are one row, "Applied 4 / 6". A stale
 // plan's reason is in user units, from plan.preview's before (the head) and
 // session.fetch at the plan's base revision; never an id or a raw value.
 
@@ -15,12 +17,13 @@ import { relativeTime, translator } from '../../src/renderer/i18n/t';
 import { LOCALES } from '../../src/renderer/i18n/locale';
 import { capabilitySelector } from '../../src/renderer/model/capabilities';
 import { planEntry, type PlanEntry } from '../../src/renderer/model/plan-store';
-import { cardOf, staleReasons } from '../../src/renderer/plans/card';
+import type { Audition } from '../../src/renderer/plans/actions';
+import { cardOf, restSentence, staleReasons } from '../../src/renderer/plans/card';
 import { namesFromSnapshot, type StepNames } from '../../src/renderer/plans/describe';
-import { historyOf } from '../../src/renderer/plans/history';
+import { groupsOf, versionOf } from '../../src/renderer/plans/history';
 import { isolateName as n } from '../../src/renderer/plans/isolate';
 import { defaultSelection } from '../../src/renderer/plans/selection';
-import { APPLIED, mockupPlans, mockupSnapshot, mockupZh, NOTE, PENDING, REJECTED, STALE } from './support/mockup-plan';
+import { AGENT_NAME, APPLIED, mockupPlans, mockupSnapshot, NOTE, PENDING, REJECTED, STALE } from './support/mockup-plan';
 
 const MOCKUP_NAMES = namesFromSnapshot(mockupSnapshot());
 
@@ -54,88 +57,66 @@ function plan(hash: string, state: string, extra: Record<string, unknown> = {}):
   })!;
 }
 
-test('a card leads with its first step, counts the steps, and shows the time, badge and short hash', () => {
+const MAIN: Audition = { heard: 'main', preview: null };
+const META = capabilitySelector({ methods: [], features: { planMetadata: true } });
+
+test('a card: status in user words, "<author> · <time>", the first step as its title; no hash, no revision', () => {
   const fresh = plan(H('1'), 'validated');
-  const card = cardOf(fresh, [fresh], 'main', NOW, NOW - 5 * 60_000, 'en', NAMES);
-  assert.equal(card.lead, `Set ${n('Keys')} volume to ${formatMilliDb(-3000)}`);
-  assert.equal(card.stepCount, 5);
-  assert.equal(card.steps, '5 steps');
-  assert.equal(card.time, relativeTime(NOW - 5 * 60_000, NOW, 'en'));
-  assert.equal(card.time, '5 minutes ago');
-  assert.equal(card.badge, 'needsReview');
-  assert.equal(card.shortHash, '11111111');
-  assert.equal(card.stale, false);
-  assert.equal(card.split, null);
-  assert.equal(card.reason, null);
-  assert.equal(card.partOf, null);
+  const card = cardOf(fresh, [fresh], MAIN, NOW, NOW - 5 * 60_000, 'en', NAMES);
+  assert.equal(card.status, 'waiting');
+  assert.equal(card.statusText, 'Waiting for you');
+  assert.equal(card.badgeClass, 'badge waiting');
+  assert.equal(card.title, `Set ${n('Keys')} volume to ${formatMilliDb(-3000)}`);
+  assert.equal(card.meta, `AI assistant · ${relativeTime(NOW - 5 * 60_000, NOW, 'en')}`);
+  assert.equal(card.author, 'the AI assistant');
+  const text = JSON.stringify(card);
+  assert.doesNotMatch(text, /sha256|1111|\br4\b/, 'no hash, no revision');
+  // With features.planMetadata an agent's plan names the agent, its title and its intent.
+  const titled = plan(H('2'), 'validated', { title: 'Lift the chorus', intent: 'More air.', actor: { kind: 'mcp', name: AGENT_NAME } });
+  const named = cardOf(titled, [titled], MAIN, NOW, NOW, 'en', NAMES, META);
+  assert.equal(named.title, 'Lift the chorus');
+  assert.equal(named.intent, 'More air.');
+  assert.ok(named.meta.startsWith(n(AGENT_NAME)));
+  assert.equal(named.author, n(AGENT_NAME));
 });
 
 test('the time falls back to rejectedAt or approvedAt, and is absent otherwise', () => {
-  const approved = plan(H('2'), 'approved', { approvedAt: '2026-11-14T11:00:00Z' });
-  assert.equal(cardOf(approved, [approved], 'main', NOW, undefined, 'en', NAMES).time, '1 hour ago');
-  const rejected = plan(H('3'), 'rejected', { approvedAt: '2026-11-14T10:00:00Z', rejectedAt: '2026-11-14T11:58:00Z', rejectionNote: 'no' });
-  assert.equal(cardOf(rejected, [rejected], 'main', NOW, undefined, 'en', NAMES).time, '2 minutes ago');
-  const applied = plan(H('4'), 'applied');
-  assert.equal(cardOf(applied, [applied], 'main', NOW, undefined, 'en', NAMES).time, null);
-  // firstSeen wins over the lifecycle times.
-  assert.equal(cardOf(approved, [approved], 'main', NOW, NOW - 30_000, 'en', NAMES).time, '30 seconds ago');
-  // A clock read before the plan arrived never reads as the future.
-  assert.equal(cardOf(approved, [approved], 'main', NOW, NOW + 6_000, 'en', NAMES).time, 'now');
+  const rejected = plan(H('3'), 'rejected', { rejectedAt: new Date(NOW - 3600_000).toISOString() });
+  assert.equal(cardOf(rejected, [rejected], MAIN, NOW, undefined, 'en', NAMES).meta, `AI assistant · ${relativeTime(NOW - 3600_000, NOW, 'en')}`);
+  const approved = plan(H('4'), 'approved', { approvedAt: new Date(NOW - 60_000).toISOString() });
+  assert.equal(cardOf(approved, [approved], MAIN, NOW, undefined, 'en', NAMES).meta, `AI assistant · ${relativeTime(NOW - 60_000, NOW, 'en')}`);
+  const none = plan(H('5'), 'validated');
+  assert.equal(cardOf(none, [none], MAIN, NOW, undefined, 'en', NAMES).meta, 'AI assistant');
 });
 
-test('badges per state; an approved plan with a proposal branch is approved for audition', () => {
-  const cases: Array<[PlanEntry, string]> = [
-    [plan(H('1'), 'validated'), 'needsReview'],
-    [plan(H('1'), 'approved'), 'approved'],
-    [plan(H('1'), 'approved', { proposalBranch: 'p1' }), 'approvedForAudition'],
-    [plan(H('1'), 'rejected'), 'rejected'],
-    [plan(H('1'), 'applied'), 'applied'],
-    [plan(H('1'), 'rolled_back'), 'rolledBack'],
-  ];
-  for (const [entry, badge] of cases) assert.equal(cardOf(entry, [entry], 'main', NOW, undefined, 'en', NAMES).badge, badge, entry.state);
-  const stale = plan(H('1'), 'approved', { stale: [{ ref: 'track:trk_keys', change: 'modified' }] });
-  const card = cardOf(stale, [stale], 'main', NOW, undefined, 'en', NAMES);
-  assert.equal(card.stale, true);
-  assert.equal(card.badge, 'approved', 'a stale approved plan keeps its Approved badge (C6)');
-  const t = translator('en');
-  assert.equal(t('badge.approvedForAudition'), 'Approved for audition');
-  assert.equal(t('badge.needsReview'), 'Needs review');
-  assert.equal(t('badge.stale'), 'Stale');
-});
-
-test('a split parent reads "Split, N of M approved"; another rejection shows its note; a sub-plan names its parent', () => {
-  const parent = plan(H('5'), 'rejected', { rejectionNote: `partially approved as ${H('6')}` });
-  const child = planEntry({
-    schema: 'siann.plan.v1',
-    hash: H('6'),
-    state: 'approved',
-    baseRevision: 'r4',
-    parentPlan: H('5'),
-    steps: [
-      { op: 'track.set_gain', trackId: 'trk_keys', gainMilliDb: -3000 },
-      { op: 'track.set_mute', trackId: 'trk_vox', mute: true },
-      { op: 'track.rename', trackId: 'trk_vox', name: 'Vox' },
-    ],
-    readSet: [],
-    writeSet: [],
-    stale: [],
-  })!;
-  const all = [parent, child];
-  const split = cardOf(parent, all, 'main', NOW, undefined, 'en', NAMES);
-  assert.equal(split.split, 'Split, 3 of 5 approved');
-  assert.equal(split.reason, null, "the engine's own note is not shown");
-  const sub = cardOf(child, all, 'main', NOW, undefined, 'en', NAMES);
-  assert.equal(sub.partOf, '(part of 55555555)');
-  assert.equal(sub.split, null);
-
-  const refused = plan(H('7'), 'rejected', { rejectionNote: 'Keep the FX riser' });
-  const card = cardOf(refused, [refused, child], 'main', NOW, undefined, 'en', NAMES);
-  assert.equal(card.reason, 'Keep the FX riser');
-  assert.equal(card.split, null);
-  for (const locale of ['zh-Hant', 'zh-Hans'] as const) {
-    const text = cardOf(parent, all, 'main', NOW, undefined, locale, NAMES).split!;
-    assert.ok(text.includes('3') && text.includes('5') && /\p{Script=Han}/u.test(text), `${locale}: ${text}`);
+test('statuses: waiting, listening (this plan\'s preview or branch heard), needs update, applied, rejected, undone', () => {
+  const status = (p: PlanEntry, audition: Audition = MAIN) => cardOf(p, [p], audition, NOW, NOW, 'en', NAMES);
+  assert.equal(status(plan(H('1'), 'validated')).statusText, 'Waiting for you');
+  assert.equal(status(plan(H('1'), 'validated'), { heard: 'preview', preview: { plan: H('1'), steps: [0] } }).statusText, 'Listening');
+  assert.equal(status(plan(H('1'), 'validated'), { heard: 'preview', preview: { plan: H('2'), steps: [0] } }).statusText, 'Waiting for you');
+  assert.equal(status(plan(H('2'), 'approved', { proposalBranch: 'p4' }), { heard: 'p4', preview: null }).statusText, 'Listening');
+  assert.equal(status(plan(H('3'), 'validated', { stale: [{ ref: 'track:trk_keys', change: 'modified' }] })).statusText, 'Needs update');
+  assert.equal(status(plan(H('4'), 'applied')).statusText, 'Applied');
+  assert.equal(status(plan(H('5'), 'rejected')).statusText, 'Rejected');
+  assert.equal(status(plan(H('6'), 'rolled_back')).statusText, 'Undone');
+  assert.equal(status(plan(H('3'), 'validated', { stale: [{ ref: 'track:trk_keys', change: 'modified' }] })).badgeClass, 'badge stale');
+  assert.equal(status(plan(H('4'), 'applied')).badgeClass, 'badge applied');
+  // The words in every locale are the catalog's, never a state id.
+  for (const locale of LOCALES) {
+    for (const state of ['validated', 'approved', 'applied', 'rejected', 'rolled_back'] as const) {
+      const p = plan(H('7'), state);
+      assert.doesNotMatch(cardOf(p, [p], MAIN, NOW, NOW, locale, NAMES).statusText, /validated|approved|rolled_back|_/, `${locale} ${state}`);
+    }
   }
+});
+
+test('before a partial apply, the rest goes back to the author and the plan closes; nothing to say otherwise', () => {
+  const t = translator('en');
+  assert.equal(restSentence(4, 6, 'mix-assistant', t), 'The 2 changes you did not tick go back to mix-assistant, and this plan closes.');
+  assert.equal(restSentence(5, 6, 'the AI assistant', t), 'The 1 change you did not tick goes back to the AI assistant, and this plan closes.');
+  assert.equal(restSentence(6, 6, 'x', t), null);
+  assert.equal(restSentence(0, 6, 'x', t), null);
+  assert.equal(restSentence(4, 6, 'mix-assistant', translator('zh-Hant')), '沒勾的 2 項會退回給 mix-assistant，這份計畫也會結束。');
 });
 
 const track = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
@@ -190,115 +171,83 @@ test('stale reasons are in user units', () => {
   }
 });
 
-// ---- m5-ui-port-plans: which plan is the card, and the history rows (UI redesign 10.10, P1-13 notes)
+// ---- the card and the groups (plans-a; UI redesign 11.1)
 
-test('the default selection: the newest plan awaiting a decision, a non-stale one first; else the newest; none when empty', () => {
+test('the default selection: the newest waiting plan, a non-stale one first; else the newest waiting; none without one', () => {
   const stale = { stale: [{ ref: 'track:trk_keys', change: 'modified' }] };
   const pick = (...plans: PlanEntry[]) => defaultSelection(plans);
   assert.equal(pick(), null);
   assert.equal(pick(plan(H('1'), 'validated'), plan(H('2'), 'validated')), H('2'), 'the newest');
-  assert.equal(pick(plan(H('1'), 'validated'), plan(H('2'), 'applied')), H('1'), 'awaiting a decision before newer landed plans');
-  assert.equal(pick(plan(H('1'), 'approved'), plan(H('2'), 'rejected')), H('1'), 'approved awaits apply');
+  assert.equal(pick(plan(H('1'), 'validated'), plan(H('2'), 'applied')), H('1'), 'waiting before newer landed plans');
+  assert.equal(pick(plan(H('1'), 'approved'), plan(H('2'), 'rejected')), H('1'), 'approved waits for apply');
   assert.equal(pick(plan(H('1'), 'validated'), plan(H('2'), 'validated', stale)), H('1'), 'a non-stale one first');
-  assert.equal(pick(plan(H('1'), 'validated', stale), plan(H('2'), 'applied')), H('1'), 'a stale one before none');
-  assert.equal(pick(plan(H('1'), 'rejected'), plan(H('2'), 'applied'), plan(H('3'), 'rolled_back')), H('3'), 'else the newest');
-  // The mockup's session: the pending plan.
+  assert.equal(pick(plan(H('1'), 'validated', stale), plan(H('2'), 'applied')), H('1'), 'one that needs an update before none');
+  assert.equal(pick(plan(H('1'), 'rejected'), plan(H('2'), 'applied'), plan(H('3'), 'rolled_back')), null, 'nothing waits: no card');
   assert.equal(defaultSelection(mockupPlans()), PENDING);
 });
 
-test('history rows: every plan but the card, newest first, title the first step, one badge, the detail line', () => {
+test('the groups: the card is the selected waiting plan, the other waiting plans are rows under it, the rest is History, newest first', () => {
   const plans = mockupPlans();
-  const firstSeen = new Map([[APPLIED, NOW - 3_600_000]]);
-  const rows = historyOf(plans, PENDING, NOW, firstSeen, 'en', MOCKUP_NAMES);
-  assert.deepEqual(rows.map((r) => r.hash), [APPLIED, REJECTED, STALE]);
-  assert.deepEqual(rows.map((r) => r.shortHash), ['aaaaaaaa', 'bbbbbbbb', 'cccccccc']);
-  assert.deepEqual(rows.map((r) => r.title), [
-    `Set ${n('Kick')} volume to ${formatMilliDb(0)}`,
-    `Pan ${n('Vox Lead')} to R30`,
-    `Set ${n('Kick')} volume to ${formatMilliDb(-1000)}`,
-  ]);
-  // One badge per row: Stale wins over Approved; an applied plan names its revision.
-  assert.deepEqual(rows.map((r) => [r.badge, r.badgeText]), [
-    ['applied', 'Applied · r31'],
-    ['rejected', 'Rejected'],
-    ['stale', 'Stale'],
-  ]);
-  assert.deepEqual(rows.map((r) => [r.detailKind, r.detail]), [
-    ['summary', '4 steps · 1 hour ago'],
-    ['reason', `“${n(NOTE)}” · sent to agent`],
-    ['summary', '1 step'],
-  ]);
-  // The card is not a row; nothing selected: every plan is.
-  assert.equal(historyOf(plans, null, NOW, firstSeen, 'en', MOCKUP_NAMES).length, 4);
+  const groups = groupsOf(plans, null, MAIN, NOW, new Map(), 'en', MOCKUP_NAMES, META);
+  assert.equal(groups.card?.hash, PENDING);
+  assert.equal(groups.waitingCount, 2, 'the pending plan and the one that needs an update');
+  assert.deepEqual(groups.waiting.map((r) => r.hash), [STALE]);
+  assert.equal(groups.waiting[0]!.selects, true);
+  assert.equal(groups.waiting[0]!.statusText, 'Needs update');
+  assert.deepEqual(groups.history.map((r) => r.hash), [APPLIED, REJECTED]);
+  // A landed plan is never the card, even when selected.
+  assert.equal(groupsOf(plans, APPLIED, MAIN, NOW, new Map(), 'en', MOCKUP_NAMES, META).card?.hash, PENDING);
+  // Selecting the other waiting plan swaps them.
+  const swapped = groupsOf(plans, STALE, MAIN, NOW, new Map(), 'en', MOCKUP_NAMES, META);
+  assert.equal(swapped.card?.hash, STALE);
+  assert.deepEqual(swapped.waiting.map((r) => r.hash), [PENDING]);
 });
 
-test('a history row carries the split and part-of wording in its detail line', () => {
-  const parent = plan(H('5'), 'rejected', { rejectionNote: `partially approved as ${H('6')}` });
-  const child = plan(H('6'), 'applied', { parentPlan: H('5'), appliedRevision: 'r9' });
-  const rows = historyOf([parent, child, plan(H('7'), 'validated')], H('7'), NOW, new Map(), 'en', NAMES);
-  assert.deepEqual(rows.map((r) => [r.detailKind, r.detail]), [
-    ['partOf', '(part of 55555555)'],
-    ['split', 'Split, 5 of 5 approved'],
-  ]);
-  assert.ok(!rows.some((r) => r.detail.includes('partially approved')), "the engine's own note is not shown");
-});
-
-test('"Earlier" and "N plans" in every locale, with plurals; zh-Hant is the mockup\'s', () => {
-  const zh = mockupZh();
-  const t = translator('en');
-  assert.equal(t('plans.earlier'), 'Earlier');
-  assert.equal(t('plans.count', { count: 3 }), '3 plans');
-  assert.equal(t('plans.count', { count: 1 }), '1 plan');
-  const hant = translator('zh-Hant');
-  assert.equal(hant('plans.earlier'), zh.Earlier);
-  assert.equal(hant('plans.count', { count: 3 }), zh['3 plans']);
-  assert.equal(hant('badge.appliedAt', { revision: 'r31' }), zh['Applied · r31']);
-  const hans = translator('zh-Hans');
-  assert.equal(hans('plans.earlier'), '先前');
-  assert.equal(hans('plans.count', { count: 3 }), '3 个计划');
-  // The mockup's rejected row, in its own words around the agent's note.
-  const [, rejected] = historyOf(mockupPlans(), PENDING, NOW, new Map(), 'zh-Hant', MOCKUP_NAMES);
-  assert.equal(rejected!.detail, zh['“Too wide for the verse — keep it mono.” · sent to agent']!.replace('主歌聽起來太寬，維持單聲道。', n(NOTE)));
-});
-
-// m5b-ui-plan-metadata (UI redesign 4.3, 10.7, 3): with features.planMetadata
-// a history row is titled by its plan's title and an agent's plan names the
-// agent in its detail, as the mockup's rows read; without it, M5's rows.
-const FULL_CAN = capabilitySelector({ methods: ['plan.list'], features: { planMetadata: true, agents: true } });
-const REDUCED_CAN = capabilitySelector({ methods: ['plan.list'], features: {} });
-
-test('history rows with plan metadata: the title, and "N steps · <agent> · time" for an agent\'s plan', () => {
+test('history rows in plans-a\'s words: version and changes for an applied plan with Undo, the reason for a rejected one', () => {
   const plans = mockupPlans();
-  const firstSeen = new Map([[APPLIED, NOW - 3_600_000]]);
-  const rows = historyOf(plans, PENDING, NOW, firstSeen, 'en', MOCKUP_NAMES, FULL_CAN);
-  assert.deepEqual(rows.map((r) => r.title), ['Tame the low end', 'Double the lead vocal', 'Trim silence on drums']);
-  assert.deepEqual(rows.map((r) => [r.detailKind, r.detail]), [
-    ['summary', `4 steps · ${n('mix-assistant')} · 1 hour ago`],
-    ['reason', `“${n(NOTE)}” · sent to agent`],
-    ['summary', `1 step · ${n('mix-assistant')}`],
-  ]);
-  // The mockup's zh-TW row: 4 個步驟 · mix-assistant · 1 小時前.
-  const [applied] = historyOf(plans, PENDING, NOW, firstSeen, 'zh-Hant', MOCKUP_NAMES, FULL_CAN);
-  assert.equal(applied!.detail.replace(/[⁨⁩]/g, ''), mockupZh()['4 steps · mix-assistant · 1 h ago · Roll back']!.replace(' · 回復', ''));
-  // A plan the UI submitted names no agent.
-  const ui = plan(H('9'), 'validated', { title: 'By hand', actor: { kind: 'ui', name: 'SIANN' } });
-  const [row] = historyOf([ui, plan(H('8'), 'validated')], H('8'), NOW, new Map(), 'en', NAMES, FULL_CAN);
-  assert.equal(row!.title, 'By hand');
-  assert.equal(row!.detail, '5 steps');
-  // An untitled plan keeps its first step.
-  const [untitled] = historyOf([plan(H('7'), 'validated'), plan(H('8'), 'validated')], H('8'), NOW, new Map(), 'en', NAMES, FULL_CAN);
-  assert.equal(untitled!.title, `Set ${n('Keys')} volume to ${formatMilliDb(-3000)}`);
+  const groups = groupsOf(plans, null, MAIN, NOW, new Map(), 'en', MOCKUP_NAMES, META);
+  const applied = groups.history.find((r) => r.hash === APPLIED)!;
+  assert.equal(applied.title, 'Tame the low end');
+  assert.equal(applied.statusText, 'Applied');
+  assert.equal(applied.undo, true);
+  assert.equal(applied.selects, false);
+  assert.ok(applied.detail.startsWith('Version 31 · 4 changes'), applied.detail);
+  const rejected = groups.history.find((r) => r.hash === REJECTED)!;
+  assert.equal(rejected.statusText, 'Rejected');
+  assert.equal(rejected.detail, `Your reason: “${n(NOTE)}” sent to ${n(AGENT_NAME)}`);
+  assert.equal(rejected.undo, false);
+  assert.equal(versionOf('r75'), '75');
+  // No row shows a hash or a revision id.
+  for (const row of [...groups.waiting, ...groups.history]) assert.doesNotMatch(`${row.title} ${row.statusText} ${row.detail}`, /sha256|\br\d+\b/, row.hash);
+  // Without a reason: "No reason given".
+  const silent = plan(H('9'), 'rejected');
+  assert.equal(groupsOf([silent], null, MAIN, NOW, new Map(), 'en', NAMES).history[0]!.detail, 'No reason given');
 });
 
-test('history rows without features.planMetadata: M5\'s titles and detail even for titled plans', () => {
-  const plans = mockupPlans();
-  const firstSeen = new Map([[APPLIED, NOW - 3_600_000]]);
-  const rows = historyOf(plans, PENDING, NOW, firstSeen, 'en', MOCKUP_NAMES, REDUCED_CAN);
-  assert.deepEqual(rows.map((r) => r.title), [`Set ${n('Kick')} volume to ${formatMilliDb(0)}`, `Pan ${n('Vox Lead')} to R30`, `Set ${n('Kick')} volume to ${formatMilliDb(-1000)}`]);
-  assert.deepEqual(rows.map((r) => r.detail)[0], '4 steps · 1 hour ago');
+test('a partial apply is one row, "Applied 4 / 6", whose rest went back to the author; the rejected parent has no row of its own', () => {
+  const parent = plan(H('1'), 'rejected', { rejectionNote: 'partially approved as sha256:2222' });
+  const steps = [0, 1, 2].map((i) => ({ op: 'track.set_mute', trackId: 'trk_vox', mute: i % 2 === 0 }));
+  const sub = planEntry({ schema: 'siann.plan.v1', hash: H('2'), state: 'applied', parentPlan: H('1'), appliedRevision: 'r75', baseRevision: 'r4', steps, readSet: [], writeSet: [], stale: [] })!;
+  const groups = groupsOf([parent, sub], null, MAIN, NOW, new Map(), 'en', NAMES);
+  assert.deepEqual(groups.history.map((r) => r.hash), [H('2')]);
+  const row = groups.history[0]!;
+  assert.equal(row.statusText, 'Applied 3 / 5');
+  assert.equal(row.detail, 'Version 75 · the 2 not applied went back to the AI assistant');
+  assert.doesNotMatch(row.detail, /Split|Rejected|sha256/);
+  assert.equal(translator('zh-Hant')('planStatus.appliedSome', { count: 4, total: 6 }), '已套用 4 / 6');
 });
 
-test('a rejected plan\'s card shows the note it carries', () => {
-  const rejected = plan(H('3'), 'rejected', { rejectionNote: 'Keep the riser' });
-  assert.equal(cardOf(rejected, [rejected], null, NOW, undefined, 'en', NAMES).reason, 'Keep the riser');
+test('an undone plan reads "Undone" and where it had been applied', () => {
+  const undone = plan(H('6'), 'rolled_back', { appliedRevision: 'r12' });
+  const row = groupsOf([undone], null, MAIN, NOW, new Map(), 'en', NAMES).history[0]!;
+  assert.equal(row.statusText, 'Undone');
+  assert.equal(row.detail, 'Was applied in version 12');
+  assert.equal(row.badgeClass, 'badge undone');
+});
+
+test('"Waiting for you · N" and "History" in every locale; zh-Hant is plans-a\'s', () => {
+  assert.equal(translator('en')('plans.waiting', { count: 2 }), 'Waiting for you · 2');
+  assert.equal(translator('zh-Hant')('plans.waiting', { count: 2 }), '待你決定 · 2');
+  assert.equal(translator('zh-Hant')('plans.history'), '紀錄');
+  assert.equal(translator('zh-Hans')('plans.waiting', { count: 2 }), '待你决定 · 2');
 });

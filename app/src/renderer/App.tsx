@@ -83,7 +83,6 @@ import { Mixer } from './mixer/Mixer';
 import { PluginPicker } from './mixer/PluginPicker';
 import { announceArrivals } from './plans/arrivals';
 import { AuditionBanner } from './plans/AuditionBanner';
-import { HearingSwitch } from './plans/HearingSwitch';
 import { GhostContext, ReviewContext, useReviewGhosts } from './plans/ghost-context';
 import { HeardContext } from './plans/heard-context';
 import { PlanPanel } from './plans/PlanPanel';
@@ -166,6 +165,8 @@ export interface AppProps {
   // Names, pairs and levels of the device's channels (m5c-ui-io-names).
   readonly io?: IoHost | null;
   readonly onMicrophoneSettings?: () => void;
+  // The Plans tab's Copy connection settings (m5c-ui-plans; the main process).
+  readonly copyAgentConnection?: () => Promise<boolean>;
   // macOS: opens Audio MIDI Setup (m5c-ui-setup-complete).
   readonly onAudioMidiSetup?: () => void;
   // The insert racks' plugin actions, picker and slot states (m5b-ui-inserts-master).
@@ -226,6 +227,7 @@ export function App({
   io = null,
   deviceChoice = null,
   onMicrophoneSettings,
+  copyAgentConnection,
   onAudioMidiSetup,
   inserts,
   media = null,
@@ -603,10 +605,9 @@ export function App({
               <Mixer onAddBus={() => void commands.run('window', 'mixer.bus.add')} client={client} gestures={gestures} realtime={realtime} selectedTrackId={tracks.primary} selectedTrackIds={tracks.ids} onSelectTrack={onSelectTrack} onMeterHooks={onMeterHooks} racks={racks} meterStore={meterStore} busSelection={buses} channelTrackId={channelVisible ? tracks.primary : null} onEditChannel={onEditChannel} />
             </Counted>
           }
-          right={<PlanPanel key={epoch} client={client} plans={plans} agents={agents} requests={requests} selection={selection} review={review} reconnects={reconnects} commands={commands} />}
+          right={<PlanPanel key={epoch} client={client} plans={plans} agents={agents} requests={requests} selection={selection} review={review} reconnects={reconnects} commands={commands} {...(copyAgentConnection ? { copyConnection: copyAgentConnection } : {})} />}
           rightMedia={<MediaTab key={epoch} client={client} media={media} />}
           rightMeter={<MeterPanel client={client} realtime={realtime} store={meterStore} />}
-          rightHead={<HearingSwitch client={client} plans={plans} />}
           startView={startView ? <StartView project={project} audio={startAudio} /> : null}
           studioSetup={
             <StudioSetup

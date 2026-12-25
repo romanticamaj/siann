@@ -1,29 +1,15 @@
-// The Plans tab ported from the mockup (m5-ui-port-plans; mockup.html, the
-// right zone's block of the app.innerHTML template and step(); UI redesign
-// 10.9 and 10.10, P1-13; docs/harness/agent-rules.md, "UI fidelity"): the
-// rendered right zone has the mockup's DOM structure, class names and
-// data-part ids, so ui/right-zone.css draws it.
-//
-//   aside.plans
-//     .p-head[right-tabs]   .tab.on[tab-plans] (spark), .tab[tab-media] (folder;
-//                           m5b-ui-media), .tab[tab-meter] (bars; m5b-ui-meter),
-//                           .ab[hearing-switch] > svg + .seg > 2 .b
-//     .agent[agent-row]     .av (spark) + span(b name, " · MCP") + .live(i + text)
-//     .p-scroll             .card[plan-card] > .card-h[plan-head] (.top[plan-meta]:
-//                           the badge, time and base, the hash; h3[plan-title]
-//                           and p[plan-intent]; .sum[plan-summary]), .steps[plan-steps]
-//                           (.steps-h + one .step per step, as step() returns
-//                           it), .acts[plan-actions] (three .btn); .hist-h and
-//                           one .hrow per earlier plan
-//     .composer[composer]   the spark icon, span (the textarea, m5b-ui-composer),
-//                           span.send > the send icon
-//
-// The mockup's plan is the fidelity session's: six steps, three earlier plans,
-// the pointer on step 3. The app's .zone-body wrapper is the zone frame's and
-// is looked through. An absent part (UI redesign 3.0) is an element with no
-// role, no tabindex, no data-part and no text, hidden from assistive
-// technology. Read from mockup.html, not retyped: the expected tree is the
-// mockup's own template evaluated with structural stand-ins.
+// The Plans tab as plans-a draws it (m5c-ui-plans; UI redesign 11.1, "AI
+// plans"; docs/superpowers/specs/2026-12-20-siann-ux-review/mix-ai/
+// mockup.html, section plans-a), rendered in the shell's right zone: the
+// tab row holds the three tabs and no hearing switch; the scroll area holds
+// "Waiting for you · N" (.grp), the card (.card > .card-h (.meta: the badge
+// and "author · time"; h3; p), .steps-h, one .step per change (.cb, .stepn,
+// .nm, .val, .go), .listen (.lh, .ab with A and B, .note), .acts (Reject...
+// and the primary)), the other waiting plans and "History" with its .hrow
+// rows (.tt, the badge, .sub); a plan that needs an update has a .notice,
+// and with no agent connected the tab has the .empty connect block. The
+// class names are read from plans-a, not retyped. The data-part ids the
+// fidelity run measures stay on their elements.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -40,7 +26,6 @@ import { SessionClient } from '../../src/renderer/model/session-client';
 import { TransportController } from '../../src/renderer/model/transport';
 import { UndoHistory } from '../../src/renderer/model/undo-history';
 import { namesFromSnapshot } from '../../src/renderer/plans/describe';
-import { HearingSwitch } from '../../src/renderer/plans/HearingSwitch';
 import { PlanPanelView, type PlanPanelViewProps } from '../../src/renderer/plans/PlanPanel';
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
 import { createLayoutStore } from '../../src/renderer/shell/layout-store';
@@ -48,16 +33,12 @@ import { Shell } from '../../src/renderer/shell/Shell';
 import { ToastStore } from '../../src/renderer/shell/toast-store';
 import type { Agent } from '../../src/renderer/model/agents';
 import { planEntry, type PlanEntry } from '../../src/renderer/model/plan-store';
-import { find, findAll, INTENT, MOCKUP, mockupPlans, mockupPreview, mockupRightZone, mockupSnapshot, parse, PENDING, sig, textOf, TITLE, type Node } from './support/mockup-plan';
+import { find, findAll, INTENT, mockupPlans, mockupPreview, mockupRightZone, mockupSnapshot, parse, PENDING, STALE, T, textOf, TITLE, type Node } from './support/mockup-plan';
+import { translator } from '../../src/renderer/i18n/t';
 
 const FIXTURES = path.resolve(__dirname, '..', '..', '..', 'test', 'unit', 'fixtures');
 const FULL = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'capabilities-full.json'), 'utf8')) as Capabilities;
 const REDUCED = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'capabilities-reduced.json'), 'utf8')) as Capabilities;
-
-// The parts of the right zone whose feature has not landed (manifest.json).
-// The Media and Meter tabs landed with m5b-ui-media and m5b-ui-meter, and the
-// composer with m5b-ui-composer: no part of the right zone is pending.
-const PENDING_PARTS: string[] = [];
 
 // The mockup's agent: connected, no tool call yet (lastAction null).
 const MOCKUP_AGENT: Agent = { id: 'agt_1', name: 'mix-assistant', transport: 'mcp', connected: true, lastAction: null, lastActionAt: null };
@@ -129,7 +110,6 @@ function render(overrides: Partial<PlanPanelViewProps> = {}, caps: Capabilities 
         project={<p>project</p>}
         lower={<p>lower</p>}
         right={<PlanPanelView {...props} />}
-        rightHead={<HearingSwitch client={client} plans={plans} />}
       />
     </CapabilitiesContext.Provider>,
   );
@@ -148,146 +128,185 @@ function mockRightZone(lang: 'en' | 'zh-TW' = 'en'): Node {
 }
 
 const partOf = (n: Node) => n.attrs['data-part'];
+const hasClass = (cls: string) => (n: Node) => n.classes.includes(cls);
 
-// The mockup's children as the app must render them: inline text elements of
-// a step's text (b, s, em) are the wording's (plan-step-rows.test.ts), a
-// clip-naming title's wrapper (plan-step-N-title, m5b-ui-media) is carried as
-// the mockup has it and the step's .go holds the target icon (m5b-ui-ghosts).
-// The primary's kbd is drawn since m5b-ui-audition binds Ctrl+Return (UI
-// redesign 3.6).
-function mockChildren(node: Node): Node[] {
-  let out = node.children;
-  if (node.classes.includes('t') || node.classes.includes('d')) {
-    out = out.filter((c) => !['b', 's', 'em'].includes(c.tag));
-  }
-  return out;
+// plans-a, read from the mix-ai mockup: its four columns (A to D), each a .rz.
+const PLANS_A_PATH = path.resolve(__dirname, '..', '..', '..', '..', 'docs', 'superpowers', 'specs', '2026-12-20-siann-ux-review', 'mix-ai', 'mockup.html');
+function plansA(): Node[] {
+  const source = fs.readFileSync(PLANS_A_PATH, 'utf8').replace(/\r\n/g, '\n');
+  const at = source.indexOf('<section data-module="plans-a">');
+  const end = source.indexOf('</section>', at);
+  assert.ok(at >= 0 && end > at, 'mockup.html has plans-a');
+  const columns = findAll(parse(source.slice(at, end)), hasClass('rz'));
+  assert.equal(columns.length, 4, 'plans-a draws four states');
+  return columns;
 }
+const [WAITING, LISTENING, NEEDS_UPDATE, NO_AGENT] = plansA();
 
-function appChildren(node: Node): Node[] {
-  let out = node.children.flatMap((c) => (c.classes.includes('zone-body') ? c.children : [c]));
-  if (node.classes.includes('t') || node.classes.includes('d')) out = out.filter((c) => !['b', 's', 'em'].includes(c.tag));
-  // The composer's textarea is the one element the app adds to the mockup's box (m5b-ui-composer).
-  return out.filter((c) => c.tag !== 'textarea');
-}
+// The classes of a node's element children, an svg's and an empty span's left out.
+const kids = (n: Node) => n.children.filter((c) => c.tag !== 'svg' && c.tag !== 'kbd').map((c) => c.classes.join('.') || c.tag);
 
-// The mockup's numbered ids are the app's repeated items (UI redesign 10.3).
-function expectedPart(mock: Node): Record<string, string> {
-  const part = partOf(mock);
-  if (part === undefined) return {};
-  const item = /^(plan-step|plan-history)-\d+$/.exec(part);
-  return item ? { 'data-part-item': item[1]! } : { 'data-part': part };
-}
-
-function assertHold(app: Node, part: string, where: string) {
-  assert.equal(app.tag, 'span', `${where}: the hold of ${part} is a span`);
-  assert.deepEqual(app.classes, [`hold-${part}`], `${where}: the hold of ${part}`);
-  assert.equal(app.attrs['aria-hidden'], 'true', `${where}: hidden from assistive technology`);
-  for (const attr of ['role', 'tabindex', 'data-part', 'data-part-item']) assert.ok(!(attr in app.attrs), `${where}: the hold of ${part} has no ${attr}`);
-  assert.equal(app.children.length, 0, `${where}: the hold of ${part} is empty`);
-  assert.equal(app.text, '', `${where}: the hold of ${part} has no text`);
-}
-
-function compare(mock: Node, app: Node, where: string) {
-  const part = partOf(mock);
-  if (part !== undefined && PENDING_PARTS.includes(part)) return assertHold(app, part, where);
-  // A control the mockup draws as a span or a div is a button in the app.
-  const tagOk = app.tag === mock.tag || (app.tag === 'button' && (mock.tag === 'span' || mock.tag === 'div'));
-  assert.ok(tagOk, `${where}: <${app.tag}> for the mockup's <${mock.tag}>`);
-  if (mock.tag !== 'aside') assert.deepEqual(app.classes, mock.classes, `${where}: the classes of ${sig(mock)}`);
-  for (const [attr, value] of Object.entries(expectedPart(mock))) assert.equal(app.attrs[attr], value, `${where}: ${attr} of ${sig(mock)}`);
-  if (mock.tag === 'svg') return;
-  const want = mockChildren(mock);
-  const got = appChildren(app);
-  assert.deepEqual(
-    got.map((c) => c.tag + c.classes.map((k) => `.${k}`).join('')).length,
-    want.length,
-    `${where} > ${sig(mock)}: children ${JSON.stringify(got.map(sig))} for the mockup's ${JSON.stringify(want.map(sig))}`,
-  );
-  want.forEach((child, index) => compare(child, got[index]!, `${where} > ${sig(mock)}`));
-}
-
-test("the right zone has the mockup's structure, classes and ids for the mockup's plan", () => {
-  compare(mockRightZone(), appRightZone(render()), 'right zone');
+test("plans-a's classes are all in the app's Plans tab, in the states that draw them", () => {
+  const classes = ['grp', 'card', 'card-h', 'meta', 'badge', 'steps-h', 'step', 'cb', 'stepn', 'nm', 'tdot', 't', 'val', 'listen', 'lh', 'ab', 'note', 'acts', 'hrow', 'tt', 'sub'];
+  for (const cls of classes) assert.ok(find(LISTENING, hasClass(cls)) ?? find(NEEDS_UPDATE, hasClass(cls)), `plans-a draws .${cls}`);
+  const zone = appRightZone(render());
+  for (const cls of classes) assert.ok(find(zone, hasClass(cls)), `the app draws .${cls}`);
+  // .notice for a plan that needs an update, .empty with no agent.
+  assert.ok(find(NEEDS_UPDATE, hasClass('notice')) && find(NO_AGENT, hasClass('empty')));
+  const stale = appRightZone(render({ selected: STALE, staleReasons: ['Kick: volume was 0.0 dB, now −1.0 dB'] }));
+  assert.ok(find(stale, hasClass('notice')), 'the app draws .notice');
+  const none = appRightZone(render({ agent: null }));
+  assert.ok(find(none, hasClass('empty')), 'the app draws .empty');
 });
 
-test('the mockup tree read from mockup.html is the one the port follows', () => {
-  // A guard on the reader: the block has the parts this feature ports.
-  const mock = mockRightZone();
-  const head = find(mock, (n) => partOf(n) === 'right-tabs')!;
-  assert.deepEqual(head.children.map(sig), ['span.tab.on[tab-plans]', 'span.tab[tab-media]', 'span.tab[tab-meter]', 'div.ab[hearing-switch]']);
-  const steps = findAll(mock, (n) => /^plan-step-\d+$/.test(partOf(n) ?? ''));
-  assert.equal(steps.length, 6);
-  assert.deepEqual(findAll(steps[2]!, () => true).filter((n) => n.classes.includes('hot')).length, 1, 'the mockup draws step 3 hot');
-  assert.equal(findAll(mock, (n) => n.classes.includes('hrow')).length, 3);
-});
-
-test('every id of the Plans tab is in the markup, and no id of a pending part', () => {
+test('the tab row holds the three tabs and no hearing switch; the sides are in the card', () => {
   const markup = render();
   const zone = appRightZone(markup);
-  const parts = findAll(zone, (n) => 'data-part' in n.attrs).map(partOf);
-  for (const id of [
-    'right-tabs',
-    'tab-plans',
-    'hearing-switch',
-    'plan-card',
-    'plan-head',
-    'plan-meta',
-    'plan-badge',
-    'plan-summary',
-    'plan-steps',
-    'plan-steps-head',
-    'plan-actions',
-    'plan-audition',
-    'plan-approve',
-    'plan-reject',
-    'plan-history-head',
-    'agent-row',
-    'plan-title',
-    'plan-intent',
-    'composer',
-  ]) {
-    assert.equal(parts.filter((p) => p === id).length, 1, `${id} once`);
-  }
-  const items = (name: string) => findAll(zone, (n) => n.attrs['data-part-item'] === name);
-  assert.equal(items('plan-step').length, 6);
-  assert.equal(items('plan-history').length, 3);
-  for (const id of PENDING_PARTS) assert.ok(!markup.includes(`"${id}"`), `no ${id} id`);
-  // m5b-ui-media: the tab, and the titles of the two steps that name a clip.
-  assert.equal(parts.filter((p) => p === 'tab-media').length, 1, 'tab-media once');
-  assert.deepEqual([...markup.matchAll(/data-part="(plan-step-\d+-title)"/g)].map((m) => m[1]), ['plan-step-2-title', 'plan-step-6-title']);
+  const head = find(zone, (n) => partOf(n) === 'right-tabs')!;
+  assert.deepEqual(head.children.map(partOf), ['tab-plans', 'tab-media', 'tab-meter']);
+  assert.ok(!find(head, hasClass('ab')), 'no .ab in the tab row');
+  assert.ok(!find(head, (n) => partOf(n) === 'hearing-switch'), 'no hearing switch in the tab row');
+  // The old mockup's ids name their successors in the card, so the fidelity
+  // run reports them as differing (UI redesign 11.2): the A/B block, B, the
+  // meta line and the two actions.
+  const card = find(zone, (n) => partOf(n) === 'plan-card')!;
+  assert.ok(find(card, hasClass('ab')), 'A/B in the card');
+  for (const id of ['hearing-switch', 'plan-audition', 'plan-summary', 'plan-approve', 'plan-reject']) assert.ok(find(card, (n) => partOf(n) === id), id);
 });
 
-// m5b-ui-audition (UI redesign 3.6, 4.5 C4): Ctrl+Return runs the primary,
-// so the primary button ends with the mockup's kbd, for Approve N of M,
-// Apply and Merge; no other button carries one.
-test('the primary button ends with the mockup\'s kbd for Approve N of M, Apply and Merge, and no other button has one', () => {
-  const mockKbd = findAll(mockRightZone(), (n) => n.tag === 'kbd');
-  assert.equal(mockKbd.length, 1);
-  const withState = (state: string, extra: Record<string, unknown> = {}) =>
-    mockupPlans().map((p) => (p.hash === PENDING ? planEntry({ ...p.raw, state, ...extra })! : p));
-  const cases: Array<[string, Partial<PlanPanelViewProps>]> = [
-    ['approveApply', {}],
-    ['apply', { plans: withState('approved') }],
-    ['merge', { plans: withState('approved', { proposalBranch: 'p4' }), heard: 'p4' }],
-  ];
-  for (const [what, overrides] of cases) {
-    const zone = appRightZone(render(overrides));
-    const primary = find(zone, (n) => n.tag === 'button' && n.classes.includes('primary'))!;
-    assert.ok(primary, what);
-    const last = primary.children.at(-1)!;
-    assert.equal(last.tag, 'kbd', what);
-    assert.equal(textOf(last), textOf(mockKbd[0]!), what);
-    assert.deepEqual(last.classes, mockKbd[0]!.classes, what);
-    const kbds = findAll(zone, (n) => n.tag === 'kbd');
-    assert.equal(kbds.length, 1, `${what}: only the primary's`);
-  }
+test("the card's structure is plans-a's: .card-h (.meta, h3, p), .steps-h, the steps, .listen, .acts", () => {
+  const zone = appRightZone(render({ heard: 'preview', heardPreview: { plan: PENDING, steps: [0, 1, 2, 4] }, ticked: new Set([0, 1, 2, 4]) }));
+  const mock = find(LISTENING, hasClass('card'))!;
+  const app = find(zone, (n) => partOf(n) === 'plan-card')!;
+  // The app wraps the steps in .steps-list (its data-part) and adds Technical details at the end.
+  const flat = app.children.flatMap((c) => (c.classes.includes('steps-list') ? c.children : [c])).filter((c) => !c.classes.includes('tech'));
+  // The app's .rest line (what becomes of the unticked changes) is the spec's addition to plans-a (11.1).
+  const order = (nodes: Node[]) => nodes.filter((c) => !c.classes.includes('rest')).map((c) => (c.classes.includes('step') ? 'step' : c.classes[0])).filter((c, i, all) => c !== 'step' || all[i - 1] !== 'step');
+  assert.deepEqual(order(flat), order(mock.children));
+  const mHead = find(mock, hasClass('card-h'))!;
+  const aHead = find(app, hasClass('card-h'))!;
+  assert.deepEqual(aHead.children.map((c) => c.tag), mHead.children.map((c) => c.tag), '.meta, h3, p');
+  assert.deepEqual(kids(find(aHead, hasClass('meta'))!).map((c) => c.split('.')[0]), ['badge', 'span']);
+  // A step: .cb, .stepn, .nm (.tdot, .t), .val, then the app's .go where plans-a leaves an empty cell.
+  const mStep = find(mock, hasClass('step'))!;
+  const aStep = find(app, hasClass('step'))!;
+  assert.deepEqual(kids(aStep).slice(0, 4), kids(mStep).slice(0, 4));
+  assert.equal(kids(aStep)[4], 'go');
+  assert.deepEqual(kids(find(aStep, hasClass('nm'))!).slice(0, 2), ['tdot', 't']);
+  // Unticked steps are .off, as in plans-a.
+  assert.deepEqual(findAll(app, hasClass('step')).map((s) => s.classes.includes('off')), [false, false, false, true, false, true]);
+  // .listen: .lh, .ab with two buttons, each with its <i> key, .note.
+  const listen = find(app, hasClass('listen'))!;
+  assert.deepEqual(kids(listen), kids(find(mock, hasClass('listen'))!));
+  const ab = find(listen, hasClass('ab'))!;
+  assert.deepEqual(ab.children.map((b) => [b.tag, b.children[0]!.tag, b.attrs['aria-pressed']]), [['button', 'i', 'false'], ['button', 'i', 'true']]);
+  // .acts: Reject... then the primary.
+  const acts = find(app, hasClass('acts'))!;
+  assert.deepEqual(acts.children.map((b) => b.classes.join('.')), find(mock, hasClass('acts'))!.children.map((b) => b.classes.join('.')));
+  assert.equal(textOf(acts.children[0]!), 'Reject…');
+  assert.match(textOf(acts.children[1]!), /^Apply 4 \/ 6/);
 });
 
-test('the holds carry nothing, the .go cells are target buttons, the steps head one link', () => {
+// plans-a's group heads are .grp > span + span: "待你決定 · 2" with "第 1 份"
+// at the right (the card's place among two or more waiting plans), "待你決定
+// · 1" alone, and "紀錄" with "4 份" (the history's count) at the right.
+test("the group heads are plans-a's: the name, then the card's place or the history's count at the right", () => {
+  const mockGrps = [...findAll(LISTENING, hasClass('grp')), ...findAll(NEEDS_UPDATE, hasClass('grp'))];
+  assert.deepEqual(mockGrps.map((g) => g.children.map((c) => c.tag)), [['span', 'span'], ['span'], ['span', 'span']]);
+  assert.deepEqual(mockGrps.map((g) => g.children.map(textOf)), [['待你決定 · 2', '第 1 份'], ['待你決定 · 1'], ['紀錄', '4 份']]);
   const zone = appRightZone(render());
-  const holds = findAll(zone, (n) => n.classes.some((c) => c.startsWith('hold-')));
-  assert.deepEqual(holds.map((h) => h.classes[0]).sort(), PENDING_PARTS.map((p) => `hold-${p}`).sort());
-  for (const hold of holds) assertHold(hold, hold.classes[0]!.slice('hold-'.length), 'hold');
+  const grps = findAll(find(zone, hasClass('p-scroll'))!, hasClass('grp'));
+  assert.deepEqual(grps.map((g) => g.children.map((c) => c.tag)), [['span', 'span'], ['span', 'span']]);
+  assert.deepEqual(grps.map((g) => g.children.map(textOf)), [['Waiting for you · 2', 'No. 1'], ['History', '2 plans']]);
+  // The zh-TW words are plans-a's.
+  const zh = translator('zh-Hant');
+  assert.deepEqual([zh('plans.waiting', { count: 2 }), zh('plans.waitingPosition', { position: 1 }), zh('plans.history'), zh('plans.historyCount', { count: 4 })], ['待你決定 · 2', '第 1 份', '紀錄', '4 份']);
+  assert.equal(translator('en')('plans.historyCount', { count: 1 }), '1 plan');
+  // One waiting plan: no place at the right, as plans-a C draws it.
+  const one = appRightZone(render({ plans: mockupPlans().filter((p) => p.hash !== STALE) }));
+  const head = find(one, (n) => n.attrs['data-testid'] === 'plan-group-waiting')!;
+  assert.deepEqual(head.children.map(textOf), ['Waiting for you · 1']);
+});
+
+// plans-a's .ab is a 36 px two-part switch whose pressed half fills it
+// (.ab{display:grid;grid-template-columns:1fr 1fr;height:36px;padding:2px;gap:2px},
+// no align-items): the shared .ab rule's align-items:center would centre the
+// buttons at their content height, so the card's rule stretches them.
+test("the card's A/B block stretches its two halves to the block's height, as plans-a's grid does", () => {
+  const css = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'renderer', 'shell.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((m) => m[1]!.trim() === '.plans .card .ab');
+  assert.ok(rule, 'the card rule is in shell.css');
+  assert.match(rule[2]!, /(?:^|;)\s*align-items:\s*stretch\s*(?:;|$)/);
+  const shared = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'renderer', 'ui', 'right-zone.css'), 'utf8');
+  assert.match(shared, /\.ab\{[^}]*align-items:center/, 'the shared rule it overrides');
+});
+
+// plans-a A: .composer > span.ctx (span.tdot, "關於：Vox BG（目前選取的音軌）") + div.in;
+// B and C: .composer > div.in. The tag is inside the box, never a wrapper outside it.
+test("the composer is plans-a's: the context tag inside the box before its input row; without one, the input row alone", () => {
+  const mockWith = find(WAITING, hasClass('composer'))!;
+  const mockWithout = find(LISTENING, hasClass('composer'))!;
+  assert.deepEqual(kids(mockWith), ['ctx', 'in']);
+  assert.deepEqual(kids(mockWithout), ['in']);
+  assert.deepEqual(kids(mockWith.children[0]!), ['tdot']);
+  const about = { name: 'Vox BG', track: T.kick, count: 1 };
+  const withTag = find(appRightZone(render({ composerAbout: about, onRemoveAbout: () => undefined })), hasClass('composer'))!;
+  assert.deepEqual(kids(withTag), kids(mockWith));
+  assert.deepEqual(kids(withTag.children[0]!)[0], 'tdot', 'the colour dot first, as plans-a');
+  assert.equal(find(appRightZone(render({ composerAbout: about })), hasClass('composer-ctx')), undefined, 'no wrapper outside the box');
+  const without = find(appRightZone(render()), hasClass('composer'))!;
+  assert.deepEqual(kids(without), kids(mockWithout));
+});
+
+test("the groups and the rows are plans-a's: .grp, the card, the waiting rows, .grp History, the history rows", () => {
+  const zone = appRightZone(render());
+  const scroll = find(zone, hasClass('p-scroll'))!;
+  const seq = scroll.children.map((c) => (c.classes.includes('hrow') ? `hrow:${c.attrs['data-testid']}` : c.classes[0] ?? c.tag));
+  assert.deepEqual(seq, ['grp', 'card', `hrow:plan-cccccccc`, 'grp', 'hrow:plan-aaaaaaaa', 'hrow:plan-bbbbbbbb']);
+  const grps = findAll(scroll, hasClass('grp'));
+  assert.equal(textOf(grps[0]!.children[0]!), 'Waiting for you · 2');
+  assert.equal(textOf(grps[1]!.children[0]!), 'History');
+  // A row: .tt, the badge, .sub (an applied plan's Undo in a second .sub), as plans-a draws them.
+  const mRows = findAll(NEEDS_UPDATE, hasClass('hrow'));
+  const rows = findAll(scroll, hasClass('hrow'));
+  for (const row of rows) {
+    assert.deepEqual(kids(row).slice(0, 3).map((c) => c.split('.')[0]), kids(mRows[0]!).slice(0, 3).map((c) => c.split('.')[0]));
+  }
+  assert.deepEqual(rows.map((r) => textOf(r.children[0]!)), ['Trim silence on drums', 'Tame the low end', 'Double the lead vocal']);
+  const applied = rows[1]!;
+  assert.equal(kids(applied).length, kids(mRows[0]!).length, 'the applied row has its Undo cell');
+  assert.equal(textOf(find(applied, hasClass('btn'))!), 'Undo this plan');
+});
+
+test("the agent row is plans-a's .agent with the agent's name; the title and the intent are in .card-h", () => {
+  const zone = appRightZone(render());
+  const row = find(zone, (n) => partOf(n) === 'agent-row')!;
+  assert.ok(row.classes.includes('agent'));
+  assert.equal(row.children[0]!.classes[0], 'av');
+  assert.match(textOf(row), /mix-assistant/);
+  assert.equal(textOf(find(zone, (n) => partOf(n) === 'plan-title')!), TITLE);
+  assert.equal(textOf(find(zone, (n) => partOf(n) === 'plan-intent')!), INTENT);
+  assert.equal(find(zone, (n) => partOf(n) === 'plan-title')!.tag, 'h3');
+});
+
+test("with no agent connected the tab is plans-a's .empty: h3, the text, the steps with the address and Copy, the warning", () => {
+  const zone = appRightZone(render({ agent: null, port: 47800, copyConnection: async () => true }));
+  const app = find(zone, hasClass('empty'))!;
+  const mock = find(NO_AGENT, hasClass('empty'))!;
+  assert.deepEqual(app.children.slice(0, 2).map((c) => c.tag), mock.children.slice(0, 2).map((c) => c.tag), 'h3, ol');
+  const ol = find(app, (n) => n.tag === 'ol')!;
+  assert.equal(ol.children.length, find(mock, (n) => n.tag === 'ol')!.children.length);
+  const second = ol.children[1]!;
+  assert.deepEqual(kids(second).slice(0, 2), ['code', 'btn.small']);
+  assert.equal(textOf(find(second, hasClass('code'))!), 'http://127.0.0.1:47800/v0/mcp');
+  assert.equal(textOf(find(second, hasClass('btn'))!), 'Copy connection settings');
+  assert.ok(find(app, hasClass('warn')), 'the warning');
+  assert.ok(!find(zone, (n) => partOf(n) === 'agent-row'), 'the block takes the agent row\'s place');
+});
+
+test('the .go cells are target buttons, the steps head one link, the row under the pointer hot', () => {
+  const zone = appRightZone(render());
+  assert.equal(findAll(zone, (n) => n.classes.some((c) => c.startsWith('hold-'))).length, 0, 'no hold');
   // m5b-ui-ghosts: .go is the keyboard path to a step's ghosts, a button with the mockup's target icon and a name.
   const go = findAll(zone, (n) => n.classes.includes('go'));
   assert.equal(go.length, 6);
@@ -316,170 +335,7 @@ test("a pinned step's row is .hot with aria-current, also with the pointer elsew
   assert.deepEqual(both.map((s) => s.classes.includes('hot')), [false, true, false, false, true, false]);
 });
 
-test('the old Plans markup is gone', () => {
-  const markup = render();
-  for (const cls of ['plan-card', 'plan-detail', 'plan-steps-block', 'hearing-label', 'plan-list', 'plan-diff', 'zone-tabs" role="tablist" data-part="right-tabs']) {
-    assert.ok(!markup.includes(`class="${cls}"`) && !markup.includes(`class="${cls} `), `no .${cls}`);
-  }
-  assert.ok(!markup.includes('data-part="right-tabs" class="zone-tabs'), 'the right zone has no .zone-tabs');
-  const zone = appRightZone(markup);
-  assert.equal(findAll(zone, (n) => n.classes.includes('zone-tabs')).length, 0, 'no .zone-tabs in the right zone');
-  assert.equal(findAll(zone, (n) => n.tag === 'table').length, 0, 'no diff table');
-  // The lower zone's tab row is its own (.tabs, m5-ui-port-mixer-strip).
-  assert.ok(markup.includes('data-part="lower-tabs"'));
-});
-
-test('the tab row is the Plans tab with its spark icon, and the hearing switch is its .ab', () => {
-  const zone = appRightZone(render());
-  const tab = find(zone, (n) => partOf(n) === 'tab-plans')!;
-  assert.equal(tab.attrs['data-testid'], 'tab-right-plans');
-  // The tab semantics stay on the ported row (10.9 item 1), as in the lower zone.
-  assert.equal(tab.attrs.role, 'tab');
-  assert.equal(tab.attrs['aria-selected'], 'true');
-  assert.equal(find(zone, (n) => partOf(n) === 'right-tabs')!.attrs.role, 'tablist');
-  assert.equal(tab.children[0]!.tag, 'svg');
-  assert.match(textOf(tab), /Plans/);
-  const ab = find(zone, (n) => partOf(n) === 'hearing-switch')!;
-  assert.equal(ab.attrs['data-testid'], 'plan-heard');
-  assert.equal(ab.attrs['aria-label'], 'Hearing');
-  const seg = ab.children.find((c) => c.classes.includes('seg'))!;
-  assert.deepEqual(seg.children.map((b) => [b.attrs['data-testid'], b.classes.includes('on'), textOf(b)]), [
-    ['hear-main', true, 'Main'],
-    ['hear-proposal', false, 'Proposal'],
-  ]);
-  assert.ok(!textOf(ab).includes('Hearing'), 'the label is the aria-label only');
-});
-
-test('the card shows the mockup text M5 derives', () => {
-  const zone = appRightZone(render());
-  const sum = find(zone, (n) => partOf(n) === 'plan-summary')!;
-  assert.deepEqual(sum.children.map(textOf), ['+1 track', '+1 clip', '1 move', '3 mix']);
-  assert.equal(textOf(find(zone, (n) => partOf(n) === 'plan-badge')!), 'Needs review');
-  assert.equal(textOf(find(zone, (n) => partOf(n) === 'plan-steps-head')!), 'Steps · 6 of 6 selectedSelect none');
-  assert.equal(textOf(find(zone, (n) => partOf(n) === 'plan-approve')!), 'Approve 6 of 6 ⏎');
-  assert.equal(textOf(find(zone, (n) => partOf(n) === 'plan-history-head')!), 'Earlier3 plans');
-  const meta = find(zone, (n) => partOf(n) === 'plan-meta')!;
-  assert.equal(textOf(meta.children[1]!), '2 minutes ago · base r39');
-  assert.equal(textOf(meta.children[2]!), '88888888');
-  const badges = findAll(zone, (n) => n.classes.includes('hrow')).map((row) => row.children[1]!);
-  assert.deepEqual(badges.map((b) => [b.classes.join('.'), textOf(b)]), [
-    ['badge.applied', 'Applied · r31'],
-    ['badge.rejected', 'Rejected'],
-    ['badge.stale', 'Stale'],
-  ]);
-  // The reject button is icon-only, named by the catalog.
-  const reject = find(zone, (n) => partOf(n) === 'plan-reject')!;
-  assert.equal(reject.attrs['aria-label'], 'Reject');
-  assert.equal(textOf(reject), '');
-});
-
-// ---- m5b-ui-plan-metadata: the agent row, the plan's title and intent (UI redesign 4.4, 4.3, 3.0)
-
-// The mockup's markup of a part, evaluated from mockup.html (lines 306, 311, 312).
-function mockPart(id: string): Node {
-  const node = find(mockRightZone(), (n) => partOf(n) === id);
-  assert.ok(node, `the mockup has ${id}`);
-  assert.ok(MOCKUP.includes(`dp('${id}')`), `${id} is in mockup.html`);
-  return node;
-}
-
-const tree = (n: Node): unknown => ({ sig: sig(n), children: n.tag === 'svg' ? [] : n.children.map(tree) });
-
-test("the agent row, the title and the intent are the mockup's markup with real data", () => {
-  const zone = appRightZone(render());
-  for (const id of ['agent-row', 'plan-title', 'plan-intent']) {
-    const app = find(zone, (n) => partOf(n) === id);
-    assert.ok(app, `${id} is rendered`);
-    assert.deepEqual(tree(app), tree(mockPart(id)), id);
-  }
-  const row = find(zone, (n) => partOf(n) === 'agent-row')!;
-  assert.equal(row.tag, 'div');
-  assert.deepEqual(row.children.map(sig), ['span.av', 'span', 'span.live']);
-  assert.equal(row.children[0]!.children[0]!.tag, 'svg', 'the spark icon');
-  assert.deepEqual(row.children[0]!.children[0]!.classes, mockPart('agent-row').children[0]!.children[0]!.classes, 'the small icon');
-  assert.equal(textOf(row.children[1]!), 'mix-assistant · MCP');
-  assert.equal(textOf(row.children[1]!.children[0]!), 'mix-assistant');
-  assert.equal(textOf(row.children[2]!), 'connected · idle');
-  assert.equal(row.children[2]!.children[0]!.tag, 'i');
-  // In .card-h: after .top, before .sum.
-  const head = find(zone, (n) => partOf(n) === 'plan-head')!;
-  const order = head.children.map((n) => partOf(n));
-  assert.ok(order.indexOf('plan-meta') < order.indexOf('plan-title'));
-  assert.equal(order.indexOf('plan-intent'), order.indexOf('plan-title') + 1);
-  assert.equal(order.indexOf('plan-summary'), order.indexOf('plan-intent') + 1);
-  assert.equal(textOf(find(zone, (n) => partOf(n) === 'plan-title')!), TITLE);
-  assert.equal(textOf(find(zone, (n) => partOf(n) === 'plan-intent')!), INTENT);
-  // The history rows read the mockup's titles.
-  assert.deepEqual(
-    findAll(zone, (n) => n.classes.includes('hrow')).map((r) => textOf(r.children[0]!)),
-    ['Tame the low end', 'Double the lead vocal', 'Trim silence on drums'],
-  );
-});
-
-function assertEmptyBox(app: Node | undefined, cls: string) {
-  assert.ok(app, `.${cls} is there`);
-  assert.deepEqual(app.classes, [cls], cls);
-  assert.equal(app.attrs['aria-hidden'], 'true', `${cls}: hidden from assistive technology`);
-  for (const attr of ['role', 'tabindex', 'data-part', 'data-part-item']) assert.ok(!(attr in app.attrs), `${cls} has no ${attr}`);
-  assert.equal(app.children.length, 0, `${cls} is empty`);
-  assert.equal(textOf(app), '', `${cls} has no text`);
-}
-
-test('against capabilities without planMetadata and agents the three parts are absent and their boxes stay empty', () => {
-  const markup = render({}, REDUCED);
-  const zone = appRightZone(markup);
-  for (const id of ['agent-row', 'plan-title', 'plan-intent']) assert.ok(!markup.includes(`"${id}"`), `no ${id} id`);
-  assertEmptyBox(find(zone, (n) => n.classes.includes('agent-row-empty')), 'agent-row-empty');
-  assertEmptyBox(find(zone, (n) => n.classes.includes('plan-title-empty')), 'plan-title-empty');
-  assertEmptyBox(find(zone, (n) => n.classes.includes('plan-intent-empty')), 'plan-intent-empty');
-  // In the places of the parts: the row's box after the tab row, the boxes after .top.
-  const kids = appChildren(zone);
-  assert.ok(kids[1]!.classes.includes('agent-row-empty'), "the agent row's box follows the tab row");
-  const head = find(zone, (n) => partOf(n) === 'plan-head')!;
-  const at = head.children.findIndex((n) => n.classes.includes('plan-title-empty'));
-  assert.ok(at > 0);
-  assert.ok(head.children[at + 1]!.classes.includes('plan-intent-empty'));
-  assert.equal(partOf(head.children[at + 2]!), 'plan-summary');
-  assert.ok(!markup.includes(TITLE) && !markup.includes('mix-assistant'), 'nothing of the metadata is shown');
-  // The history rows name the plans as in M5.
-  const titles = findAll(zone, (n) => n.classes.includes('hrow')).map((r) => textOf(r.children[0]!));
-  assert.ok(!titles.includes('Tame the low end'), JSON.stringify(titles));
-});
-
-function untitled(): PlanEntry[] {
-  const plans = mockupPlans();
-  const raw: Record<string, unknown> = { ...plans[3]!.raw };
-  delete raw.title;
-  delete raw.intent;
-  plans[3] = planEntry(raw)!;
-  return plans;
-}
-
-test('a plan without a title shows its first step in the h3, and its intent box stays empty', () => {
-  const zone = appRightZone(render({ plans: untitled() }));
-  const title = find(zone, (n) => partOf(n) === 'plan-title')!;
-  assert.equal(title.tag, 'h3');
-  assert.match(textOf(title), /Add track/);
-  assert.ok(!find(zone, (n) => partOf(n) === 'plan-intent'), 'no intent');
-  assert.equal(findAll(zone, (n) => n.tag === 'p' && n.attrs['data-part'] === 'plan-intent').length, 0);
-  assertEmptyBox(find(zone, (n) => n.classes.includes('plan-intent-empty')), 'plan-intent-empty');
-});
-
-test('with features.agents and no agent the row reads "No agent connected"', () => {
-  const zone = appRightZone(render({ agent: null }));
-  const row = find(zone, (n) => partOf(n) === 'agent-row')!;
-  assert.ok(row, 'the row is there');
-  assert.ok(row.classes.includes('agent'));
-  assert.match(textOf(row), /No agent connected/);
-  assert.ok(!find(row, (n) => n.tag === 'b'), 'no name');
-  // A disconnected agent: the row says so, with the app's modifier on .live.
-  const gone = appRightZone(render({ agent: { ...MOCKUP_AGENT, connected: false } }));
-  const live = find(find(gone, (n) => partOf(n) === 'agent-row')!, (n) => n.classes.includes('live'))!;
-  assert.deepEqual(live.classes, ['live', 'off']);
-  assert.equal(textOf(live), 'disconnected · idle');
-});
-
-// ---- m5b-ui-media: the Media tab and the clip-naming step titles
+// ---- m5b-ui-media: the Media tab
 
 test("the Media tab is the mockup's span.tab with the folder icon and its label, after the Plans tab", () => {
   const zone = appRightZone(render());
@@ -501,26 +357,55 @@ test("the Media tab is the mockup's span.tab with the folder icon and its label,
   assert.equal(partOf(head.children[2]!), 'tab-meter');
 });
 
-test('a step that names a clip wraps its title in plan-step-N-title, as step() does', () => {
+test('a step that names a clip wraps its title in plan-step-N-title, as the fidelity run measures it', () => {
   const zone = appRightZone(render());
   const steps = findAll(zone, (n) => n.attrs['data-part-item'] === 'plan-step');
   steps.forEach((step, index) => {
-    const t = step.children.find((c) => c.classes.includes('t'))!;
-    const title = t.children.find((c) => /^plan-step-\d+-title$/.test(partOf(c) ?? ''));
+    const title = find(step, (c) => /^plan-step-\d+-title$/.test(partOf(c) ?? ''));
     if (index === 1 || index === 5) {
       assert.ok(title, `step ${index + 1} names a clip`);
-      assert.equal(title.tag, 'span');
       assert.equal(partOf(title), `plan-step-${index + 1}-title`);
-      assert.deepEqual(title.classes, []);
-      // Between the dot and the detail line, as the mockup has it.
-      assert.deepEqual(t.children.map((c) => c.classes[0] ?? partOf(c)), ['tdot', `plan-step-${index + 1}-title`, 'd']);
     } else assert.equal(title, undefined, `step ${index + 1} names no clip`);
   });
   const two = find(zone, (n) => partOf(n) === 'plan-step-2-title')!;
-  assert.equal(textOf(two).replace(/[\u2068\u2069]/g, ''), 'Place pad_swell.wav on Pad');
-  const six = find(zone, (n) => partOf(n) === 'plan-step-6-title')!;
-  assert.equal(textOf(six).replace(/[\u2068\u2069]/g, ''), 'Move Riser on FX');
-  assert.equal(six.children[0]!.tag, 'b');
+  assert.match(textOf(two).replace(/[\u2068\u2069]/g, ''), /pad_swell\.wav/);
+});
+
+// ---- metadata and capabilities
+
+function assertEmptyBox(app: Node | undefined, cls: string) {
+  assert.ok(app, `.${cls} is there`);
+  assert.deepEqual(app.classes, [cls], cls);
+  assert.equal(app.attrs['aria-hidden'], 'true', `${cls}: hidden from assistive technology`);
+  for (const attr of ['role', 'tabindex', 'data-part', 'data-part-item']) assert.ok(!(attr in app.attrs), `${cls} has no ${attr}`);
+  assert.equal(app.children.length, 0, `${cls} is empty`);
+  assert.equal(textOf(app), '', `${cls} has no text`);
+}
+
+test('against capabilities without planMetadata and agents the title is the first change, and the intent and the agent are absent', () => {
+  const markup = render({}, REDUCED);
+  for (const id of ['agent-row', 'plan-intent']) assert.ok(!markup.includes(`"${id}"`), `no ${id} id`);
+  // The card keeps its h3 (plans-a): the plan's first change.
+  assert.match(textOf(find(appRightZone(markup), (n) => partOf(n) === 'plan-title')!), /Add track/);
+  assert.ok(!markup.includes(TITLE) && !markup.includes('mix-assistant'), 'nothing of the metadata is shown');
+  assert.ok(!markup.includes('data-testid="agent-connect"'), 'no connect block without features.agents');
+});
+
+function untitled(): PlanEntry[] {
+  const plans = mockupPlans();
+  const raw: Record<string, unknown> = { ...plans[3]!.raw };
+  delete raw.title;
+  delete raw.intent;
+  plans[3] = planEntry(raw)!;
+  return plans;
+}
+
+test('a plan without a title shows its first change in the h3, and no intent', () => {
+  const zone = appRightZone(render({ plans: untitled() }));
+  const title = find(zone, (n) => partOf(n) === 'plan-title')!;
+  assert.equal(title.tag, 'h3');
+  assert.match(textOf(title), /Add track/);
+  assert.ok(!find(zone, (n) => partOf(n) === 'plan-intent'), 'no intent');
 });
 
 test('against capabilities without media.import the Media tab is absent and its box stays empty', () => {

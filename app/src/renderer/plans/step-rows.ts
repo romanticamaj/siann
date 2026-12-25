@@ -2,8 +2,12 @@
 // step(); UI redesign 10.7, 3): each step a title, with the names the mockup
 // sets in <b> marked as names, and a detail line, the old value struck and
 // the new one emphasised (<s>, <em>): "Vox BG gain / -9.0 dB → -6.0 dB",
-// "Unmute FX / muted → on", "Move a clip on FX / bar 6.1 → bar 7.1 · ends
-// on 9.1". Old values are plan.preview's `before` with the plan's earlier
+// "Unmute FX / muted → on", "Move Riser on FX / 6.1 → 7.1". A step that
+// places or moves a clip has plans-a's short value (m5c-ui-plans; the mix-ai
+// mockup is the reference, UI redesign 11.2): where the clip starts ("Place
+// pad_swell.wav on Pad / bar 9.1"), and the move's two positions as bar.beat
+// alone, with neither the media's name, which the title gives, nor where the
+// clip ends, so the change's name reads whole beside it. Old values are plan.preview's `before` with the plan's earlier
 // steps applied; with no preview (an applied, rolled-back or refused plan)
 // the line gives the new value only. A clip has no name of its own before
 // E-4, so a step that places or moves a clip names it by its media's name
@@ -51,6 +55,9 @@ const OPEN = new Map(Object.entries(MARKS).map(([kind, [open]]) => [open, kind a
 const CLOSE = new Set(Object.values(MARKS).map(([, close]) => close));
 
 const mark = (kind: Exclude<SegmentKind, 'plain'>, text: string) => `${MARKS[kind][0]}${text}${MARKS[kind][1]}`;
+
+// A value a catalog sentence emphasises (segmentsOf reads it back as 'em').
+export const emphasize = (text: string): string => mark('em', text);
 
 // A translated line with marks, as segments (adjacent plain text merged).
 export function segmentsOf(text: string): Segment[] {
@@ -201,10 +208,7 @@ export function stepRows(steps: readonly Record<string, unknown>[], preview: Pla
         title = clipTitle !== undefined ? t('row.placeMedia', { clip: clipTitle, track: nameOf(trackId) }) : t('row.placeClip', { track: nameOf(trackId) });
         namesClip = clipTitle !== undefined;
         const start = bar(frames(step.position));
-        const end = bar(plus(frames(step.position), str(step.length)));
-        const mediaId = str(step.mediaId);
-        const media = mediaId !== undefined ? here.media?.(mediaId) : undefined;
-        detail = [...(start !== undefined && end !== undefined ? [t('row.range', { start, end })] : []), ...(media !== undefined ? [isolateName(media)] : [])];
+        if (start !== undefined) detail = [mark('em', t('row.bar', { bar: start }))];
         colour = colourOf(trackId);
         break;
       }
@@ -217,14 +221,7 @@ export function stepRows(steps: readonly Record<string, unknown>[], preview: Pla
         namesClip = clipTitle !== undefined;
         const to = frames(step.position);
         const from = old(frames(clip?.position));
-        const length = str(clip?.length) ?? clipName?.length;
-        if (to !== undefined && rate) {
-          const ends = plus(to, length);
-          detail = [
-            change(from !== undefined ? t('row.bar', { bar: bar(from)! }) : undefined, t('row.bar', { bar: bar(to)! })),
-            ...(ends !== undefined ? [t('row.endsOn', { bar: bar(ends)! })] : []),
-          ];
-        }
+        if (to !== undefined && rate) detail = [change(from !== undefined ? bar(from)! : undefined, bar(to)!)];
         colour = colourOf(target);
         break;
       }
