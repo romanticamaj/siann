@@ -863,6 +863,22 @@ test(`with every record option on and the session named "${sessionName}", nothin
           const figure = cut(el);
           if (figure.text > figure.shown + 0.01) out.push(`"${el.textContent}" is cut: ${figure.text.toFixed(2)} > ${figure.shown.toFixed(2)}`);
         }
+        // The chip's word is in the bar's budget at the mockup's width: no wider than the mockup's
+        // "main", or the first step comes before 1360 px where the fonts lay out a pixel wider
+        // (CI's Windows, 2026-12-25). The pseudo-locale pads it on purpose.
+        const word = document.querySelector<HTMLElement>('[data-part=branch-chip][data-heard=main] > span:not(.num)');
+        if (word && word.getClientRects().length > 0 && document.documentElement.dataset.locale !== 'pseudo') {
+          const probe = document.createElement('span');
+          probe.textContent = 'main';
+          probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap';
+          probe.style.font = getComputedStyle(word).font;
+          probe.style.letterSpacing = getComputedStyle(word).letterSpacing;
+          document.body.append(probe);
+          const budget = probe.getBoundingClientRect().width;
+          probe.remove();
+          const wide = word.getBoundingClientRect().width;
+          if (wide > budget + 0.01) out.push(`the chip's word "${word.textContent}" is ${wide.toFixed(2)} px wide, over the mockup's ${budget.toFixed(2)} px`);
+        }
         const cell = document.querySelector("[data-part=display-position]")!.getBoundingClientRect().width;
         return { out, widths: [...groups.map((g) => `${g.name} ${(g.right - g.left).toFixed(1)}`), `position ${cell.toFixed(1)}`, `name ${name.shown.toFixed(1)} of ${name.text.toFixed(1)}`] };
       }, { sessionName, nameMin: SESSION_NAME_MIN });

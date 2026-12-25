@@ -177,7 +177,7 @@ async function expectHearingMain(): Promise<void> {
   await expect(shell()).not.toHaveAttribute('data-hearing', 'proposal');
   expect(await shell().evaluate((el) => getComputedStyle(el, '::after').borderTopStyle)).not.toBe('solid');
   await expect(banner()).toHaveCount(0);
-  await expect(chip()).toContainText(/^Project\s*r\d+$/);
+  await expect(chip()).toContainText(/^Now\s*r\d+$/);
   if ((await page.getByTestId('plan-listen-a').count()) > 0) await expect(page.getByTestId('plan-listen-a')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('status-heard')).toHaveText(t('status.hearMain'));
 }
@@ -439,7 +439,7 @@ test('an engine crash while a proposal is heard: after the restart nothing of th
   const recovered = await head();
   await expect(shell()).not.toHaveAttribute('data-hearing', 'proposal');
   await expect(banner()).toHaveCount(0);
-  await expect(chip()).toHaveText(new RegExp(`^Project\\s*${recovered}$`));
+  await expect(chip()).toHaveText(new RegExp(`^Now\\s*${recovered}$`));
   await expect.poll(async () => (await ghosts()).filter((g) => g.mode === 'solid').length).toBe(0);
   const fetches = await page.evaluate(
     (at) => (window as unknown as { __siannClient: { sent(): Array<{ method: string; params: Record<string, unknown> }> } }).__siannClient.sent().slice(at).filter((r) => r.method === 'session.fetch').map((r) => r.params.revision ?? null),

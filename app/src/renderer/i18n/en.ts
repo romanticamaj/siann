@@ -466,11 +466,13 @@ export const en = {
 
   // The side heard (hearing switch, status bar) and the audition banner.
   'banner.label': 'Audition',
-  // The chip in the top bar (m5b-ui-audition; UI redesign 4.3): "Project" and
+  // The chip in the top bar (m5b-ui-audition; UI redesign 4.3): "Now" and
   // the head revision, or the heard plan's name as the banner gives it. Since
-  // m5c-ui-plans it never reads "main" (the card's words; 4.3).
-  'chip.main': 'Project',
-  'chip.mainTitle': 'The project, version {revision}',
+  // m5c-ui-plans it never reads "main" (the card's words; 4.3). The word is no
+  // wider than the mockup's "main": the top bar's budget at 1361 px holds it
+  // (e2e shell-layout measures it).
+  'chip.main': 'Now',
+  'chip.mainTitle': 'The project as it is now, version {revision}',
   'chip.proposal': '{lead}, {steps}',
   'chip.generic': 'A plan',
   // The edit guard (m5b-ui-audition; UI redesign 4.5 C5): the tooltip of a

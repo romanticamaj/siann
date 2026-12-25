@@ -478,14 +478,15 @@ test('the status bar, the chip and the agent row never say approve, merge, propo
       assert.doesNotMatch(text, words, `${name} ${key}: ${text}`);
     }
   }
-  // The card's own words: A is the original, B the changed version; the chip names the project.
+  // The card's own words: A is the original, B the changed version; the chip says "now", in a word
+  // no wider than the mockup's "main" (the top bar's budget at 1361 px; e2e shell-layout measures it).
   assert.equal(en['status.hearMain'], en['plans.sideA'].toLowerCase());
   assert.equal(en['status.hearProposal'], en['plans.sideB'].toLowerCase());
   assert.equal(zhHant['status.hearMain'], zhHant['plans.sideA']);
   assert.equal(zhHant['status.hearProposal'], zhHant['plans.sideB']);
-  assert.equal(en['chip.main'], 'Project');
-  assert.equal(zhHant['chip.main'], '專案');
-  assert.equal(zhHans['chip.main'], '项目');
+  assert.equal(en['chip.main'], 'Now');
+  assert.equal(zhHant['chip.main'], '目前');
+  assert.equal(zhHans['chip.main'], '当前');
 });
 
 test("the card's states, buttons and connect block are plans-a's words in en and zh-TW (m5c-ui-plans)", () => {

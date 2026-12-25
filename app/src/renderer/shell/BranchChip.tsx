@@ -1,7 +1,7 @@
 // The branch chip (m5b-ui-audition; UI redesign 4.3, 2.4), ported from the
 // mockup's top bar (mockup.html: span.chip[branch-chip] > the small branch
 // icon, a span and span.num in --tx-3), styled by ui/top-bar.css. While main
-// is heard (or the side is unknown) it reads "Project" and the head revision
+// is heard (or the side is unknown) it reads "Now" and the head revision
 // (never "main", since m5c-ui-plans: the card's words; UI redesign 4.3);
 // while a branch is heard it names the plan as the banner does
 // (plans/plan-name.ts, heardPlanName: its title with features.planMetadata,

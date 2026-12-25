@@ -415,8 +415,8 @@ export const zhHant: Catalog = {
 
 
   'banner.label': '試聽',
-  'chip.main': '專案',
-  'chip.mainTitle': '專案，版本 {revision}',
+  'chip.main': '目前',
+  'chip.mainTitle': '專案目前的狀態，版本 {revision}',
   'chip.proposal': '{lead}，{steps}',
   'chip.generic': '一份計畫',
   'guard.structural': '試聽計畫時不能這樣改：先停止試聽',

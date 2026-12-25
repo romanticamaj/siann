@@ -415,8 +415,8 @@ export const zhHans: Catalog = {
 
 
   'banner.label': '试听',
-  'chip.main': '项目',
-  'chip.mainTitle': '项目，版本 {revision}',
+  'chip.main': '当前',
+  'chip.mainTitle': '项目当前的状态，版本 {revision}',
   'chip.proposal': '{lead}，{steps}',
   'chip.generic': '一份计划',
   'guard.structural': '试听计划时不能这样改：先停止试听',
