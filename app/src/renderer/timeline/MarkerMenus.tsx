@@ -5,7 +5,10 @@
 // + Cycle (over the locators; aria-disabled with its reason without them) and
 // Go to (aria-disabled without markers), which opens the Go to list. Both
 // adds are held by the edit guard. The Go to list and a marker's menu are on
-// the shared .menu, their models in marker-menu.ts.
+// the shared .menu, their models in marker-menu.ts. The Go to list is drawn in
+// <body> (shell/Overlay.tsx): the head is inside the track list's .headers, a
+// stacking context under the zones' dividers, and the list is wider than the
+// track list, so inside it the divider's line would be painted over the list.
 
 import { Fragment, useState, type KeyboardEvent, type Ref } from 'react';
 
@@ -14,6 +17,7 @@ import { currentPlatform, tipWithKey } from '../keys/chord-label';
 import type { Snapshot } from '../model/read-model';
 import { useEditGuard } from '../plans/heard-context';
 import { Icon } from '../shell/icons';
+import { Overlay } from '../shell/Overlay';
 import { rangeOf } from './locators';
 import { goToList, type GoToCycleEntry, type GoToEntry, type GoToList, type MarkerMenuId } from './marker-menu';
 import type { TimelineCanvas } from './TimelineCanvas';
@@ -179,7 +183,11 @@ export function MarkerGoMenuView({ t, list, onPosition, onCycle, position, menuR
 export function MarkerGoMenu({ list, at, onPosition, onCycle, onClose }: { list: GoToList; at: PopupPosition; onPosition: (entry: GoToEntry) => void; onCycle: (entry: GoToCycleEntry) => void; onClose: () => void }) {
   const t = useT();
   const { ref, position, onKeyDown } = useMenuPopup(at, onClose);
-  return <MarkerGoMenuView t={t} list={list} onPosition={onPosition} onCycle={onCycle} position={position} menuRef={ref} onKeyDown={onKeyDown} />;
+  return (
+    <Overlay>
+      <MarkerGoMenuView t={t} list={list} onPosition={onPosition} onCycle={onCycle} position={position} menuRef={ref} onKeyDown={onKeyDown} />
+    </Overlay>
+  );
 }
 
 // A marker's menu: .mh with the marker, its items (marker-menu.ts).
