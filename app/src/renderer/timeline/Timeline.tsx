@@ -1124,8 +1124,10 @@ export function Timeline({
           ref={displayRef}
           onContextMenu={(event) => {
             event.preventDefault();
-            // m5c-ui-toolbar-ruler: the ruler's menu, a marker's menu, else the event display's.
+            // m5c-ui-toolbar-ruler: the ruler's menu, a marker's menu, nothing
+            // on the rest of the marker row, else (the lanes) the event display's.
             const on = timeline?.contextAt(event.clientX, event.clientY) ?? null;
+            if (on?.kind === 'none') return;
             if (on?.kind === 'ruler') return setRulerMenu({ x: event.clientX, y: event.clientY, frame: on.frame });
             if (on?.kind === 'marker') return setMarkerMenu({ x: event.clientX, y: event.clientY, markerId: on.markerId });
             if (mediaTab && onOpenMedia) setDisplayMenu({ x: event.clientX, y: event.clientY });

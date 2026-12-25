@@ -823,6 +823,7 @@ interface Palette {
   readonly bandLabel: string;
   readonly bandOffFill: string;
   readonly bandOff: string;
+  readonly bandOffLabel: string;
   readonly bandTint: string;
   // The red clip of a recording (m5b-ui-recording): its outline, body and waveform.
   readonly rec: string;
@@ -859,6 +860,8 @@ export const DEFAULT_FRAMES_PER_PIXEL = 100;
 // tokens.css --ruler-h, --ruler-upper-h and --ruler-lower-h.
 export { RULER_HEIGHT, RULER_LOWER, RULER_UPPER };
 const PLACE_ATTEMPTS = 3;
+// Chinese text (the band's word for cycle in zh), drawn at 11 px (UI redesign 11.2).
+const HAN = /\p{Script=Han}/u;
 // A vertical ruler drag of this many px halves or doubles the frames per pixel.
 const RULER_DRAG_PX_PER_STEP = 40;
 // Ctrl+wheel: this many px of wheel delta are one H or G step.
@@ -1208,16 +1211,25 @@ export class TimelineCanvas {
   // ---- the ruler's and the marker head's menus (m5c-ui-toolbar-ruler; UI
   // redesign 11.1): what a right-click is on, and what their items do.
 
-  // The ruler (its frame) or a marker of the marker row under client
-  // coordinates, the marker then selected; null elsewhere.
-  contextAt(clientX: number, clientY: number): { readonly kind: 'ruler'; readonly frame: bigint } | { readonly kind: 'marker'; readonly markerId: string } | null {
+  // What a right-click at client coordinates is on: the ruler, with the
+  // frame under the pointer snapped as a locator click is (the toolbar's
+  // snap; the frame itself with snap off); a marker of the marker row, then
+  // selected; 'none' for the rest of the marker row (with or without the
+  // marker track), which opens nothing; null over the lanes, the event
+  // display's own.
+  contextAt(clientX: number, clientY: number): { readonly kind: 'ruler'; readonly frame: bigint } | { readonly kind: 'marker'; readonly markerId: string } | { readonly kind: 'none' } | null {
     const box = this.#overlay.getBoundingClientRect();
     const x = clientX - box.left;
     const y = clientY - box.top;
     if (x < 0 || x > this.#view.width || y < 0) return null;
-    if (y < RULER_HEIGHT) return { kind: 'ruler', frame: frameAt(x, this.#view) };
+    if (y < RULER_HEIGHT) {
+      const snapshot = this.#options.model.getSnapshot();
+      const frame = frameAt(x, this.#view);
+      return { kind: 'ruler', frame: snapshot ? this.#locatorGrid(snapshot).snap(frame) : frame };
+    }
+    if (y >= LANES_TOP) return null;
     const hit = this.#markersOn() ? markerHit(this.#markerShapes, x, y) : null;
-    if (!hit || hit.part === 'empty') return null;
+    if (!hit || hit.part === 'empty') return { kind: 'none' };
     this.#selectMarker(hit.markerId);
     return { kind: 'marker', markerId: hit.markerId };
   }
@@ -3212,6 +3224,8 @@ export class TimelineCanvas {
       bandLabel: read('--lit-1'),
       bandOffFill: read('--white-a060'),
       bandOff: read('--tx-3'),
+      // The band's text with cycle off: --tx-2 passes 4.5 to 1 on the grey fill (UI redesign 11.1).
+      bandOffLabel: read('--tx-2'),
       bandTint: read('--white-a028'),
       rec: read('--rec'),
       recBody: read('--err-a140'),
@@ -3517,21 +3531,30 @@ export class TimelineCanvas {
     ctx.lineTo(x1 - FLAG_W, rect.y);
     ctx.lineTo(x1, bottom);
     ctx.fill();
-    ctx.font = `${TOKENS['fw-bold']} ${TOKENS['fs-8h']} ${palette.font}`;
+    // The band's text is --fs-8h; Chinese text on it is 11 px (UI redesign
+    // 11.1, "The ruler's text"; 11.2), the catalog's word for cycle in zh.
+    const fontOf = (text: string) => `${TOKENS['fw-bold']} ${HAN.test(text) ? TOKENS['fs-small'] : TOKENS['fs-8h']} ${palette.font}`;
+    const measure = (text: string) => {
+      ctx.font = fontOf(text);
+      return ctx.measureText(text).width;
+    };
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = cycle ? palette.bandLabel : palette.bandOff;
+    ctx.fillStyle = cycle ? palette.bandLabel : palette.bandOffLabel;
     const middle = rect.y + rect.height / 2 + 1;
     // "L 9.1", the word for cycle and "13.1 R", as room allows (m5c-ui-toolbar-ruler).
     const words = this.#options.locale?.t() ?? translator('en');
     const tempo = snapshot.root?.tempo ?? [];
     const rate = snapshot.root?.sampleRate ?? 48000;
-    const text = bandText(range, tempo, rate, cycle, words('ruler.cycle'), rect.width, (t) => ctx.measureText(t).width);
+    const text = bandText(range, tempo, rate, cycle, words('ruler.cycle'), rect.width, measure);
+    ctx.font = fontOf(text.left);
     ctx.fillText(text.left, x0 + LABEL_INSET, middle);
     if (text.middle) {
       ctx.textAlign = 'center';
+      ctx.font = fontOf(text.middle);
       ctx.fillText(text.middle, x0 + rect.width / 2, middle);
     }
     ctx.textAlign = 'right';
+    ctx.font = fontOf(text.right);
     ctx.fillText(text.right, x1 - LABEL_INSET, middle);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';

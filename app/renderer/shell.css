@@ -426,31 +426,67 @@ code, dd { font-family: var(--font-mono); }
    review draws and its report does not list as shared (.gap, sub, .split,
    .hint, .hintmode) is styled under the toolbar's and the info line's own
    root classes only. A disabled tool keeps its hover (its tooltip says why). */
+/* The zone's one column is the zone's width: what its toolbar or info line
+   holds never widens the zone under the right zone; each row gives way inside
+   it (m5c-ui-toolbar-ruler; UI redesign 11.1, "What snapping does"). */
+.zone-project { grid-template-columns: minmax(0, 1fr); }
+.zone-project .infoline { min-width: 0; overflow: hidden; }
 .tb-port .gap { width: var(--hairline); background: var(--line-2); margin: var(--space) var(--space-half); }
+/* toolbar-a's colours: the tool icons --tx-2, a hovered tool --tx-1 on
+   --bg-3, the type's and the value's <em> --tx-2; a disabled tool --tx-4. */
+.tb-port .seg .b:not(.on) { color: var(--tx-2); }
+.tb-port .seg .b:not(.on):hover { background: var(--bg-3); color: var(--tx-1); }
+.tb-port .seg .b:not(.on)[aria-disabled="true"], .tb-port .seg .b:not(.on)[aria-disabled="true"]:hover { color: var(--tx-4); }
+.tb-port .field:hover { color: var(--tx-1); }
+.tb-port .field em { color: var(--tx-2); }
 .tb-port sub { font: var(--fw-ui) var(--fs-9) var(--font-num); color: var(--tx-hint); align-self: flex-end; margin-bottom: var(--space-half); vertical-align: baseline; }
 .tb-port .on sub { color: var(--tx-2); }
 .tb-port [aria-disabled="true"], .tb-port [aria-disabled="true"] sub { color: var(--tx-4); }
 .tb-port .split { display: flex; }
 .tb-port .split > :first-child { border-radius: var(--radius-m) 0 0 var(--radius-m); }
 .tb-port .split > :last-child { border-radius: 0 var(--radius-m) var(--radius-m) 0; border-left: 0; padding: 0 var(--space-1h); }
+/* Short of room the hint shortens to nothing first (it alone shrinks at the
+   full rate), then auto-scroll loses its word down to its icon; the tools,
+   the snap buttons and the grid field keep their content's width. Only past
+   that (a locale whose words are much longer) the plan's name in the pill
+   shortens; its icon and its Ghosts toggle stay whole. */
 .tb-port .hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx-hint); font-size: var(--fs-small); }
+.tb-port [data-part="auto-scroll"] { flex-shrink: 0.001; min-width: calc(var(--space-7q) * 2 + var(--icon-s) + var(--space-5q) + var(--hairline) * 2); overflow: hidden; }
+.tb-port [data-part="auto-scroll"] > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tb-port .overlaypill { flex-shrink: 0.00001; min-width: 0; }
+.tb-port .overlaypill > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tb-port .overlaypill > svg, .tb-port .overlaypill .tog { flex: none; }
 .info-hint.hintmode { color: var(--tx-hint); gap: var(--space-3h); }
 .info-hint b { color: var(--tx-2); font-weight: 600; }
+/* Short of room the sentence shortens; the tool's name and the keys stay whole. */
+.info-hint > span { flex: none; }
+.info-hint > span:nth-child(2) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .info-hint .keys { margin-left: auto; }
 /* The marker head (UI redesign 11.1; ruler-markers): the review's gaps;
    "Markers" gives way first in a narrow list, then the buttons' words (each
    whole in its tooltip). */
-.marker-head { gap: var(--space); padding-right: var(--space-1h); }
+.marker-head { gap: var(--space); padding-right: var(--space-1h); color: var(--tx-2); }
 .marker-head > svg { flex: none; }
-.marker-head .mk-word { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The review's small icons in the head are 11 px (--marker-icon, the shared
+   .mk svg rule, which svg.i.s would otherwise override), so at the track
+   list's default width the zh head shows every word whole, as ruler-markers
+   draws it. Chinese small text is 11 px (UI redesign 11.1, "Styles"). */
+.marker-head svg.i { width: var(--marker-icon); height: var(--marker-icon); }
+:lang(zh) .marker-head .mk-word, :lang(zh) .marker-head .mb { font-size: var(--fs-small); }
+/* The word and the spacer after it share one gap, so a word that gave way
+   leaves no double gap behind; the buttons shrink only once it has. */
+.marker-head .mk-word { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: calc(var(--space) * -1); }
 .marker-head .mb > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .marker-head .mb > svg { flex: none; }
-.marker-head .mb { flex: 0 1 auto; min-width: 0; overflow: hidden; height: calc(var(--space) * 4.5); padding: 0 var(--space-5q); border: var(--hairline) solid transparent; border-radius: var(--radius-s); display: flex; align-items: center; gap: var(--space-3q); color: var(--tx-2); font-size: var(--fs-10h); }
+.marker-head .mb { flex: 0 0.001 auto; min-width: 0; overflow: hidden; height: calc(var(--space) * 4.5); padding: 0 var(--space-5q); border: var(--hairline) solid transparent; border-radius: var(--radius-s); display: flex; align-items: center; gap: var(--space-3q); color: var(--tx-2); font-size: var(--fs-10h); }
 .marker-head .mb:hover { background: var(--bg-4); border-color: var(--line-2); color: var(--tx-1); }
 .marker-head .mb[aria-disabled="true"] { color: var(--tx-4); background: none; border-color: transparent; }
 /* The toolbar's menus, the ruler's and the marker menus on the shared .menu,
    and a tool's tooltip on the shared .tooltip: at client coordinates. */
 .grid-menu, .snap-type-menu, .ruler-menu, .marker-menu, .marker-go-menu, .tool-tooltip { position: fixed; outline: none; }
+/* The zoom control and the tooltip on one line each; their Chinese small text 11 px. */
+.zone-project .zoomer { white-space: nowrap; }
+:lang(zh) .zone-project .zoomer .zt, :lang(zh) .tool-tooltip small { font-size: var(--fs-small); }
 .grid-menu .mi[aria-disabled="true"], .snap-type-menu .mi[aria-disabled="true"], .ruler-menu .mi[aria-disabled="true"], .marker-menu .mi[aria-disabled="true"] { color: var(--tx-4); background: none; }
 .marker-go-menu .mono { flex: none; width: calc(var(--space) * 8.5); color: var(--tx-2); }
 /* The Media tab (m5b-ui-media; UR-5): the right zone's content while its

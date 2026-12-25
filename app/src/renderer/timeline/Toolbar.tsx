@@ -144,6 +144,13 @@ export function Toolbar({ tool, snap, autoScroll, gates, error, onTool, onSnapTo
     setTip({ tool: which, left: at.x, top: at.y });
   };
   const hide = () => setTip(null);
+  // A right-click on either half of the snap field opens the type menu (spec
+  // 3.2, "Snap type"), under the field, as before the field was split.
+  const openSnapMenu = (event: ReactMouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    const split = event.currentTarget.parentElement ?? event.currentTarget;
+    setSnapMenu(below(split, 3));
+  };
   const hint = snapHint(t, snap, platform);
   const shown = tip && gates[tip.tool] ? tip : null;
   return (
@@ -201,6 +208,7 @@ export function Toolbar({ tool, snap, autoScroll, gates, error, onTool, onSnapTo
               aria-pressed={snap.on}
               title={tipWithKey(t, t('snap.toggle'), 'edit.snapToggle')}
               onClick={onSnapToggle}
+              onContextMenu={openSnapMenu}
             >
               <Icon name="magnet" small />
               {t('snap.toggle')}
@@ -219,6 +227,7 @@ export function Toolbar({ tool, snap, autoScroll, gates, error, onTool, onSnapTo
                 const at = below(event.currentTarget, 3);
                 setSnapMenu((open) => (open ? null : at));
               }}
+              onContextMenu={openSnapMenu}
               onKeyDown={(event) => {
                 if (event.key !== 'ArrowDown') return;
                 event.preventDefault();
@@ -270,7 +279,7 @@ export function Toolbar({ tool, snap, autoScroll, gates, error, onTool, onSnapTo
             onClick={onAutoScroll}
           >
             <Icon name="follow" small />
-            {t('toolbar.autoScrollWord')}
+            <span>{t('toolbar.autoScrollWord')}</span>
           </button>
         ) : null}
         <span className="spacer" />
@@ -335,7 +344,7 @@ function ProposalPill({ lead, steps, on, onToggle }: ProposalPillProps) {
   return (
     <span className="overlaypill" data-part="proposal-pill" data-testid="proposal-pill" title={t('pill.label')}>
       <Icon name="spark" small />
-      <span {...ISOLATE}>
+      <span {...ISOLATE} title={`${lead} · ${steps}`}>
         <b>{lead}</b>
         {` · ${steps}`}
       </span>
