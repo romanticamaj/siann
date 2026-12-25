@@ -380,6 +380,8 @@ const CODES = [
   'session_mismatch',
   'disconnected',
   'audition_budget_exceeded',
+  // A preview whose ticked step needs an unticked one (m5c-ui-plans; protocol-engine-v0.md).
+  'audition_step_dependency',
   'not_found',
   'invalid_params',
   'internal_error',
@@ -486,8 +488,8 @@ test('plural goes through Intl.PluralRules', () => {
   assert.equal(plural('zh-Hant', 1, forms), 'other');
   assert.equal(plural('zh-Hans', 1, forms), 'other');
   const t = translator('en');
-  assert.equal(t('plans.steps', { count: 1 }), '1 step');
-  assert.equal(t('plans.steps', { count: 3 }), '3 steps');
+  assert.equal(t('plans.steps', { count: 1 }), '1 change');
+  assert.equal(t('plans.steps', { count: 3 }), '3 changes');
 });
 
 test('relativeTime goes through Intl.RelativeTimeFormat with an injected now', () => {

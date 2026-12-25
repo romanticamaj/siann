@@ -237,7 +237,7 @@ export function InsertRack({ client, owner, view, prefix = '' }: { client: Sessi
   const open = () => void host?.picker.open(owner.kind === 'track' ? { trackId: owner.id } : { busId: owner.id });
   const track = { id: owner.id, name: owner.name };
   return (
-    <div className="ins" data-part-of="inserts" role="group" aria-label={t('inserts.rack', { track: track.name })}>
+    <div className="ins" data-rack="inserts" data-part-of="inserts" role="group" aria-label={t('inserts.rack', { track: track.name })}>
       {rows(inserts, slots, ghosts, RACK_POSITIONS).map((row, i) =>
         row.kind === 'slot' ? (
           <FilledSlot key={row.slotId} variant="strip" slotId={row.slotId} slot={row.slot} ghosts={ghosts} view={view} host={host} buttons={buttons} prefix={prefix} />

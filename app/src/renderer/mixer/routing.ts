@@ -19,7 +19,7 @@
 import type { CapabilitySelector } from '../model/capabilities';
 import type { BusEntity, TrackEntity } from '../model/document';
 import type { Snapshot } from '../model/read-model';
-import type { Rack } from '../shell/layout';
+import { RACKS, type Rack } from '../shell/layout';
 import { pluginsListed } from './inserts';
 
 export type OutputOwner = { readonly kind: 'track'; readonly id: string } | { readonly kind: 'bus'; readonly id: string };
@@ -87,7 +87,9 @@ export function availableRacks(can: CapabilitySelector): RackAvailability {
   return { routing: routingListed(can), inserts: pluginsListed(can), sends: sendsListed(can) };
 }
 
-// The rack the strips show: the lit one, when the engine can show it.
-export function shownRack(stored: Rack | null, available: RackAvailability): Rack | null {
-  return stored !== null && available[stored] ? stored : null;
+// The racks the strips show (m5c-ui-mixconsole; UI redesign 3.4): the lit
+// ones the engine can show, in the fixed order Routing, Inserts, Sends
+// whatever order they were lit in; none, an empty list (no rack row).
+export function shownRacks(stored: readonly Rack[], available: RackAvailability): Rack[] {
+  return RACKS.filter((rack) => stored.includes(rack) && available[rack]);
 }

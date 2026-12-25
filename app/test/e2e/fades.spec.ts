@@ -437,9 +437,9 @@ test('a plan with a clip.set_fade step: a fade ghost with its step; unticked, no
 
 test('while the proposal is heard neither a handle drag nor a fade field sends anything (the edit guard)', async () => {
   test.setTimeout(120_000);
-  await page.getByTestId('plan-audition').click();
+  await page.getByTestId('plan-listen-b').click();
   await expect.poll(async () => (await engine!.call('session.inspect')).heard as string).not.toBe('main');
-  await expect(page.getByTestId('hear-proposal')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('plan-listen-b')).toHaveAttribute('aria-pressed', 'true');
   // The fade ghost is solid while heard.
   await expect.poll(async () => (await hook<Array<{ kind: string; mode?: string }>>('ghosts')).filter((g) => g.kind === 'fade').map((g) => g.mode)).toEqual(['solid']);
   await nothingSent('a handle drag while heard', async () => drag(await handle('clp_2', 'fadeOut'), -40));
@@ -456,7 +456,7 @@ test('while the proposal is heard neither a handle drag nor a fade field sends a
     await page.mouse.dblclick(h.x, h.y);
   });
   await engine!.call('audition.hear', { side: 'main' });
-  await expect(page.getByTestId('hear-main')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('plan-listen-a')).toHaveAttribute('aria-pressed', 'true');
 });
 
 async function relaunchWithout(change: (caps: Record<string, unknown>) => Record<string, unknown>, name: string): Promise<void> {

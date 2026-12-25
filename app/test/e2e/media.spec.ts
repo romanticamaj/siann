@@ -347,12 +347,12 @@ test('while a proposal is heard the drop, Import, the row drag, rename and Remov
   const used = (await clips())[0]!.mediaId;
   const unused = (await mediaRows()).find((id) => id !== used)!;
 
-  // Audition a plan: a proposal is heard.
+  // Listen to a plan (B, a preview): the plan is heard.
   const agent = await agentFor(app!);
   const hash = (await agent.tool('submit_plan', { steps: [{ op: 'track.set_gain', trackId: 'trk_b', gainMilliDb: -600 }] })).hash as string;
   await page.getByTestId('tab-right-plans').click();
   await selectPlan(page, hash);
-  await page.getByTestId('plan-audition').click();
+  await page.getByTestId('plan-listen-b').click();
   await expect(page.getByTestId('shell')).toHaveAttribute('data-hearing', 'proposal');
   const watcher = await engineClient(page);
   const head = async () => (await watcher.call('session.inspect')).revision as string;
@@ -444,13 +444,14 @@ test('every id of the feature is in the window', async () => {
 
 // Reduced capabilities (UI redesign 3.0): without media.import nothing of the
 // feature is in the DOM, no drop target and no Pool, and the box after the
-// Plans tab keeps --tab-media-empty-w, so the hearing switch sits where it
-// does with full capabilities, in en and zh-TW.
+// Plans tab keeps --tab-media-empty-w, so the Meter tab sits where it does
+// with full capabilities, in en and zh-TW (the hearing switch left the tab row
+// with m5c-ui-plans).
 for (const languages of [['en-US'], ['zh-TW']] as const) {
   test(`without media.import the Media tab's box stays empty and the tab row does not move (${languages[0]})`, async () => {
     const bundle = prepare();
     await launch(bundle, { languages });
-    const full = (await page.getByTestId('plan-heard').boundingBox())!;
+    const full = (await page.locator('[data-part="tab-meter"]').boundingBox())!;
     const tab = (await page.locator('[data-part="tab-media"]').boundingBox())!;
     await app!.close();
     const caps = path.join(scratch, 'caps.json');
@@ -465,7 +466,7 @@ for (const languages of [['en-US'], ['zh-TW']] as const) {
     await expect(page.locator('[data-drop-target]')).toHaveCount(0);
     const empty = (await page.locator('.tab-media-empty').boundingBox())!;
     expect(Math.abs(empty.width - tab.width)).toBeLessThan(1);
-    const reduced = (await page.getByTestId('plan-heard').boundingBox())!;
+    const reduced = (await page.locator('[data-part="tab-meter"]').boundingBox())!;
     expect(Math.abs(reduced.x - full.x)).toBeLessThan(1);
     // Ctrl+P and a drop send nothing.
     const before = await revision();

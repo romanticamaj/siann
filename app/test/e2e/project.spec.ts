@@ -3,9 +3,11 @@
 // device under SIANN_SHELL_TEST=1, a temporary user data directory
 // (SIANN_USER_DATA) and, unlike every other spec, no SIANN_SESSION_DIR, so the
 // shell chooses the bundle itself: the one opened last, or the scratch bundle
-// with the start view. The shell's folder dialogs are replaced in the main
-// process (electronApp.evaluate over dialog.showSaveDialog and
-// showOpenDialog), so New and Open run without a person. Requests the
+// with the start view. New is the start view's form (m5c-ui-start-projects),
+// its folder SIANN_PROJECTS_DIR (the scratch directory, standing in for
+// Documents); the shell's open dialog is replaced in the main process
+// (electronApp.evaluate over dialog.showOpenDialog), so Open runs without a
+// person. Requests the
 // renderer sent are read from window.__siannClient.sent(); a second protocol
 // client (support/engine-client) edits and reads the engine. Waits are
 // condition polls, never sleeps.
@@ -59,6 +61,7 @@ async function launch(options: { sessionDir?: string; languages?: readonly strin
     ...process.env,
     SIANN_ENGINE_EXE: exeFromEnv('SIANN_ENGINE_EXE'),
     SIANN_USER_DATA: userData,
+    SIANN_PROJECTS_DIR: scratch,
     SIANN_SHELL_BACKOFF_MS: '50',
     SIANN_SHELL_TEST: '1',
     SIANN_ENGINE_TEST_ARGS: ['--device', 'fake', ...(options.extraEngineArgs ?? [])].join(' '),
@@ -80,12 +83,11 @@ async function quit(): Promise<void> {
   app = undefined;
 }
 
-// The shell's dialogs answer `bundle` (or cancel with null) from now on.
-async function dialogsAnswer(answers: { save?: string | null; open?: string | null }): Promise<void> {
-  await app!.evaluate(({ dialog }, { save, open }) => {
+// The shell's open dialog answers `bundle` (or cancels with null) from now on.
+async function dialogsAnswer(answers: { open: string | null }): Promise<void> {
+  await app!.evaluate(({ dialog }, { open }) => {
     const d = dialog as unknown as Record<string, unknown>;
-    if (save !== undefined) d.showSaveDialog = async () => (save === null ? { canceled: true } : { canceled: false, filePath: save });
-    if (open !== undefined) d.showOpenDialog = async () => (open === null ? { canceled: true, filePaths: [] } : { canceled: false, filePaths: [open] });
+    d.showOpenDialog = async () => (open === null ? { canceled: true, filePaths: [] } : { canceled: false, filePaths: [open] });
   }, answers);
 }
 
@@ -127,14 +129,24 @@ async function clickMenu(id: string): Promise<void> {
   }, id);
 }
 
+// The session's name (data-name: the tooltip holds the saved state's words while changed).
 async function sessionName(name: string): Promise<void> {
-  await expect(page.getByTestId('session-name')).toHaveAttribute('title', name);
+  await expect(page.getByTestId('session-name')).toHaveAttribute('data-name', name);
 }
 
+// New through the start view's form (m5c-ui-start-projects): Ctrl+N with a
+// project open closes it to the start view, then the name and Enter. The
+// bundles of this spec are in the scratch directory, the form's folder.
 async function newProject(bundle: string): Promise<void> {
-  await dialogsAnswer({ save: bundle });
-  await page.keyboard.press(`${MOD}+KeyN`);
-  await sessionName(path.basename(bundle, '.siann'));
+  expect(path.dirname(bundle)).toBe(scratch);
+  if ((await page.getByTestId('start-view').count()) === 0) await page.keyboard.press(`${MOD}+KeyN`);
+  await expect(page.getByTestId('start-view')).toBeVisible();
+  await expect(page.getByTestId('start-name')).toBeFocused();
+  const name = path.basename(bundle, '.siann');
+  await page.getByTestId('start-name').fill(name);
+  await expect(page.getByTestId('start-where')).toHaveText(bundle);
+  await page.getByTestId('start-name').press('Enter');
+  await sessionName(name);
   await expect(page.getByTestId('start-view')).toHaveCount(0);
 }
 
@@ -156,17 +168,17 @@ async function focusProject(): Promise<void> {
 test('(a) a first launch shows the start view; Ctrl+N creates the bundle; Open drops the old session\'s selection and zoom', async () => {
   await launch();
   await expect(page.getByTestId('start-view')).toBeVisible();
-  await expect(page.getByTestId('start-new')).toHaveText(en['menu.newProject']);
-  await expect(page.getByTestId('start-open')).toHaveText(en['menu.open']);
+  await expect(page.getByTestId('start-create')).toHaveText(en['start.create']);
+  await expect(page.getByTestId('start-open')).toContainText(en['start.openOther']);
   await expect(page.getByText(en['start.noRecent'])).toBeVisible();
   // The scratch bundle is nobody's project: no name in the top bar.
-  await sessionName('');
+  await expect(page.getByTestId('session-name')).toHaveCount(0);
   expect(await windowTitle()).toBe(en['app.title']);
 
   const alpha = path.join(scratch, 'Alpha.siann');
   await newProject(alpha);
   expect(fs.existsSync(path.join(alpha, 'session.json'))).toBe(true);
-  expect((await page.evaluate(() => window.__siannClient!.sent().filter((r) => r.method === 'session.create').map((r) => r.params)))).toEqual([{ path: alpha }]);
+  expect((await page.evaluate(() => window.__siannClient!.sent().filter((r) => r.method === 'session.create').map((r) => r.params)))).toEqual([{ path: alpha, name: 'Alpha' }]);
   await expect(page.getByTestId('session-name')).toContainText('Alpha');
   await expect.poll(windowTitle).toContain('Alpha');
   await addTrack(await client(), 'trk_x', 'Same id');
@@ -200,7 +212,7 @@ test('(a) a first launch shows the start view; Ctrl+N creates the bundle; Open d
   await expect.poll(async () => (await view()).framesPerPixel).toBe(before.framesPerPixel);
 });
 
-test('(b) a relaunch starts on the bundle opened last; once it is gone, on the start view', async () => {
+test('(b) a relaunch starts on the bundle opened last; once it is gone, on the start view, which lists it as missing', async () => {
   await launch();
   const song = path.join(scratch, 'Song.siann');
   await newProject(song);
@@ -209,14 +221,20 @@ test('(b) a relaunch starts on the bundle opened last; once it is gone, on the s
   await launch();
   await sessionName('Song');
   await expect(page.getByTestId('start-view')).toHaveCount(0);
-  const record = JSON.parse(fs.readFileSync(path.join(userData, 'recent-projects.json'), 'utf8')) as { schema: string; recent: string[] };
-  expect(record).toEqual({ schema: 'siann.recent.v1', recent: [song] });
+  const record = JSON.parse(fs.readFileSync(path.join(userData, 'recent-projects.json'), 'utf8')) as { schema: string; recent: Array<{ path: string; openedAt: string }>; folder: string };
+  expect(record.schema).toBe('siann.recent.v2');
+  expect(record.recent.map((e) => e.path)).toEqual([song]);
+  expect(Number.isNaN(Date.parse(record.recent[0]!.openedAt))).toBe(false);
+  expect(record.folder).toBe(scratch);
   await quit();
 
   fs.rmSync(song, { recursive: true, force: true });
   await launch();
   await expect(page.getByTestId('start-view')).toBeVisible();
-  await sessionName('');
+  await expect(page.getByTestId('session-name')).toHaveCount(0);
+  // The gone bundle is kept in the record and listed as missing (m5c-ui-start-projects).
+  await expect(page.getByTestId('start-recent-1')).toHaveClass(/missing/);
+  await expect(page.getByTestId('start-missing-1')).toHaveText(en['start.notFound']);
 });
 
 test('(c) the native menu: File and Studio items in en and zh-TW, accelerators shown and not registered, clicks run the commands, Open Recent opens', async () => {
@@ -309,7 +327,9 @@ test('(e) the saved mark: an edit marks the title and the top bar, Save clears i
   await expect(page.getByTestId('revision')).toHaveText(baseline);
   await addTrack(await client(), 'trk_a', 'A');
   await expect(name).toHaveAttribute('data-unsaved', 'true');
-  await expect(name).toContainText(en['session.unsavedMark']);
+  // The dot, not the text mark, in the top bar (m5c-ui-start-projects); the window title keeps its mark.
+  await expect(name.locator('.dot')).toBeVisible();
+  await expect(name).not.toContainText(en['session.unsavedMark']);
   await expect.poll(windowTitle).toContain(`Marked ${en['session.unsavedMark']}`);
   await expect(page.getByTestId('revision')).not.toHaveText(baseline);
   // Marked: the bar does not call the unsaved head saved.
@@ -404,11 +424,11 @@ test('(g) SIANN_SESSION_DIR still opens <dir>/Untitled.siann with no start view'
   await expect(page.getByTestId('start-view')).toHaveCount(0);
   await sessionName('Untitled');
   expect(fs.existsSync(path.join(dir, 'Untitled.siann', 'session.json'))).toBe(true);
-  // A cancelled New sends nothing.
-  await dialogsAnswer({ save: null });
-  const creates = await sent('session.create');
-  await page.keyboard.press(`${MOD}+KeyN`);
+  // A cancelled Open sends nothing.
+  await dialogsAnswer({ open: null });
+  const opens = await sent('session.open');
+  await page.keyboard.press(`${MOD}+KeyO`);
   await page.keyboard.press(`${MOD}+KeyS`);
   await expect.poll(() => sent('session.save')).toBeGreaterThan(0);
-  expect(await sent('session.create')).toBe(creates);
+  expect(await sent('session.open')).toBe(opens);
 });

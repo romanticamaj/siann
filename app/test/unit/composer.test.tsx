@@ -24,11 +24,12 @@ import { translator } from '../../src/renderer/i18n/t';
 import type { Agent } from '../../src/renderer/model/agents';
 import type { Capabilities } from '../../src/renderer/model/capabilities';
 import type { AgentRequest, AgentRequestState } from '../../src/renderer/model/session-client';
-import { ComposerView, RequestRows, type ComposerViewProps } from '../../src/renderer/plans/Composer';
+import { aboutName, aboutOf, ComposerView, RequestRows, sentSelection, type ComposerViewProps } from '../../src/renderer/plans/Composer';
+import { trackColourVar } from '../../src/renderer/timeline/track-colour';
 import { PlanPanelView, type PlanPanelViewProps } from '../../src/renderer/plans/PlanPanel';
 import { namesFromSnapshot } from '../../src/renderer/plans/describe';
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
-import { find, findAll, MOCKUP, mockupRightZone, mockupSnapshot, mockupZh, parse, sig, textOf, type Node } from './support/mockup-plan';
+import { find, findAll, MOCKUP, mockupRightZone, mockupSnapshot, mockupZh, parse, RISER, sig, T, textOf, type Node } from './support/mockup-plan';
 
 const FIXTURES = path.resolve(__dirname, '..', '..', '..', 'test', 'unit', 'fixtures');
 const FULL = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'capabilities-full.json'), 'utf8')) as Capabilities;
@@ -69,12 +70,22 @@ function mockComposer(lang: 'en' | 'zh-TW' = 'en'): Node {
 // The structure with the textarea taken out: the mockup's.
 const tree = (n: Node): unknown => ({ sig: sig(n), children: n.tag === 'svg' ? [] : n.children.filter((c) => c.tag !== 'textarea').map(tree) });
 
-test("the box is the mockup's markup, the textarea the one added element inside its first span", () => {
-  const app = box();
+// Since m5c-ui-plans the box holds plans-a's input row (.composer > div.in,
+// UI redesign 11.1, 11.2); the row holds the old mockup's elements.
+const inputRow = (n: Node): Node => {
+  const row = n.children.find((c) => c.classes.includes('in'));
+  assert.ok(row, 'the input row div.in');
+  return row;
+};
+
+test("the box is the mockup's markup inside plans-a's input row, the textarea the one added element inside its first span", () => {
+  const box_ = box();
+  assert.deepEqual(box_.children.map(sig), ['div.in'], 'no tag without a selection: the input row alone, as plans-a B and C');
+  const app = inputRow(box_);
   const mock = mockComposer();
-  assert.deepEqual(tree(app), tree(mock));
-  assert.equal(app.tag, 'div');
-  assert.equal(partOf(app), 'composer');
+  assert.deepEqual(app.children.map(tree), mock.children.map(tree));
+  assert.equal(box_.tag, 'div');
+  assert.equal(partOf(box_), 'composer');
   assert.deepEqual(app.children.map(sig), ['svg.i', 'span', 'span.send']);
   assert.deepEqual(mock.children.map(sig), ['svg.i', 'span', 'span.send']);
   assert.deepEqual(app.children[0]!.classes, mock.children[0]!.classes, 'the spark icon, full size');
@@ -89,7 +100,7 @@ test("the box is the mockup's markup, the textarea the one added element inside 
   assert.equal(field[0]!.attrs.placeholder, t('composer.placeholder', { agent: 'mix-assistant' }));
   assert.equal(field[0]!.attrs.placeholder, textOf(mock.children[1]!));
   assert.ok(!('disabled' in field[0]!.attrs), 'enabled');
-  assert.ok(!('title' in app.attrs), 'no reason while enabled');
+  assert.ok(!('title' in box_.attrs), 'no reason while enabled');
   // The send control is the span itself, named.
   const send = app.children[2]!;
   assert.equal(send.attrs.role, 'button');
@@ -108,7 +119,7 @@ test('with no agent connected the textarea is disabled and the wrapper gives the
     const field = find(app, (n) => n.tag === 'textarea')!;
     assert.ok('disabled' in field.attrs, 'disabled');
     assert.equal(app.attrs.title, t('composer.noAgent'), 'the reason on the wrapper');
-    assert.equal(app.children[2]!.attrs['aria-disabled'], 'true', 'send disabled');
+    assert.equal(inputRow(app).children[2]!.attrs['aria-disabled'], 'true', 'send disabled');
     assert.equal(partOf(app), 'composer', 'still the part');
   }
   // A disconnected agent keeps its name in the placeholder; none: the generic one.
@@ -249,4 +260,49 @@ test('without the feature or the method there is no part and no textarea, only a
     assert.equal(empty.children.length, 0);
     assert.equal(textOf(empty), '');
   }
+});
+
+// m5c-ui-plans (plans-a): inside the box, before its input row, an "About:
+// <track>" tag names what the request is about (the selected tracks, or the
+// tracks of the selected clips), with the track's colour dot and plans-a's
+// "(the selected track)"; its x removes it, and the next request goes
+// without the selection until the selection changes. plans-a A draws
+// .composer > span.ctx > (span.tdot, "關於：Vox BG（目前選取的音軌）") + div.in.
+test('the "About: <track>" tag: the selection by name and colour, inside the box before its input row, with a remove button', () => {
+  const names = namesFromSnapshot(mockupSnapshot());
+  const [first, second] = [T.kick, T.snare];
+  const one = aboutName({ tracks: [first!], clips: [] }, names);
+  assert.equal(one, names.track(first!));
+  assert.deepEqual(aboutOf({ tracks: [first!], clips: [] }, names), { name: names.track(first!), track: first, count: 1 });
+  assert.equal(aboutName({ tracks: [first!, second!], clips: [] }, names), `${names.track(first!)} +1`);
+  assert.equal(aboutName(undefined, names), null);
+  assert.equal(aboutName({ tracks: ['trk_unknown'], clips: [] }, names), null, 'no name, no tag');
+  const riserTrack = names.clip(RISER)!.trackId;
+  assert.deepEqual(aboutOf({ tracks: [], clips: [RISER] }, names), { name: names.track(riserTrack), track: riserTrack, count: 1 }, 'a clip: its track');
+  const about = { name: 'Vox BG', track: 'trk_vox_bg', count: 1 };
+  const app = box({ about, onRemoveAbout: () => undefined });
+  assert.deepEqual(app.children.map(sig), ['span.ctx', 'div.in'], 'the tag inside the box, before the input row');
+  const tag = app.children[0]!;
+  assert.equal(tag.attrs['data-testid'], 'composer-about');
+  assert.deepEqual(tag.children.map(sig), ['span.tdot', 'span', 'button']);
+  assert.equal(tag.children[0]!.attrs.style, `--c:var(${trackColourVar('trk_vox_bg')})`);
+  assert.equal(textOf(tag.children[1]!), 'About: Vox BG (the selected track)');
+  assert.equal(translator('zh-Hant')('composer.about', { name: 'Vox BG' }), '關於：Vox BG（目前選取的音軌）', "plans-a's words");
+  const two = box({ about: { name: 'Vox BG +1', track: 'trk_vox_bg', count: 2 }, onRemoveAbout: () => undefined });
+  assert.equal(textOf(two.children[0]!.children[1]!), 'About: Vox BG +1 (the selected tracks)');
+  const remove = tag.children[2]!;
+  assert.equal(remove.attrs['aria-label'], 'Do not send the selection with the request');
+  assert.equal(remove.attrs['data-testid'], 'composer-about-remove');
+  // No tag without a name or a remove handler; the box itself is unchanged.
+  assert.deepEqual(box().children.map(sig), ['div.in']);
+  assert.deepEqual(box({ about }).children.map(sig), ['div.in']);
+});
+
+test('removing the tag sends agent.request without the selection, until the selection changes', () => {
+  const selection = { tracks: ['trk_a'], clips: [] };
+  assert.equal(sentSelection(selection, null), selection, 'never removed: the selection goes');
+  assert.equal(sentSelection(selection, selection), undefined, 'removed for it: no selection');
+  const next = { tracks: ['trk_b'], clips: [] };
+  assert.equal(sentSelection(next, selection), next, 'a new selection brings it back');
+  assert.equal(sentSelection(undefined, null), undefined);
 });

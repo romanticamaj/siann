@@ -439,11 +439,13 @@
 
   /* lower zone: MixConsole strips */
   --strip-inserts-h: calc(34px * var(--scale));
+  /* a rack's box on a strip, two racks shown at most (m5c-ui-mixconsole) */
+  --strip-rack-h: calc(40px * var(--scale));
   --strip-pan-h: calc(28px * var(--scale));
   --strip-row-h: calc(22px * var(--scale));
   --strip-readout-h: calc(16px * var(--scale));
   --strip-gain-step-top: calc(118px * var(--scale));
-  --insert-slot-h: calc(14px * var(--scale));
+  --insert-slot-h: calc(16px * var(--scale));
   --insert-slot-dot: calc(5px * var(--scale));
   --pan-label-w: calc(26px * var(--scale));
   --knob: calc(24px * var(--scale));

@@ -847,15 +847,37 @@ test(`with every record option on and the session named "${sessionName}", nothin
           return { text: range.getBoundingClientRect().width, shown: el.getBoundingClientRect().width };
         };
         const session = document.querySelector<HTMLElement>('[data-testid=session-name]')!;
+        // The saved dot (m5c-ui-start-projects) is shown: the edits above changed the session.
+        if (session.dataset.unsaved !== 'true' || !session.querySelector('.dot')) out.push('the session shows no saved dot after an edit');
         const name = cut(session.querySelector(':scope > span')!);
         if (name.text > name.shown + 0.01) {
-          if (!session.title.includes(sessionName)) out.push(`the shortened name's tooltip is ${JSON.stringify(session.title)}`);
+          // Changed since the save (the edits above), the tooltip holds the
+          // saved state's words and the accessible name the whole name
+          // (m5c-ui-start-projects); unchanged, the tooltip is the name.
+          const whole = session.dataset.unsaved === 'true' ? session.getAttribute('aria-label') ?? '' : session.title;
+          if (!whole.includes(sessionName)) out.push(`the shortened name's tooltip or label is ${JSON.stringify(whole)}`);
           if (name.shown < Math.min(name.text, nameMin) - 0.5) out.push(`the session's name is ${name.shown.toFixed(1)} px wide, under its smallest width`);
         }
         for (const el of document.querySelectorAll('[data-part=branch-chip] > span, [data-part=dsp-load] *')) {
           if (el.children.length > 0 || !el.textContent || el.getClientRects().length === 0) continue;
           const figure = cut(el);
           if (figure.text > figure.shown + 0.01) out.push(`"${el.textContent}" is cut: ${figure.text.toFixed(2)} > ${figure.shown.toFixed(2)}`);
+        }
+        // The chip's word is in the bar's budget at the mockup's width: no wider than the mockup's
+        // "main", or the first step comes before 1360 px where the fonts lay out a pixel wider
+        // (CI's Windows, 2026-12-25). The pseudo-locale pads it on purpose.
+        const word = document.querySelector<HTMLElement>('[data-part=branch-chip][data-heard=main] > span:not(.num)');
+        if (word && word.getClientRects().length > 0 && document.documentElement.dataset.locale !== 'pseudo') {
+          const probe = document.createElement('span');
+          probe.textContent = 'main';
+          probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap';
+          probe.style.font = getComputedStyle(word).font;
+          probe.style.letterSpacing = getComputedStyle(word).letterSpacing;
+          document.body.append(probe);
+          const budget = probe.getBoundingClientRect().width;
+          probe.remove();
+          const wide = word.getBoundingClientRect().width;
+          if (wide > budget + 0.01) out.push(`the chip's word "${word.textContent}" is ${wide.toFixed(2)} px wide, over the mockup's ${budget.toFixed(2)} px`);
         }
         const cell = document.querySelector("[data-part=display-position]")!.getBoundingClientRect().width;
         return { out, widths: [...groups.map((g) => `${g.name} ${(g.right - g.left).toFixed(1)}`), `position ${cell.toFixed(1)}`, `name ${name.shown.toFixed(1)} of ${name.text.toFixed(1)}`] };

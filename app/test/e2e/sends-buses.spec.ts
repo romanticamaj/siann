@@ -158,7 +158,7 @@ async function addSend(trackId: string, busName: string): Promise<string> {
   if ((await rackSwitch('sends').getAttribute('aria-pressed')) !== 'true') await rackSwitch('sends').click();
   await expect(rackSwitch('sends')).toHaveAttribute('aria-pressed', 'true');
   await oneRevision(async () => {
-    await page.getByTestId(`mixer-strip-${trackId}`).locator('.ins .slot.empty').first().click();
+    await page.getByTestId(`mixer-strip-${trackId}`).locator('.ins[data-rack="sends"] .slot.empty').first().click();
     const menu = page.getByTestId('send-menu');
     await expect(menu).toBeVisible();
     await menu.locator('[data-testid^="send-menu-bus-"]', { hasText: busName }).click();
@@ -233,18 +233,20 @@ test('(a) a bus from the menu, a post-fader send, the bus meter following the fa
   await expect.poll(() => meterPeak(`bus:${bus}`), { timeout: 10_000 }).toBeGreaterThan(0.2);
 
   // Route Pad to the bus from the Routing rack.
+  // Two racks at most (m5c-ui-mixconsole): Routing lit drops the earliest, Inserts; Sends stays.
   await rackSwitch('routing').click();
-  await expect(rackSwitch('sends')).toHaveAttribute('aria-pressed', 'false');
+  await expect(rackSwitch('inserts')).toHaveAttribute('aria-pressed', 'false');
+  await expect(rackSwitch('sends')).toHaveAttribute('aria-pressed', 'true');
   const selector = page.getByTestId(`output-${PAD}`);
-  await expect(page.getByTestId(`mixer-strip-${PAD}`).locator('.ins .slot-name')).toHaveText('Master');
+  await expect(page.getByTestId(`mixer-strip-${PAD}`).locator('.ins[data-rack="routing"] .slot-name')).toHaveText('Master');
   await oneRevision(() => chooseOutput(selector, bus));
   expect((await entity(`track:${PAD}`))?.output).toEqual({ busId: bus });
-  await expect(page.getByTestId(`mixer-strip-${PAD}`).locator('.ins .slot-name')).toHaveText('Bus 1');
+  await expect(page.getByTestId(`mixer-strip-${PAD}`).locator('.ins[data-rack="routing"] .slot-name')).toHaveText('Bus 1');
 
   // Ctrl+Z undoes each, one revision per step, newest first.
   await undo();
   expect((await entity(`track:${PAD}`))?.output).toBeUndefined();
-  await expect(page.getByTestId(`mixer-strip-${PAD}`).locator('.ins .slot-name')).toHaveText('Master');
+  await expect(page.getByTestId(`mixer-strip-${PAD}`).locator('.ins[data-rack="routing"] .slot-name')).toHaveText('Master');
   await undo();
   expect((await entity(`send:${sendId}`))?.pre).toBe(false);
   await undo();
@@ -256,11 +258,12 @@ test('(a) a bus from the menu, a post-fader send, the bus meter following the fa
   await expect(page.locator('[data-testid^="mixer-strip-bus-"]')).toHaveCount(0);
 
   // The MixConsole's Add Bus button, before the master: one bus.add, the new bus selected and in view.
-  const order2 = await page.locator('[data-testid="mixer"] > *').evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')).filter(Boolean));
+  // The scroller's strips, then the pinned master (m5c-ui-mixconsole).
+  const order2 = await page.locator('[data-testid="mixer-scroll"] > *, [data-testid="mixer"] > *').evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')).filter((id) => id && !['mixer-scroll', 'mixer-meters', 'master-meters'].includes(id)));
   expect(order2.slice(0, 4)).toEqual([`mixer-strip-${KEYS}`, `mixer-strip-${PAD}`, 'mixer-add-bus', 'mixer-strip-master']);
   const added = await addBusFromButton();
   expect((await entity(`bus:${added}`))?.name).toBe('Bus 1');
-  await expect(busStrip(added)).toHaveAttribute('aria-selected', 'true');
+  await expect(busStrip(added).locator('.nametag')).toHaveAttribute('aria-pressed', 'true');
   await expect(busStrip(added)).toBeInViewport();
   const busAdds = (await sentRequests()).filter((r) => r.method === 'command.execute' && (r.params.commands as Array<{ op: string }>).some((c) => c.op === 'bus.add'));
   expect(busAdds.at(-1)!.params.commands).toEqual([{ op: 'bus.add', busId: added, name: 'Bus 1' }]);
@@ -275,7 +278,7 @@ test('(b) a bus whose output reaches this bus is disabled in its output menu wit
   // A to B.
   await oneRevision(() => chooseOutput(page.getByTestId(`output-${a}`), b));
   expect((await entity(`bus:${a}`))?.output).toEqual({ busId: b });
-  await expect(busStrip(a).locator('.ins .slot-name')).toHaveText('Bus 2');
+  await expect(busStrip(a).locator('.ins[data-rack="routing"] .slot-name')).toHaveText('Bus 2');
   // B's output menu: the master checked, A disabled with the reason; choosing it sends nothing.
   const before = await revisions();
   const sentBefore = (await sentRequests()).length;
@@ -297,7 +300,7 @@ test('(b) a bus whose output reaches this bus is disabled in its output menu wit
   expect((await sentRequests()).slice(sentBefore).filter((r) => r.method === 'command.execute')).toEqual([]);
   // A second client that tries to close the loop is refused by the engine; B keeps the master.
   expect(await client!.refused('command.execute', { commands: [{ op: 'bus.set_output', busId: b, output: { busId: a } }] })).toBe('routing_cycle');
-  await expect(busStrip(b).locator('.ins .slot-name')).toHaveText('Master');
+  await expect(busStrip(b).locator('.ins[data-rack="routing"] .slot-name')).toHaveText('Master');
   await expect(page.getByTestId(`output-refusal-${b}`)).toHaveCount(0);
   expect(await revisions()).toBe(before);
   expect((await entity(`bus:${b}`))?.output).toBeUndefined();
@@ -314,13 +317,13 @@ test('(c) removing a bus with a send asks, naming the track; one revision; one u
   // window shows Pad routed to the bus before the menu item is clicked, or the
   // dialog names Keys alone.
   await rackSwitch('routing').click();
-  await expect(page.getByTestId(`mixer-strip-${PAD}`).locator('.ins .slot-name')).toHaveText('Bus 1');
+  await expect(page.getByTestId(`mixer-strip-${PAD}`).locator('.ins[data-rack="routing"] .slot-name')).toHaveText('Bus 1');
   // Remove Bus acts on the selected bus; Add Bus selected the bus it added (m5c-ui-sends), so it is enabled.
   await expect(busStrip(bus)).toHaveClass(/\bsel\b/);
   await expect.poll(() => app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('mixer.bus.remove')?.enabled ?? null)).toBe(true);
   await busStrip(bus).locator('.scale').click();
   await expect(busStrip(bus)).toHaveClass(/\bsel\b/);
-  await expect(busStrip(bus)).toHaveAttribute('aria-selected', 'true');
+  await expect(busStrip(bus).locator('.nametag')).toHaveAttribute('aria-pressed', 'true');
   const before = await revisions();
   await clickMenu('mixer.bus.remove');
   const dialog = page.locator('dialog[open][data-testid="confirm-dialog"]');
@@ -381,9 +384,11 @@ test('(j) Remove rechecks the summary, the edit guard and the session before it 
     const agent = await agentFor(app!);
     const hash = (await agent.tool('submit_plan', { steps: [{ op: 'track.set_gain', trackId: KEYS, gainMilliDb: -6000 }] })).hash as string;
     await selectPlan(page, hash);
-    await page.getByTestId('plan-audition').click();
+    // A proposal branch, as an agent opens one (the card's B plays a preview since m5c-ui-plans).
+    await watcher.call('plan.approve', { plan: hash });
+    const branch = (await watcher.call('plan.propose', { plan: hash })).branch as string;
+    await watcher.call('audition.hear', { side: branch });
     await expect(page.getByTestId('shell')).toHaveAttribute('data-hearing', 'proposal');
-    const branch = (await watcher.call('session.inspect')).heard as string;
     await watcher.call('audition.hear', { side: 'main' });
     await expect(page.getByTestId('shell')).not.toHaveAttribute('data-hearing', 'proposal');
     await ask();
@@ -545,7 +550,7 @@ test('(f) the strip\'s send slot: the dot, the name and the value; the name keep
   const menu = await sendMenu(sendId);
   await oneRevision(() => menu.getByTestId('send-options-remove').click());
   expect(await entity(`send:${sendId}`)).toBeNull();
-  await expect(page.getByTestId(`mixer-strip-${KEYS}`).locator('.ins .slot.empty')).toHaveCount(2);
+  await expect(page.getByTestId(`mixer-strip-${KEYS}`).locator('.ins[data-rack="sends"] .slot.empty')).toHaveCount(2);
   expect((await entity(`bus:${bus}`))?.name).toBe('Bus 1');
 });
 
@@ -574,9 +579,9 @@ test('(g) a bus strip: the fader is one bus gain gesture, M and S one revision e
   await expect(busStrip(bus)).toHaveClass(/\bmuted\b/);
   // A press outside the controls selects the bus; Escape in the lower zone clears it.
   await busStrip(bus).locator('.scale').click();
-  await expect(busStrip(bus)).toHaveAttribute('aria-selected', 'true');
+  await expect(busStrip(bus).locator('.nametag')).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('Escape');
-  await expect(busStrip(bus)).toHaveAttribute('aria-selected', 'false');
+  await expect(busStrip(bus).locator('.nametag')).toHaveAttribute('aria-pressed', 'false');
   await expect(busStrip(bus)).not.toHaveClass(/\bsel\b/);
   // The Inspector's Out row: Keys to the bus, one track.set_output.
   await page.getByTestId(`track-header-${KEYS}`).click();
@@ -596,7 +601,7 @@ test('(h) an insert on a bus strip is one plugin.instantiate with its busId', as
   if (!install.approved) await client!.call('plugin.approve', { format: install.format, path: install.path, approved: true });
   await expect(rackSwitch('inserts')).toHaveAttribute('aria-pressed', 'true');
   await oneRevision(async () => {
-    await busStrip(bus).locator('.ins .slot.empty').first().click();
+    await busStrip(bus).locator('.ins[data-rack="inserts"] .slot.empty').first().click();
     const picker = page.getByTestId('plugin-picker');
     await expect(picker).toBeVisible();
     await picker.getByTestId('picker-search').fill(path.basename(PLUGIN!, '.clap'));
@@ -604,7 +609,7 @@ test('(h) an insert on a bus strip is one plugin.instantiate with its busId', as
   });
   const inserts = ((await entity(`bus:${bus}`))?.inserts as string[] | undefined) ?? [];
   expect(inserts).toHaveLength(1);
-  await expect(busStrip(bus).locator('.ins .slot:not(.empty) .slot-name')).toHaveText('SIANN Test Plugin');
+  await expect(busStrip(bus).locator('.ins[data-rack="inserts"] .slot:not(.empty) .slot-name')).toHaveText('SIANN Test Plugin');
   const sent = await page.evaluate(() => (window as unknown as { __siannClient: { sent(): Array<{ method: string; params: Record<string, unknown> }> } }).__siannClient.sent());
   const instantiated = sent.filter((r) => r.method === 'plugin.instantiate');
   expect(instantiated.map((r) => [r.params.busId, r.params.trackId])).toEqual([[bus, undefined]]);
@@ -619,7 +624,9 @@ test('(i) while a proposal is heard every bus, send and routing control is disab
     const agent = await agentFor(app!);
     const hash = (await agent.tool('submit_plan', { steps: [{ op: 'track.set_gain', trackId: PAD, gainMilliDb: -6000 }] })).hash as string;
     await selectPlan(page, hash);
-    await page.getByTestId('plan-audition').click();
+    // A proposal branch, as an agent opens one: the gestures below go onto it.
+    await watcher.call('plan.approve', { plan: hash });
+    await watcher.call('audition.hear', { side: (await watcher.call('plan.propose', { plan: hash })).branch as string });
     await expect(page.getByTestId('shell')).toHaveAttribute('data-hearing', 'proposal');
     const mainHead = (await watcher.call('session.inspect')).revision as string;
     const reason = t('guard.structural');
@@ -629,7 +636,7 @@ test('(i) while a proposal is heard every bus, send and routing control is disab
     };
     // The menu: Add Bus and Remove Bus disabled, the reason in their label.
     await busStrip(bus).locator('.scale').click();
-    await expect(busStrip(bus)).toHaveAttribute('aria-selected', 'true');
+    await expect(busStrip(bus).locator('.nametag')).toHaveAttribute('aria-pressed', 'true');
     const items = () => app!.evaluate(({ Menu }) => ['mixer.bus.add', 'mixer.bus.remove'].map((id) => { const item = Menu.getApplicationMenu()?.getMenuItemById(id); return item ? [item.enabled, item.label] : null; }));
     await expect.poll(items).toEqual([[false, t('menu.guarded', { label: t('menu.addBus'), reason })], [false, t('menu.guarded', { label: t('menu.removeBus'), reason })]]);
     // The bus strip: M, S and the name tag.
@@ -646,7 +653,7 @@ test('(i) while a proposal is heard every bus, send and routing control is disab
     for (const id of ['zero', 'type']) await expect(menu.getByTestId(`send-options-${id}`), id).toBeEnabled();
     await page.keyboard.press('Escape');
     await expect(menu).toHaveCount(0);
-    const empty = page.getByTestId(`mixer-strip-${PAD}`).locator('.ins .slot.empty').first();
+    const empty = page.getByTestId(`mixer-strip-${PAD}`).locator('.ins[data-rack="sends"] .slot.empty').first();
     await expect(empty).toHaveAttribute('aria-disabled', 'true');
     await expect(empty).toHaveAttribute('title', reason);
     await empty.click({ force: true });
@@ -662,7 +669,7 @@ test('(i) while a proposal is heard every bus, send and routing control is disab
     for (const id of [`output-${KEYS}`, `output-${PAD}`, `output-${bus}`]) await expect(page.getByTestId(id), id).toBeDisabled();
     await expect(page.getByTestId('output-menu')).toHaveCount(0);
     // The Out slot (the In slot before it is m5c-ui-io-names').
-    await expect(page.getByTestId(`mixer-strip-${KEYS}`).locator('.ins div.slot')).toHaveAttribute('title', reason);
+    await expect(page.getByTestId(`mixer-strip-${KEYS}`).locator('.ins[data-rack="routing"] div.slot')).toHaveAttribute('title', reason);
     // Nothing reached main.
     expect((await watcher.call('session.inspect')).revision).toBe(mainHead);
     expect((await entity(`bus:${bus}`))!.pan).toBe(0);
@@ -715,7 +722,7 @@ test('(k) from an empty project: the empty slot\'s menu adds a bus and sends to 
   expect(await busIds()).toEqual([]);
   if ((await rackSwitch('sends').getAttribute('aria-pressed')) !== 'true') await rackSwitch('sends').click();
   await expect(rackSwitch('sends')).toHaveAttribute('aria-pressed', 'true');
-  const slot = page.getByTestId(`mixer-strip-${KEYS}`).locator('.ins .slot.empty').first();
+  const slot = page.getByTestId(`mixer-strip-${KEYS}`).locator('.ins[data-rack="sends"] .slot.empty').first();
   await expect(slot).not.toHaveAttribute('aria-disabled', 'true');
   await expect(slot).toHaveAttribute('aria-haspopup', 'menu');
   await slot.click();
@@ -880,5 +887,5 @@ test('(l) the send\'s value at rest, by drag, typing and keys; its menu by right
   await oneRevision(() => page.keyboard.press('Delete'));
   expect(await entity(`send:${sendId}`)).toBeNull();
   expect(await busIds()).toEqual([bus]);
-  await expect(page.getByTestId(`mixer-strip-${KEYS}`).locator('.ins .slot.empty')).toHaveCount(2);
+  await expect(page.getByTestId(`mixer-strip-${KEYS}`).locator('.ins[data-rack="sends"] .slot.empty')).toHaveCount(2);
 });

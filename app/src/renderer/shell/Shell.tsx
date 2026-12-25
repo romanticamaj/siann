@@ -48,7 +48,10 @@
 // draws the 2 px violet frame, and Shift+A (audition.flip) hears the other
 // side: main from a branch, the open proposal from main (plans/hearing.ts);
 // it declines, sending nothing, while the side is unknown, no proposal is
-// open or the engine does not list audition.hear.
+// open or the engine does not list audition.hear. Since m5c-ui-plans (11.1)
+// it is the card's A/B: from main it previews the card's ticked steps
+// (audition.preview), from a preview it goes back to main; a preview has the
+// frame too.
 //
 // The transport (m5-ui-transport; spec 3.1, 3.6): the window's transport
 // keys, undo and redo are registered here over the TransportController
@@ -96,16 +99,15 @@ import type { SessionClient } from '../model/session-client';
 import { bindLoopClickCommands, type LoopClickController } from '../model/loop-click';
 import { bindTransportCommands, type TransportController } from '../model/transport';
 import { runAction } from '../plans/actions';
-import { flipTarget } from '../plans/hearing';
+import { flipAction } from '../plans/hearing';
+import { cardPlan } from '../plans/selection';
 import type { UndoHistory } from '../model/undo-history';
 import {
   effectiveLayout,
   limits,
   nextTab,
   rightTab,
-  RACKS,
   type EffectiveLayout,
-  type Rack,
   type ShellAction,
   type Viewport,
   type Zone,
@@ -114,16 +116,14 @@ import { useShellState, type LayoutStore } from './layout-store';
 import { Hold } from './Hold';
 import { useCapabilities } from './Capable';
 import { availableRacks } from '../mixer/routing';
-import type { MessageKey } from '../i18n/en';
-
-// The rack switches' labels (m5b-ui-sends-buses), a literal table.
-const RACK_LABELS: Readonly<Record<Rack, MessageKey>> = { routing: 'racks.routing', inserts: 'racks.inserts', sends: 'racks.sends' };
+import { RackSwitches } from './RackSwitches';
 import { Icon } from './icons';
 import { RecordLine } from './Recording';
 import { StatusBar, type PendingInputSource } from './StatusBar';
 import type { DeviceListSource } from '../model/device-list';
 import type { ToastStore } from './toast-store';
 import { Toasts } from './Toasts';
+import type { ProjectMenuEntry } from './ProjectMenu';
 import { TopBar } from './TopBar';
 import { transportEnabled, type TransportPlayhead } from './Transport';
 
@@ -249,14 +249,15 @@ export interface ShellProps {
   readonly rightMedia?: ReactNode;
   // The Meter tab's panel (m5b-ui-meter), shown in the right zone on that tab.
   readonly rightMeter?: ReactNode;
-  // The end of the right zone's tab row (the hearing switch, m5-ui-port-plans).
-  readonly rightHead?: ReactNode;
   // The start view (m5b-ui-project), over the zones; null when it is not up.
   readonly startView?: ReactNode;
   // The Studio Setup dialog (m5b-ui-project).
   readonly studioSetup?: ReactNode;
   // The saved mark, for the top bar's session name and the status bar's saved revision.
   readonly saved?: { getSnapshot(): boolean; savedRevision(): string | null; subscribe(listener: () => void): () => void };
+  // The project menu under the session's name (m5c-ui-start-projects): its entries and what a pick does.
+  readonly projectMenu?: () => readonly ProjectMenuEntry[];
+  readonly onProjectMenuPick?: (entry: ProjectMenuEntry) => void;
   // Opens Studio Setup (a transport button without a device, the status bar's device segment).
   readonly onStudioSetup?: () => void;
   // The device list and the macOS input that waits, for the status bar's device segment (m5c-ui-status-first-run).
@@ -442,10 +443,11 @@ export function Shell({
   selectedClip,
   rightMedia = null,
   rightMeter,
-  rightHead,
   startView = null,
   studioSetup = null,
   saved,
+  projectMenu,
+  onProjectMenuPick,
   onStudioSetup,
   devices,
   pendingInput,
@@ -602,13 +604,18 @@ export function Shell({
   useEffect(
     () =>
       commands.register('window', 'audition.flip', () => {
-        if (!capabilitySelector(client.getState().capabilities).has('audition.hear')) return false;
-        const side = flipTarget(plans.getSnapshot());
-        if (side === null) return false;
-        void runAction(client, { kind: 'hear', side });
+        const can = capabilitySelector(client.getState().capabilities);
+        const snapshot = plans.getSnapshot();
+        const state = review?.getSnapshot();
+        const card = state ? { plan: cardPlan(snapshot.plans, state.selected), ticked: state.ticked } : null;
+        const action = flipAction(snapshot, card);
+        if (action === null) return false;
+        const allowed = action.kind === 'listen' ? can.has('audition.preview') && can.feature('auditionPreview') : can.has('audition.hear');
+        if (!allowed) return false;
+        void runAction(client, action);
         return true;
       }),
-    [commands, client, plans],
+    [commands, client, plans, review],
   );
 
   // The plan review (m5b-ui-ghosts; UI redesign 4.2): Ctrl+Alt+G, and the zones a reveal asks for.
@@ -694,7 +701,7 @@ export function Shell({
         },
         preset,
       );
-      const ran = binding ? commands.run(binding.scope, binding.commandId) : false;
+      const ran = binding ? commands.run(binding.scope, binding.commandId, { repeat: event.repeat }) : false;
       if (ran) event.preventDefault();
       note(preset, event, binding, ran, false);
     };
@@ -728,11 +735,9 @@ export function Shell({
   const channelWidth = { '--channel-zone-w': `${cell('channel')}px` } as CSSProperties;
   // The lower zone's tab row is the mockup's .tabs (m5-ui-port-mixer-strip):
   // the MixConsole tab with its icon and key, the spacer, and the rack
-  // switches (mixer-racks; m5b-ui-inserts-master, UI redesign 3.4) at the
-  // row's end: Routing, Inserts and Sends (m5b-ui-sends-buses; 10.11, 25),
-  // one lit at a time (racks.shown in siann.layout.v1); pressing the lit one
-  // turns it off and the strips' rack row is then the empty box, pressing
-  // another lights it alone. A switch is rendered only where its rack can be
+  // switches (mixer-racks; RackSwitches.tsx) at the row's end: the label and
+  // Routing, Inserts and Sends, up to two lit (m5c-ui-mixconsole; racks.shown
+  // in siann.layout.v1). A switch is rendered only where its rack can be
   // (mixer/routing.ts). Narrow and the menu the mockup draws there have no
   // behaviour and are not rendered. On an engine that can show none of the
   // racks the switches are not in the DOM and nothing replaces them: the row
@@ -741,8 +746,6 @@ export function Shell({
   // tab; the rack switches belong to the MixConsole and are not shown on it.
   const lowerTab = state.layout.tabs.lower;
   const available = availableRacks(can);
-  const switches = RACKS.filter((rack) => available[rack]);
-  const racksShown = switches.length > 0 && lowerTab === 'mixconsole';
   const lowerTabs = (
     <div className="tabs" role="tablist" data-part="lower-tabs">
       <button
@@ -770,22 +773,7 @@ export function Shell({
         {t('tab.editor')}
       </button>
       <span className="spacer" />
-      {racksShown ? (
-        <span className="mixer-racks" data-part="mixer-racks" role="group" aria-label={t('racks.label')}>
-          {switches.map((rack) => (
-            <button
-              key={rack}
-              type="button"
-              className={`rack-switch${state.layout.racks.shown === rack ? ' on' : ''}`}
-              data-testid={`rack-${rack}`}
-              aria-pressed={state.layout.racks.shown === rack}
-              onClick={() => store.dispatch({ type: 'rack', rack })}
-            >
-              {t(RACK_LABELS[rack])}
-            </button>
-          ))}
-        </span>
-      ) : null}
+      {lowerTab === 'mixconsole' ? <RackSwitches shown={state.layout.racks.shown} available={available} onPress={(rack) => store.dispatch({ type: 'rack', rack })} /> : null}
     </div>
   );
   // The right zone's tab row, the mockup's .p-head (m5-ui-port-plans;
@@ -843,7 +831,6 @@ export function Shell({
       ) : (
         <Hold className="tab-meter-empty" />
       )}
-      {rightHead}
     </div>
   );
 
@@ -872,6 +859,9 @@ export function Shell({
         history={history}
         saved={saved}
         nameHidden={covered}
+        covered={covered}
+        {...(projectMenu ? { menuEntries: projectMenu } : {})}
+        {...(onProjectMenuPick ? { onMenuPick: onProjectMenuPick } : {})}
         onStudioSetup={onStudioSetup}
       />
       <div className="shell-banner">

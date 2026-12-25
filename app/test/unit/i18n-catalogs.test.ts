@@ -30,8 +30,6 @@ const SAME_AS_ENGLISH: ReadonlySet<Key> = new Set<Key>([
   // The status bar's units, the mockup's in every locale (m5-ui-alignment-chrome).
   'status.sampleRate',
   'status.latencyValue',
-  // The branch chip's "main", the mockup's in every locale (m5b-ui-audition).
-  'chip.main',
   // The saved mark, a bullet (m5b-ui-project).
   'session.unsavedMark',
   // The driver kind's own name (m5c-ui-device-choice).
@@ -43,8 +41,10 @@ const SAME_AS_ENGLISH: ReadonlySet<Key> = new Set<Key>([
   'media.rate',
   // The agent's transport is the protocol's name, MCP in every locale (the mockup's).
   'agent.transport.mcp',
-  // A history row's "N steps · agent": the mockup's separator in every locale.
-  'history.summaryBy',
+  // The card's "author · time" and the A/B keys: the mockup's separator and letters in every locale (m5c-ui-plans).
+  'plans.meta',
+  'plans.keyA',
+  'plans.keyB',
   // The DSP load's label and the loudness units: the mockup's, in every locale (m5b-ui-meter).
   'topbar.dsp',
   'strip.loudnessShortTerm',
@@ -54,8 +54,18 @@ const SAME_AS_ENGLISH: ReadonlySet<Key> = new Set<Key>([
 // The parameters each function message is called with. Strings are sentinels
 // that must come back in every locale; numbers must come back as digits.
 const SENTINELS: Partial<Record<Key, Record<string, string | number>>> = {
+  // m5c-ui-start-projects: the recent list's count and the saved state's change counts.
+  'start.count': { count: 7 },
+  'saved.lastSaved': { name: 'NAME', time: 'TIME', count: 7 },
+  'saved.changesSinceOpen': { name: 'NAME', count: 7 },
   'plans.steps': { count: 7 },
-  'plans.count': { count: 7 },
+  // m5c-ui-plans: the listening note, the rest of a partial apply, the returned changes and the preview banner.
+  'plans.noteSome': { count: 7 },
+  'plans.rest': { count: 7, author: 'Zq' },
+  'history.returned': { count: 7, author: 'Zq' },
+  'banner.preview': { name: 'Zq', count: 5, total: 7 },
+  // The history's count (m5c-ui-plans, plans-a).
+  'plans.historyCount': { count: 7 },
   'toast.planArrived': { steps: 7 },
   'confirm.removeTracks': { count: 7 },
   'addTrack.add': { count: 7 },
@@ -382,7 +392,7 @@ test('the toolbar and info line words are in every catalog, the mockup\'s in en 
 // a quoted literal (a t('key') call, or a key table such as GRID_LABELS), or
 // through one of the dynamic prefixes below, each of which a renderer source
 // builds with a template (`zone.${zone}`).
-const DYNAMIC_PREFIXES = ['zone.', 'badge.', 'diff.kind.', 'actionReason.', 'agent.tool.', 'command.'] as const;
+const DYNAMIC_PREFIXES = ['zone.', 'planStatus.', 'diff.kind.', 'actionReason.', 'agent.tool.', 'command.', 'start.reason.', 'start.refused.'] as const;
 
 test('every key of en.ts is used by the renderer', () => {
   const renderer = path.resolve(__dirname, '..', '..', '..', 'src', 'renderer');
@@ -403,8 +413,8 @@ test('every key of en.ts is used by the renderer', () => {
   assert.deepEqual(unused, [], 'catalog keys no renderer source names: delete them from every catalog');
 });
 
-test("the agent row's words and the titled banner and toast are in every catalog, the mockup's in en and zh-TW (m5b-ui-plan-metadata)", () => {
-  const keys = ['agent.connected', 'agent.disconnected', 'agent.idle', 'agent.none', 'agent.tool.other', 'agent.tool.submit_plan', 'banner.hearingTitled', 'toast.planArrivedTitled'] as const;
+test("the agent row's words and the titled toast are in every catalog, the mockup's in en and zh-TW (m5b-ui-plan-metadata)", () => {
+  const keys = ['agent.connected', 'agent.disconnected', 'agent.idle', 'agent.none', 'agent.tool.other', 'agent.tool.submit_plan', 'toast.planArrivedTitled'] as const;
   for (const key of keys) {
     for (const [name, catalog] of [['zh-Hant', zhHant], ['zh-Hans', zhHans]] as const) {
       assert.equal(typeof catalog[key], 'string', `${name} ${key}`);
@@ -417,12 +427,88 @@ test("the agent row's words and the titled banner and toast are in every catalog
   assert.equal(`${en['agent.connected']} · ${en['agent.idle']}`, 'connected · idle');
   assert.equal(`${zhHant['agent.connected']} · ${zhHant['agent.idle']}`, '已連線 · 閒置');
   assert.equal(zhHans['agent.connected'], '已连接');
-  assert.equal(en['plans.reason'], 'Reason (sent to agent)');
   for (const catalog of [en, zhHant, zhHans]) {
-    assert.deepEqual(placeholders(catalog['banner.hearingTitled'] as string), ['title']);
     assert.deepEqual(placeholders(catalog['toast.planArrivedTitled'] as string), ['title']);
-    assert.deepEqual(placeholders(catalog['history.summaryBy'] as string), ['name', 'steps']);
   }
+});
+
+// m5c-ui-plans (UI redesign 11.1, "AI plans"): the Plans tab speaks plans-a's
+// words. No string of the tab says Approve, Merge, Proposal or Main, in any
+// catalog; the card's states, buttons and connect block are plans-a's.
+const PLANS_PREFIXES = ['plans.', 'planStatus.', 'history.', 'connect.', 'banner.'] as const;
+const OLD_WORDS: ReadonlyArray<readonly [string, RegExp]> = [
+  ['en', /\b(approve|approved|merge|proposal|main)\b/i],
+  ['zh-Hant', /核准|合併|提案|主線/],
+  ['zh-Hans', /批准|合并|提案|主线/],
+];
+
+test('the Plans strings no longer say Approve, Merge, Proposal or Main (m5c-ui-plans)', () => {
+  const keys = KEYS.filter((key) => PLANS_PREFIXES.some((prefix) => key.startsWith(prefix)));
+  assert.ok(keys.length > 60, `${keys.length} keys`);
+  for (const [[name, words], catalog] of OLD_WORDS.map((w, i) => [w, [en, zhHant, zhHans][i]!] as const)) {
+    for (const key of keys) {
+      const text = rendered(catalog, key);
+      assert.doesNotMatch(text, words, `${name} ${key}: ${text}`);
+    }
+  }
+});
+
+// m5c-ui-plans, the landing review of 2026-12-25 (UI redesign 4.3): the words
+// drawn around the card are the card's. The status bar's side, the top bar's
+// chip, the agent row's last action and the audition refusal say original,
+// changed, project, plan and apply, never approve, merge, proposal or main,
+// in any catalog.
+const AROUND_THE_CARD = (key: Key): boolean =>
+  key.startsWith('status.hear') || key.startsWith('chip.') || key.startsWith('agent.tool.') || key === 'error.audition_budget_exceeded';
+const OLD_WORD_FORMS: ReadonlyArray<readonly [string, Catalog, RegExp]> = [
+  ['en', en, /\b(approv\w*|merg\w*|proposal\w*|main)\b/i],
+  ['zh-Hant', zhHant, /核准|批准|合併|提案|主線|\bmain\b/i],
+  ['zh-Hans', zhHans, /批准|核准|合并|提案|主线|\bmain\b/i],
+];
+
+test('the status bar, the chip and the agent row never say approve, merge, proposal or main (m5c-ui-plans)', () => {
+  const keys = KEYS.filter(AROUND_THE_CARD);
+  for (const key of ['status.hearMain', 'status.hearProposal', 'chip.main', 'chip.mainTitle', 'agent.tool.approve_plan', 'agent.tool.propose_plan', 'agent.tool.merge_proposal', 'agent.tool.discard_proposal', 'agent.tool.audition_plan'] as const) {
+    assert.ok(keys.includes(key), key);
+  }
+  for (const [name, catalog, words] of OLD_WORD_FORMS) {
+    for (const key of keys) {
+      const message = catalog[key] as unknown;
+      const text = typeof message === 'string' ? message : rendered(catalog, key);
+      assert.doesNotMatch(text, words, `${name} ${key}: ${text}`);
+    }
+  }
+  // The card's own words: A is the original, B the changed version; the chip says "now", in a word
+  // no wider than the mockup's "main" (the top bar's budget at 1361 px; e2e shell-layout measures it).
+  assert.equal(en['status.hearMain'], en['plans.sideA'].toLowerCase());
+  assert.equal(en['status.hearProposal'], en['plans.sideB'].toLowerCase());
+  assert.equal(zhHant['status.hearMain'], zhHant['plans.sideA']);
+  assert.equal(zhHant['status.hearProposal'], zhHant['plans.sideB']);
+  assert.equal(en['chip.main'], 'Now');
+  assert.equal(zhHant['chip.main'], '目前');
+  assert.equal(zhHans['chip.main'], '当前');
+});
+
+test("the card's states, buttons and connect block are plans-a's words in en and zh-TW (m5c-ui-plans)", () => {
+  const words: Array<[Key, string, string]> = [
+    ['planStatus.waiting', 'Waiting for you', '待你決定'],
+    ['planStatus.listening', 'Listening', '試聽中'],
+    ['planStatus.needsUpdate', 'Needs update', '需要更新'],
+    ['planStatus.applied', 'Applied', '已套用'],
+    ['planStatus.rejected', 'Rejected', '已拒絕'],
+    ['planStatus.undone', 'Undone', '已還原'],
+    ['plans.history', 'History', '紀錄'],
+    ['plans.rejectAsk', 'Reject…', '拒絕…'],
+    ['plans.undo', 'Undo this plan', '還原這份計畫'],
+    ['connect.copy', 'Copy connection settings', '複製連線設定'],
+    ['plans.stopListening', 'Stop listening', '停止試聽'],
+  ];
+  for (const [key, english, hant] of words) {
+    assert.equal(en[key], english, key);
+    assert.equal(zhHant[key], hant, key);
+    assert.equal(typeof zhHans[key], 'string', key);
+  }
+  assert.equal(rendered(zhHant, 'plans.rest').includes('Zq'), true);
 });
 
 // m6a-ui-tools (UI redesign 3.2, 6.5): the four tools in the glossary's words

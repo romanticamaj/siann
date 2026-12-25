@@ -1,16 +1,17 @@
-// A plan as a card (m5-ui-plan-panel; UI redesign 4.5 C1 and C6, P1-5), and
+// A plan as a card (m5-ui-plan-panel; UI redesign 4.5 C1 and C6, P1-5), in
+// the words of plans-a since m5c-ui-plans (UI redesign 11.1, "AI plans"), and
 // a stale plan's reasons in user units. Pure functions over the store's plans.
 //
-// The lead is the first step in user wording (plans have no title until E-7),
-// then the step count, a relative time, the state badge and the short hash.
-// No protocol field carries a plan's submission time: the time is when this
-// renderer first learnt of the plan through plan.changed (the store's
-// firstSeen), else the plan's rejectedAt or approvedAt, else none. A rejected
-// plan that another plan names as parentPlan is the parent of a partial
-// approval: it reads "Split, N of M approved" and the engine's own note
-// ("partially approved as sha256:...") is not shown; any other rejection
-// shows its note. A stale approved plan keeps its Approved badge beside the
-// Stale one (the engine never changes a plan's state on staleness).
+// A plan's status is one of waiting for you, listening, applied (or applied
+// N / M for the sub-plan of a partial apply, N its steps and M its parent's),
+// rejected, needs update (stale, validated or approved: the engine never
+// changes a plan's state on staleness) and undone (rolled back). The card's
+// data is the badge, the meta line (the author and a relative time), the
+// title (plans/plan-name.ts) and the intent: no hash and no revision, which
+// are behind the card's closed Technical details. No protocol field carries
+// a plan's submission time: the time is when this renderer first learnt of
+// the plan through plan.changed (the store's firstSeen), else the plan's
+// rejectedAt or approvedAt, else none.
 //
 // Stale reasons compare an entity at the head (plan.preview's `before`) with
 // the same entity at the plan's baseRevision (session.fetch {refs, revision});
@@ -20,74 +21,91 @@
 import { formatMilliDb, formatPan } from '../format';
 import type { Locale } from '../i18n/locale';
 import { relativeTime, translator, type T } from '../i18n/t';
-import type { PlanEntry, PlanState } from '../model/plan-store';
-import { describeStep, type StepNames } from './describe';
+import { capabilitySelector, type CapabilitySelector } from '../model/capabilities';
+import type { PlanEntry } from '../model/plan-store';
+import { isStale, listening, type Audition } from './actions';
+import type { StepNames } from './describe';
 import { isolateName } from './isolate';
+import { planName } from './plan-name';
 
-export type BadgeKey = 'draft' | 'needsReview' | 'approved' | 'approvedForAudition' | 'rejected' | 'applied' | 'rolledBack';
+export type PlanStatus = 'waiting' | 'listening' | 'applied' | 'rejected' | 'needsUpdate' | 'undone';
 
 export interface PlanCardData {
-  readonly lead: string;
-  readonly stepCount: number;
-  // "5 steps", worded.
-  readonly steps: string;
-  readonly time: string | null;
-  readonly badge: BadgeKey;
-  readonly stale: boolean;
-  readonly shortHash: string;
-  // "Split, N of M approved" for the parent of a partial approval.
-  readonly split: string | null;
-  // The rejection note shown as the reason.
-  readonly reason: string | null;
-  // "(part of <parent's short hash>)" for a sub-plan.
-  readonly partOf: string | null;
-  // The plan's proposal is the side heard.
-  readonly heard: boolean;
+  readonly status: PlanStatus;
+  // "Applied 4 / 6" for a partial apply's sub-plan; the status's word otherwise.
+  readonly statusText: string;
+  readonly badgeClass: string;
+  // "<author> · <time>", the time left out when unknown.
+  readonly meta: string;
+  readonly title: string;
+  readonly intent: string | null;
+  // The plan's author as sentences name it: the agent's name, or "the AI assistant".
+  readonly author: string;
 }
 
 export function hash8(hash: string): string {
   return hash.replace(/^sha256:/, '').slice(0, 8);
 }
 
-const BADGES: Record<PlanState, BadgeKey> = {
-  draft: 'draft',
-  validated: 'needsReview',
-  approved: 'approved',
-  rejected: 'rejected',
-  applied: 'applied',
-  rolled_back: 'rolledBack',
-};
+const NO_AUDITION: Audition = Object.freeze({ heard: null, preview: null });
 
-export function badgeOf(plan: PlanEntry): BadgeKey {
-  if (plan.state === 'approved' && plan.proposalBranch !== undefined) return 'approvedForAudition';
-  return BADGES[plan.state];
+// The parent of a partial apply's sub-plan, when the store holds it.
+export function parentOf(plan: PlanEntry, plans: readonly PlanEntry[]): PlanEntry | undefined {
+  return plan.parentPlan !== undefined ? plans.find((p) => p.hash === plan.parentPlan) : undefined;
 }
 
-// The badge's words: "Applied · r31" for a plan that landed at a revision
-// (the mockup's history row; UI redesign 10.10, P1-13 notes: "applied at
-// <revision>" is the badge's text).
-export function badgeText(plan: PlanEntry, badge: BadgeKey | 'stale', t: T): string {
-  const revision = plan.appliedRevision;
-  if (badge === 'applied' && revision !== undefined) return t('badge.appliedAt', { revision });
-  if (badge === 'rolledBack' && revision !== undefined) return t('badge.rolledBackAt', { revision });
-  return t(`badge.${badge}`);
+// The sub-plan a partial apply split off a rejected plan.
+export function childOf(plan: PlanEntry, plans: readonly PlanEntry[]): PlanEntry | undefined {
+  return plan.state === 'rejected' ? plans.find((p) => p.parentPlan === plan.hash) : undefined;
 }
 
-// The badge's class beside .badge: the mockup's four (ui/right-zone.css), and
-// app-only ones for the states the mockup does not show (shell.css).
-const BADGE_CLASSES: Record<BadgeKey | 'stale', string> = {
-  draft: 'draft',
-  needsReview: 'pending',
-  approved: 'approved',
-  approvedForAudition: 'audition',
-  rejected: 'rejected',
+export function statusOf(plan: PlanEntry, audition: Audition = NO_AUDITION): PlanStatus {
+  if (isStale(plan)) return 'needsUpdate';
+  switch (plan.state) {
+    case 'validated':
+    case 'approved':
+    case 'draft':
+      return listening(plan, audition) ? 'listening' : 'waiting';
+    case 'applied':
+      return 'applied';
+    case 'rejected':
+      return 'rejected';
+    case 'rolled_back':
+      return 'undone';
+  }
+}
+
+export function statusText(plan: PlanEntry, status: PlanStatus, plans: readonly PlanEntry[], t: T): string {
+  const parent = status === 'applied' ? parentOf(plan, plans) : undefined;
+  if (parent) return t('planStatus.appliedSome', { count: plan.steps.length, total: parent.steps.length });
+  return t(`planStatus.${status}`);
+}
+
+// The badge's classes: the shared .badge of ui/right-zone.css with the
+// mockup's state class where right-zone.css draws one (pending, applied,
+// rejected, stale), and the plans-a states it does not (waiting, undone) as
+// shell.css rules under the Plans tab.
+const BADGE_CLASSES: Record<PlanStatus, string> = {
+  waiting: 'waiting',
+  listening: 'pending',
   applied: 'applied',
-  rolledBack: 'rolled-back',
-  stale: 'stale',
+  rejected: 'rejected',
+  needsUpdate: 'stale',
+  undone: 'undone',
 };
 
-export function badgeClass(badge: BadgeKey | 'stale'): string {
-  return `badge ${BADGE_CLASSES[badge]}`;
+export function badgeClass(status: PlanStatus): string {
+  return `badge ${BADGE_CLASSES[status]}`;
+}
+
+// The plan's author: the MCP agent that submitted it (with
+// features.planMetadata, which carries the actor), else the generic word.
+export function authorOf(plan: PlanEntry, t: T, can: CapabilitySelector): { readonly meta: string; readonly sentence: string } {
+  if (can.feature('planMetadata') && plan.actor?.kind === 'mcp') {
+    const name = isolateName(plan.actor.name);
+    return { meta: name, sentence: name };
+  }
+  return { meta: t('plans.author'), sentence: t('plans.authorInSentence') };
 }
 
 export function timeOf(plan: PlanEntry, firstSeen: number | undefined, nowMs: number, locale: Locale): string | null {
@@ -104,28 +122,34 @@ export function timeOf(plan: PlanEntry, firstSeen: number | undefined, nowMs: nu
 export function cardOf(
   plan: PlanEntry,
   allPlans: readonly PlanEntry[],
-  heard: string | null,
+  audition: Audition,
   nowMs: number,
   firstSeen: number | undefined,
   locale: Locale,
   names: StepNames,
+  can: CapabilitySelector = capabilitySelector(null),
 ): PlanCardData {
   const t = translator(locale);
-  const child = plan.state === 'rejected' ? allPlans.find((p) => p.parentPlan === plan.hash) : undefined;
-  const first = plan.steps[0];
+  const status = statusOf(plan, audition);
+  const author = authorOf(plan, t, can);
+  const time = timeOf(plan, firstSeen, nowMs, locale);
+  const name = planName(plan, t, names, can);
   return {
-    lead: first ? describeStep(first, t, names) : '',
-    stepCount: plan.steps.length,
-    steps: t('plans.steps', { count: plan.steps.length }),
-    time: timeOf(plan, firstSeen, nowMs, locale),
-    badge: badgeOf(plan),
-    stale: plan.stale.length > 0 && (plan.state === 'validated' || plan.state === 'approved'),
-    shortHash: hash8(plan.hash),
-    split: child ? t('card.split', { approved: child.steps.length, total: plan.steps.length }) : null,
-    reason: plan.state === 'rejected' && !child && plan.rejectionNote ? plan.rejectionNote : null,
-    partOf: plan.parentPlan ? t('plans.partOf', { plan: hash8(plan.parentPlan) }) : null,
-    heard: plan.proposalBranch !== undefined && plan.proposalBranch === heard,
+    status,
+    statusText: statusText(plan, status, allPlans, t),
+    badgeClass: badgeClass(status),
+    meta: time !== null ? t('plans.meta', { author: author.meta, time }) : author.meta,
+    title: name.kind === 'title' ? name.title : name.kind === 'steps' ? name.lead : t('plans.untitled'),
+    intent: can.feature('planMetadata') && plan.intent !== undefined ? plan.intent : null,
+    author: author.sentence,
   };
+}
+
+// The line above the buttons before a partial apply (UI redesign 11.1): what
+// becomes of the unticked steps. Null unless a proper subset is ticked.
+export function restSentence(ticked: number, total: number, author: string, t: T): string | null {
+  if (ticked === 0 || ticked >= total) return null;
+  return t('plans.rest', { count: total - ticked, author });
 }
 
 type Entity = Readonly<Record<string, unknown>>;
@@ -189,4 +213,48 @@ export function staleReasons(
     out.push(t('stale.generic'));
   }
   return out;
+}
+
+// What "Ask <agent> to redo it" tells the agent about a stale plan (the
+// review at landing, 2026-12-25): each stale entity by its engine ref and
+// the engine's word for the change, and for a track read at both revisions
+// the fields that differ, numbers and booleans in the engine's units. A name
+// is free text that a plan may have written, so it is never a value here:
+// a rename is the field alone ("name changed"). The agent reads names with
+// inspect_session. PlanPanel's redoRequestText writes these as the request,
+// naming each by its place in the request's selection, never by its id.
+export type RedoField = 'gainMilliDb' | 'pan' | 'mute' | 'solo' | 'name';
+
+export interface RedoFieldChange {
+  readonly field: RedoField;
+  readonly before?: number | boolean;
+  readonly after?: number | boolean;
+}
+
+export interface RedoChange {
+  readonly ref: string;
+  readonly change: string;
+  readonly fields: readonly RedoFieldChange[];
+}
+
+export function redoChanges(plan: PlanEntry, head: ReadonlyMap<string, Entity | null>, base: ReadonlyMap<string, Entity | null> | null): RedoChange[] {
+  return plan.stale.map(({ ref, change }) => {
+    const fields: RedoFieldChange[] = [];
+    const now = head.get(ref) ?? null;
+    const then = base?.get(ref) ?? null;
+    if (ref.startsWith('track:') && change === 'modified' && now && then) {
+      for (const field of ['gainMilliDb', 'pan'] as const) {
+        const before = then[field];
+        const after = now[field];
+        if (before !== after && typeof before === 'number' && typeof after === 'number') fields.push({ field, before, after });
+      }
+      for (const field of ['mute', 'solo'] as const) {
+        const before = then[field];
+        const after = now[field];
+        if (before !== after && typeof before === 'boolean' && typeof after === 'boolean') fields.push({ field, before, after });
+      }
+      if (then.name !== now.name) fields.push({ field: 'name' });
+    }
+    return { ref, change, fields };
+  });
 }

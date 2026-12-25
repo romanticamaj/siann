@@ -5,8 +5,9 @@
 // (m5b-ui-media), a recording's start and end for the power-save blocker
 // (m5b-ui-recording), the kept audio device (m5c-ui-device-choice), and
 // whether a render exists and showing it or the project in the file manager
-// (m5c-ui-export; a name goes out, never a path), nothing else. The MCP token never leaves the
-// main process.
+// (m5c-ui-export; a name goes out, never a path), and putting the MCP
+// connection settings on the clipboard (m5c-ui-plans: the answer is true or
+// false), nothing else. The MCP token never leaves the main process.
 
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
@@ -55,23 +56,55 @@ if (process.argv.includes(TEST_HOOKS_ARG)) {
   });
 }
 
-// The shell's record of bundles (m5b-ui-project): {current, startView,
-// recent: [{path, name}]}, checked field by field.
+// The shell's record of bundles (m5b-ui-project, m5c-ui-start-projects):
+// {current, startView, folder, recent: [{path, name, folder, openedAt,
+// missing}]}, checked field by field.
+interface RecentEntry {
+  path: string;
+  name: string;
+  folder: string;
+  openedAt: string | null;
+  missing: boolean;
+}
+
 interface ProjectState {
   current: string | null;
   startView: boolean;
-  recent: Array<{ path: string; name: string }>;
+  folder: string | null;
+  recent: RecentEntry[];
+}
+
+function recentEntry(value: unknown): RecentEntry | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { path, name, folder, openedAt, missing } = value as Record<string, unknown>;
+  if (typeof path !== 'string' || typeof name !== 'string' || typeof folder !== 'string' || typeof missing !== 'boolean') return null;
+  if (openedAt !== null && typeof openedAt !== 'string') return null;
+  return { path, name, folder, openedAt, missing };
 }
 
 function projectState(value: unknown): ProjectState | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { current, startView, recent } = value as Record<string, unknown>;
+  const { current, startView, folder, recent } = value as Record<string, unknown>;
   if ((current !== null && typeof current !== 'string') || typeof startView !== 'boolean' || !Array.isArray(recent)) return null;
-  const entries = recent.filter(
-    (entry): entry is { path: string; name: string } =>
-      typeof entry === 'object' && entry !== null && typeof (entry as { path?: unknown }).path === 'string' && typeof (entry as { name?: unknown }).name === 'string',
-  );
-  return { current, startView, recent: entries.map(({ path, name }) => ({ path, name })) };
+  const entries = recent.map(recentEntry).filter((entry): entry is RecentEntry => entry !== null);
+  return { current, startView, folder: typeof folder === 'string' && folder.length > 0 ? folder : null, recent: entries };
+}
+
+// The shell's answer for a folder and a name (projects.ts newTarget).
+interface NewTarget {
+  folder: string;
+  path: string | null;
+  exists: boolean;
+  free: string | null;
+  reason: string | null;
+}
+
+function newTarget(value: unknown): NewTarget | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { folder, path, exists, free, reason } = value as Record<string, unknown>;
+  if (typeof folder !== 'string' || typeof exists !== 'boolean') return null;
+  if ((path !== null && typeof path !== 'string') || (free !== null && typeof free !== 'string') || (reason !== null && typeof reason !== 'string')) return null;
+  return { folder, path, exists, free, reason };
 }
 
 const pathOrNull = (value: unknown): string | null => (typeof value === 'string' && value.length > 0 ? value : null);
@@ -83,15 +116,28 @@ contextBridge.exposeInMainWorld('siann', {
       ipcRenderer.on('siann:engine:changed', (_event, value: unknown) => callback(endpoint(value)));
     },
   },
-  // Projects (m5b-ui-project): the record, the shell's folder dialogs, and
-  // the report of a bundle the engine created or opened.
+  // Projects (m5b-ui-project, m5c-ui-start-projects): the record, the
+  // shell's folder dialogs, the path of a new project's name, the report of
+  // a bundle the engine created or opened, Remove from list, Show in File
+  // Manager on a recent row, and Close Project's scratch bundle.
   project: {
     state: async (): Promise<ProjectState | null> => projectState(await ipcRenderer.invoke('siann:project:state')),
-    chooseNew: async (): Promise<string | null> => pathOrNull(await ipcRenderer.invoke('siann:project:choose-new')),
+    chooseFolder: async (): Promise<string | null> => pathOrNull(await ipcRenderer.invoke('siann:project:choose-folder')),
+    newTarget: async (request: { folder: string; name: string; numbered?: boolean }): Promise<NewTarget | null> =>
+      newTarget(await ipcRenderer.invoke('siann:project:new-target', { folder: request.folder, name: request.name, numbered: request.numbered === true })),
     chooseOpen: async (): Promise<string | null> => pathOrNull(await ipcRenderer.invoke('siann:project:choose-open')),
-    opened: (path: string): void => {
-      if (typeof path === 'string') ipcRenderer.send('siann:project:opened', path);
+    opened: (path: string, created?: boolean): void => {
+      if (typeof path === 'string') ipcRenderer.send('siann:project:opened', path, created === true);
     },
+    forget: async (path: string): Promise<void> => {
+      if (typeof path === 'string') await ipcRenderer.invoke('siann:project:forget', path);
+    },
+    show: async (path: string): Promise<boolean> => typeof path === 'string' && (await ipcRenderer.invoke('siann:project:show', path)) === true,
+    scratch: async (): Promise<{ path: string; exists: boolean } | null> => {
+      const value = (await ipcRenderer.invoke('siann:project:scratch')) as { path?: unknown; exists?: unknown } | null;
+      return value && typeof value.path === 'string' && typeof value.exists === 'boolean' ? { path: value.path, exists: value.exists } : null;
+    },
+    closed: (): void => ipcRenderer.send('siann:project:closed'),
     onChange: (callback: (state: ProjectState) => void): void => {
       ipcRenderer.on('siann:project:changed', (_event, value: unknown) => {
         const state = projectState(value);
@@ -121,6 +167,9 @@ contextBridge.exposeInMainWorld('siann', {
       return typeof exists === 'boolean' ? exists : null;
     },
   },
+  // The Plans tab's Copy connection settings (m5c-ui-plans): the main process
+  // writes the MCP address and key to the clipboard; only whether it did comes back.
+  copyAgentConnection: async (): Promise<boolean> => (await ipcRenderer.invoke('siann:agent:copy-connection')) === true,
   shell: {
     show: async (target: { kind: 'project' } | { kind: 'render'; name: string }): Promise<boolean> => (await ipcRenderer.invoke('siann:shell:show', target)) === true,
   },
