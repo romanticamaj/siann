@@ -30,8 +30,6 @@ const SAME_AS_ENGLISH: ReadonlySet<Key> = new Set<Key>([
   // The status bar's units, the mockup's in every locale (m5-ui-alignment-chrome).
   'status.sampleRate',
   'status.latencyValue',
-  // The branch chip's "main", the mockup's in every locale (m5b-ui-audition).
-  'chip.main',
   // The saved mark, a bullet (m5b-ui-project).
   'session.unsavedMark',
   // The driver kind's own name (m5c-ui-device-choice).
@@ -453,6 +451,41 @@ test('the Plans strings no longer say Approve, Merge, Proposal or Main (m5c-ui-p
       assert.doesNotMatch(text, words, `${name} ${key}: ${text}`);
     }
   }
+});
+
+// m5c-ui-plans, the landing review of 2026-12-25 (UI redesign 4.3): the words
+// drawn around the card are the card's. The status bar's side, the top bar's
+// chip, the agent row's last action and the audition refusal say original,
+// changed, project, plan and apply, never approve, merge, proposal or main,
+// in any catalog.
+const AROUND_THE_CARD = (key: Key): boolean =>
+  key.startsWith('status.hear') || key.startsWith('chip.') || key.startsWith('agent.tool.') || key === 'error.audition_budget_exceeded';
+const OLD_WORD_FORMS: ReadonlyArray<readonly [string, Catalog, RegExp]> = [
+  ['en', en, /\b(approv\w*|merg\w*|proposal\w*|main)\b/i],
+  ['zh-Hant', zhHant, /核准|批准|合併|提案|主線|\bmain\b/i],
+  ['zh-Hans', zhHans, /批准|核准|合并|提案|主线|\bmain\b/i],
+];
+
+test('the status bar, the chip and the agent row never say approve, merge, proposal or main (m5c-ui-plans)', () => {
+  const keys = KEYS.filter(AROUND_THE_CARD);
+  for (const key of ['status.hearMain', 'status.hearProposal', 'chip.main', 'chip.mainTitle', 'agent.tool.approve_plan', 'agent.tool.propose_plan', 'agent.tool.merge_proposal', 'agent.tool.discard_proposal', 'agent.tool.audition_plan'] as const) {
+    assert.ok(keys.includes(key), key);
+  }
+  for (const [name, catalog, words] of OLD_WORD_FORMS) {
+    for (const key of keys) {
+      const message = catalog[key] as unknown;
+      const text = typeof message === 'string' ? message : rendered(catalog, key);
+      assert.doesNotMatch(text, words, `${name} ${key}: ${text}`);
+    }
+  }
+  // The card's own words: A is the original, B the changed version; the chip names the project.
+  assert.equal(en['status.hearMain'], en['plans.sideA'].toLowerCase());
+  assert.equal(en['status.hearProposal'], en['plans.sideB'].toLowerCase());
+  assert.equal(zhHant['status.hearMain'], zhHant['plans.sideA']);
+  assert.equal(zhHant['status.hearProposal'], zhHant['plans.sideB']);
+  assert.equal(en['chip.main'], 'Project');
+  assert.equal(zhHant['chip.main'], '專案');
+  assert.equal(zhHans['chip.main'], '项目');
 });
 
 test("the card's states, buttons and connect block are plans-a's words in en and zh-TW (m5c-ui-plans)", () => {

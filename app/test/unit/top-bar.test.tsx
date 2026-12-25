@@ -486,7 +486,7 @@ function storeHearing(heard: string | null): PlanStore {
   return store;
 }
 
-test('the branch chip has the mockup\'s markup and reads main r<head> while main is heard', () => {
+test('the branch chip has the mockup\'s markup and reads Project r<head> while the project is heard', () => {
   const mock = find(parse(loadMockup('en').branchChip), byAttr('data-part', 'branch-chip'));
   for (const heard of ['main', null]) {
     const app = chipOf(render({ snapshot: planSnapshot(), plans: storeHearing(heard) }));
@@ -495,7 +495,7 @@ test('the branch chip has the mockup\'s markup and reads main r<head> while main
     assert.deepEqual(elements(app).map(sig), elements(mock).map(sig));
     assert.equal(elements(app)[0]!.attrs.class, elements(mock)[0]!.attrs.class, 'the small branch icon');
     assert.equal(elements(app)[2]!.attrs.style?.replace(/\s/g, ''), elements(mock)[2]!.attrs.style?.replace(/\s/g, ''));
-    assert.equal(text(elements(app)[1]!), 'main');
+    assert.equal(text(elements(app)[1]!), 'Project');
     assert.equal(text(elements(app)[2]!), planSnapshot().revision);
   }
   assert.ok(!render().includes('hold-branch-chip'), 'no hold');

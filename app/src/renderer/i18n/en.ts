@@ -29,8 +29,8 @@ export const en = {
   'status.engineDisconnected': 'Engine disconnected',
   'status.xrunsUnit': 'xruns',
   'status.hearing': 'Hearing',
-  'status.hearMain': 'main',
-  'status.hearProposal': 'proposal',
+  'status.hearMain': 'original',
+  'status.hearProposal': 'changed',
   'status.saved': 'Saved',
   'status.source': 'source',
   'about.diagnostics': 'Diagnostics',
@@ -423,15 +423,15 @@ export const en = {
   'agent.tool.inspect_session': 'read the session',
   'agent.tool.submit_plan': 'submitted a plan',
   'agent.tool.plan_status': 'checked a plan',
-  'agent.tool.approve_plan': 'approved a plan',
+  'agent.tool.approve_plan': 'marked a plan ready to apply',
   'agent.tool.reject_plan': 'rejected a plan',
   'agent.tool.apply_plan': 'applied a plan',
   'agent.tool.rollback_plan': 'rolled back a plan',
-  'agent.tool.propose_plan': 'proposed a plan',
+  'agent.tool.propose_plan': 'set a plan up for listening',
   'agent.tool.audition': 'switched what is heard',
-  'agent.tool.audition_plan': 'played a plan before approval',
-  'agent.tool.merge_proposal': 'merged a proposal',
-  'agent.tool.discard_proposal': 'discarded a proposal',
+  'agent.tool.audition_plan': 'listened to a plan before applying it',
+  'agent.tool.merge_proposal': 'applied a plan',
+  'agent.tool.discard_proposal': 'rejected a plan',
   'agent.tool.execute': 'ran commands',
   'agent.tool.job_status': 'checked a job',
   'agent.tool.render': 'started a render',
@@ -463,10 +463,11 @@ export const en = {
 
   // The side heard (hearing switch, status bar) and the audition banner.
   'banner.label': 'Audition',
-  // The branch chip in the top bar (m5b-ui-audition; UI redesign 4.3): main and
-  // its head revision, or the heard proposal's name as the banner gives it.
-  'chip.main': 'main',
-  'chip.mainTitle': 'Main, at {revision}',
+  // The chip in the top bar (m5b-ui-audition; UI redesign 4.3): "Project" and
+  // the head revision, or the heard plan's name as the banner gives it. Since
+  // m5c-ui-plans it never reads "main" (the card's words; 4.3).
+  'chip.main': 'Project',
+  'chip.mainTitle': 'The project, version {revision}',
   'chip.proposal': '{lead}, {steps}',
   'chip.generic': 'A plan',
   // The edit guard (m5b-ui-audition; UI redesign 4.5 C5): the tooltip of a
@@ -606,7 +607,7 @@ export const en = {
   'error.session_mismatch': 'The engine is on another session',
   'error.disconnected': 'Not connected to the engine',
   'error.audition_step_dependency': 'A ticked change needs a change you did not tick',
-  'error.audition_budget_exceeded': 'Too many proposals are being auditioned',
+  'error.audition_budget_exceeded': 'Too many plans are being listened to at once',
   'error.not_found': 'Not found',
   'error.invalid_params': 'The request was not valid',
   'error.internal_error': 'The engine hit an internal error',
