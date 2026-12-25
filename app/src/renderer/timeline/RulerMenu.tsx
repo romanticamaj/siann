@@ -2,7 +2,8 @@
 // menu"; ruler-markers' contextmenu) on the shared .menu: .mh with the
 // position, then the items of ruler-menu.ts with their gestures in kbd, a
 // separator before Add marker here. A disabled item is aria-disabled with its
-// reason as its tooltip. The keyboard is menu-popup.ts's.
+// reason at its right in place of its key (the report's .mi rule, as
+// m5c-ui-sends' menus; 11.1, "Styles"). The keyboard is menu-popup.ts's.
 
 import { Fragment, type KeyboardEvent, type Ref } from 'react';
 
@@ -17,8 +18,8 @@ interface Frame {
   readonly onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
 }
 
-// The items of a menu model: a separator between groups; a disabled item
-// aria-disabled with its reason; its key in kbd.
+// The items of a menu model: a separator between groups; its key in kbd; a
+// disabled item aria-disabled with its reason in a <small> instead.
 export function MenuItems<Id extends string>({ t, items, testid, onChoose }: { t: T; items: readonly MenuItem<Id>[]; testid: string; onChoose: (id: Id) => void }) {
   return (
     <>
@@ -32,13 +33,12 @@ export function MenuItems<Id extends string>({ t, items, testid, onChoose }: { t
             data-testid={`${testid}-${item.id}`}
             tabIndex={-1}
             aria-disabled={item.disabled ? true : undefined}
-            title={item.reason ?? undefined}
             onClick={() => {
               if (!item.disabled) onChoose(item.id);
             }}
           >
             {t(item.label)}
-            {item.key === '' ? null : <kbd>{item.key}</kbd>}
+            {item.disabled && item.reason ? <small>{item.reason}</small> : item.key === '' ? null : <kbd>{item.key}</kbd>}
           </button>
         </Fragment>
       ))}

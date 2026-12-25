@@ -47,7 +47,7 @@ function sentenceOf(tool: Tool, t: T, platform: Platform): string {
     case 'select':
       return t('tool.selectHint', { copy: mod('copy'), split: mod('splitClick') });
     case 'range':
-      return t('tool.rangeHint', { split: keyOf('edit.splitRange', platform), remove: keyOf('edit.delete', platform) });
+      return t('tool.rangeHint', { split: keyOf('edit.splitRange', platform), remove: keyOf('edit.deleteTime', platform) });
     case 'split':
       return t('tool.splitHint', { key: mod('noSnap') });
     case 'glue':

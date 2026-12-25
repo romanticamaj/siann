@@ -48,7 +48,6 @@ svg.i.s{width:var(--icon-s);height:var(--icon-s)}
 .zoomer input{width:calc(var(--space) * 21);height:var(--space-3h);accent-color:var(--lit-1)}
 .zoomer .zt{font-size:var(--fs-10h);color:var(--tx-2);padding:0 var(--space-5q);height:calc(var(--space) * 4.5);border-radius:var(--radius-s);border-left:var(--hairline) solid var(--line-2);margin-left:var(--space-half)}
 .zoomer .zt:hover{color:var(--tx-0)}
-.zoomer [aria-disabled=true]{color:var(--tx-4)}
 .zoomer .sep{height:var(--space-3h)}
 .tooltip{position:absolute;z-index:40;background:var(--bg-0);border:var(--hairline) solid var(--line-2);border-radius:var(--radius-m);padding:var(--space-1h) var(--space-2);font-size:var(--fs-small);color:var(--tx-1);box-shadow:var(--menu-shadow);white-space:nowrap;pointer-events:none}
 .tooltip kbd{margin-left:var(--space);border:0;padding:0;background:none;color:var(--tx-hint);font:var(--fw-ui) var(--fs-10h) var(--font-num)}

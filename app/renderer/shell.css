@@ -482,14 +482,24 @@ code, dd { font-family: var(--font-mono); }
 .marker-head .mb > svg { flex: none; }
 .marker-head .mb { flex: 0 0.001 auto; min-width: 0; overflow: hidden; height: calc(var(--space) * 4.5); padding: 0 var(--space-5q); border: var(--hairline) solid transparent; border-radius: var(--radius-s); display: flex; align-items: center; gap: var(--space-3q); color: var(--tx-2); font-size: var(--fs-10h); }
 .marker-head .mb:hover { background: var(--bg-4); border-color: var(--line-2); color: var(--tx-1); }
-.marker-head .mb[aria-disabled="true"] { color: var(--tx-4); background: none; border-color: transparent; }
+.marker-head .mb[aria-disabled="true"] { color: var(--tx-hint); background: none; border-color: transparent; }
 /* The toolbar's menus, the ruler's and the marker menus on the shared .menu,
    and a tool's tooltip on the shared .tooltip: at client coordinates. */
 .grid-menu, .snap-type-menu, .ruler-menu, .marker-menu, .marker-go-menu, .tool-tooltip { position: fixed; outline: none; }
 /* The zoom control and the tooltip on one line each; their Chinese small text 11 px. */
 .zone-project .zoomer { white-space: nowrap; }
 :lang(zh) .zone-project .zoomer .zt, :lang(zh) .tool-tooltip small { font-size: var(--fs-small); }
-.grid-menu .mi[aria-disabled="true"], .snap-type-menu .mi[aria-disabled="true"], .ruler-menu .mi[aria-disabled="true"], .marker-menu .mi[aria-disabled="true"] { color: var(--tx-4); background: none; }
+/* What cannot be chosen keeps 4.5 to 1 (UI redesign 11.1, "Styles"; 11.2):
+   --tx-hint, as m5c-ui-sends' menus, not --tx-4 (2.1 to 1 on --bg-2). A
+   disabled button's reason is its tooltip. */
+.zone-project .zoomer [aria-disabled="true"] { color: var(--tx-hint); }
+/* A menu's hint that is a sentence (the snap types', Adapt to Zoom's) and a
+   disabled item's reason: a <small> at the right in the UI font, as
+   toolbar-a's kbd in --font-ui and the report's .mi rule ("做不到的項目變灰並
+   在右邊寫原因"); Chinese in a hint, a gesture or a reason is 11 px. */
+.grid-menu .mi small, .snap-type-menu .mi small, .ruler-menu .mi small, .marker-menu .mi small { margin-left: auto; padding-left: var(--space-2); color: var(--tx-hint); font-size: var(--fs-10h); }
+:lang(zh) .grid-menu .mi small, :lang(zh) .snap-type-menu .mi small, :lang(zh) .ruler-menu .mi small, :lang(zh) .marker-menu .mi small, :lang(zh) .ruler-menu .mi kbd, :lang(zh) .marker-menu .mi kbd { font-size: var(--fs-small); }
+.grid-menu .mi[aria-disabled="true"], .snap-type-menu .mi[aria-disabled="true"], .ruler-menu .mi[aria-disabled="true"], .marker-menu .mi[aria-disabled="true"] { color: var(--tx-hint); background: none; }
 .marker-go-menu .mono { flex: none; width: calc(var(--space) * 8.5); color: var(--tx-2); }
 /* The Media tab (m5b-ui-media; UR-5): the right zone's content while its
    tab is chosen. The mockup draws the tab but not its content, so these

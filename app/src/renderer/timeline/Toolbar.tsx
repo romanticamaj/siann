@@ -364,8 +364,9 @@ interface MenuFrame {
 
 // The grid menu (toolbar-a's grid menu; spec 3.2 "Grid type", 11.1): the
 // heading, Bar, Beat and 1/2 to 1/32, a separator, Triplets (disabled with
-// its reason where it does not apply), a separator and Adapt to Zoom with
-// its hint; the current value checked.
+// its reason at its right where it does not apply), a separator and Adapt to
+// Zoom with its hint; the current value checked. A hint or a reason is a
+// <small> in the UI font (toolbar-a's kbd in --font-ui), not a key.
 export function GridMenuView({
   t,
   grid,
@@ -389,7 +390,7 @@ export function GridMenuView({
       onClick={() => onChoose(value)}
     >
       {gridLabel(t, value)}
-      {value === 'adapt' ? <kbd>{t('grid.adaptHint')}</kbd> : null}
+      {value === 'adapt' ? <small>{t('grid.adaptHint')}</small> : null}
     </button>
   );
   return (
@@ -415,13 +416,13 @@ export function GridMenuView({
         data-testid="grid-triplets"
         aria-checked={applies && triplet}
         aria-disabled={applies ? undefined : true}
-        title={applies ? undefined : t('grid.tripletsOff')}
         tabIndex={-1}
         onClick={() => {
           if (applies) onTriplet();
         }}
       >
         {t('grid.triplets')}
+        {applies ? null : <small>{t('grid.tripletsOff')}</small>}
       </button>
       <hr />
       {item('adapt')}
@@ -464,7 +465,7 @@ export function SnapTypeMenuView({ t, type, onChoose, position, menuRef, onKeyDo
           onClick={() => onChoose(value)}
         >
           {t(SNAP_TYPE_LABELS[value])}
-          <kbd>{t(SNAP_TYPE_HINTS[value])}</kbd>
+          <small>{t(SNAP_TYPE_HINTS[value])}</small>
         </button>
       ))}
     </div>
