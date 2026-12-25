@@ -16,6 +16,12 @@
 // no agent connected the box is disabled with its reason, and an agent's
 // DELETE /v0/mcp expires its open request. Against capabilities without the
 // feature the part is absent and its space stays.
+//
+// The context tag (m5c-ui-plans; UI redesign 11.1, plans-a): a selected track
+// shows "About: <track> (the selected track)" with the track's colour inside
+// the box, above its input row; a selected clip names its track; its remove
+// control drops the selection from the next agent.request, and a new
+// selection brings the tag back.
 
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
@@ -212,6 +218,54 @@ test('a request is sent, taken, answered by a plan the user then approves, decli
   await row(fourth.id).getByTestId('request-dismiss').click();
   await expect(row(fourth.id)).toHaveCount(0);
   await expect(page.getByTestId('agent-requests')).toHaveCount(0);
+});
+
+test('the context tag names the selected track inside the box; removed, the request reaches the agent without the selection', async () => {
+  test.setTimeout(120_000);
+  const agent = await mixAssistant();
+  await expect(field()).toBeEnabled();
+  const tag = composer().getByTestId('composer-about');
+  await expect(tag).toHaveCount(0);
+  // A selected track: the tag, inside the box and before its input row, with the track's colour.
+  await page.getByTestId('track-header-trk_b').click({ position: { x: 4, y: 4 } });
+  await expect(tag).toHaveText(t('composer.about', { name: 'Bass', count: 1 }));
+  const placed = await composer().evaluate((box) => {
+    const ctx = box.querySelector<HTMLElement>(':scope > .ctx')!;
+    const row = box.querySelector<HTMLElement>(':scope > .in')!;
+    const dot = ctx.querySelector<HTMLElement>('.tdot')!;
+    const outer = box.getBoundingClientRect();
+    const inner = ctx.getBoundingClientRect();
+    return {
+      order: [...box.children].map((c) => c.className),
+      inside: inner.left >= outer.left && inner.right <= outer.right && inner.top >= outer.top && inner.bottom <= outer.bottom,
+      above: inner.bottom <= row.getBoundingClientRect().top + 0.5,
+      dot: getComputedStyle(dot).backgroundColor,
+      track: getComputedStyle(document.documentElement).getPropertyValue(dot.style.getPropertyValue('--c').replace(/^var\((.*)\)$/, '$1')).trim(),
+    };
+  });
+  expect(placed.order).toEqual(['ctx', 'in']);
+  expect(placed.inside).toBe(true);
+  expect(placed.above).toBe(true);
+  expect(placed.track).not.toBe('');
+  expect(placed.dot).not.toBe('rgba(0, 0, 0, 0)');
+  // A selected clip names its track (which the click selects too).
+  await clickClip('clp_a');
+  await expect(tag).toHaveText(t('composer.about', { name: 'Drums', count: 1 }));
+  // Sent with the tag: the selection goes with the request.
+  const withTag = await send('With the selection');
+  expect(withTag.context.selection).toEqual({ tracks: ['trk_a'], clips: ['clp_a'] });
+  // Removed: the tag goes and the next request carries no selection, while the clip stays selected.
+  await composer().getByTestId('composer-about-remove').click();
+  await expect(tag).toHaveCount(0);
+  const without = await send('Without the selection');
+  expect(without.context.selection).toEqual({ tracks: [], clips: [] });
+  await expect(tag).toHaveCount(0);
+  // A new selection brings the tag back, and it goes with the request again.
+  await page.getByTestId('track-header-trk_b').click({ position: { x: 4, y: 4 } });
+  await expect(tag).toHaveText(t('composer.about', { name: 'Bass', count: 1 }));
+  const again = await send('With the selection again');
+  expect(again.context.selection.tracks).toEqual(['trk_b']);
+  await agent.end();
 });
 
 test('an Enter that confirms an input-method composition sends nothing, and its Escape keeps the focus in the box', async () => {

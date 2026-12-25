@@ -2577,7 +2577,8 @@ test('Sends and buses tour (m5c-ui-sends)', async () => {
 // with a partial selection (what becomes of the rest), listening (B: the
 // ticks locked), Reject... asking why, a plan that needs an update with "Ask
 // <agent> to redo it", and History: Applied N / M with Undo this plan,
-// Rejected with the reason, Undone; Technical details open.
+// Rejected with the reason, Undone; Technical details open; and the
+// composer's context tag for a selected track, the toasts gone.
 const PLANS_FEATURE = 'm5c-ui-plans';
 
 test('AI plans tour (m5c-ui-plans)', async () => {
@@ -2627,7 +2628,7 @@ test('AI plans tour (m5c-ui-plans)', async () => {
     await selectPlan(page, liftHash);
     await expect(page.getByTestId('plan-group-waiting')).toBeVisible();
     await scrollTo('plan-review');
-    await shoot(page, 'AI plans: waiting for you', `Two plans wait (${hash8(liftHash)} on the card, ${hash8(tidyHash)} as a row under it): "Waiting for you" heads them apart from History. The card: the badge, the title and the intent, "by ux-tour · <time> · 5 changes" (no hash, no revision), the five changes in user wording, the A/B block, Reject... and "Apply 5 / 5". Reference: mix-ai/shots/plans-a.png.`, { number: next(), ...feature });
+    await shoot(page, 'AI plans: waiting for you', `Two plans wait (${hash8(liftHash)} on the card, ${hash8(tidyHash)} as a row under it): "Waiting for you · 2" heads them apart from History, with "No. 1" at the right (the card's place among them, plans-a's "第 1 份"). The card: the badge, the title and the intent, "by ux-tour · <time> · 5 changes" (no hash, no revision), the five changes in user wording, the A/B block, Reject... and "Apply 5 / 5". Reference: mix-ai/shots/plans-a.png.`, { number: next(), ...feature });
     for (const step of [2, 4]) await page.getByTestId(`step-${step}`).getByRole('checkbox').uncheck();
     await expect(page.getByTestId('plan-rest')).toBeVisible();
     await shoot(page, 'AI plans: a partial selection says what happens to the rest', 'Changes 3 and 5 unticked: the primary reads "Apply 3 / 5" and the line above it says the 2 unticked changes go back to ux-tour; the plan stays waiting and whole until Apply.', { number: next(), ...feature });
@@ -2670,6 +2671,12 @@ test('AI plans tour (m5c-ui-plans)', async () => {
     await expect(page.getByTestId(`plan-undo-${hash8(subHash)}`)).toHaveCount(0);
     await scrollTo('plan-review');
     await shoot(page, 'AI plans: history after Undo this plan', 'Undo this plan (plan.rollback) took the applied changes back out as one new revision: its row reads Undone; the rejected plan keeps its reason; the plan that needs an update still waits.', { number: next(), ...feature });
+
+    // The composer's context tag: Vox BG selected, the plan toasts gone so the box shows.
+    await page.getByTestId('track-header-trk_voxbg').click({ position: { x: 4, y: 4 } });
+    await expect(page.getByTestId('composer-about')).toBeVisible();
+    await expect(page.getByTestId('toast')).toHaveCount(0, { timeout: 30_000 });
+    await shoot(page, 'AI plans: the composer names the selected track', 'Vox BG selected: inside the "ask the agent" box, above its input row, the tag "About: Vox BG (the selected track)" with the track\'s colour dot and its x, which sends the next request without the selection (until the selection changes). The group heads carry plans-a\'s right-hand figures: the history\'s count beside "History". Reference: mix-ai/shots/plans-a.png column A.', { number: next(), ...feature });
   } finally {
     engine?.close();
     await app?.close().catch(() => undefined);

@@ -1329,7 +1329,11 @@ test('the DSP load, the Meter tab, the loudness row and the Meter panel fit in e
 // and the pseudo-locale, at 1440x900 and 1024x700: an open request sent and one taken,
 // under them the closed one in each closed state in turn (answered with a
 // message, declined, cancelled, then expired by the agent's disconnect).
-test('the composer, its send control, the request states and their controls fit in every locale at either window size', async () => {
+// m5c-ui-plans: with a track selected, the context tag inside the box ("About:
+// Vox BG (the selected track)", plans-a) and its remove control: the tag stays
+// in the box and the zone, the remove control is whole, and words cut by the
+// tag's width keep their whole text in the tooltip (11.2).
+test('the composer, its context tag, its send control, the request states and their controls fit in every locale at either window size', async () => {
   test.setTimeout(300_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-composer-'));
   const sessionDir = seedBundle(scratch, TRACKS);
@@ -1353,7 +1357,7 @@ test('the composer, its send control, the request states and their controls fit 
   const failures: string[] = [];
   // Each locale at 1440x900, then each at 1024x700 (m5b-ui-keymap, acceptance
   // 7); the window goes back to 1440x900 for the next step.
-  const check = async (state: string) => {
+  const check = async (state: string, tag = false) => {
     for (const [size, locale] of SIZES.flatMap((s) => LOCALES.map((l) => [s, l] as const))) {
       if (locale === LOCALES[0]) {
         await layOut(size, ['right']);
@@ -1366,10 +1370,21 @@ test('the composer, its send control, the request states and their controls fit 
         store.setLocale(next);
       }, locale);
       await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
-      const report = await page.evaluate(() => {
+      const report = await page.evaluate((withTag) => {
         const out: string[] = [];
         const zone = document.querySelector<HTMLElement>('[data-region="right-zone"]')!.getBoundingClientRect();
-        for (const el of document.querySelectorAll<HTMLElement>('[data-part="composer"], [data-part="composer"] .send, .request-state, .request button, .composer-refusal')) {
+        const composer = document.querySelector<HTMLElement>('[data-part="composer"]')!.getBoundingClientRect();
+        const ctx = document.querySelector<HTMLElement>('[data-part="composer"] .ctx');
+        if (withTag !== (ctx !== null)) out.push(withTag ? 'no context tag' : 'a context tag without a selection');
+        if (ctx) {
+          const box = ctx.getBoundingClientRect();
+          if (box.left < composer.left - 0.5 || box.right > composer.right + 0.5 || box.top < composer.top - 0.5 || box.bottom > composer.bottom + 0.5) out.push(`tag "${ctx.textContent}" outside the box`);
+          const words = ctx.querySelector<HTMLElement>(':scope > span:not(.tdot)')!;
+          if (words.scrollWidth > words.clientWidth && words.title !== words.textContent) out.push(`tag "${words.textContent}" cut without its tooltip`);
+          const remove = ctx.querySelector<HTMLElement>('button')!.getBoundingClientRect();
+          if (remove.width < 1 || remove.right > box.right + 0.5 || remove.left < box.left - 0.5) out.push(`tag's remove control cut (${remove.left}-${remove.right} in ${box.left}-${box.right})`);
+        }
+        for (const el of document.querySelectorAll<HTMLElement>('[data-part="composer"], [data-part="composer"] .send, [data-part="composer"] .ctx, [data-part="composer"] .ctx button, .request-state, .request button, .composer-refusal')) {
           const box = el.getBoundingClientRect();
           if (el.scrollWidth > el.clientWidth) out.push(`${el.className} "${el.textContent}" ${el.scrollWidth} > ${el.clientWidth}`);
           if (box.right > zone.right + 0.5 || box.left < zone.left - 0.5) out.push(`${el.className} "${el.textContent}" outside the zone`);
@@ -1383,12 +1398,18 @@ test('the composer, its send control, the request states and their controls fit 
         const area = document.querySelector<HTMLTextAreaElement>('[data-part="composer"] textarea')!;
         if (area.value === '' && area.scrollHeight > area.clientHeight + 1) out.push(`placeholder "${area.placeholder}" wraps`);
         return out;
-      });
+      }, tag);
       for (const entry of report) failures.push(`${locale} ${what}: ${entry}`);
     }
     await layOut(SIZES[0]!, ['right']);
   };
   await check('empty');
+  // A selected track: the context tag inside the box (the longest name of the session).
+  await page.getByTestId('track-header-trk_voxlead').click({ position: { x: 4, y: 4 } });
+  await expect(page.getByTestId('composer-about')).toBeVisible();
+  await check('about', true);
+  await page.getByTestId('composer-about-remove').click();
+  await expect(page.getByTestId('composer-about')).toHaveCount(0);
   // next_request takes the oldest pending request.
   const take = async () => ((await agent.tool('next_request', { waitMs: 0 })).request as { id: string }).id;
   await send('Taken request');

@@ -281,7 +281,13 @@ test('waiting plans sit apart from history; the card has plans-a\'s parts and no
   // The newest waiting plan is the card; the earlier one a waiting row above History.
   await expect(card(hash)).toBeVisible();
   await expect(page.getByTestId(`plan-${hash8(earlier)}`)).toHaveClass(/\bhrow\b/);
-  await expect(page.getByTestId('plan-group-waiting')).toHaveText(t('plans.waiting', { count: 2 }));
+  // plans-a's head: the count, and at the right the card's place among the waiting plans.
+  await expect(page.getByTestId('plan-group-waiting').locator(':scope > span')).toHaveText([t('plans.waiting', { count: 2 }), t('plans.waitingPosition', { position: 1 })]);
+  const head = await page.getByTestId('plan-group-waiting').evaluate((grp) => {
+    const [name, place] = [...grp.children].map((c) => c.getBoundingClientRect());
+    return { atRight: Math.abs(grp.getBoundingClientRect().right - parseFloat(getComputedStyle(grp).paddingRight) - place!.right) < 1, apart: place!.left > name!.right };
+  });
+  expect(head).toEqual({ atRight: true, apart: true });
   await expect(page.getByTestId('plan-group-history')).toHaveCount(0);
   for (const id of ['right-tabs', 'tab-plans', 'plan-card', 'plan-head', 'plan-meta', 'plan-badge', 'plan-steps', 'plan-steps-head', 'plan-actions', 'agent-row', 'plan-title', 'composer']) {
     await expect(page.locator(`[data-region="right-zone"] [data-part="${id}"]`), id).toHaveCount(1);
@@ -305,15 +311,30 @@ test('waiting plans sit apart from history; the card has plans-a\'s parts and no
   // The reject goes to History, which a waiting plan never joins.
   await page.getByTestId('plan-reject').click();
   await page.getByTestId('plan-reject').click();
-  await expect(page.getByTestId('plan-group-history')).toHaveText(t('plans.history'));
+  await expect(page.getByTestId('plan-group-history').locator(':scope > span')).toHaveText([t('plans.history'), t('plans.historyCount', { count: 1 })]);
   await expect(page.getByTestId(`plan-${hash8(earlier)}`)).toHaveText(new RegExp(t('planStatus.rejected')));
   await expect(card(hash)).toBeVisible();
-  await expect(page.getByTestId('plan-group-waiting')).toHaveText(t('plans.waiting', { count: 1 }));
+  // One waiting plan: the count alone, as plans-a C draws it.
+  await expect(page.getByTestId('plan-group-waiting').locator(':scope > span')).toHaveText([t('plans.waiting', { count: 1 })]);
 });
+
+// plans-a's A/B switch: the pressed half fills the 36 px block but its 2 px
+// padding (the shared .ab rule's align-items:center must not centre it at its
+// content height), in the A and in the B state.
+async function abFill(): Promise<{ block: number; halves: number[] }> {
+  return page.locator('[data-part="plan-card"] .ab').evaluate((ab) => {
+    const style = getComputedStyle(ab);
+    const inner = ab.getBoundingClientRect().height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth);
+    return { block: Math.round(inner), halves: [...ab.querySelectorAll('button')].map((b) => Math.round(b.getBoundingClientRect().height)) };
+  });
+}
 
 test('listening with some steps ticked leaves the plan waiting and whole; stop, then Apply 6 / 6 lands it as one revision', async () => {
   const hash = await submitted(await agent(), SIX);
   await expect(page.getByTestId('plan-listen-a')).toHaveAttribute('aria-pressed', 'true');
+  const a = await abFill();
+  expect(a.halves).toEqual([a.block, a.block]);
+  expect(a.block).toBeGreaterThan(24);
   await page.getByTestId('step-2').getByRole('checkbox').uncheck();
   await page.getByTestId('step-4').getByRole('checkbox').uncheck();
   await expect(page.getByTestId('plan-approve-apply')).toHaveText(`${t('plans.applySome', { count: 4, total: 6 })}⏎`);
@@ -322,6 +343,8 @@ test('listening with some steps ticked leaves the plan waiting and whole; stop, 
   await expect.poll(async () => (await inspect()).heard).toBe('preview');
   await expect(page.getByTestId('plan-listen-b')).toHaveAttribute('aria-pressed', 'true');
   await expect(stateBadge(hash)).toHaveText(t('planStatus.listening'));
+  const b = await abFill();
+  expect(b.halves).toEqual([b.block, b.block]);
   const previewed = await status(hash);
   expect(previewed.hash).toBe(hash);
   expect(previewed.state).toBe('validated');

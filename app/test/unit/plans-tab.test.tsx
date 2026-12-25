@@ -33,7 +33,8 @@ import { Shell } from '../../src/renderer/shell/Shell';
 import { ToastStore } from '../../src/renderer/shell/toast-store';
 import type { Agent } from '../../src/renderer/model/agents';
 import { planEntry, type PlanEntry } from '../../src/renderer/model/plan-store';
-import { find, findAll, INTENT, mockupPlans, mockupPreview, mockupRightZone, mockupSnapshot, parse, PENDING, STALE, textOf, TITLE, type Node } from './support/mockup-plan';
+import { find, findAll, INTENT, mockupPlans, mockupPreview, mockupRightZone, mockupSnapshot, parse, PENDING, STALE, T, textOf, TITLE, type Node } from './support/mockup-plan';
+import { translator } from '../../src/renderer/i18n/t';
 
 const FIXTURES = path.resolve(__dirname, '..', '..', '..', 'test', 'unit', 'fixtures');
 const FULL = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'capabilities-full.json'), 'utf8')) as Capabilities;
@@ -140,7 +141,7 @@ function plansA(): Node[] {
   assert.equal(columns.length, 4, 'plans-a draws four states');
   return columns;
 }
-const [, LISTENING, NEEDS_UPDATE, NO_AGENT] = plansA();
+const [WAITING, LISTENING, NEEDS_UPDATE, NO_AGENT] = plansA();
 
 // The classes of a node's element children, an svg's and an empty span's left out.
 const kids = (n: Node) => n.children.filter((c) => c.tag !== 'svg' && c.tag !== 'kbd').map((c) => c.classes.join('.') || c.tag);
@@ -206,14 +207,65 @@ test("the card's structure is plans-a's: .card-h (.meta, h3, p), .steps-h, the s
   assert.match(textOf(acts.children[1]!), /^Apply 4 \/ 6/);
 });
 
+// plans-a's group heads are .grp > span + span: "待你決定 · 2" with "第 1 份"
+// at the right (the card's place among two or more waiting plans), "待你決定
+// · 1" alone, and "紀錄" with "4 份" (the history's count) at the right.
+test("the group heads are plans-a's: the name, then the card's place or the history's count at the right", () => {
+  const mockGrps = [...findAll(LISTENING, hasClass('grp')), ...findAll(NEEDS_UPDATE, hasClass('grp'))];
+  assert.deepEqual(mockGrps.map((g) => g.children.map((c) => c.tag)), [['span', 'span'], ['span'], ['span', 'span']]);
+  assert.deepEqual(mockGrps.map((g) => g.children.map(textOf)), [['待你決定 · 2', '第 1 份'], ['待你決定 · 1'], ['紀錄', '4 份']]);
+  const zone = appRightZone(render());
+  const grps = findAll(find(zone, hasClass('p-scroll'))!, hasClass('grp'));
+  assert.deepEqual(grps.map((g) => g.children.map((c) => c.tag)), [['span', 'span'], ['span', 'span']]);
+  assert.deepEqual(grps.map((g) => g.children.map(textOf)), [['Waiting for you · 2', 'No. 1'], ['History', '2 plans']]);
+  // The zh-TW words are plans-a's.
+  const zh = translator('zh-Hant');
+  assert.deepEqual([zh('plans.waiting', { count: 2 }), zh('plans.waitingPosition', { position: 1 }), zh('plans.history'), zh('plans.historyCount', { count: 4 })], ['待你決定 · 2', '第 1 份', '紀錄', '4 份']);
+  assert.equal(translator('en')('plans.historyCount', { count: 1 }), '1 plan');
+  // One waiting plan: no place at the right, as plans-a C draws it.
+  const one = appRightZone(render({ plans: mockupPlans().filter((p) => p.hash !== STALE) }));
+  const head = find(one, (n) => n.attrs['data-testid'] === 'plan-group-waiting')!;
+  assert.deepEqual(head.children.map(textOf), ['Waiting for you · 1']);
+});
+
+// plans-a's .ab is a 36 px two-part switch whose pressed half fills it
+// (.ab{display:grid;grid-template-columns:1fr 1fr;height:36px;padding:2px;gap:2px},
+// no align-items): the shared .ab rule's align-items:center would centre the
+// buttons at their content height, so the card's rule stretches them.
+test("the card's A/B block stretches its two halves to the block's height, as plans-a's grid does", () => {
+  const css = fs.readFileSync(path.resolve(__dirname, '..', '..', 'renderer', 'shell.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((m) => m[1]!.trim() === '.plans .card .ab');
+  assert.ok(rule, 'the card rule is in shell.css');
+  assert.match(rule[2]!, /(?:^|;)\s*align-items:\s*stretch\s*(?:;|$)/);
+  const shared = fs.readFileSync(path.resolve(__dirname, '..', '..', 'renderer', 'ui', 'right-zone.css'), 'utf8');
+  assert.match(shared, /\.ab\{[^}]*align-items:center/, 'the shared rule it overrides');
+});
+
+// plans-a A: .composer > span.ctx (span.tdot, "關於：Vox BG（目前選取的音軌）") + div.in;
+// B and C: .composer > div.in. The tag is inside the box, never a wrapper outside it.
+test("the composer is plans-a's: the context tag inside the box before its input row; without one, the input row alone", () => {
+  const mockWith = find(WAITING, hasClass('composer'))!;
+  const mockWithout = find(LISTENING, hasClass('composer'))!;
+  assert.deepEqual(kids(mockWith), ['ctx', 'in']);
+  assert.deepEqual(kids(mockWithout), ['in']);
+  assert.deepEqual(kids(mockWith.children[0]!), ['tdot']);
+  const about = { name: 'Vox BG', track: T.kick, count: 1, clips: false };
+  const withTag = find(appRightZone(render({ composerAbout: about, onRemoveAbout: () => undefined })), hasClass('composer'))!;
+  assert.deepEqual(kids(withTag), kids(mockWith));
+  assert.deepEqual(kids(withTag.children[0]!)[0], 'tdot', 'the colour dot first, as plans-a');
+  assert.equal(find(appRightZone(render({ composerAbout: about })), hasClass('composer-ctx')), undefined, 'no wrapper outside the box');
+  const without = find(appRightZone(render()), hasClass('composer'))!;
+  assert.deepEqual(kids(without), kids(mockWithout));
+});
+
 test("the groups and the rows are plans-a's: .grp, the card, the waiting rows, .grp History, the history rows", () => {
   const zone = appRightZone(render());
   const scroll = find(zone, hasClass('p-scroll'))!;
   const seq = scroll.children.map((c) => (c.classes.includes('hrow') ? `hrow:${c.attrs['data-testid']}` : c.classes[0] ?? c.tag));
   assert.deepEqual(seq, ['grp', 'card', `hrow:plan-cccccccc`, 'grp', 'hrow:plan-aaaaaaaa', 'hrow:plan-bbbbbbbb']);
   const grps = findAll(scroll, hasClass('grp'));
-  assert.equal(textOf(grps[0]!), 'Waiting for you · 2');
-  assert.equal(textOf(grps[1]!), 'History');
+  assert.equal(textOf(grps[0]!.children[0]!), 'Waiting for you · 2');
+  assert.equal(textOf(grps[1]!.children[0]!), 'History');
   // A row: .tt, the badge, .sub (an applied plan's Undo in a second .sub), as plans-a draws them.
   const mRows = findAll(NEEDS_UPDATE, hasClass('hrow'));
   const rows = findAll(scroll, hasClass('hrow'));
