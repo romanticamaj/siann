@@ -23,6 +23,10 @@
 //     .tech          Technical details, closed: the hash, the base revision,
 //                    each step's raw JSON and the plan.preview entities
 //
+// The old mockup's ids name their successors (11.2: reported as differing):
+// hearing-switch the .ab block, plan-audition B, plan-summary the meta line,
+// plan-approve the primary, plan-reject Reject... and Send rejection.
+//
 // The card shows no hash and no revision outside Technical details, and
 // nothing here runs a request: PlanPanel does.
 
@@ -141,6 +145,7 @@ export function PlanCard(props: PlanCardProps) {
         type="button"
         className={kind === 'primary' ? 'btn primary' : 'btn danger'}
         data-testid={ACTION_TEST_IDS[entry.id]}
+        data-part={entry.id === 'reject' ? 'plan-reject' : kind === 'primary' ? 'plan-approve' : undefined}
         disabled={busy || reason !== undefined}
         title={reason}
         onClick={() => {
@@ -191,7 +196,7 @@ export function PlanCard(props: PlanCardProps) {
           <span className={badgeClass(card.status)} data-part="plan-badge" data-testid={`plan-state-${hash8(plan.hash)}`} data-state={plan.state} data-status={card.status}>
             {card.statusText}
           </span>
-          <span {...ISOLATE}>{card.meta}</span>
+          <span data-part="plan-summary" {...ISOLATE}>{card.meta}</span>
         </div>
         <h3 data-part="plan-title" data-testid="plan-title" {...ISOLATE}>
           {card.title}
@@ -260,7 +265,7 @@ export function PlanCard(props: PlanCardProps) {
             {t('plans.listen')}
             <kbd>{keyOf('audition.flip')}</kbd>
           </div>
-          <div className="ab" role="group" aria-label={t('plans.listenLabel')} data-heard={listen.heard}>
+          <div className="ab" role="group" aria-label={t('plans.listenLabel')} data-part="hearing-switch" data-heard={listen.heard}>
             <button type="button" data-testid={ACTION_TEST_IDS.stop} aria-pressed={listen.heard === 'a'} disabled={busy} onClick={() => listen.heard === 'b' && props.onRun(listen.a)}>
               <i>{t('plans.keyA')}</i>
               {t('plans.sideA')}
@@ -268,6 +273,7 @@ export function PlanCard(props: PlanCardProps) {
             <button
               type="button"
               className="b"
+              data-part="plan-audition"
               data-testid={ACTION_TEST_IDS.listen}
               aria-pressed={listen.heard === 'b'}
               disabled={busy || set.disabled.has('listen')}
@@ -330,7 +336,7 @@ export function PlanCard(props: PlanCardProps) {
           <button type="button" className="btn" data-testid="plan-reject-cancel" disabled={busy} onClick={() => props.onRejecting(false)}>
             {t('plans.cancel')}
           </button>
-          <button type="button" className="btn danger" data-testid="plan-reject" disabled={busy} onClick={() => props.onRun(reject)}>
+          <button type="button" className="btn danger" data-part="plan-reject" data-testid="plan-reject" disabled={busy} onClick={() => props.onRun(reject)}>
             {t('plans.sendReject')}
           </button>
         </div>
