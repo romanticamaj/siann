@@ -213,8 +213,9 @@ test('the grid menu is the shared .menu: .mh, the seven values, hr, Triplets, hr
   assert.deepEqual(items.map((el) => text(el).replace(/finer as you zoom in$/, '')), ['Bar', 'Beat', '1/2', '1/4', '1/8', '1/16', '1/32', 'Triplets', 'Adapt to Zoom']);
   assert.deepEqual(items.map((el) => el.attrs.role), [...Array(7).fill('menuitemradio'), 'menuitemcheckbox', 'menuitemradio']);
   assert.deepEqual(items.map((el) => classes(el).includes('chk')), [false, false, false, false, false, true, false, false, false]);
-  assert.equal(text(find(items[8]!, (el) => el.tag === 'kbd')), 'finer as you zoom in');
-  assert.ok(!findAll(app, (el) => el.tag === 'kbd' && text(el) !== 'finer as you zoom in').length, 'no item is marked as the default');
+  // Adapt to Zoom's hint is a sentence: a <small> in the UI font (toolbar-a's kbd in --font-ui), not a kbd in the number font (11.1, "Styles").
+  assert.equal(text(find(items[8]!, (el) => el.tag === 'small')), 'finer as you zoom in');
+  assert.ok(!findAll(app, (el) => el.tag === 'kbd').length, 'no kbd: no item is marked as the default, and the hint is not a key');
   // Triplets: checked when on; aria-disabled with its reason for Bar, Beat and Adapt to Zoom.
   const tripOn = elements(view('1/8', true)).filter((el) => el.tag === 'button')[7]!;
   assert.equal(tripOn.attrs['aria-checked'], 'true');
@@ -222,7 +223,9 @@ test('the grid menu is the shared .menu: .mh, the seven values, hr, Triplets, hr
   for (const grid of ['bar', 'beat', 'adapt'] as const) {
     const trip = elements(view(grid, true)).filter((el) => el.tag === 'button')[7]!;
     assert.equal(trip.attrs['aria-disabled'], 'true', grid);
-    assert.equal(trip.attrs.title, en('grid.tripletsOff'), grid);
+    // Its reason is written at its right (the report's .mi rule, m5c-ui-sends' decision; 11.1, "Styles"), not only in a tooltip.
+    assert.equal(text(find(trip, (el) => el.tag === 'small')), en('grid.tripletsOff'), grid);
+    assert.equal(trip.attrs.title, undefined, grid);
     assert.ok(!classes(trip).includes('chk'), `${grid}: no T shown, no tick`);
   }
   assert.equal(elements(view('adapt', false)).filter((el) => el.tag === 'button').findIndex((el) => classes(el).includes('chk')), 8);
@@ -235,19 +238,21 @@ test('the grid menu is the shared .menu: .mh, the seven values, hr, Triplets, hr
   assert.equal(text(zhItems[8]!), text(mItems[8]!));
 });
 
-test('the snap type menu: four .mi, one sentence each in its kbd, .chk on the current type', () => {
+test('the snap type menu: four .mi, one sentence each in its small, .chk on the current type', () => {
   const view = (type: SnapType, t = en) => parse(renderToStaticMarkup(<SnapTypeMenuView t={t} type={type} onChoose={noop} />)).children[0] as Element;
   const app = view('events');
   const mockup = snapMenuMarkup('事件');
   assert.ok(classes(app).includes('menu'));
   assert.equal(app.attrs.role, 'menu');
   assert.equal(app.attrs['data-testid'], 'snap-type-menu');
-  assert.deepEqual(elements(app).map((el) => shape(el)), elements(mockup).map((el) => shape(el)));
+  // The mockup's sentence is a kbd set in --font-ui; the app's is a <small> in the UI font (11.1, "Styles").
+  assert.deepEqual(elements(app).map((el) => shape(el)), elements(mockup).map((el) => shape(el).replace('kbd()', 'small()')));
   const items = elements(app);
   assert.deepEqual(items.map((el) => el.attrs['data-testid']), ['snap-type-grid', 'snap-type-gridRelative', 'snap-type-events', 'snap-type-cursor']);
   assert.deepEqual(items.map((el) => el.attrs.role), Array(4).fill('menuitemradio'));
   assert.deepEqual(items.map((el) => classes(el).includes('chk')), [false, false, true, false]);
-  for (const item of items) assert.ok(text(find(item, (el) => el.tag === 'kbd')).length > 0, 'one sentence per type');
+  for (const item of items) assert.ok(text(find(item, (el) => el.tag === 'small')).length > 0, 'one sentence per type');
+  assert.ok(!findAll(app, (el) => el.tag === 'kbd').length, 'a sentence is not a key');
   // zh-TW: the mockup's words and sentences.
   assert.deepEqual(elements(view('grid', zh)).map(text), elements(snapMenuMarkup()).map(text));
 });

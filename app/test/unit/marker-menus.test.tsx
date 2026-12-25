@@ -111,7 +111,10 @@ test('the marker menu: .mh with the marker, Rename with its kbd, Move cursor, th
   const app = first(renderToStaticMarkup(<MarkerMenuView t={en} header="x" items={guarded} onChoose={noop} />));
   const buttons = elements(app).filter((el) => el.tag === 'button');
   assert.deepEqual(buttons.map((b) => b.attrs['aria-disabled']), ['true', undefined, 'true']);
-  assert.deepEqual(buttons.map((b) => b.attrs.title), ['held', undefined, 'held']);
+  // A disabled item shows its reason at its right in place of its key (11.1, "Styles"), not only in a tooltip.
+  assert.deepEqual(buttons.map((b) => findAll(b, (el) => el.tag === 'small').map(text).join('')), ['held', '', 'held']);
+  assert.deepEqual(buttons.map((b) => findAll(b, (el) => el.tag === 'kbd').length), [0, 0, 0]);
+  assert.deepEqual(buttons.map((b) => b.attrs.title), [undefined, undefined, undefined]);
 });
 
 test('the ruler\'s menu: .mh Position, the three items with their gestures, hr, Add marker here; no time format items', () => {
@@ -127,5 +130,7 @@ test('the ruler\'s menu: .mh Position, the three items with their gestures, hr, 
   const disabled = rulerMenuItems({ ...input, locators: null }, en, 'other');
   const off = elements(first(renderToStaticMarkup(<RulerMenuView t={en} header="x" items={disabled} onChoose={noop} />))).filter((el) => el.tag === 'button')[1]!;
   assert.equal(off.attrs['aria-disabled'], 'true');
-  assert.equal(off.attrs.title, en('rulerMenu.noLocators'));
+  assert.equal(text(find(off, (el) => el.tag === 'small')), en('rulerMenu.noLocators'));
+  assert.equal(findAll(off, (el) => el.tag === 'kbd').length, 0, 'the reason takes the gesture\'s place');
+  assert.equal(off.attrs.title, undefined);
 });

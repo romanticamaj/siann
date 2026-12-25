@@ -2571,7 +2571,10 @@ test('Sends and buses tour (m5c-ui-sends)', async () => {
 // redesign 3.2, 3.6, 11.1; the UX review's arrange mockup, toolbar-a and
 // ruler-markers), appended after the sends tour's: the grid menu with its
 // note values and Triplets, a tool's tooltip, the hint line, the zoom control,
-// the ruler's menu, the marker head's Go to list and a marker's menu.
+// the ruler's menu, the marker head's Go to list; then, with the locators at
+// 5.1 and 9.1, cycle on, a named marker and a cycle marker, the locator band's
+// text, the Go to list with its Cycle markers section and a cycle marker's
+// menu (ruler-markers.png, ruler-markers-state2.png and -state3.png).
 const TOOLBAR_RULER_FEATURE = 'm5c-ui-toolbar-ruler';
 
 test('Toolbar and ruler tour (m5c-ui-toolbar-ruler)', async () => {
@@ -2588,6 +2591,7 @@ test('Toolbar and ruler tour (m5c-ui-toolbar-ruler)', async () => {
   const next = () => number++;
   const feature = { feature: TOOLBAR_RULER_FEATURE };
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-toolbar-ruler-'));
+  let engine: EngineClient | undefined;
   try {
     const bundle = prepareBundle();
     await launch(path.dirname(bundle));
@@ -2613,7 +2617,47 @@ test('Toolbar and ruler tour (m5c-ui-toolbar-ruler)', async () => {
     await expect(page.getByTestId('marker-go-menu')).toBeVisible();
     await shoot(page, 'Marker head: + Marker, + Cycle and the Go to list', 'The marker head has + Marker, + Cycle (disabled until the locators are set, with the reason) and Go to, which lists the position markers with their positions and keys, then the cycle markers. Reference: ruler-markers.png.', { number: next(), ...feature });
     await page.keyboard.press('Escape');
+    await expect(page.getByTestId('marker-go-menu')).toHaveCount(0);
+    // The locators at 5.1 and 9.1 (120 BPM in 4/4: a bar is two seconds), a
+    // named marker at 3.1 and a cycle marker "Loop" over 9.1 to 13.1; cycle on.
+    const BAR = 2 * RATE;
+    engine = await engineClient(page);
+    await engine.call('command.execute', {
+      commands: [
+        { op: 'session.set_locators', left: String(4 * BAR), right: String(8 * BAR) },
+        { op: 'marker.add', markerId: 'mk_tour_verse', position: String(2 * BAR), name: 'Verse' },
+        { op: 'marker.add', markerId: 'mk_tour_loop', position: String(8 * BAR), length: String(4 * BAR), name: 'Loop' },
+      ],
+    });
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __siannTimeline: { markers(): unknown[] } }).__siannTimeline.markers().length)).toBe(3);
+    // From the session's start, zoomed out until 28 seconds (bar 15) are in view.
+    const viewOf = () => page.evaluate(() => (window as unknown as { __siannTimeline: { view(): { framesPerPixel: number; width: number } } }).__siannTimeline.view());
+    await page.mouse.click(canvas.x + canvas.width - 20, canvas.y + canvas.height - 40);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Shift+KeyF');
+    for (let i = 0; i < 16; i += 1) {
+      const v = await viewOf();
+      if (v.framesPerPixel * v.width >= RATE * 28) break;
+      await page.keyboard.press('KeyG');
+      await expect.poll(async () => (await viewOf()).framesPerPixel).toBeGreaterThan(v.framesPerPixel);
+    }
+    await page.getByTestId('transport-cycle').click();
+    await expect(page.getByTestId('transport-cycle')).toHaveAttribute('aria-pressed', 'true');
+    await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
+    await shoot(page, 'Ruler: the locator band with cycle on, and the markers', 'The locators at 5.1 and 9.1 with cycle on: the band reads "L 5.1", the catalog\'s Cycle and "9.1 R" (bar.beat, as the top bar\'s locator cell; no tick count), the lanes under it tinted. The marker row shows marker 1 at the cursor, "Verse" at 3.1 and the cycle marker "Loop" over 9.1 to 13.1. Reference: ruler-markers.png.', { number: next(), ...feature });
+    await page.getByTestId('marker-go-to').click();
+    await expect(page.getByTestId('marker-go-menu')).toBeVisible();
+    await expect(page.getByTestId('marker-go-menu').locator('.mh')).toHaveCount(2);
+    await shoot(page, 'Marker head: the Go to list with its cycle markers', 'Go to lists, under "Markers", the position markers in position order with their bar.beat position, number and name ("(unnamed)" without one) and the key of Go to Marker N, then, under "Cycle markers", "Loop", which sets the locators to its range. + Cycle is enabled now that the locators are set. Reference: ruler-markers-state3.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('marker-go-menu')).toHaveCount(0);
+    const loop = (await page.evaluate(() => (window as unknown as { __siannTimeline: { markers(): Array<{ id: string; label: { x: number } }> } }).__siannTimeline.markers())).find((s) => s.id === 'mk_tour_loop')!;
+    await page.mouse.click(canvas.x + loop.label.x + 4, canvas.y + 50, { button: 'right' });
+    await expect(page.getByTestId('marker-menu')).toBeVisible();
+    await shoot(page, 'Marker row: a cycle marker\'s menu', 'A right-click on the cycle marker "Loop" selects it and opens its menu: Rename (double-click), Move cursor to marker, Set locators to this range, Zoom to this range, and Delete marker (Delete). Reference: ruler-markers-state2.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
   } finally {
+    engine?.close();
     await app?.close().catch(() => undefined);
     app = undefined;
     fs.rmSync(scratch, { recursive: true, force: true });

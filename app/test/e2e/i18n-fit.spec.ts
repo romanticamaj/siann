@@ -1176,6 +1176,17 @@ test('the snap type menu and the repeat dialog fit in every locale at either win
     }
     await resize(SIZES[0]!);
   };
+  // m5c-ui-toolbar-ruler (UI redesign 11.1, "Styles"; 11.2): a menu's hints,
+  // gestures and reasons carry meaning, so Chinese text in them is at least
+  // 11 px, though the shared `.menu .mi kbd` is 10.5 px. Every <small> is
+  // measured, and every kbd with Chinese in it ("Ctrl+按一下", "連按兩下").
+  const zhHints = async (locale: string, what: string, id: string) => {
+    if (locale !== 'zh-Hant' && locale !== 'zh-Hans') return;
+    const sizes = await page.locator(`[data-testid=${id}] .mi small, [data-testid=${id}] .mi kbd`).evaluateAll((els) =>
+      els.filter((el) => el.tagName === 'SMALL' || /[\u3400-\u9fff]/.test(el.textContent ?? '')).map((el) => ({ text: (el.textContent ?? '').trim(), px: parseFloat(getComputedStyle(el).fontSize) })));
+    if (sizes.length === 0) failures.push(`${locale}: the ${what} has no hint to measure`);
+    for (const { text, px } of sizes) if (px < 11) failures.push(`${locale}: the ${what}'s hint "${text}" is ${px} px, under 11 px`);
+  };
   for (const locale of LOCALES) {
     await page.evaluate((next) => {
       const store = (window as unknown as { __siannLocale?: { setLocale(l: string): void } }).__siannLocale;
@@ -1188,17 +1199,20 @@ test('the snap type menu and the repeat dialog fit in every locale at either win
     await expect(page.getByTestId('snap-type-menu')).toBeVisible();
     await expect(page.getByTestId('snap-type-menu').getByRole('menuitemradio')).toHaveCount(4);
     await check(`${locale} snap type menu`);
+    await zhHints(locale, 'snap type menu', 'snap-type-menu');
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('snap-type-menu')).toHaveCount(0);
     // m5c-ui-toolbar-ruler: the grid menu, the ruler's menu and the marker head's Go to list.
     await page.getByTestId('grid-type').click();
     await expect(page.getByTestId('grid-type-menu')).toBeVisible();
     await check(`${locale} grid menu`);
+    await zhHints(locale, 'grid menu', 'grid-type-menu');
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('grid-type-menu')).toHaveCount(0);
     await page.mouse.click(canvas.x + 200, canvas.y + 20, { button: 'right' });
     await expect(page.getByTestId('ruler-menu')).toBeVisible();
     await check(`${locale} ruler menu`);
+    await zhHints(locale, 'ruler menu', 'ruler-menu');
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('ruler-menu')).toHaveCount(0);
     // The marker head's Go to list, and a cycle marker's menu (every item a
@@ -1214,6 +1228,7 @@ test('the snap type menu and the repeat dialog fit in every locale at either win
     await expect(page.getByTestId('marker-menu')).toBeVisible();
     await expect(page.getByTestId('marker-menu').getByRole('menuitem')).toHaveCount(5);
     await check(`${locale} marker menu`, MENU_TEXT('marker-menu'));
+    await zhHints(locale, 'marker menu', 'marker-menu');
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('marker-menu')).toHaveCount(0);
     // A tool's tooltip (its name, key and sentence on two lines), the zoom

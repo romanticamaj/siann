@@ -26,6 +26,12 @@
 //     still open the event display's menu.
 // (j) The tool icons, the <em> values, "Markers" and the head's words are
 //     --tx-2, a hovered tool --tx-1 on --bg-3, as the review's mockup.
+// (k) What cannot be chosen keeps 4.5 to 1 (11.1, "Styles"; 11.2): Triplets
+//     under Adapt to Zoom and a locator item of the ruler's menu are
+//     --tx-hint with their reason written at their right; + Cycle, Go to and
+//     the zoom control's Selection are --tx-hint. The menus' sentences (the
+//     snap types', Adapt to Zoom's) are in the UI font, not the number font.
+//     Run after (d), before (e) sets the locators.
 
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
@@ -272,6 +278,74 @@ test('(d) the zoom control\'s Selection zooms to the selected clip', async () =>
   await expect(selection).toHaveAttribute('aria-disabled', 'true');
 });
 
+const rgbOf = (token: keyof typeof TOKENS) => {
+  const hex = /^#([0-9a-f]{6})$/i.exec(TOKENS[token] as string)![1]!;
+  return `rgb(${[0, 2, 4].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+};
+
+// WCAG 2's contrast ratio of two computed rgb() colours.
+function contrast(a: string, b: string): number {
+  const lum = (c: string) => {
+    const [r, g, bl] = /rgb\((\d+), (\d+), (\d+)\)/.exec(c)!.slice(1).map((v) => {
+      const s = Number(v) / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * bl!;
+  };
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi! + 0.05) / (lo! + 0.05);
+}
+
+test('(k) what cannot be chosen is --tx-hint with its reason; the menus\' sentences are in the UI font', async () => {
+  const style = (selector: string) => page.locator(selector).first().evaluate((el) => ({ color: getComputedStyle(el).color, font: getComputedStyle(el).fontFamily }));
+  const surface = rgbOf('bg-2');
+  const readable = async (name: string, selector: string) => {
+    const { color } = await style(selector);
+    expect(color, name).toBe(rgbOf('tx-hint'));
+    expect(contrast(color, surface), `${name}: ${color} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+  };
+  await page.mouse.move(5, 5);
+  // No clip is selected ((d) ended so), no locator and no marker yet.
+  await expect(page.locator('.zoomer [data-command="view.zoomSelection"]')).toHaveAttribute('aria-disabled', 'true');
+  await readable('the zoom control\'s Selection', '.zoomer [data-command="view.zoomSelection"]');
+  await expect(page.getByTestId('marker-add-cycle')).toHaveAttribute('aria-disabled', 'true');
+  await readable('+ Cycle', '[data-testid=marker-add-cycle] > span');
+  await expect(page.getByTestId('marker-go-to')).toHaveAttribute('aria-disabled', 'true');
+  await readable('Go to', '[data-testid=marker-go-to] > span');
+  // The grid menu under Adapt to Zoom: Triplets with its reason; Adapt to Zoom's sentence in the UI font.
+  await page.getByTestId('grid-type').click();
+  const grid = page.getByTestId('grid-type-menu');
+  await expect(grid).toBeVisible();
+  await expect(grid.getByTestId('grid-triplets')).toHaveAttribute('aria-disabled', 'true');
+  await expect(grid.getByTestId('grid-triplets').locator('small')).toHaveText('Triplets apply to the note values only');
+  await readable('Triplets', '[data-testid=grid-triplets]');
+  await readable('Triplets\' reason', '[data-testid=grid-triplets] small');
+  await expect(grid.getByTestId('grid-type-adapt').locator('small')).toHaveText('finer as you zoom in');
+  expect((await style('[data-testid=grid-type-adapt] small')).font).not.toMatch(/JetBrains/);
+  await page.keyboard.press('Escape');
+  await expect(grid).toHaveCount(0);
+  // The snap type menu's four sentences, in the UI font.
+  await page.getByTestId('snap-type').click();
+  const types = page.getByTestId('snap-type-menu');
+  await expect(types.locator('.mi small')).toHaveCount(4);
+  for (const font of await types.locator('.mi small').evaluateAll((els) => els.map((el) => getComputedStyle(el).fontFamily))) expect(font).not.toMatch(/JetBrains/);
+  await expect(types.locator('.mi kbd')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(types).toHaveCount(0);
+  // The ruler's menu without locators: Set left locator here with its reason in place of its gesture.
+  const box = await canvas();
+  await page.mouse.click(box.x + 200, box.y + RULER_Y, { button: 'right' });
+  const ruler = page.getByTestId('ruler-menu');
+  await expect(ruler).toBeVisible();
+  const left = ruler.getByTestId('ruler-menu-left');
+  await expect(left).toHaveAttribute('aria-disabled', 'true');
+  await expect(left.locator('small')).toHaveText('Set the right locator first');
+  await expect(left.locator('kbd')).toHaveCount(0);
+  await readable('Set left locator here', '[data-testid=ruler-menu-left]');
+  await page.keyboard.press('Escape');
+  await expect(ruler).toHaveCount(0);
+});
+
 test('(e) the ruler\'s menu moves the cursor, sets the left locator and adds a marker; the ruler shows no raw ticks', async () => {
   // From the session's start, zoomed out until six seconds are in view ((d) zoomed in on the clip).
   await focusProject();
@@ -313,7 +387,7 @@ test('(e) the ruler\'s menu moves the cursor, sets the left locator and adds a m
   menu = await open(RATE * 5);
   const left = menu.getByRole('menuitem', { name: /Set left locator here/ });
   await expect(left).toHaveAttribute('aria-disabled', 'true');
-  await expect(left).toHaveAttribute('title', 'The left locator must stay before the right one');
+  await expect(left.locator('small')).toHaveText('The left locator must stay before the right one');
   await page.keyboard.press('Escape');
   // Add marker here: one marker.add, undone by one Ctrl+Z.
   const before = await head();

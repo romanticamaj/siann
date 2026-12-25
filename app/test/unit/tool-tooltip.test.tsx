@@ -83,7 +83,8 @@ test('the tooltip of an open tool: .tooltip with the name, the preset\'s key in 
 test('every sentence takes its keys from the preset and the tool modifiers table', () => {
   assert.equal(toolTip('split', en, 'other', null).sentence, en('tool.splitHint', { key: 'Ctrl' }));
   assert.equal(toolTip('split', en, 'mac', null).sentence, en('tool.splitHint', { key: '\u2318' }));
-  assert.equal(toolTip('range', en, 'other', null).sentence, en('tool.rangeHint', { split: 'Shift+X', remove: 'Delete' }));
+  // Range's operations are 3.2's: Split Range and Delete Time (Shift+Backspace); Delete takes the selected clips, never a range.
+  assert.equal(toolTip('range', en, 'other', null).sentence, en('tool.rangeHint', { split: 'Shift+X', remove: 'Shift+Backspace' }));
   assert.equal(toolTip('select', en, 'other', null).sentence, en('tool.selectHint', { copy: 'Alt', split: 'Alt' }));
   assert.equal(toolTip('zoom', en, 'mac', null).sentence, en('tool.zoomHint', { key: '\u2325' }));
   for (const tool of ORDER) {
@@ -101,4 +102,22 @@ test('a disabled tool\'s second line is its reason: the guard\'s, or no device f
   const play = render({ openTip: 'play', playUnavailable: reason });
   assert.equal(small(find(play, byClass('tooltip'))), reason);
   assert.equal(toolTip('play', en, 'other', reason).sentence, reason);
+});
+
+// UI redesign 11.1: the sentences are written from 3.2, what the app does;
+// the mockup's are demo data for Range's Delete and Draw's dragging a line.
+// edit.delete removes the selected marker, points or clips (no range case);
+// Delete Time takes the range out. A Draw press adds one point and a drag
+// moves it (3.2, "Draw"); nothing draws a line.
+test('Range names Delete Time, not Delete; Draw says a drag moves the point, not that it draws a line', () => {
+  for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+    const t = translator(locale);
+    const range = toolTip('range', t, 'other', null).sentence;
+    assert.ok(range.includes('Shift+Backspace'), `${locale}: ${range}`);
+    assert.doesNotMatch(range, /what is in it|\u7bc4\u570d\u5167\u5bb9|\u8303\u56f4\u5185\u5bb9/, `${locale}: ${range}`);
+    assert.match(range, /time|\u6642\u9593|\u65f6\u95f4/, locale);
+    const draw = toolTip('draw', t, 'other', null).sentence;
+    assert.doesNotMatch(draw, /line|\u756b\u7dda|\u753b\u7ebf/, `${locale}: ${draw}`);
+    assert.match(draw, /move|\u79fb\u52d5|\u79fb\u52a8/, `${locale}: ${draw}`);
+  }
 });
