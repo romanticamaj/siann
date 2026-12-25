@@ -993,6 +993,20 @@ reduced capabilities), e2e `sends-buses` (k); 2 `send-menu`, `send-menu-port`,
 `ux-tour` (the appended states, 67 to 71), the fidelity run's screenshots and the
 side-by-side pairs by eye.
 
+| Feature | N | D | U | E | F | M (tour) | Platforms | Gaps |
+|---|---|---|---|---|---|---|---|---|
+| m5c-ui-toolbar-ruler (UI redesign 3.0, 3.2, 3.6, 11.1; the arrange mockup's `toolbar-a` and `ruler-markers`) | | | Y (`snap`: the grid values in the menu's order and their steps written by hand, with and without Triplets, every value snapping to its own lines on both sides of a tempo change in whole frames, Triplets ignored for Bar, Beat and Adapt to Zoom, Grid Relative with 1/16T across the change; `snap-state`: the field's text, the hint for each type, snap off, Triplets and Adapt to Zoom, the no-snap modifier's key; `layout`: the five note values, `snap.triplet` round-tripped, `snapTriplet`; `wind-commands`, `nudge-commands`: one grid step; `toolbar-port`: the toolbar's children against `toolbar-a`'s, the tools by gate with no empty box, the gaps, the keys in `sub`, `aria-disabled` with no title, the split Snap field, the grid and snap type menus against the mockup's, Triplets disabled with its reason; `tool-tooltip`: each tool's name, key and sentence from the preset, the reason instead; `info-line-port`: the hint line with the tool and F9 / F10; `zoomer`: the zoom control against `.zoomer`, each button's command and key, Selection disabled without a selection, the slider's log2 scale; `ruler-menu`: the items, their gestures per platform, the position rounded down to the sixteenth, the disabled locator items with their reasons, what each item sends; `marker-menus`: the marker head, the Go to list and a marker's menu against `ruler-markers`, the disabled states and the guard; `marker-commands`: `addCycleFromLocatorsCommand`; `marker-navigation`: `goToList`, `markerMenuItems`; `timeline-ruler`: bar, bar.beat, bar.beat.sixteenth, no label off the sixteenth, no tick count at any zoom or tempo; `locators`: `bandText` giving way word first, then positions; `timeline-layers`: the band's labels; `track-list-port`, `event-display`: the marker head and the zoom control in place, no scroll-bar handle; `app-menu`, `key-commands-list`: `marker.addCycle`; `edit-guard-ui`: the guarded tools `aria-disabled` with the reason in the tooltip; `i18n-catalogs`) | Y (`toolbar-ruler.spec` (a) to (f): the grid menu with Triplets and the hint, a tool's tooltip and the hint line, the zoom control's buttons and slider sending nothing, the ruler's menu with one revision per locator or marker item, the marker head's + Marker, + Cycle and Go to, a marker's menu with rename and delete; `tools.spec`, `edit-more.spec`, `edit-basics.spec`, `arrange.spec`, `markers.spec`, `i18n.spec` follow the new parts; `i18n-fit`: the grid menu and the ruler's menu in four locales) | report (`toolbar`, `info-line` and the ruler with the marker row in en and zh-TW beside `toolbar-a.png` and `ruler-markers.png`) | Y (five states appended: the grid menu with the hint, a tool's tooltip with the hint line, the zoom control, the ruler's menu, the Go to list) | 3 | the Seconds ruler (phase 3) and "Right-click: menu" in the hint line (m5c-ui-clips-automation) are follow-ups; the screenshots, by eye (maintainer) |
+
+Per acceptance item (`m5c-ui-toolbar-ruler`): 1 `snap` (every value across a
+tempo change), `snap-state`, `toolbar-port`, `tool-tooltip`, `info-line-port`,
+`zoomer`, `layout`, e2e `toolbar-ruler.spec` (a), (b), (c), `tools.spec`; 2
+`ruler-menu`, `marker-menus`, `marker-navigation`, `marker-commands`,
+`timeline-ruler` (no tick count), `locators` (`bandText`), e2e
+`toolbar-ruler.spec` (d), (e), (f); 3 `i18n-catalogs`, Node `mockup-fidelity`
+(`.zoomer` and `.tooltip` in base.css on existing tokens, the rest scoped in
+shell.css), `ui-tokens`, e2e `i18n-fit`, `ux-tour` (the appended states), the
+fidelity run's screenshots and the side-by-side pairs by eye.
+
 
 | Feature | N (ctest) | R | U (app unit) | B (Node) | OS | Gaps |
 |---|---|---|---|---|---|---|
