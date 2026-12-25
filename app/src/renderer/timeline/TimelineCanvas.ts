@@ -1395,8 +1395,9 @@ export class TimelineCanvas {
   // The snap state (the layout store's): on / off, the grid type and the snap type.
   setSnap(snap: SnapSettings): void {
     const type = snap.type ?? 'grid';
-    if (snap.on === this.#snap.on && snap.grid === this.#snap.grid && type === this.#snap.type) return;
-    this.#snap = { on: snap.on, grid: snap.grid, type };
+    const triplet = snap.triplet === true;
+    if (snap.on === this.#snap.on && snap.grid === this.#snap.grid && type === this.#snap.type && triplet === (this.#snap.triplet === true)) return;
+    this.#snap = { on: snap.on, grid: snap.grid, type, triplet };
     this.#invalidateOverlay();
   }
 

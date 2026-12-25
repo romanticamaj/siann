@@ -240,7 +240,7 @@ async function cursorAt(frame: number | bigint): Promise<void> {
 
 async function focusProject(): Promise<void> {
   const box = await canvas();
-  await page.mouse.click(box.x + box.width - 20, box.y + box.height - 10);
+  await page.mouse.click(box.x + box.width - 20, box.y + box.height - 40); // clear of the zoom control at the lower right
 }
 
 async function drag(from: { x: number; y: number }, dx: number, modifier?: 'ControlOrMeta'): Promise<void> {

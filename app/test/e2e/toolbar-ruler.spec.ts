@@ -131,6 +131,9 @@ async function sent(): Promise<Request[]> {
 }
 
 const count = async (method: string) => (await sent()).filter((r) => r.method === method).length;
+// The command.execute requests that carry an op (session.set_locators is a command op).
+const countOp = async (op: string) =>
+  (await sent()).filter((r) => r.method === 'command.execute' && ((r.params as { commands?: Array<{ op: string }> } | undefined)?.commands ?? []).some((c) => c.op === op)).length;
 
 async function head(): Promise<{ revision: string; documentHash: string }> {
   const sync = await engine!.call('session.inspect');
@@ -141,13 +144,13 @@ const next = (revision: string) => `r${Number(/^r(\d+)$/.exec(revision)![1]) + 1
 
 async function focusProject(): Promise<void> {
   const box = await canvas();
-  await page.mouse.click(box.x + box.width - 20, box.y + box.height - 10);
+  // Empty space above the zoom control, which sits at the lower right.
+  await page.mouse.click(box.x + box.width - 20, box.y + box.height - 40);
 }
 
 async function clipStart(): Promise<number> {
-  const sync = await engine!.call('session.inspect');
-  const clips = (sync.document as { clips: Array<{ id: string; position: { value: string } }> }).clips;
-  return Number(clips.find((c) => c.id === 'clp_1')!.position.value);
+  const { entities } = (await engine!.call('session.fetch', { refs: ['clip:clp_1'] })) as { entities: Array<{ entity?: { position: { value: string } } }> };
+  return Number(entities[0]!.entity!.position.value);
 }
 
 async function clipRect(): Promise<Rect> {
@@ -179,10 +182,12 @@ test('(a) the grid menu: the note values, Triplets and Adapt to Zoom; a drag lan
   await chooseGrid(page, '1/8');
   await expect(field.locator('em')).toHaveText('1/8');
   await expect(page.getByTestId('snap-hint')).toHaveText('Snap: Grid 1/8');
-  const drag = async (dx: number) => {
+  // A drag by a number of frames, at the view's zoom.
+  const drag = async (frames: number) => {
+    const dx = Math.round(frames / (await view()).framesPerPixel);
     const r = await clipRect();
     const box = await canvas();
-    const from = { x: box.x + r.x + r.width / 2, y: box.y + r.y + r.height / 2 };
+    const from = { x: box.x + r.x + Math.min(20, r.width / 2), y: box.y + r.y + r.height / 2 };
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
     await page.mouse.move(from.x + dx / 2, from.y, { steps: 3 });
@@ -190,7 +195,8 @@ test('(a) the grid menu: the note values, Triplets and Adapt to Zoom; a drag lan
     await page.mouse.up();
   };
   const before = await clipStart();
-  await drag(37);
+  // Well over half a step, so the clip leaves its line whatever the zoom.
+  await drag(EIGHTH * 1.4);
   await expect.poll(clipStart).not.toBe(before);
   expect((await clipStart()) % EIGHTH).toBe(0);
 
@@ -198,7 +204,7 @@ test('(a) the grid menu: the note values, Triplets and Adapt to Zoom; a drag lan
   await expect(field.locator('em')).toHaveText('1/8T');
   await expect(page.getByTestId('snap-hint')).toHaveText('Snap: Grid 1/8 triplet');
   const second = await clipStart();
-  await drag(23);
+  await drag(EIGHTH_T * 1.3);
   await expect.poll(clipStart).not.toBe(second);
   expect((await clipStart()) % EIGHTH_T).toBe(0);
   await setTriplet(page, false);
@@ -237,9 +243,11 @@ test('(c) with no clip selected the info line names the tool and its sentence; a
   await page.keyboard.press('Digit3');
   await expect(line.locator('b')).toHaveText('Split Tool');
   await page.keyboard.press('Digit1');
+  await expect(line.locator('b')).toHaveText('Object Selection Tool');
   const r = await clipRect();
   const box = await canvas();
-  await page.mouse.click(box.x + r.x + r.width / 2, box.y + r.y + r.height * 0.75);
+  // Near the clip's start: the drags of (a) may have taken its end out of view.
+  await page.mouse.click(box.x + r.x + 20, box.y + r.y + r.height * 0.75);
   await expect(line).not.toHaveClass(/hintmode/);
   await expect(page.getByTestId('info-start')).toBeVisible();
 });
@@ -257,6 +265,16 @@ test('(d) the zoom control\'s Selection zooms to the selected clip', async () =>
 });
 
 test('(e) the ruler\'s menu moves the cursor, sets the left locator and adds a marker; the ruler shows no raw ticks', async () => {
+  // From the session's start, zoomed out until six seconds are in view ((d) zoomed in on the clip).
+  await focusProject();
+  await page.keyboard.press('Shift+KeyF');
+  await expect.poll(async () => (await view()).scrollFrames).toBe('0');
+  for (let i = 0; i < 12; i += 1) {
+    const v = await view();
+    if (v.framesPerPixel * v.width >= RATE * 6) break;
+    await page.keyboard.press('KeyG');
+    await expect.poll(async () => (await view()).framesPerPixel).toBeGreaterThan(v.framesPerPixel);
+  }
   const labels = await hook<string[]>('rulerLabels');
   expect(labels.length).toBeGreaterThan(0);
   for (const label of labels) expect(label).toMatch(/^\d+(\.[1-4]){0,2}$/);
@@ -277,12 +295,12 @@ test('(e) the ruler\'s menu moves the cursor, sets the left locator and adds a m
   await expect.poll(() => count('transport.locate')).toBe(locates + 1);
   // Set right, then left locator here: one session.set_locators each.
   menu = await open(RATE * 4);
-  const setLocators = await count('session.set_locators');
+  const setLocators = await countOp('session.set_locators');
   await menu.getByRole('menuitem', { name: /Set right locator here/ }).click();
-  await expect.poll(() => count('session.set_locators')).toBe(setLocators + 1);
+  await expect.poll(() => countOp('session.set_locators')).toBe(setLocators + 1);
   menu = await open(RATE);
   await menu.getByRole('menuitem', { name: /Set left locator here/ }).click();
-  await expect.poll(() => count('session.set_locators')).toBe(setLocators + 2);
+  await expect.poll(() => countOp('session.set_locators')).toBe(setLocators + 2);
   // The left locator cannot pass the right one: aria-disabled with its reason.
   menu = await open(RATE * 5);
   const left = menu.getByRole('menuitem', { name: /Set left locator here/ });
@@ -297,6 +315,8 @@ test('(e) the ruler\'s menu moves the cursor, sets the left locator and adds a m
   await expect.poll(async () => (await shapes()).length).toBe(markers + 1);
   await page.keyboard.press('ControlOrMeta+KeyZ');
   await expect.poll(async () => (await head()).documentHash).toBe(before.documentHash);
+  // The app has the undo too: the marker is gone from the row.
+  await expect.poll(async () => (await shapes()).length).toBe(markers);
 });
 
 test('(f) the marker head: + Marker, + Cycle over the locators, Go to, and a marker\'s menu renames and deletes', async () => {
@@ -309,10 +329,14 @@ test('(f) the marker head: + Marker, + Cycle over the locators, Go to, and a mar
   const markers = (await shapes()).length;
   await oneEdit('+ Marker', () => add.click());
   await expect.poll(async () => (await shapes()).length).toBe(markers + 1);
+  // The locators (e) set, at the frames under the pointer: the cycle marker is their range.
+  const band = (await hook<{ left: string; right: string } | null>('locatorBand'))!;
   await oneEdit('+ Cycle', () => cycle.click());
+  await expect.poll(async () => (await shapes()).some((s) => s.kind === 'cycle')).toBe(true);
   const made = (await shapes()).find((s) => s.kind === 'cycle')!;
-  expect(made.position).toBe(String(RATE));
-  expect(made.length).toBe(String(RATE * 3));
+  expect(made.position).toBe(band.left);
+  expect(made.length).toBe(String(Number(band.right) - Number(band.left)));
+  expect(Math.abs(Number(band.left) - RATE)).toBeLessThanOrEqual((await view()).framesPerPixel);
   // Go to: the markers, a click moves the cursor.
   await goTo.click();
   const list = page.getByTestId('marker-go-menu');

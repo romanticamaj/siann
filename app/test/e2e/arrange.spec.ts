@@ -578,9 +578,9 @@ test('the zoom control shows the zoom: its slider follows H and G, its buttons z
   // A change of the slider sets the zoom.
   await slider.evaluate((el) => {
     const input = el as HTMLInputElement;
-    input.value = String(Number(input.value) + 2);
+    // React tracks the value: set it through the prototype's setter so the input event is seen as a change.
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, String(Number(input.value) + 2));
     input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.dispatchEvent(new Event('change', { bubbles: true }));
   });
   await expect.poll(async () => (await view()).framesPerPixel).toBeLessThan(fpp);
 });
@@ -676,13 +676,19 @@ test('while playing with no edits the content layer is not redrawn and the overl
   engine.close();
 });
 
-test('the info line shows the selected clip read-only, and nothing with no selection', async () => {
+test('the info line shows the selected clip read-only, and the active tool\'s hint with no selection', async () => {
   prepare([{ id: 'trk_a', name: 'Alpha' }], [{ clipId: 'clp_x', trackId: 'trk_a', position: 96000, sourceStart: 24000, length: 48000, gain: -3500 }]);
   await launch();
   const line = page.getByTestId('info-line');
-  // Nothing selected: the line, and nothing between its edges (m5-ui-port-toolbar).
-  await expect(line).toHaveText('');
-  await expect(line.locator('.f')).toHaveCount(0);
+  // Nothing selected: no field (m5-ui-port-toolbar); the hint line names the
+  // active tool, its use and the tool keys (m5c-ui-toolbar-ruler).
+  const hintLine = async () => {
+    await expect(line.locator('.f')).toHaveCount(0);
+    await expect(line).toHaveClass(/\bhintmode\b/);
+    await expect(line.locator('b')).toHaveText('Object Selection Tool');
+    await expect(line.locator('.keys')).toHaveText('F9 / F10: previous / next tool');
+  };
+  await hintLine();
   // The whole session in view, so the clip can be clicked. "connected" comes
   // before the read model's first sync: Shift+F fits the clips loaded when it
   // is pressed (none yet, on a slow runner, and the zoom stays the default),
@@ -706,9 +712,9 @@ test('the info line shows the selected clip read-only, and nothing with no selec
   expect(['square', 'square.wav', 'med_sq']).toContain(await page.getByTestId('info-name').textContent());
   await expect(line).toHaveAttribute('data-clip', 'clp_x');
   expect(await line.locator('input, textarea, select, [contenteditable="true"]').count()).toBe(0);
+  await expect(line).not.toHaveClass(/\bhintmode\b/);
   await focusProject();
-  await expect(line).toHaveText('');
-  await expect(line.locator('.f')).toHaveCount(0);
+  await hintLine();
   await expect(line).toHaveAttribute('data-clip', '');
 });
 

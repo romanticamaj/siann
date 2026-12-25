@@ -437,10 +437,15 @@ code, dd { font-family: var(--font-mono); }
 .info-hint.hintmode { color: var(--tx-hint); gap: var(--space-3h); }
 .info-hint b { color: var(--tx-2); font-weight: 600; }
 .info-hint .keys { margin-left: auto; }
-/* The marker head (UI redesign 11.1; ruler-markers): "Markers" gives way
-   first in a narrow list; the three buttons keep their width. */
-.marker-head .mk-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.marker-head .mb { flex: none; height: calc(var(--space) * 4.5); padding: 0 var(--space-5q); border: var(--hairline) solid transparent; border-radius: var(--radius-s); display: flex; align-items: center; gap: var(--space-3q); color: var(--tx-2); font-size: var(--fs-10h); }
+/* The marker head (UI redesign 11.1; ruler-markers): the review's gaps;
+   "Markers" gives way first in a narrow list, then the buttons' words (each
+   whole in its tooltip). */
+.marker-head { gap: var(--space); padding-right: var(--space-1h); }
+.marker-head > svg { flex: none; }
+.marker-head .mk-word { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.marker-head .mb > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.marker-head .mb > svg { flex: none; }
+.marker-head .mb { flex: 0 1 auto; min-width: 0; overflow: hidden; height: calc(var(--space) * 4.5); padding: 0 var(--space-5q); border: var(--hairline) solid transparent; border-radius: var(--radius-s); display: flex; align-items: center; gap: var(--space-3q); color: var(--tx-2); font-size: var(--fs-10h); }
 .marker-head .mb:hover { background: var(--bg-4); border-color: var(--line-2); color: var(--tx-1); }
 .marker-head .mb[aria-disabled="true"] { color: var(--tx-4); background: none; border-color: transparent; }
 /* The toolbar's menus, the ruler's and the marker menus on the shared .menu,

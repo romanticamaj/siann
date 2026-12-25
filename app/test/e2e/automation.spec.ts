@@ -417,6 +417,8 @@ test('(7) without the lanes no control is in the DOM and the neighbours keep the
     }
   };
   const full = await boxes();
+  // An absent tool takes no space (m5c-ui-toolbar-ruler): without the lanes Play moves left by Draw's box and the gap between tools.
+  const draw = (await page.locator('[data-part="tool-8"]').boundingBox())!;
   const caps = (await engine!.call('engine.capabilities')) as { commands: string[]; methods: string[]; features: Record<string, unknown> };
   const passes = ['automation.arm', 'automation.arm_state'];
   const noWrite = { ...caps, features: { ...caps.features, automationWritePasses: false }, methods: caps.methods.filter((m) => !passes.includes(m)) };
@@ -445,6 +447,6 @@ test('(7) without the lanes no control is in the DOM and the neighbours keep the
   await expect(page.locator(W)).toHaveCount(0);
   await expect(page.locator('[data-part="inspector-automation"], [data-part="tool-8"], [data-testid^="track-lanes-"], [data-testid^="lane-head-"]')).toHaveCount(0);
   expect(await hook<unknown[]>('laneRows')).toEqual([]);
-  // Play's box may move within the tool box's difference, as tools.spec.ts allows tool 7's.
-  sameBoxes(await boxes(), 4.01);
+  // Play moves left by Draw's box (and the hairline gap); nothing else moves.
+  sameBoxes(await boxes(), draw.width + 2.01);
 });

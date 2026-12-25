@@ -493,7 +493,10 @@ test('with no audio device the Play tool is disabled and its tooltip names the r
   await launchWith({ engineArgs: ['--fake-open-failures', '1000'], device: false });
   const play = page.getByTestId('tool-play');
   await expect(play).toBeDisabled();
-  await expect(play).toHaveAttribute('title', new RegExp(en['tool.playNoDevice'].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  // The reason is in the tool's tooltip (m5c-ui-toolbar-ruler).
+  await play.hover();
+  await expect(page.getByTestId('tool-tooltip')).toContainText(en['tool.playNoDevice']);
+  await page.mouse.move(0, 0);
   await focusProject();
   await page.keyboard.press('Digit9');
   expect(await hook<string>('tool')).toBe('select');
