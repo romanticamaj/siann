@@ -846,7 +846,11 @@ test('the agent row and a titled card fit in every locale at 1440 px and at the 
 // that needs an update (the notice, Ask <agent> to redo it) and History
 // (Applied 4 / 6 with Undo this plan, Rejected with the reason). Chinese text
 // in the tab is at least 11 px, and its small text that carries meaning has
-// at least 4.5:1 (11.2).
+// at least 4.5:1 (11.2). The card's buttons keep plans-a's side padding
+// (mix-ai/mockup.html .btn: 0 12px, --space-3) in every state, so a label
+// never runs from border to border, and in the needs-update card what
+// follows the notice (the button row, as plans-a C draws it, or the line on
+// the unticked steps before it) stands 12 px below it.
 test('the AI plans states fit in every locale at either window size, Chinese text at 11 px or more, contrast 4.5:1 (m5c-ui-plans)', async () => {
   test.setTimeout(300_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-plans-'));
@@ -865,6 +869,29 @@ test('the AI plans states fit in every locale at either window size, Chinese tex
   };
   const ZH_TEXT = '[data-region="right-zone"] :is(.grp, .badge, .meta, h3, .steps-h, .nm, .val, .note, .rest, .notice, .reason, .acts .btn, .hrow .tt, .hrow .sub, .empty, .empty li, .warn, .tech-toggle)';
   const SMALL = ['[data-region="right-zone"] .meta > span:last-child', '[data-region="right-zone"] .steps-h > span', '[data-region="right-zone"] .note', '[data-region="right-zone"] .rest', '[data-region="right-zone"] .hrow .sub', '[data-region="right-zone"] .empty .warn', '[data-region="right-zone"] .notice li'];
+  // The card's buttons without plans-a's side padding, and what follows the
+  // notice without its 12 px.
+  const unpadded = () =>
+    page.evaluate(() => {
+      const out: string[] = [];
+      const probe = document.createElement('div');
+      probe.style.width = 'var(--space-3)';
+      document.body.append(probe);
+      const space3 = probe.getBoundingClientRect().width;
+      probe.remove();
+      for (const btn of document.querySelectorAll<HTMLElement>('[data-region="right-zone"] .card .acts .btn')) {
+        if (btn.getClientRects().length === 0) continue;
+        const style = getComputedStyle(btn);
+        for (const side of ['paddingLeft', 'paddingRight'] as const) {
+          if (Math.abs(parseFloat(style[side]) - space3) > 0.5) out.push(`.acts .btn "${(btn.textContent ?? '').trim()}" ${side} ${style[side]}, not ${space3}px`);
+        }
+      }
+      for (const next of document.querySelectorAll<HTMLElement>('[data-region="right-zone"] .card .notice + *')) {
+        const top = getComputedStyle(next).paddingTop;
+        if (Math.abs(parseFloat(top) - space3) > 0.5) out.push(`.notice + .${next.className} padding-top ${top}, not ${space3}px`);
+      }
+      return out;
+    });
   const measure = async (state: string) => {
     for (const next of LOCALES) {
       await setLocale(next);
@@ -873,6 +900,7 @@ test('the AI plans states fit in every locale at either window size, Chinese tex
         const at = `${state} ${next} ${size.width}x${size.height}`;
         for (const entry of await overflowing(PLANS)) failures.push(`${at}: ${entry}`);
         for (const entry of await wrapped(PLANS)) failures.push(`${at}: ${entry}`);
+        for (const entry of await unpadded()) failures.push(`${at}: ${entry}`);
         if (next.startsWith('zh')) {
           const sizes = await page.locator(ZH_TEXT).evaluateAll((els) => els.filter((el) => el.getClientRects().length > 0).map((el) => `${(el.textContent ?? '').trim().slice(0, 20)}: ${parseFloat(getComputedStyle(el).fontSize)}`));
           for (const entry of sizes) if (parseFloat(entry.slice(entry.lastIndexOf(':') + 1)) < 11) failures.push(`${at}: "${entry}" px under 11 px`);
@@ -929,7 +957,50 @@ test('the AI plans states fit in every locale at either window size, Chinese tex
   engine.close();
   await expect(page.getByTestId('plan-stale-reasons')).toBeVisible();
   await expect(page.getByTestId('plan-redo')).toBeVisible();
+  await expect(page.locator('.card .notice + :is(.acts, .rest)')).toBeVisible();
   await measure('needs update');
+  expect(failures).toEqual([]);
+});
+
+// m5c-ui-plans (UI redesign 11.1; plans-a, steps 2 and 6): a step that places
+// or moves a clip reads its whole change ("Place pad_swell.wav on Pad",
+// "Move pad_swell.wav on FX") beside a short value (plans-a's "bar 9.1" and
+// "6.1 → 7.1"), never a name squeezed to a letter or two by the value, in
+// en, zh-Hant and zh-Hans at 1440x900 and 1024x700.
+test('a step that places or moves a clip shows its whole name beside a short value in every locale (m5c-ui-plans)', async () => {
+  test.setTimeout(120_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-clip-steps-'));
+  const sessionDir = seedBundle(scratch, TRACKS, [{ id: 'clp_riser', trackId: 'trk_fx', at: 10 }]);
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'] });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const engine = await engineClient(page);
+  await engine.call('command.execute', { commands: [{ op: 'media.rename', mediaId: 'med_seed', name: 'pad_swell.wav' }] });
+  engine.close();
+  await layOut(SIZES[0]!, ['right']);
+  const agent = await agentFor(app);
+  const BAR = 2 * 48000;
+  const plan = (await agent.tool('submit_plan', {
+    steps: [
+      { op: 'track.add', trackId: 'trk_pad', name: 'Pad', channels: 2 },
+      { op: 'clip.place', clipId: 'clp_pad_swell', trackId: 'trk_pad', mediaId: 'med_seed', position: { domain: 'audio', value: String(8 * BAR) }, sourceStart: '0', length: '48000' },
+      { op: 'clip.move', clipId: 'clp_riser', position: { domain: 'audio', value: String(6 * BAR) } },
+    ],
+  })).hash as string;
+  await selectPlan(page, plan);
+  await expect(page.getByTestId('step-text-1')).toContainText('pad_swell.wav');
+  const failures: string[] = [];
+  for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+    await page.evaluate((l) => (window as unknown as { __siannLocale: { setLocale(l: string): void } }).__siannLocale.setLocale(l), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    for (const size of SIZES) {
+      await layOut(size, ['right']);
+      const cut = await page.locator('[data-testid^="step-text-"] .t').evaluateAll((els) =>
+        els.filter((el) => el.getClientRects().length > 0 && el.scrollWidth > el.clientWidth).map((el) => `"${(el.textContent ?? '').trim()}" ${el.scrollWidth} > ${el.clientWidth}`),
+      );
+      for (const entry of cut) failures.push(`${locale} ${size.width}x${size.height}: ${entry}`);
+    }
+  }
   expect(failures).toEqual([]);
 });
 

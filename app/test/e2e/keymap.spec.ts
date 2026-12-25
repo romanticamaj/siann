@@ -19,8 +19,9 @@
 //     Close, Minimize) has an accelerator.
 // (g) The Plans tab's keys (m5c-ui-plans): with the right zone focused,
 //     Alt+Down and Alt+Up go from step to step of the card (aria-current, its
-//     ghost revealed), Shift+A plays the plan (B) and Escape stops it; none of
-//     them makes a revision.
+//     ghost revealed) and put the focus on the step's tick, Space ticks and
+//     unticks the focused step without starting playback, Shift+A plays the
+//     plan (B) and Escape stops it; none of them makes a revision.
 //
 // Requests the renderer sent are read from window.__siannClient.sent();
 // revisions and entities from a second protocol client. Waits are condition
@@ -335,7 +336,7 @@ test('(f) the menu registers no key: Ctrl+M does not minimize the window and no 
   expect(await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isMinimized())).toBe(false);
 });
 
-test('(g) Alt+Down and Alt+Up go from step to step of the plan, Shift+A plays it and Escape stops it, with no revision (m5c-ui-plans)', async () => {
+test('(g) Alt+Down and Alt+Up go from step to step of the plan, Space ticks the focused step, Shift+A plays it and Escape stops it, with no revision (m5c-ui-plans)', async () => {
   await launch();
   if ((await page.getByTestId('zone-right').getAttribute('data-visible')) !== 'true') await page.getByTestId('plans-button').click();
   const agent = await agentFor(app!);
@@ -360,6 +361,25 @@ test('(g) Alt+Down and Alt+Up go from step to step of the plan, Shift+A plays it
   await expect.poll(current).toEqual(['step-2']);
   await page.keyboard.press('Alt+ArrowUp');
   await expect.poll(current).toEqual(['step-1']);
+  // The focus is on the step's tick (UI redesign 11.1, "Space ticks the
+  // focused step"); Space unticks it and ticks it again, and plays nothing.
+  await expect(page.getByTestId('step-tick-1')).toBeFocused();
+  await expect(page.getByTestId('zone-right')).toHaveAttribute('data-focused', 'true');
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('step-tick-1')).toHaveAttribute('aria-checked', 'false');
+  await expect(page.getByTestId('step-tick-0')).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('step-tick-1')).toHaveAttribute('aria-checked', 'true');
+  expect(await sentOf('transport.play')).toEqual([]);
+  // Alt+Down from the tick goes on to the next step's tick.
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect.poll(current).toEqual(['step-2']);
+  await expect(page.getByTestId('step-tick-2')).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('step-tick-2')).toHaveAttribute('aria-checked', 'false');
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('step-tick-2')).toHaveAttribute('aria-checked', 'true');
+  expect(await sentOf('transport.play')).toEqual([]);
   // Shift+A: B, the preview of the plan; Escape in the right zone stops it.
   await page.keyboard.press('Shift+KeyA');
   await expect.poll(async () => (await engine!.call('session.inspect')).heard).toBe('preview');

@@ -10,6 +10,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 
 import { LOCALES } from '../../src/renderer/i18n/locale';
 import { translator } from '../../src/renderer/i18n/t';
@@ -38,7 +40,13 @@ function html(segments: readonly Segment[]): string {
 // The mockup's six step() calls: [title, detail].
 const MOCK_STEPS: ReadonlyArray<readonly [string, string]> = [...MOCKUP.matchAll(/\$\{step\((\d),'([^']*)','([^']*)'/g)].map((m) => [m[2]!, m[3]!] as const);
 
+// plans-a's six step values (mix-ai/mockup.html, column B: the static card).
+const PLANS_A = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', '..', 'docs', 'superpowers', 'specs', '2026-12-20-siann-ux-review', 'mix-ai', 'mockup.html'), 'utf8').replace(/\r\n/g, '\n');
+const PLANS_A_VALUES = [...PLANS_A.slice(PLANS_A.indexOf('B. 試聽中')).matchAll(/<span class="val">(.*?)<\/span><span><\/span>/g)].slice(0, 6).map((m) => m[1]!);
+
 test('the reader found the mockup\'s six steps', () => {
+  assert.equal(PLANS_A_VALUES.length, 6);
+  assert.equal(PLANS_A_VALUES[1], '<b>小節 9.1</b>');
   assert.equal(MOCK_STEPS.length, 6);
   assert.equal(MOCK_STEPS[0]![0], 'Add track <b>Pad</b>');
 });
@@ -47,11 +55,11 @@ test("the mockup's six steps in English, with plan.preview", () => {
   const rows = stepRows(MOCKUP_STEPS, mockupPreview(), NAMES, en);
   assert.deepEqual(rows.map((r) => [html(r.title), html(r.detail)]), [
     ['Add track <b>Pad</b>', 'stereo · after FX'],
-    ['Place <b>pad_swell.wav</b> on Pad', 'bar 9.1 → 17.1 · pad_swell.wav'],
+    ['Place <b>pad_swell.wav</b> on Pad', '<em>bar 9.1</em>'],
     ['<b>Vox BG</b> gain', '<s>−9.0 dB</s> → <em>−6.0 dB</em>'],
     ['<b>Keys</b> pan', '<s>L35</s> → <em>L20</em>'],
     ['Unmute <b>FX</b>', '<s>muted</s> → <em>on</em>'],
-    ['Move <b>Riser</b> on FX', '<s>bar 6.1</s> → <em>bar 7.1</em> · ends on 9.1'],
+    ['Move <b>Riser</b> on FX', '<s>bar 6.1</s> → <em>bar 7.1</em>'],
   ]);
   // The mockup's own strings, where they can be derived: a step that names a
   // clip names it by its media (m5b-ui-media), so step 6 is the mockup's;
@@ -59,7 +67,11 @@ test("the mockup's six steps in English, with plan.preview", () => {
   for (const index of [0, 2, 3, 4, 5]) assert.equal(html(rows[index]!.title), MOCK_STEPS[index]![0], `title of step ${index + 1}`);
   // Only the two steps that name a clip carry the title part.
   assert.deepEqual(rows.map((r) => r.namesClip === true), [false, true, false, false, false, true]);
-  for (const index of [0, 1, 2, 3, 4, 5]) assert.equal(html(rows[index]!.detail), MOCK_STEPS[index]![1], `detail of step ${index + 1}`);
+  // The old mockup's detail lines, but for the two clip steps: plans-a (the
+  // reference since m5c-ui-plans, UI redesign 11.2) gives a step that places
+  // a clip the start alone, and a move the two positions, so the change's
+  // name reads whole beside them (the media's name is in the title already).
+  for (const index of [0, 2, 3, 4]) assert.equal(html(rows[index]!.detail), MOCK_STEPS[index]![1], `detail of step ${index + 1}`);
   assert.deepEqual(
     rows.map((r) => r.colour),
     ['--ai', '--ai', trackColourVar(T.bg), trackColourVar(T.keys), trackColourVar(T.fx), trackColourVar(T.fx)],
@@ -81,7 +93,10 @@ test('zh-Hant equals the mockup\'s ZH entries; zh-Hans is its simplified form', 
   }
   assert.equal(html(rows[4]!.detail), zh[MOCK_STEPS[4]![1]]);
   assert.equal(html(rows[0]!.detail), zh[MOCK_STEPS[0]![1]], 'stereo · after FX');
-  assert.equal(html(rows[5]!.detail), zh[MOCK_STEPS[5]![1]], 'the move');
+  // plans-a's step 2 value (<b> there, <em> in the segments); its step 6
+  // reads 6.1 → 7.1, the app writes "bar" on both sides as the strip does.
+  assert.equal(html(rows[1]!.detail), PLANS_A_VALUES[1]!.replace(/b>/g, 'em>'), 'the place: plans-a\'s value');
+  assert.equal(html(rows[5]!.detail), '<s>小節 6.1</s> → <em>小節 7.1</em>', 'the move');
   const hans = stepRows(MOCKUP_STEPS, mockupPreview(), NAMES, translator('zh-Hans'));
   assert.equal(html(hans[4]!.title), '取消 <b>FX</b> 静音');
   assert.equal(html(hans[4]!.detail), '<s>静音</s> → <em>开启</em>');
@@ -99,11 +114,11 @@ test('with no preview, the new value only', () => {
   const rows = stepRows(MOCKUP_STEPS, null, NAMES, en);
   assert.deepEqual(rows.map((r) => html(r.detail)), [
     'stereo · after FX',
-    'bar 9.1 → 17.1 · pad_swell.wav',
+    '<em>bar 9.1</em>',
     '<em>−6.0 dB</em>',
     '<em>L20</em>',
     '<em>on</em>',
-    '<em>bar 7.1</em> · ends on 9.1',
+    '<em>bar 7.1</em>',
   ]);
 });
 
@@ -123,8 +138,8 @@ test('old values carry the earlier steps of the plan: two gain steps on one trac
   assert.deepEqual(stepRows(steps, mockupPreview(), NAMES, en).map((r) => html(r.detail)), [
     '<s>−9.0 dB</s> → <em>−6.0 dB</em>',
     '<s>−6.0 dB</s> → <em>−3.0 dB</em>',
-    '<s>bar 6.1</s> → <em>bar 7.1</em> · ends on 9.1',
-    '<s>bar 7.1</s> → <em>bar 8.1</em> · ends on 10.1',
+    '<s>bar 6.1</s> → <em>bar 7.1</em>',
+    '<s>bar 7.1</s> → <em>bar 8.1</em>',
   ]);
 });
 
@@ -150,8 +165,7 @@ test('every other op has a title and, where it has one, a detail', () => {
     ['Remove a clip on FX', 'bar 6.1 → 8.1'],
     ['Trim a clip on FX', '<s>4 s</s> → <em>2 s</em>'],
     ['Clip gain on FX', '<s>0.0 dB</s> → <em>−3.0 dB</em>'],
-    // The trim two steps before shortened the clip to a bar.
-    ['Move <b>Riser</b> to Keys', '<s>bar 6.1</s> → <em>bar 7.1</em> · ends on 8.1'],
+    ['Move <b>Riser</b> to Keys', '<s>bar 6.1</s> → <em>bar 7.1</em>'],
     // After the track the plan's first step removed: the last one left.
     ['Add track <b>Mono</b>', 'mono · after FX'],
     ['Rename the session to Night', ''],
