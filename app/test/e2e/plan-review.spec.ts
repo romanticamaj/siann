@@ -483,11 +483,13 @@ test('needs update: what changed, and Ask <agent> to redo it reaches the agent; 
   const redo = page.getByTestId('plan-redo');
   await expect(redo).toHaveText(t('plans.redo', { agent: 'mix-assistant' }));
   await redo.click();
-  // The request arrives at the agent's next_request, naming the plan's title and what changed.
+  // The request arrives at the agent's next_request, naming the plan by its hash and what changed;
+  // the title, which the agent wrote, is not in the user's text.
   const next = await client.tool('next_request', { waitMs: 5000 });
   const request = next.request as Record<string, unknown>;
-  expect(request.text).toContain('Keys forward');
-  expect(request.text).toContain('Keys');
+  expect(request.text).toContain(hash);
+  expect(request.text).not.toContain('Keys forward');
+  expect(request.text).toContain('Keys: volume was');
   // With the agent gone: no redo, and the tab says how to connect one.
   await client.end();
   await expect(page.getByTestId('agent-connect')).toBeVisible();

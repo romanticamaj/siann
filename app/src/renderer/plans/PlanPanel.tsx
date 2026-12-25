@@ -34,7 +34,7 @@
 // plan that was selected and is decided leaves the card empty until the user
 // picks another.
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { translator, useLocale, type T } from '../i18n/t';
 import { shownAgent, type Agent, type AgentStore } from '../model/agents';
@@ -43,13 +43,13 @@ import type { RequestStore } from '../model/request-store';
 import type { ReviewStore } from '../model/review-store';
 import type { AgentRequest, AgentRequestSelection, SessionClient } from '../model/session-client';
 import { Hold } from '../shell/Hold';
-import { useCapabilities } from '../shell/Capable';
+import { CapabilitiesContext, useCapabilities } from '../shell/Capable';
 import type { CommandContext, CommandRegistry } from '../keys/commands';
 import { actionAllowed, actionSet, landed, planAction, primaryAction, runAction, ticksLocked, type ActionEntry, type Audition } from './actions';
 import { AgentRow } from './AgentRow';
 import { cardOf, staleReasons as reasonsOf } from './card';
 import { ConnectBlock } from './ConnectBlock';
-import { aboutOf, ComposerView, RequestRows, useComposer, type About } from './Composer';
+import { aboutOf, ComposerView, DEFAULT_TEXT_CHARS, RequestRows, useComposer, type About } from './Composer';
 import type { StepNames } from './describe';
 import { selection, type PlanPreview } from './diff';
 import { groupsOf } from './history';
@@ -121,12 +121,28 @@ export interface PlanPanelViewProps {
 
 export { cardPlan };
 
-// The text of "Ask <agent> to redo it" (UI redesign 11.1): the plan's title
-// and what changed. It is plain text: the bidi isolates around names are
-// display marks, which agent.request refuses (invalid_request_text).
-export function redoRequestText(title: string, reasons: readonly string[], t: T): string {
-  const text = t('plans.redoRequest', { title, changes: reasons.length > 0 ? reasons.join('; ') : t('actionReason.needsUpdate') });
-  return text.replace(/[\u2066-\u2069]/g, '');
+// The text of "Ask <agent> to redo it" (UI redesign 11.1): the plan, by its
+// hash, and what changed. agent.request carries the user's words to the
+// agent, so nothing the agent wrote goes into it as if the user had said it:
+// the plan's title and intent are never in the text (the agent reads its own
+// plan back by the hash). The changed values name tracks and clips, whose
+// names an earlier plan may have set: each is one line of plain text, with
+// control characters and line breaks collapsed to a space, and the bidi
+// isolates around names removed (display marks, which agent.request refuses
+// as invalid_request_text). The text stays within `limit` code points
+// (limits.agentRequestTextChars): the changes that do not fit are left out.
+export function redoRequestText(plan: string, reasons: readonly string[], t: T, limit = DEFAULT_TEXT_CHARS): string {
+  const plain = (text: string) =>
+    text
+      .replace(/[\u2066-\u2069]/g, '')
+      .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
+      .replace(/ {2,}/g, ' ')
+      .trim();
+  const build = (changes: readonly string[]) => t('plans.redoRequest', { plan, changes: changes.length > 0 ? changes.join('; ') : t('actionReason.needsUpdate') });
+  const lines = reasons.map(plain).filter((line) => line !== '');
+  let kept = lines.length;
+  while (kept > 0 && [...build(lines.slice(0, kept))].length > limit) kept -= 1;
+  return build(lines.slice(0, kept));
 }
 
 export function PlanPanelView(props: PlanPanelViewProps) {
@@ -288,6 +304,7 @@ export function PlanPanel({ client, plans, review, reconnects = 0, agents, comma
   const locale = useLocale();
   const now = useNow();
   const can = useCapabilities();
+  const limits = useContext(CapabilitiesContext)?.limits;
   const reviewState = useSyncExternalStore((listener) => review.subscribe(listener), () => review.getSnapshot(), () => review.getSnapshot());
   const { selected, ticked, hotStep, pinnedStep } = reviewState;
   const [note, setNote] = useState('');
@@ -356,8 +373,7 @@ export function PlanPanel({ client, plans, review, reconnects = 0, agents, comma
   const redo = (current: PlanEntry) => {
     if (!agent || !agent.connected) return Promise.resolve(true);
     const t = translator(locale);
-    const title = cardOf(current, snapshot.plans, audition, now, snapshot.firstSeen.get(current.hash), locale, names, can).title;
-    const text = redoRequestText(title, reasons, t);
+    const text = redoRequestText(current.hash, reasons, t, typeof limits?.agentRequestTextChars === 'number' ? limits.agentRequestTextChars : undefined);
     const tracks = current.stale.filter((r) => r.ref.startsWith('track:')).map((r) => r.ref.slice('track:'.length));
     const clips = current.stale.filter((r) => r.ref.startsWith('clip:')).map((r) => r.ref.slice('clip:'.length));
     return client.agentRequest(agent.id, text, { tracks, clips }).then(

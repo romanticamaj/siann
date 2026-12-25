@@ -278,7 +278,7 @@ export const zhHant: Catalog = {
   'plans.applySome': '套用 {count} / {total}',
   'plans.undo': '還原這份計畫',
   'plans.redo': '請 {agent} 依現況重做',
-  'plans.redoRequest': '請依專案現在的狀態重做「{title}」。送出後改過的地方：{changes}',
+  'plans.redoRequest': '請依專案現在的狀態重做計畫 {plan}。送出後改過的地方：{changes}',
   'plans.noticeTitle': '這份計畫送出後，你動過它要改的東西',
   'plans.technical': '技術細節',
   'plans.technicalPlan': '計畫 {hash}',

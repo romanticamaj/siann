@@ -323,7 +323,7 @@ export const en = {
   'plans.applySome': 'Apply {count} / {total}',
   'plans.undo': 'Undo this plan',
   'plans.redo': 'Ask {agent} to redo it',
-  'plans.redoRequest': 'Please redo “{title}” for the project as it is now. Changed since it was sent: {changes}',
+  'plans.redoRequest': 'Please redo plan {plan} for the project as it is now. Changed since it was sent: {changes}',
   'plans.noticeTitle': 'Since this plan was sent, you changed what it changes',
   'plans.technical': 'Technical details',
   'plans.technicalPlan': 'Plan {hash}',
