@@ -1155,18 +1155,24 @@ test('the snap type menu and the repeat dialog fit in every locale at either win
   await expect.poll(() => page.evaluate(() => (window as unknown as { __siannTimeline: { markers(): unknown[] } }).__siannTimeline.markers().length)).toBe(2);
   const failures: string[] = [];
   const DIALOG = '[data-testid=repeat-dialog] label, [data-testid=repeat-dialog] button, [data-testid=repeat-dialog] p';
-  const check = async (what: string, selector?: string) => {
+  // `open` shows what is measured again at each size, once the size is laid
+  // out (a tooltip is placed where its control is when it opens). A selector
+  // that matches nothing is a failure: the check would have measured nothing.
+  const check = async (what: string, selector?: string, open?: () => Promise<void>) => {
     for (const size of SIZES) {
       await resize(size);
       // Measured once the shell has laid the size out and its zones stopped animating.
       await expect(page.getByTestId('shell')).toHaveAttribute('data-viewport', `${size.width}x${size.height}`);
       await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === 'running').length)).toBe(0);
+      if (open) await open();
       for (const entry of await overflowing()) failures.push(`${what} ${size.width}x${size.height}: ${entry}`);
       for (const entry of await wrapped()) failures.push(`${what} ${size.width}x${size.height}: ${entry}`);
       if (selector) {
         const report = await page.evaluate((sel) => {
+          const found = document.querySelectorAll<HTMLElement>(sel);
+          if (found.length === 0) return [`nothing matches ${sel}`];
           const out: string[] = [];
-          for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+          for (const el of found) {
             if (el.scrollWidth > el.clientWidth) out.push(`${el.tagName.toLowerCase()} "${(el.textContent ?? '').trim()}" ${el.scrollWidth} > ${el.clientWidth}`);
           }
           return out;
@@ -1175,6 +1181,7 @@ test('the snap type menu and the repeat dialog fit in every locale at either win
       }
     }
     await resize(SIZES[0]!);
+    if (open) await open();
   };
   // m5c-ui-toolbar-ruler (UI redesign 11.1, "Styles"; 11.2): a menu's hints,
   // gestures and reasons carry meaning, so Chinese text in them is at least
@@ -1233,10 +1240,21 @@ test('the snap type menu and the repeat dialog fit in every locale at either win
     await expect(page.getByTestId('marker-menu')).toHaveCount(0);
     // A tool's tooltip (its name, key and sentence on two lines), the zoom
     // control's words and, with no clip selected, the hint line (the tool's
-    // name, its sentence and the F9 / F10 keys at the right).
-    await page.getByTestId('tool-range').hover();
-    await expect(page.getByTestId('tool-tooltip')).toBeVisible();
-    await check(`${locale} tool tooltip`, '[data-testid=tool-tooltip]');
+    // name, its sentence and the F9 / F10 keys at the right). The tooltip is
+    // opened by the keyboard's focus, with the pointer off the tools, and
+    // again at each size: a hover's tooltip closes as soon as the pointer
+    // leaves the tool, which a resize of the window or a leave of the
+    // document does without the test moving it.
+    const rangeTool = page.getByTestId('tool-range');
+    const openTip = async () => {
+      await rangeTool.blur();
+      await expect(page.getByTestId('tool-tooltip')).toHaveCount(0);
+      await rangeTool.focus();
+      await expect(page.getByTestId('tool-tooltip')).toBeVisible();
+      await expect(rangeTool).toHaveAttribute('aria-describedby', 'tool-tooltip');
+    };
+    await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
+    await check(`${locale} tool tooltip`, '[data-testid=tool-tooltip]', openTip);
     const tip = await page.getByTestId('tool-tooltip').evaluate((el) => {
       const r = el.getBoundingClientRect();
       const lines = [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE || (n as Element).tagName === 'SMALL');
@@ -1249,7 +1267,7 @@ test('the snap type menu and the repeat dialog fit in every locale at either win
     });
     if (!tip.inside) failures.push(`${locale}: the tool tooltip leaves the window`);
     if (tip.lines !== 2) failures.push(`${locale}: the tool tooltip is on ${tip.lines} lines, not 2`);
-    await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
+    await rangeTool.blur();
     await expect(page.getByTestId('tool-tooltip')).toHaveCount(0);
     await check(`${locale} zoom control`, '.zoomer button');
     await page.mouse.click(canvas.x + canvas.width - 20, canvas.y + canvas.height - 40);
