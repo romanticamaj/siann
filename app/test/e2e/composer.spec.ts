@@ -8,7 +8,7 @@
 //
 // A request is sent from the box with the selected track and clip, taken by
 // next_request, answered by a plan that the card then shows as needing
-// review (the head revision unchanged until Approve), declined with a
+// review (the head revision unchanged until Apply), declined with a
 // message, cancelled from its row, and answered with a message. An Enter that
 // confirms an input-method composition sends nothing; from the box no
 // transport, edit or tool command runs while the focus keys still move the
@@ -182,7 +182,7 @@ test('a request is sent, taken, answered by a plan the user then approves, decli
   await expect(page.getByTestId(`plan-state-${hash8(answer)}`)).toHaveAttribute('data-state', 'validated');
   expect((await requests()).find((r) => r.id === first!.id)).toMatchObject({ state: 'answered', plan: answer });
   expect(watcher!.ofType('session.changed').length).toBe(commits);
-  // Approve: the head advances by one revision.
+  // Apply: the head advances by one revision.
   await page.getByTestId('plan-approve-apply').click();
   await expect(page.getByTestId(`plan-state-${hash8(answer)}`)).toHaveAttribute('data-state', 'applied');
   await expect.poll(() => watcher!.ofType('session.changed').length).toBe(commits + 1);
@@ -399,7 +399,8 @@ test('against capabilities without the feature the box is not in the DOM and its
     const out: Record<string, { x: number; y: number; width: number; height: number }> = {};
     for (const [name, selector] of [
       ['right-tabs', '[data-part="right-tabs"]'],
-      ['agent-row', '[data-part="agent-row"]'],
+      // No agent yet: the connect block stands where the agent row will (m5c-ui-plans).
+      ['agent-connect', '[data-testid="agent-connect"]'],
       ['p-scroll', '.plans .p-scroll'],
     ]) {
       out[name] = (await page.locator(selector).boundingBox())!;

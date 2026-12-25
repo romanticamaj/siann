@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 
 import type { BranchSnapshot } from '../../src/renderer/model/branch-snapshot';
 import type { Ghost } from '../../src/renderer/plans/ghosts';
-import { heardGhosts } from '../../src/renderer/plans/heard-ghosts';
+import { heardGhosts, previewGhosts } from '../../src/renderer/plans/heard-ghosts';
 import { clip, media, snapshotOf, track } from './support/timeline';
 
 const main = snapshotOf(
@@ -129,4 +129,22 @@ test('the master gain and the insert ghosts are solid while heard', () => {
   const plain = heardGhosts(ghosts, branch({}), main)[0] as Extract<Ghost, { kind: 'master-gain' }>;
   assert.equal(plain.after, -6000);
   assert.equal(plain.replaced, 0);
+});
+
+// m5c-ui-plans: while a plan preview is heard (audition.preview) there is no
+// branch and no snapshot: the ghosts of the steps heard are solid, each value
+// the step's and `replaced` its before; a step not heard (unticked) has no
+// ghost.
+test('a plan preview: the heard steps\' ghosts are solid with no branch snapshot, the others are gone', () => {
+  const out = previewGhosts(GHOSTS, [0, 2, 3]);
+  assert.deepEqual(out.map((g) => g.step), [1, 3, 4], 'step 2 (index 1) is not heard');
+  for (const g of out) assert.equal(g.mode, 'solid', g.kind);
+  const gain = out.find((g) => g.kind === 'gain') as Extract<Ghost, { kind: 'gain' }>;
+  assert.equal(gain.after, -6000, 'the step\'s value');
+  assert.equal(gain.replaced, -9000, 'its before is the outline');
+  const move = out.find((g) => g.kind === 'clip-move') as Extract<Ghost, { kind: 'clip-move' }>;
+  assert.equal(move.position, '192000');
+  assert.deepEqual(previewGhosts(GHOSTS, []), []);
+  // The input is not changed.
+  for (const g of GHOSTS) assert.equal(g.mode, undefined);
 });

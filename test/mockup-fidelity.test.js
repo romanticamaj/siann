@@ -1343,7 +1343,7 @@ test('no leftover class: every class the renderer emits is styled, and every cla
   const { classes, computed } = emittedClasses();
   // The scan is exact: no class name is computed from a value it cannot enumerate.
   assert.deepEqual(computed, [], 'build the class from a literal table (const NAME = { key: \'class\' })');
-  for (const name of ['app', 'zone', 'zone-lower', 'zone-project', 'zone-left', 'zone-right', 'divider-left', 'divider-right', 'divider-lower', 'tool-empty', 'strip', 'msr', 'badge', 'rolled-back', 'clip', 'shut', 'overlaypill']) {
+  for (const name of ['app', 'zone', 'zone-lower', 'zone-project', 'zone-left', 'zone-right', 'divider-left', 'divider-right', 'divider-lower', 'tool-empty', 'strip', 'msr', 'badge', 'undone', 'clip', 'shut', 'overlaypill']) {
     assert.ok(classes.has(name), `the scan finds .${name}`);
   }
   for (const name of classes) assert.match(name, /^-?[_a-zA-Z][\w-]*$/, `"${name}" is a class name`);
@@ -1406,10 +1406,11 @@ test("the plan metadata's gate is report, its holds are gone, and shell.css size
   for (const hold of ['--hold-agent-row-h', '--hold-plan-title-h', '--hold-plan-intent-h']) assert.ok(!tokens.includes(hold), `${hold} is deleted`);
   const shell = read('app', 'renderer', 'shell.css').replace(/\/\*[\s\S]*?\*\//g, '');
   for (const old of ['.hold-agent-row', '.hold-plan-title', '.hold-plan-intent']) assert.ok(!shell.includes(old), `no ${old} rule`);
+  // Since m5c-ui-plans the card's h3 is always drawn (the title, or the
+  // plan's first change) and plans-a draws no box for a missing intent: only
+  // the agent row keeps an empty box.
   const heights = {
     'agent-row-empty': /^calc\(\s*2 \* var\(--space-2\) \+ var\(--agent-avatar\) \+ var\(--hairline\)\s*\)$/,
-    'plan-title-empty': /^calc\(\s*var\(--space-2\) \+ var\(--space\) \+ 1\.3 \* var\(--fs-plan\)\s*\)$/,
-    'plan-intent-empty': /^calc\(\s*2 \* 1\.45 \* var\(--fs-11h\)\s*\)$/,
   };
   for (const [cls, want] of Object.entries(heights)) {
     const rule = new RegExp(`(?:^|\\})\\s*\\.${cls}\\s*\\{([^}]*)\\}`).exec(shell);
@@ -1418,8 +1419,7 @@ test("the plan metadata's gate is report, its holds are gone, and shell.css size
     assert.match(height ?? '', want, `.${cls}'s height`);
     assert.doesNotMatch(rule[1], /\d(px|rem|em)|--hold-/, `.${cls} names tokens only`);
   }
-  // A shorter intent keeps the two lines, so the chips do not move.
-  assert.match(shell, /\.card-h p\[data-part="plan-intent"\]\s*\{[^}]*min-height:\s*calc\(\s*2 \* 1\.45 \* var\(--fs-11h\)\s*\)/);
+  for (const old of ['.plan-title-empty', '.plan-intent-empty']) assert.ok(!shell.includes(old), `no ${old} rule`);
   // The history rows are unmasked (UI redesign 10.7, 3).
   assert.ok(!MANIFEST.pixels.dynamic.some((pattern) => /plan-history/.test(pattern)), 'no plan-history mask');
 });

@@ -1,7 +1,7 @@
 // Fit check (m5-ui-i18n; UI redesign spec 6.3): in en, zh-Hant, zh-Hans and
 // the pseudo-locale that pads every English string by 40 %, at 1440x900 and
 // 1024x700, on a session seeded like the tour's (its seven tracks and mixer
-// settings) with an agent's plan selected, a second plan auditioned (its
+// settings) with an agent's plan selected, a second plan listened to (B: its
 // banner shown) and a plan-arrival toast in the locale, no labelled control is wider
 // inside than it is shown (scrollWidth <= clientWidth), and no button, header
 // cell or term breaks its label over lines (Chinese wraps between any two
@@ -29,9 +29,10 @@ const SIZES = [
   { width: 1024, height: 700 },
 ];
 const LOCALES = ['en', 'zh-Hant', 'zh-Hans', 'pseudo'] as const;
-// The Plans tab's controls (m5-ui-port-plans): the tab, the hearing switch's
-// segments, the steps head's link, the three action buttons and the badges.
-const PLANS = '.p-head .tab, .ab .b, .steps-h a, .acts .btn, .plans .badge';
+// The Plans tab's controls (plans-a, m5c-ui-plans): the tabs, the card's A and
+// B, the steps head's link, the action buttons, the badges, the group heads,
+// a history row's Undo, Technical details and the connect block's Copy.
+const PLANS = '.p-head .tab, .card .ab button, .steps-h a, .acts .btn, .plans .badge, .plans .grp, .plans .hrow .btn, .plans .tech-toggle, .plans .empty .btn';
 // The MixConsole (m5-ui-port-mixer-strip): the knob, the pan value, M, S, the
 // readout (level and peak value) and the MixConsole tab, in the mockup's boxes.
 const MIXER = '[role=slider], [data-testid^=pan-value-], .readout, [data-testid^=fader-value-]';
@@ -227,23 +228,22 @@ test('no labelled control overflows or wraps its label in any locale at either w
   for (const id of ['tool-select', 'tool-range', 'tool-split', 'tool-glue', 'tool-erase', 'tool-zoom', 'tool-mute', 'tool-play', 'snap-toggle', 'grid-type']) await expect(page.getByTestId(id)).toBeVisible();
   const agent = await agentFor(app);
   if ((await page.getByTestId('zone-right').getAttribute('data-visible')) !== 'true') await page.getByTestId('plans-button').click();
-  // A plan auditioned: its card reads approved for audition and the banner shows.
+  // A plan listened to (B, a preview): its card reads Listening and the banner shows.
   const auditioned = await agent.tool('submit_plan', { steps: MIX_PASS.slice(1, 3) });
   await selectPlan(page, auditioned.hash as string);
-  await page.getByTestId('plan-audition').click();
+  await page.getByTestId('plan-listen-b').click();
   await expect(page.getByTestId('audition-banner')).toBeVisible();
-  // The plan under review, selected: its card (summary chips, steps with the
-  // one select link, the three actions), the reason row opened by Reject, the
-  // earlier plan's history row, and the hearing switch in the tab row.
+  // The plan under review, selected: its card (steps with the one select
+  // link, A and B, the actions), the reason row opened by Reject..., and the
+  // other waiting plan's row.
   const plan = await agent.tool('submit_plan', { steps: MIX_PASS });
   await selectPlan(page, plan.hash as string);
   await expect(page.getByTestId('plan-approve-apply')).toBeVisible();
   await page.getByTestId('plan-reject').click();
   await expect(page.getByTestId('plan-note')).toBeFocused();
-  for (const id of ['tab-right-plans', 'hear-main', 'hear-proposal', 'steps-none', 'plan-audition', 'plan-reject', `plan-${(auditioned.hash as string).slice(7, 15)}`]) {
+  for (const id of ['tab-right-plans', 'steps-none', 'plan-reject', 'plan-reject-cancel', 'plan-technical', `plan-${(auditioned.hash as string).slice(7, 15)}`]) {
     await expect(page.getByTestId(id)).toBeVisible();
   }
-  await expect(page.locator('[data-part="plan-summary"] > span')).toHaveCount(3);
   // m5b-ui-ghosts: the plan under review is reviewable, so its pill ends the toolbar and its ghosts are drawn.
   await expect(page.locator('[data-part="proposal-pill"]')).toBeVisible();
   await expect(page.locator('[data-part="proposal-pill"] .tog')).toBeVisible();
@@ -835,6 +835,101 @@ test('the agent row and a titled card fit in every locale at 1440 px and at the 
       for (const entry of report) failures.push(`${locale} ${edge === 'Home' ? 'minimum' : '1440'}: ${entry}`);
     }
   }
+  expect(failures).toEqual([]);
+});
+
+// m5c-ui-plans (UI redesign 11.1, "AI plans"; acceptance 5): the states of
+// plans-a fit in en, zh-Hant, zh-Hans and the pseudo-locale at 1440x900 and
+// 1024x700: no agent (the connect block with the address and Copy), waiting
+// with a partial selection (the rest line), listening (the ticks locked, A
+// and B, the note), Reject... open (Why not?, Cancel, Send rejection), a plan
+// that needs an update (the notice, Ask <agent> to redo it) and History
+// (Applied 4 / 6 with Undo this plan, Rejected with the reason). Chinese text
+// in the tab is at least 11 px, and its small text that carries meaning has
+// at least 4.5:1 (11.2).
+test('the AI plans states fit in every locale at either window size, Chinese text at 11 px or more, contrast 4.5:1 (m5c-ui-plans)', async () => {
+  test.setTimeout(300_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-plans-'));
+  const sessionDir = seedBundle(scratch, TRACKS);
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'] });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const failures: string[] = [];
+  const setLocale = async (next: string) => {
+    await page.evaluate((l) => {
+      const store = (window as unknown as { __siannLocale?: { setLocale(l: string): void } }).__siannLocale;
+      if (!store) throw new Error('window.__siannLocale is missing (SIANN_SHELL_TEST=1)');
+      store.setLocale(l);
+    }, next);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', next);
+  };
+  const ZH_TEXT = '[data-region="right-zone"] :is(.grp, .badge, .meta, h3, .steps-h, .nm, .val, .note, .rest, .notice, .reason, .acts .btn, .hrow .tt, .hrow .sub, .empty, .empty li, .warn, .tech-toggle)';
+  const SMALL = ['[data-region="right-zone"] .meta > span:last-child', '[data-region="right-zone"] .steps-h > span', '[data-region="right-zone"] .note', '[data-region="right-zone"] .rest', '[data-region="right-zone"] .hrow .sub', '[data-region="right-zone"] .empty .warn', '[data-region="right-zone"] .notice li'];
+  const measure = async (state: string) => {
+    for (const next of LOCALES) {
+      await setLocale(next);
+      for (const size of SIZES) {
+        await layOut(size, ['right']);
+        const at = `${state} ${next} ${size.width}x${size.height}`;
+        for (const entry of await overflowing(PLANS)) failures.push(`${at}: ${entry}`);
+        for (const entry of await wrapped(PLANS)) failures.push(`${at}: ${entry}`);
+        if (next.startsWith('zh')) {
+          const sizes = await page.locator(ZH_TEXT).evaluateAll((els) => els.filter((el) => el.getClientRects().length > 0).map((el) => `${(el.textContent ?? '').trim().slice(0, 20)}: ${parseFloat(getComputedStyle(el).fontSize)}`));
+          for (const entry of sizes) if (parseFloat(entry.slice(entry.lastIndexOf(':') + 1)) < 11) failures.push(`${at}: "${entry}" px under 11 px`);
+        }
+        for (const selector of SMALL) {
+          const found = page.locator(selector).first();
+          if ((await found.count()) === 0 || !(await found.isVisible())) continue;
+          const ratio = await contrastOf(found);
+          if (ratio < 4.5) failures.push(`${at}: ${selector}: contrast ${ratio.toFixed(2)} under 4.5`);
+        }
+      }
+    }
+    await setLocale('en');
+  };
+  await layOut(SIZES[0]!, ['right']);
+  // No agent: the connect block.
+  await expect(page.getByTestId('agent-connect')).toBeVisible();
+  await measure('no agent');
+  const ready = await app.evaluate(() => (globalThis as unknown as { __siannShell: { current(): { port: number; mcpToken: string } } }).__siannShell.current());
+  const agent = new Agent(ready.port, ready.mcpToken);
+  await agent.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'mix-assistant', version: '1' } });
+  // History: an applied partial plan (Applied 3 / 5, Undo) and a rejected one with its reason.
+  const applied = (await agent.tool('submit_plan', { steps: MIX_PASS, title: 'Tame the low end' })).hash as string;
+  await layOut(SIZES[0]!, ['right']);
+  await selectPlan(page, applied);
+  for (const index of [2, 4]) await page.getByTestId(`step-${index}`).getByRole('checkbox').uncheck();
+  await page.getByTestId('plan-approve-apply').click();
+  await expect(page.locator('.hrow .btn.small')).toHaveCount(1);
+  const rejected = (await agent.tool('submit_plan', { steps: MIX_PASS.slice(1, 2), title: 'Double the lead vocal' })).hash as string;
+  await selectPlan(page, rejected);
+  await page.getByTestId('plan-reject').click();
+  await page.getByTestId('plan-note').fill('Too wide for the verse, keep it mono.');
+  await page.getByTestId('plan-reject').click();
+  await expect(page.getByTestId('plan-group-history')).toBeVisible();
+  // Waiting, a partial selection: the rest line; then Reject... open.
+  const waiting = (await agent.tool('submit_plan', { steps: MIX_PASS.slice(1), title: 'Lift the chorus', intent: 'Bring the backing vocals forward and land the riser on the downbeat of bar 9.' })).hash as string;
+  await selectPlan(page, waiting);
+  await page.getByTestId('step-1').getByRole('checkbox').uncheck();
+  await expect(page.getByTestId('plan-rest')).toBeVisible();
+  await measure('waiting, partial');
+  await page.getByTestId('plan-reject').click();
+  await expect(page.getByTestId('plan-note')).toBeFocused();
+  await measure('reject open');
+  await page.getByTestId('plan-reject-cancel').click();
+  // Listening: B, the ticks locked, the note.
+  await page.getByTestId('plan-listen-b').click();
+  await expect(page.getByTestId('plan-ticks-locked')).toBeVisible();
+  await measure('listening');
+  await page.getByTestId('plan-stop-listening').click();
+  await expect(page.getByTestId('plan-listen-a')).toHaveAttribute('aria-pressed', 'true');
+  // Needs update: another client changes what the plan changes.
+  const engine = await engineClient(page);
+  await engine.call('command.execute', { commands: [{ op: 'track.set_gain', trackId: 'trk_voxbg', gainMilliDb: -7000 }] });
+  engine.close();
+  await expect(page.getByTestId('plan-stale-reasons')).toBeVisible();
+  await expect(page.getByTestId('plan-redo')).toBeVisible();
+  await measure('needs update');
   expect(failures).toEqual([]);
 });
 

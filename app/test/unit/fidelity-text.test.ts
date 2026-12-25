@@ -27,8 +27,10 @@ for (const [locale, catalog] of [['en', 'en'], ['zh-TW', 'zh-Hant']] as const) {
     assert.equal(bold(part(zone, 'plan-history-1')), text.titles.applied);
     assert.equal(bold(part(zone, 'plan-history-2')), text.titles.rejected);
     assert.equal(bold(part(zone, 'plan-history-3')), text.titles.stale);
-    // The app's row around the submitted note reads the mockup's row.
-    assert.equal(translator(catalog)('history.rejected', { note: text.note }), small(part(zone, 'plan-history-2')));
+    // The mockup's row quotes the submitted note; the app's row (plans-a's
+    // words since m5c-ui-plans) quotes it too.
+    assert.ok(small(part(zone, 'plan-history-2')).includes(text.note));
+    assert.ok(translator(catalog)('history.rejected', { note: text.note, author: 'mix-assistant' }).includes(text.note));
   });
 }
 

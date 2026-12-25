@@ -381,9 +381,11 @@ test('(j) Remove rechecks the summary, the edit guard and the session before it 
     const agent = await agentFor(app!);
     const hash = (await agent.tool('submit_plan', { steps: [{ op: 'track.set_gain', trackId: KEYS, gainMilliDb: -6000 }] })).hash as string;
     await selectPlan(page, hash);
-    await page.getByTestId('plan-audition').click();
+    // A proposal branch, as an agent opens one (the card's B plays a preview since m5c-ui-plans).
+    await watcher.call('plan.approve', { plan: hash });
+    const branch = (await watcher.call('plan.propose', { plan: hash })).branch as string;
+    await watcher.call('audition.hear', { side: branch });
     await expect(page.getByTestId('shell')).toHaveAttribute('data-hearing', 'proposal');
-    const branch = (await watcher.call('session.inspect')).heard as string;
     await watcher.call('audition.hear', { side: 'main' });
     await expect(page.getByTestId('shell')).not.toHaveAttribute('data-hearing', 'proposal');
     await ask();
@@ -619,7 +621,9 @@ test('(i) while a proposal is heard every bus, send and routing control is disab
     const agent = await agentFor(app!);
     const hash = (await agent.tool('submit_plan', { steps: [{ op: 'track.set_gain', trackId: PAD, gainMilliDb: -6000 }] })).hash as string;
     await selectPlan(page, hash);
-    await page.getByTestId('plan-audition').click();
+    // A proposal branch, as an agent opens one: the gestures below go onto it.
+    await watcher.call('plan.approve', { plan: hash });
+    await watcher.call('audition.hear', { side: (await watcher.call('plan.propose', { plan: hash })).branch as string });
     await expect(page.getByTestId('shell')).toHaveAttribute('data-hearing', 'proposal');
     const mainHead = (await watcher.call('session.inspect')).revision as string;
     const reason = t('guard.structural');

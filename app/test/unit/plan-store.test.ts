@@ -216,6 +216,43 @@ test('heard follows audition.changed and session.inspect, and is unknown while d
   assert.equal(store.getSnapshot().heard, null);
 });
 
+// m5c-ui-plans: audition.preview answers with audition.changed {heard:
+// "preview", plan, steps}; the store keeps the preview (its plan and sorted
+// steps) while the preview is heard, also across a session.inspect that names
+// no preview, and drops it when another side is heard.
+test('audition.changed keeps the preview heard (plan and steps) until another side is heard', async () => {
+  const client = new FakePlanClient();
+  client.answers.set('plan.list', () => ({ plans: [planObject(H1, 'validated')] }));
+  client.answers.set('session.inspect', () => ({ revision: 'r2', heard: 'main' }));
+  const store = new PlanStore();
+  store.attach(client);
+  client.setState({ status: 'connected', sessionId: 'ses_1', syncCount: 1 });
+  await until(() => store.getSnapshot().heard === 'main', 'heard from session.inspect');
+  assert.equal(store.getSnapshot().preview, null);
+
+  client.emit({ schema: 'siann.event.v1', seq: '3', type: 'audition.changed', heard: 'preview', plan: H1, steps: [4, 0, 1, 2] });
+  assert.equal(store.getSnapshot().heard, 'preview');
+  assert.deepEqual(store.getSnapshot().preview, { plan: H1, steps: [0, 1, 2, 4] });
+  // The plan stays whole and validated: no child, no branch.
+  assert.equal(store.getSnapshot().plans.length, 1);
+  assert.equal(store.getSnapshot().byHash.get(H1)?.state, 'validated');
+
+  // A sync's session.inspect says "preview" and names no plan: the preview is kept.
+  client.answers.set('session.inspect', () => ({ revision: 'r3', heard: 'preview' }));
+  client.setState({ status: 'connected', sessionId: 'ses_1', syncCount: 2 });
+  await until(() => client.count('session.inspect') === 2, 'the second inspect');
+  await settle();
+  assert.deepEqual(store.getSnapshot().preview, { plan: H1, steps: [0, 1, 2, 4] });
+
+  client.emit({ schema: 'siann.event.v1', seq: '4', type: 'audition.changed', heard: 'main' });
+  assert.equal(store.getSnapshot().heard, 'main');
+  assert.equal(store.getSnapshot().preview, null);
+  // A preview event without its plan: heard, the preview unknown.
+  client.emit({ schema: 'siann.event.v1', seq: '5', type: 'audition.changed', heard: 'preview' });
+  assert.equal(store.getSnapshot().heard, 'preview');
+  assert.equal(store.getSnapshot().preview, null);
+});
+
 // m5-ui-plan-panel: the card's time, the toast's arrivals, and the re-read of
 // the fields plan.changed does not carry (E-7).
 

@@ -240,7 +240,7 @@ async function tokenWidth(token: string): Promise<number> {
 
 async function neighbours(): Promise<Record<string, { x: number; y: number; width: number; height: number } | null>> {
   const out: Record<string, { x: number; y: number; width: number; height: number } | null> = {};
-  for (const id of ['zone-buttons', 'plans-button', 'transport', 'tab-plans', 'hearing-switch']) out[id] = await page.locator(`[data-part="${id}"]`).boundingBox();
+  for (const id of ['zone-buttons', 'plans-button', 'transport', 'tab-plans', 'tab-media']) out[id] = await page.locator(`[data-part="${id}"]`).boundingBox();
   out['strip-master-readout'] = await page.locator('[data-part-item="strip"][data-part-key="master"] [data-part-of="readout"]').boundingBox();
   return out;
 }
@@ -276,7 +276,7 @@ test('(d) against capabilities without load and loudness none of the three parts
   // Nothing beside them moved: within 1 px, as media.spec and the fidelity
   // run compare boxes. The empty box is the mockup's measured width and the
   // tab its text's, which the platform's font lays out a fraction of a pixel
-  // apart (Windows CI: the hearing switch 0.016 px to the left).
+  // apart (Windows CI: a tab 0.016 px to the left).
   const after = await neighbours();
   expect(Object.keys(after)).toEqual(Object.keys(full));
   for (const [id, box] of Object.entries(full)) {

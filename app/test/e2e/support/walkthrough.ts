@@ -1283,29 +1283,30 @@ export class Walkthrough {
     await expect(page.getByTestId(`mixer-strip-${this.trackB}`).locator('[data-part-of="cap-ghost"]')).toHaveCount(1);
     await expect.poll(async () => (await this.hook<Array<{ kind: string }>>('ghosts')).some((g) => g.kind === 'clip-move')).toBe(true);
 
-    // Step 3 unticked: the primary reads 2 of 3.
+    // Step 3 unticked: the primary reads Apply 2 / 3, and the card says what happens to the rest.
     await page.getByTestId('step-2').getByRole('checkbox').uncheck();
     await expect.poll(async () => (await this.ghosts()).map((g) => `${g.kind} ${g.step}`)).toEqual(['gain 1', 'clip-move 2']);
     const primary = page.getByTestId('plan-approve-apply');
     await expect(primary).toHaveText(/2\D+3|3\D+2/);
+    await expect(page.getByTestId('plan-rest')).toBeVisible();
 
-    // Audition, and Shift+A flips the side heard both ways.
-    await page.getByTestId('plan-audition').click();
+    // Listen (B): the two ticked steps heard as a preview, the project unchanged;
+    // Shift+A flips back to the original (A) and to B again.
+    await page.getByTestId('plan-listen-b').click();
     await expect(page.getByTestId('shell')).toHaveAttribute('data-hearing', 'proposal');
-    const branch = await this.heard();
-    expect(branch).not.toBe('main');
-    await this.#state('G', 'walkthrough G audition of a partial plan', 'Criterion G: an agent\'s plan of three steps (gain, a clip move, pan) submitted over MCP, its ghosts in the event display and on the MixConsole; step 3 unticked, the primary reading 2 of 3, and the two steps auditioned (the frame, the banner and the branch chip).');
+    await expect.poll(() => this.heard()).toBe('preview');
+    await this.#state('G', 'walkthrough G listening to a partial plan', 'Criterion G: an agent\'s plan of three steps (gain, a clip move, pan) submitted over MCP, its ghosts in the event display and on the MixConsole; step 3 unticked, the primary reading Apply 2 / 3 with the line on what happens to the rest, and the two steps heard (B: the frame, the banner, the ticks locked).');
     await this.focusProjectKeepingSelection();
     await page.keyboard.press('Shift+KeyA');
     await expect.poll(() => this.heard()).toBe('main');
     // The window has the flip (audition.changed) before the next key reads it.
-    await expect(page.getByTestId('hear-main')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('plan-listen-a')).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('Shift+KeyA');
-    await expect.poll(() => this.heard()).toBe(branch);
-    await expect(page.getByTestId('hear-proposal')).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => this.heard()).toBe('preview');
+    await expect(page.getByTestId('plan-listen-b')).toHaveAttribute('aria-pressed', 'true');
 
-    // Merge: two steps applied, the third not.
-    await page.getByTestId('banner-merge').click();
+    // Apply 2 / 3: two steps applied, the third not.
+    await primary.click();
     await expect(page.getByTestId('shell')).not.toHaveAttribute('data-hearing', 'proposal');
     await expect.poll(async () => (await this.track(this.trackB)).gainMilliDb ?? 0).toBe(-3000);
     expect(Number((await this.clip(this.snare)).position.value)).toBe(snareAt + BAR);
@@ -1320,11 +1321,11 @@ export class Walkthrough {
     await page.keyboard.press('Enter');
     await expect(page.getByTestId(`plan-state-${hash8(second)}`)).toHaveAttribute('data-state', 'rejected');
     // The user's own words, shown in every locale.
-    await expect(page.getByTestId(`plan-reason-${hash8(second)}`)).toContainText(REJECT_NOTE);
+    await expect(page.getByTestId(`plan-detail-${hash8(second)}`)).toContainText(REJECT_NOTE);
     const status = await this.read.call('plan.status', { plan: second });
     expect(status.state).toBe('rejected');
     expect(status.rejectionNote).toBe(REJECT_NOTE);
     expect((await this.track(this.trackB)).mute ?? false).toBe(false);
-    await this.#state('G', 'walkthrough G rejected plan', 'Criterion G: a second plan (mute the snare) rejected with the reason typed in its row; the card reads Rejected with the reason the engine recorded.');
+    await this.#state('G', 'walkthrough G rejected plan', 'Criterion G: a second plan (mute the snare) rejected with the reason typed in its row; its History row reads Rejected with the reason the engine recorded.');
   }
 }

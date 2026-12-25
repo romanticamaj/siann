@@ -24,11 +24,11 @@ import { translator } from '../../src/renderer/i18n/t';
 import type { Agent } from '../../src/renderer/model/agents';
 import type { Capabilities } from '../../src/renderer/model/capabilities';
 import type { AgentRequest, AgentRequestState } from '../../src/renderer/model/session-client';
-import { ComposerView, RequestRows, type ComposerViewProps } from '../../src/renderer/plans/Composer';
+import { aboutName, ComposerView, RequestRows, sentSelection, type ComposerViewProps } from '../../src/renderer/plans/Composer';
 import { PlanPanelView, type PlanPanelViewProps } from '../../src/renderer/plans/PlanPanel';
 import { namesFromSnapshot } from '../../src/renderer/plans/describe';
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
-import { find, findAll, MOCKUP, mockupRightZone, mockupSnapshot, mockupZh, parse, sig, textOf, type Node } from './support/mockup-plan';
+import { find, findAll, MOCKUP, mockupRightZone, mockupSnapshot, mockupZh, parse, sig, T, textOf, type Node } from './support/mockup-plan';
 
 const FIXTURES = path.resolve(__dirname, '..', '..', '..', 'test', 'unit', 'fixtures');
 const FULL = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'capabilities-full.json'), 'utf8')) as Capabilities;
@@ -249,4 +249,36 @@ test('without the feature or the method there is no part and no textarea, only a
     assert.equal(empty.children.length, 0);
     assert.equal(textOf(empty), '');
   }
+});
+
+// m5c-ui-plans (plans-a): above the box an "About: <track>" tag names what the
+// request is about (the selected tracks, or the tracks of the selected clips);
+// its x removes it, and the next request goes without the selection until the
+// selection changes.
+test('the "About: <track>" tag: the selection by name, above the box, with a remove button', () => {
+  const names = namesFromSnapshot(mockupSnapshot());
+  const [first, second] = [T.kick, T.snare];
+  const one = aboutName({ tracks: [first!], clips: [] }, names);
+  assert.equal(one, names.track(first!));
+  assert.equal(aboutName({ tracks: [first!, second!], clips: [] }, names), `${names.track(first!)} +1`);
+  assert.equal(aboutName(undefined, names), null);
+  assert.equal(aboutName({ tracks: ['trk_unknown'], clips: [] }, names), null, 'no name, no tag');
+  const markup = renderToStaticMarkup(
+    <ComposerView agent={AGENT} text="" refusal={null} onText={() => undefined} onSend={() => undefined} about="Vox BG" onRemoveAbout={() => undefined} />,
+  );
+  assert.match(markup, /^<div class="composer-ctx" data-testid="composer-about"><span class="ctx">/);
+  assert.ok(markup.includes(t('composer.about', { name: '\u2068Vox BG\u2069' })) || markup.includes('About: '), markup);
+  assert.match(markup, /<button[^>]*aria-label="Do not send the selection with the request"[^>]*data-testid="composer-about-remove"/);
+  assert.ok(markup.indexOf('composer-about') < markup.indexOf('data-part="composer"'), 'above the box');
+  // No tag without a name or a remove handler; the box itself is unchanged.
+  assert.ok(!renderToStaticMarkup(<ComposerView agent={AGENT} text="" refusal={null} onText={() => undefined} onSend={() => undefined} />).includes('composer-about'));
+});
+
+test('removing the tag sends agent.request without the selection, until the selection changes', () => {
+  const selection = { tracks: ['trk_a'], clips: [] };
+  assert.equal(sentSelection(selection, null), selection, 'never removed: the selection goes');
+  assert.equal(sentSelection(selection, selection), undefined, 'removed for it: no selection');
+  const next = { tracks: ['trk_b'], clips: [] };
+  assert.equal(sentSelection(next, selection), next, 'a new selection brings it back');
+  assert.equal(sentSelection(undefined, null), undefined);
 });

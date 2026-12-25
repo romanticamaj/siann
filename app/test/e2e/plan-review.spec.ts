@@ -1,28 +1,31 @@
 // The Plans tab end to end (m5-ui-plan-panel, after m5-plan-review and exit
-// m5-exit-plan; spec "Frontend", plan review; UI redesign section 4 and
-// P1-5): an agent submits a plan over MCP, and the renderer raises a toast
-// and the count on the Plans button without taking the focus or opening a
-// zone, shows the plan as the tab's card in the mockup's wording (ported by
-// m5-ui-port-plans: the count chips, the step rows, every earlier plan a
-// history row; UI redesign 10.10, P1-13), and runs the state's actions:
-// "Approve N of M" with every step ticked (plan.approve then plan.apply, one
-// revision), with a subset (a sub-plan applied, the parent labelled split), Audition
-// (approve, propose, hear: the card reads approved for audition and a banner
-// stays visible whichever zones are open), Reject with a reason (the reason
-// row opens with the first press), a step's disclosure, and a stale
-// plan with its reason and a disabled primary. A refused apply leaves the
-// plan approved with the refusal shown. The bundle is prepared with siann-cli
-// (SIANN_CLI_EXE); the app runs the real siann-engine (SIANN_ENGINE_EXE) on
-// the fake device under SIANN_SHELL_TEST=1. A second protocol client watches
-// the engine. Waits are Playwright condition waits, never sleeps.
+// m5-exit-plan; plans-a since m5c-ui-plans, UI redesign 11.1 "AI plans"): an
+// agent submits a plan over MCP, and the renderer raises a toast and the count
+// on the Plans button without taking the focus or opening a zone, and shows
+// the plan as the card under "Waiting for you", apart from History, with no
+// hash or revision while Technical details is closed. B (audition.preview)
+// plays the ticked steps while the plan stays validated and whole, the ticks
+// locked; Apply N / M applies every step as one revision, or a subset as a
+// sub-plan after the card says what becomes of the rest, the history row
+// reading "Applied 4 / 6" with Undo this plan (plan.rollback) bringing the
+// document back. Reject... asks why and the history row reads the reason
+// back. A plan that needs an update says what changed and asks the connected
+// agent to redo it (agent.request, read back with next_request); with no
+// agent the tab explains how to connect, and Copy connection settings has the
+// main process put the address and the key on the clipboard, the key never in
+// the renderer. A refused apply leaves the plan approved with the refusal
+// shown. The bundle is prepared with siann-cli (SIANN_CLI_EXE); the app runs
+// the real siann-engine (SIANN_ENGINE_EXE) on the fake device under
+// SIANN_SHELL_TEST=1. A second protocol client watches the engine. Waits are
+// Playwright condition waits, never sleeps.
 //
 // m5b-ui-plan-metadata (UI redesign 4.3, 4.4, 3.0): an MCP client named
 // mix-assistant heads the tab as the agent row (connected, idle, then its last
-// tool from agent.changed, disconnected after DELETE /v0/mcp); a plan's title
-// and intent lead its card, and the toast, the history rows and the banner
-// name it by its title; a rejection's note comes from plan.changed. Against
-// capabilities without features.planMetadata and features.agents the three
-// parts are absent and their boxes keep the zone's layout.
+// tool from agent.changed); a plan's title and intent lead its card, and the
+// toast, the rows and the banner name it by its title; a rejection's note
+// comes from plan.changed. Against capabilities without features.planMetadata
+// and features.agents the agent and the intent are absent and the card's h3 is
+// the plan's first change.
 
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
@@ -41,8 +44,6 @@ import { selectPlan } from './support/seed';
 const APP_DIR = path.resolve(__dirname, '..', '..');
 const MAIN = path.join(APP_DIR, 'dist', 'src', 'main', 'main.js');
 const t = translator('en');
-// The primary button's text: its label and the mockup's kbd, the Return glyph (m5b-ui-audition).
-const primaryText = (label: string) => `${label} ⏎`;
 
 function exeFromEnv(name: string): string {
   const exe = process.env[name];
@@ -176,6 +177,8 @@ const STEPS = [
   { op: 'track.set_mute', trackId: 'trk_b', mute: true },
   { op: 'track.rename', trackId: 'trk_b', name: 'Bass DI' },
 ];
+// Six independent changes, as the mockup's plan has (plans-a).
+const SIX = [...STEPS, { op: 'track.set_gain', trackId: 'trk_b', gainMilliDb: -300 }];
 
 function hash8(hash: string): string {
   return hash.slice('sha256:'.length, 'sha256:'.length + 8);
@@ -197,9 +200,9 @@ async function showPlans(): Promise<void> {
 }
 
 // The agent submits the plan; the test opens the Plans tab and selects it
-// (the card already, by the default selection, or its history row).
-async function submitted(client: Agent, steps: ReadonlyArray<Record<string, unknown>> = STEPS): Promise<string> {
-  const plan = await client.tool('submit_plan', { steps });
+// (the card already, by the default selection, or its waiting row).
+async function submitted(client: Agent, steps: ReadonlyArray<Record<string, unknown>> = STEPS, extra: Record<string, unknown> = {}): Promise<string> {
+  const plan = await client.tool('submit_plan', { steps, ...extra });
   const hash = plan.hash as string;
   expect(plan.state).toBe('validated');
   await showPlans();
@@ -212,8 +215,21 @@ async function status(hash: string): Promise<Record<string, unknown>> {
   return watcher.call('plan.status', { plan: hash });
 }
 
+async function inspect(): Promise<Record<string, unknown>> {
+  return watcher.call('session.inspect');
+}
+
 async function focusedId(): Promise<string | null> {
   return page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset?.testid ?? document.activeElement?.tagName ?? null);
+}
+
+// The card's text with Technical details closed: no hash, no revision (plans-a).
+async function expectNoHashOrRevision(): Promise<void> {
+  await expect(page.getByTestId('plan-technical')).toHaveAttribute('aria-expanded', 'false');
+  const text = await page.getByTestId('plan-card').innerText();
+  expect(text).not.toMatch(/sha256/);
+  expect(text).not.toMatch(/\b[0-9a-f]{8}\b/);
+  expect(text).not.toMatch(/\br\d+\b/);
 }
 
 test('a new plan raises a toast and the count without taking the focus; a collapsed right zone stays collapsed', async () => {
@@ -231,99 +247,142 @@ test('a new plan raises a toast and the count without taking the focus; a collap
   expect(await focusedId()).toBe(before);
   await expect(page.getByTestId('zone-right')).toHaveAttribute('data-visible', 'false');
 
-  // The card, by the default selection, in user wording: the count chips, no
-  // ids, no milli-dB, no raw pan.
+  // The card, by the default selection, in plans-a's words: no ids, no
+  // milli-dB, no raw pan, no hash and no revision.
   await showPlans();
   const hash = plan.hash as string;
   await expect(card(hash)).toBeVisible();
-  await expect(page.locator('[data-part="plan-summary"] > span')).toHaveText(['+1 track', '3 mix', '1 edit']);
-  await expect(card(hash)).toContainText(hash8(hash));
-  await expect(stateBadge(hash)).toHaveText(t('badge.needsReview'));
+  await expect(page.getByTestId('plan-group-waiting')).toHaveText(t('plans.waiting', { count: 1 }));
+  await expect(stateBadge(hash)).toHaveText(t('planStatus.waiting'));
   await expect(page.getByTestId('step-number-0')).toHaveText('1');
   await expect(page.getByTestId('step-text-0')).toContainText(`Add track ${isolateName('Pad')}`);
-  await expect(page.getByTestId('step-text-1')).toHaveText(`${isolateName('Keys')} gain${formatDb(0)} → ${formatDb(-600).replace('-', '−')}`);
-  await expect(page.getByTestId('step-text-2')).toHaveText(`${isolateName('Keys')} pan` + 'C → L20');
-  await expect(page.locator('[data-part="plan-steps-head"]')).toContainText('Steps · 5 of 5 selected');
+  await expect(page.getByTestId('step-text-1')).toContainText(`${isolateName('Keys')} gain`);
+  await expect(page.getByTestId('step-1').locator('.val')).toHaveText(`${formatDb(0)} → ${formatDb(-600).replace('-', '−')}`);
+  await expect(page.getByTestId('step-2').locator('.val')).toHaveText('C → L20');
+  await expect(page.locator('[data-part="plan-steps-head"]')).toContainText(t('plans.changesSelected', { count: 5, total: 5 }));
   const shown = await page.getByTestId('zone-right').innerText();
   for (const raw of ['trk_', 'gainMilliDb', '-600', '-2000', 'root:root']) expect(shown).not.toContain(raw);
-  // A step's disclosure (a click on its text) shows its raw step, and the ref
-  // and entity JSON of what it changes.
-  await expect(page.getByTestId('step-text-1')).toHaveAttribute('aria-expanded', 'false');
-  await page.getByTestId('step-text-1').click();
-  await expect(page.getByTestId('step-text-1')).toHaveAttribute('aria-expanded', 'true');
+  await expectNoHashOrRevision();
+  // Technical details: the hash, the base revision, each step's raw step and
+  // the ref and entity JSON of what it changes.
+  await page.getByTestId('plan-technical').click();
+  await expect(page.getByTestId('plan-technical')).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByTestId('plan-technical-body')).toContainText(hash);
   await expect(page.getByTestId('step-raw-1')).toContainText('"gainMilliDb":-600');
-  await expect(page.locator('[data-testid^="diff-raw-"]').first()).toContainText('track:trk_a');
-  await page.getByTestId('step-text-1').click();
+  await expect(page.getByTestId('plan-technical-body')).toContainText('track:trk_a');
+  await page.getByTestId('plan-technical').click();
   await expect(page.getByTestId('step-raw-1')).toHaveCount(0);
 });
 
-test("every id of the Plans tab is in the window, and no id of a pending part", async () => {
+test('waiting plans sit apart from history; the card has plans-a\'s parts and no hearing switch in the tab row', async () => {
   const client = await agent();
   const earlier = await submitted(client, STEPS.slice(1, 3));
   const hash = await submitted(client);
-  // The newest plan awaiting a decision is the card; the earlier one a history row.
+  // The newest waiting plan is the card; the earlier one a waiting row above History.
   await expect(card(hash)).toBeVisible();
   await expect(page.getByTestId(`plan-${hash8(earlier)}`)).toHaveClass(/\bhrow\b/);
-  for (const id of [
-    'right-tabs',
-    'tab-plans',
-    'hearing-switch',
-    'plan-card',
-    'plan-head',
-    'plan-meta',
-    'plan-badge',
-    'plan-summary',
-    'plan-steps',
-    'plan-steps-head',
-    'plan-actions',
-    'plan-audition',
-    'plan-approve',
-    'plan-reject',
-    'plan-history-head',
-  ]) {
+  await expect(page.getByTestId('plan-group-waiting')).toHaveText(t('plans.waiting', { count: 2 }));
+  await expect(page.getByTestId('plan-group-history')).toHaveCount(0);
+  for (const id of ['right-tabs', 'tab-plans', 'plan-card', 'plan-head', 'plan-meta', 'plan-badge', 'plan-steps', 'plan-steps-head', 'plan-actions', 'agent-row', 'plan-title', 'composer']) {
     await expect(page.locator(`[data-region="right-zone"] [data-part="${id}"]`), id).toHaveCount(1);
   }
-  await expect(page.locator('[data-part-item="plan-step"]')).toHaveCount(STEPS.length);
-  await expect(page.locator('[data-part-item="plan-history"]')).toHaveCount(1);
-  // m5b-ui-plan-metadata: the engine lists features.agents and planMetadata;
-  // the plan has no intent, so its box is empty.
-  for (const id of ['agent-row', 'plan-title', 'composer']) await expect(page.locator(`[data-region="right-zone"] [data-part="${id}"]`), id).toHaveCount(1);
-  await expect(page.locator('.plan-intent-empty')).toHaveCount(1);
-  for (const id of ['plan-intent']) {
-    await expect(page.locator(`[data-part="${id}"]`), id).toHaveCount(0);
+  await expect(page.locator('[data-part="hearing-switch"]')).toHaveCount(0);
+  await expect(page.locator('[data-part="right-tabs"] .ab')).toHaveCount(0);
+  for (const cls of ['grp', 'card-h', 'meta', 'steps-h', 'step', 'listen', 'ab', 'acts', 'hrow']) {
+    await expect(page.locator(`[data-region="right-zone"] .${cls}`).first(), cls).toBeVisible();
   }
-  // m5b-ui-media: the Media tab; no step of this plan names a clip, so no title part.
-  await expect(page.locator('[data-region="right-zone"] [data-part="tab-media"]')).toHaveCount(1);
-  // m5b-ui-meter: the Meter tab (the full capabilities list features.loudness).
-  await expect(page.locator('[data-region="right-zone"] [data-part="tab-meter"]')).toHaveCount(1);
-  await expect(page.locator('[data-part^="plan-step-"][data-part$="-title"]')).toHaveCount(0);
+  await expect(page.locator('[data-part-item="plan-step"]')).toHaveCount(STEPS.length);
   // The row under the pointer is hot, and only that one.
   await page.getByTestId('step-2').hover();
   await expect(page.getByTestId('step-2')).toHaveClass(/\bhot\b/);
   await expect(page.locator('.step.hot')).toHaveCount(1);
-  // Clicking a history row makes it the card.
+  // Clicking a waiting row makes it the card.
   await page.getByTestId(`plan-${hash8(earlier)}`).click();
   await expect(card(earlier)).toBeVisible();
   await expect(page.getByTestId(`plan-${hash8(hash)}`)).toHaveClass(/\bhrow\b/);
+  // The reject goes to History, which a waiting plan never joins.
+  await page.getByTestId('plan-reject').click();
+  await page.getByTestId('plan-reject').click();
+  await expect(page.getByTestId('plan-group-history')).toHaveText(t('plans.history'));
+  await expect(page.getByTestId(`plan-${hash8(earlier)}`)).toHaveText(new RegExp(t('planStatus.rejected')));
+  await expect(card(hash)).toBeVisible();
+  await expect(page.getByTestId('plan-group-waiting')).toHaveText(t('plans.waiting', { count: 1 }));
 });
 
-test('Approve 5 of 5 lands the plan as one revision', async () => {
-  const hash = await submitted(await agent());
+test('listening with some steps ticked leaves the plan waiting and whole; stop, then Apply 6 / 6 lands it as one revision', async () => {
+  const hash = await submitted(await agent(), SIX);
+  await expect(page.getByTestId('plan-listen-a')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('step-2').getByRole('checkbox').uncheck();
+  await page.getByTestId('step-4').getByRole('checkbox').uncheck();
+  await expect(page.getByTestId('plan-approve-apply')).toHaveText(`${t('plans.applySome', { count: 4, total: 6 })}⏎`);
+  // B: audition.preview of the ticked steps; nothing is approved, split or proposed.
+  await page.getByTestId('plan-listen-b').click();
+  await expect.poll(async () => (await inspect()).heard).toBe('preview');
+  await expect(page.getByTestId('plan-listen-b')).toHaveAttribute('aria-pressed', 'true');
+  await expect(stateBadge(hash)).toHaveText(t('planStatus.listening'));
+  const previewed = await status(hash);
+  expect(previewed.hash).toBe(hash);
+  expect(previewed.state).toBe('validated');
+  expect(previewed.proposalBranch).toBeUndefined();
+  const listed = (await watcher.call('plan.list')).plans as Array<Record<string, unknown>>;
+  expect(listed.filter((p) => p.parentPlan === hash)).toEqual([]);
+  expect((await inspect()).branches).toEqual([]);
+  const changed = watcher.ofType('audition.changed').at(-1)!;
+  expect([changed.heard, changed.plan, changed.steps]).toEqual(['preview', hash, [0, 1, 3, 5]]);
+  // The ticks are locked while the plan is heard, with the reason.
+  for (const index of [0, 2]) await expect(page.getByTestId(`step-${index}`).getByRole('checkbox')).toBeDisabled();
+  await expect(page.getByTestId('plan-ticks-locked')).toHaveText(t('plans.ticksLocked'));
+  await expect(page.locator('[data-part="plan-steps-head"]')).toContainText(t('plans.changesListening', { count: 4 }));
+  await expect(page.getByTestId('audition-banner')).toBeVisible();
+  await expect(page.getByTestId('about-track-count')).toHaveText('2');
+  await expectNoHashOrRevision();
+  // Stop listening: A, the ticks live again.
+  await page.getByTestId('plan-stop-listening').click();
+  await expect.poll(async () => (await inspect()).heard).toBe('main');
+  await expect(page.getByTestId('plan-listen-a')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('audition-banner')).toHaveCount(0);
+  await page.getByTestId('steps-all').click();
+  await expect(page.getByTestId('plan-rest')).toHaveCount(0);
   const commits = watcher.ofType('session.changed').length;
-  await expect(page.getByTestId('plan-approve-apply')).toHaveText(primaryText('Approve 5 of 5'));
+  await expect(page.getByTestId('plan-approve-apply')).toHaveText(`${t('plans.applySome', { count: 6, total: 6 })}⏎`);
   await page.getByTestId('plan-approve-apply').click();
   await expect(stateBadge(hash)).toHaveAttribute('data-state', 'applied');
+  await expect(stateBadge(hash)).toHaveText(t('planStatus.applied'));
   await expect(page.getByTestId('about-track-count')).toHaveText('3');
   const applied = await status(hash);
   expect(applied.state).toBe('applied');
   await expect.poll(() => watcher.ofType('session.changed').length).toBe(commits + 1);
   expect(watcher.ofType('session.changed').at(-1)!.revision).toBe(applied.appliedRevision);
-  // "applied at <revision>" is the badge's text (UI redesign 10.10, P1-13).
-  await expect(stateBadge(hash)).toHaveText(t('badge.appliedAt', { revision: applied.appliedRevision as string }));
+  await expect(page.getByTestId(`plan-detail-${hash8(hash)}`)).toContainText(t('history.version', { version: (applied.appliedRevision as string).slice(1) }));
   await expect(page.getByTestId('plan-error')).toHaveCount(0);
 });
 
-test('a refused apply after the approval leaves the card approved and shows the refusal', async () => {
+test('a partial apply says what happens to the rest, lands one history row "Applied 4 / 6", and Undo brings the document back', async () => {
+  const hash = await submitted(await agent('mix-assistant'), SIX);
+  const before = (await inspect()).documentHash as string;
+  await page.getByTestId('step-2').getByRole('checkbox').uncheck();
+  await page.getByTestId('step-4').getByRole('checkbox').uncheck();
+  await expect(page.getByTestId('plan-rest')).toHaveText(t('plans.rest', { count: 2, author: isolateName('mix-assistant') }));
+  await page.getByTestId('plan-approve-apply').click();
+  await expect(page.getByTestId('about-track-count')).toHaveText('3');
+  const listed = (await watcher.call('plan.list')).plans as Array<Record<string, unknown>>;
+  const sub = listed.find((p) => p.parentPlan === hash)!;
+  expect(sub.steps).toEqual([SIX[0], SIX[1], SIX[3], SIX[5]]);
+  // One history row: the sub-plan, "Applied 4 / 6"; the parent has none.
+  await expect(page.locator('[data-part-item="plan-history"]')).toHaveCount(1);
+  await expect(stateBadge(sub.hash as string)).toHaveText(t('planStatus.appliedSome', { count: 4, total: 6 }));
+  await expect(page.getByTestId(`plan-${hash8(hash)}`)).toHaveCount(0);
+  await expect(page.getByTestId(`plan-detail-${hash8(sub.hash as string)}`)).toContainText(t('history.returned', { count: 2, author: isolateName('mix-assistant') }));
+  await expect(page.getByTestId('plan-card')).toHaveCount(0);
+  // Undo this plan: plan.rollback, the document hash back to its pre-apply value.
+  await page.getByTestId(`plan-undo-${hash8(sub.hash as string)}`).click();
+  await expect.poll(async () => (await inspect()).documentHash).toBe(before);
+  await expect(stateBadge(sub.hash as string)).toHaveText(t('planStatus.undone'));
+  await expect(page.getByTestId('about-track-count')).toHaveText('2');
+  await expect(page.getByTestId(`plan-undo-${hash8(sub.hash as string)}`)).toHaveCount(0);
+});
+
+test('a refused apply after the approval leaves the plan approved and shows the refusal', async () => {
   const hash = await submitted(await agent());
   // Hold the renderer's plan.apply until another client has committed to an
   // entity of the plan, so the apply meets a stale plan.
@@ -353,113 +412,95 @@ test('a refused apply after the approval leaves the card approved and shows the 
   await page.getByTestId('plan-error-details').click();
   await expect(page.getByTestId('plan-error-raw')).toContainText('track:trk_a');
   await expect(stateBadge(hash)).toHaveAttribute('data-state', 'approved');
-  await expect(stateBadge(hash)).toHaveText(t('badge.approved'));
   expect((await status(hash)).state).toBe('approved');
   await expect(page.getByTestId('about-track-count')).toHaveText('2');
 });
 
-test('Approve 3 of 5 applies a sub-plan and labels the parent split', async () => {
+test('Reject... asks why; Send rejection sends the reason, which the history row shows', async () => {
   const hash = await submitted(await agent());
-  for (const index of [0, 1, 2, 3, 4]) await expect(page.getByTestId(`step-${index}`).getByRole('checkbox')).toBeChecked();
-  await expect(page.getByTestId('steps-none')).toHaveText(t('plans.selectNone'));
-  await page.getByTestId('step-2').getByRole('checkbox').uncheck();
-  await page.getByTestId('step-4').getByRole('checkbox').uncheck();
-  await expect(page.getByTestId('plan-approve-apply')).toHaveText(primaryText('Approve 3 of 5'));
-  await expect(page.locator('[data-part="plan-steps-head"]')).toContainText('Steps · 3 of 5 selected');
-  // The link selects all again, and then none.
-  await page.getByTestId('steps-all').click();
-  await expect(page.getByTestId('plan-approve-apply')).toHaveText(primaryText('Approve 5 of 5'));
-  await page.getByTestId('steps-none').click();
-  await expect(page.getByTestId('plan-approve-apply')).toBeDisabled();
-  await expect(page.getByTestId('plan-approve-apply')).toHaveAttribute('title', t('actionReason.noneTicked'));
-  for (const index of [0, 1, 3]) await page.getByTestId(`step-${index}`).getByRole('checkbox').check();
-  await expect(page.getByTestId('plan-approve-apply')).toHaveText(primaryText('Approve 3 of 5'));
-  await page.getByTestId('plan-approve-apply').click();
-  // The card follows the sub-plan; the parent is a history row labelled split.
-  await expect(stateBadge(hash)).toHaveAttribute('data-state', 'rejected');
-  await expect(page.getByTestId(`plan-split-${hash8(hash)}`)).toHaveText('Split, 3 of 5 approved');
-  const listed = (await watcher.call('plan.list')).plans as Array<Record<string, unknown>>;
-  const sub = listed.find((p) => p.parentPlan === hash)!;
-  expect(sub.steps).toEqual([STEPS[0], STEPS[1], STEPS[3]]);
-  await expect(stateBadge(sub.hash as string)).toHaveAttribute('data-state', 'applied');
-  await expect(page.getByTestId('about-track-count')).toHaveText('3');
-  expect((await status(sub.hash as string)).state).toBe('applied');
-});
-
-test('Audition from a validated plan: approved for audition, a banner from every zone, the switch and the status bar agree', async () => {
-  const client = await agent();
-  const hash = await submitted(client);
-  await page.getByTestId('plan-audition').click();
-  await expect(stateBadge(hash)).toHaveText(t('badge.approvedForAudition'));
-  const proposed = await status(hash);
-  expect(proposed.state).toBe('approved');
-  const branch = proposed.proposalBranch as string;
-  expect((await watcher.call('session.inspect')).heard).toBe(branch);
-  await expect(page.getByTestId('hear-proposal')).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByTestId('hear-main')).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.getByTestId('status-heard')).toHaveText(t('status.hearProposal'));
-  await expect(page.getByTestId('about-track-count')).toHaveText('2');
-
-  // The banner: with the lower zone on the MixConsole, and with it collapsed.
-  const banner = page.getByTestId('audition-banner');
-  await expect(banner).toBeVisible();
-  await expect(banner).toContainText(`Add track ${isolateName('Pad')}`);
-  if ((await page.getByTestId('zone-lower').getAttribute('data-visible')) !== 'true') await page.getByTestId('zone-button-lower').click();
-  await page.getByTestId('tab-lower-mixconsole').click();
-  await expect(page.getByTestId('mixer')).toBeVisible();
-  await expect(banner).toBeVisible();
-  await page.getByTestId('zone-button-lower').click();
-  await expect(page.getByTestId('zone-lower')).toHaveAttribute('data-visible', 'false');
-  await expect(banner).toBeVisible();
-
-  await page.getByTestId('banner-hear-main').click();
-  await expect(page.getByTestId('hear-main')).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByTestId('status-heard')).toHaveText(t('status.hearMain'));
-  await expect(banner).toHaveCount(0);
-
-  // An agent's audition flips the switch without a UI action.
-  const heard = await client.tool('audition', { side: branch });
-  expect(heard.heard).toBe(branch);
-  await expect(page.getByTestId('hear-proposal')).toHaveAttribute('aria-pressed', 'true');
-  await expect(banner).toBeVisible();
-  await page.getByTestId('plan-merge').click();
-  await expect(stateBadge(hash)).toHaveAttribute('data-state', 'applied');
-  await expect(page.getByTestId('about-track-count')).toHaveText('3');
-  await expect(banner).toHaveCount(0);
-});
-
-test('Reject opens the reason row; Enter sends the reason, which the card shows', async () => {
-  const hash = await submitted(await agent());
-  // A resting card has no reason row; the first press of Reject opens it with the focus in it.
+  // A resting card has no reason row; Reject... opens it with the focus in it.
   await expect(page.getByTestId('plan-note')).toHaveCount(0);
+  await expect(page.getByTestId('plan-reject')).toHaveText(t('plans.rejectAsk'));
   await page.getByTestId('plan-reject').click();
   await expect(page.getByTestId('plan-note')).toBeFocused();
-  // Escape closes it without rejecting.
+  await expect(page.getByTestId('plan-note')).toHaveAttribute('placeholder', t('plans.reasonExample'));
+  // Escape closes it without rejecting; so does Cancel.
   await page.keyboard.press('Escape');
+  await expect(page.getByTestId('plan-note')).toHaveCount(0);
+  await page.getByTestId('plan-reject').click();
+  await page.getByTestId('plan-reject-cancel').click();
   await expect(page.getByTestId('plan-note')).toHaveCount(0);
   expect((await status(hash)).state).toBe('validated');
   await page.getByTestId('plan-reject').click();
   await page.getByTestId('plan-note').fill('Keep the bass dry');
-  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('plan-reject')).toHaveText(t('plans.sendReject'));
+  await page.getByTestId('plan-reject').click();
   await expect(stateBadge(hash)).toHaveAttribute('data-state', 'rejected');
-  await expect(page.getByTestId(`plan-reason-${hash8(hash)}`)).toHaveText(t('history.rejected', { note: isolateName('Keep the bass dry') }));
+  await expect(page.getByTestId(`plan-detail-${hash8(hash)}`)).toHaveText(t('history.rejected', { note: isolateName('Keep the bass dry'), author: isolateName('plan-review-e2e') }));
   await expect(page.getByTestId('plan-note')).toHaveCount(0);
   const rejected = await status(hash);
   expect(rejected.rejectionNote).toBe('Keep the bass dry');
   await expect(page.getByTestId('about-track-count')).toHaveText('2');
 });
 
-test('a stale plan shows the stale badge, the reason in user units and a disabled primary', async () => {
-  const hash = await submitted(await agent());
-  await expect(page.getByTestId(`plan-stale-${hash8(hash)}`)).toHaveCount(0);
+test('needs update: what changed, and Ask <agent> to redo it reaches the agent; with the agent gone, no redo', async () => {
+  const client = await agent('mix-assistant');
+  const hash = await submitted(client, STEPS, { title: 'Keys forward' });
+  await expect(page.getByTestId('plan-stale-reasons')).toHaveCount(0);
   await watcher.call('command.execute', { commands: [{ op: 'track.set_gain', trackId: 'trk_a', gainMilliDb: -300 }] });
-  await expect(page.getByTestId(`plan-stale-${hash8(hash)}`)).toHaveText(t('badge.stale'));
+  await expect(stateBadge(hash)).toHaveText(t('planStatus.needsUpdate'));
+  await expect(page.getByTestId('plan-stale-reasons')).toContainText(t('plans.noticeTitle'));
   await expect(page.getByTestId('plan-stale-reasons')).toContainText(`${isolateName('Keys')}: volume was ${formatMilliDb(0)}, now ${formatMilliDb(-300)}`);
-  const primary = page.getByTestId('plan-approve-apply');
-  await expect(primary).toBeDisabled();
-  await expect(primary).toHaveAttribute('title', t('actionReason.stale'));
+  await expect(page.getByTestId('plan-approve-apply')).toHaveCount(0);
+  await expect(page.getByTestId('plan-listen')).toHaveCount(0);
   await expect(page.getByTestId('plan-reject')).toBeEnabled();
   await expect(stateBadge(hash)).toHaveAttribute('data-state', 'validated');
+  const redo = page.getByTestId('plan-redo');
+  await expect(redo).toHaveText(t('plans.redo', { agent: 'mix-assistant' }));
+  await redo.click();
+  // The request arrives at the agent's next_request, naming the plan's title and what changed.
+  const next = await client.tool('next_request', { waitMs: 5000 });
+  const request = next.request as Record<string, unknown>;
+  expect(request.text).toContain('Keys forward');
+  expect(request.text).toContain('Keys');
+  // With the agent gone: no redo, and the tab says how to connect one.
+  await client.end();
+  await expect(page.getByTestId('agent-connect')).toBeVisible();
+  await expect(page.getByTestId('plan-redo')).toHaveCount(0);
+});
+
+test('no agent connected: the tab says how to connect; Copy connection settings puts the address and the key on the clipboard, never in the renderer', async () => {
+  await showPlans();
+  const ready = (await app.evaluate(() => (globalThis as unknown as { __siannShell: { current(): { port: number; mcpToken: string } | null } }).__siannShell.current()))!;
+  const block = page.getByTestId('agent-connect');
+  await expect(block).toBeVisible();
+  await expect(block.locator('h3')).toHaveText(t('connect.title'));
+  const address = `http://127.0.0.1:${ready.port}/v0/mcp`;
+  await expect(page.getByTestId('agent-connect-address')).toHaveText(address);
+  await expect(block).toContainText(t('connect.warning'));
+  // The renderer's own clipboard is never written: a spy on navigator.clipboard.
+  await page.evaluate(() => {
+    const w = window as unknown as { __clipboardWrites: string[] };
+    w.__clipboardWrites = [];
+    const clipboard = navigator.clipboard as unknown as { writeText: (text: string) => Promise<void> };
+    clipboard.writeText = async (text: string) => {
+      w.__clipboardWrites.push(text);
+    };
+  });
+  await app.evaluate(({ clipboard }) => clipboard.writeText(''));
+  await page.getByTestId('agent-connect-copy').click();
+  await expect(page.getByTestId('agent-connect-copied')).toHaveAttribute('data-ok', 'true');
+  const copied = await app.evaluate(({ clipboard }) => clipboard.readText());
+  expect(copied).toContain(address);
+  expect(copied).toContain(`Bearer ${ready.mcpToken}`);
+  // The key is nowhere in the renderer.
+  expect(await page.evaluate(() => document.documentElement.outerHTML)).not.toContain(ready.mcpToken);
+  expect(await page.evaluate(() => JSON.stringify(Object.keys((window as unknown as { siann: object }).siann)) + JSON.stringify((window as unknown as { siann: unknown }).siann))).not.toContain(ready.mcpToken);
+  expect(await page.evaluate(() => (window as unknown as { __clipboardWrites: string[] }).__clipboardWrites)).toEqual([]);
+  // An agent connects: the block gives way to the agent row.
+  await agent('mix-assistant');
+  await expect(block).toHaveCount(0);
+  await expect(page.locator('[data-region="right-zone"] [data-part="agent-row"]')).toContainText('mix-assistant');
 });
 
 // ---- m5b-ui-plan-metadata
@@ -479,18 +520,9 @@ async function sentMethods(): Promise<string[]> {
   });
 }
 
-// The boxes the absent parts must not move (UI redesign 3.0).
-async function rightBoxes(): Promise<Record<string, unknown>> {
-  const out: Record<string, unknown> = {};
-  out['right-tabs'] = await page.locator('[data-part="right-tabs"]').boundingBox();
-  out['p-scroll'] = await page.locator('[data-region="right-zone"] .p-scroll').boundingBox();
-  out['plan-summary'] = await page.locator('[data-part="plan-summary"]').boundingBox();
-  return out;
-}
-
 test('the agent row, the title and the intent: named, followed without a reload, and the plan named by its title everywhere', async () => {
   await showPlans();
-  await expect(agentRow()).toHaveText(t('agent.none'));
+  await expect(page.getByTestId('agent-connect')).toBeVisible();
   const client = await agent('mix-assistant');
   // initialize announces the agent (agent.changed): connected, idle.
   await expect(agentRow().locator('b')).toHaveText('mix-assistant');
@@ -506,58 +538,41 @@ test('the agent row, the title and the intent: named, followed without a reload,
   await selectPlan(page, first);
   await expect(page.locator('[data-part="plan-title"]')).toHaveText(TITLE);
   await expect(page.locator('[data-part="plan-intent"]')).toHaveText(INTENT);
+  await expect(page.locator('[data-part="plan-meta"]')).toContainText('mix-assistant');
 
-  // A second plan: the first becomes a history row titled by its title.
+  // A second plan: the first becomes a waiting row titled by its title.
   const second = (await client.tool('submit_plan', { steps: STEPS.slice(1, 3), title: 'Tame the low end' })).hash as string;
   await selectPlan(page, second);
-  await expect(page.getByTestId(`plan-${hash8(first)}`).locator('b')).toHaveText(TITLE);
-  await expect(page.getByTestId(`plan-${hash8(first)}`).locator('small')).toContainText('mix-assistant');
+  await expect(page.getByTestId(`plan-${hash8(first)}`).locator('.tt')).toHaveText(TITLE);
+  await expect(page.getByTestId(`plan-detail-${hash8(first)}`)).toContainText('mix-assistant');
   await expect(page.locator('[data-part="plan-title"]')).toHaveText('Tame the low end');
   await expect(page.locator('[data-part="plan-intent"]')).toHaveCount(0);
-  await expect(page.locator('.plan-intent-empty')).toHaveCount(1);
 
-  // Reject with a note: the card shows the note from plan.changed, with no plan.status or plan.list.
+  // Reject with a note: the history row shows the note from plan.changed, with no plan.status or plan.list.
   const before = (await sentMethods()).length;
   await page.getByTestId('plan-reject').click();
   await page.getByTestId('plan-note').fill('Keep the riser');
   await page.keyboard.press('Enter');
   await expect(stateBadge(second)).toHaveAttribute('data-state', 'rejected');
-  await expect(page.getByTestId(`plan-reason-${hash8(second)}`)).toHaveText(t('history.rejected', { note: isolateName('Keep the riser') }));
+  await expect(page.getByTestId(`plan-detail-${hash8(second)}`)).toHaveText(t('history.rejected', { note: isolateName('Keep the riser'), author: isolateName('mix-assistant') }));
   const after = (await sentMethods()).slice(before);
   expect(after.filter((m) => m === 'plan.status' || m === 'plan.list')).toEqual([]);
 
-  // Audition the first: the banner names it by its title.
+  // Listen to the first: the banner names it by its title.
   await selectPlan(page, first);
-  await page.getByTestId('plan-audition').click();
+  await page.getByTestId('plan-listen-b').click();
   await expect(page.getByTestId('audition-banner')).toBeVisible();
-  await expect(page.locator('.audition-banner-text')).toHaveText(t('banner.hearingTitled', { title: isolateName(TITLE) }));
+  await expect(page.locator('.audition-banner-text')).toHaveText(t('banner.preview', { name: isolateName(TITLE), count: STEPS.length, total: STEPS.length }));
   await page.getByTestId('banner-hear-main').click();
-  await expect(page.getByTestId('hear-main')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('plan-listen-a')).toHaveAttribute('aria-pressed', 'true');
 
-  // DELETE /v0/mcp: the row reads disconnected.
+  // DELETE /v0/mcp: the row gives way to how to connect.
   await client.end();
-  await expect(agentRow().locator('.live')).toHaveText(new RegExp(`^${t('agent.disconnected')} · `));
-  await expect(agentRow().locator('b')).toHaveText('mix-assistant');
+  await expect(page.getByTestId('agent-connect')).toBeVisible();
 });
 
-test('without features.planMetadata and features.agents the parts are absent, their boxes keep the layout, and plans are named as in M5', async () => {
+test('without features.planMetadata and features.agents the title, the intent and the agent are absent, and plans are named by their first change', async () => {
   await showPlans();
-  // The full run: a titled plan with a two-line intent.
-  const full = await agent('mix-assistant');
-  const titled = (await full.tool('submit_plan', { steps: STEPS, title: TITLE, intent: INTENT })).hash as string;
-  await selectPlan(page, titled);
-  await expect(page.locator('[data-part="plan-intent"]')).toHaveText(INTENT);
-  const intentBox = (await page.locator('[data-part="plan-intent"]').boundingBox())!;
-  const lineHeight = await page.locator('[data-part="plan-intent"]').evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
-  expect(Math.round(intentBox.height / lineHeight)).toBe(2);
-  const boxes = await rightBoxes();
-  // A plan without an intent keeps the chips at the same y (other steps: the
-  // metadata is outside the hash, so the same steps would be the same plan).
-  const bare = (await full.tool('submit_plan', { steps: STEPS.slice(0, 4), title: 'No intent' })).hash as string;
-  await selectPlan(page, bare);
-  await expect(page.locator('.plan-intent-empty')).toHaveCount(1);
-  expect((await page.locator('[data-part="plan-summary"]').boundingBox())!.y).toBeCloseTo((boxes['plan-summary'] as { y: number }).y, 0);
-
   // The engine's own answer without the two features.
   const capabilities = (await watcher.call('engine.capabilities')) as { features: Record<string, unknown> };
   const reduced = { ...capabilities, features: Object.fromEntries(Object.entries(capabilities.features).filter(([name]) => !['planMetadata', 'agents'].includes(name))) };
@@ -569,34 +584,22 @@ test('without features.planMetadata and features.agents the parts are absent, th
   const first = (await client.tool('submit_plan', { steps: STEPS, title: TITLE, intent: INTENT })).hash as string;
   await expect(page.getByTestId('toast-message')).toHaveText(planArrivedMessage('en', { steps: STEPS.length }));
   await selectPlan(page, first);
-  for (const id of ['agent-row', 'plan-title', 'plan-intent']) await expect(page.locator(`[data-part="${id}"]`), id).toHaveCount(0);
-  for (const cls of ['agent-row-empty', 'plan-title-empty', 'plan-intent-empty']) {
-    const box = page.locator(`.${cls}`);
-    await expect(box, cls).toHaveCount(1);
-    await expect(box).toHaveAttribute('aria-hidden', 'true');
-    expect(await box.getAttribute('role')).toBeNull();
-    expect(await box.getAttribute('tabindex')).toBeNull();
-    expect(await box.getAttribute('data-part')).toBeNull();
-    await expect(box).toHaveText('');
-  }
-  // The space stays: the same boxes as the full run's titled plan, within the
-  // fidelity run's 1 px (a text line and its calc() round apart on a
-  // fractional device scale).
-  const reducedBoxes = await rightBoxes();
-  for (const [id, box] of Object.entries(boxes) as Array<[string, Record<string, number>]>) {
-    for (const side of ['x', 'y', 'width', 'height']) {
-      expect(Math.abs((reducedBoxes[id] as Record<string, number>)[side]! - box[side]!), `${id} ${side}`).toBeLessThanOrEqual(1);
-    }
-  }
+  for (const id of ['agent-row', 'plan-intent']) await expect(page.locator(`[data-part="${id}"]`), id).toHaveCount(0);
+  await expect(page.getByTestId('agent-connect')).toHaveCount(0);
+  const box = page.locator('.agent-row-empty');
+  await expect(box).toHaveCount(1);
+  await expect(box).toHaveAttribute('aria-hidden', 'true');
+  // The card's h3 is the plan's first change.
+  await expect(page.locator('[data-part="plan-title"]')).toHaveText(`Add track ${isolateName('Pad')}`);
   await expect(page.locator('[data-region="right-zone"]')).not.toContainText(TITLE);
   await expect(page.locator('[data-region="right-zone"]')).not.toContainText('mix-assistant');
-  // The history row and the banner use the first step and "N steps".
+  // The waiting row and the banner use the first change and "N changes".
   const second = (await client.tool('submit_plan', { steps: STEPS.slice(1, 3), title: 'Tame the low end' })).hash as string;
   await selectPlan(page, second);
-  await expect(page.getByTestId(`plan-${hash8(first)}`).locator('b')).toHaveText(`Add track ${isolateName('Pad')}`);
-  await expect(page.getByTestId(`plan-${hash8(first)}`).locator('small')).toContainText(t('plans.steps', { count: STEPS.length }));
+  await expect(page.getByTestId(`plan-${hash8(first)}`).locator('.tt')).toHaveText(`Add track ${isolateName('Pad')}`);
+  await expect(page.getByTestId(`plan-detail-${hash8(first)}`)).toContainText(t('plans.steps', { count: STEPS.length }));
   await selectPlan(page, first);
-  await page.getByTestId('plan-audition').click();
-  await expect(page.locator('.audition-banner-text')).toContainText(t('plans.steps', { count: STEPS.length }));
+  await page.getByTestId('plan-listen-b').click();
+  await expect(page.locator('.audition-banner-text')).toContainText(`Add track ${isolateName('Pad')}`);
   await expect(page.locator('.audition-banner-text')).not.toContainText(TITLE);
 });
