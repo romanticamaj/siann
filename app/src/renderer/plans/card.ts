@@ -214,3 +214,46 @@ export function staleReasons(
   }
   return out;
 }
+
+// What "Ask <agent> to redo it" tells the agent about a stale plan (the
+// review at landing, 2026-12-25): each stale entity by its engine ref and
+// the engine's word for the change, and for a track read at both revisions
+// the fields that differ, numbers and booleans in the engine's units. A name
+// is free text that a plan may have written, so it is never a value here:
+// a rename is the field alone ("name changed"). The agent reads names with
+// inspect_session. PlanPanel's redoRequestText writes these as the request.
+export type RedoField = 'gainMilliDb' | 'pan' | 'mute' | 'solo' | 'name';
+
+export interface RedoFieldChange {
+  readonly field: RedoField;
+  readonly before?: number | boolean;
+  readonly after?: number | boolean;
+}
+
+export interface RedoChange {
+  readonly ref: string;
+  readonly change: string;
+  readonly fields: readonly RedoFieldChange[];
+}
+
+export function redoChanges(plan: PlanEntry, head: ReadonlyMap<string, Entity | null>, base: ReadonlyMap<string, Entity | null> | null): RedoChange[] {
+  return plan.stale.map(({ ref, change }) => {
+    const fields: RedoFieldChange[] = [];
+    const now = head.get(ref) ?? null;
+    const then = base?.get(ref) ?? null;
+    if (ref.startsWith('track:') && change === 'modified' && now && then) {
+      for (const field of ['gainMilliDb', 'pan'] as const) {
+        const before = then[field];
+        const after = now[field];
+        if (before !== after && typeof before === 'number' && typeof after === 'number') fields.push({ field, before, after });
+      }
+      for (const field of ['mute', 'solo'] as const) {
+        const before = then[field];
+        const after = now[field];
+        if (before !== after && typeof before === 'boolean' && typeof after === 'boolean') fields.push({ field, before, after });
+      }
+      if (then.name !== now.name) fields.push({ field: 'name' });
+    }
+    return { ref, change, fields };
+  });
+}

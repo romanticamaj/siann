@@ -47,7 +47,7 @@ import { CapabilitiesContext, useCapabilities } from '../shell/Capable';
 import type { CommandContext, CommandRegistry } from '../keys/commands';
 import { actionAllowed, actionSet, landed, planAction, primaryAction, runAction, ticksLocked, type ActionEntry, type Audition } from './actions';
 import { AgentRow } from './AgentRow';
-import { cardOf, staleReasons as reasonsOf } from './card';
+import { cardOf, redoChanges, staleReasons as reasonsOf, type RedoChange } from './card';
 import { ConnectBlock } from './ConnectBlock';
 import { aboutOf, ComposerView, DEFAULT_TEXT_CHARS, RequestRows, useComposer, type About } from './Composer';
 import type { StepNames } from './describe';
@@ -123,23 +123,49 @@ export { cardPlan };
 
 // The text of "Ask <agent> to redo it" (UI redesign 11.1): the plan, by its
 // hash, and what changed. agent.request carries the user's words to the
-// agent, so nothing the agent wrote goes into it as if the user had said it:
-// the plan's title and intent are never in the text (the agent reads its own
-// plan back by the hash). The changed values name tracks and clips, whose
-// names an earlier plan may have set: each is one line of plain text, with
-// control characters and line breaks collapsed to a space, and the bidi
-// isolates around names removed (display marks, which agent.request refuses
-// as invalid_request_text). The text stays within `limit` code points
-// (limits.agentRequestTextChars): the changes that do not fit are left out.
-export function redoRequestText(plan: string, reasons: readonly string[], t: T, limit = DEFAULT_TEXT_CHARS): string {
-  const plain = (text: string) =>
-    text
-      .replace(/[\u2066-\u2069]/g, '')
-      .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
-      .replace(/ {2,}/g, ' ')
-      .trim();
-  const build = (changes: readonly string[]) => t('plans.redoRequest', { plan, changes: changes.length > 0 ? changes.join('; ') : t('actionReason.needsUpdate') });
-  const lines = reasons.map(plain).filter((line) => line !== '');
+// agent, so no free text that the agent or an earlier plan wrote goes into
+// it as if the user had said it: never the plan's title or intent, and never
+// a track's or a clip's name. Each change is the entity's engine ref (the
+// same ids the request's selection carries), then the fields that differ as
+// numbers or booleans in the engine's units, or the engine's word for the
+// change; a rename is "name changed". The agent reads names with
+// inspect_session. Only what matches is written: a ref of the form
+// `<type>:<id>`, a listed change, a listed field, a finite number or a
+// boolean; anything else is left out, whatever the caller hands over. The
+// text stays within `limit` code points (limits.agentRequestTextChars): the
+// changes that do not fit are left out.
+const REDO_HASH = /^sha256:[0-9a-f]{64}$/;
+// The id is the protocol's (protocol-engine-v0.md, agent.request's selection ids).
+const REDO_REF = /^[a-z][a-z_]{0,31}:[A-Za-z0-9_-]{1,64}$/;
+const REDO_CHANGES: ReadonlySet<string> = new Set(['modified', 'removed', 'added']);
+const REDO_FIELDS: ReadonlySet<string> = new Set(['gainMilliDb', 'pan', 'mute', 'solo', 'name']);
+
+function redoValue(value: unknown): string | null {
+  if (typeof value === 'boolean') return String(value);
+  return typeof value === 'number' && Number.isFinite(value) ? String(value) : null;
+}
+
+function redoLine(change: RedoChange): string | null {
+  if (typeof change.ref !== 'string' || !REDO_REF.test(change.ref)) return null;
+  const fields: string[] = [];
+  for (const entry of Array.isArray(change.fields) ? change.fields : []) {
+    if (typeof entry?.field !== 'string' || !REDO_FIELDS.has(entry.field)) continue;
+    if (entry.field === 'name') {
+      fields.push('name changed');
+      continue;
+    }
+    const before = redoValue(entry.before);
+    const after = redoValue(entry.after);
+    if (before !== null && after !== null) fields.push(`${entry.field} ${before} -> ${after}`);
+  }
+  if (fields.length > 0) return `${change.ref} ${fields.join(', ')}`;
+  return `${change.ref} ${REDO_CHANGES.has(change.change) ? change.change : 'changed'}`;
+}
+
+export function redoRequestText(plan: string, changes: readonly RedoChange[], t: T, limit = DEFAULT_TEXT_CHARS): string {
+  const hash = REDO_HASH.test(plan) ? plan : '';
+  const build = (lines: readonly string[]) => t('plans.redoRequest', { plan: hash, changes: lines.length > 0 ? lines.join('; ') : t('actionReason.needsUpdate') });
+  const lines = changes.map(redoLine).filter((line): line is string => line !== null);
   let kept = lines.length;
   while (kept > 0 && [...build(lines.slice(0, kept))].length > limit) kept -= 1;
   return build(lines.slice(0, kept));
@@ -345,14 +371,17 @@ export function PlanPanel({ client, plans, review, reconnects = 0, agents, comma
     [review],
   );
 
-  const reasons = useMemo(() => {
-    if (!plan || plan.stale.length === 0 || !preview?.preview) return [];
+  // What changed under a stale plan: the card's lines in user wording, and
+  // the same by ref and value for the redo request.
+  const { reasons, redoLines } = useMemo((): { reasons: readonly string[]; redoLines: readonly RedoChange[] } => {
+    if (!plan || plan.stale.length === 0) return { reasons: [], redoLines: [] };
     const head = new Map<string, Entity | null>();
-    for (const entity of preview.preview.entities) head.set(entity.ref, entity.before);
+    for (const entity of preview?.preview?.entities ?? []) head.set(entity.ref, entity.before);
     for (const { ref } of plan.stale) {
       if (!head.has(ref)) head.set(ref, (client.model.select(ref) as Entity | undefined) ?? null);
     }
-    return reasonsOf(plan, head, preview.base ?? null, locale, names);
+    const base = preview?.base ?? null;
+    return { reasons: preview?.preview ? reasonsOf(plan, head, base, locale, names) : [], redoLines: redoChanges(plan, head, base) };
   }, [plan, preview, client, locale, names]);
 
   const select = (hash: string) => {
@@ -373,7 +402,7 @@ export function PlanPanel({ client, plans, review, reconnects = 0, agents, comma
   const redo = (current: PlanEntry) => {
     if (!agent || !agent.connected) return Promise.resolve(true);
     const t = translator(locale);
-    const text = redoRequestText(current.hash, reasons, t, typeof limits?.agentRequestTextChars === 'number' ? limits.agentRequestTextChars : undefined);
+    const text = redoRequestText(current.hash, current.hash === plan?.hash ? redoLines : [], t, typeof limits?.agentRequestTextChars === 'number' ? limits.agentRequestTextChars : undefined);
     const tracks = current.stale.filter((r) => r.ref.startsWith('track:')).map((r) => r.ref.slice('track:'.length));
     const clips = current.stale.filter((r) => r.ref.startsWith('clip:')).map((r) => r.ref.slice('clip:'.length));
     return client.agentRequest(agent.id, text, { tracks, clips }).then(
