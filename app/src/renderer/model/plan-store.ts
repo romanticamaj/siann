@@ -20,6 +20,12 @@
 // re-read on rejected ends there: only an event without a note (an engine
 // before E-7) still reads plan.status. The re-read on approved stays, for
 // approvedAt, which plan.changed does not carry.
+//
+// m5c-ui-plans: while a plan preview is heard (audition.changed {heard:
+// "preview", plan, steps}, m5c-engine-audition-ticked) the store keeps the
+// preview's plan and steps beside `heard`; session.inspect reports only
+// "preview", so after a reconnect the preview is unknown (null) until the next
+// audition.changed.
 
 import type { ClientState, EventMessage } from './session-client';
 
@@ -54,6 +60,12 @@ export interface PlanEntry {
   readonly raw: Readonly<Record<string, unknown>>;
 }
 
+// The plan preview heard: its plan and its ticked steps, sorted.
+export interface PlanPreviewHeard {
+  readonly plan: string;
+  readonly steps: readonly number[];
+}
+
 export interface PlanSnapshot {
   // Submission order (plan.list), then plans learnt later in arrival order.
   readonly plans: readonly PlanEntry[];
@@ -63,6 +75,9 @@ export interface PlanSnapshot {
   // The side heard ("main" or a branch id), or null when unknown (no engine,
   // no auditioner).
   readonly heard: string | null;
+  // While heard is "preview": the preview's plan and steps when the store
+  // knows them (from audition.changed), else null.
+  readonly preview: PlanPreviewHeard | null;
   // When plan.changed first named each plan (the store's clock, ms).
   readonly firstSeen: ReadonlyMap<string, number>;
 }
@@ -132,9 +147,17 @@ function freezeSnapshot(
   needsStatus: string[],
   heard: string | null,
   firstSeen: ReadonlyMap<string, number> = new Map(),
+  preview: PlanPreviewHeard | null = null,
 ): PlanSnapshot {
   const byHash = new Map(plans.map((p) => [p.hash, p] as const));
-  return Object.freeze({ plans: Object.freeze(plans), byHash, needsStatus: Object.freeze(needsStatus), heard, firstSeen });
+  return Object.freeze({ plans: Object.freeze(plans), byHash, needsStatus: Object.freeze(needsStatus), heard, preview: heard === 'preview' ? preview : null, firstSeen });
+}
+
+// The preview an audition.changed event carries, or null.
+export function previewOf(event: Readonly<Record<string, unknown>>): PlanPreviewHeard | null {
+  if (typeof event.plan !== 'string' || !Array.isArray(event.steps)) return null;
+  const steps = event.steps.filter((s): s is number => Number.isInteger(s) && (s as number) >= 0);
+  return Object.freeze({ plan: event.plan, steps: Object.freeze([...steps].sort((a, b) => a - b)) });
 }
 
 export class PlanStore {
@@ -177,7 +200,7 @@ export class PlanStore {
     const plans = list.map(planEntry).filter((p): p is PlanEntry => p !== null);
     const held = new Set(plans.map((p) => p.hash));
     const current = this.#snapshot;
-    this.#set(freezeSnapshot(plans, current.needsStatus.filter((h) => !held.has(h)), current.heard, current.firstSeen));
+    this.#set(freezeSnapshot(plans, current.needsStatus.filter((h) => !held.has(h)), current.heard, current.firstSeen, current.preview));
     for (const plan of plans) this.#arrived(plan);
   }
 
@@ -190,7 +213,7 @@ export class PlanStore {
     if (index >= 0) plans[index] = entry;
     else plans.push(entry);
     const current = this.#snapshot;
-    this.#set(freezeSnapshot(plans, current.needsStatus.filter((h) => h !== entry.hash), current.heard, current.firstSeen));
+    this.#set(freezeSnapshot(plans, current.needsStatus.filter((h) => h !== entry.hash), current.heard, current.firstSeen, current.preview));
     this.#arrived(entry);
   }
 
@@ -209,7 +232,7 @@ export class PlanStore {
         const firstSeen = new Map(snapshot.firstSeen);
         if (!firstSeen.has(hash)) firstSeen.set(hash, this.#now());
         this.#announce.add(hash);
-        this.#set(freezeSnapshot([...snapshot.plans], [...snapshot.needsStatus, hash], snapshot.heard, firstSeen));
+        this.#set(freezeSnapshot([...snapshot.plans], [...snapshot.needsStatus, hash], snapshot.heard, firstSeen, snapshot.preview));
       }
       return true;
     }
@@ -227,14 +250,16 @@ export class PlanStore {
     const reread = became && (event.state === 'approved' || (event.state === 'rejected' && !noted));
     if (JSON.stringify(next.raw) === JSON.stringify(current.raw)) return reread;
     const plans = snapshot.plans.map((p) => (p.hash === hash ? next : p));
-    this.#set(freezeSnapshot(plans, [...snapshot.needsStatus], snapshot.heard, snapshot.firstSeen));
+    this.#set(freezeSnapshot(plans, [...snapshot.needsStatus], snapshot.heard, snapshot.firstSeen, snapshot.preview));
     return reread;
   }
 
-  setHeard(heard: string | null): void {
+  // The side heard; with "preview", the preview's plan and steps when known.
+  setHeard(heard: string | null, preview: PlanPreviewHeard | null = null): void {
     const snapshot = this.#snapshot;
-    if (heard === snapshot.heard) return;
-    this.#set(freezeSnapshot([...snapshot.plans], [...snapshot.needsStatus], heard, snapshot.firstSeen));
+    const next = heard === 'preview' ? preview : null;
+    if (heard === snapshot.heard && JSON.stringify(next) === JSON.stringify(snapshot.preview)) return;
+    this.#set(freezeSnapshot([...snapshot.plans], [...snapshot.needsStatus], heard, snapshot.firstSeen, next));
   }
 
   #arrived(plan: PlanEntry): void {
@@ -267,7 +292,10 @@ export class PlanStore {
         (result) => {
           if (detached || generation !== inspectGeneration) return;
           const heard = (result as { heard?: unknown } | null)?.heard;
-          this.setHeard(typeof heard === 'string' ? heard : null);
+          if (typeof heard !== 'string') this.setHeard(null);
+          // session.inspect names no preview: keep the one an event gave.
+          else if (heard === 'preview') this.setHeard(heard, this.#snapshot.preview);
+          else this.setHeard(heard);
         },
         () => undefined,
       );
@@ -303,7 +331,7 @@ export class PlanStore {
         if (this.applyChanged(event) && typeof event.plan === 'string') status(event.plan);
       }),
       client.onEvent('audition.changed', (event) => {
-        if (!detached && typeof event.heard === 'string') this.setHeard(event.heard);
+        if (!detached && typeof event.heard === 'string') this.setHeard(event.heard, event.heard === 'preview' ? previewOf(event) : null);
       }),
       client.onEvent('session.changed', () => {
         if (!detached) list();

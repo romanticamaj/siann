@@ -1,49 +1,52 @@
 // The Plans tab of the right zone (m5-ui-plan-panel; spec "Frontend", plan
-// review; UI redesign section 4 and P1-5), ported from the mockup's markup by
-// m5-ui-port-plans (10.10, P1-13): the agent row (m5b-ui-plan-metadata, when
-// engine.capabilities lists features.agents; its empty box otherwise), then .p-scroll with
-// one card for the selected plan (plans/PlanCard: its badge, time and hash,
-// the count chips, the steps in the mockup's wording, the actions valid in
-// its state with one primary, each only when engine.capabilities lists what
-// it sends, a valid action that cannot run now disabled with its reason; the
-// stale reasons, the refusal line and the reason field as rows of their own)
-// and a history row for every other plan, newest first, under "Earlier";
-// then the "ask the agent" box (m5b-ui-composer, plans/Composer: the request
-// rows above it, when engine.capabilities lists features.agentRequests and
-// agent.request; its empty box otherwise). An answered request selects the
-// plan it led to. With no plan selected (first load, after a
-// reconnect) the card is the newest plan that awaits a decision
-// (plans/selection.ts). The hearing switch is in the zone's tab row (Shell).
-// The list follows plan.changed, never an optimistic state; a chain that
-// stops shows where (the engine's state stays as it reports it). Raw steps,
-// refs and entity JSON are behind each step's disclosure.
+// review; UI redesign section 4), the mix-ai mockup's plans-a since
+// m5c-ui-plans (UI redesign 11.1, "AI plans"): the agent row
+// (m5b-ui-plan-metadata, when engine.capabilities lists features.agents),
+// or, while no agent is connected, how to connect one (plans/ConnectBlock);
+// then .p-scroll with the groups:
+//
+//   .grp "Waiting for you · N"   the card of the selected waiting plan
+//                                (plans/PlanCard), then a row for each other
+//                                waiting plan (a click selects it)
+//   .grp "History"               a row for every plan that is no longer
+//                                waiting, newest first (plans/HistoryRow;
+//                                Undo this plan on an applied one)
+//
+// then the "ask the agent" box (m5b-ui-composer, plans/Composer). With no
+// plan selected the card is the newest waiting plan (plans/selection.ts). A/B
+// is in the card, not in the tab row (11.1). The list follows plan.changed,
+// never an optimistic state. Raw steps, refs and entity JSON are under the
+// card's Technical details.
 //
 // PlanPanelView is the pure view (static-markup tests); PlanPanel reads the
 // stores and runs the actions. The selected plan, its ticked steps, its
 // plan.preview (and session.fetch at its base revision, for the stale
 // reasons), the hovered and the pinned step live in the review store
-// (model/review-store.ts, m5b-ui-ghosts), so the ghosts exist with the zone
-// closed; a step's target button locates its ghosts through it, and a click
-// on a ghost brings its row into view here.
+// (model/review-store.ts), so the ghosts exist with the zone closed; a click
+// on a step's text or its target locates its ghosts, and a click on a ghost
+// brings its row into view here. Alt+Down / Alt+Up step through the card
+// (plans.stepNext / plans.stepPrev), Escape stops a preview
+// (plans.stopListening), Ctrl+Return runs the primary (plans.primary).
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import { translator, useLocale } from '../i18n/t';
+import { translator, useLocale, type T } from '../i18n/t';
 import { shownAgent, type Agent, type AgentStore } from '../model/agents';
-import type { PlanEntry, PlanStore } from '../model/plan-store';
+import type { PlanEntry, PlanPreviewHeard, PlanStore } from '../model/plan-store';
 import type { RequestStore } from '../model/request-store';
 import type { ReviewStore } from '../model/review-store';
 import type { AgentRequest, AgentRequestSelection, SessionClient } from '../model/session-client';
 import { Hold } from '../shell/Hold';
 import { useCapabilities } from '../shell/Capable';
 import type { CommandRegistry } from '../keys/commands';
-import { actionMethods, actionSet, landedLabel, primaryAction, runAction, type ActionEntry, type PlanAction } from './actions';
+import { actionAllowed, actionSet, landed, planAction, primaryAction, runAction, ticksLocked, type ActionEntry, type Audition } from './actions';
 import { AgentRow } from './AgentRow';
 import { cardOf, staleReasons as reasonsOf } from './card';
-import { ComposerView, RequestRows, useComposer } from './Composer';
+import { ConnectBlock } from './ConnectBlock';
+import { aboutName, ComposerView, RequestRows, useComposer } from './Composer';
 import type { StepNames } from './describe';
 import { selection, type PlanPreview } from './diff';
-import { historyOf } from './history';
+import { groupsOf } from './history';
 import { HistoryRow } from './HistoryRow';
 import { usePlanSnapshot, useModelSnapshot, useStepNames } from './hooks';
 import { PlanCard } from './PlanCard';
@@ -55,6 +58,8 @@ export type PanelRefusal = Refusal;
 export interface PlanPanelViewProps {
   readonly plans: readonly PlanEntry[];
   readonly heard: string | null;
+  // The steps a preview plays (audition.changed heard "preview").
+  readonly heardPreview?: PlanPreviewHeard | null;
   readonly firstSeen: ReadonlyMap<string, number>;
   readonly nowMs: number;
   readonly names: StepNames;
@@ -83,6 +88,9 @@ export interface PlanPanelViewProps {
   readonly composerText?: string;
   readonly composerRefusal?: PanelRefusal | null;
   readonly onComposerText?: (text: string) => void;
+  // The composer's context tag (m5c-ui-plans): the name, null for none.
+  readonly composerAbout?: string | null;
+  readonly onRemoveAbout?: () => void;
   readonly onSend?: () => void;
   readonly onCancelRequest?: (request: string) => void;
   readonly onDismissRequest?: () => void;
@@ -93,38 +101,69 @@ export interface PlanPanelViewProps {
   readonly onRejecting: (open: boolean) => void;
   readonly onHotStep: (index: number | null) => void;
   readonly onLocate?: (index: number) => void;
+  // Undo this plan on a history row (plan.rollback).
+  readonly onUndo?: (hash: string) => void;
+  // The engine's port, for the connect block's address.
+  readonly port?: number | null;
+  // Copy connection settings (the main process); none outside the shell.
+  readonly copyConnection?: (() => Promise<boolean>) | null;
   // Disclosures that start open (tests).
-  readonly openSteps?: ReadonlySet<number>;
+  readonly openTechnical?: boolean;
   readonly openError?: boolean;
-  readonly openOther?: boolean;
 }
 
 export { cardPlan };
+
+// The text of "Ask <agent> to redo it" (UI redesign 11.1): the plan's title
+// and what changed. It is plain text: the bidi isolates around names are
+// display marks, which agent.request refuses (invalid_request_text).
+export function redoRequestText(title: string, reasons: readonly string[], t: T): string {
+  const text = t('plans.redoRequest', { title, changes: reasons.length > 0 ? reasons.join('; ') : t('actionReason.needsUpdate') });
+  return text.replace(/[\u2066-\u2069]/g, '');
+}
 
 export function PlanPanelView(props: PlanPanelViewProps) {
   const { plans, heard, firstSeen, nowMs, names, ticked } = props;
   const locale = useLocale();
   const t = translator(locale);
   const can = useCapabilities();
-  const plan = cardPlan(plans, props.selected);
-  const rows = historyOf(plans, plan?.hash ?? null, nowMs, firstSeen, locale, names, can);
+  const audition: Audition = { heard, preview: props.heardPreview ?? null };
+  const groups = groupsOf(plans, props.selected, audition, nowMs, firstSeen, locale, names, can);
+  const plan = groups.card;
   const chosen = selection(ticked, plan?.steps.length ?? 0);
-  const set = plan ? actionSet(plan, heard, chosen) : null;
+  const agent = props.agent ?? null;
+  const connected = agent !== null && agent.connected;
+  const set = plan ? actionSet(plan, audition, chosen, connected && can.has('agent.request')) : null;
+  const undoable = (hash: string) => {
+    const row = plans.find((p) => p.hash === hash);
+    return row !== undefined && actionAllowed('undo', row, can) ? () => props.onUndo?.(hash) : null;
+  };
   return (
     <>
-      {can.feature('agents') ? <AgentRow agent={props.agent ?? null} /> : <Hold className="agent-row-empty" />}
+      {!can.feature('agents') ? (
+        <Hold className="agent-row-empty" />
+      ) : connected ? (
+        <AgentRow agent={agent} />
+      ) : null}
       <div className="p-scroll" data-testid="plan-review" aria-label={t('plans.label')}>
-        {plans.length === 0 ? <p className="plan-none">{t('plans.none')}</p> : null}
+        {can.feature('agents') && !connected ? <ConnectBlock port={props.port ?? null} copy={props.copyConnection ?? null} /> : null}
+        {plans.length === 0 && (connected || !can.feature('agents')) ? <p className="plan-none">{t('plans.none')}</p> : null}
+        {groups.waitingCount > 0 ? (
+          <div className="grp" data-testid="plan-group-waiting">
+            {t('plans.waiting', { count: groups.waitingCount })}
+          </div>
+        ) : null}
         {plan && set ? (
           <PlanCard
             key={plan.hash}
             plan={plan}
-            card={cardOf(plan, plans, heard, nowMs, firstSeen.get(plan.hash), locale, names)}
+            card={cardOf(plan, plans, audition, nowMs, firstSeen.get(plan.hash), locale, names, can)}
             names={names}
             set={set}
-            allowed={(entry) => actionMethods(entry.id, plan).every((m) => can.has(m))}
-            selectable={plan.state === 'validated' && can.has('plan.approve')}
+            allowed={(entry) => actionAllowed(entry.id, plan, can)}
+            selectable={plan.state === 'validated' && plan.stale.length === 0 && can.has('plan.approve')}
             ticked={ticked}
+            locked={ticksLocked(plan, audition)}
             busy={props.busy}
             note={props.note}
             rejecting={props.rejecting}
@@ -132,12 +171,12 @@ export function PlanPanelView(props: PlanPanelViewProps) {
             pinnedStep={props.pinnedStep ?? null}
             onLocate={props.onLocate}
             error={props.error}
-            preview={landedLabel(plan) === null ? props.preview : null}
-            previewError={landedLabel(plan) === null ? props.previewError : null}
+            preview={landed(plan) ? null : props.preview}
+            previewError={landed(plan) ? null : props.previewError}
             staleReasons={props.staleReasons}
-            openSteps={props.openSteps}
+            agentName={connected ? agent.name : ''}
+            openTechnical={props.openTechnical}
             openError={props.openError}
-            openOther={props.openOther}
             onTicked={props.onTicked}
             onNote={props.onNote}
             onRun={props.onRun}
@@ -145,14 +184,16 @@ export function PlanPanelView(props: PlanPanelViewProps) {
             onHotStep={props.onHotStep}
           />
         ) : null}
-        {rows.length > 0 ? (
+        {groups.waiting.map((row) => (
+          <HistoryRow key={row.hash} row={row} onSelect={() => props.onSelect(row.hash)} />
+        ))}
+        {groups.history.length > 0 ? (
           <>
-            <div className="hist-h up" data-part="plan-history-head">
-              {t('plans.earlier')}
-              <span>{t('plans.count', { count: rows.length })}</span>
+            <div className="grp" data-part="plan-history-head" data-testid="plan-group-history">
+              {t('plans.history')}
             </div>
-            {rows.map((row) => (
-              <HistoryRow key={row.hash} row={row} onSelect={() => props.onSelect(row.hash)} />
+            {groups.history.map((row) => (
+              <HistoryRow key={row.hash} row={row} busy={props.busy} onSelect={() => props.onSelect(row.hash)} onUndo={row.undo ? undoable(row.hash) : null} />
             ))}
           </>
         ) : null}
@@ -172,6 +213,8 @@ export function PlanPanelView(props: PlanPanelViewProps) {
             refusal={props.composerRefusal ?? null}
             onText={props.onComposerText ?? IGNORE}
             onSend={props.onSend ?? IGNORE}
+            about={props.composerAbout ?? null}
+            onRemoveAbout={props.onRemoveAbout ?? IGNORE}
           />
         </>
       ) : (
@@ -214,12 +257,14 @@ export interface PlanPanelProps {
   readonly requests?: RequestStore;
   // The selected tracks and clips, sent with a request.
   readonly selection?: AgentRequestSelection;
+  // Copy connection settings (the main process, through index.tsx's bridge).
+  readonly copyConnection?: () => Promise<boolean>;
 }
 
 const NO_AGENTS = { subscribe: () => () => undefined, getSnapshot: () => null };
 const NO_REQUESTS = { subscribe: () => () => undefined, getSnapshot: () => null };
 
-export function PlanPanel({ client, plans, review, reconnects = 0, agents, commands, requests, selection: requestSelection }: PlanPanelProps) {
+export function PlanPanel({ client, plans, review, reconnects = 0, agents, commands, requests, selection: requestSelection, copyConnection = undefined }: PlanPanelProps) {
   const snapshot = usePlanSnapshot(plans);
   const source = agents ?? NO_AGENTS;
   const subscribe = useMemo(() => (listener: () => void) => source.subscribe(listener), [source]);
@@ -260,7 +305,10 @@ export function PlanPanel({ client, plans, review, reconnects = 0, agents, comma
     setError(null);
   }, [reconnects]);
   const preview = reviewState.preview !== null && reviewState.preview.plan === plan?.hash ? reviewState.preview : null;
+  const audition: Audition = { heard: snapshot.heard, preview: snapshot.preview };
+  // The engine's port for the connect block (read again with each render the model causes).
   void model;
+  const port = typeof client.port === 'function' ? client.port() : null;
   // A click on a ghost brings its row into view.
   useEffect(
     () =>
@@ -293,38 +341,43 @@ export function PlanPanel({ client, plans, review, reconnects = 0, agents, comma
   latestSelect.current = select;
   useEffect(() => requests?.onSelectPlan((hash) => latestSelect.current(hash)), [requests]);
 
-  const actionFor = (entry: ActionEntry, current: PlanEntry): PlanAction | null => {
-    const branch = current.proposalBranch;
-    switch (entry.id) {
-      case 'approveApply':
-        return { kind: 'approveApply', plan: current.hash, ...(entry.steps ? { steps: entry.steps } : {}) };
-      case 'audition':
-        return { kind: 'audition', plan: current.hash, approved: current.state === 'approved', ...(entry.steps ? { steps: entry.steps } : {}) };
-      case 'reject':
-        return { kind: 'reject', plan: current.hash, note };
-      case 'apply':
-        return { kind: 'apply', plan: current.hash };
-      case 'hearMain':
-        return { kind: 'hear', side: 'main' };
-      case 'hearProposal':
-        return branch ? { kind: 'hear', side: branch } : null;
-      case 'merge':
-        return branch ? { kind: 'merge', branch } : null;
-      case 'discard':
-        return branch ? { kind: 'discard', branch } : null;
-    }
+  // Ask the agent to redo a plan that needs an update (UI redesign 11.1): the
+  // request names the plan and what changed, with the tracks and clips it
+  // touches as the selection.
+  const redo = (current: PlanEntry) => {
+    if (!agent || !agent.connected) return Promise.resolve(true);
+    const t = translator(locale);
+    const title = cardOf(current, snapshot.plans, audition, now, snapshot.firstSeen.get(current.hash), locale, names, can).title;
+    const text = redoRequestText(title, reasons, t);
+    const tracks = current.stale.filter((r) => r.ref.startsWith('track:')).map((r) => r.ref.slice('track:'.length));
+    const clips = current.stale.filter((r) => r.ref.startsWith('clip:')).map((r) => r.ref.slice('clip:'.length));
+    return client.agentRequest(agent.id, text, { tracks, clips }).then(
+      () => {
+        setError(null);
+        return true;
+      },
+      (failure: unknown) => {
+        setError(refusalOf(failure));
+        return false;
+      },
+    );
   };
 
-  const run = (entry: ActionEntry) => {
-    if (!plan || busy) return;
-    const action = actionFor(entry, plan);
+  const runOn = (entry: ActionEntry, current: PlanEntry) => {
+    if (busy) return;
+    if (entry.id === 'redo') {
+      setBusy(true);
+      void redo(current).then(() => setBusy(false));
+      return;
+    }
+    const action = planAction(entry, current, note);
     if (!action) return;
     // The card stays on the plan it acted on.
-    review.select(plan.hash);
+    if (current.hash === plan?.hash) review.select(current.hash);
     setBusy(true);
     void runAction(client, action).then((outcome) => {
       setBusy(false);
-      // A partial approval goes on with its sub-plan: follow it.
+      // A partial apply goes on with its sub-plan: follow it.
       if (outcome.plan !== undefined) {
         // Followed, not chosen: the refusal of the chain stays shown.
         lastShown.current = outcome.plan;
@@ -337,25 +390,54 @@ export function PlanPanel({ client, plans, review, reconnects = 0, agents, comma
       }
     });
   };
+  const run = (entry: ActionEntry) => {
+    if (plan) runOn(entry, plan);
+  };
+  const undo = (hash: string) => {
+    const target = snapshot.plans.find((p) => p.hash === hash);
+    if (target) runOn({ id: 'undo' }, target);
+  };
+
+  const connected = agent !== null && agent.connected && can.has('agent.request');
+  const currentSet = () => (plan ? actionSet(plan, audition, selection(ticked, plan.steps.length), connected) : null);
 
   // Ctrl+Return (Cmd+Return) with the right zone focused: the card's primary,
-  // Approve N of M, Apply or Merge, when it can run now; otherwise the key
-  // keeps its default (UI redesign 3.6, 4.5 C4).
+  // Apply N / M or Apply, when it can run now; otherwise the key keeps its
+  // default (UI redesign 3.6, 4.5 C4).
   const primary = useRef<() => boolean>(() => false);
   primary.current = () => {
-    if (!plan || busy) return false;
-    const set = actionSet(plan, snapshot.heard, selection(ticked, plan.steps.length));
-    const entry = primaryAction(set, (e) => actionMethods(e.id, plan).every((m) => can.has(m)));
+    const set = currentSet();
+    if (!plan || busy || !set) return false;
+    const entry = primaryAction(set, (e) => actionAllowed(e.id, plan, can));
     if (!entry) return false;
     run(entry);
     return true;
   };
-  useEffect(() => (commands ? commands.register('right', 'plans.primary', () => primary.current()) : undefined), [commands]);
+  // Escape in the right zone while the card's plan is heard: back to the
+  // original (UI redesign 11.1); otherwise the key keeps its command.
+  const stop = useRef<() => boolean>(() => false);
+  stop.current = () => {
+    const set = currentSet();
+    if (!plan || busy || !set?.listen || set.listen.heard !== 'b') return false;
+    run(set.listen.a);
+    return true;
+  };
+  useEffect(() => {
+    if (!commands) return undefined;
+    const off = [
+      commands.register('right', 'plans.primary', () => primary.current()),
+      commands.register('right', 'plans.stepNext', () => review.step(1)),
+      commands.register('right', 'plans.stepPrev', () => review.step(-1)),
+      commands.register('right', 'plans.stopListening', () => stop.current()),
+    ];
+    return () => off.forEach((dispose) => dispose());
+  }, [commands, review]);
 
   return (
     <PlanPanelView
       plans={snapshot.plans}
       heard={snapshot.heard}
+      heardPreview={snapshot.preview}
       firstSeen={snapshot.firstSeen}
       nowMs={now}
       names={names}
@@ -375,6 +457,8 @@ export function PlanPanel({ client, plans, review, reconnects = 0, agents, comma
       composerText={composer.text}
       composerRefusal={composer.refusal}
       onComposerText={composer.setText}
+      composerAbout={composer.withSelection ? aboutName(requestSelection, names) : null}
+      onRemoveAbout={composer.removeSelection}
       onSend={composer.send}
       onCancelRequest={composer.cancel}
       onDismissRequest={composer.dismiss}
@@ -383,6 +467,9 @@ export function PlanPanel({ client, plans, review, reconnects = 0, agents, comma
       onTicked={(next) => review.setTicked(next)}
       onNote={setNote}
       onRun={run}
+      onUndo={undo}
+      port={port}
+      copyConnection={copyConnection ?? null}
       onRejecting={setRejecting}
       onHotStep={(index) => review.setHot(index)}
     />

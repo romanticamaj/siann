@@ -52,6 +52,9 @@ const CLOSE = new Set(Object.values(MARKS).map(([, close]) => close));
 
 const mark = (kind: Exclude<SegmentKind, 'plain'>, text: string) => `${MARKS[kind][0]}${text}${MARKS[kind][1]}`;
 
+// A value a catalog sentence emphasises (segmentsOf reads it back as 'em').
+export const emphasize = (text: string): string => mark('em', text);
+
 // A translated line with marks, as segments (adjacent plain text merged).
 export function segmentsOf(text: string): Segment[] {
   const out: Segment[] = [];

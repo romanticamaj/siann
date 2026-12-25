@@ -19,10 +19,16 @@
 // under them the most recently closed one with the agent's message and a
 // dismiss control (model/request-store.ts), then the refusal line.
 //
+// The context tag (m5c-ui-plans; UI redesign 11.1): above the box, the app's
+// div.composer-ctx > span.ctx "About: <track>" names what the request carries
+// (the selected tracks, else the selected clips' tracks), with a remove
+// control; removed, the next request goes without a selection, until the
+// selection changes.
+//
 // ComposerView and RequestRows are pure (static-markup tests); useComposer
 // holds the text and the refusal and sends.
 
-import { useContext, useRef, useState, type KeyboardEvent } from 'react';
+import { useContext, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
 import { refusalLine } from '../i18n/errors';
 import { useLocale, useT } from '../i18n/t';
@@ -33,6 +39,7 @@ import type { AgentRequest, AgentRequestSelection, SessionClient } from '../mode
 import { CapabilitiesContext } from '../shell/Capable';
 import { Icon } from '../shell/icons';
 import { checkText, composerKey } from './composer-keys';
+import type { StepNames } from './describe';
 import { ISOLATE } from './isolate';
 import { refusalOf, type Refusal } from './RefusalLine';
 
@@ -46,9 +53,40 @@ export interface ComposerViewProps {
   readonly refusal: Refusal | null;
   readonly onText: (text: string) => void;
   readonly onSend: () => void;
+  // The context tag's name; null: no tag (nothing selected, or removed).
+  readonly about?: string | null;
+  readonly onRemoveAbout?: () => void;
 }
 
-export function ComposerView({ agent, text, refusal, onText, onSend }: ComposerViewProps) {
+// The name the context tag shows: the first selected track's, else the track
+// of the first selected clip; "+N" when more tracks are concerned.
+export function aboutName(selection: AgentRequestSelection | undefined, names: StepNames): string | null {
+  if (!selection) return null;
+  const tracks = [...selection.tracks];
+  for (const clip of selection.clips) {
+    const track = names.clip(clip)?.trackId;
+    if (track !== undefined && !tracks.includes(track)) tracks.push(track);
+  }
+  const first = tracks.map((id) => names.track(id)).find((name) => name !== undefined);
+  if (first === undefined) return null;
+  return tracks.length > 1 ? `${first} +${tracks.length - 1}` : first;
+}
+
+function AboutTag({ name, onRemove }: { readonly name: string; readonly onRemove: () => void }): ReactNode {
+  const t = useT();
+  return (
+    <div className="composer-ctx" data-testid="composer-about">
+      <span className="ctx">
+        <span {...ISOLATE}>{t('composer.about', { name })}</span>
+        <button type="button" aria-label={t('composer.aboutRemove')} title={t('composer.aboutRemove')} data-testid="composer-about-remove" onClick={onRemove}>
+          ×
+        </button>
+      </span>
+    </div>
+  );
+}
+
+export function ComposerView({ agent, text, refusal, onText, onSend, about = null, onRemoveAbout }: ComposerViewProps) {
   const t = useT();
   const enabled = agent !== null && agent.connected;
   const placeholder = agent !== null ? t('composer.placeholder', { agent: agent.name }) : t('composer.placeholderNone');
@@ -64,6 +102,8 @@ export function ComposerView({ agent, text, refusal, onText, onSend }: ComposerV
     if (enabled) onSend();
   };
   return (
+    <>
+    {about !== null && onRemoveAbout ? <AboutTag name={about} onRemove={onRemoveAbout} /> : null}
     <div className="composer" data-part="composer" data-testid="composer" title={enabled ? undefined : t('composer.noAgent')}>
       <Icon name="spark" />
       <span>
@@ -94,6 +134,7 @@ export function ComposerView({ agent, text, refusal, onText, onSend }: ComposerV
         <Icon name="send" small />
       </span>
     </div>
+    </>
   );
 }
 
@@ -157,6 +198,19 @@ export interface ComposerState {
   readonly send: () => void;
   readonly cancel: (request: string) => void;
   readonly dismiss: () => void;
+  // The selection goes with the next request (the context tag not removed).
+  readonly withSelection: boolean;
+  readonly removeSelection: () => void;
+}
+
+// The selection a request carries: the current one, unless the context tag
+// was removed for it (removedFor; null while never removed). A new selection
+// brings the tag back.
+export function sentSelection(
+  selection: AgentRequestSelection | undefined,
+  removedFor: AgentRequestSelection | undefined | null,
+): AgentRequestSelection | undefined {
+  return removedFor === null || removedFor !== selection ? selection : undefined;
 }
 
 const TOO_LONG: Refusal = { code: 'invalid_request_text', message: '', changedEntities: [] };
@@ -168,6 +222,10 @@ export function useComposer(client: SessionClient, store: RequestStore | undefin
   const [text, setTextState] = useState('');
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const busy = useRef(false);
+  // The selection the tag was removed for: a new selection brings it back.
+  const [removedFor, setRemovedFor] = useState<AgentRequestSelection | undefined | null>(null);
+  const carried = sentSelection(selection, removedFor);
+  const withSelection = carried !== undefined;
   const limits = useContext(CapabilitiesContext)?.limits;
   const limit = typeof limits?.agentRequestTextChars === 'number' ? limits.agentRequestTextChars : DEFAULT_TEXT_CHARS;
   const setText = (next: string) => {
@@ -183,7 +241,7 @@ export function useComposer(client: SessionClient, store: RequestStore | undefin
     }
     const sent = checked.text;
     busy.current = true;
-    void client.agentRequest(agent.id, sent, selection).then(
+    void (carried ? client.agentRequest(agent.id, sent, carried) : client.agentRequest(agent.id, sent)).then(
       (request) => {
         busy.current = false;
         setTextState((current) => (current === sent ? '' : current));
@@ -202,5 +260,5 @@ export function useComposer(client: SessionClient, store: RequestStore | undefin
       (error: unknown) => setRefusal(refusalOf(error)),
     );
   };
-  return { text, refusal, setText, send, cancel, dismiss: () => store?.dismiss() };
+  return { text, refusal, setText, send, cancel, dismiss: () => store?.dismiss(), withSelection, removeSelection: () => setRemovedFor(selection) };
 }

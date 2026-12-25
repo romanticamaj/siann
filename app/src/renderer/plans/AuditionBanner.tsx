@@ -10,6 +10,11 @@
 // Since m5b-ui-audition (P2-3) it names the plan through heardPlanName, as
 // the branch chip does, and the window around it has the violet frame
 // (shell/Shell.tsx, .app[data-hearing="proposal"]); its buttons carry no key.
+// Since m5c-ui-plans (UI redesign 4.3, 11.1) it is also up while a plan
+// preview is heard (audition.changed heard "preview"): "Listening to <plan>:
+// N of M changes. The project is unchanged." with Stop listening only; for a
+// branch its words are Hear original, Apply (proposal.merge) and Reject
+// (proposal.discard): approve, merge, proposal and main are not shown.
 
 import { useState } from 'react';
 
@@ -39,12 +44,16 @@ export function AuditionBanner({ client, plans }: AuditionBannerProps) {
   const heard = heardPlanName(snapshot, t, names, can);
   if (heard === null) return null;
   const { branch, name } = heard;
-  const text =
-    name.kind === 'title'
-      ? t('banner.hearingTitled', { title: isolateName(name.title) })
-      : name.kind === 'steps'
-        ? t('banner.hearing', { lead: name.lead, steps: name.steps })
-        : t('banner.generic');
+  const named = name.kind === 'title' ? isolateName(name.title) : name.kind === 'steps' ? name.lead : null;
+  const previewing = branch === 'preview';
+  const text = previewing
+    ? named !== null && heard.preview
+      ? t('banner.preview', { name: named, count: heard.preview.count, total: heard.preview.total })
+      : t('banner.previewGeneric')
+    : named !== null
+      ? // A branch's untitled plan: its first change and the count, as the chip reads it.
+        t('banner.branch', { name: name.kind === 'steps' ? t('chip.proposal', { lead: name.lead, steps: name.steps }) : named })
+      : t('banner.branchGeneric');
   const run = (action: PlanAction) => {
     if (busy) return;
     setBusy(true);
@@ -64,19 +73,23 @@ export function AuditionBanner({ client, plans }: AuditionBannerProps) {
       </span>
       <Capable method="audition.hear">
         <button type="button" data-testid="banner-hear-main" disabled={busy} onClick={() => run({ kind: 'hear', side: 'main' })}>
-          {t('plans.hearMain')}
+          {t(previewing ? 'plans.stopListening' : 'plans.hearOriginal')}
         </button>
       </Capable>
-      <Capable method="proposal.merge">
-        <button type="button" className="primary" data-testid="banner-merge" disabled={busy} onClick={() => run({ kind: 'merge', branch })}>
-          {t('plans.merge')}
-        </button>
-      </Capable>
-      <Capable method="proposal.discard">
-        <button type="button" data-testid="banner-discard" disabled={busy} onClick={() => run({ kind: 'discard', branch })}>
-          {t('plans.discard')}
-        </button>
-      </Capable>
+      {previewing ? null : (
+        <>
+          <Capable method="proposal.merge">
+            <button type="button" className="primary" data-testid="banner-merge" disabled={busy} onClick={() => run({ kind: 'merge', branch })}>
+              {t('plans.apply')}
+            </button>
+          </Capable>
+          <Capable method="proposal.discard">
+            <button type="button" data-testid="banner-discard" disabled={busy} onClick={() => run({ kind: 'discard', branch })}>
+              {t('plans.reject')}
+            </button>
+          </Capable>
+        </>
+      )}
       {error && error.branch === branch ? (
         <RefusalLine
           key={`${error.refusal.code ?? ''}:${error.refusal.message}`}

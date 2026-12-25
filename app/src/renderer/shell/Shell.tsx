@@ -48,7 +48,10 @@
 // draws the 2 px violet frame, and Shift+A (audition.flip) hears the other
 // side: main from a branch, the open proposal from main (plans/hearing.ts);
 // it declines, sending nothing, while the side is unknown, no proposal is
-// open or the engine does not list audition.hear.
+// open or the engine does not list audition.hear. Since m5c-ui-plans (11.1)
+// it is the card's A/B: from main it previews the card's ticked steps
+// (audition.preview), from a preview it goes back to main; a preview has the
+// frame too.
 //
 // The transport (m5-ui-transport; spec 3.1, 3.6): the window's transport
 // keys, undo and redo are registered here over the TransportController
@@ -96,7 +99,8 @@ import type { SessionClient } from '../model/session-client';
 import { bindLoopClickCommands, type LoopClickController } from '../model/loop-click';
 import { bindTransportCommands, type TransportController } from '../model/transport';
 import { runAction } from '../plans/actions';
-import { flipTarget } from '../plans/hearing';
+import { flipAction } from '../plans/hearing';
+import { cardPlan } from '../plans/selection';
 import type { UndoHistory } from '../model/undo-history';
 import {
   effectiveLayout,
@@ -249,8 +253,6 @@ export interface ShellProps {
   readonly rightMedia?: ReactNode;
   // The Meter tab's panel (m5b-ui-meter), shown in the right zone on that tab.
   readonly rightMeter?: ReactNode;
-  // The end of the right zone's tab row (the hearing switch, m5-ui-port-plans).
-  readonly rightHead?: ReactNode;
   // The start view (m5b-ui-project), over the zones; null when it is not up.
   readonly startView?: ReactNode;
   // The Studio Setup dialog (m5b-ui-project).
@@ -442,7 +444,6 @@ export function Shell({
   selectedClip,
   rightMedia = null,
   rightMeter,
-  rightHead,
   startView = null,
   studioSetup = null,
   saved,
@@ -602,13 +603,18 @@ export function Shell({
   useEffect(
     () =>
       commands.register('window', 'audition.flip', () => {
-        if (!capabilitySelector(client.getState().capabilities).has('audition.hear')) return false;
-        const side = flipTarget(plans.getSnapshot());
-        if (side === null) return false;
-        void runAction(client, { kind: 'hear', side });
+        const can = capabilitySelector(client.getState().capabilities);
+        const snapshot = plans.getSnapshot();
+        const state = review?.getSnapshot();
+        const card = state ? { plan: cardPlan(snapshot.plans, state.selected), ticked: state.ticked } : null;
+        const action = flipAction(snapshot, card);
+        if (action === null) return false;
+        const allowed = action.kind === 'listen' ? can.has('audition.preview') && can.feature('auditionPreview') : can.has('audition.hear');
+        if (!allowed) return false;
+        void runAction(client, action);
         return true;
       }),
-    [commands, client, plans],
+    [commands, client, plans, review],
   );
 
   // The plan review (m5b-ui-ghosts; UI redesign 4.2): Ctrl+Alt+G, and the zones a reveal asks for.
@@ -843,7 +849,6 @@ export function Shell({
       ) : (
         <Hold className="tab-meter-empty" />
       )}
-      {rightHead}
     </div>
   );
 

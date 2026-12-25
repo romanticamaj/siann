@@ -84,3 +84,29 @@ export function heardGhosts(ghosts: readonly Ghost[], branch: BranchSnapshot | n
   }
   return out;
 }
+
+// Ghosts while a plan preview is heard (m5c-ui-plans; UI redesign 4.3): a
+// preview has no branch and no revision, so its ghosts are the plan's
+// (plan.preview against main's head, ghosts.ts) for the steps it plays, all
+// solid (what is playing), each value's `replaced` main's, which is the
+// ghost's before (main is not changed by a preview). `steps` are the
+// preview's 0-based steps; a ghost of another step is not drawn, and a
+// ghost without a step (0) is kept.
+export function previewGhosts(ghosts: readonly Ghost[], steps: readonly number[]): readonly Ghost[] {
+  const played = new Set(steps.map((s) => s + 1));
+  return ghosts
+    .filter((g) => g.step === 0 || played.has(g.step))
+    .map((g): Ghost => {
+      switch (g.kind) {
+        case 'gain':
+        case 'pan':
+        case 'mute':
+        case 'solo':
+        case 'master-gain':
+        case 'rename':
+          return { ...g, mode: 'solid', replaced: g.before } as Ghost;
+        default:
+          return { ...g, mode: 'solid' };
+      }
+    });
+}

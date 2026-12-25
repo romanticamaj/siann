@@ -140,6 +140,11 @@ export const COMMAND_IDS = [
   // a plan is auditioned, and run the selected plan's primary action.
   'audition.flip',
   'plans.primary',
+  // Step by step through the selected plan, and stopping a preview
+  // (m5c-ui-plans; spec 3.6, 11.1): the right zone's Alt+Down, Alt+Up, Escape.
+  'plans.stepNext',
+  'plans.stepPrev',
+  'plans.stopListening',
   'track.recordEnable',
   'transport.record',
   'transport.punchIn',

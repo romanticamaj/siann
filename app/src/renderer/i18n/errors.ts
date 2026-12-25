@@ -17,6 +17,7 @@ const ERROR_KEYS = {
   session_mismatch: 'error.session_mismatch',
   disconnected: 'error.disconnected',
   audition_budget_exceeded: 'error.audition_budget_exceeded',
+  audition_step_dependency: 'error.audition_step_dependency',
   not_found: 'error.not_found',
   invalid_params: 'error.invalid_params',
   internal_error: 'error.internal_error',
