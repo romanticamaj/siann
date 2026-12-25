@@ -1,9 +1,13 @@
 // The "ask the agent" box at the foot of the Plans tab (m5b-ui-composer; UI
-// redesign 4.4, 3.0; mockup.html's .composer, styled by ui/right-zone.css):
+// redesign 4.4, 3.0; mockup.html's .composer, styled by ui/right-zone.css),
+// in plans-a's markup since m5c-ui-plans (UI redesign 11.1, 11.2; the mix-ai
+// mockup's .composer > span.ctx + div.in, shell.css under the Plans tab):
 //
-//   div.composer[composer]  svg.i (the spark icon), span (the text: the app's
-//                           textarea, the one element added to the mockup's
-//                           markup), span.send > svg.i.s (the send control)
+//   div.composer[composer]  span.ctx (the context tag, only with a selection)
+//                           div.in > svg.i (the spark icon), span (the text:
+//                             the app's textarea, the one element added to
+//                             the markup), span.send > svg.i.s (the send
+//                             control)
 //
 // It hands a request to the agent the agent row shows (model/agents.ts,
 // shownAgent): agent.request with the text and the selected track and clip
@@ -19,16 +23,17 @@
 // under them the most recently closed one with the agent's message and a
 // dismiss control (model/request-store.ts), then the refusal line.
 //
-// The context tag (m5c-ui-plans; UI redesign 11.1): above the box, the app's
-// div.composer-ctx > span.ctx "About: <track>" names what the request carries
-// (the selected tracks, else the selected clips' tracks), with a remove
-// control; removed, the next request goes without a selection, until the
-// selection changes.
+// The context tag (m5c-ui-plans; UI redesign 11.1): inside the box, before
+// its input row, as plans-a draws it, span.ctx > span.tdot (the track's
+// colour) + "About: <track> (the selected track)" names what the request
+// carries (the selected tracks, else the selected clips' tracks), with a
+// remove control (the one element added to plans-a's tag); removed, the next
+// request goes without a selection, until the selection changes.
 //
 // ComposerView and RequestRows are pure (static-markup tests); useComposer
 // holds the text and the refusal and sends.
 
-import { useContext, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useContext, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 
 import { refusalLine } from '../i18n/errors';
 import { useLocale, useT } from '../i18n/t';
@@ -41,6 +46,7 @@ import { Icon } from '../shell/icons';
 import { checkText, composerKey } from './composer-keys';
 import type { StepNames } from './describe';
 import { ISOLATE } from './isolate';
+import { trackColourVar } from '../timeline/track-colour';
 import { refusalOf, type Refusal } from './RefusalLine';
 
 // limits.agentRequestTextChars when the engine does not say (protocol-engine-v0.md).
@@ -53,36 +59,48 @@ export interface ComposerViewProps {
   readonly refusal: Refusal | null;
   readonly onText: (text: string) => void;
   readonly onSend: () => void;
-  // The context tag's name; null: no tag (nothing selected, or removed).
-  readonly about?: string | null;
+  // The context tag; null: no tag (nothing selected, or removed).
+  readonly about?: About | null;
   readonly onRemoveAbout?: () => void;
 }
 
-// The name the context tag shows: the first selected track's, else the track
-// of the first selected clip; "+N" when more tracks are concerned.
-export function aboutName(selection: AgentRequestSelection | undefined, names: StepNames): string | null {
+// What the context tag shows: the first named track (the first selected
+// track, else the track of the first selected clip), "+N" when more tracks
+// are concerned, its id for the colour dot, and how many tracks.
+export interface About {
+  readonly name: string;
+  readonly track: string;
+  readonly count: number;
+}
+
+export function aboutOf(selection: AgentRequestSelection | undefined, names: StepNames): About | null {
   if (!selection) return null;
   const tracks = [...selection.tracks];
   for (const clip of selection.clips) {
     const track = names.clip(clip)?.trackId;
     if (track !== undefined && !tracks.includes(track)) tracks.push(track);
   }
-  const first = tracks.map((id) => names.track(id)).find((name) => name !== undefined);
-  if (first === undefined) return null;
-  return tracks.length > 1 ? `${first} +${tracks.length - 1}` : first;
+  const track = tracks.find((id) => names.track(id) !== undefined);
+  if (track === undefined) return null;
+  const first = names.track(track)!;
+  return { name: tracks.length > 1 ? `${first} +${tracks.length - 1}` : first, track, count: tracks.length };
 }
 
-function AboutTag({ name, onRemove }: { readonly name: string; readonly onRemove: () => void }): ReactNode {
+export function aboutName(selection: AgentRequestSelection | undefined, names: StepNames): string | null {
+  return aboutOf(selection, names)?.name ?? null;
+}
+
+function AboutTag({ about, onRemove }: { readonly about: About; readonly onRemove: () => void }): ReactNode {
   const t = useT();
+  const words = t(about.count > 1 ? 'composer.aboutTracks' : 'composer.about', { name: about.name });
   return (
-    <div className="composer-ctx" data-testid="composer-about">
-      <span className="ctx">
-        <span {...ISOLATE}>{t('composer.about', { name })}</span>
-        <button type="button" aria-label={t('composer.aboutRemove')} title={t('composer.aboutRemove')} data-testid="composer-about-remove" onClick={onRemove}>
-          ×
-        </button>
-      </span>
-    </div>
+    <span className="ctx" data-testid="composer-about">
+      <span className="tdot" style={{ '--c': `var(${trackColourVar(about.track)})` } as CSSProperties} />
+      <span {...ISOLATE} title={words}>{words}</span>
+      <button type="button" aria-label={t('composer.aboutRemove')} title={t('composer.aboutRemove')} data-testid="composer-about-remove" onClick={onRemove}>
+        ×
+      </button>
+    </span>
   );
 }
 
@@ -102,39 +120,39 @@ export function ComposerView({ agent, text, refusal, onText, onSend, about = nul
     if (enabled) onSend();
   };
   return (
-    <>
-    {about !== null && onRemoveAbout ? <AboutTag name={about} onRemove={onRemoveAbout} /> : null}
     <div className="composer" data-part="composer" data-testid="composer" title={enabled ? undefined : t('composer.noAgent')}>
-      <Icon name="spark" />
-      <span>
-        <textarea
-          rows={1}
-          value={text}
-          placeholder={placeholder}
-          aria-label={t('composer.label')}
-          aria-invalid={refusal !== null ? true : undefined}
-          disabled={!enabled}
-          onChange={(event) => onText(event.target.value)}
-          onKeyDown={onKeyDown}
-        />
-      </span>
-      <span
-        className="send"
-        role="button"
-        tabIndex={enabled ? 0 : -1}
-        aria-label={t('composer.send')}
-        title={t('composer.send')}
-        aria-disabled={enabled ? undefined : true}
-        data-testid="composer-send"
-        onClick={() => {
-          if (enabled) onSend();
-        }}
-        onKeyDown={onSendKey}
-      >
-        <Icon name="send" small />
-      </span>
+      {about !== null && onRemoveAbout ? <AboutTag about={about} onRemove={onRemoveAbout} /> : null}
+      <div className="in">
+        <Icon name="spark" />
+        <span>
+          <textarea
+            rows={1}
+            value={text}
+            placeholder={placeholder}
+            aria-label={t('composer.label')}
+            aria-invalid={refusal !== null ? true : undefined}
+            disabled={!enabled}
+            onChange={(event) => onText(event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+        </span>
+        <span
+          className="send"
+          role="button"
+          tabIndex={enabled ? 0 : -1}
+          aria-label={t('composer.send')}
+          title={t('composer.send')}
+          aria-disabled={enabled ? undefined : true}
+          data-testid="composer-send"
+          onClick={() => {
+            if (enabled) onSend();
+          }}
+          onKeyDown={onSendKey}
+        >
+          <Icon name="send" small />
+        </span>
+      </div>
     </div>
-    </>
   );
 }
 

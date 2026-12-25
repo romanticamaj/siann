@@ -49,6 +49,9 @@ export interface PlanGroups {
   readonly waiting: readonly HistoryRow[];
   // Every waiting plan, the card's included.
   readonly waitingCount: number;
+  // The card's place among the waiting plans, newest first, from 1 (plans-a's
+  // "第 1 份" at the right of the group's head); null without a card.
+  readonly cardPosition: number | null;
   readonly history: readonly HistoryRow[];
 }
 
@@ -133,6 +136,7 @@ export function groupsOf(
     card,
     waiting: waitingPlans.filter((p) => p !== card).map(row),
     waitingCount: waitingPlans.length,
+    cardPosition: card !== undefined && waitingPlans.includes(card) ? waitingPlans.indexOf(card) + 1 : null,
     // A partial apply's parent is its sub-plan's row.
     history: newestFirst.filter((p) => !waiting(p) && childOf(p, plans) === undefined).map(row),
   };

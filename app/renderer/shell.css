@@ -850,7 +850,10 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .agent .live.off i { background: var(--tx-4); box-shadow: none; }
 /* The "ask the agent" box (m5b-ui-composer; UI redesign 4.4, 3.0):
    ui/right-zone.css draws the mockup's .composer; these are the app's own
-   rules. The textarea in its first span takes the box's text style with no
+   rules. Since m5c-ui-plans the box holds plans-a's markup (UI redesign
+   11.1, 11.2): the context tag .ctx, then the input row .in, which takes the
+   shared rule's flex row (the box itself is a block, as plans-a's is). The
+   textarea in the input row's first span takes the box's text style with no
    frame of its own; the box rests at the mockup's one-line height and grows
    with its text to four lines, then scrolls. Above it, the request rows the
    mockup does not draw, bounded to three one-line rows and scrolling beyond
@@ -859,9 +862,10 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
    mockup's box with its bottom margin: the send control, the padding, the
    border and the margin of the shared .composer rule. */
 .composer-empty { display: block; flex: none; height: calc(var(--composer-send) + 2 * var(--space-9q) + 2 * var(--hairline) + var(--space-2h)); }
-.plans .composer { flex: none; }
+.plans .composer { flex: none; display: block; }
+.plans .composer .in { display: flex; align-items: center; gap: var(--space-2); }
 .plans .composer:focus-within { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
-.composer > span:not(.send) { display: flex; flex: 1 1 auto; min-width: 0; }
+.composer .in > span:not(.send) { display: flex; flex: 1 1 auto; min-width: 0; }
 .composer textarea {
   flex: 1 1 auto;
   min-width: 0;
@@ -964,7 +968,7 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .plans .listen { padding: var(--space-2h) var(--space-3) var(--space-3); border-top: var(--hairline) solid var(--line); }
 .plans .listen .lh { display: flex; align-items: center; gap: var(--space-1h); margin-bottom: var(--space-7q); color: var(--tx-2); font-size: var(--fs-body); }
 .plans .listen .lh kbd { margin-left: auto; }
-.plans .card .ab { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-half); margin-left: 0; height: calc(3 * var(--space-3)); padding: var(--space-half); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-7); background: var(--bg-slot); }
+.plans .card .ab { display: grid; grid-template-columns: 1fr 1fr; align-items: stretch; gap: var(--space-half); margin-left: 0; height: calc(3 * var(--space-3)); padding: var(--space-half); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-7); background: var(--bg-slot); }
 .plans .card .ab button { display: flex; align-items: center; justify-content: center; gap: var(--space-7q); min-height: 0; border: 0; border-radius: var(--radius-4); background: transparent; color: var(--tx-2); font-size: var(--fs-session); font-weight: 600; cursor: pointer; }
 .plans .card .ab button i { font: 500 var(--fs-small) var(--font-num); font-style: normal; opacity: .7; }
 .plans .card .ab button[aria-pressed="true"] { background: var(--bg-5); color: var(--tx-0); }
@@ -1014,12 +1018,13 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .plans .empty .code { display: block; margin: var(--space-1h) 0; padding: var(--space-1h) var(--space-2); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-4); background: var(--bg-slot); color: var(--tx-1); font: 500 var(--fs-small) var(--font-num); word-break: break-all; }
 .plans .empty .copied { margin-left: var(--space-2); color: var(--tx-hint); font-size: var(--fs-small); }
 .plans .empty .warn { display: block; color: var(--warn-2); font-size: var(--fs-small); }
-/* The composer's context tag, above the box. */
-.composer-ctx { flex: none; margin: 0 var(--space-2h) var(--space-1h); }
-.composer-ctx .ctx { display: inline-flex; align-items: center; gap: var(--space-5q); max-width: 100%; height: calc(var(--space-4) + var(--space-half)); padding: 0 var(--space-7q); border-radius: var(--radius-9); background: var(--bg-4); color: var(--tx-2); font-size: var(--fs-small); }
-.composer-ctx .ctx > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composer-ctx .ctx button { min-height: 0; padding: 0; border: 0; background: transparent; color: var(--tx-3); cursor: pointer; }
-.composer-ctx .ctx button:hover { color: var(--tx-1); }
+/* The composer's context tag, inside the box above its input row (plans-a's
+   .composer .ctx): the track's colour dot, the words, the remove control. */
+.plans .composer .ctx { display: inline-flex; align-items: center; gap: var(--space-5q); max-width: 100%; height: calc(var(--space-4) + var(--space-half)); margin-bottom: var(--space-1h); padding: 0 var(--space-7q); border-radius: var(--radius-9); background: var(--bg-4); color: var(--tx-2); font-size: var(--fs-small); }
+.plans .composer .ctx .tdot { flex: none; margin-right: 0; }
+.plans .composer .ctx > span:not(.tdot) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plans .composer .ctx button { flex: none; min-height: 0; padding: 0; border: 0; background: transparent; color: var(--tx-3); cursor: pointer; }
+.plans .composer .ctx button:hover { color: var(--tx-1); }
 /* The card's rows the mockup does not draw, drawn only when there is something to say. */
 .card-row { padding: var(--space-1h) var(--space-3); border-top: var(--hairline) solid var(--line); font-size: var(--fs-small); color: var(--tx-2); }
 .plan-error { color: var(--err-2); }

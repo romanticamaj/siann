@@ -279,6 +279,8 @@ export const en = {
   // The plan card of plans-a (m5c-ui-plans; UI redesign 11.1, "AI plans").
   'plans.waiting': 'Waiting for you · {count}',
   'plans.history': 'History',
+  'plans.waitingPosition': 'No. {position}',
+  'plans.historyCount': ({ count }: { count: number }): string => plural('en', count, { one: `${count} plan`, other: `${count} plans` }),
   'plans.author': 'AI assistant',
   'plans.authorInSentence': 'the AI assistant',
   'plans.meta': '{author} · {time}',
@@ -342,7 +344,8 @@ export const en = {
   'connect.copied': 'Copied',
   'connect.copyFailed': 'Could not copy the settings',
   'connect.warning': 'The settings hold a key for this computer only. Do not paste them anywhere public.',
-  'composer.about': 'About: {name}',
+  'composer.about': 'About: {name} (the selected track)',
+  'composer.aboutTracks': 'About: {name} (the selected tracks)',
   'composer.aboutRemove': 'Do not send the selection with the request',
   'banner.preview': ({ name, count, total }: { name: string; count: number; total: number }): string =>
     `Listening to ${name}: ${count} of ${total} changes. The project is unchanged.`,

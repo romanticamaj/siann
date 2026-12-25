@@ -233,11 +233,11 @@ test("the group heads are plans-a's: the name, then the card's place or the hist
 // no align-items): the shared .ab rule's align-items:center would centre the
 // buttons at their content height, so the card's rule stretches them.
 test("the card's A/B block stretches its two halves to the block's height, as plans-a's grid does", () => {
-  const css = fs.readFileSync(path.resolve(__dirname, '..', '..', 'renderer', 'shell.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const css = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'renderer', 'shell.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((m) => m[1]!.trim() === '.plans .card .ab');
   assert.ok(rule, 'the card rule is in shell.css');
   assert.match(rule[2]!, /(?:^|;)\s*align-items:\s*stretch\s*(?:;|$)/);
-  const shared = fs.readFileSync(path.resolve(__dirname, '..', '..', 'renderer', 'ui', 'right-zone.css'), 'utf8');
+  const shared = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'renderer', 'ui', 'right-zone.css'), 'utf8');
   assert.match(shared, /\.ab\{[^}]*align-items:center/, 'the shared rule it overrides');
 });
 
@@ -249,7 +249,7 @@ test("the composer is plans-a's: the context tag inside the box before its input
   assert.deepEqual(kids(mockWith), ['ctx', 'in']);
   assert.deepEqual(kids(mockWithout), ['in']);
   assert.deepEqual(kids(mockWith.children[0]!), ['tdot']);
-  const about = { name: 'Vox BG', track: T.kick, count: 1, clips: false };
+  const about = { name: 'Vox BG', track: T.kick, count: 1 };
   const withTag = find(appRightZone(render({ composerAbout: about, onRemoveAbout: () => undefined })), hasClass('composer'))!;
   assert.deepEqual(kids(withTag), kids(mockWith));
   assert.deepEqual(kids(withTag.children[0]!)[0], 'tdot', 'the colour dot first, as plans-a');

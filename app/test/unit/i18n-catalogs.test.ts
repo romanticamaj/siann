@@ -62,6 +62,8 @@ const SENTINELS: Partial<Record<Key, Record<string, string | number>>> = {
   'plans.rest': { count: 7, author: 'Zq' },
   'history.returned': { count: 7, author: 'Zq' },
   'banner.preview': { name: 'Zq', count: 5, total: 7 },
+  // The history's count (m5c-ui-plans, plans-a).
+  'plans.historyCount': { count: 7 },
   'toast.planArrived': { steps: 7 },
   'confirm.removeTracks': { count: 7 },
   'addTrack.add': { count: 7 },

@@ -239,6 +239,8 @@ export const zhHant: Catalog = {
   // The plan card of plans-a (m5c-ui-plans; UI redesign 11.1, "AI plans").
   'plans.waiting': '待你決定 · {count}',
   'plans.history': '紀錄',
+  'plans.waitingPosition': '第 {position} 份',
+  'plans.historyCount': ({ count }) => `${count} 份`,
   'plans.author': 'AI 助手',
   'plans.authorInSentence': 'AI 助手',
   'plans.meta': '{author} · {time}',
@@ -296,7 +298,8 @@ export const zhHant: Catalog = {
   'connect.copied': '已複製',
   'connect.copyFailed': '無法複製連線設定',
   'connect.warning': '連線設定含一組只給這台電腦用的金鑰，請不要貼到公開的地方。',
-  'composer.about': '關於：{name}',
+  'composer.about': '關於：{name}（目前選取的音軌）',
+  'composer.aboutTracks': '關於：{name}（目前選取的音軌）',
   'composer.aboutRemove': '不要把選取的內容一起送出',
   'banner.preview': ({ name, count, total }) => `正在試聽 ${name}：${total} 項中的 ${count} 項。專案本身沒有被改動。`,
   'banner.previewGeneric': '正在試聽一份計畫。專案本身沒有被改動。',

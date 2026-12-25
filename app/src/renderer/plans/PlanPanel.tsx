@@ -5,10 +5,12 @@
 // or, while no agent is connected, how to connect one (plans/ConnectBlock);
 // then .p-scroll with the groups:
 //
-//   .grp "Waiting for you · N"   the card of the selected waiting plan
+//   .grp "Waiting for you · N"   (with two or more, "No. K" at the right: the
+//                                card's place among them, plans-a's "第 1 份")
+//                                the card of the selected waiting plan
 //                                (plans/PlanCard), then a row for each other
 //                                waiting plan (a click selects it)
-//   .grp "History"               a row for every plan that is no longer
+//   .grp "History"  "N plans"    a row for every plan that is no longer
 //                                waiting, newest first (plans/HistoryRow;
 //                                Undo this plan on an applied one)
 //
@@ -44,7 +46,7 @@ import { actionAllowed, actionSet, landed, planAction, primaryAction, runAction,
 import { AgentRow } from './AgentRow';
 import { cardOf, staleReasons as reasonsOf } from './card';
 import { ConnectBlock } from './ConnectBlock';
-import { aboutName, ComposerView, RequestRows, useComposer } from './Composer';
+import { aboutOf, ComposerView, RequestRows, useComposer, type About } from './Composer';
 import type { StepNames } from './describe';
 import { selection, type PlanPreview } from './diff';
 import { groupsOf } from './history';
@@ -91,7 +93,7 @@ export interface PlanPanelViewProps {
   readonly composerRefusal?: PanelRefusal | null;
   readonly onComposerText?: (text: string) => void;
   // The composer's context tag (m5c-ui-plans): the name, null for none.
-  readonly composerAbout?: string | null;
+  readonly composerAbout?: About | null;
   readonly onRemoveAbout?: () => void;
   readonly onSend?: () => void;
   readonly onCancelRequest?: (request: string) => void;
@@ -152,7 +154,8 @@ export function PlanPanelView(props: PlanPanelViewProps) {
         {plans.length === 0 && (connected || !can.feature('agents')) ? <p className="plan-none">{t('plans.none')}</p> : null}
         {groups.waitingCount > 0 ? (
           <div className="grp" data-testid="plan-group-waiting">
-            {t('plans.waiting', { count: groups.waitingCount })}
+            <span>{t('plans.waiting', { count: groups.waitingCount })}</span>
+            {groups.waitingCount > 1 && groups.cardPosition !== null ? <span data-testid="plan-group-position">{t('plans.waitingPosition', { position: groups.cardPosition })}</span> : null}
           </div>
         ) : null}
         {plan && set ? (
@@ -192,7 +195,8 @@ export function PlanPanelView(props: PlanPanelViewProps) {
         {groups.history.length > 0 ? (
           <>
             <div className="grp" data-part="plan-history-head" data-testid="plan-group-history">
-              {t('plans.history')}
+              <span>{t('plans.history')}</span>
+              <span data-testid="plan-group-count">{t('plans.historyCount', { count: groups.history.length })}</span>
             </div>
             {groups.history.map((row) => (
               <HistoryRow key={row.hash} row={row} busy={props.busy} onSelect={() => props.onSelect(row.hash)} onUndo={row.undo ? undoable(row.hash) : null} />
@@ -466,7 +470,7 @@ export function PlanPanel({ client, plans, review, reconnects = 0, agents, comma
       composerText={composer.text}
       composerRefusal={composer.refusal}
       onComposerText={composer.setText}
-      composerAbout={composer.withSelection ? aboutName(requestSelection, names) : null}
+      composerAbout={composer.withSelection ? aboutOf(requestSelection, names) : null}
       onRemoveAbout={composer.removeSelection}
       onSend={composer.send}
       onCancelRequest={composer.cancel}
