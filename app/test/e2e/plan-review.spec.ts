@@ -660,6 +660,8 @@ test('after Apply the card does not move to another waiting plan; a held Ctrl+Re
   // Nothing is selected yet, so the newest waiting plan takes the card; the user picks the first.
   await expect(card(second)).toBeVisible();
   await selectPlan(page, first);
+  // A plan that has just taken the card settles first (plans/selection.ts, APPLY_SETTLE_MS).
+  await expect(page.getByTestId('plan-approve-apply')).toBeEnabled();
   await page.keyboard.down('Enter');
   await expect(stateBadge(first)).toHaveAttribute('data-state', 'applied');
   await expect(page.getByTestId('plan-card')).toHaveCount(0);
@@ -672,6 +674,8 @@ test('after Apply the card does not move to another waiting plan; a held Ctrl+Re
   await page.keyboard.up('ControlOrMeta');
   // The user picks the second plan; Ctrl+Return applies it.
   await selectPlan(page, second);
+  // A plan that has just taken the card settles first (plans/selection.ts, APPLY_SETTLE_MS).
+  await expect(page.getByTestId('plan-approve-apply')).toBeEnabled();
   await page.keyboard.press('ControlOrMeta+Enter');
   await expect(stateBadge(second)).toHaveAttribute('data-state', 'applied');
 });

@@ -27,7 +27,9 @@
 // playing: its steps are the preview's (audition.changed {plan, steps}),
 // never the ticks. When the store does not know the preview's plan and steps,
 // or they are not the ticked steps, Apply is disabled with the reason until
-// listening stops (the review at landing, 2026-12-25).
+// listening stops (the review at landing, 2026-12-25). While the card
+// settles (plans/selection.ts, SettleGate: its plan has just changed) Apply
+// is disabled too, for the button and the key alike.
 //
 // runAction() sends them. Apply N / M is a chain of today's methods
 // (plan.approve, then plan.apply of the plan or of the sub-plan the approval
@@ -96,7 +98,8 @@ export interface ActionEntry {
 
 // heardDiffers: the steps playing are not the ticked ones; heardUnknown: a
 // preview plays and the store does not know which.
-export type DisabledReason = 'needsUpdate' | 'noneTicked' | 'heardDiffers' | 'heardUnknown';
+// settling: the plan has just taken the card.
+export type DisabledReason = 'needsUpdate' | 'noneTicked' | 'heardDiffers' | 'heardUnknown' | 'settling';
 
 // The A/B block: A hears the project as it is, B the plan's changes.
 export interface ListenBlock {
@@ -146,7 +149,14 @@ export function landed(plan: PlanEntry): boolean {
   return plan.state === 'applied' || plan.state === 'rolled_back';
 }
 
-export function actionSet(plan: PlanEntry, audition: Audition, chosen: Selection, agentConnected = false): ActionSet {
+export function actionSet(plan: PlanEntry, audition: Audition, chosen: Selection, agentConnected = false, settling = false): ActionSet {
+  const set = actionsOf(plan, audition, chosen, agentConnected);
+  // Another reason keeps its own words.
+  if (settling && set.primary?.id === 'apply' && !set.disabled.has('apply')) (set.disabled as Map<ActionId, DisabledReason>).set('apply', 'settling');
+  return set;
+}
+
+function actionsOf(plan: PlanEntry, audition: Audition, chosen: Selection, agentConnected: boolean): ActionSet {
   const disabled = new Map<ActionId, DisabledReason>();
   const auditioner = audition.heard !== null;
   if (plan.state === 'applied') return { primary: { id: 'undo' }, secondary: [], listen: null, disabled };

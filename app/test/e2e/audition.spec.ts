@@ -372,6 +372,8 @@ test('Shift+A plays the card\'s validated plan as a preview and back; Ctrl+Retur
   expect(sent.filter((m) => m === 'plan.approve' || m === 'plan.propose')).toEqual([]);
   expect(await heard()).toBe('main');
   await focusRight();
+  // A plan that has just taken the card settles first (plans/selection.ts, APPLY_SETTLE_MS).
+  await expect(page.getByTestId('plan-approve-apply')).toBeEnabled();
   await page.keyboard.press('ControlOrMeta+Enter');
   await expect.poll(async () => (await status(plan)).state).toBe('applied');
 });

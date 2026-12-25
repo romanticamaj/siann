@@ -61,3 +61,63 @@ export class ApplyArm {
     this.#armed = true;
   }
 }
+
+// How long Apply stays off after the card's plan changes (the review at
+// landing, 2026-12-25): a plan that has just taken the card, by arriving or
+// by any other change of the shown hash, cannot be applied by a click or a
+// key that was aimed at what was there before.
+export const APPLY_SETTLE_MS = 600;
+
+export interface SettleTimers {
+  set(run: () => void, ms: number): unknown;
+  clear(handle: unknown): void;
+}
+
+// The settle time of the card. settling(shown) is asked at each render: true
+// until `shown` has been on the card for APPLY_SETTLE_MS, so the render that
+// first shows a plan already has Apply off. show(shown) starts the time when
+// the card's plan changes (an effect calls it) and onSettle is called when it
+// is up. No card settles nothing.
+export class SettleGate {
+  readonly #timers: SettleTimers;
+  readonly #onSettle: () => void;
+  #shown: string | null = null;
+  #settled: string | null = null;
+  #timer: unknown = null;
+
+  constructor(timers: SettleTimers, onSettle: () => void) {
+    this.#timers = timers;
+    this.#onSettle = onSettle;
+  }
+
+  settling(shown: string | null): boolean {
+    return shown !== null && shown !== this.#settled;
+  }
+
+  show(shown: string | null): void {
+    if (shown === this.#shown) return;
+    this.#shown = shown;
+    this.#settled = null;
+    this.#stop();
+    if (shown === null) return;
+    this.#timer = this.#timers.set(() => {
+      this.#timer = null;
+      this.#settled = shown;
+      this.#onSettle();
+    }, APPLY_SETTLE_MS);
+  }
+
+  // The panel is going: no timer is left. A gate shown to again starts anew
+  // (React runs an effect's cleanup and the effect again in development).
+  dispose(): void {
+    this.#stop();
+    this.#shown = null;
+    this.#settled = null;
+  }
+
+  #stop(): void {
+    if (this.#timer === null) return;
+    this.#timers.clear(this.#timer);
+    this.#timer = null;
+  }
+}

@@ -57,7 +57,7 @@ import { HistoryRow } from './HistoryRow';
 import { usePlanSnapshot, useModelSnapshot, useStepNames } from './hooks';
 import { PlanCard } from './PlanCard';
 import { refusalOf, type Refusal } from './RefusalLine';
-import { ApplyArm, cardPlan } from './selection';
+import { ApplyArm, cardPlan, SettleGate } from './selection';
 import { focusStep } from './step-focus';
 
 export type PanelRefusal = Refusal;
@@ -117,6 +117,9 @@ export interface PlanPanelViewProps {
   // Disclosures that start open (tests).
   readonly openTechnical?: boolean;
   readonly openError?: boolean;
+  // The card's plan has just changed: Apply is off for APPLY_SETTLE_MS
+  // (plans/selection.ts, SettleGate).
+  readonly settling?: boolean;
 }
 
 export { cardPlan };
@@ -225,7 +228,7 @@ export function PlanPanelView(props: PlanPanelViewProps) {
   const chosen = selection(ticked, plan?.steps.length ?? 0);
   const agent = props.agent ?? null;
   const connected = agent !== null && agent.connected;
-  const set = plan ? actionSet(plan, audition, chosen, connected && can.has('agent.request')) : null;
+  const set = plan ? actionSet(plan, audition, chosen, connected && can.has('agent.request'), props.settling === true) : null;
   const undoable = (hash: string) => {
     const row = plans.find((p) => p.hash === hash);
     return row !== undefined && actionAllowed('undo', row, can) ? () => props.onUndo?.(hash) : null;
@@ -391,6 +394,15 @@ export function PlanPanel({ client, plans, review, reconnects = 0, agents, comma
     setRejecting(false);
     setError(null);
   }, [shown]);
+  // A plan that has just taken the card (it arrived, or the card's plan
+  // changed in any way) cannot be applied for APPLY_SETTLE_MS, by the button or
+  // by the key: a press aimed at what was there before lands on nothing.
+  const [, settled] = useState(0);
+  const gate = useRef<SettleGate | null>(null);
+  gate.current ??= new SettleGate({ set: (run, ms) => window.setTimeout(run, ms), clear: (handle) => window.clearTimeout(handle as number) }, () => settled((n) => n + 1));
+  const settling = gate.current.settling(shown);
+  useEffect(() => gate.current?.show(shown), [shown]);
+  useEffect(() => () => gate.current?.dispose(), []);
   // A reconnect clears the refusal and the reason field (the store clears the selection).
   const seenReconnects = useRef(reconnects);
   useEffect(() => {
@@ -496,7 +508,7 @@ export function PlanPanel({ client, plans, review, reconnects = 0, agents, comma
   };
 
   const connected = agent !== null && agent.connected && can.has('agent.request');
-  const currentSet = () => (plan ? actionSet(plan, audition, selection(ticked, plan.steps.length), connected) : null);
+  const currentSet = () => (plan ? actionSet(plan, audition, selection(ticked, plan.steps.length), connected, settling) : null);
 
   // Ctrl+Return (Cmd+Return) with the right zone focused: the card's primary,
   // Apply N / M or Apply, when it can run now; otherwise the key keeps its
@@ -591,6 +603,7 @@ export function PlanPanel({ client, plans, review, reconnects = 0, agents, comma
       copyConnection={copyConnection ?? null}
       onRejecting={setRejecting}
       onHotStep={(index) => review.setHot(index)}
+      settling={settling}
     />
   );
 }

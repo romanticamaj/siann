@@ -280,6 +280,24 @@ test('needs update: what changed in a notice; Ask <agent> to redo it only with a
   assert.ok(!view().includes('data-testid="plan-stale-reasons"'), 'nothing to say: no notice');
 });
 
+// The review at landing (2026-12-25): a plan that has just taken the card
+// cannot be applied yet, and the button says why to a screen reader too.
+test('while the card settles Apply is disabled and its reason is its tooltip and its accessible description', () => {
+  const markup = view({ settling: true });
+  const button = /<button[^>]*data-testid="plan-approve-apply"[^>]*>/.exec(markup)![0];
+  assert.match(button, / disabled=""/);
+  assert.ok(button.includes(`title="${t('actionReason.settling')}"`), button);
+  const id = /aria-describedby="([^"]+)"/.exec(button)?.[1];
+  assert.ok(id, 'described by an element');
+  assert.ok(markup.includes(`id="${id}" hidden="">${t('actionReason.settling')}</span>`), 'whose text is the reason');
+  // Reject and the A/B pair stay.
+  assert.doesNotMatch(/<button[^>]*data-testid="plan-reject"[^>]*>/.exec(markup)![0], / disabled=""/);
+  assert.doesNotMatch(/<button[^>]*data-testid="plan-listen-b"[^>]*>/.exec(markup)![0], / disabled=""/);
+  // Settled: enabled, nothing to describe.
+  const settled = /<button[^>]*data-testid="plan-approve-apply"[^>]*>/.exec(view())![0];
+  assert.doesNotMatch(settled, / disabled=""|aria-describedby/);
+});
+
 // The request is the user's text to the agent, so nothing free-text that the
 // agent (or an earlier plan) wrote is in it as if the user had said it: the
 // plan is named by its hash, never by its title, and each changed entity by

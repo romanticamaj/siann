@@ -178,6 +178,24 @@ test('while the plan\'s preview is heard, Apply applies exactly the steps heard;
   }
 });
 
+// A plan that has just taken the card (plans/selection.ts, SettleGate): Apply
+// is disabled with its reason, for the button and for Ctrl+Return alike.
+test('while the card settles Apply is disabled with a reason; listening, Reject, redo and undo are not', () => {
+  const allowed = () => true;
+  for (const plan of [entry('validated'), entry('approved'), entry('approved', { proposalBranch: 'p1' })]) {
+    const set = actionSet(plan, MAIN, ALL, false, true);
+    assert.deepEqual(disabled(set), { apply: 'settling' }, plan.state);
+    assert.equal(primaryAction(set, allowed), null, 'Ctrl+Return runs nothing');
+    assert.equal(set.primary?.id, 'apply', 'the button stays where it is');
+  }
+  assert.deepEqual(disabled(actionSet(entry('validated'), MAIN, ALL, false, false)), {});
+  assert.deepEqual(disabled(actionSet(entry('validated', { stale: true }), MAIN, ALL, true, true)), {}, 'redo asks, it applies nothing');
+  assert.deepEqual(disabled(actionSet(entry('applied'), MAIN, ALL, false, true)), {}, 'undo is a history row\'s');
+  // Another reason keeps its own words.
+  assert.equal(actionSet(entry('validated'), MAIN, NONE, false, true).disabled.get('apply'), 'noneTicked');
+  for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) assert.ok(translator(locale)('actionReason.settling').length > 0, locale);
+});
+
 test('the words: Apply N / M, Apply, Reject..., Undo this plan, Ask <agent> to redo it, Original and Changed; never Approve, Merge, Proposal or Main', () => {
   const t = translator('en');
   const plan = entry('validated');

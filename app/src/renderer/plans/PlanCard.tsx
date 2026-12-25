@@ -30,7 +30,7 @@
 // The card shows no hash and no revision outside Technical details, and
 // nothing here runs a request: PlanPanel does.
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { keyOf } from '../keys/chord-label';
 import { translator, useLocale } from '../i18n/t';
@@ -136,18 +136,23 @@ export function PlanCard(props: PlanCardProps) {
     return reason !== undefined ? t(`actionReason.${reason}`) : undefined;
   };
 
+  // A disabled button's reason is its tooltip and, for a screen reader, its
+  // description: a hidden element the button is described by.
+  const reasonId = useId();
   const actionButton = (entry: ActionEntry, kind: 'primary' | 'danger'): ReactNode => {
     const reason = disabledTip(entry.id);
+    const describedBy = reason !== undefined ? `${reasonId}-${entry.id}` : undefined;
     const icon = entry.id === 'redo' ? 'spark' : entry.id === 'undo' ? 'undo' : 'check';
     return (
+      <Fragment key={entry.id}>
       <button
-        key={entry.id}
         type="button"
         className={kind === 'primary' ? 'btn primary' : 'btn danger'}
         data-testid={ACTION_TEST_IDS[entry.id]}
         data-part={entry.id === 'reject' ? 'plan-reject' : kind === 'primary' ? 'plan-approve' : undefined}
         disabled={busy || reason !== undefined}
         title={reason}
+        aria-describedby={describedBy}
         onClick={() => {
           if (entry.id === 'reject') props.onRejecting(true);
           else props.onRun(entry);
@@ -157,6 +162,12 @@ export function PlanCard(props: PlanCardProps) {
         {actionLabel(entry, plan, t, props.agentName ?? '')}
         {kind === 'primary' && entry.id === 'apply' ? <kbd>{PRIMARY_KEY}</kbd> : null}
       </button>
+      {reason !== undefined ? (
+        <span id={describedBy} hidden>
+          {reason}
+        </span>
+      ) : null}
+      </Fragment>
     );
   };
 
