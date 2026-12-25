@@ -424,6 +424,33 @@ test('(f) the marker head: + Marker, + Cycle over the locators, Go to, and a mar
   const list = page.getByTestId('marker-go-menu');
   await expect(list).toBeVisible();
   await expect(list.locator('.mh').first()).toHaveText('Markers');
+  // The list is drawn at the page's level (shell/Overlay.tsx), not inside the
+  // track list's .headers (z-index 1), so the zones' divider (z-index 2) does
+  // not paint over it: along every heading and item, the element on top at
+  // each pixel is the list's own.
+  await expect(list.locator('.mh')).toHaveCount(2);
+  const stacking = await list.evaluate((el) => {
+    const covered: string[] = [];
+    for (const row of el.querySelectorAll<HTMLElement>('.mh, .mi')) {
+      const r = row.getBoundingClientRect();
+      for (let x = Math.ceil(r.left); x < Math.floor(r.right); x += 1) {
+        const top = document.elementFromPoint(x, r.top + r.height / 2);
+        if (top && el.contains(top)) continue;
+        covered.push(`"${(row.textContent ?? '').trim()}" at x ${x} by ${top ? `${top.tagName.toLowerCase()}.${top.className}` : 'nothing'}`);
+        break;
+      }
+    }
+    return { parent: el.parentElement === document.body, covered };
+  });
+  expect(stacking.covered).toEqual([]);
+  expect(stacking.parent).toBe(true);
+  // Escape closes it and the focus is back on Go to; it opens again.
+  await expect(list.getByRole('menuitem').first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  await expect(goTo).toBeFocused();
+  await goTo.click();
+  await expect(list).toBeVisible();
   const locates = await count('transport.locate');
   await list.getByRole('menuitem').first().click();
   await expect(list).toHaveCount(0);
