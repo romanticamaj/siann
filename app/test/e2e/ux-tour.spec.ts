@@ -2602,10 +2602,18 @@ test('Toolbar and ruler tour (m5c-ui-toolbar-ruler)', async () => {
     await expect(page.getByTestId('grid-type-menu')).toBeVisible();
     await shoot(page, 'Toolbar: the grid menu', 'The grid field opens "Grid spacing": Bar, Beat, 1/2 to 1/32, Triplets (disabled with its reason for Bar, Beat and Adapt to Zoom) and Adapt to Zoom, the default, with "finer as you zoom in". The hint at the toolbar\'s right says what snapping does. Reference: 2026-12-20-siann-ux-review/arrange/shots/toolbar-a.png.', { number: next(), ...feature });
     await page.keyboard.press('Escape');
-    await page.getByTestId('tool-split').hover();
-    await expect(page.locator('.tooltip[role="tooltip"]')).toBeVisible();
-    await shoot(page, 'Toolbar: a tool\'s tooltip and the hint line', 'Hovering the Split tool opens the shared two-line tooltip: the name, its key from the preset and one sentence of how to use it. With no clip selected the info line names the active tool, its sentence and F9 / F10. Reference: toolbar-a.png.', { number: next(), ...feature });
+    // Opened by the keyboard's focus, with the pointer off the tools: a
+    // hover's tooltip closes when the pointer leaves the tool, and the window
+    // can report a leave before the screenshot is taken.
     await page.mouse.move(canvas.x + 300, canvas.y + 200);
+    await page.getByTestId('tool-split').focus();
+    await expect(page.getByTestId('tool-tooltip')).toBeVisible();
+    await expect(page.getByTestId('tool-tooltip').locator('small')).not.toBeEmpty();
+    await shoot(page, 'Toolbar: a tool\'s tooltip and the hint line', 'The keyboard\'s focus on the Split tool (or the pointer over it) opens the shared two-line tooltip: the name, its key from the preset and one sentence of how to use it. With no clip selected the info line names the active tool, its sentence and F9 / F10. Reference: toolbar-a-state3.png.', { number: next(), ...feature });
+    // Still open once the screenshot is taken: the shot shows it.
+    await expect(page.getByTestId('tool-tooltip')).toBeVisible();
+    await page.getByTestId('tool-split').blur();
+    await expect(page.getByTestId('tool-tooltip')).toHaveCount(0);
     await page.locator('.zoomer [data-command="view.zoomIn"]').hover();
     await shoot(page, 'Event display: the zoom control', 'The zoom control at the event display\'s lower right: zoom out, the slider, zoom in, Full, Selection (disabled while no clip is selected), tracks shorter and taller; each names its key. Reference: toolbar-a.png.', { number: next(), ...feature });
     await page.mouse.click(canvas.x + 300, canvas.y + 20, { button: 'right' });
