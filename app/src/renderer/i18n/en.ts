@@ -394,6 +394,8 @@ export const en = {
   'row.range': 'bar {start} → {end}',
   // Why a valid action cannot run now (UI redesign 3.0: the button's tooltip).
   'actionReason.noneTicked': 'Tick at least one step',
+  'actionReason.heardDiffers': 'Stop listening first: the changes playing are not the ones ticked',
+  'actionReason.heardUnknown': 'Stop listening first: SIANN cannot tell which changes are playing',
 
   // The agent row of the Plans tab (m5b-ui-plan-metadata; UI redesign 4.4): one entry per MCP tool of protocol-mcp-v0.md.
   // The "ask the agent" box at the foot of the Plans tab (m5b-ui-composer; UI redesign 4.4).

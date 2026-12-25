@@ -344,6 +344,8 @@ export const zhHant: Catalog = {
   'row.bar': '小節 {bar}',
   'row.range': '小節 {start} → {end}',
   'actionReason.noneTicked': '請至少勾選一個步驟',
+  'actionReason.heardDiffers': '請先停止試聽：正在播放的變更和勾選的不一樣',
+  'actionReason.heardUnknown': '請先停止試聽：無法確認正在播放哪些變更',
   // The agent row of the Plans tab (m5b-ui-plan-metadata; UI redesign 4.4): one entry per MCP tool of protocol-mcp-v0.md.
   // The "ask the agent" box at the foot of the Plans tab (m5b-ui-composer; UI redesign 4.4).
   'composer.placeholder': '請 {agent} 修改…',

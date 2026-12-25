@@ -23,6 +23,12 @@
 // reason (nothing ticked). The A/B block needs an auditioner: while the side
 // heard is unknown (null) it is not offered.
 //
+// While a validated plan's preview is heard (B), Apply lands exactly what is
+// playing: its steps are the preview's (audition.changed {plan, steps}),
+// never the ticks. When the store does not know the preview's plan and steps,
+// or they are not the ticked steps, Apply is disabled with the reason until
+// listening stops (the review at landing, 2026-12-25).
+//
 // runAction() sends them. Apply N / M is a chain of today's methods
 // (plan.approve, then plan.apply of the plan or of the sub-plan the approval
 // names): it stops at the first refusal and reports which request failed
@@ -88,7 +94,9 @@ export interface ActionEntry {
   readonly steps?: readonly number[];
 }
 
-export type DisabledReason = 'needsUpdate' | 'noneTicked';
+// heardDiffers: the steps playing are not the ticked ones; heardUnknown: a
+// preview plays and the store does not know which.
+export type DisabledReason = 'needsUpdate' | 'noneTicked' | 'heardDiffers' | 'heardUnknown';
 
 // The A/B block: A hears the project as it is, B the plan's changes.
 export interface ListenBlock {
@@ -156,7 +164,17 @@ export function actionSet(plan: PlanEntry, audition: Audition, chosen: Selection
       disabled.set('listen', 'noneTicked');
     }
     const listen: ListenBlock | null = auditioner ? { a: { id: 'stop' }, b: { id: 'listen', ...steps }, heard } : null;
-    return { primary: { id: 'apply', ...steps }, secondary: reject, listen, disabled };
+    let apply: { steps?: readonly number[] } = steps;
+    if (audition.heard === 'preview') {
+      if (audition.preview === null) disabled.set('apply', 'heardUnknown');
+      else if (audition.preview.plan === plan.hash) {
+        const playing = [...audition.preview.steps].sort((a, b) => a - b);
+        apply = playing.length === plan.steps.length ? {} : { steps: playing };
+        const same = playing.length === chosen.steps.length && playing.every((step, i) => step === chosen.steps[i]);
+        if (!same) disabled.set('apply', 'heardDiffers');
+      }
+    }
+    return { primary: { id: 'apply', ...apply }, secondary: reject, listen, disabled };
   }
   // Approved: by another client, or proposed on a branch.
   const listen: ListenBlock | null = plan.proposalBranch !== undefined && auditioner ? { a: { id: 'stop' }, b: { id: 'listen' }, heard } : null;

@@ -24,6 +24,7 @@ import {
   landed,
   listening,
   planAction,
+  primaryAction,
   runAction,
   ticksLocked,
   type ActionClient,
@@ -124,6 +125,57 @@ test('A/B: B is pressed while this plan\'s preview or its branch is heard; the t
   // B carries the ticked subset; all ticked is the whole plan.
   assert.deepEqual(actionSet(plan, MAIN, SUBSET).listen?.b, { id: 'listen', steps: [0, 1, 3] });
   assert.deepEqual(actionSet(plan, MAIN, ALL).listen?.b, { id: 'listen' });
+});
+
+// The review at landing (2026-12-25): what Apply lands while B is heard is
+// what B plays. Its steps come from the preview the engine reports
+// (audition.changed), not from the ticks; when the engine's steps are unknown,
+// or are not the ticked ones (another client started the preview, or the
+// ticks were reset under it), Apply is disabled until listening stops.
+test('while the plan\'s preview is heard, Apply applies exactly the steps heard; unknown or different steps disable it', () => {
+  const plan = entry('validated');
+  const t = translator('en');
+  const allowed = () => true;
+  // Heard and ticked agree: the heard steps.
+  const same = actionSet(plan, heardPreview([0, 1, 3]), SUBSET);
+  assert.deepEqual(same.primary, { id: 'apply', steps: [0, 1, 3] });
+  assert.deepEqual(disabled(same), {});
+  assert.deepEqual(planAction(same.primary!, plan, ''), { kind: 'approveApply', plan: PLAN, steps: [0, 1, 3] });
+  const whole = actionSet(plan, heardPreview([0, 1, 2, 3, 4]), ALL);
+  assert.deepEqual(whole.primary, { id: 'apply' }, 'every step heard: the whole plan');
+  assert.deepEqual(disabled(whole), {});
+  // Three steps play, the ticks say five: never "Apply 5 / 5" over a preview of three.
+  const fewer = actionSet(plan, heardPreview([0, 1, 3]), ALL);
+  assert.deepEqual(fewer.primary, { id: 'apply', steps: [0, 1, 3] }, 'the entry is the heard steps, never the ticks');
+  assert.equal(actionLabel(fewer.primary!, plan, t), 'Apply 3 / 5');
+  assert.deepEqual(disabled(fewer), { apply: 'heardDiffers' });
+  assert.equal(primaryAction(fewer, allowed), null, 'Ctrl+Return runs nothing');
+  // Five steps play, three are ticked.
+  const more = actionSet(plan, heardPreview([0, 1, 2, 3, 4]), SUBSET);
+  assert.deepEqual(more.primary, { id: 'apply' });
+  assert.deepEqual(disabled(more), { apply: 'heardDiffers' });
+  // Other steps of the same count.
+  assert.deepEqual(disabled(actionSet(plan, heardPreview([0, 2, 3]), SUBSET)), { apply: 'heardDiffers' });
+  // A preview is heard and the store does not know which: nothing is applied on a guess.
+  const unknown = actionSet(plan, { heard: 'preview', preview: null }, SUBSET);
+  assert.deepEqual(disabled(unknown), { apply: 'heardUnknown' });
+  assert.equal(primaryAction(unknown, allowed), null);
+  // A (stop) and Reject stay: listening can always stop.
+  for (const set of [fewer, more, unknown]) {
+    assert.equal(set.disabled.has('stop'), false);
+    assert.equal(set.disabled.has('reject'), false);
+  }
+  // Once listening stops, Apply follows the ticks again.
+  const stopped = actionSet(plan, MAIN, SUBSET);
+  assert.deepEqual(stopped.primary, { id: 'apply', steps: [0, 1, 3] });
+  assert.deepEqual(disabled(stopped), {});
+  // Another plan's preview does not change this card's Apply.
+  assert.deepEqual(disabled(actionSet(plan, heardPreview([0], SUB), SUBSET)), {});
+  // Both reasons have their words in every catalog.
+  for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+    const tl = translator(locale);
+    for (const reason of ['heardDiffers', 'heardUnknown'] as const) assert.ok(tl(`actionReason.${reason}`).length > 0, `${locale} ${reason}`);
+  }
 });
 
 test('the words: Apply N / M, Apply, Reject..., Undo this plan, Ask <agent> to redo it, Original and Changed; never Approve, Merge, Proposal or Main', () => {
