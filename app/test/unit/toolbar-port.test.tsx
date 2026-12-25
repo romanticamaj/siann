@@ -134,6 +134,8 @@ test('the grid field reads the value in <em>, with T for triplets; auto-scroll h
   assert.equal(follow.attrs['aria-pressed'], 'true');
   assert.ok(classes(follow).includes('on'));
   assert.equal(text(follow), 'Follow');
+  // The word in its own span, which gives way after the hint (11.1, "What snapping does").
+  assert.equal(text(find(follow, (el) => el.tag === 'span')), 'Follow');
   assert.equal(classes(mFollow).includes('field'), true);
   assert.equal(part(render({ autoScroll: false }), 'auto-scroll').attrs['aria-pressed'], 'false');
 });

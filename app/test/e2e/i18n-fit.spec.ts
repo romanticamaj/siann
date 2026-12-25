@@ -47,6 +47,8 @@ const MEDIA = '[data-part=tab-media], [data-testid=media-import], [data-testid=m
 const GHOSTS = '.overlaypill, .overlaypill .tog, .step .go, .th.ghost .r1 > span, .th.ghost .r2 > span, .strip.ghost .btns > span';
 // The track list head (m5-ui-port-track-list): the .add button is a button; its count is text that must fit too.
 const LABELLED = `button, select, summary, label, th, dt, [role=tab], [role=button], [role=menuitemradio], [data-testid^=position-], [data-testid=transport-tempo], [data-testid=display-locators], [data-testid=display-signature], [data-testid=track-count], [data-testid=record-line], ${PLANS}, ${MIXER}, ${TOOLBAR}, ${GHOSTS}, ${MEDIA}`;
+// A menu's items and its heads (m5c-ui-toolbar-ruler: the Go to list and a marker's menu).
+const MENU_TEXT = (id: string) => `[data-testid=${id}] .mi, [data-testid=${id}] .mh`;
 const ONE_LINE = `button, summary, th, dt, [role=tab], [role=menuitemradio], [data-testid^=position-], [data-testid=transport-tempo], [data-testid=display-locators-value], [data-testid=display-signature-value], [data-testid=track-count], [data-testid=record-line], ${PLANS}, ${MIXER}, ${TOOLBAR}, ${GHOSTS}, ${MEDIA}`;
 
 // The tour's tracks (ux-tour.spec.ts), without the audio.
@@ -178,6 +180,89 @@ async function chipFits(): Promise<string[]> {
     if (session.text > session.shown + 0.01 && session.shown < Math.min(session.text, 24) - 0.5) out.push(`the session's name is under its smallest width: ${session.shown}`);
     return out;
   });
+}
+
+// m5c-ui-toolbar-ruler (UI redesign 11.1, "What snapping does" and "The zoom
+// control"; acceptance 1): the toolbar stays inside the project zone, the
+// proposal pill shown. When it lacks room the hint shortens to nothing first,
+// then auto-scroll loses its word; the tools, the snap buttons, the grid field
+// and the pill with its Ghosts toggle stay whole. The info line and the event
+// display keep the zone's width, and the zoom control stands whole inside the
+// event display; the hint line's keys (no clip selected) stay in view.
+async function projectZoneFits(): Promise<string[]> {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    const zone = document.querySelector<HTMLElement>('[data-testid=zone-project]');
+    if (!zone || zone.getClientRects().length === 0) return out;
+    const zoneBox = zone.getBoundingClientRect();
+    const inside = (name: string, el: Element | null, box: DOMRect) => {
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (r.width < 0.5) out.push(`${name} is not shown`);
+      else if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push(`${name} runs out: ${r.left.toFixed(1)} to ${r.right.toFixed(1)}, its box ${box.left.toFixed(1)} to ${box.right.toFixed(1)}`);
+    };
+    const toolbar = zone.querySelector<HTMLElement>('[data-part=toolbar]');
+    const display = zone.querySelector<HTMLElement>('[data-part=event-display]');
+    const line = zone.querySelector<HTMLElement>('[data-part=info-line]');
+    inside('the toolbar', toolbar, zoneBox);
+    inside('the info line', line, zoneBox);
+    inside('the event display', display, zoneBox);
+    if (!toolbar || !display) return [...out, 'no toolbar or event display'];
+    const bar = toolbar.getBoundingClientRect();
+    for (const selector of ['[data-part=tools]', '[data-part=snap]', '[data-testid=snap-type]', '[data-part=grid-type]', '[data-part=auto-scroll] svg', '[data-part=proposal-pill]', '[data-part=proposal-pill] .tog']) {
+      inside(selector, toolbar.querySelector(selector), bar);
+    }
+    for (const selector of ['[data-part=tools]', '[data-part=snap]', '[data-testid=snap-type]', '[data-part=grid-type]', '[data-part=proposal-pill]']) {
+      const el = toolbar.querySelector<HTMLElement>(selector);
+      if (el && el.scrollWidth > el.clientWidth) out.push(`${selector} is shortened: ${el.scrollWidth} > ${el.clientWidth}`);
+    }
+    const hint = toolbar.querySelector<HTMLElement>('[data-testid=snap-hint]');
+    const word = toolbar.querySelector<HTMLElement>('[data-part=auto-scroll] > span');
+    if (hint && word && word.scrollWidth > word.clientWidth && hint.getBoundingClientRect().width >= 1) out.push(`auto-scroll's word is shortened while the hint shows ${hint.getBoundingClientRect().width.toFixed(1)} px`);
+    const zoomer = display.querySelector<HTMLElement>('.zoomer');
+    const displayBox = display.getBoundingClientRect();
+    inside('the zoom control', zoomer, displayBox);
+    for (const control of zoomer?.querySelectorAll<HTMLElement>('button, input') ?? []) inside(`the zoom control's ${control.dataset.command ?? 'slider'}`, control, displayBox);
+    if (line) for (const keys of line.querySelectorAll('.keys')) inside("the hint line's keys", keys, line.getBoundingClientRect());
+    return out;
+  });
+}
+
+// The marker head's fit (m5c-ui-toolbar-ruler; UI redesign 11.1, "Sizes and
+// fit of the marker head"): the flag and the three buttons inside the head,
+// each button's icon shown and its accessible name whole; the word "Markers"
+// gives way before any button's word shortens. `whole`: which words must show
+// whole, the buttons' or all of them.
+async function markerHeadFits(whole: 'all' | 'buttons' | 'none'): Promise<string[]> {
+  return page.evaluate((mode) => {
+    const all = mode === 'all';
+    const buttons = mode !== 'none';
+    const out: string[] = [];
+    const head = document.querySelector<HTMLElement>('[data-part=marker-head]');
+    if (!head) return ['no marker head'];
+    const box = head.getBoundingClientRect();
+    const inside = (name: string, el: Element) => {
+      const r = el.getBoundingClientRect();
+      if (r.width < 0.5) out.push(`${name} is not shown`);
+      else if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push(`${name} leaves the head: ${r.left.toFixed(1)} to ${r.right.toFixed(1)} in ${box.left.toFixed(1)} to ${box.right.toFixed(1)}`);
+    };
+    inside('the flag', head.querySelector(':scope > svg')!);
+    const shortened = (el: HTMLElement) => el.scrollWidth > el.clientWidth || el.getBoundingClientRect().width < 0.5;
+    const word = head.querySelector<HTMLElement>('.mk-word')!;
+    let buttonShort = false;
+    for (const button of head.querySelectorAll<HTMLElement>('.mb')) {
+      const name = button.dataset.testid ?? 'a button';
+      inside(name, button);
+      inside(`${name}'s icon`, button.querySelector('svg')!);
+      if (!(button.getAttribute('aria-label') ?? '').trim()) out.push(`${name} has no accessible name`);
+      const text = button.querySelector<HTMLElement>(':scope > span')!;
+      if (shortened(text)) buttonShort = true;
+      if (buttons && shortened(text)) out.push(`${name}'s word is shortened: "${text.textContent}" ${text.scrollWidth} > ${text.clientWidth}`);
+    }
+    if (all && shortened(word)) out.push(`"${word.textContent}" is shortened: ${word.scrollWidth} > ${word.clientWidth}`);
+    if (buttonShort && word.getBoundingClientRect().width >= 1) out.push(`a button's word is shortened while "${word.textContent}" shows ${word.getBoundingClientRect().width.toFixed(1)} px`);
+    return out;
+  }, whole);
 }
 
 // Labels drawn on more than one line: the line boxes of each text node.
@@ -339,6 +424,7 @@ test('no labelled control overflows or wraps its label in any locale at either w
       for (const entry of await overflowing()) failures.push(`${locale} ${size.width}x${size.height}: ${entry}`);
       for (const entry of await wrapped()) failures.push(`${locale} ${size.width}x${size.height}: ${entry}`);
       for (const entry of await chipFits()) failures.push(`${locale} ${size.width}x${size.height}: ${entry}`);
+      for (const entry of await projectZoneFits()) failures.push(`${locale} ${size.width}x${size.height} (project zone): ${entry}`);
     }
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('time-format-menu')).toBeHidden();
@@ -1054,6 +1140,16 @@ test('the snap type menu and the repeat dialog fit in every locale at either win
   });
   expect(clip).not.toBeNull();
   const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
+  // m5c-ui-toolbar-ruler: a position marker and a cycle marker, for the Go to list and a marker's menu.
+  const engine = await engineClient(page);
+  await engine.call('command.execute', {
+    commands: [
+      { op: 'marker.add', markerId: 'mk_fit', position: '6000', name: 'Chorus' },
+      { op: 'marker.add', markerId: 'mk_fit_cycle', position: '30000', length: '24000', name: 'Loop' },
+    ],
+  });
+  engine.close();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __siannTimeline: { markers(): unknown[] } }).__siannTimeline.markers().length)).toBe(2);
   const failures: string[] = [];
   const DIALOG = '[data-testid=repeat-dialog] label, [data-testid=repeat-dialog] button, [data-testid=repeat-dialog] p';
   const check = async (what: string, selector?: string) => {
@@ -1099,6 +1195,56 @@ test('the snap type menu and the repeat dialog fit in every locale at either win
     await check(`${locale} ruler menu`);
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('ruler-menu')).toHaveCount(0);
+    // The marker head's Go to list, and a cycle marker's menu (every item a
+    // position marker's has, and the two range items).
+    await page.getByTestId('marker-go-to').click();
+    await expect(page.getByTestId('marker-go-menu')).toBeVisible();
+    await expect(page.getByTestId('marker-go-menu').getByRole('menuitem')).toHaveCount(2);
+    await check(`${locale} Go to list`, MENU_TEXT('marker-go-menu'));
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('marker-go-menu')).toHaveCount(0);
+    const cycle = (await page.evaluate(() => (window as unknown as { __siannTimeline: { markers(): Array<{ kind: string; label: { x: number; y: number; width: number } }> } }).__siannTimeline.markers())).find((s) => s.kind === 'cycle')!;
+    await page.mouse.click(canvas.x + cycle.label.x + 4, canvas.y + 50, { button: 'right' });
+    await expect(page.getByTestId('marker-menu')).toBeVisible();
+    await expect(page.getByTestId('marker-menu').getByRole('menuitem')).toHaveCount(5);
+    await check(`${locale} marker menu`, MENU_TEXT('marker-menu'));
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('marker-menu')).toHaveCount(0);
+    // A tool's tooltip (its name, key and sentence on two lines), the zoom
+    // control's words and, with no clip selected, the hint line (the tool's
+    // name, its sentence and the F9 / F10 keys at the right).
+    await page.getByTestId('tool-range').hover();
+    await expect(page.getByTestId('tool-tooltip')).toBeVisible();
+    await check(`${locale} tool tooltip`, '[data-testid=tool-tooltip]');
+    const tip = await page.getByTestId('tool-tooltip').evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const lines = [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE || (n as Element).tagName === 'SMALL');
+      const tops = new Set(lines.map((n) => {
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        return [...range.getClientRects()].map((c) => Math.round(c.top)).join(',');
+      }));
+      return { inside: r.left >= 0 && r.right <= window.innerWidth + 0.5, lines: tops.size };
+    });
+    if (!tip.inside) failures.push(`${locale}: the tool tooltip leaves the window`);
+    if (tip.lines !== 2) failures.push(`${locale}: the tool tooltip is on ${tip.lines} lines, not 2`);
+    await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
+    await expect(page.getByTestId('tool-tooltip')).toHaveCount(0);
+    await check(`${locale} zoom control`, '.zoomer button');
+    await page.mouse.click(canvas.x + canvas.width - 20, canvas.y + canvas.height - 40);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('info-line')).toHaveClass(/hintmode/);
+    await check(`${locale} hint line`, '[data-part=info-line].hintmode');
+    for (const size of SIZES) {
+      await resize(size);
+      const keys = await page.locator('[data-part=info-line] .keys').evaluate((el) => {
+        const line = el.parentElement!.getBoundingClientRect();
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.left >= line.left - 0.5 && r.right <= line.right + 0.5;
+      });
+      if (!keys) failures.push(`${locale} ${size.width}x${size.height}: the hint line's keys are not whole in view`);
+    }
+    await resize(SIZES[0]!);
     // The repeat dialog: the clip selected, Ctrl+K.
     await page.mouse.click(canvas.x + clip!.x + clip!.width / 2, canvas.y + clip!.y + clip!.height / 2);
     await expect(page.getByTestId('info-line')).toHaveAttribute('data-clip', 'clp_fit');
@@ -1458,6 +1604,19 @@ test('the marker head and the marker rename field fit in every locale at either 
         return r.left >= list.left - 0.5 && r.right <= list.right + 0.5 && Math.round(r.height) === 20;
       });
       if (!inList) failures.push(`${locale} ${size.width}x${size.height}: the marker head leaves the track list or its 20 px row`);
+      // m5c-ui-toolbar-ruler (UI redesign 11.1, "Sizes and fit of the marker
+      // head"): at the track list's default width the buttons' words are
+      // whole, and in Chinese "Markers" too, as ruler-markers draws it (the
+      // English head is wider than the list, so "Markers" gives way; the
+      // pseudo-locale may shorten more); at its smallest (140 px) the head
+      // gives way by what fits.
+      for (const entry of await markerHeadFits(locale === 'pseudo' ? 'none' : locale === 'en' ? 'buttons' : 'all')) failures.push(`${locale} ${size.width}x${size.height} (marker head, default width): ${entry}`);
+      await page.getByTestId('separator-tracklist').focus();
+      await page.keyboard.press('Home');
+      await expect.poll(() => head.evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBeLessThanOrEqual(140);
+      for (const entry of await markerHeadFits('none')) failures.push(`${locale} ${size.width}x${size.height} (marker head, smallest width): ${entry}`);
+      await page.keyboard.press('Enter');
+      await expect.poll(() => head.evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBeGreaterThan(140);
       // The rename field over the marker's name, inside the marker row.
       await expect.poll(() => page.evaluate(() => (window as unknown as { __siannTimeline: { markers(): unknown[] } }).__siannTimeline.markers().length)).toBe(1);
       const shape = (await page.evaluate(() => (window as unknown as { __siannTimeline: { markers(): Array<{ id: string; label: { x: number; y: number; width: number } }> } }).__siannTimeline.markers()))[0]!;

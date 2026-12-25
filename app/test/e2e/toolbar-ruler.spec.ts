@@ -19,6 +19,13 @@
 //     aria-disabled without locators and adds one cycle marker over them with
 //     them; Go to lists the markers and moves the cursor; a marker's
 //     right-click menu renames and deletes, one revision each.
+// (g) A right-click on either half of the snap field opens the type menu.
+// (h) The ruler's menu takes the frame under the pointer snapped as a
+//     locator click is (Bar: Move cursor here locates to the bar).
+// (i) A right-click on the marker row's empty space opens nothing; the lanes
+//     still open the event display's menu.
+// (j) The tool icons, the <em> values, "Markers" and the head's words are
+//     --tx-2, a hovered tool --tx-1 on --bg-3, as the review's mockup.
 
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
@@ -27,6 +34,7 @@ import * as path from 'node:path';
 
 import { engineClient, type EngineClient } from './support/engine-client';
 import { launchApp, seedBundle } from './support/seed';
+import { TOKENS } from '../../src/renderer/tokens';
 import { chooseGrid, setTriplet } from './support/toolbar';
 
 const RATE = 48000;
@@ -364,4 +372,80 @@ test('(f) the marker head: + Marker, + Cycle over the locators, Go to, and a mar
   await expect(menu).toBeVisible();
   await oneEdit('delete', () => menu.getByRole('menuitem', { name: /^Delete marker/ }).click());
   expect((await shapes()).some((s) => s.id === position.id)).toBe(false);
+});
+
+test('(g) a right-click on either half of the snap field opens the snap type menu', async () => {
+  const menu = page.getByTestId('snap-type-menu');
+  const on = await page.getByTestId('snap-toggle').getAttribute('aria-pressed');
+  for (const half of ['snap-toggle', 'snap-type']) {
+    await page.getByTestId(half).click({ button: 'right' });
+    await expect(menu, half).toBeVisible();
+    await expect(menu.getByRole('menuitemradio')).toHaveCount(4);
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+  }
+  // The right-click did not turn snap on or off.
+  await expect(page.getByTestId('snap-toggle')).toHaveAttribute('aria-pressed', on!);
+});
+
+test('(h) the ruler\'s menu works at the frame under the pointer snapped as a locator click is', async () => {
+  await chooseGrid(page, 'bar');
+  await expect(page.getByTestId('snap-toggle')).toHaveAttribute('aria-pressed', 'true');
+  // 120 BPM in 4/4: a bar is two seconds. A point well inside bar 2 snaps to its start or to bar 3's.
+  const BAR = RATE * 2;
+  const frame = BAR + Math.round(BAR * 0.3);
+  const point = await at(await xOf(frame), RULER_Y);
+  await page.mouse.click(point.x, point.y, { button: 'right' });
+  const menu = page.getByTestId('ruler-menu');
+  await expect(menu).toBeVisible();
+  await expect(menu.locator('.mh')).toHaveText('Position 2');
+  const before = (await sent()).length;
+  await menu.getByRole('menuitem', { name: /Move cursor here/ }).click();
+  await expect.poll(async () => (await sent()).slice(before).find((r) => r.method === 'transport.locate')?.params.frames).toBe(String(BAR));
+  await chooseGrid(page, 'adapt');
+});
+
+test('(i) a right-click on the marker row\'s empty space opens nothing; the lanes still open the event display\'s menu', async () => {
+  const box = await canvas();
+  const menus = ['ruler-menu', 'marker-menu', 'event-display-menu'];
+  // The lanes: the event display's own menu (the engine lists the Media tab's methods).
+  await page.mouse.click(box.x + box.width - 20, box.y + box.height - 40, { button: 'right' });
+  await expect(page.getByTestId('event-display-menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('event-display-menu')).toHaveCount(0);
+  // Past every marker's label and every cycle marker's range in the marker row.
+  const ends = await Promise.all((await shapes()).map(async (s) => Math.max(s.label.x + s.label.width, s.length ? await xOf(BigInt(s.position) + BigInt(s.length)) : 0)));
+  const end = Math.max(0, ...ends);
+  const x = Math.min(box.width - 30, end + 120);
+  await page.mouse.click(box.x + x, box.y + ROW_Y, { button: 'right' });
+  // Two frames later (React has rendered whatever the right-click opened) nothing is open.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  for (const id of menus) expect(await page.getByTestId(id).count(), id).toBe(0);
+  await page.mouse.click(box.x + x, box.y + RULER_Y, { button: 'right' });
+  await expect(page.getByTestId('ruler-menu')).toBeVisible();
+  await expect(page.getByTestId('event-display-menu')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+});
+
+// UI redesign 11.1, "Styles" (the report's section 3): the tool icons are
+// --tx-2 (the active one --tx-1), a hovered tool --tx-1 on --bg-3, the snap
+// type's and the grid value's <em> --tx-2, the marker head's "Markers" and its
+// buttons' words --tx-2, as the review's mockup draws them.
+test('(j) the toolbar\'s and the marker head\'s colours are the mockup\'s', async () => {
+  const rgb = (token: keyof typeof TOKENS) => {
+    const hex = /^#([0-9a-f]{6})$/i.exec(TOKENS[token] as string)![1]!;
+    return `rgb(${[0, 2, 4].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+  };
+  const colour = (selector: string) => page.locator(selector).first().evaluate((el) => getComputedStyle(el).color);
+  await page.mouse.move(5, 5);
+  await expect.poll(() => colour('[data-testid=tool-glue]')).toBe(rgb('tx-2'));
+  await expect.poll(() => colour('[data-testid=tool-select]')).toBe(rgb('tx-1'));
+  await expect.poll(() => colour('[data-testid=snap-type] em')).toBe(rgb('tx-2'));
+  await expect.poll(() => colour('[data-testid=grid-type] em')).toBe(rgb('tx-2'));
+  await expect.poll(() => colour('[data-part=marker-head] .mk-word')).toBe(rgb('tx-2'));
+  await expect.poll(() => colour('[data-testid=marker-add] > span')).toBe(rgb('tx-2'));
+  await page.getByTestId('tool-glue').hover();
+  await expect.poll(() => colour('[data-testid=tool-glue]')).toBe(rgb('tx-1'));
+  await expect.poll(() => page.getByTestId('tool-glue').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(rgb('bg-3'));
+  await page.mouse.move(5, 5);
 });
