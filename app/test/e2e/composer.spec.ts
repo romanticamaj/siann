@@ -225,10 +225,12 @@ test('the context tag names the selected track inside the box; removed, the requ
   const agent = await mixAssistant();
   await expect(field()).toBeEnabled();
   const tag = composer().getByTestId('composer-about');
+  // The tag's words (beside them the colour dot and the remove control).
+  const words = tag.locator(':scope > span:not(.tdot)');
   await expect(tag).toHaveCount(0);
   // A selected track: the tag, inside the box and before its input row, with the track's colour.
   await page.getByTestId('track-header-trk_b').click({ position: { x: 4, y: 4 } });
-  await expect(tag).toHaveText(t('composer.about', { name: 'Bass' }));
+  await expect(words).toHaveText(t('composer.about', { name: 'Bass' }));
   const placed = await composer().evaluate((box) => {
     const ctx = box.querySelector<HTMLElement>(':scope > .ctx')!;
     const row = box.querySelector<HTMLElement>(':scope > .in')!;
@@ -250,7 +252,7 @@ test('the context tag names the selected track inside the box; removed, the requ
   expect(placed.dot).not.toBe('rgba(0, 0, 0, 0)');
   // A selected clip names its track (which the click selects too).
   await clickClip('clp_a');
-  await expect(tag).toHaveText(t('composer.about', { name: 'Drums' }));
+  await expect(words).toHaveText(t('composer.about', { name: 'Drums' }));
   // Sent with the tag: the selection goes with the request.
   const withTag = await send('With the selection');
   expect(withTag.context.selection).toEqual({ tracks: ['trk_a'], clips: ['clp_a'] });
@@ -260,11 +262,12 @@ test('the context tag names the selected track inside the box; removed, the requ
   const without = await send('Without the selection');
   expect(without.context.selection).toEqual({ tracks: [], clips: [] });
   await expect(tag).toHaveCount(0);
-  // A new selection brings the tag back, and it goes with the request again.
+  // A new selection brings the tag back, and it goes with the request again:
+  // Bass selected beside the still-selected Drums clip names both tracks.
   await page.getByTestId('track-header-trk_b').click({ position: { x: 4, y: 4 } });
-  await expect(tag).toHaveText(t('composer.about', { name: 'Bass' }));
+  await expect(words).toHaveText(t('composer.aboutTracks', { name: 'Bass +1' }));
   const again = await send('With the selection again');
-  expect(again.context.selection.tracks).toEqual(['trk_b']);
+  expect(again.context.selection).toEqual({ tracks: ['trk_b'], clips: ['clp_a'] });
   await agent.end();
 });
 
