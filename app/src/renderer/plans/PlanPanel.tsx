@@ -29,7 +29,10 @@
 // brings its row into view here. Alt+Down / Alt+Up step through the card
 // (plans.stepNext / plans.stepPrev) and put the focus on the step, whose
 // tick Space then toggles (plans/step-focus.ts), Escape stops a preview
-// (plans.stopListening), Ctrl+Return runs the primary (plans.primary).
+// (plans.stopListening), Ctrl+Return runs the primary (plans.primary): a
+// fresh press only, never a key repeat (plans/selection.ts, ApplyArm). A
+// plan that was selected and is decided leaves the card empty until the user
+// picks another.
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
@@ -41,7 +44,7 @@ import type { ReviewStore } from '../model/review-store';
 import type { AgentRequest, AgentRequestSelection, SessionClient } from '../model/session-client';
 import { Hold } from '../shell/Hold';
 import { useCapabilities } from '../shell/Capable';
-import type { CommandRegistry } from '../keys/commands';
+import type { CommandContext, CommandRegistry } from '../keys/commands';
 import { actionAllowed, actionSet, landed, planAction, primaryAction, runAction, ticksLocked, type ActionEntry, type Audition } from './actions';
 import { AgentRow } from './AgentRow';
 import { cardOf, staleReasons as reasonsOf } from './card';
@@ -54,7 +57,7 @@ import { HistoryRow } from './HistoryRow';
 import { usePlanSnapshot, useModelSnapshot, useStepNames } from './hooks';
 import { PlanCard } from './PlanCard';
 import { refusalOf, type Refusal } from './RefusalLine';
-import { cardPlan } from './selection';
+import { ApplyArm, cardPlan } from './selection';
 import { focusStep } from './step-focus';
 
 export type PanelRefusal = Refusal;
@@ -409,14 +412,29 @@ export function PlanPanel({ client, plans, review, reconnects = 0, agents, comma
 
   // Ctrl+Return (Cmd+Return) with the right zone focused: the card's primary,
   // Apply N / M or Apply, when it can run now; otherwise the key keeps its
-  // default (UI redesign 3.6, 4.5 C4).
-  const primary = useRef<() => boolean>(() => false);
-  primary.current = () => {
+  // default (UI redesign 3.6, 4.5 C4). A key runs it on a fresh press only:
+  // a repeat of the held key, or a press with no release since the last one
+  // (the card's plan may have changed under it), is swallowed and runs nothing.
+  const arm = useRef<ApplyArm | null>(null);
+  arm.current ??= new ApplyArm();
+  arm.current.show(shown);
+  useEffect(() => {
+    const release = () => arm.current?.release();
+    window.addEventListener('keyup', release, true);
+    window.addEventListener('blur', release);
+    return () => {
+      window.removeEventListener('keyup', release, true);
+      window.removeEventListener('blur', release);
+    };
+  }, []);
+  const primary = useRef<(context?: CommandContext) => boolean>(() => false);
+  primary.current = (context) => {
+    const fresh = context === undefined || arm.current!.press(shown, context.repeat);
     const set = currentSet();
     if (!plan || busy || !set) return false;
     const entry = primaryAction(set, (e) => actionAllowed(e.id, plan, can));
     if (!entry) return false;
-    run(entry);
+    if (fresh) run(entry);
     return true;
   };
   // Escape in the right zone while the card's plan is heard: back to the
@@ -438,7 +456,7 @@ export function PlanPanel({ client, plans, review, reconnects = 0, agents, comma
       return true;
     };
     const off = [
-      commands.register('right', 'plans.primary', () => primary.current()),
+      commands.register('right', 'plans.primary', (context) => primary.current(context)),
       commands.register('right', 'plans.stepNext', () => move(1)),
       commands.register('right', 'plans.stepPrev', () => move(-1)),
       commands.register('right', 'plans.stopListening', () => stop.current()),
@@ -454,7 +472,7 @@ export function PlanPanel({ client, plans, review, reconnects = 0, agents, comma
       firstSeen={snapshot.firstSeen}
       nowMs={now}
       names={names}
-      selected={shown}
+      selected={selected}
       ticked={ticked}
       note={note}
       busy={busy}

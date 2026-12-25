@@ -215,8 +215,14 @@ export interface Binding {
   readonly scope: Scope;
 }
 
+// What ran the command, when a key did: whether the keydown is a repeat of a
+// held key (KeyboardEvent.repeat). Absent for a menu or a button.
+export interface CommandContext {
+  readonly repeat: boolean;
+}
+
 // Runs a command; returns false when it did nothing (the key then keeps its default).
-export type CommandHandler = () => boolean | void;
+export type CommandHandler = (context?: CommandContext) => boolean | void;
 
 export class CommandRegistry {
   readonly #handlers = new Map<string, CommandHandler>();
@@ -230,9 +236,9 @@ export class CommandRegistry {
   }
 
   // True when a handler ran and did not decline.
-  run(scope: Scope, commandId: CommandId): boolean {
+  run(scope: Scope, commandId: CommandId, context?: CommandContext): boolean {
     const handler = this.#handlers.get(`${scope} ${commandId}`);
     if (!handler) return false;
-    return handler() !== false;
+    return handler(context) !== false;
   }
 }

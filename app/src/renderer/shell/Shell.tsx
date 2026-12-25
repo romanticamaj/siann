@@ -701,7 +701,7 @@ export function Shell({
         },
         preset,
       );
-      const ran = binding ? commands.run(binding.scope, binding.commandId) : false;
+      const ran = binding ? commands.run(binding.scope, binding.commandId, { repeat: event.repeat }) : false;
       if (ran) event.preventDefault();
       note(preset, event, binding, ran, false);
     };

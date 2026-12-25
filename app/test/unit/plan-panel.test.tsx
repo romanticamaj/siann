@@ -131,7 +131,7 @@ test('the groups: "Waiting for you · N" with the card and the other waiting pla
   assert.equal(cardPlan(view({ selected: null })), '66666666');
   // Only landed or rejected plans: no card.
   assert.equal(cardPlan(view({ selected: null, plans: [PLANS[3]!, PLANS[4]!] })), undefined);
-  assert.equal(cardPlan(view({ selected: REFUSED })), '66666666', 'a rejected plan is a history row, not the card');
+  assert.equal(cardPlan(view({ selected: REFUSED })), undefined, 'a rejected plan is a history row, not the card, and the card does not move to another plan');
   const markup = view();
   assert.match(markup, /<div class="grp" data-testid="plan-group-waiting"><span>Waiting for you · 4<\/span><span data-testid="plan-group-position">No\. \d<\/span><\/div>/);
   assert.match(markup, /<div class="grp"[^>]*data-testid="plan-group-history"><span>History<\/span><span data-testid="plan-group-count">1 plan<\/span><\/div>/);

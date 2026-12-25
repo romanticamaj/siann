@@ -195,8 +195,10 @@ test('the groups: the card is the selected waiting plan, the other waiting plans
   assert.equal(groups.waiting[0]!.selects, true);
   assert.equal(groups.waiting[0]!.statusText, 'Needs update');
   assert.deepEqual(groups.history.map((r) => r.hash), [APPLIED, REJECTED]);
-  // A landed plan is never the card, even when selected.
-  assert.equal(groupsOf(plans, APPLIED, MAIN, NOW, new Map(), 'en', MOCKUP_NAMES, META).card?.hash, PENDING);
+  // A landed plan is never the card, even when selected, and the card does not move to another plan by itself.
+  const decided = groupsOf(plans, APPLIED, MAIN, NOW, new Map(), 'en', MOCKUP_NAMES, META);
+  assert.equal(decided.card, undefined);
+  assert.deepEqual(decided.waiting.map((r) => r.hash), [PENDING, STALE]);
   // Selecting the other waiting plan swaps them.
   const swapped = groupsOf(plans, STALE, MAIN, NOW, new Map(), 'en', MOCKUP_NAMES, META);
   assert.equal(swapped.card?.hash, STALE);

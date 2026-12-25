@@ -628,3 +628,42 @@ test('without features.planMetadata and features.agents the title, the intent an
   await expect(page.locator('.audition-banner-text')).toContainText(`Add track ${isolateName('Pad')}`);
   await expect(page.locator('.audition-banner-text')).not.toContainText(TITLE);
 });
+
+// The review at landing (m5c-ui-plans; plans/selection.ts): a decided plan
+// leaves the card empty, and the Apply key is a fresh press only.
+test('after Apply the card does not move to another waiting plan; a held Ctrl+Return applies nothing more, a fresh press does', async () => {
+  const sentMethods = () => page.evaluate(() => (window as unknown as { __siannClient: { sent(): Array<{ method: string }> } }).__siannClient.sent().map((r) => r.method));
+  const approvals = async () => (await sentMethods()).filter((m) => m === 'plan.approve').length;
+  const client = await agent('mix-assistant');
+  // The key held on the empty tab: a plan that arrives under it is not applied by the repeat.
+  await showPlans();
+  await page.getByTestId('tab-right-plans').click();
+  await page.keyboard.down('ControlOrMeta');
+  await page.keyboard.down('Enter');
+  const first = (await client.tool('submit_plan', { steps: STEPS.slice(1, 2) })).hash as string;
+  await expect(card(first)).toBeVisible();
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  expect(await approvals()).toBe(0);
+  expect((await status(first)).state).toBe('validated');
+  await page.keyboard.up('Enter');
+  // A second plan waits; the first is the card. A fresh press applies it, and the held key nothing more.
+  const second = (await client.tool('submit_plan', { steps: STEPS.slice(3, 4) })).hash as string;
+  // Nothing is selected yet, so the newest waiting plan takes the card; the user picks the first.
+  await expect(card(second)).toBeVisible();
+  await selectPlan(page, first);
+  await page.keyboard.down('Enter');
+  await expect(stateBadge(first)).toHaveAttribute('data-state', 'applied');
+  await expect(page.getByTestId('plan-card')).toHaveCount(0);
+  await expect(page.getByTestId(`plan-${hash8(second)}`)).toBeVisible();
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  expect(await approvals()).toBe(1);
+  expect((await status(second)).state).toBe('validated');
+  await page.keyboard.up('Enter');
+  await page.keyboard.up('ControlOrMeta');
+  // The user picks the second plan; Ctrl+Return applies it.
+  await selectPlan(page, second);
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect(stateBadge(second)).toHaveAttribute('data-state', 'applied');
+});
