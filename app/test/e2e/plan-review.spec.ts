@@ -313,6 +313,9 @@ test('waiting plans sit apart from history; the card has plans-a\'s parts and no
   await page.getByTestId('plan-reject').click();
   await expect(page.getByTestId('plan-group-history').locator(':scope > span')).toHaveText([t('plans.history'), t('plans.historyCount', { count: 1 })]);
   await expect(page.getByTestId(`plan-${hash8(earlier)}`)).toHaveText(new RegExp(t('planStatus.rejected')));
+  // The card does not move to the other waiting plan by itself: it is a row until the user picks it.
+  await expect(page.getByTestId('plan-card')).toHaveCount(0);
+  await page.getByTestId(`plan-${hash8(hash)}`).click();
   await expect(card(hash)).toBeVisible();
   // One waiting plan: the count alone, as plans-a C draws it.
   await expect(page.getByTestId('plan-group-waiting').locator(':scope > span')).toHaveText([t('plans.waiting', { count: 1 })]);
@@ -484,13 +487,14 @@ test('needs update: what changed, and Ask <agent> to redo it reaches the agent; 
   await expect(redo).toHaveText(t('plans.redo', { agent: 'mix-assistant' }));
   await redo.click();
   // The request arrives at the agent's next_request, naming the plan by its hash and the changed
-  // track by its ref with the values in the engine's units; neither the title, which the agent
-  // wrote, nor the track's name is in the user's text. The selection names the track too.
+  // track by its place in the selection with the values in the engine's units; neither the title,
+  // which the agent wrote, nor the track's name or id is in the user's text. The selection has the id.
   const next = await client.tool('next_request', { waitMs: 5000 });
   const request = next.request as Record<string, unknown>;
   expect(request.text).toContain(hash);
-  expect(request.text).toContain('track:trk_a gainMilliDb 0 -> -300');
+  expect(request.text).toContain('selected track 1: gainMilliDb 0 -> -300');
   expect(request.text).not.toContain('Keys');
+  expect(request.text).not.toContain('trk_a');
   expect((request.context as { selection: { tracks: string[] } }).selection.tracks).toEqual(['trk_a']);
   // With the agent gone: no redo, and the tab says how to connect one.
   await client.end();

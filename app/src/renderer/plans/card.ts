@@ -221,7 +221,8 @@ export function staleReasons(
 // the fields that differ, numbers and booleans in the engine's units. A name
 // is free text that a plan may have written, so it is never a value here:
 // a rename is the field alone ("name changed"). The agent reads names with
-// inspect_session. PlanPanel's redoRequestText writes these as the request.
+// inspect_session. PlanPanel's redoRequestText writes these as the request,
+// naming each by its place in the request's selection, never by its id.
 export type RedoField = 'gainMilliDb' | 'pan' | 'mute' | 'solo' | 'name';
 
 export interface RedoFieldChange {

@@ -121,22 +121,27 @@ export interface PlanPanelViewProps {
 
 export { cardPlan };
 
-// The text of "Ask <agent> to redo it" (UI redesign 11.1): the plan, by its
-// hash, and what changed. agent.request carries the user's words to the
-// agent, so no free text that the agent or an earlier plan wrote goes into
-// it as if the user had said it: never the plan's title or intent, and never
-// a track's or a clip's name. Each change is the entity's engine ref (the
-// same ids the request's selection carries), then the fields that differ as
+// "Ask <agent> to redo it" (UI redesign 11.1): the request's text and its
+// structured selection. agent.request carries the user's words to the agent,
+// so nothing that the agent or an earlier plan chose goes into the text as
+// if the user had said it: never the plan's title or intent, never a track's
+// or a clip's name, and never an entity id (a plan picks ids too, and an id
+// can be shaped like words). The plan is named by its hash, which the engine
+// computes. Each changed track or clip is named by its place in the
+// request's selection, "selected track 1", with the fields that differ as
 // numbers or booleans in the engine's units, or the engine's word for the
-// change; a rename is "name changed". The agent reads names with
-// inspect_session. Only what matches is written: a ref of the form
-// `<type>:<id>`, a listed change, a listed field, a finite number or a
-// boolean; anything else is left out, whatever the caller hands over. The
-// text stays within `limit` code points (limits.agentRequestTextChars): the
-// changes that do not fit are left out.
+// change; a rename is "name changed". The ids are in `selection` alone
+// (redoSelection, the same order), where the agent resolves them, and it
+// reads names with inspect_session. What the selection cannot hold (another
+// kind of entity, an id the protocol's selection refuses, more than its 256
+// ids) is counted: "other entities changed: N". Only a listed change, a
+// listed field and a finite number or a boolean are written, whatever the
+// caller hands over. The text stays within `limit` code points
+// (limits.agentRequestTextChars): the changes that do not fit are counted.
 const REDO_HASH = /^sha256:[0-9a-f]{64}$/;
-// The id is the protocol's (protocol-engine-v0.md, agent.request's selection ids).
-const REDO_REF = /^[a-z][a-z_]{0,31}:[A-Za-z0-9_-]{1,64}$/;
+// An id the selection takes (protocol-engine-v0.md, agent.request), and its bound.
+const REDO_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const REDO_SELECTION_IDS = 256;
 const REDO_CHANGES: ReadonlySet<string> = new Set(['modified', 'removed', 'added']);
 const REDO_FIELDS: ReadonlySet<string> = new Set(['gainMilliDb', 'pan', 'mute', 'solo', 'name']);
 
@@ -145,8 +150,7 @@ function redoValue(value: unknown): string | null {
   return typeof value === 'number' && Number.isFinite(value) ? String(value) : null;
 }
 
-function redoLine(change: RedoChange): string | null {
-  if (typeof change.ref !== 'string' || !REDO_REF.test(change.ref)) return null;
+function redoDetail(change: RedoChange): string {
   const fields: string[] = [];
   for (const entry of Array.isArray(change.fields) ? change.fields : []) {
     if (typeof entry?.field !== 'string' || !REDO_FIELDS.has(entry.field)) continue;
@@ -158,17 +162,56 @@ function redoLine(change: RedoChange): string | null {
     const after = redoValue(entry.after);
     if (before !== null && after !== null) fields.push(`${entry.field} ${before} -> ${after}`);
   }
-  if (fields.length > 0) return `${change.ref} ${fields.join(', ')}`;
-  return `${change.ref} ${REDO_CHANGES.has(change.change) ? change.change : 'changed'}`;
+  if (fields.length > 0) return fields.join(', ');
+  return REDO_CHANGES.has(change.change) ? change.change : 'changed';
+}
+
+// The selection's ids, the line of each change that has a place in it, and
+// how many have none.
+function redoPlaces(changes: readonly RedoChange[]): { tracks: string[]; clips: string[]; lines: string[]; others: number } {
+  const ids = { track: [] as string[], clip: [] as string[] };
+  const lines: string[] = [];
+  let others = 0;
+  for (const change of changes) {
+    const ref = typeof change?.ref === 'string' ? change.ref : '';
+    const at = ref.indexOf(':');
+    const type = ref.slice(0, at);
+    const id = ref.slice(at + 1);
+    if ((type !== 'track' && type !== 'clip') || !REDO_ID.test(id)) {
+      others += 1;
+      continue;
+    }
+    const list = ids[type];
+    let place = list.indexOf(id);
+    if (place < 0) {
+      if (list.length >= REDO_SELECTION_IDS) {
+        others += 1;
+        continue;
+      }
+      place = list.push(id) - 1;
+    }
+    lines.push(`selected ${type} ${place + 1}: ${redoDetail(change)}`);
+  }
+  return { tracks: ids.track, clips: ids.clip, lines, others };
+}
+
+export function redoSelection(changes: readonly RedoChange[]): AgentRequestSelection {
+  const { tracks, clips } = redoPlaces(changes);
+  return { tracks, clips };
 }
 
 export function redoRequestText(plan: string, changes: readonly RedoChange[], t: T, limit = DEFAULT_TEXT_CHARS): string {
   const hash = REDO_HASH.test(plan) ? plan : '';
-  const build = (lines: readonly string[]) => t('plans.redoRequest', { plan: hash, changes: lines.length > 0 ? lines.join('; ') : t('actionReason.needsUpdate') });
-  const lines = changes.map(redoLine).filter((line): line is string => line !== null);
+  const { lines, others } = redoPlaces(changes);
+  const build = (kept: number) => {
+    const parts = lines.slice(0, kept);
+    const uncounted = others + (lines.length - kept);
+    if (uncounted > 0) parts.push(`other entities changed: ${uncounted}`);
+    return t('plans.redoRequest', { plan: hash, changes: parts.length > 0 ? parts.join('; ') : t('actionReason.needsUpdate') });
+  };
   let kept = lines.length;
-  while (kept > 0 && [...build(lines.slice(0, kept))].length > limit) kept -= 1;
-  return build(lines.slice(0, kept));
+  while (kept > 0 && [...build(kept)].length > limit) kept -= 1;
+  return build(kept);
 }
 
 export function PlanPanelView(props: PlanPanelViewProps) {
@@ -402,10 +445,10 @@ export function PlanPanel({ client, plans, review, reconnects = 0, agents, comma
   const redo = (current: PlanEntry) => {
     if (!agent || !agent.connected) return Promise.resolve(true);
     const t = translator(locale);
-    const text = redoRequestText(current.hash, current.hash === plan?.hash ? redoLines : [], t, typeof limits?.agentRequestTextChars === 'number' ? limits.agentRequestTextChars : undefined);
-    const tracks = current.stale.filter((r) => r.ref.startsWith('track:')).map((r) => r.ref.slice('track:'.length));
-    const clips = current.stale.filter((r) => r.ref.startsWith('clip:')).map((r) => r.ref.slice('clip:'.length));
-    return client.agentRequest(agent.id, text, { tracks, clips }).then(
+    // The card's plan with what was read of it; another plan by its stale refs alone.
+    const changes = current.hash === plan?.hash ? redoLines : current.stale.map((s): RedoChange => ({ ref: s.ref, change: s.change, fields: [] }));
+    const text = redoRequestText(current.hash, changes, t, typeof limits?.agentRequestTextChars === 'number' ? limits.agentRequestTextChars : undefined);
+    return client.agentRequest(agent.id, text, redoSelection(changes)).then(
       () => {
         setError(null);
         return true;
