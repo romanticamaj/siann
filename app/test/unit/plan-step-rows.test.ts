@@ -59,7 +59,7 @@ test("the mockup's six steps in English, with plan.preview", () => {
     ['<b>Vox BG</b> gain', '<s>−9.0 dB</s> → <em>−6.0 dB</em>'],
     ['<b>Keys</b> pan', '<s>L35</s> → <em>L20</em>'],
     ['Unmute <b>FX</b>', '<s>muted</s> → <em>on</em>'],
-    ['Move <b>Riser</b> on FX', '<s>bar 6.1</s> → <em>bar 7.1</em>'],
+    ['Move <b>Riser</b> on FX', '<s>6.1</s> → <em>7.1</em>'],
   ]);
   // The mockup's own strings, where they can be derived: a step that names a
   // clip names it by its media (m5b-ui-media), so step 6 is the mockup's;
@@ -93,10 +93,11 @@ test('zh-Hant equals the mockup\'s ZH entries; zh-Hans is its simplified form', 
   }
   assert.equal(html(rows[4]!.detail), zh[MOCK_STEPS[4]![1]]);
   assert.equal(html(rows[0]!.detail), zh[MOCK_STEPS[0]![1]], 'stereo · after FX');
-  // plans-a's step 2 value (<b> there, <em> in the segments); its step 6
-  // reads 6.1 → 7.1, the app writes "bar" on both sides as the strip does.
-  assert.equal(html(rows[1]!.detail), PLANS_A_VALUES[1]!.replace(/b>/g, 'em>'), 'the place: plans-a\'s value');
-  assert.equal(html(rows[5]!.detail), '<s>小節 6.1</s> → <em>小節 7.1</em>', 'the move');
+  // plans-a's step 2 and step 6 values (<b> there, <em> in the segments; the
+  // app sets the arrow between spaces, as every other step's value).
+  const plansA = (index: number) => PLANS_A_VALUES[index]!.replace(/b>/g, 'em>').replace('→', ' → ');
+  assert.equal(html(rows[1]!.detail), plansA(1), 'the place: plans-a\'s value');
+  assert.equal(html(rows[5]!.detail), plansA(5), 'the move: plans-a\'s value');
   const hans = stepRows(MOCKUP_STEPS, mockupPreview(), NAMES, translator('zh-Hans'));
   assert.equal(html(hans[4]!.title), '取消 <b>FX</b> 静音');
   assert.equal(html(hans[4]!.detail), '<s>静音</s> → <em>开启</em>');
@@ -118,7 +119,7 @@ test('with no preview, the new value only', () => {
     '<em>−6.0 dB</em>',
     '<em>L20</em>',
     '<em>on</em>',
-    '<em>bar 7.1</em>',
+    '<em>7.1</em>',
   ]);
 });
 
@@ -138,8 +139,8 @@ test('old values carry the earlier steps of the plan: two gain steps on one trac
   assert.deepEqual(stepRows(steps, mockupPreview(), NAMES, en).map((r) => html(r.detail)), [
     '<s>−9.0 dB</s> → <em>−6.0 dB</em>',
     '<s>−6.0 dB</s> → <em>−3.0 dB</em>',
-    '<s>bar 6.1</s> → <em>bar 7.1</em>',
-    '<s>bar 7.1</s> → <em>bar 8.1</em>',
+    '<s>6.1</s> → <em>7.1</em>',
+    '<s>7.1</s> → <em>8.1</em>',
   ]);
 });
 
@@ -165,7 +166,7 @@ test('every other op has a title and, where it has one, a detail', () => {
     ['Remove a clip on FX', 'bar 6.1 → 8.1'],
     ['Trim a clip on FX', '<s>4 s</s> → <em>2 s</em>'],
     ['Clip gain on FX', '<s>0.0 dB</s> → <em>−3.0 dB</em>'],
-    ['Move <b>Riser</b> to Keys', '<s>bar 6.1</s> → <em>bar 7.1</em>'],
+    ['Move <b>Riser</b> to Keys', '<s>6.1</s> → <em>7.1</em>'],
     // After the track the plan's first step removed: the last one left.
     ['Add track <b>Mono</b>', 'mono · after FX'],
     ['Rename the session to Night', ''],

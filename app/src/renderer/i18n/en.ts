@@ -389,7 +389,6 @@ export const en = {
   'row.clipGain': 'Clip gain on {track}',
   'row.bar': 'bar {bar}',
   'row.range': 'bar {start} → {end}',
-  'row.endsOn': 'ends on {bar}',
   // Why a valid action cannot run now (UI redesign 3.0: the button's tooltip).
   'actionReason.noneTicked': 'Tick at least one step',
 

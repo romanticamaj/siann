@@ -22,6 +22,7 @@ import { routeDevices } from './support/device-route';
 import { contrastOf } from './support/contrast';
 import { engineClient } from './support/engine-client';
 import { FAKE_INPUT } from './support/launch';
+import { PAD_SWELL_MEDIA, planSteps, prepareBundle } from './support/fidelity-session';
 import { Agent, agentFor, launchApp, seedBundle, selectPlan } from './support/seed';
 
 const SIZES = [
@@ -962,33 +963,26 @@ test('the AI plans states fit in every locale at either window size, Chinese tex
   expect(failures).toEqual([]);
 });
 
-// m5c-ui-plans (UI redesign 11.1; plans-a, steps 2 and 6): a step that places
-// or moves a clip reads its whole change ("Place pad_swell.wav on Pad",
-// "Move pad_swell.wav on FX") beside a short value (plans-a's "bar 9.1" and
-// "6.1 → 7.1"), never a name squeezed to a letter or two by the value, in
-// en, zh-Hant and zh-Hans at 1440x900 and 1024x700.
-test('a step that places or moves a clip shows its whole name beside a short value in every locale (m5c-ui-plans)', async () => {
-  test.setTimeout(120_000);
+// m5c-ui-plans (UI redesign 11.1; plans-a, steps 2 and 6): on the fidelity
+// session's pending plan (support/fidelity-session.ts, "Lift the chorus"), a
+// step that places or moves a clip reads its whole change ("Place
+// pad_swell.wav on Pad", "Move Riser on FX") beside plans-a's short value
+// ("bar 9.1", "6.1 → 7.1"), and so does every other step: the value never
+// squeezes the change's name to a letter or two, in en, zh-Hant and zh-Hans
+// at 1440x900 and 1024x700.
+test('every step of the fidelity session\'s plan, a placed and a moved clip included, shows its whole name beside a short value in every locale (m5c-ui-plans)', async () => {
+  test.setTimeout(180_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-clip-steps-'));
-  const sessionDir = seedBundle(scratch, TRACKS, [{ id: 'clp_riser', trackId: 'trk_fx', at: 10 }]);
+  const sessionDir = prepareBundle(scratch);
   app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'] });
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
-  const engine = await engineClient(page);
-  await engine.call('command.execute', { commands: [{ op: 'media.rename', mediaId: 'med_seed', name: 'pad_swell.wav' }] });
-  engine.close();
   await layOut(SIZES[0]!, ['right']);
   const agent = await agentFor(app);
-  const BAR = 2 * 48000;
-  const plan = (await agent.tool('submit_plan', {
-    steps: [
-      { op: 'track.add', trackId: 'trk_pad', name: 'Pad', channels: 2 },
-      { op: 'clip.place', clipId: 'clp_pad_swell', trackId: 'trk_pad', mediaId: 'med_seed', position: { domain: 'audio', value: String(8 * BAR) }, sourceStart: '0', length: '48000' },
-      { op: 'clip.move', clipId: 'clp_riser', position: { domain: 'audio', value: String(6 * BAR) } },
-    ],
-  })).hash as string;
+  const plan = (await agent.tool('submit_plan', { steps: planSteps() })).hash as string;
   await selectPlan(page, plan);
-  await expect(page.getByTestId('step-text-1')).toContainText('pad_swell.wav');
+  await expect(page.getByTestId('step-text-1')).toContainText(PAD_SWELL_MEDIA);
+  await expect(page.getByTestId('step-text-5')).toContainText('Riser');
   const failures: string[] = [];
   for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
     await page.evaluate((l) => (window as unknown as { __siannLocale: { setLocale(l: string): void } }).__siannLocale.setLocale(l), locale);

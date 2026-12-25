@@ -12,6 +12,9 @@
 // button does: it brings the step's ghosts into view and pins the row (.hot
 // with aria-current). The raw step is under the card's Technical details.
 // While the plan is heard the tick is disabled with the reason (11.1).
+// Space on the focused tick ticks the step (11.1, "Keys"; plans/step-focus.ts):
+// the tick handles the key and prevents its default, so the window's Space
+// (transport.toggle) does not run and the button does not click again.
 // A title that names a clip (by its media's name, m5b-ui-media) is wrapped
 // in the old mockup's span[data-part=plan-step-N-title].
 
@@ -22,6 +25,7 @@ import { Icon } from '../shell/icons';
 import { rowChanges, rowLabel, type DiffRow } from './diff';
 import type { StepNames } from './describe';
 import { ISOLATE } from './isolate';
+import { ticksOnKey } from './step-focus';
 import type { Segment, StepRow as StepRowData } from './step-rows';
 
 export function segmentNodes(segments: readonly Segment[]): ReactNode[] {
@@ -125,6 +129,11 @@ export function StepRow({ index, row, ticked, disabled, lockedReason = null, hot
           title={lockedReason ?? undefined}
           onClick={() => {
             if (!disabled) onTick();
+          }}
+          onKeyDown={(event) => {
+            if (!ticksOnKey(event)) return;
+            event.preventDefault();
+            if (!disabled && !event.repeat) onTick();
           }}
         >
           {ticked ? <Icon name="check" /> : null}

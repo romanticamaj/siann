@@ -340,7 +340,6 @@ export const zhHans: Catalog = {
   'row.clipGain': '{track} 上的片段音量',
   'row.bar': '小节 {bar}',
   'row.range': '小节 {start} → {end}',
-  'row.endsOn': '结束于 {bar}',
   'actionReason.noneTicked': '请至少勾选一个步骤',
   // The agent row of the Plans tab (m5b-ui-plan-metadata; UI redesign 4.4): one entry per MCP tool of protocol-mcp-v0.md.
   // The "ask the agent" box at the foot of the Plans tab (m5b-ui-composer; UI redesign 4.4).

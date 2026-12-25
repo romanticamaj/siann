@@ -935,16 +935,18 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .plans .steps-h { justify-content: space-between; gap: var(--space-2); border-top: var(--hairline) solid var(--line); color: var(--tx-hint); font-size: var(--fs-small); }
 .plans .steps-h a { margin-left: 0; color: var(--tx-2); font-size: var(--fs-small); text-transform: none; letter-spacing: 0; cursor: pointer; flex: none; white-space: nowrap; }
 .plans .steps-h a:hover { color: var(--tx-1); }
-/* The step row: five columns (tick, number, change, value, locate). */
-.plans .step { grid-template-columns: var(--step-check-w) var(--step-badge) minmax(0, 1fr) auto var(--composer-send); gap: var(--space-7q); min-height: calc(3 * var(--space-3)); padding: var(--space) var(--space-2) var(--space) var(--space-3); }
+/* The step row: five columns (tick, number, change, value, locate). The
+   change's name comes first: the value takes its own width up to 45 % of the
+   row and shortens beyond it (plans-a's 1fr auto, where every value is short). */
+.plans .step { grid-template-columns: var(--step-check-w) var(--step-badge) minmax(0, 1fr) fit-content(45%) var(--composer-send); gap: var(--space-7q); min-height: calc(3 * var(--space-3)); padding: var(--space) var(--space-2) var(--space) var(--space-3); }
 .plans .step:hover { background: var(--ai-a130); }
 .plans .step.off .nm, .plans .step.off .val { opacity: .42; }
 .plans .step .nm { display: flex; align-items: center; gap: var(--space-1h); min-width: 0; color: var(--tx-1); font-size: var(--fs-body); cursor: pointer; }
 .plans .step .nm .tdot { flex: none; margin-right: 0; }
 .plans .step .nm .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plans .step .val { display: flex; align-items: baseline; gap: var(--space-5q); color: var(--tx-hint); font-size: var(--fs-body); white-space: nowrap; }
-.plans .step .val s { color: var(--tx-hint); text-decoration: none; }
-.plans .step .val b { color: var(--ai-2); font-weight: 600; }
+.plans .step .val { display: flex; align-items: baseline; gap: var(--space-5q); min-width: 0; overflow: hidden; color: var(--tx-hint); font-size: var(--fs-body); white-space: nowrap; }
+.plans .step .val s { flex: none; color: var(--tx-hint); text-decoration: none; }
+.plans .step .val b { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ai-2); font-weight: 600; }
 .plans .step .go { display: grid; place-items: center; width: var(--composer-send); height: var(--composer-send); min-height: 0; padding: 0; border: 0; border-radius: var(--radius-4); background: transparent; cursor: pointer; }
 .plans .step .go:hover { color: var(--tx-1); background: var(--bg-4); }
 /* An unticked step: an outlined box. A plan that cannot be ticked draws
@@ -977,12 +979,18 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .plans .reason { padding: 0 var(--space-3) var(--space-2h); }
 .plans .reason label { display: block; margin-bottom: var(--space-5q); color: var(--tx-hint); font-size: var(--fs-small); }
 .plans .reason input { width: 100%; height: calc(2 * var(--space-3) + var(--space)); padding: 0 var(--space-2); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-4); background: var(--bg-slot); }
-/* The buttons: two cells (Reject... and the primary), not right-zone.css's three. */
-.plans .acts { grid-template-columns: auto 1fr; gap: var(--space-2); padding: 0 var(--space-3) var(--space-3); border-top: 0; }
-.plans .acts .btn { min-width: 0; }
-/* "Ask <agent> to redo it" carries the agent's name: under Reject... when the row cannot hold both. */
-.plans .acts:has(> [data-testid="plan-redo"]) { display: flex; flex-wrap: wrap; }
-.plans .acts > [data-testid="plan-redo"] { flex: 1 0 auto; }
+/* The buttons: plans-a's two cells (Reject... at its width, the primary
+   taking the rest), not right-zone.css's three, and plans-a's side padding on
+   each (right-zone.css's .btn has none: its cells sized the buttons). A row
+   that cannot hold both, as "Ask <agent> to redo it" with the agent's name,
+   puts the primary under Reject... What follows the needs-update notice (the
+   buttons, as plans-a C, or the line on the unticked steps) stands 12 px
+   under it. */
+.plans .acts { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: 0 var(--space-3) var(--space-3); border-top: 0; }
+.plans .notice + :is(.acts, .rest) { padding-top: var(--space-3); }
+.plans .acts > * { flex: none; }
+.plans .acts > :last-child { flex: 1 0 auto; }
+.plans .acts .btn { padding: 0 var(--space-3); }
 .plans .btn:disabled { opacity: .45; cursor: not-allowed; }
 .plans .btn.small { height: calc(2 * var(--space-3)); padding: 0 var(--space-9q); font-size: var(--fs-small); }
 .acts-empty { display: block; }

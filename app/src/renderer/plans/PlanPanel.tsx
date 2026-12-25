@@ -25,7 +25,8 @@
 // (model/review-store.ts), so the ghosts exist with the zone closed; a click
 // on a step's text or its target locates its ghosts, and a click on a ghost
 // brings its row into view here. Alt+Down / Alt+Up step through the card
-// (plans.stepNext / plans.stepPrev), Escape stops a preview
+// (plans.stepNext / plans.stepPrev) and put the focus on the step, whose
+// tick Space then toggles (plans/step-focus.ts), Escape stops a preview
 // (plans.stopListening), Ctrl+Return runs the primary (plans.primary).
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -52,6 +53,7 @@ import { usePlanSnapshot, useModelSnapshot, useStepNames } from './hooks';
 import { PlanCard } from './PlanCard';
 import { refusalOf, type Refusal } from './RefusalLine';
 import { cardPlan } from './selection';
+import { focusStep } from './step-focus';
 
 export type PanelRefusal = Refusal;
 
@@ -424,10 +426,17 @@ export function PlanPanel({ client, plans, review, reconnects = 0, agents, comma
   };
   useEffect(() => {
     if (!commands) return undefined;
+    // The step moved to takes the focus, so Space ticks it (UI redesign 11.1, "Keys").
+    const move = (delta: 1 | -1) => {
+      if (!review.step(delta)) return false;
+      const at = review.getSnapshot().pinnedStep;
+      if (at !== null) focusStep(document, at);
+      return true;
+    };
     const off = [
       commands.register('right', 'plans.primary', () => primary.current()),
-      commands.register('right', 'plans.stepNext', () => review.step(1)),
-      commands.register('right', 'plans.stepPrev', () => review.step(-1)),
+      commands.register('right', 'plans.stepNext', () => move(1)),
+      commands.register('right', 'plans.stepPrev', () => move(-1)),
       commands.register('right', 'plans.stopListening', () => stop.current()),
     ];
     return () => off.forEach((dispose) => dispose());
