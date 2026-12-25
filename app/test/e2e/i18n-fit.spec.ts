@@ -1158,6 +1158,9 @@ test('the snap type menu and the repeat dialog fit in every locale at either win
   const check = async (what: string, selector?: string) => {
     for (const size of SIZES) {
       await resize(size);
+      // Measured once the shell has laid the size out and its zones stopped animating.
+      await expect(page.getByTestId('shell')).toHaveAttribute('data-viewport', `${size.width}x${size.height}`);
+      await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === 'running').length)).toBe(0);
       for (const entry of await overflowing()) failures.push(`${what} ${size.width}x${size.height}: ${entry}`);
       for (const entry of await wrapped()) failures.push(`${what} ${size.width}x${size.height}: ${entry}`);
       if (selector) {
@@ -1240,6 +1243,8 @@ test('the snap type menu and the repeat dialog fit in every locale at either win
     await check(`${locale} hint line`, '[data-part=info-line].hintmode');
     for (const size of SIZES) {
       await resize(size);
+      await expect(page.getByTestId('shell')).toHaveAttribute('data-viewport', `${size.width}x${size.height}`);
+      await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === 'running').length)).toBe(0);
       const keys = await page.locator('[data-part=info-line] .keys').evaluate((el) => {
         const line = el.parentElement!.getBoundingClientRect();
         const r = el.getBoundingClientRect();

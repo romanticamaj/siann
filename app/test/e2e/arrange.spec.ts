@@ -419,8 +419,16 @@ test('the canvas is the event display\'s box above the scroll-zoom bar in device
   for (let i = 0; i < 4; i += 1) await page.keyboard.press('KeyG');
   await expect.poll(async () => (await hook<string[]>('rulerLabels')).every((l) => /^\d+$/.test(l))).toBe(true);
   expect((await hook<string[]>('rulerLabels')).slice(0, 2)).toEqual(['1', expect.stringMatching(/^\d+$/)]);
-  for (let i = 0; i < 8; i += 1) await page.keyboard.press('KeyH');
-  await expect.poll(async () => (await hook<string[]>('rulerLabels')).some((l) => /^\d+\.\d+/.test(l))).toBe(true);
+  // One step at a time until a beat is labelled: eight steps at once go past
+  // the beats to a view narrower than a sixteenth, where only bar 1 is labelled
+  // (m5c-ui-toolbar-ruler: a mark off the sixteenth draws no label).
+  const beatShown = async () => (await hook<string[]>('rulerLabels')).some((l) => /^\d+\.\d+/.test(l));
+  for (let i = 0; i < 8 && !(await beatShown()); i += 1) {
+    const before = (await view()).framesPerPixel;
+    await page.keyboard.press('KeyH');
+    await expect.poll(async () => (await view()).framesPerPixel).toBeLessThan(before);
+  }
+  await expect.poll(beatShown).toBe(true);
   await pageStill('H and G');
 });
 
