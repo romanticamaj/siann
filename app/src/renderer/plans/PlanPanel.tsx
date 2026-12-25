@@ -229,6 +229,7 @@ export function PlanPanelView(props: PlanPanelViewProps) {
   const agent = props.agent ?? null;
   const connected = agent !== null && agent.connected;
   const set = plan ? actionSet(plan, audition, chosen, connected && can.has('agent.request'), props.settling === true) : null;
+  const heardSteps = plan && audition.heard === 'preview' && audition.preview?.plan === plan.hash ? audition.preview.steps.length : null;
   const undoable = (hash: string) => {
     const row = plans.find((p) => p.hash === hash);
     return row !== undefined && actionAllowed('undo', row, can) ? () => props.onUndo?.(hash) : null;
@@ -260,6 +261,7 @@ export function PlanPanelView(props: PlanPanelViewProps) {
             selectable={plan.state === 'validated' && plan.stale.length === 0 && can.has('plan.approve')}
             ticked={ticked}
             locked={ticksLocked(plan, audition)}
+            heardSteps={heardSteps}
             busy={props.busy}
             note={props.note}
             rejecting={props.rejecting}

@@ -298,6 +298,16 @@ test('while the card settles Apply is disabled and its reason is its tooltip and
   assert.doesNotMatch(settled, / disabled=""|aria-describedby/);
 });
 
+test('while B is heard the steps header counts the steps heard, not the ticks', () => {
+  // Two steps play; the ticks say all (a preview another client started, or ticks reset under it).
+  const heard = view({ heard: 'preview', heardPreview: { plan: FRESH, steps: [0, 2] }, ticked: null });
+  assert.ok(heard.includes(t('plans.changesListening', { count: 2 })), 'listening to 2');
+  assert.ok(!heard.includes(t('plans.changesListening', { count: MIX_STEPS.length })));
+  // The ticks say one, three play.
+  const three = view({ heard: 'preview', heardPreview: { plan: FRESH, steps: [0, 1, 2] }, ticked: new Set([1]) });
+  assert.ok(three.includes(t('plans.changesListening', { count: 3 })));
+});
+
 // The request is the user's text to the agent, so nothing free-text that the
 // agent (or an earlier plan) wrote is in it as if the user had said it: the
 // plan is named by its hash, never by its title, and each changed entity by

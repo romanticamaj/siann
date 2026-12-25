@@ -73,6 +73,8 @@ export interface PlanCardProps {
   readonly ticked: ReadonlySet<number> | null;
   // The ticks are locked: the plan is heard.
   readonly locked: boolean;
+  // How many steps its preview plays while it is heard (audition.changed), else null.
+  readonly heardSteps?: number | null;
   readonly busy: boolean;
   readonly note: string;
   readonly rejecting: boolean;
@@ -127,7 +129,7 @@ export function PlanCard(props: PlanCardProps) {
 
   const head = props.selectable
     ? props.locked
-      ? t('plans.changesListening', { count: chosen.steps.length })
+      ? t('plans.changesListening', { count: props.heardSteps ?? chosen.steps.length })
       : t('plans.changesSelected', { count: chosen.steps.length, total })
     : t('plans.changes', { count: total });
 
