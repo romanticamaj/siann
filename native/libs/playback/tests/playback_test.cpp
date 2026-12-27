@@ -927,6 +927,16 @@ TEST_CASE("A master gesture moves the sound without a recompile and its end comm
         CHECK_THROWS_AS(p.engine.beginGesture(master, TrackFaderNode::kPan), std::invalid_argument);
         CHECK_THROWS_AS(p.engine.beginGesture(master, TrackFaderNode::kMute), std::invalid_argument);
         CHECK_THROWS_AS(p.engine.updateGesture(master, TrackFaderNode::kPan, 1.0, 0), std::invalid_argument);
+        // The refusal states the M6c rule: the master has a mute, which is the
+        // command master.set_mute and not a gesture target.
+        std::string refusal;
+        try {
+            p.engine.beginGesture(master, TrackFaderNode::kMute);
+        } catch (const std::invalid_argument& error) {
+            refusal = error.what();
+        }
+        CHECK(refusal.find("master.set_mute") != std::string::npos);
+        CHECK(refusal.find("has a gain only") == std::string::npos);
     }
 
     SECTION("a master gesture that never moved commits nothing") {
