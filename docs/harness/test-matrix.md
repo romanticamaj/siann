@@ -1730,6 +1730,14 @@ speaks the native protocol since `m5b-bridge-native-client`:
 the codec in `src/runtime/ws.js`; `src/bridge/runner.js` maps command files
 onto session.create, media.import, plans, session.save and render.start.
 
+Renderer session client, re-authentication after a `session_mismatch` (fix,
+2026-12-27): app unit `session-client` (23) a mismatch answered before
+`session.opened` still counts the epoch, (24) a `session.create` or
+`session.open` whose answer is lost to the re-authentication resolves from the
+engine's cached answer (same `requestId`, `expectedRevision: "r0"`), (25) a
+miss or another session's answer rejects as `disconnected`. Timing windows:
+unit only, no e2e reproduces them.
+
 ## 3. Platforms and what never runs
 
 "The three OSes" in `ci.yml` rows: Windows and Linux on a pull request or push, macOS too in the nightly and manual runs (since 2026-12-21; runbook, "CI").
