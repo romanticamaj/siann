@@ -384,6 +384,59 @@ void GraphDriver::poll() {
     }
 }
 
+graph::PreparedGraph* GraphDriver::beginOffline() {
+    if (state_ == DriverState::offline) {
+        throw std::logic_error("the graph driver is already offline");
+    }
+    if (current_ == nullptr && !inFlight_ && !waiting_) {
+        return nullptr;  // nothing to render: the device keeps running
+    }
+    stop();  // from realtime: the callback has exited, a graph in flight is installed
+    if (state_ != DriverState::stopped) {
+        throw std::logic_error("the graph driver cannot go offline now");
+    }
+    if (waiting_) {
+        const std::uint64_t epoch = *waiting_;
+        waiting_.reset();
+        installDirectly(epoch);
+    }
+    if (current_ == nullptr) {
+        return nullptr;
+    }
+    state_ = DriverState::offline;
+    return current_;
+}
+
+void GraphDriver::locateOffline(std::uint64_t generation, std::int64_t position) noexcept {
+    if (state_ == DriverState::offline && current_ != nullptr) {
+        current_->locate(generation, position);
+    }
+}
+
+const host::AudioBufferView& GraphDriver::renderOfflineBlock(std::int64_t start, int frames) noexcept {
+    static const host::AudioBufferView kEmpty{};
+    if (state_ != DriverState::offline || current_ == nullptr || frames <= 0) {
+        return kEmpty;
+    }
+    graph::ProcessContext context{start, std::min(frames, current_->maxBlockFrames())};
+    context.rolling = true;
+    current_->process(context);
+    return current_->output();
+}
+
+void GraphDriver::endOffline() {
+    if (state_ != DriverState::offline) {
+        return;
+    }
+    state_ = DriverState::stopped;
+    if (waiting_) {
+        const std::uint64_t epoch = *waiting_;
+        waiting_.reset();
+        installDirectly(epoch);
+    }
+    poll();  // stopped: what waited in the inboxes is applied here
+}
+
 LatencyReport GraphDriver::latency() const noexcept {
     LatencyReport report = latency_;
     const graph::PreparedGraph* live = liveGraph();
