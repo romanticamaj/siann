@@ -82,6 +82,15 @@ const PATHS = {
       <rect x="10.7" y="9.5" width="2.8" height="4" rx="1" />
     </>
   ),
+  // A take lane's listen button (take audition; UI redesign 3.5 (f)): the
+  // arrange mockup's 14-unit `spk` symbol, path for path, centred on the
+  // 16-unit grid.
+  spk: (
+    <g transform="translate(1 1)">
+      <path d="M2.5 5.5h2l2.5-2v7l-2.5-2h-2z" />
+      <path d="M9 5.2a2.6 2.6 0 010 3.6M10.6 3.8a4.6 4.6 0 010 6.4" />
+    </g>
+  ),
   globe: (
     <>
       <circle cx="8" cy="8" r="5.5" />

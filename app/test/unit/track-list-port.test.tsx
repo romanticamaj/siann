@@ -781,7 +781,7 @@ test('a take lane\'s listen button is takes-a\'s speaker, a toggle named for its
   assert.deepEqual(lit.map((el) => classes(el).join('.')), ['msr.s.on', 'msr.s', 'msr.s']);
   assert.deepEqual(lit.map((el) => el.attrs['aria-pressed']), ['true', 'false', 'false']);
   assert.equal(lit[0]!.attrs['aria-label'], 'Listen to take 1', 'the name does not change with the state');
-  assert.equal(lit[0]!.attrs.title, 'Listen to take 1\nHeard without being chosen: press again or Esc to stop');
+  assert.equal(lit[0]!.attrs.title, 'Listen to take 1\nHeard without being chosen: press again or Esc to stop', 'the key is written by formatChord');
   assert.deepEqual(findAll(heard, byClass('tk-head')).map((el) => classes(el).join('.')), ['tk-head', 'tk-head', 'tk-head.on']);
   assert.deepEqual(findAll(heard, byClass('use')).map((el) => text(el)), ['Use', 'Use', 'Used']);
   // A take of another track heard lights nothing here.
@@ -812,7 +812,7 @@ test('the listen button\'s words in Chinese', () => {
   const hant = listenButtons(renderTakes({ locale: 'zh-Hant', heardTake: { trackId: 'trk_v', lane: 1 } }));
   assert.deepEqual(hant.map((el) => el.attrs['aria-label']), ['試聽第 1 次', '試聽第 2 次', '試聽第 3 次']);
   assert.equal(hant[0]!.attrs.title, `試聽第 1 次\n${zhHant['takes.listenHint']}`);
-  assert.equal(hant[1]!.attrs.title, `試聽第 2 次\n${zhHant['takes.listenStop']}`);
+  assert.equal(hant[1]!.attrs.title, '試聽第 2 次\n正在試聽、尚未選用：再按一次或按 Esc 停止');
   const hans = listenButtons(renderTakes({ locale: 'zh-Hans' }));
   assert.equal(hans[0]!.attrs['aria-label'], '试听第 1 次');
   assert.equal(hans[0]!.attrs.title, `试听第 1 次\n${zhHans['takes.listenHint']}`);
