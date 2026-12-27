@@ -360,3 +360,55 @@ test('a plan.changed with new metadata and the same state updates the held plan'
   assert.equal(store.getSnapshot().byHash.get(H1)!.title, 'Titled later');
   assert.equal(client.count('plan.status'), 0);
 });
+
+// Take audition (UI redesign 3.5 (f)): a take heard is main's document with one
+// track's take swapped, so the side stays main for the hearing switch, the
+// branch chip and the edit guard, and the take is told apart beside it.
+test('a take heard keeps the side main and names the take, from audition.changed and session.inspect', async () => {
+  const client = new FakePlanClient();
+  client.answers.set('plan.list', () => ({ plans: [] }));
+  client.answers.set('session.inspect', () => ({ revision: 'r2', heard: 'take', take: { trackId: 'trk_v', lane: 2 } }));
+  const store = new PlanStore();
+  assert.equal(store.getSnapshot().heardTake, null);
+  store.attach(client);
+  client.setState({ status: 'connected', sessionId: 'ses_1', syncCount: 1 });
+  await until(() => store.getSnapshot().heardTake !== null, 'the take from session.inspect');
+  assert.equal(store.getSnapshot().heard, 'main');
+  assert.deepEqual(store.getSnapshot().heardTake, { trackId: 'trk_v', lane: 2 });
+
+  // Another take is a change; the same take again is none.
+  let changes = 0;
+  const off = store.subscribe(() => {
+    changes += 1;
+  });
+  client.emit({ schema: 'siann.event.v1', seq: '3', type: 'audition.changed', heard: 'take', trackId: 'trk_v', lane: 0 });
+  assert.deepEqual(store.getSnapshot().heardTake, { trackId: 'trk_v', lane: 0 });
+  assert.equal(store.getSnapshot().heard, 'main');
+  assert.equal(changes, 1);
+  client.emit({ schema: 'siann.event.v1', seq: '4', type: 'audition.changed', heard: 'take', trackId: 'trk_v', lane: 0 });
+  assert.equal(changes, 1);
+
+  // Main, a branch or a preview heard: no take.
+  client.emit({ schema: 'siann.event.v1', seq: '5', type: 'audition.changed', heard: 'main' });
+  assert.equal(store.getSnapshot().heardTake, null);
+  assert.equal(store.getSnapshot().heard, 'main');
+  assert.equal(changes, 2);
+  client.emit({ schema: 'siann.event.v1', seq: '6', type: 'audition.changed', heard: 'take', trackId: 'trk_w', lane: 1 });
+  client.emit({ schema: 'siann.event.v1', seq: '7', type: 'audition.changed', heard: 'p3' });
+  assert.equal(store.getSnapshot().heard, 'p3');
+  assert.equal(store.getSnapshot().heardTake, null);
+
+  // A take the event does not name is main, with no take: never a guess.
+  client.emit({ schema: 'siann.event.v1', seq: '8', type: 'audition.changed', heard: 'take' });
+  assert.equal(store.getSnapshot().heard, 'main');
+  assert.equal(store.getSnapshot().heardTake, null);
+
+  // Disconnected, nothing is known.
+  client.emit({ schema: 'siann.event.v1', seq: '9', type: 'audition.changed', heard: 'take', trackId: 'trk_v', lane: 1 });
+  assert.notEqual(store.getSnapshot().heardTake, null);
+  client.setState({ status: 'disconnected' });
+  assert.equal(store.getSnapshot().heard, null);
+  assert.equal(store.getSnapshot().heardTake, null);
+  // A plan's change keeps the take heard.
+  off();
+});
