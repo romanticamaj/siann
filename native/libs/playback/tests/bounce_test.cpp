@@ -9,6 +9,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -167,7 +168,7 @@ TEST_CASE("The mix of a bounce equals renderOffline: the master at -6 dB, then m
     Fixture f;
     f.exec(masterGain(-6'000));
     checkMix(f);
-    f.exec(R"({"op":"master.set_mute","mute":true})");
+    f.exec(R"({"op":"master.set_mute","muted":true})");
     checkMix(f);
 }
 
