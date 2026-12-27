@@ -21,6 +21,7 @@ if(SIANN_BUILD_TESTS)
     tests/marker_session_test.cpp
     tests/automation_session_test.cpp
     tests/midi_session_test.cpp
+    tests/vca_group_session_test.cpp
     tests/session_lock_test.cpp
     tests/media_import_test.cpp
     tests/takes_test.cpp

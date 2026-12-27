@@ -85,6 +85,20 @@ test('the table of structural ops', () => {
     'midi_clip.set_events',
     'midi_clip.set_mute',
     'track.set_midi_input',
+    // m6c-groups-vca: every VCA and group command commits onto main, as bus.* does.
+    'vca.add',
+    'vca.remove',
+    'vca.rename',
+    'vca.set_gain',
+    'vca.set_mute',
+    'group.add',
+    'group.remove',
+    'group.rename',
+    'group.set_members',
+    'group.set_vca',
+    'group.adjust_gain',
+    'group.set_mute',
+    'group.set_solo',
   ];
   // A plugin's editor window, the registry and an approval change no session.
   for (const op of ['plugin.open_editor', 'plugin.close_editor', 'plugin.registry', 'plugin.approve', 'master.set_gain']) assert.equal(isStructural(op), false, op);

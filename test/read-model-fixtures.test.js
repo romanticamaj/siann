@@ -27,6 +27,8 @@ function hashDocument(document) {
   for (const entity of document.sends || []) entities.push({ type: 'send', id: entity.id, entityHash: sha256Jcs(entity) });
   for (const entity of document.markers || []) entities.push({ type: 'marker', id: entity.id, entityHash: sha256Jcs(entity) });
   for (const entity of document.midiClips || []) entities.push({ type: 'midi_clip', id: entity.id, entityHash: sha256Jcs(entity) });
+  for (const entity of document.vcas || []) entities.push({ type: 'vca', id: entity.id, entityHash: sha256Jcs(entity) });
+  for (const entity of document.groups || []) entities.push({ type: 'group', id: entity.id, entityHash: sha256Jcs(entity) });
   return documentHash(entities);
 }
 
@@ -366,4 +368,39 @@ test('the MIDI steps add, edit and remove an instrument track and its MIDI clips
   assert.deepEqual(rows, steps[4].document.midiClips);
   assert.ok(sync[sync.length - 1].chunk.midiClips);
   assert.ok(sync.every((chunk) => !('midiClips' in chunk.chunk) || chunk.chunk.midiClips.length > 0));
+});
+
+// m6c-groups-vca: the group part continues the MIDI steps in format v7. A VCA's
+// gain changes the VCA alone; a group's mute changes its members, not the group;
+// removing a member edits the group it leaves.
+test('the group steps change a VCA alone, the members of a group edit, and the group a removed member leaves', () => {
+  const { steps, sync } = fixture.groups;
+  const midiEnd = fixture.midi.steps[fixture.midi.steps.length - 1];
+  assert.equal(Number(steps[0].event.seq), Number(midiEnd.event.seq) + 1);
+  assert.deepEqual(steps.map((s) => s.event.changedIds.map((c) => `${c.ref}/${c.change}`)), [
+    ['vca:vca_1/added'],
+    ['group:grp_1/added'],
+    ['vca:vca_1/modified'],
+    ['track:trk_1/modified', 'track:trk_2/modified'],
+    ['root:root/modified', 'track:trk_1/removed', 'clip:clp_1/removed', 'group:grp_1/modified'],
+  ]);
+  for (const step of steps) {
+    assert.equal(step.document.schemaVersion, 'siann.session_document.v7');
+    assert.equal(hashDocument(step.document), step.documentHash);
+    assert.equal(step.event.documentHash, step.documentHash);
+  }
+  // vca.set_gain leaves every track as it was.
+  assert.deepEqual(steps[2].document.tracks, steps[1].document.tracks);
+  assert.equal(steps[2].document.vcas[0].gainMilliDb, -6000);
+  assert.deepEqual(steps[3].document.groups, steps[2].document.groups);
+  assert.deepEqual(steps[4].document.groups[0].members, ['track:trk_2']);
+  assert.deepEqual(steps[4].fetch.result.entities.map((e) => e.ref), ['root:root', 'group:grp_1']);
+  // The sync lists the VCAs, then the groups, last and in id order.
+  const vcas = sync.flatMap((chunk) => chunk.chunk.vcas ?? []);
+  const groups = sync.flatMap((chunk) => chunk.chunk.groups ?? []);
+  assert.deepEqual(vcas, steps[3].document.vcas);
+  assert.deepEqual(groups, steps[3].document.groups);
+  assert.ok(sync[sync.length - 1].chunk.groups);
+  assert.ok(sync.every((chunk) => !('vcas' in chunk.chunk) || chunk.chunk.vcas.length > 0));
+  assert.ok(sync.every((chunk) => !('groups' in chunk.chunk) || chunk.chunk.groups.length > 0));
 });

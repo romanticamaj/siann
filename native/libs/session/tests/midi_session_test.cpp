@@ -65,7 +65,7 @@ Command placeMidi(const std::string& clipId, const std::string& trackId) {
 // A JCS text with every document in it named v5: the bundle an engine before
 // this feature wrote (it has no instrument track and no MIDI clip).
 std::string asV5(std::string text) {
-    const std::string from = "siann.session_document.v6";
+    const std::string from = "siann.session_document.v7";
     for (auto pos = text.find(from); pos != std::string::npos; pos = text.find(from, pos)) {
         text.replace(pos, from.size(), "siann.session_document.v5");
     }
@@ -128,7 +128,7 @@ TEST_CASE("MIDI clips survive a checkpoint and reopen, and journal-only replay, 
     const Value checkpoint = siann::json::parse(siann::io::readFile(dir.bundle() / "session.json"));
     const Value* document = checkpoint.find("document");
     REQUIRE(document != nullptr);
-    CHECK(document->find("schemaVersion")->asString() == "siann.session_document.v6");
+    CHECK(document->find("schemaVersion")->asString() == "siann.session_document.v7");
     REQUIRE(document->find("midiClips") != nullptr);
     CHECK(document->find("midiClips")->asArray().size() == 1);
 
@@ -191,7 +191,7 @@ TEST_CASE("Rolling back a plan restores the MIDI clips it changed, after a reope
     CHECK(reopened.history().head().document.midiClip("mcl_1")->events.size() == 2);
 }
 
-TEST_CASE("A v5 bundle opens with every recorded hash and is written as v6 at its next checkpoint",
+TEST_CASE("A v5 bundle opens with every recorded hash and is written as v7 at its next checkpoint",
           "[session][midi][migration]") {
     TempDir dir;
     std::vector<siann::hash::Digest> hashes;
@@ -211,7 +211,7 @@ TEST_CASE("A v5 bundle opens with every recorded hash and is written as v6 at it
     siann::io::writeFileAtomic(journalPath, journalAsV5(siann::io::readFile(journalPath)));
     siann::io::writeFileAtomic(checkpointPath, asV5(siann::io::readFile(checkpointPath)));
     REQUIRE(contains(siann::io::readFile(checkpointPath), "siann.session_document.v5"));
-    REQUIRE_FALSE(contains(siann::io::readFile(journalPath), "siann.session_document.v6"));
+    REQUIRE_FALSE(contains(siann::io::readFile(journalPath), "siann.session_document.v7"));
 
     OpenReport report;
     Session session = Session::open(dir.bundle(), &report);
@@ -224,9 +224,9 @@ TEST_CASE("A v5 bundle opens with every recorded hash and is written as v6 at it
     }
     CHECK(session.history().head().document.allMidiClips().empty());
     CHECK(session.history().head().document.track("trk_1")->kind == siann::model::TrackKind::audio);
-    // It takes MIDI at once, and the next checkpoint is v6.
+    // It takes MIDI at once, and the next checkpoint is v7 (m6c-groups-vca).
     session.commit({addInstrument("trk_i"), placeMidi("mcl_1", "trk_i")}, "a", "t");
     session.checkpoint();
-    CHECK(contains(siann::io::readFile(checkpointPath), "siann.session_document.v6"));
+    CHECK(contains(siann::io::readFile(checkpointPath), "siann.session_document.v7"));
     CHECK_FALSE(contains(siann::io::readFile(checkpointPath), "siann.session_document.v5"));
 }
