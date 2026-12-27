@@ -11,6 +11,7 @@
 // over their own engine.
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <utility>
@@ -75,6 +76,16 @@ public:
         if (auditioner_ != nullptr) {
             auditioner_->onPlansChanged();
         }
+    }
+    void take(const std::string& trackId, std::uint8_t lane) override {
+        translated([&] { bound().take(trackId, lane); });
+    }
+    std::optional<protocol::AuditionTakeData> taken() const override {
+        if (auditioner_ == nullptr || !auditioner_->taken()) {
+            return std::nullopt;
+        }
+        const playback::AuditionTake& shown = *auditioner_->taken();
+        return protocol::AuditionTakeData{shown.trackId, shown.lane};
     }
     void branchCommitted(const command::BranchId& branchId) override {
         if (auditioner_ != nullptr) {

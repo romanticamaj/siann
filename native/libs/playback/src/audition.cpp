@@ -76,6 +76,10 @@ void Auditioner::preview(const std::string& planHash, std::optional<std::vector<
     engine_.setGestureHearsPreview(true);  // gestures return to the preview's values
 }
 
+void Auditioner::take(const std::string&, std::uint8_t) {
+    throw AuditionError("audition_unavailable", "hearing a take is not implemented");
+}
+
 void Auditioner::onPlansChanged() {
     if (!preview_) {
         return;

@@ -21,6 +21,7 @@
 // values (PlaybackEngine::setGestureHearsPreview).
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -62,6 +63,14 @@ struct AuditionPreview {
     friend bool operator==(const AuditionPreview&, const AuditionPreview&) = default;
 };
 
+// A take heard (take audition, decided 2026-12-27): the track and the lane.
+struct AuditionTake {
+    std::string trackId;
+    std::uint8_t lane = 0;
+
+    friend bool operator==(const AuditionTake&, const AuditionTake&) = default;
+};
+
 class Auditioner {
 public:
     enum class Side { main };
@@ -91,6 +100,15 @@ public:
     // A plan's state changed: a preview whose plan is no longer validated ends.
     void onPlansChanged();
 
+    // Hears the take on `lane` of `trackId` in place of the track's chosen one
+    // (command::takeDocument of main's head), replacing the side heard. Nothing
+    // is committed. Throws CommandError not_found (no such track, no take clip
+    // on the lane) or AuditionError audition_budget_exceeded; a refusal changes
+    // nothing. It ends, main heard, on hear(main) and on any main commit.
+    void take(const std::string& trackId, std::uint8_t lane);
+    // The take heard, or nothing.
+    const std::optional<AuditionTake>& taken() const noexcept { return take_; }
+
     // A commit landed on main or on a branch: the engine follows it only when
     // that side is heard.
     void onMainCommitted();
@@ -119,6 +137,7 @@ private:
     session::Session& session_;
     std::optional<command::BranchId> heard_;
     std::optional<AuditionPreview> preview_;
+    std::optional<AuditionTake> take_;
 };
 
 }  // namespace siann::playback
