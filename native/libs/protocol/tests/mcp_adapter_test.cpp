@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "support/fake_bounce_port.hpp"
 #include "support/protocol_fixture.hpp"
 #include "../src/mcp_adapter.hpp"  // the tool table with each tool's scope
 #include "siann/command/command.hpp"
@@ -36,7 +37,7 @@ const std::vector<std::string> kTools = {
     "list_commands",  "describe_capabilities", "inspect_session", "submit_plan",   "plan_status",
     "approve_plan",   "reject_plan",           "apply_plan",      "rollback_plan", "propose_plan",
     "audition",       "audition_plan",         "merge_proposal",  "discard_proposal", "execute",  "job_status",
-    "render",         "open_session",          "save_session",    "play",          "stop",
+    "render",         "bounce",                "open_session",    "save_session",  "play",          "stop",
     "locate",         "set_cycle",             "set_click",       "set_punch",     "set_preroll",
     "set_count_in",   "engine_status",         "list_devices",
     "select_device",  "list_midi_inputs",      "select_midi_inputs", "record_arm",  "record",          "create_session", "import_media",
@@ -1100,6 +1101,38 @@ TEST_CASE("import_media and create_session are scope_denied under propose and ru
         CHECK(at(made, "revision").asString() == "r1");
         CHECK(createCalls == 1);
         CHECK(std::filesystem::exists(target / "session.json"));
+    }
+}
+
+// m6c-bounce: the tool bounce takes the user's transport and commits to main, so
+// it is trusted, as execute is.
+TEST_CASE("bounce is scope_denied under propose and queues render.bounce under trusted", "[protocol][mcp][bounce]") {
+    for (const McpScope scope : {McpScope::propose, McpScope::trusted}) {
+        INFO(protocol::mcpScopeName(scope));
+        FakeBounce port;
+        port.outputs = {media::AudioBuffer{media::AudioInfo{2, 48'000, 4}, std::vector<float>(8, 0.25f)}};
+        ServerOptions options = manualOptions();
+        options.mcpScope = scope;
+        options.jobs.workerThread = false;
+        options.bouncePort = &port;
+        Fixture f(std::move(options));
+        Mcp mcp(f);
+        mcp.initialize();
+        const Value args(Object{{"name", Value("Mix")}, {"targets", Value(Array{Value("mix")})}});
+        if (scope == McpScope::propose) {
+            CHECK(at(mcp.error("bounce", args), "code").asString() == "scope_denied");
+            CHECK(port.begins == 0);
+            CHECK(f.server.runJobs() == 0);
+            continue;
+        }
+        const Value queued = mcp.ok("bounce", args);
+        CHECK(at(queued, "kind").asString() == "render.bounce");
+        CHECK(f.server.runJobs() == 1);
+        f.server.pump();
+        const Value status = mcp.ok("job_status", Value(Object{{"jobId", at(queued, "jobId")}}));
+        CHECK(at(status, "state").asString() == "done");
+        CHECK(at(at(at(status, "result"), "outputs").asArray()[0], "mediaId").asString() == "med_1");
+        CHECK(port.ends == 1);
     }
 }
 

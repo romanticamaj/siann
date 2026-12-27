@@ -19,6 +19,8 @@
 #include "siann/host/fake_audio_device.hpp"
 #include "siann/host/manual_audio_device.hpp"
 #include "siann/io/durable_file.hpp"
+#include "siann/media/audio.hpp"
+#include "siann/session/media_import.hpp"
 #include "support/protocol_fixture.hpp"
 
 using namespace siann;
@@ -126,6 +128,7 @@ protocol::ServerOptions serverOptions(EngineHost& host) {
     options.transportPort = &host;
     options.auditionPort = host.auditionPort();
     options.pluginPort = &host;
+    options.bouncePort = &host;  // m6c-bounce
     options.jobs.workerThread = false;
     return options;
 }
@@ -836,4 +839,53 @@ TEST_CASE("plugin.registry leaves out installs inside the bundle session.open re
     host->rebind(first.session);
     CHECK(lists());
     host->shutdown();
+}
+
+// ---- render.bounce over the real host (m6c-bounce; spec, "Graph ownership", Bounce) ----
+
+TEST_CASE("render.bounce with a CLAP plugin on a track and on the master equals render.start's file, and the "
+          "device runs again with the transport stopped",
+          "[engine][plugin][bounce]") {
+    ManualRig rig;
+    rig.ok("plugin.instantiate", instantiateParams("trk_a", "clap", SIANN_TEST_PLUGIN_CLAP));
+    rig.ok("plugin.instantiate",
+           Value(Object{{"master", Value(true)},
+                        {"index", Value(0)},
+                        {"descriptor", Value(Object{{"format", Value("clap")}, {"path", Value(SIANN_TEST_PLUGIN_CLAP)}})}}));
+    rig.pump(8);
+    rig.host->play();
+    rig.pump(24);
+    REQUIRE(rig.host->status().playing);
+    const auto jobDone = [&](const std::string& jobId) {
+        rig.harness->server.runJobs();
+        rig.harness->server.pump();
+        const Value status = rig.ok("job.status", Value(Object{{"jobId", Value(jobId)}}));
+        INFO(protocol::testing::canonical(status));
+        REQUIRE(at(status, "state").asString() == "done");
+        return at(status, "result");
+    };
+    const Value range(Object{{"name", Value("mix")}, {"frames", Value("30000")}});
+    const Value bounced = jobDone(at(rig.ok("render.bounce", range), "jobId").asString());
+    const Value& output = at(bounced, "outputs").asArray().at(0);
+    const model::Media* media = rig.fixture.doc().media(at(output, "mediaId").asString());
+    REQUIRE(media != nullptr);
+    const media::AudioBuffer fromBounce =
+        media::decodeWav(io::readFile(session::mediaPath(rig.fixture.bundle(), media->contentHash)));
+
+    (void)jobDone(at(rig.ok("render.start", range), "jobId").asString());
+    const media::AudioBuffer fromRender = media::decodeWav(io::readFile(rig.fixture.bundle() / "renders" / "mix.wav"));
+    CHECK(fromBounce.info.frames == 30'000);
+    CHECK(fromBounce.samples == fromRender.samples);
+    bool sound = false;
+    for (const float s : fromBounce.samples) {
+        sound = sound || s != 0.0f;
+    }
+    CHECK(sound);
+
+    // Afterwards: the device runs (a manual device that is stopped throws on a
+    // pump), the transport is stopped.
+    CHECK_FALSE(rig.host->status().playing);
+    rig.pump(4);
+    CHECK_FALSE(rig.host->status().playing);
+    CHECK(rig.host->playback().driver().state() == realtime::DriverState::realtime);
 }
