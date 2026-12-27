@@ -1171,7 +1171,7 @@ TEST_CASE("plugin table: a master insert, its bypass and its removal recompile a
     CHECK(live.engine.plugins().instance("slt_m") == nullptr);
 }
 
-TEST_CASE("plugin table: a latent master insert is reported and lines up in realtime as the same insert on a bus",
+TEST_CASE("plugin table: a latent master insert is reported and lines up in realtime with the plugin-free render",
           "[playback][plugin][master][pdc]") {
     Fixture f;
     host::ClapPluginHost host;

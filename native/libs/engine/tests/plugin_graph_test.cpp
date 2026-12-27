@@ -419,3 +419,48 @@ TEST_CASE("PDC null test: a latent plugin on the master equals the same plugin o
     }
     CHECK(lined);
 }
+
+TEST_CASE("PDC null test: a latent master insert behind a latent insert on one of two tracks keeps them aligned",
+          "[engine][plugin][master][pdc]") {
+    // The Latency model: a master insert gets no compensation delay of its own,
+    // because every edge into the master is aligned before it. Here the two
+    // edges differ: trk_a has a 200-frame insert, trk_b has none.
+    Fixture onMaster;
+    onMaster.exec(insert("slt_a", "trk_a", 0));
+    onMaster.exec(masterInsert("slt_p", 0));
+    DoublePlugin trackPlugin(200);
+    DoublePlugin masterPlugin(333, 0.75f);
+    AnySource masterSource;
+    masterSource.plugins = {{"slt_a", &trackPlugin}, {"slt_p", &masterPlugin}};
+    auto masterGraph = compileDocument(onMaster.doc(), onMaster.library(), 128, &masterSource);
+    CHECK(masterGraph->totalLatency() == 200 + 333);
+    const AudioBuffer viaMaster = renderGraph(*masterGraph, 0, 5'000, 48'000);
+    REQUIRE_FALSE(allZero(viaMaster));
+
+    // The same chain with the 333-frame plugin on a bus both tracks feed.
+    Fixture onBus;
+    onBus.exec(R"({"op":"bus.add","busId":"bus_b","name":"B"})");
+    onBus.exec(R"({"op":"track.set_output","trackId":"trk_a","output":{"busId":"bus_b"}})");
+    onBus.exec(R"({"op":"track.set_output","trackId":"trk_b","output":{"busId":"bus_b"}})");
+    onBus.exec(insert("slt_a", "trk_a", 0));
+    onBus.exec(busInsert("slt_p", "bus_b"));
+    DoublePlugin busTrackPlugin(200);
+    DoublePlugin busPlugin(333, 0.75f);
+    AnySource busSource;
+    busSource.plugins = {{"slt_a", &busTrackPlugin}, {"slt_p", &busPlugin}};
+    auto busGraph = compileDocument(onBus.doc(), onBus.library(), 128, &busSource);
+    CHECK(busGraph->totalLatency() == masterGraph->totalLatency());
+    CHECK(viaMaster.samples == renderGraph(*busGraph, 0, 5'000, 48'000).samples);
+
+    // Null against the plugin-free render: were trk_b not delayed by trk_a's 200
+    // frames before the master's insert, the sum of the two noise clips would
+    // differ (the master plugin scales by 0.75).
+    Fixture plain;
+    const AudioBuffer reference = render(plain.doc(), plain.library(), nullptr);
+    REQUIRE(viaMaster.samples.size() == reference.samples.size());
+    bool lined = true;
+    for (std::size_t i = 0; i < reference.samples.size(); ++i) {
+        lined = lined && viaMaster.samples[i] == reference.samples[i] * 0.75f;
+    }
+    CHECK(lined);
+}
