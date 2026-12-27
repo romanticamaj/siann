@@ -511,37 +511,41 @@ void discardPrepared(const PreparedTake& prepared) noexcept {
 namespace {
 
 // Take names (spec "siann-session", Take names): the media of a take is named
-// "<track name> Take <N>", so a client never titles its clip med_<takeId>.
-constexpr std::string_view kTakeWord = "Take ";
+// "<track name>_<NN>" as Cubase names a recorded event ("Vox_01"), so a client
+// never titles its clip med_<takeId>.
+// The name of the takes of a track without a name, as in Cubase.
+constexpr std::string_view kUnnamedTrack = "Audio";
 // The digits a counted number has at most; the next one has one more at most.
 constexpr std::size_t kTakeNumberDigits = 18;
+// The bytes of the track's name a take name keeps.
+constexpr std::size_t kTakeTrackBytes = 230;
+static_assert(kTakeTrackBytes + 1 + kTakeNumberDigits + 1 <= model::kMaxMediaNameBytes);
 
 // What comes before the number: the track's name without path separators, cut
-// so that the name fits a media name with any number, then "Take ". The same
-// for every take of a track name, so its numbers count on.
+// so that the name fits a media name with any number, then "_". The same for
+// every take of a track name, so its numbers count on.
 std::string takeNamePrefix(std::string_view trackName) {
     std::string base = model::withoutUnsafeCharacters(trackName);
     std::replace(base.begin(), base.end(), '/', '-');
     std::replace(base.begin(), base.end(), '\\', '-');
-    const std::size_t room = model::kMaxMediaNameBytes - 1 - kTakeWord.size() - (kTakeNumberDigits + 1);
-    if (base.size() > room) {
-        std::size_t cut = room;
+    if (base.size() > kTakeTrackBytes) {
+        std::size_t cut = kTakeTrackBytes;
         while (cut > 0 && (static_cast<unsigned char>(base[cut]) & 0xC0U) == 0x80U) {
             --cut;  // not inside a UTF-8 character
         }
         base.resize(cut);
     }
     if (base.find_first_not_of(' ') == std::string::npos) {
-        return std::string(kTakeWord);
+        base = kUnnamedTrack;
     }
-    return base + " " + std::string(kTakeWord);
+    return base + "_";
 }
 
-// The number of a media name that is `prefix` and a decimal number without a
-// leading zero, of kTakeNumberDigits digits at most.
+// The number of a media name that is `prefix` and decimal digits, however
+// padded, kTakeNumberDigits of them at most.
 std::optional<std::uint64_t> takeNumber(std::string_view name, std::string_view prefix) {
     if (name.size() <= prefix.size() || name.size() > prefix.size() + kTakeNumberDigits ||
-        name.compare(0, prefix.size(), prefix) != 0 || name[prefix.size()] == '0') {
+        name.compare(0, prefix.size(), prefix) != 0) {
         return std::nullopt;
     }
     std::uint64_t number = 0;
@@ -572,7 +576,9 @@ public:
             }
             found = highest_.emplace(prefix, highest).first;
         }
-        return prefix + std::to_string(++found->second);
+        // Two digits, and more past 99.
+        const std::string number = std::to_string(++found->second);
+        return prefix + (number.size() < 2 ? "0" : "") + number;
     }
 
 private:
