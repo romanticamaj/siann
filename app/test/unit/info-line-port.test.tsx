@@ -271,5 +271,7 @@ test('while edited, a field is span.f > b.num > input holding the value; the lab
 
 test('the name follows a media.rename (m5b-ui-media: the Media tab renames, the next snapshot shows it)', () => {
   assert.equal(text(find(render(session(), 'clp_ch'), byAttr('data-testid', 'info-name'))), 'Chorus A · take 3');
-  assert.equal(text(find(render(session(named('chorus_a.wav')), 'clp_ch'), byAttr('data-testid', 'info-name'))), 'chorus_a.wav');
+  // The name is the clip's title: an audio file's extension is left out (UI redesign 3.0).
+  assert.equal(text(find(render(session(named('chorus_a.wav')), 'clp_ch'), byAttr('data-testid', 'info-name'))), 'chorus_a');
+  assert.equal(text(find(render(session(named('Hook v1.2')), 'clp_ch'), byAttr('data-testid', 'info-name'))), 'Hook v1.2');
 });
