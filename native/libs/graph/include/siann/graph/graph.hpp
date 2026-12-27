@@ -232,6 +232,12 @@ public:
 
     // The output node's buffer after process().
     const AudioBufferView& output() const noexcept;
+
+    // A node's output buffer after process() (m6c-bounce: a stem's tap), at the
+    // graph's largest block; the first frames of the last process() are this
+    // block's. outputLatency(node) frames behind the timeline. An unknown slot
+    // gives an empty view (channelCount 0), never another node's buffer.
+    const AudioBufferView& nodeOutput(NodeId node) const noexcept;
     int outputChannels() const noexcept;
     int maxBlockFrames() const noexcept;
 

@@ -444,6 +444,11 @@ const AudioBufferView& PreparedGraph::output() const noexcept {
     return impl_->outputView;
 }
 
+const AudioBufferView& PreparedGraph::nodeOutput(NodeId node) const noexcept {
+    static const AudioBufferView kEmpty{};
+    return node < impl_->nodes.size() ? impl_->nodes[node].output.view : kEmpty;
+}
+
 int PreparedGraph::outputChannels() const noexcept {
     return impl_->outputView.channelCount;
 }
