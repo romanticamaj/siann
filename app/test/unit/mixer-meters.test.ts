@@ -21,6 +21,7 @@ import { LoudnessStore } from '../../src/renderer/model/loudness-store';
 import { MeterStore } from '../../src/renderer/model/meter-store';
 import { monitoredTracks } from '../../src/renderer/model/record';
 import { MixerMeters } from '../../src/renderer/mixer/MixerMeters';
+import { HOLD_SECONDS, RELEASE_DB_PER_SECOND } from '../../src/renderer/mixer/peak-hold';
 import { TOKENS } from '../../src/renderer/tokens';
 
 const px = (name: keyof typeof TOKENS) => parseFloat(TOKENS[name]);
@@ -252,6 +253,27 @@ test('stopped and decayed: the loop ends and a silent frame does not restart it'
   source.push([[0, 0.5]]);
   meters.onFrame();
   assert.equal(frames.requested, before + 1);
+});
+
+// A renderer that gets few animation frames (a loaded machine, a long task)
+// still shows what the meters are now: the ballistics are a function of the
+// time that passed, however few frames it was drawn in.
+test('a late animation frame lets the bar and the hold line fall by the whole time that passed', () => {
+  const { source, store, meters, tick } = setup();
+  source.push([[0, 0.5]]);
+  meters.onFrame();
+  tick();
+  const peak = store.read('master')!.level;
+  source.push([], false);
+  const first = 1 / 60;
+  tick(first * 1000);
+  // The next frame comes four seconds later.
+  const late = 4;
+  tick(late * 1000);
+  const reading = store.read('master')!;
+  const near = (actual: number, expected: number, what: string) => assert.ok(Math.abs(actual - expected) < 0.01, `${what}: ${actual}, expected ${expected}`);
+  near(reading.level, peak - RELEASE_DB_PER_SECOND * (first + late), 'the bar');
+  near(reading.hold, peak - RELEASE_DB_PER_SECOND * (first + late - HOLD_SECONDS), 'the hold line');
 });
 
 test('hidden: nothing requested, and a running loop stops', () => {

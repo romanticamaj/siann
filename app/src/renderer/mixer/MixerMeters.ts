@@ -128,8 +128,6 @@ const STOPS: ReadonlyArray<readonly [number, string]> = [
 const SCALE_PX = size('meter-scale-h');
 const HOLD_PX = size('hairline-1h');
 const CLIP_PX = size('space-3q');
-// A frame delta longer than this (a stall) counts as this.
-const MAX_DT_SECONDS = 0.25;
 
 function fraction(db: number): number {
   if (!(db > FLOOR_DB)) return 0;
@@ -335,7 +333,9 @@ export class MixerMeters {
     this.#handle = null;
     if (this.#destroyed) return;
     const now = this.#clock();
-    const dt = this.#last === null ? 0 : Math.min(MAX_DT_SECONDS, Math.max(0, (now - this.#last) / 1000));
+    // The whole time since the last frame, however late this one is: a loaded
+    // renderer draws fewer frames, and the meters still show what they are now.
+    const dt = this.#last === null ? 0 : Math.max(0, (now - this.#last) / 1000);
     this.#last = now;
     const store = this.#store;
     store.sync();
