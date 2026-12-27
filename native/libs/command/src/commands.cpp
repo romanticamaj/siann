@@ -1340,7 +1340,7 @@ std::vector<std::string> membersParam(const Document& doc, FieldReader& r) {
     return members;
 }
 
-// vcaId: a VCA that exists, or null for none.
+// group.set_vca's vcaId: a VCA that exists, or null for none.
 std::optional<std::string> vcaIdParam(const Document& doc, FieldReader& r) {
     if (r.require("vcaId").kind() == json::Value::Kind::null) {
         return std::nullopt;
@@ -1430,7 +1430,9 @@ Prepared vcaRemove(const Document& doc, const Command& command) {
 }
 
 // group.add {groupId, name, members?, vcaId?}: members default to none, vcaId to
-// no VCA. A channel already in another group is group_conflict (validate).
+// no VCA. vcaId is a VCA's id when given: null is group.set_vca's way to clear
+// it and invalid_params here (r.string refuses it). A channel already in another
+// group is group_conflict (validate).
 Prepared groupAdd(const Document& doc, const Command& command) {
     Params p(command);
     model::Group g;
@@ -1440,7 +1442,7 @@ Prepared groupAdd(const Document& doc, const Command& command) {
         g.members = membersParam(doc, *p);
     }
     if (p->optional("vcaId") != nullptr) {
-        g.vcaId = vcaIdParam(doc, *p);
+        g.vcaId = requireVca(doc, p->string("vcaId")).id;
     }
     p.finish();
     if (doc.group(g.id) != nullptr) {
