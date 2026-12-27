@@ -74,8 +74,18 @@ public:
                        int maxBlockFrames)
         : plugin_(std::move(plugin)), uid_(std::move(uid)), sampleRate_(static_cast<double>(sampleRate)),
           maxBlockFrames_(maxBlockFrames) {
+        // m6c-sidechain: a sidechain bus is often disabled until the host asks for
+        // it (VST3 aux buses are); enabled here, before prepareToPlay, it gets
+        // the key. A plugin that refuses keeps it off and reports no channels.
+        if (plugin_->getBusCount(true) > 1) {
+            if (auto* sidechain = plugin_->getBus(true, 1); sidechain != nullptr && !sidechain->isEnabled()) {
+                sidechain->enable(true);
+            }
+        }
         plugin_->prepareToPlay(sampleRate_, maxBlockFrames_);
         inputChannels_ = plugin_->getTotalNumInputChannels();
+        mainInputs_ = plugin_->getBusCount(true) > 0 ? plugin_->getChannelCountOfBus(true, 0) : 0;
+        keyInputs_ = plugin_->getBusCount(true) > 1 ? plugin_->getChannelCountOfBus(true, 1) : 0;
         outputChannels_ = plugin_->getTotalNumOutputChannels();
         channels_ = std::max(inputChannels_, outputChannels_);
         if (channels_ > maxPluginChannels) {
@@ -116,6 +126,13 @@ public:
     int tailFrames() const override { return tailFrames_.load(std::memory_order_relaxed); }
 
     void process(const AudioBufferView& input, const AudioBufferView& output, EventList events) noexcept override {
+        processWithKey(input, AudioBufferView{}, output, events);
+    }
+
+    int sidechainChannels() const noexcept override { return keyInputs_; }
+
+    void processWithKey(const AudioBufferView& input, const AudioBufferView& key, const AudioBufferView& output,
+                        EventList events) noexcept override {
         takeParameterEvents(events);
         const int frames = output.frames;
         if (frames <= 0 || frames > maxBlockFrames_) {
@@ -130,7 +147,22 @@ public:
                                  ? output.channels[c]
                                  : scratch_.data() + static_cast<std::size_t>(c) * static_cast<std::size_t>(maxBlockFrames_);
             pointers_[static_cast<std::size_t>(c)] = channel;
-            const float* source = c < inputChannels_ && c < input.channelCount ? input.channels[c] : nullptr;
+            // By bus (m6c-sidechain): the main view fills the main bus channel for
+            // channel, the key the sidechain bus after it (a mono bus takes the
+            // mean of left and right); every other input channel gets silence.
+            const float* source = nullptr;
+            if (c < mainInputs_) {
+                source = c < input.channelCount ? input.channels[c] : nullptr;
+            } else if (c < mainInputs_ + keyInputs_ && key.channelCount > 0) {
+                const int k = c - mainInputs_;
+                if (keyInputs_ == 1 && key.channelCount > 1) {
+                    for (int i = 0; i < frames; ++i) {
+                        channel[i] = (key.channels[0][i] + key.channels[1][i]) * 0.5f;
+                    }
+                    continue;
+                }
+                source = k < key.channelCount ? key.channels[k] : nullptr;
+            }
             if (source == nullptr) {
                 std::memset(channel, 0, bytes);
             } else if (source != channel) {
@@ -478,6 +510,8 @@ private:
     double sampleRate_;
     int maxBlockFrames_;
     int inputChannels_ = 0;
+    int mainInputs_ = 0;  // the main input bus's channels
+    int keyInputs_ = 0;   // the sidechain bus's (the second input bus), 0 without one
     int outputChannels_ = 0;
     int channels_ = 0;
     PluginCapabilities capabilities_;
