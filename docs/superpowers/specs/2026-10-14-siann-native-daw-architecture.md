@@ -2619,6 +2619,24 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
   always structural. The solo-silence set is computed from the document alone
   (offline and realtime agree): a solo exists when any track or bus has `solo`,
   a muted channel still counts for reach, and the master is never in the set.
+- M6c derived gain (m6c-groups-vca; decided by Fable, delegated by the maintainer,
+  under the Cubase-reference ruling of 2026-11-15). A track or bus that is a
+  member of a group with a VCA ("siann-model", M6c `vca` and `group`) is heard at
+  its own gain (the static value, its gain lane's value, or a write pass's
+  absolute or trimmed override, each clamped to the member's own range as before)
+  plus the VCA's gain in dB, added after that clamp, so the sum may pass +24 dB.
+  A VCA at minus infinity silences its members. A VCA mute silences a member as
+  its own mute does: a track's pre-fader and post-fader sends included. A
+  post-fader send follows the VCA gain (it taps after the fader, which applies
+  it); a pre-fader send does not. The VCA changes no solo-silence set. The value
+  is computed from the document alone, so offline and realtime agree.
+  `vca.set_gain` and `vca.set_mute` are parameter changes of the members' faders
+  and of their tracks' sends (no recompile); `vca.add`, `vca.remove` and every
+  `group.*` structure command recompile. `group.adjust_gain`, `group.set_mute`
+  and `group.set_solo` change the members' own fields and take the path those
+  fields take (a parameter set, or a recompile when the solo-silence set
+  changes). Out of scope: automation lanes and gestures on a VCA, VCA solo,
+  nested VCAs, linking parameters other than gain, mute and solo.
 - The main output (m5c-engine-io, Protocol v0 item 46) is an adjacent pair of the
   running device's outputs, `first, first + 1`, chosen per engine and kept with the
   device selection, never in the document; the default is the first two, and a pair
@@ -2684,6 +2702,7 @@ SessionDocument
  |- markers (table of marker entities, M5b; omitted while empty)
  |- automationLanes (table of automation_lane entities, M6a; omitted while empty)
  |- midiClips (table of midi_clip entities, M6b; omitted while empty)
+ |- vcas, groups (tables of vca and group entities, M6c; each omitted while empty)
  `- media: MediaPool (MediaSource by MediaId, content hash)
 
 Track
@@ -2707,6 +2726,9 @@ Send            id, source track, target bus, level, pre/post, enabled (send pan
                 is not in M5b)
 AutomationLane  id, target {ref, param}, read, points [{position, value}]
                 (M6a; write modes are state of a pass, not of the lane)
+Vca             id, name, gain, mute (M6c; no audio path, pan, solo or inserts)
+Group           id, name, members [track or bus refs], vcaId? (M6c; a link group
+                with at most one VCA)
 ```
 
 Rules:
@@ -2731,7 +2753,8 @@ Rules:
   `plugin.insert {trackId, index, slotId, descriptor, stateBlob}` (`index` clamps
   to the end; `already_exists` on a used id), `plugin.remove {slotId}`,
   `plugin.set_bypass {slotId, bypass}`; `track.remove` declares its slots as
-  cascades. M5b (m5b-engine-buses-sends): a slot carries exactly one of
+  cascades (and, since M6c, the group it leaves; m6c-groups-vca, M6c `vca` and
+  `group` below). M5b (m5b-engine-buses-sends): a slot carries exactly one of
   `trackId` or `busId` (`busId` is omitted on a track's slot, so every existing
   slot hash holds, and `trackId` on a bus's slot; both or neither is
   `invalid_field`), `plugin.insert` takes
@@ -2999,7 +3022,10 @@ Rules:
   the bus only.
   `bus.remove` removes the bus's sends and slots, routes the tracks and buses
   that output to it to the master in the same revision, and declares all of them
-  as cascades; `track.remove` cascades the track's sends. `validate()` rejects a
+  as cascades; `track.remove` cascades the track's sends. Since M6c
+  (m6c-groups-vca) `track.remove` and `bus.remove` also drop the removed channel
+  from its group's `members` and declare that group (`group` in both
+  `command.list` cascades). `validate()` rejects a
   send or an output naming an unknown track or bus, a duplicate id in
   `Track.sends` or `root.busOrder`, a `busOrder` that differs from the bus
   table, and a cyclic bus output chain (`routing_cycle`).
@@ -3015,7 +3041,12 @@ Rules:
   notes, a clip's `muted` or `lane`) does not raise the version: every earlier document
   reads as before, and any version may carry the field. m6b-midi-model adds the
   entity type `midi_clip`, so it takes v6, and the track kind `instrument` and
-  `Track.midiInput`, which mean nothing without it, are v6's too.
+  `Track.midiInput`, which mean nothing without it, are v6's too. The three wave-1
+  features of M6c (m6c-groups-vca, m6c-sidechain, m6c-engine-master-channel) run
+  in parallel, and each that changes the format takes the next free version at
+  landing: the first to merge takes v7, a later one rebases onto it, takes v8 and
+  regenerates its fixtures. m6c-groups-vca adds the entity types `vca` and
+  `group` and, written against v6, claims v7.
 - M5b `marker` (m5b-engine-markers, UI redesign E-8 / UR-9): a marker is a
   document entity of its own, `{schema: "siann.entity.marker.v1", id, number,
   name, position, length?}`, ref `marker:<id>`, with its own Merkle leaf. `id` is
@@ -3226,13 +3257,76 @@ Rules:
     track of kind `instrument` and `Track.midiInput`. v1 to v5 are read through
     migrations that add nothing (every entity and document hash is kept) and are
     rejected when they carry any of the three (`unknown_field` for `midiClips` and
-    `midiInput`, `invalid_field` for the kind). The engine always writes v6, and an
-    earlier bundle is rewritten as v6 at its next checkpoint while its journal
-    records stay as written.
+    `midiInput`, `invalid_field` for the kind). From m6b-midi-model to
+    m6c-groups-vca, which brings v7 (below), the engine wrote v6, and an earlier
+    bundle was rewritten at its next checkpoint while its journal records stayed
+    as written.
   - The app holds the clips in its read model and draws none (no MIDI UI is in M6b,
     "MIDI"); an instrument track has its header and its strip like any track.
     Their audio input and record enable are there too, and the engine refuses them
     (`invalid_params`, `no_input`); the feature that brings the MIDI UI replaces them.
+- M6c `vca` and `group` (m6c-groups-vca; decided by Fable, delegated by the
+  maintainer, under the Cubase-reference ruling of 2026-11-15: a link group plus a
+  VCA fader, research/2026-11-13-cubase-reference.md 5.7):
+  - `vca` is a document entity of its own, `{schema: "siann.entity.vca.v1", id,
+    name, gainMilliDb, mute}`, ref `vca:<id>`, with its own Merkle leaf.
+    `gainMilliDb` has the track gain's range, JSON form and error (`invalid_gain`);
+    `name` follows the Names rule (`invalid_name`). A VCA has no audio path, no
+    pan, no solo and no inserts: it only scales its members ("Channels and I/O",
+    M6c derived gain).
+  - `group` is a document entity of its own, `{schema: "siann.entity.group.v1",
+    id, name, members, vcaId?}`, ref `group:<id>`, with its own Merkle leaf.
+    `members` is a sorted, duplicate-free list of refs `track:<id>` or `bus:<id>`
+    (it may be empty); `vcaId` names the group's VCA and is omitted while the
+    group has none.
+  - `Document::validate` codes: a member or a `vcaId` that names no entity is
+    `unknown_entity`; a member ref that is not `track:<id>` or `bus:<id>` (the
+    master, a VCA, a group, anything else), an unsorted or duplicated `members`
+    list is `invalid_field`; a channel that is a member of two groups is
+    `group_conflict` (reported on the later group in id order). So a channel has
+    at most one VCA, and VCAs do not nest.
+  - The `vcas` and `groups` tables are sorted by id and omitted from the JSON
+    while empty, so every v1 to v6 document, checkpoint and fixture keeps its
+    entity and document hashes.
+  - VCA commands, each one revision declaring exactly `{vca:<id>}`, undoable and
+    usable as a plan step: `vca.add {vcaId, name}` (a VCA at 0 dB, not muted;
+    `already_exists` on a used id), `vca.rename {vcaId, name}`,
+    `vca.set_gain {vcaId, gainMilliDb}`, `vca.set_mute {vcaId, mute}`, and
+    `vca.remove {vcaId}`, which also clears `vcaId` in every group that names the
+    VCA and declares those groups as cascades (`vca.remove: [group]` in
+    `command.list`). No member track or bus is declared or changed by any VCA
+    command: its entity hash holds, and it is absent from the journal's diff and
+    from `session.changed`.
+  - Group structure commands, each one revision declaring exactly `{group:<id>}`:
+    `group.add {groupId, name, members?, vcaId?}` (`members` default empty,
+    `already_exists` on a used id), `group.remove {groupId}`,
+    `group.rename {groupId, name}`, `group.set_members {groupId, members}` and
+    `group.set_vca {groupId, vcaId | null}`. `members` is given in any order and
+    stored sorted; a duplicate is `invalid_params`, a member already in another
+    group `group_conflict`.
+  - Group edits, each ONE revision declaring every member and not the group:
+    `group.adjust_gain {groupId, deltaMilliDb}` adds the difference to each
+    member's own gain (a member at minus infinity stays there; if any member would
+    leave the gain range the command is `invalid_gain` and nothing changes;
+    automation lanes are not touched), `group.set_mute {groupId, mute}` and
+    `group.set_solo {groupId, solo}` set each member's flag. One undo restores
+    every member.
+  - An unknown group, VCA or member is `not_found`; any other field, a missing or
+    mistyped one included, `invalid_params`.
+  - `track.remove` and `bus.remove` drop the removed channel from its group's
+    `members` and declare that group (`group` in their `command.list` cascades).
+  - Out of scope in M6c: automation lanes and gestures on a VCA (a lane target
+    `vca:<id>` stays `invalid_lane_target`), VCA solo, nested VCAs, and linking any
+    parameter other than gain, mute and solo. No UI ships with this feature: the
+    app learns the two entity types so that a `session.changed` naming them does
+    not break its sync (the UI redesign's "Groups, VCA, link groups" row has no
+    feature in the M6c manifest yet).
+  - The document format is `siann.session_document.v7`: v7 may hold `vcas` and
+    `groups`. v1 to v6 are read through migrations that add nothing (every entity
+    and document hash is kept); a v1 to v6 document that carries either table is
+    rejected (`unknown_field`). The engine always writes v7, and an earlier bundle
+    is rewritten as v7 at its next checkpoint while its journal records stay as
+    written.
 
 ### siann-command (pure C++) — the core of SIANN
 
@@ -3267,6 +3361,15 @@ Rules:
   documents; the actual changed IDs must be a subset of the declared ones, otherwise
   the command fails and nothing is published. The journal records the actual diff.
 - VCA and group effects on derived values (effective gain) are not "touched" entities.
+  Defined by m6c-groups-vca (siann-model, M6c `vca` and `group`): `vca.add`,
+  `vca.rename`, `vca.set_gain`, `vca.set_mute` and `vca.remove` declare exactly
+  `{vca:<id>}` (`vca.remove` also the groups whose `vcaId` it clears, as
+  cascades), and a member's heard gain changes with no member declared, diffed or
+  in `session.changed`. `group.add`, `group.remove`, `group.rename`,
+  `group.set_members` and `group.set_vca` declare exactly `{group:<id>}`.
+  `group.adjust_gain`, `group.set_mute` and `group.set_solo` are ONE revision each
+  that declares every member (and not the group), so one undo restores them all.
+  `track.remove` and `bus.remove` cascade to the group of the removed channel.
 - Automation commands (m6a-lanes): `automation.add_lane`, `automation.remove_lane`,
   `automation.set_points` and `automation.set_read`, each one revision declaring
   exactly `{automation_lane:<id>}`; their parameters, codes and cascades are in
