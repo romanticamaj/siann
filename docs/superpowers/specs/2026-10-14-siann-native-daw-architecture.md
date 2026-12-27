@@ -3355,7 +3355,9 @@ Rules:
     from `session.changed`.
   - Group structure commands, each one revision declaring exactly `{group:<id>}`:
     `group.add {groupId, name, members?, vcaId?}` (`members` default empty,
-    `already_exists` on a used id), `group.remove {groupId}`,
+    `vcaId` a VCA's id when given: a group without a VCA leaves the field out, and
+    `vcaId: null` is `invalid_params` here, `null` being `group.set_vca`'s way to
+    clear it; `already_exists` on a used id), `group.remove {groupId}`,
     `group.rename {groupId, name}`, `group.set_members {groupId, members}` and
     `group.set_vca {groupId, vcaId | null}`. `members` is given in any order and
     stored sorted; a duplicate is `invalid_params`, a member already in another

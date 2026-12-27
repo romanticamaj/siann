@@ -131,7 +131,7 @@ Groups and VCAs are document data, changed with commands through `command.execut
 | `vca.rename` | `{vcaId, name}` | the VCA |
 | `vca.set_gain` | `{vcaId, gainMilliDb}` | the VCA |
 | `vca.set_mute` | `{vcaId, mute}` | the VCA |
-| `group.add` | `{groupId, name, members?, vcaId?}` | the group |
+| `group.add` | `{groupId, name, members?, vcaId?}` (`vcaId` a VCA's id; `null` is `invalid_params`, leave the field out for no VCA) | the group |
 | `group.remove` | `{groupId}` | the group |
 | `group.rename` | `{groupId, name}` | the group |
 | `group.set_members` | `{groupId, members}` (any order, stored sorted) | the group |

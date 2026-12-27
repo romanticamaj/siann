@@ -370,6 +370,11 @@ TEST_CASE("Group and VCA commands refuse with their codes and change nothing", "
         {R"({"op":"group.set_members","groupId":"grp_1"})", "invalid_params"},
         {R"({"op":"group.set_vca","groupId":"grp_1"})", "invalid_params"},
         {R"({"op":"group.set_vca","groupId":"grp_1","vcaId":7})", "invalid_params"},
+        // group.add takes a VCA's id or no vcaId at all: null is group.set_vca's.
+        {R"({"op":"group.add","groupId":"grp_2","name":"G","vcaId":null})", "invalid_params"},
+        {R"({"op":"group.add","groupId":"grp_2","name":"G","members":["track:trk_3"],"vcaId":null})",
+         "invalid_params"},
+        {R"({"op":"group.add","groupId":"grp_2","name":"G","vcaId":7})", "invalid_params"},
         {R"({"op":"vca.add","vcaId":"vca_2","name":"x","gainMilliDb":0})", "invalid_params"},
         {R"({"op":"vca.set_mute","vcaId":"vca_1","mute":1})", "invalid_params"},
         {R"({"op":"group.set_mute","groupId":"grp_1","mute":"yes"})", "invalid_params"},
