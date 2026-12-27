@@ -1280,7 +1280,6 @@ and Node `protocol-parity`, app unit `capabilities` (fixture). 4 Node
 | m6b-midi-input (`engine.midi_inputs`, `engine.select_midi_inputs`, `midiInbox`, thru, `features.midiInput`) | Y (`[midi]` in `fake_midi_device_test`, realtime `midi_inbox_test` and `midi_input_test`, graph `midi_input_node_test`, playback `midi_thru_test`, `midi_input_methods_test`, `transport_methods_test`, `mcp_adapter_test`, `engine_midi_input_test`, `engine_launch_test`) | Y (realtime, graph, playback and engine host tests with `siann_rt_alloc_guard`; SiannNoLocks) | Y (`juce_midi_device_test`: the forwarder alone and a device on a MIDI system of the test's own; the list and the `not_found` refusal on this machine's own MIDI system, with or without devices) | Y (`midi-input-fixtures` against `scripts/generate-midi-input-fixtures.js`, `protocol-parity`; app unit `capabilities`) | 3 | - (a real keyboard is the maintainer's, 3.2; opening a real `juce::MidiInput` runs nowhere else; no UI and no part of the mockup; tour states changed: none) |
 | m6b-midi-record (MIDI takes, `kind`, `features.midiRecording`, `siann.midi_take.v1`, `--test-midi-script`) | Y (`[midi]` in realtime `midi_record_test`, session `midi_takes_test`, `engine_record_test`, `record_methods_test`, `mcp_adapter_test`, `engine_launch_test`; `[midi][record][monitor]` in `engine_midi_input_test`) | Y (`midi_record_test`, `engine_record_test` and `engine_midi_input_test` with `siann_rt_alloc_guard`) | - (no device of its own: the fake MIDI input and a scripted one) | Y (`protocol-parity`; app unit `capabilities`) | 3 | - (no new method, so no MCP tool (rule 2); no UI, tour states changed: none) |
 | m6b-ui-take-lanes | - (no engine change) | - | Y (`take-lanes`, `timeline-take-rows`, `timeline-geometry`, `glue-commands`, `track-list-port`, `capabilities`, `layout`, `key-preset`, `key-audit`, `key-commands-list`, `i18n-catalogs`; e2e `take-lanes.spec`, `i18n-fit.spec`) | Y (`protocol-parity` with `capabilities-no-clip-lanes.json`, `ui-tokens`, `mockup-fidelity`) | 3 | - (no new method, so no MCP tool (rule 2); F: the arrange mockup's `takes-a` carries no `data-part` ids (UI redesign 11.2), so the structure tests and the side-by-side screenshots against `takes-a.png` and `takes-a-state1.png` stand for it; tour states added, `feature: 'm6b-ui-take-lanes'`: lanes open, lanes closed with the title menu, after Takes to tracks) |
-| m6c-engine-master-channel (`Master.mute`, `Master.inserts`, `PluginSlot.master`, `master.set_mute`, `features.masterMute`, `features.masterInserts`) | Y (`[master]` in model `master_channel_test`, command `master_channel_commands_test` and the catalog in `commands_test`, session `master_session_test`, engine `plugin_graph_test`, playback `click_test`, `live_recompile_test` and `plugin_instances_test`, protocol `master_methods_test`, `plugin_methods_test` and `mcp_adapter_test`) | Y (`live_recompile_test` with `siann_rt_alloc_guard`: the mute is a parameter set, no recompile) | - (the fake plugin host stands for a real one; the null test runs against the same plugin on a bus) | Y (`fixture-parity` with `session-document-v6-master-channel.json` from `scripts/generate-model-fixtures.js`, `protocol-parity` with the capabilities fixtures) | 3 | - (no new method, so no MCP tool (rule 2): the command and `plugin.insert {master: true}` go through `execute` and plans; no UI, the strip's parts are `m6c-ui-master-channel`'s; tour states changed: none) |
 
 Per acceptance item (`m6b-writer-stall`): 1 `recording_test` "drain keeps
 appending and rewriting the header while a flush is held", "a failed flush ends
@@ -1622,6 +1621,7 @@ fixtures", app unit `capabilities`.
 | Feature | N | R | D | B | Platforms | Gaps |
 |---|---|---|---|---|---|---|
 | m6c-groups-vca (`Vca`, `Group`, `vca.*`, `group.*`, derived gain, format v7) | Y (`vca_group_test`, `group_vca_commands_test`, `vca_group_session_test`, `group_vca_methods_test`, graph `vca_fader_test`, `[vca]` in `offline_test` and `playback_test`; `commands_test`, `buses_methods_test`, `mcp_adapter_test` cascades) | Y (`vca_fader_test` with `siann_rt_alloc_guard`; `playback_test` `[vca]`: no recompile on a VCA's gain, mute or name) | Y (`read-model`, `edit-guard`, `capabilities`) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the commands go through `execute` and plans; 3: no UI and no part of the mockup; tour states changed: none) |
+| m6c-engine-master-channel (`Master.mute`, `Master.inserts`, `PluginSlot.master`, `master.set_mute`, `features.masterMute`, `features.masterInserts`) | Y (`[master]` in model `master_channel_test`, command `master_channel_commands_test`, session `master_session_test`, engine `plugin_graph_test`, playback `click_test`, `live_recompile_test` and `plugin_instances_test`, protocol `master_methods_test`, `plugin_methods_test` and `mcp_adapter_test`; the catalogs in `commands_test` (`[command]`, the list of names) and `cli_test` (the count)) | Y (`live_recompile_test` with `siann_rt_alloc_guard`: the mute is a parameter set, no recompile) | - (the fake plugin host stands for a real one; the null test runs against the same plugin on a bus) | Y (`fixture-parity` with `session-document-v6-master-channel.json` from `scripts/generate-model-fixtures.js`, `protocol-parity` with the capabilities fixtures) | 3 | - (no new method, so no MCP tool (rule 2): the command and `plugin.insert {master: true}` go through `execute` and plans; no UI, the strip's parts are `m6c-ui-master-channel`'s; tour states changed: none) |
 
 Per acceptance item (`m6c-groups-vca`): "VCA effects on derived gain are not
 touched entities" `group_vca_commands_test` (a VCA command declares the VCA
@@ -1630,7 +1630,32 @@ alone, no member's entity hash moves), `group_vca_methods_test` (no member in
 derived gain `vca_fader_test`, `offline_test` `[vca]`, `playback_test` `[vca]`.
 "group edits are one revision" `group_vca_commands_test` (`group.adjust_gain`,
 `group.set_mute`, `group.set_solo`: one revision, one undo restores every
-member), `vca_group_session_test` (journal replay and rollback).
+member; an empty group is one revision with an empty diff, undone),
+`vca_group_session_test` (journal replay and rollback; the journal records of
+`vca.set_gain`, `vca.set_mute` and `vca.rename` carry the VCA alone, and an
+empty group's edit is one journaled revision with an empty diff that replays).
+Out of scope, pinned: a lane target `vca:<id>` is `invalid_lane_target`
+(`automation_lane_test`, `group_vca_commands_test`); `group.add` refuses
+`vcaId: null` (`group_vca_commands_test`).
+
+Per acceptance item (`m6c-engine-master-channel`): 2 (the mute)
+`master_channel_commands_test` (one revision, undo and redo, a plan step and its
+rollback), `plugin_graph_test` "A muted master renders all-zero frames ...",
+`live_recompile_test` "A master.set_mute revision during playback is a parameter
+set and only the master meter falls silent", `click_test` "The click is
+unchanged by a muted master". 3 (master slots) `master_channel_commands_test`
+(`plugin.insert` and `plugin.remove` on the master), `plugin_methods_test`
+`[master]` (`plugin.instantiate {master: true}`, the registry refusals,
+`plugin.set_bypass`, `plugin.remove`, and `plugin.open_editor`,
+`plugin.set_parameter` and `plugin.close_editor` on a live master slot through
+a port that refuses an unknown slot), `plugin_instances_test` `[master]`,
+`plugin_graph_test` "The master's inserts run in order, stereo, before the
+master gain and mute" and the two `[master][pdc]` null tests (against the same
+plugin on a bus, alone and behind a latent track insert). 4
+`master_methods_test` (`engine.capabilities`), `master_channel_test` (a
+document without the fields hashes as before; a slot's `master` needs v3),
+`master_session_test`, `fixture-parity`, `protocol-parity`, `mcp_adapter_test`
+`[master]`.
 
 ### The rest of M6b, M6c, M7 (not started), with the counts of M5b and M6a
 
