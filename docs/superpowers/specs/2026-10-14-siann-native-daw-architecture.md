@@ -2955,7 +2955,7 @@ Rules:
   state, as a fade of length `"0"`). The schema stays `siann.entity.clip.v1` and
   clip mute adds no document format (the version rule below: an optional
   field omitted at its default does not move the version; the engine writes
-  the current format, `siann.session_document.v6` since m6b-midi-model), and any
+  the current format, `siann.session_document.v7` since m6c-groups-vca), and any
   document version may carry it, as `fadeIn` and `fadeOut`. Command
   `clip.set_mute {clipId, muted}`: `muted` is a required boolean (missing, not a
   boolean, or an extra field: `invalid_params`), an unknown clip `not_found`; it
@@ -5868,11 +5868,12 @@ MySong.siann/                    a directory
   `session_locked` too. A reused pid keeps a stale lock alive until that process
   ends; the user removes the file by hand then.
 - Atomic writes everywhere (temp + rename). Version field and migration functions
-  for every format change. The checkpoint's document is `siann.session_document.v6`
-  since m6b-midi-model (v2 from m5-ui-engine-loop-click, v3 from
-  m5b-engine-buses-sends, v4 from m5b-engine-markers, v5 from m6a-lanes); a v1 to
-  v5 checkpoint and journal records of those versions are read through the
-  migrations of "siann-model", the checkpoint is rewritten as v6 at the next
+  for every format change. The checkpoint's document is `siann.session_document.v7`
+  since m6c-groups-vca (v2 from m5-ui-engine-loop-click, v3 from
+  m5b-engine-buses-sends, v4 from m5b-engine-markers, v5 from m6a-lanes, v6 from
+  m6b-midi-model); a v1 to
+  v6 checkpoint and journal records of those versions are read through the
+  migrations of "siann-model", the checkpoint is rewritten as v7 at the next
   checkpoint, and
   the journal records stay as written.
 - The checkpoint may carry `transport: {cycle: <bool>, punch: {in: <bool>, out:
