@@ -9,13 +9,18 @@
 #include <utility>
 #include <vector>
 
+#include "siann/hash/jcs.hpp"
 #include "siann/io/durable_file.hpp"
+#include "siann/session/journal.hpp"
 #include "siann/session/session.hpp"
 
 namespace fs = std::filesystem;
 using siann::command::Command;
 using siann::json::Value;
+using siann::model::DiffEntry;
 using siann::model::Document;
+using siann::model::EntityRef;
+using siann::model::EntityType;
 using siann::model::Gain;
 using siann::session::OpenReport;
 using siann::session::Session;
@@ -138,6 +143,52 @@ TEST_CASE("Group and VCA edits survive a checkpoint and reopen, and journal-only
     Session replayed = Session::open(dir.bundle(), &report);
     CHECK_FALSE(report.checkpointVerified);
     check(replayed);
+}
+
+TEST_CASE("A group edit on an empty group is one journaled revision with an empty diff, and it replays",
+          "[session][group][journal]") {
+    TempDir dir;
+    std::vector<siann::hash::Digest> hashes;
+    const std::vector<std::string> edits{R"({"op":"group.adjust_gain","groupId":"grp_0","deltaMilliDb":-600})",
+                                         R"({"op":"group.set_mute","groupId":"grp_0","mute":true})",
+                                         R"({"op":"group.set_solo","groupId":"grp_0","solo":true})"};
+    siann::hash::Digest before{};
+    {
+        Session session = newSession(dir.bundle());
+        session.commit(setup(), "a", "t");
+        session.commit({cmd(R"({"op":"group.add","groupId":"grp_0","name":"Empty"})")}, "a", "t");
+        before = session.history().head().envelope.documentHash;
+        for (const std::string& json : edits) {
+            INFO(json);
+            const std::size_t revisions = session.history().revisions().size();
+            const auto& revision = session.commit({cmd(json)}, "a", "t");
+            CHECK(session.history().revisions().size() == revisions + 1);
+            CHECK(revision.diff.empty());
+            CHECK(revision.envelope.documentHash == before);
+        }
+        // Undoable like any other revision.
+        const auto& undone = session.undo("a", "t");
+        CHECK(undone.diff.empty());
+        CHECK(undone.envelope.documentHash == before);
+    }
+    const auto scan = siann::session::scanJournal(siann::io::readFile(dir.bundle() / "journal.ndjson"));
+    // The create record, setup, group.add, the three edits, the undo.
+    REQUIRE(scan.records.size() == 3 + edits.size() + 1);
+    for (std::size_t i = 0; i < edits.size(); ++i) {
+        const auto& record = scan.records[3 + i];
+        INFO(edits[i]);
+        REQUIRE(record.commands.size() == 1);
+        CHECK(record.commands[0].op() == siann::json::parse(edits[i]).find("op")->asString());
+        CHECK(record.diff.empty());
+        CHECK(record.envelope.documentHash == before);
+    }
+    // Journal-only replay gives the same revisions.
+    fs::remove(dir.bundle() / "session.json");
+    Session replayed = Session::open(dir.bundle());
+    REQUIRE(replayed.history().revisions().size() == scan.records.size());
+    CHECK(replayed.history().head().envelope.documentHash == before);
+    REQUIRE(replayed.history().head().document.group("grp_0") != nullptr);
+    CHECK(replayed.history().head().document.group("grp_0")->members.empty());
 }
 
 TEST_CASE("Rolling back a group.adjust_gain plan restores every member, after a reopen too",

@@ -198,6 +198,45 @@ TEST_CASE("group.adjust_gain keeps every member in the gain range or changes not
           "invalid_gain");
 }
 
+TEST_CASE("A group edit on a group with no members is one revision that changes nothing", "[command][group]") {
+    History history(Document::create("Song", 48'000), "test", "t0");
+    for (const std::string& json : setup()) {
+        history.commit({cmd(json)}, "test", "t");
+    }
+    history.commit({cmd(R"({"op":"group.add","groupId":"grp_0","name":"Empty"})")}, "test", "t");
+    const Document before = history.head().document;
+    for (const std::string& json :
+         {std::string(R"({"op":"group.adjust_gain","groupId":"grp_0","deltaMilliDb":-600})"),
+          std::string(R"({"op":"group.set_mute","groupId":"grp_0","mute":true})"),
+          std::string(R"({"op":"group.set_solo","groupId":"grp_0","solo":true})")}) {
+        INFO(json);
+        CHECK(prepare(before, cmd(json)).effects.empty());
+        const std::size_t revisions = history.revisions().size();
+        const std::string parent = history.head().envelope.id;
+        const Revision& revision = history.commit({cmd(json)}, "test", "t");
+        // One revision, committed like any other, with nothing in its diff.
+        CHECK(history.revisions().size() == revisions + 1);
+        CHECK(revision.envelope.id != parent);
+        CHECK(revision.diff.empty());
+        REQUIRE(revision.commands.size() == 1);
+        CHECK(revision.envelope.documentHash == before.documentHash());
+        CHECK(revision.document.documentHash() == before.documentHash());
+        // It is undone like any other.
+        const Revision& undone = history.undo("test", "t");
+        CHECK(undone.diff.empty());
+        CHECK(undone.document.documentHash() == before.documentHash());
+        CHECK(history.revisions().size() == revisions + 2);
+    }
+    // The params are checked all the same; with no member no gain leaves the range.
+    CHECK(errorCode(before, R"({"op":"group.adjust_gain","groupId":"grp_0","deltaMilliDb":"-600"})") ==
+          "invalid_params");
+    CHECK(errorCode(before, R"({"op":"group.adjust_gain","groupId":"grp_0"})") == "invalid_params");
+    CHECK(errorCode(before, R"({"op":"group.set_mute","groupId":"grp_0","mute":1})") == "invalid_params");
+    CHECK(errorCode(before, R"({"op":"group.set_solo","groupId":"grp_0","solo":true,"extra":1})") ==
+          "invalid_params");
+    CHECK(errorCode(before, R"({"op":"group.adjust_gain","groupId":"grp_0","deltaMilliDb":24001})") == "no error");
+}
+
 TEST_CASE("Each structure command declares exactly its group or VCA", "[command][group][vca]") {
     const Document doc = base();
     const auto effects = [&doc](const std::string& json) { return prepare(doc, cmd(json)).effects; };

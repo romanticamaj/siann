@@ -3366,7 +3366,12 @@ Rules:
     leave the gain range the command is `invalid_gain` and nothing changes;
     automation lanes are not touched), `group.set_mute {groupId, mute}` and
     `group.set_solo {groupId, solo}` set each member's flag. One undo restores
-    every member.
+    every member. On a group with no members each of the three is still one
+    revision: it declares nothing, changes no entity (the document hash holds and
+    the journal record's diff is empty) and is undone like any other. Its
+    params are checked all the same (a missing or mistyped field is
+    `invalid_params`); with no member there is no gain to leave the range, so no
+    `invalid_gain`.
   - An unknown group, VCA or member is `not_found`; any other field, a missing or
     mistyped one included, `invalid_params`.
   - `track.remove` and `bus.remove` drop the removed channel from its group's
