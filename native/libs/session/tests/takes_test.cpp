@@ -918,9 +918,11 @@ TEST_CASE("A take on a track without a name, or with a very long one, still gets
     CHECK(siann::model::isValidMediaName(name));
     REQUIRE(name.size() > suffix.size());
     CHECK(name.substr(name.size() - suffix.size()) == suffix);
-    // Cut at a character: 82 whole U+8072 (246 bytes) and the suffix's 7.
-    CHECK(name.size() == 82 * 3 + suffix.size());
-    CHECK(name.compare(0, 82 * 3, longName, 0, 82 * 3) == 0);
+    // The track's part has 255 - 1 - 5 - 19 = 230 bytes at most (the space, "Take "
+    // and the longest number), the same whatever the number, and is cut at a
+    // character: 76 whole U+8072 (228 bytes).
+    CHECK(name.size() == 76 * 3 + suffix.size());
+    CHECK(name.compare(0, 76 * 3, longName, 0, 76 * 3) == 0);
 }
 
 TEST_CASE("A take recovered onto a new track is named after that track", "[takes][take-names][recovery]") {

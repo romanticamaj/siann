@@ -2137,13 +2137,14 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   track, that track's name, which is the take id); a later `track.rename` does not
   rename the media. Each `/` and `\` of the track's name becomes `-`, so the name
   never reads as a path (an export may use it as a file name). A track name that is
-  empty or only spaces gives `Take <N>`. A track name too long for the 255 bytes of
-  a media name is cut at a whole UTF-8 character so that the name with its number
-  fits. `N` is one more than the highest number among the media of main's head
-  whose name is exactly that prefix and a decimal number without a leading zero (a
-  name a user gave counts), and the takes of one commit count on in the order they
-  commit, so no two media of the document get the same take name from the engine; 1
-  when there is none. The number is not a counter kept anywhere: a take an undo
+  empty or only spaces gives `Take <N>`. The track's part is cut to 230 bytes at a
+  whole UTF-8 character (255, less the space, "Take " and a number of 19 digits),
+  the same cut whatever the number, so the name always fits a media name and the
+  numbers of one track name count on. `N` is one more than the highest number among
+  the media of main's head whose name is exactly that prefix and a decimal number
+  without a leading zero, of 18 digits at most (a name a user gave counts), and the
+  takes of one commit count on in the order they commit, so the engine gives no two
+  media of the document the same take name; 1 when there is none. The number is not a counter kept anywhere: a take an undo
   removed frees its number, and the commands of the revision hold the name, so a
   replay, a save and a reload give the same one. The word "Take" is not translated:
   it is data of the document, as an imported file's name is, and `media.rename`
