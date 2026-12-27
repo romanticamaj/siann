@@ -139,6 +139,32 @@ resent with the same id: unless the client has adopted another id since, or a
 buffered event names one, it re-authenticates, since the auth reply names the
 current session, and syncs on the new connection.
 
+The server answers a request while its pump runs and sends the pump's events at
+its end, so that `session_mismatch` can reach the client before the
+`session.opened` it follows from, and re-authenticating closes the socket the
+event is on. Two rules keep the client in step (the session client, 2026-12-27;
+no server change):
+
+- An auth reply that follows such a `session_mismatch` and names another
+  `sessionId` than the one the client held stands for the lost
+  `session.opened`: the client counts the session epoch it would have counted
+  for the event, in the same step as it adopts the id. Any other reconnect is
+  no epoch.
+- A `session.create` or `session.open` still unanswered at that moment may be
+  the request that switched the session, with its answer on the closed socket.
+  The client does not fail it at once: on the new connection it sends the same
+  `requestId` again with the `sessionId` the auth reply named and
+  `expectedRevision: "r0"`, which is no session's head (revision ids start at
+  `r1`). The idempotency cache answers a duplicate before the revision check
+  and is dropped with each session (Protocol v0 item 5), so the answer is the
+  original one while the server still serves the session that request opened,
+  and `revision_mismatch` with nothing executed otherwise. The client resolves
+  the request only with an ok answer whose `sessionId` is the one the auth
+  reply named; a `revision_mismatch`, or an answer naming another session,
+  fails it as `disconnected`, and any other error is the request's own. No
+  other request is carried over: one that named the old session is never
+  applied to the new one.
+
 ### `meters.legend`
 
 Published when the engine publishes a graph with meters:

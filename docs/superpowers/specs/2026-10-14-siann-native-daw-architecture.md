@@ -5817,8 +5817,16 @@ MySong.siann/                    a directory
   still opens the bundle opened last (the record's first entry). Close Project
   and New with a project open are declined while recording or committing.
   The window follows `session.opened`: a session epoch in the session client
-  (bumped by `session.opened` and by an event that names another session, not
-  by a reconnect) drops the old session's selection and view. The saved mark
+  (bumped by `session.opened`, by an event that names another session, and by
+  the auth reply of a re-authentication that a `session_mismatch` forced when
+  it names another session than the one held, since the engine answers
+  requests before it sends a pump's events and that event is then lost with
+  the closed socket; not by any other reconnect) drops the old session's
+  selection and view. A `session.create` or `session.open` whose answer was
+  lost to that re-authentication is asked again from the idempotency cache
+  without running (`expectedRevision: "r0"`; Protocol events v1, "Client read
+  model"), so the start view never shows a refusal over a project the engine
+  serves. The saved mark
   is the renderer's: its baseline is the head revision at the first sync, at
   every epoch and the revision `session.save` answers. Studio Setup lists
   `engine.devices` by driver kind and by `name` (an id is never shown), sends
