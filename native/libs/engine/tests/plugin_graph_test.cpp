@@ -464,3 +464,158 @@ TEST_CASE("PDC null test: a latent master insert behind a latent insert on one o
     }
     CHECK(lined);
 }
+
+// m6c-sidechain (spec, "Latency model" and "Channels and I/O"): a slot's sidechain
+// from the document compiles to an edge from the source's post-fader tap into the
+// slot's second port, aligned with the main input like any summing input.
+namespace {
+
+// The node a keyed source builds: the key port when the slot has a sidechain, is
+// not bypassed and the instance reports the capability (engine::keyChannels).
+class KeyedSource final : public PluginNodeSource {
+public:
+    std::unique_ptr<siann::graph::Node> pluginNode(const siann::model::PluginSlot& slot, int channels) const override {
+        const auto it = plugins.find(slot.id);
+        if (it == plugins.end()) {
+            return nullptr;
+        }
+        auto node = std::make_unique<siann::graph::PluginNode>(*it->second, channels, 48'000, false);
+        node->setBypass(slot.bypass);
+        node->setKeyChannels(siann::engine::keyChannels(slot, *it->second));
+        return node;
+    }
+    std::map<std::string, DoublePlugin*> plugins;
+};
+
+// Tracks A and B carrying the same clip at the same place; B outputs to a muted
+// bus, so only A reaches the master unless a test reroutes it.
+struct KeyFixture : Fixture {
+    KeyFixture() {
+        exec(R"({"op":"clip.move","clipId":"clp_b","position":{"domain":"audio","value":"100"}})");
+        exec(R"({"op":"bus.add","busId":"bus_m","name":"Muted"})");
+        exec(R"({"op":"bus.set_mute","busId":"bus_m","mute":true})");
+        exec(R"({"op":"track.set_output","trackId":"trk_b","output":{"busId":"bus_m"}})");
+    }
+    void key(const std::string& slotId, const std::string& source) {
+        exec(R"({"op":"plugin.set_sidechain","slotId":")" + slotId + R"(","source":)" + source + "}");
+    }
+};
+
+}  // namespace
+
+TEST_CASE("PDC null test: a sidechain from the document lines up with the main input", "[engine][plugin][sidechain][pdc]") {
+    KeyFixture f;
+    f.exec(insert("slt_delay", "trk_a", 0));
+    f.exec(insert("slt_key", "trk_a", 1));
+    f.key("slt_key", R"({"trackId":"trk_b"})");
+    DoublePlugin delay(300);
+    DoublePlugin keyed;
+    keyed.keyed = true;
+    KeyedSource source;
+    source.plugins = {{"slt_delay", &delay}, {"slt_key", &keyed}};
+    auto graph = compileDocument(f.doc(), f.library(), 128, &source);
+    CHECK(graph->totalLatency() == 300);
+    const AudioBuffer nulled = renderGraph(*graph, 0, 5'000, 48'000);
+    CHECK(allZero(nulled));
+    CHECK(keyed.lastKeyChannels.load() == 2);
+
+    // Without the key the track is heard.
+    f.key("slt_key", "null");
+    DoublePlugin delay2(300);
+    DoublePlugin keyed2;
+    keyed2.keyed = true;
+    KeyedSource unkeyed;
+    unkeyed.plugins = {{"slt_delay", &delay2}, {"slt_key", &keyed2}};
+    CHECK_FALSE(allZero(render(f.doc(), f.library(), &unkeyed)));
+    CHECK(keyed2.lastKeyChannels.load() == 0);
+}
+
+TEST_CASE("PDC null test: a sidechain still nulls with the latent insert on the key's track", "[engine][plugin][sidechain][pdc]") {
+    KeyFixture f;
+    f.exec(insert("slt_delay", "trk_b", 0));
+    f.exec(insert("slt_key", "trk_a", 0));
+    f.key("slt_key", R"({"trackId":"trk_b"})");
+    DoublePlugin delay(300);
+    DoublePlugin keyed;
+    keyed.keyed = true;
+    KeyedSource source;
+    source.plugins = {{"slt_delay", &delay}, {"slt_key", &keyed}};
+    auto graph = compileDocument(f.doc(), f.library(), 128, &source);
+    // The key arrives 300 frames late, so the main edge into the keyed slot waits.
+    CHECK(graph->totalLatency() == 300);
+    CHECK(allZero(renderGraph(*graph, 0, 5'000, 48'000)));
+}
+
+TEST_CASE("PDC null test: a bus as the sidechain source", "[engine][plugin][sidechain][pdc]") {
+    KeyFixture f;
+    f.exec(R"({"op":"bus.add","busId":"bus_s","name":"Source"})");
+    f.exec(R"({"op":"bus.set_output","busId":"bus_s","output":{"busId":"bus_m"}})");
+    f.exec(R"({"op":"track.set_output","trackId":"trk_b","output":{"busId":"bus_s"}})");
+    f.exec(insert("slt_delay", "trk_a", 0));
+    f.exec(insert("slt_key", "trk_a", 1));
+    f.key("slt_key", R"({"busId":"bus_s"})");
+    DoublePlugin delay(300);
+    DoublePlugin keyed;
+    keyed.keyed = true;
+    KeyedSource source;
+    source.plugins = {{"slt_delay", &delay}, {"slt_key", &keyed}};
+    CHECK(allZero(render(f.doc(), f.library(), &source)));
+}
+
+TEST_CASE("PDC null test: a keyed slot on a bus and on the master", "[engine][plugin][sidechain][pdc]") {
+    SECTION("on a bus") {
+        KeyFixture f;
+        f.exec(R"({"op":"bus.add","busId":"bus_k","name":"Keyed"})");
+        f.exec(R"({"op":"track.set_output","trackId":"trk_a","output":{"busId":"bus_k"}})");
+        f.exec(insert("slt_delay", "trk_a", 0));
+        f.exec(busInsert("slt_key", "bus_k"));
+        f.key("slt_key", R"({"trackId":"trk_b"})");
+        DoublePlugin delay(300);
+        DoublePlugin keyed;
+        keyed.keyed = true;
+        KeyedSource source;
+        source.plugins = {{"slt_delay", &delay}, {"slt_key", &keyed}};
+        CHECK(allZero(render(f.doc(), f.library(), &source)));
+    }
+    SECTION("on the master") {
+        KeyFixture f;
+        f.exec(insert("slt_delay", "trk_a", 0));
+        f.exec(masterInsert("slt_key", 0));
+        f.key("slt_key", R"({"trackId":"trk_b"})");
+        DoublePlugin delay(300);
+        DoublePlugin keyed;
+        keyed.keyed = true;
+        KeyedSource source;
+        source.plugins = {{"slt_delay", &delay}, {"slt_key", &keyed}};
+        auto graph = compileDocument(f.doc(), f.library(), 128, &source);
+        CHECK(graph->totalLatency() == 300);
+        CHECK(allZero(renderGraph(*graph, 0, 5'000, 48'000)));
+    }
+}
+
+TEST_CASE("A slot whose instance has no sidechain, or that is bypassed, gets no key edge", "[engine][plugin][sidechain]") {
+    KeyFixture f;
+    f.exec(insert("slt_delay", "trk_b", 0));
+    f.exec(insert("slt_key", "trk_a", 0));
+    const auto renderWith = [&](bool capability) {
+        DoublePlugin delay(300);
+        DoublePlugin plugin;
+        plugin.keyed = capability;
+        KeyedSource source;
+        source.plugins = {{"slt_delay", &delay}, {"slt_key", &plugin}};
+        auto graph = compileDocument(f.doc(), f.library(), 128, &source);
+        return std::make_pair(graph->totalLatency(), renderGraph(*graph, 0, 5'000, 48'000));
+    };
+    const auto [plainLatency, plain] = renderWith(false);
+    f.key("slt_key", R"({"trackId":"trk_b"})");
+    const auto [incapableLatency, incapable] = renderWith(false);
+    CHECK_FALSE(allZero(incapable));
+    CHECK(incapable.samples == plain.samples);
+    CHECK(incapableLatency == plainLatency);
+    // Bypassed: no edge, no latency from the key's track.
+    f.exec(R"({"op":"plugin.set_bypass","slotId":"slt_key","bypass":true})");
+    const auto [bypassedLatency, bypassed] = renderWith(true);
+    CHECK(bypassed.samples == plain.samples);
+    CHECK(bypassedLatency == plainLatency);
+    CHECK(siann::engine::keyChannels(*f.doc().pluginSlot("slt_key"), DoublePlugin{}) == 0);
+}

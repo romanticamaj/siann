@@ -322,6 +322,22 @@ graph::NodeId wireMaster(GraphBuilder& builder, const model::Document& document,
     return fader;
 }
 
+int keyChannels(const model::PluginSlot& slot, const host::PluginInstance& instance) {
+    (void)slot;
+    (void)instance;
+    return 0;
+}
+
+void wireSidechains(GraphBuilder& builder, const model::Document& document,
+                    const std::map<std::string, NodeId>& slotNodes, const std::map<std::string, TrackTaps>& tracks,
+                    const MixWiring& wiring) {
+    (void)builder;
+    (void)document;
+    (void)slotNodes;
+    (void)tracks;
+    (void)wiring;
+}
+
 graph::ClipFade clipFade(const model::Clip& clip) noexcept {
     const auto curve = [](model::FadeCurve c) {
         return c == model::FadeCurve::equal_power ? graph::FadeCurve::equal_power : graph::FadeCurve::linear;
