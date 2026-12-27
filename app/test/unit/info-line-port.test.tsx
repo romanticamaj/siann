@@ -23,7 +23,7 @@ import * as path from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import type { Locale, LocaleStore } from '../../src/renderer/i18n/locale';
-import { installLocaleStore, localeStore } from '../../src/renderer/i18n/t';
+import { installLocaleStore, localeStore, translator } from '../../src/renderer/i18n/t';
 import type { Capabilities } from '../../src/renderer/model/capabilities';
 import type { ClipEntity, MediaEntity } from '../../src/renderer/model/document';
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
@@ -31,6 +31,7 @@ import type { Snapshot } from '../../src/renderer/model/read-model';
 import type { SessionClient } from '../../src/renderer/model/session-client';
 import { InfoLine, InfoValueField } from '../../src/renderer/timeline/InfoLine';
 import { trackColourVar } from '../../src/renderer/timeline/track-colour';
+import { hintLineMarkup } from './support/arrange-mockup';
 import { byAttr, byClass, classes, elements, find, findAll, loadMockup, parse, sig, styleOf, text, type Element } from './support/mockup';
 import { clip, media, snapshotOf, track } from './support/timeline';
 
@@ -272,4 +273,48 @@ test('while edited, a field is span.f > b.num > input holding the value; the lab
 test('the name follows a media.rename (m5b-ui-media: the Media tab renames, the next snapshot shows it)', () => {
   assert.equal(text(find(render(session(), 'clp_ch'), byAttr('data-testid', 'info-name'))), 'Chorus A · take 3');
   assert.equal(text(find(render(session(named('chorus_a.wav')), 'clp_ch'), byAttr('data-testid', 'info-name'))), 'chorus_a.wav');
+});
+
+// m5c-ui-toolbar-ruler (UI redesign 11.1, "Tools and their tooltip";
+// toolbar-a's #hintLine): with no clip selected the line is
+// .infoline.hintmode: the active tool's name in <b>, its sentence, and at the
+// right the previous and next tool keys. With a clip the fields come back.
+function renderHint(snapshot: Snapshot, clipId: string | null, tool: 'select' | 'split' | 'zoom', locale?: Locale): Element {
+  const before = localeStore();
+  if (locale) installLocaleStore({ subscribe: () => () => undefined, getSnapshot: () => locale, setLocale: () => undefined } as unknown as LocaleStore);
+  try {
+    return find(
+      parse(
+        renderToStaticMarkup(
+          <CapabilitiesContext.Provider value={FULL}>
+            <InfoLine client={client(snapshot)} clipId={clipId} tool={tool} />
+          </CapabilitiesContext.Provider>,
+        ),
+      ),
+      byClass('infoline'),
+    );
+  } finally {
+    installLocaleStore(before);
+  }
+}
+
+test('nothing selected, a tool given: .infoline.hintmode with the tool, its sentence and the previous and next keys', () => {
+  const en = translator('en');
+  const app = renderHint(session(), null, 'split');
+  const mockup = hintLineMarkup(2);
+  assert.ok(classes(app).includes('infoline') && classes(app).includes('hintmode'));
+  assert.equal(app.attrs['data-part'], 'info-line');
+  assert.equal(app.attrs['data-clip'], '');
+  assert.deepEqual(elements(app).map((el) => el.tag), elements(mockup).map((el) => el.tag));
+  const [name, sentence, keys] = elements(app);
+  assert.equal(text(find(name!, (el) => el.tag === 'b')), en('command.tool.split'));
+  assert.equal(text(sentence!), en('tool.splitHint', { key: 'Ctrl' }));
+  assert.equal(text(keys!), en('info.toolKeys', { previous: 'F9', next: 'F10' }));
+  assert.deepEqual(findAll(app, byClass('f')), [], 'no field');
+  const zh = renderHint(session(), null, 'select', 'zh-Hant');
+  assert.equal(text(elements(zh)[2]!), 'F9 / F10：上一個 / 下一個工具');
+  // With a clip the fields again.
+  const withClip = renderHint(session(), 'clp_ch', 'split');
+  assert.ok(!classes(withClip).includes('hintmode'));
+  assert.equal(findAll(withClip, byClass('f')).length, 8);
 });

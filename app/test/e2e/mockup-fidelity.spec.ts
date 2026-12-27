@@ -827,7 +827,7 @@ for (const [locale, setting] of Object.entries(MANIFEST.locales)) {
       await page.keyboard.press('Escape');
       await expect(page.getByTestId('repeat-dialog')).toBeHidden();
 
-      await page.getByTestId('snap-toggle').locator('svg').last().click();
+      await page.getByTestId('snap-type').click();
       await expect(page.getByTestId('snap-type-menu')).toBeVisible();
       await page.mouse.move(VIEW.width - 2, 1);
       await painted(page);

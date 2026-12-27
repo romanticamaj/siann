@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { nudgeCommand } from '../../src/renderer/timeline/edit-commands';
+import { gridStepFrames } from '../../src/renderer/timeline/snap';
 import { applyClipCommands } from './support/apply';
 import { clip, media, snapshotOf, track } from './support/timeline';
 
@@ -99,4 +100,17 @@ test('one list for the selection, the step\'s sign taken from the direction for 
   assert.equal(nudgeCommand(session(), [], 2000n, 'position'), null);
   assert.equal(nudgeCommand(session(), ['clp_a'], 0n, 'position'), null);
   assert.equal(nudgeCommand(session(), ['clp_gone'], 2000n, 'endLeft'), null);
+});
+
+// m5c-ui-toolbar-ruler (UI redesign 11.1, "The grid"): the nudge step is one
+// step of the grid value at the selection's start (gridStepFrames), Triplets
+// included: 1/16 is 6000 frames at 120 BPM, 1/16T 4000.
+test('the nudge step follows the grid value: 1/16 and 1/16T', () => {
+  const snapshot = session();
+  const sixteenth = gridStepFrames({ on: true, grid: '1/16' }, 100, [], 48000, 10000n);
+  const triplet = gridStepFrames({ on: true, grid: '1/16', triplet: true }, 100, [], 48000, 10000n);
+  assert.equal(sixteenth, 6000n);
+  assert.equal(triplet, 4000n);
+  assert.equal(pos(nudgeCommand(snapshot, ['clp_a'], sixteenth, 'position')!.commands[0] as never), '16000');
+  assert.equal(pos(nudgeCommand(snapshot, ['clp_a'], -triplet, 'position')!.commands[0] as never), '6000');
 });

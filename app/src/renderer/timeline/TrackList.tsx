@@ -117,6 +117,7 @@ import { DEFAULT_LANE_HEIGHT, clampLaneHeight, laneRowTop, type Viewport } from 
 import { HeaderMeters, type SlotRect } from './HeaderMeters';
 import { accurateSlots, laneName, laneTitle, precisionOf } from './lane-precision';
 import { markersEnabled } from './markers';
+import { MarkerHead } from './MarkerMenus';
 import type { TrackSelectMode } from './selection';
 import { ADD_TRACK_PANEL_ID } from './AddTrackPanel';
 import { renameTrackCommand } from './track-commands';
@@ -366,10 +367,7 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
           and the marker commands; otherwise the row's box stays, empty, so
           headers and lanes stay level (UI redesign 3.0). */}
       {markersEnabled(can) ? (
-        <div className="mk" data-part="marker-head">
-          <Icon name="flag" />
-          {t('markers.label')}
-        </div>
+        <MarkerHead snapshot={snapshot} timeline={timeline} />
       ) : (
         <div aria-hidden="true" />
       )}

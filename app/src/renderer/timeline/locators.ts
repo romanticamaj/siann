@@ -212,3 +212,31 @@ export function parseLocator(text: string, which: 'left' | 'right', range: Locat
   const at = BigInt(ticksToFrames(ticks, tempo, sampleRate));
   return which === 'left' ? setLeft(range, at) : setRight(range, at);
 }
+
+// The band's text (m5c-ui-toolbar-ruler; UI redesign 11.1, "The ruler's
+// text"; ruler-markers' locband): "L 9.1" at its left, "13.1 R" at its right
+// and the catalog's word for cycle in the middle while cycle is on, each part
+// LABEL_INSET from the ends and from the next. Too narrow for all three, the
+// word goes first, then the positions, leaving L and R.
+export interface BandText {
+  readonly left: string;
+  readonly middle: string;
+  readonly right: string;
+}
+
+export function bandText(
+  range: { readonly left: bigint; readonly right: bigint },
+  tempo: readonly TempoPoint[],
+  sampleRate: number,
+  cycle: boolean,
+  word: string,
+  width: number,
+  measure: (text: string) => number,
+): BandText {
+  const left = `L ${barBeat(range.left, tempo, sampleRate)}`;
+  const right = `${barBeat(range.right, tempo, sampleRate)} R`;
+  const plain = measure(left) + measure(right) + 3 * LABEL_INSET;
+  if (cycle && word && plain + measure(word) + LABEL_INSET <= width) return { left, middle: word, right };
+  if (plain <= width) return { left, middle: '', right };
+  return { left: 'L', middle: '', right: 'R' };
+}

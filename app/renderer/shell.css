@@ -22,7 +22,7 @@
 /* The app's overlays, which the mockup does not draw, keep the plain text
    styles of the page before the port: every zone takes base.css's body text,
    as the mockup does. */
-.toasts, .about-panel, .confirm-dialog, .studio-setup, .start-view, .time-format-menu, .grid-type-menu, .event-display-menu, .click-level, .record-options, .pending-takes, .key-commands, .track-menu, .take-menu, .add-track-pop, .send-menu, .output-menu, dialog.dlg {
+.toasts, .about-panel, .confirm-dialog, .studio-setup, .start-view, .time-format-menu, .event-display-menu, .grid-menu, .snap-type-menu, .ruler-menu, .marker-menu, .marker-go-menu, .tool-tooltip, .click-level, .record-options, .pending-takes, .key-commands, .track-menu, .take-menu, .add-track-pop, .send-menu, .output-menu, dialog.dlg {
   line-height: var(--line-height);
   letter-spacing: normal;
   font-variant-numeric: tabular-nums;
@@ -35,7 +35,7 @@
    fields .field, the track list's .add, a menu's .mi, the status bar's .devseg, a switch's .segc buttons) takes none of
    these: the shared rules draw it, over the reset below. */
 button, select, input { font: inherit; color: inherit; }
-button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .session, .devseg, .segc > button)) {
+button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .session, .zb, .zt, .mb, .devseg, .segc > button)) {
   white-space: nowrap;
   min-height: var(--control-h);
   padding: 0 calc(var(--space) * 2);
@@ -44,7 +44,7 @@ button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t
   border-radius: var(--radius-m);
   cursor: pointer;
 }
-button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .session, .devseg, .segc > button)):hover:not(:disabled) { background: var(--bg-5); }
+button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .session, .zb, .zt, .mb, .devseg, .segc > button)):hover:not(:disabled) { background: var(--bg-5); }
 button:disabled { color: var(--tx-4); cursor: default; }
 /* A transport button without a device is the way into Studio Setup
    (m5b-ui-project): aria-disabled, so it still takes the click, and drawn as
@@ -53,11 +53,11 @@ button[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 /* Record too (m5b-ui-recording): the shared .tbtn.rec red (0,2,0) outweighs
    the two rules above, so a disabled Record is dimmed by its own state. */
 .tbtn.rec[aria-disabled="true"], .tbtn.rec:disabled { color: var(--tx-4); }
-button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .session, .devseg, .segc > button))[aria-pressed="true"] { background: var(--bg-5); border-color: var(--tx-3); }
+button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t, .hrow, .field, .add, .tog, .go, .mi, .session, .zb, .zt, .mb, .devseg, .segc > button))[aria-pressed="true"] { background: var(--bg-5); border-color: var(--tx-3); }
 /* A ported button: Chromium's button rules undone (padding, border,
    background, and the letter spacing and case it resets, both compared
    styles), at no specificity, so every shared rule wins. */
-:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, button.session, button.devseg, .segc > button) {
+:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, button.session, button.zb, button.zt, button.mb, button.devseg, .segc > button) {
   margin: 0;
   padding: 0;
   border: 0;
@@ -67,8 +67,8 @@ button:where(:not(.tbtn, .iconbtn, .aibtn, .about, .tab, .msr, .pk, .b, .btn, .t
   text-align: inherit;
   cursor: pointer;
 }
-:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, button.session, button.devseg, .segc > button):disabled { cursor: default; }
-:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, button.session, button.devseg, .segc > button)[aria-disabled="true"] { cursor: default; }
+:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, button.session, button.zb, button.zt, button.mb, button.devseg, .segc > button):disabled { cursor: default; }
+:where(button.tbtn, button.iconbtn, button.aibtn, button.about, button.tab, button.msr, button.pk, button.b, button.btn, button.t, button.hrow, button.field, button.add, button.tog, button.go, button.mi, button.session, button.zb, button.zt, button.mb, button.devseg, .segc > button)[aria-disabled="true"] { cursor: default; }
 select, input:not([type]), input[type="text"] {
   min-height: var(--control-h);
   background: var(--bg-3);
@@ -319,10 +319,9 @@ code, dd { font-family: var(--font-mono); }
   border-radius: var(--radius-m);
 }
 .click-level-value { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--tx-2); }
-/* The position display's time format menu (right-click; spec 3.2), the
-   project zone toolbar's grid type menu and the event display's context menu
-   (m5-ui-port-toolbar), one look. */
-.time-format-menu, .grid-type-menu, .event-display-menu {
+/* The position display's time format menu (right-click; spec 3.2) and the
+   event display's context menu (m5-ui-port-toolbar), one look. */
+.time-format-menu, .event-display-menu {
   position: fixed;
   z-index: 30;
   display: flex;
@@ -419,18 +418,89 @@ code, dd { font-family: var(--font-mono); }
 .timeline { display: contents; }
 /* The toolbar and the info line are ui/project-zone.css's .arr-toolbar and
    .infoline (m5-ui-port-toolbar). The app's own pieces around them: the
-   refusal line, which draws nothing while empty, and the empty boxes of the
-   absent parts (spec 3.0): a tool, snap,
-   the grid type or auto-scroll on an engine without its commands, a tool's
-   box (--tool-w, the shared rule's least width) and a field's height (the
-   follow field's width is its icon, padding and border). */
+   refusal line, which draws nothing while empty. An absent part takes no
+   space (m5c-ui-toolbar-ruler). */
 .timeline-error { min-width: 0; color: var(--err); font-size: var(--fs-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .timeline-error:empty { display: none; }
-.tool-empty { display: block; flex: none; height: var(--control-h); }
-.tool-empty { width: var(--tool-w); }
-.field-empty { display: block; flex: none; height: var(--field-h); }
-.auto-scroll-empty { width: calc(2 * var(--space-1h) + var(--icon-s) + 2 * var(--hairline)); }
-.tool-empty, .field-empty { pointer-events: none; }
+/* The toolbar of toolbar-a (m5c-ui-toolbar-ruler; UI redesign 11.1): what the
+   review draws and its report does not list as shared (.gap, sub, .split,
+   .hint, .hintmode) is styled under the toolbar's and the info line's own
+   root classes only. A disabled tool keeps its hover (its tooltip says why). */
+/* The zone's one column is the zone's width: what its toolbar or info line
+   holds never widens the zone under the right zone; each row gives way inside
+   it (m5c-ui-toolbar-ruler; UI redesign 11.1, "What snapping does"). */
+.zone-project { grid-template-columns: minmax(0, 1fr); }
+.zone-project [data-part="info-line"] { min-width: 0; overflow: hidden; }
+.tb-port .gap { width: var(--hairline); background: var(--line-2); margin: var(--space) var(--space-half); }
+/* toolbar-a's colours: the tool icons --tx-2, a hovered tool --tx-1 on
+   --bg-3, a hovered field --tx-1, the type's and the value's <em> --tx-2; a
+   disabled tool --tx-4. Named by the toolbar's own parts, so no selector
+   here is one of ui/project-zone.css's. */
+.tb-port [data-part="tools"] > button:not(.on) { color: var(--tx-2); }
+.tb-port [data-part="tools"] > button:not(.on):hover { background: var(--bg-3); color: var(--tx-1); }
+.tb-port [data-part="tools"] > button:not(.on)[aria-disabled="true"], .tb-port [data-part="tools"] > button:not(.on)[aria-disabled="true"]:hover { color: var(--tx-4); }
+.tb-port > button:hover, .tb-port .split > button:hover { color: var(--tx-1); }
+.tb-port em { color: var(--tx-2); }
+.tb-port sub { font: var(--fw-ui) var(--fs-9) var(--font-num); color: var(--tx-hint); align-self: flex-end; margin-bottom: var(--space-half); vertical-align: baseline; }
+.tb-port .on sub { color: var(--tx-2); }
+.tb-port [aria-disabled="true"], .tb-port [aria-disabled="true"] sub { color: var(--tx-4); }
+.tb-port .split { display: flex; }
+.tb-port .split > :first-child { border-radius: var(--radius-m) 0 0 var(--radius-m); }
+.tb-port .split > :last-child { border-radius: 0 var(--radius-m) var(--radius-m) 0; border-left: 0; padding: 0 var(--space-1h); }
+/* Short of room the hint shortens to nothing first (it alone shrinks at the
+   full rate), then auto-scroll loses its word down to its icon; the tools,
+   the snap buttons and the grid field keep their content's width. Only past
+   that (a locale whose words are much longer) the plan's name in the pill
+   shortens; its icon and its Ghosts toggle stay whole. */
+.tb-port .hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx-hint); font-size: var(--fs-small); }
+.tb-port [data-part="auto-scroll"] { flex-shrink: 0.001; min-width: calc(var(--space-7q) * 2 + var(--icon-s) + var(--space-5q) + var(--hairline) * 2); overflow: hidden; }
+.tb-port [data-part="auto-scroll"] > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tb-port .overlaypill { flex-shrink: 0.00001; min-width: 0; }
+.tb-port .overlaypill > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tb-port .overlaypill > svg, .tb-port .overlaypill .tog { flex: none; }
+.info-hint.hintmode { color: var(--tx-hint); gap: var(--space-3h); }
+.info-hint b { color: var(--tx-2); font-weight: 600; }
+/* Short of room the sentence shortens; the tool's name and the keys stay whole. */
+.info-hint > span { flex: none; }
+.info-hint > span:nth-child(2) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.info-hint .keys { margin-left: auto; }
+/* The marker head (UI redesign 11.1; ruler-markers): the review's gaps;
+   "Markers" gives way first in a narrow list, then the buttons' words (each
+   whole in its tooltip). */
+.marker-head { gap: var(--space); padding-right: var(--space-1h); color: var(--tx-2); }
+.marker-head > svg { flex: none; }
+/* The review's small icons in the head are 11 px (--marker-icon, the shared
+   .mk svg rule, which svg.i.s would otherwise override), so at the track
+   list's default width the zh head shows every word whole, as ruler-markers
+   draws it. Chinese small text is 11 px (UI redesign 11.1, "Styles"). */
+.marker-head svg.i { width: var(--marker-icon); height: var(--marker-icon); }
+:lang(zh) .marker-head .mk-word, :lang(zh) .marker-head .mb { font-size: var(--fs-small); }
+/* The word and the spacer after it share one gap, so a word that gave way
+   leaves no double gap behind; the buttons shrink only once it has. */
+.marker-head .mk-word { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: calc(var(--space) * -1); }
+.marker-head .mb > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.marker-head .mb > svg { flex: none; }
+.marker-head .mb { flex: 0 0.001 auto; min-width: 0; overflow: hidden; height: calc(var(--space) * 4.5); padding: 0 var(--space-5q); border: var(--hairline) solid transparent; border-radius: var(--radius-s); display: flex; align-items: center; gap: var(--space-3q); color: var(--tx-2); font-size: var(--fs-10h); }
+.marker-head .mb:hover { background: var(--bg-4); border-color: var(--line-2); color: var(--tx-1); }
+.marker-head .mb[aria-disabled="true"] { color: var(--tx-hint); background: none; border-color: transparent; }
+/* The toolbar's menus, the ruler's and the marker menus on the shared .menu,
+   and a tool's tooltip on the shared .tooltip: at client coordinates. */
+.grid-menu, .snap-type-menu, .ruler-menu, .marker-menu, .marker-go-menu, .tool-tooltip { position: fixed; outline: none; }
+/* The zoom control and the tooltip on one line each; their Chinese small text 11 px. */
+.zone-project .zoomer { white-space: nowrap; }
+:lang(zh) .zone-project .zoomer .zt, :lang(zh) .tool-tooltip small { font-size: var(--fs-small); }
+/* What cannot be chosen keeps 4.5 to 1 (UI redesign 11.1, "Styles"; 11.2):
+   --tx-hint, as m5c-ui-sends' menus, not --tx-4 (2.1 to 1 on --bg-2). A
+   disabled button's reason is its tooltip. */
+.zone-project .zoomer [aria-disabled="true"] { color: var(--tx-hint); }
+/* A menu's hint that is a sentence (the snap types', Adapt to Zoom's) and a
+   disabled item's reason: a <small> at the right in the UI font, as
+   toolbar-a's kbd in --font-ui and the report's .mi rule ("做不到的項目變灰並
+   在右邊寫原因"); Chinese in a hint, a gesture or a reason is 11 px. */
+.grid-menu .mi small, .snap-type-menu .mi small, .ruler-menu .mi small, .marker-menu .mi small { margin-left: auto; padding-left: var(--space-2); color: var(--tx-hint); font-size: var(--fs-10h); }
+:lang(zh) .grid-menu .mi small, :lang(zh) .snap-type-menu .mi small, :lang(zh) .ruler-menu .mi small, :lang(zh) .marker-menu .mi small, :lang(zh) .ruler-menu .mi kbd, :lang(zh) .marker-menu .mi kbd { font-size: var(--fs-small); }
+.grid-menu .mi[aria-disabled="true"], .snap-type-menu .mi[aria-disabled="true"], .ruler-menu .mi[aria-disabled="true"], .marker-menu .mi[aria-disabled="true"] { color: var(--tx-hint); background: none; }
+.marker-go-menu .mono { flex: none; width: calc(var(--space) * 8.5); color: var(--tx-2); }
 /* The Media tab (m5b-ui-media; UR-5): the right zone's content while its
    tab is chosen. The mockup draws the tab but not its content, so these
    rules are the app's, from existing tokens: a bar with the search field and
@@ -540,29 +610,6 @@ input.marker-rename {
   color: var(--tx-1);
   font: var(--fw-strong) var(--fs-micro) var(--font-ui);
 }
-/* The zoom: a range input over the mockup's u (its handle is u::after), with
-   a transparent track and thumb, so its keys, pointer and focus ring stay.
-   The input reaches half a handle past each end of u and is as tall as
-   the handle, so its thumb's centre travels u's width and the handle is the thumb:
-   u::after follows the value (--zoom-at, 0 to 1, set on u by Timeline.tsx). */
-.hscroll u > input[type="range"] {
-  position: absolute;
-  top: calc(var(--space-half) * -1);
-  left: calc(var(--zoom-handle) / -2);
-  width: calc(100% + var(--zoom-handle));
-  height: var(--zoom-handle);
-  /* Above the lower divider's grab margin (.divider-lower::before, z-index 2),
-     which reaches up into the bar: the visible handle wins. */
-  z-index: 3;
-  margin: 0;
-  padding: 0;
-  background: transparent;
-  appearance: none;
-  cursor: ew-resize;
-}
-.hscroll u > input[type="range"]::-webkit-slider-runnable-track { height: 100%; background: transparent; border: 0; }
-.hscroll u > input[type="range"]::-webkit-slider-thumb { appearance: none; width: var(--zoom-handle); height: 100%; background: transparent; border: 0; }
-.zone-project .hscroll u::after { left: calc(100% * var(--zoom-at) - var(--zoom-handle) / 2); pointer-events: none; }
 
 /* The track list (spec 3.3): ui/project-zone.css draws the mockup's .headers,
    .corner with .add and .cnt, .th and its rows, .msr and the .hmeter well

@@ -16,6 +16,12 @@
 // otherwise unchanged; Enter applies it relatively to the selection, Mod+Enter
 // absolutely, Escape or leaving the field cancels (infoLineEditCommand turns
 // it into one command list). End stays read-only.
+//
+// The hint line (m5c-ui-toolbar-ruler; UI redesign 11.1, "Tools and their
+// tooltip"; toolbar-a's #hintLine): given the active tool, with no clip
+// selected the line is .infoline.hintmode: the tool's name in <b>, its
+// sentence, and at the right the previous and next tool keys (F9 / F10). The
+// hint line's own root class (.info-hint) scopes its look in shell.css.
 
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 
@@ -24,6 +30,8 @@ import { CANCEL_CHORD, COMMIT_CHORD, SET_EACH_CHORD, currentPlatform, formatChor
 import type { SessionClient } from '../model/session-client';
 import { useCapabilities } from '../shell/Capable';
 import { infoLine, type InfoField, type InfoLineValues } from './info-line';
+import { toolKeys, toolTip } from './tool-hints';
+import type { Tool } from './tools';
 
 type ValueField = Exclude<keyof InfoLineValues, 'name' | 'colour'>;
 
@@ -51,9 +59,11 @@ export interface InfoLineProps {
   readonly selection?: readonly string[];
   // A typed value committed: relative, or absolute with Mod. Absent: read-only.
   readonly onEdit?: (field: InfoField, text: string, absolute: boolean) => void;
+  // The active tool: with no clip selected the line names it and how to use it.
+  readonly tool?: Tool;
 }
 
-export function InfoLine({ client, clipId, onEdit }: InfoLineProps) {
+export function InfoLine({ client, clipId, onEdit, tool }: InfoLineProps) {
   const t = useT();
   const snapshot = useSyncExternalStore(
     (listener) => client.model.subscribe(listener),
@@ -66,6 +76,19 @@ export function InfoLine({ client, clipId, onEdit }: InfoLineProps) {
   const values = infoLine(snapshot, clipId);
   // A new primary clip (or none) ends an edit.
   useEffect(() => setEditing(null), [clipId]);
+  if (!values && tool) {
+    const platform = currentPlatform();
+    const hint = toolTip(tool, t, platform, null);
+    return (
+      <div className="infoline hintmode info-hint" data-testid="info-line" data-part="info-line" data-clip="" aria-label={t('info.label')}>
+        <span>
+          <b>{hint.name}</b>
+        </span>
+        <span>{hint.sentence}</span>
+        <span className="keys">{toolKeys(t, platform)}</span>
+      </div>
+    );
+  }
   return (
     <div className="infoline" data-testid="info-line" data-part="info-line" data-clip={values ? (clipId ?? '') : ''} aria-label={t('info.label')}>
       {values ? (

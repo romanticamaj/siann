@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 
 import { createLocaleStore } from '../../src/renderer/i18n/locale';
 import { translator } from '../../src/renderer/i18n/t';
+import { TOKENS } from '../../src/renderer/tokens';
 import type { PeaksCache } from '../../src/renderer/model/peaks-cache';
 import type { ReadModel, Snapshot } from '../../src/renderer/model/read-model';
 import { TimelineCanvas } from '../../src/renderer/timeline/TimelineCanvas';
@@ -88,4 +89,79 @@ test('without a locale the guidance is English; a session with tracks shows none
   // Track names are the track list's (DOM), not the canvas's.
   assert.ok(!full.surface.contentCalls.texts.includes('trk_a'));
   full.timeline.destroy();
+});
+
+// m5c-ui-toolbar-ruler (UI redesign 11.1, "The ruler's text"): the locator
+// band reads its positions in bar.beat and, while cycle is on, the catalog's
+// Cycle in the middle, in the locale of the store, redrawn on a change.
+test('the locator band\'s Cycle word follows the locale; its positions are bars and beats', () => {
+  const store = createLocaleStore({ languages: ['zh-TW'], storage: null });
+  clearFrames();
+  setDevicePixelRatio(1);
+  const surface = fakeSurface(800, 300);
+  const base = sampleSnapshot();
+  const snapshot: Snapshot = { ...base, locators: { schema: 'siann.entity.locators.v1', id: 'locators', left: '0', right: '384000' } };
+  const model = { getSnapshot: () => snapshot, subscribe: () => () => undefined } as unknown as ReadModel;
+  const timeline = new TimelineCanvas({
+    content: surface.content,
+    overlay: surface.overlay,
+    container: surface.container,
+    model,
+    peaks,
+    execute: async () => undefined,
+    locale: { t: () => translator(store.getSnapshot()), subscribe: (listener) => store.subscribe(listener) },
+    locators: { enabled: () => true, cycle: () => true, subscribe: () => () => undefined, setLocators: () => undefined, toggleCycle: () => true },
+  });
+  const texts = surface.contentCalls.texts;
+  flushFrames();
+  assert.ok(texts.includes(translator('zh-Hant')('ruler.cycle')), texts.join(' | '));
+  assert.ok(texts.includes('L 1.1'), texts.join(' | '));
+  assert.ok(texts.some((text) => /^\d+\.\d R$/.test(text)), texts.join(' | '));
+  surface.contentCalls.clear();
+  store.setLocale('en');
+  flushFrames();
+  assert.ok(texts.includes(translator('en')('ruler.cycle')), texts.join(' | '));
+  assert.ok(!texts.includes(translator('zh-Hant')('ruler.cycle')));
+  timeline.destroy();
+});
+
+// UI redesign 11.1 ("The ruler's text") and 11.2: Chinese text on the band is
+// 11 px (--fs-small); the positions and an English word keep the band's
+// --fs-8h.
+test('the band\'s Chinese word is drawn at 11 px; its positions and the English word at the band\'s size', () => {
+  const store = createLocaleStore({ languages: ['zh-TW'], storage: null });
+  clearFrames();
+  setDevicePixelRatio(1);
+  const surface = fakeSurface(800, 300);
+  const base = sampleSnapshot();
+  const snapshot: Snapshot = { ...base, locators: { schema: 'siann.entity.locators.v1', id: 'locators', left: '0', right: '384000' } };
+  const model = { getSnapshot: () => snapshot, subscribe: () => () => undefined } as unknown as ReadModel;
+  const timeline = new TimelineCanvas({
+    content: surface.content,
+    overlay: surface.overlay,
+    container: surface.container,
+    model,
+    peaks,
+    execute: async () => undefined,
+    locale: { t: () => translator(store.getSnapshot()), subscribe: (listener) => store.subscribe(listener) },
+    locators: { enabled: () => true, cycle: () => true, subscribe: () => () => undefined, setLocators: () => undefined, toggleCycle: () => true },
+  });
+  const fontOf = (text: string) => surface.contentCalls.calls.find((c) => c.kind === 'fillText' && c.text === text)?.font ?? '';
+  flushFrames();
+  for (const locale of ['zh-Hant', 'zh-Hans'] as const) {
+    if (locale === 'zh-Hans') {
+      surface.contentCalls.clear();
+      store.setLocale('zh-Hans');
+      flushFrames();
+    }
+    const word = translator(locale)('ruler.cycle');
+    assert.ok(/\p{Script=Han}/u.test(word), word);
+    assert.ok(fontOf(word).startsWith(`${TOKENS['fw-bold']} ${TOKENS['fs-small']} `), `${locale}: ${fontOf(word)}`);
+    assert.ok(fontOf('L 1.1').startsWith(`${TOKENS['fw-bold']} ${TOKENS['fs-8h']} `), `${locale} L: ${fontOf('L 1.1')}`);
+  }
+  surface.contentCalls.clear();
+  store.setLocale('en');
+  flushFrames();
+  assert.ok(fontOf(translator('en')('ruler.cycle')).startsWith(`${TOKENS['fw-bold']} ${TOKENS['fs-8h']} `), fontOf(translator('en')('ruler.cycle')));
+  timeline.destroy();
 });

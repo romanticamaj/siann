@@ -287,7 +287,11 @@ async function expectGuarded(control: Locator): Promise<void> {
 test('structural edits are disabled with the reason; a fader gesture goes onto the branch', async () => {
   const mainHead = await head();
   await expectGuarded(page.getByTestId('track-add'));
-  await expectGuarded(page.getByTestId('tool-split'));
+  // A tool is aria-disabled and its reason is in its tooltip (m5c-ui-toolbar-ruler).
+  await expect(page.getByTestId('tool-split')).toBeDisabled();
+  await page.getByTestId('tool-split').hover();
+  await expect(page.getByTestId('tool-tooltip')).toContainText(t('guard.structural'));
+  await page.mouse.move(0, 0);
   await expectGuarded(page.getByTestId('track-mute-trk_c'));
   await expectGuarded(page.getByTestId('track-solo-trk_c'));
   await expectGuarded(page.getByTestId('mute-trk_c'));

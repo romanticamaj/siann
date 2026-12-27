@@ -438,6 +438,16 @@ Left by the review at landing, 2026-12-24:
    a share path as the engine's `session.create` does (UI redesign 11.1,
    "Paths from the renderer").
 
+## After m5c-ui-toolbar-ruler (decided in its spec check)
+
+1. The hint line's "Right-click: menu" (toolbar-a's `#hintLine`) is left to
+   `m5c-ui-clips-automation`, which owns the clip menu it names; until then the
+   line names the tool, its sentence and the previous and next tool keys.
+2. The ruler's "Seconds" (ruler-markers' menu, drawn disabled "not supported by
+   the ruler yet") is phase 3: the ruler reads bars and beats only, and the menu
+   leaves both the Bars + Beats check and Seconds out rather than show an item
+   that does nothing.
+
 ## Where tests run
 
 - GitHub Actions is the required gate. It has no audio device and no third-party
