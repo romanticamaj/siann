@@ -16,8 +16,14 @@
   "features": [
     {"id": "m6c-groups-vca", "title": "Groups and VCAs", "wave": 1, "dependsOn": [], "specRefs": ["siann-model (pure C++)", "Commands and jobs"],
      "acceptance": ["VCA effects on derived gain are not touched entities; group edits are one revision."]},
-    {"id": "m6c-sidechain", "title": "Sidechain routing", "wave": 1, "dependsOn": [], "specRefs": ["Latency model"],
-     "acceptance": ["Sidechain inputs from the document line up with the main input (null test)."]},
+    {"id": "m6c-sidechain", "title": "Sidechain routing", "wave": 1, "dependsOn": [],
+     "specRefs": ["Latency model", "Channels and I/O", "siann-model (pure C++)", "Commands and jobs", "siann-host: two targets, one interface"],
+     "acceptance": [
+       "Sidechain inputs from the document line up with the main input (null test; ctest: engine offline and playback realtime, document-built graph).",
+       "plugin.set_sidechain {slotId, source} is one revision on the slot, undoable and usable as a plan step; routing_cycle from it and from bus.set_output, track.set_output and send.add; track.remove and bus.remove clear the keys they feed as cascades (ctest: model, command).",
+       "The key reaches the plugin's sidechain port in CLAP and in JUCE's formats, by port (ctest: host_clap, host_desktop).",
+       "engine.capabilities lists features.sidechain; a document without the field reads and hashes as before; docs/schemas and the spec carry the change; MCP reaches the command through execute (ctest protocol, npm test parity)."
+     ]},
     {"id": "m6c-bounce", "title": "Bounce and stems", "wave": 2, "dependsOn": ["m6c-groups-vca"], "specRefs": ["siann-graph and siann-engine"],
      "acceptance": ["render.bounce job produces content-addressed outputs; stems per track or bus; offline equals realtime null test."]},
     {"id": "m6c-engine-master-channel", "title": "The master as a channel: mute and plugin slots on the master", "wave": 1, "dependsOn": [], "specRefs": ["Master path", "siann-model (pure C++)", "Commands and jobs", "Gestures", "Latency model"],

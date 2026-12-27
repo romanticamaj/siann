@@ -1622,6 +1622,25 @@ fixtures", app unit `capabilities`.
 |---|---|---|---|---|---|---|
 | m6c-groups-vca (`Vca`, `Group`, `vca.*`, `group.*`, derived gain, format v7) | Y (`vca_group_test`, `group_vca_commands_test`, `vca_group_session_test`, `group_vca_methods_test`, graph `vca_fader_test`, `[vca]` in `offline_test` and `playback_test`; `commands_test`, `buses_methods_test`, `mcp_adapter_test` cascades) | Y (`vca_fader_test` with `siann_rt_alloc_guard`; `playback_test` `[vca]`: no recompile on a VCA's gain, mute or name) | Y (`read-model`, `edit-guard`, `capabilities`) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the commands go through `execute` and plans; 3: no UI and no part of the mockup; tour states changed: none) |
 | m6c-engine-master-channel (`Master.mute`, `Master.inserts`, `PluginSlot.master`, `master.set_mute`, `features.masterMute`, `features.masterInserts`) | Y (`[master]` in model `master_channel_test`, command `master_channel_commands_test`, session `master_session_test`, engine `plugin_graph_test`, playback `click_test`, `live_recompile_test` and `plugin_instances_test`, protocol `master_methods_test`, `plugin_methods_test` and `mcp_adapter_test`; the catalogs in `commands_test` (`[command]`, the list of names) and `cli_test` (the count)) | Y (`live_recompile_test` with `siann_rt_alloc_guard`: the mute is a parameter set, no recompile) | - (the fake plugin host stands for a real one; the null test runs against the same plugin on a bus) | Y (`fixture-parity` with `session-document-v6-master-channel.json` from `scripts/generate-model-fixtures.js`, `protocol-parity` with the capabilities fixtures) | 3 | - (no new method, so no MCP tool (rule 2): the command and `plugin.insert {master: true}` go through `execute` and plans; no UI, the strip's parts are `m6c-ui-master-channel`'s; tour states changed: none) |
+| m6c-sidechain (`PluginSlot.sidechain`, `plugin.set_sidechain`, the feeds relation and `routing_cycle`, `PluginInstance::processWithKey` and `sidechainChannels`, `features.sidechain`) | Y (model `sidechain_test`, command `sidechain_commands_test`, host_clap `clap_plugin_host_test` `[sidechain]`, graph `plugin_node_test` `[sidechain]`, engine `plugin_graph_test` `[sidechain]`, playback `sidechain_playback_test`, protocol `plugin_methods_test` `[sidechain]` and `mcp_adapter_test` `[sidechain]`, engine launch `engine_launch_test` `[sidechain]`; desktop `juce_plugin_host_test` `[sidechain]` (VST3) and `juce_plugin_host_mac_test` (AU)) | Y (`sidechain_playback_test` through the graph driver with `ManualAudioDevice`; `clap_plugin_host_test` `[sidechain]` with `siann_rt_alloc_guard`) | Y (`capabilities`: a slot with `sidechain` syncs) | Y (`fixture-parity` with `session-document-v7-sidechain.json` from `scripts/generate-model-fixtures.js`, `protocol-parity`) | 3 (AU: macOS only) | - (no new method, so no MCP tool (rule 2): the command goes through `execute` and plans; 3: no UI and no part of the mockup; tour states changed: none) |
+
+Per acceptance item (`m6c-sidechain`): 1 (the null test) `plugin_graph_test`
+"PDC null test: a sidechain from the document lines up with the main input" and
+its variants (the latent insert on the key's track, a bus source, the keyed slot
+on a bus and on the master, an instance without the sidechain capability);
+`sidechain_playback_test` (the same document through the graph driver,
+`plugin.set_sidechain` during playback, the source's mute). 2 (the command)
+`sidechain_commands_test` (one revision on the slot, undo and redo, a plan step,
+`not_found` and `invalid_params`, `routing_cycle` from the four commands with the
+hash unchanged, `track.remove` and `bus.remove` cascades restored by one undo,
+`command.list`); `sidechain_test` (the field, its hash, the feeds relation and
+`validate()`). 3 (the port) `clap_plugin_host_test` `[sidechain]` and
+`juce_plugin_host_test` `[sidechain]` (key equal to main is silence after the
+latency, no key keeps the main signal, a mono main view does not shift the key,
+no allocation); `plugin_node_test` `[sidechain]`. 4 `plugin_methods_test`
+`[sidechain]` (`engine.capabilities`, the `plugins[]` row, execute),
+`mcp_adapter_test` `[sidechain]`, `sidechain_test` (a document without the field
+hashes as before), `fixture-parity`, `protocol-parity`.
 
 Per acceptance item (`m6c-groups-vca`): "VCA effects on derived gain are not
 touched entities" `group_vca_commands_test` (a VCA command declares the VCA
