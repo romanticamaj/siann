@@ -330,6 +330,30 @@ test('(f) the project menu: Save clears the dot, the first line before and after
   expect((await sentParams('session.open')).at(-1)).toEqual({ path: bundle });
 });
 
+// The menu's first line is read when the top bar renders. A Save that changes
+// neither the mark nor the baseline (the head is the saved revision already)
+// changes the time alone, and the line must follow it: the create's Save can
+// answer after the menu was opened ((f) read "No changes since it was opened"
+// for good on a slow machine).
+test('(h) the project menu\'s first line follows a Save that answers while the menu is open', async () => {
+  const one = createBundle(path.join(projects, 'One.siann'), 'One');
+  writeRecord([{ path: one, openedAt: new Date(Date.now() - 3_600_000).toISOString() }]);
+  // The launch opens the bundle opened last.
+  await launch();
+  const button = page.getByTestId('session-name');
+  await expect(button).toHaveAttribute('data-name', 'One');
+  await button.click();
+  const head = page.getByTestId('project-menu-head');
+  // Opened and not saved in this run.
+  await expect(head).toHaveText(en['saved.unchanged'].replace('{name}', 'One'));
+  // Save from the application menu, the project menu still open.
+  await expect.poll(() => app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('project.save')?.enabled ?? false)).toBe(true);
+  await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('project.save')!.click());
+  await expect(page.getByTestId('project-menu')).toBeVisible();
+  await expect(head).toHaveText(new RegExp(`^One · ${en['saved.saved'].replace('{name} · ', '').replace('{time}', '\\d\\d:\\d\\d')}$`));
+  await expect(button).not.toHaveAttribute('data-unsaved', 'true');
+});
+
 test('(g) the shell takes no path on the window\'s word: a folder it did not issue, a share and an invented bundle are refused, and the record does not change', async () => {
   const elsewhere = path.join(scratch, 'Elsewhere');
   fs.mkdirSync(elsewhere);

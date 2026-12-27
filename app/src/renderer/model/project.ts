@@ -27,7 +27,12 @@
 // revision session.save answers; it shows while the head differs from it.
 // The status bar's "Saved · rN" names that baseline (savedRevision), never
 // the head; the project menu says it in words (model/saved-words.ts) from
-// the time of the last Save in this run and the revisions since.
+// the time of the last Save in this run and the revisions since. That time
+// belongs to the session the client named when session.save answered, and is
+// dropped when an epoch names another one: a served project counts one epoch
+// (the session.opened that names it), and the create's Save follows it,
+// before or after that session's first sync. Whoever draws the words renders
+// on stamp(), which changes with the time as with the mark and the count.
 // Framework-free: React reads both through useSyncExternalStore.
 
 import type { Locale } from '../i18n/locale';
@@ -121,8 +126,8 @@ export interface ProjectControllerOptions {
   readonly shell: ShellPort | null;
   readonly locale: () => Locale;
   readonly toasts?: { push(text: string): unknown };
-  // The saved mark: a Save's revision, and a project about to be served (its epoch keeps a Save made for it).
-  readonly saved?: { saved(revision: string): void; opening?(): void; openFailed?(): void };
+  // The saved mark: a Save's revision.
+  readonly saved?: { saved(revision: string): void };
   // A recording runs or a take is being committed: Close Project and New wait.
   readonly recordingBusy?: () => boolean;
   // Resolves once the window's client names the session `sessionId` (the
@@ -246,13 +251,11 @@ export class ProjectController {
     const { method, params } = createRequest(path, request.name);
     let revision: string | null = null;
     let sessionId: string | null = null;
-    this.#options.saved?.opening?.();
     try {
       const result = (await this.#options.client.request(method, params)) as { revision?: unknown; sessionId?: unknown } | null;
       revision = result && typeof result.revision === 'string' ? result.revision : null;
       sessionId = result && typeof result.sessionId === 'string' ? result.sessionId : null;
     } catch (error) {
-      this.#options.saved?.openFailed?.();
       this.#set({ busy: false, createError: createRefusal(error, this.#options.locale()) });
       return false;
     }
@@ -412,11 +415,9 @@ export class ProjectController {
 
   async #serve(path: string): Promise<boolean> {
     this.#set({ busy: true });
-    this.#options.saved?.opening?.();
     try {
       await this.#options.client.request('session.open', { path });
     } catch (error) {
-      this.#options.saved?.openFailed?.();
       const line = projectRefusal(error, path, this.#options.locale());
       this.#set({ busy: false, error: line });
       this.#options.toasts?.push(line);
@@ -474,7 +475,7 @@ export class ProjectController {
 
 // What the saved mark reads of the session client.
 export interface SavedMarkClient {
-  getState(): { readonly epoch: number; readonly syncCount: number };
+  getState(): { readonly epoch: number; readonly syncCount: number; readonly sessionId: string | null };
   subscribe(listener: () => void): () => void;
   readonly model: {
     getSnapshot(): { readonly revision: string } | null;
@@ -497,14 +498,12 @@ export class SavedMark {
   // The sync count when the baseline was last dropped: the next sync sets it.
   #afterSync = 0;
   #baseline: string | null = null;
-  // The last Save in this run (m5c-ui-start-projects), dropped at an epoch.
+  // The last Save in this run (m5c-ui-start-projects) and the session the
+  // client named when it answered: dropped at an epoch that names another.
   #savedAt: Date | null = null;
-  // A project is being served (opening): its session's epoch keeps a Save
-  // made after this, which may answer before the session.opened event.
-  #opening = false;
-  // What the listeners last heard.
-  #told: string | null = null;
-  #toldChanges: number | null = null;
+  #savedSession: string | null = null;
+  // What the listeners last heard: the mark, the baseline, the time and the count.
+  #stamp = '';
   #marked = false;
 
   constructor(client: SavedMarkClient, now: () => Date = () => new Date()) {
@@ -520,8 +519,12 @@ export class SavedMark {
   // The baseline: the revision the status bar calls saved; null before the first sync of an epoch.
   savedRevision = (): string | null => this.#baseline;
 
-  // When session.save last answered in this run, null before (and after an epoch).
+  // When session.save last answered for this session in this run, null before.
   savedAt = (): Date | null => this.#savedAt;
+
+  // Changes whenever the mark, the baseline, the time or the count does: the
+  // top bar renders on it, so the project menu's first line is never stale.
+  stamp = (): string => this.#stamp;
 
   // The changes since the baseline: the head's revision number minus the
   // baseline's (negative after an undo below it); null when either is unknown.
@@ -538,21 +541,11 @@ export class SavedMark {
     };
   };
 
-  // A project is about to be served: a Save before it is another session's.
-  opening(): void {
-    this.#opening = true;
-    this.#savedAt = null;
-  }
-
-  // The project was not served: the next epoch is not its.
-  openFailed(): void {
-    this.#opening = false;
-  }
-
-  // session.save answered `revision`.
+  // session.save answered `revision`, for the session the client names now.
   saved(revision: string): void {
     this.#baseline = revision;
     this.#savedAt = this.#now();
+    this.#savedSession = this.#client.getState().sessionId;
     this.#check();
   }
 
@@ -566,19 +559,18 @@ export class SavedMark {
     if (state.epoch !== this.#epoch) {
       this.#epoch = state.epoch;
       this.#baseline = null;
-      // The served project's epoch keeps its Save (made after opening()).
-      if (!this.#opening) this.#savedAt = null;
-      this.#opening = false;
+      // Another session was opened: its Save is not this one's. An epoch
+      // that names the session the Save was made in keeps the time.
+      if (this.#savedSession !== state.sessionId) this.#savedAt = null;
       this.#afterSync = state.syncCount;
     }
     const head = this.#client.model.getSnapshot()?.revision ?? null;
     if (this.#baseline === null && head !== null && state.syncCount > this.#afterSync) this.#baseline = head;
     const marked = this.#baseline !== null && head !== null && head !== this.#baseline;
-    const changes = this.changes();
-    if (marked === this.#marked && this.#baseline === this.#told && changes === this.#toldChanges) return;
+    const stamp = `${marked ? 1 : 0} ${this.#baseline ?? ''} ${this.#savedAt?.getTime() ?? ''} ${this.changes() ?? ''}`;
+    if (stamp === this.#stamp) return;
     this.#marked = marked;
-    this.#told = this.#baseline;
-    this.#toldChanges = changes;
+    this.#stamp = stamp;
     for (const listener of [...this.#listeners]) listener();
   }
 }

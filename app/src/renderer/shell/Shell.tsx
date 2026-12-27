@@ -254,7 +254,7 @@ export interface ShellProps {
   // The Studio Setup dialog (m5b-ui-project).
   readonly studioSetup?: ReactNode;
   // The saved mark, for the top bar's session name and the status bar's saved revision.
-  readonly saved?: { getSnapshot(): boolean; savedRevision(): string | null; subscribe(listener: () => void): () => void };
+  readonly saved?: { getSnapshot(): boolean; stamp?(): string; savedRevision(): string | null; subscribe(listener: () => void): () => void };
   // The project menu under the session's name (m5c-ui-start-projects): its entries and what a pick does.
   readonly projectMenu?: () => readonly ProjectMenuEntry[];
   readonly onProjectMenuPick?: (entry: ProjectMenuEntry) => void;
