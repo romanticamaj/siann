@@ -1323,7 +1323,8 @@ Prepared editMembers(const Document& doc, const Command& command,
                      const std::function<void(Track&)>& onTrack, const std::function<void(model::Bus&)>& onBus,
                      const std::function<void(FieldReader&)>& read) {
     Params p(command);
-    const model::Group& g = requireGroup(doc, p->string("groupId"));
+    const std::string groupId = p->string("groupId");
+    const model::Group& g = requireGroup(doc, groupId);
     read(*p);
     p.finish();
     DeclaredEffects effects;
