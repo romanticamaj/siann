@@ -336,7 +336,9 @@ announced by `session.changed` with `changedIds [{ref: "locators:locators", chan
 The master gain is document data too (m5b-engine-master): a `master.set_gain`
 revision, from `command.execute`, a plan or a master gesture's end, is announced by
 `session.changed`, `added` on the first set away from 0 dB, `modified` on a change,
-`removed` when it is set back to 0 dB:
+`removed` when it is set back to 0 dB; a `master.set_mute` revision and a slot inserted on
+or removed from the master (m6c-engine-master-channel) are announced the same way, the
+entity `removed` once it is back at 0 dB, unmuted and without inserts:
 
 ```json
 {"type": "session.changed", "revision": "r14", "parents": ["r13"], "cause": "command", "actor": "protocol",
@@ -520,7 +522,9 @@ happen in between.
   only in the chunk that holds it (a document without locators syncs as before);
   its ref is `locators:locators`. `master` (m5b-engine-master) is the same: a
   single object listed after `locators`, present only in the chunk that holds it
-  and only while the master gain is not 0 dB; its ref is `master:master`. `buses`
+  and only while the master gain is not 0 dB, the master is muted or it has inserts
+  (m6c-engine-master-channel: `mute` and `inserts`, [Protocol engine v0](protocol-engine-v0.md));
+  its ref is `master:master`. `buses`
   and `sends` (m5b-engine-buses-sends) are tables listed after the master, each
   present only in a chunk that holds rows; their refs are `bus:<id>` and
   `send:<id>`. `markers` (m5b-engine-markers) is a table listed after `sends`,

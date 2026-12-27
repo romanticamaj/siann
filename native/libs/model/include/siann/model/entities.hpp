@@ -193,8 +193,9 @@ struct Send {
 
 // A plugin insert on a track or a bus (M4, spec "siann-model", M4 plugin_slot). The
 // document holds the state blob's hash only; the blob lives in <bundle>/blobs.
-// A slot belongs to exactly one track or bus (m5b-engine-buses-sends): one of
-// trackId and busId is set, the other empty and omitted from the JSON.
+// A slot belongs to exactly one track or bus (m5b-engine-buses-sends), or to the
+// master (m6c-engine-master-channel): one of trackId, busId and master is set,
+// the others empty (false) and omitted from the JSON.
 struct PluginSlot {
     std::string id;
     std::string trackId;
@@ -205,6 +206,9 @@ struct PluginSlot {
     std::string path;  // an install hint, not part of uid
     std::optional<std::string> stateBlob;  // "sha256:<64 lowercase hex>" or none
     bool bypass = false;
+    // m6c-engine-master-channel: the master owns the slot (no trackId or busId);
+    // written only as true.
+    bool master = false;
 
     friend bool operator==(const PluginSlot&, const PluginSlot&) = default;
 };
@@ -219,14 +223,25 @@ struct Locators {
     friend bool operator==(const Locators&, const Locators&) = default;
 };
 
-// The master gain (m5b-engine-master, UI redesign E-11): a singleton entity with
-// id "master" and the track gain's range. Present only while the gain is not
-// 0 dB, so a document whose master is at 0 dB hashes as it did before.
+// The master (m5b-engine-master, UI redesign E-11): a singleton entity with id
+// "master", the track gain's range and, since m6c-engine-master-channel, a mute
+// and inserts. Present only while the gain is not 0 dB, it is muted or it has
+// inserts, so a document whose master is at its defaults hashes as before.
 struct Master {
     Gain gain;
+    // m6c-engine-master-channel: written only as true, omitted while false.
+    bool mute = false;
+    // The master's plugin slot ids in signal order; omitted from the JSON when empty.
+    std::vector<std::string> inserts{};
 
     friend bool operator==(const Master&, const Master&) = default;
 };
+
+// True for a master at 0 dB, unmuted and without inserts: such a master is
+// absent from the document, never stored (m6c-engine-master-channel).
+inline bool isDefaultMaster(const Master& master) noexcept {
+    return master.gain.milliDb == 0 && !master.mute && master.inserts.empty();
+}
 
 // A clip fade's gain curve (m5b-engine-clip-fades): x for linear,
 // sin(x * pi / 2) for equal power ("siann-graph and siann-engine").

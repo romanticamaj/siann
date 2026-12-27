@@ -1772,3 +1772,36 @@ TEST_CASE("the main output, test tone and input meter methods are no MCP tools a
         CHECK(excluded->reason.find(why) != std::string_view::npos);
     }
 }
+
+// m6c-engine-master-channel: master.set_mute and plugin.insert {master: true} are
+// commands, so execute carries them and no tool of its own exists.
+TEST_CASE("execute carries master.set_mute and plugin.insert on the master; list_commands names master.set_mute",
+          "[protocol][mcp][master]") {
+    Fixture f(trusted());
+    Mcp mcp(f);
+    mcp.initialize();
+    const Value mute = Value(Object{{"op", Value("master.set_mute")}, {"muted", Value(true)}});
+    const Value executed = mcp.ok("execute", Value(Object{{"commands", Value(Array{mute})}}));
+    CHECK(at(at(executed, "revision"), "diff").asArray().at(0).asString() == "master:master");
+    REQUIRE(f.head().document.master() != nullptr);
+    CHECK(f.head().document.master()->mute);
+
+    const Value insert = Value(Object{
+        {"op", Value("plugin.insert")},
+        {"master", Value(true)},
+        {"index", Value(0)},
+        {"slotId", Value("slt_m")},
+        {"descriptor", Value(Object{{"format", Value("clap")}, {"uid", Value("org.siann.test-plugin")}})},
+        {"stateBlob", Value(nullptr)}});
+    mcp.ok("execute", Value(Object{{"commands", Value(Array{insert})}}));
+    REQUIRE(f.head().document.pluginSlot("slt_m") != nullptr);
+    CHECK(f.head().document.pluginSlot("slt_m")->master);
+    CHECK(f.head().document.master()->inserts == std::vector<std::string>{"slt_m"});
+
+    bool listed = false;
+    const Value commands = mcp.tool("list_commands");
+    for (const Value& name : at(at(commands, "structuredContent"), "commands").asArray()) {
+        listed = listed || name.asString() == "master.set_mute";
+    }
+    CHECK(listed);
+}

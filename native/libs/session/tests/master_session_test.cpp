@@ -161,3 +161,44 @@ TEST_CASE("A bundle after a set and a set back to 0 dB reopens with the recorded
     CHECK(checkpoint.find("document")->find("master") == nullptr);
     CHECK(Session::open(dir.bundle()).history().head().envelope.documentHash == hashes[1]);
 }
+
+// m6c-engine-master-channel: the master's mute and a master slot through the
+// journal, the checkpoint and a replay.
+TEST_CASE("A muted master and a master slot survive a checkpoint, a journal replay and an undo", "[session][master]") {
+    TempDir dir;
+    siann::hash::Digest muted{};
+    siann::hash::Digest withSlot{};
+    {
+        Session session = newSession(dir.bundle());
+        session.commit({cmd(R"({"op":"master.set_mute","muted":true})")}, "a", "t1");
+        muted = session.history().head().envelope.documentHash;
+        session.checkpoint();
+        session.commit({cmd(R"({"op":"plugin.insert","master":true,"index":0,"slotId":"slt_m",
+            "descriptor":{"format":"clap","uid":"org.siann.test-plugin"},"stateBlob":null})")},
+                       "a", "t2");
+        withSlot = session.history().head().envelope.documentHash;
+        const std::string journal = siann::io::readFile(dir.bundle() / "journal.ndjson");
+        CHECK(contains(journal, R"("op":"master.set_mute")"));
+        CHECK(contains(journal, R"({"change":"added","id":"master","type":"master"})"));
+        CHECK(contains(journal, R"({"change":"modified","id":"master","type":"master"})"));
+    }
+    {
+        OpenReport report;
+        const Session reopened = Session::open(dir.bundle(), &report);
+        CHECK(report.checkpointVerified);
+        CHECK(reopened.history().head().envelope.documentHash == withSlot);
+        const auto* value = reopened.history().head().document.master();
+        REQUIRE(value != nullptr);
+        CHECK(value->mute);
+        CHECK(value->inserts == std::vector<std::string>{"slt_m"});
+        CHECK(reopened.history().head().document.pluginSlot("slt_m")->master);
+    }
+    fs::remove(dir.bundle() / "session.json");
+    OpenReport report;
+    Session replayed = Session::open(dir.bundle(), &report);
+    CHECK_FALSE(report.checkpointVerified);
+    CHECK(replayed.history().head().envelope.documentHash == withSlot);
+    replayed.undo("a", "t3");
+    CHECK(replayed.history().head().envelope.documentHash == muted);
+    CHECK(replayed.history().head().document.slotsOnMaster().empty());
+}

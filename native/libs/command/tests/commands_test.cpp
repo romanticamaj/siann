@@ -403,7 +403,7 @@ TEST_CASE("The command catalog is listed", "[command]") {
                        "bus.set_pan", "bus.set_solo",
                        "clip.move", "clip.place", "clip.remove", "clip.set_fade", "clip.set_gain", "clip.set_lane", "clip.set_mute",
                        "clip.trim", "group.add", "group.adjust_gain", "group.remove", "group.rename", "group.set_members",
-                       "group.set_mute", "group.set_solo", "group.set_vca", "marker.add", "marker.move", "marker.remove", "marker.rename", "master.set_gain", "media.add",
+                       "group.set_mute", "group.set_solo", "group.set_vca", "marker.add", "marker.move", "marker.remove", "marker.rename", "master.set_gain", "master.set_mute", "media.add",
                        "media.remove", "media.rename", "midi_clip.move", "midi_clip.place", "midi_clip.remove",
                        "midi_clip.set_events", "midi_clip.set_mute", "plugin.insert", "plugin.remove", "plugin.set_bypass",
                        "send.add", "send.remove", "send.set_enabled", "send.set_level", "send.set_pre", "session.rename",

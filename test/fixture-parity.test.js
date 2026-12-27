@@ -384,6 +384,31 @@ test('the MIDI model fixture matches its Node generator and keeps every earlier 
   assert.equal('lane' in chords || 'muted' in chords, false);
 });
 
+// m6c-engine-master-channel: the master's mute and inserts and a slot owned by the
+// master are optional fields omitted at their defaults, so the document stays v6
+// and every v6 entity keeps its hash; only the master and the new slot are added.
+test('the master channel fixture matches its Node generator and keeps every v6 entity hash', () => {
+  const { FIXTURE_FILE_V6_MASTER_CHANNEL, buildFixtureV6MasterChannel, FIXTURE_FILE_V6_MIDI } = generators.model;
+  const committed = JSON.parse(fs.readFileSync(FIXTURE_FILE_V6_MASTER_CHANNEL, 'utf8'));
+  assert.deepEqual(committed, buildFixtureV6MasterChannel());
+  assert.equal(committed.document.schemaVersion, 'siann.session_document.v6');
+  const v6 = JSON.parse(fs.readFileSync(FIXTURE_FILE_V6_MIDI, 'utf8'));
+  const byRef = (leaves) => new Map(leaves.map((leaf) => [`${leaf.type}:${leaf.id}`, leaf.entityHash]));
+  const before = byRef(v6.entityHashes);
+  const after = byRef(committed.entityHashes);
+  assert.deepEqual([...before.keys()].filter((ref) => before.get(ref) !== after.get(ref)), []);
+  assert.deepEqual([...after.keys()].filter((ref) => !before.has(ref)), ['plugin_slot:slt_master', 'master:master']);
+  const { master, pluginSlots } = committed.document;
+  assert.equal(master.schema, 'siann.entity.master.v1');
+  assert.deepEqual(master, { schema: 'siann.entity.master.v1', id: 'master', gainMilliDb: 0, mute: true, inserts: ['slt_master'] });
+  const slot = pluginSlots.find((s) => s.id === 'slt_master');
+  assert.equal(slot.master, true);
+  assert.equal('trackId' in slot || 'busId' in slot, false);
+  for (const other of pluginSlots.filter((s) => s.id !== 'slt_master')) assert.equal('master' in other, false);
+  assert.equal(after.get('master:master'), sha256Jcs(master));
+  assert.equal(documentHash(committed.entityHashes), committed.documentHash);
+});
+
 // m6c-groups-vca: format v7 adds the vcas and groups tables, which nothing else
 // names, so every v6 entity keeps its hash and only the new leaves are added.
 test('the groups and VCAs model fixture matches its Node generator and keeps every v6 entity hash', () => {

@@ -85,7 +85,7 @@ public:
     const PluginSlot* pluginSlot(std::string_view id) const noexcept;
     // The singleton locators entity, or null while none is set.
     const Locators* locators() const noexcept;
-    // The singleton master entity, or null while the master gain is 0 dB.
+    // The singleton master entity, or null while it is at its defaults.
     const Master* master() const noexcept;
     const Bus* bus(std::string_view id) const noexcept;
     const Send* send(std::string_view id) const noexcept;
@@ -111,6 +111,8 @@ public:
     std::vector<const PluginSlot*> allPluginSlots() const;
     // In the bus's inserts order; ids that name no slot are skipped.
     std::vector<const PluginSlot*> slotsOnBus(std::string_view busId) const;
+    // The master's slots in master.inserts order (m6c-engine-master-channel).
+    std::vector<const PluginSlot*> slotsOnMaster() const;
     // In root.busOrder; ids that name no bus are skipped.
     std::vector<const Bus*> busesInOrder() const;
     std::vector<const Bus*> allBuses() const;
@@ -158,8 +160,8 @@ public:
     Document withLocators(Locators value) const;
     // Throws ModelError unknown_entity when no locators are set.
     Document withoutLocators() const;
-    // Stores the master as given; a master at 0 dB is not a valid document
-    // (validate), so master.set_gain 0 removes it instead.
+    // Stores the master as given; a master at its defaults (isDefaultMaster) is
+    // not a valid document (validate), so the commands remove it instead.
     Document withMaster(Master value) const;
     // Throws ModelError unknown_entity when no master is set.
     Document withoutMaster() const;

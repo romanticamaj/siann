@@ -222,8 +222,9 @@ codes (`no_device` included). `select_device` is trusted because it changes the
 device the served session plays on for every client, and so is `select_midi_inputs`
 (m6b-midi-input, item 42): it decides what reaches the user's instruments. The locators are set with the
 command `session.set_locators` through `execute` (trusted) or a plan, and the
-master gain (m5b-engine-master) with the command `master.set_gain` the same way; no
-tool is dedicated to either. Buses and sends (m5b-engine-buses-sends) likewise go
+master gain (m5b-engine-master) with the command `master.set_gain` the same way, and
+its mute (m6c-engine-master-channel) with `master.set_mute`; no tool is dedicated to
+any of them. A slot on the master is the command `plugin.insert` with `master: true`, through `execute` or a plan step. Buses and sends (m5b-engine-buses-sends) likewise go
 through `execute` or a plan with their commands, and `list_commands` returns
 `command.list`'s `{commands, cascades}` unchanged. Markers (m5b-engine-markers)
 are the same: `marker.add`, `marker.move`, `marker.rename` and `marker.remove`

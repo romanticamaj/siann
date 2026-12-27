@@ -177,6 +177,6 @@ TEST_CASE("The command catalog is listed", "[cli]") {
     // the 4 marker commands (m5b-engine-markers), the 4 automation commands (m6a-lanes),
     // clip.set_mute (m6a-engine-clip-mute), automation.write_pass (m6a-write-passes),
     // clip.set_lane (m6b-clip-lane), track.set_midi_input and the 5 MIDI clip commands (m6b-midi-model),
-    // the 5 VCA and 8 group commands (m6c-groups-vca)
-    CHECK(r.json.find("commands")->asArray().size() == 70);
+    // the 5 VCA and 8 group commands (m6c-groups-vca), master.set_mute (m6c-engine-master-channel)
+    CHECK(r.json.find("commands")->asArray().size() == 71);
 }
