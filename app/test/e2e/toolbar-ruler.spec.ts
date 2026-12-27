@@ -550,3 +550,64 @@ test('(j) the toolbar\'s and the marker head\'s colours are the mockup\'s', asyn
   await expect.poll(() => page.getByTestId('tool-glue').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(rgb('bg-3'));
   await page.mouse.move(5, 5);
 });
+
+// A marker's own menu (MarkerMenu) is not where the Go to list was: Timeline
+// renders it beside .arr-body, a child of section.timeline (display:
+// contents) in the project zone, and no ancestor of it is a stacking context,
+// so its z-index (the shared .menu's 30) counts at the page's level, above
+// the track list's divider and the zones' (z-index 2), as the ruler's menu's
+// does. Opened at a marker by the event display's right edge it lies over the
+// right zone and its divider; the element on top along every heading and
+// item is the menu's own.
+test('(l) a marker\'s menu over the right zone\'s divider: nothing is painted over its rows', async () => {
+  const zone = page.getByTestId('zone-right');
+  if ((await zone.getAttribute('data-visible')) !== 'true') await page.getByTestId('plans-button').click();
+  await expect(zone).toHaveAttribute('data-visible', 'true');
+  const divider = page.getByTestId('separator-right');
+  await expect(divider).toBeVisible();
+  // A marker 24 px left of the event display's right edge.
+  const box = await canvas();
+  const v = await view();
+  const frame = Math.round(Number(v.scrollFrames) + (box.width - 24) * v.framesPerPixel);
+  await engine!.call('command.execute', { commands: [{ op: 'marker.add', markerId: 'mk_edge', position: String(frame), name: 'E' }] });
+  await expect.poll(async () => (await shapes()).some((s) => s.id === 'mk_edge')).toBe(true);
+  const edge = (await shapes()).find((s) => s.id === 'mk_edge')!;
+  const point = await at(edge.label.x + 4, ROW_Y);
+  await page.mouse.click(point.x, point.y, { button: 'right' });
+  const menu = page.getByTestId('marker-menu');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem').first()).toBeFocused();
+  // The menu crosses the divider's line.
+  const line = (await divider.boundingBox())!;
+  const placed = (await menu.boundingBox())!;
+  expect(placed.x).toBeLessThan(line.x);
+  expect(placed.x + placed.width).toBeGreaterThan(line.x + line.width);
+  const stacking = await menu.evaluate((el) => {
+    const covered: string[] = [];
+    for (const row of el.querySelectorAll<HTMLElement>('.mh, .mi')) {
+      const r = row.getBoundingClientRect();
+      for (let x = Math.ceil(r.left); x < Math.floor(r.right); x += 1) {
+        const top = document.elementFromPoint(x, r.top + r.height / 2);
+        if (top && el.contains(top)) continue;
+        covered.push(`"${(row.textContent ?? '').trim()}" at x ${x} by ${top ? `${top.tagName.toLowerCase()}.${top.className}` : 'nothing'}`);
+        break;
+      }
+    }
+    // The ancestors that are stacking contexts (a z-index on a positioned box or a grid or flex item, a transform, a filter, isolation, containment, opacity).
+    const contexts: string[] = [];
+    for (let up = el.parentElement; up && up !== document.documentElement; up = up.parentElement) {
+      const s = getComputedStyle(up);
+      const parent = up.parentElement ? getComputedStyle(up.parentElement).display : '';
+      const item = /flex|grid/.test(parent);
+      if ((s.zIndex !== 'auto' && (s.position !== 'static' || item)) || s.transform !== 'none' || s.filter !== 'none' || s.isolation === 'isolate' || /paint|layout|strict|content/.test(s.contain) || s.opacity !== '1' || s.willChange !== 'auto' || s.containerType !== 'normal') {
+        contexts.push(`${up.tagName.toLowerCase()}.${up.className}`);
+      }
+    }
+    return { covered, contexts, inHeaders: el.closest('.headers') !== null };
+  });
+  expect(stacking.covered).toEqual([]);
+  expect(stacking.inHeaders).toBe(false);
+  expect(stacking.contexts).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+});

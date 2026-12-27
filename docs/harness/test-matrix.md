@@ -1045,7 +1045,8 @@ tempo change), `snap-state`, `toolbar-port`, `tool-tooltip`, `info-line-port`,
 `zoomer`, `layout`, e2e `toolbar-ruler.spec` (a), (b), (c), `tools.spec`; 2
 `ruler-menu`, `marker-menus`, `marker-navigation`, `marker-commands`,
 `timeline-ruler` (no tick count), `locators` (`bandText`), e2e
-`toolbar-ruler.spec` (d), (e), (f); 3 `i18n-catalogs`, Node `mockup-fidelity`
+`toolbar-ruler.spec` (d), (e), (f), (l) (a marker's menu over the right
+zone's divider: no row covered, no stacking context above it); 3 `i18n-catalogs`, Node `mockup-fidelity`
 (`.zoomer` and `.tooltip` in base.css on existing tokens, the rest scoped in
 shell.css), `ui-tokens`, e2e `i18n-fit`, `ux-tour` (the appended states, 91 to 98), the
 fidelity run's screenshots and the side-by-side pairs by eye.
