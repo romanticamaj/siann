@@ -126,7 +126,9 @@ TEST_CASE("plugin.set_sidechain refuses a loop with routing_cycle and changes no
     // B outputs to X, X to Y: B keyed by Y is a loop, B keyed by A is not.
     CHECK(errorCode(doc, setSidechain("slt_b", R"({"busId":"bus_y"})")) == "routing_cycle");
     CHECK(errorCode(doc, setSidechain("slt_b", R"({"busId":"bus_x"})")) == "routing_cycle");
-    CHECK(errorCode(doc, setSidechain("slt_x", R"({"trackId":"trk_b"})")) == "routing_cycle");
+    // X outputs to Y: X keyed by Y is a loop; X keyed by B, which outputs to X, is not.
+    CHECK(errorCode(doc, setSidechain("slt_x", R"({"busId":"bus_y"})")) == "routing_cycle");
+    CHECK(errorCode(doc, setSidechain("slt_x", R"({"trackId":"trk_b"})")) == "no error");
     // Two tracks keying each other.
     const Document aByB = prepare(doc, cmd(setSidechain("slt_a", R"({"trackId":"trk_b"})"))).result;
     CHECK(errorCode(aByB, setSidechain("slt_b", R"({"trackId":"trk_a"})")) == "routing_cycle");
