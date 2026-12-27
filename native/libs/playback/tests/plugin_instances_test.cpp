@@ -1103,3 +1103,103 @@ TEST_CASE("plugin table: an edit of a plugin lane while playing is heard", "[pla
     CHECK(play() == Approx(kDc * 0.75f));
     engine.stop();
 }
+
+// m6c-engine-master-channel: a plugin slot on the master, in the live graph and in
+// a render's own instance set.
+namespace {
+
+std::string insertMasterSlot(const std::string& slotId, int index = 0) {
+    return R"({"op":"plugin.insert","master":true,"index":)" + std::to_string(index) + R"(,"slotId":")" + slotId +
+           R"(","descriptor":{"format":"clap","uid":"org.siann.test-plugin","path":)" +
+           jcs::canonicalize(json::Value(std::string(SIANN_TEST_PLUGIN_CLAP))) + R"(},"stateBlob":null})";
+}
+
+}  // namespace
+
+TEST_CASE("plugin table: a master slot loads with two channels, runs, and its status names the master",
+          "[playback][plugin][master]") {
+    Fixture f;
+    host::ClapPluginHost host;
+    f.exec(insertMasterSlot("slt_m"));
+    Live live(f.session, pluginOptions(host));
+    const auto status = live.engine.plugins().status("slt_m");
+    REQUIRE(status.has_value());
+    CHECK(status->running);
+    CHECK(status->master);
+    CHECK(status->trackId.empty());
+    CHECK(status->busId.empty());
+    CHECK(live.engine.slots().count(playback::pluginSlotKey("slt_m")) == 1);
+    pump(live, host, 4);
+    CHECK(live.engine.plugins().status("slt_m")->callbacks == 4);
+    // The document's rows list the master's slots after the tracks' and the buses'.
+    f.exec(insertSlot("slt_t", "trk_a", SIANN_TEST_PLUGIN_CLAP));
+    const auto rows = live.engine.plugins().status(f.doc());
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].slotId == "slt_t");
+    CHECK(rows[1].slotId == "slt_m");
+    CHECK(rows[1].master);
+}
+
+TEST_CASE("plugin table: a master insert, its bypass and its removal recompile and keep the instance until retired",
+          "[playback][plugin][master]") {
+    Fixture f;
+    host::ClapPluginHost host;
+    Live live(f.session, pluginOptions(host));
+    pump(live, host, 4);
+    std::size_t compiles = live.engine.compileCount();
+    edit(f, live, insertMasterSlot("slt_m"));
+    pump(live, host, 8);
+    CHECK(live.engine.compileCount() == compiles + 1);
+    host::PluginInstance* instance = live.engine.plugins().instance("slt_m");
+    REQUIRE(instance != nullptr);
+    CHECK(live.engine.plugins().status("slt_m")->callbacks > 0);
+
+    compiles = live.engine.compileCount();
+    edit(f, live, R"({"op":"plugin.set_bypass","slotId":"slt_m","bypass":true})");
+    pump(live, host, 8);
+    CHECK(live.engine.compileCount() == compiles + 1);
+    CHECK(live.engine.plugins().instance("slt_m") == instance);
+    const std::uint64_t callbacks = live.engine.plugins().status("slt_m")->callbacks;
+    pump(live, host, 4);
+    CHECK(live.engine.plugins().status("slt_m")->callbacks == callbacks);  // bypassed: not called
+
+    compiles = live.engine.compileCount();
+    edit(f, live, R"({"op":"plugin.remove","slotId":"slt_m"})");
+    pump(live, host, 8);
+    CHECK(live.engine.compileCount() == compiles + 1);
+    CHECK(f.doc().master() == nullptr);
+    CHECK(live.engine.plugins().instance("slt_m") == nullptr);
+}
+
+TEST_CASE("plugin table: a latent master insert is reported and lines up in realtime as the same insert on a bus",
+          "[playback][plugin][master][pdc]") {
+    Fixture f;
+    host::ClapPluginHost host;
+    f.exec(R"({"op":"track.set_monitor","trackId":"trk_a","monitor":"auto"})");
+    const Document plain = f.doc();
+    Live live(f.session, pluginOptions(host));
+    pump(live, host, 4);
+    const realtime::LatencyReport before = live.engine.driver().latency();
+    edit(f, live, insertMasterSlot("slt_m"));
+    pump(live, host, 40);
+    REQUIRE(live.engine.driver().liveGraph() != nullptr);
+    const int latency = static_cast<int>(live.engine.driver().liveGraph()->totalLatency());
+    CHECK(latency == 64);  // the test plugin's latency, after every summing input
+    const realtime::LatencyReport after = live.engine.driver().latency();
+    CHECK(after.monitoredPathLatencyFrames == before.monitoredPathLatencyFrames + 64);
+    CHECK(after.recordOffsetFrames == before.recordOffsetFrames + 64);
+    CHECK(after.monitorInputPathFrames == before.monitorInputPathFrames + 64);
+    // Null: the output is the plugin-free render, 64 frames late.
+    const auto reference = offline(plain, f.bundle(), framesOf(live));
+    CHECK(lateBy(live, reference, latency, live.blockCount() - 16));
+}
+
+TEST_CASE("plugin table: render.start's instance set instantiates a master slot", "[playback][plugin][master][render]") {
+    Fixture f;
+    host::ClapPluginHost host;
+    f.exec(insertMasterSlot("slt_m"));
+    const PluginHosts hosts{{"clap", &host}};
+    RenderInstanceSet set(f.doc(), hosts, &approvedTestPlugins(), f.bundle(), kBlock);
+    CHECK(set.instance("slt_m") != nullptr);
+    CHECK(set.pluginNode(*f.doc().pluginSlot("slt_m"), 2) != nullptr);
+}

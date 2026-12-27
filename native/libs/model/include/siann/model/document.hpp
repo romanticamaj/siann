@@ -105,6 +105,8 @@ public:
     std::vector<const PluginSlot*> allPluginSlots() const;
     // In the bus's inserts order; ids that name no slot are skipped.
     std::vector<const PluginSlot*> slotsOnBus(std::string_view busId) const;
+    // The master's slots in master.inserts order (m6c-engine-master-channel).
+    std::vector<const PluginSlot*> slotsOnMaster() const;
     // In root.busOrder; ids that name no bus are skipped.
     std::vector<const Bus*> busesInOrder() const;
     std::vector<const Bus*> allBuses() const;

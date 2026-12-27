@@ -258,3 +258,164 @@ TEST_CASE("An instrument track without an instrument is silent and counts no err
     CHECK(midiEvents(effect) == 0);
     CHECK(midiEvents(second) == 0);
 }
+
+// ---- m6c-engine-master-channel: the master's inserts and mute in the offline graph
+
+namespace {
+
+std::string masterInsert(const std::string& slotId, int index) {
+    return R"({"op":"plugin.insert","master":true,"index":)" + std::to_string(index) + R"(,"slotId":")" + slotId +
+           R"(","descriptor":{"format":"clap","uid":"double"},"stateBlob":null})";
+}
+
+std::string busInsert(const std::string& slotId, const std::string& busId) {
+    return R"({"op":"plugin.insert","busId":")" + busId + R"(","index":0,"slotId":")" + slotId +
+           R"(","descriptor":{"format":"clap","uid":"double"},"stateBlob":null})";
+}
+
+// Clips every sample to [-limit, limit]: not linear, so it does not commute
+// with a gain, and its place before or after the master gain is audible.
+class ClipPlugin final : public siann::host::PluginInstance {
+public:
+    explicit ClipPlugin(float limitValue) : limit(limitValue) {}
+    siann::host::PluginCapabilities capabilities() const override { return {}; }
+    int latencyFrames() const override { return 0; }
+    int tailFrames() const override { return 0; }
+    void process(const siann::host::AudioBufferView& input, const siann::host::AudioBufferView& output,
+                 siann::host::EventList) noexcept override {
+        calls.fetch_add(1);
+        for (int c = 0; c < output.channelCount; ++c) {
+            for (int i = 0; i < output.frames; ++i) {
+                output.channel(c)[i] = std::clamp(input.channel(c)[i], -limit, limit);
+            }
+        }
+    }
+    siann::host::PluginControl& control() override { return control_; }
+    std::uint64_t midiOutputOverflows() const noexcept override { return 0; }
+    std::uint64_t midiOutputSysex() const noexcept override { return 0; }
+
+    float limit;
+    std::atomic<int> calls{0};
+
+private:
+    siann::test::NullControl control_;
+};
+
+class AnySource final : public PluginNodeSource {
+public:
+    std::unique_ptr<siann::graph::Node> pluginNode(const siann::model::PluginSlot& slot, int channels) const override {
+        const auto it = plugins.find(slot.id);
+        if (it == plugins.end()) {
+            return nullptr;
+        }
+        channelsSeen[slot.id] = channels;
+        auto node = std::make_unique<siann::graph::PluginNode>(*it->second, channels, 48'000, false);
+        node->setBypass(slot.bypass);
+        return node;
+    }
+    std::map<std::string, siann::host::PluginInstance*> plugins;
+    mutable std::map<std::string, int> channelsSeen;
+};
+
+bool allZero(const AudioBuffer& buffer) {
+    return std::all_of(buffer.samples.begin(), buffer.samples.end(), [](float s) { return s == 0.0f; });
+}
+
+}  // namespace
+
+TEST_CASE("A muted master renders all-zero frames, and unmuting restores the render", "[engine][master]") {
+    Fixture f;
+    const AudioBuffer before = render(f.doc(), f.library(), nullptr);
+    REQUIRE_FALSE(allZero(before));
+    f.exec(R"({"op":"master.set_mute","muted":true})");
+    CHECK(allZero(render(f.doc(), f.library(), nullptr)));
+    f.exec(R"({"op":"master.set_mute","muted":false})");
+    CHECK(render(f.doc(), f.library(), nullptr).samples == before.samples);
+}
+
+TEST_CASE("The master's inserts run in order, stereo, before the master gain and mute", "[engine][plugin][master]") {
+    Fixture f;
+    f.exec(masterInsert("slt_b", 0));
+    f.exec(masterInsert("slt_a", 0));  // inserts: slt_a, slt_b
+    f.exec(R"({"op":"master.set_gain","gainMilliDb":-12000})");
+    ClipPlugin clip(0.1f);
+    DoublePlugin halve(0, 0.5f);
+    AnySource source;
+    source.plugins = {{"slt_a", &clip}, {"slt_b", &halve}};
+    const AudioBuffer wet = render(f.doc(), f.library(), &source);
+    CHECK(source.channelsSeen.at("slt_a") == 2);
+    CHECK(source.channelsSeen.at("slt_b") == 2);
+
+    // The expected output from the plugin-free render at 0 dB: clip, halve, then the gain.
+    Fixture plain;
+    const AudioBuffer dry = render(plain.doc(), plain.library(), nullptr);
+    const float gain = siann::graph::gainFromMilliDb(-12'000);
+    REQUIRE(dry.samples.size() == wet.samples.size());
+    bool asExpected = true;
+    bool clipped = false;
+    for (std::size_t i = 0; i < dry.samples.size(); ++i) {
+        const float expected = std::clamp(dry.samples[i], -0.1f, 0.1f) * 0.5f * gain;
+        asExpected = asExpected && wet.samples[i] == expected;
+        clipped = clipped || std::abs(dry.samples[i]) > 0.1f;
+    }
+    CHECK(clipped);  // the clip is audible, so the order is shown
+    CHECK(asExpected);
+
+    // A muted master still runs its inserts: they come before the fader.
+    f.exec(R"({"op":"master.set_mute","muted":true})");
+    const int callsBefore = clip.calls.load();
+    CHECK(allZero(render(f.doc(), f.library(), &source)));
+    CHECK(clip.calls.load() > callsBefore);
+}
+
+TEST_CASE("A master slot whose plugin did not load, or that is bypassed, passes audio through", "[engine][plugin][master]") {
+    Fixture f;
+    const AudioBuffer before = render(f.doc(), f.library(), nullptr);
+    f.exec(masterInsert("slt_m", 0));
+    AnySource empty;
+    CHECK(render(f.doc(), f.library(), &empty).samples == before.samples);
+    CHECK(render(f.doc(), f.library(), nullptr).samples == before.samples);
+    f.exec(R"({"op":"plugin.set_bypass","slotId":"slt_m","bypass":true})");
+    DoublePlugin plugin(300, 3.0f);
+    AnySource source;
+    source.plugins = {{"slt_m", &plugin}};
+    CHECK(render(f.doc(), f.library(), &source).samples == before.samples);
+    CHECK(plugin.calls.load() == 0);
+}
+
+TEST_CASE("PDC null test: a latent plugin on the master equals the same plugin on a bus every track feeds",
+          "[engine][plugin][master][pdc]") {
+    // On a bus: both tracks into bus_b (0 dB), the plugin on the bus.
+    Fixture onBus;
+    onBus.exec(R"({"op":"bus.add","busId":"bus_b","name":"B"})");
+    onBus.exec(R"({"op":"track.set_output","trackId":"trk_a","output":{"busId":"bus_b"}})");
+    onBus.exec(R"({"op":"track.set_output","trackId":"trk_b","output":{"busId":"bus_b"}})");
+    onBus.exec(busInsert("slt_p", "bus_b"));
+    DoublePlugin busPlugin(333, 0.75f);
+    AnySource busSource;
+    busSource.plugins = {{"slt_p", &busPlugin}};
+    auto busGraph = compileDocument(onBus.doc(), onBus.library(), 128, &busSource);
+
+    // On the master: both tracks straight into the master, the plugin on the master.
+    Fixture onMaster;
+    onMaster.exec(masterInsert("slt_p", 0));
+    DoublePlugin masterPlugin(333, 0.75f);
+    AnySource masterSource;
+    masterSource.plugins = {{"slt_p", &masterPlugin}};
+    auto masterGraph = compileDocument(onMaster.doc(), onMaster.library(), 128, &masterSource);
+
+    CHECK(masterGraph->totalLatency() == 333);
+    CHECK(masterGraph->totalLatency() == busGraph->totalLatency());
+    const AudioBuffer viaBus = renderGraph(*busGraph, 0, 5'000, 48'000);
+    const AudioBuffer viaMaster = renderGraph(*masterGraph, 0, 5'000, 48'000);
+    REQUIRE_FALSE(allZero(viaMaster));
+    CHECK(viaMaster.samples == viaBus.samples);
+    // And both line up with the plugin-free render (the plugin scales by 0.75).
+    Fixture plain;
+    const AudioBuffer reference = render(plain.doc(), plain.library(), nullptr);
+    bool lined = true;
+    for (std::size_t i = 0; i < reference.samples.size(); ++i) {
+        lined = lined && viaMaster.samples[i] == reference.samples[i] * 0.75f;
+    }
+    CHECK(lined);
+}

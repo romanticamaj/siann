@@ -1280,6 +1280,10 @@ std::vector<const PluginSlot*> Document::slotsOnBus(std::string_view busId) cons
     return out;
 }
 
+std::vector<const PluginSlot*> Document::slotsOnMaster() const {
+    return {};
+}
+
 const Bus* Document::bus(std::string_view id) const noexcept {
     const auto* s = findStored(*buses_, id);
     return s ? &s->value : nullptr;

@@ -801,3 +801,87 @@ TEST_CASE("engine.status names a bus's slot by busId", "[protocol][plugin][buses
     CHECK(at(plugins[1], "busId").asString() == "b1");
     CHECK(plugins[1].find("trackId") == nullptr);
 }
+
+// ---- m6c-engine-master-channel: a plugin slot on the master --------------------
+
+TEST_CASE("plugin.instantiate takes the master as a third owner and inserts on it", "[protocol][plugin][master]") {
+    FakePluginPort port;
+    Fixture f(withPort(port));
+    const ConnectionId c = f.authed(true);
+    f.commit(c, Array{trackAdd("trk_1")});
+    const Value descriptor(Object{{"format", Value("clap")}, {"path", Value("/plugins/test.clap")}});
+
+    const Value started = f.ok(c, "plugin.instantiate",
+                               Value(Object{{"master", Value(true)}, {"index", Value(0)}, {"descriptor", descriptor}}));
+    CHECK(at(started, "state").asString() == "done");
+    const std::string slotId = at(at(started, "result"), "slotId").asString();
+    const model::PluginSlot* slot = f.head().document.pluginSlot(slotId);
+    REQUIRE(slot != nullptr);
+    CHECK(slot->master);
+    CHECK(slot->trackId.empty());
+    CHECK(slot->busId.empty());
+    REQUIRE(f.head().document.master() != nullptr);
+    CHECK(f.head().document.master()->inserts == std::vector<std::string>{slotId});
+    REQUIRE(f.head().commands.size() == 1);
+    CHECK(f.head().commands[0].op() == "plugin.insert");
+    CHECK(at(f.head().commands[0].json, "master").asBool());
+    REQUIRE(port.requests.size() == 1);
+    CHECK(port.requests[0].master);
+    CHECK(port.requests[0].trackId.empty());
+    CHECK(port.requests[0].busId.empty());
+    REQUIRE(port.settledSlots.size() == 1);
+    CHECK(port.settledSlots[0] == *slot);
+
+    const auto call = [&](Object params) {
+        params.emplace_back("index", Value(0));
+        params.emplace_back("descriptor", descriptor);
+        return f.call(c, "plugin.instantiate", Value(std::move(params)));
+    };
+    CHECK(errorCode(call(Object{{"master", Value(false)}})) == "invalid_params");
+    CHECK(errorCode(call(Object{{"master", Value(1)}})) == "invalid_params");
+    CHECK(errorCode(call(Object{{"master", Value(true)}, {"trackId", Value("trk_1")}})) == "invalid_params");
+    CHECK(errorCode(call(Object{{"master", Value(true)}, {"busId", Value("b1")}})) == "invalid_params");
+    CHECK(port.instantiated == 1);
+
+    // The registry's refusals come back as a failed job, as for a track.
+    for (const char* code : {"plugin_not_registered", "plugin_not_approved", "no_plugin_host"}) {
+        port.refusal = code;
+        const Value failed = call(Object{{"master", Value(true)}});
+        INFO(code);
+        CHECK(at(at(at(failed, "result"), "error"), "code").asString() == code);
+    }
+    port.refusal.reset();
+
+    // set_bypass and plugin.remove on the master slot, through command.execute.
+    f.commit(c, Array{Value(Object{{"op", Value("plugin.set_bypass")}, {"slotId", Value(slotId)}, {"bypass", Value(true)}})});
+    CHECK(f.head().document.pluginSlot(slotId)->bypass);
+    const Value removed = f.commit(c, Array{Value(Object{{"op", Value("plugin.remove")}, {"slotId", Value(slotId)}})});
+    CHECK(f.head().document.pluginSlot(slotId) == nullptr);
+    CHECK(f.head().document.master() == nullptr);
+    (void)removed;
+    // The editor methods address the slot by id, whatever its owner.
+    const Value opened = f.ok(c, "plugin.open_editor", Value(Object{{"slotId", Value(slotId)}}));
+    CHECK(at(opened, "editorOpen").asBool());
+}
+
+TEST_CASE("engine.status names a master slot by master: true", "[protocol][plugin][master]") {
+    FakePluginPort port;
+    StatusPort transport;
+    ServerOptions options = withPort(port);
+    options.transportPort = &transport;
+    Fixture f(options);
+    const ConnectionId c = f.authed();
+    PluginStatus onMaster;
+    onMaster.slotId = "slt_m";
+    onMaster.master = true;
+    onMaster.format = "clap";
+    onMaster.uid = "org.siann.test-plugin";
+    onMaster.running = true;
+    port.reported = {onMaster};
+    const Value status = f.ok(c, "engine.status");
+    const auto& plugins = at(status, "plugins").asArray();
+    REQUIRE(plugins.size() == 1);
+    CHECK(at(plugins[0], "master").asBool());
+    CHECK(plugins[0].find("trackId") == nullptr);
+    CHECK(plugins[0].find("busId") == nullptr);
+}

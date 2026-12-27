@@ -205,6 +205,9 @@ struct PluginSlot {
     std::string path;  // an install hint, not part of uid
     std::optional<std::string> stateBlob;  // "sha256:<64 lowercase hex>" or none
     bool bypass = false;
+    // m6c-engine-master-channel: the master owns the slot (no trackId or busId);
+    // written only as true.
+    bool master = false;
 
     friend bool operator==(const PluginSlot&, const PluginSlot&) = default;
 };
@@ -224,6 +227,10 @@ struct Locators {
 // 0 dB, so a document whose master is at 0 dB hashes as it did before.
 struct Master {
     Gain gain;
+    // m6c-engine-master-channel: written only as true, omitted while false.
+    bool mute = false;
+    // The master's plugin slot ids in signal order; omitted from the JSON when empty.
+    std::vector<std::string> inserts;
 
     friend bool operator==(const Master&, const Master&) = default;
 };
