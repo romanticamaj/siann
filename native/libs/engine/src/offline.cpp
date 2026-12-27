@@ -323,19 +323,31 @@ graph::NodeId wireMaster(GraphBuilder& builder, const model::Document& document,
 }
 
 int keyChannels(const model::PluginSlot& slot, const host::PluginInstance& instance) {
-    (void)slot;
-    (void)instance;
-    return 0;
+    return slot.sidechain && !slot.bypass && instance.capabilities().sidechain ? 2 : 0;
 }
 
 void wireSidechains(GraphBuilder& builder, const model::Document& document,
                     const std::map<std::string, NodeId>& slotNodes, const std::map<std::string, TrackTaps>& tracks,
                     const MixWiring& wiring) {
-    (void)builder;
-    (void)document;
-    (void)slotNodes;
-    (void)tracks;
-    (void)wiring;
+    for (const auto& [slotId, nodeId] : slotNodes) {
+        const graph::Node* node = builder.node(nodeId);
+        const model::PluginSlot* slot = document.pluginSlot(slotId);
+        if (node == nullptr || slot == nullptr || !slot->sidechain || node->inputPorts().size() < 2) {
+            continue;  // no key port: the instance has no sidechain, or the slot is bypassed
+        }
+        std::optional<NodeId> source;
+        if (!slot->sidechain->trackId.empty()) {
+            if (const auto found = tracks.find(slot->sidechain->trackId); found != tracks.end()) {
+                source = found->second.postFader;
+            }
+        } else if (const auto found = wiring.busFaders.find(slot->sidechain->busId);
+                   found != wiring.busFaders.end()) {
+            source = found->second;
+        }
+        if (source) {
+            builder.connect(*source, nodeId, 1);  // aligned with the main input by the compiler
+        }
+    }
 }
 
 graph::ClipFade clipFade(const model::Clip& clip) noexcept {
@@ -438,6 +450,7 @@ std::unique_ptr<graph::PreparedGraph> compileDocument(const model::Document& doc
     const std::vector<FlatTrack> flatTracks = flattenClips(document);
     const std::map<std::string, TargetCurves> automation = flattenAutomation(document);
     std::map<std::string, TrackTaps> taps;
+    std::map<std::string, NodeId> slotNodes;  // every slot's node, for the key edges (m6c-sidechain)
     for (const FlatTrack& flat : flatTracks) {
         const model::Track& track = *flat.track;
         std::vector<ClipPlayerNode::Clip> clips;
@@ -477,6 +490,7 @@ std::unique_ptr<graph::PreparedGraph> compileDocument(const model::Document& doc
                         playInstrument(document, track, *slot, *midi, *node);
                     }
                     const NodeId insert = builder.add(std::move(node), track.id + ".insert." + slot->id);
+                    slotNodes.emplace(slot->id, insert);
                     builder.connect(previous, insert);
                     previous = insert;
                 }
@@ -487,10 +501,14 @@ std::unique_ptr<graph::PreparedGraph> compileDocument(const model::Document& doc
     }
     // Buses, sends and each track's output (m5b-engine-buses-sends); a document
     // without buses connects every fader to the master, as before.
-    wireMix(builder, document, master, flatTracks, taps, plugins);
+    MixHooks hooks;
+    hooks.insert = [&slotNodes](const model::PluginSlot& slot, NodeId node) { slotNodes.emplace(slot.id, node); };
+    const MixWiring wiring = wireMix(builder, document, master, flatTracks, taps, plugins, hooks);
     // The master's inserts and fader on the sum (m5b-engine-master,
     // m6c-engine-master-channel; spec, "Master path"): the realtime graph's nodes.
-    builder.setOutput(wireMaster(builder, document, master, plugins, automation));
+    builder.setOutput(wireMaster(builder, document, master, plugins, automation, hooks.insert));
+    // Each keyed slot's key edge from its source's post-fader signal (m6c-sidechain).
+    wireSidechains(builder, document, slotNodes, taps, wiring);
     return std::move(builder).compile(maxBlockFrames);
 }
 

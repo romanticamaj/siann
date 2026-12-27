@@ -241,6 +241,7 @@ std::unique_ptr<graph::Node> PluginInstanceTable::pluginNode(const model::Plugin
                                                     &entry.timer, &entry.parameters, &entry.heldNotes,
                                                     &entry.inputKeys);
     node->setBypass(slot.bypass);
+    node->setKeyChannels(engine::keyChannels(slot, *entry.instance));  // m6c-sidechain
     compiling_.insert(entry.index);
     return node;
 }
@@ -506,6 +507,7 @@ std::unique_ptr<graph::Node> RenderInstanceSet::pluginNode(const model::PluginSl
     }
     auto node = std::make_unique<graph::PluginNode>(*found->second, channels, sampleRate_, false);
     node->setBypass(slot.bypass);
+    node->setKeyChannels(engine::keyChannels(slot, *found->second));  // m6c-sidechain
     return node;
 }
 
