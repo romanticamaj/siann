@@ -237,6 +237,23 @@ TEST_CASE("A group edit on a group with no members is one revision that changes 
     CHECK(errorCode(before, R"({"op":"group.adjust_gain","groupId":"grp_0","deltaMilliDb":24001})") == "no error");
 }
 
+TEST_CASE("A VCA is no automation lane target", "[command][vca][automation]") {
+    const Document doc = base();
+    const auto addLane = [](const std::string& ref, const std::string& param) {
+        return R"({"op":"automation.add_lane","laneId":"aut_1","target":{"ref":")" + ref + R"(","param":")" + param +
+               R"("}})";
+    };
+    // Out of scope in M6c: the VCA exists and the lane is still refused. A
+    // target the lanes do not take is invalid_params from the command; it is
+    // invalid_lane_target as a document issue (automation_lane_test).
+    CHECK(errorCode(doc, addLane("vca:vca_1", "gain")) == "invalid_params");
+    CHECK(errorCode(doc, addLane("vca:vca_1", "mute")) == "invalid_params");
+    CHECK(errorCode(doc, addLane("vca:vca_none", "gain")) == "invalid_params");
+    CHECK(errorCode(doc, addLane("group:grp_1", "gain")) == "invalid_params");
+    // A member's own gain lane is unaffected by its VCA.
+    CHECK(errorCode(doc, addLane("track:trk_1", "gain")) == "no error");
+}
+
 TEST_CASE("Each structure command declares exactly its group or VCA", "[command][group][vca]") {
     const Document doc = base();
     const auto effects = [&doc](const std::string& json) { return prepare(doc, cmd(json)).effects; };

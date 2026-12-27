@@ -3377,7 +3377,8 @@ Rules:
   - `track.remove` and `bus.remove` drop the removed channel from its group's
     `members` and declare that group (`group` in their `command.list` cascades).
   - Out of scope in M6c: automation lanes and gestures on a VCA (a lane target
-    `vca:<id>` stays `invalid_lane_target`), VCA solo, nested VCAs, and linking any
+    `vca:<id>` stays `invalid_lane_target`, and `invalid_params` from
+    `automation.add_lane`, like any target the lanes do not take), VCA solo, nested VCAs, and linking any
     parameter other than gain, mute and solo. No UI ships with this feature: the
     app learns the two entity types so that a `session.changed` naming them does
     not break its sync (the UI redesign's "Groups, VCA, link groups" row has no
