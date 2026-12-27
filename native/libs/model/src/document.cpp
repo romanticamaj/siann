@@ -120,13 +120,16 @@ std::string_view entityTypeName(EntityType type) noexcept {
         case EntityType::marker: return "marker";
         case EntityType::automation_lane: return "automation_lane";
         case EntityType::midi_clip: return "midi_clip";
+        case EntityType::vca: return "vca";
+        case EntityType::group: return "group";
     }
     return "unknown";
 }
 
 namespace {
 
-constexpr std::string_view kDocumentSchema = "siann.session_document.v6";
+constexpr std::string_view kDocumentSchema = "siann.session_document.v7";
+constexpr std::string_view kDocumentSchemaV6 = "siann.session_document.v6";
 constexpr std::string_view kDocumentSchemaV5 = "siann.session_document.v5";
 constexpr std::string_view kDocumentSchemaV4 = "siann.session_document.v4";
 constexpr std::string_view kDocumentSchemaV3 = "siann.session_document.v3";
@@ -137,6 +140,8 @@ constexpr std::string_view kSendSchema = "siann.entity.send.v1";
 constexpr std::string_view kMarkerSchema = "siann.entity.marker.v1";
 constexpr std::string_view kAutomationLaneSchema = "siann.entity.automation_lane.v1";
 constexpr std::string_view kMidiClipSchema = "siann.entity.midi_clip.v1";
+constexpr std::string_view kVcaSchema = "siann.entity.vca.v1";
+constexpr std::string_view kGroupSchema = "siann.entity.group.v1";
 constexpr std::string_view kLocatorsSchema = "siann.entity.locators.v1";
 constexpr std::string_view kMasterSchema = "siann.entity.master.v1";
 constexpr std::string_view kRootSchema = "siann.entity.root.v1";
@@ -159,7 +164,7 @@ Value number(std::int64_t v) {
 }
 
 // The format version a document was read in; later fields are unknown in earlier ones.
-enum class Format { v1 = 1, v2 = 2, v3 = 3, v4 = 4, v5 = 5, v6 = 6 };
+enum class Format { v1 = 1, v2 = 2, v3 = 3, v4 = 4, v5 = 5, v6 = 6, v7 = 7 };
 
 std::vector<std::string> idList(detail::FieldReader& r, const Value& list, std::string_view key) {
     if (list.kind() != Value::Kind::array) {
@@ -469,6 +474,36 @@ Clip clipFromJson(const Value& value) {
     }
     r.finish();
     return c;
+}
+
+// A VCA (m6c-groups-vca). The gain range, the name and the id are validate()'s.
+Vca vcaFromJson(const Value& value) {
+    detail::FieldReader r(value, "vca");
+    r.expectSchema(kVcaSchema);
+    Vca v;
+    v.id = r.string("id");
+    v.name = r.string("name");
+    v.gain = Gain{static_cast<std::int32_t>(r.integer("gainMilliDb", INT32_MIN, INT32_MAX))};
+    v.mute = r.boolean("mute");
+    r.finish();
+    return v;
+}
+
+// A group (m6c-groups-vca). Only the shape is checked here: the members' refs,
+// their order and the entities they and vcaId name are validate()'s. vcaId is
+// present only while set.
+Group groupFromJson(const Value& value) {
+    detail::FieldReader r(value, "group");
+    r.expectSchema(kGroupSchema);
+    Group g;
+    g.id = r.string("id");
+    g.name = r.string("name");
+    g.members = idList(r, r.require("members"), "members");
+    if (r.optional("vcaId") != nullptr) {
+        g.vcaId = r.string("vcaId");
+    }
+    r.finish();
+    return g;
 }
 
 // A marker (m5b-engine-markers). Only the shape is checked here; the ranges
@@ -1037,6 +1072,29 @@ Value toJson(const MidiClip& value) {
     return Value(std::move(out));
 }
 
+Value toJson(const Vca& value) {
+    return Value(Object{
+        {"schema", str(kVcaSchema)},
+        {"id", Value(value.id)},
+        {"name", Value(value.name)},
+        {"gainMilliDb", number(value.gain.milliDb)},
+        {"mute", Value(value.mute)},
+    });
+}
+
+Value toJson(const Group& value) {
+    Object out{
+        {"schema", str(kGroupSchema)},
+        {"id", Value(value.id)},
+        {"name", Value(value.name)},
+        {"members", idArray(value.members)},
+    };
+    if (value.vcaId) {
+        out.emplace_back("vcaId", Value(*value.vcaId));
+    }
+    return Value(std::move(out));
+}
+
 Value toJson(const Locators& value) {
     return Value(Object{
         {"schema", str(kLocatorsSchema)},
@@ -1104,6 +1162,8 @@ Document Document::create(std::string name, std::int64_t sampleRate, std::int32_
     doc.markers_ = std::make_shared<const TableVec<Marker>>();
     doc.lanes_ = std::make_shared<const TableVec<AutomationLane>>();
     doc.midiClips_ = std::make_shared<const TableVec<MidiClip>>();
+    doc.vcas_ = std::make_shared<const TableVec<Vca>>();
+    doc.groups_ = std::make_shared<const TableVec<Group>>();
     const auto issues = doc.validate();
     if (!issues.empty()) {
         throw ModelError("invalid_document", issues.front().message);
@@ -1138,8 +1198,13 @@ namespace {
 // when empty), the track kind instrument and the optional Track.midiInput, so a v5
 // document reads unchanged with audio tracks only. An earlier document that carries
 // midiClips or midiInput fails as unknown_field, an instrument track as invalid_field.
+//
+// v6 to v7 (m6c-groups-vca): v7 only adds the optional vcas and groups tables,
+// omitted when empty, so a v6 document reads unchanged with neither. An earlier
+// document that carries either fails the field check as unknown_field.
 std::optional<Format> formatOf(std::string_view version) {
-    if (version == kDocumentSchema) return Format::v6;
+    if (version == kDocumentSchema) return Format::v7;
+    if (version == kDocumentSchemaV6) return Format::v6;
     if (version == kDocumentSchemaV5) return Format::v5;
     if (version == kDocumentSchemaV4) return Format::v4;
     if (version == kDocumentSchemaV3) return Format::v3;
@@ -1180,6 +1245,10 @@ Document Document::fromJson(const Value& value) {
     if (format >= Format::v6) {
         (void)r.optional("midiClips");
     }
+    if (format >= Format::v7) {
+        (void)r.optional("vcas");
+        (void)r.optional("groups");
+    }
     r.finish();
 
     Document doc;
@@ -1195,6 +1264,8 @@ Document Document::fromJson(const Value& value) {
     doc.markers_ = tableFromJson<Marker>(value, "markers", &markerFromJson, true);
     doc.lanes_ = tableFromJson<AutomationLane>(value, "automationLanes", &automationLaneFromJson, true);
     doc.midiClips_ = tableFromJson<MidiClip>(value, "midiClips", &midiClipFromJson, true);
+    doc.vcas_ = tableFromJson<Vca>(value, "vcas", &vcaFromJson, true);
+    doc.groups_ = tableFromJson<Group>(value, "groups", &groupFromJson, true);
     if (locatorsJson != nullptr) {
         doc.locators_ = makeStored(locatorsFromJson(*locatorsJson));
     }
@@ -1247,6 +1318,13 @@ Value Document::toJson() const {
     // Likewise (m6b-midi-model).
     if (!midiClips_->empty()) {
         out.emplace_back("midiClips", tableToJson(*midiClips_));
+    }
+    // Likewise (m6c-groups-vca), VCAs before groups.
+    if (!vcas_->empty()) {
+        out.emplace_back("vcas", tableToJson(*vcas_));
+    }
+    if (!groups_->empty()) {
+        out.emplace_back("groups", tableToJson(*groups_));
     }
     return Value(std::move(out));
 }
@@ -1417,6 +1495,71 @@ Document Document::withMidiClip(MidiClip value) const {
 Document Document::withoutMidiClip(std::string_view id) const {
     Document doc = *this;
     doc.midiClips_ = remove(*midiClips_, id);
+    return doc;
+}
+
+const Vca* Document::vca(std::string_view id) const noexcept {
+    const auto* s = findStored(*vcas_, id);
+    return s ? &s->value : nullptr;
+}
+
+const Group* Document::group(std::string_view id) const noexcept {
+    const auto* s = findStored(*groups_, id);
+    return s ? &s->value : nullptr;
+}
+
+const Group* Document::groupOf(std::string_view ref) const noexcept {
+    for (const auto& item : *groups_) {
+        const auto& members = item->value.members;
+        if (std::find(members.begin(), members.end(), ref) != members.end()) {
+            return &item->value;
+        }
+    }
+    return nullptr;
+}
+
+const Vca* Document::vcaFor(std::string_view ref) const noexcept {
+    const Group* owner = groupOf(ref);
+    return owner != nullptr && owner->vcaId ? vca(*owner->vcaId) : nullptr;
+}
+
+std::vector<const Vca*> Document::allVcas() const {
+    std::vector<const Vca*> out;
+    for (const auto& item : *vcas_) {
+        out.push_back(&item->value);
+    }
+    return out;
+}
+
+std::vector<const Group*> Document::allGroups() const {
+    std::vector<const Group*> out;
+    for (const auto& item : *groups_) {
+        out.push_back(&item->value);
+    }
+    return out;
+}
+
+Document Document::withVca(Vca value) const {
+    Document doc = *this;
+    doc.vcas_ = upsert(*vcas_, std::move(value));
+    return doc;
+}
+
+Document Document::withoutVca(std::string_view id) const {
+    Document doc = *this;
+    doc.vcas_ = remove(*vcas_, id);
+    return doc;
+}
+
+Document Document::withGroup(Group value) const {
+    Document doc = *this;
+    doc.groups_ = upsert(*groups_, std::move(value));
+    return doc;
+}
+
+Document Document::withoutGroup(std::string_view id) const {
+    Document doc = *this;
+    doc.groups_ = remove(*groups_, id);
     return doc;
 }
 
@@ -1797,6 +1940,7 @@ std::vector<ValidationIssue> Document::validate() const {
     validateMarkers(out);
     validateAutomation(out);
     validateMidi(out);
+    validateGroups(out);
     if (master_) {
         const Gain& gain = master_->value.gain;
         if (!gain.isValid()) {
@@ -2020,6 +2164,65 @@ void Document::validateMidi(std::vector<ValidationIssue>& out) const {
     }
 }
 
+// VCAs and groups (m6c-groups-vca). A group's issues are one per kind: a member
+// that is not a "track:<id>" or "bus:<id>" ref, or members out of order or
+// repeated (invalid_field); a member or a vcaId that names nothing
+// (unknown_entity); a channel already in a group earlier by id (group_conflict).
+void Document::validateGroups(std::vector<ValidationIssue>& out) const {
+    for (const auto& item : *vcas_) {
+        const Vca& v = item->value;
+        if (!hash::isValidEntityId(v.id)) {
+            issue(out, "invalid_id", EntityType::vca, v.id, "invalid VCA id");
+        }
+        if (!isDisplaySafeName(v.name)) {
+            issue(out, "invalid_name", EntityType::vca, v.id, kUnsafeNameMessage);
+        }
+        if (!v.gain.isValid()) {
+            issue(out, "invalid_gain", EntityType::vca, v.id, "VCA gain is out of range");
+        }
+    }
+    std::set<std::string_view> grouped;
+    for (const auto& item : *groups_) {
+        const Group& g = item->value;
+        if (!hash::isValidEntityId(g.id)) {
+            issue(out, "invalid_id", EntityType::group, g.id, "invalid group id");
+        }
+        if (!isDisplaySafeName(g.name)) {
+            issue(out, "invalid_name", EntityType::group, g.id, kUnsafeNameMessage);
+        }
+        bool wellFormed = true;
+        bool missing = g.vcaId && vca(*g.vcaId) == nullptr;
+        for (std::size_t i = 0; i < g.members.size() && wellFormed; ++i) {
+            const std::string_view ref = g.members[i];
+            const std::size_t colon = ref.find(':');
+            const std::string_view kind = colon == std::string_view::npos ? ref : ref.substr(0, colon);
+            const std::string_view id = colon == std::string_view::npos ? std::string_view{} : ref.substr(colon + 1);
+            if ((kind != "track" && kind != "bus") || !hash::isValidEntityId(id) || (i > 0 && g.members[i - 1] >= ref)) {
+                wellFormed = false;
+            } else if (kind == "track" ? track(id) == nullptr : bus(id) == nullptr) {
+                missing = true;
+            }
+        }
+        if (!wellFormed) {
+            issue(out, "invalid_field", EntityType::group, g.id,
+                  "group members are track:<id> and bus:<id> refs, sorted and unique");
+        }
+        if (missing) {
+            issue(out, "unknown_entity", EntityType::group, g.id, "the group names a missing channel or VCA");
+        }
+        if (!wellFormed) {
+            continue;
+        }
+        bool conflict = false;
+        for (const std::string& ref : g.members) {
+            conflict = !grouped.insert(ref).second || conflict;
+        }
+        if (conflict) {
+            issue(out, "group_conflict", EntityType::group, g.id, "a channel is in at most one group");
+        }
+    }
+}
+
 hash::Digest Document::entityHash(const EntityRef& ref) const {
     const std::optional<hash::Digest> found = findEntityHash(ref);
     if (!found) {
@@ -2070,6 +2273,12 @@ std::optional<hash::Digest> Document::findEntityHash(const EntityRef& ref) const
         case EntityType::midi_clip:
             if (const auto* s = findStored(*midiClips_, ref.id)) found = &s->hash;
             break;
+        case EntityType::vca:
+            if (const auto* s = findStored(*vcas_, ref.id)) found = &s->hash;
+            break;
+        case EntityType::group:
+            if (const auto* s = findStored(*groups_, ref.id)) found = &s->hash;
+            break;
     }
     if (found == nullptr) {
         return std::nullopt;
@@ -2096,6 +2305,8 @@ hash::Digest Document::documentHash() const {
     collectLeaves(EntityType::marker, *markers_, leaves);
     collectLeaves(EntityType::automation_lane, *lanes_, leaves);
     collectLeaves(EntityType::midi_clip, *midiClips_, leaves);
+    collectLeaves(EntityType::vca, *vcas_, leaves);
+    collectLeaves(EntityType::group, *groups_, leaves);
     try {
         return hash::documentHash(std::move(leaves));
     } catch (const hash::DocumentHashError& error) {
@@ -2147,6 +2358,14 @@ bool Document::sharesEntity(const Document& other, const EntityRef& ref) const n
             const auto* a = findStored(*midiClips_, ref.id);
             return a != nullptr && a == findStored(*other.midiClips_, ref.id);
         }
+        case EntityType::vca: {
+            const auto* a = findStored(*vcas_, ref.id);
+            return a != nullptr && a == findStored(*other.vcas_, ref.id);
+        }
+        case EntityType::group: {
+            const auto* a = findStored(*groups_, ref.id);
+            return a != nullptr && a == findStored(*other.groups_, ref.id);
+        }
     }
     return false;
 }
@@ -2185,6 +2404,8 @@ std::vector<DiffEntry> diff(const Document& before, const Document& after) {
     diffTables(EntityType::marker, *before.markers_, *after.markers_, out);
     diffTables(EntityType::automation_lane, *before.lanes_, *after.lanes_, out);
     diffTables(EntityType::midi_clip, *before.midiClips_, *after.midiClips_, out);
+    diffTables(EntityType::vca, *before.vcas_, *after.vcas_, out);
+    diffTables(EntityType::group, *before.groups_, *after.groups_, out);
     return out;
 }
 

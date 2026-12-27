@@ -114,6 +114,36 @@ A used clip id is `already_exists`, an unknown clip or track `not_found`; anythi
 
 MIDI clips play without a method of their own: `transport.play` and `render.start` play them, and `engine.capabilities` says so with `features.midiPlayback: true`, which agents read through `describe_capabilities`. The plugin in the first slot of an instrument track gets the events of the track's unmuted clips, each at its own sample, when the slot is not bypassed and the plugin's `capabilities.midiInput` is true ([Protocol plugins v0](protocol-plugins-v0.md)). Without such a plugin the track is silent, which is no error and counts nothing. Every stop, locate, cycle wrap and edit of the session ends the notes that sound (a bypassed plugin is silent and gets its note-offs when the bypass is taken off); a start inside a note does not sound it. The default length of a render counts MIDI clips, muted ones too. Events a full block had no room for are counted in `engine.status`, `midiEventsDropped`; a render does not report its own. What a MIDI input plays is in [engine.midi_inputs](#enginemidi_inputs).
 
+### Groups and VCAs (m6c-groups-vca)
+
+Groups and VCAs are document data, changed with commands through `command.execute`, a plan or MCP `execute`; there is no method and no MCP tool of their own (architecture spec, "siann-model", M6c `vca` and `group`). A VCA is `{schema: "siann.entity.vca.v1", id, name, gainMilliDb, mute}`, ref `vca:<id>`, with the track gain's range and JSON form. A group is `{schema: "siann.entity.group.v1", id, name, members, vcaId?}`, ref `group:<id>`: `members` a sorted, duplicate-free list of `track:<id>` and `bus:<id>` refs (possibly empty), `vcaId` omitted while the group has no VCA. A channel is in at most one group. The document's `vcas` and `groups` tables are sorted by id and omitted while empty; the document format is `siann.session_document.v7` and every earlier bundle reads unchanged.
+
+| Command | Params | Declares |
+|---|---|---|
+| `vca.add` | `{vcaId, name}` (0 dB, not muted) | the VCA |
+| `vca.remove` | `{vcaId}` | the VCA, and as cascades each group whose `vcaId` it clears |
+| `vca.rename` | `{vcaId, name}` | the VCA |
+| `vca.set_gain` | `{vcaId, gainMilliDb}` | the VCA |
+| `vca.set_mute` | `{vcaId, mute}` | the VCA |
+| `group.add` | `{groupId, name, members?, vcaId?}` | the group |
+| `group.remove` | `{groupId}` | the group |
+| `group.rename` | `{groupId, name}` | the group |
+| `group.set_members` | `{groupId, members}` (any order, stored sorted) | the group |
+| `group.set_vca` | `{groupId, vcaId}` (`null` for none) | the group |
+| `group.adjust_gain` | `{groupId, deltaMilliDb}` | every member, not the group |
+| `group.set_mute` | `{groupId, mute}` | every member, not the group |
+| `group.set_solo` | `{groupId, solo}` | every member, not the group |
+
+```json
+{"method": "command.execute", "params": {"commands": [
+  {"op": "vca.add", "vcaId": "vca_1", "name": "Drums VCA"},
+  {"op": "group.add", "groupId": "grp_1", "name": "Drums",
+   "members": ["track:trk_kick", "track:trk_snare"], "vcaId": "vca_1"},
+  {"op": "vca.set_gain", "vcaId": "vca_1", "gainMilliDb": -6000}]}}
+```
+
+A member is heard at its own gain (the static value, its lane's value or a write pass's override, clamped to its own range) plus its VCA's gain in dB, so the sum may pass +24 dB; a VCA at minus infinity or muted silences its members, a muted VCA a member track's sends too. A post-fader send follows the VCA's gain, a pre-fader send does not. A VCA command changes no member: no member's entity hash, journal diff or `session.changed` entry moves when a VCA does. `group.adjust_gain`, `group.set_mute` and `group.set_solo` are one revision each, so one undo restores every member; `group.adjust_gain` leaves a member at minus infinity there and is `invalid_gain`, changing nothing, when any member would leave the gain range. A used id is `already_exists`; an unknown group, VCA or member `not_found`; a member that is in another group `group_conflict`; any other field, a duplicated member or a ref that is no track or bus included, `invalid_params`. `track.remove` and `bus.remove` drop the channel from its group and declare the group. `vca.set_gain`, `vca.set_mute` and `vca.rename` change the playing graph's parameters without a recompile; `vca.add`, `vca.remove` and every group structure command recompile it. `engine.capabilities` lists the thirteen commands in `commands`; `command.list` lists them.
+
 ### Track notes (m5b-engine-track-notes, UI redesign UR-17)
 
 A track's notes are document data, set with the command `track.set_notes {trackId, notes}` through `command.execute`, a plan or MCP `execute`; there is no method, no feature flag and no MCP tool of its own. `notes` is plain text of at most 16,384 UTF-8 bytes, stored byte for byte (tab, LF and CR kept, nothing normalised); another control character or a bidi formatting character (the display-unsafe set of plan metadata) is refused; `""` removes the field. A notes edit during playback does not recompile the graph. The command declares exactly `{track:<id>}` and is one revision, journaled and undoable (undo of the first set removes the field); `session.changed` lists `track:<id>` as `modified`, and `plan.preview` shows the track without `notes` before and with it after (or the reverse for `""`).
@@ -495,7 +525,7 @@ Buses and sends are document data, changed with commands through `command.execut
 
 An unknown track, bus or send is `not_found`, a used id `already_exists`, another field `invalid_params`, a gain or level out of range `invalid_gain` and a pan `invalid_pan`. A `bus.set_output` that would make a bus reach itself, directly or through a chain of buses, is `routing_cycle` and changes nothing. `plugin.insert` and `plugin.instantiate` take exactly one of `trackId` or `busId` ([Protocol plugins v0](protocol-plugins-v0.md)).
 
-`command.list {}` answers `{commands, cascades}`: `commands` is the sorted string array of `command::commandNames()`, as before, and `cascades` maps a command to the sorted entity types it may remove or change besides its target, `{"bus.remove": ["automation_lane", "bus", "plugin_slot", "root", "send", "track"], "send.remove": ["automation_lane"], "track.remove": ["automation_lane", "clip", "midi_clip", "plugin_slot", "root", "send"]}` (`automation_lane` and the `send.remove` row from m6a-lanes, `midi_clip` from m6b-midi-model); a command without cascades is absent. `engine.capabilities` lists the fourteen commands in `commands` and reports `features.buses: true` and `features.sends: true`.
+`command.list {}` answers `{commands, cascades}`: `commands` is the sorted string array of `command::commandNames()`, as before, and `cascades` maps a command to the sorted entity types it may remove or change besides its target, `{"bus.remove": ["automation_lane", "bus", "group", "plugin_slot", "root", "send", "track"], "send.remove": ["automation_lane"], "track.remove": ["automation_lane", "clip", "group", "midi_clip", "plugin_slot", "root", "send"], "vca.remove": ["group"]}` (`automation_lane` and the `send.remove` row from m6a-lanes, `midi_clip` from m6b-midi-model, `group` and the `vca.remove` row from m6c-groups-vca); a command without cascades is absent. `engine.capabilities` lists the fourteen commands in `commands` and reports `features.buses: true` and `features.sends: true`.
 
 A bus meters under the key `bus:<id>` ([Protocol events v1](protocol-events-v1.md), `meters.legend`). Bus gain and send level are gesture targets ([Protocol gestures v0](protocol-gestures-v0.md)).
 

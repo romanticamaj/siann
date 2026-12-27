@@ -331,11 +331,14 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
             player = builder.add(std::make_unique<realtime::StreamingPlayerNode>(*stream), track.id + ".stream");
         }
         // The fader's kMute is the track's own mute, the value a mute gesture
-        // writes; solo silence stays separate so no gesture can lift it.
+        // writes; solo silence stays separate so no gesture can lift it, and so
+        // does its VCA's mute (m6c-groups-vca, kVcaMute).
+        const engine::VcaState vca = engine::vcaState(document, "track:" + track.id);
         const graph::NodeId fader = builder.add(
             std::make_unique<graph::TrackFaderNode>(track.channels, track.gain.milliDb, track.pan, track.mute,
                                                     flat.soloSilenced,
-                                                    engine::faderLanes(automation, "track:" + track.id)),
+                                                    engine::faderLanes(automation, "track:" + track.id),
+                                                    vca.gainMilliDb, vca.mute),
             track.id + ".fader");
         const graph::NodeId meter = builder.add(std::make_unique<graph::MeterNode>(2), track.id + ".meter");
         // m5b-engine-monitoring: the strip of a monitored track starts with its
@@ -433,7 +436,10 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
 // gain, pan or mute, send level or enabled (while the solo-silence set stays
 // the same), the locators (the transport's cycle range, never part of a
 // graph), markers (m5b-engine-markers; never part of a graph) and clips' take
-// lanes (m6b-clip-lane; not sound, so setParameters sets nothing for them). An
+// lanes (m6b-clip-lane; not sound, so setParameters sets nothing for them), and
+// a VCA's name, gain or mute (m6c-groups-vca; its members' fader parameters). An
+// added or removed VCA and any group edit change who follows which VCA: then
+// the graph is compiled again. An
 // automation lane (m6a-lanes) is not one of them: its segments live in the
 // graph. A revision of lanes alone swaps the live graph's lane tables without a
 // duck (onlyLaneChanges, m6a-write-passes); with anything else it recompiles.
@@ -442,6 +448,9 @@ bool onlyFaderChanges(const model::Document& before, const model::Document& afte
     for (const model::DiffEntry& entry : model::diff(before, after)) {
         if (entry.entity.type == model::EntityType::locators || entry.entity.type == model::EntityType::master ||
             entry.entity.type == model::EntityType::marker) {
+            continue;
+        }
+        if (entry.entity.type == model::EntityType::vca && entry.change == model::DiffEntry::Change::modified) {
             continue;
         }
         if (entry.entity.type == model::EntityType::bus || entry.entity.type == model::EntityType::send) {
@@ -541,11 +550,42 @@ void setParameters(realtime::ControlDispatcher& dispatcher, const model::Documen
                         setStatic(realtime::ParamKey{key, paramId}, documentValue(now, paramId));
                     }
                 }
-                // A track mute silences its sends too, pre-fader ones included.
+                // A track mute silences its sends too, pre-fader ones included, as
+                // its VCA's mute does (m6c-groups-vca).
                 if (old.mute != now.mute) {
+                    const bool silenced = now.mute || engine::vcaState(after, "track:" + now.id).mute;
                     for (const std::string& sendId : now.sends) {
                         dispatcher.setParameter(realtime::ParamKey{sendSlotKey(sendId), graph::SendNode::kSourceMute},
+                                                silenced ? 1.0 : 0.0, 0);
+                    }
+                }
+                break;
+            }
+            case model::EntityType::vca: {
+                // m6c-groups-vca: the VCA's gain and mute on every member's fader,
+                // and its mute on a member track's sends with the track's own.
+                const model::Vca& now = *after.vca(entry.entity.id);
+                for (const model::Group* group : after.allGroups()) {
+                    if (group->vcaId != now.id) {
+                        continue;
+                    }
+                    for (const std::string& ref : group->members) {
+                        const bool onBus = ref.rfind("bus:", 0) == 0;
+                        const std::string id = ref.substr(ref.find(':') + 1);
+                        const std::string key = onBus ? busSlotKey(id) : trackSlotKey(id);
+                        dispatcher.setParameter(realtime::ParamKey{key, graph::TrackFaderNode::kVcaGainMilliDb},
+                                                static_cast<double>(now.gain.milliDb), 0);
+                        dispatcher.setParameter(realtime::ParamKey{key, graph::TrackFaderNode::kVcaMute},
                                                 now.mute ? 1.0 : 0.0, 0);
+                        const model::Track* track = onBus ? nullptr : after.track(id);
+                        if (track == nullptr) {
+                            continue;
+                        }
+                        for (const std::string& sendId : track->sends) {
+                            dispatcher.setParameter(
+                                realtime::ParamKey{sendSlotKey(sendId), graph::SendNode::kSourceMute},
+                                track->mute || now.mute ? 1.0 : 0.0, 0);
+                        }
                     }
                 }
                 break;
@@ -847,13 +887,16 @@ void PlaybackEngine::updateGesture(const std::string& target, std::uint32_t para
     } else if (!lane || (waiting_.count(*lane) == 0 && !trimHeld(*lane))) {
         dispatcher_.updateGesture(key, value, rampFrames);
     }  // else it waits for the release of the entry that holds the parameter
-    // A held track mute silences the track's sends as the committed mute will.
+    // A held track mute silences the track's sends as the committed mute will;
+    // a muted VCA keeps them silent whatever the gesture (m6c-groups-vca).
     if (paramId == graph::TrackFaderNode::kMute && !isMasterTarget(target) && !isBusTarget(target) &&
         !isSendTarget(target) && !std::isnan(value)) {
-        if (const model::Track* track = gestureValueDocument().track(target)) {
+        const model::Document& document = gestureValueDocument();
+        if (const model::Track* track = document.track(target)) {
+            const bool silenced = value != 0.0 || engine::vcaState(document, "track:" + track->id).mute;
             for (const std::string& sendId : track->sends) {
                 dispatcher_.setParameter(realtime::ParamKey{sendSlotKey(sendId), graph::SendNode::kSourceMute},
-                                         value != 0.0 ? 1.0 : 0.0, rampFrames);
+                                         silenced ? 1.0 : 0.0, rampFrames);
             }
         }
     }
@@ -873,10 +916,12 @@ void PlaybackEngine::setGestureValue(const std::string& target, std::uint32_t pa
     setStaticValue(gestureKey(target, paramId), value);
     if (paramId == graph::TrackFaderNode::kMute && !isMasterTarget(target) && !isBusTarget(target) &&
         !isSendTarget(target)) {
-        if (const model::Track* track = gestureValueDocument().track(target)) {
+        const model::Document& document = gestureValueDocument();
+        if (const model::Track* track = document.track(target)) {
+            const bool silenced = value != 0.0 || engine::vcaState(document, "track:" + track->id).mute;
             for (const std::string& sendId : track->sends) {
                 dispatcher_.setParameter(realtime::ParamKey{sendSlotKey(sendId), graph::SendNode::kSourceMute},
-                                         value != 0.0 ? 1.0 : 0.0, 0);
+                                         silenced ? 1.0 : 0.0, 0);
             }
         }
     }

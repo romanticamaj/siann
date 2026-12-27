@@ -242,6 +242,10 @@ A clip's take lane (m6b-clip-lane) too: `clip.set_lane`, and `clip.place` with a
 Instrument tracks and MIDI clips (m6b-midi-model) too: `track.add` with a `kind`,
 `track.set_midi_input`, `midi_clip.place`, `midi_clip.remove`, `midi_clip.move`,
 `midi_clip.set_events` and `midi_clip.set_mute`.
+Groups and VCAs (m6c-groups-vca) too: `vca.add`, `vca.remove`, `vca.rename`,
+`vca.set_gain`, `vca.set_mute`, `group.add`, `group.remove`, `group.rename`,
+`group.set_members`, `group.set_vca`, `group.adjust_gain`, `group.set_mute` and
+`group.set_solo`.
 
 `engine_status` carries `load {average, peak}` (m5b-engine-load-loudness, Protocol
 v0 item 31) like the method it wraps. No tool wraps `meter.reset_loudness`, by

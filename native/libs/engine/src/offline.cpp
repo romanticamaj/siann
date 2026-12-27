@@ -221,6 +221,11 @@ graph::FaderLanes faderLanes(const std::map<std::string, TargetCurves>& automati
     return graph::FaderLanes{found->second.gain, found->second.pan};
 }
 
+VcaState vcaState(const model::Document& document, std::string_view ref) {
+    const model::Vca* vca = document.vcaFor(ref);
+    return vca == nullptr ? VcaState{} : VcaState{vca->gain.milliDb, vca->mute};
+}
+
 MixWiring wireMix(GraphBuilder& builder, const model::Document& document, NodeId master,
                   const std::vector<FlatTrack>& flat, const std::map<std::string, TrackTaps>& tracks,
                   const PluginNodeSource* plugins, const MixHooks& hooks) {
@@ -249,10 +254,11 @@ MixWiring wireMix(GraphBuilder& builder, const model::Document& document, NodeId
                 }
             }
         }
-        const NodeId fader = builder.add(std::make_unique<TrackFaderNode>(2, bus.gain.milliDb, bus.pan, bus.mute,
-                                                                          entry.soloSilenced,
-                                                                          faderLanes(automation, "bus:" + bus.id)),
-                                         "bus." + bus.id + ".fader");
+        const VcaState vca = vcaState(document, "bus:" + bus.id);
+        const NodeId fader = builder.add(
+            std::make_unique<TrackFaderNode>(2, bus.gain.milliDb, bus.pan, bus.mute, entry.soloSilenced,
+                                             faderLanes(automation, "bus:" + bus.id), vca.gainMilliDb, vca.mute),
+            "bus." + bus.id + ".fader");
         builder.connect(previous, fader);
         wiring.busFaders.emplace(bus.id, fader);
         const NodeId out = hooks.afterFader ? hooks.afterFader(bus, fader) : fader;
@@ -272,10 +278,12 @@ MixWiring wireMix(GraphBuilder& builder, const model::Document& document, NodeId
             }
         };
         connect(taps.postFader, destination(track.output));
+        // A muted VCA silences the track's sends, pre-fader ones too (m6c-groups-vca).
+        const bool sourceMute = track.mute || vcaState(document, "track:" + track.id).mute;
         for (const model::Send* send : document.sendsOnTrack(track.id)) {
             const int channels = send->pre ? track.channels : 2;
             const NodeId node = builder.add(
-                std::make_unique<graph::SendNode>(channels, send->level.milliDb, send->enabled, track.mute,
+                std::make_unique<graph::SendNode>(channels, send->level.milliDb, send->enabled, sourceMute,
                                                   entry.soloSilenced, faderLanes(automation, "send:" + send->id).gain),
                 "send." + send->id);
             // The send's own input needs no compensation (one input); its edge
@@ -412,9 +420,11 @@ std::unique_ptr<graph::PreparedGraph> compileDocument(const model::Document& doc
         } else {
             player = builder.add(std::make_unique<ClipPlayerNode>(track.channels, std::move(clips)), track.id + ".clips");
         }
+        const VcaState vca = vcaState(document, "track:" + track.id);
         const NodeId fader = builder.add(
             std::make_unique<TrackFaderNode>(track.channels, track.gain.milliDb, track.pan, track.mute,
-                                             flat.soloSilenced, faderLanes(automation, "track:" + track.id)),
+                                             flat.soloSilenced, faderLanes(automation, "track:" + track.id),
+                                             vca.gainMilliDb, vca.mute),
             track.id + ".fader");
         // The inserts between player and fader; a slot without a node passes through.
         NodeId previous = player;

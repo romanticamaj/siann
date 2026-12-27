@@ -1616,6 +1616,21 @@ interrupted ..."; `engine_launch_test` "a MIDI take a kill interrupted is recove
 `mcp_adapter_test`, `protocol-parity` "MIDI recording is documented and in the
 fixtures", app unit `capabilities`.
 
+### M6c (landed features)
+
+| Feature | N | R | D | B | Platforms | Gaps |
+|---|---|---|---|---|---|---|
+| m6c-groups-vca (`Vca`, `Group`, `vca.*`, `group.*`, derived gain, format v7) | Y (`vca_group_test`, `group_vca_commands_test`, `vca_group_session_test`, `group_vca_methods_test`, graph `vca_fader_test`, `[vca]` in `offline_test` and `playback_test`; `commands_test`, `buses_methods_test`, `mcp_adapter_test` cascades) | Y (`vca_fader_test` with `siann_rt_alloc_guard`; `playback_test` `[vca]`: no recompile on a VCA's gain, mute or name) | Y (`read-model`, `edit-guard`, `capabilities`) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the commands go through `execute` and plans; 3: no UI and no part of the mockup; tour states changed: none) |
+
+Per acceptance item (`m6c-groups-vca`): "VCA effects on derived gain are not
+touched entities" `group_vca_commands_test` (a VCA command declares the VCA
+alone, no member's entity hash moves), `group_vca_methods_test` (no member in
+`session.changed`), `read-model-fixtures` `groups` (the steps' changed ids);
+derived gain `vca_fader_test`, `offline_test` `[vca]`, `playback_test` `[vca]`.
+"group edits are one revision" `group_vca_commands_test` (`group.adjust_gain`,
+`group.set_mute`, `group.set_solo`: one revision, one undo restores every
+member), `vca_group_session_test` (journal replay and rollback).
+
 ### The rest of M6b, M6c, M7 (not started), with the counts of M5b and M6a
 
 No code, so no tests. What matters now is whether each acceptance item says how

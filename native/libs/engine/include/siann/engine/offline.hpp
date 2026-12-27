@@ -14,6 +14,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "siann/graph/graph.hpp"
@@ -159,6 +160,18 @@ graph::FaderLanes faderLanes(const std::map<std::string, TargetCurves>& automati
 // the slot is the track's first, not bypassed, and its plugin takes MIDI.
 bool playInstrument(const model::Document& document, const model::Track& track, const model::PluginSlot& slot,
                     graph::MidiSourceNode& source, graph::Node& node);
+
+// The VCA a channel follows (m6c-groups-vca; spec, "Channels and I/O", M6c
+// derived gain): the gain and the mute of the VCA of the group that holds `ref`
+// ("track:<id>" or "bus:<id>"), or 0 dB and not muted without one. A fader
+// takes them as TrackFaderNode::kVcaGainMilliDb and kVcaMute; a member track's
+// sends are muted by either mute (SendNode::kSourceMute).
+struct VcaState {
+    std::int32_t gainMilliDb = 0;
+    bool mute = false;
+};
+
+VcaState vcaState(const model::Document& document, std::string_view ref);
 
 // The two taps of a track the mix wiring needs (graph nodes of the caller's builder).
 struct TrackTaps {

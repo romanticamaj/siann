@@ -130,7 +130,11 @@ TEST_CASE("The MIDI fixture gives the Node bridge's hashes and round-trips under
     CHECK(midiLeaves == 2);
     CHECK(formatHash(doc.documentHash()) == fixture.find("documentHash")->asString());
     CHECK(siann::model::entityTypeName(EntityType::midi_clip) == "midi_clip");
-    CHECK(siann::jcs::canonicalize(doc.toJson()) == siann::jcs::canonicalize(original));
+    // Written as v7 (m6c-groups-vca), with every other byte as read.
+    std::string expected = siann::jcs::canonicalize(original);
+    const std::string v6 = "siann.session_document.v6";
+    expected.replace(expected.find(v6), v6.size(), "siann.session_document.v7");
+    CHECK(siann::jcs::canonicalize(doc.toJson()) == expected);
     CHECK(Document::fromJson(doc.toJson()).documentHash() == doc.documentHash());
 
     // The shapes.

@@ -368,6 +368,31 @@ struct MidiClip {
 
 inline constexpr std::size_t kMaxMidiClipEvents = 65'536;
 
+// A VCA (m6c-groups-vca, spec "siann-model", M6c vca and group): ref vca:<id>.
+// No audio passes through it: each channel of a group that names it hears its
+// own gain plus the VCA's (outside the own clamp), and is silenced while the VCA
+// is muted or at minus infinity. Its gain is in the track gain's range.
+struct Vca {
+    std::string id;
+    std::string name;
+    Gain gain;
+    bool mute = false;
+
+    friend bool operator==(const Vca&, const Vca&) = default;
+};
+
+// A group (m6c-groups-vca): ref group:<id>. members are "track:<id>" and
+// "bus:<id>" refs, sorted and unique, possibly none; a channel is in at most one
+// group. vcaId, when set, names the VCA its channels follow.
+struct Group {
+    std::string id;
+    std::string name;
+    std::vector<std::string> members;
+    std::optional<std::string> vcaId;
+
+    friend bool operator==(const Group&, const Group&) = default;
+};
+
 // The first of a MIDI clip's own rules that it breaks, as the code validate()
 // reports (invalid_clip_length, position_out_of_range, too_many_events or
 // invalid_midi_events), or an empty text.

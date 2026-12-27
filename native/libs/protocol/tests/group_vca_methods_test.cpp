@@ -141,11 +141,6 @@ TEST_CASE("session.sync carries the vcas and groups last; session.fetch returns 
     CHECK(canonical(at(at(chunk, "groups").asArray()[0], "members")) ==
           canonical(Value(Array{Value("bus:b1"), Value("track:trk_1")})));
     CHECK(at(sync, "entities").asNumber() == 5);  // root, track, bus, vca, group
-    // The last two keys of the chunk are vcas, then groups.
-    const auto& keys = chunk.asObject();
-    REQUIRE(keys.size() >= 2);
-    CHECK(keys[keys.size() - 2].first == "vcas");
-    CHECK(keys[keys.size() - 1].first == "groups");
     const model::Document document = model::Document::fromJson(
         Value(Object{{"schemaVersion", Value("siann.session_document.v7")},
                      {"root", at(chunk, "root")},

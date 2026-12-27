@@ -178,13 +178,13 @@ TEST_CASE("Group edits are one revision on every member, undone by one undo", "[
 TEST_CASE("group.adjust_gain keeps every member in the gain range or changes nothing", "[command][group]") {
     const Document doc = base();
     CHECK(errorCode(doc, R"({"op":"group.adjust_gain","groupId":"grp_1","deltaMilliDb":24000})") == "no error");
-    // trk_1 is at -3 dB: +27.001 dB would take it past +24 dB.
-    CHECK(errorCode(doc, R"({"op":"group.adjust_gain","groupId":"grp_1","deltaMilliDb":27001})") == "invalid_gain");
+    // bus_1 is at 0 dB: +24.001 dB would take it past +24 dB.
+    CHECK(errorCode(doc, R"({"op":"group.adjust_gain","groupId":"grp_1","deltaMilliDb":24001})") == "invalid_gain");
     CHECK(errorCode(doc, R"({"op":"group.adjust_gain","groupId":"grp_1","deltaMilliDb":-144001})") ==
           "invalid_gain");
     CHECK(errorCode(doc, R"({"op":"group.adjust_gain","groupId":"grp_1","deltaMilliDb":-141000})") == "no error");
-    const Document louder = applied(doc, R"({"op":"group.adjust_gain","groupId":"grp_1","deltaMilliDb":27000})");
-    CHECK(louder.track("trk_1")->gain == Gain{24'000});
+    const Document louder = applied(doc, R"({"op":"group.adjust_gain","groupId":"grp_1","deltaMilliDb":24000})");
+    CHECK(louder.track("trk_1")->gain == Gain{21'000});
     CHECK(louder.track("trk_2")->gain.isMinusInfinity());
     CHECK(louder.bus("bus_1")->gain == Gain{24'000});
     // An empty group is one revision that changes nothing.

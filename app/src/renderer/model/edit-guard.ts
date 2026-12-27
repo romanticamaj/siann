@@ -32,8 +32,11 @@ const OTHER_OPS = new Set(['session.rename', 'media.import', 'media.rename', 'me
 const LANE_OPS = new Set(['automation.add_lane', 'automation.remove_lane', 'automation.set_points', 'automation.set_read', 'automation.write_pass']);
 
 // Every bus and send command (m5b-ui-sends-buses; 4.5 C5; 10.11, 25) commits onto main
-// too; the bus fader and the send level are gestures (gesture.*) and stay.
+// too; the bus fader and the send level are gestures (gesture.*) and stay. So does
+// every VCA and group command (m6c-groups-vca).
+const PREFIXES = ['clip.', 'midi_clip.', 'marker.', 'bus.', 'send.', 'vca.', 'group.'];
+
 export function isStructural(op: string): boolean {
-  if (op.startsWith('clip.') || op.startsWith('midi_clip.') || op.startsWith('marker.') || op.startsWith('bus.') || op.startsWith('send.')) return true;
+  if (PREFIXES.some((prefix) => op.startsWith(prefix))) return true;
   return TRACK_OPS.has(op) || OTHER_OPS.has(op) || LANE_OPS.has(op);
 }

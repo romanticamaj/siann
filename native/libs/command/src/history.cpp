@@ -231,6 +231,16 @@ model::Document restoreEntity(const model::Document& document, const model::Docu
                 return document.withMidiClip(*value);
             }
             return document.withoutMidiClip(ref.id);
+        case EntityType::vca:
+            if (const model::Vca* value = source.vca(ref.id)) {
+                return document.withVca(*value);
+            }
+            return document.withoutVca(ref.id);
+        case EntityType::group:
+            if (const model::Group* value = source.group(ref.id)) {
+                return document.withGroup(*value);
+            }
+            return document.withoutGroup(ref.id);
     }
     return document;
 }
