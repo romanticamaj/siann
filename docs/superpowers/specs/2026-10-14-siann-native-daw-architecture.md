@@ -593,7 +593,7 @@ open on that parameter (Write modes, item 5).
 | butler | disk read-ahead, seek preparation, record write-through | disk I/O |
 | take worker | repairs, hashes and writes the peaks of an ended recording's takes ("Recording") | disk I/O |
 | protocol | WebSocket/HTTP/MCP I/O | network I/O; the command thread's answer to an MCP HTTP request (bounded by `ServerOptions::mcpRequestTimeout`, see Protocol v0 item 15) |
-| offline render | drives a graph for bounce and export | disk I/O |
+| offline render (the jobs worker) | runs `render.start` on its own graph and instances; for `render.bounce` drives the live graph while the driver is `offline` | disk I/O; the butler's fill of the block it is about to render |
 | MIDI driver | the platform's MIDI input callbacks | nothing (platform owned) |
 
 - Every message between threads is pushed without blocking. A full queue means the
@@ -713,6 +713,29 @@ records who that is:
   by two threads. During an offline render the dispatcher keeps parameter changes in
   its overlay instead of `paramInbox`; the render uses only the document and its
   automation. On return to realtime the overlay is re-sent with the live epoch.
+- Bounce (m6c-bounce; decided by Fable, delegated by the maintainer, 2026-12-28):
+  1. `render.bounce` on the command thread stops the transport (a running one is
+     ducked and stopped), calls `AudioDevice::stop()`, sets the driver to `offline`
+     and hands the live graph, its pinned plugin instances (`setBlocksComing` as for
+     a callback source) and the butler to the offline-render thread, which is the
+     jobs worker; the loop locates to `start`, waits for the butler instead of
+     counting an underrun, and applies no fade, click, loudness meter or SRC.
+  2. While the driver is `offline`: `command.execute`, plans, undo and redo commit
+     to the document as usual and their graph waits until the driver is `stopped`
+     again (the bounce renders the graph of `sourceRevision`); gestures stay in the
+     dispatcher's overlay (parameter changes wait in `paramInbox`, which nobody
+     drains); `transport.play`, `transport.locate`, `transport.record`,
+     `audition.hear`, `audition.preview`, `engine.select_device` and a second
+     `render.bounce` answer `bounce_active`; `render.start` still queues behind it.
+  3. On the job's end, success or failure, the command thread takes the graph back
+     (`stopped`), installs the newest document's graph if one waited, re-sends the
+     overlay (the held parameter changes are drained), restarts the device if it
+     ran and restores the playhead; the transport stays stopped.
+  4. Refused before anything stops: `recording` while a recording runs or a take is
+     being committed, `audition_active` while a proposal branch or a plan preview is
+     heard (the heard graph would not be main's, and the completion command lands on
+     main), `bounce_unavailable` on a server without a live engine (no bounce port),
+     which reports `features.bounce: false`.
 
 ### Publishing and retiring graphs
 
@@ -3474,7 +3497,7 @@ Jobs v0 (m3-mcp). The first job is the offline render behind the protocol's
   `failed` with the `EngineError` code (`media_missing`, ...).
 - Jobs are in-memory, run one at a time in creation order, and are not
   journaled. A render emits no command (nothing in the document changes), unlike
-  `media.import`. A job event (`job.changed`) is deferred; clients poll
+  `media.import` and `render.bounce`. A job event (`job.changed`) is deferred; clients poll
   `job.status`.
 
 Jobs v0, import (m5b-engine-project-media, UI redesign UR-2 and E-5):
@@ -3532,6 +3555,40 @@ Jobs v0, recover (m6b-commit-off-thread; "Recording"):
   (telling subscribers, following it in the sound) does not fail the job, and no
   file the revision names is removed.
 
+Jobs v0, bounce (m6c-bounce; "Graph ownership", Bounce; "siann-graph and siann-engine",
+Bounce and stems):
+
+- `render.bounce {name, targets?, start?, frames?}` queues a job of kind
+  `render.bounce` on the jobs worker (the offline-render thread). `name` follows
+  `render.start`'s rule; `start` and `frames` are decimal strings with
+  `render.start`'s defaults; `targets` is 1 to 256 unique strings, each `mix`,
+  `track:<id>` or `bus:<id>` (default `["mix"]`). An unknown id is `not_found`,
+  anything else malformed `invalid_params`, and no job starts. The answer is
+  `{jobId, kind: "render.bounce", state: "queued"}`.
+- Each output is stereo 32-bit float WAV at the session rate, written durably as
+  `media/<sha256>.wav` with `peaks/<sha256>.peaks` (the import job's file rules,
+  nothing under `renders/`). The command thread then commits ONE revision holding
+  one `media.add` per new content (`mediaId` picked as import does; `name` is
+  `<name>` for `mix` and `<name> - <channel name>` for a stem, cut at a code point
+  boundary to 255 UTF-8 bytes), and only then is the job `done`. Content the head
+  already holds, or two outputs with equal bytes, adds no second entity
+  (`existing: true` on the later output); when nothing is new no revision is
+  committed.
+- `job.status` adds `progress: {framesDone, framesTotal}` (decimal strings, output
+  frames) while it runs; the result is `{revision, sourceRevision, outputs:
+  [{target, mediaId, contentHash, name, frames, sampleRate, channels,
+  existing?}]}` in `targets` order (`revision` is the head after the job,
+  `sourceRevision` the head whose graph was rendered).
+- A failure commits nothing and removes every file the job created; a file the
+  bundle held before is never removed. Codes: `bounce_unavailable`, `recording`,
+  `audition_active`, `not_found`, `invalid_params`, `bounce_active`, the
+  `EngineError` codes (`media_missing`, ...), `io_error`, `cancelled`
+  (`session.open`, `session.create`, the server's stop, which wait for the render
+  loop to end before the session changes), and the `CommandError` code of a
+  refused commit.
+- Jobs are still not journaled and never re-run by replay; only the `media.add`
+  revision is.
+
 Jobs v0, plugins (m4-plugin-node; decided by Fable, delegated by the maintainer, 2026-11-08):
 
 - `plugin.instantiate {trackId, index, descriptor: {format, path?, uid?},
@@ -3554,7 +3611,7 @@ Jobs v0, plugins (m4-plugin-node; decided by Fable, delegated by the maintainer,
   registered install that is not approved); then the `PluginError` code
   (`plugin_load_failed`, `plugin_not_found`), or `no_plugin_host` for vst3 and au
   in a core-only build. A UNC path or a path inside the bundle in the descriptor
-  is `invalid_params` and no job. The worker's one-at-a-time order covers render jobs only. The
+  is `invalid_params` and no job. The worker's one-at-a-time order covers render and bounce jobs only. The
   instance enters the instance table under the new slot id, so the next compile
   reuses it instead of loading the plugin again.
 - Slot ids (fix round 1 of m4-plugin-node): the server picks
@@ -4011,6 +4068,30 @@ given that source's event list: the two are joined by an audio edge, so the sour
 has run when the plugin reads its block. `PluginNode` merges the list with its
 pending parameters and lanes into a preallocated one. `PreparedGraph::holdsMidi()`
 tells the graph driver that a stop needs one more block.
+
+Bounce and stems (m6c-bounce; decided by Fable, delegated by the maintainer,
+2026-12-28, after the convention of channel batch export: a stem taken through the
+master would not sum to the mix under a master insert): the `mix` output is the
+graph's output (after the master inserts and master fader; no click, no
+device-side SRC, no duck or rise). The stem of `track:<id>` or `bus:<id>` is that
+channel's post-fader signal, the one its meter reads (after its inserts, its gain,
+pan and mute, its VCA and the solo-silence rule), always stereo, taken before any
+downstream bus or the master; a track's sends are not in its stem, the target bus's
+stem carries them. Each output is shifted by the latency accumulated at its tap
+(`PreparedGraph::outputLatency` of the meter; the mix by `totalLatency()`), and the
+loop processes `frames` plus the largest shift, so output frame `i` of every output
+is timeline sample `start + i` and stems line up with each other and with the mix.
+All targets of one job come from one pass over the graph
+(`PreparedGraph::nodeOutput` reads each tap after `process()`; no node is added to
+the realtime graph). Offline equals realtime: the `mix` of a bounce is
+bit-identical to `engine::renderOffline` of `sourceRevision` over the same range,
+and to the realtime output of the same session on the manual device from the block
+after the fade-in (ctest, the playback library and the engine process); a track's
+stem is bit-identical to the `renderOffline` of the same document with every other
+channel removed and the master at unity without inserts. A hosted plugin carries
+its state from earlier playback into the bounce, so the bit-identity with a fresh
+render holds for plugins whose output depends only on their input since the locate
+(the test plugin, a pure delay).
 
 ### siann-dsp (pure C++)
 
