@@ -439,6 +439,7 @@ std::vector<PluginInstanceStatus> PluginInstanceTable::status(const model::Docum
     std::vector<PluginInstanceStatus> out;
     auto add = [&](const model::PluginSlot& slot) {
         if (auto one = status(slot.id)) {
+            one->sidechain = slot.sidechain;  // the document's, not the table's copy
             out.push_back(std::move(*one));
         } else {
             PluginInstanceStatus missing;
@@ -446,6 +447,7 @@ std::vector<PluginInstanceStatus> PluginInstanceTable::status(const model::Docum
             missing.trackId = slot.trackId;
             missing.busId = slot.busId;
             missing.master = slot.master;
+            missing.sidechain = slot.sidechain;
             missing.format = slot.format;
             missing.uid = slot.uid;
             missing.error = PluginProblem{"plugin_missing", "the slot has not been loaded yet"};
