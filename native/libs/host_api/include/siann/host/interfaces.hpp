@@ -275,6 +275,20 @@ public:
     // instance is held out of loses its events, but not its note-offs: those go at
     // offset 0 of the next block it processes.
     virtual void process(const AudioBufferView& input, const AudioBufferView& output, EventList events) noexcept = 0;
+    // m6c-sidechain (spec, "siann-host"): process() with the block's key, a second
+    // input view (channelCount 0: no key, which is process()). The host maps it by
+    // port, never by flat channel index: `input` fills the first input port channel
+    // for channel, `key` the first port after it (a mono port takes the mean of the
+    // key's left and right), further channels and ports get silence. A format
+    // without a sidechain port ignores the key, which is this default.
+    virtual void processWithKey(const AudioBufferView& input, const AudioBufferView& key,
+                                const AudioBufferView& output, EventList events) noexcept {
+        (void)key;
+        process(input, output, events);
+    }
+    // Any thread: the channels of the plugin's sidechain port (its first input port
+    // after the main one), 0 without one.
+    virtual int sidechainChannels() const noexcept { return 0; }
     // Main thread, from the driver that calls process(): true when its callback
     // source starts, false once it has stopped. A format that waits for a block to
     // deliver a value (CLAP) waits while this is true and pauses once it is false;

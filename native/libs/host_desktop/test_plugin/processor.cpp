@@ -35,12 +35,22 @@ juce::String homeDirectoryName() {
 // juce::SystemStats, the process environment, which a host's test changes.
 constexpr int wideExtraBuses = 15;
 
+// SIANN_TEST_PLUGIN_LAYOUT=sidechain (m6c-sidechain): a second stereo input bus,
+// disabled until the host enables it, whose signal is subtracted from the main
+// input before the delay, so a key equal to the main input nulls.
+bool sidechainLayout() {
+    return juce::SystemStats::getEnvironmentVariable("SIANN_TEST_PLUGIN_LAYOUT", {}) == "sidechain";
+}
+
 }  // namespace
 
 juce::AudioProcessor::BusesProperties Processor::busesFromEnvironment() {
     auto buses = BusesProperties()
                      .withInput("Input", juce::AudioChannelSet::stereo(), true)
                      .withOutput("Output", juce::AudioChannelSet::stereo(), true);
+    if (sidechainLayout()) {
+        buses = buses.withInput("Sidechain", juce::AudioChannelSet::stereo(), false);
+    }
     if (juce::SystemStats::getEnvironmentVariable("SIANN_TEST_PLUGIN_LAYOUT", {}) == "buses") {
         for (int bus = 0; bus < wideExtraBuses; ++bus) {
             buses = buses.withOutput("Output " + juce::String(bus + 2), juce::AudioChannelSet::stereo(), true);
@@ -208,8 +218,12 @@ bool Processor::isBusesLayoutSupported(const BusesLayout& layouts) const {
         }
         return true;
     };
-    return layouts.inputBuses.size() == 1 && allStereo(layouts.inputBuses) && !layouts.outputBuses.isEmpty() &&
-           allStereo(layouts.outputBuses);
+    // The sidechain bus is stereo or disabled.
+    const bool sidechainOk = layouts.inputBuses.size() == 1 ||
+                             (layouts.inputBuses.size() == 2 &&
+                              (layouts.inputBuses[1] == juce::AudioChannelSet::stereo() || layouts.inputBuses[1].isDisabled()));
+    return !layouts.inputBuses.isEmpty() && layouts.inputBuses[0] == juce::AudioChannelSet::stereo() && sidechainOk &&
+           !layouts.outputBuses.isEmpty() && allStereo(layouts.outputBuses);
 }
 
 // The note-ons as impulses in the input, and the keys that are down.
@@ -257,12 +271,18 @@ void Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&
             takeNotes(midi, buffer);
         }
     }
+    // The sidechain bus's channels follow the main bus's in the buffer.
+    const int keyChannels = getBusCount(true) > 1 ? getChannelCountOfBus(true, 1) : 0;
+    const int keyFirst = getChannelCountOfBus(true, 0);
     for (int c = 0; c < channels; ++c) {
         float* samples = buffer.getWritePointer(c);
+        const float* keyed = keyChannels > 0 && keyFirst + keyChannels <= buffer.getNumChannels()
+                                 ? buffer.getReadPointer(keyFirst + juce::jmin(c, keyChannels - 1))
+                                 : nullptr;
         auto& ring = ring_[static_cast<std::size_t>(c)];
         for (int i = 0; i < frames; ++i) {
             const int write = (writeIndex_ + i) & mask;
-            ring[static_cast<std::size_t>(write)] = samples[i];
+            ring[static_cast<std::size_t>(write)] = keyed == nullptr ? samples[i] : samples[i] - keyed[i];
             samples[i] = ring[static_cast<std::size_t>((write - delay) & mask)] * gain;
         }
     }

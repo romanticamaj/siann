@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <string>
@@ -110,6 +111,108 @@ inline DelayMeasurement measureDelay(host::PluginInstance& instance, int channel
     });
     audio.join();
     return result;
+}
+
+// m6c-sidechain: blocks of `main` and `key` (planar, one vector per channel, each
+// keyedBlocks * blockFrames long; an empty `key` is no key) through
+// processWithKey on a realtime-marked thread, into a stereo output. Every buffer
+// exists before the thread starts, so the thread only copies.
+inline constexpr int keyedBlocks = 8;
+
+struct KeyedRun {
+    std::vector<std::vector<float>> output;  // 2 channels, keyedBlocks * blockFrames
+    std::uint64_t allocations = 0;
+};
+
+inline KeyedRun runKeyed(host::PluginInstance& instance, const std::vector<std::vector<float>>& main,
+                         const std::vector<std::vector<float>>& key) {
+    Audio input(static_cast<int>(main.size()), blockFrames);
+    Audio keyAudio(std::max<int>(1, static_cast<int>(key.size())), blockFrames);
+    Audio output(2, blockFrames);
+    host::AudioBufferView keyView = keyAudio.view();
+    keyView.channelCount = static_cast<int>(key.size());
+    KeyedRun result;
+    result.output.assign(2, std::vector<float>(static_cast<std::size_t>(keyedBlocks * blockFrames), 0.0f));
+    std::thread audio([&] {
+        const rt::ScopedRealtimeThread realtime;
+        const auto before = rt::allocationViolations();
+        const auto bytes = static_cast<std::size_t>(blockFrames) * sizeof(float);
+        for (int block = 0; block < keyedBlocks; ++block) {
+            const auto offset = static_cast<std::size_t>(block * blockFrames);
+            for (std::size_t c = 0; c < main.size(); ++c) {
+                std::memcpy(input.channel(static_cast<int>(c)).data(), main[c].data() + offset, bytes);
+            }
+            for (std::size_t c = 0; c < key.size(); ++c) {
+                std::memcpy(keyAudio.channel(static_cast<int>(c)).data(), key[c].data() + offset, bytes);
+            }
+            instance.processWithKey(input.view(), keyView, output.view(), {});
+            for (int c = 0; c < 2; ++c) {
+                std::memcpy(result.output[static_cast<std::size_t>(c)].data() + offset, output.channel(c).data(),
+                            bytes);
+            }
+        }
+        result.allocations = rt::allocationViolations() - before;
+    });
+    audio.join();
+    return result;
+}
+
+// Deterministic noise in [-0.5, 0.5), keyedBlocks * blockFrames long.
+inline std::vector<float> keyedNoise(std::uint32_t seed) {
+    std::vector<float> out(static_cast<std::size_t>(keyedBlocks * blockFrames));
+    std::uint32_t state = seed * 2'654'435'761u + 1u;
+    for (float& sample : out) {
+        state = state * 1'664'525u + 1'013'904'223u;
+        sample = static_cast<float>(state >> 8) / static_cast<float>(1u << 24) - 0.5f;
+    }
+    return out;
+}
+
+// m6c-sidechain: the test plugin's "sidechain" layout outputs main minus key,
+// delayed by 64. `load` makes a fresh instance (the layout is set around it).
+// A key equal to the main input nulls; without a key the main input passes; a mono
+// main view does not shift the key (by port: the main port gets {noise, silence},
+// the key port {noise, noise}, so the right output is minus the noise).
+inline void checkSidechain(const std::function<std::unique_ptr<host::PluginInstance>()>& load) {
+    const ScopedEnvironment layout("SIANN_TEST_PLUGIN_LAYOUT", "sidechain");
+    constexpr std::size_t latency = 64;
+    const auto delayed = [](const std::vector<float>& signal, std::size_t frame) {
+        return frame < latency ? 0.0f : signal[frame - latency];
+    };
+    const std::vector<std::vector<float>> main{keyedNoise(11), keyedNoise(12)};
+    {
+        auto instance = load();
+        CHECK(instance->capabilities().sidechain);
+        CHECK(instance->sidechainChannels() == 2);
+        const KeyedRun run = runKeyed(*instance, main, main);
+        bool silent = true;
+        for (const auto& channel : run.output) {
+            silent = silent && std::all_of(channel.begin(), channel.end(), [](float s) { return s == 0.0f; });
+        }
+        CHECK(silent);
+        CHECK(run.allocations == 0);
+    }
+    {
+        auto instance = load();
+        const KeyedRun run = runKeyed(*instance, main, {});
+        bool passed = true;
+        for (std::size_t c = 0; c < 2; ++c) {
+            for (std::size_t i = 0; i < run.output[c].size(); ++i) {
+                passed = passed && run.output[c][i] == delayed(main[c], i);
+            }
+        }
+        CHECK(passed);
+    }
+    {
+        auto instance = load();
+        const KeyedRun run = runKeyed(*instance, {main[0]}, {main[0], main[0]});
+        bool mapped = true;
+        for (std::size_t i = 0; i < main[0].size(); ++i) {
+            mapped = mapped && run.output[0][i] == 0.0f && run.output[1][i] == -delayed(main[0], i);
+        }
+        CHECK(mapped);
+        CHECK(run.allocations == 0);
+    }
 }
 
 // Silence through the plugin, so a plugin whose processor learns parameters from

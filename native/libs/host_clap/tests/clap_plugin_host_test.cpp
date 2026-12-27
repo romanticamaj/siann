@@ -293,6 +293,125 @@ TEST_CASE("clap host: capabilities come from the plugin's ports", "[clap][plugin
     CHECK(measureDelay(*instance).frames == 64);  // the sidechain port gets silence
 }
 
+// m6c-sidechain (spec, "siann-host"): the key reaches the plugin's second input
+// port, by port. The sidechain layouts output main minus key, delayed by 64.
+namespace {
+
+constexpr int keyLatency = 64;
+
+// The output sample `frame` of a plugin that delays (main - key) by keyLatency.
+float delayed(const std::vector<float>& signal, std::size_t frame) {
+    return frame < static_cast<std::size_t>(keyLatency) ? 0.0f : signal[frame - keyLatency];
+}
+
+bool silent(const KeyedRun& run) {
+    for (const auto& channel : run.output) {
+        for (const float sample : channel) {
+            if (sample != 0.0f) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
+TEST_CASE("clap host: a key equal to the main input nulls the sidechain layout after its latency",
+          "[clap][plugin][sidechain]") {
+    host::ClapPluginHost host;
+    const ScopedEnvironment layout("SIANN_TEST_PLUGIN_LAYOUT", "sidechain");
+    auto instance = loadTestPlugin(host);
+    CHECK(instance->sidechainChannels() == 2);
+    const std::vector<std::vector<float>> main{keyedNoise(1), keyedNoise(2)};
+    const KeyedRun same = runKeyed(*instance, main, main);
+    CHECK(silent(same));
+    CHECK(same.allocations == 0);
+
+    // Half the main input as the key leaves half, delayed: the key is subtracted.
+    std::vector<std::vector<float>> half = main;
+    for (auto& channel : half) {
+        for (float& sample : channel) {
+            sample *= 0.5f;
+        }
+    }
+    auto again = loadTestPlugin(host);
+    const KeyedRun rest = runKeyed(*again, main, half);
+    bool halved = true;
+    for (std::size_t c = 0; c < 2; ++c) {
+        for (std::size_t i = 0; i < rest.output[c].size(); ++i) {
+            halved = halved && rest.output[c][i] == delayed(main[c], i) - delayed(half[c], i);
+        }
+    }
+    CHECK(halved);
+    CHECK(rest.allocations == 0);
+}
+
+TEST_CASE("clap host: without a key the sidechain port gets silence and the main input passes",
+          "[clap][plugin][sidechain]") {
+    host::ClapPluginHost host;
+    const ScopedEnvironment layout("SIANN_TEST_PLUGIN_LAYOUT", "sidechain");
+    auto instance = loadTestPlugin(host);
+    const std::vector<std::vector<float>> main{keyedNoise(3), keyedNoise(4)};
+    const KeyedRun run = runKeyed(*instance, main, {});
+    bool passed = true;
+    for (std::size_t c = 0; c < 2; ++c) {
+        for (std::size_t i = 0; i < run.output[c].size(); ++i) {
+            passed = passed && run.output[c][i] == delayed(main[c], i);
+        }
+    }
+    CHECK(passed);
+    CHECK(run.allocations == 0);
+    // A plugin without a sidechain port reports none and ignores a key.
+    const ScopedEnvironment stereo("SIANN_TEST_PLUGIN_LAYOUT", "stereo");
+    auto plain = loadTestPlugin(host);
+    CHECK(plain->sidechainChannels() == 0);
+    const KeyedRun ignored = runKeyed(*plain, main, main);
+    CHECK(ignored.output[0][static_cast<std::size_t>(keyLatency)] == main[0][0]);
+}
+
+TEST_CASE("clap host: a mono main view in front of a stereo main port does not shift the key",
+          "[clap][plugin][sidechain]") {
+    host::ClapPluginHost host;
+    const ScopedEnvironment layout("SIANN_TEST_PLUGIN_LAYOUT", "sidechain");
+    auto instance = loadTestPlugin(host);
+    const std::vector<float> noise = keyedNoise(5);
+    // The main port gets {noise, silence}, the key port {noise, noise}: the left
+    // nulls and the right is minus the noise. By flat index the key's left would
+    // land on the main port's right.
+    const KeyedRun run = runKeyed(*instance, {noise}, {noise, noise});
+    bool mapped = true;
+    for (std::size_t i = 0; i < noise.size(); ++i) {
+        mapped = mapped && run.output[0][i] == 0.0f && run.output[1][i] == -delayed(noise, i);
+    }
+    CHECK(mapped);
+    CHECK(run.allocations == 0);
+}
+
+TEST_CASE("clap host: a mono sidechain port takes the mean of the key's left and right", "[clap][plugin][sidechain]") {
+    host::ClapPluginHost host;
+    const ScopedEnvironment layout("SIANN_TEST_PLUGIN_LAYOUT", "sidechainMono");
+    auto instance = loadTestPlugin(host);
+    CHECK(instance->capabilities().sidechain);
+    CHECK(instance->sidechainChannels() == 1);
+    const std::vector<std::vector<float>> main{keyedNoise(6), keyedNoise(7)};
+    const std::vector<float> left = keyedNoise(8);
+    const std::vector<float> right = keyedNoise(9);
+    std::vector<float> mean(left.size());
+    for (std::size_t i = 0; i < left.size(); ++i) {
+        mean[i] = (left[i] + right[i]) * 0.5f;
+    }
+    const KeyedRun run = runKeyed(*instance, main, {left, right});
+    bool meaned = true;
+    for (std::size_t c = 0; c < 2; ++c) {
+        for (std::size_t i = 0; i < mean.size(); ++i) {
+            meaned = meaned && run.output[c][i] == delayed(main[c], i) - delayed(mean, i);
+        }
+    }
+    CHECK(meaned);
+    CHECK(run.allocations == 0);
+}
+
 TEST_CASE("clap host: a port beyond the channel limit fails the load", "[clap][plugin]") {
     host::ClapPluginHost host;
     const auto descriptor = testPlugin(host);
