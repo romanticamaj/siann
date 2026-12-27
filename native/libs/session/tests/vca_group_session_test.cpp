@@ -145,6 +145,42 @@ TEST_CASE("Group and VCA edits survive a checkpoint and reopen, and journal-only
     check(replayed);
 }
 
+TEST_CASE("The journal record of a VCA command names the VCA alone, never a member", "[session][vca][journal]") {
+    TempDir dir;
+    Session session = newSession(dir.bundle());
+    session.commit(setup(), "a", "t");
+    session.commit({cmd(R"({"op":"vca.add","vcaId":"vca_1","name":"VCA"})")}, "a", "t");
+    session.commit({cmd(R"({"op":"group.add","groupId":"grp_1","name":"G",)"
+                        R"("members":["track:trk_1","track:trk_2","bus:bus_1"],"vcaId":"vca_1"})")},
+                   "a", "t");
+    const std::vector<std::string> edits{R"({"op":"vca.set_gain","vcaId":"vca_1","gainMilliDb":-6000})",
+                                         R"({"op":"vca.set_mute","vcaId":"vca_1","mute":true})",
+                                         R"({"op":"vca.rename","vcaId":"vca_1","name":"Drums"})"};
+    for (const std::string& json : edits) {
+        session.commit({cmd(json)}, "a", "t");
+    }
+    const auto scan = siann::session::scanJournal(siann::io::readFile(dir.bundle() / "journal.ndjson"));
+    // The create record, setup, vca.add, group.add, then the three edits.
+    REQUIRE(scan.records.size() == 4 + edits.size());
+    const EntityRef vca{EntityType::vca, "vca_1"};
+    for (std::size_t i = 0; i < edits.size(); ++i) {
+        const auto& record = scan.records[4 + i];
+        INFO(edits[i]);
+        REQUIRE(record.commands.size() == 1);
+        CHECK(siann::jcs::canonicalize(record.commands[0].json) ==
+              siann::jcs::canonicalize(siann::json::parse(edits[i])));
+        // The whole diff is the VCA: no track, bus or group entry.
+        REQUIRE(record.diff.size() == 1);
+        CHECK(record.diff[0].entity == vca);
+        CHECK(record.diff[0].change == DiffEntry::Change::modified);
+    }
+    // The members are heard through the VCA and their entities did not move.
+    const Document& head = session.history().head().document;
+    CHECK(head.track("trk_1")->gain == Gain{0});
+    CHECK_FALSE(head.track("trk_1")->mute);
+    CHECK_FALSE(head.bus("bus_1")->mute);
+}
+
 TEST_CASE("A group edit on an empty group is one journaled revision with an empty diff, and it replays",
           "[session][group][journal]") {
     TempDir dir;
