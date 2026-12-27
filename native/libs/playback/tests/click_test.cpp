@@ -262,3 +262,29 @@ TEST_CASE("The click level is unchanged by a master gain of -6 dB", "[playback][
     CHECK(burstPeak(outputs[1], beats[1].frame) == burstPeak(outputs[0], beats[1].frame));
     CHECK(outputs[1] == outputs[0]);
 }
+
+// m6c-engine-master-channel: the click is added after the graph's output, so a
+// muted master silences the session and never the click.
+TEST_CASE("The click is unchanged by a muted master", "[playback][click][master]") {
+    const json::Value fixture = clickFixture();
+    const std::vector<Beat> beats = fixtureBeats(fixture);
+    const int blocks = static_cast<int>((beats[5].frame + 2'000) / kBlock) + 1;
+    std::vector<std::vector<float>> outputs;
+    for (const bool muted : {false, true}) {
+        EmptyFixture f(fixture);
+        if (muted) {
+            f.session.commit({Command::fromJson(json::Value(json::Object{{"op", json::Value("master.set_mute")},
+                                                                         {"muted", json::Value(true)}}))},
+                             "test", "t");
+            REQUIRE(f.session.history().head().document.master() != nullptr);
+            REQUIRE(f.session.history().head().document.master()->mute);
+        }
+        Live live(f.session);
+        live.engine.setClick(true, 0);
+        live.pump(blocks);
+        outputs.push_back(live.out[0]);
+    }
+    REQUIRE(burstPeak(outputs[0], beats[1].frame) > 0.0f);
+    CHECK(burstPeak(outputs[1], beats[1].frame) == burstPeak(outputs[0], beats[1].frame));
+    CHECK(outputs[1] == outputs[0]);
+}

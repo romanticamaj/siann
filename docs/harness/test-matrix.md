@@ -1616,6 +1616,47 @@ interrupted ..."; `engine_launch_test` "a MIDI take a kill interrupted is recove
 `mcp_adapter_test`, `protocol-parity` "MIDI recording is documented and in the
 fixtures", app unit `capabilities`.
 
+### M6c (landed features)
+
+| Feature | N | R | D | B | Platforms | Gaps |
+|---|---|---|---|---|---|---|
+| m6c-groups-vca (`Vca`, `Group`, `vca.*`, `group.*`, derived gain, format v7) | Y (`vca_group_test`, `group_vca_commands_test`, `vca_group_session_test`, `group_vca_methods_test`, graph `vca_fader_test`, `[vca]` in `offline_test` and `playback_test`; `commands_test`, `buses_methods_test`, `mcp_adapter_test` cascades) | Y (`vca_fader_test` with `siann_rt_alloc_guard`; `playback_test` `[vca]`: no recompile on a VCA's gain, mute or name) | Y (`read-model`, `edit-guard`, `capabilities`) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the commands go through `execute` and plans; 3: no UI and no part of the mockup; tour states changed: none) |
+| m6c-engine-master-channel (`Master.mute`, `Master.inserts`, `PluginSlot.master`, `master.set_mute`, `features.masterMute`, `features.masterInserts`) | Y (`[master]` in model `master_channel_test`, command `master_channel_commands_test`, session `master_session_test`, engine `plugin_graph_test`, playback `click_test`, `live_recompile_test` and `plugin_instances_test`, protocol `master_methods_test`, `plugin_methods_test` and `mcp_adapter_test`; the catalogs in `commands_test` (`[command]`, the list of names) and `cli_test` (the count)) | Y (`live_recompile_test` with `siann_rt_alloc_guard`: the mute is a parameter set, no recompile) | - (the fake plugin host stands for a real one; the null test runs against the same plugin on a bus) | Y (`fixture-parity` with `session-document-v6-master-channel.json` from `scripts/generate-model-fixtures.js`, `protocol-parity` with the capabilities fixtures) | 3 | - (no new method, so no MCP tool (rule 2): the command and `plugin.insert {master: true}` go through `execute` and plans; no UI, the strip's parts are `m6c-ui-master-channel`'s; tour states changed: none) |
+
+Per acceptance item (`m6c-groups-vca`): "VCA effects on derived gain are not
+touched entities" `group_vca_commands_test` (a VCA command declares the VCA
+alone, no member's entity hash moves), `group_vca_methods_test` (no member in
+`session.changed`), `read-model-fixtures` `groups` (the steps' changed ids);
+derived gain `vca_fader_test`, `offline_test` `[vca]`, `playback_test` `[vca]`.
+"group edits are one revision" `group_vca_commands_test` (`group.adjust_gain`,
+`group.set_mute`, `group.set_solo`: one revision, one undo restores every
+member; an empty group is one revision with an empty diff, undone),
+`vca_group_session_test` (journal replay and rollback; the journal records of
+`vca.set_gain`, `vca.set_mute` and `vca.rename` carry the VCA alone, and an
+empty group's edit is one journaled revision with an empty diff that replays).
+Out of scope, pinned: a lane target `vca:<id>` is `invalid_lane_target`
+(`automation_lane_test`, `group_vca_commands_test`); `group.add` refuses
+`vcaId: null` (`group_vca_commands_test`).
+
+Per acceptance item (`m6c-engine-master-channel`): 2 (the mute)
+`master_channel_commands_test` (one revision, undo and redo, a plan step and its
+rollback), `plugin_graph_test` "A muted master renders all-zero frames ...",
+`live_recompile_test` "A master.set_mute revision during playback is a parameter
+set and only the master meter falls silent", `click_test` "The click is
+unchanged by a muted master". 3 (master slots) `master_channel_commands_test`
+(`plugin.insert` and `plugin.remove` on the master), `plugin_methods_test`
+`[master]` (`plugin.instantiate {master: true}`, the registry refusals,
+`plugin.set_bypass`, `plugin.remove`, and `plugin.open_editor`,
+`plugin.set_parameter` and `plugin.close_editor` on a live master slot through
+a port that refuses an unknown slot), `plugin_instances_test` `[master]`,
+`plugin_graph_test` "The master's inserts run in order, stereo, before the
+master gain and mute" and the two `[master][pdc]` null tests (against the same
+plugin on a bus, alone and behind a latent track insert). 4
+`master_methods_test` (`engine.capabilities`), `master_channel_test` (a
+document without the fields hashes as before; a slot's `master` needs v3),
+`master_session_test`, `fixture-parity`, `protocol-parity`, `mcp_adapter_test`
+`[master]`.
+
 ### The rest of M6b, M6c, M7 (not started), with the counts of M5b and M6a
 
 No code, so no tests. What matters now is whether each acceptance item says how

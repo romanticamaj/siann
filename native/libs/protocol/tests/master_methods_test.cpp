@@ -197,3 +197,67 @@ TEST_CASE("engine.capabilities lists master.set_gain and features.masterGain", "
     }
     CHECK(listed);
 }
+
+// ---- m6c-engine-master-channel: the master's mute and inserts --------------------
+
+TEST_CASE("master.set_mute through command.execute is one revision; fetch and the read model carry mute and inserts",
+          "[protocol][master]") {
+    Fixture f;
+    const ConnectionId c = f.authed();
+    const ConnectionId watcher = f.authed(true);
+    const auto before = f.head().envelope.documentHash;
+    const Value mute = Value(Object{{"op", Value("master.set_mute")}, {"muted", Value(true)}});
+    const Value result = f.commit(c, Array{mute});
+    REQUIRE(at(at(result, "revision"), "diff").asArray().size() == 1);
+    CHECK(at(at(result, "revision"), "diff").asArray()[0].asString() == "master:master");
+    const auto changed = eventsOfType(f, watcher, "session.changed");
+    REQUIRE(changed.size() == 1);
+    CHECK(at(at(changed[0], "changedIds").asArray()[0], "ref").asString() == "master:master");
+
+    f.commit(c, Array{Value(Object{{"op", Value("plugin.insert")},
+                                   {"master", Value(true)},
+                                   {"index", Value(0)},
+                                   {"slotId", Value("slt_m")},
+                                   {"descriptor", Value(Object{{"format", Value("clap")}, {"uid", Value("u")}})},
+                                   {"stateBlob", Value(nullptr)}})});
+    const Value fetched = f.ok(c, "session.fetch",
+                               Value(Object{{"refs", Value(Array{Value("master:master"), Value("plugin_slot:slt_m")})}}));
+    const Value& entity = at(at(fetched, "entities").asArray()[0], "entity");
+    CHECK(at(entity, "gainMilliDb").asNumber() == 0);
+    CHECK(at(entity, "mute").asBool());
+    REQUIRE(at(entity, "inserts").asArray().size() == 1);
+    CHECK(at(entity, "inserts").asArray()[0].asString() == "slt_m");
+    const Value& slot = at(at(fetched, "entities").asArray()[1], "entity");
+    CHECK(at(slot, "master").asBool());
+    CHECK(slot.find("trackId") == nullptr);
+    const Value sync = f.ok(c, "session.sync");
+    CHECK(at(at(at(sync, "chunk"), "master"), "mute").asBool());
+
+    // Unmute, remove the slot: the master is gone and the hash is the first one.
+    f.commit(c, Array{Value(Object{{"op", Value("master.set_mute")}, {"muted", Value(false)}}),
+                      Value(Object{{"op", Value("plugin.remove")}, {"slotId", Value("slt_m")}})});
+    CHECK(f.head().document.master() == nullptr);
+    CHECK(f.head().envelope.documentHash == before);
+
+    // A malformed mute changes nothing.
+    const std::string head = f.head().envelope.id;
+    const auto execute = [&](Value command) {
+        return f.call(c, "command.execute", Value(Object{{"commands", Value(Array{std::move(command)})}}));
+    };
+    CHECK(errorCode(execute(Value(Object{{"op", Value("master.set_mute")}, {"muted", Value(1)}}))) == "invalid_params");
+    CHECK(errorCode(execute(Value(Object{{"op", Value("master.set_mute")}}))) == "invalid_params");
+    CHECK(f.head().envelope.id == head);
+}
+
+TEST_CASE("engine.capabilities lists master.set_mute, features.masterMute and features.masterInserts",
+          "[protocol][master]") {
+    Fixture f;
+    const Value capabilities = f.ok(f.authed(), "engine.capabilities");
+    CHECK(at(at(capabilities, "features"), "masterMute").asBool());
+    CHECK(at(at(capabilities, "features"), "masterInserts").asBool());
+    bool listed = false;
+    for (const Value& name : at(capabilities, "commands").asArray()) {
+        listed = listed || name.asString() == "master.set_mute";
+    }
+    CHECK(listed);
+}

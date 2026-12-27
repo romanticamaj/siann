@@ -383,3 +383,68 @@ test('the MIDI model fixture matches its Node generator and keeps every earlier 
   assert.equal(String(ticks[ticks.length - 1]), chords.length);
   assert.equal('lane' in chords || 'muted' in chords, false);
 });
+
+// m6c-engine-master-channel: the master's mute and inserts and a slot owned by the
+// master are optional fields omitted at their defaults, so the document stays v6
+// and every v6 entity keeps its hash; only the master and the new slot are added.
+test('the master channel fixture matches its Node generator and keeps every v6 entity hash', () => {
+  const { FIXTURE_FILE_V6_MASTER_CHANNEL, buildFixtureV6MasterChannel, FIXTURE_FILE_V6_MIDI } = generators.model;
+  const committed = JSON.parse(fs.readFileSync(FIXTURE_FILE_V6_MASTER_CHANNEL, 'utf8'));
+  assert.deepEqual(committed, buildFixtureV6MasterChannel());
+  assert.equal(committed.document.schemaVersion, 'siann.session_document.v6');
+  const v6 = JSON.parse(fs.readFileSync(FIXTURE_FILE_V6_MIDI, 'utf8'));
+  const byRef = (leaves) => new Map(leaves.map((leaf) => [`${leaf.type}:${leaf.id}`, leaf.entityHash]));
+  const before = byRef(v6.entityHashes);
+  const after = byRef(committed.entityHashes);
+  assert.deepEqual([...before.keys()].filter((ref) => before.get(ref) !== after.get(ref)), []);
+  assert.deepEqual([...after.keys()].filter((ref) => !before.has(ref)), ['plugin_slot:slt_master', 'master:master']);
+  const { master, pluginSlots } = committed.document;
+  assert.equal(master.schema, 'siann.entity.master.v1');
+  assert.deepEqual(master, { schema: 'siann.entity.master.v1', id: 'master', gainMilliDb: 0, mute: true, inserts: ['slt_master'] });
+  const slot = pluginSlots.find((s) => s.id === 'slt_master');
+  assert.equal(slot.master, true);
+  assert.equal('trackId' in slot || 'busId' in slot, false);
+  for (const other of pluginSlots.filter((s) => s.id !== 'slt_master')) assert.equal('master' in other, false);
+  assert.equal(after.get('master:master'), sha256Jcs(master));
+  assert.equal(documentHash(committed.entityHashes), committed.documentHash);
+});
+
+// m6c-groups-vca: format v7 adds the vcas and groups tables, which nothing else
+// names, so every v6 entity keeps its hash and only the new leaves are added.
+test('the groups and VCAs model fixture matches its Node generator and keeps every v6 entity hash', () => {
+  const { FIXTURE_FILE_V7_GROUPS, buildFixtureV7Groups, FIXTURE_FILE_V6_MIDI } = generators.model;
+  const committed = JSON.parse(fs.readFileSync(FIXTURE_FILE_V7_GROUPS, 'utf8'));
+  assert.deepEqual(committed, buildFixtureV7Groups());
+  assert.equal(committed.document.schemaVersion, 'siann.session_document.v7');
+  const v6 = JSON.parse(fs.readFileSync(FIXTURE_FILE_V6_MIDI, 'utf8'));
+  const byRef = (leaves) => new Map(leaves.map((leaf) => [`${leaf.type}:${leaf.id}`, leaf.entityHash]));
+  const before = byRef(v6.entityHashes);
+  const after = byRef(committed.entityHashes);
+  assert.deepEqual([...before.keys()].filter((ref) => before.get(ref) !== after.get(ref)), []);
+  assert.deepEqual([...after.keys()].filter((ref) => !before.has(ref)), [
+    'vca:vca-1', 'vca:vca_spare', 'group:grp-keys', 'group:grp_drums',
+  ]);
+  const { document } = committed;
+  for (const vca of document.vcas) {
+    assert.deepEqual(Object.keys(vca).sort(), ['gainMilliDb', 'id', 'mute', 'name', 'schema']);
+    assert.equal(after.get(`vca:${vca.id}`), sha256Jcs(vca));
+  }
+  for (const group of document.groups) {
+    assert.equal(after.get(`group:${group.id}`), sha256Jcs(group));
+    assert.deepEqual([...group.members].sort(), group.members, 'members are sorted');
+    assert.equal(new Set(group.members).size, group.members.length, 'members are unique');
+    for (const member of group.members) {
+      const [type, id] = member.split(':');
+      const table = type === 'track' ? document.tracks : document.buses;
+      assert.ok(['track', 'bus'].includes(type) && table.some((entity) => entity.id === id), member);
+    }
+  }
+  // vcaId is written only while the group has a VCA.
+  assert.deepEqual(document.groups.map((g) => [g.id, g.vcaId]), [['grp-keys', undefined], ['grp_drums', 'vca-1']]);
+  assert.equal('vcaId' in document.groups[0], false);
+  assert.deepEqual(document.vcas.map((v) => v.id), ['vca-1', 'vca_spare']);
+  assert.equal(documentHash(committed.entityHashes), committed.documentHash);
+  // A channel is in at most one group.
+  const members = document.groups.flatMap((g) => g.members);
+  assert.equal(new Set(members).size, members.length);
+});
