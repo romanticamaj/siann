@@ -103,7 +103,8 @@ void requireCommittable(const std::string& target, std::uint32_t paramId) {
     if (isMasterTarget(target)) {
         if (paramId != graph::TrackFaderNode::kGainMilliDb) {
             throw std::invalid_argument("master parameter " + std::to_string(paramId) +
-                                        " cannot be committed by a gesture: the master has a gain only");
+                                        " cannot be committed by a gesture: the master's only gesture target is its gain"
+                                        " (its mute is the command master.set_mute)");
         }
         return;
     }
