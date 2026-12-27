@@ -831,6 +831,19 @@ records who that is:
   meter therefore reads what the listener hears from the session, never the click. The offline graph (`engine::compileDocument`) is the same up to the
   master bus, which is its output: the master gain applies there too, with no
   meter and no click, so offline and realtime renders agree.
+- The master as a channel (m6c-engine-master-channel; decided by Fable,
+  delegated by the maintainer, 2026-11-18, UI redesign 10.11; amends the M5b
+  rule that the master holds a gain only): the full order is the master sum, the
+  master inserts (stereo, `PluginNode(2, ...)`, in the order of `master.inserts`;
+  a slot whose plugin did not load passes through, as on a bus), the master fader
+  (`master.gain`: the gain, then the mute, ramped as a track's), the master meter,
+  the driver's duck and rise, the loudness meter, the click, device-side SRC. The
+  offline graph has the same inserts and fader. A muted master outputs silence
+  in realtime and in an offline render; the master meter and the loudness meter,
+  which follow it, read silence, while every track, bus and input meter before
+  it keeps running. The click and the count-in are added by the graph driver
+  after the graph's output, so the master mute never silences them (and the
+  offline driver has none). The master still has no pan.
 - Buses (m5b-engine-buses-sends): a bus sums the tracks and buses that output to
   it and the sends that target it, then runs its inserts and its fader (gain, pan,
   mute) and feeds its meter (meter key `bus:<id>`). The meter legend lists the
@@ -1185,6 +1198,11 @@ PDC determines graph structure, so it is part of compilation, not a post-pass.
   driver's `latency()` sums it with the device terms into `recordOffsetFrames`.
   A latency change during a take does not move it (until cue mixes, the master
   path is the only monitored path).
+  Master inserts (m6c-engine-master-channel) sit after the last summing input,
+  the master's: they get no compensation delay of their own (every edge into
+  the master is aligned before them), and their latency adds to the graph's
+  total latency and so to `recordOffsetFrames` and `monitorInputPathFrames`,
+  like the latency of an insert on a bus every track passes through.
   A captured MIDI event (m6b-midi-record) whose timeline sample is `t` is placed at
   `t - monitoredPathLatency - outputLatency (output SRC included) - midiInputDelay`,
   where `midiInputDelay` is the constant delay of MIDI input ("MIDI", Time): one device
@@ -1742,7 +1760,8 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   delegation (Fable rule), 2026-11-15): the target
   `{ref: "master:master", param: "gain"}` is the master gain, under the same
   lease rules; `gesture.end` commits one `master.set_gain`. The master has no pan
-  or mute target. It always exists as a target: while the `master` entity is
+  target; its mute (m6c-engine-master-channel) is the command `master.set_mute`,
+  not a gesture target, as a bus's mute is a command. It always exists as a target: while the `master` entity is
   absent its start value is 0, so `not_found` does not apply to it.
 - M5b (m5b-engine-buses-sends): the target `{ref: "bus:<id>", param: "gain"}` is
   a bus fader and `gesture.end` commits one `bus.set_gain`; the target
@@ -2680,7 +2699,8 @@ SessionDocument
  |- tracks, buses, auxInputs, vcas, groups, ioPorts
  |- tempoMap, meterMap
  |- locators (singleton entity; punch reuses it in M5b, m5b-engine-punch-count-in)
- |- master (singleton entity, M5b; present only while its gain is not 0 dB)
+ |- master (singleton entity, M5b; gain, M6c mute and inserts; present only
+ |         while its gain is not 0 dB, it is muted or it has inserts)
  |- markers (table of marker entities, M5b; omitted while empty)
  |- automationLanes (table of automation_lane entities, M6a; omitted while empty)
  |- midiClips (table of midi_clip entities, M6b; omitted while empty)
@@ -2742,7 +2762,19 @@ Rules:
   (`invalid_params` otherwise, `not_found` for an unknown one), instantiates a
   bus's plugin with two channels and completes with a `plugin.insert` carrying
   the same field; an `engine.status` `plugins[]` row carries `busId` in place
-  of `trackId` for a bus's slot. Validation checks the hash's form only: a blob absent from `blobs/` at
+  of `trackId` for a bus's slot. M6c (m6c-engine-master-channel): a slot carries
+  exactly one of `trackId`, `busId` or `master: true`; `master` is omitted
+  unless true, so every track and bus slot keeps its JSON and hash, and
+  `master: false` or two owners is `invalid_field`. A master slot is listed in
+  `master.inserts` and the reverse (`insert_mismatch`). `plugin.insert {master:
+  true, index, slotId, descriptor, stateBlob}` declares `{master:master,
+  plugin_slot:<id>}`, and `plugin.remove` of a master slot declares the same
+  pair; `plugin.insert` with two owners or `master: false` is `invalid_params`.
+  `plugin.instantiate {master: true, ...}` instantiates with two channels and
+  completes with that `plugin.insert`; `plugin.set_bypass` and the editor
+  methods address the slot by `slotId` unchanged, and the registry and approval
+  rules are the same. An `engine.status` `plugins[]` row carries `master: true`
+  in place of `trackId` or `busId` for a master slot. Validation checks the hash's form only: a blob absent from `blobs/` at
   instantiation loads the plugin with its default state and reports it `running`
   with `error {code: "state_missing"}`; rebuilding the document never needs the
   blob or the plugin. `inserts` is omitted from the track's JSON when it is
@@ -2949,9 +2981,8 @@ Rules:
   while the gain is not 0 dB: the document holds at most one, a document that
   carries it with `gainMilliDb: 0` is rejected, it is omitted from the document
   JSON when absent, and every existing bundle, checkpoint and fixture keeps its
-  entity and document hashes. The master holds a gain only (E-11): the mockup's
-  master mute and buttons (`strip-master-mute`, `strip-master-buttons`) have no
-  field yet, which m5b-ui-inserts-master's plan has to account for. Command `master.set_gain {gainMilliDb}` declares exactly
+  entity and document hashes. In M5b the master held a gain only (E-11); M6c
+  (m6c-engine-master-channel, next paragraph) adds its mute and inserts. Command `master.set_gain {gainMilliDb}` declares exactly
   `{master:master}`, is one revision and undoable; `master.set_gain 0` removes
   the entity, so the document hashes as it did before the first set, and
   `plan.preview` shows `before: null` (or `after: null`) for the 0 dB side. The
@@ -2964,6 +2995,29 @@ Rules:
   the playback engine's entity diff picks a parameter set rather than a recompile
   without a field-level root comparison; the master will grow mute and inserts;
   and `locators` (E-1) set the precedent.
+  M6c (m6c-engine-master-channel; decided by Fable, delegated by the maintainer,
+  2026-11-18, UI redesign 10.11): the entity is `{schema:
+  "siann.entity.master.v1", id: "master", gainMilliDb, mute?, inserts?}`.
+  `mute` is written only as `true` and omitted while false; `inserts`, the
+  ordered ids of the master's plugin slots, is omitted while empty (`mute:
+  false`, an empty `inserts` or a value of the wrong kind is `invalid_field`, one
+  encoding per state). The entity exists while the gain is not 0 dB, or it is
+  muted, or it has inserts; a stored master with all three at their defaults is
+  `invalid_master`, and `gainMilliDb` stays required and may be 0 when `mute` or
+  `inserts` is present. `master.set_gain 0`, `master.set_mute false` and
+  `plugin.remove` of the last master slot each remove the entity when the rest
+  is at its default, so the document hashes as it did before; `master.set_gain`
+  keeps the mute and the inserts. Command `master.set_mute {muted}`: `muted` is
+  a required boolean (missing, not a boolean, or an extra field:
+  `invalid_params`); it declares exactly `{master:master}`, is one undoable
+  revision usable as a plan step, and setting the value the master already has
+  is a revision whose document is unchanged. There is no automation lane on the
+  master mute; a `plugin_slot:<id>` lane works on a master slot as on any slot.
+  The entity schema stays `siann.entity.master.v1` and the document stays
+  `siann.session_document.v6` (the version rule: optional fields of an existing
+  entity type omitted at their defaults). `engine.capabilities` reports
+  `features.masterMute` and `features.masterInserts`, both true like
+  `features.buses`; `features.plugins` still says whether a plugin host exists.
 - M5b `bus` and `send` (m5b-engine-buses-sends, UR-10; shapes from its plan
   phase, 2026-11-15; routing decided by the main session under the maintainer's Cubase-reference ruling, 2026-11-15, "Channels and I/O"): `bus` is
   `{schema: "siann.entity.bus.v1", id, name, channels: 2, gainMilliDb, pan, mute,
@@ -3012,7 +3066,8 @@ Rules:
   m5b-engine-buses-sends landed first with v3, so m5b-engine-markers takes v4, and
   neither claims a number without checking origin/main. An optional field of an
   existing entity type that is omitted at its default (the clip fades, a track's
-  notes, a clip's `muted` or `lane`) does not raise the version: every earlier document
+  notes, a clip's `muted` or `lane`, the master's `mute` and `inserts` and a
+  slot's `master`, m6c-engine-master-channel) does not raise the version: every earlier document
   reads as before, and any version may carry the field. m6b-midi-model adds the
   entity type `midi_clip`, so it takes v6, and the track kind `instrument` and
   `Track.midiInput`, which mean nothing without it, are v6's too.
@@ -3362,7 +3417,9 @@ Jobs v0, recover (m6b-commit-off-thread; "Recording"):
 Jobs v0, plugins (m4-plugin-node; decided by Fable, delegated by the maintainer, 2026-11-08):
 
 - `plugin.instantiate {trackId, index, descriptor: {format, path?, uid?},
-  stateBlob?}` runs on the command thread (the main thread in M4) inside the
+  stateBlob?}` (in place of `trackId`, `busId` from m5b-engine-buses-sends or
+  `master: true` from m6c-engine-master-channel: exactly one owner, the master's
+  plugin instantiated with two channels as a bus's) runs on the command thread (the main thread in M4) inside the
   request, not on the worker: it resolves the descriptor through the plugin
   registry (Protocol v0 item 21; m5-plugin-registry) and instantiates the
   approved install's path, never one the request names and never with a probe of
@@ -4364,6 +4421,11 @@ Protocol v0, agent methods (decided with m3-mcp; the MCP mapping is in
       true) to `engine.capabilities`; m5b-engine-markers adds `features.markers:
       true` and the commands `marker.add`, `marker.move`, `marker.rename` and
       `marker.remove` to `commands` (no new method or MCP tool).
+      m6c-engine-master-channel adds `features.masterMute` and
+      `features.masterInserts` (both true) and the command `master.set_mute` to
+      `commands`; MCP reaches it and `plugin.insert {master: true}` through
+      `execute` (no new method or MCP tool), and an `engine.status` `plugins[]`
+      row of a master slot carries `master: true` in place of `trackId`.
     - `engine.capabilities {}` -> `{about, scope, scopes: ["propose", "trusted"],
       commands, methods, features: {plans: true, proposals: true, audition: <a port
       is present>, transport: <a port is present>, render: true, plugins,
