@@ -207,6 +207,37 @@ TEST_CASE("A master slot is listed in master.inserts exactly once and the revers
     CHECK(std::find(twoOwners.begin(), twoOwners.end(), "invalid_field") != twoOwners.end());
 }
 
+TEST_CASE("A slot's master is read in format v3 and later, as its busId is", "[model][master][plugin][migration]") {
+    // A document that holds nothing a later format adds: a master with one slot.
+    const Document doc = Document::create("Song", 48'000)
+                             .withPluginSlot(masterSlot("slt_m"))
+                             .withMaster(master(Gain{0}, false, {"slt_m"}));
+    REQUIRE(codes(doc).empty());
+    const std::string written = siann::jcs::canonicalize(doc.toJson());
+    const std::string current = "siann.session_document.v7";
+    REQUIRE(written.find(current) != std::string::npos);
+    const auto as = [&](const std::string& version) {
+        std::string text = written;
+        text.replace(text.find(current), current.size(), version);
+        return siann::json::parse(text);
+    };
+    for (const char* version : {"siann.session_document.v3", "siann.session_document.v4", "siann.session_document.v5",
+                                "siann.session_document.v6"}) {
+        INFO(version);
+        REQUIRE(errorCode(as(version)) == "no error");
+        CHECK(Document::fromJson(as(version)).documentHash() == doc.documentHash());
+    }
+    // v2 has the master entity but a slot there is a track's: it needs trackId
+    // and may not carry master, as it may not carry busId.
+    CHECK(errorCode(as("siann.session_document.v2")) == "missing_field");
+    // The master's own mute needs no slot, so v2 carries it.
+    const Document muted = Document::create("Song", 48'000).withMaster(master(Gain{0}, true, {}));
+    std::string mutedV2 = siann::jcs::canonicalize(muted.toJson());
+    mutedV2.replace(mutedV2.find(current), current.size(), "siann.session_document.v2");
+    REQUIRE(errorCode(siann::json::parse(mutedV2)) == "no error");
+    CHECK(Document::fromJson(siann::json::parse(mutedV2)).documentHash() == muted.documentHash());
+}
+
 TEST_CASE("The master's mute and inserts are master modifications in diff", "[model][master]") {
     const Document a = Document::create("Song", 48'000);
     const Document muted = a.withMaster(master(Gain{0}, true, {}));

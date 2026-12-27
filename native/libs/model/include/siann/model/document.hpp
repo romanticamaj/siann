@@ -69,7 +69,8 @@ public:
     // Parses and validates a siann.session_document.v7 JSON value, or a v1 to
     // v6 one through a migration that adds nothing (v1 has no locators and
     // no master; v1 and v2 have no buses, sends, busOrder, Track.sends,
-    // Track.output or slot busId; v1 to v3 have no markers; v1 to v4 have no
+    // Track.output, slot busId or slot master (a slot there is a track's and
+    // needs trackId); v1 to v3 have no markers; v1 to v4 have no
     // automation lanes; v1 to v5 have no MIDI clips, instrument tracks or
     // Track.midiInput; v1 to v6 have no VCAs or groups; an earlier document that
     // carries a later version's entity or field is rejected as unknown_field, an

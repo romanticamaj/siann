@@ -3095,7 +3095,13 @@ Rules:
   existing entity type that is omitted at its default (the clip fades, a track's
   notes, a clip's `muted` or `lane`, the master's `mute` and `inserts` and a
   slot's `master`, m6c-engine-master-channel) does not raise the version: every earlier document
-  reads as before, and any version may carry the field. m6b-midi-model adds the
+  reads as before, and any version may carry the field. One limit: a slot's
+  owner other than a track is read in v3 and later only. A v1 or v2 slot is a
+  track's and needs `trackId`, so a slot with `master: true` there is refused
+  when the document is read (`missing_field` for the `trackId`), as one with
+  `busId` is; the master's own `mute` reads in every version that has the
+  master (v2 and later), and its `inserts` then name v3 slots. No writer
+  produces a v1 or v2 document. m6b-midi-model adds the
   entity type `midi_clip`, so it takes v6, and the track kind `instrument` and
   `Track.midiInput`, which mean nothing without it, are v6's too. The three wave-1
   features of M6c (m6c-groups-vca, m6c-sidechain, m6c-engine-master-channel) run
