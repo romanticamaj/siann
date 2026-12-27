@@ -59,7 +59,21 @@
 // gesture branch or main and reports it (takeEndedPasses). update() hands a
 // revision that changes only lanes to the live graph as a lane swap, without a
 // duck, and the override is released once that swap is acknowledged.
+//
+// Bounce and stems (m6c-bounce; spec, "Graph ownership", Bounce, and "siann-graph
+// and siann-engine", Bounce and stems): beginBounce() checks the targets against
+// the heard document, stops the transport and the device, publishes a compile that
+// waited, locates to `start` and takes the live graph offline; it returns the
+// BounceRun the offline-render thread drives. BounceRun::render() renders every
+// target in one pass over the live graph (the mix from the output, a stem from
+// its channel's post-fader meter, each shifted by the latency at its tap), waiting
+// for the butler before each block instead of counting an underrun. Until
+// endBounce() (the command thread again, after render() returned) tick() compiles
+// and publishes nothing; endBounce() gives the graph back, publishes what waited,
+// restarts the device if it ran and restores the playhead with the transport
+// stopped.
 
+#include <atomic>
 #include <chrono>
 #include <compare>
 #include <cstddef>
@@ -80,6 +94,7 @@
 #include "siann/graph/graph.hpp"
 #include "siann/graph/nodes.hpp"
 #include "siann/host/interfaces.hpp"
+#include "siann/media/audio.hpp"
 #include "siann/model/document.hpp"
 #include "siann/playback/plugin_instances.hpp"
 #include "siann/realtime/control_dispatcher.hpp"
@@ -184,6 +199,74 @@ struct PassEnded {
 };
 
 inline constexpr std::size_t kMaxArmedTargets = 64;
+
+// A refused or failed bounce (m6c-bounce): code() is the protocol error code
+// (invalid_params, not_found, bounce_active, cancelled, engine_unavailable).
+class BounceError : public std::runtime_error {
+public:
+    BounceError(std::string code, const std::string& message) : std::runtime_error(message), code_(std::move(code)) {}
+    const std::string& code() const noexcept { return code_; }
+
+private:
+    std::string code_;
+};
+
+inline constexpr std::size_t kMaxBounceTargets = 256;
+
+namespace detail {
+
+// One output of a bounce: the node it reads (the graph's output for the mix) and
+// the latency accumulated there.
+struct BounceTap {
+    bool mix = false;
+    graph::NodeId node = 0;
+    std::int64_t shift = 0;
+};
+
+// What endBounce() restores. At namespace scope: GCC cannot evaluate the default
+// member initializers of a class nested in a still-incomplete class.
+struct BounceState {
+    bool deviceRan = false;
+    std::int64_t playhead = 0;
+};
+
+}  // namespace detail
+
+class PlaybackEngine;
+
+// One bounce's render, made by PlaybackEngine::beginBounce() on the command
+// thread and run once on the offline-render thread (the graph is that thread's
+// until render() returns). Outputs are stereo, at the session rate, `frames`
+// long, in the targets' order; frame i of each is timeline sample start + i.
+// `cancel` is read before each block (BounceError "cancelled"); `progress` gets
+// (output frames done, frames) after each block.
+class BounceRun {
+public:
+    BounceRun(realtime::GraphDriver& driver, realtime::Butler& butler, bool pumpButler, graph::PreparedGraph& graph,
+              std::uint64_t generation, std::int64_t start, std::int64_t frames, std::int64_t sampleRate,
+              std::vector<detail::BounceTap> taps, std::vector<realtime::DiskStream*> streams);
+    BounceRun(const BounceRun&) = delete;
+    BounceRun& operator=(const BounceRun&) = delete;
+
+    std::vector<media::AudioBuffer> render(const std::atomic<bool>* cancel = nullptr,
+                                           const std::function<void(std::int64_t, std::int64_t)>& progress = {});
+    std::int64_t frames() const noexcept { return frames_; }
+
+private:
+    void waitForStreams(std::int64_t position, int frames, const std::atomic<bool>* cancel);
+
+    realtime::GraphDriver& driver_;
+    realtime::Butler& butler_;
+    bool pumpButler_;
+    graph::PreparedGraph& graph_;
+    std::uint64_t generation_;
+    std::int64_t start_;
+    std::int64_t frames_;
+    std::int64_t sampleRate_;
+    std::vector<detail::BounceTap> taps_;
+    std::vector<realtime::DiskStream*> streams_;
+    bool rendered_ = false;
+};
 
 struct CompiledPlayback {
     std::unique_ptr<graph::PreparedGraph> graph;
@@ -405,6 +488,16 @@ public:
     // disarmed.
     void update(const model::Document& document);
 
+    // m6c-bounce (see the file comment). `targets`: 1 to 256 unique "mix",
+    // "track:<id>" or "bus:<id>" of the heard document; frames defaults to
+    // documentEnd() - start. Throws BounceError (invalid_params, not_found,
+    // bounce_active) before anything stops. endBounce() without a bounce does
+    // nothing.
+    std::unique_ptr<BounceRun> beginBounce(std::int64_t start, std::optional<std::int64_t> frames,
+                                           const std::vector<std::string>& targets);
+    void endBounce();
+    bool bouncing() const noexcept { return bounce_.has_value(); }
+
     // Control thread: transport and dispatcher ticks, driver poll
     // (retirements), destruction of released streams, then compile and
     // publish the pending document. The poll also answers a node's latency
@@ -569,6 +662,10 @@ private:
     std::optional<model::Document> sent_;  // the lanes of the last table or graph sent
     bool lanesDirty_ = false;              // what is heard may differ from sent_
     std::uint64_t checkedSwaps_ = 0;      // acknowledged swaps already looked at
+    // m6c-bounce: the device start() ran (restarted after a bounce) and its config.
+    host::AudioDevice* device_ = nullptr;
+    host::AudioDeviceConfig deviceConfig_{};
+    std::optional<detail::BounceState> bounce_;
 };
 
 }  // namespace siann::playback

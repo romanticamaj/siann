@@ -1,5 +1,6 @@
 add_library(siann_playback
   src/audition.cpp
+  src/bounce.cpp
   src/playback_engine.cpp
   src/plugin_instances.cpp
   src/punch.cpp

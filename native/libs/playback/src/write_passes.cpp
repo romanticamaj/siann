@@ -376,7 +376,7 @@ std::set<std::uint32_t> PlaybackEngine::goneBindings() const {
 }
 
 void PlaybackEngine::publishLanes() {
-    if (!latest_ || !sent_ || prepared_ || pendingDoc_ || driver_.transitionInFlight() || driver_.laneSwapInFlight()) {
+    if (bounce_ || !latest_ || !sent_ || prepared_ || pendingDoc_ || driver_.transitionInFlight() || driver_.laneSwapInFlight()) {
         return;  // the next graph, or the next table, carries it
     }
     const std::set<std::uint32_t> releasing = goneBindings();

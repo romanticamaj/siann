@@ -89,6 +89,11 @@ public:
     bool ready() const noexcept { return ready_.load(std::memory_order_acquire); }
     // The butler dropped the stream after removeStream(); it may be destroyed.
     bool released() const noexcept { return released_.load(std::memory_order_acquire); }
+    // Audio side (the one thread that processes the graph holding the player;
+    // m6c-bounce: the offline-render thread): true when the player could read
+    // [position, position + frames) now without an underrun, in the slot of the
+    // newest locate it heard.
+    bool covers(std::int64_t position, std::size_t frames) const noexcept;
 
 private:
     friend class Butler;

@@ -695,6 +695,10 @@ PlaybackEngine::PlaybackEngine(session::Session& session, PlaybackOptions option
       transport_(driver_, butler_, options_.transport) {}
 
 PlaybackEngine::~PlaybackEngine() {
+    if (bounce_) {
+        driver_.endOffline();  // the render has returned: the owner ends its job first
+        bounce_.reset();
+    }
     stop();
 }
 
@@ -875,6 +879,8 @@ void PlaybackEngine::start(host::AudioDevice& device, const host::AudioDeviceCon
     if (options_.playOnStart) {
         driver_.play();
     }
+    device_ = &device;
+    deviceConfig_ = sessionConfig;
     driver_.start(device, sessionConfig);
     plugins_.setBlocksComing(true);
 }
@@ -1092,6 +1098,12 @@ const command::Revision* PlaybackEngine::endGesture(const std::string& target, s
 
 void PlaybackEngine::tick() {
     plugins_.tick();  // pluginEventAny, on this thread
+    if (bounce_) {
+        // m6c-bounce: the offline-render thread drives the live graph and the
+        // butler; edits wait (update() keeps the newest document) until endBounce().
+        dispatcher_.tick();
+        return;
+    }
     transport_.tick();
     dispatcher_.tick();
     driver_.poll();
