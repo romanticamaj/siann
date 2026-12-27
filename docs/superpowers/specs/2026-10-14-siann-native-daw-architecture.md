@@ -2129,6 +2129,31 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   prepares them on a worker (`prepareTakes`) and commits in a later tick
   (`commitPrepared`, below); `siann-cli` does both in one call (`commitTakes`). A take that
   captured nothing moves to `trash/`.
+- Take names: the `media.add` of a committed take carries a `name`, so the media of
+  a take is named in the document as an imported file's is (M5b `Media.name`), and a
+  client titles its clips with that name instead of `med_<takeId>`. The name is
+  `<track name>_<NN>` ("Vox_01", "Vox_02"), as Cubase names a recorded event: the
+  maintainer is a Cubase user, and beside a loop pass's lane word the title reads
+  "Vox_02 · Take 3" (UI redesign 3.5), where a name with the word "Take" in it
+  would say it twice. `NN` has two digits, zero-padded, and more past 99
+  ("Vox_100"). The track is the one the take's clips go on, read from main's head
+  when the take commits (for a take recovered onto a new track, that track's name,
+  which is the take id); a later `track.rename` does not rename the media. Each `/`
+  and `\` of the track's name becomes `-`, so the name never reads as a path (an
+  export may use it as a file name). A track name that is empty or only spaces
+  gives `Audio_<NN>`, Cubase's name for an unnamed track's events. The track's part
+  is cut to 230 bytes at a whole UTF-8 character, the same cut whatever the number,
+  so the name always fits the 255 bytes of a media name and the numbers of one
+  track name count on. The number is one more than the highest among the media of
+  main's head whose name is exactly that track part, `_` and 1 to 18 decimal
+  digits, however padded (a name a user gave counts: after "Vox_007" comes
+  "Vox_08"), and the takes of one commit count on in the order they commit, so the
+  engine gives no two media of the document the same take name; 01 when there is
+  none. The number is not a counter kept anywhere: a take an undo removed frees its
+  number, and the commands of the revision hold the name, so a replay, a save and a
+  reload give the same one. `media.rename` changes the name as any media's. A MIDI
+  take has no media and no name.
+  Decided by Fable, delegated by the maintainer, 2026-12-27.
 - Every end is named: `endedBy` is `stop` (asked for, `maxFrames` reached, or the
   capture window's end passed at a punch-out),
   `overflow` (a block did not fit the ring; `overflows` > 0), `disk` (the writer

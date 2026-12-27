@@ -4,6 +4,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -16,6 +17,7 @@
 #include "siann/media/peaks.hpp"
 #include "siann/media/wav_file_reader.hpp"
 #include "siann/media/wav_stream_writer.hpp"
+#include "siann/model/display_text.hpp"
 #include "siann/model/field_reader.hpp"
 #include "siann/session/media_import.hpp"
 
@@ -508,6 +510,82 @@ void discardPrepared(const PreparedTake& prepared) noexcept {
 
 namespace {
 
+// Take names (spec "siann-session", Take names): the media of a take is named
+// "<track name>_<NN>" as Cubase names a recorded event ("Vox_01"), so a client
+// never titles its clip med_<takeId>.
+// The name of the takes of a track without a name, as in Cubase.
+constexpr std::string_view kUnnamedTrack = "Audio";
+// The digits a counted number has at most; the next one has one more at most.
+constexpr std::size_t kTakeNumberDigits = 18;
+// The bytes of the track's name a take name keeps.
+constexpr std::size_t kTakeTrackBytes = 230;
+static_assert(kTakeTrackBytes + 1 + kTakeNumberDigits + 1 <= model::kMaxMediaNameBytes);
+
+// What comes before the number: the track's name without path separators, cut
+// so that the name fits a media name with any number, then "_". The same for
+// every take of a track name, so its numbers count on.
+std::string takeNamePrefix(std::string_view trackName) {
+    std::string base = model::withoutUnsafeCharacters(trackName);
+    std::replace(base.begin(), base.end(), '/', '-');
+    std::replace(base.begin(), base.end(), '\\', '-');
+    if (base.size() > kTakeTrackBytes) {
+        std::size_t cut = kTakeTrackBytes;
+        while (cut > 0 && (static_cast<unsigned char>(base[cut]) & 0xC0U) == 0x80U) {
+            --cut;  // not inside a UTF-8 character
+        }
+        base.resize(cut);
+    }
+    if (base.find_first_not_of(' ') == std::string::npos) {
+        base = kUnnamedTrack;
+    }
+    return base + "_";
+}
+
+// The number of a media name that is `prefix` and decimal digits, however
+// padded, kTakeNumberDigits of them at most.
+std::optional<std::uint64_t> takeNumber(std::string_view name, std::string_view prefix) {
+    if (name.size() <= prefix.size() || name.size() > prefix.size() + kTakeNumberDigits ||
+        name.compare(0, prefix.size(), prefix) != 0) {
+        return std::nullopt;
+    }
+    std::uint64_t number = 0;
+    for (const char c : name.substr(prefix.size())) {
+        if (c < '0' || c > '9') {
+            return std::nullopt;
+        }
+        number = number * 10 + static_cast<std::uint64_t>(c - '0');
+    }
+    return number;
+}
+
+// Names the takes of one commit: each one more than the highest number its
+// prefix has in the document and among the takes named before it.
+class TakeNames {
+public:
+    explicit TakeNames(const model::Document& doc) : doc_(doc) {}
+
+    std::string next(std::string_view trackName) {
+        const std::string prefix = takeNamePrefix(trackName);
+        auto found = highest_.find(prefix);
+        if (found == highest_.end()) {
+            std::uint64_t highest = 0;
+            for (const model::Media* media : doc_.allMedia()) {
+                if (media->name) {
+                    highest = std::max(highest, takeNumber(*media->name, prefix).value_or(0));
+                }
+            }
+            found = highest_.emplace(prefix, highest).first;
+        }
+        // Two digits, and more past 99.
+        const std::string number = std::to_string(++found->second);
+        return prefix + (number.size() < 2 ? "0" : "") + number;
+    }
+
+private:
+    const model::Document& doc_;
+    std::map<std::string, std::uint64_t> highest_;
+};
+
 const command::Revision& commitStaged(Session& session, const std::vector<PreparedTake>& takes,
                                       const TakePlacement& placement, std::string actor, std::string time) {
     if (takes.empty()) {
@@ -558,6 +636,13 @@ const command::Revision& commitStaged(Session& session, const std::vector<Prepar
 
     std::vector<Staged> staged;
     std::vector<command::Command> commands;
+    const model::Document& head = session.history().head().document;
+    TakeNames names(head);
+    // A take whose track is gone has no name to take; its clip.place refuses it.
+    const auto trackNameOf = [&head](const std::string& trackId) {
+        const model::Track* track = head.track(trackId);
+        return track != nullptr ? std::string_view(track->name) : std::string_view();
+    };
     const auto moveBack = [&staged] {
         for (auto it = staged.rbegin(); it != staged.rend(); ++it) {
             if (it->moved) {
@@ -635,6 +720,7 @@ const command::Revision& commitStaged(Session& session, const std::vector<Prepar
                 {"channels", Value(static_cast<double>(m.channels))},
                 {"sampleRate", Value(static_cast<double>(m.sampleRate))},
                 {"frames", Value(std::to_string(take.frames))},
+                {"name", Value(names.next(placement.newTrack ? std::string_view(m.takeId) : trackNameOf(trackId)))},
             })));
             for (const PassClip& clip : clipsOf[i]) {
                 Object place{

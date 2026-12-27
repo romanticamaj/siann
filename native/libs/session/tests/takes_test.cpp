@@ -811,3 +811,142 @@ TEST_CASE("A loop take whose writer died is cut by the frames the repair kept", 
     CHECK_FALSE(revision->document.clip("clp_take_r1_2")->muted);
     CHECK(revision->document.media("med_take_r1")->frames == 2'400);
 }
+
+// The media of a take is named after its track (spec "siann-session", take
+// names): "<track name>_<NN>" as Cubase names a recorded event, in the
+// document, so the UI never shows med_<takeId>.
+namespace {
+
+std::string takeMediaName(const Document& doc, const std::string& takeId) {
+    const auto* media = doc.media("med_" + takeId);
+    return media != nullptr && media->name ? *media->name : std::string("(none)");
+}
+
+void addTrackNamed(Session& session, const std::string& trackId, const std::string& name) {
+    session.commit({Command::fromJson(siann::json::Value(siann::json::Object{
+                       {"op", siann::json::Value(std::string("track.add"))},
+                       {"trackId", siann::json::Value(trackId)},
+                       {"name", siann::json::Value(name)},
+                       {"channels", siann::json::Value(1.0)},
+                   }))},
+                   "test", "t1");
+}
+
+}  // namespace
+
+TEST_CASE("A take's media is named after its track and numbered, and the name is in the document",
+          "[takes][take-names]") {
+    TempDir dir;
+    {
+        Session session = sessionWithTrack(dir.bundle());
+        recordTake(session, "take_n1", "trk_vox", 0, 480);
+        siann::session::commitTake(session, "take_n1", "test", "t2");
+        CHECK(takeMediaName(session.history().head().document, "take_n1") == "Vox_01");
+
+        recordTake(session, "take_n2", "trk_vox", 1'000, 481);
+        siann::session::commitTake(session, "take_n2", "test", "t3");
+        CHECK(takeMediaName(session.history().head().document, "take_n2") == "Vox_02");
+        CHECK(takeMediaName(session.history().head().document, "take_n1") == "Vox_01");
+
+        // Undo takes the media and its name away; redo brings both back.
+        session.undo("test", "t4");
+        CHECK(session.history().head().document.media("med_take_n2") == nullptr);
+        session.redo("test", "t5");
+        CHECK(takeMediaName(session.history().head().document, "take_n2") == "Vox_02");
+    }
+    const Session reopened = Session::open(dir.bundle());
+    CHECK(takeMediaName(reopened.history().head().document, "take_n1") == "Vox_01");
+    CHECK(takeMediaName(reopened.history().head().document, "take_n2") == "Vox_02");
+}
+
+TEST_CASE("Take numbers count per track name and pass the highest one in use", "[takes][take-names]") {
+    TempDir dir;
+    Session session = sessionWithTrack(dir.bundle());
+    addGuitar(session);
+    recordTake(session, "take_v1", "trk_vox", 0, 480);
+    recordTake(session, "take_g1", "trk_gtr", 0, 481);
+    siann::session::commitTakes(session, {"take_v1", "take_g1"}, "test", "t2");
+    const std::string guitar = session.history().head().document.track("trk_gtr")->name;
+    CHECK(takeMediaName(session.history().head().document, "take_v1") == "Vox_01");
+    CHECK(takeMediaName(session.history().head().document, "take_g1") == guitar + "_01");
+
+    // A name a user gave counts: the next take passes it.
+    session.commit({Command::fromJson(siann::json::parse(
+                       R"({"op":"media.rename","mediaId":"med_take_v1","name":"Vox_98"})"))},
+                   "test", "t3");
+    // Two takes of one recording on one track (an overflow): two numbers.
+    recordTake(session, "take_v2", "trk_vox", 10'000, 482);
+    recordTake(session, "take_v3", "trk_vox", 20'000, 483);
+    siann::session::commitTakes(session, {"take_v2", "take_v3"}, "test", "t4");
+    // Two digits, and more past 99.
+    CHECK(takeMediaName(session.history().head().document, "take_v2") == "Vox_99");
+    CHECK(takeMediaName(session.history().head().document, "take_v3") == "Vox_100");
+
+    // A take the undo removed frees its number.
+    session.undo("test", "t5");
+    recordTake(session, "take_v4", "trk_vox", 30'000, 484);
+    siann::session::commitTake(session, "take_v4", "test", "t6");
+    CHECK(takeMediaName(session.history().head().document, "take_v4") == "Vox_99");
+
+    // Any run of digits after the name counts, however it is padded; a name
+    // that only begins the same does not.
+    addTrackNamed(session, "trk_bv", "BV");
+    recordTake(session, "take_w1", "trk_bv", 0, 485);
+    siann::session::commitTake(session, "take_w1", "test", "t7");
+    session.commit({Command::fromJson(siann::json::parse(
+                       R"({"op":"media.rename","mediaId":"med_take_w1","name":"BV_007"})")),
+                    Command::fromJson(siann::json::parse(
+                       R"({"op":"media.rename","mediaId":"med_take_v4","name":"BV_40 dry"})"))},
+                   "test", "t8");
+    recordTake(session, "take_w2", "trk_bv", 10'000, 486);
+    siann::session::commitTake(session, "take_w2", "test", "t9");
+    CHECK(takeMediaName(session.history().head().document, "take_w2") == "BV_08");
+}
+
+TEST_CASE("A take's media name holds no path separator of its track's name", "[takes][take-names]") {
+    TempDir dir;
+    Session session = sessionWithTrack(dir.bundle());
+    addTrackNamed(session, "trk_sep", "Gtr/Lead\\DI");
+    recordTake(session, "take_s1", "trk_sep", 0, 480);
+    siann::session::commitTake(session, "take_s1", "test", "t2");
+    CHECK(takeMediaName(session.history().head().document, "take_s1") == "Gtr-Lead-DI_01");
+}
+
+TEST_CASE("A take on a track without a name, or with a very long one, still gets a valid media name",
+          "[takes][take-names]") {
+    TempDir dir;
+    Session session = sessionWithTrack(dir.bundle());
+    addTrackNamed(session, "trk_blank", "  ");
+    // 100 times U+8072 (3 bytes each): 300 bytes, past a media name's 255.
+    std::string longName;
+    for (int i = 0; i < 100; ++i) {
+        longName += "\xE8\x81\xB2";
+    }
+    addTrackNamed(session, "trk_long", longName);
+    recordTake(session, "take_b1", "trk_blank", 0, 480);
+    recordTake(session, "take_l1", "trk_long", 0, 481);
+    siann::session::commitTakes(session, {"take_b1", "take_l1"}, "test", "t2");
+    const Document& doc = session.history().head().document;
+    CHECK(takeMediaName(doc, "take_b1") == "Audio_01");  // Cubase's name for an unnamed track's events
+    const std::string name = takeMediaName(doc, "take_l1");
+    const std::string suffix = "_01";
+    CHECK(siann::model::isValidMediaName(name));
+    REQUIRE(name.size() > suffix.size());
+    CHECK(name.substr(name.size() - suffix.size()) == suffix);
+    // The track's part has 230 bytes at most, the same whatever the number, and
+    // is cut at a character: 76 whole U+8072 (228 bytes).
+    CHECK(name.size() == 76 * 3 + suffix.size());
+    CHECK(name.compare(0, 76 * 3, longName, 0, 76 * 3) == 0);
+}
+
+TEST_CASE("A take recovered onto a new track is named after that track", "[takes][take-names][recovery]") {
+    TempDir dir;
+    Session session = sessionWithTrack(dir.bundle());
+    recordTake(session, "take_o1", "trk_vox", 0, 480);
+    siann::session::TakePlacement fresh;
+    fresh.newTrack = true;
+    siann::session::commitTake(session, "take_o1", "test", "t2", fresh);
+    const Document& doc = session.history().head().document;
+    REQUIRE(doc.track("trk_take_o1") != nullptr);
+    CHECK(takeMediaName(doc, "take_o1") == doc.track("trk_take_o1")->name + "_01");
+}
