@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -61,10 +62,18 @@ public:
         settled.emplace_back(slot.id, inserted);
         settledSlots.push_back(slot);
     }
+    // As the engine's port does (EngineHost::requireInstance): a slot the
+    // document does not hold is not_found. Off unless a test sets slotExists.
+    void requireSlot(const std::string& slotId) const {
+        if (slotExists && !slotExists(slotId)) {
+            throw PluginPortError("not_found", "no plugin slot " + slotId);
+        }
+    }
     PluginEditorState openEditor(const std::string& slotId) override {
         if (editorRefusal) {
             throw PluginPortError(*editorRefusal, "no editor");
         }
+        requireSlot(slotId);
         open = true;
         return {slotId, true, 4242};
     }
@@ -72,6 +81,7 @@ public:
         if (editorRefusal) {
             throw PluginPortError(*editorRefusal, "no editor");
         }
+        requireSlot(slotId);
         open = false;
         return {slotId, false, 0};
     }
@@ -80,6 +90,7 @@ public:
         if (parameterRefusal) {
             throw PluginPortError(*parameterRefusal, "the port refused the parameter");
         }
+        requireSlot(slotId);
         parameterSets.push_back({slotId, paramId, value});
     }
     std::vector<PluginStatus> plugins() const override { return reported; }
@@ -127,6 +138,7 @@ public:
     std::vector<model::PluginSlot> settledSlots;
     std::optional<std::string> refusal;
     std::optional<std::string> editorRefusal;
+    std::function<bool(const std::string&)> slotExists;  // unset: every slot id is taken
     bool open = false;
     struct ParameterSet {
         std::string slotId;
@@ -852,6 +864,29 @@ TEST_CASE("plugin.instantiate takes the master as a third owner and inserts on i
     }
     port.refusal.reset();
 
+    // The editor methods and plugin.set_parameter address the slot by id,
+    // whatever its owner: they work on the master slot while it exists, through
+    // a port that refuses a slot the document does not hold.
+    port.slotExists = [&f](const std::string& id) { return f.head().document.pluginSlot(id) != nullptr; };
+    const Object bySlot{{"slotId", Value(slotId)}};
+    const std::string headBefore = f.head().envelope.id;
+    CHECK(errorCode(f.call(c, "plugin.open_editor", Value(Object{{"slotId", Value("slt_none")}}))) == "not_found");
+    CHECK_FALSE(port.open);
+    const Value opened = f.ok(c, "plugin.open_editor", Value(bySlot));
+    CHECK(at(opened, "slotId").asString() == slotId);
+    CHECK(at(opened, "editorOpen").asBool());
+    CHECK(port.open);
+    const Value set = f.ok(c, "plugin.set_parameter", setParameterParams(slotId, "8890", 0.25));
+    CHECK(at(set, "slotId").asString() == slotId);
+    REQUIRE(port.parameterSets.size() == 1);
+    CHECK(port.parameterSets[0].slotId == slotId);
+    CHECK(port.parameterSets[0].value == 0.25);
+    const Value closed = f.ok(c, "plugin.close_editor", Value(bySlot));
+    CHECK(at(closed, "slotId").asString() == slotId);
+    CHECK_FALSE(at(closed, "editorOpen").asBool());
+    CHECK_FALSE(port.open);
+    CHECK(f.head().envelope.id == headBefore);  // none of the three is a revision
+
     // set_bypass and plugin.remove on the master slot, through command.execute.
     f.commit(c, Array{Value(Object{{"op", Value("plugin.set_bypass")}, {"slotId", Value(slotId)}, {"bypass", Value(true)}})});
     CHECK(f.head().document.pluginSlot(slotId)->bypass);
@@ -859,9 +894,11 @@ TEST_CASE("plugin.instantiate takes the master as a third owner and inserts on i
     CHECK(f.head().document.pluginSlot(slotId) == nullptr);
     CHECK(f.head().document.master() == nullptr);
     (void)removed;
-    // The editor methods address the slot by id, whatever its owner.
-    const Value opened = f.ok(c, "plugin.open_editor", Value(Object{{"slotId", Value(slotId)}}));
-    CHECK(at(opened, "editorOpen").asBool());
+    // Once removed, the slot is gone for the editor methods too.
+    CHECK(errorCode(f.call(c, "plugin.open_editor", Value(bySlot))) == "not_found");
+    CHECK(errorCode(f.call(c, "plugin.close_editor", Value(bySlot))) == "not_found");
+    CHECK(errorCode(f.call(c, "plugin.set_parameter", setParameterParams(slotId, "8890", 0.5))) == "not_found");
+    CHECK(port.parameterSets.size() == 1);
 }
 
 TEST_CASE("engine.status names a master slot by master: true", "[protocol][plugin][master]") {
