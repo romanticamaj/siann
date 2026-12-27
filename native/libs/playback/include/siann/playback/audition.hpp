@@ -19,6 +19,12 @@
 // plan leaves validated (onPlansChanged()). Gestures commit onto main; they
 // start from and, on a cancel or a refused commit, return to the preview's
 // values (PlaybackEngine::setGestureHearsPreview).
+//
+// A fourth side (take audition; decided 2026-12-27): one take of one track in
+// place of the chosen one, main's head with that take's clips unmuted and the
+// overlapping clips of the track's other lanes muted (command::takeDocument).
+// It has no branch, no revision and no plan. It does not follow main: any main
+// commit ends it and main is heard. Gestures commit onto main.
 
 #include <cstddef>
 #include <cstdint>
@@ -86,7 +92,7 @@ public:
     void audition(const command::BranchId& branchId);
     // Hears main's head again. Never refused.
     void hear(Side side);
-    // The proposal heard, or nothing when main or a preview is heard.
+    // The proposal heard, or nothing when main, a preview or a take is heard.
     const std::optional<command::BranchId>& heard() const noexcept { return heard_; }
 
     // Hears the ticked steps of a validated plan on main's head (every step
