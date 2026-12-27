@@ -8,6 +8,10 @@
 // an event of another session (its session.opened lost in a gap) is adopted
 // before the sync; a session_mismatch that no queued event explains
 // re-authenticates, since the auth reply is what names the current session.
+// The engine answers requests before it sends the events of the same pump, so
+// that mismatch can come before the session.opened it follows from, and the
+// re-authentication closes the socket the event is on: an auth reply after a
+// mismatch that names another session than the one held is the epoch instead.
 // Structural changes are never optimistic: execute() resolves with the
 // engine's answer and leaves the model to session.changed.
 //
@@ -73,9 +77,12 @@ export interface ClientState {
   readonly capabilities: Capabilities | null;
   // The session epoch (m5b-ui-project): counts the sessions the engine opened
   // while this client listened, from session.opened (New, Open) or an event
-  // that names another session (its session.opened lost in a gap). A
-  // reconnect, even to a restarted engine with a new session id, is not one:
-  // what the window keeps per session (selection, view) resets on an epoch.
+  // that names another session (its session.opened lost in a gap), or from
+  // the auth reply of the re-authentication a session_mismatch forced, when it
+  // names another session than the one held (its session.opened was on the
+  // socket that re-authentication closed). Any other reconnect, even to a
+  // restarted engine with a new session id, is not one: what the window keeps
+  // per session (selection, view) resets on an epoch.
   readonly epoch: number;
   // The pending takes (m5b-ui-recording; protocol-events-v1.md): from the
   // auth reply, replaced by each sync's; absent before the first answer that
@@ -252,6 +259,9 @@ export class SessionClient {
   readonly #answered: Array<AnsweredRequest> = [];
   // The session the model's snapshot belongs to.
   #modelSessionId: string | null = null;
+  // The session a request named when session_mismatch forced the
+  // re-authentication, until an auth reply answers which one is served now.
+  #staleSessionId: string | null = null;
 
   constructor(options: SessionClientOptions) {
     this.#options = options;
@@ -503,9 +513,17 @@ export class SessionClient {
     // means nothing here and must not filter this engine's events, so until a
     // sync of this session lands the model is behind and every event syncs.
     if (this.#modelSessionId !== reply.sessionId) this.#behind();
+    // The engine opened another session while this client listened, and its
+    // session.opened was lost with the socket the mismatch closed: one epoch,
+    // in the same step as the id, so nothing kept for the old session is ever
+    // seen under the new one.
+    const stale = this.#staleSessionId;
+    this.#staleSessionId = null;
+    const opened = stale !== null && stale !== reply.sessionId;
     this.#update({
       status: 'connected',
       sessionId: reply.sessionId,
+      epoch: this.#state.epoch + (opened ? 1 : 0),
       revision: typeof reply.revision === 'string' ? reply.revision : null,
       about: aboutWith((reply.about as AboutInfo | undefined) ?? null, this.#options.environment),
       legend: isMeterLegend(reply.meters) ? reply.meters : null,
@@ -660,13 +678,17 @@ export class SessionClient {
   // session. If the client has adopted it since, or a queued event names it
   // (that event adopts it in order), nothing more is needed; otherwise only a
   // new auth reply names the current session, so re-authenticate (the sync of
-  // the new connection replaces the model). Never resend the stale id.
+  // the new connection replaces the model), and that reply naming another
+  // session than `sentId` is the epoch its lost session.opened would have
+  // been. Never resend the stale id.
   #sessionStale(connection: Connection, sentId: string | null): void {
     if (connection.closed || this.#connection !== connection || connection.sessionId !== sentId) return;
     const explained = connection.queue.some(
       (work) => work.kind === 'event' && typeof work.event.sessionId === 'string' && work.event.sessionId !== sentId,
     );
-    if (!explained) this.connect(connection.endpoint, true);
+    if (explained) return;
+    this.#staleSessionId = sentId;
+    this.connect(connection.endpoint, true);
   }
 
   #behind(): void {

@@ -885,3 +885,38 @@ test('(22) session.opened after a sync that already answered with the opened ses
   assert.ok(socket.requests('session.sync').at(-1)!.sessionId === NEW, 'the sync names the opened session');
   assert.equal(r.client.getState().error, null);
 });
+
+// The engine answers a request while its pump runs and sends the pump's
+// events at its end (protocol_server.cpp, pump: deliver, then events.flush),
+// so a request that still names the old session is answered session_mismatch
+// before session.opened reaches the client. The re-authentication closes the
+// socket that event arrives on: the auth reply naming another session than
+// the one the client held is then the epoch.
+test('(23) a session_mismatch answered before session.opened still makes the epoch: the re-authentication names another session', async () => {
+  const r = rig();
+  const first = await synced(r);
+  const before = r.client.getState();
+  const NEW = 'ses_0000000000000bee';
+  r.script.sessionId = NEW;
+  r.script.sync = chunksOf(seq.base.document, 'r3', '8', seq.base.documentHash);
+  await assert.rejects(r.client.request('engine.status', {}), (e: unknown) => e instanceof ProtocolError && e.code === 'session_mismatch');
+  await until(() => r.sockets.length === 2, 'the re-authentication');
+  // The event of the open, on the socket the client has left: never read.
+  first.deliver({ schema: 'siann.event.v1', seq: '8', sessionId: NEW, revision: 'r3', type: 'session.opened', documentHash: seq.base.documentHash });
+  r.last().onopen?.();
+  await until(() => r.client.getState().syncCount === before.syncCount + 1, 'the sync of the opened session');
+  assert.equal(r.client.getState().sessionId, NEW);
+  assert.equal(r.client.getState().epoch, before.epoch + 1, 'the session the engine switched to is one epoch');
+  assert.ok(
+    r.states.every((s) => s.sessionId !== NEW || s.epoch === before.epoch + 1),
+    'the client never names the opened session under the old epoch',
+  );
+  // The same session again in a later auth reply (a plain reconnect) is no epoch.
+  r.last().serverClose();
+  r.scheduler.fire(250);
+  await until(() => r.sockets.length === 3, 'the reconnect');
+  r.last().onopen?.();
+  await until(() => r.client.getState().status === 'connected', 'connected again');
+  await settle();
+  assert.equal(r.client.getState().epoch, before.epoch + 1);
+});
