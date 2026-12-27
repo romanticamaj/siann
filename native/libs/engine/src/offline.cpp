@@ -288,6 +288,32 @@ MixWiring wireMix(GraphBuilder& builder, const model::Document& document, NodeId
     return wiring;
 }
 
+graph::NodeId wireMaster(GraphBuilder& builder, const model::Document& document, NodeId sum,
+                         const PluginNodeSource* plugins, const std::map<std::string, TargetCurves>& automation,
+                         const std::function<void(const model::PluginSlot&, NodeId)>& insert) {
+    NodeId previous = sum;
+    if (plugins != nullptr) {
+        for (const model::PluginSlot* slot : document.slotsOnMaster()) {
+            if (auto node = plugins->lanedPluginNode(*slot, 2, slotLanes(automation, slot->id))) {
+                const NodeId added = builder.add(std::move(node), "master.insert." + slot->id);
+                if (insert) {
+                    insert(*slot, added);
+                }
+                builder.connect(previous, added);
+                previous = added;
+            }
+        }
+    }
+    const model::Master* master = document.master();
+    const NodeId fader = builder.add(
+        std::make_unique<TrackFaderNode>(2, master != nullptr ? master->gain.milliDb : 0, 0,
+                                         master != nullptr && master->mute, false,
+                                         faderLanes(automation, "master:master")),
+        "master.gain");
+    builder.connect(previous, fader);
+    return fader;
+}
+
 graph::ClipFade clipFade(const model::Clip& clip) noexcept {
     const auto curve = [](model::FadeCurve c) {
         return c == model::FadeCurve::equal_power ? graph::FadeCurve::equal_power : graph::FadeCurve::linear;
@@ -436,16 +462,9 @@ std::unique_ptr<graph::PreparedGraph> compileDocument(const model::Document& doc
     // Buses, sends and each track's output (m5b-engine-buses-sends); a document
     // without buses connects every fader to the master, as before.
     wireMix(builder, document, master, flatTracks, taps, plugins);
-    // The master gain on the sum (m5b-engine-master; spec, "Master path"): the
-    // realtime graph's node, a stereo fader at pan centre, exactly 1.0f at 0 dB,
-    // so a document without the entity renders as before.
-    const model::Master* masterEntity = document.master();
-    const NodeId masterGain = builder.add(
-        std::make_unique<TrackFaderNode>(2, masterEntity != nullptr ? masterEntity->gain.milliDb : 0, 0, false, false,
-                                         faderLanes(automation, "master:master")),
-        "master.gain");
-    builder.connect(master, masterGain);
-    builder.setOutput(masterGain);
+    // The master's inserts and fader on the sum (m5b-engine-master,
+    // m6c-engine-master-channel; spec, "Master path"): the realtime graph's nodes.
+    builder.setOutput(wireMaster(builder, document, master, plugins, automation));
     return std::move(builder).compile(maxBlockFrames);
 }
 

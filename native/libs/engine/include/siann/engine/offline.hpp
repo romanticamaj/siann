@@ -193,6 +193,17 @@ MixWiring wireMix(graph::GraphBuilder& builder, const model::Document& document,
                   const std::vector<FlatTrack>& flat, const std::map<std::string, TrackTaps>& tracks,
                   const PluginNodeSource* plugins, const MixHooks& hooks = {});
 
+// The master strip (m6c-engine-master-channel; spec, "Master path"), shared by the
+// offline and the realtime graph: from `sum`, the master BusNode, the master's
+// inserts (stereo, with a source, in master.inserts order; a slot without a node
+// passes through; `insert` is told each node) and its fader "master.gain" (a
+// stereo TrackFaderNode at pan centre: the gain, then the mute, with the
+// "master:master" lanes), which is returned. Exactly 1.0f at 0 dB unmuted, so a
+// document without the entity renders as before.
+graph::NodeId wireMaster(graph::GraphBuilder& builder, const model::Document& document, graph::NodeId sum,
+                         const PluginNodeSource* plugins, const std::map<std::string, TargetCurves>& automation,
+                         const std::function<void(const model::PluginSlot&, graph::NodeId)>& insert = {});
+
 // Per track: clip player (an instrument track: MidiSourceNode), the track's inserts in
 // order (with a source), fader, into its output (the master bus or a bus, see wireMix).
 // Without a source every slot passes audio through and an instrument track is silent.

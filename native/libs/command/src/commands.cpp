@@ -60,6 +60,23 @@ EntityRef slotRef(std::string id) {
 EntityRef busRef(std::string id) {
     return {EntityType::bus, std::move(id)};
 }
+const EntityRef kMasterRef{EntityType::master, std::string(model::kMasterId)};
+
+// The master as the commands see it: its defaults while the entity is absent.
+model::Master masterOf(const Document& doc) {
+    const model::Master* master = doc.master();
+    return master != nullptr ? *master : model::Master{};
+}
+
+// Stores the master, or removes it at its defaults (m6c-engine-master-channel:
+// present only while the gain is not 0 dB, it is muted or it has inserts), so a
+// master back at its defaults hashes as the document did before.
+Document storeMaster(const Document& doc, model::Master master) {
+    if (model::isDefaultMaster(master)) {
+        return doc.master() != nullptr ? doc.withoutMaster() : doc;
+    }
+    return doc.withMaster(std::move(master));
+}
 EntityRef sendRef(std::string id) {
     return {EntityType::send, std::move(id)};
 }
@@ -398,20 +415,30 @@ const model::PluginSlot& requireSlot(const Document& doc, const std::string& id)
     return *s;
 }
 
-// plugin.insert {trackId, index, slotId, descriptor{format, uid, name?, path?},
-// stateBlob}: the completion command of plugin.instantiate. index clamps to the end.
+// plugin.insert {trackId | busId | master: true, index, slotId, descriptor{format,
+// uid, name?, path?}, stateBlob}: the completion command of plugin.instantiate.
+// index clamps to the end.
 Prepared pluginInsert(const Document& doc, const Command& command) {
     Params p(command);
     model::PluginSlot s;
-    // Exactly one owner (m5b-engine-buses-sends).
+    // Exactly one owner (m5b-engine-buses-sends), the master a third one, given
+    // only as true (m6c-engine-master-channel).
     const bool onTrack = p->optional("trackId") != nullptr;
-    if (onTrack == (p->optional("busId") != nullptr)) {
-        p->fail(onTrack ? "busId" : "trackId", "plugin.insert takes exactly one of trackId or busId");
+    const bool onBus = p->optional("busId") != nullptr;
+    const bool onMaster = p->optional("master") != nullptr;
+    if (onMaster && !p->boolean("master")) {
+        p->fail("master", "must be true when given");
+    }
+    if (static_cast<int>(onTrack) + static_cast<int>(onBus) + static_cast<int>(onMaster) != 1) {
+        p->fail(onTrack ? (onBus ? "busId" : "master") : "trackId",
+                "plugin.insert takes exactly one of trackId, busId or master");
     }
     if (onTrack) {
         s.trackId = p->string("trackId");
-    } else {
+    } else if (onBus) {
         s.busId = p->string("busId");
+    } else {
+        s.master = true;
     }
     const std::int64_t index = p->integer("index", 0, INT32_MAX);
     s.id = p->string("slotId");
@@ -446,7 +473,12 @@ Prepared pluginInsert(const Document& doc, const Command& command) {
         const auto at = std::min<std::size_t>(static_cast<std::size_t>(index), inserts.size());
         inserts.insert(inserts.begin() + static_cast<std::ptrdiff_t>(at), slotId);
     };
-    if (!onTrack) {
+    if (onMaster) {
+        model::Master m = masterOf(doc);
+        insertAt(m.inserts);
+        return {{kMasterRef, slotRef(slotId)}, storeMaster(doc.withPluginSlot(std::move(s)), std::move(m))};
+    }
+    if (onBus) {
         model::Bus b = requireBus(doc, s.busId);
         insertAt(b.inserts);
         const std::string busId = b.id;
@@ -467,6 +499,13 @@ Prepared pluginRemove(const Document& doc, const Command& command) {
     DeclaredEffects effects{slotRef(id)};
     Document result = doc.withoutPluginSlot(id);
     removeLanesOn(doc, "plugin_slot:" + id, result, effects);
+    if (slot.master) {
+        // The master's last slot takes the entity with it at its defaults.
+        model::Master m = masterOf(doc);
+        m.inserts.erase(std::remove(m.inserts.begin(), m.inserts.end(), id), m.inserts.end());
+        effects.insert(kMasterRef);
+        return {std::move(effects), storeMaster(result, std::move(m))};
+    }
     if (!slot.busId.empty()) {
         model::Bus b = requireBus(doc, slot.busId);
         b.inserts.erase(std::remove(b.inserts.begin(), b.inserts.end(), id), b.inserts.end());
@@ -530,19 +569,31 @@ Prepared sessionSetLocators(const Document& doc, const Command& command) {
 }
 
 // The master gain (m5b-engine-master): {gainMilliDb}, the track gain's range and
-// error. The entity exists only while the gain is not 0 dB, so 0 removes it, or
-// leaves the document as it is when there is none (a revision with an empty
-// diff, as track.set_gain to the value already set). Always declares exactly
-// master:master, so a master change never touches root:root.
+// error. The entity exists only while it is not at its defaults (gain 0 dB,
+// unmuted, no inserts; m6c-engine-master-channel), so 0 on a master at its other
+// defaults removes it, or leaves the document as it is when there is none (a
+// revision with an empty diff, as track.set_gain to the value already set). The
+// mute and the inserts are kept. Always declares exactly master:master, so a
+// master change never touches root:root.
 Prepared masterSetGain(const Document& doc, const Command& command) {
     Params p(command);
     const Gain gain = gainParam(*p, "gainMilliDb");
     p.finish();
-    const EntityRef ref{EntityType::master, std::string(model::kMasterId)};
-    if (gain.milliDb == 0) {
-        return {{ref}, doc.master() != nullptr ? doc.withoutMaster() : doc};
-    }
-    return {{ref}, doc.withMaster(model::Master{gain})};
+    model::Master m = masterOf(doc);
+    m.gain = gain;
+    return {{kMasterRef}, storeMaster(doc, std::move(m))};
+}
+
+// The master mute (m6c-engine-master-channel): {muted}, a required boolean. As
+// master.set_gain: declares exactly master:master, and unmuting a master at its
+// other defaults removes the entity.
+Prepared masterSetMute(const Document& doc, const Command& command) {
+    Params p(command);
+    const bool muted = p->boolean("muted");
+    p.finish();
+    model::Master m = masterOf(doc);
+    m.mute = muted;
+    return {{kMasterRef}, storeMaster(doc, std::move(m))};
 }
 
 // A track's input (m5b-engine-record): {port, channels} or null, as one edit of
@@ -1267,6 +1318,7 @@ const std::map<std::string, Handler, std::less<>>& registry() {
         {"marker.remove", &markerRemove},
         {"marker.rename", &markerRename},
         {"master.set_gain", &masterSetGain},
+        {"master.set_mute", &masterSetMute},
         {"media.add", &mediaAdd},
         {"media.remove", &mediaRemove},
         {"media.rename", &mediaRename},

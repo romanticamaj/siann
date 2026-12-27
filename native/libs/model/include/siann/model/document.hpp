@@ -85,7 +85,7 @@ public:
     const PluginSlot* pluginSlot(std::string_view id) const noexcept;
     // The singleton locators entity, or null while none is set.
     const Locators* locators() const noexcept;
-    // The singleton master entity, or null while the master gain is 0 dB.
+    // The singleton master entity, or null while it is at its defaults.
     const Master* master() const noexcept;
     const Bus* bus(std::string_view id) const noexcept;
     const Send* send(std::string_view id) const noexcept;
@@ -146,8 +146,8 @@ public:
     Document withLocators(Locators value) const;
     // Throws ModelError unknown_entity when no locators are set.
     Document withoutLocators() const;
-    // Stores the master as given; a master at 0 dB is not a valid document
-    // (validate), so master.set_gain 0 removes it instead.
+    // Stores the master as given; a master at its defaults (isDefaultMaster) is
+    // not a valid document (validate), so the commands remove it instead.
     Document withMaster(Master value) const;
     // Throws ModelError unknown_entity when no master is set.
     Document withoutMaster() const;

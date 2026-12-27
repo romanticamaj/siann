@@ -170,6 +170,18 @@ double masterValue(const model::Document& document) {
     return value != nullptr ? static_cast<double>(value->gain.milliDb) : 0.0;
 }
 
+// The master mute as the audio thread holds it (m6c-engine-master-channel).
+double masterMuteValue(const model::Document& document) {
+    const model::Master* value = document.master();
+    return value != nullptr && value->mute ? 1.0 : 0.0;
+}
+
+// The master's inserts: a change of them is a change of the graph.
+std::vector<std::string> masterInserts(const model::Document& document) {
+    const model::Master* value = document.master();
+    return value != nullptr ? value->inserts : std::vector<std::string>{};
+}
+
 // The command that commits a gesture's last value, and the value the audio
 // thread then holds.
 struct GestureCommit {
@@ -407,14 +419,13 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
     for (const auto& [sendId, node] : wiring.sends) {
         compiled.slots.emplace(sendSlotKey(sendId), node);
     }
-    // The master gain after the sum of the tracks (m5b-engine-master): a stereo
-    // fader at pan centre, which multiplies by exactly 1.0f at 0 dB.
-    const model::Master* masterEntity = document.master();
-    const graph::NodeId masterGain = builder.add(
-        std::make_unique<graph::TrackFaderNode>(2, masterEntity != nullptr ? masterEntity->gain.milliDb : 0, 0, false,
-                                                false, engine::faderLanes(automation, "master:master")),
-        "master.gain");
-    builder.connect(master, masterGain);
+    // The master's inserts and its fader after the sum of the tracks
+    // (m5b-engine-master, m6c-engine-master-channel): a stereo fader at pan
+    // centre, which multiplies by exactly 1.0f at 0 dB unmuted.
+    const graph::NodeId masterGain = engine::wireMaster(
+        builder, document, master, plugins, automation, [&compiled](const model::PluginSlot& slot, graph::NodeId node) {
+            compiled.slots.emplace(pluginSlotKey(slot.id), node);
+        });
     compiled.slots.emplace(masterSlotKey(), masterGain);
     // The master meter is the output, so it sees the final mix after the gain.
     const graph::NodeId masterMeter = builder.add(std::make_unique<graph::MeterNode>(2), "master.meter");
@@ -429,7 +440,8 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
 }
 
 // True when the edit changes nothing but track gain, pan or mute, the master
-// gain (a parameter of the master gain node however the entity changes), bus
+// gain and mute (parameters of the master fader however the entity changes, as
+// long as its inserts stay; m6c-engine-master-channel), bus
 // gain, pan or mute, send level or enabled (while the solo-silence set stays
 // the same), the locators (the transport's cycle range, never part of a
 // graph), markers (m5b-engine-markers; never part of a graph) and clips' take
@@ -440,8 +452,13 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
 bool onlyFaderChanges(const model::Document& before, const model::Document& after) {
     bool mixChanged = false;
     for (const model::DiffEntry& entry : model::diff(before, after)) {
-        if (entry.entity.type == model::EntityType::locators || entry.entity.type == model::EntityType::master ||
-            entry.entity.type == model::EntityType::marker) {
+        if (entry.entity.type == model::EntityType::locators || entry.entity.type == model::EntityType::marker) {
+            continue;
+        }
+        if (entry.entity.type == model::EntityType::master) {
+            if (masterInserts(before) != masterInserts(after)) {
+                return false;  // the master's insert chain is part of the graph
+            }
             continue;
         }
         if (entry.entity.type == model::EntityType::bus || entry.entity.type == model::EntityType::send) {
@@ -508,7 +525,13 @@ void setParameters(realtime::ControlDispatcher& dispatcher, const model::Documen
     for (const model::DiffEntry& entry : model::diff(before, after)) {
         switch (entry.entity.type) {
             case model::EntityType::master:
-                setStatic(realtime::ParamKey{masterSlotKey(), graph::TrackFaderNode::kGainMilliDb}, masterValue(after));
+                if (masterValue(before) != masterValue(after)) {
+                    setStatic(realtime::ParamKey{masterSlotKey(), graph::TrackFaderNode::kGainMilliDb},
+                              masterValue(after));
+                }
+                if (masterMuteValue(before) != masterMuteValue(after)) {
+                    setStatic(realtime::ParamKey{masterSlotKey(), graph::TrackFaderNode::kMute}, masterMuteValue(after));
+                }
                 break;
             case model::EntityType::bus: {
                 const model::Bus& old = *before.bus(entry.entity.id);
@@ -1082,7 +1105,8 @@ AuditionCost PlaybackEngine::estimateCost(const model::Document& document) const
         ++cost.newStreams;
         cost.bytes += 2 * ringFrames * static_cast<std::size_t>(track.track->channels) * sizeof(float);
     }
-    // As compileWith(): the master bus, its gain and its meter, per track a
+    // As compileWith(): the master bus, its gain and its meter (its inserts are
+    // among the plugin slots), per track a
     // player, a fader and a meter (and a monitor input when it monitors), per
     // bus a sum, a fader and a meter, a node per send, and the plugin slots.
     cost.nodes = 3 + 3 * flat.size() + 3 * document.allBuses().size() + document.allSends().size() +

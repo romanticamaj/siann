@@ -346,15 +346,24 @@ PluginSlot pluginSlotFromJson(const Value& value, Format format) {
     PluginSlot p;
     p.id = r.string("id");
     if (format >= Format::v3) {
-        // Exactly one owner (m5b-engine-buses-sends).
+        // Exactly one owner (m5b-engine-buses-sends), the master a third one
+        // (m6c-engine-master-channel), written only as "master": true.
         const bool onTrack = r.optional("trackId") != nullptr;
         const bool onBus = r.optional("busId") != nullptr;
-        if (onTrack == onBus) {
-            r.fail(onTrack ? "busId" : "trackId", "a slot carries exactly one of trackId or busId");
+        const bool onMaster = r.optional("master") != nullptr;
+        if (onMaster) {
+            p.master = r.boolean("master");
+            if (!p.master) {
+                r.fail("master", "must be true when present (a track's or a bus's slot omits it)");
+            }
+        }
+        if (static_cast<int>(onTrack) + static_cast<int>(onBus) + static_cast<int>(onMaster) != 1) {
+            r.fail(onTrack ? (onBus ? "busId" : "master") : "trackId",
+                   "a slot carries exactly one of trackId, busId or master");
         }
         if (onTrack) {
             p.trackId = r.string("trackId");
-        } else {
+        } else if (onBus) {
             p.busId = r.string("busId");
         }
     } else {
@@ -580,6 +589,20 @@ Master masterFromJson(const Value& value) {
     }
     Master m;
     m.gain = Gain{static_cast<std::int32_t>(r.integer("gainMilliDb", INT32_MIN, INT32_MAX))};
+    // m6c-engine-master-channel: mute present only as true, inserts only while
+    // not empty (one encoding per state).
+    if (r.optional("mute") != nullptr) {
+        m.mute = r.boolean("mute");
+        if (!m.mute) {
+            r.fail("mute", "must be true when present (a master that is not muted omits it)");
+        }
+    }
+    if (const Value* inserts = r.optional("inserts")) {
+        m.inserts = idList(r, *inserts, "inserts");
+        if (m.inserts.empty()) {
+            r.fail("inserts", "must not be empty when present (a master without inserts omits it)");
+        }
+    }
     r.finish();
     return m;
 }
@@ -867,12 +890,16 @@ Value toJson(const PluginSlot& slot) {
         {"stateBlob", slot.stateBlob ? Value(*slot.stateBlob) : Value()},
         {"bypass", Value(slot.bypass)},
     };
-    // The owner: trackId on a track's slot (its M4 hash), busId on a bus's.
+    // The owner: trackId on a track's slot (its M4 hash), busId on a bus's,
+    // "master": true on the master's (m6c-engine-master-channel).
     if (!slot.trackId.empty()) {
         out.emplace_back("trackId", Value(slot.trackId));
     }
     if (!slot.busId.empty()) {
         out.emplace_back("busId", Value(slot.busId));
+    }
+    if (slot.master) {
+        out.emplace_back("master", Value(true));
     }
     return Value(std::move(out));
 }
@@ -1047,11 +1074,20 @@ Value toJson(const Locators& value) {
 }
 
 Value toJson(const Master& value) {
-    return Value(Object{
+    Object out{
         {"schema", str(kMasterSchema)},
         {"id", str(kMasterId)},
         {"gainMilliDb", number(value.gain.milliDb)},
-    });
+    };
+    // Omitted at their defaults (m6c-engine-master-channel), so a gain-only
+    // master keeps its M5b hash.
+    if (value.mute) {
+        out.emplace_back("mute", Value(true));
+    }
+    if (!value.inserts.empty()) {
+        out.emplace_back("inserts", idArray(value.inserts));
+    }
+    return Value(std::move(out));
 }
 
 Value toJson(const Clip& clip) {
@@ -1281,7 +1317,15 @@ std::vector<const PluginSlot*> Document::slotsOnBus(std::string_view busId) cons
 }
 
 std::vector<const PluginSlot*> Document::slotsOnMaster() const {
-    return {};
+    std::vector<const PluginSlot*> out;
+    if (master_) {
+        for (const auto& id : master_->value.inserts) {
+            if (const PluginSlot* p = pluginSlot(id)) {
+                out.push_back(p);
+            }
+        }
+    }
+    return out;
 }
 
 const Bus* Document::bus(std::string_view id) const noexcept {
@@ -1764,9 +1808,19 @@ std::vector<ValidationIssue> Document::validate() const {
         if (!hash::isValidEntityId(p.id)) {
             issue(out, "invalid_id", EntityType::plugin_slot, p.id, "invalid plugin slot id");
         }
-        if (p.trackId.empty() == p.busId.empty()) {
+        const int owners =
+            static_cast<int>(!p.trackId.empty()) + static_cast<int>(!p.busId.empty()) + static_cast<int>(p.master);
+        if (owners != 1) {
             issue(out, "invalid_field", EntityType::plugin_slot, p.id,
-                  "a plugin slot carries exactly one of trackId or busId");
+                  "a plugin slot carries exactly one of trackId, busId or master");
+        } else if (p.master) {
+            // m6c-engine-master-channel: listed in master.inserts.
+            const Master* owner = master();
+            if (owner == nullptr ||
+                std::find(owner->inserts.begin(), owner->inserts.end(), p.id) == owner->inserts.end()) {
+                issue(out, "insert_mismatch", EntityType::plugin_slot, p.id,
+                      "the master does not list the slot in inserts");
+            }
         } else if (!p.busId.empty()) {
             const Bus* owner = bus(p.busId);
             if (owner == nullptr) {
@@ -1802,13 +1856,25 @@ std::vector<ValidationIssue> Document::validate() const {
     validateAutomation(out);
     validateMidi(out);
     if (master_) {
-        const Gain& gain = master_->value.gain;
+        const Master& m = master_->value;
+        const Gain& gain = m.gain;
         if (!gain.isValid()) {
             issue(out, "invalid_gain", EntityType::master, std::string(kMasterId), "master gain is out of range");
-        } else if (gain.milliDb == 0) {
-            // The entity exists only while the gain is not 0 dB.
+        } else if (isDefaultMaster(m)) {
+            // The entity exists only while the gain is not 0 dB, it is muted or
+            // it has inserts (m6c-engine-master-channel).
             issue(out, "invalid_master", EntityType::master, std::string(kMasterId),
-                  "a master at 0 dB is absent, not stored");
+                  "a master at 0 dB, unmuted and without inserts is absent, not stored");
+        }
+        // Every id in master.inserts names a master slot, once.
+        std::set<std::string_view> seen;
+        for (const auto& id : m.inserts) {
+            const PluginSlot* p = pluginSlot(id);
+            if (p == nullptr || !p->master || !seen.insert(id).second) {
+                issue(out, "insert_mismatch", EntityType::master, std::string(kMasterId),
+                      "master inserts must list each of its plugin slots exactly once");
+                break;
+            }
         }
     }
     return out;
