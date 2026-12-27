@@ -232,7 +232,7 @@ struct Master {
     // m6c-engine-master-channel: written only as true, omitted while false.
     bool mute = false;
     // The master's plugin slot ids in signal order; omitted from the JSON when empty.
-    std::vector<std::string> inserts;
+    std::vector<std::string> inserts{};
 
     friend bool operator==(const Master&, const Master&) = default;
 };
