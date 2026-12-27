@@ -3899,7 +3899,11 @@ Decisions of 2026-11-15 (m5b-engine-agent-requests; human gate
     so a marker edit changes neither the root's hash nor any other entity's. A MIDI
     clip is an entity of type `midi_clip` with ref `midi_clip:<id>` and its own leaf
     likewise; the ticks of its events are decimal strings, their status and data
-    bytes JSON integers (m6b-midi-model). The left and right locators
+    bytes JSON integers (m6b-midi-model). A VCA is an entity of type `vca` with
+    ref `vca:<id>` and a group an entity of type `group` with ref `group:<id>`,
+    each with its own leaf (m6c-groups-vca): a VCA or group edit changes no
+    member's hash, and a group's `members` and `vcaId` are part of the group's
+    hash alone. The left and right locators
     are a singleton entity of type `locators` with ID `locators`:
     `{schema: "siann.entity.locators.v1", id: "locators", left, right}`, both
     audio-domain frames as decimal strings, `0 <= left < right <= 2^42`
