@@ -863,6 +863,7 @@ export function Shell({
         {...(projectMenu ? { menuEntries: projectMenu } : {})}
         {...(onProjectMenuPick ? { onMenuPick: onProjectMenuPick } : {})}
         onStudioSetup={onStudioSetup}
+        {...(devices ? { devices } : {})}
       />
       <div className="shell-banner">
         {/* What Record will do, while a record option is on (m5c-ui-transport). */}

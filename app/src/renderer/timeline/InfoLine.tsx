@@ -22,13 +22,27 @@
 // selected the line is .infoline.hintmode: the tool's name in <b>, its
 // sentence, and at the right the previous and next tool keys (F9 / F10). The
 // hint line's own root class (.info-hint) scopes its look in shell.css.
+//
+// m5c-ui-clips-automation (UI redesign 11.1, "The info line";
+// event-display-a): an editable value is b.num.ed (underlined), span.tip at
+// the right says so and gives way first; the hint line says "Right-click:
+// menu" before the tool keys; while the primary clip has a fade, its field
+// ends with a chevron-only button that opens Linear and Equal power, one
+// command list over the selected clips with that fade (onFadeCurve).
 
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 
-import { useT, type MessageKey } from '../i18n/t';
+import { useT, type MessageKey, type T } from '../i18n/t';
 import { CANCEL_CHORD, COMMIT_CHORD, SET_EACH_CHORD, currentPlatform, formatChord } from '../keys/chord-label';
+import type { ClipEntity } from '../model/document';
 import type { SessionClient } from '../model/session-client';
 import { useCapabilities } from '../shell/Capable';
+import { Icon } from '../shell/icons';
+import { EventDisplayMenuView } from './EventDisplayMenu';
+import type { FadeCurve, FadeSide } from './fades';
+import { useMenuPopup } from './menu-popup';
+import type { PopupPosition } from './popup';
+import type { MenuItem } from './ruler-menu';
 import { infoLine, type InfoField, type InfoLineValues } from './info-line';
 import { toolKeys, toolTip } from './tool-hints';
 import type { Tool } from './tools';
@@ -61,9 +75,44 @@ export interface InfoLineProps {
   readonly onEdit?: (field: InfoField, text: string, absolute: boolean) => void;
   // The active tool: with no clip selected the line names it and how to use it.
   readonly tool?: Tool;
+  // A fade's curve chosen in its menu (m5c-ui-clips-automation). Absent: no curve button.
+  readonly onFadeCurve?: (side: FadeSide, curve: FadeCurve) => void;
 }
 
-export function InfoLine({ client, clipId, onEdit, tool }: InfoLineProps) {
+const SIDES: Readonly<Partial<Record<ValueField, FadeSide>>> = { fadeIn: 'fadeIn', fadeOut: 'fadeOut' };
+
+// The tip is whole or not there (UI redesign 11.1, "The info line"): the
+// fields never give way to it, so a tip without room for its whole text is
+// left out (data-left-out; shell.css hides it in place) instead of being cut
+// to an ellipsis that says nothing. Its box stays, so it is measured again
+// whenever the line's fields, the zone's width or the language change.
+export function tipLeftOut(tip: { readonly scrollWidth: number; readonly clientWidth: number }): boolean {
+  return tip.scrollWidth > tip.clientWidth;
+}
+
+function Tip({ text }: { text: string }) {
+  const ref = useRef<HTMLSpanElement | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const measure = () => {
+      if (tipLeftOut(el)) el.setAttribute('data-left-out', '');
+      else el.removeAttribute('data-left-out');
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text]);
+  return (
+    <span ref={ref} className="tip">
+      {text}
+    </span>
+  );
+}
+
+export function InfoLine({ client, clipId, onEdit, tool, onFadeCurve }: InfoLineProps) {
   const t = useT();
   const snapshot = useSyncExternalStore(
     (listener) => client.model.subscribe(listener),
@@ -71,11 +120,15 @@ export function InfoLine({ client, clipId, onEdit, tool }: InfoLineProps) {
     () => client.model.getSnapshot(),
   );
   const [editing, setEditing] = useState<ValueField | null>(null);
+  const [curveMenu, setCurveMenu] = useState<{ side: FadeSide; at: PopupPosition } | null>(null);
   const can = useCapabilities();
   const fades = can.feature('clipFades') && can.command('clip.set_fade');
   const values = infoLine(snapshot, clipId);
   // A new primary clip (or none) ends an edit.
-  useEffect(() => setEditing(null), [clipId]);
+  useEffect(() => {
+    setEditing(null);
+    setCurveMenu(null);
+  }, [clipId]);
   if (!values && tool) {
     const platform = currentPlatform();
     const hint = toolTip(tool, t, platform, null);
@@ -85,10 +138,36 @@ export function InfoLine({ client, clipId, onEdit, tool }: InfoLineProps) {
           <b>{hint.name}</b>
         </span>
         <span>{hint.sentence}</span>
+        <span className="rc">{t('info.rightClick')}</span>
         <span className="keys">{toolKeys(t, platform)}</span>
       </div>
     );
   }
+  const clip = clipId ? (snapshot?.entities[`clip:${clipId}`] as ClipEntity | undefined) : undefined;
+  const curveButton = (field: ValueField): ReactNode => {
+    const side = SIDES[field];
+    const fade = side ? clip?.[side] : undefined;
+    if (!side || !fade || !onFadeCurve) return null;
+    const name = t(side === 'fadeIn' ? 'info.fadeInCurve' : 'info.fadeOutCurve', { curve: t(fade.curve === 'linear' ? 'info.curve.linear' : 'info.curve.equalPower') });
+    return (
+      <button
+        type="button"
+        className="curve"
+        data-testid={`info-curve-${side}`}
+        aria-haspopup="menu"
+        aria-expanded={curveMenu?.side === side}
+        aria-label={name}
+        title={name}
+        onClick={(event) => {
+          const box = event.currentTarget.getBoundingClientRect();
+          setCurveMenu(curveMenu?.side === side ? null : { side, at: { x: box.left, y: box.bottom } });
+        }}
+      >
+        <Icon name="chev" small />
+      </button>
+    );
+  };
+  const curveOf = (side: FadeSide): FadeCurve => clip?.[side]?.curve ?? 'linear';
   return (
     <div className="infoline" data-testid="info-line" data-part="info-line" data-clip={values ? (clipId ?? '') : ''} aria-label={t('info.label')}>
       {values ? (
@@ -113,11 +192,82 @@ export function InfoLine({ client, clipId, onEdit, tool }: InfoLineProps) {
                 onEdit?.(field as InfoField, text, absolute);
               }}
               onCancel={() => setEditing(null)}
+              after={fades ? curveButton(field) : null}
             />
           ))}
+          {onEdit !== undefined ? <Tip text={t('info.tip')} /> : null}
+          {curveMenu && onFadeCurve ? (
+            <FadeCurveMenu
+              key={curveMenu.side}
+              side={curveMenu.side}
+              curve={curveOf(curveMenu.side)}
+              at={curveMenu.at}
+              onChoose={(curve) => onFadeCurve(curveMenu.side, curve)}
+              onClose={() => setCurveMenu(null)}
+            />
+          ) : null}
         </>
       ) : null}
     </div>
+  );
+}
+
+// The fade curve's menu: Linear and Equal power as radios, the clip's checked.
+function curveItems(curve: FadeCurve): MenuItem<FadeCurve>[] {
+  return [
+    { id: 'linear', label: 'info.curve.linear', key: '', disabled: false, reason: null, group: 0, role: 'menuitemradio', checked: curve === 'linear' },
+    { id: 'equal_power', label: 'info.curve.equalPower', key: '', disabled: false, reason: null, group: 0, role: 'menuitemradio', checked: curve === 'equal_power' },
+  ];
+}
+
+export function FadeCurveMenuView({
+  t,
+  side,
+  curve,
+  onChoose,
+  position,
+  menuRef,
+  onKeyDown,
+}: {
+  t: T;
+  side: FadeSide;
+  curve: FadeCurve;
+  onChoose: (curve: FadeCurve) => void;
+  position?: { readonly left: number; readonly top: number };
+  menuRef?: Ref<HTMLDivElement>;
+  onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
+}) {
+  return (
+    <EventDisplayMenuView
+      t={t}
+      label={`${t(side === 'fadeIn' ? 'info.fadeIn' : 'info.fadeOut')}: ${t('info.curveMenu')}`}
+      testid="fade-curve-menu"
+      header={null}
+      items={curveItems(curve)}
+      onChoose={onChoose}
+      position={position}
+      menuRef={menuRef}
+      onKeyDown={onKeyDown}
+    />
+  );
+}
+
+function FadeCurveMenu({ side, curve, at, onChoose, onClose }: { side: FadeSide; curve: FadeCurve; at: PopupPosition; onChoose: (curve: FadeCurve) => void; onClose: () => void }) {
+  const t = useT();
+  const { ref, position, onKeyDown } = useMenuPopup(at, onClose);
+  return (
+    <FadeCurveMenuView
+      t={t}
+      side={side}
+      curve={curve}
+      position={position}
+      menuRef={ref}
+      onKeyDown={onKeyDown}
+      onChoose={(chosen) => {
+        onClose();
+        onChoose(chosen);
+      }}
+    />
   );
 }
 
@@ -130,11 +280,13 @@ export interface InfoValueFieldProps {
   readonly onBegin: () => void;
   readonly onCommit: (text: string, absolute: boolean) => void;
   readonly onCancel: () => void;
+  // What ends the field after its value (the fade curve button).
+  readonly after?: ReactNode;
 }
 
 // One value field: span.f with its label and b.num; while edited, a text
 // field inside b.num.
-export function InfoValueField({ part, label, value, editable, editing, onBegin, onCommit, onCancel }: InfoValueFieldProps) {
+export function InfoValueField({ part, label, value, editable, editing, onBegin, onCommit, onCancel, after = null }: InfoValueFieldProps) {
   const t = useT();
   const input = useRef<HTMLInputElement | null>(null);
   const done = useRef(false);
@@ -177,7 +329,7 @@ export function InfoValueField({ part, label, value, editable, editing, onBegin,
   return (
     <span className="f" data-part={part}>
       {label}
-      <b className="num" data-testid={part} {...editableProps}>
+      <b className={editable ? 'num ed' : 'num'} data-testid={part} {...editableProps}>
         {editable && editing ? (
           <input
             ref={input}
@@ -197,6 +349,7 @@ export function InfoValueField({ part, label, value, editable, editing, onBegin,
           value
         )}
       </b>
+      {after}
     </span>
   );
 }

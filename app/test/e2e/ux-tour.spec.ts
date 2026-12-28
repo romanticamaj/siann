@@ -1020,7 +1020,7 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Meter tab while playing',
-    `The right zone's Meter tab while the session plays (m5b-ui-meter): the master's two channel meters with their hold lines, the peak value (${await page.getByTestId('meter-panel-peak').textContent()}), momentary ${await page.getByTestId('loudness-momentary').textContent()}, short-term ${await page.getByTestId('loudness-short-term').textContent()} and integrated ${await page.getByTestId('loudness-integrated').textContent()} LUFS, and Reset for the integrated value; the master strip reads LUFS-S ${await page.getByTestId('strip-master-lufs').textContent()} and the top bar's DSP load ${await page.locator('[data-part="dsp-load"] .num').textContent()} (the fake device's load).`,
+    `The right zone's Meter tab while the session plays (m5b-ui-meter): the master's two channel meters with their hold lines, the peak value (${await page.getByTestId('meter-panel-peak').locator('.num').textContent()}), momentary ${await page.getByTestId('loudness-momentary').textContent()}, short-term ${await page.getByTestId('loudness-short-term').textContent()} and integrated ${await page.getByTestId('loudness-integrated').textContent()} LUFS, and Reset for the integrated value; the master strip reads LUFS-S ${await page.getByTestId('strip-master-lufs').textContent()} and the top bar's DSP load ${await page.locator('[data-part="dsp-load"] .num').textContent()} (the fake device's load).`,
     { number: 40 },
   );
   await page.getByTestId('transport-stop').click();
@@ -1112,10 +1112,10 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Insert rack and plugin picker',
-    `Vox Lead's insert rack holds the SIANN Test Plugin (its name; bypass, e for its editor and Remove, added to the mockup's .slot, show while it is hovered or focused) above one empty + slot; a click on an empty slot of Bass opened the plugin picker: the ${installs} installs of plugin.registry by name and format with a search field, an approved one chosen with its row, an unapproved one with Approve (after a confirmation that names the file). Choosing one inserts it at the end of the chain as one revision. The picker is app-only (the mockup draws none), so the review reads this state alone; a plugin's editor is a native window outside the page.`,
+    `Vox Lead's insert rack holds the SIANN Test Plugin (the mix-ai mockup's inserts-a slot: the dot bypasses it, a double-click or Enter opens its editor, a right-click or Shift+F10 its menu, Delete removes it) above one empty + slot; a click on an empty slot of Bass opened the plugin picker at that slot (m5c-ui-inserts): "Insert on Bass · slot 1", the search field with the focus, the ${installs} installs of plugin.registry under All plugins (Recently used comes first once one was inserted), each with its format or "First use: needs your permission", and the key hints. Enter inserts the active row at the end of the chain as one revision and opens its editor; an install not yet allowed asks first, naming the file. Esc closes it. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/inserts-a.png.`,
     { number: 34 },
   );
-  await page.getByTestId('picker-close').click();
+  await page.keyboard.press('Escape');
   await expect(page.getByTestId('plugin-picker')).toBeHidden();
 
   // ---- 35 and 36 (m5b-ui-recording; UI redesign 3.1, 3.5; 10.11, 16 and 17):
@@ -3011,4 +3011,320 @@ test('Toolbar and ruler tour (m5c-ui-toolbar-ruler)', async () => {
   }
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: toolbar and ruler states to ${number - 1} in ${OUT}`);
+});
+
+// m5c-ui-media-meter (UI redesign 11.1, "The Media tab", "Import options",
+// "The Meter tab", "The DSP panel"): appended states. References (Chinese
+// only): 2026-12-20-siann-ux-review/mix-ai/shots/media.png, meter.png and
+// dialogs.png.
+const MEDIA_METER_FEATURE = 'm5c-ui-media-meter';
+
+test('Media and meter tour (m5c-ui-media-meter)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== MEDIA_METER_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(98, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: MEDIA_METER_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-media-meter-'));
+  let engine: EngineClient | undefined;
+  try {
+    // The empty project's drop zone (the mix-ai mockup's media section, 空白專案時): a project with no media.
+    const empty = path.join(scratch, 'empty', 'Untitled.siann');
+    fs.mkdirSync(path.dirname(empty), { recursive: true });
+    cli('create', empty, '--name', 'UX Tour', '--rate', String(RATE));
+    await launch(path.dirname(empty));
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await page.getByTestId('tab-right-media').click();
+    await expect(page.getByTestId('media-drop-zone')).toBeVisible();
+    await shoot(page, 'Media tab: the empty project\'s drop zone', 'A project with no media: the tool row (the search, All 0 / Unused 0 and "Import audio files…") over the drop zone, which names the formats it takes and the session\'s rate files are converted to; no head, no rows and no footer. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/media.png (空白專案時).', { number: next(), ...feature });
+    await app!.close();
+    app = undefined;
+    const bundle = prepareBundle();
+    // An unused file for the Unused filter and the footer's Remove.
+    const extra = path.join(scratch, 'audio', 'pad_swell.wav');
+    writeWav(extra, 2, (t) => 0.3 * Math.sin(TAU * 220 * t) * Math.min(1, t));
+    cli('import', bundle, extra, '--media-id', 'med_padswell');
+    cliExec(bundle, { op: 'media.rename', mediaId: 'med_padswell', name: 'pad_swell.wav' });
+    await launch(path.dirname(bundle));
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await page.getByTestId('tab-right-media').click();
+    await expect(page.getByTestId('media-tab')).toBeVisible();
+    await page.getByTestId('media-row-med_padswell').click();
+    await expect(page.locator('.mrow canvas.wf').first()).toBeVisible();
+    // Every row's waveform is drawn before the shot (the peaks arrive per file).
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          [...document.querySelectorAll<HTMLCanvasElement>('.media-tab .mrow canvas.wf')].filter((el) => {
+            const context = el.getContext('2d');
+            if (!context || el.width === 0 || el.height === 0) return true;
+            const data = context.getImageData(0, 0, el.width, el.height).data;
+            for (let i = 3; i < data.length; i += 4) if (data[i] !== 0) return false;
+            return true;
+          }).length,
+        ),
+      )
+      .toBe(0);
+    await shoot(page, 'Media tab: waveforms, the filter and the footer', 'The Media tab: the search, All N / Unused N and "Import audio files…"; one row per file with its waveform, name, length, the channel badge and its use count or "Unused" (no rate column). The unused pad_swell.wav is selected: the footer names it and holds Insert at cursor (Enter), Rename (F2) and Remove. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/media.png.', { number: next(), ...feature });
+    await page.getByTestId('media-row-med_kick').click();
+    await expect(page.getByTestId('media-remove')).toBeDisabled();
+    await shoot(page, 'Media tab: a used file cannot be removed', 'A file that clips use is selected: Remove is disabled and the footer says why ("used by N clips, so it cannot be removed"). Reference: media.png.', { number: next(), ...feature });
+    await app!.evaluate(({ dialog }, files) => {
+      (dialog as unknown as Record<string, unknown>).showOpenDialog = async () => ({ canceled: false, filePaths: files });
+    }, [extra, path.join(scratch, 'audio', 'kick.wav'), path.join(scratch, 'audio', 'snare.wav')]);
+    await page.getByTestId('track-header-trk_voxbg').click();
+    await page.getByTestId('tab-right-media').click();
+    await page.getByTestId('media-import').click();
+    await expect(page.getByTestId('import-dialog')).toBeVisible();
+    await shoot(page, 'Import options', 'After files are chosen (or dropped on the Media tab) the import options ask where they go: the media list only, on the selected track (Vox BG) one after another from the cursor, or each file on a new track; the formats and the conversion to the project\'s rate, and "Remember my choice". Reference: 2026-12-20-siann-ux-review/mix-ai/shots/dialogs.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('import-dialog')).toHaveCount(0);
+    // A damaged file: the import fails and a sentence says why, never the bare code (report section 6).
+    const broken = path.join(scratch, 'audio', 'broken.wav');
+    writeWav(broken, 1, (t) => 0.3 * Math.sin(TAU * 330 * t));
+    fs.truncateSync(broken, 200);
+    await app!.evaluate(({ dialog }, files) => {
+      (dialog as unknown as Record<string, unknown>).showOpenDialog = async () => ({ canceled: false, filePaths: files });
+    }, [broken]);
+    await page.getByTestId('media-import').click();
+    await expect(page.getByTestId('import-dialog')).toBeVisible();
+    await page.getByTestId('import-mode-list').check();
+    await page.getByTestId('import-confirm').click();
+    await expect(page.getByTestId('toast-message').last()).toContainText('broken.wav');
+    await expect(page.locator('[data-testid^="media-importing-"]')).toHaveCount(0);
+    // The toast has slid in (1.6: 160 ms) before the shot.
+    await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('.toast')].flatMap((el) => el.getAnimations()).filter((a) => a.playState === 'running').length)).toBe(0);
+    await shoot(page, 'Media tab: an explained import failure', 'A damaged WAV chosen with Import: the import fails, nothing is added to the list, and the toast says in one sentence which file and why ("the file is damaged or cannot be read as audio"), never the engine\'s code. Reference: the UX report, section 6.', { number: next(), ...feature });
+    while ((await page.getByTestId('toast').count()) > 0) await page.locator('.toast-close').first().click();
+    await expect(page.getByTestId('toast')).toHaveCount(0);
+    // The Meter tab while the session plays.
+    await page.getByTestId('tab-right-meter').click();
+    await expect(page.getByTestId('meter-panel')).toBeVisible();
+    engine = await engineClient(page);
+    await engine.call('transport.play');
+    await expect(page.getByTestId('loudness-short-term')).toHaveText(/^[-+]?\d+\.\d$/, { timeout: 10_000 });
+    await expect(page.getByTestId('meter-delta')).not.toBeEmpty({ timeout: 10_000 });
+    await shoot(page, 'Meter tab: the big meter and the loudness target', 'The Meter tab while the session plays: the master\'s two channels over the tab\'s height with the scale, the peak value; short-term loudness large with its bar and the target\'s line, momentary and integrated, the target (-14 LUFS by default) and the line comparing the integrated value, "Reset on play" and Reset meters. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/meter.png.', { number: next(), ...feature });
+    await page.getByTestId('meter-options').click();
+    await expect(page.getByTestId('meter-options-menu')).toBeVisible();
+    await shoot(page, 'Meter tab: the options menu', 'The gear at the head\'s right opens the meter options: the peak line\'s hold (1.5 s or until reset), reset loudness when playback starts, and the loudness target. Reference: dialogs.png (電平表選項).', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await page.locator('[data-part="dsp-load"]').click();
+    await expect(page.getByTestId('dsp-panel')).toBeVisible();
+    await expect(page.getByTestId('dsp-average')).toHaveText(/^\d+%$/);
+    await shoot(page, 'DSP panel', 'A click on the top bar\'s DSP load opens its panel: the average and peak load with bars, the dropouts, the device line (device · buffer · latency) and "Audio settings…", which opens Studio Setup. Reference: meter.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await engine.call('transport.stop');
+  } finally {
+    engine?.close();
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: media and meter states to ${number - 1} in ${OUT}`);
+});
+
+// ---- 107 onward (m5c-ui-inserts; UI redesign 3.4, 11.1 "Inserts and the
+// plugin picker"; the mix-ai mockup's inserts-a and inserts-states), appended
+// after the toolbar and ruler tour's: the first-use question naming the file,
+// the picker at the slot with Recently used and All plugins, a loaded slot's
+// menu, the failed panel of a library that does not load (a text file named
+// broken.clap in a second plugin folder), a missing slot and its menu, a slot
+// not allowed yet and its menu. Reading the list, none found and being
+// checked cannot be held against the real engine: unit renders only.
+const INSERTS_FEATURE = 'm5c-ui-inserts';
+
+test('Inserts tour (m5c-ui-inserts)', async () => {
+  test.skip(!TEST_PLUGIN, 'set SIANN_TEST_PLUGIN_CLAP');
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== INSERTS_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(106, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: INSERTS_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-inserts-'));
+  try {
+    const bundle = prepareBundle();
+    // A slot whose plugin is not on this computer, and one of the test plugin, not allowed yet in this user data.
+    cliExec(bundle, { op: 'plugin.insert', trackId: 'trk_keys', index: 0, slotId: 'slt_tour_gone', descriptor: { format: 'clap', uid: 'org.example.lsp-compressor', name: 'LSP Compressor', path: path.join(scratch, 'gone', 'LSP Compressor.clap') }, stateBlob: null });
+    cliExec(bundle, { op: 'plugin.insert', trackId: 'trk_voxbg', index: 0, slotId: 'slt_tour_wait', descriptor: { format: 'clap', uid: 'org.siann.test-plugin', name: 'SIANN Test Plugin', path: TEST_PLUGIN! }, stateBlob: null });
+    const broken = path.join(scratch, 'broken-plugins');
+    fs.mkdirSync(broken, { recursive: true });
+    fs.writeFileSync(path.join(broken, 'broken.clap'), 'not a plugin library\n');
+    await launch(path.dirname(bundle), { SIANN_ENGINE_TEST_ARGS: JSON.stringify(['--device', 'fake', '--plugin-dir', path.dirname(TEST_PLUGIN!), '--plugin-dir', broken]) });
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await expect.poll(async () => (await timeline<Rect[]>('clips')).length).toBeGreaterThan(0);
+    await waveformsDrawn();
+    await scrollTo('mixer');
+    // A missing slot and its menu.
+    await expect(page.getByTestId('slot-slt_tour_gone')).toHaveAttribute('data-words', 'missing');
+    await page.getByTestId('slot-open-slt_tour_gone').click();
+    await expect(page.getByTestId('insert-state-menu')).toBeVisible();
+    await shoot(page, 'Insert slot: a plugin missing on this computer', 'Keys\' first slot names a plugin this computer does not have: the warn icon, its name and "Missing" on the warn frame (no code). Any activation opens its menu: "LSP Compressor · Keys slot 1", "Not on this computer" and what that means, Use another plugin… and Remove this slot. Reference: mix-ai/shots/inserts-states.png (state 5).', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    // A slot not allowed yet and its menu (before the question below allows the test plugin).
+    await expect(page.getByTestId('slot-slt_tour_wait')).toHaveAttribute('data-words', 'notAllowed');
+    await page.getByTestId('slot-open-slt_tour_wait').click();
+    await expect(page.getByTestId('insert-state-allow')).toBeVisible();
+    await shoot(page, 'Insert slot: a plugin not allowed yet', 'Vox BG\'s first slot names a plugin installed but not allowed on this computer: "Locked" on the slot; its menu says the project uses it and you have not allowed it here, then Use another plugin…, Allow… (the question naming the file; the slot loads after SIANN restarts) and Remove this slot. Reference: mix-ai/shots/inserts-states.png (state 6).', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    const picker = page.getByTestId('plugin-picker');
+    const row = picker.locator(`[data-testid="picker-install"][data-file="${path.basename(TEST_PLUGIN!)}"]`);
+    // The first-use question.
+    await page.getByTestId('mixer-strip-trk_voxlead').locator('.ins[data-rack="inserts"] .slot.empty').first().click();
+    await expect(picker).toBeVisible();
+    await page.keyboard.type(path.basename(TEST_PLUGIN!, '.clap'));
+    await expect(row).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Enter');
+    await expect(picker.getByTestId('allow-dialog')).toBeVisible();
+    await shoot(page, 'Plugin picker: the first-use question', 'Enter on an install not allowed yet asks first, every time until it is allowed: "Allow "SIANN Test Plugin" to load?", why SIANN asks, and the file\'s whole path; "Allow and insert" is an ordinary primary button (not the agent violet), Cancel allows nothing. Only that button runs plugin.approve, then the insert. Reference: mix-ai/shots/inserts-a.png (#pk) and inserts-states.png.', { number: next(), ...feature });
+    await picker.getByTestId('allow-dialog').getByTestId('allow-ok').click();
+    await expect(picker).toBeHidden();
+    await expect(page.getByTestId('mixer-strip-trk_voxlead').locator('.ins[data-rack="inserts"] .slot:not(.empty)')).toHaveCount(1);
+    // The picker with Recently used and All plugins.
+    await page.getByTestId('mixer-strip-trk_bass').locator('.ins[data-rack="inserts"] .slot.empty').first().click();
+    await expect(picker.locator('.list > .mh').first()).toHaveText(translator(LOCALE as Locale)('picker.recent'));
+    await shoot(page, 'Plugin picker: at the slot, Recently used and All plugins', 'A click on an empty slot of Bass opens the picker at that slot: "Insert on Bass · slot 1", the search field with the focus, Recently used (the five last inserted on this computer that are still installed) then All plugins by name, each with its format or "First use: needs your permission", and the key hints. Up and Down move the active row, typing filters, Enter inserts and opens the editor, Esc closes. No categories or vendors. Reference: mix-ai/shots/inserts-a.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(picker).toBeHidden();
+    // A loaded slot's menu.
+    const loaded = page.getByTestId('mixer-strip-trk_voxlead').locator('.ins[data-rack="inserts"] .slot:not(.empty)').first();
+    await loaded.click({ button: 'right' });
+    await expect(page.getByTestId('insert-menu')).toBeVisible();
+    await shoot(page, 'Insert slot: its menu', 'A right-click, Shift+F10 or the menu key on a loaded slot: "SIANN Test Plugin · Vox Lead", Open editor (Double-click), Bypass (Click the dot), then Replace plugin… (one revision, one undo) and Remove (Delete) on the error colour. Reference: mix-ai/shots/inserts-a.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    // The failed panel.
+    await page.getByTestId('mixer-strip-trk_bass').locator('.ins[data-rack="inserts"] .slot.empty').first().click();
+    await page.keyboard.type('broken');
+    await expect(picker.locator('[data-testid="picker-install"][data-file="broken.clap"]')).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Enter');
+    await picker.getByTestId('allow-dialog').getByTestId('allow-ok').click();
+    await expect(picker.getByTestId('picker-state')).toHaveAttribute('data-phase', 'failed');
+    await shoot(page, 'Plugin picker: a plugin that could not be loaded', 'Allowed, a library that does not load (a text file named broken.clap): the picker says so in words, that it was not added to the project, Try again and Back to list, and the engine\'s code small at the end. No revision; the install stays not allowed. Reference: mix-ai/shots/inserts-states.png (state 4).', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(picker).toBeHidden();
+  } finally {
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: inserts states to ${number - 1} in ${OUT}`);
+});
+
+// The event display's menus and the automation lanes
+// (m5c-ui-clips-automation; UI redesign 11.1; the arrange review's
+// event-display-a and automation-a): states appended after the others, their
+// numbers from the highest so far plus one.
+const CLIPS_AUTOMATION_FEATURE = 'm5c-ui-clips-automation';
+
+test('Event display menus and automation lanes tour (m5c-ui-clips-automation)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== CLIPS_AUTOMATION_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(112, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: CLIPS_AUTOMATION_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-clips-automation-'));
+  let engine: EngineClient | undefined;
+  try {
+    const bundle = prepareBundle();
+    await launch(path.dirname(bundle));
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    // The session's clips are in the read model before they are counted (connected comes first).
+    await expect.poll(async () => (await timeline<Rect[]>('clips')).length).toBeGreaterThan(0);
+    await waveformsDrawn();
+    const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
+    engine = await engineClient(page);
+    const clips = await timeline<Rect[]>('clips');
+    const first = clips.find((c) => c.width > 120) ?? clips[0]!;
+    await page.mouse.click(canvas.x + first.x + first.width / 2, canvas.y + first.y + first.height / 2, { button: 'right' });
+    await expect(page.getByTestId('clip-menu')).toBeVisible();
+    await shoot(page, 'Event display: a clip\'s menu', 'A right-click on a clip selects it and opens its menu: its title, then Cut, Copy, Duplicate, Repeat… and Delete; Split at Cursor (disabled with its reason while the cursor is not over the clip), Glue and Mute; Locators to Selection, Loop Selection and Zoom to Clip; Open in Editor and Show in Media, each with its key from the preset. Reference: 2026-12-20-siann-ux-review/arrange/shots/event-display-a.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('clip-menu')).toHaveCount(0);
+    // At this window with the side zones open the tip is whole in every language, also beside a fade's curve button
+    // (the review of 2026-12-29: an English tip cut to "Underlined values can b..." in these shots).
+    const tipWhole = async (state: string): Promise<void> => {
+      const tip = page.getByTestId('info-line').locator('.tip');
+      for (const zone of ['left', 'right']) await expect(page.getByTestId(`zone-${zone}`), state).toBeVisible();
+      await expect(tip, `${state}: the tip is shown`).toBeVisible();
+      expect(await tip.evaluate((el) => el.scrollWidth - el.clientWidth), `${state}: the tip is whole`).toBeLessThanOrEqual(0);
+    };
+    await tipWhole('a selected clip');
+    await shoot(page, 'Info line: a selected clip', 'The selected clip\'s info line: its colour and title, then Start, End, Length, Offset, Volume, Fade In and Fade Out; the six values that can be typed are underlined, and the tip at the right says so, whole. Reference: event-display-a.png.', { number: next(), ...feature });
+    // The fade curve's menu: the clip gets a fade in, whose curve button opens it.
+    await engine.call('command.execute', { commands: [{ op: 'clip.set_fade', clipId: first.clipId, fadeIn: { length: '4800', curve: 'linear' } }] });
+    await expect(page.getByTestId('info-curve-fadeIn')).toBeVisible();
+    await tipWhole('a clip with a fade and its curve button');
+    await page.getByTestId('info-curve-fadeIn').click();
+    await expect(page.getByTestId('fade-curve-menu')).toBeVisible();
+    await shoot(page, 'Info line: the fade curve menu', 'Beside a fade\'s value the curve button opens its menu: Linear and Equal power, the clip\'s curve checked; a choice is one command over every selected clip with that fade (a double-click on the fade still switches it). Reference: event-display-a.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('fade-curve-menu')).toHaveCount(0);
+    await engine.call('session.undo');
+    await page.mouse.click(canvas.x + canvas.width - 20, canvas.y + canvas.height - 40, { button: 'right' });
+    await expect(page.getByTestId('event-display-menu')).toBeVisible();
+    await shoot(page, 'Event display: the menu of empty space', 'A right-click on empty space: Paste and Paste at Origin (disabled, "Nothing copied"), Move cursor here, Add marker here, Import audio here…, Select All, Zoom Full, Media, and under "Tools" the tools with their keys, the active one checked. Reference: event-display-a.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await page.mouse.move(canvas.x + first.x + first.width / 2, canvas.y + first.y + first.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(canvas.x + first.x + first.width / 2 + 60, canvas.y + first.y + first.height / 2, { steps: 6 });
+    await expect(page.getByTestId('drag-tooltip').locator('small')).not.toBeEmpty();
+    await shoot(page, 'Event display: a clip dragged', 'A clip dragged: the shared two-line tooltip gives the new position and, under it, the move in words ("1 beat later").', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    const points = [[0, -24000], [1, -6000], [2, -6000], [3, 3000], [4, -12000]].map(([quarter, value]) => ({ position: String((quarter! * RATE) / 4), value }));
+    await engine.call('command.execute', { commands: [{ op: 'automation.add_lane', laneId: 'lane_kick_gain', target: { ref: 'track:trk_kick', param: 'gain' }, points }] });
+    await page.getByTestId('track-lanes-trk_kick').click();
+    await expect(page.locator('.lane-head')).toHaveCount(2);
+    await shoot(page, 'Automation: a track\'s lanes with their headers and scale', 'The arrow opened Volume and Pan under the first track, 72 px each: each header has the parameter and its menu, its own R and the close button, then "At cursor" and the value at the cursor, and the point count; the rows carry their scale (+6, 0, -12, -40 dB; R, C, L). "+ Add automation lane" ends the track\'s rows. Reference: automation-a.png.', { number: next(), ...feature });
+    await page.getByTestId('lane-param-track:trk_kick/gain').click();
+    await expect(page.getByTestId('lane-param-menu')).toBeVisible();
+    await shoot(page, 'Automation: the parameter menu', 'The parameter\'s button opens the parameters of the channel (Volume, Pan, a send\'s level) and of each insert, the shown one checked. Reference: automation-a.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    // Volume and Pan shown, no send: nothing to add until Pan's row is closed.
+    await expect(page.getByTestId('lane-add-trk_kick')).toHaveAttribute('aria-disabled', 'true');
+    await page.getByTestId('lane-close-track:trk_kick/pan').click();
+    await page.getByTestId('lane-add-trk_kick').click();
+    await expect(page.getByTestId('lane-add-menu')).toBeVisible();
+    await shoot(page, 'Automation: the add menu', 'Pan\'s row closed (its lane stays), "+ Add automation lane" lists the parameters not shown; with every one shown it is disabled, "Every parameter is shown". Reference: automation-a.png.', { number: next(), ...feature });
+    await page.getByTestId('lane-add-menu-track:trk_kick/pan').click();
+    await expect(page.locator('.lane-head')).toHaveCount(2);
+    await page.getByTestId('track-write-trk_kick').click({ button: 'right' });
+    await expect(page.getByTestId('write-menu')).toBeVisible();
+    await shoot(page, 'Automation: W\'s menu', 'A right-click (or a long press) on W opens "Write mode": Touch, Latch and Write, each with its sentence, then Trim. Reference: automation-a.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+  } finally {
+    engine?.close();
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: event display menus and automation lanes states to ${number - 1} in ${OUT}`);
 });

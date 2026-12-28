@@ -23,7 +23,9 @@ import { agentFor, launchApp, seedBundle, selectPlan } from './support/seed';
 type Locale = 'en' | 'zh-Hant' | 'zh-Hans';
 const CATALOGS: Record<Locale, Catalog> = { en, 'zh-Hant': zhHant, 'zh-Hans': zhHans };
 // Values that are the same in every locale on purpose (i18n-catalogs.test.ts).
-const SAME: ReadonlySet<string> = new Set(['app.title']);
+// The Media tab's channel badges are the same letters as the mute and solo
+// buttons' M and S (m5c-ui-media-meter): not a sign of another locale.
+const SAME: ReadonlySet<string> = new Set(['app.title', 'media.monoBadge', 'media.stereoBadge']);
 
 let scratch = '';
 let sessionDir = '';

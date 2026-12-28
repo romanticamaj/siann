@@ -6519,36 +6519,73 @@ MySong.siann/                    a directory
   siann-protocol consistency rules). Positions are audio-domain sample frames as
   decimal strings; a drag snaps to a non-negative position and a trim to
   `[0, media.frames]` with a length of at least one frame.
-- Media (m5b-ui-media; UI redesign UR-5, 3.2): the right zone's Media tab lists
-  the document's media by name with length, channels, sample rate and use
-  count, filtered by a search field; `Ctrl+P` and the event display's context
-  menu open it (it replaced the Pool window of m5-ui-port-toolbar). Dragging a
-  row to the event display places a clip (`clip.place`, one revision), a
-  double-click renames (`media.rename`) and Remove (`media.remove`) is enabled
-  only for media no clip uses. Files dropped from the OS on the event display,
-  or chosen by the tab's Import (the shell's file dialog,
+- Media (m5b-ui-media, m5c-ui-media-meter; UI redesign UR-5, 3.2, 11.1): the
+  right zone's Media tab lists the document's media with a waveform drawn once
+  from the media's peaks, the name, length, channels and use count ("Unused"
+  for media no clip plays; the sample rate column is gone, the engine converts
+  at import), filtered by a search field and by All / Unused; `Ctrl+P` and the
+  event display's context menu open it. One row is selected at a time, and the
+  tab's footer names it and holds Insert at cursor (`Enter`: one
+  `command.execute`, `clip.place` at the transport's position on the selected
+  audio track, or `track.add` named after the media and `clip.place` without
+  one), Rename (`F2`, `media.rename`; a double-click on the name too) and
+  Remove (`media.remove`, enabled only for media no clip uses, its reason
+  written beside it otherwise); the keys are the right zone's while the tab
+  shows a selected row. Dragging a row to the event display places a clip
+  (`clip.place`, one revision). Files dropped from the OS on the event display
+  or on the tab, or chosen by the tab's Import (the shell's file dialog,
   `window.siann.media.choose`), each start one
   `media.import {path, clientImportId}` job, polled with `job.status`, the
   path coming from the preload bridge (`webUtils.getPathForFile`), never from
   the renderer; a file whose extension `features.mediaImport.formats` does not
-  list is refused before any request. While a file imports a placeholder shows
-  its name and progress; a failed job removes it and raises a toast with the
-  engine's code. The placements of one drop are sent after every import of the
-  drop is `done` or `failed`, in drop order, one `command.execute` per file
-  (`track.add` named after the media when the file lands below the last track,
-  and `clip.place` at the snapped drop position) with `expectedRevision` the
-  head once the read model reached the job's revision, so N undos remove the N
-  clips and the media stay. Content the session already holds ends `existing`
-  with no revision, and its clip is placed with the `mediaId` the job returns.
-  Import and the drop exist only with the preload bridge (not in a plain
-  browser tab) and only while the engine lists `media.import`; without it
-  nothing of the Media tab is in the DOM and its box stays empty (UI redesign
-  3.0). While a proposal is heard the edit guard holds all of it (UI redesign
-  4.5 C5): a drop on the event display sends nothing and raises a toast with
-  the guard's reason, Import, a row's drag, rename and Remove are disabled with
-  that reason, and an import that began with main heard places no clip. The
-  engine side, `media.import` (Jobs v0, import) and `session.create` (Protocol
-  v0 item 27), exists since m5b-engine-project-media.
+  list is refused before any request with a sentence naming the formats.
+  Files chosen with Import or dropped on the tab open the import options
+  dialog first: media list only, on the selected audio track from the
+  transport's position one after another, or each on a new track named after
+  it at the transport's position; "Remember my choice" keeps the option in
+  localStorage (`siann.import.v1`) and skips the dialog unless the kept option
+  cannot apply, and the Project menu's Import Audio Files… (`media.import`)
+  always shows it. A drop on the event display keeps its gesture and asks
+  nothing. While a file imports its row shows its name and a progress bar; a
+  failed job removes it and raises one sentence per engine code from the
+  catalogs, never the code alone. The placements of one import (a drop on the
+  event display, or the dialog's two placing options) are one
+  `command.execute` sent after every import of it is `done` or `failed`, with
+  `expectedRevision` the head once the read model reached the last job's
+  revision: a `track.add` per new lane and a `clip.place` per file, so one
+  undo removes every clip and track the import placed, and the media stay
+  (each file's `media.add` is its own revision, Jobs v0, import; a truly
+  single undo needs an engine batch import, not in M5c). A refusal places
+  nothing and is one message naming the files. Content the session already
+  holds ends `existing` with no revision, and its clip is placed with the
+  `mediaId` the job returns. Import and the drops exist only with the preload
+  bridge (not in a plain browser tab) and only while the engine lists
+  `media.import`; without it nothing of the Media tab is in the DOM and its
+  box stays empty (UI redesign 3.0). While a proposal is heard the edit guard
+  holds all of it (UI redesign 4.5 C5): a drop sends nothing and raises a
+  toast with the guard's reason, Import, a row's drag, Insert, rename and
+  Remove are disabled with that reason, and an import that began with main
+  heard places no clip. The engine side, `media.import` (Jobs v0, import) and
+  `session.create` (Protocol v0 item 27), exists since
+  m5b-engine-project-media.
+- Meter tab and DSP panel (m5b-ui-meter, m5c-ui-media-meter; UI redesign 5.3,
+  11.1): the Meter tab's master wells fill the tab's height on the
+  MixConsole's scale, with the peak value, the short-term loudness large with
+  a bar on -30 to 0 LUFS and the target's line, momentary and integrated
+  under it, the target (-14, -16 or -23 LUFS) and the line comparing the
+  integrated value with it, all written from the animation frame, never
+  through React. The target, "reset when playback starts" (on by default) and
+  the peak-hold choice (1.5 s or until reset, for every meter) are kept in
+  localStorage under `siann.meter.v1` and never reach the engine; reset on
+  play is the client sending `meter.reset_loudness` and clearing the peak and
+  hold lines when the transport goes from stopped to playing, and Reset does
+  the same at a click. The top bar's DSP load is a button that opens a panel
+  with the average and peak load of `engine.status`, the dropout count
+  (`xruns`, which the status bar keeps too), the device, buffer and latency,
+  and Audio settings… (Studio Setup); the bar turns the warning colour above
+  80 % average load and the error colour once the xruns rose since the panel
+  was last open. The engine has no xrun reset, so the panel has no zero
+  button.
 - Projects and audio setup (m5b-ui-project; UI redesign UR-4): New, Open
   (`session.open {path}`), the last ten bundles and Save (`session.save`) are
   key commands (`Ctrl+N`, `Ctrl+O`, `Ctrl+S`) and items of the application

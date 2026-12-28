@@ -808,14 +808,19 @@ test('contextAt: the ruler\'s frame is snapped as a locator click is; the marker
   assert.deepEqual(r.canvas.contextAt(230, UPPER_Y), { kind: 'ruler', frame: 23000n });
   // The marker row without the marker track: inert, not the event display's.
   assert.deepEqual(r.canvas.contextAt(230, RULER_HEIGHT + 5), { kind: 'none' });
-  assert.equal(r.canvas.contextAt(230, LANES_TOP + 5), null, 'the lanes are the event display\'s');
+  // m5c-ui-clips-automation: on the lanes a clip is the clip's menu, selected; empty space the lane's at the edit frame.
+  assert.equal(r.canvas.contextAt(230, LANES_TOP + 5)?.kind, 'clip', 'the lanes are the event display\'s');
+  assert.deepEqual(r.hooks.selectedClips(), ['clp_1'], 'a right-click outside the selection selects the clip');
   r.canvas.destroy();
   const m = markerRig();
   // Past every marker (the cycle marker ends at 480 px): empty space in the row.
   assert.deepEqual(m.canvas.contextAt(700, 50), { kind: 'none' });
   const shape = m.hooks.markers().find((s) => s.id === 'mk_2')!;
   assert.deepEqual(m.canvas.contextAt(shape.label.x + 2, 50), { kind: 'marker', markerId: 'mk_2' });
-  assert.equal(m.canvas.contextAt(700, LANES_TOP + 5), null);
+  // Empty lane space: the lane's track and the snapped edit frame.
+  const space = m.canvas.contextAt(700, LANES_TOP + 5);
+  assert.equal(space?.kind, 'lane');
+  assert.equal(space?.kind === 'lane' ? space.trackId : null, 't0');
   m.canvas.destroy();
 });
 
@@ -2035,11 +2040,32 @@ test('Object Selection on a row: click and Ctrl-click select points, a drag move
   r.drag([300, mid], [300, mid]);
   await r.canvas.deleteSelected();
   assert.deepEqual(r.sent[2], points([['10000', 0], ['20000', 0]]));
-  // Empty space of a row is empty space: a click clears the points.
-  r.drag([300, mid], [300, mid]);
+  // m5c-ui-clips-automation (UI redesign 11.1): a click on a row's empty space adds a point there, selected.
   r.drag([500, mid - quarter], [500, mid - quarter]);
-  assert.deepEqual(r.hooks.selectedPoints(), []);
-  assert.equal(r.sent.length, 3);
+  await settle();
+  assert.deepEqual(r.hooks.selectedPoints(), ['50000']);
+  assert.equal(r.sent.length, 4);
+  const last = (r.sent[3] as Array<{ points: Array<{ position: string; value: number }> }>)[0]!.points;
+  assert.deepEqual(last.at(-1), { position: '50000', value: 5000 });
+  r.canvas.destroy();
+});
+
+// m5c-ui-clips-automation (UI redesign 11.1): an automation row and the add
+// row open no menu; a segment released where it was pressed adds a point on
+// the curve; each row is 72 px and its scale's marks are the row's values.
+test('an automation row is a row for the context menu; a segment click adds a point on the curve; the scale has the row\'s marks', async () => {
+  const r = laneRig(PAN_LANE());
+  const { mid, y, height } = r.row('pan');
+  assert.equal(height, 72);
+  assert.deepEqual(r.canvas.contextAt(100, mid), { kind: 'row' });
+  assert.deepEqual(r.canvas.contextAt(100, y + height + 4), { kind: 'row' }, 'the add row');
+  assert.deepEqual(r.hooks.laneScale('track:trk_a/pan').map((m) => m.label), ['R', 'C', 'L']);
+  // Between the points at 10000 and 20000 the pan lane is flat at 0: a click there adds 15000.
+  r.drag([150, mid], [150, mid]);
+  await settle();
+  const sent = r.sent.at(-1) as Array<{ points: Array<{ position: string; value: number }> }>;
+  assert.deepEqual(sent[0]!.points.map((p) => p.position), ['10000', '15000', '20000', '30000']);
+  assert.deepEqual(r.hooks.selectedPoints(), ['15000']);
   r.canvas.destroy();
 });
 

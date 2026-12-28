@@ -26,6 +26,9 @@ export class PeakHold {
   max = new Float32Array(0);
   // 1 while the clip indication is latched.
   clip = new Uint8Array(0);
+  // How long a hold line stays before it falls (m5c-ui-media-meter: 1.5 s, or
+  // Infinity: until reset).
+  holdSeconds = HOLD_SECONDS;
 
   constructor(size: number) {
     this.resize(size);
@@ -75,7 +78,7 @@ export class PeakHold {
       const before = this.holdAge[index]!;
       const age = before + dt;
       this.holdAge[index] = age;
-      const falling = Math.min(dt, age - HOLD_SECONDS);
+      const falling = Math.min(dt, age - this.holdSeconds);
       if (falling > 0) this.hold[index] = Math.max(FLOOR_DB, this.hold[index]! - RELEASE_DB_PER_SECOND * falling);
     }
     if (this.hold[index]! < this.level[index]!) this.hold[index] = this.level[index]!;
@@ -93,8 +96,9 @@ export class PeakHold {
     this.clip[index] = 0;
   }
 
-  // The bar and the hold line are both at the floor.
+  // The bar is at the floor and the hold line is too, or stays where it is
+  // until a reset (the last frame drew it).
   decayed(index: number): boolean {
-    return this.level[index]! <= FLOOR_DB && this.hold[index]! <= FLOOR_DB;
+    return this.level[index]! <= FLOOR_DB && (this.hold[index]! <= FLOOR_DB || this.holdSeconds === Infinity);
   }
 }

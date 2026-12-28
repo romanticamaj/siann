@@ -37,8 +37,6 @@ const SAME_AS_ENGLISH: ReadonlySet<Key> = new Set<Key>([
   // A buffer size's estimated round trip and a list option "<size> · <round trip>", figures and the mockup's separator (m5c-ui-setup-complete).
   'setup.estimate',
   'setup.bufferOption',
-  // The Media tab's sample rate in kHz (m5b-ui-media).
-  'media.rate',
   // The agent's transport is the protocol's name, MCP in every locale (the mockup's).
   'agent.transport.mcp',
   // The card's "author · time" and the A/B keys: the mockup's separator and letters in every locale (m5c-ui-plans).
@@ -72,7 +70,8 @@ const SENTINELS: Partial<Record<Key, Record<string, string | number>>> = {
   'confirm.removeTracks': { count: 7 },
   'addTrack.add': { count: 7 },
   'tracklist.count': { tracks: 7, clips: 17 },
-  'media.inUse': { count: 7 },
+  'media.whoUsed': { name: 'NAME', count: 7 },
+  'import.title': { count: 7 },
   // m5c-ui-transport: the record options' full names, the line's pieces and the collapsed button.
   'record.toggle.countInName': { bars: 7 },
   'record.toggle.prerollName': { bars: 7 },
@@ -87,6 +86,12 @@ const SENTINELS: Partial<Record<Key, Record<string, string | number>>> = {
   'takes.openedNone': { n: 7 },
   'takes.openedOn': { track: 'Zq', n: 7, take: 5 },
   'takes.openedOnNone': { track: 'Zq', n: 7 },
+  // m5c-ui-clips-automation: the clip menu's head, the drag's words and a lane's point count.
+  'clipMenu.count': { count: 7 },
+  'drag.bars': { count: 7 },
+  'drag.beats': { count: 7 },
+  'drag.sixteenths': { count: 7 },
+  'automationRows.points': { count: 7 },
 };
 
 // Simplified / Traditional pairs (spec 6.3 and the glossary of 6.5).
@@ -137,14 +142,14 @@ test('every catalog has the English key set at runtime too', () => {
 // Meter tab and its panel. The Chinese terms are provisional until the
 // zh-glossary-m5b gate; the tab's label is the mockup's (電平表).
 test('the DSP load, the loudness row and the Meter tab have their strings in the three catalogs', () => {
-  const keys = ['topbar.dsp', 'topbar.dspLoad', 'topbar.dspPeak', 'strip.loudnessShortTerm', 'tab.meter', 'meter.master', 'meter.momentary', 'meter.shortTerm', 'meter.integrated', 'meter.lufs', 'meter.peak', 'meter.reset', 'meter.masterPeak'];
+  const keys = ['topbar.dsp', 'topbar.dspLoad', 'topbar.dspPeak', 'strip.loudnessShortTerm', 'tab.meter', 'meter.master', 'meter.momentary04', 'meter.shortTerm3', 'meter.integratedSong', 'meter.lufs', 'meter.peak', 'meter.resetAll', 'meter.masterPeak'];
   for (const [name, catalog] of [['en', en] as const, ...CHINESE]) {
     for (const key of keys) assert.ok(key in catalog, `${name} ${key}`);
   }
   assert.equal(en['topbar.dsp'], 'DSP');
   assert.equal(en['strip.loudnessShortTerm'], 'LUFS-S');
   assert.equal(en['tab.meter'], 'Meter');
-  assert.equal(zhHant['tab.meter'], '電平表');
+  assert.equal((zhHant as Record<string, unknown>)['tab.meter'], '電平表');
   assert.deepEqual(placeholders(en['topbar.dspPeak']), ['percent']);
 });
 
@@ -350,9 +355,9 @@ test('the locator, cycle and metronome words are in every catalog (m5-ui-loop-cl
     }
   }
   // The glossary (UI redesign 6.5): cycle, locator, metronome.
-  assert.equal(zhHant['transport.cycle'], '循環');
+  assert.equal((zhHant as Record<string, unknown>)['transport.cycle'], '循環');
   assert.equal(zhHans['transport.cycle'], '循环');
-  assert.equal(zhHant['transport.metronome'], '節拍器');
+  assert.equal((zhHant as Record<string, unknown>)['transport.metronome'], '節拍器');
   assert.equal(zhHans['transport.metronome'], '节拍器');
   assert.match(String(zhHant['transport.toLeftLocator']), /左定位點/);
   assert.match(String(zhHans['transport.toLeftLocator']), /左定位器/);
@@ -503,7 +508,7 @@ test('the status bar, the chip and the agent row never say approve, merge, propo
   assert.equal(zhHant['status.hearMain'], zhHant['plans.sideA']);
   assert.equal(zhHant['status.hearProposal'], zhHant['plans.sideB']);
   assert.equal(en['chip.main'], 'Now');
-  assert.equal(zhHant['chip.main'], '目前');
+  assert.equal((zhHant as Record<string, unknown>)['chip.main'], '目前');
   assert.equal(zhHans['chip.main'], '当前');
 });
 
@@ -605,7 +610,7 @@ test('the words of glue, erase, the snap types, the repeat dialog and the info l
     }
   }
   // The snap field's word for Grid stays the mockup's.
-  assert.equal(zhHant['snap.typeGrid'], '格線');
+  assert.equal((zhHant as Record<string, unknown>)['snap.typeGrid'], '格線');
 });
 
 // m5b-ui-media: the Media tab replaced the Pool, so the pool.* strings are
@@ -614,12 +619,11 @@ test('the words of glue, erase, the snap types, the repeat dialog and the info l
 test('the Media tab and import words are in every catalog and the Pool\'s are gone (m5b-ui-media)', () => {
   const keys = Object.keys(en).filter((key) => key.startsWith('media.')) as Key[];
   for (const key of [
-    'media.tab', 'media.search', 'media.import', 'media.remove', 'media.inUse', 'media.empty', 'media.noMatch',
-    'media.colName', 'media.colLength', 'media.colChannels', 'media.colRate', 'media.colUses',
-    'media.open', 'media.menu', 'media.rename', 'media.importing', 'media.importFailed', 'media.refused',
+    'media.tab', 'media.search', 'media.import', 'media.remove', 'media.whoUsed', 'media.dropTitle', 'media.noMatch',
+    'media.colName', 'media.colLength', 'media.colChannels', 'media.colUses',
+    'media.open', 'media.menu', 'media.rename', 'media.importing', 'media.failed.other', 'media.refusedFormats',
   ]) assert.ok(keys.includes(key as Key), key);
-  // The sample rate's unit reads the same in every locale.
-  const same = new Set<string>(['media.rate']);
+  const same = new Set<string>();
   for (const key of keys) {
     for (const [name, catalog] of [['zh-Hant', zhHant], ['zh-Hans', zhHans]] as const) {
       assert.ok(['string', 'function'].includes(typeof catalog[key]), `${name} ${key}`);
@@ -627,12 +631,11 @@ test('the Media tab and import words are in every catalog and the Pool\'s are go
     }
   }
   assert.equal(en['media.tab'], 'Media');
-  assert.equal(zhHant['media.tab'], '媒體');
+  assert.equal((zhHant as Record<string, unknown>)['media.tab'], '媒體');
   for (const catalog of [en, zhHant, zhHans]) {
     assert.ok(!Object.keys(catalog).some((key) => key.startsWith('pool.')), 'no pool.* key');
-    assert.match(String(catalog['media.importFailed']), /\{name\}/);
-    assert.match(String(catalog['media.importFailed']), /\{code\}/);
-    assert.match(String(catalog['media.refused']), /\{name\}/);
+    assert.match(String(catalog['media.failed.other']), /\{name\}/);
+    assert.match(String(catalog['media.refusedFormats']), /\{name\}/);
   }
 });
 
@@ -672,7 +675,7 @@ test('the fade fields and the fade step words are in every catalog, the mockup\'
 test("the marker track's words and the marker step words are in every catalog, the mockup's in en and zh-TW (m5b-ui-markers)", () => {
   // The marker head's label: the mockup's L('Markers'), and the glossary's 标记 (UI redesign 6.5).
   assert.equal(en['markers.label'], 'Markers');
-  assert.equal(zhHant['markers.label'], '標記');
+  assert.equal((zhHant as Record<string, unknown>)['markers.label'], '標記');
   assert.equal(zhHans['markers.label'], '标记');
   const keys: Array<[Key, string[]]> = [
     ['markers.rename', ['marker']],
@@ -790,4 +793,85 @@ test('the names, pairs and levels have their strings in the three catalogs, in t
   assert.equal(en['io.studioSetup'], 'Studio Setup…');
   assert.equal(en['io.left'], '{name} L');
   assert.equal(en['io.right'], '{name} R');
+});
+
+// m5c-ui-media-meter (UI redesign 11.1): the Media tab's footer, filter and
+// drop zone, the import options, the failure sentences per code, the Meter
+// tab's loudness column and options, the DSP panel and the three new key
+// commands, in the three catalogs and translated; the rate column is gone and
+// no failure sentence shows the engine's code.
+test('the Media and Meter tabs\' and the DSP panel\'s words are in every catalog (m5c-ui-media-meter)', () => {
+  const keys = [
+    'media.importFiles', 'media.filterAll', 'media.filterUnused', 'media.colWaveform', 'media.unused', 'media.monoBadge', 'media.stereoBadge',
+    'media.selectFile', 'media.whoUsed', 'media.whoUnused', 'media.insert', 'media.renameAction', 'media.dropTitle', 'media.dropBody', 'media.dropRate',
+    'media.failed.unsupported_media', 'media.failed.decode_failed', 'media.failed.too_large', 'media.failed.not_found', 'media.failed.io_error',
+    'media.failed.cancelled', 'media.failed.other', 'media.refusedFormats', 'media.placeFailedFiles', 'media.listAnd',
+    'import.title', 'import.list', 'import.track', 'import.trackReason', 'import.tracks', 'import.hint', 'import.remember', 'import.cancel', 'import.confirm',
+    'meter.head', 'meter.options', 'meter.shortTerm3', 'meter.momentary04', 'meter.integratedSong', 'meter.target', 'meter.targetLabel',
+    'meter.target14', 'meter.target16', 'meter.target23', 'meter.resetOnPlay', 'meter.resetAll', 'meter.deltaOver', 'meter.deltaAt', 'meter.deltaUnder',
+    'meter.holdHead', 'meter.holdTimed', 'meter.holdReset', 'meter.targetHead',
+    'dsp.head', 'dsp.average', 'dsp.peak', 'dsp.dropouts', 'dsp.dropoutCount', 'dsp.device', 'dsp.settings',
+    'command.media.insert', 'command.media.rename', 'command.media.import',
+  ] as const;
+  for (const key of keys) {
+    assert.ok(['string', 'function'].includes(typeof (en as Record<string, unknown>)[key]), key);
+    for (const [name, catalog] of [['zh-Hant', zhHant], ['zh-Hans', zhHans]] as const) {
+      const value = (catalog as Record<string, unknown>)[key];
+      assert.ok(['string', 'function'].includes(typeof value), `${name} ${key}`);
+      assert.notEqual(value, (en as Record<string, unknown>)[key], `${name} ${key} is translated`);
+    }
+  }
+  for (const catalog of [en, zhHant, zhHans] as Array<Record<string, unknown>>) {
+    assert.ok(!('media.colRate' in catalog) && !('media.rate' in catalog), 'the rate column is gone');
+    for (const key of Object.keys(catalog).filter((k) => k.startsWith('media.failed.'))) assert.doesNotMatch(String(catalog[key]), /\{code\}/, key);
+  }
+  // The mockup's words in zh-TW.
+  assert.equal((zhHant as Record<string, unknown>)['media.unused'], '未用');
+  assert.equal((zhHant as Record<string, unknown>)['media.monoBadge'], '單');
+  assert.equal((zhHant as Record<string, unknown>)['media.stereoBadge'], '立');
+  assert.equal((zhHant as Record<string, unknown>)['dsp.head'], '音訊處理負載');
+  assert.equal((zhHant as Record<string, unknown>)['meter.resetOnPlay'], '開始播放時自動重設');
+});
+
+// m5c-ui-inserts (UI redesign 11.1, "Inserts and the plugin picker", D5): the
+// picker and the slots say "Allow" (允許 / 允许) everywhere; "Approve" (核准)
+// is the plans' word and appears under no picker.* or inserts.* key. The words
+// of inserts-a and inserts-states are the mockup's in zh-Hant.
+test('the picker and the slots say Allow, never Approve, in every catalog (m5c-ui-inserts)', () => {
+  const catalogs: ReadonlyArray<readonly [string, Catalog]> = [['en', en], ['zh-Hant', zhHant], ['zh-Hans', zhHans]];
+  for (const [name, catalog] of catalogs) {
+    for (const key of Object.keys(catalog).filter((k) => k.startsWith('picker.') || k.startsWith('inserts.'))) {
+      const value = catalog[key as Key];
+      const text = typeof value === 'function' ? (value as (p: Record<string, number>) => string)({ count: 2, n: 2 }) : value;
+      assert.ok(!/Approve|approve|核准|批准/.test(text), `${name} ${key}: ${text}`);
+    }
+  }
+  assert.equal(en['picker.allowInsert'], 'Allow and insert');
+  assert.equal(zhHant['picker.allowInsert'], '允許並插入');
+  assert.equal(zhHans['picker.allowInsert'], '允许并插入');
+  const words: Readonly<Record<string, string>> = {
+    'picker.recent': '最近使用',
+    'picker.all': '全部外掛',
+    'picker.need': '第一次使用，需要你允許',
+    'picker.keySelect': '選擇',
+    'picker.keyInsert': '插入並開啟編輯器',
+    'picker.keyClose': '關閉',
+    'picker.reading': '正在讀取這台電腦的外掛清單…',
+    'picker.noneTitle': '找不到任何外掛',
+    'picker.retry': '再試一次',
+    'picker.back': '回到清單',
+    'inserts.menu.openEditor': '開啟編輯器',
+    'inserts.menu.editorHint': '雙擊',
+    'inserts.menu.bypass': '旁通',
+    'inserts.menu.bypassHint': '點圓點',
+    'inserts.menu.replace': '更換外掛…',
+    'inserts.menu.remove': '移除',
+    'inserts.menu.another': '改用別的外掛…',
+    'inserts.menu.removeSlot': '移除這一格',
+    'inserts.word.missing': '找不到',
+  };
+  for (const [key, text] of Object.entries(words)) {
+    assert.equal(zhHant[key as Key], text, key);
+    assert.ok(key in en && key in zhHans, key);
+  }
 });

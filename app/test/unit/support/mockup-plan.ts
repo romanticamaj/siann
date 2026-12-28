@@ -183,7 +183,7 @@ export interface Node {
   readonly seq: Array<Node | string>;
 }
 
-const VOID = /^(input|br|img|meta|link|path|rect|circle|stop)$/;
+const VOID = /^(input|br|hr|img|meta|link|path|rect|circle|stop)$/;
 
 export function parse(markup: string): Node {
   const root: Node = { tag: '#root', attrs: {}, classes: [], children: [], text: '', seq: [] };

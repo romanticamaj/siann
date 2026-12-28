@@ -405,7 +405,7 @@
         "Frontend"
       ],
       "acceptance": [
-        "Media rows have a waveform and their actions are in the footer; a drop on the tab imports with the options of dialogs; a file that cannot be imported is explained, as media (UX review mix-ai/report.md, section 6). Importing several files is one undo. Preview is absent.",
+        "Media rows have a waveform and their actions are in the footer; a drop on the tab imports with the options of dialogs; a file that cannot be imported is explained, as media (UX review mix-ai/report.md, section 6). The clips and tracks that one import of several files places are one revision, so one undo removes them all; each file's media entry is its own revision (Jobs v0, import), so the media stay and an import to the media list only is one undo per file. Preview is absent.",
         "The Meter tab uses the tab's height, has the loudness target (-14 LUFS by default, kept on this computer) and a reset; the DSP meter opens its panel, as meter (UX review mix-ai/report.md, section 5).",
         "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
       ]

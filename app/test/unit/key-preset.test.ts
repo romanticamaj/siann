@@ -103,7 +103,8 @@ test('the project zone\'s zoom keys of Cubase and T to add a track (m5-ui-arrang
 // selected track; Duplicate Track has no key, and Ctrl+D stays the clip's.
 test('F2 and Alt+F2 rename the selected track; Duplicate Track is unbound and Ctrl+D is still edit.duplicate', () => {
   for (const chord of ['F2', 'Alt+F2']) {
-    assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === chord), [{ chord, commandId: 'track.rename', scope: 'project' }], chord);
+    // (F2 in the right zone is the Media tab's rename, m5c-ui-media-meter.)
+    assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === chord && b.scope !== 'right'), [{ chord, commandId: 'track.rename', scope: 'project' }], chord);
   }
   assert.ok((COMMAND_IDS as readonly string[]).includes('track.duplicate'));
   assert.deepEqual(CUBASE_PRESET.filter((b) => (b.commandId as string) === 'track.duplicate'), []);
@@ -130,7 +131,7 @@ test('the Channel zone key, the tab keys and the editor\'s zoom keys (m5b-ui-edi
   assert.ok((COMMAND_IDS as readonly string[]).includes('editor.open'));
   assert.deepEqual(CUBASE_PRESET.filter((b) => b.commandId === 'editor.open'), [], 'editor.open has no chord');
   // Enter stays the focus key and Num Enter the transport's start.
-  assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'Enter').map((b) => b.commandId), ['focus.enterZone']);
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'Enter' && b.scope !== 'right').map((b) => b.commandId), ['focus.enterZone']);
   assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'NumpadEnter').map((b) => b.commandId), ['transport.start']);
   // The nudges keep theirs.
   for (const [chord, commandId] of [['Mod+ArrowLeft', 'edit.nudgeLeft'], ['Mod+ArrowRight', 'edit.nudgeRight'], ['Alt+ArrowLeft', 'edit.nudgeStartLeft'], ['Alt+ArrowRight', 'edit.nudgeEndRight'], ['Alt+Shift+ArrowLeft', 'edit.nudgeEndLeft'], ['Alt+Shift+ArrowRight', 'edit.nudgeStartRight']]) {
@@ -160,7 +161,7 @@ test('the transport keys of Cubase with the laptop fallback, the position displa
   assert.deepEqual(autoScroll.map((b) => [b.scope, b.commandId]), [['project', 'view.autoScroll']]);
   // The chords beside them keep their commands.
   assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'Shift+F').map((b) => b.commandId), ['view.zoomFull']);
-  assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'Enter').map((b) => b.commandId), ['focus.enterZone']);
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'Enter' && b.scope !== 'right').map((b) => b.commandId), ['focus.enterZone']);
 });
 
 test('the locator, cycle and metronome keys (m5-ui-loop-click; UI redesign spec 3.1, 3.2, 3.6)', () => {
@@ -442,4 +443,17 @@ test('Up and Down are take.previous and take.next in the project zone, and nowhe
     ['ArrowUp', 'project', 'take.previous'],
     ['ArrowDown', 'project', 'take.next'],
   ]);
+});
+
+// m5c-ui-media-meter (UI redesign 11.1, "The Media tab" (a)): Enter inserts
+// the selected media at the cursor and F2 renames it, in the right zone (the
+// Media tab registers them while it shows with a row selected); F2 stays
+// track.rename in the project zone; Import Audio Files... has no default chord.
+test('Enter and F2 in the right zone are the Media tab\'s Insert at cursor and Rename; media.import has no chord', () => {
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.commandId === 'media.insert'), [{ chord: 'Enter', commandId: 'media.insert', scope: 'right' }]);
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.commandId === 'media.rename'), [{ chord: 'F2', commandId: 'media.rename', scope: 'right' }]);
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.commandId === 'media.import'), []);
+  for (const id of ['media.insert', 'media.rename', 'media.import']) assert.ok((COMMAND_IDS as readonly string[]).includes(id), id);
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'F2').map((b) => [b.scope, b.commandId]).sort(), [['project', 'track.rename'], ['right', 'media.rename']]);
+  assert.ok(CUBASE_PRESET.some((b) => b.chord === 'Enter' && b.scope === 'window' && b.commandId === 'focus.enterZone'), 'the window\'s Enter stays');
 });

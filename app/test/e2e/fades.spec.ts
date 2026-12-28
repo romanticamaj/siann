@@ -488,7 +488,8 @@ for (const [name, change] of [
     await expect(page.getByTestId('info-line')).toHaveAttribute('data-clip', 'clp_1');
     for (const id of ['info-fade-in', 'info-fade-out']) await expect(page.locator(`[data-part="${id}"]`)).toHaveCount(0);
     await expect(page.locator('.infoline [class*="hold-"]')).toHaveCount(0);
-    await expect(page.locator('.infoline > *').last()).toHaveAttribute('data-part', 'info-volume');
+    // The last field (m5c-ui-clips-automation: the tip follows the fields).
+    await expect(page.locator('.infoline > .f').last()).toHaveAttribute('data-part', 'info-volume');
     // A drag at the upper left corner resizes the clip as before: one command.execute of clip.trim and clip.move.
     const length = (await fetchClip('clp_1')).length;
     const v = await view();

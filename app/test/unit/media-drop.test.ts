@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { planDrop, placementCommand } from '../../src/renderer/timeline/media-drop';
+import { batchPlacementCommand, planDrop, placementCommand, sequentialPositions } from '../../src/renderer/timeline/media-drop';
 import { snapperFor, DEFAULT_SNAP } from '../../src/renderer/timeline/snap';
 import { laneTops, xToFrame, type Viewport } from '../../src/renderer/timeline/geometry';
 import { NEW_TRACK_CHANNELS } from '../../src/renderer/timeline/track-commands';
@@ -96,4 +96,64 @@ test('a file on a new lane is track.add named after the media and clip.place in 
 test('a lane whose track went away meanwhile becomes a new track', () => {
   const command = placementCommand(SNAPSHOT, { trackId: 'trk_gone' }, { mediaId: 'med_1', name: 'a.wav', frames: '10' }, 0n, { trackId: () => 'trk_x', clipId: () => 'clp_x' });
   assert.deepEqual(command.commands.map((c) => c.op), ['track.add', 'clip.place']);
+});
+
+// m5c-ui-media-meter (UI redesign 11.1, "One undo for an import"): the
+// placements of one import are one command list, so one command.execute and
+// one revision: a track.add per new lane and a clip.place per file.
+test('the files of one import are one command list: a track.add per new lane and a clip.place per file', () => {
+  let n = 0;
+  const ids = { trackId: () => `trk_n${(n += 1)}`, clipId: () => `clp_n${(n += 1)}` };
+  const command = batchPlacementCommand(
+    SNAPSHOT,
+    [
+      { lane: { trackId: 'trk_a' }, media: { mediaId: 'med_1', name: 'a.wav', frames: '100' }, position: 10n },
+      { lane: { trackId: null }, group: 0, media: { mediaId: 'med_2', name: 'b.wav', frames: '200' }, position: 10n },
+      { lane: { trackId: null }, group: 1, media: { mediaId: 'med_3', name: 'c.wav', frames: '300' }, position: 10n },
+    ],
+    ids,
+  )!;
+  assert.equal(command.expectedRevision, 'r7');
+  assert.deepEqual(
+    command.commands.map((c) => [c.op, c.trackId, c.name ?? c.mediaId]),
+    [
+      ['clip.place', 'trk_a', 'med_1'],
+      ['track.add', 'trk_n2', 'b.wav'],
+      ['clip.place', 'trk_n2', 'med_2'],
+      ['track.add', 'trk_n4', 'c.wav'],
+      ['clip.place', 'trk_n4', 'med_3'],
+    ],
+  );
+  // Files of one new lane share its track, named after the first.
+  const shared = batchPlacementCommand(
+    SNAPSHOT,
+    [
+      { lane: { trackId: null }, group: 0, media: { mediaId: 'med_1', name: 'x.wav', frames: '1' }, position: 0n },
+      { lane: { trackId: null }, group: 0, media: { mediaId: 'med_2', name: 'y.wav', frames: '1' }, position: 1n },
+    ],
+    { trackId: () => 'trk_one', clipId: () => `clp_${(n += 1)}` },
+  )!;
+  assert.deepEqual(shared.commands.map((c) => [c.op, c.trackId]), [['track.add', 'trk_one'], ['clip.place', 'trk_one'], ['clip.place', 'trk_one']]);
+  assert.equal(shared.commands[0]!.name, 'x.wav');
+  assert.equal(batchPlacementCommand(SNAPSHOT, []), null, 'nothing to place, no command');
+});
+
+test('one after another: each file starts where the previous one ends', () => {
+  assert.deepEqual(sequentialPositions(1000n, ['48000', '24000', '1']), [1000n, 49000n, 73000n]);
+  assert.deepEqual(sequentialPositions(0n, []), []);
+  assert.deepEqual(sequentialPositions(-5n, ['10']), [0n]);
+});
+
+test('a track that went away before the import ended becomes one new track for its files', () => {
+  let n = 0;
+  const command = batchPlacementCommand(
+    SNAPSHOT,
+    [
+      { lane: { trackId: 'trk_gone' }, media: { mediaId: 'med_1', name: 'a.wav', frames: '10' }, position: 0n },
+      { lane: { trackId: 'trk_gone' }, media: { mediaId: 'med_2', name: 'b.wav', frames: '10' }, position: 10n },
+    ],
+    { trackId: () => `trk_new${(n += 1)}`, clipId: () => `clp_${(n += 1)}` },
+  )!;
+  assert.deepEqual(command.commands.map((c) => [c.op, c.trackId]), [['track.add', 'trk_new1'], ['clip.place', 'trk_new1'], ['clip.place', 'trk_new1']]);
+  assert.deepEqual(command.commands.slice(1).map((c) => (c.position as { value: string }).value), ['0', '10']);
 });

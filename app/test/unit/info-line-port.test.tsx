@@ -29,9 +29,9 @@ import type { ClipEntity, MediaEntity } from '../../src/renderer/model/document'
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
 import type { Snapshot } from '../../src/renderer/model/read-model';
 import type { SessionClient } from '../../src/renderer/model/session-client';
-import { InfoLine, InfoValueField } from '../../src/renderer/timeline/InfoLine';
+import { FadeCurveMenuView, InfoLine, InfoValueField, tipLeftOut } from '../../src/renderer/timeline/InfoLine';
 import { trackColourVar } from '../../src/renderer/timeline/track-colour';
-import { hintLineMarkup } from './support/arrange-mockup';
+import { clipInfoMarkup, eventHintMarkup, hintLineMarkup } from './support/arrange-mockup';
 import { byAttr, byClass, classes, elements, find, findAll, loadMockup, parse, sig, styleOf, text, type Element } from './support/mockup';
 import { clip, media, snapshotOf, track } from './support/timeline';
 
@@ -92,7 +92,8 @@ test('the info line has one span.f per field in the template\'s order, ending wi
   assert.equal(app.attrs['data-part'], 'info-line');
   assert.equal(app.attrs['data-testid'], 'info-line');
   assert.equal(app.attrs['data-clip'], 'clp_ch');
-  const mine = elements(app);
+  // m5c-ui-clips-automation: span.tip ends the line when a value can be typed (event-display-a); none here.
+  const mine = elements(app).filter((el) => !classes(el).includes('tip'));
   const theirs = elements(mockup);
   assert.equal(mine.length, theirs.length);
   for (let i = 0; i < theirs.length; i += 1) {
@@ -213,7 +214,9 @@ test('the four editable fields keep span.f > b.num and take the focus; end stays
     const field = find(app, byAttr('data-part', id));
     const mField = find(mockup, byAttr('data-part', id));
     assert.equal(sig(field), 'span.f', id);
-    assert.deepEqual(field.children.map((c) => (typeof c === 'string' ? '#text' : sig(c))), mField.children.map((c) => (typeof c === 'string' ? '#text' : sig(c))), id);
+    // m5c-ui-clips-automation: an editable value is b.num.ed (event-display-a), End stays b.num.
+    const edited = (c: Element | string) => (typeof c === 'string' ? '#text' : sig(c) === 'b.ed.num' && EDITABLE.includes(id) ? 'b.num' : sig(c));
+    assert.deepEqual(field.children.map(edited), mField.children.map((c) => (typeof c === 'string' ? '#text' : sig(c))), id);
     assert.equal(text(field), text(mField), id);
     const num = find(field, byClass('num'));
     if (EDITABLE.includes(id)) {
@@ -307,16 +310,101 @@ test('nothing selected, a tool given: .infoline.hintmode with the tool, its sent
   assert.ok(classes(app).includes('infoline') && classes(app).includes('hintmode'));
   assert.equal(app.attrs['data-part'], 'info-line');
   assert.equal(app.attrs['data-clip'], '');
-  assert.deepEqual(elements(app).map((el) => el.tag), elements(mockup).map((el) => el.tag));
-  const [name, sentence, keys] = elements(app);
+  // m5c-ui-clips-automation: span.rc ("Right-click: menu") stands before the keys.
+  const ported = elements(app).filter((el) => !classes(el).includes('rc'));
+  assert.deepEqual(ported.map((el) => el.tag), elements(mockup).map((el) => el.tag));
+  const [name, sentence, keys] = ported;
   assert.equal(text(find(name!, (el) => el.tag === 'b')), en('command.tool.split'));
   assert.equal(text(sentence!), en('tool.splitHint', { key: 'Ctrl' }));
   assert.equal(text(keys!), en('info.toolKeys', { previous: 'F9', next: 'F10' }));
   assert.deepEqual(findAll(app, byClass('f')), [], 'no field');
   const zh = renderHint(session(), null, 'select', 'zh-Hant');
-  assert.equal(text(elements(zh)[2]!), 'F9 / F10：上一個 / 下一個工具');
+  assert.equal(text(elements(zh)[3]!), 'F9 / F10：上一個 / 下一個工具');
   // With a clip the fields again.
   const withClip = renderHint(session(), 'clp_ch', 'split');
   assert.ok(!classes(withClip).includes('hintmode'));
   assert.equal(findAll(withClip, byClass('f')).length, 8);
+});
+
+// m5c-ui-clips-automation (UI redesign 11.1, "The info line"; event-display-a):
+// an editable value is b.num.ed; span.tip at the right says underlined values
+// can be typed; the hint line gains "Right-click: menu"; while the primary
+// clip has a fade its field ends with a chevron-only curve button opening
+// Linear and Equal power.
+function renderWith(snapshot: Snapshot, caps: Capabilities | null, locale?: Locale): Element {
+  const before = localeStore();
+  if (locale) installLocaleStore({ subscribe: () => () => undefined, getSnapshot: () => locale, setLocale: () => undefined } as unknown as LocaleStore);
+  try {
+    return find(
+      parse(
+        renderToStaticMarkup(
+          <CapabilitiesContext.Provider value={caps}>
+            <InfoLine client={client(snapshot)} clipId="clp_ch" selection={['clp_ch']} onEdit={() => undefined} onFadeCurve={() => undefined} />
+          </CapabilitiesContext.Provider>,
+        ),
+      ),
+      byClass('infoline'),
+    );
+  } finally {
+    installLocaleStore(before);
+  }
+}
+
+test('the six editable values are b.num.ed and End is not; span.tip ends the line as event-display-a\'s', () => {
+  const app = renderWith(session(), FULL, 'zh-Hant');
+  const mockup = clipInfoMarkup();
+  const eds = findAll(app, (el) => el.tag === 'b' && classes(el).includes('ed')).map((el) => el.attrs['data-testid']);
+  assert.deepEqual(eds, ['info-start', 'info-length', 'info-offset', 'info-volume', 'info-fade-in', 'info-fade-out']);
+  // The mockup marks the same six: every field but the name and End.
+  assert.equal(findAll(mockup, (el) => el.tag === 'b' && classes(el).includes('ed')).length, 6);
+  const tip = elements(app).at(-1)!;
+  assert.equal(sig(tip), 'span.tip');
+  assert.equal(sig(elements(mockup).at(-1)!), 'span.tip');
+  assert.equal(text(tip), text(elements(mockup).at(-1)!), 'the mockup\'s words');
+  assert.equal(text(find(renderWith(session(), FULL, 'en'), byClass('tip'))), 'Edit underlined');
+  // Without an edit handler nothing is underlined and no tip says so.
+  assert.deepEqual(findAll(render(session(), 'clp_ch'), byClass('tip')), []);
+});
+
+test('the hint line gains "Right-click: menu" before the tool keys', () => {
+  const en = translator('en');
+  const app = renderHint(session(), null, 'select');
+  const parts = elements(app);
+  assert.equal(parts.length, 4);
+  assert.equal(text(parts[2]!), 'Right-click: menu');
+  assert.ok(classes(parts[2]!).includes('rc'));
+  assert.equal(text(parts[3]!), en('info.toolKeys', { previous: 'F9', next: 'F10' }));
+  // event-display-a's words at the right of its hint line.
+  assert.equal(text(elements(renderHint(session(), null, 'select', 'zh-Hant'))[2]!), text(elements(eventHintMarkup()).at(-1)!));
+});
+
+test('the fade curve button: only on a side with a fade and the gate, chevron only, named with its curve; its menu has the two curves as radios', () => {
+  const faded = session(named('Chorus A · take 3'), [chorus({ fadeIn: { length: '4800', curve: 'equal_power' } })]);
+  const app = renderWith(faded, FULL);
+  const fadeIn = find(app, byAttr('data-part', 'info-fade-in'));
+  const button = find(fadeIn, (el) => el.tag === 'button');
+  assert.equal(elements(fadeIn).at(-1), button, 'the field ends with it');
+  assert.equal(button.attrs['aria-haspopup'], 'menu');
+  assert.equal(button.attrs['aria-label'], 'Fade-in curve: Equal power');
+  assert.equal(button.attrs.title, 'Fade-in curve: Equal power');
+  assert.deepEqual(elements(button).map((el) => el.tag), ['svg'], 'chevron only');
+  assert.deepEqual(findAll(find(app, byAttr('data-part', 'info-fade-out')), (el) => el.tag === 'button'), [], 'no fade out: no button');
+  // Without features.clipFades and clip.set_fade, no fade field and no button.
+  assert.deepEqual(findAll(renderWith(faded, REDUCED), (el) => el.tag === 'button'), []);
+  const menu = elements(parse(renderToStaticMarkup(<FadeCurveMenuView t={translator('en')} side="fadeIn" curve="equal_power" onChoose={() => undefined} />)))[0]!;
+  assert.ok(classes(menu).includes('menu'));
+  const radios = findAll(menu, (el) => el.attrs.role === 'menuitemradio');
+  assert.deepEqual(radios.map((r) => [text(r), r.attrs['aria-checked']]), [['Linear', 'false'], ['Equal power', 'true']]);
+});
+
+// The tip is whole or not there (UI redesign 11.1, "The info line"): one that
+// has no room is left out, never cut to an ellipsis. tipLeftOut decides from
+// the tip's widths; shell.css hides a tip marked data-left-out, keeping its
+// box so that it is measured again when the line changes.
+test('a tip without room for its whole text is left out, and shell.css hides it in place', () => {
+  assert.equal(tipLeftOut({ scrollWidth: 145, clientWidth: 50 }), true);
+  assert.equal(tipLeftOut({ scrollWidth: 96, clientWidth: 96 }), false);
+  assert.equal(tipLeftOut({ scrollWidth: 96, clientWidth: 140 }), false);
+  const css = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'renderer', 'shell.css'), 'utf8');
+  assert.match(css, /\[data-part="info-line"\] > \.tip\[data-left-out\] \{ visibility: hidden; \}/);
 });

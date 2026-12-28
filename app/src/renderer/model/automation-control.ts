@@ -16,7 +16,7 @@
 import { refusalLine } from '../i18n/errors';
 import type { Locale } from '../i18n/locale';
 import type { ArmStateSource } from './arm-store';
-import { armParams, armedOn, automationGates, readCommand, readState, type AutomationGates, type ReadState, type WriteMode } from './automation';
+import { armParams, armedOn, automationGates, readCommand, readState, sameTarget, type ArmedTarget, type AutomationGates, type AutomationTarget, type ReadState, type WriteMode } from './automation';
 import type { CapabilitySelector } from './capabilities';
 import type { ReadModel } from './read-model';
 import { ProtocolError, type SessionClient } from './session-client';
@@ -85,6 +85,22 @@ export class AutomationController {
     if (!command) return false;
     this.#refusals(this.#options.client.execute(command.commands, command.expectedRevision));
     return true;
+  }
+
+  // A lane header's R (m5c-ui-clips-automation): one automation.set_read of
+  // that lane alone; false when nothing is sent (no lane, the edit guard).
+  toggleLaneRead(laneId: string): boolean {
+    const snapshot = this.#options.model.getSnapshot();
+    const lane = snapshot && !this.#options.blocked() ? snapshot.automationLanes.find((l) => l.id === laneId) : undefined;
+    if (!snapshot || !lane) return false;
+    const command = { commands: [{ op: 'automation.set_read', laneId, read: lane.read === false }], expectedRevision: snapshot.revision };
+    this.#refusals(this.#options.client.execute(command.commands, command.expectedRevision));
+    return true;
+  }
+
+  // The arm entry of one target (a lane header's "<mode> write"), or null.
+  armedTarget(target: AutomationTarget): ArmedTarget | null {
+    return this.#options.arm.getSnapshot()?.find((entry) => sameTarget(entry.target, target)) ?? null;
   }
 
   toggleWrite(ref: string): void {

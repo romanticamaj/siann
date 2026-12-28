@@ -5,17 +5,20 @@
 // name and the job's progress until the file is placed or fails.
 //
 // A drop on the event display (drop()) places its files once every import of
-// the drop has ended, done or failed, in drop order: each file one
-// command.execute (media-drop.ts: track.add when its lane is new, and
-// clip.place), sent once the read model reached the job's revision, with the
-// head as expectedRevision; the next waits for the read model to reach the
-// revision the previous one committed. So N files are N revisions and N
-// undos remove the N clips, while the media stay until further undos. Content
-// the session already holds ends done with existing: true and no revision,
-// and its clip is placed with the mediaId the job returns. A failed import
-// removes its placeholder and raises a toast with the engine's code and the
-// file name; the other files keep the lanes the drop gave them. The Media
-// tab's Import (importFiles()) imports and places nothing. While `blocked`
+// the drop has ended, done or failed, in drop order, in one command.execute
+// (m5c-ui-media-meter; UI redesign 11.1, "One undo for an import";
+// media-drop.ts batchPlacementCommand: a track.add per new lane and a
+// clip.place per file), sent once the read model reached the last job's
+// revision, with the head as expectedRevision. So the clips of an import are
+// one revision and one undo removes them all, while each file's media entry
+// stays its own revision (Jobs v0). Content the session already holds ends
+// done with existing: true and no revision, and its clip is placed with the
+// mediaId the job returns. A failed import removes its placeholder and raises
+// one sentence for its code naming the file (never the code alone); the other
+// files keep the lanes the drop gave them. The import options
+// (import(paths, mode, target)) place the same way: on one track one after
+// another from the position, or each file on a new track at the position; the
+// media list only (importFiles()) imports and places nothing. While `blocked`
 // says a proposal is heard (the edit guard, UI redesign 4.5 C5), a drop and
 // Import send nothing and a toast gives the guard's reason, and a drop whose
 // imports end once heard places no clip and says so. Framework-free.
@@ -26,10 +29,49 @@ import { GUARD_REASON } from './edit-guard';
 import type { MediaEntity } from './document';
 import type { Snapshot } from './read-model';
 import { baseName, type DroppedFile } from './media-bridge';
-import { placementCommand, type DropLane, type DropPlan } from '../timeline/media-drop';
+import { errorText } from '../i18n/errors';
+import type { T } from '../i18n/t';
+import { batchPlacementCommand, sequentialPositions, type BatchItem, type DropLane, type DropPlan } from '../timeline/media-drop';
 
 // How often running jobs are polled.
 export const POLL_MS = 100;
+
+// Where the import options put the files (UI redesign 11.1, "Import options").
+export type ImportMode = 'list' | 'track' | 'tracks';
+
+// The selected track (for 'track') and the transport's position.
+export interface ImportTarget {
+  readonly trackId: string | null;
+  readonly position: bigint;
+}
+
+// The engine codes of a failed import that have their own sentence.
+const FAILURE_KEYS = {
+  unsupported_media: 'media.failed.unsupported_media',
+  decode_failed: 'media.failed.decode_failed',
+  too_large: 'media.failed.too_large',
+  not_found: 'media.failed.not_found',
+  io_error: 'media.failed.io_error',
+  cancelled: 'media.failed.cancelled',
+} as const;
+
+// One sentence for a failed file, naming it; never the code alone (report section 6).
+export function importFailureLine(code: string, name: string, t: T): string {
+  const key = Object.prototype.hasOwnProperty.call(FAILURE_KEYS, code) ? FAILURE_KEYS[code as keyof typeof FAILURE_KEYS] : 'media.failed.other';
+  return t(key, { name });
+}
+
+// "WAV and FLAC", "WAV、FLAC 與 AIFF": the formats upper-cased, the last joined by the catalog's word.
+export function formatList(formats: readonly string[], t: T): string {
+  const names = formats.map((f) => f.toUpperCase());
+  if (names.length <= 1) return names.join('');
+  return t('media.listAnd', { list: names.slice(0, -1).join(', '), last: names[names.length - 1]! });
+}
+
+// A dropped file whose type the engine does not import: a sentence naming the formats it does.
+export function refusedLine(name: string, formats: readonly string[], t: T): string {
+  return t('media.refusedFormats', { name, formats: formatList(formats, t) });
+}
 
 // What media-import needs of the session client.
 export interface ImportClient {
@@ -52,6 +94,9 @@ export interface Placeholder {
   readonly lane: (DropLane & { readonly newIndex: number | null }) | null;
   readonly position: bigint | null;
 }
+
+// How the files of one import are placed once every job ended.
+type Placing = { readonly kind: 'lanes' } | { readonly kind: 'track'; readonly trackId: string | null; readonly position: bigint } | { readonly kind: 'tracks'; readonly position: bigint };
 
 // job.status's result of a done import.
 export interface ImportResult {
@@ -147,20 +192,35 @@ export class MediaImporter {
       const newIndex = lane.trackId === null ? fresh++ : null;
       return this.#start(file.name, file.path, { trackId: lane.trackId, newIndex }, plan.position);
     });
-    await Promise.all(entries.map((entry) => entry.ended));
-    // A proposal heard by now: the media stay imported, no clip is placed.
-    const placing = !this.#guarded();
-    for (const entry of entries) {
-      if (placing && entry.state === 'done' && entry.result) await this.#place(entry, entry.result);
-      this.#remove(entry);
-    }
+    await this.#placeAll(entries, { kind: 'lanes' });
   }
 
-  // The Media tab's Import: each file imported, nothing placed.
+  // The import options' choice: the media list only, on one track one after
+  // another from the position, or each file on a new track at the position.
+  async import(paths: readonly string[], mode: ImportMode, target?: ImportTarget): Promise<void> {
+    if (mode === 'list' || !target) return this.importFiles(paths);
+    if (this.#guarded()) return;
+    const lane = (index: number): Placeholder['lane'] => (mode === 'track' ? { trackId: target.trackId, newIndex: target.trackId === null ? 0 : null } : { trackId: null, newIndex: index });
+    const entries = paths.map((file, index) => this.#start(baseName(file), file, lane(index), target.position));
+    await this.#placeAll(entries, mode === 'track' ? { kind: 'track', trackId: target.trackId, position: target.position } : { kind: 'tracks', position: target.position });
+  }
+
+  // The media list only: each file imported, nothing placed.
   async importFiles(paths: readonly string[]): Promise<void> {
     if (this.#guarded()) return;
     const entries = paths.map((file) => this.#start(baseName(file), file, null, null));
     await Promise.all(entries.map((entry) => entry.ended));
+    for (const entry of entries) this.#remove(entry);
+  }
+
+  // Once every import ended: one command.execute for the done files.
+  async #placeAll(entries: readonly Entry[], placing: Placing): Promise<void> {
+    await Promise.all(entries.map((entry) => entry.ended));
+    // A proposal heard by now: the media stay imported, no clip is placed.
+    if (!this.#guarded()) {
+      const done = entries.filter((entry): entry is Entry & { result: ImportResult } => entry.state === 'done' && entry.result !== null);
+      if (done.length > 0) await this.#place(done, placing);
+    }
     for (const entry of entries) this.#remove(entry);
   }
 
@@ -248,30 +308,58 @@ export class MediaImporter {
   #fail(entry: Entry, code: string): void {
     if (entry.state !== 'importing') return;
     entry.state = 'failed';
-    this.#toast('media.importFailed', { name: entry.name, code });
+    const text = (locale: Locale) => importFailureLine(code, entry.name, translator(locale));
+    this.#options.toasts.push(text(this.#options.locale()), text);
     this.#remove(entry);
     entry.end();
   }
 
-  async #place(entry: Entry, result: ImportResult): Promise<void> {
+  async #place(entries: ReadonlyArray<Entry & { result: ImportResult }>, placing: Placing): Promise<void> {
     const { client } = this.#options;
-    await this.#reach(result.revision);
+    // The head once every done job's revision reached the read model.
+    let last: number | null = null;
+    let lastRevision: string | undefined;
+    for (const entry of entries) {
+      const n = revisionNumber(entry.result.revision);
+      if (n !== null && (last === null || n > last)) {
+        last = n;
+        lastRevision = entry.result.revision;
+      }
+    }
+    await this.#reach(lastRevision);
     const snapshot = client.model.getSnapshot();
-    if (!snapshot || entry.lane === null || entry.position === null) return;
-    const media = snapshot.entities[`media:${result.mediaId}`] as MediaEntity | undefined;
-    const frames = media?.frames ?? result.frames;
-    if (typeof frames !== 'string') return;
-    const command = placementCommand(snapshot, entry.lane, { mediaId: result.mediaId, name: media?.name ?? result.name, frames }, entry.position, {
+    if (!snapshot) return;
+    const placed: Array<{ entry: Entry; media: { mediaId: string; name?: string; frames: string } }> = [];
+    for (const entry of entries) {
+      const media = snapshot.entities[`media:${entry.result.mediaId}`] as MediaEntity | undefined;
+      const frames = media?.frames ?? entry.result.frames;
+      if (typeof frames !== 'string') continue;
+      const name = media?.name ?? entry.result.name;
+      placed.push({ entry, media: { mediaId: entry.result.mediaId, ...(name !== undefined ? { name } : {}), frames } });
+    }
+    if (placed.length === 0) return;
+    let items: BatchItem[];
+    if (placing.kind === 'track') {
+      const positions = sequentialPositions(placing.position, placed.map((p) => p.media.frames));
+      items = placed.map((p, i) => ({ lane: { trackId: placing.trackId }, group: 0, media: p.media, position: positions[i]! }));
+    } else if (placing.kind === 'tracks') {
+      items = placed.map((p, i) => ({ lane: { trackId: null }, group: i, media: p.media, position: placing.position }));
+    } else {
+      items = placed.flatMap((p) => (p.entry.lane && p.entry.position !== null ? [{ lane: { trackId: p.entry.lane.trackId }, group: p.entry.lane.newIndex ?? undefined, media: p.media, position: p.entry.position }] : []));
+    }
+    const command = batchPlacementCommand(snapshot, items, {
       ...(this.#options.ids?.trackId ? { trackId: this.#options.ids.trackId } : {}),
       ...(this.#options.ids?.clipId ? { clipId: this.#options.ids.clipId } : {}),
     });
+    if (!command) return;
     try {
-      // command.execute answers {revision: {id, ...}}: the next placement waits for that head.
-      const answer = (await client.execute(command.commands, command.expectedRevision)) as { revision?: unknown } | null;
-      const committed = typeof answer?.revision === 'string' ? answer.revision : (answer?.revision as { id?: unknown } | undefined)?.id;
-      if (typeof committed === 'string') await this.#reach(committed);
+      await client.execute(command.commands, command.expectedRevision);
     } catch (error) {
-      this.#toast('media.placeFailed', { name: entry.name, code: codeOf(error) });
+      const names = placed.map((p) => p.entry.name);
+      const code = codeOf(error);
+      const message = error instanceof Error ? error.message : '';
+      const text = (locale: Locale) => translator(locale)('media.placeFailedFiles', { names: names.join(', '), reason: errorText(code, message, locale) });
+      this.#options.toasts.push(text(this.#options.locale()), text);
     }
   }
 
@@ -291,11 +379,6 @@ export class MediaImporter {
         resolve();
       });
     });
-  }
-
-  #toast(key: 'media.importFailed' | 'media.placeFailed', values: { name: string; code: string }): void {
-    const text = (locale: Locale) => translator(locale)(key, values);
-    this.#options.toasts.push(text(this.#options.locale()), text);
   }
 
   #remove(entry: Entry): void {

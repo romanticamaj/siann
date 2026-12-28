@@ -12,6 +12,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { refusalLine } from '../../src/renderer/i18n/errors';
+import { translator } from '../../src/renderer/i18n/t';
+import { writeMenuChange, writeMenuItems } from '../../src/renderer/shell/write-menu';
 import {
   armParams,
   armedOn,
@@ -232,4 +234,44 @@ test('a refusal raises one toast with the error\'s catalog line', async () => {
     await settle();
     assert.deepEqual(r.toasts, [refusalLine(code, 'the engine says no', 'en')], code);
   }
+});
+
+// m5c-ui-clips-automation (UI redesign 11.1, "A click adds a point, and W's
+// menu"): W's menu, on every W, is .mh "Write mode", Touch, Latch and Write as
+// radios each with a sentence, then Trim as a checkbox, disabled with its
+// reason under Write. A choice is the controller's choose for that channel:
+// it re-arms that channel when armed and arms nothing.
+test('W\'s menu model: the three modes as radios with their sentences, then Trim; the shown choice checked', () => {
+  const en = translator('en');
+  const items = writeMenuItems({ mode: 'latch', trim: true }, en);
+  assert.deepEqual(
+    items.map((i) => [i.id, en(i.label), i.role, i.checked === true, i.group, i.disabled]),
+    [
+      ['touch', 'Touch', 'menuitemradio', false, 0, false],
+      ['latch', 'Latch', 'menuitemradio', true, 0, false],
+      ['write', 'Write', 'menuitemradio', false, 0, false],
+      ['trim', 'Trim', 'menuitemcheckbox', true, 1, false],
+    ],
+  );
+  assert.equal(items[0]!.head, 'Write mode');
+  assert.deepEqual(items.slice(0, 3).map((i) => i.hint), [
+    'Back to the existing curve when you let go',
+    'Keeps the last value after you let go, until playback stops',
+    'Overwrites everything while playing',
+  ]);
+  const write = writeMenuItems({ mode: 'write', trim: false }, en);
+  assert.deepEqual([write[3]!.disabled, write[3]!.reason, write[3]!.checked], [true, 'Trim works with Touch and Latch only', false]);
+  assert.deepEqual(writeMenuChange('latch', { mode: 'touch', trim: false }), { mode: 'latch' });
+  assert.deepEqual(writeMenuChange('trim', { mode: 'touch', trim: false }), { trim: true });
+  assert.deepEqual(writeMenuChange('trim', { mode: 'latch', trim: true }), { trim: false });
+});
+
+test('a choice in a channel\'s W menu re-arms that channel when armed and arms nothing otherwise', () => {
+  const B = 'track:trk_b';
+  const r = rig({ armed: [{ target: gain(B), mode: 'touch', trim: false }] });
+  r.controller.choose(writeMenuChange('latch', r.controller.shown(A)), A);
+  assert.equal(r.sent.length, 0, 'A is not armed: nothing is armed');
+  assert.deepEqual(r.controller.getChoice(), { mode: 'latch', trim: false });
+  r.controller.choose(writeMenuChange('write', r.controller.shown(B)), B);
+  assert.deepEqual(r.sent, [{ method: 'automation.arm', params: { targets: [gain(B), pan(B)], mode: 'write' } }]);
 });

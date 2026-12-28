@@ -109,7 +109,8 @@ async function sent(): Promise<Request[]> {
 
 // The requests a gesture caused: polls and reads (a sync after a commit, the plan list) are not gestures.
 const READ = /\.(status|devices|sync|fetch|list|capabilities|describe|get|subscribe|unsubscribe)$/;
-const gestures = (requests: readonly Request[]) => requests.filter((r) => !READ.test(r.method));
+// Nor is the Meter tab's reset when playback (here recording) starts (m5c-ui-media-meter).
+const gestures = (requests: readonly Request[]) => requests.filter((r) => !READ.test(r.method) && r.method !== 'meter.reset_loudness');
 
 async function armed(): Promise<string[]> {
   return (await engine!.call('engine.status')).armed as string[];

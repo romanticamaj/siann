@@ -472,7 +472,7 @@ test('(f) the marker head: + Marker, + Cycle over the locators, Go to, and a mar
   await page.mouse.click(point.x, point.y, { button: 'right' });
   await expect(menu).toBeVisible();
   await oneEdit('delete', () => menu.getByRole('menuitem', { name: /^Delete marker/ }).click());
-  expect((await shapes()).some((s) => s.id === position.id)).toBe(false);
+  await expect.poll(async () => (await shapes()).some((s) => s.id === position.id)).toBe(false);
 });
 
 test('(g) a right-click on either half of the snap field opens the snap type menu', async () => {

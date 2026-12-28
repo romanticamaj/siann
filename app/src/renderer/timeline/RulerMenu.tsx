@@ -26,19 +26,21 @@ export function MenuItems<Id extends string>({ t, items, testid, onChoose }: { t
       {items.map((item, i) => (
         <Fragment key={item.id}>
           {i > 0 && items[i - 1]!.group !== item.group ? <hr /> : null}
+          {item.head === undefined ? null : <div className="mh">{item.head}</div>}
           <button
             type="button"
-            className="mi"
-            role="menuitem"
-            data-testid={`${testid}-${item.id}`}
+            className={item.checked ? 'mi chk' : 'mi'}
+            role={item.role ?? 'menuitem'}
+            data-testid={item.testid ?? `${testid}-${item.id}`}
             tabIndex={-1}
+            aria-checked={item.role === 'menuitemradio' || item.role === 'menuitemcheckbox' ? item.checked === true : undefined}
             aria-disabled={item.disabled ? true : undefined}
             onClick={() => {
               if (!item.disabled) onChoose(item.id);
             }}
           >
-            {t(item.label)}
-            {item.disabled && item.reason ? <small>{item.reason}</small> : item.key === '' ? null : <kbd>{item.key}</kbd>}
+            {item.text ?? t(item.label)}
+            {item.disabled && item.reason ? <small>{item.reason}</small> : item.hint ? <small>{item.hint}</small> : item.key === '' ? null : <kbd>{item.key}</kbd>}
           </button>
         </Fragment>
       ))}

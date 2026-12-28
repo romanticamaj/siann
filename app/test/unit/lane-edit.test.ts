@@ -8,8 +8,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { MINUS_INFINITY_MILLI_DB, positionOfValue } from '../../src/renderer/timeline/automation-lanes';
-import { addPoint, laneCommand, movePoints, moveSegment, removePoints, shiftValue } from '../../src/renderer/timeline/lane-edit';
+import { MINUS_INFINITY_MILLI_DB, laneValueAt, positionOfValue } from '../../src/renderer/timeline/automation-lanes';
+import { addPoint, laneCommand, laneDragged, movePoints, moveSegment, removePoints, segmentPoint, shiftValue, type LaneDrag } from '../../src/renderer/timeline/lane-edit';
 import { appliedLanes } from './support/apply';
 import { lane, sampleSnapshot, withLanes } from './support/timeline';
 
@@ -85,4 +85,61 @@ test('the command: set_points with the whole list on a lane, add_lane read true 
   // Removing the last point leaves the lane.
   const bare = laneCommand(snapshot, TARGET, [], null)!;
   assert.deepEqual(appliedLanes(snapshot, bare.commands as never).automationLanes[0]!.points, []);
+});
+
+// m5c-ui-clips-automation (UI redesign 11.1, "A click adds a point, and W's
+// menu"): with Object Selection a press on empty row space adds a point as
+// Draw does; a press on a segment released without a drag adds a point at
+// that frame with the curve's value there, so the shape does not change; a
+// drag on a segment stays the segment's. One command per release.
+const ROW_BOX = { y: 0, height: 72 };
+function dragOf(snapshot: ReturnType<typeof sampleSnapshot>, over: Partial<LaneDrag>): LaneDrag {
+  const laneEntity = snapshot.automationLanes[0] ?? null;
+  return {
+    row: { key: `${TARGET.ref}/${TARGET.param}`, target: TARGET, kind: 'pan', lane: laneEntity, name: { kind: 'pan' } },
+    box: ROW_BOX,
+    snapshot,
+    points: laneEntity?.points ?? [],
+    grabbed: { part: 'segment', index: 0 },
+    drawn: false,
+    startX: 10,
+    startY: 10,
+    dx: 0,
+    dy: 0,
+    noSnap: false,
+    moved: false,
+    ...over,
+  };
+}
+
+test('a click on a segment adds a point there with the curve\'s value; the shape does not change', () => {
+  const added = segmentPoint(POINTS, 'pan', 150n);
+  assert.deepEqual(added, { points: P([['100', 0], ['150', 500], ['200', 1000], ['300', 2000]]), position: '150' });
+  for (const frame of [100n, 120n, 175n, 250n, 400n]) assert.equal(laneValueAt('pan', added.points, frame), laneValueAt('pan', POINTS, frame), `the curve at ${frame}`);
+  const gain = P([['0', 0], ['1000', -12_000]]);
+  assert.deepEqual(segmentPoint(gain, 'gain', 250n).points[1], { position: '250', value: -3000 });
+});
+
+test('a released segment press: unmoved it adds the point, dragged it moves the segment; one command either way', () => {
+  const snapshot = withLanes(sampleSnapshot(), [lane('lane_old', TARGET.ref, 'pan', [['100', 0], ['200', 1000], ['300', 2000]])]);
+  const click = laneDragged(dragOf(snapshot, { grabbed: { part: 'segment', index: 0 }, at: 150n }), 0n, (f) => f);
+  assert.deepEqual(click.points, P([['100', 0], ['150', 500], ['200', 1000], ['300', 2000]]));
+  assert.deepEqual(click.selected, ['150'], 'the new point is the selection');
+  const command = laneCommand(snapshot, TARGET, click.points, null)!;
+  assert.equal(command.commands.length, 1);
+  assert.equal((command.commands[0] as { op: string }).op, 'automation.set_points');
+  // A drag past the threshold stays the segment's: its two points in value only.
+  const dragged = laneDragged(dragOf(snapshot, { grabbed: { part: 'segment', index: 1 }, at: 250n, dy: -7.2, moved: true }), 0n, (f) => f);
+  assert.deepEqual(dragged.points.map((p) => p.position), ['100', '200', '300']);
+  assert.deepEqual(dragged.selected, []);
+  assert.deepEqual(dragged.points, moveSegment(POINTS, 'pan', 1, -(-7.2) / (72 - 8)));
+});
+
+test('a press on empty row space with Object Selection adds a point as Draw does: one add_lane on a row without a lane', () => {
+  const empty = sampleSnapshot();
+  const added = addPoint([], 'pan', 480n, 2500);
+  const drawn = laneDragged(dragOf(empty, { points: added.points, grabbed: { part: 'points', positions: new Set([added.position]), at: added.position }, drawn: true }), 0n, (f) => f);
+  assert.deepEqual(drawn.points, P([['480', 2500]]));
+  const command = laneCommand(empty, TARGET, drawn.points, 'lane_0011223344556677')!;
+  assert.deepEqual(command.commands, [{ op: 'automation.add_lane', laneId: 'lane_0011223344556677', target: TARGET, points: P([['480', 2500]]), read: true }]);
 });

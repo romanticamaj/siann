@@ -51,7 +51,7 @@ import { editChannel } from './mixer/channel-edit';
 import { ChannelZone } from './mixer/ChannelZone';
 import { effectiveLayout } from './shell/layout';
 
-import { localeStore } from './i18n/t';
+import { localeStore, translator } from './i18n/t';
 import { runMenuCommand } from './shell/app-menu';
 import { projectMenuEntries, type ProjectMenuEntry } from './shell/ProjectMenu';
 import type { CommandRegistry } from './keys/commands';
@@ -107,6 +107,13 @@ import type { ToastStore } from './shell/toast-store';
 import { NO_TRACKS, pruneTracks, selectTrack, type TrackSelectMode, type TrackSelection } from './timeline/selection';
 import { Timeline } from './timeline/Timeline';
 import { MediaTab, type MediaHost } from './media/MediaTab';
+import { ImportOptionsDialog } from './media/ImportOptionsDialog';
+import { ImportOptions, type ImportContext, type ImportStorage } from './model/import-options';
+import { acceptedFormats } from './model/media-bridge';
+import { MeterSettingsStore, type MeterStorage } from './model/meter-settings';
+import { watchResetOnPlay } from './model/reset-on-play';
+import { HOLD_SECONDS } from './mixer/peak-hold';
+import type { TrackEntity } from './model/document';
 import { bindRecordCommands, monitoredTracks, recordGates, type CardAnchor, type CardCase } from './model/record';
 import { AutomationContext } from './shell/automation-context';
 import type { AutomationController } from './model/automation-control';
@@ -174,6 +181,9 @@ export interface AppProps {
   readonly inserts?: InsertsHost;
   // Importing audio and the Media tab (m5b-ui-media).
   readonly media?: MediaHost | null;
+  // Where the import options and the Meter tab's settings are kept on this
+  // computer (localStorage; m5c-ui-media-meter); null keeps them for the window only.
+  readonly storage?: (ImportStorage & MeterStorage) | null;
   // Recording (m5b-ui-recording): the record state and its actions.
   readonly record?: RecordHost | null;
   // R, W and the write mode (m6a-ui-automation).
@@ -232,6 +242,7 @@ export function App({
   onAudioMidiSetup,
   inserts,
   media = null,
+  storage = null,
   record = null,
   automation = null,
   buses: givenBuses,
@@ -374,7 +385,7 @@ export function App({
     setTracks(NO_TRACKS);
     buses.set(null);
     setRemoving(null);
-    insertsRef.current?.picker.cancelApprove();
+    insertsRef.current?.picker.cancel();
   }, [reconnects, epoch, buses]);
   // Projects: the key commands and menu items, and the start view.
   useEffect(() => project.bind(commands, () => capabilitySelector(client.getState().capabilities)), [project, commands, client]);
@@ -497,6 +508,71 @@ export function App({
   // R arms the selected track; Num * and Ctrl+Shift+R record (m5b-ui-recording).
   const selectedRef = useRef(tracks.primary);
   selectedRef.current = tracks.primary;
+  // The Meter tab's settings (m5c-ui-media-meter): the hold applies to every
+  // meter (the MixConsole shares the store); reset when playback starts
+  // resets the integrated loudness and clears the peaks on the transport's
+  // stopped-to-playing edge.
+  const [meterSettings] = useState(() => new MeterSettingsStore(storage));
+  useEffect(() => {
+    const apply = () => meterStore.setHold(meterSettings.getSnapshot().hold === 'reset' ? Infinity : HOLD_SECONDS);
+    apply();
+    return meterSettings.subscribe(apply);
+  }, [meterSettings, meterStore]);
+  useEffect(
+    () =>
+      watchResetOnPlay({
+        source: { subscribe: (listener) => realtime.subscribe(listener), playing: () => realtime.playhead()?.playing === true },
+        enabled: () => meterSettings.getSnapshot().resetOnPlay,
+        listed: () => capabilitySelector(client.getState().capabilities).has('meter.reset_loudness'),
+        resetLoudness: () => void client.resetLoudness().catch(() => undefined),
+        clearPeaks: () => meterStore.resetAll(),
+      }),
+    [realtime, meterSettings, client, meterStore],
+  );
+  // The import options (m5c-ui-media-meter): where the files chosen or
+  // dropped on the Media tab go; the selected audio track and the transport's
+  // position as they are when the files arrive.
+  const importContext = useCallback((): ImportContext => {
+    const id = selectedRef.current;
+    const entity = id ? (client.model.select(`track:${id}`) as TrackEntity | undefined) : undefined;
+    const can = capabilitySelector(client.getState().capabilities);
+    const playhead = realtime.playhead()?.playheadSamples;
+    return {
+      track: entity && entity.kind !== 'instrument' ? { id: entity.id, name: entity.name } : null,
+      position: playhead && /^\d+$/.test(playhead) ? BigInt(playhead) : 0n,
+      canPlace: can.command('clip.place'),
+      canAddTrack: can.command('track.add'),
+    };
+  }, [client, realtime]);
+  const importOptions = useMemo(() => (media ? new ImportOptions({ storage, importer: media.importer, context: importContext }) : null), [media, storage, importContext]);
+  const mediaHost = useMemo<MediaHost | null>(
+    () =>
+      media
+        ? {
+            ...media,
+            peaks,
+            ...(importOptions ? { options: importOptions } : {}),
+            cursor: () => {
+              const context = importContext();
+              return { trackId: context.track?.id ?? null, position: context.position };
+            },
+          }
+        : null,
+    [media, peaks, importOptions, importContext],
+  );
+  // Project > Import Audio Files... (no key): the file dialog, then always the options.
+  useEffect(
+    () =>
+      commands.register('window', 'media.import', () => {
+        const bridge = media?.bridge;
+        const can = capabilitySelector(client.getState().capabilities);
+        if (!bridge || !importOptions || !can.has('media.import') || structuralBlocked(plans.getSnapshot().heard)) return false;
+        const formats = acceptedFormats(client.getState().capabilities);
+        void bridge.choose({ formats, label: translator(localeStore().getSnapshot())('media.formats') }).then((paths) => (paths.length > 0 ? importOptions.request(paths, { ask: true }) : undefined));
+        return true;
+      }),
+    [commands, media, importOptions, client, plans],
+  );
   // A card case blocking R or Num * opens its card at the button (m5c-ui-record-path), and so does one found after a press (macOS).
   useEffect(() => {
     const cards = record?.cards;
@@ -616,8 +692,8 @@ export function App({
             </Counted>
           }
           right={<PlanPanel key={epoch} client={client} plans={plans} agents={agents} requests={requests} selection={selection} review={review} reconnects={reconnects} commands={commands} {...(copyAgentConnection ? { copyConnection: copyAgentConnection } : {})} />}
-          rightMedia={<MediaTab key={epoch} client={client} media={media} />}
-          rightMeter={<MeterPanel client={client} realtime={realtime} store={meterStore} />}
+          rightMedia={<MediaTab key={epoch} client={client} media={mediaHost} commands={commands} />}
+          rightMeter={<MeterPanel client={client} realtime={realtime} store={meterStore} settings={meterSettings} />}
           startView={startView ? <StartView project={project} audio={startAudio} /> : null}
           studioSetup={
             <StudioSetup
@@ -639,6 +715,7 @@ export function App({
           {...(deviceChoice ? { pendingInput: deviceChoice } : {})}
         />
         <KeyCommands open={keysOpen} onClose={closeKeys} />
+        {importOptions ? <ImportOptionsDialog options={importOptions} sessionRate={() => client.model.getSnapshot()?.root?.sampleRate ?? 48000} /> : null}
         {exporting ? <ExportDialog controller={exporting} client={client} bundle={bundle} platform={platform} /> : null}
         {renaming ? <RenameDialog controller={renaming} /> : null}
         {inserts && pluginsListed(capabilitySelector(capabilities)) ? <PluginPicker picker={inserts.picker} trackName={trackName} busName={busName} /> : null}

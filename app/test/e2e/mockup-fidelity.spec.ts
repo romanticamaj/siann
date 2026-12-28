@@ -404,6 +404,126 @@ async function startProjectStates(page: Page, dir: string, locale: string, notes
   notes.push(`The start view after Close Project (the new project form and the recent projects, the audio row under them; the top bar the brand, SIANN and the hint) is ${locale}/start-view.app.png, with seeded recent projects (three there, one missing) and the form in a scratch projects folder; ${locale}/start-view.side-by-side.png sets it beside docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/shots/start-a.png (left). The mockup has no audio row (m5c-ui-status-first-run's) and draws the time signature, which this version leaves out (11.3).`);
 }
 
+// m5c-ui-clips-automation's states beside the arrange review's shots (UI
+// redesign 11.1, 11.2; the review's mockup is Chinese only): the window with
+// a clip selected and the info line's underlined values and tip
+// (event-display-a), the clip's menu (its state 1), the menu of empty space
+// (state 2); Vox Lead's lanes open with Volume and Pan (automation-a), a
+// lane's parameter menu (state 1), W's menu (state 2) and the add menu
+// (state 3); and, the app's alone, the info line's fade curve menu. Every
+// menu is closed with Escape; the fade a clip may get for the curve menu, the
+// row closed for the add menu and the lanes are taken back.
+async function clipsAutomationStates(page: Page, dir: string, locale: string, notes: string[]): Promise<void> {
+  const shots = path.join(REPO, 'docs', 'superpowers', 'specs', '2026-12-20-siann-ux-review', 'arrange', 'shots');
+  const shotPath = (mockup: string) => `docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/shots/${mockup}`;
+  const pair = async (file: string, mockup: string, what: string) => {
+    await painted(page);
+    const app = decodePng(await page.screenshot());
+    fs.writeFileSync(path.join(dir, `${file}.app.png`), encodePng(app));
+    fs.writeFileSync(path.join(dir, `${file}.side-by-side.png`), encodePng(sideBySide(decodePng(fs.readFileSync(path.join(shots, mockup))), app)));
+    notes.push(`${what} is ${locale}/${file}.app.png; ${locale}/${file}.side-by-side.png sets it beside ${shotPath(mockup)} (left).`);
+  };
+  const vox = TRACK_IDS[4]!;
+  const engine = await engineClient(page);
+  try {
+    // A clip of Vox Lead selected: the info line's values underlined, its tip at the right.
+    await eventDisplaySettled(page);
+    const rects = await hook<Array<{ clipId: string; trackId: string; x: number; y: number; width: number; height: number }>>(page, 'clips');
+    const clip = rects.find((r) => r.trackId === vox) ?? rects[0]!;
+    const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
+    // The middle of the clip's visible part, clear of its handles at the corners.
+    const [left, right] = [Math.max(0, clip.x), Math.min(canvas.width, clip.x + clip.width)];
+    const at = { x: canvas.x + (left + right) / 2, y: canvas.y + clip.y + clip.height / 2 };
+    await page.mouse.click(at.x, at.y);
+    await expect(page.getByTestId('info-line')).toHaveAttribute('data-clip', clip.clipId);
+    await expect(page.locator('[data-testid="info-line"] .tip')).toBeVisible();
+    await page.mouse.move(VIEW.width - 2, 1);
+    await pair('event-display', 'event-display-a.png', 'A selected clip with the info line\'s editable values underlined and its tip at the right');
+
+    // The clip's menu at the pointer.
+    await page.mouse.click(at.x, at.y, { button: 'right' });
+    await expect(page.getByTestId('clip-menu')).toBeVisible();
+    await pair('clip-menu', 'event-display-a-state1.png', 'The clip\'s menu (its items with their keys; Rename is absent, E-4)');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('clip-menu')).toHaveCount(0);
+
+    // The menu of empty space: bars 1 and 2 of Bass's lane are empty (the resting state's spot).
+    const display = (await page.locator('[data-part="event-display"]').boundingBox())!;
+    await page.mouse.click(display.x + 20, display.y + LANES_TOP + 2 * 53 + 25, { button: 'right' });
+    await expect(page.getByTestId('event-display-menu')).toBeVisible();
+    await pair('space-menu', 'event-display-a-state2.png', 'The menu of empty space (Paste, Move cursor here, Add marker here, Select All, Zoom Full and the tools)');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('event-display-menu')).toHaveCount(0);
+
+    // The fade curve's menu from the info line, on the clip selected again (with a fade in if it has none).
+    await page.mouse.click(at.x, at.y);
+    await expect(page.getByTestId('info-line')).toHaveAttribute('data-clip', clip.clipId);
+    let faded = false;
+    if ((await page.locator('[data-testid^="info-curve-"]').count()) === 0) {
+      await engine.call('command.execute', { commands: [{ op: 'clip.set_fade', clipId: clip.clipId, fadeIn: { length: '4800', curve: 'linear' } }] });
+      faded = true;
+    }
+    const curve = page.locator('[data-testid^="info-curve-"]').first();
+    await curve.click();
+    await expect(page.getByTestId('fade-curve-menu')).toBeVisible();
+    await page.mouse.move(VIEW.width - 2, 1);
+    await painted(page);
+    fs.writeFileSync(path.join(dir, 'fade-curve-menu.app.png'), await page.screenshot());
+    notes.push(`The info line's fade curve menu (Linear and Equal power, the clip's checked) is ${locale}/fade-curve-menu.app.png, the app's alone: event-display-a lists the curve beside the fade fields but does not draw its menu.`);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('fade-curve-menu')).toHaveCount(0);
+    if (faded) await engine.call('session.undo');
+
+    // Vox Lead's lanes: Volume and Pan with their headers and the add row.
+    const arrow = page.getByTestId(`track-lanes-${vox}`);
+    await arrow.click();
+    await expect(arrow).toHaveAttribute('aria-expanded', 'true');
+    const gain = `track:${vox}/gain`;
+    const pan = `track:${vox}/pan`;
+    await expect(page.getByTestId(`lane-head-${gain}`)).toBeVisible();
+    await eventDisplaySettled(page);
+    await page.mouse.move(VIEW.width - 2, 1);
+    await pair('automation-lanes', 'automation-a.png', 'Vox Lead\'s automation rows open (each header: the parameter\'s menu, the value at the cursor, its own R, the close button and the point count; the scale on the canvas; the add row last)');
+
+    // A lane's parameter menu at its button.
+    await page.getByTestId(`lane-param-${gain}`).click();
+    await expect(page.getByTestId('lane-param-menu')).toBeVisible();
+    await pair('lane-param-menu', 'automation-a-state1.png', 'The Volume row\'s parameter menu (Channel: Volume checked, the send levels; the slots\' parameters that have a lane; no "other parameters" item, as the engine lists none)');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('lane-param-menu')).toHaveCount(0);
+
+    // W's menu: a right-click on Vox Lead's W, which arms nothing.
+    await page.getByTestId(`track-write-${vox}`).click({ button: 'right' });
+    await expect(page.getByTestId('write-menu')).toBeVisible();
+    await pair('write-menu', 'automation-a-state2.png', 'W\'s menu on Vox Lead\'s header (the write modes with a sentence each, and Trim)');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('write-menu')).toHaveCount(0);
+
+    // The add menu: with every parameter shown, Pan's row is closed first so that it lists something.
+    const add = page.getByTestId(`lane-add-${vox}`);
+    const closed = (await add.getAttribute('aria-disabled')) === 'true';
+    if (closed) {
+      await page.getByTestId(`lane-close-${pan}`).click();
+      await expect(add).not.toHaveAttribute('aria-disabled', 'true');
+    }
+    await add.click();
+    await expect(page.getByTestId('lane-add-menu')).toBeVisible();
+    await pair('lane-add-menu', 'automation-a-state3.png', `The add row's menu (what the track does not show${closed ? '; Pan\'s row closed first, since Vox Lead shows every parameter it has' : ''})`);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('lane-add-menu')).toHaveCount(0);
+    if (closed) {
+      await add.click();
+      await page.getByTestId('lane-add-menu').getByTestId(`lane-add-menu-${pan}`).click();
+      await expect(page.getByTestId(`lane-head-${pan}`)).toBeVisible();
+    }
+    await arrow.click();
+    await expect(arrow).toHaveAttribute('aria-expanded', 'false');
+    await eventDisplaySettled(page);
+  } finally {
+    engine.close();
+  }
+}
+
 // m5b-ui-recording's app-only states (see the call in the gate's test). Vox
 // Lead is armed on Mono In 1 with the fake device's input open (stageSession).
 async function recordingStates(page: Page, dir: string, locale: string, notes: string[], parts: readonly Part[]): Promise<void> {
@@ -608,6 +728,81 @@ async function sendsBusesStates(page: Page, dir: string, locale: string, notes: 
   }
 }
 
+// m5c-ui-inserts' states (UI redesign 11.1, "Inserts and the plugin
+// picker"), beside the mix-ai mockup's shots (Chinese only, 11.2): the picker
+// at an empty slot of Kick and a loaded slot's menu (inserts-a), then a slot
+// whose plugin is not on this computer and one not allowed yet, each with
+// its menu (inserts-states 5 and 6). The two slots are inserted by one
+// command.execute each and taken back after; the test plugin is allowed
+// again. Without SIANN_TEST_PLUGIN_CLAP the racks hold no plugin: skipped.
+async function insertsStates(page: Page, dir: string, locale: string, notes: string[]): Promise<void> {
+  const plugin = process.env.SIANN_TEST_PLUGIN_CLAP;
+  if (!plugin) {
+    notes.push('SIANN_TEST_PLUGIN_CLAP is not set: the picker and the slot states of m5c-ui-inserts were not shot.');
+    return;
+  }
+  const shots = path.join(REPO, 'docs', 'superpowers', 'specs', '2026-12-20-siann-ux-review', 'mix-ai', 'shots');
+  const pair = async (file: string, mockup: string) => {
+    await painted(page);
+    const app = decodePng(await page.screenshot());
+    fs.writeFileSync(path.join(dir, `${file}.app.png`), encodePng(app));
+    fs.copyFileSync(path.join(shots, mockup), path.join(dir, `${file}.mockup.png`));
+    fs.writeFileSync(path.join(dir, `${file}.side-by-side.png`), encodePng(sideBySide(decodePng(fs.readFileSync(path.join(shots, mockup))), app)));
+  };
+  const kick = TRACK_IDS[0]!;
+  const keys = TRACK_IDS[3]!;
+  const strip = (id: string) => page.getByTestId(`mixer-strip-${id}`).locator('.ins[data-rack="inserts"]');
+  await expect(strip(kick).locator('.slot:not(.empty)')).toHaveCount(1);
+  // The picker at Kick's empty slot.
+  await strip(kick).locator('.slot.empty').first().click();
+  const picker = page.getByTestId('plugin-picker');
+  await expect(picker).toBeVisible();
+  await expect(picker.getByTestId('picker-install').first()).toBeVisible();
+  await page.mouse.move(VIEW.width - 2, 1);
+  await pair('inserts-a', 'inserts-a.png');
+  notes.push(`The plugin picker at Kick's empty slot (the head with the owner, the search field, All plugins with each install's format, the key hints) is ${locale}/inserts-a.app.png; ${locale}/inserts-a.side-by-side.png sets it beside docs/superpowers/specs/2026-12-20-siann-ux-review/mix-ai/shots/inserts-a.png (left; ${locale}/inserts-a.mockup.png). The mockup's picker sits over Bass with Recently used; here the slots were filled by the protocol, so no plugin was used from the picker yet.`);
+  await page.keyboard.press('Escape');
+  await expect(picker).toHaveCount(0);
+  // A loaded slot's menu.
+  await strip(kick).locator('.slot:not(.empty)').first().click({ button: 'right' });
+  await expect(page.getByTestId('insert-menu')).toBeVisible();
+  await page.mouse.move(VIEW.width - 2, 1);
+  await pair('insert-menu', 'inserts-a.png');
+  notes.push(`A loaded slot's menu (Open editor, Bypass, Replace plugin…, Remove, with their hints) is ${locale}/insert-menu.app.png; ${locale}/insert-menu.side-by-side.png sets it beside inserts-a.png (left), whose slot menu is drawn beside the picker.`);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('insert-menu')).toHaveCount(0);
+  // A missing slot on Kick and a not-allowed one on Keys, each with its menu.
+  const engine = await engineClient(page);
+  try {
+    const registry = (await engine.call('plugin.registry')) as { plugins: Array<{ format: string; path: string; uid: string | null }> };
+    const install = registry.plugins.find((p) => path.basename(p.path) === path.basename(plugin))!;
+    await engine.call('command.execute', { commands: [{ op: 'plugin.insert', trackId: kick, index: 1, slotId: 'slt_fid_gone', descriptor: { format: 'clap', uid: 'org.example.lsp-compressor', name: 'LSP Compressor', path: path.join(os.tmpdir(), 'siann-fidelity-gone', 'LSP Compressor.clap') }, stateBlob: null }] });
+    await engine.call('plugin.approve', { format: install.format, path: install.path, approved: false });
+    await engine.call('command.execute', { commands: [{ op: 'plugin.insert', trackId: keys, index: 1, slotId: 'slt_fid_wait', descriptor: { format: install.format, uid: install.uid ?? 'org.siann.test-plugin', name: 'SIANN Test Plugin', path: install.path }, stateBlob: null }] });
+    await expect(page.getByTestId('slot-slt_fid_gone')).toHaveAttribute('data-words', 'missing');
+    await expect(page.getByTestId('slot-slt_fid_wait')).toHaveAttribute('data-words', 'notAllowed');
+    await page.getByTestId('slot-open-slt_fid_gone').click();
+    await expect(page.getByTestId('insert-state-menu')).toBeVisible();
+    await page.mouse.move(VIEW.width - 2, 1);
+    await pair('inserts-states', 'inserts-states.png');
+    notes.push(`A slot whose plugin is not on this computer (Kick's second: the warn icon, the name and "Missing") with its menu (state 5: what that means, Use another plugin…, Remove this slot), and Keys' second slot not allowed yet ("Locked"), is ${locale}/inserts-states.app.png; ${locale}/inserts-states.side-by-side.png sets it beside docs/superpowers/specs/2026-12-20-siann-ux-review/mix-ai/shots/inserts-states.png (left; ${locale}/inserts-states.mockup.png). The picker's reading, none found and checking states cannot be held against the real engine: unit renders only.`);
+    await page.keyboard.press('Escape');
+    await page.getByTestId('slot-open-slt_fid_wait').click();
+    await expect(page.getByTestId('insert-state-allow')).toBeVisible();
+    await page.mouse.move(VIEW.width - 2, 1);
+    await pair('inserts-states.not-allowed', 'inserts-states.png');
+    notes.push(`The menu of the slot not allowed yet (state 6: Use another plugin…, Allow…, Remove this slot) is ${locale}/inserts-states.not-allowed.app.png, beside inserts-states.png in ${locale}/inserts-states.not-allowed.side-by-side.png.`);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('insert-state-menu')).toHaveCount(0);
+    await engine.call('session.undo');
+    await engine.call('session.undo');
+    await engine.call('plugin.approve', { format: install.format, path: install.path, approved: true });
+    await expect(page.locator('[data-testid="slot-slt_fid_gone"], [data-testid="slot-slt_fid_wait"]')).toHaveCount(0);
+  } finally {
+    engine.close();
+  }
+}
+
 // m6a-ui-automation's app-only states (UI redesign 3.2, "Automation lanes";
 // 3.5): the mockup draws W unlit, the Automation section shut, no lane row and
 // the Draw tool not chosen. Vox Lead, the mockup's selected track, is armed
@@ -663,7 +858,7 @@ async function automationStates(page: Page, dir: string, locale: string, notes: 
     await expect.poll(async () => (await gainRow())?.points.length ?? 0).toBe(curve.length);
     await eventDisplaySettled(page);
     await shootRegion('project-zone', 'project-zone.lanes.app.png');
-    notes.push(`Kick's automation lanes open (the arrow at its header's lower-left corner; Volume with a curve of five points, Pan dimmed since its read is off) with Vox Lead's W lit on its header is ${locale}/project-zone.lanes.app.png, the app's alone: the mockup draws the arrow and the lane rows nowhere. Compare it with ${locale}/project-zone.mockup.png.`);
+    notes.push(`Kick's automation lanes open (the arrow at its header's lower-left corner; Volume with a curve of five points, Pan dimmed since its read is off) with Vox Lead's W lit on its header is ${locale}/project-zone.lanes.app.png. The redesign mockup draws no lane row; the reference for the rows is the arrange review's automation-a, which ${locale}/automation-lanes.side-by-side.png sets beside the app (m5c-ui-clips-automation's states, below).`);
 
     // The Draw tool chosen and dragging a point, before the release.
     await page.getByTestId('tool-draw').click();
@@ -979,10 +1174,19 @@ for (const [locale, setting] of Object.entries(MANIFEST.locales)) {
     // removal confirmation (taken back after).
     await sendsBusesStates(page, dir, locale, notes, mockupParts.parts);
 
+    // m5c-ui-inserts' states beside the mix-ai mockup's shots: the picker at
+    // a slot, a loaded slot's menu, a missing and a not-allowed slot with
+    // their menus (taken back after).
+    await insertsStates(page, dir, locale, notes);
+
     // m6a-ui-automation's states the mockup does not draw, the app's alone:
     // W lit, the Automation section open, a track's lanes open and the Draw
     // tool dragging a point (taken back after).
     await automationStates(page, dir, locale, notes, mockupParts.parts);
+
+    // m5c-ui-clips-automation's states beside the arrange review's shots
+    // (event-display-a and automation-a), and the fade curve menu alone.
+    await clipsAutomationStates(page, dir, locale, notes);
 
     // m5b-ui-recording's states the mockup does not draw, the app's alone,
     // after every measurement (they commit a take and restart the engine):

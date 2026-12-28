@@ -97,9 +97,11 @@ import { announceDeviceChanges, announceReconnects, ToastStore } from './shell/t
 import { DeviceListStore } from './model/device-list';
 import { setCommitSink } from './shell/Counted';
 import { displayWrites, transportEnabled } from './shell/Transport';
+import { laneValueFrames } from './timeline/LaneHeads';
 import type { MeterTestHooks } from './mixer/MixerMeters';
 import type { EditorTestHooks } from './editor/SampleEditorCanvas';
 import { PickerController } from './mixer/picker';
+import { createRecentPlugins } from './mixer/plugin-recent';
 import { BusSelection } from './mixer/bus-selection';
 import { PluginActions } from './model/plugin-actions';
 import { createFrameRecorder, installFrameMarks, readyLineAt, type FrameTestHooks } from './perf/frame-marks';
@@ -190,6 +192,8 @@ declare global {
     // latched() reads it.
     __siannTransport?: {
       displayWrites(): number;
+      // The animation frames the lane headers' values ran (m5c-ui-clips-automation).
+      laneValueFrames(): number;
       playhead(): string | null;
       latch(ref: string, at: string, level: number): void;
       latched(): HeardLatchReading | null;
@@ -220,6 +224,15 @@ declare global {
 }
 
 function localStorageOrNull(): LocaleStorage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+// localStorage for the import options and the Meter tab's settings (m5c-ui-media-meter).
+function windowStorage(): Storage | null {
   try {
     return window.localStorage;
   } catch {
@@ -300,6 +313,7 @@ if (testHooks) {
   const heard = new HeardLatch(realtime);
   window.__siannTransport = {
     displayWrites,
+    laneValueFrames,
     playhead: () => realtime.playhead()?.playheadSamples ?? null,
     latch: (ref, at, level) => heard.arm(ref, at, level),
     latched: () => heard.read(),
@@ -468,7 +482,17 @@ if (testHooks) window.__siannMedia = { seen: () => importer.seen(), results: () 
 
 // The insert racks (m5b-ui-inserts-master): the plugin methods, the picker an empty slot opens, and engine.status for each slot's state.
 const pluginActions = new PluginActions({ client, toasts, locale: () => locales.getSnapshot() });
-const inserts = { actions: pluginActions, picker: new PickerController({ actions: pluginActions }), status: engineStatus };
+// m5c-ui-inserts: the picker's recent plugins (this computer's, localStorage),
+// and the methods it asks for: the editor after an insert, plugin.approve
+// after the question (3.0).
+const pluginsCan = () => capabilitySelector(client.getState().capabilities);
+const picker = new PickerController({
+  actions: pluginActions,
+  recent: createRecentPlugins({ storage: localStorageOrNull() }),
+  canEditor: () => pluginsCan().has('plugin.open_editor') && pluginsCan().has('plugin.close_editor'),
+  canApprove: () => pluginsCan().has('plugin.approve'),
+});
+const inserts = { actions: pluginActions, picker, status: engineStatus };
 
 let endpoint: EngineEndpoint | null = null;
 const peaks = new PeaksCache({
@@ -730,6 +754,7 @@ const app = (
     {...(openAudioMidiSetup ? { onAudioMidiSetup: openAudioMidiSetup } : {})}
     inserts={inserts}
     media={media}
+    storage={windowStorage()}
     record={record}
     automation={automation}
     buses={busSelection}

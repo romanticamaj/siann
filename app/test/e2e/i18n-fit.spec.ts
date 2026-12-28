@@ -23,7 +23,7 @@ import { contrastOf } from './support/contrast';
 import { engineClient } from './support/engine-client';
 import { FAKE_INPUT } from './support/launch';
 import { PAD_SWELL_MEDIA, planSteps, prepareBundle } from './support/fidelity-session';
-import { Agent, agentFor, launchApp, seedBundle, selectPlan } from './support/seed';
+import { Agent, agentFor, launchApp, seedBundle, seedUnusedMedia, selectPlan } from './support/seed';
 
 const SIZES = [
   { width: 1440, height: 900 },
@@ -1183,26 +1183,52 @@ test('every step of the fidelity session\'s plan, a placed and a moved clip incl
   expect(failures).toEqual([]);
 });
 
-// m5b-ui-inserts-master: the rack switch, the slot buttons (bypass, e,
-// Remove, the empty slot's +), the Inspector's Inserts section and the open
-// plugin picker fit in en, zh-TW, zh-CN and the pseudo-locale at 1440x900
-// and 1024x700, the lower and the left zone shown (a small window starts
-// with them collapsed). The slot's plugin name ellipsises inside its box by
-// design, so the check is on the controls.
-// A strip's slot shows its buttons while hovered: they are measured on the
-// hovered slot.
+// m5b-ui-inserts-master, m5c-ui-inserts: the rack switch, the strip's slot
+// (its dot and the empty slot's +), the Inspector's Inserts section, the
+// plugin picker at the slot (its head, search field, group heads, a row's
+// format or first-use line, the key hints), the first-use question, the
+// failed panel's buttons and code, a loaded slot's menu, and a missing and a
+// not-allowed slot with their words and menus fit in en, zh-TW, zh-CN and the
+// pseudo-locale at 1440x900 and 1024x700, the lower and the left zone shown
+// (a small window starts with them collapsed). A slot's plugin name
+// ellipsises inside its box by design (the word beside it stays whole), so
+// the check is on the controls and the words. A word is measured against the
+// slot that clips it too, not only its own box: in each shipped locale it
+// ends inside the slot and leaves the name at least one em (D9; the
+// pseudo-locale's padded word is no locale's layout). Chinese text of the
+// module is at least 11 px (11.2, D12).
 const PLUGIN = process.env.SIANN_TEST_PLUGIN_CLAP;
-const RACKS = '[data-part=mixer-racks] button, .slot.empty, .slot:hover button, .islot button, .islot.empty, [data-part=inspector-inserts] .sec-h';
-const PICKER = '.plugin-picker button, .plugin-picker .picker-format, .plugin-picker .picker-state';
+const RACKS = '[data-part=mixer-racks] button, .slot.empty, .insert-slot > .v, .islot button, .islot.empty, .islot-state, [data-part=inspector-inserts] .sec-h';
+const PICKER = '.picker > .ph, .picker > input, .picker .list > .mh, .picker .fmt, .picker .need, .picker > .pf > span';
+const QUESTION = '.dlg.ask h3, .dlg.ask .ft button';
+const FAILED = '.picker .pk-btns button, .picker .pk-state > small';
+// The module's text that the shared rules or shell.css set under 11 px in English.
+const SMALL = '.insert-slot > .v, .islot-state, .picker .need, .picker > .pf > span, .picker .pk-state small, .insert-menu .mi small';
+// A menu's head names the plugin, which ellipsises by design as on the slot.
+// The allowed line (.done) is a sentence, as .about: it may wrap in the
+// pseudo-locale, whose padded sentence is no locale's layout, and stays one
+// line in the shipped locales.
+const MENUS = '.insert-menu .mi';
+const DONE = '.insert-menu .done';
 
 test('the rack switch, the slots, the Inspector\'s Inserts section and the picker fit in every locale at either window size', async () => {
   test.skip(!PLUGIN, 'set SIANN_TEST_PLUGIN_CLAP');
-  test.setTimeout(240_000);
+  test.setTimeout(360_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-inserts-'));
-  const sessionDir = seedBundle(scratch, TRACKS);
-  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], env: { SIANN_ENGINE_TEST_ARGS: JSON.stringify(['--device', 'fake', '--plugin-dir', path.dirname(PLUGIN!)]) } });
+  const broken = path.join(scratch, 'broken-plugins');
+  fs.mkdirSync(broken, { recursive: true });
+  fs.writeFileSync(path.join(broken, 'broken.clap'), 'not a plugin library\n');
+  // A slot whose plugin is not on this computer, and one of the test plugin not allowed yet (it loads at open, before the approval below).
+  const sessionDir = seedBundle(scratch, TRACKS, [], {
+    commands: [
+      { op: 'plugin.insert', trackId: 'trk_voxlead', index: 0, slotId: 'slt_fit_gone', descriptor: { format: 'clap', uid: 'org.example.lsp-compressor', name: 'LSP Compressor', path: path.join(scratch, 'gone', 'LSP Compressor.clap') }, stateBlob: null },
+      { op: 'plugin.insert', trackId: 'trk_voxbg', index: 0, slotId: 'slt_fit_wait', descriptor: { format: 'clap', uid: 'org.siann.test-plugin', name: 'SIANN Test Plugin', path: PLUGIN! }, stateBlob: null },
+    ],
+  });
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], env: { SIANN_ENGINE_TEST_ARGS: JSON.stringify(['--device', 'fake', '--plugin-dir', path.dirname(PLUGIN!), '--plugin-dir', broken]) } });
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  await expect(page.getByTestId('slot-slt_fit_wait')).toHaveAttribute('data-words', 'notAllowed');
   const engine = await engineClient(page);
   const registry = (await engine.call('plugin.registry')) as { plugins: Array<{ format: string; path: string }> };
   const install = registry.plugins.find((p) => path.basename(p.path) === path.basename(PLUGIN!))!;
@@ -1224,25 +1250,78 @@ test('the rack switch, the slots, the Inspector\'s Inserts section and the picke
     }
     return out;
   }, selector);
+  // Each slot's word against the slot that clips it, and the room it leaves the name.
+  const words = () => page.evaluate(() => {
+    const out: Array<{ id: string; word: string; over: number; name: number; em: number }> = [];
+    for (const slot of document.querySelectorAll<HTMLElement>('.slot.insert-slot')) {
+      const v = slot.querySelector<HTMLElement>(':scope > .v');
+      const n = slot.querySelector<HTMLElement>(':scope > .n');
+      if (!v || !n || slot.getClientRects().length === 0) continue;
+      const inner = slot.getBoundingClientRect().left + slot.clientLeft + slot.clientWidth;
+      out.push({ id: slot.dataset.testid ?? '', word: v.textContent ?? '', over: v.getBoundingClientRect().right - inner, name: n.getBoundingClientRect().width, em: parseFloat(getComputedStyle(n).fontSize) });
+    }
+    return out;
+  });
+  const under11 = (selector: string) => page.evaluate((selector) => {
+    const out: string[] = [];
+    for (const el of document.querySelectorAll<HTMLElement>(selector)) {
+      if (el.getClientRects().length === 0 || !(el.textContent ?? '').trim()) continue;
+      const size = parseFloat(getComputedStyle(el).fontSize);
+      if (size < 11) out.push(`${el.className || el.tagName.toLowerCase()} "${(el.textContent ?? '').trim().slice(0, 30)}" is ${size} px, under 11 px`);
+    }
+    return out;
+  }, selector);
+  const picker = page.getByTestId('plugin-picker');
+  const keysSlot = page.getByTestId('mixer-strip-trk_keys').locator('.slot:not(.empty)');
   // At 1440x900 and at 1024x700 (m5b-ui-keymap, acceptance 7).
   for (const size of SIZES) {
     await layOut(size, ['lower', 'left']);
-    await expect(page.getByTestId('mixer-strip-trk_keys').locator('.slot:not(.empty)')).toBeVisible();
+    await expect(keysSlot).toBeVisible();
     await page.getByTestId('track-header-trk_keys').click();
     await expect(page.locator('[data-part="inspector-inserts"] .islot:not(.empty)')).toBeVisible();
     for (const locale of LOCALES) {
       const at = `${locale} ${size.width}x${size.height}`;
       await page.evaluate((next) => (window as unknown as { __siannLocale: { setLocale(l: string): void } }).__siannLocale.setLocale(next), locale);
       await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
-      await page.getByTestId('mixer-strip-trk_keys').locator('.slot:not(.empty)').hover();
-      await expect(page.getByTestId('mixer-strip-trk_keys').locator('.slot:hover button')).toHaveCount(3);
       for (const entry of await measure(RACKS)) failures.push(`${at}: ${entry}`);
+      const zh = locale === 'zh-Hant' || locale === 'zh-Hans';
+      const shown = await words();
+      if (shown.length < 2) failures.push(`${at}: the missing and not-allowed slots show no word`);
+      for (const w of shown) {
+        if (locale !== 'pseudo' && w.over > 0.5) failures.push(`${at}: ${w.id}'s word "${w.word}" is cut by its slot by ${w.over.toFixed(1)} px`);
+        if (locale !== 'pseudo' && w.name < w.em) failures.push(`${at}: ${w.id}'s name has ${w.name.toFixed(1)} px beside "${w.word}", under one em (${w.em} px)`);
+      }
+      if (zh) for (const entry of await under11(SMALL)) failures.push(`${at}: ${entry}`);
+      // The picker, the question, the failed panel.
       await page.getByTestId('mixer-strip-trk_bass').locator('.slot.empty').first().click();
-      await expect(page.getByTestId('plugin-picker')).toBeVisible();
+      await expect(picker).toBeVisible();
       await expect(page.getByTestId('picker-install').first()).toBeVisible();
       for (const entry of await measure(PICKER)) failures.push(`${at}: ${entry}`);
-      await page.getByTestId('picker-close').click();
-      await expect(page.getByTestId('plugin-picker')).toBeHidden();
+      if (zh) for (const entry of await under11(SMALL)) failures.push(`${at}: ${entry}`);
+      await picker.getByTestId('picker-search').fill('broken');
+      await picker.getByTestId('picker-search').press('Enter');
+      await expect(picker.getByTestId('allow-dialog')).toBeVisible();
+      for (const entry of await measure(QUESTION)) failures.push(`${at}: ${entry}`);
+      await picker.getByTestId('allow-ok').click();
+      await expect(picker.getByTestId('picker-state')).toHaveAttribute('data-phase', 'failed');
+      for (const entry of await measure(FAILED)) failures.push(`${at}: ${entry}`);
+      if (zh) for (const entry of await under11(SMALL)) failures.push(`${at}: ${entry}`);
+      await page.keyboard.press('Escape');
+      await expect(picker).toBeHidden();
+      // A loaded slot's menu, then the menus of a missing and a not-allowed slot.
+      await keysSlot.click({ button: 'right' });
+      await expect(page.getByTestId('insert-menu')).toBeVisible();
+      for (const entry of await measure(MENUS)) failures.push(`${at}: ${entry}`);
+      if (zh) for (const entry of await under11(SMALL)) failures.push(`${at}: ${entry}`);
+      await page.keyboard.press('Escape');
+      for (const id of ['slt_fit_gone', 'slt_fit_wait']) {
+        await page.getByTestId(`slot-open-${id}`).click();
+        await expect(page.getByTestId('insert-state-menu')).toBeVisible();
+        for (const entry of await measure(MENUS)) failures.push(`${at}: ${entry}`);
+        if (locale !== 'pseudo') for (const entry of await measure(DONE)) failures.push(`${at}: ${entry}`);
+        await page.keyboard.press('Escape');
+        await expect(page.getByTestId('insert-state-menu')).toHaveCount(0);
+      }
     }
   }
   expect(failures).toEqual([]);
@@ -1601,7 +1680,9 @@ test('the DSP load, the Meter tab, the loudness row and the Meter panel fit in e
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   const separator = page.getByTestId('separator-right');
-  const PARTS = ['[data-part="tab-meter"]', '[data-part="tab-plans"]', '[data-part-of="loudness"]', '.meter-panel .z-head', '.meter-panel .readout', '[data-testid="meter-reset-loudness"]'];
+  // m5c-ui-media-meter: the panel's head, the loudness column's labels, the option and the reset.
+  // The head's hint (span.st) is not among them: it shortens with an ellipsis, its whole text in its title (checked below).
+  const PARTS = ['[data-part="tab-meter"]', '[data-part="tab-plans"]', '[data-part-of="loudness"]', '.meter-panel .agent b', '.meter-panel .mv .k', '.meter-panel .chkrow', '[data-testid="meter-reset-loudness"]', '[data-testid="meter-panel-peak"]'];
   const failures: string[] = [];
   // Each locale at 1440x900, then each at 1024x700 (m5b-ui-keymap, acceptance 7).
   for (const [size, locale] of SIZES.flatMap((s) => LOCALES.map((l) => [s, l] as const))) {
@@ -1646,6 +1727,8 @@ test('the DSP load, the Meter tab, the loudness row and the Meter panel fit in e
         return out;
       }, SELECTORS);
       for (const entry of report) failures.push(`${locale} ${size.width}x${size.height} ${edge === 'Home' ? 'minimum' : 'default'}: ${entry}`);
+      const hint = await page.locator('.meter-panel .agent .st').evaluate((el) => ({ title: el.title, text: el.textContent, line: getComputedStyle(el).textOverflow === 'ellipsis' && getComputedStyle(el).whiteSpace === 'nowrap', inside: el.getBoundingClientRect().right <= el.parentElement!.getBoundingClientRect().right + 0.5 }));
+      if (hint.title !== hint.text || !hint.line || !hint.inside) failures.push(`${locale} ${size.width}x${size.height}: the head's hint ${JSON.stringify(hint)}`);
     }
   }
   expect(failures).toEqual([]);
@@ -2749,6 +2832,212 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
         await contrast(`${next} ${size.width}x${size.height} (no input)`, unset);
       }
       for (const entry of next === 'pseudo' ? await overflowing(SET_TO) : [...(await overflowing(SET_TO)), ...(await wrapped(SET_TO))]) failures.push(`${next} ${size.width}x${size.height} (the track's setting): ${entry}`);
+    }
+  }
+  expect(failures).toEqual([]);
+});
+
+// m5c-ui-media-meter (UI redesign 11.1): the Media tab's tool row, head,
+// rows and footer, the import options dialog, the meter options menu and the
+// DSP panel, in every locale at either window size, at the right zone's
+// default and minimum width; Chinese small text at 11 px or more. A used and
+// an unused file are listed, so a row's "Unused" (a state, never the part
+// that is cut, 11.2) is measured, and the search field shows its whole
+// placeholder.
+test('the Media tab, the import options, the meter options and the DSP panel fit in every locale at either window size (m5c-ui-media-meter)', async () => {
+  test.setTimeout(240_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-media-meter-'));
+  const sessionDir = seedBundle(scratch, TRACKS, [{ id: 'clp_kick', trackId: 'trk_kick', at: 0 }]);
+  seedUnusedMedia(scratch, sessionDir, 'med_pad', 'pad_swell.wav');
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], hook: true });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const separator = page.getByTestId('separator-right');
+  // The controls fit in every locale; the header cells and the channel badge (not controls: a header
+  // cell shortens with an ellipsis) fit in the three catalogs, the pseudo-locale aside.
+  const MEDIA = '.media-tab .mtool .btn, .media-tab .mtool .seg button, .media-tab .mfoot .btn';
+  const MEDIA_TEXT = '.media-tab .mhead > span, .media-tab .mrow .chn, .media-tab .mrow .unused';
+  // The search field's placeholder is its label: shown whole, never "Sear".
+  const placeholderCut = () =>
+    page.evaluate(() => {
+      const out: string[] = [];
+      const context = document.createElement('canvas').getContext('2d')!;
+      for (const input of document.querySelectorAll<HTMLInputElement>('.media-tab .mtool input')) {
+        if (input.getClientRects().length === 0) continue;
+        const style = getComputedStyle(input);
+        // The longhands: the shorthand reads empty when a longhand has no shorthand value (canvas then measures 10px sans-serif).
+        context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const needed = Math.ceil(context.measureText(input.placeholder).width);
+        const room = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        if (needed > room) out.push(`input "${input.placeholder}" ${needed} > ${room}`);
+      }
+      return out;
+    });
+  const DIALOG = '.dlg h3, .dlg .btn, .dlg .radio label, .dlg .chkrow';
+  // The Project menu's Import Audio Files... asks the shell's open dialog first: answered with two names
+  // (the options dialog is closed with Escape, so nothing is read).
+  await app.evaluate(({ dialog }, chosen) => {
+    (dialog as unknown as Record<string, unknown>).showOpenDialog = async () => ({ canceled: false, filePaths: chosen });
+  }, [path.join(scratch, 'Kick Long Name.wav'), path.join(scratch, 'Snare.wav')]);
+  const failures: string[] = [];
+  for (const [size, locale] of SIZES.flatMap((s) => LOCALES.map((l) => [s, l] as const))) {
+    if (locale === LOCALES[0]) await layOut(size, ['right']);
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    const at = (state: string) => `${locale} ${size.width}x${size.height} (${state})`;
+    await page.getByTestId('tab-right-media').click();
+    await page.getByTestId('media-row-med_seed').click();
+    await expect(page.getByTestId('media-row-med_pad').locator('.unused')).toBeVisible();
+    for (const edge of ['Enter', 'Home']) {
+      await separator.focus();
+      await page.keyboard.press(edge);
+      for (const entry of await overflowing(locale === 'pseudo' ? MEDIA : `${MEDIA}, ${MEDIA_TEXT}`)) failures.push(`${at(`media ${edge}`)}: ${entry}`);
+      if (locale !== 'pseudo') for (const entry of await placeholderCut()) failures.push(`${at(`media ${edge}`)}: ${entry}`);
+      for (const entry of await wrapped('.media-tab .mfoot .btn, .media-tab .mhead > span, .media-tab .mtool .btn')) failures.push(`${at(`media ${edge}`)}: ${entry}`);
+    }
+    if (locale.startsWith('zh')) {
+      const small = await page.locator('.media-tab .mrow .chn').first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+      if (small < 11) failures.push(`${at('media')}: the channel badge is ${small} px`);
+    }
+    await expect(async () => {
+      await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('media.import')?.click());
+      await expect(page.getByTestId('import-dialog')).toBeVisible({ timeout: 1_000 });
+    }).toPass();
+    for (const entry of await overflowing(DIALOG)) failures.push(`${at('import options')}: ${entry}`);
+    for (const entry of await wrapped('.dlg .btn, .dlg h3')) failures.push(`${at('import options')}: ${entry}`);
+    await page.keyboard.press('Escape');
+    await page.getByTestId('tab-right-meter').click();
+    await page.getByTestId('meter-options').click();
+    for (const entry of await overflowing('[data-testid="meter-options-menu"] .mi, [data-testid="meter-options-menu"] .mh')) failures.push(`${at('meter options')}: ${entry}`);
+    await page.keyboard.press('Escape');
+    // The DSP load is not shown under 1300 px, nor in the pseudo-locale's tight top bar at 1440 px.
+    if (size.width > 1300 && locale !== 'pseudo') {
+      await page.locator('[data-part="dsp-load"]').click();
+      await expect(page.getByTestId('dsp-panel')).toBeVisible();
+      for (const entry of await overflowing('.menu.dsp .r > span, .menu.dsp .mh, .menu.dsp .btn')) failures.push(`${at('DSP panel')}: ${entry}`);
+      for (const entry of await wrapped('.menu.dsp .r > span, .menu.dsp .mh, .menu.dsp .btn')) failures.push(`${at('DSP panel')}: ${entry}`);
+      await page.keyboard.press('Escape');
+    }
+  }
+  expect(failures).toEqual([]);
+});
+
+// m5c-ui-clips-automation (UI redesign 11.1; event-display-a, automation-a):
+// the clip's menu, the menu of empty space, the info line with its fades and
+// its tip, the lane headers and the add row at the default and at the
+// smallest track list width, and W's menu, in every locale at both sizes.
+// A lane header's name gives way first (an ellipsis), then the point count;
+// R, the close button and the value never shrink.
+test('the event display\'s menus, the info line with its tip, the lane headers, the add row and W\'s menu fit in every locale at either window size', async () => {
+  test.setTimeout(240_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-clips-automation-'));
+  const sessionDir = seedBundle(scratch, TRACKS, [{ id: 'clp_fit', trackId: 'trk_kick', at: 0.25 }]);
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'] });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const engine = await engineClient(page);
+  await engine.call('command.execute', {
+    commands: [
+      { op: 'clip.set_fade', clipId: 'clp_fit', fadeIn: { length: '2400', curve: 'linear' }, fadeOut: { length: '2400', curve: 'equal_power' } },
+      { op: 'automation.add_lane', laneId: 'lane_fit', target: { ref: 'track:trk_kick', param: 'gain' }, points: [{ position: '0', value: -3000 }, { position: '24000', value: -6000 }] },
+    ],
+  });
+  engine.close();
+  const clip = await page.evaluate(async () => {
+    const hooks = (window as unknown as { __siannTimeline?: { clips(): Array<{ clipId: string; x: number; y: number; width: number; height: number }> } }).__siannTimeline;
+    if (!hooks) throw new Error('window.__siannTimeline is missing (SIANN_SHELL_TEST=1)');
+    for (let i = 0; i < 200; i += 1) {
+      const found = hooks.clips().find((c) => c.clipId === 'clp_fit');
+      if (found) return found;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    return null;
+  });
+  expect(clip).not.toBeNull();
+  await page.getByTestId('track-lanes-trk_kick').click();
+  await expect(page.locator('.lane-head')).toHaveCount(2);
+  const failures: string[] = [];
+  const LANES = '.lane-head .param, .lane-head .l2, .lane-head .l2 > span, .lane-head .msr, .lane-head .x, .lane-add';
+  const INFO = '[data-testid=info-line] .f, [data-testid=info-line] .tip, [data-testid=info-line] .curve';
+  const lanesInside = () =>
+    page.evaluate(() => {
+      const out: string[] = [];
+      for (const head of document.querySelectorAll<HTMLElement>('.lane-head')) {
+        const box = head.getBoundingClientRect();
+        for (const part of head.querySelectorAll<HTMLElement>('.msr, .x, .l2 b')) {
+          const r = part.getBoundingClientRect();
+          if (r.width === 0) out.push(`${part.className} has no width`);
+          if (r.right > box.right + 0.5) out.push(`${part.className} "${part.textContent}" past the header's right edge`);
+          if (part.scrollWidth > part.clientWidth) out.push(`${part.className} "${part.textContent}" shrank`);
+        }
+      }
+      return out;
+    });
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    for (const size of SIZES) {
+      const what = `${locale} ${size.width}x${size.height}`;
+      await layOut(size, size.width < 1100 ? ['left', 'lower'] : []);
+      const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
+      // The info line of the selected clip, with its fades and its tip.
+      await page.mouse.click(canvas.x + clip!.x + clip!.width / 2, canvas.y + clip!.y + clip!.height / 2);
+      await expect(page.getByTestId('info-line')).toHaveAttribute('data-clip', 'clp_fit');
+      // The fields and the curve buttons stay whole; the tip gives way first (event-display-a), so it may shorten.
+      for (const entry of await overflowing(INFO.replace(', [data-testid=info-line] .tip', ''))) failures.push(`${what} (info line): ${entry}`);
+      for (const entry of await wrapped(INFO)) failures.push(`${what} (info line): ${entry}`);
+      // At the default window with every zone open the tip is whole in the three languages, beside both curve buttons
+      // (a tip cut to "Underlined values can b..." says nothing); it may shorten in the pseudo-locale and at 1024 px.
+      // The tip is whole or not there: never cut to an ellipsis ("Underlined values can b..." says nothing). With both
+      // fades' curve buttons the English line has no room for it at 1440 px, so it is left out; the Chinese ones hold it.
+      await expect(page.locator('[data-testid=info-line] .curve')).toHaveCount(2);
+      const tip = await page.locator('[data-testid=info-line] .tip').evaluate(async (el) => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return { shown: getComputedStyle(el).visibility !== 'hidden', cut: el.scrollWidth > el.clientWidth, text: el.textContent };
+      });
+      if (tip.shown && tip.cut) failures.push(`${what} (info line): the tip "${tip.text}" is shown cut`);
+      if (!tip.shown && !tip.cut) failures.push(`${what} (info line): the tip "${tip.text}" has room and is hidden`);
+      if (size.width >= 1440 && locale.startsWith('zh') && !tip.shown) failures.push(`${what} (info line): the tip is not shown`);
+      // The clip's menu.
+      await page.mouse.click(canvas.x + clip!.x + clip!.width / 2, canvas.y + clip!.y + clip!.height / 2, { button: 'right' });
+      await expect(page.getByTestId('clip-menu')).toBeVisible();
+      for (const entry of await overflowing(MENU_TEXT('clip-menu'))) failures.push(`${what} (clip menu): ${entry}`);
+      for (const entry of await wrapped(MENU_TEXT('clip-menu'))) failures.push(`${what} (clip menu): ${entry}`);
+      await page.keyboard.press('Escape');
+      // The menu of empty space: the clip's lane beside the clip (below it are the open automation rows, which open none).
+      const spaceX = clip!.x + clip!.width + 30 < canvas.width ? clip!.x + clip!.width + 20 : clip!.x - 20;
+      await page.mouse.click(canvas.x + spaceX, canvas.y + clip!.y + clip!.height / 2, { button: 'right' });
+      await expect(page.getByTestId('event-display-menu')).toBeVisible();
+      for (const entry of await overflowing(MENU_TEXT('event-display-menu'))) failures.push(`${what} (empty space menu): ${entry}`);
+      for (const entry of await wrapped(MENU_TEXT('event-display-menu'))) failures.push(`${what} (empty space menu): ${entry}`);
+      await page.keyboard.press('Escape');
+      // W's menu.
+      await page.getByTestId('track-write-trk_kick').click({ button: 'right' });
+      await expect(page.getByTestId('write-menu')).toBeVisible();
+      for (const entry of await overflowing(MENU_TEXT('write-menu'))) failures.push(`${what} (W menu): ${entry}`);
+      await page.keyboard.press('Escape');
+      // The lane headers and the add row, at the default and the smallest track list width.
+      for (const edge of ['default', 'min'] as const) {
+        if (edge === 'min') {
+          await page.getByTestId('separator-tracklist').focus();
+          await page.keyboard.press('Home');
+        }
+        for (const entry of await lanesInside()) failures.push(`${what} ${edge} (lane head): ${entry}`);
+        for (const entry of await wrapped(LANES)) failures.push(`${what} ${edge} (lane head): ${entry}`);
+        if (edge === 'default') for (const entry of await overflowing('.lane-add, .lane-head .msr, .lane-head .x')) failures.push(`${what} (lane head): ${entry}`);
+      }
+      // 11.1, "Styles": Chinese text in .l2, .lane-add and the info line's .tip
+      // is at least 11 px; the close button keeps 4.5 to 1 (--tx-hint, not --tx-3).
+      if (locale.startsWith('zh')) {
+        const small = await page.locator('.lane-head .l2, .lane-head .l2 > span, .lane-add, .lane-add > span, [data-testid=info-line] .tip').evaluateAll((els) =>
+          els.filter((el) => el.getClientRects().length > 0).map((el) => ({ what: `${el.className} "${(el.textContent ?? '').trim().slice(0, 16)}"`, px: parseFloat(getComputedStyle(el).fontSize) })),
+        );
+        for (const entry of small) if (entry.px < 11) failures.push(`${what} (lane head): ${entry.what} at ${entry.px}px under 11px`);
+      }
+      const close = await contrastOf(page.locator('.lane-head .x').first());
+      if (close < 4.5) failures.push(`${what} (lane head): the close button's contrast ${close.toFixed(2)} under 4.5`);
+      await page.getByTestId('separator-tracklist').focus();
+      await page.keyboard.press('Enter');
     }
   }
   expect(failures).toEqual([]);
