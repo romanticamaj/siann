@@ -21,7 +21,10 @@
 // when playback starts sends meter.reset_loudness on each start, and not when
 // turned off; (h) the DSP panel opens from the top bar, shows the poll's
 // values with no React commit and closes on Escape, the focus back on the
-// button; the options menu keeps the hold choice.
+// button; the options menu keeps the hold choice; (i) the dropouts' error
+// colour on the top bar's bar: latched by a rise while the panel is closed,
+// acknowledged by opening the panel, and by closing it for what rose while it
+// was open.
 // Waits are Playwright condition waits with bounded timeouts; none sleeps.
 
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -30,6 +33,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { routeDevices } from './support/device-route';
 import { engineClient, type EngineClient } from './support/engine-client';
 import { launchElectron } from './support/launch';
 
@@ -405,4 +409,54 @@ test('(h) the DSP panel opens from the top bar with the poll\'s values, commits 
   await expect(page.getByTestId('dsp-panel')).toHaveCount(0);
   await expect(page.getByTestId('studio-setup')).toBeVisible();
   await client!.call('transport.stop');
+});
+
+// The count is the route's (support/device-route.ts), not the engine's, so
+// the test is the same on a loaded computer whose engine counts real ones.
+test('(i) dropouts turn the DSP bar the error colour until its panel is opened; one that rises while the panel is open is acknowledged when it closes', async () => {
+  await launch();
+  const route = await routeDevices(page, { id: 'Windows Audio/Speakers (Realtek)', inputId: 'Windows Audio/Microphone (Realtek)' });
+  route.xruns = '0';
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const dsp = page.locator('[data-part="dsp-load"]');
+  const panel = page.getByTestId('dsp-panel');
+  const polls = async () => (await sent()).filter((r) => r.method === 'engine.status').length;
+  const polled = async (more: number) => {
+    const before = await polls();
+    await expect.poll(polls, { timeout: 10_000 }).toBeGreaterThanOrEqual(before + more);
+  };
+  // The panel has shown 0: that count is the baseline.
+  await dsp.click();
+  await expect(page.getByTestId('dsp-dropouts')).toHaveText('0', { timeout: 10_000 });
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(dsp).not.toHaveAttribute('data-state', 'err');
+  // A rise while the panel is closed.
+  route.xruns = '3';
+  await expect(dsp).toHaveAttribute('data-state', 'err', { timeout: 10_000 });
+  // Opening the panel acknowledges it.
+  await dsp.click();
+  await expect(panel).toBeVisible();
+  await expect(dsp).not.toHaveAttribute('data-state', 'err');
+  await expect(page.getByTestId('dsp-dropouts')).toHaveText('3', { timeout: 10_000 });
+  // A rise while the panel is open is seen there: no error colour, and none after the panel closes.
+  route.xruns = '5';
+  await expect(page.getByTestId('dsp-dropouts')).toHaveText('5', { timeout: 10_000 });
+  await expect(dsp).not.toHaveAttribute('data-state', 'err');
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await polled(2);
+  await expect(dsp).not.toHaveAttribute('data-state', 'err');
+  // The button closes it as Escape does.
+  await dsp.click();
+  await expect(panel).toBeVisible();
+  route.xruns = '6';
+  await expect(page.getByTestId('dsp-dropouts')).toHaveText('6', { timeout: 10_000 });
+  await dsp.click();
+  await expect(panel).toHaveCount(0);
+  await polled(2);
+  await expect(dsp).not.toHaveAttribute('data-state', 'err');
+  // A rise after it closed colours the bar again.
+  route.xruns = '7';
+  await expect(dsp).toHaveAttribute('data-state', 'err', { timeout: 10_000 });
 });

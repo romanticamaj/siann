@@ -19,7 +19,7 @@ import { translator } from '../../src/renderer/i18n/t';
 import type { EngineLoad } from '../../src/renderer/model/engine-status';
 import { parseEngineStatus } from '../../src/renderer/model/engine-status';
 import { bindDspPanel, DspPanelView, dspDeviceLine } from '../../src/renderer/shell/DspPanel';
-import { dspState, XrunLatch } from '../../src/renderer/shell/dsp-load';
+import { bindDspDropouts, dspState, XrunLatch } from '../../src/renderer/shell/dsp-load';
 import { find, findAll, parse, sig, textOf, type Node } from './support/mockup-plan';
 
 const en = translator('en');
@@ -132,4 +132,69 @@ test('the top bar\'s state: warn above 80 % average, err once the dropouts rose 
   latch.acknowledge();
   assert.equal(latch.observe('0'), false);
   assert.equal(latch.observe('1'), true);
+});
+
+// The wiring of the latch to the panel and to the button's data-state
+// (bindDspDropouts, which TopBar's DspLoad calls for the status poll, the
+// panel opening and the panel closing; UI redesign 11.1, "The DSP panel": the
+// error colour comes from the count rising "above the count last seen with
+// the panel open"). A count that rises while the panel is open is seen there,
+// so closing the panel leaves no error colour for it.
+test('the dropouts\' wiring: a rise while closed colours the bar, the panel acknowledges on opening, while open and on closing', () => {
+  let xruns: string | null = '2';
+  let average = 0.1;
+  const listeners = new Set<() => void>();
+  const source = {
+    getSnapshot: () => ({ xruns }),
+    subscribe: (l: () => void) => (listeners.add(l), () => void listeners.delete(l)),
+    getLoad: () => ({ average, peak: average }),
+  };
+  const attrs = new Map<string, string>();
+  const root = { setAttribute: (name: string, value: string) => void attrs.set(name, value), removeAttribute: (name: string) => void attrs.delete(name) };
+  const poll = (count: string | null) => {
+    xruns = count;
+    for (const l of [...listeners]) l();
+  };
+  const state = () => attrs.get('data-state') ?? null;
+  const dropouts = bindDspDropouts(source, root);
+  assert.equal(state(), null, 'the first count seen is the baseline');
+  poll('3');
+  assert.equal(state(), 'err', 'a rise while the panel is closed');
+  assert.equal(dropouts.latched(), true);
+  dropouts.panel(true);
+  assert.equal(state(), null, 'opening the panel acknowledges it');
+  poll('5');
+  assert.equal(state(), null, 'a rise while the panel is open is seen there');
+  assert.equal(dropouts.latched(), false);
+  dropouts.panel(false);
+  assert.equal(state(), null, 'closing the panel acknowledges what rose while it was open');
+  poll('5');
+  assert.equal(state(), null, 'the count last seen with the panel open is the baseline');
+  poll('6');
+  assert.equal(state(), 'err', 'a rise after the panel closed');
+  // The warning colour of a high load shows under an acknowledged latch.
+  average = 0.9;
+  dropouts.panel(true);
+  assert.equal(state(), 'warn');
+  dropouts.panel(false);
+  assert.equal(state(), 'warn');
+  poll(null);
+  assert.equal(state(), 'warn', 'a status without a count changes nothing');
+  dropouts.off();
+  assert.equal(listeners.size, 0);
+  poll('99');
+  assert.equal(state(), 'warn', 'unbound');
+});
+
+// DspLoad opens and closes its panel through that binding only, so no path
+// (the button, Escape, a press outside, Audio settings…) closes the panel
+// without acknowledging.
+test('TopBar\'s DspLoad opens and closes the panel through the dropouts\' binding', () => {
+  const sourceText = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'src', 'renderer', 'shell', 'TopBar.tsx'), 'utf8');
+  const body = sourceText.slice(sourceText.indexOf('function DspLoad('), sourceText.indexOf('function OpenDspPanel('));
+  assert.match(body, /bindDspDropouts\(/);
+  const sets = body.match(/setOpen\([^)]*\)/g) ?? [];
+  assert.deepEqual(sets, ['setOpen(next)'], 'one place sets the panel\'s state');
+  assert.match(body, /dropouts\.current\?\.panel\(next\);\s*setOpen\(next\);/);
+  assert.doesNotMatch(body, /new XrunLatch|\.acknowledge\(/);
 });
