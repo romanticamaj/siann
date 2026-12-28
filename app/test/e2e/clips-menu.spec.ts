@@ -306,6 +306,11 @@ test('(5) the info line: six underlined values and the tip; the fade curve menu 
   await expect(line.locator('b.num.ed')).toHaveCount(6);
   await expect(line.locator('.tip')).toHaveText(en['info.tip']);
   const curve = line.getByRole('button', { name: /Fade-in curve: Linear/ });
+  // The tip is whole or left out, never cut to an ellipsis (11.1): beside this clip's name and the fade's curve
+  // button the line has no room for it, so it is not shown; with the fades' fields gone (no fade handler) it would be.
+  await expect(curve).toBeVisible();
+  const tip = await line.locator('.tip').evaluate((el) => ({ shown: getComputedStyle(el).visibility !== 'hidden', cut: el.scrollWidth > el.clientWidth }));
+  expect(tip.shown, `the tip is shown exactly when it is whole ${JSON.stringify(tip)}`).toBe(!tip.cut);
   await expect(curve).toHaveAttribute('aria-haspopup', 'menu');
   await curve.click();
   const menu = page.getByTestId('fade-curve-menu');
@@ -356,6 +361,26 @@ test('(6) a clip dragged: the tooltip\'s second line says the move in words', as
   await page.mouse.move(x + (2 * BEAT) / v.framesPerPixel, y, { steps: 4 });
   await expect(tip.locator('small')).toHaveText(/^往後/);
   expect(await tip.locator('small').evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(11);
+  // The tooltip stays inside the event display (11.1): with the pointer at the
+  // display's right edge it is at the pointer's left, at the bottom above it,
+  // and no line of it is cut (the Chinese words are the widest).
+  const inside = async (label: string): Promise<void> => {
+    await expect(tip).toBeVisible();
+    const m = await tip.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const host = (el as HTMLElement).offsetParent!.getBoundingClientRect();
+      return { left: box.left - host.left, top: box.top - host.top, right: host.right - box.right, bottom: host.bottom - box.bottom, cut: el.scrollWidth - el.clientWidth };
+    });
+    expect(Math.min(m.left, m.top, m.right, m.bottom), `${label}: inside its container ${JSON.stringify(m)}`).toBeGreaterThanOrEqual(0);
+    expect(m.cut, `${label}: not cut`).toBeLessThanOrEqual(0);
+  };
+  const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
+  await page.mouse.move(canvas.x + canvas.width - 3, y, { steps: 6 });
+  await inside('right edge');
+  await page.mouse.move(canvas.x + canvas.width - 3, canvas.y + canvas.height - 3, { steps: 6 });
+  await inside('right and bottom edges');
+  await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height - 3, { steps: 6 });
+  await inside('bottom edge');
   await page.keyboard.press('Escape');
   await page.mouse.up();
 });
@@ -363,8 +388,10 @@ test('(6) a clip dragged: the tooltip\'s second line says the move in words', as
 test('(7) no menu on an automation row', async () => {
   await page.getByTestId('track-lanes-trk_a').click();
   await expect(page.getByTestId('lane-head-track:trk_a/gain')).toBeVisible();
-  const rows = await hook<Array<{ key: string; y: number; height: number }>>('laneRows');
-  const gain = rows.find((r) => r.key === 'track:trk_a/gain')!;
+  // The canvas lays the row out a frame after the header shows (later still in a window that is not drawn).
+  const laneRows = () => hook<Array<{ key: string; y: number; height: number }>>('laneRows');
+  await expect.poll(async () => (await laneRows()).some((r) => r.key === 'track:trk_a/gain')).toBe(true);
+  const gain = (await laneRows()).find((r) => r.key === 'track:trk_a/gain')!;
   const box = (await page.getByTestId('timeline-canvas').boundingBox())!;
   await page.mouse.click(box.x + box.width - 40, box.y + gain.y + gain.height / 2, { button: 'right' });
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));

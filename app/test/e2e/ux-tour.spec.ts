@@ -3267,9 +3267,20 @@ test('Event display menus and automation lanes tour (m5c-ui-clips-automation)', 
     await shoot(page, 'Event display: a clip\'s menu', 'A right-click on a clip selects it and opens its menu: its title, then Cut, Copy, Duplicate, Repeat… and Delete; Split at Cursor (disabled with its reason while the cursor is not over the clip), Glue and Mute; Locators to Selection, Loop Selection and Zoom to Clip; Open in Editor and Show in Media, each with its key from the preset. Reference: 2026-12-20-siann-ux-review/arrange/shots/event-display-a.png.', { number: next(), ...feature });
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('clip-menu')).toHaveCount(0);
-    await shoot(page, 'Info line: a selected clip', 'The selected clip\'s info line: its colour and title, then Start, End, Length, Offset, Volume, Fade In and Fade Out; the six values that can be typed are underlined, and "Underlined values can be typed" stands at the right. Reference: event-display-a.png.', { number: next(), ...feature });
+    // At this window with the side zones open the tip is whole in every language, also beside a fade's curve button
+    // (the review of 2026-12-29: an English tip cut to "Underlined values can b..." in these shots).
+    const tipWhole = async (state: string): Promise<void> => {
+      const tip = page.getByTestId('info-line').locator('.tip');
+      for (const zone of ['left', 'right']) await expect(page.getByTestId(`zone-${zone}`), state).toBeVisible();
+      await expect(tip, `${state}: the tip is shown`).toBeVisible();
+      expect(await tip.evaluate((el) => el.scrollWidth - el.clientWidth), `${state}: the tip is whole`).toBeLessThanOrEqual(0);
+    };
+    await tipWhole('a selected clip');
+    await shoot(page, 'Info line: a selected clip', 'The selected clip\'s info line: its colour and title, then Start, End, Length, Offset, Volume, Fade In and Fade Out; the six values that can be typed are underlined, and the tip at the right says so, whole. Reference: event-display-a.png.', { number: next(), ...feature });
     // The fade curve's menu: the clip gets a fade in, whose curve button opens it.
     await engine.call('command.execute', { commands: [{ op: 'clip.set_fade', clipId: first.clipId, fadeIn: { length: '4800', curve: 'linear' } }] });
+    await expect(page.getByTestId('info-curve-fadeIn')).toBeVisible();
+    await tipWhole('a clip with a fade and its curve button');
     await page.getByTestId('info-curve-fadeIn').click();
     await expect(page.getByTestId('fade-curve-menu')).toBeVisible();
     await shoot(page, 'Info line: the fade curve menu', 'Beside a fade\'s value the curve button opens its menu: Linear and Equal power, the clip\'s curve checked; a choice is one command over every selected clip with that fade (a double-click on the fade still switches it). Reference: event-display-a.png.', { number: next(), ...feature });

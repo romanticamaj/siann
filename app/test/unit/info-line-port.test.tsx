@@ -29,7 +29,7 @@ import type { ClipEntity, MediaEntity } from '../../src/renderer/model/document'
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
 import type { Snapshot } from '../../src/renderer/model/read-model';
 import type { SessionClient } from '../../src/renderer/model/session-client';
-import { FadeCurveMenuView, InfoLine, InfoValueField } from '../../src/renderer/timeline/InfoLine';
+import { FadeCurveMenuView, InfoLine, InfoValueField, tipLeftOut } from '../../src/renderer/timeline/InfoLine';
 import { trackColourVar } from '../../src/renderer/timeline/track-colour';
 import { clipInfoMarkup, eventHintMarkup, hintLineMarkup } from './support/arrange-mockup';
 import { byAttr, byClass, classes, elements, find, findAll, loadMockup, parse, sig, styleOf, text, type Element } from './support/mockup';
@@ -361,7 +361,7 @@ test('the six editable values are b.num.ed and End is not; span.tip ends the lin
   assert.equal(sig(tip), 'span.tip');
   assert.equal(sig(elements(mockup).at(-1)!), 'span.tip');
   assert.equal(text(tip), text(elements(mockup).at(-1)!), 'the mockup\'s words');
-  assert.equal(text(find(renderWith(session(), FULL, 'en'), byClass('tip'))), 'Underlined values can be typed');
+  assert.equal(text(find(renderWith(session(), FULL, 'en'), byClass('tip'))), 'Edit underlined');
   // Without an edit handler nothing is underlined and no tip says so.
   assert.deepEqual(findAll(render(session(), 'clp_ch'), byClass('tip')), []);
 });
@@ -395,4 +395,16 @@ test('the fade curve button: only on a side with a fade and the gate, chevron on
   assert.ok(classes(menu).includes('menu'));
   const radios = findAll(menu, (el) => el.attrs.role === 'menuitemradio');
   assert.deepEqual(radios.map((r) => [text(r), r.attrs['aria-checked']]), [['Linear', 'false'], ['Equal power', 'true']]);
+});
+
+// The tip is whole or not there (UI redesign 11.1, "The info line"): one that
+// has no room is left out, never cut to an ellipsis. tipLeftOut decides from
+// the tip's widths; shell.css hides a tip marked data-left-out, keeping its
+// box so that it is measured again when the line changes.
+test('a tip without room for its whole text is left out, and shell.css hides it in place', () => {
+  assert.equal(tipLeftOut({ scrollWidth: 145, clientWidth: 50 }), true);
+  assert.equal(tipLeftOut({ scrollWidth: 96, clientWidth: 96 }), false);
+  assert.equal(tipLeftOut({ scrollWidth: 96, clientWidth: 140 }), false);
+  const css = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'renderer', 'shell.css'), 'utf8');
+  assert.match(css, /\[data-part="info-line"\] > \.tip\[data-left-out\] \{ visibility: hidden; \}/);
 });

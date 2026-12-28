@@ -2986,6 +2986,18 @@ test('the event display\'s menus, the info line with its tip, the lane headers, 
       // The fields and the curve buttons stay whole; the tip gives way first (event-display-a), so it may shorten.
       for (const entry of await overflowing(INFO.replace(', [data-testid=info-line] .tip', ''))) failures.push(`${what} (info line): ${entry}`);
       for (const entry of await wrapped(INFO)) failures.push(`${what} (info line): ${entry}`);
+      // At the default window with every zone open the tip is whole in the three languages, beside both curve buttons
+      // (a tip cut to "Underlined values can b..." says nothing); it may shorten in the pseudo-locale and at 1024 px.
+      // The tip is whole or not there: never cut to an ellipsis ("Underlined values can b..." says nothing). With both
+      // fades' curve buttons the English line has no room for it at 1440 px, so it is left out; the Chinese ones hold it.
+      await expect(page.locator('[data-testid=info-line] .curve')).toHaveCount(2);
+      const tip = await page.locator('[data-testid=info-line] .tip').evaluate(async (el) => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return { shown: getComputedStyle(el).visibility !== 'hidden', cut: el.scrollWidth > el.clientWidth, text: el.textContent };
+      });
+      if (tip.shown && tip.cut) failures.push(`${what} (info line): the tip "${tip.text}" is shown cut`);
+      if (!tip.shown && !tip.cut) failures.push(`${what} (info line): the tip "${tip.text}" has room and is hidden`);
+      if (size.width >= 1440 && locale.startsWith('zh') && !tip.shown) failures.push(`${what} (info line): the tip is not shown`);
       // The clip's menu.
       await page.mouse.click(canvas.x + clip!.x + clip!.width / 2, canvas.y + clip!.y + clip!.height / 2, { button: 'right' });
       await expect(page.getByTestId('clip-menu')).toBeVisible();

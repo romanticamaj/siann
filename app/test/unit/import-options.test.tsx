@@ -171,6 +171,9 @@ test('the dialog: the title counts the files, names them, three options, the for
   assert.equal(dialog.attrs['data-testid'], 'import-dialog');
   assert.equal(text(find(dialog, (el) => el.tag === 'h3')!), 'Import 3 audio files');
   assert.equal(text(find(dialog, byAttr('data-testid', 'import-names'))!), 'vox_double_take2.wav, gtr_L.wav, gtr_R.wav');
+  // The names are primary text (the mockup's <p style="color:var(--tx-1)">), not a hint; the formats line is the hint.
+  assert.equal(find(dialog, byAttr('data-testid', 'import-names'))!.attrs.class, undefined);
+  assert.equal(find(dialog, byAttr('data-testid', 'import-hint'))!.attrs.class, 'hint');
   const radios = findAll(dialog, (el) => el.tag === 'input' && el.attrs.type === 'radio');
   assert.equal(radios.length, 3);
   assert.deepEqual(radios.map((r) => r.attrs['data-testid']), ['import-mode-list', 'import-mode-track', 'import-mode-tracks']);
@@ -243,9 +246,11 @@ test('shell.css scopes the import options under .import-options and .chkrow unde
   // No rule of the dialog starts at the shared .dlg: its root is .import-options alone, as
   // test/mockup-fidelity.test.js wants of a review mockup's unlisted class (.hint).
   assert.deepEqual(selectors.filter((s) => /^\.dlg\b/.test(s) && /\.radio label|\.radio small|> \.bd > |import-/.test(s)), []);
-  for (const scoped of ['.import-options > .bd > p.hint', '.import-options > .bd > .radio', '.import-options .radio label input:disabled', '.import-options .radio label', '.import-options .chkrow', '.meter-panel .chkrow']) {
+  for (const scoped of ['.import-options > .bd > p', '.import-options > .bd > p:not(.hint)', '.import-options > .bd > .radio', '.import-options .radio label input:disabled', '.import-options .radio label', '.import-options .chkrow', '.meter-panel .chkrow']) {
     assert.ok(selectors.includes(scoped), scoped);
   }
+  const names = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((m) => m[1]!.trim() === '.import-options > .bd > p:not(.hint)');
+  assert.match(names?.[2] ?? '', /color:\s*var\(--tx-1\)/);
   // The reason of an unavailable option is a sentence: the UI font, not the number font the shared .radio small takes.
   const small = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((m) => m[1]!.split(',').some((x) => x.trim().replace(/\s+/g, ' ') === '.import-options .radio small'));
   assert.match(small?.[2] ?? '', /font-family:\s*var\(--font-ui\)/);
