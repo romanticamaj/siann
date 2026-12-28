@@ -3060,6 +3060,20 @@ test('Media and meter tour (m5c-ui-media-meter)', async () => {
     await expect(page.getByTestId('media-tab')).toBeVisible();
     await page.getByTestId('media-row-med_padswell').click();
     await expect(page.locator('.mrow canvas.wf').first()).toBeVisible();
+    // Every row's waveform is drawn before the shot (the peaks arrive per file).
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          [...document.querySelectorAll<HTMLCanvasElement>('.media-tab .mrow canvas.wf')].filter((el) => {
+            const context = el.getContext('2d');
+            if (!context || el.width === 0 || el.height === 0) return true;
+            const data = context.getImageData(0, 0, el.width, el.height).data;
+            for (let i = 3; i < data.length; i += 4) if (data[i] !== 0) return false;
+            return true;
+          }).length,
+        ),
+      )
+      .toBe(0);
     await shoot(page, 'Media tab: waveforms, the filter and the footer', 'The Media tab: the search, All N / Unused N and "Import audio files…"; one row per file with its waveform, name, length, the channel badge and its use count or "Unused" (no rate column). The unused pad_swell.wav is selected: the footer names it and holds Insert at cursor (Enter), Rename (F2) and Remove. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/media.png.', { number: next(), ...feature });
     await page.getByTestId('media-row-med_kick').click();
     await expect(page.getByTestId('media-remove')).toBeDisabled();
