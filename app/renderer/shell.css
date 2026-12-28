@@ -520,7 +520,8 @@ code, dd { font-family: var(--font-mono); }
 .media-tab .mtool > div > button { min-height: 0; border: 0; background: none; color: var(--tx-hint); font-size: var(--fs-small); padding: 0 var(--space-9q); border-radius: var(--radius-s); white-space: nowrap; }
 .media-tab .mtool > div > button[aria-pressed="true"] { background: var(--bg-5); color: var(--tx-0); }
 .media-tab .mtool .btn { flex: none; height: calc(var(--space) * 6.5); padding: 0 var(--space-3); font-weight: 500; }
-.media-tab .mhead, .media-tab .mrow { display: grid; grid-template-columns: calc(var(--space) * 16) minmax(0, 1fr) calc(var(--space) * 12.5) calc(var(--space) * 5.5) calc(var(--space) * 7.5); gap: var(--space-2); align-items: center; padding: 0 var(--space-2h); }
+/* The mockup's columns, the channels' 2 px wider: its 22 px column holds 聲道 at 11 px with nothing to spare. */
+.media-tab .mhead, .media-tab .mrow { display: grid; grid-template-columns: calc(var(--space) * 16) minmax(0, 1fr) calc(var(--space) * 12.5) calc(var(--space) * 6) calc(var(--space) * 7.5); gap: var(--space-2); align-items: center; padding: 0 var(--space-2h); }
 .media-tab.nowf .mhead, .media-tab.nowf .mrow { grid-template-columns: minmax(0, 1fr) calc(var(--space) * 12.5) calc(var(--space) * 5.5) calc(var(--space) * 7.5); }
 .media-tab .mhead { flex: none; height: calc(var(--space) * 5.5); color: var(--tx-hint); font-size: var(--fs-10h); border-top: var(--hairline) solid var(--line); border-bottom: var(--hairline) solid var(--line); background: var(--bg-2); white-space: nowrap; }
 :lang(zh) .media-tab .mhead { font-size: var(--fs-small); }
