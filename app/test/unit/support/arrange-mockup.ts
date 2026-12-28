@@ -107,3 +107,63 @@ export const goToMarkup = (ms: MockupMarker[] = MARKERS): Element => {
   const tpl = between(RULER_JS, 'showMenu(menu,b.left-a.left,b.bottom-a.top+3,', ");$$('.mi[data-j]'");
   return parse(`<div class="menu">${run(tpl, ['ms', 'bar'], [ms, barOf])}</div>`);
 };
+
+// m5c-ui-clips-automation: the event-display-a and automation-a sections.
+const EVENT_JS = between(ARRANGE_HTML, '/* ---------- 7 event display ---------- */', '/* ---------- 8 automation ---------- */');
+const AUTOMATION_JS = between(ARRANGE_HTML, '/* ---------- 8 automation ---------- */', '/* ---------- 10 export ---------- */');
+
+export interface MockupClip {
+  n: string;
+  m?: number;
+  g?: string;
+  fi?: number;
+  fo?: number;
+  x: number;
+  w: number;
+  l: number;
+}
+const TRACK_COLOURS = [['--track-0', 'drum'], ['--track-2', 'x'], ['--track-6', 'x'], ['--track-7', 'x'], ['--track-10', 'x']];
+const barAt = (x: number) => {
+  const b = 9 + x / 80;
+  const w = Math.floor(b);
+  const bt = Math.floor((b - w) * 4) + 1;
+  const s = Math.round(((b - w) * 4 - (bt - 1)) * 4) + 1;
+  return `${w}.${bt}.${s}.0`;
+};
+export const CHORUS: MockupClip = { l: 2, x: 80, w: 280, n: 'Chorus A · take 3', fi: 26, fo: 44, g: '0.0' };
+
+// A clip's context menu (the clip `cl`).
+export const clipMenuMarkup = (cl: MockupClip = CHORUS): Element =>
+  parse(`<div class="menu">${run(between(EVENT_JS, "showMenu($('#edMenu'),x,y,", ')}\n    else'), ['cl'], [cl])}</div>`);
+
+// The menu of empty space.
+export const spaceMenuMarkup = (): Element => parse(`<div class="menu">${run(between(EVENT_JS, "else showMenu($('#edMenu'),x,y,", ')});'), [], [])}</div>`);
+
+// The info line of a selected clip.
+export const clipInfoMarkup = (c: MockupClip = CHORUS): Element => {
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval
+  const f = new Function(`return ${between(EVENT_JS, 'const f=', ';\n    info.innerHTML=')}`)();
+  return parse(`<div class="infoline">${run(between(EVENT_JS, ';\n    info.innerHTML=', '}\n  draw();\n  let drag'), ['f', 'bar', 'c', 'T', 'PX'], [f, barAt, c, TRACK_COLOURS, 80])}</div>`);
+};
+
+// The hint line of event-display-a, with "右鍵：選單" at its right.
+export const eventHintMarkup = (): Element =>
+  parse(`<div class="infoline hintmode">${run(between(EVENT_JS, "info.className='infoline hintmode';info.innerHTML=", ';return}'), [], [])}</div>`);
+
+export interface MockupLane {
+  p: string;
+  read: boolean;
+  pts: number[][];
+}
+export const AUTOMATION_LANES: MockupLane[] = [
+  { p: '音量', read: true, pts: [[0, 30], [120, 22], [240, 24], [360, 16], [520, 34], [660, 34]] },
+  { p: '聲相', read: false, pts: [[0, 36], [400, 36], [660, 20]] },
+];
+
+// The headers of automation-a: the track's .th, each .lane-head, then .lane-add.
+export const automationHeadersMarkup = (wOn = false, mode = '觸控', lanes: MockupLane[] = AUTOMATION_LANES): Element =>
+  parse(`<div class="headers">${run(between(AUTOMATION_JS, 'H.innerHTML=', ';\n    L.innerHTML='), ['lanes', 'wOn', 'mode'], [lanes, wOn, mode])}</div>`);
+
+// W's menu, `mode` the chosen one.
+export const writeMenuMarkup = (mode = '觸控'): Element =>
+  parse(`<div class="menu">${run(between(AUTOMATION_JS, 'showMenu(menu,b.left-a.left,b.bottom-a.top+3,', ')});\n  menu.onclick'), ['mode'], [mode])}</div>`);

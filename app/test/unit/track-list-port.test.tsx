@@ -51,6 +51,7 @@ import type { Ghost } from '../../src/renderer/plans/ghosts';
 import { createLayoutStore } from '../../src/renderer/shell/layout-store';
 import { trackColourVar } from '../../src/renderer/timeline/track-colour';
 import { TrackHeaderView, TrackList } from '../../src/renderer/timeline/TrackList';
+import { automationHeadersMarkup } from './support/arrange-mockup';
 import { byAttr, byClass, classes, elements, find, findAll, loadMockup, parse, sig, styleOf, text, type Element } from './support/mockup';
 import { clip, instrument, lane, media, snapshotOf, track, withLanes } from './support/timeline';
 
@@ -617,14 +618,16 @@ test('the arrow opens one header per lane row, after every .th, named and titled
   assert.equal(findAll(shut, byClass('lane-head')).length, 0);
   const open = render(tracks, { open: ['trk_a'], lanes: [lane('l1', TRK, 'gain')] });
   assert.equal(tid(open, 'track-lanes-trk_a').attrs['aria-expanded'], 'true');
-  const column = elements(find(open, byClass('track-list-column')));
-  assert.deepEqual(column.map((el) => classes(el)[0]), ['th', 'th', 'lane-head', 'lane-head']);
+  const column = elements(find(open, byClass('track-list-column'))).flatMap((el) => (classes(el).includes('alane-heads') ? elements(el) : [el]));
+  // m5c-ui-clips-automation: the add row (.lane-add) follows the track's lane heads.
+  assert.deepEqual(column.map((el) => classes(el)[0]), ['th', 'th', 'lane-head', 'lane-head', 'lane-add']);
   const heads = findAll(open, byClass('lane-head'));
-  assert.deepEqual(heads.map(text), ['Volume', 'Pan']);
+  const params = heads.map((head) => find(head, byClass('param')));
+  assert.deepEqual(params.map(text), ['Volume', 'Pan']);
   assert.deepEqual(heads.map((el) => el.attrs['data-testid']), ['lane-head-track:trk_a/gain', 'lane-head-track:trk_a/pan']);
-  for (const head of heads) assert.ok(head.attrs.title!.includes('sample-accurate') && head.attrs.title!.includes(text(head)), head.attrs.title);
+  for (const param of params) assert.ok(param.attrs.title!.includes('sample-accurate') && param.attrs.title!.includes(text(param)), param.attrs.title);
   const bare = render(tracks, { open: ['trk_a'], caps: { ...FULL, features: { ...FULL.features, automation: false } } });
-  assert.deepEqual(findAll(bare, byClass('lane-head')).map((el) => el.attrs.title), ['Volume', 'Pan']);
+  assert.deepEqual(findAll(bare, byClass('param')).map((el) => text(el)), ['Volume', 'Pan']);
 });
 
 test('without the lanes neither R, W, the arrow nor a lane row is in the DOM and both boxes stay; without the write passes W alone goes', () => {
@@ -879,4 +882,90 @@ test('while a proposal is heard the edit guard disables Use and the foot\'s butt
     assert.ok(button.attrs.title && button.attrs.title.length > 0);
   }
   assert.ok(!('disabled' in find(takeHeader(root), byClass('pickbtn')).attrs));
+});
+
+// m5c-ui-clips-automation (UI redesign 11.1, "Rows and the lane header";
+// automation-a): each lane header is .lane-head with i.col, a spacer and .lb:
+// .l1 holds the parameter's button (its name and a chevron, a menu), its own
+// R and the close button; .l2 "At cursor <b>value</b>" and at the right the
+// point count, and while armed the mode's write. R is aria-disabled with its
+// reason without a lane, disabled under the edit guard, absent without
+// automation.set_read. The add row ends the track's rows.
+test('a lane header follows automation-a\'s .lane-head: i.col, a spacer, .lb with .l1 and .l2', () => {
+  const open = render([track('trk_a')], { open: ['trk_a'], lanes: [lane('l1', TRK, 'gain', [['0', 0], ['96000', -6000], ['192000', -6000]])] });
+  const [gain, pan] = findAll(open, byClass('lane-head'));
+  const mockup = find(automationHeadersMarkup(), byClass('lane-head'));
+  assert.deepEqual(elements(gain!).map(sig), elements(mockup).map(sig));
+  assert.equal(styleOf(gain!, '--c'), `var(${trackColourVar('trk_a')})`);
+  const l1 = find(gain!, byClass('l1'));
+  const mockL1 = find(mockup, byClass('l1'));
+  assert.deepEqual(elements(l1).map((el) => [el.tag === 'span' ? 'button' : el.tag, classes(el).filter((c) => c !== 'on')]), elements(mockL1).map((el) => ['button', classes(el).filter((c) => c !== 'on')]));
+  const param = find(l1, byClass('param'));
+  assert.equal(param.attrs['aria-haspopup'], 'menu');
+  assert.deepEqual(elements(param).map((el) => el.tag), ['svg'], 'the name, then the chevron');
+  const close = find(l1, byClass('x'));
+  assert.equal(close.attrs['aria-label'], 'Close the Volume lane');
+  assert.deepEqual(elements(close).map((el) => el.tag), ['svg']);
+  const l2 = find(gain!, byClass('l2'));
+  assert.deepEqual(elements(l2).map(sig), elements(find(mockup, byClass('l2'))).map(sig));
+  assert.equal(text(l2), 'At cursor 0.0 dB3 points');
+  assert.equal(find(l2, (el) => el.tag === 'b').attrs['data-testid'], 'lane-value-track:trk_a/gain');
+  // No lane yet: the track's own value and no point.
+  assert.equal(text(find(pan!, byClass('l2'))), 'At cursor C0 points');
+  assert.ok(!('data-part' in gain!.attrs) && findAll(gain!, byAttr('data-part')).length === 0, 'new parts carry no data-part');
+  // The zh-TW words are the mockup's.
+  const zh = find(render([track('trk_a')], { open: ['trk_a'], lanes: [lane('l1', TRK, 'gain')], locale: 'zh-Hant' }), byClass('l2'));
+  assert.ok(text(zh).startsWith('游標處 '));
+  assert.ok(text(zh).endsWith('0 個點'));
+});
+
+test('a lane\'s R: its own lane\'s read, one per lane; aria-disabled without a lane; absent without automation.set_read', () => {
+  const open = render([track('trk_a')], { open: ['trk_a'], lanes: [lane('l1', TRK, 'gain', [], false)] });
+  const gainR = tid(open, 'lane-read-track:trk_a/gain');
+  assert.equal(gainR.tag, 'button');
+  assert.deepEqual(classes(gainR).sort(), ['msr', 'rd']);
+  assert.equal(gainR.attrs['aria-pressed'], 'false');
+  const panR = tid(open, 'lane-read-track:trk_a/pan');
+  assert.equal(panR.attrs['aria-disabled'], 'true');
+  assert.equal(panR.attrs.title, en['automation.reason.noLane']);
+  const reading = tid(render([track('trk_a')], { open: ['trk_a'], lanes: [lane('l1', TRK, 'gain')] }), 'lane-read-track:trk_a/gain');
+  assert.deepEqual(classes(reading).sort(), ['msr', 'on', 'rd']);
+  const caps: Capabilities = { ...FULL, commands: (FULL.commands ?? []).filter((c) => c !== 'automation.set_read') };
+  const none = render([track('trk_a')], { open: ['trk_a'], lanes: [lane('l1', TRK, 'gain')], caps });
+  assert.equal(findAll(none, (el) => /^lane-read-/.test(el.attrs['data-testid'] ?? '')).length, 0);
+});
+
+test('while armed a lane header says the mode\'s write; the add row is button.lane-add with the plus and its words', () => {
+  const armed = render([track('trk_a')], { open: ['trk_a'], lanes: [lane('l1', TRK, 'gain')], armed: [{ target: { ref: TRK, param: 'gain' }, mode: 'latch', trim: false }] });
+  const tag = find(find(armed, byClass('l2')), byClass('armed'));
+  assert.equal(text(tag), 'Latch write');
+  assert.deepEqual(findAll(render([track('trk_a')], { open: ['trk_a'] }), byClass('armed')), []);
+  const add = tid(armed, 'lane-add-trk_a');
+  const mockAdd = find(automationHeadersMarkup(), byClass('lane-add'));
+  assert.equal(sig(add), sig(mockAdd));
+  assert.equal(add.attrs['aria-haspopup'], 'menu');
+  assert.deepEqual(elements(add).map((el) => el.tag), elements(mockAdd).map((el) => el.tag));
+  assert.equal(text(add), 'Add automation lane');
+  assert.equal(text(tid(render([track('trk_a')], { open: ['trk_a'], locale: 'zh-Hant' }), 'lane-add-trk_a')), text(mockAdd));
+  // Without automation.add_lane the add row is still a row (the rows' height) and its button is absent.
+  const caps: Capabilities = { ...FULL, commands: (FULL.commands ?? []).filter((c) => c !== 'automation.add_lane') };
+  assert.equal(findAll(render([track('trk_a')], { open: ['trk_a'], caps }), (el) => el.attrs['data-testid'] === 'lane-add-trk_a').length, 0);
+});
+
+test('the stored rows decide which lane heads show, in their order', () => {
+  const snap = withLanes(snapshotWith([track('trk_a')]), [lane('l1', TRK, 'gain')]);
+  const layout = createLayoutStore({ storage: null });
+  layout.dispatch({ type: 'automationLanes', sessionId: 'ses_1', trackId: 'trk_a' });
+  layout.dispatch({ type: 'automationRows', sessionId: 'ses_1', trackId: 'trk_a', keys: ['track:trk_a/pan'] });
+  const node = (
+    <CapabilitiesContext.Provider value={FULL}>
+      <RecordContext.Provider value={recordHost(snap, FULL)}>
+        <AutomationContext.Provider value={automationHost(snap, FULL)}>
+          <TrackList client={fakeClient(snap)} realtime={null} timeline={null} layout={layout} sessionId="ses_1" selectedTrackId={null} onSelectTrack={() => undefined} />
+        </AutomationContext.Provider>
+      </RecordContext.Provider>
+    </CapabilitiesContext.Provider>
+  );
+  const root = parse(renderToStaticMarkup(node));
+  assert.deepEqual(findAll(root, byClass('lane-head')).map((el) => el.attrs['data-testid']), ['lane-head-track:trk_a/pan']);
 });

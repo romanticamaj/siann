@@ -1263,7 +1263,10 @@ test('Ctrl+P and the event display\'s context menu open the Media tab, a row dra
   await page.mouse.click(canvas.x + canvas.width * 0.8, canvas.y + canvas.height - 40, { button: 'right' });
   const menu = page.getByTestId('event-display-menu');
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole('menuitem')).toHaveCount(1);
+  // m5c-ui-clips-automation: the menu of empty space (event-display-a), Media in its third group, the tools as radios.
+  await expect(menu.locator('.mh')).toHaveText(en['clipMenu.tools']);
+  await expect(menu.getByTestId('menu-open-media')).toBeVisible();
+  await expect(menu.getByRole('menuitemradio', { name: /Object Selection/ })).toHaveAttribute('aria-checked', 'true');
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
   await page.mouse.click(canvas.x + canvas.width * 0.8, canvas.y + canvas.height - 40, { button: 'right' });

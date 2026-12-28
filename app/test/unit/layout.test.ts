@@ -898,3 +898,18 @@ test('the take lanes open once after a loop recording, and a later close stays c
   assert.deepEqual(single.snapshot(snapshotOf(['trk_v'], [track('trk_v')], [], [pass('clp_tk1', 0, false)])), []);
   assert.deepEqual(single.snapshot(after), [], 'the take was seen committed: the latch is spent');
 });
+
+// m5c-ui-clips-automation (UI redesign 11.1, "Which rows a track shows"):
+// automationRows[sessionId][trackId], the shown targets' keys in order.
+test('the shown automation rows: none stored by default, set per track and session, stored and parsed; a malformed one is dropped', () => {
+  assert.deepEqual(DEFAULT_LAYOUT.automationRows, {});
+  const set = (sessionId: string, trackId: string, keys: readonly string[]): ShellAction => ({ type: 'automationRows', sessionId, trackId, keys });
+  const two = run(start(), set('ses_a', 'trk_1', ['track:trk_1/pan']), set('ses_a', 'trk_2', []), set('ses_b', 'trk_1', ['track:trk_1/gain', 'send:snd_1/level']));
+  assert.deepEqual(two.layout.automationRows, { ses_a: { trk_1: ['track:trk_1/pan'], trk_2: [] }, ses_b: { trk_1: ['track:trk_1/gain', 'send:snd_1/level'] } });
+  assert.equal(reduce(two, set('', 'trk_1', [])), two, 'no session');
+  assert.equal(reduce(two, set('ses_a', 'trk_1', ['track:trk_1/pan'])), two, 'the same list');
+  assert.deepEqual(parseLayout(serializeLayout(two.layout)), two.layout);
+  assert.deepEqual(parseLayout(JSON.stringify({ automationRows: { s: { a: ['x/gain', 3, 'x/gain', 'y/pan'], b: 'no', c: [] }, t: 7 } })).automationRows, { s: { a: ['x/gain', 'y/pan'], c: [] } });
+  assert.deepEqual(parseLayout(JSON.stringify({ automationRows: [1] })).automationRows, {});
+  assert.deepEqual(parseLayout(null).automationRows, {});
+});
