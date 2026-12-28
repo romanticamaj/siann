@@ -810,7 +810,7 @@ test('the Media and Meter tabs\' and the DSP panel\'s words are in every catalog
     'meter.head', 'meter.options', 'meter.shortTerm3', 'meter.momentary04', 'meter.integratedSong', 'meter.target', 'meter.targetLabel',
     'meter.target14', 'meter.target16', 'meter.target23', 'meter.resetOnPlay', 'meter.resetAll', 'meter.deltaOver', 'meter.deltaAt', 'meter.deltaUnder',
     'meter.holdHead', 'meter.holdTimed', 'meter.holdReset', 'meter.targetHead',
-    'dsp.head', 'dsp.average', 'dsp.peak', 'dsp.dropouts', 'dsp.device', 'dsp.settings',
+    'dsp.head', 'dsp.average', 'dsp.peak', 'dsp.dropouts', 'dsp.dropoutCount', 'dsp.device', 'dsp.settings',
     'command.media.insert', 'command.media.rename', 'command.media.import',
   ] as const;
   for (const key of keys) {

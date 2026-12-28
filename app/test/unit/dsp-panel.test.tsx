@@ -198,3 +198,17 @@ test('TopBar\'s DspLoad opens and closes the panel through the dropouts\' bindin
   assert.match(body, /dropouts\.current\?\.panel\(next\);\s*setOpen\(next\);/);
   assert.doesNotMatch(body, /\.acknowledge\(|\.observe\(|writeDspState/, 'the latch is driven by the binding only');
 });
+
+// The dropouts' count as the mockup writes it (meter, the DSP panel: "0 次"):
+// a count with its counter word in Chinese, the bare count in English.
+test('the dropouts\' count carries the catalog\'s counter word: "3 次" in Chinese, "3" in English', () => {
+  const count = (locale: 'en' | 'zh-Hant' | 'zh-Hans', status: typeof STATUS | null) => {
+    const root = parse(renderToStaticMarkup(<DspPanelView status={status} deviceName="Scarlett 4i4" t={translator(locale)} />));
+    return textOf(find(root, (n) => n.attrs['data-testid'] === 'dsp-dropouts')!);
+  };
+  assert.equal(count('en', STATUS), '3');
+  assert.equal(count('zh-Hant', STATUS), '3 次');
+  assert.equal(count('zh-Hans', STATUS), '3 次');
+  assert.equal(count('zh-Hant', null), '0 次', 'no status yet');
+  assert.equal(count('en', null), '0');
+});

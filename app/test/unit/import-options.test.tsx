@@ -230,21 +230,23 @@ test('an option whose command the engine does not list is left out', () => {
 
 // 11.1 "Styles": the feature's rules sit under its own roots and the shared
 // .dlg rules (ui/layout.css, accepted for m5c-ui-export) are not changed from
-// shell.css. Every import-options rule is under .dlg.import-options, so the
+// shell.css. Every import-options rule is under .import-options, so the
 // export dialog's radios, hints and body keep the shared look; .chkrow is
 // drawn under the Meter tab's and the import dialog's roots only.
-test('shell.css scopes the import options under .dlg.import-options and .chkrow under its two roots', () => {
+test('shell.css scopes the import options under .import-options and .chkrow under its two roots', () => {
   const css = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'renderer', 'shell.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const selectors = [...css.matchAll(/([^{}]+)\{[^{}]*\}/g)].flatMap((m) => m[1]!.split(',').map((x) => x.trim().replace(/\s+/g, ' ')));
   for (const loose of ['.dlg > .bd > p.hint', '.dlg > .bd > .radio', '.dlg .radio label input:disabled', '.dlg .chkrow', '.chkrow', '.dlg .radio label', '.dlg .radio small']) {
     assert.ok(!selectors.includes(loose), `${loose} restyles every dialog`);
   }
-  for (const selector of selectors.filter((s) => s.includes('.chkrow'))) assert.match(selector, /^(\.meter-panel |\.dlg\.import-options )/, selector);
-  for (const selector of selectors.filter((s) => /^\.dlg\b/.test(s) && /\.radio label|\.radio small|> \.bd > /.test(s))) assert.match(selector, /^\.dlg\.import-options /, selector);
-  for (const scoped of ['.dlg.import-options > .bd > p.hint', '.dlg.import-options > .bd > .radio', '.dlg.import-options .radio label input:disabled', '.dlg.import-options .radio label', '.dlg.import-options .chkrow', '.meter-panel .chkrow']) {
+  for (const selector of selectors.filter((s) => s.includes('.chkrow'))) assert.match(selector, /^(\.meter-panel |\.import-options )/, selector);
+  // No rule of the dialog starts at the shared .dlg: its root is .import-options alone, as
+  // test/mockup-fidelity.test.js wants of a review mockup's unlisted class (.hint).
+  assert.deepEqual(selectors.filter((s) => /^\.dlg\b/.test(s) && /\.radio label|\.radio small|> \.bd > |import-/.test(s)), []);
+  for (const scoped of ['.import-options > .bd > p.hint', '.import-options > .bd > .radio', '.import-options .radio label input:disabled', '.import-options .radio label', '.import-options .chkrow', '.meter-panel .chkrow']) {
     assert.ok(selectors.includes(scoped), scoped);
   }
   // The reason of an unavailable option is a sentence: the UI font, not the number font the shared .radio small takes.
-  const small = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((m) => m[1]!.split(',').some((x) => x.trim().replace(/\s+/g, ' ') === '.dlg.import-options .radio small'));
+  const small = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((m) => m[1]!.split(',').some((x) => x.trim().replace(/\s+/g, ' ') === '.import-options .radio small'));
   assert.match(small?.[2] ?? '', /font-family:\s*var\(--font-ui\)/);
 });

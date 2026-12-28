@@ -3170,6 +3170,8 @@ test('Inserts tour (m5c-ui-inserts)', async () => {
     await launch(path.dirname(bundle), { SIANN_ENGINE_TEST_ARGS: JSON.stringify(['--device', 'fake', '--plugin-dir', path.dirname(TEST_PLUGIN!), '--plugin-dir', broken]) });
     await resize(WIDE);
     await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await expect.poll(async () => (await timeline<Rect[]>('clips')).length).toBeGreaterThan(0);
+    await waveformsDrawn();
     await scrollTo('mixer');
     // A missing slot and its menu.
     await expect(page.getByTestId('slot-slt_tour_gone')).toHaveAttribute('data-words', 'missing');
@@ -3253,6 +3255,8 @@ test('Event display menus and automation lanes tour (m5c-ui-clips-automation)', 
     await launch(path.dirname(bundle));
     await resize(WIDE);
     await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    // The session's clips are in the read model before they are counted (connected comes first).
+    await expect.poll(async () => (await timeline<Rect[]>('clips')).length).toBeGreaterThan(0);
     await waveformsDrawn();
     const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
     engine = await engineClient(page);
