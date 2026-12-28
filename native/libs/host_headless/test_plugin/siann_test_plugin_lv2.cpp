@@ -3,7 +3,7 @@
 // AU builds: stereo audio comes out delayed by exactly the latency the plugin reports
 // on its lv2:reportsLatency port, so a latency report is checked against audio.
 //
-// One binary, four plugins (the bundles' Turtle names them; CMakeLists.txt writes it):
+// One binary, five plugins (the bundles' Turtle names them; CMakeLists.txt writes it):
 // - urn:siann:test-plugin: "latency" off 64 frames, on 512; "gain" (0 to 1) applied to
 //   the delayed output for the whole block, which is what a control port gives;
 //   "tail" (state only); "midiSysex" (one sysex of 10 data bytes in every block's
@@ -19,6 +19,8 @@
 //   host refuses.
 // - urn:siann:test-plugin-needs-feature: the first plugin, needing a feature no host
 //   has (urn:siann:no-such-feature).
+// - urn:siann:test-plugin-effect: the first plugin under another URI, in the bundle
+//   of the variants: a second plugin of one bundle that loads, beside the instrument.
 //
 // The state interface stores one POD property, urn:siann:test-plugin#version (atom:Int
 // 1); the host keeps the control ports. When SIANN_TEST_PLUGIN_MARKER names a file,
@@ -340,7 +342,7 @@ const void* noExtensionData(const char*) {
     return nullptr;
 }
 
-const std::array<LV2_Descriptor, 4> descriptors{{
+const std::array<LV2_Descriptor, 5> descriptors{{
     {"urn:siann:test-plugin", instantiateAs<Variant::delay>, connectPort, activate, run, deactivate, cleanup,
      extensionData},
     {"urn:siann:test-plugin-instrument", instantiateAs<Variant::instrument>, connectPort, activate, run, deactivate,
@@ -349,6 +351,8 @@ const std::array<LV2_Descriptor, 4> descriptors{{
      noExtensionData},
     {"urn:siann:test-plugin-needs-feature", instantiateAs<Variant::needsFeature>, connectPort, activate, run,
      deactivate, cleanup, extensionData},
+    {"urn:siann:test-plugin-effect", instantiateAs<Variant::delay>, connectPort, activate, run, deactivate, cleanup,
+     extensionData},
 }};
 
 }  // namespace

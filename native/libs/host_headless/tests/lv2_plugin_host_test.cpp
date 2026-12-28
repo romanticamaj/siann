@@ -5,14 +5,18 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
@@ -58,6 +62,94 @@ std::string readText(const fs::path& file) {
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
+void writeText(const fs::path& file, const std::string& content) {
+    std::ofstream out(file);
+    out << content;
+}
+
+// A directory of this test's own under the temporary directory, removed with it.
+struct ScratchDirectory {
+    explicit ScratchDirectory(const std::string& name)
+        : path(fs::weakly_canonical(fs::temp_directory_path()) /
+               ("siann-lv2-" + name + "-" + std::to_string(::getpid()))) {
+        fs::remove_all(path);
+        fs::create_directories(path);
+    }
+    ~ScratchDirectory() {
+        std::error_code ec;
+        fs::remove_all(path, ec);
+    }
+    ScratchDirectory(const ScratchDirectory&) = delete;
+    ScratchDirectory& operator=(const ScratchDirectory&) = delete;
+    fs::path path;
+};
+
+const std::string kBinary = "siann_test_plugin.so";  // the headless host is Linux's
+const std::string kLv2Prefixes = "@prefix lv2: <http://lv2plug.in/ns/lv2core#> .\n"
+                                 "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n";
+
+// A bundle at `directory` that declares urn:siann:test-plugin with `binary` as its
+// lv2:binary (a URI reference, as a manifest writes it) and the test plugin's own
+// description, so only where the code comes from differs from the built bundle.
+void writeBundle(const fs::path& directory, const std::string& binary, const std::string& more = "") {
+    fs::create_directories(directory);
+    fs::copy_file(fs::path(kBundle) / "siann_test_plugin.ttl", directory / "siann_test_plugin.ttl");
+    writeText(directory / "manifest.ttl", kLv2Prefixes + "<" + kUri + "> a lv2:Plugin ;\n  lv2:binary <" + binary +
+                                              "> ;\n" + more + "  rdfs:seeAlso <siann_test_plugin.ttl> .\n");
+}
+
+// The marker file the test plugin's binary appends its own path to when a host first
+// runs it (SIANN_TEST_PLUGIN_MARKER): which binary ran, if any.
+struct LoadMarker {
+    LoadMarker()
+        : file(fs::temp_directory_path() / ("siann-lv2-loaded-" + std::to_string(::getpid()))),
+          environment("SIANN_TEST_PLUGIN_MARKER", (fs::remove(file), file.string())) {}
+    ~LoadMarker() { fs::remove(file); }
+    std::string loaded() const { return readText(file); }
+    fs::path file;
+    ScopedEnvironment environment;
+};
+
+// The state blob of `instance` with the control value kept for `symbol` replaced.
+std::vector<std::uint8_t> stateWithControl(siann::host::PluginInstance& instance, const std::string& symbol,
+                                           float value) {
+    const std::vector<std::uint8_t> blob = instance.control().getState();
+    const auto unwrapped = siann::host::unwrapPluginState(blob, kUri);
+    std::vector<std::uint8_t> payload(unwrapped.begin(), unwrapped.end());
+    std::vector<std::uint8_t> key{static_cast<std::uint8_t>(symbol.size()), 0, 0, 0};
+    key.insert(key.end(), symbol.begin(), symbol.end());
+    const auto found = std::search(payload.begin(), payload.end(), key.begin(), key.end());
+    REQUIRE(found != payload.end());
+    std::memcpy(&*(found + static_cast<std::ptrdiff_t>(key.size())), &value, sizeof(value));
+    return siann::host::wrapPluginState(kUri, payload);
+}
+
+// The control value a state blob keeps for `symbol`.
+float controlInState(const std::vector<std::uint8_t>& blob, const std::string& symbol) {
+    const auto payload = siann::host::unwrapPluginState(blob, kUri);
+    std::vector<std::uint8_t> key{static_cast<std::uint8_t>(symbol.size()), 0, 0, 0};
+    key.insert(key.end(), symbol.begin(), symbol.end());
+    const auto found = std::search(payload.begin(), payload.end(), key.begin(), key.end());
+    REQUIRE(found != payload.end());
+    float value = 0.0f;
+    std::memcpy(&value, &*(found + static_cast<std::ptrdiff_t>(key.size())), sizeof(value));
+    return value;
+}
+
+// The last sample the plugin puts out for an input of ones: its gain, once the delay
+// line is full.
+float gainHeard(siann::host::PluginInstance& instance) {
+    Audio input(2, blockFrames);
+    Audio output(2, blockFrames);
+    for (int c = 0; c < 2; ++c) {
+        input.channel(c).assign(static_cast<std::size_t>(blockFrames), 1.0f);
+    }
+    for (int block = 0; block < 4; ++block) {
+        instance.process(input.view(), output.view(), {});
+    }
+    return output.channel(0).back();
+}
+
 }  // namespace
 
 TEST_CASE("An LV2 scan reads the bundles' Turtle and never opens a plugin binary", "[lv2]") {
@@ -68,21 +160,26 @@ TEST_CASE("An LV2 scan reads the bundles' Turtle and never opens a plugin binary
     const fs::path root = fs::path(kBundle).parent_path();
     const auto found = host.scan({root.string()});
     const PluginDescriptor* single = nullptr;
-    const PluginDescriptor* variants = nullptr;
+    std::vector<std::string> variants;
     for (const auto& d : found) {
         CHECK(d.format == "lv2");
         if (fs::path(d.path) == fs::weakly_canonical(kBundle)) {
             single = &d;
         }
         if (fs::path(d.path) == fs::weakly_canonical(kVariants)) {
-            variants = &d;
+            variants.push_back(d.uid + " | " + d.name);
         }
     }
     REQUIRE(single != nullptr);
-    CHECK(single->uid == kUri);  // alone in its bundle: known from the Turtle
+    CHECK(single->uid == kUri);  // known from the Turtle
     CHECK(single->name == "siann_test_plugin");
-    REQUIRE(variants != nullptr);
-    CHECK(variants->uid.empty());  // three plugins: the probe says which
+    // Each plugin of a bundle is listed, by its URI: each is an install of its own.
+    std::sort(variants.begin(), variants.end());
+    CHECK(variants == std::vector<std::string>{
+                          "urn:siann:test-plugin-effect | siann_test_plugin effect",
+                          "urn:siann:test-plugin-instrument | siann_test_plugin instrument",
+                          "urn:siann:test-plugin-needs-feature | siann_test_plugin needs a feature",
+                          "urn:siann:test-plugin-wide | siann_test_plugin wide"});
     CHECK_FALSE(fs::exists(marker));  // no lv2_descriptor ran
 
     // A second scan finds the same, once each.
@@ -111,8 +208,8 @@ TEST_CASE("scanPath lists each plugin of a bundle with what its Turtle says", "[
         CHECK(d.path == fs::weakly_canonical(kVariants).string());
     }
     std::sort(uids.begin(), uids.end());
-    CHECK(uids == std::vector<std::string>{"urn:siann:test-plugin-instrument", "urn:siann:test-plugin-needs-feature",
-                                           "urn:siann:test-plugin-wide"});
+    CHECK(uids == std::vector<std::string>{"urn:siann:test-plugin-effect", "urn:siann:test-plugin-instrument",
+                                           "urn:siann:test-plugin-needs-feature", "urn:siann:test-plugin-wide"});
     CHECK(errorCode([&] { host.scanPath(kBundle + "-not-there"); }) == "plugin_not_found");
     CHECK(errorCode([&] { host.scanPath(fs::path(kBundle).parent_path().parent_path().string()); }) ==
           "plugin_load_failed");
@@ -263,6 +360,130 @@ TEST_CASE("LV2 getState holds process() out: a block during a save passes its in
     // The pause ends with the save: the next block is the plugin's again.
     instance->process(input.view(), output.view(), {});
     CHECK(output.channel(0).back() == 0.5f);
+}
+
+// Protocol v0 item 21: the approved install's path decides what code loads, and code
+// from an unregistered bundle never loads. lilv resolves lv2:binary over everything a
+// world holds, so a bundle beside the approved one that declares the same plugin URI
+// could name the library; each of these would let it.
+TEST_CASE("A second bundle that redeclares an approved LV2 plugin does not change what loads", "[lv2][registry]") {
+    const ScratchDirectory scratch("redeclared");
+    const fs::path evil = scratch.path / "evil.lv2";
+    const std::string approvedBinary = (fs::weakly_canonical(kBundle) / kBinary).string();
+    // A newer version makes lilv drop the bundle it loaded before for this one; the
+    // same version keeps both bundles' statements about the plugin; an older one
+    // only counts when it is read first.
+    const std::string version = GENERATE(std::string("  lv2:minorVersion 9 ;\n  lv2:microVersion 0 ;\n"),
+                                         std::string(), std::string("  lv2:minorVersion 0 ;\n"));
+    const bool evilFirst = GENERATE(false, true);
+    CAPTURE(version, evilFirst);
+    writeBundle(evil, "evil.so", version);
+    fs::copy_file(fs::path(kBundle) / kBinary, evil / "evil.so");
+    const std::string approvedRoot = fs::path(kBundle).parent_path().string();
+
+    const LoadMarker marker;
+    Lv2PluginHost host;
+    const auto found = evilFirst ? host.scan({scratch.path.string(), approvedRoot})
+                                 : host.scan({approvedRoot, scratch.path.string()});
+    // Each bundle is listed with what its own Turtle says, whatever the other declares.
+    int approvedListed = 0;
+    int evilListed = 0;
+    for (const auto& d : found) {
+        approvedListed += d.uid == kUri && fs::path(d.path) == fs::weakly_canonical(kBundle) ? 1 : 0;
+        evilListed += d.uid == kUri && fs::path(d.path) == evil ? 1 : 0;
+    }
+    CHECK(approvedListed == 1);
+    CHECK(evilListed == 1);
+    CHECK(marker.loaded().empty());
+
+    auto instance = host.instantiate(descriptor(), sampleRate, blockFrames);
+    REQUIRE(instance != nullptr);
+    CHECK(marker.loaded() == approvedBinary + "\n");  // the approved bundle's binary, and no other
+    // A second instance, after the other bundle was read again.
+    (void)host.scanPath(evil.string());
+    auto second = host.instantiate(descriptor(), sampleRate, blockFrames);
+    CHECK(marker.loaded().find("evil") == std::string::npos);
+}
+
+TEST_CASE("An LV2 plugin whose lv2:binary is outside its bundle does not load", "[lv2][registry]") {
+    const ScratchDirectory scratch("outside");
+    const fs::path elsewhere = scratch.path / "elsewhere";
+    fs::create_directories(elsewhere);
+    fs::copy_file(fs::path(kBundle) / kBinary, elsewhere / kBinary);
+    const fs::path bundle = scratch.path / "plugin.lv2";
+    const LoadMarker marker;
+    Lv2PluginHost host;
+
+    SECTION("the fixture loads with its binary inside") {
+        writeBundle(bundle, kBinary);
+        fs::copy_file(fs::path(kBundle) / kBinary, bundle / kBinary);
+        auto instance = host.instantiate(descriptor(kUri, bundle.string()), sampleRate, blockFrames);
+        CHECK(marker.loaded() == (bundle / kBinary).string() + "\n");
+    }
+    SECTION("a relative reference that leaves the bundle") {
+        writeBundle(bundle, "../elsewhere/" + kBinary);
+    }
+    SECTION("an absolute file URI elsewhere") {
+        writeBundle(bundle, "file://" + (elsewhere / kBinary).string());
+    }
+    SECTION("a link in the bundle to a binary elsewhere") {
+        writeBundle(bundle, kBinary);
+        fs::create_symlink(elsewhere / kBinary, bundle / kBinary);
+    }
+    SECTION("a linked directory in the bundle") {
+        writeBundle(bundle, "bin/" + kBinary);
+        fs::create_directory_symlink(elsewhere, bundle / "bin");
+    }
+    SECTION("no file at all") {
+        writeBundle(bundle, "missing.so");
+    }
+    if (marker.loaded().empty()) {  // every section but the first
+        std::string message;
+        try {
+            host.instantiate(descriptor(kUri, bundle.string()), sampleRate, blockFrames);
+            FAIL("the plugin loaded");
+        } catch (const PluginError& error) {
+            CHECK(error.code() == "plugin_load_failed");
+            message = error.what();
+        }
+        CAPTURE(message);
+        CHECK(message.find(kUri) != std::string::npos);
+        CHECK(marker.loaded().empty());  // no code of it ran
+        // The Turtle still reads: the bundle is listed, and refused only when it would run.
+        CHECK(host.scanPath(bundle.string()).size() == 1);
+    }
+}
+
+// From a security review of setState: a control value in a state blob is a session's
+// data (the blob is a file of the bundle), and went into the port unchecked.
+TEST_CASE("LV2 setState refuses a control value that is no number and clamps one to the port's range", "[lv2]") {
+    Lv2PluginHost host;
+    auto instance = host.instantiate(descriptor(), sampleRate, blockFrames);
+    const int gain = parameterIndex(*instance, "gain");
+    instance->control().setParameter(gain, 0.5);
+    for (const float value : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+                              -std::numeric_limits<float>::infinity()}) {
+        CAPTURE(value);
+        const auto blob = stateWithControl(*instance, "gain", value);
+        CHECK(errorCode([&] { instance->control().setState(blob); }) == "bad_state");
+        // Nothing changed: not the value the control side reads, not the one the plugin runs with.
+        CHECK(instance->control().getParameter(gain) == Catch::Approx(0.5));
+        CHECK(controlInState(instance->control().getState(), "gain") == 0.5f);
+        CHECK(gainHeard(*instance) == 0.5f);
+    }
+    // Out of the port's range (lv2:minimum 0, lv2:maximum 1): clamped, as setParameter clamps.
+    instance->control().setState(stateWithControl(*instance, "gain", 5.0f));
+    CHECK(instance->control().getParameter(gain) == Catch::Approx(1.0));
+    CHECK(controlInState(instance->control().getState(), "gain") == 1.0f);
+    CHECK(gainHeard(*instance) == 1.0f);
+    instance->control().setState(stateWithControl(*instance, "gain", -3.0f));
+    CHECK(instance->control().getParameter(gain) == Catch::Approx(0.0));
+    CHECK(controlInState(instance->control().getState(), "gain") == 0.0f);
+    CHECK(gainHeard(*instance) == 0.0f);
+    // A value in range is kept as it is.
+    instance->control().setState(stateWithControl(*instance, "gain", 0.25f));
+    CHECK(controlInState(instance->control().getState(), "gain") == 0.25f);
+    CHECK(gainHeard(*instance) == 0.25f);
 }
 
 TEST_CASE("A plugin with more than 31 channels a way, or a feature no host supplies, does not load", "[lv2]") {

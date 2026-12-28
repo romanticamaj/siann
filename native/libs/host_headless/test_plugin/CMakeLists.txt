@@ -2,7 +2,7 @@
 # against the LV2 headers; never installed: two bundles in the build tree, which the
 # target's SIANN_PLUGIN_FILE (the first) and SIANN_PLUGIN_VARIANTS name.
 #   lv2/siann_test_plugin.lv2           urn:siann:test-plugin, alone in its bundle
-#   lv2/siann_test_plugin_variants.lv2  the instrument, wide and needs-feature plugins
+#   lv2/siann_test_plugin_variants.lv2  the instrument, wide, needs-feature and effect plugins
 # Both hold a copy of the one binary; the Turtle is written here.
 set(bundles "${CMAKE_CURRENT_BINARY_DIR}/lv2")
 set(main_bundle "${bundles}/siann_test_plugin.lv2")
@@ -90,6 +90,7 @@ set(variants_ttl "${prefixes}")
 _siann_plugin(variants_ttl "urn:siann:test-plugin-instrument" "siann_test_plugin instrument" "")
 _siann_plugin(variants_ttl "urn:siann:test-plugin-needs-feature" "siann_test_plugin needs a feature" "
   lv2:requiredFeature <urn:siann:no-such-feature> ;")
+_siann_plugin(variants_ttl "urn:siann:test-plugin-effect" "siann_test_plugin effect" "")
 set(wide_ports "")
 foreach(c RANGE 0 31)
   math(EXPR out_index "${c} + 32")
@@ -109,7 +110,8 @@ string(APPEND variants_ttl "
 ")
 file(WRITE "${variants_bundle}/siann_test_plugin_variants.ttl" "${variants_ttl}")
 set(variants_manifest "${prefixes}")
-foreach(uri urn:siann:test-plugin-instrument urn:siann:test-plugin-needs-feature urn:siann:test-plugin-wide)
+foreach(uri urn:siann:test-plugin-instrument urn:siann:test-plugin-needs-feature urn:siann:test-plugin-wide
+            urn:siann:test-plugin-effect)
   string(APPEND variants_manifest "
 <${uri}> a lv2:Plugin ;
   lv2:binary <siann_test_plugin${CMAKE_SHARED_MODULE_SUFFIX}> ;

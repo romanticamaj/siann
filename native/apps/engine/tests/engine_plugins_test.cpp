@@ -8,6 +8,8 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <map>
 #include <memory>
 #include <string>
 #include <thread>
@@ -370,6 +372,154 @@ TEST_CASE("plugin.instantiate loads the LV2 test plugin the registry scanned", "
     REQUIRE(running != nullptr);
     CHECK(at(*running, "state").asString() == "running");
     CHECK(at(*running, "callbacks").asString() != "0");
+}
+
+namespace {
+
+const std::string kLv2Variants = SIANN_TEST_PLUGIN_LV2_VARIANTS;
+const std::string kLv2Instrument = "urn:siann:test-plugin-instrument";
+const std::string kLv2Effect = "urn:siann:test-plugin-effect";
+
+// plugin.registry's entries at the bundle of the variants: uid to approved.
+std::map<std::string, bool> variantInstalls(ManualRig& rig) {
+    std::map<std::string, bool> out;
+    const Value listed = rig.ok("plugin.registry");
+    for (const Value& entry : at(listed, "plugins").asArray()) {
+        if (at(entry, "format").asString() == "lv2" &&
+            std::filesystem::path(at(entry, "path").asString()).lexically_normal() ==
+                std::filesystem::path(kLv2Variants).lexically_normal()) {
+            CHECK(out.emplace(at(entry, "uid").asString(), at(entry, "approved").asBool()).second);
+        }
+    }
+    return out;
+}
+
+Value lv2Instantiate(const std::string& uid, const std::string& path = "") {
+    Object descriptor{{"format", Value("lv2")}, {"uid", Value(uid)}};
+    if (!path.empty()) {
+        descriptor.emplace_back("path", Value(path));
+    }
+    return Value(Object{{"trackId", Value("trk_a")}, {"index", Value(0)}, {"descriptor", Value(std::move(descriptor))}});
+}
+
+}  // namespace
+
+// Spec, M7 amendment 6: an LV2 install is one plugin of a bundle, {path, plugin URI}.
+// Bundles of several plugins are the rule in LV2, and each is approved on its own.
+TEST_CASE("each plugin of an LV2 bundle is an install of its own, approved and loaded independently",
+          "[engine][plugin][lv2][registry]") {
+    ManualRig rig;
+    // Listed from the Turtle, one entry per plugin, none approved.
+    CHECK(variantInstalls(rig) == std::map<std::string, bool>{{kLv2Effect, false},
+                                                              {kLv2Instrument, false},
+                                                              {"urn:siann:test-plugin-needs-feature", false},
+                                                              {"urn:siann:test-plugin-wide", false}});
+    // The path alone names no one of them, and a uid the bundle does not hold names none.
+    CHECK(errorCode(rig.harness->call(rig.connection, "plugin.approve", approveParams("lv2", kLv2Variants))) ==
+          "invalid_params");
+    CHECK(errorCode(rig.harness->call(rig.connection, "plugin.approve",
+                                      approveUidParams("lv2", kLv2Variants, "urn:siann:no-such-plugin"))) ==
+          "plugin_not_found");
+    const Value unapproved = rig.ok("plugin.instantiate", lv2Instantiate(kLv2Instrument, kLv2Variants));
+    CHECK(at(at(unapproved, "error"), "code").asString() == "plugin_not_approved");
+
+    const Value first = rig.ok("plugin.approve", approveUidParams("lv2", kLv2Variants, kLv2Instrument));
+    CHECK(at(first, "uid").asString() == kLv2Instrument);
+    CHECK(at(first, "name").asString() == "siann_test_plugin instrument");
+    CHECK(at(first, "approved").asBool());
+    const Value second = rig.ok("plugin.approve", approveUidParams("lv2", kLv2Variants, kLv2Effect));
+    CHECK(at(second, "uid").asString() == kLv2Effect);
+    CHECK(at(second, "approved").asBool());
+    // Approving the second left the first approved, and the others as they were.
+    CHECK(variantInstalls(rig) == std::map<std::string, bool>{{kLv2Effect, true},
+                                                              {kLv2Instrument, true},
+                                                              {"urn:siann:test-plugin-needs-feature", false},
+                                                              {"urn:siann:test-plugin-wide", false}});
+
+    // Both load, each as itself: by path and uid, and by uid alone.
+    rig.host->play();
+    const Value instrument = rig.ok("plugin.instantiate", lv2Instantiate(kLv2Instrument, kLv2Variants));
+    REQUIRE(at(instrument, "state").asString() == "done");
+    CHECK(at(at(at(instrument, "result"), "descriptor"), "uid").asString() == kLv2Instrument);
+    CHECK(at(at(instrument, "result"), "latencyFrames").asNumber() == 0);  // the instrument's
+    const Value effect = rig.ok("plugin.instantiate", lv2Instantiate(kLv2Effect));
+    REQUIRE(at(effect, "state").asString() == "done");
+    CHECK(at(at(at(effect, "result"), "descriptor"), "uid").asString() == kLv2Effect);
+    CHECK(at(at(effect, "result"), "latencyFrames").asNumber() == 64);  // the delay's
+    // One the user did not approve stays out, and the path without a uid names none.
+    const Value wide = rig.ok("plugin.instantiate", lv2Instantiate("urn:siann:test-plugin-wide", kLv2Variants));
+    CHECK(at(at(wide, "error"), "code").asString() == "plugin_not_approved");
+    const Value unnamed = rig.ok("plugin.instantiate", instantiateParams("trk_a", "lv2", kLv2Variants));
+    CHECK(at(unnamed, "state").asString() == "failed");
+
+    // The file keeps both, each under its uid.
+    std::map<std::string, bool> kept;
+    for (const host::PluginInstall& install : engine_app::readPluginRegistry(rig.registryFile())) {
+        if (install.format == "lv2" && host::PluginRegistry::samePath(install.path, kLv2Variants)) {
+            kept[install.uid.value_or("")] = install.approved;
+        }
+    }
+    CHECK(kept == std::map<std::string, bool>{{kLv2Effect, true}, {kLv2Instrument, true}});
+
+    // Withdrawing one leaves the other.
+    const Value withdrawn = rig.ok("plugin.approve",
+                                   Value(Object{{"format", Value("lv2")},
+                                                {"path", Value(kLv2Variants)},
+                                                {"approved", Value(false)},
+                                                {"uid", Value(kLv2Instrument)}}));
+    CHECK(at(withdrawn, "uid").asString() == kLv2Instrument);
+    CHECK_FALSE(at(withdrawn, "approved").asBool());
+    const auto after = variantInstalls(rig);
+    CHECK_FALSE(after.at(kLv2Instrument));
+    CHECK(after.at(kLv2Effect));
+    const Value gone = rig.ok("plugin.instantiate", lv2Instantiate(kLv2Instrument, kLv2Variants));
+    CHECK(at(at(gone, "error"), "code").asString() == "plugin_not_approved");
+    CHECK(at(rig.ok("plugin.instantiate", lv2Instantiate(kLv2Effect, kLv2Variants)), "state").asString() == "done");
+}
+
+// Protocol v0 item 21 for LV2: a bundle in a --plugin-dir that the user never approved
+// redeclares the approved plugin's URI with a library of its own. The approved
+// install's path still decides what code loads.
+TEST_CASE("an unapproved LV2 bundle that redeclares an approved plugin loads no code of its own",
+          "[engine][plugin][lv2][registry]") {
+    live_rig::TempDir elsewhere;
+    const std::filesystem::path evil = std::filesystem::weakly_canonical(elsewhere.path()) / "evil.lv2";
+    std::filesystem::create_directories(evil);
+    const std::filesystem::path built(SIANN_TEST_PLUGIN_LV2);
+    std::filesystem::copy_file(built / "siann_test_plugin.so", evil / "evil.so");
+    std::filesystem::copy_file(built / "siann_test_plugin.ttl", evil / "siann_test_plugin.ttl");
+    {
+        std::ofstream manifest(evil / "manifest.ttl");
+        manifest << "@prefix lv2: <http://lv2plug.in/ns/lv2core#> .\n"
+                    "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n"
+                    "<urn:siann:test-plugin> a lv2:Plugin ;\n  lv2:binary <evil.so> ;\n"
+                    "  lv2:minorVersion 9 ;\n  lv2:microVersion 0 ;\n  rdfs:seeAlso <siann_test_plugin.ttl> .\n";
+    }
+    const std::filesystem::path marker = elsewhere.path() / "loaded";
+    const ScopedEnvironment environment("SIANN_TEST_PLUGIN_MARKER", marker.string());
+    ManualRig rig(true, {std::filesystem::weakly_canonical(elsewhere.path()).string()});
+    // Both bundles are registered, each as what its own Turtle says; only the built one is approved.
+    int approved = 0;
+    int unapproved = 0;
+    const Value listed = rig.ok("plugin.registry");
+    for (const Value& entry : at(listed, "plugins").asArray()) {
+        if (at(entry, "format").asString() == "lv2" && at(entry, "uid").asString() == "urn:siann:test-plugin") {
+            (at(entry, "approved").asBool() ? approved : unapproved) += 1;
+        }
+    }
+    CHECK(approved == 1);
+    CHECK(unapproved == 1);
+    for (const Value& params : {instantiateParams("trk_a", "lv2", SIANN_TEST_PLUGIN_LV2),
+                                lv2Instantiate("urn:siann:test-plugin")}) {
+        const Value loaded = rig.ok("plugin.instantiate", params);
+        REQUIRE(at(loaded, "state").asString() == "done");
+    }
+    std::ifstream in(marker);
+    const std::string ran{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    CHECK(ran == (std::filesystem::weakly_canonical(built) / "siann_test_plugin.so").string() + "\n");
+    // The unapproved bundle by its own path is the registry's answer, as for any install.
+    const Value refused = rig.ok("plugin.instantiate", lv2Instantiate("urn:siann:test-plugin", evil.string()));
+    CHECK(at(at(refused, "error"), "code").asString() == "plugin_not_approved");
 }
 #endif
 

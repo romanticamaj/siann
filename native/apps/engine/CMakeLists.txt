@@ -55,7 +55,8 @@ if(SIANN_BUILD_TESTS)
       "${PROJECT_SOURCE_DIR}/libs/host_headless/tests")
     add_dependencies(siann_engine_host_tests siann_test_plugin_LV2)
     target_compile_definitions(siann_engine_host_tests PRIVATE
-      SIANN_TEST_PLUGIN_LV2="$<TARGET_PROPERTY:siann_test_plugin_LV2,SIANN_PLUGIN_FILE>")
+      SIANN_TEST_PLUGIN_LV2="$<TARGET_PROPERTY:siann_test_plugin_LV2,SIANN_PLUGIN_FILE>"
+      SIANN_TEST_PLUGIN_LV2_VARIANTS="$<TARGET_PROPERTY:siann_test_plugin_LV2,SIANN_PLUGIN_VARIANTS>")
   endif()
   siann_apply_compile_options(siann_engine_host_tests)
   catch_discover_tests(siann_engine_host_tests)
