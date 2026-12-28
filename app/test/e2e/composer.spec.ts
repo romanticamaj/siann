@@ -356,8 +356,14 @@ test('a 17th open request is refused agent_busy, shown, and its text stays in th
 test('with no agent connected the box is disabled with its reason, and a disconnect expires the open request', async () => {
   await expect(field()).toBeDisabled();
   await expect(composer()).toHaveAttribute('title', t('composer.noAgent'));
+  // plans-a's column D: the box is dimmed and says what it waits for, whole.
+  await expect(field()).toHaveAttribute('placeholder', 'Connect an AI assistant to ask it for changes here');
+  await expect(composer()).toHaveCSS('opacity', '0.5');
+  await expect(page.getByTestId('composer-send')).toHaveCSS('opacity', '1');
+  expect(await field().evaluate((el) => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1), 'the placeholder is not cut').toBe(true);
   const agent = await mixAssistant();
   await expect(field()).toBeEnabled();
+  await expect(composer()).toHaveCSS('opacity', '1');
   const sent = await send('Lower the drums');
   await agent.end();
   await expect(rowState(sent.id)).toHaveText('expired');
@@ -467,6 +473,7 @@ test('against capabilities without the feature the box is not in the DOM and its
   const full = await parts();
   const box = (await composer().boundingBox())!;
   const margin = await composer().evaluate((el) => parseFloat(getComputedStyle(el).marginBottom));
+  const line = await field().evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
   const capabilities = (await watcher!.call('engine.capabilities')) as { methods: string[]; features: Record<string, unknown> };
   const reduced = {
     ...capabilities,
@@ -484,13 +491,21 @@ test('against capabilities without the feature the box is not in the DOM and its
   for (const attr of ['role', 'tabindex', 'data-part', 'title']) expect(await empty.getAttribute(attr), attr).toBeNull();
   await expect(empty).toHaveText('');
   const reducedParts = await parts();
-  for (const [name, at] of Object.entries(full)) {
-    for (const side of ['x', 'y', 'width', 'height'] as const) expect(Math.abs(reducedParts[name]![side] - at[side]), `${name} ${side}`).toBeLessThanOrEqual(1);
-  }
-  // The empty box is the box with its bottom margin.
+  // The empty box is the box at rest (one line of text) with its bottom
+  // margin. With no agent the en box holds plans-a's column D sentence on
+  // two lines, so it stands one text line taller than the empty box, and the
+  // list above it is that much shorter; nothing else moves.
   const hold = (await empty.boundingBox())!;
-  expect(Math.abs(hold.y - box.y)).toBeLessThanOrEqual(1);
-  expect(Math.abs(hold.height - (box.height + margin))).toBeLessThanOrEqual(1);
+  const extra = box.height + margin - hold.height;
+  expect(extra, 'no more than the placeholder\'s second line').toBeGreaterThanOrEqual(-1);
+  expect(extra).toBeLessThanOrEqual(line + 1);
+  for (const [name, at] of Object.entries(full)) {
+    for (const side of ['x', 'y', 'width', 'height'] as const) {
+      const grown = name === 'p-scroll' && side === 'height' ? extra : 0;
+      expect(Math.abs(reducedParts[name]![side] - grown - at[side]), `${name} ${side}`).toBeLessThanOrEqual(1);
+    }
+  }
+  expect(Math.abs(hold.y - extra - box.y)).toBeLessThanOrEqual(1);
   // An agent connecting changes nothing.
   await mixAssistant();
   await expect(page.locator('[data-part="agent-row"] b')).toHaveText('mix-assistant');

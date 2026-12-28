@@ -37,10 +37,34 @@ constexpr int wideExtraBuses = 15;
 
 }  // namespace
 
+// SIANN_TEST_PLUGIN_LAYOUT (m6c-sidechain): the sidechain layouts have a second
+// input bus, disabled until the host enables it. "sidechain": stereo, its signal
+// subtracted from the main input before the delay, so a key equal to the main
+// input nulls. "sidechainMono": the same with a mono bus, subtracted from both
+// channels. "sidechainRefused": the bus is listed and the plugin refuses every
+// layout that enables it. "sidechainExternal": while the bus is enabled the
+// plugin outputs the key alone and not the main input, as a plugin does that
+// listens to its external key whenever the bus is active.
+Processor::Sidechain Processor::sidechainFromEnvironment() {
+    const juce::String layout = juce::SystemStats::getEnvironmentVariable("SIANN_TEST_PLUGIN_LAYOUT", {});
+    return layout == "sidechain"           ? Sidechain::stereo
+           : layout == "sidechainMono"     ? Sidechain::mono
+           : layout == "sidechainRefused"  ? Sidechain::refused
+           : layout == "sidechainExternal" ? Sidechain::external
+                                           : Sidechain::none;
+}
+
 juce::AudioProcessor::BusesProperties Processor::busesFromEnvironment() {
     auto buses = BusesProperties()
                      .withInput("Input", juce::AudioChannelSet::stereo(), true)
                      .withOutput("Output", juce::AudioChannelSet::stereo(), true);
+    const Sidechain sidechain = sidechainFromEnvironment();
+    if (sidechain != Sidechain::none) {
+        buses = buses.withInput("Sidechain",
+                                sidechain == Sidechain::mono ? juce::AudioChannelSet::mono()
+                                                             : juce::AudioChannelSet::stereo(),
+                                false);
+    }
     if (juce::SystemStats::getEnvironmentVariable("SIANN_TEST_PLUGIN_LAYOUT", {}) == "buses") {
         for (int bus = 0; bus < wideExtraBuses; ++bus) {
             buses = buses.withOutput("Output " + juce::String(bus + 2), juce::AudioChannelSet::stereo(), true);
@@ -208,8 +232,17 @@ bool Processor::isBusesLayoutSupported(const BusesLayout& layouts) const {
         }
         return true;
     };
-    return layouts.inputBuses.size() == 1 && allStereo(layouts.inputBuses) && !layouts.outputBuses.isEmpty() &&
-           allStereo(layouts.outputBuses);
+    // The sidechain bus is disabled or has its layout's channels; "sidechainRefused"
+    // takes it disabled only.
+    const auto enabledSidechain = sidechain_ == Sidechain::mono ? juce::AudioChannelSet::mono()
+                                                               : juce::AudioChannelSet::stereo();
+    const bool sidechainOk =
+        layouts.inputBuses.size() == 1 ||
+        (layouts.inputBuses.size() == 2 &&
+         (layouts.inputBuses[1].isDisabled() ||
+          (sidechain_ != Sidechain::refused && layouts.inputBuses[1] == enabledSidechain)));
+    return !layouts.inputBuses.isEmpty() && layouts.inputBuses[0] == juce::AudioChannelSet::stereo() && sidechainOk &&
+           !layouts.outputBuses.isEmpty() && allStereo(layouts.outputBuses);
 }
 
 // The note-ons as impulses in the input, and the keys that are down.
@@ -257,12 +290,20 @@ void Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&
             takeNotes(midi, buffer);
         }
     }
+    // The sidechain bus's channels follow the main bus's in the buffer.
+    const int keyChannels = getBusCount(true) > 1 ? getChannelCountOfBus(true, 1) : 0;
+    const int keyFirst = getChannelCountOfBus(true, 0);
     for (int c = 0; c < channels; ++c) {
         float* samples = buffer.getWritePointer(c);
+        const float* keyed = keyChannels > 0 && keyFirst + keyChannels <= buffer.getNumChannels()
+                                 ? buffer.getReadPointer(keyFirst + juce::jmin(c, keyChannels - 1))
+                                 : nullptr;
         auto& ring = ring_[static_cast<std::size_t>(c)];
         for (int i = 0; i < frames; ++i) {
             const int write = (writeIndex_ + i) & mask;
-            ring[static_cast<std::size_t>(write)] = samples[i];
+            ring[static_cast<std::size_t>(write)] = keyed == nullptr                    ? samples[i]
+                                                    : sidechain_ == Sidechain::external ? keyed[i]
+                                                                                        : samples[i] - keyed[i];
             samples[i] = ring[static_cast<std::size_t>((write - delay) & mask)] * gain;
         }
     }

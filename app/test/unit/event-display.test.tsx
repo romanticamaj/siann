@@ -153,7 +153,7 @@ test("with the marker track, the track list has the mockup's div.mk[marker-head]
   const head = element(list, /<div class="mk marker-head"/);
   // The flag, "Markers", the spacer and the three buttons (+ Marker, + Cycle, Go to).
   assert.deepEqual(children(head), ['svg.i.s', 'span.mk-word', 'span.spacer', 'button.mb', 'button.mb', 'button.mb']);
-  assert.match(head, /<span class="mk-word">Markers<\/span>/);
+  assert.match(head, /<span class="mk-word" aria-hidden="true">Markers<\/span>/);
 });
 
 test('without the marker track, the track list has one empty, hidden element in the marker row, between its head and its body', () => {

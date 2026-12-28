@@ -62,6 +62,8 @@ EntityType typeFromName(const std::string& name) {
     if (name == "marker") return EntityType::marker;
     if (name == "automation_lane") return EntityType::automation_lane;
     if (name == "midi_clip") return EntityType::midi_clip;
+    if (name == "vca") return EntityType::vca;
+    if (name == "group") return EntityType::group;
     throw SessionError("corrupt_record", "unknown entity type " + name);
 }
 

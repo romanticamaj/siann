@@ -251,6 +251,19 @@ async function markerHeadFits(whole: 'all' | 'buttons' | 'none'): Promise<string
     inside('the flag', head.querySelector(':scope > svg')!);
     const shortened = (el: HTMLElement) => el.scrollWidth > el.clientWidth || el.getBoundingClientRect().width < 0.5;
     const word = head.querySelector<HTMLElement>('.mk-word')!;
+    // The word is all or nothing in every locale and mode (the review of
+    // 2026-12-28: en showed a sliver of the "M" of "Markers"): its text is
+    // whole inside its box, or no part of it is drawn there, and then the
+    // flag still names the row.
+    const letters = document.createRange();
+    letters.selectNodeContents(word);
+    const drawn = letters.getBoundingClientRect();
+    const frame = word.getBoundingClientRect();
+    const whole = drawn.left >= frame.left - 0.5 && drawn.right <= frame.right + 0.5 && drawn.top >= frame.top - 0.5 && drawn.bottom <= frame.bottom + 0.5;
+    const gone = frame.width < 0.5 || drawn.top >= frame.bottom - 0.5;
+    if (!whole && !gone) out.push(`"${word.textContent}" is cut: its text ${drawn.left.toFixed(1)} to ${drawn.right.toFixed(1)} in a box ${frame.left.toFixed(1)} to ${frame.right.toFixed(1)}`);
+    const flag = head.querySelector(':scope > svg')!;
+    if (flag.getAttribute('role') !== 'img' || (flag.getAttribute('aria-label') ?? '') !== (word.textContent ?? '') || !(word.textContent ?? '').trim()) out.push(`the flag's accessible name is "${flag.getAttribute('aria-label')}", not "${word.textContent}"`);
     let buttonShort = false;
     for (const button of head.querySelectorAll<HTMLElement>('.mb')) {
       const name = button.dataset.testid ?? 'a button';
@@ -1058,6 +1071,13 @@ test('the AI plans states fit in every locale at either window size, Chinese tex
         for (const entry of await overflowing(PLANS)) failures.push(`${at}: ${entry}`);
         for (const entry of await wrapped(PLANS)) failures.push(`${at}: ${entry}`);
         for (const entry of await unpadded()) failures.push(`${at}: ${entry}`);
+        // The steps head is one row: neither "Changes · listening to 3" nor
+        // the words at its right take a second line in en, zh-Hant or zh-Hans
+        // (the pseudo-locale's stretched words are not a locale's layout).
+        if (next !== 'pseudo') for (const entry of await wrapped('.plans .steps-h > span')) failures.push(`${at}: the steps head: ${entry}`);
+        // The box at the tab's foot shows its whole placeholder (with no agent: plans-a's column D sentence).
+        const cut = await page.locator('[data-part="composer"] textarea').evaluateAll((els) => els.filter((el) => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1).map((el) => (el as HTMLTextAreaElement).placeholder));
+        for (const entry of cut) failures.push(`${at}: the composer's placeholder "${entry}" is cut`);
         if (next.startsWith('zh')) {
           const sizes = await page.locator(ZH_TEXT).evaluateAll((els) => els.filter((el) => el.getClientRects().length > 0).map((el) => `${(el.textContent ?? '').trim().slice(0, 20)}: ${parseFloat(getComputedStyle(el).fontSize)}`));
           for (const entry of sizes) if (parseFloat(entry.slice(entry.lastIndexOf(':') + 1)) < 11) failures.push(`${at}: "${entry}" px under 11 px`);
@@ -1105,6 +1125,15 @@ test('the AI plans states fit in every locale at either window size, Chinese tex
   // Listening: B, the ticks locked, the note.
   await page.getByTestId('plan-listen-b').click();
   await expect(page.getByTestId('plan-ticks-locked')).toBeVisible();
+  // en, by name: "Changes · listening to N" and "Ticks locked" share one line at either size.
+  for (const size of SIZES) {
+    await layOut(size, ['right']);
+    const head = await page.getByTestId('plan-steps-head').evaluate((el) => [...el.children].map((child) => ({ text: (child.textContent ?? '').trim(), lines: new Set([...child.getClientRects()].map((r) => Math.round(r.top))).size, top: Math.round(child.getBoundingClientRect().top), height: Math.round(child.getBoundingClientRect().height) })));
+    expect(head.map((part) => part.text), `en ${size.width}`).toEqual([translator('en')('plans.changesListening', { count: 3 }), translator('en')('plans.ticksLockedShort')]);
+    expect(head.map((part) => part.lines), `en ${size.width}: one line each`).toEqual([1, 1]);
+    expect(head[0]!.height, `en ${size.width}: the same height`).toBe(head[1]!.height);
+  }
+  await layOut(SIZES[0]!, ['right']);
   await measure('listening');
   await page.getByTestId('plan-stop-listening').click();
   await expect(page.getByTestId('plan-listen-a')).toHaveAttribute('aria-pressed', 'true');
@@ -1270,6 +1299,9 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
       const out: string[] = [];
       for (const el of document.querySelectorAll<HTMLElement>(selector)) {
         if (el.getClientRects().length === 0) continue;
+        // A strip's send value gives way to the bus's name in whole pieces (the pre mark, then the
+        // level), each on a line the value's box does not show: measured piece by piece below.
+        if (el.matches('.slot.send-slot > .v')) continue;
         if (el.scrollWidth > el.clientWidth) out.push(`${el.className} "${(el.textContent ?? '').trim().slice(0, 40)}" ${el.scrollWidth} > ${el.clientWidth}`);
         for (const node of el.childNodes) {
           if (node.nodeType !== Node.TEXT_NODE || !node.textContent?.trim()) continue;
@@ -1314,6 +1346,27 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
       if (r.value > r.right) failures.push(`${at}: ${id}, the value ends past the slot`);
     }
     await expect(page.getByTestId('send-value-snd_fit_pre').locator('.pre')).toHaveText(new RegExp('.'));
+    // The value's pieces: each whole inside the value's box or gone from it, never cut; the level
+    // shows in every shipped locale beside this bus's short name, and the name is never shortened for them.
+    const pieces = await page.locator('.slot.send-slot').evaluateAll((slots) =>
+      slots.map((slot) => {
+        const value = slot.querySelector<HTMLElement>('.v')!;
+        const name = slot.querySelector<HTMLElement>('.n')!;
+        const box = value.getBoundingClientRect();
+        const state = (rect: DOMRect) => (rect.left >= box.left - 0.5 && rect.right <= box.right + 0.5 && rect.top >= box.top - 0.5 && rect.bottom <= box.bottom + 0.5 ? 'whole' : rect.top >= box.bottom - 0.5 ? 'gone' : 'cut');
+        const range = document.createRange();
+        range.selectNodeContents([...value.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!);
+        const pre = value.querySelector<HTMLElement>('.pre');
+        return { id: (slot as HTMLElement).dataset.sendId ?? '', level: state(range.getBoundingClientRect()), pre: pre ? state(pre.getBoundingClientRect()) : 'none', nameCut: name.scrollWidth > name.clientWidth };
+      }),
+    );
+    if (pieces.length < 2) failures.push(`${at}: ${pieces.length} send slots to measure`);
+    for (const piece of pieces) {
+      if (piece.level === 'cut' || piece.pre === 'cut') failures.push(`${at}: ${piece.id}, the value is cut (level ${piece.level}, pre mark ${piece.pre})`);
+      if (piece.pre === 'whole' && piece.level !== 'whole') failures.push(`${at}: ${piece.id}, the pre mark shows without the level`);
+      if (locale !== 'pseudo' && piece.level !== 'whole') failures.push(`${at}: ${piece.id}, the level is not shown`);
+      if (piece.nameCut && piece.level !== 'gone') failures.push(`${at}: ${piece.id}, the name is shortened while the value shows`);
+    }
     for (const entry of await measure(SENDS)) failures.push(`${at}: ${entry}`);
     // A send's menu (a right-click on its name).
     await page.getByTestId('send-level-snd_fit').click({ button: 'right' });

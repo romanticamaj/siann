@@ -221,6 +221,11 @@ graph::FaderLanes faderLanes(const std::map<std::string, TargetCurves>& automati
     return graph::FaderLanes{found->second.gain, found->second.pan};
 }
 
+VcaState vcaState(const model::Document& document, std::string_view ref) {
+    const model::Vca* vca = document.vcaFor(ref);
+    return vca == nullptr ? VcaState{} : VcaState{vca->gain.milliDb, vca->mute};
+}
+
 MixWiring wireMix(GraphBuilder& builder, const model::Document& document, NodeId master,
                   const std::vector<FlatTrack>& flat, const std::map<std::string, TrackTaps>& tracks,
                   const PluginNodeSource* plugins, const MixHooks& hooks) {
@@ -249,10 +254,11 @@ MixWiring wireMix(GraphBuilder& builder, const model::Document& document, NodeId
                 }
             }
         }
-        const NodeId fader = builder.add(std::make_unique<TrackFaderNode>(2, bus.gain.milliDb, bus.pan, bus.mute,
-                                                                          entry.soloSilenced,
-                                                                          faderLanes(automation, "bus:" + bus.id)),
-                                         "bus." + bus.id + ".fader");
+        const VcaState vca = vcaState(document, "bus:" + bus.id);
+        const NodeId fader = builder.add(
+            std::make_unique<TrackFaderNode>(2, bus.gain.milliDb, bus.pan, bus.mute, entry.soloSilenced,
+                                             faderLanes(automation, "bus:" + bus.id), vca.gainMilliDb, vca.mute),
+            "bus." + bus.id + ".fader");
         builder.connect(previous, fader);
         wiring.busFaders.emplace(bus.id, fader);
         const NodeId out = hooks.afterFader ? hooks.afterFader(bus, fader) : fader;
@@ -272,10 +278,12 @@ MixWiring wireMix(GraphBuilder& builder, const model::Document& document, NodeId
             }
         };
         connect(taps.postFader, destination(track.output));
+        // A muted VCA silences the track's sends, pre-fader ones too (m6c-groups-vca).
+        const bool sourceMute = track.mute || vcaState(document, "track:" + track.id).mute;
         for (const model::Send* send : document.sendsOnTrack(track.id)) {
             const int channels = send->pre ? track.channels : 2;
             const NodeId node = builder.add(
-                std::make_unique<graph::SendNode>(channels, send->level.milliDb, send->enabled, track.mute,
+                std::make_unique<graph::SendNode>(channels, send->level.milliDb, send->enabled, sourceMute,
                                                   entry.soloSilenced, faderLanes(automation, "send:" + send->id).gain),
                 "send." + send->id);
             // The send's own input needs no compensation (one input); its edge
@@ -286,6 +294,60 @@ MixWiring wireMix(GraphBuilder& builder, const model::Document& document, NodeId
         }
     }
     return wiring;
+}
+
+graph::NodeId wireMaster(GraphBuilder& builder, const model::Document& document, NodeId sum,
+                         const PluginNodeSource* plugins, const std::map<std::string, TargetCurves>& automation,
+                         const std::function<void(const model::PluginSlot&, NodeId)>& insert) {
+    NodeId previous = sum;
+    if (plugins != nullptr) {
+        for (const model::PluginSlot* slot : document.slotsOnMaster()) {
+            if (auto node = plugins->lanedPluginNode(*slot, 2, slotLanes(automation, slot->id))) {
+                const NodeId added = builder.add(std::move(node), "master.insert." + slot->id);
+                if (insert) {
+                    insert(*slot, added);
+                }
+                builder.connect(previous, added);
+                previous = added;
+            }
+        }
+    }
+    const model::Master* master = document.master();
+    const NodeId fader = builder.add(
+        std::make_unique<TrackFaderNode>(2, master != nullptr ? master->gain.milliDb : 0, 0,
+                                         master != nullptr && master->mute, false,
+                                         faderLanes(automation, "master:master")),
+        "master.gain");
+    builder.connect(previous, fader);
+    return fader;
+}
+
+int keyChannels(const model::PluginSlot& slot, const host::PluginInstance& instance) {
+    return slot.sidechain && !slot.bypass && instance.sidechainChannels() > 0 ? 2 : 0;
+}
+
+void wireSidechains(GraphBuilder& builder, const model::Document& document,
+                    const std::map<std::string, NodeId>& slotNodes, const std::map<std::string, TrackTaps>& tracks,
+                    const MixWiring& wiring) {
+    for (const auto& [slotId, nodeId] : slotNodes) {
+        const graph::Node* node = builder.node(nodeId);
+        const model::PluginSlot* slot = document.pluginSlot(slotId);
+        if (node == nullptr || slot == nullptr || !slot->sidechain || node->inputPorts().size() < 2) {
+            continue;  // no key port: the instance has no sidechain, or the slot is bypassed
+        }
+        std::optional<NodeId> source;
+        if (!slot->sidechain->trackId.empty()) {
+            if (const auto found = tracks.find(slot->sidechain->trackId); found != tracks.end()) {
+                source = found->second.postFader;
+            }
+        } else if (const auto found = wiring.busFaders.find(slot->sidechain->busId);
+                   found != wiring.busFaders.end()) {
+            source = found->second;
+        }
+        if (source) {
+            builder.connect(*source, nodeId, 1);  // aligned with the main input by the compiler
+        }
+    }
 }
 
 graph::ClipFade clipFade(const model::Clip& clip) noexcept {
@@ -388,6 +450,7 @@ std::unique_ptr<graph::PreparedGraph> compileDocument(const model::Document& doc
     const std::vector<FlatTrack> flatTracks = flattenClips(document);
     const std::map<std::string, TargetCurves> automation = flattenAutomation(document);
     std::map<std::string, TrackTaps> taps;
+    std::map<std::string, NodeId> slotNodes;  // every slot's node, for the key edges (m6c-sidechain)
     for (const FlatTrack& flat : flatTracks) {
         const model::Track& track = *flat.track;
         std::vector<ClipPlayerNode::Clip> clips;
@@ -412,9 +475,11 @@ std::unique_ptr<graph::PreparedGraph> compileDocument(const model::Document& doc
         } else {
             player = builder.add(std::make_unique<ClipPlayerNode>(track.channels, std::move(clips)), track.id + ".clips");
         }
+        const VcaState vca = vcaState(document, "track:" + track.id);
         const NodeId fader = builder.add(
             std::make_unique<TrackFaderNode>(track.channels, track.gain.milliDb, track.pan, track.mute,
-                                             flat.soloSilenced, faderLanes(automation, "track:" + track.id)),
+                                             flat.soloSilenced, faderLanes(automation, "track:" + track.id),
+                                             vca.gainMilliDb, vca.mute),
             track.id + ".fader");
         // The inserts between player and fader; a slot without a node passes through.
         NodeId previous = player;
@@ -425,6 +490,7 @@ std::unique_ptr<graph::PreparedGraph> compileDocument(const model::Document& doc
                         playInstrument(document, track, *slot, *midi, *node);
                     }
                     const NodeId insert = builder.add(std::move(node), track.id + ".insert." + slot->id);
+                    slotNodes.emplace(slot->id, insert);
                     builder.connect(previous, insert);
                     previous = insert;
                 }
@@ -435,17 +501,14 @@ std::unique_ptr<graph::PreparedGraph> compileDocument(const model::Document& doc
     }
     // Buses, sends and each track's output (m5b-engine-buses-sends); a document
     // without buses connects every fader to the master, as before.
-    wireMix(builder, document, master, flatTracks, taps, plugins);
-    // The master gain on the sum (m5b-engine-master; spec, "Master path"): the
-    // realtime graph's node, a stereo fader at pan centre, exactly 1.0f at 0 dB,
-    // so a document without the entity renders as before.
-    const model::Master* masterEntity = document.master();
-    const NodeId masterGain = builder.add(
-        std::make_unique<TrackFaderNode>(2, masterEntity != nullptr ? masterEntity->gain.milliDb : 0, 0, false, false,
-                                         faderLanes(automation, "master:master")),
-        "master.gain");
-    builder.connect(master, masterGain);
-    builder.setOutput(masterGain);
+    MixHooks hooks;
+    hooks.insert = [&slotNodes](const model::PluginSlot& slot, NodeId node) { slotNodes.emplace(slot.id, node); };
+    const MixWiring wiring = wireMix(builder, document, master, flatTracks, taps, plugins, hooks);
+    // The master's inserts and fader on the sum (m5b-engine-master,
+    // m6c-engine-master-channel; spec, "Master path"): the realtime graph's nodes.
+    builder.setOutput(wireMaster(builder, document, master, plugins, automation, hooks.insert));
+    // Each keyed slot's key edge from its source's post-fader signal (m6c-sidechain).
+    wireSidechains(builder, document, slotNodes, taps, wiring);
     return std::move(builder).compile(maxBlockFrames);
 }
 

@@ -790,6 +790,8 @@ std::vector<protocol::PluginStatus> EngineHost::plugins() const {
         status.slotId = one.slotId;
         status.trackId = one.trackId;
         status.busId = one.busId;
+        status.master = one.master;
+        status.sidechain = one.sidechain;
         status.format = one.format;
         status.uid = one.uid;
         status.running = one.running;

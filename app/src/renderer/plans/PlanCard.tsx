@@ -6,8 +6,9 @@
 //   .card[plan-card]
 //     .card-h        .meta (the status badge, "<author> · <time>"), h3 (the
 //                    title), p (the intent, when the plan has one)
-//     .steps-h       "Changes · N / M selected" and Select all / none, or the
-//                    reason the ticks are locked while the plan is heard
+//     .steps-h       "Changes · N / M selected" and Select all / none, or
+//                    "Ticks locked" while the plan is heard (the whole reason
+//                    in its tooltip and on each tick)
 //     .step × M      plans/StepRow
 //     .notice        needs update: what changed since the plan was sent
 //     .listen        .lh (Listen, Shift+A), .ab (A Original | B Changed,
@@ -147,6 +148,12 @@ export function PlanCard(props: PlanCardProps) {
     const icon = entry.id === 'redo' ? 'spark' : entry.id === 'undo' ? 'undo' : 'check';
     return (
       <Fragment key={entry.id}>
+      {/* Before its button: the button stays the row's last child, which takes the row's free width (shell.css). */}
+      {reason !== undefined ? (
+        <span id={describedBy} hidden>
+          {reason}
+        </span>
+      ) : null}
       <button
         type="button"
         className={kind === 'primary' ? 'btn primary' : 'btn danger'}
@@ -164,11 +171,6 @@ export function PlanCard(props: PlanCardProps) {
         {actionLabel(entry, plan, t, props.agentName ?? '')}
         {kind === 'primary' && entry.id === 'apply' ? <kbd>{PRIMARY_KEY}</kbd> : null}
       </button>
-      {reason !== undefined ? (
-        <span id={describedBy} hidden>
-          {reason}
-        </span>
-      ) : null}
       </Fragment>
     );
   };
@@ -239,7 +241,7 @@ export function PlanCard(props: PlanCardProps) {
             {t(all ? 'plans.selectNone' : 'plans.selectAll')}
           </a>
         ) : props.locked ? (
-          <span data-testid="plan-ticks-locked">{lockedReason}</span>
+          <span data-testid="plan-ticks-locked" title={lockedReason ?? undefined}>{t('plans.ticksLockedShort')}</span>
         ) : null}
       </div>
       <div className="steps-list" data-part="plan-steps" data-testid="plan-steps" aria-label={t('plans.stepsLabel')} role="group">

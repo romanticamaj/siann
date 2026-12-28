@@ -85,7 +85,7 @@ export interface PlanPanelViewProps {
   readonly rejecting: boolean;
   // The step under the pointer.
   readonly hotStep: number | null;
-  // The agent the row shows (model/agents.ts, shownAgent); none: "No agent connected".
+  // The agent the row shows (model/agents.ts, shownAgent); none: "No AI assistant connected".
   readonly agent?: Agent | null;
   // The step pinned by its target button or a click on a ghost (m5b-ui-ghosts).
   readonly pinnedStep?: number | null;

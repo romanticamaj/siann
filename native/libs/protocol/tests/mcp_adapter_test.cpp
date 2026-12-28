@@ -1477,16 +1477,18 @@ TEST_CASE("list_commands passes the cascades through", "[protocol][mcp][buses]")
     const Value& cascades = at(listed, "cascades");
     REQUIRE(cascades.find("bus.remove") != nullptr);
     CHECK(canonical(at(cascades, "bus.remove")) ==
-          canonical(Value(Array{Value("automation_lane"), Value("bus"), Value("plugin_slot"), Value("root"),
-                                Value("send"), Value("track")})));
+          canonical(Value(Array{Value("automation_lane"), Value("bus"), Value("group"), Value("plugin_slot"),
+                                Value("root"), Value("send"), Value("track")})));
     CHECK(canonical(at(cascades, "track.remove")) ==
-          canonical(Value(Array{Value("automation_lane"), Value("clip"), Value("midi_clip"), Value("plugin_slot"),
-                                Value("root"), Value("send")})));
+          canonical(Value(Array{Value("automation_lane"), Value("clip"), Value("group"), Value("midi_clip"),
+                                Value("plugin_slot"), Value("root"), Value("send")})));
     // m6a-lanes: send.remove takes the lanes on the send.
     CHECK(canonical(at(cascades, "send.remove")) == canonical(Value(Array{Value("automation_lane")})));
     // m6a-precision: plugin.remove takes the lanes on the slot.
     CHECK(canonical(at(cascades, "plugin.remove")) == canonical(Value(Array{Value("automation_lane")})));
-    CHECK(cascades.asObject().size() == 4);
+    // m6c-groups-vca: vca.remove takes the groups whose vcaId it clears.
+    CHECK(canonical(at(cascades, "vca.remove")) == canonical(Value(Array{Value("group")})));
+    CHECK(cascades.asObject().size() == 5);
 }
 
 // m5b-bridge-native-client (spec, siann-protocol item 14): rollback_plan wraps
@@ -1769,4 +1771,73 @@ TEST_CASE("the main output, test tone and input meter methods are no MCP tools a
         REQUIRE(excluded != exclusions.end());
         CHECK(excluded->reason.find(why) != std::string_view::npos);
     }
+}
+
+// m6c-engine-master-channel: master.set_mute and plugin.insert {master: true} are
+// commands, so execute carries them and no tool of its own exists.
+TEST_CASE("execute carries master.set_mute and plugin.insert on the master; list_commands names master.set_mute",
+          "[protocol][mcp][master]") {
+    Fixture f(trusted());
+    Mcp mcp(f);
+    mcp.initialize();
+    const Value mute = Value(Object{{"op", Value("master.set_mute")}, {"muted", Value(true)}});
+    const Value executed = mcp.ok("execute", Value(Object{{"commands", Value(Array{mute})}}));
+    CHECK(at(at(executed, "revision"), "diff").asArray().at(0).asString() == "master:master");
+    REQUIRE(f.head().document.master() != nullptr);
+    CHECK(f.head().document.master()->mute);
+
+    const Value insert = Value(Object{
+        {"op", Value("plugin.insert")},
+        {"master", Value(true)},
+        {"index", Value(0)},
+        {"slotId", Value("slt_m")},
+        {"descriptor", Value(Object{{"format", Value("clap")}, {"uid", Value("org.siann.test-plugin")}})},
+        {"stateBlob", Value(nullptr)}});
+    mcp.ok("execute", Value(Object{{"commands", Value(Array{insert})}}));
+    REQUIRE(f.head().document.pluginSlot("slt_m") != nullptr);
+    CHECK(f.head().document.pluginSlot("slt_m")->master);
+    CHECK(f.head().document.master()->inserts == std::vector<std::string>{"slt_m"});
+
+    bool listed = false;
+    const Value commands = mcp.tool("list_commands");
+    for (const Value& name : at(at(commands, "structuredContent"), "commands").asArray()) {
+        listed = listed || name.asString() == "master.set_mute";
+    }
+    CHECK(listed);
+}
+
+// m6c-sidechain: plugin.set_sidechain needs no tool of its own; execute (trusted)
+// and a plan carry it, and list_commands names it.
+TEST_CASE("execute and a plan carry plugin.set_sidechain; list_commands names it", "[protocol][mcp][sidechain]") {
+    Fixture f(trusted());
+    Mcp mcp(f);
+    mcp.initialize();
+    const Value insert = Value(Object{{"op", Value("plugin.insert")},
+                                      {"trackId", Value("trk_a")},
+                                      {"index", Value(0)},
+                                      {"slotId", Value("slt_k")},
+                                      {"descriptor", Value(Object{{"format", Value("clap")}, {"uid", Value("u")}})},
+                                      {"stateBlob", Value(nullptr)}});
+    mcp.ok("execute", Value(Object{{"commands", Value(Array{trackAdd("trk_a"), trackAdd("trk_b"), insert})}}));
+    const Value key = Value(Object{{"op", Value("plugin.set_sidechain")},
+                                   {"slotId", Value("slt_k")},
+                                   {"source", Value(Object{{"trackId", Value("trk_b")}})}});
+    const Value executed = mcp.ok("execute", Value(Object{{"commands", Value(Array{key})}}));
+    CHECK(at(at(executed, "revision"), "diff").asArray().at(0).asString() == "plugin_slot:slt_k");
+    REQUIRE(f.head().document.pluginSlot("slt_k")->sidechain.has_value());
+    CHECK(f.head().document.pluginSlot("slt_k")->sidechain->trackId == "trk_b");
+
+    const Value clear =
+        Value(Object{{"op", Value("plugin.set_sidechain")}, {"slotId", Value("slt_k")}, {"source", Value(nullptr)}});
+    const std::string hash = at(mcp.ok("submit_plan", Value(Object{{"steps", Value(Array{clear})}})), "hash").asString();
+    mcp.ok("approve_plan", Value(Object{{"plan", Value(hash)}}));
+    CHECK(at(at(mcp.ok("apply_plan", Value(Object{{"plan", Value(hash)}})), "revision"), "cause").asString() == "plan");
+    CHECK_FALSE(f.head().document.pluginSlot("slt_k")->sidechain.has_value());
+
+    bool listed = false;
+    const Value commands = mcp.tool("list_commands");
+    for (const Value& name : at(at(commands, "structuredContent"), "commands").asArray()) {
+        listed = listed || name.asString() == "plugin.set_sidechain";
+    }
+    CHECK(listed);
 }

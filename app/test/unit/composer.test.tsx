@@ -124,6 +124,10 @@ test('with no agent connected the textarea is disabled and the wrapper gives the
   }
   // A disconnected agent keeps its name in the placeholder; none: the generic one.
   assert.equal(find(box({ agent: null }), (n) => n.tag === 'textarea')!.attrs.placeholder, t('composer.placeholderNone'));
+  // plans-a's column D: the box says what it waits for, not what to type.
+  assert.equal(t('composer.placeholderNone'), 'Connect an AI assistant to ask it for changes here');
+  assert.equal(translator('zh-Hant')('composer.placeholderNone'), '連上 AI 助手後，可以在這裡請它修改');
+  assert.equal(translator('zh-Hans')('composer.placeholderNone'), '连上 AI 助手后，可以在这里请它修改');
 });
 
 test('the typed text is the field\'s value, and a refusal keeps it', () => {

@@ -157,6 +157,18 @@ export interface NewProjectFormProps {
   readonly onSubmit: () => void;
 }
 
+// A path that may break after each separator, never inside a folder's name:
+// a <wbr> after every \ and / (the "Will create" line).
+export function breakable(path: string) {
+  const parts = path.split(/(?<=[\\/])/);
+  return parts.map((part, index) => (
+    <Fragment key={index}>
+      {part}
+      {index < parts.length - 1 ? <wbr /> : null}
+    </Fragment>
+  ));
+}
+
 // start-a's form.new, without the time signature.
 export function NewProjectForm({ name, folder, target, tempoText, withTempo, rate, check, error, busy, browse, nameRef, onName, onTempo, onBrowse, onUseFree, onSubmit }: NewProjectFormProps) {
   const t = translator(localeStore().getSnapshot());
@@ -224,7 +236,7 @@ export function NewProjectForm({ name, folder, target, tempoText, withTempo, rat
         <div className="where">
           {t('start.where')}
           <b data-testid="start-where" title={where}>
-            {where}
+            {breakable(where)}
           </b>
         </div>
       </div>

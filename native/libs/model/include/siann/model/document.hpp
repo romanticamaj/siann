@@ -5,6 +5,8 @@
 // Entity hashes are computed once, when an entity enters a document.
 
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -19,7 +21,7 @@
 namespace siann::model {
 
 enum class EntityType {
-    root, media, track, clip, plugin_slot, locators, master, bus, send, marker, automation_lane, midi_clip
+    root, media, track, clip, plugin_slot, locators, master, bus, send, marker, automation_lane, midi_clip, vca, group
 };
 
 std::string_view entityTypeName(EntityType type) noexcept;
@@ -66,15 +68,16 @@ public:
     // An empty session with one constant tempo.
     static Document create(std::string name, std::int64_t sampleRate, std::int32_t milliBpm = 120'000);
 
-    // Parses and validates a siann.session_document.v6 JSON value, or a v1 to
-    // v5 one through a migration that adds nothing (v1 has no locators and
+    // Parses and validates a siann.session_document.v7 JSON value, or a v1 to
+    // v6 one through a migration that adds nothing (v1 has no locators and
     // no master; v1 and v2 have no buses, sends, busOrder, Track.sends,
-    // Track.output or slot busId; v1 to v3 have no markers; v1 to v4 have no
+    // Track.output, slot busId or slot master (a slot there is a track's and
+    // needs trackId); v1 to v3 have no markers; v1 to v4 have no
     // automation lanes; v1 to v5 have no MIDI clips, instrument tracks or
-    // Track.midiInput; an earlier document that carries a later version's entity
-    // or field is rejected as unknown_field, an instrument track as
-    // invalid_field). Unknown fields and versions are rejected. toJson always
-    // writes v6.
+    // Track.midiInput; v1 to v6 have no VCAs or groups; an earlier document that
+    // carries a later version's entity or field is rejected as unknown_field, an
+    // instrument track as invalid_field). Unknown fields and versions are
+    // rejected. toJson always writes v7.
     static Document fromJson(const json::Value& value);
     json::Value toJson() const;
 
@@ -85,13 +88,19 @@ public:
     const PluginSlot* pluginSlot(std::string_view id) const noexcept;
     // The singleton locators entity, or null while none is set.
     const Locators* locators() const noexcept;
-    // The singleton master entity, or null while the master gain is 0 dB.
+    // The singleton master entity, or null while it is at its defaults.
     const Master* master() const noexcept;
     const Bus* bus(std::string_view id) const noexcept;
     const Send* send(std::string_view id) const noexcept;
     const Marker* marker(std::string_view id) const noexcept;
     const AutomationLane* automationLane(std::string_view id) const noexcept;
     const MidiClip* midiClip(std::string_view id) const noexcept;
+    const Vca* vca(std::string_view id) const noexcept;
+    const Group* group(std::string_view id) const noexcept;
+    // The group whose members hold `ref` ("track:<id>" or "bus:<id>"), or null.
+    const Group* groupOf(std::string_view ref) const noexcept;
+    // The VCA of the group that holds `ref`, or null (no group, or no VCA).
+    const Vca* vcaFor(std::string_view ref) const noexcept;
     // The lane on a target (ref "track:<id>", ... and param), or null.
     const AutomationLane* laneFor(std::string_view ref, std::string_view param) const noexcept;
     // The lanes whose target ref is `ref`, in id order.
@@ -105,6 +114,20 @@ public:
     std::vector<const PluginSlot*> allPluginSlots() const;
     // In the bus's inserts order; ids that name no slot are skipped.
     std::vector<const PluginSlot*> slotsOnBus(std::string_view busId) const;
+    // The master's slots in master.inserts order (m6c-engine-master-channel).
+    std::vector<const PluginSlot*> slotsOnMaster() const;
+    // m6c-sidechain: the slots whose sidechain is `ref` ("track:<id>" or
+    // "bus:<id>"), in id order.
+    std::vector<const PluginSlot*> slotsKeyedBy(std::string_view ref) const;
+    // m6c-sidechain (spec, "Channels and I/O"): what channel `ref` ("track:<id>"
+    // or "bus:<id>") feeds, sorted and unique: its output bus, the target bus of
+    // each of its sends (enabled or not), and the owner of each slot it keys
+    // ("track:<id>", "bus:<id>" or "master:master"; the master feeds nothing).
+    // From the document alone, whether or not a plugin is loaded.
+    std::vector<std::string> feeds(std::string_view ref) const;
+    // True when `ref` feeds itself, directly or through other channels: a
+    // routing loop (routing_cycle). Missing channels end a path.
+    bool feedsItself(std::string_view ref) const;
     // In root.busOrder; ids that name no bus are skipped.
     std::vector<const Bus*> busesInOrder() const;
     std::vector<const Bus*> allBuses() const;
@@ -119,6 +142,10 @@ public:
     std::vector<const MidiClip*> allMidiClips() const;
     // The track's MIDI clips, in id order.
     std::vector<const MidiClip*> midiClipsOnTrack(std::string_view trackId) const;
+    // In id order.
+    std::vector<const Vca*> allVcas() const;
+    // In id order.
+    std::vector<const Group*> allGroups() const;
     std::size_t clipCount() const noexcept { return clips_->size(); }
 
     // Each returns a new document. with* inserts or replaces by id.
@@ -141,11 +168,15 @@ public:
     Document withoutAutomationLane(std::string_view id) const;
     Document withMidiClip(MidiClip value) const;
     Document withoutMidiClip(std::string_view id) const;
+    Document withVca(Vca value) const;
+    Document withoutVca(std::string_view id) const;
+    Document withGroup(Group value) const;
+    Document withoutGroup(std::string_view id) const;
     Document withLocators(Locators value) const;
     // Throws ModelError unknown_entity when no locators are set.
     Document withoutLocators() const;
-    // Stores the master as given; a master at 0 dB is not a valid document
-    // (validate), so master.set_gain 0 removes it instead.
+    // Stores the master as given; a master at its defaults (isDefaultMaster) is
+    // not a valid document (validate), so the commands remove it instead.
     Document withMaster(Master value) const;
     // Throws ModelError unknown_entity when no master is set.
     Document withoutMaster() const;
@@ -170,10 +201,13 @@ private:
     using Table = std::shared_ptr<const std::vector<StoredPtr<T>>>;
 
     Document() = default;
+    // m6c-sidechain: every channel ref to what it feeds (feeds()), built once.
+    std::map<std::string, std::vector<std::string>, std::less<>> feedGraph() const;
     void validateRouting(std::vector<ValidationIssue>& out) const;
     void validateMarkers(std::vector<ValidationIssue>& out) const;
     void validateAutomation(std::vector<ValidationIssue>& out) const;
     void validateMidi(std::vector<ValidationIssue>& out) const;
+    void validateGroups(std::vector<ValidationIssue>& out) const;
 
     StoredPtr<Root> root_;
     Table<Media> media_;
@@ -187,6 +221,8 @@ private:
     Table<Marker> markers_;
     Table<AutomationLane> lanes_;
     Table<MidiClip> midiClips_;
+    Table<Vca> vcas_;
+    Table<Group> groups_;
 };
 
 std::vector<DiffEntry> diff(const Document& before, const Document& after);
@@ -204,6 +240,8 @@ json::Value toJson(const Send& send);
 json::Value toJson(const Marker& value);
 json::Value toJson(const AutomationLane& value);
 json::Value toJson(const MidiClip& value);
+json::Value toJson(const Vca& value);
+json::Value toJson(const Group& value);
 
 // The locators entity's id, the only one it has.
 inline constexpr std::string_view kLocatorsId = "locators";

@@ -7,6 +7,7 @@ const { PLAN_HASH_EXCLUDED, PlanHashError, planHash } = require('../src/hash/pla
 
 const fixture = JSON.parse(fs.readFileSync(FIXTURE_FILE, 'utf8'));
 const byName = Object.fromEntries(fixture.valid.map((c) => [c.name, c]));
+const byNameInvalid = Object.fromEntries(fixture.invalid.map((c) => [c.name, c]));
 
 test('the excluded fields match the fixture', () => {
   assert.deepEqual([...PLAN_HASH_EXCLUDED].sort(), [...fixture.excluded].sort());
@@ -180,4 +181,19 @@ test('the MIDI steps, their events and the midi_clip entries are part of the pla
   assert.equal(planHash(withEvents([first, second])), c.planHash);
   assert.notEqual(planHash(withEvents([second, first])), c.planHash);
   assert.notEqual(planHash(withEvents([first, [second[0], 144, 62, 2]])), c.planHash);
+});
+
+// m6c-groups-vca: vca and group are entity types of the read and write sets; the
+// vca.* and group.* commands are ordinary steps.
+test('the group and VCA steps and the vca and group entries are part of the plan hash', () => {
+  const c = byName.group_vca_steps;
+  assert.ok(c, 'the fixture has group_vca_steps');
+  assert.deepEqual(c.plan.steps.map((s) => s.op), ['vca.add', 'group.add', 'vca.set_gain', 'group.set_mute']);
+  assert.deepEqual(c.plan.readSet.map((e) => e.type), ['group', 'media', 'vca']);
+  assert.deepEqual(c.plan.writeSet.map((e) => e.type), ['group', 'track', 'track', 'vca']);
+  assert.equal(planHash(c.plan), c.planHash);
+  const outOfOrder = { ...c.plan, writeSet: [...c.plan.writeSet].reverse() };
+  assert.throws(() => planHash(outOfOrder), (error) => error.code === 'invalid_entity_set');
+  const unknown = byNameInvalid.unknown_entity_type;
+  assert.ok(!unknown.planText.includes('"vca"'), 'the unknown type is one that is never valid');
 });

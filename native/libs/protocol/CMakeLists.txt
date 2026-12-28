@@ -39,6 +39,7 @@ if(SIANN_BUILD_TESTS)
     tests/locators_methods_test.cpp
     tests/master_methods_test.cpp
     tests/buses_methods_test.cpp
+    tests/group_vca_methods_test.cpp
     tests/marker_methods_test.cpp
     tests/automation_methods_test.cpp
     tests/midi_methods_test.cpp
