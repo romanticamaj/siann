@@ -139,7 +139,7 @@ Never commit provider keys, signing material, local audio assets or rendered ste
    - Verification: check-all result, reviewer rounds, follow-ups (minor findings)
    - For a UI feature: the side-by-side screenshots, app and mockup, of the states it changes, and the fidelity report ("UI fidelity"); the maintainer reviews them by eye
    - Final lines: `🤖 Generated with [Claude Code](https://claude.com/claude-code)`
-4. Wait for CI (`gh pr checks --watch`). CI runs only the jobs the changed paths need; the `CI ok` check sums them up. macOS runners can queue for 10+ minutes. On red: reproduce, add a failing test where possible, fix, push. A second red run is a stop condition.
+4. Wait for CI (`gh pr checks --watch`). CI runs only the jobs the changed paths need; the `CI ok` check sums them up. macOS runners can queue for 10+ minutes. On red: reproduce, add a failing test where possible, fix, push. A second red run is a stop condition. A pull request that adds or changes a CI job is not proven by the tests that read the YAML: confirm in the run that the job ran and passed (not skipped) on that pull request, and link the job's run in the pull request body. `CI ok` fails a job its paths selected that did not pass, so a green `CI ok` with the job selected is that proof; check that the job is in the run.
 5. `gh pr merge --merge --delete-branch`.
 6. **Always** `gh auth switch -u ulovemusic2023` afterwards, also on failure.
 

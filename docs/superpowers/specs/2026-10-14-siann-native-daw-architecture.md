@@ -6262,7 +6262,10 @@ Not used: Taskflow (allocates at runtime).
   the core only, not the embedded target ("Embedded Linux"):
   m7-headless-host adds `siann-host-headless`'s targets and tests to it, with
   the headless packages they need (ALSA, lilv) and no desktop package (its
-  second acceptance item; test matrix, section 6).
+  second acceptance item; test matrix, section 6), and from the moment
+  `siann-host-headless` is in the tree the job must build it, whichever
+  branch brings it. `CI ok` fails a job its paths selected that did not pass,
+  a skip included, so a green `CI ok` on the job's own pull request is a run of it.
   Plus a Linux x64 RealtimeSanitizer job ("Native core RTSan (ubuntu, Clang 20)"):
   Clang 20 from apt.llvm.org, the core built with `-DSIANN_RTSAN=ON`
   (`-fsanitize=realtime` on every target, third-party code included), the whole
