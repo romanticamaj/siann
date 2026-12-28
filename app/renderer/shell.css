@@ -777,6 +777,11 @@ button.lane-add[aria-disabled="true"], button.lane-add[aria-disabled="true"]:hov
 .leftzone .sec > .plus:hover:not([aria-disabled="true"]) { background: var(--bg-5); color: var(--tx-0); }
 .leftzone .sec > .plus[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .leftzone .sec-b > .hint { color: var(--tx-hint); font-size: var(--fs-small); }
+/* inspector-a (the arrange report): a shut head in --tx-2, 4.5:1 on --bg-2 where
+   the shared --tx-3 is 3.8:1, and the name's mono/stereo tag bordered in --tx-2
+   at --fs-small, so the Chinese tag is 11 px (11.1 (k), 11.2). */
+.leftzone .sec.shut > .sec-h { color: var(--tx-2); }
+.leftzone .i-name small { color: var(--tx-2); font-size: var(--fs-small); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-s); padding: 0 var(--space); }
 /* inspector-a's empty state (#inspEmpty): with no track selected, the title,
    the sentence, the project's facts in a two-column list (the figures in the
    mono face), Add Track across the zone with its key, and the first keys
@@ -977,17 +982,17 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
    in --tx-hint (the mockup's --tx-label), 4.5:1 or more on the strip, the
    selected strip and the master (UI redesign 11.2). A clipped peak keeps
    --err (the .pk.clip rule below). */
-.strip .panrow, .strip .readout, .strip .nametag { font-size: var(--fs-small); }
-.strip .panrow > .lab, .strip [data-part-of="loudness"] > :first-child, .strip .readout .pk { color: var(--tx-hint); }
+.strip .panrow, .strip .readout, .strip .nametag, .channel-zone .cz > .panrow, .channel-zone .cz > .readout, .channel-zone .cz > .nametag { font-size: var(--fs-small); }
+.strip .panrow > .lab, .strip [data-part-of="loudness"] > :first-child, .strip .readout .pk, .channel-zone .panrow > .lab, .channel-zone .readout .pk { color: var(--tx-hint); }
 /* The fader area holds a gain step's badge (placed inline); the scale is the
    mockup's: 24 px (26 on the master), signed labels at --fs-micro in
    --font-num and --tx-hint, each with its tick. Labels that would come nearer
    than their height leave by the scale's height (mixer/fader-scale.ts). */
-.strip .fad { position: relative; grid-template-columns: calc(var(--fader-scale-w) + var(--space)) var(--fader-track-w) 1fr; }
+.strip .fad, .channel-zone .cz > .fad { position: relative; grid-template-columns: calc(var(--fader-scale-w) + var(--space)) var(--fader-track-w) 1fr; }
 .mixer > .strip.master .fad { grid-template-columns: calc(var(--master-scale-w) + var(--space)) var(--master-fader-w) 1fr; }
-.strip .scale { container: fader-scale / size; font: var(--fw-ui) var(--fs-micro) var(--font-num); color: var(--tx-hint); }
-.strip .scale > span { right: var(--space); }
-.strip .scale > span::after { content: ""; position: absolute; right: calc(var(--space) * -1); top: 50%; width: var(--space-half); height: var(--hairline); background: var(--tx-3); }
+.strip .scale, .channel-zone .cz .scale { container: fader-scale / size; font: var(--fw-ui) var(--fs-micro) var(--font-num); color: var(--tx-hint); }
+.strip .scale > span, .channel-zone .cz .scale > span { right: var(--space); }
+.strip .scale > span::after, .channel-zone .cz .scale > span::after { content: ""; position: absolute; right: calc(var(--space) * -1); top: 50%; width: var(--space-half); height: var(--hairline); background: var(--tx-3); }
 @container fader-scale (height < 100px) { .scale > [data-db="-40"] { display: none; } }
 @container fader-scale (height < 80px) { .scale > [data-db="-6"] { display: none; } }
 @container fader-scale (height < 50px) { .scale > [data-db="-24"] { display: none; } }
@@ -997,8 +1002,8 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
    write (m5-ui-port-track-list). */
 .btns > .msr-box, .th .r1 > .msr-box { flex: none; width: var(--ms-w); height: var(--ms-h); }
 /* The fader and the knob take a drag; the states the mockup does not show. */
-.strip .ftrack { cursor: ns-resize; touch-action: none; user-select: none; }
-.strip .knob { cursor: ew-resize; touch-action: none; user-select: none; }
+.strip .ftrack, .channel-zone .cz .ftrack { cursor: ns-resize; touch-action: none; user-select: none; }
+.strip .knob, .channel-zone .cz .knob { cursor: ew-resize; touch-action: none; user-select: none; }
 .ftrack.warn .cap { border-color: var(--warn); }
 .readout .warn { color: var(--warn); }
 .readout > span { cursor: text; }
@@ -1007,7 +1012,7 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .readout .pk.clip { color: var(--err); }
 /* The drag tooltips: beside the fader's track, under the pan row; the value
    tooltip of a drag and the typed-value field (spec 3.4). */
-.strip .panrow { position: relative; }
+.strip .panrow, .channel-zone .cz > .panrow { position: relative; }
 .panrow > .value-tooltip { left: 50%; top: 100%; transform: translateX(-50%); }
 
 .value-tooltip {
