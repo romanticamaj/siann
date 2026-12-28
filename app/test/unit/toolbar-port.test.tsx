@@ -1,33 +1,18 @@
-// The project zone toolbar port (m5-ui-port-toolbar; UI redesign 10.9, 10.10
-// P1-16, 3.0, 3.2, 10.8): the toolbar renders what the mockup's app.innerHTML
-// template writes in div.arr-toolbar, with tool() for each tool, on the
-// timeline's own state. The expectations come from the mockup's script
-// (support/mockup.ts) and from app/test/fidelity/manifest.json (which parts are
-// pending), not from the code under test:
-//
-// - the children in the template's order: .seg (the tools), the snap, grid
-//   type and auto-scroll .field, the .spacer, then the box of the proposal
-//   pill (m5b-ui-ghosts);
-// - tools 1 to 9 as tool() returns them: .b with the small icon and
-//   its kbd, .on on the active one (Glue and Erase landed with
-//   m5b-ui-edit-more; Range Selection, Zoom, Mute and Play with M6a's
-//   m6a-ui-tools, Draw with m6a-ui-automation); Mute's box is the empty
-//   .tool-empty box on an engine without clip mute, Draw's on one without the
-//   automation lanes, Play is disabled with the
-//   transport's reason without a device, Mute with the edit guard's;
-// - the snap field: magnet, label, the snap type in <em>, chevron, .on when
-//   snap is on, the <em> naming the chosen snap type; the snap type menu
-//   (m5b-ui-edit-more) lists the four types as menuitemradio; the grid type
-//   field: grid, the grid type's label, chevron;
-//   auto-scroll: the follow icon alone, .on when it follows;
-// - the labels per locale are the mockup's L() (en and zh-TW);
-// - the ids are the mockup's minus the pending parts'; the test ids of
-//   m5-ui-edit-basics stay; no media button and no Delete clip button.
+// The project zone toolbar (m5c-ui-toolbar-ruler; UI redesign 11.1, "The
+// grid", "What snapping does", "Tools and their tooltip", "Styles"; 11.2),
+// ported from the UX review's toolbar-a (arrange/mockup.html): the tool group
+// (.seg with nine .b, each its icon and the key digit in <sub>, .gap before
+// tools 3 and 6), the snap .split (the toggle, then the type in <em> with a
+// chevron), the grid field (grid icon, the value in <em>, chevron), auto-scroll
+// with its word, the .spacer and span.hint saying what snapping does. The
+// expectations come from the mockup's own markup and script
+// (support/arrange-mockup.ts), not from the code under test. Recorded
+// differences: the group is role=group with aria-pressed buttons (11.1); the
+// app adds its refusal line and the proposal pill; a part whose engine method
+// is missing is absent and takes no space (11.2).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import type { Locale, LocaleStore } from '../../src/renderer/i18n/locale';
@@ -35,369 +20,248 @@ import { installLocaleStore, localeStore, translator } from '../../src/renderer/
 import { GUARD_REASON } from '../../src/renderer/model/edit-guard';
 import { HeardContext } from '../../src/renderer/plans/heard-context';
 import type { GridType, SnapType } from '../../src/renderer/timeline/snap';
-import { SnapTypeMenu, Toolbar, type ToolbarProps } from '../../src/renderer/timeline/Toolbar';
-import { byAttr, byClass, classes, elements, find, findAll, loadMockup, parse, sig, styleOf, text, type Element } from './support/mockup';
-
-const MANIFEST = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'test', 'fidelity', 'manifest.json'), 'utf8')) as {
-  gates: Record<string, string>;
-  rules: Array<{ match: string[]; gate: string }>;
-};
-
-const glob = (pattern: string) => new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
-const pending = (id: string) => {
-  const rule = MANIFEST.rules.find((r) => r.match.some((p) => glob(p).test(id)));
-  assert.ok(rule, `no manifest rule owns ${id}`);
-  return MANIFEST.gates[rule.gate] === 'pending';
-};
+import { GridMenuView, SnapTypeMenuView, Toolbar, type ToolbarProps } from '../../src/renderer/timeline/Toolbar';
+import { gridMenuMarkup, snapMenuMarkup, toolbarMarkup, toolsMarkup } from './support/arrange-mockup';
+import { byAttr, byClass, classes, elements, find, findAll, parse, sig, text, type Element } from './support/mockup';
 
 const noop = () => undefined;
 const ALL = { select: true, range: true, split: true, glue: true, erase: true, zoom: true, mute: true, draw: true, play: true, snap: true, autoScroll: true };
 const NONE = { select: false, range: false, split: false, glue: false, erase: false, zoom: false, mute: false, draw: false, play: false, snap: false, autoScroll: false };
-// The tools M5, M5b and M6a landed, by tool() number, with their tool and test id.
-const LANDED: Record<string, readonly [ToolbarProps['tool'], string]> = {
-  'tool-1': ['select', 'tool-select'],
-  'tool-2': ['range', 'tool-range'],
-  'tool-3': ['split', 'tool-split'],
-  'tool-4': ['glue', 'tool-glue'],
-  'tool-5': ['erase', 'tool-erase'],
-  'tool-6': ['zoom', 'tool-zoom'],
-  'tool-7': ['mute', 'tool-mute'],
-  'tool-8': ['draw', 'tool-draw'],
-  'tool-9': ['play', 'tool-play'],
-};
+const en = translator('en');
+const zh = translator('zh-Hant');
 
 function props(over: Partial<ToolbarProps> = {}): ToolbarProps {
   return {
     tool: 'select',
-    snap: { on: true, grid: 'adapt' as GridType, type: 'grid' as SnapType },
-    autoScroll: false,
+    snap: { on: true, grid: '1/16' as GridType, type: 'grid' as SnapType, triplet: false },
+    autoScroll: true,
     gates: ALL,
     error: null,
     onTool: noop,
     onSnapToggle: noop,
     onGrid: noop,
+    onTriplet: noop,
     onSnapType: noop,
     onAutoScroll: noop,
     ...over,
   };
 }
 
-function render(over: Partial<ToolbarProps> = {}, locale?: Locale): Element {
+function withLocale<T>(locale: Locale | undefined, run: () => T): T {
   const before = localeStore();
   if (locale) installLocaleStore({ subscribe: () => () => undefined, getSnapshot: () => locale, setLocale: () => undefined } as unknown as LocaleStore);
   try {
-    return find(parse(renderToStaticMarkup(<Toolbar {...props(over)} />)), byClass('arr-toolbar'));
+    return run();
   } finally {
     installLocaleStore(before);
   }
 }
 
-const mockupToolbar = (lang = 'en') => find(parse(loadMockup(lang).projectHead), byClass('arr-toolbar'));
+const render = (over: Partial<ToolbarProps> = {}, locale?: Locale): Element =>
+  withLocale(locale, () => find(parse(renderToStaticMarkup(<Toolbar {...props(over)} />)), byClass('arr-toolbar')));
 const part = (root: Element, id: string) => find(root, byAttr('data-part', id));
-// The app-only refusal line is not the mockup's; it draws nothing when empty.
-const ported = (root: Element) => elements(root).filter((el) => el.attrs['data-testid'] !== 'timeline-error');
+// The app's own pieces: the refusal line and the pill.
+const ported = (root: Element) => elements(root).filter((el) => el.attrs['data-testid'] !== 'timeline-error' && el.attrs['data-part'] !== 'proposal-pill');
+// Tag and classes, children in order, without svg drawings and the state classes.
+const shape = (el: Element): string =>
+  `${el.tag}${classes(el).filter((c) => c !== 'on' && c !== 'chk').sort().map((c) => `.${c}`).join('')}(${elements(el).filter((c) => c.tag !== 'svg').map(shape).join(',')})`;
 
-// An empty box (UI redesign 3.0): no child, no text, no role, no focus, no id, hidden from assistive technology.
-function assertEmptyBox(el: Element, what: string): void {
-  assert.deepEqual(el.children, [], `${what}: nothing in it`);
-  assert.equal(el.attrs['aria-hidden'], 'true', `${what}: aria-hidden`);
-  for (const name of ['role', 'tabindex', 'data-part', 'data-testid', 'title', 'aria-label']) assert.ok(!(name in el.attrs), `${what}: no ${name}`);
-}
-
-// An icon as ic(name, 's') writes it: svg.i.s, the 16 px viewBox and the P table's drawing.
-function assertIcon(app: Element, mockup: Element, what: string): void {
-  assert.equal(app.tag, 'svg', what);
-  assert.deepEqual(classes(app).sort(), classes(mockup).sort(), `${what}: class`);
-  assert.equal(app.attrs.viewBox ?? app.attrs.viewbox, mockup.attrs.viewBox ?? mockup.attrs.viewbox, `${what}: viewBox`);
-  assert.deepEqual(
-    elements(app).map((el) => ({ tag: el.tag, attrs: el.attrs })),
-    elements(mockup).map((el) => ({ tag: el.tag, attrs: el.attrs })),
-    `${what}: the drawing`,
-  );
-}
-
-test('the toolbar has the template\'s children in its order and classes; without a reviewable plan nothing follows the refusal line', () => {
+test('the toolbar\'s children are toolbar-a\'s, in its order: .seg, .split, the grid field, auto-scroll, .spacer, span.hint', () => {
   const app = render();
-  const mockup = mockupToolbar();
-  assert.equal(app.tag, 'div');
+  const mockup = toolbarMarkup();
   assert.equal(app.attrs['data-part'], 'toolbar');
-  const mine = ported(app);
-  const theirs = elements(mockup);
-  // No reviewable plan: the pill is not in the DOM, and no box replaces it (UI redesign 3.0, m5b-ui-ghosts).
-  assert.equal(mine.length, theirs.length - 1);
-  const strip = (el: Element) => sig(el).replace(/\.on\b/, '');
-  assert.deepEqual(mine.map((el) => strip(el).replace(/^button/, 'span')), theirs.slice(0, -1).map(strip));
-  assert.deepEqual(mine.slice(0, 5).map((el) => el.attrs['data-part'] ?? (classes(el).includes('spacer') ? 'spacer' : '?')), ['tools', 'snap', 'grid-type', 'auto-scroll', 'spacer']);
-  assert.equal(sig(theirs.at(-1)!), 'span.overlaypill');
-  const all = elements(app);
-  assert.equal(all.at(-1)!.attrs['data-testid'], 'timeline-error', 'the refusal line ends the toolbar');
-  assert.ok(!findAll(app, byAttr('data-part', 'proposal-pill')).length);
-  assert.ok(!findAll(app, (el) => classes(el).some((c) => /proposal|pill/.test(c))).length, 'no hold');
+  assert.ok(classes(app).length > 1, 'a root class of the module for shell.css');
+  const mine = ported(app).map((el) => sig(el).replace(/\.on\b/, ''));
+  const theirs = elements(mockup).map((el) => sig(el).replace(/\.on\b/, ''));
+  assert.deepEqual(mine, theirs);
+  assert.deepEqual(theirs, ['div.seg', 'div.split', 'button.field', 'button.field', 'span.spacer', 'span.hint']);
+  assert.equal(elements(app).at(-1)!.attrs['data-testid'], 'timeline-error', 'the refusal line ends the toolbar without a plan');
 });
 
-// m5b-ui-ghosts (UI redesign 4.2): the pill names the overlaid plan and toggles its ghosts.
-test('with a reviewable plan the pill ends the toolbar: span.overlaypill, the spark icon, <b>lead</b> · steps, .tog as a button with aria-pressed', () => {
-  for (const [locale, lang] of [['en', 'en'], ['zh-Hant', 'zh-TW']] as const) {
-    const app = render({ pill: { lead: 'Add track Pad', steps: '6 steps', on: true, onToggle: noop } }, locale);
-    const mockup = mockupToolbar(lang);
-    const pill = elements(app).at(-1)!;
-    const mPill = elements(mockup).at(-1)!;
-    assert.equal(sig(pill), sig(mPill));
-    assert.equal(pill.attrs['data-part'], 'proposal-pill');
-    assert.deepEqual(elements(pill).map(sig).map((s) => s.replace(/^button/, 'span')), elements(mPill).map(sig));
-    const [icon, name, tog] = elements(pill);
-    assertIcon(icon!, elements(mPill)[0]!, 'the spark');
-    assert.equal(text(find(name!, (el) => el.tag === 'b')), 'Add track Pad');
-    assert.equal(text(name!), 'Add track Pad · 6 steps');
-    assert.equal(tog!.tag, 'button');
-    assert.equal(tog!.attrs['aria-pressed'], 'true');
-    assert.ok(tog!.attrs['aria-label']);
-    assert.equal(text(tog!), text(elements(mPill)[2]!), locale);
-    assertIcon(elements(tog!)[0]!, elements(elements(mPill)[2]!)[0]!, 'the check');
-    // The refusal line stays before the pill.
-    const all = elements(app);
-    assert.ok(all.findIndex((el) => el.attrs['data-testid'] === 'timeline-error') < all.length - 1);
-  }
-  const off = elements(render({ pill: { lead: 'x', steps: '1 step', on: false, onToggle: noop } })).at(-1)!;
-  assert.equal(find(off, byClass('tog')).attrs['aria-pressed'], 'false');
-});
-
-test('the tools: 1 to 9 as tool() returns them', () => {
-  for (const [active, [tool]] of Object.entries(LANDED)) {
-    const app = part(render({ tool }), 'tools');
-    const mockup = part(mockupToolbar(), 'tools');
-    assert.equal(sig(app), 'div.seg');
-    const mine = elements(app);
-    const theirs = elements(mockup);
-    assert.equal(mine.length, 9);
-    assert.equal(theirs.length, 9);
-    for (let i = 0; i < 9; i += 1) {
-      const id = theirs[i]!.attrs['data-part']!;
-      {
-        const el = mine[i]!;
-        assert.equal(el.tag, 'button', `${id}: a button`);
-        assert.equal(el.attrs['data-part'], id);
-        assert.equal(el.attrs['data-testid'], LANDED[id]![1]);
-        assert.ok(classes(el).includes('b'), `${id}: .b`);
-        assert.equal(classes(el).includes('on'), id === active, `${id}: .on`);
-        assert.equal(el.attrs['aria-pressed'], String(id === active), `${id}: aria-pressed`);
-        assert.ok(el.attrs['aria-label'], `${id}: named`);
-        const [icon, kbd, ...rest] = elements(el);
-        const [mIcon, mKbd] = elements(theirs[i]!);
-        assertIcon(icon!, mIcon!, id);
-        assert.equal(kbd!.tag, 'kbd');
-        assert.equal(text(kbd!), text(mKbd!));
-        assert.deepEqual(rest, [], `${id}: the icon and the kbd only`);
-      }
+test('the tools: .seg with nine .b, their icons and <sub> digits, .gap before tools 3 and 6, role=group with aria-pressed', () => {
+  for (const [tool, index] of [['select', 0], ['split', 2], ['play', 8]] as const) {
+    const seg = part(render({ tool }), 'tools');
+    const mockup = toolsMarkup(index);
+    assert.deepEqual(elements(seg).map((el) => sig(el)), elements(mockup).map((el) => sig(el)), tool);
+    assert.equal(seg.attrs.role, 'group', 'a recorded difference: role=group, not radiogroup');
+    assert.ok(seg.attrs['aria-label']);
+    const buttons = elements(seg).filter((el) => el.tag === 'button');
+    assert.equal(buttons.length, 9);
+    assert.deepEqual(buttons.map((b) => text(find(b, (el) => el.tag === 'sub'))), ['1', '2', '3', '4', '5', '6', '7', '8', '9']);
+    assert.deepEqual(buttons.map((b) => b.attrs['data-part']), ['tool-1', 'tool-2', 'tool-3', 'tool-4', 'tool-5', 'tool-6', 'tool-7', 'tool-8', 'tool-9']);
+    assert.deepEqual(buttons.map((b) => b.attrs['aria-pressed']), buttons.map((_, i) => String(i === index)));
+    for (const b of buttons) {
+      assert.ok(b.attrs['aria-label'], 'named');
+      assert.ok(!('title' in b.attrs), 'no title: the tooltip is the shared .tooltip');
+      assert.equal(elements(b)[0]!.tag, 'svg');
+      assert.ok(!findAll(b, (el) => el.tag === 'kbd').length, 'the digit is <sub>, not <kbd>');
     }
+    const gaps = elements(seg).filter((el) => classes(el).includes('gap'));
+    for (const gap of gaps) assert.equal(gap.attrs['aria-hidden'], 'true');
   }
-  // tool() with the mockup's arguments writes the same as the template.
-  const mockup = loadMockup();
-  for (const [icon, key] of [['range', 2], ['cut', 3], ['glue', 4], ['erase', 5], ['zoom', 6], ['mutex', 7], ['pen', 8], ['mon', 9]] as const) {
-    assert.equal(sig(find(parse(mockup.tool(icon, key)), byClass('b'))), 'span.b', `${icon} ${key}`);
-  }
-  assert.equal(sig(find(parse(mockup.tool('ptr', 1, true)), byClass('b'))), 'span.b.on');
-  // Every tool is reported and no hold is left (m6a-ui-automation landed 8).
-  for (const id of Object.keys(LANDED)) assert.ok(!pending(id), id);
-  const app = part(render(), 'tools');
-  assert.deepEqual(
-    elements(app).flatMap((el) => classes(el).filter((c) => c.startsWith('hold-'))),
-    [],
-  );
-  // An engine without the automation lanes has no Draw: its box stays.
-  const noDraw = elements(part(render({ gates: { ...ALL, draw: false } }), 'tools'));
-  assert.equal(noDraw.length, 9);
-  assertEmptyBox(noDraw[7]!, 'tool 8 without the lanes');
-  assert.deepEqual(classes(noDraw[7]!), ['tool-empty']);
-  // The test ids of m5-ui-edit-basics stay.
-  const all = render();
-  assert.equal(part(all, 'tool-1').attrs['data-testid'], 'tool-select');
-  assert.equal(part(all, 'tool-3').attrs['data-testid'], 'tool-split');
 });
 
-test('the snap field: magnet, label, the snap type, chevron; .on and pressed with snap', () => {
+test('the snap split: the toggle (magnet, Snap) carries data-part snap; the type button its <em> and chevron', () => {
+  const mockup = find(toolbarMarkup(), byClass('split'));
   for (const on of [true, false]) {
-    const field = part(render({ snap: { on, grid: 'adapt', type: 'grid' } }), 'snap');
-    const mField = part(mockupToolbar(), 'snap');
-    assert.equal(sig(field).replace(/^button/, 'span').replace(/\.on\b/, ''), 'span.field');
-    assert.equal(classes(field).includes('on'), on);
-    assert.equal(field.attrs['aria-pressed'], String(on));
-    assert.equal(field.attrs['data-testid'], 'snap-toggle');
-    assert.deepEqual(elements(field).map((el) => el.tag), elements(mField).map((el) => el.tag));
-    const [magnet, em, chev] = elements(field);
-    const [mMagnet, mEm, mChev] = elements(mField);
-    assertIcon(magnet!, mMagnet!, 'magnet');
-    assert.equal(em!.tag, 'em');
-    assert.equal(text(em!), text(mEm!));
-    assertIcon(chev!, mChev!, 'chev');
-    assert.equal(field.attrs['aria-haspopup'], 'menu', 'the chevron opens the snap type menu');
+    const split = find(render({ snap: { on, grid: '1/16', type: 'gridRelative', triplet: false } }), byClass('split'));
+    assert.equal(shape(split), shape(mockup));
+    const [toggle, type] = elements(split);
+    assert.equal(toggle!.attrs['data-part'], 'snap');
+    assert.equal(toggle!.attrs['data-testid'], 'snap-toggle');
+    assert.equal(toggle!.attrs['aria-pressed'], String(on));
+    assert.equal(classes(toggle!).includes('on'), on);
+    assert.equal(text(toggle!), 'Snap');
+    assert.equal(type!.attrs['aria-haspopup'], 'menu');
+    assert.equal(type!.attrs['data-testid'], 'snap-type');
+    assert.equal(text(find(type!, (el) => el.tag === 'em')), 'Grid Relative');
+    assert.ok(!('data-part' in type!.attrs), 'the new parts carry no id');
   }
 });
 
-// m5b-ui-edit-more (UI redesign 3.2, "Snap types"): the field's <em> names the chosen type.
-test('the snap field\'s <em> reads the chosen snap type', () => {
-  const words: Record<SnapType, string> = { grid: 'Grid', gridRelative: 'Grid Relative', events: 'Events', cursor: 'Magnetic Cursor' };
-  for (const type of ['grid', 'gridRelative', 'events', 'cursor'] as const) {
-    const field = part(render({ snap: { on: true, grid: 'bar', type } }), 'snap');
-    assert.equal(text(find(field, (el) => el.tag === 'em')), words[type], type);
-    assert.equal(field.attrs['data-snap-type'], type);
-  }
-  const zh = part(render({ snap: { on: true, grid: 'bar', type: 'events' } }, 'zh-Hant'), 'snap');
-  assert.equal(text(find(zh, (el) => el.tag === 'em')), '事件');
-});
-
-test('the snap type menu lists Grid, Grid Relative, Events and Magnetic Cursor as menuitemradio, the current one checked', () => {
-  const before = localeStore();
-  try {
-    const menu = find(parse(renderToStaticMarkup(<SnapTypeMenu type="events" x={10} y={20} onChoose={noop} onClose={noop} />)), byAttr('role', 'menu'));
-    assert.equal(menu.attrs['data-testid'], 'snap-type-menu');
-    assert.ok(classes(menu).includes('grid-type-menu'), 'the grid type menu\'s look');
-    const items = findAll(menu, byAttr('role', 'menuitemradio'));
-    assert.deepEqual(items.map((el) => el.attrs['data-testid']), ['snap-type-grid', 'snap-type-gridRelative', 'snap-type-events', 'snap-type-cursor']);
-    assert.deepEqual(items.map(text), ['Grid', 'Grid Relative', 'Events', 'Magnetic Cursor']);
-    assert.deepEqual(items.map((el) => el.attrs['aria-checked']), ['false', 'false', 'true', 'false']);
-    for (const item of items) assert.ok(classes(item).includes('time-format-item'));
-  } finally {
-    installLocaleStore(before);
-  }
-});
-
-test('the grid type field: grid icon, the grid type\'s label, chevron, for Bar, Beat and Adapt to Zoom', () => {
-  const mField = part(mockupToolbar(), 'grid-type');
-  const labels: Record<GridType, string> = { bar: 'Bar', beat: 'Beat', adapt: 'Adapt to Zoom' };
-  for (const grid of ['bar', 'beat', 'adapt'] as const) {
-    const field = part(render({ snap: { on: true, grid, type: 'grid' } }), 'grid-type');
-    assert.equal(sig(field).replace(/^button/, 'span'), 'span.field');
-    assert.equal(field.attrs['data-testid'], 'grid-type');
+test('the grid field reads the value in <em>, with T for triplets; auto-scroll has its word', () => {
+  const mockup = toolbarMarkup();
+  const mGrid = elements(mockup)[2]!;
+  const mFollow = elements(mockup)[3]!;
+  for (const [grid, triplet, shown] of [['1/16', false, '1/16'], ['1/16', true, '1/16T'], ['bar', true, 'Bar'], ['adapt', false, 'Adapt to Zoom']] as const) {
+    const field = part(render({ snap: { on: true, grid, type: 'grid', triplet } }), 'grid-type');
+    assert.equal(shape(field), shape(mGrid));
+    assert.equal(text(find(field, (el) => el.tag === 'em')), shown);
     assert.equal(field.attrs['aria-haspopup'], 'menu');
-    const [grid1, chev] = elements(field);
-    const [mGrid, mChev] = elements(mField);
-    assertIcon(grid1!, mGrid!, 'grid');
-    assertIcon(chev!, mChev!, 'chev');
-    assert.equal(elements(field).length, 2);
-    assert.equal(text(field), labels[grid]);
+    assert.equal(field.attrs['data-grid'], grid);
   }
-  // The mockup's own grid type is Adapt to Zoom.
-  assert.equal(text(part(render({ snap: { on: true, grid: 'adapt', type: 'grid' } }), 'grid-type')), text(mField));
+  const follow = part(render(), 'auto-scroll');
+  assert.equal(follow.attrs['aria-pressed'], 'true');
+  assert.ok(classes(follow).includes('on'));
+  assert.equal(text(follow), 'Follow');
+  // The word in its own span, which gives way after the hint (11.1, "What snapping does").
+  assert.equal(text(find(follow, (el) => el.tag === 'span')), 'Follow');
+  assert.equal(classes(mFollow).includes('field'), true);
+  assert.equal(part(render({ autoScroll: false }), 'auto-scroll').attrs['aria-pressed'], 'false');
 });
 
-test('auto-scroll: the follow icon alone, the mockup\'s inline padding, .on and pressed when it follows', () => {
-  const mField = part(mockupToolbar(), 'auto-scroll');
-  for (const autoScroll of [true, false]) {
-    const field = part(render({ autoScroll }), 'auto-scroll');
-    assert.equal(sig(field).replace(/^button/, 'span').replace(/\.on\b/, ''), 'span.field');
-    assert.equal(classes(field).includes('on'), autoScroll);
-    assert.equal(field.attrs['aria-pressed'], String(autoScroll));
-    assert.equal(field.attrs['data-testid'], 'auto-scroll');
-    assert.equal(styleOf(field, 'padding'), styleOf(mField, 'padding'));
-    assert.equal(elements(field).length, 1);
-    assertIcon(elements(field)[0]!, elements(mField)[0]!, 'follow');
-    assert.equal(text(field), '');
-    assert.ok(field.attrs['aria-label'], 'named for assistive technology');
+test('span.hint says what snapping does, its whole text in its tooltip', () => {
+  const hint = (over: Partial<ToolbarProps>, locale?: Locale) => find(render(over, locale), byClass('hint'));
+  assert.equal(text(hint({})), 'Snap: Grid 1/16');
+  assert.equal(hint({}).attrs.title, 'Snap: Grid 1/16');
+  assert.equal(hint({}).tag, 'span');
+  assert.ok(!('role' in hint({}).attrs) && !('tabindex' in hint({}).attrs), 'text, not a control');
+  assert.equal(text(hint({ snap: { on: false, grid: '1/16', type: 'grid', triplet: false } })), en('snap.hintOff', { key: 'Ctrl' }));
+  // zh-TW: the mockup's static row.
+  assert.equal(text(hint({}, 'zh-Hant')), text(find(toolbarMarkup(), byClass('hint'))));
+});
+
+test('the zh-TW words are the mockup\'s: 貼齊, 格線, 跟隨', () => {
+  const app = render({ snap: { on: true, grid: '1/16', type: 'grid', triplet: false } }, 'zh-Hant');
+  const mockup = toolbarMarkup();
+  const [mToggle, mType] = elements(find(mockup, byClass('split')));
+  const [toggle, type] = elements(find(app, byClass('split')));
+  assert.equal(text(toggle!), text(mToggle!));
+  assert.equal(text(type!), text(mType!));
+  assert.equal(text(part(app, 'grid-type')), text(elements(mockup)[2]!));
+  assert.equal(text(part(app, 'auto-scroll')), text(elements(mockup)[3]!));
+});
+
+test('an absent part takes no space: no .tool-empty or .field-empty box on a reduced engine (11.2)', () => {
+  const reduced = render({ gates: { ...ALL, mute: false, draw: false } });
+  const seg = part(reduced, 'tools');
+  assert.equal(elements(seg).filter((el) => el.tag === 'button').length, 7);
+  assert.ok(!findAll(reduced, part7 => part7.attrs['data-part'] === 'tool-7').length);
+  const none = render({ gates: NONE });
+  assert.ok(!findAll(none, byAttr('data-part', 'snap')).length);
+  assert.ok(!findAll(none, byAttr('data-part', 'grid-type')).length);
+  assert.ok(!findAll(none, byAttr('data-part', 'auto-scroll')).length);
+  assert.ok(!findAll(none, byClass('split')).length);
+  assert.ok(!findAll(none, byClass('hint')).length, 'no snapping, nothing to say about it');
+  for (const app of [reduced, none]) {
+    for (const gone of ['tool-empty', 'field-empty', 'auto-scroll-empty']) assert.ok(!findAll(app, byClass(gone)).length, gone);
+    assert.ok(!findAll(app, (el) => el.attrs['aria-hidden'] === 'true' && el.children.length === 0 && !classes(el).includes('gap')).length, 'no empty box');
   }
 });
 
-test('the labels are the mockup\'s in en and zh-TW', () => {
-  for (const [locale, lang] of [['en', 'en'], ['zh-Hant', 'zh-TW']] as const) {
-    const app = render({ snap: { on: true, grid: 'adapt', type: 'grid' } }, locale);
-    const mockup = mockupToolbar(lang);
-    for (const id of ['snap', 'grid-type']) assert.equal(text(part(app, id)), text(part(mockup, id)), `${locale}: ${id}`);
-    for (const id of ['tool-1', 'tool-2', 'tool-4', 'tool-5', 'tool-6', 'tool-7', 'tool-9']) assert.equal(text(part(app, id)), text(part(mockup, id)), `${locale}: ${id}`);
-  }
-});
-
-test('the ids are the mockup\'s minus the pending parts\'; no media button, no Delete clip button', () => {
+test('the data-part ids stay: toolbar, tools, tool-1 to tool-9, snap, grid-type, auto-scroll', () => {
   const app = render();
-  const ids = (root: Element) => findAll(root, byAttr('data-part')).map((el) => el.attrs['data-part']!).sort();
-  // The pill (m5b-ui-ghosts) is there only with a reviewable plan.
-  assert.deepEqual(ids(app), ids(mockupToolbar()).filter((id) => !pending(id) && id !== 'proposal-pill'));
-  assert.deepEqual(ids(render({ pill: { lead: 'x', steps: '1 step', on: true, onToggle: noop } })), ids(mockupToolbar()).filter((id) => !pending(id)));
-  assert.deepEqual(ids(app), ['auto-scroll', 'grid-type', 'snap', 'tool-1', 'tool-2', 'tool-3', 'tool-4', 'tool-5', 'tool-6', 'tool-7', 'tool-8', 'tool-9', 'toolbar', 'tools'].sort());
-  const testids = findAll(app, byAttr('data-testid')).map((el) => el.attrs['data-testid']!);
-  for (const id of ['tool-select', 'tool-range', 'tool-split', 'tool-glue', 'tool-erase', 'tool-zoom', 'tool-mute', 'tool-play', 'snap-toggle', 'grid-type', 'auto-scroll', 'timeline-error']) assert.ok(testids.includes(id), id);
-  assert.ok(!testids.some((id) => id === 'media-pool' || id.startsWith('pool-') || id === 'delete-clip'), testids.join(' '));
-  // No refusal: the line is there, empty.
-  assert.equal(text(find(app, byAttr('data-testid', 'timeline-error'))), '');
-  const refused = render({ error: { code: 'revision_mismatch', message: 'stale' } });
-  assert.match(text(find(refused, byAttr('data-testid', 'timeline-error'))), /revision_mismatch|stale|\S/);
-  assert.equal(find(refused, byAttr('data-testid', 'timeline-error')).attrs['data-code'], 'revision_mismatch');
-});
-
-test('an engine without the tools, snap or the transport keeps their boxes, empty (UI redesign 3.0)', () => {
-  const app = render({ gates: NONE });
   const ids = findAll(app, byAttr('data-part')).map((el) => el.attrs['data-part']);
-  assert.deepEqual(ids.sort(), ['toolbar', 'tools']);
-  const tools = elements(part(app, 'tools'));
-  assert.equal(tools.length, 9, 'every tool keeps its box');
-  tools.forEach((box, i) => assertEmptyBox(box, `tool ${i + 1}`));
-  const row = ported(app);
-  // Every box but the pill's, which is not in the DOM without a reviewable plan (UI redesign 3.0).
-  assert.equal(row.length, elements(mockupToolbar()).length - 1, 'no field collapses');
-  for (const box of row.slice(1, 4)) assertEmptyBox(box, 'a field');
-  for (const id of ['tool-select', 'tool-range', 'tool-split', 'tool-glue', 'tool-erase', 'tool-zoom', 'tool-mute', 'tool-play', 'snap-toggle', 'grid-type', 'auto-scroll']) assert.ok(!findAll(app, byAttr('data-testid', id)).length, id);
-  // Glue alone missing (no clip.trim): its box is the empty tool box, the others stay.
-  const noGlue = render({ gates: { ...ALL, glue: false } });
-  assert.deepEqual(classes(elements(part(noGlue, 'tools'))[3]!), ['tool-empty']);
-  assertEmptyBox(elements(part(noGlue, 'tools'))[3]!, 'tool 4');
-  assert.equal(part(noGlue, 'tool-5').attrs['data-testid'], 'tool-erase');
+  assert.deepEqual(ids, ['toolbar', 'tools', 'tool-1', 'tool-2', 'tool-3', 'tool-4', 'tool-5', 'tool-6', 'tool-7', 'tool-8', 'tool-9', 'snap', 'grid-type', 'auto-scroll']);
 });
 
-// m6a-ui-tools (UI redesign 3.0, 3.2): without features.clipMute or the
-// command clip.set_mute, the Mute tool is not in the DOM and its box is the
-// empty .tool-empty box, while Range Selection, Zoom and Play, which need no
-// clip mute, are rendered.
-test('without clip mute, tool 7 is an empty box and tools 2, 6 and 9 are rendered', () => {
-  const app = render({ gates: { ...ALL, mute: false } });
-  const tools = elements(part(app, 'tools'));
-  assert.deepEqual(classes(tools[6]!), ['tool-empty']);
-  assertEmptyBox(tools[6]!, 'tool 7');
-  assert.ok(!findAll(app, byAttr('data-part', 'tool-7')).length, 'no tool-7 id');
-  assert.ok(!findAll(app, byAttr('data-testid', 'tool-mute')).length);
-  for (const id of ['tool-2', 'tool-6', 'tool-9']) assert.equal(part(app, id).tag, 'button', id);
-});
-
-// The Play tool without a device (UI redesign 3.0: disabled with a tooltip
-// naming the reason); the Mute tool under the edit guard (4.5 C5); Range
-// Selection, Zoom and Play are not held by the guard.
-test('Play is disabled with the transport\'s reason as its title; Mute is disabled with the guard\'s reason while a branch is heard', () => {
+test('Play is aria-disabled with the transport\'s reason; the guarded tools with the guard\'s while a branch is heard', () => {
   const reason = 'No audio device is running, so the transport is unavailable';
   const noDevice = part(render({ playUnavailable: reason }), 'tool-9');
-  assert.ok('disabled' in noDevice.attrs);
-  assert.equal(noDevice.attrs.title, reason);
-  const free = part(render(), 'tool-9');
-  assert.ok(!('disabled' in free.attrs));
-  assert.match(free.attrs.title ?? '', /Play/);
-  const markup = (heard: string | null) =>
-    find(
-      parse(
-        renderToStaticMarkup(
-          <HeardContext.Provider value={heard}>
-            <Toolbar {...props()} />
-          </HeardContext.Provider>,
-        ),
-      ),
-      byClass('arr-toolbar'),
-    );
+  assert.equal(noDevice.attrs['aria-disabled'], 'true');
+  assert.equal(part(render(), 'tool-9').attrs['aria-disabled'], undefined);
+  const markup = (heard: string | null) => find(parse(renderToStaticMarkup(<HeardContext.Provider value={heard}><Toolbar {...props()} /></HeardContext.Provider>)), byClass('arr-toolbar'));
   const guarded = markup('p1');
-  const guard = translator('en')(GUARD_REASON);
-  assert.ok('disabled' in part(guarded, 'tool-7').attrs);
-  assert.equal(part(guarded, 'tool-7').attrs.title, guard);
-  for (const id of ['tool-2', 'tool-6', 'tool-9', 'tool-1']) assert.ok(!('disabled' in part(guarded, id).attrs), id);
-  assert.ok(!('disabled' in part(markup('main'), 'tool-7').attrs));
+  for (const id of ['tool-3', 'tool-4', 'tool-5', 'tool-7', 'tool-8']) assert.equal(part(guarded, id).attrs['aria-disabled'], 'true', id);
+  for (const id of ['tool-1', 'tool-2', 'tool-6', 'tool-9']) assert.equal(part(guarded, id).attrs['aria-disabled'], undefined, id);
+  assert.equal(part(markup('main'), 'tool-7').attrs['aria-disabled'], undefined);
+  assert.ok(en(GUARD_REASON));
 });
 
-// Each new tool names itself and its key (tipWithKey), as tools 1 to 5 do.
-test('tools 2, 6, 7 and 9 are named and their tooltips give their keys', () => {
-  const app = render();
-  const names: Record<string, RegExp> = { 'tool-2': /Range/, 'tool-6': /Zoom/, 'tool-7': /Mute/, 'tool-9': /Play/ };
-  for (const [id, name] of Object.entries(names)) {
-    const el = part(app, id);
-    assert.match(el.attrs['aria-label'] ?? '', name, id);
-    assert.match(el.attrs.title ?? '', new RegExp(`\\(${id.slice(5)}\\)`), id);
+test('the grid menu is the shared .menu: .mh, the seven values, hr, Triplets, hr, Adapt to Zoom with its hint; .chk on the current', () => {
+  const view = (grid: GridType, triplet: boolean, t = en) => parse(renderToStaticMarkup(<GridMenuView t={t} grid={grid} triplet={triplet} onChoose={noop} onTriplet={noop} />)).children[0] as Element;
+  const app = view('1/16', false);
+  const mockup = gridMenuMarkup('1/16', false);
+  assert.ok(classes(app).includes('menu'));
+  assert.equal(app.attrs.role, 'menu');
+  assert.equal(app.attrs['data-testid'], 'grid-type-menu');
+  const mine = elements(app).map((el) => sig(el).replace(/\.chk\b/, ''));
+  const theirs = elements(mockup).map((el) => sig(el).replace(/\.chk\b/, ''));
+  assert.deepEqual(mine, theirs);
+  assert.equal(text(elements(app)[0]!), 'Grid spacing');
+  const items = elements(app).filter((el) => el.tag === 'button');
+  assert.deepEqual(items.map((el) => text(el).replace(/finer as you zoom in$/, '')), ['Bar', 'Beat', '1/2', '1/4', '1/8', '1/16', '1/32', 'Triplets', 'Adapt to Zoom']);
+  assert.deepEqual(items.map((el) => el.attrs.role), [...Array(7).fill('menuitemradio'), 'menuitemcheckbox', 'menuitemradio']);
+  assert.deepEqual(items.map((el) => classes(el).includes('chk')), [false, false, false, false, false, true, false, false, false]);
+  // Adapt to Zoom's hint is a sentence: a <small> in the UI font (toolbar-a's kbd in --font-ui), not a kbd in the number font (11.1, "Styles").
+  assert.equal(text(find(items[8]!, (el) => el.tag === 'small')), 'finer as you zoom in');
+  assert.ok(!findAll(app, (el) => el.tag === 'kbd').length, 'no kbd: no item is marked as the default, and the hint is not a key');
+  // Triplets: checked when on; aria-disabled with its reason for Bar, Beat and Adapt to Zoom.
+  const tripOn = elements(view('1/8', true)).filter((el) => el.tag === 'button')[7]!;
+  assert.equal(tripOn.attrs['aria-checked'], 'true');
+  assert.ok(classes(tripOn).includes('chk'));
+  for (const grid of ['bar', 'beat', 'adapt'] as const) {
+    const trip = elements(view(grid, true)).filter((el) => el.tag === 'button')[7]!;
+    assert.equal(trip.attrs['aria-disabled'], 'true', grid);
+    // Its reason is written at its right (the report's .mi rule, m5c-ui-sends' decision; 11.1, "Styles"), not only in a tooltip.
+    assert.equal(text(find(trip, (el) => el.tag === 'small')), en('grid.tripletsOff'), grid);
+    assert.equal(trip.attrs.title, undefined, grid);
+    assert.ok(!classes(trip).includes('chk'), `${grid}: no T shown, no tick`);
   }
-  const zh = render({}, 'zh-Hant');
-  assert.equal(part(zh, 'tool-6').attrs['aria-label'], '縮放');
-  assert.equal(part(zh, 'tool-7').attrs['aria-label'], '靜音');
-  assert.equal(part(zh, 'tool-9').attrs['aria-label'], '播放');
-  assert.equal(part(zh, 'tool-2').attrs['aria-label'], '範圍');
+  assert.equal(elements(view('adapt', false)).filter((el) => el.tag === 'button').findIndex((el) => classes(el).includes('chk')), 8);
+  // zh-TW: the mockup's words.
+  const zhItems = elements(view('1/16', false, zh)).filter((el) => el.tag === 'button');
+  const mItems = elements(mockup).filter((el) => el.tag === 'button');
+  assert.equal(text(elements(view('1/16', false, zh))[0]!), text(elements(mockup)[0]!));
+  assert.deepEqual(zhItems.slice(0, 5).map(text), mItems.slice(0, 5).map(text));
+  assert.equal(text(zhItems[7]!), text(mItems[7]!));
+  assert.equal(text(zhItems[8]!), text(mItems[8]!));
+});
+
+test('the snap type menu: four .mi, one sentence each in its small, .chk on the current type', () => {
+  const view = (type: SnapType, t = en) => parse(renderToStaticMarkup(<SnapTypeMenuView t={t} type={type} onChoose={noop} />)).children[0] as Element;
+  const app = view('events');
+  const mockup = snapMenuMarkup('事件');
+  assert.ok(classes(app).includes('menu'));
+  assert.equal(app.attrs.role, 'menu');
+  assert.equal(app.attrs['data-testid'], 'snap-type-menu');
+  // The mockup's sentence is a kbd set in --font-ui; the app's is a <small> in the UI font (11.1, "Styles").
+  assert.deepEqual(elements(app).map((el) => shape(el)), elements(mockup).map((el) => shape(el).replace('kbd()', 'small()')));
+  const items = elements(app);
+  assert.deepEqual(items.map((el) => el.attrs['data-testid']), ['snap-type-grid', 'snap-type-gridRelative', 'snap-type-events', 'snap-type-cursor']);
+  assert.deepEqual(items.map((el) => el.attrs.role), Array(4).fill('menuitemradio'));
+  assert.deepEqual(items.map((el) => classes(el).includes('chk')), [false, false, true, false]);
+  for (const item of items) assert.ok(text(find(item, (el) => el.tag === 'small')).length > 0, 'one sentence per type');
+  assert.ok(!findAll(app, (el) => el.tag === 'kbd').length, 'a sentence is not a key');
+  // zh-TW: the mockup's words and sentences.
+  assert.deepEqual(elements(view('grid', zh)).map(text), elements(snapMenuMarkup()).map(text));
+});
+
+test('with a reviewable plan the pill ends the toolbar', () => {
+  const app = render({ pill: { lead: 'Add track Pad', steps: '6 steps', on: true, onToggle: noop } });
+  const pill = elements(app).at(-1)!;
+  assert.equal(pill.attrs['data-part'], 'proposal-pill');
+  assert.equal(sig(pill), 'span.overlaypill');
+  assert.equal(text(find(pill, (el) => el.tag === 'b')), 'Add track Pad');
+  assert.equal(find(pill, byClass('tog')).attrs['aria-pressed'], 'true');
 });

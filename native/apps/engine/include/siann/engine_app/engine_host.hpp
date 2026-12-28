@@ -57,6 +57,7 @@
 #include "siann/playback/playback_engine.hpp"
 #include "siann/protocol/event_stream.hpp"
 #include "siann/protocol/automation_port.hpp"
+#include "siann/protocol/bounce_port.hpp"
 #include "siann/protocol/gesture_port.hpp"
 #include "siann/protocol/plugin_port.hpp"
 #include "siann/protocol/realtime_channel.hpp"
@@ -191,7 +192,8 @@ class EngineHost final : public protocol::TransportPort,
                          public protocol::RecordPort,
                          public protocol::PluginPort,
                          public protocol::GesturePort,
-                         public protocol::AutomationPort {
+                         public protocol::AutomationPort,
+                         public protocol::BouncePort {
 public:
     // The session must outlive the host (or its next rebind).
     EngineHost(session::Session& session, EngineHostOptions options);
@@ -220,6 +222,16 @@ public:
     // Stops the device and the butler. Once the protocol server has stopped;
     // the destructor does it otherwise.
     void shutdown();
+
+    // render.bounce (m6c-bounce; spec, "Graph ownership", Bounce): the engine's
+    // bounce of the live graph. Refused with recording while a recording runs or
+    // its takes commit, audition_active while a proposal or a plan preview is
+    // heard, bounce_unavailable without a graph; then the engine's own refusals.
+    // While it runs tick() neither reports the stopped device as lost, reopens or
+    // restarts it, nor shows a control panel asked for before it (those wait for
+    // its end); endBounce() restarts a device that ran.
+    std::unique_ptr<protocol::BounceRender> beginBounce(const protocol::BounceSpec& spec) override;
+    void endBounce() override;
 
     protocol::TransportState play() override;
     protocol::TransportState stop() override;

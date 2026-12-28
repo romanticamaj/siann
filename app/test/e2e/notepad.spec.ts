@@ -252,7 +252,7 @@ test('while a proposal is heard the text area is read-only with the guard\'s rea
   if ((await page.getByTestId('zone-right').getAttribute('data-visible')) !== 'true') await page.getByTestId('plans-button').click();
   const hash = (await agent.tool('submit_plan', { steps: [{ op: 'track.set_gain', trackId: 'trk_b', gainMilliDb: -6000 }] })).hash as string;
   await selectPlan(page, hash);
-  await page.getByTestId('plan-audition').click();
+  await page.getByTestId('plan-listen-b').click();
   await expect.poll(async () => (await engine!.call('session.inspect')).heard as string).not.toBe('main');
   await expect(area()).toHaveAttribute('readonly', '');
   await expect(area()).toHaveAttribute('title', en['guard.structural']);

@@ -20,12 +20,14 @@
 // project zone has no button: it is never hidden. The page's heading is
 // there for assistive technology and draws nothing.
 //
-// The session's name carries the saved mark (m5b-ui-project; UI redesign
-// UR-4): while the head revision is newer than the last save, a bullet after
-// the name, inside the same .session part and as text, so the part keeps the
-// mockup's structure; its tooltip says the session changed since the last
-// save. Over the start view the scratch bundle is nobody's project and the
-// name is empty.
+// The session's name is the mockup's button.session (m5c-ui-start-projects;
+// UI redesign 11.1; transport-a): it opens the project menu (ProjectMenu.tsx)
+// and carries the saved mark as the mockup's span.dot while the head
+// revision is newer than the last save, its tooltip and accessible name
+// saying so in words. With no menu entry (no command it could hold) the
+// name is plain text without the chevron. Over the start view the bar is
+// the brand, SIANN and the hint that a project is not open (start-a's top
+// bar): no name, no transport, no zone buttons.
 //
 // The name is what gives way first when the bar is short of room, at every
 // width (UI redesign 2.4; 11.1, the top bar's order of 2026-12-22): shell.css
@@ -35,7 +37,7 @@
 // load; then the displays and the brand) is decided by what fits:
 // top-bar-fit.ts sets data-tight on the bar.
 
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { useT } from '../i18n/t';
 import { tipWithKey } from '../keys/chord-label';
@@ -53,6 +55,7 @@ import { Counted } from './Counted';
 import { bindDspLoad } from './dsp-load';
 import { Hold } from './Hold';
 import { Icon, type IconName } from './icons';
+import { ProjectMenu, type ProjectMenuEntry } from './ProjectMenu';
 import { fitTopBar, watchTopBar } from './top-bar-fit';
 import type { EffectiveLayout, Zone } from './layout';
 import type { LayoutStore } from './layout-store';
@@ -73,15 +76,26 @@ export interface TopBarProps {
   readonly loopClick: LoopClickController;
   // What undo and redo can do now (redo dims with nothing to redo).
   readonly history: Pick<UndoHistory, 'getSnapshot' | 'subscribe'>;
-  // The saved mark (model/project.ts SavedMark): true while the head is newer than the last save.
-  readonly saved?: { getSnapshot(): boolean; subscribe(listener: () => void): () => void };
+  // The saved mark (model/project.ts SavedMark): true while the head is newer
+  // than the last save. Its stamp changes with the time of the last Save and
+  // the count of changes too: the bar renders on it, so the menu's first line
+  // (read on every render) follows a Save that answers while the menu is open.
+  readonly saved?: { getSnapshot(): boolean; stamp?(): string; subscribe(listener: () => void): () => void };
   // The start view is up: the scratch bundle's name is not shown.
   readonly nameHidden?: boolean;
+  // The project menu's entries (ProjectMenu.tsx projectMenuEntries), or how
+  // to get them (read on every render, so the saved line stays current), and
+  // what a pick does.
+  readonly menuEntries?: readonly ProjectMenuEntry[] | (() => readonly ProjectMenuEntry[]);
+  readonly onMenuPick?: (entry: ProjectMenuEntry) => void;
+  // The start view covers the window: the bar is the brand, SIANN and the hint.
+  readonly covered?: boolean;
   // Studio Setup's opener, for the transport's buttons without a device.
   readonly onStudioSetup?: () => void;
 }
 
 const noMark = { getSnapshot: () => false, subscribe: () => () => undefined };
+const noStamp = (): string => '';
 
 // The mockup's span.dsp (mockup.html line 242): DSP, the bar, the percentage.
 function DspLoad({ source }: { source: EngineStatusSource }) {
@@ -132,6 +146,9 @@ export function TopBar({
   history,
   saved = noMark,
   nameHidden = false,
+  menuEntries: menuSource = [],
+  onMenuPick,
+  covered = false,
   onStudioSetup,
 }: TopBarProps) {
   const t = useT();
@@ -146,6 +163,7 @@ export function TopBar({
     () => plans.getSnapshot().plans.filter((plan) => plan.state === 'validated').length,
   );
   const marked = useSyncExternalStore(saved.subscribe, saved.getSnapshot, saved.getSnapshot);
+  useSyncExternalStore(saved.subscribe, saved.stamp ?? noStamp, saved.stamp ?? noStamp);
   const name = nameHidden ? '' : (snapshot?.root?.name ?? '');
   const unsaved = marked && name !== '';
   const can = useCapabilities();
@@ -157,27 +175,80 @@ export function TopBar({
   useLayoutEffect(() => {
     if (header.current) fitTopBar(header.current);
   });
-  useLayoutEffect(() => (header.current ? watchTopBar(header.current) : undefined), []);
+  useLayoutEffect(() => (header.current ? watchTopBar(header.current) : undefined), [covered]);
+  // The project menu under the name; closing it puts the focus back on the name.
+  const sessionButton = useRef<HTMLButtonElement | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuEntries = typeof menuSource === 'function' ? menuSource() : menuSource;
+  const hasMenu = name !== '' && menuEntries.length > 0 && !covered;
+  const closeMenu = useCallback(() => {
+    setMenuOpen(false);
+    sessionButton.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (!hasMenu) setMenuOpen(false);
+  }, [hasMenu]);
+  const brand = (
+    <div className="brand" data-part="brand">
+      <b>
+        <i />
+      </b>
+    </div>
+  );
+  if (covered) {
+    return (
+      <header className="topbar" data-region="top-bar" data-testid="top-bar" ref={header}>
+        <div className="tb-left">
+          <h1 className="visually-hidden">{t('app.title')}</h1>
+          {brand}
+          <span className="product">{t('app.title')}</span>
+        </div>
+        <div className="tb-right">
+          <span className="hint" data-testid="top-bar-hint">
+            {t('topbar.noProject')}
+          </span>
+        </div>
+      </header>
+    );
+  }
+  const dot = unsaved ? <span className="dot" /> : null;
+  // The name's part, a button with the menu or plain text without it.
+  const partProps = { 'data-part': 'session-name', 'data-testid': 'session-name' };
+  const nameProps = {
+    'data-unsaved': unsaved ? 'true' : undefined,
+    'aria-label': unsaved ? t('session.changedLabel', { name }) : undefined,
+    title: unsaved ? t('session.changedTitle') : name,
+    'data-name': name,
+  };
   return (
     <header className="topbar" data-region="top-bar" data-testid="top-bar" ref={header}>
       <div className="tb-left">
         <h1 className="visually-hidden">{t('app.title')}</h1>
-        <div className="brand" data-part="brand">
-          <b>
-            <i />
-          </b>
-        </div>
-        <div
-          className="session"
-          data-part="session-name"
-          data-testid="session-name"
-          data-unsaved={unsaved ? 'true' : undefined}
-          title={unsaved ? t('session.unsavedTitle', { name }) : name}
-          data-name={name}
-        >
-          <span {...ISOLATE}>{name}</span>
-          {unsaved ? ` ${t('session.unsavedMark')}` : null} <Icon name="chev" small />
-        </div>
+        {brand}
+        {hasMenu ? (
+          <button ref={sessionButton} type="button" className="session" {...partProps} aria-haspopup="menu" aria-expanded={menuOpen} {...nameProps} onClick={() => setMenuOpen((open) => !open)}>
+            <span {...ISOLATE}>{name}</span>
+            {dot}
+            <Icon name="chev" small />
+          </button>
+        ) : (
+          <div className="session" {...partProps} {...nameProps}>
+            <span {...ISOLATE}>{name}</span>
+            {dot}
+          </div>
+        )}
+        {menuOpen && hasMenu ? (
+          <ProjectMenu
+            anchor={sessionButton.current}
+            entries={menuEntries}
+            label={name}
+            onClose={closeMenu}
+            onPick={(entry) => {
+              closeMenu();
+              onMenuPick?.(entry);
+            }}
+          />
+        ) : null}
         <BranchChip client={client} plans={plans} revision={snapshot?.revision ?? null} />
         <span className="sep" />
         <UndoRedo transport={transport} history={history} />

@@ -71,6 +71,7 @@ struct PluginStatus {
     std::string trackId;  // empty for a bus's slot
     std::string busId;    // empty for a track's slot (m5b-engine-buses-sends)
     bool master = false;  // the master's slot (m6c-engine-master-channel)
+    std::optional<model::SidechainSource> sidechain;  // the slot's key source (m6c-sidechain)
     std::string format;
     std::string uid;
     bool running = false;  // false: "missing"

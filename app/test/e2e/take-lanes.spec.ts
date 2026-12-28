@@ -14,6 +14,10 @@
 // - Closed, the clip's title opens the take menu (the shared .menu / .mi with
 //   .chk on the heard take), which changes the take; Up and Down move the
 //   choice and the selection.
+// - Each lane's listen button plays its take without choosing it (take
+//   audition; 3.5 (f)): the engine says the take is heard, the button is lit,
+//   the status bar names it, and nothing is committed or submitted; a second
+//   press, Escape, an edit and choosing a take stop it.
 // - Each choice, Keep the chosen one and Takes to tracks is exactly one new
 //   revision, the mutes and lanes the session reads are the rule's, the media
 //   entity stays, and one undo restores the document.
@@ -212,7 +216,12 @@ test('after a three-pass loop recording the lanes open once, each pass in its ow
   await expect(button).toHaveAccessibleName(`${passes} takes`);
   await expect(lanes(page).locator('.tk-head')).toHaveCount(passes);
   await expect(lanes(page).locator('.tk-foot .pickbtn')).toHaveText([en['takes.keep'], en['takes.toTracks']]);
-  await expect(lanes(page).locator('.msr')).toHaveCount(0);
+  // Each lane's listen button (takes-a's speaker), named for its take and not lit.
+  await expect(lanes(page).locator('.tk-head .msr.s')).toHaveCount(passes);
+  for (let lane = 0; lane < passes; lane += 1) {
+    await expect(page.getByTestId(`take-listen-trk_rec-${lane}`)).toHaveAccessibleName(en['takes.listen'].replace('{n}', String(lane + 1)));
+    await expect(page.getByTestId(`take-listen-trk_rec-${lane}`)).toHaveAttribute('aria-pressed', 'false');
+  }
   const heard = (await heardLanes())[0]!;
   await expect(page.getByTestId(`take-head-trk_rec-${heard}`)).toHaveClass(/\bon\b/);
   await expect(page.getByTestId(`take-use-trk_rec-${heard}`)).toHaveText(en['takes.used']);
@@ -319,6 +328,111 @@ test('after a three-pass loop recording the lanes open once, each pass in its ow
 // scroll goes to the lanes, so the list stays at 0 and every header stays
 // beside its row (fix round 2: the tour's state after Takes to tracks had the
 // headers two rows off their lanes).
+test('a lane\'s listen button plays its take without choosing it: the engine hears the take, no revision and no plan, the button lit and the status bar naming it; another lane moves it, and a second press, Escape, choosing a take and an edit stop it', async () => {
+  await launch();
+  const passes = await recordPasses();
+  await expect(lanes(page)).toBeVisible();
+  const before = await head();
+  const chosen = await heardLanes();
+  expect(chosen).toHaveLength(1);
+  const plansBefore = ((await engine!.call('plan.list')).plans as unknown[]).length;
+  const sent = (pattern: string) => page.evaluate((source) => (window as unknown as { __siannClient: { sent(): Array<{ method: string }> } }).__siannClient.sent().filter((r) => new RegExp(source).test(r.method)).length, pattern);
+  const mutating = '^(command\\.execute|plan\\.(submit|approve|propose|apply))$';
+  const mutatingBefore = await sent(mutating);
+  const others = Array.from({ length: passes }, (_, lane) => lane).filter((lane) => !chosen.includes(lane));
+  const [first, second] = [others[0]!, others[1]!];
+  const listen = (lane: number) => page.getByTestId(`take-listen-trk_rec-${lane}`);
+  const heardBy = async () => {
+    const inspect = await engine!.call('session.inspect');
+    return { heard: inspect.heard, take: inspect.take ?? null, revision: inspect.revision, documentHash: inspect.documentHash };
+  };
+  const untouched = async (what: string) => {
+    expect((await head()), `${what}: no revision`).toEqual(before);
+    expect(await heardLanes(), `${what}: the chosen take is the chosen take`).toEqual(chosen);
+    await expect(page.getByTestId('revision')).toHaveText(before.revision);
+    expect(((await engine!.call('plan.list')).plans as unknown[]).length, `${what}: no plan`).toBe(plansBefore);
+    // (sent() keeps the last requests only, so the count can fall, never rise.)
+    expect(await sent(mutating), `${what}: the window sent no command and no plan`).toBeLessThanOrEqual(mutatingBefore);
+    // Use and the lit head stay the chosen take's.
+    await expect(page.getByTestId(`take-use-trk_rec-${chosen[0]}`)).toHaveText(en['takes.used']);
+    await expect(lanes(page).locator('.tk-head.on')).toHaveCount(1);
+    await expect(page.getByTestId(`take-head-trk_rec-${chosen[0]}`)).toHaveClass(/\bon\b/);
+  };
+  const main = async () => {
+    await expect(page.getByTestId('status-heard')).toHaveAttribute('data-heard', 'main');
+    await expect(lanes(page).locator('.msr.on')).toHaveCount(0);
+    expect((await heardBy()).heard).toBe('main');
+  };
+  await expect(page.getByTestId('status-heard')).toHaveText(en['status.hearMain']);
+
+  // A press: the engine hears the take, the button is lit, the status bar names it.
+  await listen(first).click();
+  await expect(listen(first)).toHaveAttribute('aria-pressed', 'true');
+  await expect(listen(first)).toHaveClass(/\bon\b/);
+  await expect(lanes(page).locator('.msr.on')).toHaveCount(1);
+  await expect(page.getByTestId('status-heard')).toHaveAttribute('data-heard', 'take');
+  await expect(page.getByTestId('status-heard')).toHaveText(en['status.hearTake'].replace('{n}', String(first + 1)));
+  await expect(page.locator('[data-part=status-hearing]')).toHaveAttribute('title', new RegExp(`Take ${first + 1} of Vox`));
+  expect(await heardBy()).toEqual({ heard: 'take', take: { trackId: 'trk_rec', lane: first }, ...before });
+  await untouched('listening');
+  // The hearing switch and the edit guard treat it as main: Use is enabled.
+  await expect(page.getByTestId(`take-use-trk_rec-${first}`)).toBeEnabled();
+
+  // Another lane's button moves the audition: one take is heard at a time.
+  await listen(second).click();
+  await expect(listen(second)).toHaveAttribute('aria-pressed', 'true');
+  await expect(listen(first)).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByTestId('status-heard')).toHaveText(en['status.hearTake'].replace('{n}', String(second + 1)));
+  expect((await heardBy()).take).toEqual({ trackId: 'trk_rec', lane: second });
+  await untouched('another take');
+
+  // A second press stops it.
+  await listen(second).click();
+  await expect(listen(second)).toHaveAttribute('aria-pressed', 'false');
+  await main();
+  await untouched('stopped by a second press');
+
+  // The keyboard: the button takes the focus, Enter presses it, Escape stops it.
+  await listen(first).focus();
+  await expect(listen(first)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(listen(first)).toHaveAttribute('aria-pressed', 'true');
+  expect((await heardBy()).take).toEqual({ trackId: 'trk_rec', lane: first });
+  await page.keyboard.press('Escape');
+  await expect(listen(first)).toHaveAttribute('aria-pressed', 'false');
+  await main();
+  await untouched('stopped by Escape');
+
+  // The transport is not touched, and the take stays heard while it plays.
+  await listen(first).click();
+  await expect(listen(first)).toHaveAttribute('aria-pressed', 'true');
+  expect((await engine!.call('transport.play')).playing).toBe(true);
+  await expect.poll(async () => (await hook<number | null>('cursorX')) ?? 0).toBeGreaterThan(0);
+  await expect(listen(first)).toHaveAttribute('aria-pressed', 'true');
+  expect((await heardBy()).heard).toBe('take');
+  expect((await engine!.call('transport.stop')).playing).toBe(false);
+  await expect(listen(first)).toHaveAttribute('aria-pressed', 'true');
+  expect((await heardBy()).heard).toBe('take');
+
+  // An edit anywhere stops it: main's new head is heard.
+  await engine!.call('command.execute', { commands: [{ op: 'track.set_gain', trackId: 'trk_src', gainMilliDb: -1000 }] });
+  await expect(listen(first)).toHaveAttribute('aria-pressed', 'false');
+  await main();
+  await engine!.call('session.undo');
+  await expect(page.getByTestId('revision')).toHaveText((await head()).revision);
+
+  // Choosing the take heard stops the audition: it is the chosen one now.
+  await listen(first).click();
+  await expect(listen(first)).toHaveAttribute('aria-pressed', 'true');
+  const at = await head();
+  await page.getByTestId(`take-use-trk_rec-${first}`).click();
+  await expect(page.getByTestId('revision')).toHaveText(`r${number(at.revision) + 1}`);
+  await expect.poll(heardLanes).toEqual([first]);
+  await expect(listen(first)).toHaveAttribute('aria-pressed', 'false');
+  await main();
+  await expect(page.getByTestId(`take-use-trk_rec-${first}`)).toHaveText(en['takes.used']);
+});
+
 test('a take control below the view that takes the focus scrolls the lanes, and the headers stay beside their rows', async () => {
   await launch();
   await recordPasses();

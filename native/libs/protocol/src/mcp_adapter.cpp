@@ -62,6 +62,12 @@ const std::vector<McpTool> kTools = {
      "Hears the ticked steps of a plan that waits for review (every step without steps) on main's head, without "
      "approving or splitting it; audition with side main ends it.",
      R"({"type":"object","properties":{"plan":{"type":"string","description":"the plan hash, sha256:<hex>"},"steps":{"type":"array","items":{"type":"integer","minimum":0},"minItems":1,"uniqueItems":true,"description":"0-based step indexes; omitted, every step"}},"required":["plan"],"additionalProperties":false})"},
+    // Take audition (Protocol v0 item 47): it changes what is heard and nothing
+    // else, as audition does, so propose; audition {side: main} ends it.
+    {"audition_take", "audition.take", McpScope::propose,
+     "Hears one take of a track (a lane; take N is lane N - 1) in place of the chosen one, without choosing it: "
+     "no revision, no plan, the document unchanged. It ends on any commit on main; audition with side main ends it.",
+     R"({"type":"object","properties":{"trackId":{"type":"string","description":"the track"},"lane":{"type":"integer","minimum":0,"maximum":255,"description":"the take's lane, 0-based"}},"required":["trackId","lane"],"additionalProperties":false})"},
     {"merge_proposal", "proposal.merge", McpScope::trusted, "Merges a proposal branch into main.", kBranchOnly},
     {"discard_proposal", "proposal.discard", McpScope::propose, "Discards a proposal branch; under the propose scope only one this agent proposed or of its own plan.", kBranchOnly},
     {"execute", "command.execute", McpScope::trusted, "Executes commands on main as one revision.",
@@ -71,6 +77,12 @@ const std::vector<McpTool> kTools = {
     {"render", "render.start", McpScope::propose,
      "Starts an offline render of main's head to renders/<name>.wav; returns the job.",
      R"({"type":"object","properties":{"name":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,64}$"},"start":{"type":"string","description":"first sample, decimal"},"frames":{"type":"string","description":"frame count, decimal"}},"required":["name"],"additionalProperties":false})"},
+    // m6c-bounce: takes the user's transport and device for the bounce and commits
+    // its media to main, so it is trusted, as execute is.
+    {"bounce", "render.bounce", McpScope::trusted,
+     "Bounces main's head through the live engine: the mix and per-track or per-bus stems, each a stereo WAV added "
+     "to the media pool in one revision; stops the transport while it runs. Returns the job; poll job_status.",
+     R"({"type":"object","properties":{"name":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,64}$"},"targets":{"type":"array","items":{"type":"string","pattern":"^(mix|track:.+|bus:.+)$"},"minItems":1,"maxItems":256,"uniqueItems":true,"description":"mix, track:<id> or bus:<id>; default [mix]"},"start":{"type":"string","description":"first sample, decimal"},"frames":{"type":"string","description":"frame count, decimal"}},"required":["name"],"additionalProperties":false})"},
     {"open_session", "session.open", McpScope::trusted, "Opens another session bundle and serves it.",
      R"({"type":"object","properties":{"path":{"type":"string","description":"the bundle directory"}},"required":["path"],"additionalProperties":false})"},
     {"save_session", "session.save", McpScope::propose, "Writes the session checkpoint for main's head.", kEmpty},

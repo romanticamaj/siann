@@ -26,6 +26,6 @@ export function windTarget(cursor: bigint, direction: 1 | -1, tempo: readonly Te
 // One grid step back (-1) or on (1) from the cursor, the step the event
 // display's grid shows at the cursor at this zoom.
 export function nudgeCursorTarget(cursor: bigint, direction: 1 | -1, snap: SnapSettings, framesPerPixel: number, tempo: readonly TempoPoint[], sampleRate: number): bigint {
-  const step = gridStepTicks(snap.grid, pixelsPerTick(framesPerPixel, tempo, sampleRate, cursor < 0n ? 0n : cursor));
+  const step = gridStepTicks(snap, pixelsPerTick(framesPerPixel, tempo, sampleRate, cursor < 0n ? 0n : cursor));
   return moved(cursor, direction * step, tempo, sampleRate);
 }

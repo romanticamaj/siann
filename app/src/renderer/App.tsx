@@ -52,6 +52,8 @@ import { ChannelZone } from './mixer/ChannelZone';
 import { effectiveLayout } from './shell/layout';
 
 import { localeStore } from './i18n/t';
+import { runMenuCommand } from './shell/app-menu';
+import { projectMenuEntries, type ProjectMenuEntry } from './shell/ProjectMenu';
 import type { CommandRegistry } from './keys/commands';
 import type { ConnectionPhaseStore } from './model/connection-phase';
 import type { EngineStatusSource } from './model/engine-status';
@@ -60,7 +62,8 @@ import type { PeaksCache } from './model/peaks-cache';
 import type { AgentStore } from './model/agents';
 import type { RequestStore } from './model/request-store';
 import { capabilitySelector } from './model/capabilities';
-import { structuralBlocked } from './model/edit-guard';
+import { GUARD_REASON, structuralBlocked } from './model/edit-guard';
+import { savedLine } from './model/saved-words';
 import type { PlanStore } from './model/plan-store';
 import type { ReviewStore } from './model/review-store';
 import type { RealtimeClient } from './model/realtime-client';
@@ -80,9 +83,9 @@ import { Mixer } from './mixer/Mixer';
 import { PluginPicker } from './mixer/PluginPicker';
 import { announceArrivals } from './plans/arrivals';
 import { AuditionBanner } from './plans/AuditionBanner';
-import { HearingSwitch } from './plans/HearingSwitch';
 import { GhostContext, ReviewContext, useReviewGhosts } from './plans/ghost-context';
-import { HeardContext } from './plans/heard-context';
+import { HeardContext, HeardTakeContext } from './plans/heard-context';
+import { stopRequest } from './timeline/take-audition';
 import { PlanPanel } from './plans/PlanPanel';
 import { CapabilitiesContext } from './shell/Capable';
 import { Counted } from './shell/Counted';
@@ -163,6 +166,8 @@ export interface AppProps {
   // Names, pairs and levels of the device's channels (m5c-ui-io-names).
   readonly io?: IoHost | null;
   readonly onMicrophoneSettings?: () => void;
+  // The Plans tab's Copy connection settings (m5c-ui-plans; the main process).
+  readonly copyAgentConnection?: () => Promise<boolean>;
   // macOS: opens Audio MIDI Setup (m5c-ui-setup-complete).
   readonly onAudioMidiSetup?: () => void;
   // The insert racks' plugin actions, picker and slot states (m5b-ui-inserts-master).
@@ -223,6 +228,7 @@ export function App({
   io = null,
   deviceChoice = null,
   onMicrophoneSettings,
+  copyAgentConnection,
   onAudioMidiSetup,
   inserts,
   media = null,
@@ -340,6 +346,12 @@ export function App({
     });
     // Escape with the lower zone focused clears the bus selection.
     const offCancel = commands.register('lower', 'edit.cancel', () => {
+      // A take heard without being chosen stops first (UI redesign 3.5 (f)).
+      const stop = stopRequest(plans.getSnapshot().heardTake);
+      if (stop) {
+        void client.request(stop.method, stop.params).catch(() => undefined);
+        return true;
+      }
       if (buses.getSnapshot() === null) return false;
       buses.set(null);
       return true;
@@ -367,6 +379,31 @@ export function App({
   // Projects: the key commands and menu items, and the start view.
   useEffect(() => project.bind(commands, () => capabilitySelector(client.getState().capabilities)), [project, commands, client]);
   const startView = useSyncExternalStore(project.subscribe, () => project.getSnapshot().shell && project.getSnapshot().startView);
+  // The project menu under the session's name (m5c-ui-start-projects): read
+  // when the top bar renders, so its first line says the saved state now.
+  const projectMenu = useCallback((): readonly ProjectMenuEntry[] => {
+    const view = project.getSnapshot();
+    const locale = localeStore().getSnapshot();
+    const name = client.model.getSnapshot()?.root?.name ?? '';
+    return projectMenuEntries({
+      t,
+      can: capabilitySelector(client.getState().capabilities),
+      shell: view.shell,
+      current: view.current,
+      recent: view.recent,
+      head: savedLine({ name, marked: saved.getSnapshot(), savedAt: saved.savedAt(), changes: saved.changes() }, locale, new Date()),
+      guard: structuralBlocked(plans.getSnapshot().heard) ? t(GUARD_REASON) : null,
+      closeBlocked: project.closeBlocked(),
+      platform,
+    });
+  }, [project, client, saved, plans, t, platform]);
+  const pickProjectMenu = useCallback(
+    (entry: ProjectMenuEntry) => {
+      if (entry.kind === 'command') runMenuCommand(commands, entry.command);
+      else if (entry.kind === 'recent') void project.openPath(entry.path);
+    },
+    [commands, project],
+  );
   // Studio Setup: studio.setup, and the transport's buttons without a device.
   const [setupOpen, setSetupOpen] = useState(false);
   const openSetup = useCallback(() => setSetupOpen(true), []);
@@ -431,6 +468,8 @@ export function App({
   const ghosts = useReviewGhosts(review);
   // The side heard, for the edit guard of the zones (m5b-ui-audition).
   const heard = useSyncExternalStore((listener) => plans.subscribe(listener), () => plans.getSnapshot().heard);
+  // The take heard without being chosen, for the take lanes (UI redesign 3.5 (f)).
+  const heardTake = useSyncExternalStore((listener) => plans.subscribe(listener), () => plans.getSnapshot().heardTake);
   const locate = useCallback((frames: string) => void transport.locate(frames), [transport]);
   const timeFormat = useSyncExternalStore(layout.subscribe, () => layout.getSnapshot().layout.timeFormat);
   const racks = useSyncExternalStore(layout.subscribe, () => layout.getSnapshot().layout.racks);
@@ -523,6 +562,7 @@ export function App({
        <ReviewContext.Provider value={review}>
         <GhostContext.Provider value={ghosts}>
         <HeardContext.Provider value={heard}>
+        <HeardTakeContext.Provider value={heardTake}>
         <Shell
           client={client}
           plans={plans}
@@ -572,13 +612,12 @@ export function App({
           }
           lower={
             <Counted id="mixer">
-              <Mixer onAddBus={() => void commands.run('window', 'mixer.bus.add')} client={client} gestures={gestures} realtime={realtime} selectedTrackId={tracks.primary} onMeterHooks={onMeterHooks} racks={racks} meterStore={meterStore} busSelection={buses} channelTrackId={channelVisible ? tracks.primary : null} onEditChannel={onEditChannel} />
+              <Mixer onAddBus={() => void commands.run('window', 'mixer.bus.add')} client={client} gestures={gestures} realtime={realtime} selectedTrackId={tracks.primary} selectedTrackIds={tracks.ids} onSelectTrack={onSelectTrack} onMeterHooks={onMeterHooks} racks={racks} meterStore={meterStore} busSelection={buses} channelTrackId={channelVisible ? tracks.primary : null} onEditChannel={onEditChannel} />
             </Counted>
           }
-          right={<PlanPanel key={epoch} client={client} plans={plans} agents={agents} requests={requests} selection={selection} review={review} reconnects={reconnects} commands={commands} />}
+          right={<PlanPanel key={epoch} client={client} plans={plans} agents={agents} requests={requests} selection={selection} review={review} reconnects={reconnects} commands={commands} {...(copyAgentConnection ? { copyConnection: copyAgentConnection } : {})} />}
           rightMedia={<MediaTab key={epoch} client={client} media={media} />}
           rightMeter={<MeterPanel client={client} realtime={realtime} store={meterStore} />}
-          rightHead={<HearingSwitch client={client} plans={plans} />}
           startView={startView ? <StartView project={project} audio={startAudio} /> : null}
           studioSetup={
             <StudioSetup
@@ -593,6 +632,8 @@ export function App({
             />
           }
           saved={saved}
+          projectMenu={projectMenu}
+          onProjectMenuPick={pickProjectMenu}
           onStudioSetup={setupAvailable ? openSetup : undefined}
           {...(deviceList ? { devices: deviceList } : {})}
           {...(deviceChoice ? { pendingInput: deviceChoice } : {})}
@@ -613,6 +654,7 @@ export function App({
         ) : null}
         {recoverable ? <PendingTakes controller={record.controller} client={client} /> : null}
         <RecordCardLayer />
+        </HeardTakeContext.Provider>
         </HeardContext.Provider>
         </GhostContext.Provider>
        </ReviewContext.Provider>

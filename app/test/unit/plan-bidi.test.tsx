@@ -92,9 +92,10 @@ test("a history row's title and rejection note, each step and the stale reasons 
   const markup = panel();
   assert.ok(markup.includes(NOTE), 'the note is shown as sent');
   assert.ok(markup.includes(isolateName(NOTE)), 'the note is its own isolate inside its line');
-  assertIsolated(markup, /<button[^>]*class="hrow"[^>]*>(<b[^>]*>)/g);
-  assertIsolated(markup, /(<small[^>]*data-testid="plan-reason-[0-9a-f]{8}"[^>]*>)/g);
-  assertIsolated(markup, 't');
+  assertIsolated(markup, /class="hrow"[^>]*>(<span[^>]*class="tt"[^>]*>)/g);
+  assertIsolated(markup, /(<span[^>]*data-testid="plan-detail-[0-9a-f]{8}"[^>]*>)/g);
+  assertIsolated(markup, 'nm');
+  assertIsolated(markup, 'val');
   // Each stale reason is a list item of the stale-reasons row.
   assertIsolated(/data-testid="plan-stale-reasons"[\s\S]*?<\/ul>/.exec(markup)?.[0] ?? '', /(<li[^>]*>)/g);
 });

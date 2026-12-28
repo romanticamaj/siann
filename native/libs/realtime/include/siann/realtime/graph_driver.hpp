@@ -493,6 +493,24 @@ public:
     // Handles swap acknowledgements, device loss and the watchdog.
     void poll();
 
+    // The offline state (m6c-bounce; spec, "Graph ownership", Bounce). One
+    // thread at a time drives the live graph: beginOffline() on the control
+    // side stops the device (from realtime) and returns the live graph, or
+    // nullptr without one (the state is unchanged then); throws
+    // std::logic_error while already offline. Until endOffline() the caller
+    // (the bounce worker, handed over with a happens-before) is the graph's only
+    // thread: locateOffline() locates it, renderOfflineBlock() processes one
+    // block of at most the graph's largest block with the transport rolling, no
+    // rise, no click, no test tone and no SRC, and returns the output. A graph
+    // published meanwhile waits, parameter changes, lanes and transport commands
+    // wait in their inboxes, start() throws. endOffline() (control side again)
+    // returns to stopped: installs the newest graph that waited and applies
+    // what waited, as poll() does while stopped; a second call changes nothing.
+    graph::PreparedGraph* beginOffline();
+    void locateOffline(std::uint64_t generation, std::int64_t position) noexcept;
+    const host::AudioBufferView& renderOfflineBlock(std::int64_t start, int frames) noexcept;
+    void endOffline();
+
     // The control dispatcher's thread only (the single paramInbox producer).
     // Returns false when the queue is full. While stopped, queued changes are
     // applied to the live graph on the next poll(); the consumer moves between
@@ -582,6 +600,14 @@ public:
         playing_.store(false);
     }
     bool playing() const noexcept { return playing_.load(); }
+    // m6c-bounce, control side, while realtime: the next callback fades the output
+    // to silence over the fade length (the transport still rolling), then stops
+    // the transport where the fade ended and keeps the output silent until the
+    // device stops; fadedOut() turns true at the end of that callback. start()
+    // clears both (spec, "Graph ownership", Bounce, item 1: a running transport
+    // is ducked and stopped).
+    void requestFadeOut() noexcept { fadeOutRequest_.store(true, std::memory_order_release); }
+    bool fadedOut() const noexcept { return fadedOut_.load(std::memory_order_acquire); }
     // Any thread: a count-in holds the transport for a start that no pause covers.
     bool countingIn() const noexcept {
         return countingIn_.load(std::memory_order_acquire) &&
@@ -925,6 +951,10 @@ private:
     std::span<const std::uint8_t> pathEdges_;
     bool startRise_ = false;
     int duckRemaining_ = 0;
+    bool fadeOut_ = false;  // requestFadeOut() taken: the output fades, then stays silent
+    int fadeOutRemaining_ = 0;
+    std::atomic<bool> fadeOutRequest_{false};
+    std::atomic<bool> fadedOut_{false};
     int riseRemaining_ = 0;
     std::atomic<std::int64_t> playhead_{0};
     // Sequentially consistent: pause() and a starting locate must agree on

@@ -11,8 +11,9 @@
 // revision and one gesture.ended at release); a fader held still keeps its
 // lease; Shift-drag moves a tenth as far; Ctrl-click resets gain and pan in
 // one revision, on the strip and in the Inspector; a typed gain and pan; a
-// gain above +6 dB pins the cap; the Inspector agrees with the strip; one
-// meter canvas whose peak, hold and clip come from the realtime frames; clip
+// gain above +6 dB pins the cap; the Inspector agrees with the strip; the
+// meter canvases (the strips' and the pinned master's, m5c-ui-mixconsole)
+// whose peak, hold and clip come from the realtime frames; clip
 // latch and reset; zero React commits while playing (profiling bundle);
 // mute and solo; a reload during a held drag. Waits are Playwright condition
 // waits with bounded timeouts; none sleeps.
@@ -714,10 +715,14 @@ test('volume, pan, mute and solo from the Inspector make one revision each, and 
   await expect(page.getByTestId('inspector-pan-value')).toHaveText('L35');
 });
 
-test('one meter canvas draws every strip from the realtime frames while playing', async () => {
+test('the meter canvases draw every strip from the realtime frames while playing', async () => {
   await launch();
-  await expect(page.getByTestId('mixer').locator('canvas')).toHaveCount(1);
-  expect(await page.evaluate(() => (window as unknown as { __siannMeters: { canvases: number } }).__siannMeters.canvases)).toBe(1);
+  // m5c-ui-mixconsole (UI redesign 11.1): one canvas for the scrolling strips and one for the pinned master,
+  // over the one meter store; still no canvas per strip.
+  await expect(page.getByTestId('mixer').locator('canvas')).toHaveCount(2);
+  await expect(page.getByTestId('mixer').locator('.mixer-scroll canvas.mixer-meters')).toHaveCount(1);
+  await expect(page.getByTestId('mixer').locator('canvas.master-meters')).toHaveCount(1);
+  expect(await page.evaluate(() => (window as unknown as { __siannMeters: { canvases: number } }).__siannMeters.canvases)).toBe(2);
   expect((await client.call('transport.play')).playing).toBe(true);
   await expect.poll(async () => (await meter(`track:${TRACK}`))?.peak ?? 0).toBeGreaterThan(0.5);
   await expect.poll(async () => (await meter('master'))?.peak ?? 0).toBeGreaterThan(0.3);

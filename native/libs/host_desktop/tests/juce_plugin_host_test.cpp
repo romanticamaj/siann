@@ -623,6 +623,133 @@ TEST_CASE("plugin host: a block with fewer channels than the plugin still proces
     CHECK(measured.allocations == 0);
 }
 
+// m6c-sidechain (spec, "siann-host"): the key reaches the second input bus, which
+// the host enables for a keyed slot (the test plugin's is disabled by default), by
+// port.
+TEST_CASE("plugin host: the key reaches a VST3's sidechain bus by port", "[juce][plugin][sidechain]") {
+    host::MainThreadLoop loop;
+    host::JucePluginHost host;
+    const auto descriptor = testPlugin(host);
+    checkSidechain([&] { return host.instantiate(descriptor, sampleRate, blockFrames); });
+    auto plain = loadTestPlugin(host);
+    CHECK_FALSE(plain->capabilities().sidechain);
+    CHECK(plain->sidechainChannels() == 0);
+    plain->control().setSidechainEnabled(true);  // no second bus: nothing to enable
+    CHECK(plain->sidechainChannels() == 0);
+}
+
+TEST_CASE("plugin host: a VST3's mono sidechain bus takes the mean of the key's left and right",
+          "[juce][plugin][sidechain]") {
+    host::MainThreadLoop loop;
+    host::JucePluginHost host;
+    const auto descriptor = testPlugin(host);
+    checkMonoSidechain([&] { return host.instantiate(descriptor, sampleRate, blockFrames); });
+}
+
+// An unkeyed slot runs the plugin with the buses it had before sidechains existed:
+// the "sidechainExternal" layout outputs its key alone whenever its sidechain bus
+// is enabled, so with the bus enabled at load an unkeyed slot would be silent.
+TEST_CASE("plugin host: a VST3's sidechain bus is enabled only while its slot is keyed", "[juce][plugin][sidechain]") {
+    host::MainThreadLoop loop;
+    host::JucePluginHost host;
+    const auto descriptor = testPlugin(host);
+    const ScopedEnvironment layout("SIANN_TEST_PLUGIN_LAYOUT", "sidechainExternal");
+    auto instance = host.instantiate(descriptor, sampleRate, blockFrames);
+    constexpr std::size_t latency = 64;
+    const std::vector<std::vector<float>> main{keyedNoise(21), keyedNoise(22)};
+    const std::vector<std::vector<float>> key{keyedNoise(23), keyedNoise(24)};
+    // From the latency on, `output` is `signal` 64 frames late; before it the
+    // plugin's line still holds the run before.
+    const auto carries = [&](const KeyedRun& run, const std::vector<std::vector<float>>& signal) {
+        bool same = true;
+        for (std::size_t c = 0; c < 2; ++c) {
+            for (std::size_t i = latency; i < signal[c].size(); ++i) {
+                same = same && run.output[c][i] == signal[c][i - latency];
+            }
+        }
+        return same;
+    };
+
+    // Unkeyed: the bus is as the plugin made it, disabled, and the main input is heard.
+    CHECK(instance->capabilities().sidechain);
+    CHECK(instance->sidechainChannels() == 0);
+    CHECK(carries(runKeyed(*instance, main, {}), main));
+    CHECK(carries(runKeyed(*instance, main, key), main));  // a key with no bus to take it
+
+    instance->control().setSidechainEnabled(true);
+    CHECK(instance->sidechainChannels() == 2);
+    CHECK(instance->latencyFrames() == static_cast<int>(latency));
+    const KeyedRun keyed = runKeyed(*instance, main, key);
+    CHECK(carries(keyed, key));
+    CHECK(keyed.allocations == 0);
+    instance->control().setSidechainEnabled(true);  // again: nothing changes
+    CHECK(carries(runKeyed(*instance, main, key), key));
+
+    // The key goes: the bus is disabled again and the main input is back.
+    instance->control().setSidechainEnabled(false);
+    CHECK(instance->sidechainChannels() == 0);
+    const KeyedRun unkeyed = runKeyed(*instance, main, key);
+    CHECK(carries(unkeyed, main));
+    CHECK(unkeyed.allocations == 0);
+}
+
+// The capability is the usable port: "sidechainRefused" lists a second input bus
+// and refuses every layout that enables it.
+TEST_CASE("plugin host: a VST3 that refuses its sidechain bus reports no sidechain and gets no key",
+          "[juce][plugin][sidechain]") {
+    host::MainThreadLoop loop;
+    host::JucePluginHost host;
+    const auto descriptor = testPlugin(host);
+    const ScopedEnvironment layout("SIANN_TEST_PLUGIN_LAYOUT", "sidechainRefused");
+    auto instance = host.instantiate(descriptor, sampleRate, blockFrames);
+    CHECK_FALSE(instance->capabilities().sidechain);
+    CHECK(instance->sidechainChannels() == 0);
+    instance->control().setSidechainEnabled(true);
+    CHECK_FALSE(instance->capabilities().sidechain);
+    CHECK(instance->sidechainChannels() == 0);
+    const std::vector<std::vector<float>> main{keyedNoise(31), keyedNoise(32)};
+    const KeyedRun run = runKeyed(*instance, main, main);  // the key equals the main input and is not subtracted
+    bool passed = true;
+    for (std::size_t c = 0; c < 2; ++c) {
+        for (std::size_t i = 0; i < main[c].size(); ++i) {
+            passed = passed && run.output[c][i] == (i < 64 ? 0.0f : main[c][i - 64]);
+        }
+    }
+    CHECK(passed);
+}
+
+// The bus changes with no block inside the plugin: blocks that arrive meanwhile
+// pass their input through, as during a state restore.
+TEST_CASE("plugin host: a VST3's sidechain bus changes during playback without meeting a block",
+          "[juce][plugin][sidechain]") {
+    host::MainThreadLoop loop;
+    host::JucePluginHost host;
+    const auto descriptor = testPlugin(host);
+    const ScopedEnvironment layout("SIANN_TEST_PLUGIN_LAYOUT", "sidechain");
+    auto instance = host.instantiate(descriptor, sampleRate, blockFrames);
+    PlayingThread playing(*instance);
+    const auto ranAtLeast = [&](std::uint64_t count) {
+        return loop.runUntil([&] { return playing.blocks() >= count; }, eventTimeout);
+    };
+    REQUIRE(ranAtLeast(16));
+    for (int round = 0; round < 8; ++round) {
+        instance->control().setSidechainEnabled(round % 2 == 0);
+        CHECK(instance->sidechainChannels() == (round % 2 == 0 ? 2 : 0));
+        REQUIRE(ranAtLeast(playing.blocks() + 8));
+    }
+    CHECK(playing.finish() == 0);
+    // The plugin still takes its key afterwards: equal to the main input, it nulls
+    // once the plugin's 64-frame line has run out.
+    instance->control().setSidechainEnabled(true);
+    const std::vector<std::vector<float>> main{keyedNoise(41), keyedNoise(42)};
+    const KeyedRun run = runKeyed(*instance, main, main);
+    bool silent = true;
+    for (const auto& channel : run.output) {
+        silent = silent && std::all_of(channel.begin() + 64, channel.end(), [](float s) { return s == 0.0f; });
+    }
+    CHECK(silent);
+}
+
 // maxPluginChannels (31; spec, PluginHost contract): juce::AudioBuffer holds that
 // many channel pointers without allocating. siann_test_plugin's "buses" layout has
 // 16 stereo output buses, 32 channels; the host is unharmed afterwards.

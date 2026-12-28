@@ -145,11 +145,15 @@ const SECTIONS: readonly InspectorSection[] = ['notepad', 'automation'];
 const DEFAULT_SECTIONS: InspectorSections = Object.freeze({ notepad: false, automation: false });
 
 export type Rack = 'routing' | 'inserts' | 'sends';
+// The lit rack switches (m5c-ui-mixconsole; UI redesign 3.4): at most two, in
+// the order they were lit; the strips show them in the fixed order Routing,
+// Inserts, Sends (mixer/routing.ts, shownRacks).
 export interface RackSwitches {
-  readonly shown: Rack | null;
+  readonly shown: readonly Rack[];
 }
 export const RACKS: readonly Rack[] = ['routing', 'inserts', 'sends'];
-const DEFAULT_RACKS: RackSwitches = Object.freeze({ shown: 'inserts' });
+export const MAX_RACKS = 2;
+const DEFAULT_RACKS: RackSwitches = Object.freeze({ shown: Object.freeze(['inserts'] as Rack[]) });
 
 export interface ShellState {
   readonly layout: Layout;
@@ -189,7 +193,8 @@ export type ViewAction =
   | { readonly type: 'autoScroll'; readonly enabled?: boolean }
   // The period key: the primary and the secondary format change places.
   | { readonly type: 'exchangeFormats' }
-  // A rack switch pressed: lit alone, or off when it was lit; or set with `visible`.
+  // A rack switch pressed: lit beside the one lit before (a third drops the
+  // earliest), or off when it was lit; or set with `visible`.
   | { readonly type: 'rack'; readonly rack: Rack; readonly visible?: boolean }
   // An Inspector section's head (m5b-ui-notepad): flipped, or set with `open`.
   | { readonly type: 'section'; readonly section: InspectorSection; readonly open?: boolean }
@@ -220,7 +225,9 @@ export type TrackListAction =
   // The grid type select: Bar, Beat or Adapt to Zoom.
   | { readonly type: 'setGrid'; readonly grid: GridType }
   // The snap type menu (m5b-ui-edit-more): Grid, Grid Relative, Events or Magnetic Cursor.
-  | { readonly type: 'setSnapType'; readonly snapType: SnapType };
+  | { readonly type: 'setSnapType'; readonly snapType: SnapType }
+  // The grid menu's Triplets switch (m5c-ui-toolbar-ruler).
+  | { readonly type: 'snapTriplet' };
 
 export interface ZoneView {
   readonly visible: boolean;
@@ -409,6 +416,8 @@ function reduceTrackList(state: ShellState, action: TrackListAction): ShellState
     case 'setSnapType':
       if (!isSnapType(action.snapType) || action.snapType === (state.layout.snap.type ?? 'grid')) return state;
       return withLayout(state, { snap: { ...state.layout.snap, type: action.snapType } });
+    case 'snapTriplet':
+      return withLayout(state, { snap: { ...state.layout.snap, triplet: state.layout.snap.triplet !== true } });
   }
 }
 
@@ -426,10 +435,12 @@ function reduceView(state: ShellState, action: ViewAction): ShellState {
       return withLayout(state, { timeFormat: state.layout.timeFormat === 'bars' ? 'seconds' : 'bars' });
     case 'rack': {
       if (!RACKS.includes(action.rack)) return state;
-      const lit = state.layout.racks.shown === action.rack;
+      const shown = state.layout.racks.shown;
+      const lit = shown.includes(action.rack);
       const visible = action.visible ?? !lit;
       if (visible === lit) return state;
-      return withLayout(state, { racks: { shown: visible ? action.rack : null } });
+      const next = visible ? [...shown, action.rack].slice(-MAX_RACKS) : shown.filter((r) => r !== action.rack);
+      return withLayout(state, { racks: { shown: next } });
     }
     case 'section': {
       if (!SECTIONS.includes(action.section)) return state;
@@ -565,13 +576,21 @@ function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
-// The rack switches: racks.shown, or m5b-ui-inserts-master's racks.inserts
-// (true reads as Inserts lit, false as none); anything else the default.
+// The rack switches: racks.shown, a list of at most two different racks in
+// the order lit (m5c-ui-mixconsole); m5b-ui-sends-buses' one rack or null
+// (a list of it, or empty); m5b-ui-inserts-master's racks.inserts (true reads
+// as Inserts lit, false as none); anything else the default.
 function parseRacks(value: unknown): RackSwitches {
   const racks = record(value);
   if (!racks) return DEFAULT_RACKS;
-  if (racks.shown === null || RACKS.includes(racks.shown as Rack)) return { shown: racks.shown as Rack | null };
-  if (typeof racks.inserts === 'boolean') return { shown: racks.inserts ? 'inserts' : null };
+  const shown = racks.shown;
+  if (Array.isArray(shown)) {
+    const valid = shown.length <= MAX_RACKS && shown.every((r) => RACKS.includes(r as Rack)) && new Set(shown).size === shown.length;
+    return valid ? { shown: shown as Rack[] } : DEFAULT_RACKS;
+  }
+  if (shown === null) return { shown: [] };
+  if (RACKS.includes(shown as Rack)) return { shown: [shown as Rack] };
+  if (typeof racks.inserts === 'boolean') return { shown: racks.inserts ? ['inserts'] : [] };
   return DEFAULT_RACKS;
 }
 
@@ -603,6 +622,8 @@ function parseSnap(value: unknown): SnapSettings {
     grid: isGridType(snap.grid) ? snap.grid : DEFAULT_SNAP.grid,
     // An unknown snap type (a later version's Shuffle) reads as Grid.
     type: isSnapType(snap.type) ? snap.type : 'grid',
+    // Triplets are off unless stored as true (m5c-ui-toolbar-ruler).
+    triplet: snap.triplet === true,
   };
 }
 

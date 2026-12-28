@@ -583,3 +583,21 @@ test('the record card\'s .acts resets the Plans tab\'s padding and top border', 
   assert.match(rule[1], /(^|;)\s*padding:\s*0\s*(;|$)/, 'no padding around the actions');
   assert.match(rule[1], /(^|;)\s*border:\s*0\s*(;|$)/, 'no line above the actions');
 });
+
+// m5c-ui-mixconsole (UI redesign 11.1, "MixConsole strips"): of the tokens the
+// mix-ai report lists, --strip-rack-h (40 px) is new and --insert-slot-h goes
+// from 14 to 16 px; the snapshot of origin/main takes the new --insert-slot-h
+// in the same commit, so no other earlier token changes. --strip-inserts-h
+// stays (the old mockup's rules still name it), and no --tx-label is added.
+test('--strip-rack-h is 40 px and new, --insert-slot-h is 16 px, and no other earlier token changed', () => {
+  const before = JSON.parse(read('test', 'fixtures', 'ui-tokens-before-cleanup.json')).tokens;
+  assert.match(TOKENS_CSS, /--strip-rack-h:\s*calc\(40px \* var\(--scale\)\);/);
+  assert.ok(!('strip-rack-h' in before), '--strip-rack-h is new');
+  assert.match(TOKENS_CSS, /--insert-slot-h:\s*calc\(16px \* var\(--scale\)\);/);
+  assert.equal(before['insert-slot-h'], 'calc(16px * var(--scale))', 'the snapshot takes the authorised value');
+  assert.equal(before['strip-inserts-h'], tokens.get('strip-inserts-h'), '--strip-inserts-h unchanged');
+  assert.ok(!tokens.has('tx-label'), 'no --tx-label');
+  assert.deepEqual(changedSince(before, tokens), []);
+  assert.ok(!/--strip-rack-h/.test(UI_CSS), 'no shared rule names --strip-rack-h');
+  assert.ok(noComments(read('app', 'renderer', 'shell.css')).includes('var(--strip-rack-h)'), 'shell.css sizes the racks with it');
+});

@@ -401,7 +401,7 @@ const std::vector<std::string_view> kMethods = {
     "session.save",    "session.open",    "command.execute", "command.list",      "engine.about",
     "engine.capabilities", "plan.submit", "plan.status",     "plan.approve",      "plan.reject",
     "plan.apply",      "plan.rollback",   "plan.propose",    "proposal.merge",    "proposal.discard",
-    "audition.hear",   "audition.preview", "render.start",   "job.status",      "transport.play",    "transport.stop",
+    "audition.hear",   "audition.preview", "audition.take", "render.start",   "job.status",      "transport.play",    "transport.stop",
     "transport.locate", "engine.status", "plugin.instantiate", "plugin.open_editor", "plugin.close_editor",
     "plugin.set_parameter", "plugin.registry", "plugin.approve", "engine.devices", "engine.select_device",
     "engine.midi_inputs", "engine.select_midi_inputs", "engine.open_control_panel",
@@ -413,7 +413,35 @@ const std::vector<std::string_view> kMethods = {
     "agent.request",   "agent.cancel_request", "agent.requests", "agent.next_request", "agent.answer_request",
     "automation.arm",  "automation.arm_state",
     "engine.set_main_output", "engine.test_tone", "engine.input_meters",
+    "render.bounce",
 };
+
+// m6c-bounce: the methods that would take the transport, the device or the heard
+// graph from a running bounce answer bounce_active (spec, "Graph ownership", Bounce).
+bool waitsForBounce(std::string_view method) noexcept {
+    for (const std::string_view blocked :
+         {"render.bounce", "transport.play", "transport.locate", "transport.record", "audition.hear",
+          "audition.preview", "engine.select_device", "engine.open_control_panel"}) {
+        if (method == blocked) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The media name of a bounce output: <name> for the mix, <name> - <channel name>
+// for a stem, cut at a code point boundary to the media name limit.
+std::string bounceOutputName(const std::string& name, const std::string& channel) {
+    std::string out = channel.empty() ? name : name + " - " + channel;
+    if (out.size() > model::kMaxMediaNameBytes) {
+        std::size_t cut = model::kMaxMediaNameBytes;
+        while (cut > 0 && (static_cast<unsigned char>(out[cut]) & 0xC0) == 0x80) {
+            --cut;
+        }
+        out.resize(cut);
+    }
+    return out;
+}
 
 // ---- automation write passes (m6a-write-passes, Protocol v0 item 37) ----------
 
@@ -814,6 +842,12 @@ Value pluginStatusJson(const PluginStatus& plugin) {
     } else {
         out.emplace_back("trackId", Value(plugin.trackId));
     }
+    // m6c-sidechain: the slot's key source, {trackId} or {busId}, only when set.
+    if (plugin.sidechain) {
+        out.emplace_back("sidechain", plugin.sidechain->trackId.empty()
+                                          ? Value(Object{{"busId", Value(plugin.sidechain->busId)}})
+                                          : Value(Object{{"trackId", Value(plugin.sidechain->trackId)}}));
+    }
     if (plugin.error) {
         out.emplace_back("error", errorValue(plugin.error->first, plugin.error->second));
     }
@@ -987,6 +1021,11 @@ struct ProtocolServer::Impl {
     // record.recover_take {accept: true}: takeId to its last job, for the served
     // session.
     std::map<std::string, std::string, std::less<>> recoverJobs;
+    // m6c-bounce: the bounce job holding the live graph, until finishBounces()
+    // gave it back; command thread.
+    std::optional<std::string> bounceJob_;
+    // Each bounce job's name and targets, for its outputs' names; command thread.
+    std::map<std::string, std::pair<std::string, std::vector<std::string>>> bounceTargets_;
 
     bool started = false;
     std::atomic<bool> running{false};
@@ -1666,7 +1705,13 @@ struct ProtocolServer::Impl {
                    {"revisions", Value(static_cast<double>(history.revisions().size()))},
                    {"branches", stringArray(history.branches())}};
         if (options.auditionPort != nullptr) {
-            out.emplace_back("heard", Value(heardName(heardSide())));
+            const HeardMark mark = heardSide();
+            out.emplace_back("heard", Value(heardName(mark)));
+            // Protocol v0 item 47: which take, while one is heard.
+            if (mark.take) {
+                out.emplace_back("take", Value(Object{{"trackId", Value(mark.take->trackId)},
+                                                      {"lane", Value(static_cast<int>(mark.take->lane))}}));
+            }
         }
         return Value(std::move(out));
     }
@@ -2263,8 +2308,12 @@ struct ProtocolServer::Impl {
                                       {"audition", Value(options.auditionPort != nullptr)},
                                       // m5c-engine-audition-ticked: audition.preview.
                                       {"auditionPreview", Value(options.auditionPort != nullptr)},
+                                      // Take audition (Protocol v0 item 47): audition.take.
+                                      {"auditionTake", Value(options.auditionPort != nullptr)},
                                       {"transport", Value(options.transportPort != nullptr)},
                                       {"render", Value(true)},
+                                      // m6c-bounce: render.bounce.
+                                      {"bounce", Value(options.bouncePort != nullptr)},
                                       {"plugins", pluginsFeatureJson()},
                                       {"gestures", Value(options.gesturePort != nullptr)},
                                       {"peaks", Value(true)},
@@ -2286,6 +2335,8 @@ struct ProtocolServer::Impl {
                                       // m6c-engine-master-channel: master.set_mute, plugin slots on the master.
                                       {"masterMute", Value(true)},
                                       {"masterInserts", Value(true)},
+                                      // m6c-sidechain: plugin.set_sidechain, a slot's key source.
+                                      {"sidechain", Value(true)},
                                       {"buses", Value(true)},
                                       {"sends", Value(true)},
                                       {"clipFades", Value(true)},
@@ -2433,9 +2484,10 @@ struct ProtocolServer::Impl {
     // proposals of its plans or the ones it proposed (not_plan_actor otherwise).
     std::map<std::string, std::string, std::less<>> planActors_;
     std::map<command::BranchId, std::string, std::less<>> branchProposers_;
-    // Who started the plan preview heard (m5c-engine-audition-ticked): a UI
-    // connection, or an MCP session's agent (agentId set). Its end ends the
-    // preview; cleared once no preview is heard and when another session is served.
+    // Who started the plan preview heard (m5c-engine-audition-ticked) or the
+    // take heard (Protocol v0 item 47): a UI connection, or an MCP session's
+    // agent (agentId set). Its end ends the preview or the take audition;
+    // cleared once neither is heard and when another session is served.
     struct PreviewOwner {
         ConnectionId connection = 0;
         std::string agentId;
@@ -2911,11 +2963,37 @@ struct ProtocolServer::Impl {
         return success(request.requestId, Value(std::move(out)));
     }
 
-    // Command thread: ends the plan preview heard outside a request (its
-    // connection or MCP session ended) and says so at once.
+    // Take audition (Protocol v0 item 47): one take of a track heard in place
+    // of the chosen one, on main's head; nothing is committed.
+    std::string auditionTake(const Pending& request) {
+        const std::string_view method = "audition.take";
+        AuditionPort& auditionPort = requirePort();
+        onlyParams(request.params, {"trackId", "lane"}, method);
+        const std::string& trackId = requireString(request.params, "trackId", method);
+        const Value* given = request.params.find("lane");
+        const bool lane = given != nullptr && given->kind() == Value::Kind::number && given->asNumber() >= 0 &&
+                          given->asNumber() <= 255 &&
+                          given->asNumber() == static_cast<double>(static_cast<int>(given->asNumber()));
+        if (!lane) {
+            throw ProtocolError("invalid_params", "audition.take: lane is an integer from 0 to 255");
+        }
+        auditionPort.take(trackId, static_cast<std::uint8_t>(given->asNumber()));
+        // The connection (or MCP session) that started it; its end ends the audition.
+        previewOwner_ = PreviewOwner{request.connection, request.agentId};
+        return success(request.requestId, Value(heardJson(heardSide())));
+    }
+
+    // A plan preview or a take is heard: the sides that end with their owner.
+    bool transientHeard() const {
+        return options.auditionPort != nullptr &&
+               (options.auditionPort->previewed().has_value() || options.auditionPort->taken().has_value());
+    }
+
+    // Command thread: ends the plan preview or the take audition heard outside
+    // a request (its connection or MCP session ended) and says so at once.
     void endPreview() {
         previewOwner_.reset();
-        if (options.auditionPort == nullptr || !options.auditionPort->previewed()) {
+        if (!transientHeard()) {
             return;
         }
         options.auditionPort->hearMain();
@@ -2927,7 +3005,7 @@ struct ProtocolServer::Impl {
     // made its plan stale) is announced once; previewOwner_ outlives a
     // preview only then, since publishLifecycle clears it after a request.
     void publishPreviewEnded() {
-        if (!previewOwner_ || options.auditionPort == nullptr || options.auditionPort->previewed()) {
+        if (!previewOwner_ || options.auditionPort == nullptr || transientHeard()) {
             return;
         }
         previewOwner_.reset();
@@ -2973,6 +3051,205 @@ struct ProtocolServer::Impl {
                                                          {"state", Value("queued")}}));
     }
 
+    // render.bounce (m6c-bounce; Jobs v0, bounce): checks the request, has the
+    // engine host take the live graph offline, queues the render.
+    std::string renderBounce(const Pending& request) {
+        const std::string_view method = "render.bounce";
+        if (options.bouncePort == nullptr) {
+            throw ProtocolError("bounce_unavailable", "this engine host has no live engine to bounce");
+        }
+        const std::string& name = requireString(request.params, "name", method);
+        if (!validRenderName(name)) {
+            throw ProtocolError("invalid_params",
+                                "render.bounce: name must match ^[A-Za-z0-9._-]{1,64}$ and not be . or ..");
+        }
+        const command::Revision& head = session->history().head();
+        BounceSpec spec;
+        const Value* targets = request.params.find("targets");
+        if (targets == nullptr) {
+            spec.targets = {"mix"};
+        } else {
+            if (targets->kind() != Value::Kind::array || targets->asArray().empty() ||
+                targets->asArray().size() > 256) {
+                throw ProtocolError("invalid_params", "render.bounce: targets must be an array of 1 to 256 strings");
+            }
+            std::set<std::string> seen;
+            for (const Value& target : targets->asArray()) {
+                if (target.kind() != Value::Kind::string) {
+                    throw ProtocolError("invalid_params", "render.bounce: every target is a string");
+                }
+                const std::string& text = target.asString();
+                if (!seen.insert(text).second) {
+                    throw ProtocolError("invalid_params", "render.bounce: the target " + text + " is listed twice");
+                }
+                const bool track = text.size() > 6 && text.compare(0, 6, "track:") == 0;
+                const bool bus = text.size() > 4 && text.compare(0, 4, "bus:") == 0;
+                if (text != "mix" && !track && !bus) {
+                    throw ProtocolError("invalid_params",
+                                        "render.bounce: a target is mix, track:<id> or bus:<id>, not " + text);
+                }
+                spec.targets.push_back(text);
+            }
+            for (const std::string& text : spec.targets) {
+                if (text.rfind("track:", 0) == 0 && head.document.track(text.substr(6)) == nullptr) {
+                    throw ProtocolError("not_found", "no track " + text.substr(6));
+                }
+                if (text.rfind("bus:", 0) == 0 && head.document.bus(text.substr(4)) == nullptr) {
+                    throw ProtocolError("not_found", "no bus " + text.substr(4));
+                }
+            }
+        }
+        spec.start = optionalCount(request.params, "start", method).value_or(0);
+        spec.frames = optionalCount(request.params, "frames", method);
+        if (spec.frames && *spec.frames == 0) {
+            throw ProtocolError("invalid_params", "render.bounce: frames must not be 0");
+        }
+        std::unique_ptr<BounceRender> render;
+        try {
+            render = options.bouncePort->beginBounce(spec);
+        } catch (const BouncePortError& e) {
+            throw ProtocolError(e.code(), e.what());
+        }
+        if (!render) {
+            throw ProtocolError("bounce_unavailable", "the engine host has no graph to bounce");
+        }
+        detail::BounceRequest job;
+        job.render = std::move(render);
+        job.bundle = session->bundlePath();
+        job.sessionRate = head.document.root().sampleRate;
+        job.sourceRevision = head.envelope.id;
+        job.owner = session;
+        std::string jobId = jobs.startBounce(std::move(job));
+        bounceTargets_[jobId] = {name, spec.targets};
+        bounceJob_ = jobId;
+        return success(request.requestId, Value(Object{{"jobId", Value(std::move(jobId))},
+                                                       {"kind", Value("render.bounce")},
+                                                       {"state", Value("queued")}}));
+    }
+
+    // Before the session changes or the server stops: the bounce's render ends
+    // (cancelled) and the graph comes back, so the engine host is never rebound
+    // while the offline-render thread drives its graph.
+    void endBounceNow() {
+        if (!bounceJob_) {
+            return;
+        }
+        jobs.cancelBounce(*bounceJob_, std::chrono::minutes(10));
+        finishBounces();
+    }
+
+    // Command thread: every bounce whose render ended gives the graph back, then
+    // commits one revision with a media.add per new content, or fails.
+    void finishBounces() {
+        for (detail::FinishedBounce& finished : jobs.takeFinishedBounces()) {
+            if (bounceJob_ == finished.jobId) {
+                bounceJob_.reset();
+            }
+            if (options.bouncePort != nullptr) {
+                try {
+                    options.bouncePort->endBounce();
+                } catch (const std::exception&) {
+                    // The graph is back in any case; the job's outcome stands.
+                }
+            }
+            const auto names = bounceTargets_.find(finished.jobId);
+            const std::pair<std::string, std::vector<std::string>> request =
+                names != bounceTargets_.end() ? names->second : std::pair<std::string, std::vector<std::string>>{};
+            if (names != bounceTargets_.end()) {
+                bounceTargets_.erase(names);
+            }
+            const auto discard = [&] {
+                for (const session::PreparedImport& prepared : finished.prepared) {
+                    session::discardImport(prepared);
+                }
+            };
+            if (!finished.errorCode.empty()) {
+                discard();
+                jobs.fail(finished.jobId, finished.errorCode, finished.errorMessage);
+                continue;
+            }
+            if (finished.owner != session || finished.prepared.size() != request.second.size()) {
+                discard();
+                jobs.fail(finished.jobId, "cancelled", "the session changed before the bounce's commit");
+                continue;
+            }
+            const command::Revision& head = session->history().head();
+            std::map<hash::Digest, std::string> known;  // content -> mediaId, the head's then this job's
+            for (const model::Media* entity : head.document.allMedia()) {
+                known.emplace(entity->contentHash, entity->id);
+            }
+            std::uint64_t nextId = std::stoull(nextMediaId(session->history()).substr(4));
+            std::vector<command::Command> commands;
+            Array outputs;
+            for (std::size_t i = 0; i < finished.prepared.size(); ++i) {
+                const session::PreparedImport& prepared = finished.prepared[i];
+                const std::string& target = request.second[i];
+                std::string channel;
+                if (target.rfind("track:", 0) == 0) {
+                    const model::Track* track = head.document.track(target.substr(6));
+                    channel = track != nullptr ? track->name : target.substr(6);
+                } else if (target.rfind("bus:", 0) == 0) {
+                    const model::Bus* bus = head.document.bus(target.substr(4));
+                    channel = bus != nullptr ? bus->name : target.substr(4);
+                }
+                const std::string name = bounceOutputName(request.first, channel);
+                bool existing = true;
+                auto found = known.find(prepared.contentHash);
+                if (found == known.end()) {
+                    existing = false;
+                    const std::string mediaId = "med_" + std::to_string(nextId++);
+                    found = known.emplace(prepared.contentHash, mediaId).first;
+                    Object params{{"op", Value("media.add")},
+                                  {"mediaId", Value(mediaId)},
+                                  {"contentHash", Value(hash::formatHash(prepared.contentHash))},
+                                  {"format", Value("wav")},
+                                  {"channels", Value(static_cast<double>(prepared.info.channels))},
+                                  {"sampleRate", Value(static_cast<double>(prepared.info.sampleRate))},
+                                  {"frames", Value(std::to_string(prepared.info.frames))}};
+                    if (model::isValidMediaName(name)) {
+                        params.emplace_back("name", Value(name));
+                    }
+                    commands.push_back(command::Command::fromJson(Value(std::move(params))));
+                }
+                Object output{{"target", Value(target)},
+                              {"mediaId", Value(found->second)},
+                              {"contentHash", Value(hash::formatHash(prepared.contentHash))},
+                              {"name", Value(name)},
+                              {"frames", Value(std::to_string(prepared.info.frames))},
+                              {"sampleRate", Value(static_cast<double>(prepared.info.sampleRate))},
+                              {"channels", Value(static_cast<double>(prepared.info.channels))}};
+                if (existing) {
+                    output.emplace_back("existing", Value(true));
+                }
+                outputs.push_back(Value(std::move(output)));
+            }
+            // A pointer, not a reference: GCC's -Wdangling-reference.
+            const command::Revision* committed = nullptr;
+            if (!commands.empty()) {
+                try {
+                    committed = &session->commit(std::move(commands), options.actor, options.clock());
+                } catch (const command::CommandError& e) {
+                    discard();
+                    jobs.fail(finished.jobId, e.code(), e.what());
+                    continue;
+                } catch (const session::SessionError& e) {
+                    discard();
+                    jobs.fail(finished.jobId, e.code(), e.what());
+                    continue;
+                } catch (const std::exception& e) {
+                    discard();
+                    jobs.fail(finished.jobId, "internal_error", e.what());
+                    continue;
+                }
+                followJobCommit([&] { events.publishRevision(*committed); });
+            }
+            jobs.complete(finished.jobId,
+                          Value(Object{{"revision", Value(session->history().head().envelope.id)},
+                                       {"sourceRevision", Value(finished.sourceRevision)},
+                                       {"outputs", Value(std::move(outputs))}}));
+        }
+    }
+
     std::string jobStatus(const Pending& request) {
         const std::string& jobId = requireString(request.params, "jobId", "job.status");
         std::optional<Value> status = jobs.status(jobId);
@@ -2998,6 +3275,7 @@ struct ProtocolServer::Impl {
         if (!std::filesystem::is_directory(path, ec)) {
             throw ProtocolError("not_found", "no session bundle at this path");
         }
+        endBounceNow();  // the engine is rebound to the next session: the graph comes back first
         return serveNew(request, options.openSession(path));
     }
 
@@ -3040,6 +3318,7 @@ struct ProtocolServer::Impl {
                 sampleRate = status.device->sampleRate;
             }
         }
+        endBounceNow();
         return serveNew(request, options.createSession(path, rootName, sampleRate));
     }
 
@@ -3187,6 +3466,9 @@ struct ProtocolServer::Impl {
     // Command thread.
     std::string dispatch(const Pending& request) {
         const std::string& method = request.method;
+        if (bounceJob_ && waitsForBounce(method)) {
+            throw ProtocolError("bounce_active", method + " waits for the bounce " + *bounceJob_ + " to end");
+        }
         if (method == "session.inspect") {
             return success(request.requestId, inspectJson());
         }
@@ -3272,8 +3554,14 @@ struct ProtocolServer::Impl {
         if (method == "audition.preview") {
             return auditionPreview(request);
         }
+        if (method == "audition.take") {
+            return auditionTake(request);
+        }
         if (method == "render.start") {
             return renderStart(request);
+        }
+        if (method == "render.bounce") {
+            return renderBounce(request);
         }
         if (method == "job.status") {
             return jobStatus(request);
@@ -3503,10 +3791,12 @@ struct ProtocolServer::Impl {
         }
     }
 
-    // What is heard: main, a branch, or a plan preview (m5c-engine-audition-ticked).
+    // What is heard: main, a branch, a plan preview (m5c-engine-audition-ticked)
+    // or a take (Protocol v0 item 47).
     struct HeardMark {
         std::optional<command::BranchId> branch;
         std::optional<AuditionPreviewData> preview;
+        std::optional<AuditionTakeData> take;
         friend bool operator==(const HeardMark&, const HeardMark&) = default;
     };
 
@@ -3514,14 +3804,19 @@ struct ProtocolServer::Impl {
         if (options.auditionPort == nullptr) {
             return {};
         }
-        return HeardMark{options.auditionPort->heard(), options.auditionPort->previewed()};
+        return HeardMark{options.auditionPort->heard(), options.auditionPort->previewed(),
+                         options.auditionPort->taken()};
     }
 
     static std::string heardName(const HeardMark& mark) {
+        if (mark.take) {
+            return "take";
+        }
         return mark.preview ? std::string("preview") : mark.branch.value_or("main");
     }
 
-    // audition.changed's payload: {heard}, or {heard: "preview", plan, steps}.
+    // audition.changed's payload: {heard}, {heard: "preview", plan, steps} or
+    // {heard: "take", trackId, lane}.
     static Object heardJson(const HeardMark& mark) {
         Object out{{"heard", Value(heardName(mark))}};
         if (mark.preview) {
@@ -3531,6 +3826,10 @@ struct ProtocolServer::Impl {
             }
             out.emplace_back("plan", Value(mark.preview->plan));
             out.emplace_back("steps", Value(std::move(ticked)));
+        }
+        if (mark.take) {
+            out.emplace_back("trackId", Value(mark.take->trackId));
+            out.emplace_back("lane", Value(static_cast<int>(mark.take->lane)));
         }
         return out;
     }
@@ -3576,7 +3875,7 @@ struct ProtocolServer::Impl {
         if (options.auditionPort != nullptr && heardAfter != heardBefore) {
             events.publish("audition.changed", heardJson(heardAfter));
         }
-        if (!heardAfter.preview) {
+        if (!heardAfter.preview && !heardAfter.take) {
             previewOwner_.reset();
         }
     }
@@ -3849,6 +4148,7 @@ struct ProtocolServer::Impl {
         syncArmState();
         finishImports();
         finishRecovers();
+        finishBounces();
         refreshMediaTable();
         // A DELETE that arrived during the pump, and the parked calls the
         // requests (or the clock) answered.
@@ -3935,6 +4235,10 @@ void ProtocolServer::stop() {
     // worker joins.
     impl_->jobs.cancelUncommitted();
     impl_->jobs.stop();
+    // m6c-bounce: a bounce's render has returned (cancelled) or never ran; the
+    // engine host gets its graph back and nothing is committed.
+    std::lock_guard lock(impl_->pumpMutex);
+    impl_->finishBounces();
 }
 
 std::size_t ProtocolServer::pump() {

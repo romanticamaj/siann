@@ -135,6 +135,18 @@ TEST_CASE("plugin host: the CI-built AU is hosted", "[juce][plugin]") {
         host, descriptors.front());
 }
 
+// m6c-sidechain (spec, "siann-host"): the key reaches an AU's second input bus,
+// which the host enables for a keyed slot, by port.
+TEST_CASE("plugin host: the key reaches an AU's sidechain bus by port", "[juce][plugin][sidechain]") {
+    host::MainThreadLoop loop;
+    REQUIRE(registerAudioUnitBundle(SIANN_TEST_PLUGIN_AU));
+    host::JucePluginHost host;
+    const auto descriptors = host.scanPath(SIANN_TEST_PLUGIN_AU);
+    REQUIRE(descriptors.size() == 1);
+    hosting_test::checkSidechain(
+        [&] { return host.instantiate(descriptors.front(), hosting_test::sampleRate, hosting_test::blockFrames); });
+}
+
 // m6a-precision: the adapter sets an AU's parameter with AudioUnitSetParameter on
 // its handle before processBlock, never through JUCE's locking setValue; the
 // measurement is the VST3's. One allocation is the plugin's own: JUCE's AU client

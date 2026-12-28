@@ -801,6 +801,67 @@ TEST_CASE("Monitored input bypasses compensation; the same track's clips stay al
     CHECK(firstPeak(played) == 400);
 }
 
+// m6c-sidechain (spec, "Latency model"): a keyed insert on a monitored strip. The
+// key edge is an ordinary edge; when the key arrives later than the main signal,
+// the wait of the main edge is part of the strip's own path, which
+// monitorPathLatency counts.
+TEST_CASE("A monitored strip's keyed insert: the key edge keeps its compensation and the main edge's wait counts",
+          "[graph][monitor][pdc][sidechain]") {
+    // Strip A: its input -> (an insert of `mainLatency`) -> the keyed insert ->
+    // master over the low-latency edge. Strip B: an insert of `keyLatency` ->
+    // master, and the keyed insert's port 1.
+    struct Keyed {
+        std::unique_ptr<PreparedGraph> graph;
+        NodeId mainFrom = 0;
+        NodeId keyFrom = 0;
+        NodeId keyed = 0;
+        NodeId master = 0;
+    };
+    const auto build = [](std::int64_t mainLatency, std::int64_t keyLatency) {
+        Keyed k;
+        GraphBuilder b;
+        const NodeId clips = b.add(std::make_unique<ConstantNode>(1, 0.0f), "a.clips");
+        const NodeId monitor =
+            b.add(std::make_unique<MonitorInputNode>(1, MonitorInputMode::input, 0, 1, nullptr, 16), "a.monitor");
+        k.mainFrom = b.add(std::make_unique<FakeLatencyNode>(1, mainLatency), "a.insert");
+        k.keyed = b.add(std::make_unique<pdc::DifferenceNode>(1), "a.keyed");
+        const NodeId silent = b.add(std::make_unique<ConstantNode>(1, 0.0f), "b.clips");
+        k.keyFrom = b.add(std::make_unique<FakeLatencyNode>(1, keyLatency), "b.insert");
+        k.master = b.add(std::make_unique<BusNode>(1), "master");
+        b.connect(clips, monitor);
+        b.connect(monitor, k.mainFrom);
+        b.connect(k.mainFrom, k.keyed, 0);
+        b.connect(k.keyFrom, k.keyed, 1);  // the key: an ordinary edge
+        b.connectLowLatency(k.keyed, k.master, monitor);
+        b.connect(silent, k.keyFrom);
+        b.connect(k.keyFrom, k.master);
+        b.setOutput(k.master);
+        k.graph = std::move(b).compile(64);
+        return k;
+    };
+    InputBlock input(1, 2'048);
+    input.data[0][500] = 1.0f;
+
+    // The key arrives 100 frames late: the main edge waits for it, and the wait is
+    // heard on the monitored path.
+    Keyed late = build(0, 100);
+    CHECK(late.graph->edgeCompensation(late.mainFrom, late.keyed, 0) == 100);
+    CHECK(late.graph->edgeCompensation(late.keyFrom, late.keyed, 1) == 0);
+    CHECK(late.graph->edgeCompensation(late.keyed, late.master) == 0);
+    CHECK(late.graph->totalLatency() == 100);
+    CHECK(late.graph->monitorPathLatency() == 100);
+    CHECK(firstPeak(runWithInput(*late.graph, input, 2'048, 64, true)) == 600);
+
+    // The main signal is the late one: the key edge is compensated like any
+    // summing input, monitored strip or not, and only the strip's own insert is
+    // on the monitored path.
+    Keyed early = build(30, 0);
+    CHECK(early.graph->edgeCompensation(early.keyFrom, early.keyed, 1) == 30);
+    CHECK(early.graph->edgeCompensation(early.mainFrom, early.keyed, 0) == 0);
+    CHECK(early.graph->monitorPathLatency() == 30);
+    CHECK(firstPeak(runWithInput(*early.graph, input, 2'048, 64, true)) == 530);
+}
+
 TEST_CASE("Flipping the monitor gate mid-run crossfades without a step", "[graph][monitor]") {
     constexpr int kFade = 32;
     MonitorGate gate;

@@ -129,6 +129,9 @@ export interface PluginSlotEntity {
   readonly path: string;
   readonly stateBlob?: string;
   readonly bypass: boolean;
+  // m6c-sidechain: the one channel whose post-fader signal keys the plugin,
+  // present only while set. Nothing draws it yet.
+  readonly sidechain?: { readonly trackId: string } | { readonly busId: string };
 }
 
 // The left and right locators (m5-ui-engine-loop-click): a singleton entity,

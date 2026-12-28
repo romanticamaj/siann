@@ -135,11 +135,13 @@ same JSON-RPC `id` runs against the session served now.
 | `propose_plan` | `plan.propose` | propose | `{plan}` |
 | `audition` | `audition.hear` | propose | `{side: "main" \| "<branch>"}` |
 | `audition_plan` | `audition.preview` | trusted | `{plan, steps?: [index]}` |
+| `audition_take` | `audition.take` | propose | `{trackId, lane}` |
 | `merge_proposal` | `proposal.merge` | trusted | `{branch}` |
 | `discard_proposal` | `proposal.discard` | propose | `{branch}` |
 | `execute` | `command.execute` | trusted | `{commands: [command]}` |
 | `job_status` | `job.status` | propose | `{jobId}` |
 | `render` | `render.start` | propose | `{name, start?, frames?}` |
+| `bounce` | `render.bounce` | trusted | `{name, targets?, start?, frames?}` |
 | `open_session` | `session.open` | trusted | `{path}` |
 | `save_session` | `session.save` | propose | `{}` |
 | `play` | `transport.play` | propose | `{}` |
@@ -224,7 +226,7 @@ device the served session plays on for every client, and so is `select_midi_inpu
 command `session.set_locators` through `execute` (trusted) or a plan, and the
 master gain (m5b-engine-master) with the command `master.set_gain` the same way, and
 its mute (m6c-engine-master-channel) with `master.set_mute`; no tool is dedicated to
-any of them. A slot on the master is the command `plugin.insert` with `master: true`, through `execute` or a plan step. Buses and sends (m5b-engine-buses-sends) likewise go
+any of them. A slot on the master is the command `plugin.insert` with `master: true`, through `execute` or a plan step, and a slot's sidechain (m6c-sidechain) is the command `plugin.set_sidechain` the same way. Buses and sends (m5b-engine-buses-sends) likewise go
 through `execute` or a plan with their commands, and `list_commands` returns
 `command.list`'s `{commands, cascades}` unchanged. Markers (m5b-engine-markers)
 are the same: `marker.add`, `marker.move`, `marker.rename` and `marker.remove`
@@ -289,6 +291,11 @@ wrap `session.create` and `media.import` of [Protocol engine v0](protocol-engine
 Both read or write paths on the user's disk, so the propose scope never gets them;
 the import's job is polled with `job_status`.
 
+`bounce` (m6c-bounce) wraps `render.bounce` ([Protocol core v0](protocol-core-v0.md)) one
+to one. It is trusted: it stops the user's transport and device for its run and its
+completion commits `media.add` to main, as `execute` does; under `propose` it is
+`scope_denied`, starts nothing and is not cached. Its job is polled with `job_status`.
+
 `list_plans`, `preview_plan`, `undo` and `redo` (m5b-protocol-parity) wrap
 `plan.list`, `plan.preview` ([Protocol events v1](protocol-events-v1.md), Methods;
 wire examples in [plan-v1.md](plan-v1.md)), `session.undo` and `session.redo` one
@@ -332,6 +339,12 @@ the command thread with the agent the request's `Mcp-Session-Id` names:
   cached). `audition {side: "main"}` stays `propose`, so an agent can end a
   preview the user started but cannot start one. A preview a trusted agent
   started ends when its MCP session ends (DELETE or idling).
+- `audition_take` (`audition.take`, take audition) hears one take of a track
+  in place of the chosen one. It is `propose`, as `audition` is: it changes only
+  what the user hears, commits nothing, stores no plan and leaves the document
+  as it is, and any commit on main ends it. An agent can compare takes with it
+  before it proposes a comp. The audition an agent started ends when its MCP
+  session ends; `audition {side: "main"}` ends anyone's.
 
 ### Methods without a tool
 

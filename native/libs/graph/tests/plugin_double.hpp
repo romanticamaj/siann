@@ -3,7 +3,10 @@
 // A test double for host::PluginInstance (host_api is header-only): delays its
 // input by the latency it reports and scales it by `gain`, counts process()
 // calls and advances a fake clock by `processNanos` in each, so a PluginNode's
-// timer sees a slow block without a real wait.
+// timer sees a slow block without a real wait. With `keyed` set (m6c-sidechain)
+// it reports the sidechain capability and a stereo sidechain port, and subtracts
+// the key from its input before the delay: main minus key, so a key equal to the
+// main input nulls.
 
 #include <array>
 #include <atomic>
@@ -64,12 +67,19 @@ public:
         host::PluginCapabilities out;
         out.sampleAccurateParameters = sampleAccurate;
         out.midiInput = midiInput;
+        out.sidechain = keyed;
         return out;
     }
+    int sidechainChannels() const noexcept override { return keyed && !refusesKey ? 2 : 0; }
     int latencyFrames() const override { return latency_.load(); }
     int tailFrames() const override { return 0; }
     void process(const host::AudioBufferView& input, const host::AudioBufferView& output,
                  host::EventList events) noexcept override {
+        processWithKey(input, host::AudioBufferView{}, output, events);
+    }
+    void processWithKey(const host::AudioBufferView& input, const host::AudioBufferView& key,
+                        const host::AudioBufferView& output, host::EventList events) noexcept override {
+        lastKeyChannels.store(key.channelCount);
         if (calls.fetch_add(1) == 0 && sequence != nullptr) {
             firstCall = sequence->fetch_add(1);
         }
@@ -86,9 +96,11 @@ public:
         for (int c = 0; c < output.channelCount; ++c) {
             auto& line = ring_[static_cast<std::size_t>(c % 2)];
             const float* in = input.channel(c < input.channelCount ? c : input.channelCount - 1);
+            const float* minus =
+                keyed && key.channelCount > 0 ? key.channel(c < key.channelCount ? c : key.channelCount - 1) : nullptr;
             for (int i = 0; i < output.frames; ++i) {
                 const std::size_t write = (position_ + static_cast<std::size_t>(i)) % kMaxDelay;
-                line[write] = in[i];
+                line[write] = minus == nullptr ? in[i] : in[i] - minus[i];
                 output.channel(c)[i] =
                     line[(write + kMaxDelay - static_cast<std::size_t>(delay)) % kMaxDelay] * gain;
             }
@@ -111,6 +123,12 @@ public:
     bool sampleAccurate = false;
     // Before a node is built around the instance (m6b-midi-graph).
     bool midiInput = false;
+    // Before a node is built around the instance (m6c-sidechain).
+    bool keyed = false;
+    // With `keyed`: the capability stays, the sidechain port reports no channels.
+    bool refusesKey = false;
+    // The key view's channels in the last block (0: no key).
+    std::atomic<int> lastKeyChannels{-1};
     std::size_t receivedCount = 0;
     std::atomic<std::int64_t> processNanos{0};
     float gain = 1.0f;

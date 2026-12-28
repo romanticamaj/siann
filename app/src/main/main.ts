@@ -12,14 +12,22 @@
 // the bundle opened last, the adopted M0 default, or the scratch bundle with
 // the renderer's start view), and on the current bundle after a restart. The
 // renderer reports each bundle the engine created or opened (the protocol
-// names none), and the shell records it in <userData>/recent-projects.json.
-// The folder dialogs are the shell's, behind the preload bridge. The
+// names none), and the shell records it in <userData>/recent-projects.json
+// with the time and, for a New, its folder (m5c-ui-start-projects). The
+// start view's form gets its folder and the path of a name from the shell
+// (projects.ts newTarget): the renderer never builds a bundle path. Close
+// Project returns the engine to the scratch bundle; Remove from list drops a
+// record entry and touches nothing on disk. The folder dialogs are the
+// shell's, behind the preload bridge. The
 // application menu is built from the renderer's model (menu.ts): labels from
 // its catalogs, accelerators shown and not registered, clicks sent back as
 // command ids. The kept audio device (m5c-ui-device-choice; audio-choice.ts)
 // is read and written for the renderer in <userData>/audio-device.json. Every
 // IPC handler checks that the sender is the window's
-// siann://app page, and a path that it is an absolute string.
+// siann://app page, and a path that it is an absolute string. The Plans tab's
+// Copy connection settings (m5c-ui-plans; agent-connection.ts) has the main
+// process write the MCP address and key to the clipboard and answer true or
+// false: mcpToken never reaches the renderer.
 //
 // Environment:
 //   SIANN_ENGINE_EXE          the engine executable (default: the packaged
@@ -39,6 +47,9 @@
 //   SIANN_USER_DATA           under SIANN_SHELL_TEST only: the user data directory
 //                             (the single-instance lock lives there), so tests
 //                             never meet the maintainer's running app
+//   SIANN_PROJECTS_DIR        under SIANN_SHELL_TEST only: the folder the start
+//                             view's form offers in place of Documents, so tests
+//                             never write to the real one
 //   SIANN_TEST_LANGS          under SIANN_SHELL_TEST only: comma-separated system
 //                             languages the renderer's locale detection reads
 //                             instead of navigator.languages (e2e pin)
@@ -55,6 +66,7 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   Menu,
@@ -67,6 +79,7 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import { keepAudioIo, keepAudioSettings, readAudioRecord, writeAudioChoice, type AudioChoiceFs } from './audio-choice';
+import { copyConnectionHandler } from './agent-connection';
 import { audioMidiSetupHandler } from './audio-midi-setup';
 import { microphoneHandlers } from './microphone';
 import { execFile, spawn } from 'node:child_process';
@@ -80,7 +93,8 @@ import { focusFirstWindow } from './focus';
 import { chosenPaths, mediaDialogOptions, mediaFormats, mediaLabel } from './media';
 import { menuTemplate, parseMenuModel, type MenuModel } from './menu';
 import { IPC_RECORDING, PowerSaveHandler } from './power-save';
-import { addRecent, bundleName, isBundlePath, launchSession, recentFile, scratchBundle, serializeRecent, type ProjectsFs } from './projects';
+import { ProjectAccess } from './project-access';
+import { addRecent, bundleExists, defaultFolder, forgetRecent, isBundlePath, launchSession, recentState, scratchBundle, writeRecord, type ProjectsFs, type RecentRecord } from './projects';
 import { rendererRequestPath } from './serve';
 import { DEFAULT_BACKOFF, EngineSupervisor, type Backoff, type EngineGaveUp, type EngineReady } from './supervisor';
 
@@ -92,9 +106,14 @@ const APP_URL = `${APP_SCHEME}://${APP_HOST}/index.html`;
 const IPC_CURRENT = 'siann:engine:current';
 const IPC_CHANGED = 'siann:engine:changed';
 const IPC_PROJECT_STATE = 'siann:project:state';
-const IPC_PROJECT_CHOOSE_NEW = 'siann:project:choose-new';
+const IPC_PROJECT_CHOOSE_FOLDER = 'siann:project:choose-folder';
+const IPC_PROJECT_NEW_TARGET = 'siann:project:new-target';
 const IPC_PROJECT_CHOOSE_OPEN = 'siann:project:choose-open';
 const IPC_PROJECT_OPENED = 'siann:project:opened';
+const IPC_PROJECT_FORGET = 'siann:project:forget';
+const IPC_PROJECT_SHOW = 'siann:project:show';
+const IPC_PROJECT_SCRATCH = 'siann:project:scratch';
+const IPC_PROJECT_CLOSED = 'siann:project:closed';
 const IPC_PROJECT_CHANGED = 'siann:project:changed';
 const IPC_MEDIA_CHOOSE = 'siann:media:choose';
 const IPC_AUDIO_CHOICE = 'siann:audio:choice';
@@ -110,7 +129,7 @@ const IPC_SHELL_SHOW = 'siann:shell:show';
 const IPC_MENU_SET = 'siann:menu:set';
 const IPC_MENU_COMMAND = 'siann:menu:command';
 const IPC_MENU_TEXT_FOCUS = 'siann:menu:text-focus';
-const BUNDLE_EXTENSION = 'siann';
+const IPC_AGENT_COPY_CONNECTION = 'siann:agent:copy-connection';
 // Under SIANN_SHELL_TEST=1 only: when the first ready line was read (epoch ms),
 // the start of the perf scenario's cold start (UI redesign spec 5.6).
 const IPC_TEST_READY_AT = 'siann:test:engine-ready-at';
@@ -174,17 +193,35 @@ const projectsFs: ProjectsFs = {
       return false;
     }
   },
+  isDirectory: (dir) => {
+    try {
+      return fs.statSync(dir).isDirectory();
+    } catch {
+      return false;
+    }
+  },
+  exists: (target) => {
+    try {
+      fs.lstatSync(target);
+      return true;
+    } catch {
+      return false;
+    }
+  },
 };
 
 // The bundle the engine serves: the launch choice, then each one the renderer reports.
 const launchChoice = launchSession({ sessionDir: process.env.SIANN_SESSION_DIR || undefined, userData: app.getPath('userData'), fs: projectsFs });
 let currentBundle = launchChoice.bundle;
 let startView = launchChoice.startView;
-let recent = launchChoice.recent;
+let record: RecentRecord = launchChoice.record;
+// The paths this run issued to the renderer: the only ones it may hand back
+// for a new project's folder or as the bundle the engine opened.
+const access = new ProjectAccess(projectsFs);
 
 function writeRecent(): void {
   try {
-    projectsFs.writeText(recentFile(app.getPath('userData')), serializeRecent(recent));
+    writeRecord(app.getPath('userData'), record, projectsFs);
   } catch {
     // The record is a convenience: a read-only user data directory loses it, not the session.
   }
@@ -195,11 +232,18 @@ function sessionBundle(): string {
   return currentBundle;
 }
 
-function projectState(): { current: string | null; startView: boolean; recent: Array<{ path: string; name: string }> } {
+// The start view's folder: the last New's while it is a directory, else Documents.
+function projectsFolder(): string {
+  const override = underTest && isBundlePath(process.env.SIANN_PROJECTS_DIR) ? process.env.SIANN_PROJECTS_DIR : undefined;
+  return defaultFolder({ kept: record.folder, documents: app.getPath('documents'), override }, projectsFs);
+}
+
+function projectState(): { current: string | null; startView: boolean; folder: string; recent: ReturnType<typeof recentState> } {
   return {
     current: startView ? null : currentBundle,
     startView,
-    recent: recent.map((bundle) => ({ path: bundle, name: bundleName(bundle) })),
+    folder: projectsFolder(),
+    recent: recentState(record.recent, projectsFs),
   };
 }
 
@@ -320,6 +364,16 @@ function notifyProject(): void {
 
 ipcMain.handle(IPC_PROJECT_STATE, (event) => (fromApp(event) ? projectState() : null));
 
+// The MCP connection settings on the clipboard (m5c-ui-plans): a boolean back, never the text.
+ipcMain.handle(
+  IPC_AGENT_COPY_CONNECTION,
+  copyConnectionHandler({
+    fromApp: (event) => fromApp(event as IpcMainInvokeEvent),
+    current: () => supervisor.current(),
+    writeText: (text) => clipboard.writeText(text),
+  }),
+);
+
 // The kept audio device (m5c-ui-device-choice): this computer's, in user data.
 const audioFs: AudioChoiceFs = { readText: projectsFs.readText, writeText: projectsFs.writeText, rename: (from, to) => fs.renameSync(from, to) };
 ipcMain.handle(IPC_AUDIO_CHOICE, (event) => (fromApp(event) ? readAudioRecord(app.getPath('userData'), audioFs) : null));
@@ -363,25 +417,60 @@ ipcMain.handle(IPC_AUDIO_MICROPHONE, (event) => microphone.status(event));
 ipcMain.handle(IPC_AUDIO_ASK_MICROPHONE, (event) => microphone.ask(event));
 ipcMain.handle(IPC_AUDIO_MICROPHONE_SETTINGS, (event) => microphone.openSettings(event));
 
-// New: a folder that does not exist yet, named <name>.siann unless the user gave an extension.
-ipcMain.handle(IPC_PROJECT_CHOOSE_NEW, async (event) => {
+// The start view's Browse…: a folder for new projects (m5c-ui-start-projects).
+ipcMain.handle(IPC_PROJECT_CHOOSE_FOLDER, async (event) => {
   if (!fromApp(event) || !mainWindow) return null;
-  const result = await dialog.showSaveDialog(mainWindow, {
-    defaultPath: path.join(app.getPath('documents'), `Untitled.${BUNDLE_EXTENSION}`),
-    filters: [{ name: 'SIANN', extensions: [BUNDLE_EXTENSION] }],
-    properties: ['createDirectory', 'showOverwriteConfirmation'],
-  });
-  const chosen = result.canceled ? undefined : result.filePath;
-  if (!isBundlePath(chosen)) return null;
-  return path.extname(chosen) === '' ? `${chosen}.${BUNDLE_EXTENSION}` : chosen;
+  const result = await dialog.showOpenDialog(mainWindow, { defaultPath: access.browseFrom(projectsFolder()), properties: ['openDirectory', 'createDirectory'] });
+  return access.chosenFolder(result.canceled ? undefined : result.filePaths[0]);
+});
+
+// The form's name in a folder: the path the shell makes, whether something is
+// there, the first free name, or why a folder cannot carry the name. The
+// folder is the default or one Browse… returned in this run; for any other
+// the answer is null and the disk is not asked (project-access.ts).
+ipcMain.handle(IPC_PROJECT_NEW_TARGET, (event, request: unknown) => {
+  if (!fromApp(event) || typeof request !== 'object' || request === null) return null;
+  const asked = request as { folder?: unknown; name?: unknown; numbered?: unknown };
+  return access.newTarget({ folder: asked.folder, name: asked.name, numbered: asked.numbered === true }, projectsFolder());
+});
+
+// Remove from list: the record loses the entry; nothing on disk changes.
+ipcMain.handle(IPC_PROJECT_FORGET, (event, bundle: unknown) => {
+  if (!fromApp(event) || !isBundlePath(bundle)) return;
+  record = { ...record, recent: forgetRecent(record.recent, bundle) };
+  writeRecent();
+  notifyProject();
+});
+
+// Show in File Manager on a recent row: only a path the record holds, while it is there.
+ipcMain.handle(IPC_PROJECT_SHOW, (event, bundle: unknown) => {
+  if (!fromApp(event) || !isBundlePath(bundle)) return false;
+  const listed = forgetRecent(record.recent, bundle).length !== record.recent.length;
+  if (!listed || !projectsFs.exists(bundle)) return false;
+  shell.showItemInFolder(path.resolve(bundle));
+  return true;
+});
+
+// Close Project: the scratch bundle, and whether the engine must create it.
+ipcMain.handle(IPC_PROJECT_SCRATCH, (event) => {
+  if (!fromApp(event)) return null;
+  const scratch = scratchBundle(app.getPath('userData'));
+  return { path: scratch, exists: bundleExists(scratch, projectsFs) };
+});
+
+// The engine serves the scratch bundle again: the start view (an engine restart opens it).
+ipcMain.on(IPC_PROJECT_CLOSED, (event) => {
+  if (!fromApp(event)) return;
+  currentBundle = scratchBundle(app.getPath('userData'));
+  startView = true;
+  notifyProject();
 });
 
 // Open: an existing bundle's folder.
 ipcMain.handle(IPC_PROJECT_CHOOSE_OPEN, async (event) => {
   if (!fromApp(event) || !mainWindow) return null;
   const result = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory'] });
-  const chosen = result.canceled ? undefined : result.filePaths[0];
-  return isBundlePath(chosen) ? chosen : null;
+  return access.chosenBundle(result.canceled ? undefined : result.filePaths[0]);
 });
 
 // The Media tab's Import (m5b-ui-media): one or more audio files of the
@@ -404,12 +493,18 @@ ipcMain.handle(IPC_SHELL_SHOW, (event, target: unknown) => {
 });
 
 // The engine created or opened the bundle: it is the current one (an engine
-// restart opens it) and the newest of the record.
-ipcMain.on(IPC_PROJECT_OPENED, (event, bundle: unknown) => {
-  if (!fromApp(event) || !isBundlePath(bundle)) return;
-  currentBundle = path.resolve(bundle);
+// restart opens it) and the newest of the record; a New keeps its folder for
+// the next one. Only a path this run issued is taken (a new target, the Open
+// dialog's, a recent entry), and the folder only from a new target's.
+ipcMain.on(IPC_PROJECT_OPENED, (event, bundle: unknown, created: unknown) => {
+  const opened = fromApp(event) ? access.opened(bundle, created, record.recent) : null;
+  if (opened === null) return;
+  currentBundle = opened.bundle;
   startView = false;
-  recent = addRecent(recent, currentBundle, scratchBundle(app.getPath('userData')));
+  record = {
+    recent: addRecent(record.recent, currentBundle, new Date(), scratchBundle(app.getPath('userData'))),
+    folder: opened.folder ?? record.folder,
+  };
   writeRecent();
   notifyProject();
 });

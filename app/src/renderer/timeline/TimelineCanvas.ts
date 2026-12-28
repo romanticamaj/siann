@@ -294,6 +294,7 @@ import {
   FLAG_W,
   LABEL_INSET,
   bandRect,
+  bandText,
   dragEnd,
   drawRange,
   frameAt,
@@ -312,6 +313,7 @@ import {
   MARKER_LABEL_MIX,
   MARKER_TINT_ALPHA,
   addCycleCommand,
+  addCycleFromLocatorsCommand,
   addMarkerCommand,
   clipsEnd,
   cycleBox,
@@ -821,6 +823,7 @@ interface Palette {
   readonly bandLabel: string;
   readonly bandOffFill: string;
   readonly bandOff: string;
+  readonly bandOffLabel: string;
   readonly bandTint: string;
   // The red clip of a recording (m5b-ui-recording): its outline, body and waveform.
   readonly rec: string;
@@ -857,6 +860,8 @@ export const DEFAULT_FRAMES_PER_PIXEL = 100;
 // tokens.css --ruler-h, --ruler-upper-h and --ruler-lower-h.
 export { RULER_HEIGHT, RULER_LOWER, RULER_UPPER };
 const PLACE_ATTEMPTS = 3;
+// Chinese text (the band's word for cycle in zh), drawn at 11 px (UI redesign 11.2).
+const HAN = /\p{Script=Han}/u;
 // A vertical ruler drag of this many px halves or doubles the frames per pixel.
 const RULER_DRAG_PX_PER_STEP = 40;
 // Ctrl+wheel: this many px of wheel delta are one H or G step.
@@ -1203,6 +1208,91 @@ export class TimelineCanvas {
     return this.#locate(previousMarkerFrame(snapshot, this.#cursorFrame()));
   }
 
+  // ---- the ruler's and the marker head's menus (m5c-ui-toolbar-ruler; UI
+  // redesign 11.1): what a right-click is on, and what their items do.
+
+  // What a right-click at client coordinates is on: the ruler, with the
+  // frame under the pointer snapped as a locator click is (the toolbar's
+  // snap; the frame itself with snap off); a marker of the marker row, then
+  // selected; 'none' for the rest of the marker row (with or without the
+  // marker track), which opens nothing; null over the lanes, the event
+  // display's own.
+  contextAt(clientX: number, clientY: number): { readonly kind: 'ruler'; readonly frame: bigint } | { readonly kind: 'marker'; readonly markerId: string } | { readonly kind: 'none' } | null {
+    const box = this.#overlay.getBoundingClientRect();
+    const x = clientX - box.left;
+    const y = clientY - box.top;
+    if (x < 0 || x > this.#view.width || y < 0) return null;
+    if (y < RULER_HEIGHT) {
+      const snapshot = this.#options.model.getSnapshot();
+      const frame = frameAt(x, this.#view);
+      return { kind: 'ruler', frame: snapshot ? this.#locatorGrid(snapshot).snap(frame) : frame };
+    }
+    if (y >= LANES_TOP) return null;
+    const hit = this.#markersOn() ? markerHit(this.#markerShapes, x, y) : null;
+    if (!hit || hit.part === 'empty') return { kind: 'none' };
+    this.#selectMarker(hit.markerId);
+    return { kind: 'marker', markerId: hit.markerId };
+  }
+
+  // The project cursor to a frame (transport.locate).
+  locateTo(frame: bigint): boolean {
+    return this.#locate(frame < 0n ? 0n : frame);
+  }
+
+  // The locators to a range (one session.set_locators, through the loop source).
+  setLocatorRange(range: LocatorRange): boolean {
+    const source = this.#options.locators;
+    if (!source || !source.enabled() || range.right <= range.left) return false;
+    source.setLocators(range);
+    return true;
+  }
+
+  // The locators as the document has them; null without.
+  locatorRange(): LocatorRange | null {
+    return rangeOf(this.#options.model.getSnapshot()?.locators);
+  }
+
+  // A position marker at a frame, as it is (the ruler's Add marker here).
+  addMarkerAt(frame: bigint): boolean {
+    const snapshot = this.#options.model.getSnapshot();
+    if (!snapshot || !this.#markersOn() || !this.#allows('marker.add')) return false;
+    void this.#send(() => addMarkerCommand(snapshot, frame < 0n ? 0n : frame, (f) => f, newMarkerId()));
+    return true;
+  }
+
+  // Add Cycle Marker: a cycle marker over the locators; false without them.
+  addCycleFromLocators(): boolean {
+    const snapshot = this.#options.model.getSnapshot();
+    if (!snapshot || !this.#markersOn() || !this.#allows('marker.add')) return false;
+    const command = addCycleFromLocatorsCommand(snapshot, rangeOf(snapshot.locators), newMarkerId());
+    if (!command) return false;
+    void this.#send(() => command);
+    return true;
+  }
+
+  // The marker menu's Rename: the in-place field over its name.
+  renameMarker(markerId: string): boolean {
+    const marker = this.#options.model.getSnapshot()?.entities[`marker:${markerId}`] as MarkerEntity | undefined;
+    if (!marker || !this.#markersOn()) return false;
+    this.#openRename(marker);
+    return true;
+  }
+
+  // The marker menu's Delete marker: one marker.remove.
+  removeMarker(markerId: string): boolean {
+    const snapshot = this.#options.model.getSnapshot();
+    if (!snapshot || !this.#markersOn() || !this.#allows('marker.remove')) return false;
+    void this.#send(() => removeMarkerCommand(snapshot, markerId));
+    return true;
+  }
+
+  // The marker menu's Zoom to this range: a cycle marker's range fits the view.
+  zoomToMarker(markerId: string): void {
+    const marker = this.#options.model.getSnapshot()?.entities[`marker:${markerId}`] as MarkerEntity | undefined;
+    const range = marker ? locatorsOf(marker) : null;
+    if (range) this.#setView(zoomToRange(this.#view, range.left, range.right));
+  }
+
   // Num - and Num + (- and =; m5b-ui-keymap): the cursor a bar back or on,
   // from where it is now (playing too), never before the start.
   wind(direction: 1 | -1): boolean {
@@ -1317,8 +1407,9 @@ export class TimelineCanvas {
   // The snap state (the layout store's): on / off, the grid type and the snap type.
   setSnap(snap: SnapSettings): void {
     const type = snap.type ?? 'grid';
-    if (snap.on === this.#snap.on && snap.grid === this.#snap.grid && type === this.#snap.type) return;
-    this.#snap = { on: snap.on, grid: snap.grid, type };
+    const triplet = snap.triplet === true;
+    if (snap.on === this.#snap.on && snap.grid === this.#snap.grid && type === this.#snap.type && triplet === (this.#snap.triplet === true)) return;
+    this.#snap = { on: snap.on, grid: snap.grid, type, triplet };
     this.#invalidateOverlay();
   }
 
@@ -3133,6 +3224,8 @@ export class TimelineCanvas {
       bandLabel: read('--lit-1'),
       bandOffFill: read('--white-a060'),
       bandOff: read('--tx-3'),
+      // The band's text with cycle off: --tx-2 passes 4.5 to 1 on the grey fill (UI redesign 11.1).
+      bandOffLabel: read('--tx-2'),
       bandTint: read('--white-a028'),
       rec: read('--rec'),
       recBody: read('--err-a140'),
@@ -3400,6 +3493,7 @@ export class TimelineCanvas {
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
       for (const mark of rulerMarks(view, tempo, rate)) {
+        if (mark.label === '') continue;
         ctx.fillStyle = mark.kind === 'bar' && (barOf(mark) - 1) % BARS_PER_MAJOR === 0 ? palette.lit1 : palette.tx3;
         ctx.fillText(mark.label, Math.round(mark.x) + LABEL_X, ru + LABEL_Y);
         labels.push(mark.label);
@@ -3437,13 +3531,31 @@ export class TimelineCanvas {
     ctx.lineTo(x1 - FLAG_W, rect.y);
     ctx.lineTo(x1, bottom);
     ctx.fill();
-    ctx.font = `${TOKENS['fw-bold']} ${TOKENS['fs-8h']} ${palette.font}`;
+    // The band's text is --fs-8h; Chinese text on it is 11 px (UI redesign
+    // 11.1, "The ruler's text"; 11.2), the catalog's word for cycle in zh.
+    const fontOf = (text: string) => `${TOKENS['fw-bold']} ${HAN.test(text) ? TOKENS['fs-small'] : TOKENS['fs-8h']} ${palette.font}`;
+    const measure = (text: string) => {
+      ctx.font = fontOf(text);
+      return ctx.measureText(text).width;
+    };
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = cycle ? palette.bandLabel : palette.bandOff;
+    ctx.fillStyle = cycle ? palette.bandLabel : palette.bandOffLabel;
     const middle = rect.y + rect.height / 2 + 1;
-    ctx.fillText('L', x0 + LABEL_INSET, middle);
+    // "L 9.1", the word for cycle and "13.1 R", as room allows (m5c-ui-toolbar-ruler).
+    const words = this.#options.locale?.t() ?? translator('en');
+    const tempo = snapshot.root?.tempo ?? [];
+    const rate = snapshot.root?.sampleRate ?? 48000;
+    const text = bandText(range, tempo, rate, cycle, words('ruler.cycle'), rect.width, measure);
+    ctx.font = fontOf(text.left);
+    ctx.fillText(text.left, x0 + LABEL_INSET, middle);
+    if (text.middle) {
+      ctx.textAlign = 'center';
+      ctx.font = fontOf(text.middle);
+      ctx.fillText(text.middle, x0 + rect.width / 2, middle);
+    }
     ctx.textAlign = 'right';
-    ctx.fillText('R', x1 - LABEL_INSET, middle);
+    ctx.font = fontOf(text.right);
+    ctx.fillText(text.right, x1 - LABEL_INSET, middle);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     this.#locatorBand = { ...rect, cycle, left: range.left.toString(), right: range.right.toString() };

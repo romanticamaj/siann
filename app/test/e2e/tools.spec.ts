@@ -493,7 +493,10 @@ test('with no audio device the Play tool is disabled and its tooltip names the r
   await launchWith({ engineArgs: ['--fake-open-failures', '1000'], device: false });
   const play = page.getByTestId('tool-play');
   await expect(play).toBeDisabled();
-  await expect(play).toHaveAttribute('title', new RegExp(en['tool.playNoDevice'].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  // The reason is in the tool's tooltip (m5c-ui-toolbar-ruler).
+  await play.hover();
+  await expect(page.getByTestId('tool-tooltip')).toContainText(en['tool.playNoDevice']);
+  await page.mouse.move(0, 0);
   await focusProject();
   await page.keyboard.press('Digit9');
   expect(await hook<string>('tool')).toBe('select');
@@ -541,7 +544,7 @@ test('F9 and F10 walk the tools and wrap, F10 opens no menu bar; 1 returns to Ob
   await page.keyboard.press('Escape');
 });
 
-test('an engine without clip mute leaves tool 7\'s box empty in its place; tools 2, 6 and 9 are rendered', async () => {
+test('an engine without clip mute has no tool 7 and no box for it (m5c-ui-toolbar-ruler, 11.2); tools 2, 6 and 9 are rendered', async () => {
   test.setTimeout(150_000);
   await launchWith();
   const full = await page.locator('[data-part="tool-9"]').boundingBox();
@@ -557,13 +560,11 @@ test('an engine without clip mute leaves tool 7\'s box empty in its place; tools
   await expect(page.getByTestId('tool-mute')).toHaveCount(0);
   for (const id of ['tool-2', 'tool-6', 'tool-9']) await expect(page.locator(`[data-part="${id}"]`)).toHaveCount(1);
   const tools = page.locator('[data-part="tools"]');
-  const empty = tools.locator('.tool-empty');
-  await expect(empty).toHaveCount(1);
-  await expect(empty).toHaveAttribute('aria-hidden', 'true');
-  expect(await empty.getAttribute('role')).toBeNull();
-  // The tools after it keep their place within the tool box's difference (--tool-w against the mockup's box).
+  // An absent part takes no space: no empty box, eight buttons, and tool 9 moves left by a tool's width.
+  await expect(tools.locator('.tool-empty')).toHaveCount(0);
+  await expect(tools.locator('button.b')).toHaveCount(8);
   const reducedBox = await page.locator('[data-part="tool-9"]').boundingBox();
-  expect(Math.abs(reducedBox!.x - full!.x)).toBeLessThanOrEqual(4);
+  expect(reducedBox!.x).toBeLessThan(full!.x - full!.width / 2);
   // Shift+M does nothing there.
   const before = await head();
   await focusProject();

@@ -82,6 +82,15 @@ const PATHS = {
       <rect x="10.7" y="9.5" width="2.8" height="4" rx="1" />
     </>
   ),
+  // A take lane's listen button (take audition; UI redesign 3.5 (f)): the
+  // arrange mockup's 14-unit `spk` symbol, path for path, centred on the
+  // 16-unit grid.
+  spk: (
+    <g transform="translate(1 1)">
+      <path d="M2.5 5.5h2l2.5-2v7l-2.5-2h-2z" />
+      <path d="M9 5.2a2.6 2.6 0 010 3.6M10.6 3.8a4.6 4.6 0 010 6.4" />
+    </g>
+  ),
   globe: (
     <>
       <circle cx="8" cy="8" r="5.5" />
@@ -242,12 +251,33 @@ const PATHS = {
       <path d="M4.5 7 8 3.5 11.5 7" />
     </>
   ),
+  // The start view's recent rows (m5c-ui-start-projects): the arrange
+  // mockup's #wavei and #dots symbols (a 14 px grid), scaled to this 16 px grid.
+  wavei: <path d="M2.3 8h1.1M4.9 5.1v5.8M7.5 2.9v10.2M10.2 5.7v4.6M12.8 6.9v2.2" />,
+  dots: (
+    <>
+      <circle cx="4" cy="8" r="1" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="8" r="1" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="8" r="1" fill="currentColor" stroke="none" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS;
 
-// The mockup's ic(name, 's'): <svg class="i s" viewBox="0 0 16 16">.
-export function Icon({ name, small = false }: { name: IconName; small?: boolean }) {
+// The mockup's ic(name, 's'): <svg class="i s" viewBox="0 0 16 16">. An icon
+// is decoration beside its control's words; one that stands for words that
+// may not be shown (the marker head's flag) takes them as `label`: its
+// accessible name and its tooltip.
+export function Icon({ name, small = false, label }: { name: IconName; small?: boolean; label?: string }) {
+  if (label !== undefined) {
+    return (
+      <svg className={small ? 'i s' : 'i'} viewBox="0 0 16 16" role="img" aria-label={label} focusable="false">
+        <title>{label}</title>
+        {PATHS[name]}
+      </svg>
+    );
+  }
   return (
     <svg className={small ? 'i s' : 'i'} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
       {PATHS[name]}

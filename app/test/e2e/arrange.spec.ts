@@ -419,8 +419,16 @@ test('the canvas is the event display\'s box above the scroll-zoom bar in device
   for (let i = 0; i < 4; i += 1) await page.keyboard.press('KeyG');
   await expect.poll(async () => (await hook<string[]>('rulerLabels')).every((l) => /^\d+$/.test(l))).toBe(true);
   expect((await hook<string[]>('rulerLabels')).slice(0, 2)).toEqual(['1', expect.stringMatching(/^\d+$/)]);
-  for (let i = 0; i < 8; i += 1) await page.keyboard.press('KeyH');
-  await expect.poll(async () => (await hook<string[]>('rulerLabels')).some((l) => /^\d+\.\d+/.test(l))).toBe(true);
+  // One step at a time until a beat is labelled: eight steps at once go past
+  // the beats to a view narrower than a sixteenth, where only bar 1 is labelled
+  // (m5c-ui-toolbar-ruler: a mark off the sixteenth draws no label).
+  const beatShown = async () => (await hook<string[]>('rulerLabels')).some((l) => /^\d+\.\d+/.test(l));
+  for (let i = 0; i < 8 && !(await beatShown()); i += 1) {
+    const before = (await view()).framesPerPixel;
+    await page.keyboard.press('KeyH');
+    await expect.poll(async () => (await view()).framesPerPixel).toBeLessThan(before);
+  }
+  await expect.poll(beatShown).toBe(true);
   await pageStill('H and G');
 });
 
@@ -542,85 +550,47 @@ test('H, G, Ctrl+wheel and a drag in the ruler\'s lower half zoom about the poin
   await pageStill('Shift+wheel');
 });
 
-// The zoom's visible handle is the mockup's u::after; the range input over u
-// has a transparent thumb. The handle must sit where that thumb is, follow the
-// zoom whichever way it changes, and a click on the bar must move both there.
-test('the scroll-zoom bar\'s handle shows the zoom: it follows H and G, and a click on the zoom moves it under the pointer', async () => {
+// The zoom control (m5c-ui-toolbar-ruler; UI redesign 11.1): toolbar-a's
+// .zoomer at the event display's lower right, above the scroll bar. Its slider
+// follows H and G; its buttons run the view commands; a change of the slider
+// sets the zoom; the old handle in .hscroll is no longer rendered.
+test('the zoom control shows the zoom: its slider follows H and G, its buttons zoom, and the scroll bar keeps only its thumb', async () => {
   prepare([{ id: 'trk_a', name: 'Alpha' }], [{ clipId: 'clp_1', trackId: 'trk_a', position: 0 }]);
   await launch();
   await focusProject();
   await rect('clp_1');
-  const slider = page.getByTestId('zoom-slider');
-  // The handle's centre (u::after) and the thumb's centre for the slider's value, in window x.
-  const geometry = () =>
-    slider.evaluate((el) => {
-      const input = el as HTMLInputElement;
-      const u = input.parentElement!;
-      const box = u.getBoundingClientRect();
-      const after = getComputedStyle(u, '::after');
-      const handle = parseFloat(after.width);
-      const inputBox = input.getBoundingClientRect();
-      const fraction = (Number(input.value) - Number(input.min)) / (Number(input.max) - Number(input.min));
-      const bar = u.parentElement!.getBoundingClientRect();
-      return {
-        handle: box.left + parseFloat(after.left) + handle / 2,
-        thumb: inputBox.left + handle / 2 + fraction * (inputBox.width - handle),
-        uWidth: box.width,
-        target: { width: inputBox.width, height: inputBox.height, top: inputBox.top, bottom: inputBox.bottom },
-        handleBox: { top: box.top + parseFloat(after.top), bottom: box.top + parseFloat(after.top) + parseFloat(after.height) },
-        bar: { top: bar.top, bottom: bar.bottom },
-        handleSize: handle,
-      };
-    });
-  let g = await geometry();
-  expect(Math.abs(g.handle - g.thumb)).toBeLessThan(1);
-  // The pointer target: u's width and half a handle past each end, and the
-  // handle's height (the mockup's handle, from the bar's top), so a press
-  // anywhere on the visible handle reaches the input. It starts in the bar.
-  expect(g.target.width).toBeCloseTo(g.uWidth + g.handleSize, 0);
-  expect(Math.abs(g.target.top - g.handleBox.top)).toBeLessThan(0.5);
-  expect(Math.abs(g.target.bottom - g.handleBox.bottom)).toBeLessThan(0.5);
-  expect(g.target.top).toBeGreaterThanOrEqual(g.bar.top - 0.5);
-
+  const zoomer = page.locator('.lanes > .zoomer');
+  await expect(zoomer).toHaveCount(1);
+  await expect(page.locator('.hscroll u')).toHaveCount(0);
+  const slider = zoomer.getByTestId('zoom-slider');
+  const value = async () => Number(await slider.inputValue());
+  // Above the scroll bar, at the lanes' right.
+  const lanes = (await page.getByTestId('event-display').boundingBox())!;
+  const bar = (await page.locator('.hscroll').boundingBox())!;
+  const box = (await zoomer.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(bar.y + 1);
+  expect(lanes.x + lanes.width - (box.x + box.width)).toBeLessThan(24);
   for (const [key, direction] of [['KeyH', 1], ['KeyG', -1]] as const) {
-    const before = g.handle;
-    const fpp = (await view()).framesPerPixel;
+    const before = await value();
     await page.keyboard.press(key);
-    await expect.poll(async () => (await view()).framesPerPixel).not.toBe(fpp);
-    await expect.poll(async () => Math.sign((await geometry()).handle - before)).toBe(direction);
-    g = await geometry();
-    expect(Math.abs(g.handle - g.thumb)).toBeLessThan(1);
+    await expect.poll(async () => Math.sign((await value()) - before)).toBe(direction);
   }
-
-  // A click near u's right end (zoomed in, within the zoom's range for this
-  // session): the zoom changes and the handle lands under the pointer.
-  const u = (await page.locator('.hscroll u').boundingBox())!;
-  const x = u.x + u.width * 0.9;
+  // The buttons: zoom in, zoom out, tracks taller and shorter change the view.
   const fpp = (await view()).framesPerPixel;
-  // The handle is the visible control: it is on top of the lower divider's
-  // invisible grab margin, which reaches up into the bar.
-  for (const at of [g.handleBox.top + 1, u.y + u.height / 2, Math.min(g.handleBox.bottom, g.bar.bottom) - 1]) {
-    expect(await page.evaluate(([px, py]) => document.elementFromPoint(px!, py!)?.getAttribute('data-testid'), [x, at])).toBe('zoom-slider');
-  }
-  await page.mouse.click(x, u.y + u.height / 2);
-  await expect.poll(async () => (await view()).framesPerPixel).not.toBe(fpp);
-  // The view's listeners run with the next content frame, so the handle follows then.
-  await expect.poll(async () => Math.abs((await geometry()).handle - x)).toBeLessThan(2);
-  g = await geometry();
-  expect(Math.abs(g.handle - g.thumb)).toBeLessThan(1);
-
-  // A drag that starts on the handle itself (drawn over the input) zooms out.
-  const start = g.handle;
-  const y = u.y + u.height / 2;
-  const fppBefore = (await view()).framesPerPixel;
-  await page.mouse.move(start, y);
-  await page.mouse.down();
-  await page.mouse.move(start - u.width / 4, y, { steps: 4 });
-  await page.mouse.up();
-  await expect.poll(async () => (await view()).framesPerPixel).toBeGreaterThan(fppBefore);
-  await expect.poll(async () => Math.abs((await geometry()).handle - (start - u.width / 4))).toBeLessThan(2);
-  g = await geometry();
-  expect(Math.abs(g.handle - g.thumb)).toBeLessThan(1);
+  await zoomer.locator('[data-command="view.zoomIn"]').click();
+  await expect.poll(async () => (await view()).framesPerPixel).toBeLessThan(fpp);
+  await zoomer.locator('[data-command="view.zoomOut"]').click();
+  await expect.poll(async () => (await view()).framesPerPixel).toBe(fpp);
+  // Selection is aria-disabled without a selected clip, with its reason.
+  await expect(zoomer.locator('[data-command="view.zoomSelection"]')).toHaveAttribute('aria-disabled', 'true');
+  // A change of the slider sets the zoom.
+  await slider.evaluate((el) => {
+    const input = el as HTMLInputElement;
+    // React tracks the value: set it through the prototype's setter so the input event is seen as a change.
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, String(Number(input.value) + 2));
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect.poll(async () => (await view()).framesPerPixel).toBeLessThan(fpp);
 });
 
 // Heights are kept per session id (spec 2.3). The engine names a session
@@ -714,13 +684,19 @@ test('while playing with no edits the content layer is not redrawn and the overl
   engine.close();
 });
 
-test('the info line shows the selected clip read-only, and nothing with no selection', async () => {
+test('the info line shows the selected clip read-only, and the active tool\'s hint with no selection', async () => {
   prepare([{ id: 'trk_a', name: 'Alpha' }], [{ clipId: 'clp_x', trackId: 'trk_a', position: 96000, sourceStart: 24000, length: 48000, gain: -3500 }]);
   await launch();
   const line = page.getByTestId('info-line');
-  // Nothing selected: the line, and nothing between its edges (m5-ui-port-toolbar).
-  await expect(line).toHaveText('');
-  await expect(line.locator('.f')).toHaveCount(0);
+  // Nothing selected: no field (m5-ui-port-toolbar); the hint line names the
+  // active tool, its use and the tool keys (m5c-ui-toolbar-ruler).
+  const hintLine = async () => {
+    await expect(line.locator('.f')).toHaveCount(0);
+    await expect(line).toHaveClass(/\bhintmode\b/);
+    await expect(line.locator('b')).toHaveText('Object Selection Tool');
+    await expect(line.locator('.keys')).toHaveText('F9 / F10: previous / next tool');
+  };
+  await hintLine();
   // The whole session in view, so the clip can be clicked. "connected" comes
   // before the read model's first sync: Shift+F fits the clips loaded when it
   // is pressed (none yet, on a slow runner, and the zoom stays the default),
@@ -744,9 +720,9 @@ test('the info line shows the selected clip read-only, and nothing with no selec
   expect(['square', 'square.wav', 'med_sq']).toContain(await page.getByTestId('info-name').textContent());
   await expect(line).toHaveAttribute('data-clip', 'clp_x');
   expect(await line.locator('input, textarea, select, [contenteditable="true"]').count()).toBe(0);
+  await expect(line).not.toHaveClass(/\bhintmode\b/);
   await focusProject();
-  await expect(line).toHaveText('');
-  await expect(line.locator('.f')).toHaveCount(0);
+  await hintLine();
   await expect(line).toHaveAttribute('data-clip', '');
 });
 
@@ -1110,7 +1086,8 @@ test("every id of the event display is found, no pending part's id is, and the h
   await rect('clp_sq');
   for (const id of ['event-display', 'scroll-zoom', 'arrange']) await expect(page.locator(`[data-part="${id}"]`)).toBeVisible();
   await expect(page.locator('.arr-body[data-part="arrange"] > .lanes[data-part="event-display"] > canvas#tl')).toHaveCount(1);
-  await expect(page.locator('.lanes > .hscroll[data-part="scroll-zoom"] > u [data-testid="zoom-slider"]')).toHaveCount(1);
+  await expect(page.locator('.lanes > .zoomer [data-testid="zoom-slider"]')).toHaveCount(1);
+  await expect(page.locator('.lanes > .hscroll[data-part="scroll-zoom"] > u')).toHaveCount(0);
   const engine = await engineClient(page);
   await engine.call('transport.locate', { frames: '4800' });
   engine.close();
@@ -1194,7 +1171,7 @@ test('the toolbar\'s tools, snap, grid type and auto-scroll show and change the 
   await expect(snap).toHaveClass(/\bon\b/);
 
   // The grid type: each one from the field's menu, the field shows its label; Escape closes the menu.
-  for (const [grid, label] of [['bar', en['grid.bar']], ['beat', en['grid.beat']], ['adapt', en['grid.adapt']]] as const) {
+  for (const [grid, label] of [['bar', en['grid.bar']], ['beat', en['grid.beat']], ['1/16', '1/16'], ['adapt', en['grid.adapt']]] as const) {
     await chooseGrid(page, grid);
     await expect(page.getByTestId('grid-type')).toHaveText(label);
   }

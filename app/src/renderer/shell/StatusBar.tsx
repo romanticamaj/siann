@@ -44,6 +44,7 @@ import type { PlanStore } from '../model/plan-store';
 import type { ReadModel } from '../model/read-model';
 import type { AboutInfo, ClientState, ConnectionStatus, SessionClient } from '../model/session-client';
 import { useCapabilities } from './Capable';
+import { CANCEL_CHORD, currentPlatform, formatChord } from '../keys/chord-label';
 import { Icon } from './icons';
 
 const SHORT_COMMIT = 7;
@@ -317,6 +318,8 @@ export function StatusBar({ client, plans, engineStatus, saved = NO_SAVED, devic
   const snapshot = useSnapshot(client.model);
   const status = useStore(engineStatus);
   const heard = useStore(plans).heard;
+  // A take heard without being chosen (take audition; UI redesign 3.5 (f)).
+  const heardTake = useStore(plans).heardTake;
   const can = useCapabilities();
   const t = translator(useLocale());
   const [aboutOpen, setAboutOpen] = useState(false);
@@ -352,11 +355,19 @@ export function StatusBar({ client, plans, engineStatus, saved = NO_SAVED, devic
         </>
       ) : null}
       {heard !== null && can.has('audition.hear') ? (
-        <span className="hear" data-part="status-hearing">
+        <span
+          className="hear"
+          data-part="status-hearing"
+          title={
+            heardTake
+              ? t('status.hearTakeTitle', { key: formatChord(CANCEL_CHORD, currentPlatform()), n: heardTake.lane + 1, track: (snapshot?.entities[`track:${heardTake.trackId}`] as { name?: string } | undefined)?.name ?? heardTake.trackId })
+              : undefined
+          }
+        >
           <Icon name="phones" small />
           {t('status.hearing')}{' '}
-          <b data-testid="status-heard" data-heard={heard === 'main' ? 'main' : 'proposal'}>
-            {t(heard === 'main' ? 'status.hearMain' : 'status.hearProposal')}
+          <b data-testid="status-heard" data-heard={heardTake ? 'take' : heard === 'main' ? 'main' : 'proposal'}>
+            {heardTake ? t('status.hearTake', { n: heardTake.lane + 1 }) : t(heard === 'main' ? 'status.hearMain' : 'status.hearProposal')}
           </b>
         </span>
       ) : null}

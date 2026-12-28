@@ -424,52 +424,80 @@ test('the track list width and heights round-trip through siann.layout.v1; bad v
 // setting of the stored layout, on with grid Adapt to Zoom by default, per
 // user and never per session.
 test('snap: on with grid Adapt to Zoom and type Grid by default; J toggles it and the grid type is set; both round-trip', () => {
-  assert.deepEqual(DEFAULT_LAYOUT.snap, { on: true, grid: 'adapt', type: 'grid' });
+  assert.deepEqual(DEFAULT_LAYOUT.snap, { on: true, grid: 'adapt', type: 'grid', triplet: false });
   const off = reduce(start(), { type: 'snapToggle' });
-  assert.deepEqual(off.layout.snap, { on: false, grid: 'adapt', type: 'grid' });
-  assert.deepEqual(reduce(off, { type: 'snapToggle' }).layout.snap, { on: true, grid: 'adapt', type: 'grid' });
+  assert.deepEqual(off.layout.snap, { on: false, grid: 'adapt', type: 'grid', triplet: false });
+  assert.deepEqual(reduce(off, { type: 'snapToggle' }).layout.snap, { on: true, grid: 'adapt', type: 'grid', triplet: false });
   const bar = reduce(start(), { type: 'setGrid', grid: 'bar' });
-  assert.deepEqual(bar.layout.snap, { on: true, grid: 'bar', type: 'grid' });
+  assert.deepEqual(bar.layout.snap, { on: true, grid: 'bar', type: 'grid', triplet: false });
   assert.equal(reduce(bar, { type: 'setGrid', grid: 'bar' }), bar, 'unchanged: the same state');
   assert.equal(reduce(bar, { type: 'setGrid', grid: 'triplet' as never }), bar, 'an unknown grid type is ignored');
-  assert.deepEqual(reduce(bar, { type: 'setGrid', grid: 'beat' }).layout.snap, { on: true, grid: 'beat', type: 'grid' });
+  assert.deepEqual(reduce(bar, { type: 'setGrid', grid: 'beat' }).layout.snap, { on: true, grid: 'beat', type: 'grid', triplet: false });
   assert.equal(bar.layout.sizes, start().layout.sizes, 'nothing else changes');
-  const layout: Layout = { ...DEFAULT_LAYOUT, snap: { on: false, grid: 'beat', type: 'events' } };
+  const layout: Layout = { ...DEFAULT_LAYOUT, snap: { on: false, grid: 'beat', type: 'events', triplet: false } };
   assert.deepEqual(parseLayout(serializeLayout(layout)), layout);
 });
 
 // m5b-ui-edit-more (UI redesign 3.2, "Snap types"): the snap type menu's choice.
 test('the snap type is set from its menu, persists in siann.layout.v1, and an unknown value falls back to Grid', () => {
   const events = reduce(start(), { type: 'setSnapType', snapType: 'events' });
-  assert.deepEqual(events.layout.snap, { on: true, grid: 'adapt', type: 'events' });
+  assert.deepEqual(events.layout.snap, { on: true, grid: 'adapt', type: 'events', triplet: false });
   assert.equal(reduce(events, { type: 'setSnapType', snapType: 'events' }), events, 'unchanged: the same state');
   assert.equal(reduce(events, { type: 'setSnapType', snapType: 'shuffle' as never }), events, 'an unknown type is ignored');
   for (const type of ['grid', 'gridRelative', 'events', 'cursor'] as const) {
     const state = reduce(start(), { type: 'setSnapType', snapType: type });
     assert.equal(parseLayout(serializeLayout(state.layout)).snap.type, type, type);
   }
-  assert.equal(parseLayout(JSON.stringify({ snap: { on: false, grid: 'bar', type: 'shuffle' } })).snap.type, 'grid');
-  assert.deepEqual(parseLayout(JSON.stringify({ snap: { on: false, grid: 'bar', type: 7 } })).snap, { on: false, grid: 'bar', type: 'grid' });
+  assert.equal(parseLayout(JSON.stringify({ snap: { on: false, grid: 'bar', type: 'shuffle', triplet: false } })).snap.type, 'grid');
+  assert.deepEqual(parseLayout(JSON.stringify({ snap: { on: false, grid: 'bar', type: 7 } })).snap, { on: false, grid: 'bar', type: 'grid', triplet: false });
   const saved = new Map<string, string>();
   const store = createLayoutStore({ storage: { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => void saved.set(k, v) } });
   store.dispatch({ type: 'setSnapType', snapType: 'cursor' });
-  assert.deepEqual((JSON.parse(saved.get(LAYOUT_KEY)!) as { snap: unknown }).snap, { on: true, grid: 'adapt', type: 'cursor' });
+  assert.deepEqual((JSON.parse(saved.get(LAYOUT_KEY)!) as { snap: unknown }).snap, { on: true, grid: 'adapt', type: 'cursor', triplet: false });
 });
 
 test('a stored siann.layout.v1 without snap, or with a bad one, loads with the defaults', () => {
   const stored = JSON.stringify({ sizes: { left: 250, lower: 200, right: 400 }, trackList: 300 });
   const parsed = parseLayout(stored);
-  assert.deepEqual(parsed.snap, { on: true, grid: 'adapt', type: 'grid' });
+  assert.deepEqual(parsed.snap, { on: true, grid: 'adapt', type: 'grid', triplet: false });
   assert.equal(parsed.trackList, 300, 'the rest is kept');
-  assert.deepEqual(parseLayout(JSON.stringify({ snap: { on: 'no', grid: 'triplet' } })).snap, { on: true, grid: 'adapt', type: 'grid' });
-  assert.deepEqual(parseLayout(JSON.stringify({ snap: { on: false } })).snap, { on: false, grid: 'adapt', type: 'grid' });
-  assert.deepEqual(parseLayout(JSON.stringify({ snap: 'bar' })).snap, { on: true, grid: 'adapt', type: 'grid' });
+  assert.deepEqual(parseLayout(JSON.stringify({ snap: { on: 'no', grid: 'triplet' } })).snap, { on: true, grid: 'adapt', type: 'grid', triplet: false });
+  assert.deepEqual(parseLayout(JSON.stringify({ snap: { on: false } })).snap, { on: false, grid: 'adapt', type: 'grid', triplet: false });
+  assert.deepEqual(parseLayout(JSON.stringify({ snap: 'bar' })).snap, { on: true, grid: 'adapt', type: 'grid', triplet: false });
   // The store applies and saves it.
   const saved = new Map<string, string>();
   const store = createLayoutStore({ storage: { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => void saved.set(k, v) } });
   store.dispatch({ type: 'setGrid', grid: 'bar' });
   store.dispatch({ type: 'snapToggle' });
-  assert.deepEqual((JSON.parse(saved.get(LAYOUT_KEY)!) as { snap: unknown }).snap, { on: false, grid: 'bar', type: 'grid' });
+  assert.deepEqual((JSON.parse(saved.get(LAYOUT_KEY)!) as { snap: unknown }).snap, { on: false, grid: 'bar', type: 'grid', triplet: false });
+});
+
+// m5c-ui-toolbar-ruler (UI redesign 11.1, "The grid"; Phase 1's snap state):
+// the note values and Triplets are kept in siann.layout.v1 with the rest of
+// the snap state; a stored layout without triplet reads false, an unknown
+// grid still reads Adapt to Zoom.
+test('snap.grid takes the five note values, snap.triplet round-trips and the snapTriplet action toggles it', () => {
+  for (const grid of ['1/2', '1/4', '1/8', '1/16', '1/32'] as const) {
+    const state = reduce(start(), { type: 'setGrid', grid });
+    assert.equal(state.layout.snap.grid, grid);
+    assert.equal(parseLayout(serializeLayout(state.layout)).snap.grid, grid, grid);
+  }
+  const on = reduce(reduce(start(), { type: 'setGrid', grid: '1/16' }), { type: 'snapTriplet' });
+  assert.deepEqual(on.layout.snap, { on: true, grid: '1/16', type: 'grid', triplet: true });
+  assert.deepEqual(parseLayout(serializeLayout(on.layout)).snap, { on: true, grid: '1/16', type: 'grid', triplet: true });
+  const off = reduce(on, { type: 'snapTriplet' });
+  assert.equal(off.layout.snap.triplet, false);
+  assert.equal(parseLayout(serializeLayout(off.layout)).snap.triplet, false);
+  // Without triplet, or with a bad one: false. An unknown grid: Adapt to Zoom.
+  assert.equal(parseLayout(JSON.stringify({ snap: { on: true, grid: '1/8' } })).snap.triplet, false);
+  assert.equal(parseLayout(JSON.stringify({ snap: { on: true, grid: '1/8', triplet: 'yes' } })).snap.triplet, false);
+  assert.deepEqual(parseLayout(JSON.stringify({ snap: { on: true, grid: '1/64', triplet: true } })).snap, { on: true, grid: 'adapt', type: 'grid', triplet: true });
+  // The store saves it.
+  const saved = new Map<string, string>();
+  const store = createLayoutStore({ storage: { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => void saved.set(k, v) } });
+  store.dispatch({ type: 'setGrid', grid: '1/32' });
+  store.dispatch({ type: 'snapTriplet' });
+  assert.deepEqual((JSON.parse(saved.get(LAYOUT_KEY)!) as { snap: unknown }).snap, { on: true, grid: '1/32', type: 'grid', triplet: true });
 });
 
 test('the zone rule reserves the track list and 360 px for the event display', () => {
@@ -524,41 +552,61 @@ test('auto-scroll and the primary time format: defaults, F and the period key, k
 });
 
 // m5b-ui-inserts-master landed the rack switches (mixer-racks; UI redesign
-// 3.4) with Inserts; m5b-ui-sends-buses adds Routing and Sends (10.11, 25):
-// one rack at a time, kept in siann.layout.v1 as racks.shown; pressing the
-// lit switch turns it off (none lit: the rack row is the empty box),
-// pressing another lights it alone; a layout stored by m5b-ui-inserts-master
-// (racks.inserts true or false) reads as "inserts" or none.
-test('the rack switches: Inserts lit by default, one lit at a time, a lit one pressed turns it off, parsed and stored', () => {
-  assert.deepEqual(DEFAULT_LAYOUT.racks, { shown: 'inserts' });
+// 3.4) with Inserts; m5b-ui-sends-buses added Routing and Sends (10.11, 25).
+// m5c-ui-mixconsole (11.1, "MixConsole strips") shows up to two racks at
+// once: racks.shown is a list of at most two, in the order they were lit;
+// pressing a lit switch turns it off, pressing an unlit one lights it and,
+// with two lit, the one lit earliest goes off. A stored string reads as a
+// one-item list, null as empty, m5b-ui-inserts-master's racks.inserts as
+// before; anything else, a list longer than two or with a duplicate, the
+// default (Inserts alone).
+test('the rack switches: Inserts lit by default, up to two lit, a third drops the earliest, a lit one pressed turns it off', () => {
+  assert.deepEqual(DEFAULT_LAYOUT.racks, { shown: ['inserts'] });
   const off = reduce(start(), { type: 'rack', rack: 'inserts' });
-  assert.deepEqual(off.layout.racks, { shown: null }, 'the lit switch pressed: none lit');
-  assert.deepEqual(reduce(off, { type: 'rack', rack: 'inserts' }).layout.racks, { shown: 'inserts' });
+  assert.deepEqual(off.layout.racks, { shown: [] }, 'the lit switch pressed: none lit');
+  assert.deepEqual(reduce(off, { type: 'rack', rack: 'inserts' }).layout.racks, { shown: ['inserts'] });
   const sends = reduce(start(), { type: 'rack', rack: 'sends' });
-  assert.deepEqual(sends.layout.racks, { shown: 'sends' }, 'another pressed lights it alone');
-  assert.deepEqual(reduce(sends, { type: 'rack', rack: 'routing' }).layout.racks, { shown: 'routing' });
+  assert.deepEqual(sends.layout.racks, { shown: ['inserts', 'sends'] }, 'another pressed lights it beside the first');
+  const routing = reduce(sends, { type: 'rack', rack: 'routing' });
+  assert.deepEqual(routing.layout.racks, { shown: ['sends', 'routing'] }, 'a third lit: the one lit earliest goes off');
+  assert.deepEqual(reduce(routing, { type: 'rack', rack: 'sends' }).layout.racks, { shown: ['routing'] }, 'a lit one pressed goes off, the other stays');
+  assert.deepEqual(reduce(routing, { type: 'rack', rack: 'inserts' }).layout.racks, { shown: ['routing', 'inserts'] });
+  // visible: adds without toggling, removes without toggling.
   assert.equal(reduce(off, { type: 'rack', rack: 'inserts', visible: false }), off, 'unchanged: the same state');
-  assert.deepEqual(reduce(off, { type: 'rack', rack: 'routing', visible: true }).layout.racks, { shown: 'routing' });
+  assert.equal(reduce(sends, { type: 'rack', rack: 'sends', visible: true }), sends, 'already lit: the same state');
+  assert.deepEqual(reduce(off, { type: 'rack', rack: 'routing', visible: true }).layout.racks, { shown: ['routing'] });
+  assert.deepEqual(reduce(sends, { type: 'rack', rack: 'routing', visible: true }).layout.racks, { shown: ['sends', 'routing'] });
+  assert.deepEqual(reduce(sends, { type: 'rack', rack: 'inserts', visible: false }).layout.racks, { shown: ['sends'] });
   assert.deepEqual(reduce(start(), { type: 'rack', rack: 'eq' as 'inserts' }).layout, DEFAULT_LAYOUT, 'an unknown rack changes nothing');
   // The zones are untouched.
   assert.deepEqual(off.layout.sizes, DEFAULT_LAYOUT.sizes);
+});
+
+test('the rack switches are parsed from every stored shape, and saved and read back', () => {
   // A layout stored before the switches has no racks: the default.
-  assert.deepEqual(parseLayout(JSON.stringify({ trackList: 300 })).racks, { shown: 'inserts' });
-  for (const bad of ['no', 1, null, { inserts: 'off' }, { shown: 'eq' }]) assert.deepEqual(parseLayout(JSON.stringify({ racks: bad })).racks, { shown: 'inserts' }, JSON.stringify(bad));
-  // The migration from m5b-ui-inserts-master's field.
-  assert.deepEqual(parseLayout(JSON.stringify({ racks: { inserts: false } })).racks, { shown: null });
-  assert.deepEqual(parseLayout(JSON.stringify({ racks: { inserts: true } })).racks, { shown: 'inserts' });
-  for (const shown of ['routing', 'inserts', 'sends', null] as const) assert.deepEqual(parseLayout(JSON.stringify({ racks: { shown } })).racks, { shown });
-  const layout: Layout = { ...DEFAULT_LAYOUT, racks: { shown: 'sends' } };
+  assert.deepEqual(parseLayout(JSON.stringify({ trackList: 300 })).racks, { shown: ['inserts'] });
+  const bad: unknown[] = ['no', 1, null, { inserts: 'off' }, { shown: 'eq' }, { shown: ['eq'] }, { shown: ['inserts', 'eq'] }, { shown: 3 }];
+  // A list longer than two, or with a duplicate, is not a state the switches make.
+  bad.push({ shown: ['routing', 'inserts', 'sends'] }, { shown: ['sends', 'sends'] });
+  for (const value of bad) assert.deepEqual(parseLayout(JSON.stringify({ racks: value })).racks, { shown: ['inserts'] }, JSON.stringify(value));
+  // m5b-ui-sends-buses stored one rack or null.
+  for (const shown of ['routing', 'inserts', 'sends'] as const) assert.deepEqual(parseLayout(JSON.stringify({ racks: { shown } })).racks, { shown: [shown] });
+  assert.deepEqual(parseLayout(JSON.stringify({ racks: { shown: null } })).racks, { shown: [] });
+  // m5b-ui-inserts-master stored racks.inserts.
+  assert.deepEqual(parseLayout(JSON.stringify({ racks: { inserts: false } })).racks, { shown: [] });
+  assert.deepEqual(parseLayout(JSON.stringify({ racks: { inserts: true } })).racks, { shown: ['inserts'] });
+  // Lists, in the order lit.
+  for (const shown of [[], ['sends'], ['sends', 'routing'], ['inserts', 'sends']]) assert.deepEqual(parseLayout(JSON.stringify({ racks: { shown } })).racks, { shown });
+  const layout: Layout = { ...DEFAULT_LAYOUT, racks: { shown: ['sends', 'inserts'] } };
   assert.deepEqual(parseLayout(serializeLayout(layout)), layout);
 
   const saved = new Map<string, string>();
   const store = createLayoutStore({ storage: { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => void saved.set(k, v) } });
   store.dispatch({ type: 'rack', rack: 'routing' });
-  assert.deepEqual((JSON.parse(saved.get(LAYOUT_KEY)!) as { racks: unknown }).racks, { shown: 'routing' });
+  assert.deepEqual((JSON.parse(saved.get(LAYOUT_KEY)!) as { racks: unknown }).racks, { shown: ['inserts', 'routing'] });
   // A reload reads it back.
   const reloaded = createLayoutStore({ storage: { getItem: (k) => saved.get(k) ?? null, setItem: () => undefined } });
-  assert.deepEqual(reloaded.getSnapshot().layout.racks, { shown: 'routing' });
+  assert.deepEqual(reloaded.getSnapshot().layout.racks, { shown: ['inserts', 'routing'] });
 });
 
 // m5b-ui-media: the right zone has the Plans and the Media tab (UI redesign
