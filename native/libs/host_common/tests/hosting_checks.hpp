@@ -169,7 +169,8 @@ inline std::vector<float> keyedNoise(std::uint32_t seed) {
 }
 
 // m6c-sidechain: the test plugin's "sidechain" layout outputs main minus key,
-// delayed by 64. `load` makes a fresh instance (the layout is set around it).
+// delayed by 64. `load` makes a fresh instance (the layout is set around it); a
+// keyed slot's owner then calls setSidechainEnabled(true), as these blocks do.
 // A key equal to the main input nulls; without a key the main input passes; a mono
 // main view does not shift the key (by port: the main port gets {noise, silence},
 // the key port {noise, noise}, so the right output is minus the noise).
@@ -183,7 +184,9 @@ inline void checkSidechain(const std::function<std::unique_ptr<host::PluginInsta
     {
         auto instance = load();
         CHECK(instance->capabilities().sidechain);
+        instance->control().setSidechainEnabled(true);
         CHECK(instance->sidechainChannels() == 2);
+        CHECK(instance->latencyFrames() == static_cast<int>(latency));
         const KeyedRun run = runKeyed(*instance, main, main);
         bool silent = true;
         for (const auto& channel : run.output) {
@@ -205,6 +208,7 @@ inline void checkSidechain(const std::function<std::unique_ptr<host::PluginInsta
     }
     {
         auto instance = load();
+        instance->control().setSidechainEnabled(true);
         const KeyedRun run = runKeyed(*instance, {main[0]}, {main[0], main[0]});
         bool mapped = true;
         for (std::size_t i = 0; i < main[0].size(); ++i) {
@@ -213,6 +217,48 @@ inline void checkSidechain(const std::function<std::unique_ptr<host::PluginInsta
         CHECK(mapped);
         CHECK(run.allocations == 0);
     }
+}
+
+// m6c-sidechain: the test plugin's "sidechainMono" layout has a mono sidechain
+// port, subtracted from both channels: the port takes the mean of the key's left
+// and right, so the output is main minus that mean, delayed by 64.
+inline void checkMonoSidechain(const std::function<std::unique_ptr<host::PluginInstance>()>& load) {
+    const ScopedEnvironment layout("SIANN_TEST_PLUGIN_LAYOUT", "sidechainMono");
+    constexpr std::size_t latency = 64;
+    const auto delayed = [](const std::vector<float>& signal, std::size_t frame) {
+        return frame < latency ? 0.0f : signal[frame - latency];
+    };
+    auto instance = load();
+    CHECK(instance->capabilities().sidechain);
+    instance->control().setSidechainEnabled(true);
+    CHECK(instance->sidechainChannels() == 1);
+    const std::vector<std::vector<float>> main{keyedNoise(6), keyedNoise(7)};
+    const std::vector<float> left = keyedNoise(8);
+    const std::vector<float> right = keyedNoise(9);
+    std::vector<float> mean(left.size());
+    for (std::size_t i = 0; i < left.size(); ++i) {
+        mean[i] = (left[i] + right[i]) * 0.5f;
+    }
+    const KeyedRun run = runKeyed(*instance, main, {left, right});
+    bool meaned = true;
+    for (std::size_t c = 0; c < 2; ++c) {
+        for (std::size_t i = 0; i < mean.size(); ++i) {
+            meaned = meaned && run.output[c][i] == delayed(main[c], i) - delayed(mean, i);
+        }
+    }
+    CHECK(meaned);
+    CHECK(run.allocations == 0);
+    // A mono key goes to the port as it is.
+    auto second = load();
+    second->control().setSidechainEnabled(true);
+    const KeyedRun one = runKeyed(*second, main, {left});
+    bool direct = true;
+    for (std::size_t c = 0; c < 2; ++c) {
+        for (std::size_t i = 0; i < left.size(); ++i) {
+            direct = direct && one.output[c][i] == delayed(main[c], i) - delayed(left, i);
+        }
+    }
+    CHECK(direct);
 }
 
 // Silence through the plugin, so a plugin whose processor learns parameters from

@@ -323,7 +323,7 @@ graph::NodeId wireMaster(GraphBuilder& builder, const model::Document& document,
 }
 
 int keyChannels(const model::PluginSlot& slot, const host::PluginInstance& instance) {
-    return slot.sidechain && !slot.bypass && instance.capabilities().sidechain ? 2 : 0;
+    return slot.sidechain && !slot.bypass && instance.sidechainChannels() > 0 ? 2 : 0;
 }
 
 void wireSidechains(GraphBuilder& builder, const model::Document& document,

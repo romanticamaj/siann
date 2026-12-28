@@ -70,7 +70,7 @@ public:
         out.sidechain = keyed;
         return out;
     }
-    int sidechainChannels() const noexcept override { return keyed ? 2 : 0; }
+    int sidechainChannels() const noexcept override { return keyed && !refusesKey ? 2 : 0; }
     int latencyFrames() const override { return latency_.load(); }
     int tailFrames() const override { return 0; }
     void process(const host::AudioBufferView& input, const host::AudioBufferView& output,
@@ -125,6 +125,8 @@ public:
     bool midiInput = false;
     // Before a node is built around the instance (m6c-sidechain).
     bool keyed = false;
+    // With `keyed`: the capability stays, the sidechain port reports no channels.
+    bool refusesKey = false;
     // The key view's channels in the last block (0: no key).
     std::atomic<int> lastKeyChannels{-1};
     std::size_t receivedCount = 0;

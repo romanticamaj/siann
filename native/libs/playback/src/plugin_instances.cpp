@@ -171,15 +171,25 @@ void PluginInstanceTable::sync(const model::Document& document) {
                 entry.slot = *slot;  // bypass and name follow the document
                 entry.inDocument = true;
                 entry.adopted = false;
+                keySlot(entry);
                 continue;
             }
         }
-        install(*slot, loadPlugin(*slot, hosts_, registry_, bundle_, sampleRate_, maxBlockFrames_));
+        keySlot(install(*slot, loadPlugin(*slot, hosts_, registry_, bundle_, sampleRate_, maxBlockFrames_)));
     }
     for (auto& [id, entry] : entries_) {
         entry->inDocument = present.count(id) != 0;
     }
     collect();
+}
+
+// m6c-sidechain: the instance's sidechain bus follows the slot's key, before the
+// compile asks for the slot's node (engine::keyChannels reads the channels). An
+// instance a graph still processes is held out of it meanwhile, as for setState.
+void PluginInstanceTable::keySlot(Entry& entry) {
+    if (entry.instance) {
+        entry.instance->control().setSidechainEnabled(entry.slot.sidechain.has_value());
+    }
 }
 
 void PluginInstanceTable::adopt(const model::PluginSlot& slot, std::unique_ptr<host::PluginInstance> instance,
@@ -483,6 +493,8 @@ RenderInstanceSet::RenderInstanceSet(const model::Document& document, const Plug
         if (loaded.instance) {
             // Read here, on the control thread: the render compiles on its own thread.
             parameterIds_.emplace(slot->id, parameterIds(*loaded.instance));
+            // m6c-sidechain: the sidechain bus of a keyed slot, before the compile.
+            loaded.instance->control().setSidechainEnabled(slot->sidechain.has_value());
             instances_.emplace(slot->id, std::move(loaded.instance));
         }
         if (loaded.error) {

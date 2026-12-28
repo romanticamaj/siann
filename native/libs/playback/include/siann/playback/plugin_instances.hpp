@@ -197,6 +197,7 @@ private:
         std::unique_ptr<host::PluginInstance> instance;
     };
     Entry& install(const model::PluginSlot& slot, LoadedPlugin loaded);
+    void keySlot(Entry& entry);
     void tell(Entry& entry, bool coming);
     void resync(Entry& entry);
     bool pinned(std::uint64_t index) const;

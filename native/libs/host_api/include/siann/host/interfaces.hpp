@@ -182,6 +182,10 @@ struct PluginCapabilities {
     bool sampleAccurateParameters = false;
     bool midiInput = false;
     bool midiOutput = false;
+    // The plugin has a sidechain port the host can feed (m6c-sidechain): for CLAP
+    // a second audio input port; for JUCE's formats a second input bus that is
+    // enabled, or that the plugin let the host enable with at least one channel
+    // when the host tried it at load. A plugin that refuses the bus reports false.
     bool sidechain = false;
     bool variableLatency = false;
     bool editor = false;
@@ -252,6 +256,18 @@ public:
     // allocates or posts a message. Formats that read on the reporting thread do
     // nothing.
     virtual void pollStale() = 0;
+    // m6c-sidechain. Main thread, from the owner, with the slot's document state:
+    // true while the slot names a key source. JUCE's formats enable the plugin's
+    // second input bus only then, and put it back as the plugin had it at load
+    // when the key goes, so an unkeyed slot runs the plugin with the buses it has
+    // always had (a VST3 that listens to its aux bus whenever the bus is active
+    // would otherwise key on silence). The change re-prepares the plugin: a
+    // process() call in flight finishes first, later ones pass their input
+    // through until this returns, and the plugin's delay lines start empty.
+    // Latency and tail are read again. A plugin that refuses changes nothing and
+    // keeps reporting 0 from sidechainChannels(). Formats whose sidechain port
+    // is always there (CLAP) do nothing, which is this default.
+    virtual void setSidechainEnabled(bool enabled) { (void)enabled; }
 };
 
 // A loaded plugin as the audio thread sees it. Message-shaped, like PluginControl.
@@ -286,8 +302,10 @@ public:
         (void)key;
         process(input, output, events);
     }
-    // Any thread: the channels of the plugin's sidechain port (its first input port
-    // after the main one), 0 without one.
+    // Any thread: the channels of the plugin's sidechain port as it is now (its
+    // first input port after the main one), 0 without one and 0 while a JUCE
+    // format's sidechain bus is disabled (PluginControl::setSidechainEnabled). The
+    // graph gives a slot a key port only when this is above 0 (engine::keyChannels).
     virtual int sidechainChannels() const noexcept { return 0; }
     // Main thread, from the driver that calls process(): true when its callback
     // source starts, false once it has stopped. A format that waits for a block to

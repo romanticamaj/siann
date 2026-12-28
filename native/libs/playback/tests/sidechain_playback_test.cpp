@@ -1,8 +1,14 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <initializer_list>
+#include <memory>
+#include <string>
+#include <vector>
 
 #include "support/live_rig.hpp"
 #include "siann/hash/jcs.hpp"
@@ -82,6 +88,111 @@ struct KeyFixture : SourceFixture {
     KeyFixture() { exec(insertSlot("slt_key", "trk_a")); }
 };
 
+// An instance whose sidechain bus exists only while its owner has enabled it, as
+// a JUCE format's does (PluginControl::setSidechainEnabled): it passes its main
+// input through and records what it was told and the key it was handed. With
+// `refuses` the bus never comes: the capability stays and no channels are reported.
+class BusOnDemandInstance final : public host::PluginInstance, private host::PluginControl {
+public:
+    explicit BusOnDemandInstance(bool refuses) : refuses_(refuses) {}
+
+    host::PluginCapabilities capabilities() const override {
+        host::PluginCapabilities out;
+        out.sidechain = true;
+        return out;
+    }
+    int latencyFrames() const override { return 0; }
+    int tailFrames() const override { return 0; }
+    void process(const host::AudioBufferView& input, const host::AudioBufferView& output,
+                 host::EventList events) noexcept override {
+        processWithKey(input, host::AudioBufferView{}, output, events);
+    }
+    void processWithKey(const host::AudioBufferView& input, const host::AudioBufferView& key,
+                        const host::AudioBufferView& output, host::EventList) noexcept override {
+        keyChannelsSeen.store(key.channelCount);
+        for (int c = 0; c < output.channelCount; ++c) {
+            for (int i = 0; i < output.frames; ++i) {
+                output.channels[c][i] = c < input.channelCount ? input.channels[c][i] : 0.0f;
+            }
+        }
+    }
+    int sidechainChannels() const noexcept override { return enabled.load() && !refuses_ ? 2 : 0; }
+    std::uint64_t midiOutputOverflows() const noexcept override { return 0; }
+    std::uint64_t midiOutputSysex() const noexcept override { return 0; }
+    host::PluginControl& control() override { return *this; }
+
+    std::atomic<bool> enabled{false};
+    std::atomic<int> enableCalls{0};
+    std::atomic<int> keyChannelsSeen{-1};
+
+private:
+    std::vector<std::uint8_t> getState() override { return {}; }
+    void setState(const std::vector<std::uint8_t>&) override {}
+    std::vector<host::PluginParameterInfo> parameters() const override { return {}; }
+    double getParameter(int) const override { return 0.0; }
+    void setParameter(int, double) override {}
+    void openEditor(host::EditorOwner) override {}
+    void closeEditor() override {}
+    bool editorOpen() const override { return false; }
+    std::uintptr_t editorNativeHandle() const override { return 0; }
+    void setEventSink(std::function<void(const host::PluginEvent&)>) override {}
+    void pollStale() override {}
+    void setSidechainEnabled(bool on) override {
+        enabled.store(on);
+        enableCalls.fetch_add(1);
+    }
+
+    bool refuses_;
+};
+
+// Hosts BusOnDemandInstance as the format "vst3"; the install is the registry's.
+class BusOnDemandHost final : public host::PluginHost {
+public:
+    std::vector<host::PluginDescriptor> scan(const std::vector<std::string>&) override { return {}; }
+    std::vector<host::PluginDescriptor> scanPath(const std::string&) override { return {}; }
+    std::unique_ptr<host::PluginInstance> instantiate(const host::PluginDescriptor&, std::int64_t, int) override {
+        auto instance = std::make_unique<BusOnDemandInstance>(refuses);
+        last = instance.get();
+        return instance;
+    }
+    bool refuses = false;
+    BusOnDemandInstance* last = nullptr;
+};
+
+const host::PluginRegistry& approvedBusOnDemand() {
+    static const host::PluginRegistry registry = [] {
+        host::PluginRegistry r;
+        r.addScanned("vst3", SIANN_TEST_PLUGIN_CLAP, "org.siann.bus-on-demand");
+        r.setProbed("vst3", SIANN_TEST_PLUGIN_CLAP, "org.siann.bus-on-demand", "org.siann.bus-on-demand");
+        r.approve("vst3", SIANN_TEST_PLUGIN_CLAP, true);
+        return r;
+    }();
+    return registry;
+}
+
+std::string insertBusOnDemand(const std::string& slotId, const std::string& trackId) {
+    return R"({"op":"plugin.insert","trackId":")" + trackId + R"(","index":0,"slotId":")" + slotId +
+           R"(","descriptor":{"format":"vst3","uid":"org.siann.bus-on-demand","path":)" +
+           jcs::canonicalize(json::Value(std::string(SIANN_TEST_PLUGIN_CLAP))) + R"(},"stateBlob":null})";
+}
+
+PlaybackOptions busOnDemandOptions(BusOnDemandHost& host) {
+    PlaybackOptions o = testOptions();
+    o.pluginHosts = playback::PluginHosts{{"vst3", &host}};
+    o.pluginRegistry = &approvedBusOnDemand();
+    return o;
+}
+
+void pumpPlain(Live& live, int blocks) {
+    for (int b = 0; b < blocks; ++b) {
+        live.inFlightBefore.push_back(live.engine.driver().transitionInFlight());
+        live.device.pumpAll(1, live.out);
+        live.engine.tick();
+        live.engine.butler().runOnce();
+        live.engine.tick();
+    }
+}
+
 PlaybackOptions pluginOptions(host::ClapPluginHost& host) {
     PlaybackOptions o = testOptions();
     o.pluginHosts = playback::PluginHosts{{"clap", &host}};
@@ -110,7 +221,7 @@ bool silent(const Live& live, int from, int to) {
     return true;
 }
 
-void edit(KeyFixture& f, Live& live, const std::string& json) {
+void edit(SourceFixture& f, Live& live, const std::string& json) {
     f.exec(json);
     live.engine.update(f.doc());
 }
@@ -176,6 +287,71 @@ TEST_CASE("Muting the sidechain's source track silences the key", "[playback][pl
     pump(live, host, 10);
     // The key is post-fader: muted, A minus nothing is heard.
     CHECK_FALSE(silent(live, 14, 20));
+}
+
+// Spec, "siann-host": an instance's sidechain bus follows its slot's key. The
+// table tells the instance before each compile, so the node gets its key port
+// only while the instance reports the bus's channels.
+TEST_CASE("The table enables an instance's sidechain bus while its slot is keyed, and only then",
+          "[playback][plugin][sidechain]") {
+    SourceFixture f;
+    f.exec(insertBusOnDemand("slt_key", "trk_a"));
+    BusOnDemandHost host;
+    Live live(f.session, busOnDemandOptions(host));
+    BusOnDemandInstance* instance = host.last;
+    REQUIRE(instance != nullptr);
+    REQUIRE(live.engine.plugins().instance("slt_key") == instance);
+    pumpPlain(live, 6);
+    CHECK(instance->enableCalls.load() > 0);  // told, with the unkeyed slot
+    CHECK_FALSE(instance->enabled.load());
+    CHECK(instance->keyChannelsSeen.load() == 0);
+
+    edit(f, live, R"({"op":"plugin.set_sidechain","slotId":"slt_key","source":{"trackId":"trk_b"}})");
+    pumpPlain(live, 12);
+    CHECK(instance->enabled.load());
+    CHECK(instance->keyChannelsSeen.load() == 2);
+    CHECK(live.engine.plugins().instance("slt_key") == instance);
+
+    // A render's own instance of the keyed slot is told too.
+    {
+        BusOnDemandHost renderHost;
+        playback::RenderInstanceSet set(f.doc(), playback::PluginHosts{{"vst3", &renderHost}}, &approvedBusOnDemand(),
+                                        f.session.bundlePath(), 128);
+        REQUIRE(renderHost.last != nullptr);
+        CHECK(renderHost.last->enabled.load());
+        const auto node = set.pluginNode(*f.doc().pluginSlot("slt_key"), 2);
+        REQUIRE(node != nullptr);
+        CHECK(node->inputPorts() == std::vector<int>{2, 2});
+    }
+
+    edit(f, live, R"({"op":"plugin.set_sidechain","slotId":"slt_key","source":null})");
+    pumpPlain(live, 12);
+    CHECK_FALSE(instance->enabled.load());
+    CHECK(instance->keyChannelsSeen.load() == 0);
+}
+
+TEST_CASE("A keyed slot whose instance refuses its sidechain bus gets no key port", "[playback][plugin][sidechain]") {
+    SourceFixture f;
+    f.exec(insertBusOnDemand("slt_key", "trk_a"));
+    f.key("slt_key", R"({"trackId":"trk_b"})");
+    BusOnDemandHost host;
+    host.refuses = true;
+    Live live(f.session, busOnDemandOptions(host));
+    BusOnDemandInstance* instance = host.last;
+    REQUIRE(instance != nullptr);
+    pumpPlain(live, 8);
+    CHECK(instance->enabled.load());  // asked for
+    CHECK(instance->capabilities().sidechain);
+    CHECK(instance->sidechainChannels() == 0);  // and refused
+    CHECK(instance->keyChannelsSeen.load() == 0);
+    CHECK_FALSE(silent(live, 2, 8));  // A is heard, with nothing subtracted
+    BusOnDemandHost renderHost;
+    renderHost.refuses = true;
+    playback::RenderInstanceSet set(f.doc(), playback::PluginHosts{{"vst3", &renderHost}}, &approvedBusOnDemand(),
+                                    f.session.bundlePath(), 128);
+    const auto node = set.pluginNode(*f.doc().pluginSlot("slt_key"), 2);
+    REQUIRE(node != nullptr);
+    CHECK(node->inputPorts() == std::vector<int>{2});
 }
 
 // The PDC null tests through the graph driver (spec, "Latency model"): the latent

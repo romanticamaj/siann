@@ -2689,10 +2689,13 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
   post-fader tap (the bus fader's output for a bus) to it. The host hands the
   key to the plugin's first input port after the main one: channel for channel,
   a mono port takes the mean of left and right, further channels and further
-  ports get silence. A slot whose instance reports no `sidechain` capability, a
-  bypassed slot, and a slot without an instance keep the routing in the document
-  and get no key edge (and so no latency from it). A monitored track's key edge
-  is an ordinary edge and keeps its compensation.
+  ports get silence. A slot whose instance reports no channels on its sidechain
+  port (`sidechainChannels()` is 0: no `sidechain` capability, or a plugin that
+  refused the bus), a bypassed slot, and a slot without an instance keep the
+  routing in the document and get no key port and no key edge (and so no latency
+  from it): `engine::keyChannels` asks the instance for the channels, not for
+  the capability flag. A monitored track's key edge is an ordinary edge and
+  keeps its compensation.
 - The main output (m5c-engine-io, Protocol v0 item 46) is an adjacent pair of the
   running device's outputs, `first, first + 1`, chosen per engine and kept with the
   device selection, never in the document; the default is the first two, and a pair
@@ -4216,14 +4219,37 @@ Shared by both targets:
   has none, and `process` is the no-key form) and reports the channel count of
   its sidechain port (`sidechainChannels()`, 0 without one); CLAP maps the key to
   its second audio input port, JUCE's formats to the channels of the second input
-  bus, which the host enables at load when the plugin has one. Mapping is by
+  bus. JUCE's formats enable that bus only while the slot is keyed: the owner of
+  the instance (the instance table before each compile, a render's instance set
+  when it loads) calls `PluginControl::setSidechainEnabled(keyed)` with whether
+  the slot names a source, and the host enables the bus for a keyed slot and
+  puts it back as the plugin had it at load when the key goes. An unkeyed slot
+  therefore runs the plugin with the buses it had before sidechains existed: a
+  VST3 that listens to its aux bus whenever the bus is active is not keyed by
+  silence. (The branch first enabled the bus at load for every plugin; changed
+  before landing, 2026-12-28.) The change re-prepares the plugin on the main
+  thread with no block inside it, like `setState`: a block in flight finishes,
+  later ones pass their input through until it returns, the plugin's delay
+  lines start empty, and latency and tail are read again; the held-out block
+  reads none of the channel layout being changed. `sidechainChannels()` is 0
+  while the bus is disabled. The `sidechain` capability says the port is
+  usable: for CLAP the second audio input port exists; for JUCE's formats the
+  second input bus is enabled with channels, or the plugin let the host enable
+  it with at least one channel, within the channel limit, when the host tried
+  at load (before `prepareToPlay`, the bus disabled again afterwards). A plugin
+  that lists a second input bus and refuses to enable it reports no capability,
+  no channels, and gets no key. Mapping is by
   port, never by flat channel index, so a mono track in front of a stereo main
   port does not shift the key: the main view fills the first port channel for
   channel, the key fills the second (a mono port takes the mean of left and
   right), further channels and further ports get silence. No lock, allocation or
   copy beyond the scratch already preallocated. The CLAP test plugin's
   `sidechain` layout and the desktop test plugin's `sidechain` layout each output
-  main minus key (before the delay), so each adapter has a null test.
+  main minus key (before the delay), so each adapter has a null test; both have a
+  `sidechainMono` layout for the mean. The desktop test plugin also has
+  `sidechainExternal` (while its bus is enabled it outputs the key alone: the
+  test that an unkeyed slot still hears its main input) and `sidechainRefused`
+  (the bus is listed and never enabled).
 - Capability flags per instance (sample-accurate params, MIDI in/out, sidechain,
   variable latency, editor) are reported to the command layer and to agents. Where
   (m4-juce-formats, decided 2026-11-08): `engine.capabilities` carries the host's

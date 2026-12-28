@@ -118,6 +118,10 @@ public:
 private:
     static constexpr int ringFrames = 1024;  // a power of two above longLatency
 
+    // The sidechain bus of SIANN_TEST_PLUGIN_LAYOUT (processor.cpp), read when the
+    // plugin is made.
+    enum class Sidechain { none, stereo, mono, refused, external };
+    static Sidechain sidechainFromEnvironment();
     static BusesProperties busesFromEnvironment();
 
     void parameterValueChanged(int parameterIndex, float newValue) override;
@@ -129,6 +133,7 @@ private:
     void watchRestart();
     void takeNotes(const juce::MidiBuffer& midi, juce::AudioBuffer<float>& buffer);
 
+    const Sidechain sidechain_ = sidechainFromEnvironment();
     juce::AudioParameterBool* latency_;
     juce::AudioParameterFloat* gain_;
     juce::AudioParameterBool* futureState_;

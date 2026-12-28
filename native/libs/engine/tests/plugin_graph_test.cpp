@@ -619,3 +619,42 @@ TEST_CASE("A slot whose instance has no sidechain, or that is bypassed, gets no 
     CHECK(bypassedLatency == plainLatency);
     CHECK(siann::engine::keyChannels(*f.doc().pluginSlot("slt_key"), DoublePlugin{}) == 0);
 }
+
+// The capability flag alone gives no key port: the port follows the channels the
+// instance reports for its sidechain port (a JUCE format whose plugin refused the
+// bus reports none).
+TEST_CASE("A slot whose instance reports no sidechain channels gets no key port, edge or latency",
+          "[engine][plugin][sidechain]") {
+    KeyFixture f;
+    f.exec(insert("slt_delay", "trk_b", 0));
+    f.exec(insert("slt_key", "trk_a", 0));
+    const auto renderWith = [&](bool refuses, int* keyChannelsSeen) {
+        DoublePlugin delay(300);
+        DoublePlugin plugin;
+        plugin.keyed = true;
+        plugin.refusesKey = refuses;
+        KeyedSource source;
+        source.plugins = {{"slt_delay", &delay}, {"slt_key", &plugin}};
+        auto graph = compileDocument(f.doc(), f.library(), 128, &source);
+        auto out = std::make_pair(graph->totalLatency(), renderGraph(*graph, 0, 5'000, 48'000));
+        *keyChannelsSeen = plugin.lastKeyChannels.load();
+        return out;
+    };
+    int seen = -1;
+    const auto [plainLatency, plain] = renderWith(true, &seen);  // no key in the document yet
+    f.key("slt_key", R"({"trackId":"trk_b"})");
+    const auto [refusedLatency, refused] = renderWith(true, &seen);
+    CHECK(seen == 0);  // the node has its one port and hands the instance no key
+    CHECK(refused.samples == plain.samples);
+    CHECK(refusedLatency == plainLatency);
+    DoublePlugin refusing;
+    refusing.keyed = true;
+    refusing.refusesKey = true;
+    CHECK(refusing.capabilities().sidechain);
+    CHECK(siann::engine::keyChannels(*f.doc().pluginSlot("slt_key"), refusing) == 0);
+    // The same slot on an instance that takes the key: the edge and its latency.
+    const auto [keyedLatency, keyed] = renderWith(false, &seen);
+    CHECK(seen == 2);
+    CHECK(keyedLatency == 300);
+    CHECK(allZero(keyed));
+}

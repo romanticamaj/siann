@@ -136,7 +136,7 @@ TEST_CASE("plugin host: the CI-built AU is hosted", "[juce][plugin]") {
 }
 
 // m6c-sidechain (spec, "siann-host"): the key reaches an AU's second input bus,
-// which the host enables at load, by port.
+// which the host enables for a keyed slot, by port.
 TEST_CASE("plugin host: the key reaches an AU's sidechain bus by port", "[juce][plugin][sidechain]") {
     host::MainThreadLoop loop;
     REQUIRE(registerAudioUnitBundle(SIANN_TEST_PLUGIN_AU));

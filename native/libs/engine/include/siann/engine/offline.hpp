@@ -219,7 +219,10 @@ graph::NodeId wireMaster(graph::GraphBuilder& builder, const model::Document& do
 
 // m6c-sidechain (spec, "Channels and I/O"): the key port a slot's node gets, 2
 // (the source's stereo post-fader signal) when the slot has a sidechain, is not
-// bypassed and the instance reports the sidechain capability, else 0 (no edge).
+// bypassed and the instance reports channels on its sidechain port
+// (sidechainChannels() above 0, after the owner's setSidechainEnabled), else 0
+// (no edge). The capability flag alone is not enough: a plugin that refused its
+// sidechain bus gets no port, no edge and no latency from the key's path.
 // Every PluginNodeSource that hosts instances gives its node this many.
 int keyChannels(const model::PluginSlot& slot, const host::PluginInstance& instance);
 // m6c-sidechain, shared by the offline and the realtime graph, after wireMix and
