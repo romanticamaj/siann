@@ -39,6 +39,7 @@ gaps here when it lands.
 | **N** | Native Catch2, core-only build (`native/**/tests`, ctest) | `native` job | ubuntu, windows, macos | PR when `native/` changes; every push to main; nightly |
 | **R** | Native suite under Clang 20 RealtimeSanitizer (`-DSIANN_RTSAN=ON`, `halt_on_error=1`) + `[src]` | `rtsan` job | ubuntu only | as N |
 | **D** | Native suite with JUCE (`-DSIANN_WITH_JUCE=ON`: `siann_host_desktop_tests`, the JUCE half of `engine_launch_test`, `cli_realtime_test [juce]`) | `desktop` job | ubuntu (xvfb + openbox), windows, macos | PR when `native/libs/host_*`, `native/libs/playback`, `graph`, `realtime`, `apps/engine`, CMake or `app/` change; push to main; nightly |
+| **H** | Native suite of the headless host target (`-DSIANN_WITH_HEADLESS=ON`, the `headless` preset: `siann_host_headless_tests`, `headless_link_test`, `headless_configure_conflict_test`, and the whole native suite again with the headless siann-engine; no JUCE, no X11 installed) | `headless` job | ubuntu-24.04 only (ALSA; jackd2 for the JACK tests) | PR when `native/libs/host_*`, `native/libs/playback`, `graph`, `realtime`, `apps/engine` or CMake change (as D), and `native/libs/host_headless` (H alone); push to main; nightly. Locally `node scripts/check-all.js --only headless` (Linux; WSL on Windows) |
 | **P** | pluginval strictness 5 on `siann_test_plugin` (VST3; AU on macOS) | `desktop` job | VST3: all three; AU: macos | as D |
 | **U** | Electron unit tests (`app/test/unit`, `node --test` on `dist/`) | `app` job | ubuntu, windows, macos | PR when `app/` changes; push to main; nightly |
 | **E** | Playwright Electron e2e (`app/test/e2e`) against the core-only `siann-engine` on the fake device | `app` job | ubuntu (xvfb, 150 % scale), windows, macos | as U |
@@ -1657,7 +1658,24 @@ document without the fields hashes as before; a slot's `master` needs v3),
 `master_session_test`, `fixture-parity`, `protocol-parity`, `mcp_adapter_test`
 `[master]`.
 
-### The rest of M6b, M6c, M7 (not started), with the counts of M5b and M6a
+### M7 (landed features)
+
+| Feature | N | H | R | D | B | Platforms | Gaps |
+|---|---|---|---|---|---|---|---|
+| m7-headless-host (`siann-host-headless`: `AlsaAudioDevice`, `JackAudioDevice`, `AlsaMidiDevices`, `Lv2PluginHost`; the `headless` preset; `features.automation.precision.lv2`) | Y (the core build: `engine_plugins_test` "a core build has no VST3, AU or LV2 host") | Y (`alsa_audio_device_test` on a scripted PCM: the stop contract, xrun recovery, a lost PCM, S16/S32 conversion, what open() reports, no allocation on the audio path; `alsa_pcm_integration_test` through alsa-lib's null and file PCMs (`ALSA_CONFIG_PATH`): played and captured audio sample for sample, the stop contract, the listing; `jack_audio_device_test` against a dummy jackd of its own: the stop contract, loopback, the server going away; `alsa_midi_device_test` decoding (and the sequencer, gated, 3.1); `lv2_plugin_host_test` with siann_test_plugin's LV2 build: a scan that runs no plugin code, `scanPath`, latency reported and heard, state and `bad_state`, parameters, block-accurate parameter events, an instrument's MIDI at its offsets, owed note-offs, sysex counting and overflow, no allocation, `plugin_load_failed` for 32 channels and an unknown required feature, `editor_failed`; `headless_link_test` (no X11, xcb, Wayland, GTK or JUCE library in siann-engine's or the tests' dependencies, no `juce::` symbol), `headless_configure_conflict_test`; engine: `engine_plugins_test` (formats `["clap","lv2"]`, precision `lv2: "block"`, `plugin.instantiate` of the LV2 test plugin the registry scanned, `no_plugin_host` for vst3 and au), `engine_headless_device_test` (`ALSA/null` listed and run), `engine_launch_test` (no device, `engine.devices`)) | - (the headless suite runs under GCC; RTSan's job builds the core) | - | Y (`check-all-changed`, `ci-workflow`, `headless-preset`, `precision-docs`) | ubuntu (H) | the sequencer test needs `/dev/snd/seq`, which hosted runners lack (3.1); the arm64 board run is M7's later feature; no new method, so no MCP tool (rule 2); no UI; tour states changed: none |
+
+Per acceptance item (`m7-headless-host`): "No JUCE and no X11 in the headless
+build" `headless_link_test` (and the job installs no X11 package,
+`ci-workflow` "the headless job builds and tests the headless host on ubuntu with
+no X11 installed"; `headless-preset`); "ALSA device implements AudioDevice with
+the stop contract" `alsa_audio_device_test` (the cases of `fake_device_test`'s
+contract: no callback after `stop()`, a slow callback finished first, a second
+`stop()` a no-op, a restart, the lost report after the last callback, off the
+realtime thread) and `alsa_pcm_integration_test` on alsa-lib's null PCM; "LV2
+through lilv implements PluginHost" `lv2_plugin_host_test` (the shared
+`hosting_checks.hpp` checks of CLAP, VST3 and AU) and `engine_plugins_test`.
+
+### The rest of M6b, M6c, M7, with the counts of M5b and M6a
 
 No code, so no tests. What matters now is whether each acceptance item says how
 it will be tested. Share of acceptance items that name a test (unit, e2e,
@@ -1759,6 +1777,22 @@ onto session.create, media.import, plans, session.save and render.start.
   and the tour and the scenario are reference renderings, not per-OS behaviour.
   Display-dependent JUCE tests run under xvfb + openbox; e2e runs at 1.5 device
   pixel ratio there only.
+- **Linux only** (m7-headless-host, layer H): the headless host target. ALSA, the
+  ALSA sequencer and LV2 through lilv are Linux's; `SIANN_WITH_HEADLESS` refuses to
+  configure elsewhere (`headless_configure_conflict_test` checks the JUCE refusal,
+  `headless-preset` both). In the `headless` job nothing skips except the
+  sequencer case below: the ALSA tests use alsa-lib's own null and file PCMs and
+  the LV2 tests the in-tree test plugin. `check-all.js --only headless` runs it on
+  Linux and, on Windows, in WSL; without WSL (or without cmake, ninja, g++ and
+  libasound2-dev there) and on macOS the step reports skipped with that reason.
+- **`/dev/snd/seq` only** (m7-headless-host): `alsa_midi_device_test` "The ALSA
+  sequencer device takes a source's events, then reports the source gone" SKIPs
+  with "no ALSA sequencer (/dev/snd/seq)": hosted runners and WSL have no sound
+  modules. The decoding test beside it runs everywhere; a machine with the
+  sequencer (a Linux desktop, the M7 board) runs the device case.
+- **jackd on PATH** (m7-headless-host): `jack_audio_device_test`'s two server cases
+  SKIP with "jackd is not installed" where it is missing; the `headless` job
+  installs jackd2, so they run there. The no-library and no-server case never skips.
 - **Never**: Linux arm64 (spec CI matrix lists it; M7), macOS universal binary,
   TSAN builds (spec "Realtime safety" layer; not yet built).
 
@@ -1804,7 +1838,8 @@ A pull request runs only the jobs its paths need (`stepsForPath` in
 `native/libs/graph` or `native/libs/realtime` runs N, R **and D** (the JUCE
 build) since `m5b-nightly-quality` (gap 7 closed), not the installer's job; a
 change in another core library (`model`, `session`, `command`, ...) runs N and
-R only; a change in `native/` never runs the app e2e against the new engine
+R only; a change in `native/libs/host_headless` runs H alone, and every path that
+runs D runs H too (m7-headless-host); a change in `native/` never runs the app e2e against the new engine
 until main. The nightly schedule of `ci.yml` (18:30 UTC) runs everything;
 `nightly.yml` (00:45 UTC) runs the layers no pull request runs (T, Fn, A, Z, C,
 Pf), and `long-tests.yml` (03:17 UTC) layer L.
@@ -1908,6 +1943,11 @@ Playwright, which is not measured. The `bin/siann.js` branch figure, 42 % before
 | 17 | A DAWproject export of a file above 2 GiB: the exporter reads each file whole and its zip writer has no ZIP64, so only small RF64 files are copied | Low: such a take is hours long | stream the media into the zip with ZIP64 records | M7 hardening |
 
 ## 7. CI changes
+
+Since: the `headless` job (m7-headless-host, layer H) builds the headless preset's
+configuration on ubuntu-24.04 with `libasound2-dev`, `jackd2` and `ninja-build`
+and no X11 package, gated by the changes job's `headless` output (the `headless`
+step of `stepsForPath`), and `ci-ok` needs it.
 
 Done in this PR:
 

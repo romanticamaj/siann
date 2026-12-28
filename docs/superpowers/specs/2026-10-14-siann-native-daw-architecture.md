@@ -1330,6 +1330,7 @@ PDC determines graph structure, so it is part of compilation, not a post-pass.
 | CLAP plugins | Sample-accurate (events carry sample offsets), up to 1024 events a block beyond one per parameter; past that, a parameter's newest value lands at the start of the next block |
 | VST3 plugins | v1 through JUCE: block-accurate. Later option: a direct VST3 host path passing `IParameterChanges` with sample offsets |
 | AU plugins | Block-accurate (with sub-block splitting as a later option) |
+| LV2 plugins (headless) | Block-accurate: a control port holds one value per `run()`; the last value of a block's events per port is set before the plugin runs (m7-headless-host) |
 
 The documented precision is shown to users and agents.
 
@@ -1419,7 +1420,7 @@ M6a amendments (m6a-precision):
 4. Shown to users and agents. `engine.capabilities` carries
    `features.automation.precision`: `builtin: "sample"` and, for each format
    in `features.plugins.formats`, `clap: "sample"`, `vst3: "block"`, `au:
-   "block"` (one constant in `siann-host-api`); the MCP tool
+   "block"`, `lv2: "block"` (the headless build, m7-headless-host) (one constant in `siann-host-api`); the MCP tool
    `describe_capabilities` returns it, and `docs/schemas/protocol-plugins-v0.md`
    carries the table with these definitions. Each instance's
    `sampleAccurateParameters` (the `plugin.instantiate` result,
@@ -4061,6 +4062,61 @@ The interfaces below are defined in `siann-host-api`.
 - `AlsaAudioDevice` / `JackAudioDevice`, ALSA sequencer MIDI.
 - `Lv2PluginHost` via lilv (ISC).
 
+M7 amendments (m7-headless-host):
+
+1. The build. `SIANN_WITH_HEADLESS` (the `headless` preset, Linux only) builds
+   `siann-host-headless` and links it into siann-engine instead of the core-only
+   device stubs. It is refused beside `SIANN_WITH_JUCE` and off Linux at configure
+   time: one engine links one host target. No JUCE and no X11: `headless_link_test`
+   fails on any X11, xcb, Wayland, GTK or JUCE library among the engine's run-time
+   dependencies and on any `juce::` symbol in it. siann-cli is unchanged (its
+   realtime commands still need JUCE).
+2. Devices. `AlsaAudioDevice` opens a PCM by name (`ALSA/<pcm>`, the names
+   `snd_device_name_hint` lists; `ALSA/` alone is `default`) for interleaved
+   read/write, the session's rate where the PCM takes it, else its own (the
+   engine's device-side SRC applies), float, S32 or S16 in that order. Its thread
+   runs `SCHED_FIFO` where allowed and marks the callback realtime only; the
+   blocking `snd_pcm_readi`/`writei` stay outside that mark. An xrun (`-EPIPE`,
+   `-ESTRPIPE`) is recovered with `snd_pcm_recover` and the device runs on; any
+   other error, or a failed recovery, stops it and reports it lost, after the
+   last callback, on its own thread outside the realtime mark (the stop contract
+   of every `AudioDevice`). `JackAudioDevice` (`JACK/<server>`, `JACK/default`)
+   opens libjack at run time, so a board without JACK still starts; its process
+   callback is the realtime callback and a server shutdown reports the device
+   lost. `engine.devices` lists ALSA's PCMs and the default JACK server when one
+   runs; nothing notifies on a change (as on Linux with JUCE).
+3. MIDI. `AlsaMidiDevices` lists the sequencer ports that can be read and
+   subscribed (`<client>:<port>`); a device subscribes its own port to one and
+   turns note, key pressure, controller, program, channel pressure and pitch
+   bend events into MIDI bytes with steady-clock time stamps. The source's port
+   or client going away reports the device lost.
+4. LV2. `Lv2PluginHost` keeps one lilv world per host. `scan` reads each bundle's
+   Turtle and runs no plugin code (a bundle of one plugin is listed with its URI as
+   uid); `scanPath` lists every plugin of a bundle. Features: `urid:map`,
+   `urid:unmap`, `options:options` (sample rate, block lengths, sequence size)
+   and `buf-size:boundedBlockLength`; a plugin that requires another feature, an
+   option outside those, a port kind the host cannot connect, or more than 31
+   audio channels a way is `plugin_load_failed`. Control input ports are the
+   parameters (normalized over the port's range; ids are port symbols), control
+   outputs are read-only parameters; a `lv2:reportsLatency` port is the latency,
+   reported through the event sink when it changes. MIDI goes in and out as atom
+   sequences of `midi:MidiEvent`, at their offsets; the output counts its sysex
+   and, past 2048 events, an overflow. State is the control inputs and the
+   plugin's POD properties (`state:interface`), in SIANN's envelope. No editor:
+   `openEditor` is `editor_failed`. Threading: `instantiate`, `scanPath`,
+   `getState`, `setState` and `setParameter` are the main thread's; `run()` is
+   the audio thread's and takes no lock and allocates nothing (all buffers are
+   made at instantiation). `setState` and `setEventSink` hold `process()` out as
+   every host does (a block in flight finishes first; later ones pass input
+   through and owe their note-offs). A latency change follows `setParameter` by
+   its return: while blocks are coming a block reports it, otherwise a silent
+   block run under a pause does.
+5. Errors. The headless build answers `no_plugin_host` for `vst3` and `au` and
+   hosts `clap` and `lv2` (`features.plugins.formats`); the core-only build also
+   answers `no_plugin_host` for `lv2`. `no_audio_backend` stays the core-only
+   build's answer: the headless build opens real devices and answers `no_device` or
+   `device_open_failed`.
+
 Shared by both targets:
 
 - `ClapPluginHost` via the CLAP SDK. CLAP is the only format available in both
@@ -6208,7 +6264,8 @@ before adoption, including transitive dependencies.
 | ASIO | Steinberg ASIO SDK, bundled with JUCE 9 | GPLv3 option since October 2025; shipped (ADR-0017) |
 | VST3 | Steinberg VST3 SDK (via JUCE) | MIT since VST 3.8 |
 | CLAP hosting | CLAP SDK 1.2.10, first adopted in M4 by m4-clap-host | MIT |
-| LV2 hosting (headless) | lilv, serd, sord | ISC |
+| LV2 hosting (headless) | lilv 0.28.0, serd 0.32.10, sord 0.16.22, sratom 0.6.22, zix 0.8.2 and the LV2 1.18.10 headers, pinned to commits by m7-headless-host and built from source as static C libraries (`native/cmake/SiannLv2.cmake`) | ISC (each) |
+| ALSA (headless) | alsa-lib, the system's, linked; JACK's libjack opened at run time (`dlopen`), not linked | LGPL-2.1+ (dynamic); LGPL-2.1+ (not linked) |
 | Media decoding | dr_libs, libFLAC, libvorbis/libogg | public domain/MIT-0, BSD |
 | Resampling (offline and device-side realtime) | r8brain-free-src; libsamplerate as realtime fallback | MIT; BSD-2 |
 | Time-stretch | signalsmith-stretch (default); Rubber Band optional | MIT; GPL or commercial |
