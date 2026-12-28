@@ -1051,6 +1051,20 @@ zone's divider: no row covered, no stacking context above it); 3 `i18n-catalogs`
 shell.css), `ui-tokens`, e2e `i18n-fit`, `ux-tour` (the appended states, 91 to 98), the
 fidelity run's screenshots and the side-by-side pairs by eye.
 
+| Feature | N | D | U | E | F | M (tour) | Platforms | Gaps |
+|---|---|---|---|---|---|---|---|---|
+| m5c-ui-clips-automation (UI redesign 11.1, "The clip's menu", "The menu of empty space", "The info line", "Rows and the lane header", "A click adds a point, and W's menu"; the arrange mockup's `event-display-a` and `automation-a`) | - (no engine change) | - | Y (`clip-menu`: the clip menu's items, groups and keys from the preset, Glue and Show in Media without a key, the engine-wanting items absent, Split at Cursor, Glue and Loop Selection disabled with their reasons, the edit guard on every structural item, the head (title or "N clips"), the space menu's Paste disabled "Nothing copied", Import absent without the bridge, the tools as radios under "Tools", `menuOf` per context; `event-display`: both menus against `event-display-a`'s, `.mh`, `kbd`, `small`, `.chk`; `info-line-port`: six `b.num.ed`, End plain, `span.tip`, the hint line's "Right-click: menu", the fade curve button and `FadeCurveMenuView`; `fade-commands`: `fadeCurveCommand` over the selected clips with that fade; `clip-title`: `mutedTitle`; `drag-words`: bars, beats and sixteenths, under a sixteenth, across a tempo change; `automation-rows`: the default rows, the stored list's order and skipped keys, close, change, add, the parameter and add menus; `automation-lanes`: `scaleMarks`, `cursorValueText`; `lane-edit`: a segment click adds a point on the curve; `geometry`: 72 px rows and the 24 px add row; `layout`: `automationRows` round-tripped and per session; `automation-channel`: W's menu items and changes; `track-list-port`: the lane headers against `automation-a`'s `.lane-head` and `.lane-add`, the lane's own R, the value and point count, the armed write, the stored rows; `timeline-layers`: `contextAt` (clip selected, lane space at the edit frame, a row), a segment click, the scale's marks, Object Selection adding a point on empty row space; `i18n-catalogs`) | Y (`clips-menu.spec` (1) to (5): a clip's menu with one revision and one undo per edit, Show in Media selecting the file, Split at Cursor's reason, the muted title, the menu key and Shift+F10, the space menu's Paste here, Move cursor here, Add marker here and a tool, the info line's six values and the fade curve as one command list; `automation.spec` (8) to (11): a lane header's parameter, value, R, close and add row, 72 px rows, the scale, the parameter menu in place; Object Selection adding points; W's menu by right-click, Shift+F10, a long press and on the strip; the value at the cursor with zero React commits and no animation frame while stopped; `arrange.spec` the space menu; `i18n-fit` the menus, the info line and the lane headers at the default and the smallest width) | report (`event-display-a` and `automation-a` in en and zh-TW) | Y (states appended: a clip's menu, the space menu, the info line with the curve menu, the lane headers with the parameter menu, W's menu) | 3 | the side-by-side screenshots, by eye (maintainer); Rename stays absent (E-4) |
+
+Per acceptance item (`m5c-ui-clips-automation`): 1 `clip-menu`, `event-display`,
+`info-line-port`, `fade-commands`, `clip-title`, `drag-words`, `timeline-layers`
+(`contextAt`), e2e `clips-menu.spec`, `arrange.spec`; 2 `automation-rows`,
+`automation-lanes`, `lane-edit`, `geometry`, `layout`, `track-list-port`,
+`automation-channel`, `timeline-layers`, e2e `automation.spec` (8) to (11), the
+frame budget by (11)'s zero commits and no stopped frame; 3 `i18n-catalogs`,
+`ui-tokens` (`.lane-head` in project-zone.css on existing tokens, the rest
+scoped in shell.css), e2e `i18n-fit`, `ux-tour` (the appended states), the
+fidelity run's screenshots in en and zh-TW.
+
 
 | Feature | N (ctest) | R | U (app unit) | B (Node) | OS | Gaps |
 |---|---|---|---|---|---|---|
