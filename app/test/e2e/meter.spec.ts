@@ -215,7 +215,7 @@ test('(c) the Meter tab: the master\'s wells, its peak value and the three loudn
   const commits = await commitsOf('meter-panel');
   await client!.call('transport.play');
   for (const value of [momentary!, shortTerm!, integrated!]) await expect(value).toHaveText(LUFS, { timeout: 10_000 });
-  await expect(page.getByTestId('meter-panel-peak')).toHaveText(LUFS);
+  await expect(page.getByTestId('meter-panel-peak').locator('.num')).toHaveText(LUFS);
   expect(await commitsOf('meter-panel')).toBe(commits);
   await client!.call('transport.stop');
   await expect(momentary!).toHaveText('-inf', { timeout: 10_000 });
@@ -229,7 +229,7 @@ test('(c) the Meter tab: the master\'s wells, its peak value and the three loudn
   await expect(integrated!).toHaveText('-inf', { timeout: 10_000 });
   // The peak value resets on a click.
   await page.getByTestId('meter-panel-peak').click();
-  await expect(page.getByTestId('meter-panel-peak')).toHaveText('-inf');
+  await expect(page.getByTestId('meter-panel-peak').locator('.num')).toHaveText('-inf');
   // Back to Plans with the Plans tab.
   await page.getByTestId('tab-right-plans').click();
   await expect(panel).toHaveCount(0);

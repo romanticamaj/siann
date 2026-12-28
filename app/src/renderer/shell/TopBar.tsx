@@ -7,7 +7,8 @@
 //               (BranchChip.tsx, m5b-ui-audition), a separator, undo and
 //               redo (Transport.tsx)
 //   .transport  the transport bar of m5-ui-transport and m5-ui-loop-click
-//   .tb-right   the DSP load (span.dsp: "DSP", .bar > i, .num; m5b-ui-meter),
+//   .tb-right   the DSP load (button.dsp: "DSP", .bar > i, .num; m5b-ui-meter;
+//               a press opens the DSP panel, m5c-ui-media-meter),
 //               the zone buttons (Channel, left, lower and right: the
 //               Channel zone of m5b-ui-editor-channel first, as the mockup
 //               draws it) and the Plans button with the number of plans
@@ -37,11 +38,13 @@
 // load; then the displays and the brand) is decided by what fits:
 // top-bar-fit.ts sets data-tight on the bar.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 
 import { useT } from '../i18n/t';
 import { tipWithKey } from '../keys/chord-label';
 import type { CommandId, CommandRegistry } from '../keys/commands';
+import { deviceName } from '../model/device-groups';
+import type { DeviceListSource } from '../model/device-list';
 import type { EngineStatusSource } from '../model/engine-status';
 import type { PlanStore } from '../model/plan-store';
 import type { SessionClient } from '../model/session-client';
@@ -52,10 +55,13 @@ import { ISOLATE } from '../plans/isolate';
 import { BranchChip } from './BranchChip';
 import { useCapabilities } from './Capable';
 import { Counted } from './Counted';
-import { bindDspLoad } from './dsp-load';
+import { bindDspLoad, dspState, writeDspState, XrunLatch } from './dsp-load';
+import { bindDspPanel, DspPanelView } from './DspPanel';
 import { Hold } from './Hold';
 import { Icon, type IconName } from './icons';
+import { Overlay } from './Overlay';
 import { ProjectMenu, type ProjectMenuEntry } from './ProjectMenu';
+import { usePopupAt } from './RecordCard';
 import { fitTopBar, watchTopBar } from './top-bar-fit';
 import type { EffectiveLayout, Zone } from './layout';
 import type { LayoutStore } from './layout-store';
@@ -92,34 +98,127 @@ export interface TopBarProps {
   readonly covered?: boolean;
   // Studio Setup's opener, for the transport's buttons without a device.
   readonly onStudioSetup?: () => void;
+  // engine.devices, for the DSP panel's device name (m5c-ui-media-meter).
+  readonly devices?: DeviceListSource;
 }
 
 const noMark = { getSnapshot: () => false, subscribe: () => () => undefined };
 const noStamp = (): string => '';
 
-// The mockup's span.dsp (mockup.html line 242): DSP, the bar, the percentage.
-function DspLoad({ source }: { source: EngineStatusSource }) {
+// The mockup's span.dsp (mockup.html line 242) in a button (m5c-ui-media-meter;
+// UI redesign 11.1, "The DSP panel"): DSP, the bar (role=meter), the
+// percentage; a press opens the DSP panel under it (DspPanel.tsx), which
+// acknowledges the dropouts. data-state colours the bar: warn above 80 %
+// average load, err once the dropouts rose since the panel was last open.
+function DspLoad({ source, devices, onStudioSetup }: { source: EngineStatusSource; devices?: DeviceListSource | undefined; onStudioSetup?: (() => void) | undefined }) {
   const t = useT();
-  const root = useRef<HTMLSpanElement | null>(null);
+  const root = useRef<HTMLButtonElement | null>(null);
+  const meter = useRef<HTMLSpanElement | null>(null);
   const bar = useRef<HTMLElement | null>(null);
   const num = useRef<HTMLSpanElement | null>(null);
+  const latch = useRef<XrunLatch | null>(null);
+  latch.current ??= new XrunLatch();
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     const { getLoad, subscribeLoad } = source;
-    if (!root.current || !bar.current || !num.current || !getLoad || !subscribeLoad) return undefined;
+    const el = root.current;
+    if (!el || !meter.current || !bar.current || !num.current || !getLoad || !subscribeLoad) return undefined;
     const channel = { getLoad: () => getLoad.call(source), subscribeLoad: (listener: () => void) => subscribeLoad.call(source, listener) };
-    return bindDspLoad(channel, { root: root.current, bar: bar.current, num: num.current }, (percent) => t('topbar.dspPeak', { percent }));
+    const dropouts = latch.current!;
+    const offLoad = bindDspLoad(channel, { root: el, meter: meter.current, bar: bar.current, num: num.current }, (percent) => t('topbar.dspPeak', { percent }), () => dropouts.latched);
+    // The dropouts come with the snapshot: a rise latches the error colour.
+    const observe = () => {
+      const before = dropouts.latched;
+      const now = dropouts.observe(source.getSnapshot()?.xruns ?? null);
+      if (now !== before) writeDspState(el, dspState(channel.getLoad()?.average ?? 0, now));
+    };
+    observe();
+    const offStatus = source.subscribe(observe);
+    return () => {
+      offLoad();
+      offStatus();
+    };
   }, [source, t]);
+  const toggle = () => {
+    if (!open) {
+      latch.current!.acknowledge();
+      latch.current!.observe(source.getSnapshot()?.xruns ?? null);
+      if (root.current) writeDspState(root.current, dspState(source.getLoad?.()?.average ?? 0, false));
+    }
+    setOpen(!open);
+  };
+  const close = useCallback(() => {
+    setOpen(false);
+    root.current?.focus();
+  }, []);
   return (
-    <Counted id="dsp-load">
-      <span ref={root} className="dsp" data-part="dsp-load" data-testid="dsp-load" role="meter" aria-label={t('topbar.dspLoad')} aria-valuemin={0} aria-valuemax={100}>
-        {t('topbar.dsp')} <span className="bar">
-          <i ref={bar} />
-        </span>
-        <span ref={num} className="num" style={{ color: 'var(--tx-2)' }} />
-      </span>
-    </Counted>
+    <>
+      <Counted id="dsp-load">
+        <button
+          type="button"
+          ref={root}
+          className="dsp"
+          data-part="dsp-load"
+          data-testid="dsp-load"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-label={t('topbar.dspLoad')}
+          onClick={toggle}
+        >
+          {t('topbar.dsp')}{' '}
+          <span ref={meter} className="bar" role="meter" aria-label={t('topbar.dspLoad')} aria-valuemin={0} aria-valuemax={100}>
+            <i ref={bar} />
+          </span>
+          <span ref={num} className="num" style={{ color: 'var(--tx-2)' }} />
+        </button>
+      </Counted>
+      {open ? <OpenDspPanel anchor={root.current} source={source} devices={devices} onStudioSetup={onStudioSetup} onClose={close} /> : null}
+    </>
   );
 }
+
+// The panel at its button: placed, closed by Escape or a press outside, its values bound to the load channel.
+function OpenDspPanel({ anchor, source, devices, onStudioSetup, onClose }: { anchor: HTMLElement | null; source: EngineStatusSource; devices?: DeviceListSource | undefined; onStudioSetup?: (() => void) | undefined; onClose: () => void }) {
+  const t = useT();
+  const status = useSyncExternalStore(source.subscribe.bind(source), source.getSnapshot.bind(source), source.getSnapshot.bind(source));
+  const list = useSyncExternalStore(devices ? devices.subscribe.bind(devices) : noSubscribe, devices ? devices.getSnapshot.bind(devices) : noList, devices ? devices.getSnapshot.bind(devices) : noList);
+  const popup = usePopupAt(anchor, onClose, '[data-testid="dsp-audio-settings"]');
+  const averageBar = useRef<HTMLElement | null>(null);
+  const averageNum = useRef<HTMLSpanElement | null>(null);
+  const peakBar = useRef<HTMLElement | null>(null);
+  const peakNum = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    const { getLoad, subscribeLoad } = source;
+    if (!averageBar.current || !averageNum.current || !peakBar.current || !peakNum.current || !getLoad || !subscribeLoad) return undefined;
+    const channel = { getLoad: () => getLoad.call(source), subscribeLoad: (listener: () => void) => subscribeLoad.call(source, listener) };
+    return bindDspPanel(channel, { averageBar: averageBar.current, averageNum: averageNum.current, peakBar: peakBar.current, peakNum: peakNum.current });
+  }, [source]);
+  const id = status?.device?.id;
+  return (
+    <Overlay>
+      <DspPanelView
+        status={status}
+        deviceName={id ? deviceName(id, list?.devices ?? []) : ''}
+        t={t}
+        onSetup={onStudioSetup}
+        onClose={onClose}
+        style={popup.style as CSSProperties}
+        refs={{
+          averageBar,
+          averageNum,
+          peakBar,
+          peakNum,
+          panel: (el: HTMLDivElement | null) => {
+            popup.ref.current = el;
+          },
+        }}
+      />
+    </Overlay>
+  );
+}
+
+const noSubscribe = () => () => undefined;
+const noList = (): null => null;
 
 const ZONE_ORDER: readonly Zone[] = ['channel', 'left', 'lower', 'right'];
 // Each zone button's command, whose key its tooltip names (m5b-ui-keymap).
@@ -150,6 +249,7 @@ export function TopBar({
   onMenuPick,
   covered = false,
   onStudioSetup,
+  devices,
 }: TopBarProps) {
   const t = useT();
   const snapshot = useSyncExternalStore(
@@ -264,7 +364,7 @@ export function TopBar({
         onStudioSetup={onStudioSetup}
       />
       <div className="tb-right">
-        {load ? <DspLoad source={engineStatus} /> : <Hold className="dsp-load-empty" />}
+        {load ? <DspLoad source={engineStatus} devices={devices} onStudioSetup={onStudioSetup} /> : <Hold className="dsp-load-empty" />}
         <span className="zones" data-part="zone-buttons" role="group" aria-label={t('zone.buttons')}>
           {ZONE_ORDER.map((zone) => (
             <button

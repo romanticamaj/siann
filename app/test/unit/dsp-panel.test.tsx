@@ -37,8 +37,8 @@ const STATUS = parseEngineStatus({
   xruns: '3',
 });
 
-function view(onSetup: (() => void) | undefined = () => undefined): Node {
-  const markup = renderToStaticMarkup(<DspPanelView status={STATUS} deviceName="Scarlett 4i4" t={en} onSetup={onSetup} />);
+function view(onSetup: (() => void) | null = () => undefined): Node {
+  const markup = renderToStaticMarkup(<DspPanelView status={STATUS} deviceName="Scarlett 4i4" t={en} onSetup={onSetup ?? undefined} />);
   return find(parse(markup), (n) => n.classes.includes('dsp'))!;
 }
 
@@ -73,7 +73,7 @@ test('the panel is the mockup\'s .menu.dsp: the head, Average, Peak, the dropout
 });
 
 test('without Studio Setup there is no Audio settings button; without a device no device line', () => {
-  const ours = view(undefined);
+  const ours = view(null);
   assert.equal(find(ours, (n) => n.attrs['data-testid'] === 'dsp-audio-settings'), undefined);
   assert.equal(dspDeviceLine(null, en, 'x'), null);
   assert.equal(dspDeviceLine(parseEngineStatus({ device: null, deviceError: null, xruns: null }), en, 'x'), null);

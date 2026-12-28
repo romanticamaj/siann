@@ -74,8 +74,9 @@ test('every preset chord that Cubase gives to another command is a listed differ
   }
 });
 
+// (m5c-ui-media-meter: Enter and F2 in the right zone, the Media tab's Insert at cursor and Rename.)
 test('the differences are the locators on markers 1 and 2, F2, F3, F6, Ctrl+P, Return, and Up and Down of the take lanes', () => {
-  assert.deepEqual(DIFFERENCES.map((d) => d.chord).sort(), ['ArrowDown', 'ArrowUp', 'Enter', 'F2', 'F3', 'F6', 'Mod+1', 'Mod+2', 'Mod+P', 'Shift+1', 'Shift+2']);
+  assert.deepEqual(DIFFERENCES.map((d) => d.chord).sort(), ['ArrowDown', 'ArrowUp', 'Enter', 'Enter', 'F2', 'F2', 'F3', 'F6', 'Mod+1', 'Mod+2', 'Mod+P', 'Shift+1', 'Shift+2']);
 });
 
 // The keys section 7 of the research file writes, per subsection: the

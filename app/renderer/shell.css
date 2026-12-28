@@ -506,29 +506,53 @@ code, dd { font-family: var(--font-mono); }
 :lang(zh) .grid-menu .mi small, :lang(zh) .snap-type-menu .mi small, :lang(zh) .ruler-menu .mi small, :lang(zh) .marker-menu .mi small, :lang(zh) .ruler-menu .mi kbd, :lang(zh) .marker-menu .mi kbd { font-size: var(--fs-small); }
 .grid-menu .mi[aria-disabled="true"], .snap-type-menu .mi[aria-disabled="true"], .ruler-menu .mi[aria-disabled="true"], .marker-menu .mi[aria-disabled="true"] { color: var(--tx-hint); background: none; }
 .marker-go-menu .mono { flex: none; width: calc(var(--space) * 8.5); color: var(--tx-2); }
-/* The Media tab (m5b-ui-media; UR-5): the right zone's content while its
-   tab is chosen. The mockup draws the tab but not its content, so these
-   rules are the app's, from existing tokens: a bar with the search field and
-   Import, then the list as a table (name, length, channels, rate, uses,
-   Remove), scrolling under the bar. */
-.media-tab { display: flex; flex-direction: column; min-height: 0; flex: 1; font-size: var(--fs-small); }
-.media-bar { flex: none; display: flex; align-items: center; gap: var(--space-1h); padding: var(--space-1h) var(--space-2); border-bottom: var(--hairline) solid var(--line); }
-button.media-import { flex: none; }
-input.media-search { flex: 1; min-width: 0; min-height: var(--control-h); padding: 0 var(--space-1h); background: var(--bg-3); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-m); }
-.media-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; }
-/* The name takes what the other columns leave and ellipsises; the others fit their content. */
-.media-list { width: 100%; border-collapse: collapse; }
-.media-list th { position: sticky; top: 0; padding: var(--space-half); background: var(--bg-2); color: var(--tx-3); font-weight: 500; font-size: var(--fs-micro); text-align: start; white-space: nowrap; border-bottom: var(--hairline) solid var(--line); }
-.media-list th:first-child, .media-name { width: 100%; max-width: 0; min-width: calc(var(--track-list-w) / 3); }
-.media-list td { padding: var(--space-half); border-bottom: var(--hairline) solid var(--line); color: var(--tx-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.media-list .num { text-align: end; font-variant-numeric: tabular-nums; }
-.media-list tr[draggable="true"] { cursor: grab; }
-.media-list tbody tr:hover { background: var(--bg-2); }
-.media-name { color: var(--tx-1); }
-input.media-rename { width: 100%; min-height: 0; padding: 0 var(--space-half); }
-button.media-remove { min-height: 0; padding: 0 var(--space-1h); font-size: var(--fs-micro); }
-.media-importing td { color: var(--ai-2); }
-.media-empty { margin: 0; padding: var(--space-2); color: var(--tx-3); }
+/* The Media tab (m5b-ui-media, m5c-ui-media-meter; UR-5, 11.1 "The Media
+   tab"): the mix-ai mockup's media section (the reference of 11.2), ported
+   with existing tokens: .mtool (the search, the All / Unused .seg and
+   Import), .mhead and the .mrow grid (waveform, name, length, channels,
+   use; without features.peaks the tab is .nowf and the waveform column takes
+   no space), the import rows' bar in --play, .mfoot with the selected file
+   and the actions, and the empty project's drop zone. */
+.media-tab { display: flex; flex-direction: column; min-height: 0; flex: 1; font-size: var(--fs-body); }
+.media-tab .mtool { flex: none; display: flex; gap: var(--space-1h); padding: var(--space-2); }
+.media-tab .mtool input { flex: 1; min-width: 0; height: calc(var(--space) * 6.5); padding: 0 var(--space-9q); border-radius: var(--radius-m); border: var(--hairline) solid var(--line-2); background: var(--bg-slot); color: var(--tx-1); }
+.media-tab .mtool > div { height: calc(var(--space) * 6.5); }
+.media-tab .mtool > div > button { min-height: 0; border: 0; background: none; color: var(--tx-hint); font-size: var(--fs-small); padding: 0 var(--space-9q); border-radius: var(--radius-s); white-space: nowrap; }
+.media-tab .mtool > div > button[aria-pressed="true"] { background: var(--bg-5); color: var(--tx-0); }
+.media-tab .mtool .btn { flex: none; height: calc(var(--space) * 6.5); padding: 0 var(--space-3); font-weight: 500; }
+.media-tab .mhead, .media-tab .mrow { display: grid; grid-template-columns: calc(var(--space) * 16) minmax(0, 1fr) calc(var(--space) * 12.5) calc(var(--space) * 5.5) calc(var(--space) * 7.5); gap: var(--space-2); align-items: center; padding: 0 var(--space-2h); }
+.media-tab.nowf .mhead, .media-tab.nowf .mrow { grid-template-columns: minmax(0, 1fr) calc(var(--space) * 12.5) calc(var(--space) * 5.5) calc(var(--space) * 7.5); }
+.media-tab .mhead { flex: none; height: calc(var(--space) * 5.5); color: var(--tx-hint); font-size: var(--fs-10h); border-top: var(--hairline) solid var(--line); border-bottom: var(--hairline) solid var(--line); background: var(--bg-2); white-space: nowrap; }
+:lang(zh) .media-tab .mhead { font-size: var(--fs-small); }
+.media-tab .mhead .r { text-align: right; }
+.media-tab .mlist { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; }
+.media-tab .mrow { flex: none; height: calc(var(--space) * 8); border-bottom: var(--hairline) solid var(--line); cursor: default; }
+.media-tab .mrow:nth-child(even) { background: var(--bg-alt); }
+.media-tab .mrow.sel { background: var(--bg-5); }
+.media-tab .mrow:focus-visible { outline: var(--space-half) solid var(--focus-ring); outline-offset: calc(var(--space-half) * -1); }
+.media-tab .mrow[draggable="true"] { cursor: grab; }
+.media-tab .mrow .wf { display: block; width: 100%; height: calc(var(--space) * 5); background: var(--bg-slot); border-radius: var(--radius-2); }
+.media-tab .mrow .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx-1); }
+.media-tab .mrow .r { text-align: right; color: var(--tx-2); }
+.media-tab .mrow .unused { color: var(--warn-2); white-space: nowrap; }
+.media-tab .mrow .chn { width: calc(var(--space) * 4.5); height: calc(var(--space) * 3.5); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-s); font-size: var(--fs-9); display: grid; place-items: center; color: var(--tx-2); }
+:lang(zh) .media-tab .mrow .chn { width: calc(var(--space) * 5); height: calc(var(--space) * 4); font-size: var(--fs-small); }
+.media-tab .mrow .nm input { width: 100%; height: calc(var(--space) * 6); padding: 0 var(--space-half); border-radius: var(--radius-s); border: var(--hairline) solid var(--line-2); background: var(--bg-slot); color: var(--tx-1); }
+.media-tab .mprog { grid-column: 2 / -1; display: flex; align-items: center; gap: var(--space-2); min-width: 0; color: var(--tx-2); }
+.media-tab.nowf .mprog { grid-column: 1 / -1; }
+.media-tab.nowf .mrow > span.wf { display: none; }
+.media-tab .mprog .nm { flex: none; max-width: 50%; }
+.media-tab .mprog .bar { flex: 1; height: var(--space); background: var(--bg-slot); border-radius: var(--radius-2); overflow: hidden; }
+.media-tab .mprog .bar i { display: block; height: 100%; background: var(--play); }
+.media-tab .mnone { margin: 0; padding: var(--space-2) var(--space-2h); color: var(--tx-3); }
+.media-tab .mdrop { margin: var(--space-2); padding: var(--space-4); display: flex; flex-direction: column; align-items: center; gap: var(--space); text-align: center; border: var(--hairline) dashed var(--line-2); border-radius: var(--radius-m); color: var(--tx-2); font-size: var(--fs-body); }
+.media-tab .mdrop b { color: var(--tx-0); font-size: var(--fs-session); font-weight: 600; }
+.media-tab .mdrop small { color: var(--tx-hint); font-size: var(--fs-small); }
+.media-tab .mfoot { flex: none; padding: var(--space-2); border-top: var(--hairline) solid var(--divider); background: var(--bg-2); display: flex; gap: var(--space-1h); align-items: center; flex-wrap: wrap; }
+.media-tab .mfoot .who { flex: none; width: 100%; font-size: var(--fs-10h); color: var(--tx-hint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:lang(zh) .media-tab .mfoot .who { font-size: var(--fs-small); }
+.media-tab .mfoot .btn.small, .meter-panel .btn.small { height: calc(var(--space) * 6); padding: 0 var(--space-2); font-size: var(--fs-small); font-weight: 500; }
+.media-tab .btn:disabled, .meter-panel .btn:disabled { color: var(--tx-4); cursor: default; }
 /* A file importing (m5b-ui-media): a box over the event display where its
    clip will land, the file's name and the job's progress along its foot. */
 .media-placeholder {
@@ -928,19 +952,43 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .tab-media-empty { width: var(--tab-media-empty-w); height: var(--zone-head); }
 /* The Meter tab on an engine without features.loudness (m5b-ui-meter). */
 .tab-meter-empty { width: var(--tab-meter-empty-w); height: var(--zone-head); }
-/* The Meter tab's panel (m5b-ui-meter; UR-14): the mockup draws its label
-   only, so the panel is the shared rules' .z-head, .meter, .ch, .readout and
-   .btn, laid out here with existing tokens. The master's two channel wells
-   are as wide as on the master strip and --meter-scale-h high (the scale the
-   bar's gradient spans); the readouts stack beside them; the canvas lies over
-   the panel and paints only inside the wells. */
+/* The Meter tab's panel (m5b-ui-meter, m5c-ui-media-meter; UR-14, 11.1
+   "The Meter tab"): the mix-ai mockup's meter section (the reference of
+   11.2), ported with existing tokens. .mp takes the tab's height and the big
+   meter grows with it (no fixed height; the canvas paints the bars' gradient
+   over each channel's height); the loudness column beside it: short-term
+   large with its bar against the target's line, momentary and integrated,
+   the target, the option and the reset. */
 .meter-panel { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.meter-panel-body { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-2h); }
-.meter-panel .meter { flex: none; height: var(--meter-scale-h); }
-.meter-panel .meter .ch { width: var(--meter-master-w); }
-.meter-panel-values { display: flex; flex-direction: column; gap: var(--space-2); flex: 1; min-width: 0; }
-.meter-panel-values .readout { justify-content: flex-start; }
-.meter-panel-values .btn { align-self: flex-start; padding: 0 var(--space-3); }
+.meter-panel .agent { flex: none; height: calc(var(--space) * 8); padding: 0 var(--space-2) 0 var(--space-3); }
+.meter-panel .agent .st { margin-left: auto; color: var(--tx-hint); font-size: var(--fs-small); overflow: hidden; text-overflow: ellipsis; }
+.meter-panel .agent .iconbtn { flex: none; }
+.meter-panel .agent .iconbtn[aria-expanded="true"] { background: var(--bg-4); color: var(--tx-1); border-color: var(--line-2); }
+.meter-panel .mp { flex: 1; min-height: 0; display: grid; grid-template-columns: calc(var(--space) * 21.5) minmax(0, 1fr); gap: calc(var(--space) * 4.5); padding: var(--space-3h) var(--space-3h) var(--space-4); }
+.meter-panel .mp > div:first-child { display: flex; flex-direction: column; min-height: 0; }
+.meter-panel .bigmeter { flex: 1; min-height: calc(var(--space) * 30); display: grid; grid-template-columns: calc(var(--space) * 7.5) calc(var(--space) * 5) calc(var(--space) * 5); gap: var(--space-3q); }
+.meter-panel .bigmeter .scale { font: var(--fw-ui) var(--fs-micro) var(--font-num); color: var(--tx-hint); }
+.meter-panel .bigmeter .scale > span { right: var(--space); }
+.meter-panel .bigmeter .scale > span::after { content: ""; position: absolute; right: calc(var(--space) * -1); top: 50%; width: var(--space-half); height: var(--hairline); background: var(--tx-3); }
+.meter-panel .bigmeter .ch { background: var(--bg-slot); border-radius: var(--radius-2); position: relative; overflow: hidden; border: var(--hairline) solid var(--divider); }
+.meter-panel .mp > div:first-child > .btn { flex: none; margin-top: var(--space-2h); width: calc(var(--space) * 19); justify-content: space-between; color: var(--tx-1); }
+.meter-panel .mp > div:first-child > .btn > span:first-child { color: var(--tx-hint); }
+.meter-panel .mp > div:first-child > .btn > .num.clip { color: var(--err); }
+.meter-panel .mv { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.meter-panel .mv .k { color: var(--tx-hint); font-size: var(--fs-small); }
+.meter-panel .mv .big { font: var(--fw-ui) calc(var(--space) * 7.5) / 1.1 var(--font-num); color: var(--tx-0); white-space: nowrap; }
+.meter-panel .mv .big small { font-size: var(--fs-body); color: var(--tx-hint); margin-left: var(--space); }
+.meter-panel .mv .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2h); }
+.meter-panel .mv .mid { font: var(--fw-ui) var(--space-4) var(--font-num); color: var(--tx-1); }
+.meter-panel .lbar { height: var(--space-2h); border-radius: var(--radius-2); background: var(--bg-slot); border: var(--hairline) solid var(--divider); position: relative; margin-top: var(--space-1h); }
+.meter-panel .lbar i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--play); border-radius: var(--radius-1); }
+.meter-panel .lbar u { position: absolute; top: calc(var(--space) * -1); bottom: calc(var(--space) * -1); width: calc(var(--hairline) * 2); background: var(--tx-0); }
+.meter-panel .lticks { display: flex; justify-content: space-between; font: var(--fw-ui) var(--fs-9) var(--font-num); color: var(--tx-hint); margin-top: var(--space-3q); }
+.meter-panel .mv select { width: 100%; margin-top: var(--space); height: calc(var(--space) * 6); padding: 0 var(--space-1h); color: var(--tx-1); font-size: var(--fs-body); }
+.meter-panel .delta { margin-top: var(--space-1h); font-size: var(--fs-body); color: var(--tx-2); }
+.meter-panel .delta.over { color: var(--warn-2); }
+.chkrow { display: flex; align-items: center; gap: var(--space-7q); font-size: var(--fs-body); color: var(--tx-2); }
+.meter-panel .mv > .btn { align-self: flex-start; }
 .meter-panel-canvas { position: absolute; inset: 0; pointer-events: none; }
 /* The agent row, the plan's title and its intent (m5b-ui-plan-metadata; UI
    redesign 3.0, 4.4): landed parts that are absent on an engine without
@@ -1950,3 +1998,33 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
    refusal of the bus's output takes that row. */
 .ins > .slot.hold { visibility: hidden; }
 .ins > .rack-refusal:first-child { height: var(--insert-slot-h); line-height: var(--insert-slot-h); }
+/* The DSP panel (m5c-ui-media-meter; UI redesign 11.1, "The DSP panel"): the
+   top bar's DSP load is a button (the mockup's span.dsp, its own rules in
+   ui/top-bar.css) whose bar takes --warn above 80 % average load and --err
+   once the dropouts rose since the panel was last open; the panel is the
+   mix-ai mockup's .dsp.menu over the shared .menu, placed under the button. */
+button.dsp { min-height: 0; border: 0; background: none; padding: 0 var(--space-half); border-radius: var(--radius-4); font: inherit; font-size: var(--fs-small); color: var(--tx-3); }
+button.dsp:hover, button.dsp[aria-expanded="true"] { background: var(--bg-4); color: var(--tx-1); }
+button.dsp:focus-visible { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
+.dsp[data-state="warn"] .bar i { background: var(--warn); }
+.dsp[data-state="err"] .bar i { background: var(--err); }
+.dsp.menu { display: block; margin: 0; width: calc(var(--space) * 62.5); padding: var(--space-2h) var(--space-3); color: var(--tx-2); font-size: var(--fs-body); }
+.dsp.menu .mh { padding: 0 0 var(--space-1h); }
+.dsp.menu .r { display: grid; grid-template-columns: calc(var(--space) * 16) minmax(0, 1fr) calc(var(--space) * 10); gap: var(--space-2); align-items: center; height: calc(var(--space) * 5.5); }
+.dsp.menu .r:not(:has(.bar)) { grid-template-columns: minmax(0, 1fr) auto; }
+.dsp.menu .r .bar { width: auto; height: var(--space); border: 0; border-radius: var(--radius-2); background: var(--bg-slot); overflow: hidden; }
+.dsp.menu .r .bar i { display: block; height: 100%; width: 0; background: var(--play); }
+.dsp.menu .r .num { text-align: right; font-family: var(--font-num); }
+.dsp.menu .r:not(:has(.bar)) .num { color: var(--tx-1); }
+.dsp.menu hr { margin: var(--space-1h) 0; }
+.dsp.menu .dev { color: var(--tx-hint); font-size: var(--fs-small); margin-bottom: var(--space-2); }
+.dsp.menu .btn.small { width: 100%; height: calc(var(--space) * 6); font-size: var(--fs-small); font-weight: 500; }
+/* The import options (m5c-ui-media-meter; UI redesign 11.1, "Import
+   options"): the shared .dlg's .radio, the files' names and the hint, and
+   "Remember my choice" (.chkrow). */
+.dlg > .bd > p.hint { margin: 0 0 var(--space-3); overflow-wrap: anywhere; }
+.dlg > .bd > .radio { margin-bottom: var(--space-3); }
+.dlg .radio label input:disabled { opacity: var(--offline-opacity); }
+.dlg .chkrow { margin-top: var(--space-3); }
+/* The Meter tab's options menu (the gear): the shared .menu and .mi. */
+.meter-options { min-width: calc(var(--space) * 45); }

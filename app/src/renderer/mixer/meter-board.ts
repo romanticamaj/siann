@@ -20,10 +20,12 @@ export class MeterBoard implements MetersRegistry {
   #observer: ResizeObserver | null = null;
 
   // armed: the armed tracks' ids, whose strips read their input meter (m5b-ui-recording).
-  constructor(store: MeterStore, loudness: LoudnessReadings | null = null, armed: () => readonly string[] = () => []) {
+  // fullHeight: the bars' gradient spans each channel (the Meter tab's big meter).
+  constructor(store: MeterStore, loudness: LoudnessReadings | null = null, armed: () => readonly string[] = () => [], options: { fullHeight?: boolean } = {}) {
     this.meters = new MixerMeters({
       store,
       loudness,
+      fullHeight: options.fullHeight === true,
       size: () => ({ width: this.#container?.scrollWidth ?? 0, height: this.#container?.clientHeight ?? 0 }),
       armed,
     });

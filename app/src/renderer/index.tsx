@@ -227,6 +227,15 @@ function localStorageOrNull(): LocaleStorage | null {
   }
 }
 
+// localStorage for the import options and the Meter tab's settings (m5c-ui-media-meter).
+function windowStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 const locales = createLocaleStore({
   languages: window.siannTest?.languages ?? navigator.languages,
   storage: localStorageOrNull(),
@@ -730,6 +739,7 @@ const app = (
     {...(openAudioMidiSetup ? { onAudioMidiSetup: openAudioMidiSetup } : {})}
     inserts={inserts}
     media={media}
+    storage={windowStorage()}
     record={record}
     automation={automation}
     buses={busSelection}

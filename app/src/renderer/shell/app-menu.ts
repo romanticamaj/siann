@@ -135,6 +135,8 @@ const TEXT_ACTIONS: Readonly<Partial<Record<CommandId, TextAction>>> = {
 // The items the edit guard disables while a proposal is heard.
 const STRUCTURAL: ReadonlySet<CommandId> = new Set<CommandId>([
   'project.rename',
+  // m5c-ui-media-meter: Import Audio Files... places clips.
+  'media.import',
   'edit.cut',
   'edit.paste',
   'edit.pasteAtOrigin',
@@ -280,7 +282,7 @@ export function appMenuModel({ t, recent, shell, startView = false, can, preset 
   const busItems: MenuItemModel[] = [];
   if (buses && can.command('bus.add')) busItems.push(item('mixer.bus.add'));
   if (buses && can.command('bus.remove')) busItems.push(item('mixer.bus.remove', undefined, busSelected));
-  for (const block of [busItems, groups([[['marker.insert', markersEnabled(can) && can.command('marker.add')], ['marker.addCycle', markersEnabled(can) && can.command('marker.add')]]]), groups([[['media.open', can.has('media.import')]]])]) {
+  for (const block of [busItems, groups([[['marker.insert', markersEnabled(can) && can.command('marker.add')], ['marker.addCycle', markersEnabled(can) && can.command('marker.add')]]]), groups([[['media.open', can.has('media.import')], ['media.import', shell && can.has('media.import')]]])]) {
     if (block.length === 0) continue;
     if (project.length > 0) project.push({ type: 'separator' });
     project.push(...block);

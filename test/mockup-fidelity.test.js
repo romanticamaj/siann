@@ -925,8 +925,9 @@ test('m5b-ui-meter landed: its gate is report, its holds are gone, and two perma
   assert.doesNotMatch(MOCKUP, /dsp-load-empty|tab-meter-empty/);
   // The Meter panel's rules are shell.css's, with class names of their own and existing tokens.
   assert.match(shell, /\.meter-panel \{/);
-  assert.match(shell, /\.meter-panel \.meter \.ch \{ width: var\(--meter-master-w\); \}/);
-  assert.match(shell, /\.meter-panel \.meter \{[^}]*height: var\(--meter-scale-h\);/);
+  // m5c-ui-media-meter: the mix-ai mockup's panel, its big meter as tall as the tab.
+  assert.match(shell, /\.meter-panel \.bigmeter \{[^}]*flex: 1;/);
+  assert.match(shell, /\.meter-panel \.mp \{[^}]*flex: 1;/);
 });
 
 // ---- m5-ui-port-inspector (UI redesign 10.10, P1-14): the left zone ported from the mockup's template

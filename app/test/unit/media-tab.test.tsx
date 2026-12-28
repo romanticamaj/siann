@@ -252,7 +252,7 @@ test('an empty project shows the drop zone naming the formats and the session\'s
   const zone = find(root, byAttr('data-testid', 'media-drop-zone'));
   assert.deepEqual(classes(zone), ['mdrop']);
   assert.equal(text(find(zone, (el) => el.tag === 'b')), 'Drop audio files here');
-  assert.match(text(zone), /or press Import audio files…\. WAV and FLAC are supported\./);
+  assert.match(text(zone), /or press “Import audio files…”\. WAV and FLAC are supported\./);
   assert.match(text(zone), /converted to the project's sample rate \(48 kHz\)/);
   assert.ok(none(root, 'media-who'), 'no footer without media');
   assert.equal(findAll(root, byClass('mhead')).length, 0);

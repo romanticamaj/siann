@@ -94,7 +94,7 @@ import { frameToX, laneHeightOf, laneTops, lanesHeight, lanesTopOf } from './geo
 import { placementCommand } from './media-drop';
 import type { MediaEntity, TrackEntity } from '../model/document';
 import { acceptedFormats, MEDIA_ROW_TYPE, splitDrop, type DroppedFile } from '../model/media-bridge';
-import type { Placeholder } from '../model/media-import';
+import { refusedLine, type Placeholder } from '../model/media-import';
 import type { MediaHost } from '../media/MediaTab';
 import { CapabilitiesContext } from '../shell/Capable';
 import { RecordingFeed } from '../model/record-clip';
@@ -1036,7 +1036,7 @@ export function Timeline({
     const files: DroppedFile[] = Array.from(event.dataTransfer.files ?? []).map((file) => ({ name: file.name, path: bridge.pathForFile(file) }));
     const { accepted, refused } = splitDrop(files, acceptedFormats(capabilities));
     for (const file of refused) {
-      const text = (locale: Parameters<typeof translator>[0]) => translator(locale)('media.refused', { name: file.name });
+      const text = (locale: Parameters<typeof translator>[0]) => refusedLine(file.name, acceptedFormats(capabilities), translator(locale));
       media.toasts.push(text(localeStore().getSnapshot()), text);
     }
     if (accepted.length === 0) return;

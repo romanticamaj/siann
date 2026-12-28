@@ -1020,7 +1020,7 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Meter tab while playing',
-    `The right zone's Meter tab while the session plays (m5b-ui-meter): the master's two channel meters with their hold lines, the peak value (${await page.getByTestId('meter-panel-peak').textContent()}), momentary ${await page.getByTestId('loudness-momentary').textContent()}, short-term ${await page.getByTestId('loudness-short-term').textContent()} and integrated ${await page.getByTestId('loudness-integrated').textContent()} LUFS, and Reset for the integrated value; the master strip reads LUFS-S ${await page.getByTestId('strip-master-lufs').textContent()} and the top bar's DSP load ${await page.locator('[data-part="dsp-load"] .num').textContent()} (the fake device's load).`,
+    `The right zone's Meter tab while the session plays (m5b-ui-meter): the master's two channel meters with their hold lines, the peak value (${await page.getByTestId('meter-panel-peak').locator('.num').textContent()}), momentary ${await page.getByTestId('loudness-momentary').textContent()}, short-term ${await page.getByTestId('loudness-short-term').textContent()} and integrated ${await page.getByTestId('loudness-integrated').textContent()} LUFS, and Reset for the integrated value; the master strip reads LUFS-S ${await page.getByTestId('strip-master-lufs').textContent()} and the top bar's DSP load ${await page.locator('[data-part="dsp-load"] .num').textContent()} (the fake device's load).`,
     { number: 40 },
   );
   await page.getByTestId('transport-stop').click();

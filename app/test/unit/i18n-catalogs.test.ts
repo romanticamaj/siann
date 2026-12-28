@@ -70,7 +70,8 @@ const SENTINELS: Partial<Record<Key, Record<string, string | number>>> = {
   'confirm.removeTracks': { count: 7 },
   'addTrack.add': { count: 7 },
   'tracklist.count': { tracks: 7, clips: 17 },
-  'media.inUse': { count: 7 },
+  'media.whoUsed': { name: 'NAME', count: 7 },
+  'import.title': { count: 7 },
   // m5c-ui-transport: the record options' full names, the line's pieces and the collapsed button.
   'record.toggle.countInName': { bars: 7 },
   'record.toggle.prerollName': { bars: 7 },
@@ -135,7 +136,7 @@ test('every catalog has the English key set at runtime too', () => {
 // Meter tab and its panel. The Chinese terms are provisional until the
 // zh-glossary-m5b gate; the tab's label is the mockup's (電平表).
 test('the DSP load, the loudness row and the Meter tab have their strings in the three catalogs', () => {
-  const keys = ['topbar.dsp', 'topbar.dspLoad', 'topbar.dspPeak', 'strip.loudnessShortTerm', 'tab.meter', 'meter.master', 'meter.momentary', 'meter.shortTerm', 'meter.integrated', 'meter.lufs', 'meter.peak', 'meter.reset', 'meter.masterPeak'];
+  const keys = ['topbar.dsp', 'topbar.dspLoad', 'topbar.dspPeak', 'strip.loudnessShortTerm', 'tab.meter', 'meter.master', 'meter.momentary04', 'meter.shortTerm3', 'meter.integratedSong', 'meter.lufs', 'meter.peak', 'meter.resetAll', 'meter.masterPeak'];
   for (const [name, catalog] of [['en', en] as const, ...CHINESE]) {
     for (const key of keys) assert.ok(key in catalog, `${name} ${key}`);
   }
@@ -612,9 +613,9 @@ test('the words of glue, erase, the snap types, the repeat dialog and the info l
 test('the Media tab and import words are in every catalog and the Pool\'s are gone (m5b-ui-media)', () => {
   const keys = Object.keys(en).filter((key) => key.startsWith('media.')) as Key[];
   for (const key of [
-    'media.tab', 'media.search', 'media.import', 'media.remove', 'media.inUse', 'media.empty', 'media.noMatch',
+    'media.tab', 'media.search', 'media.import', 'media.remove', 'media.whoUsed', 'media.dropTitle', 'media.noMatch',
     'media.colName', 'media.colLength', 'media.colChannels', 'media.colUses',
-    'media.open', 'media.menu', 'media.rename', 'media.importing', 'media.importFailed', 'media.refused',
+    'media.open', 'media.menu', 'media.rename', 'media.importing', 'media.failed.other', 'media.refusedFormats',
   ]) assert.ok(keys.includes(key as Key), key);
   const same = new Set<string>();
   for (const key of keys) {
@@ -627,8 +628,8 @@ test('the Media tab and import words are in every catalog and the Pool\'s are go
   assert.equal((zhHant as Record<string, unknown>)['media.tab'], '媒體');
   for (const catalog of [en, zhHant, zhHans]) {
     assert.ok(!Object.keys(catalog).some((key) => key.startsWith('pool.')), 'no pool.* key');
-    assert.match(String(catalog['media.importFailed']), /\{name\}/);
-    assert.match(String(catalog['media.refused']), /\{name\}/);
+    assert.match(String(catalog['media.failed.other']), /\{name\}/);
+    assert.match(String(catalog['media.refusedFormats']), /\{name\}/);
   }
 });
 
