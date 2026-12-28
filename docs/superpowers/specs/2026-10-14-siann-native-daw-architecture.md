@@ -6745,9 +6745,34 @@ Not used: Taskflow (allocates at runtime).
 
 ## Build, test and CI
 
-- CMake, C++20; MSVC (Windows), Apple Clang (macOS), GCC/Clang (Linux, arm64
-  cross-compile).
-- CI matrix: Windows x64, macOS universal, Linux x64, Linux arm64 headless build.
+- CMake, C++20; MSVC (Windows), Apple Clang (macOS), GCC/Clang (Linux x64 and
+  arm64, built natively on an arm64 runner rather than cross-compiled).
+- CI matrix: Windows x64, macOS universal, Linux x64, Linux arm64 headless build
+  and test.
+  The Linux arm64 job ("Native core (ubuntu arm64)", job `native-arm64`,
+  m7-arm64-ci) runs on GitHub's hosted arm64 runner `ubuntu-24.04-arm`, free for
+  a public repository, with no emulation and no cross toolchain: it configures
+  the core-only tree with `-DSIANN_WERROR=ON`, builds it, runs the whole ctest
+  suite with `--no-tests=error`, and is selected by the same `native` path
+  output as the x64 native job; a pull request that changes `ci.yml` or
+  `.github/actions/` takes every job, so the job runs on its own pull request.
+  What makes the build headless is its configuration: the job configures
+  without `SIANN_WITH_JUCE` and installs no X11 or other desktop package, and
+  `test/ci-workflow.test.js` ("the arm64 job is headless: core-only, no JUCE,
+  no X11") fails on a workflow that does either. JUCE links statically, so no
+  check of the binary's shared libraries could show it. The job also checks
+  that the runner is `aarch64` and that the built `siann-engine` is an aarch64
+  binary, and, as a secondary check, that `ldd` lists no libX11 or libxcb for
+  it. Since m7-headless-host the job also builds the embedded target ("Embedded
+  Linux") in a second tree: it installs the headless packages (`libasound2-dev`,
+  `liblilv-dev`, `jackd2`) and no desktop package, configures
+  `native/build/arm64-headless` with `-DSIANN_WITH_HEADLESS=ON`, builds all of it
+  and runs its whole ctest suite with `--no-tests=error`, `siann-host-headless`'s
+  tests and `headless_link_test` included (m7-headless-host's second acceptance
+  item). `test/ci-workflow.test.js` ("the arm64 job is tracked until the headless
+  host builds in it") requires each of those steps for as long as the host is in
+  the tree. `CI ok` fails a job its paths selected that did not pass,
+  a skip included, so a green `CI ok` on the job's own pull request is a run of it.
   Plus a Linux x64 RealtimeSanitizer job ("Native core RTSan (ubuntu, Clang 20)"):
   Clang 20 from apt.llvm.org, the core built with `-DSIANN_RTSAN=ON`
   (`-fsanitize=realtime` on every target, third-party code included), the whole

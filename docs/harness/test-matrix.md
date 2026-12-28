@@ -36,10 +36,10 @@ gaps here when it lands.
 
 | Code | Layer | Where | Runs in CI on | When |
 |---|---|---|---|---|
-| **N** | Native Catch2, core-only build (`native/**/tests`, ctest) | `native` job | ubuntu, windows, macos | PR when `native/` changes; every push to main; nightly |
+| **N** | Native Catch2, core-only build (`native/**/tests`, ctest) | `native` job; `native-arm64` job (m7-arm64-ci: the same suite with `--no-tests=error`, plus the runner's `aarch64` and the engine's `file` and `ldd` checks) | ubuntu, windows, macos; ubuntu arm64 (`native-arm64` job, `ubuntu-24.04-arm`) | PR when `native/` changes; every push to main; nightly |
 | **R** | Native suite under Clang 20 RealtimeSanitizer (`-DSIANN_RTSAN=ON`, `halt_on_error=1`) + `[src]` | `rtsan` job | ubuntu only | as N |
 | **D** | Native suite with JUCE (`-DSIANN_WITH_JUCE=ON`: `siann_host_desktop_tests`, the JUCE half of `engine_launch_test`, `cli_realtime_test [juce]`) | `desktop` job | ubuntu (xvfb + openbox), windows, macos | PR when `native/libs/host_*`, `native/libs/playback`, `graph`, `realtime`, `apps/engine`, CMake or `app/` change; push to main; nightly |
-| **H** | Native suite of the headless host target (`-DSIANN_WITH_HEADLESS=ON`, the `headless` preset: `siann_host_headless_tests`, `headless_link_test`, `headless_configure_conflict_test`, and the whole native suite again with the headless siann-engine; no JUCE, no X11 installed) | `headless` job | ubuntu-24.04 only (ALSA; jackd2 for the JACK tests) | PR when `native/libs/host_*`, `native/libs/playback`, `graph`, `realtime`, `apps/engine` or CMake change (as D), and `native/libs/host_headless` (H alone); push to main; nightly. Locally `node scripts/check-all.js --only headless` (Linux; WSL on Windows) |
+| **H** | Native suite of the headless host target (`-DSIANN_WITH_HEADLESS=ON`, the `headless` preset: `siann_host_headless_tests`, `headless_link_test`, `headless_configure_conflict_test`, and the whole native suite again with the headless siann-engine; no JUCE, no X11 installed) | `headless` job; the second tree of the `native-arm64` job | ubuntu-24.04 (ALSA; jackd2 for the JACK tests); ubuntu arm64 (`ubuntu-24.04-arm`, the same packages and `liblilv-dev`) | PR when `native/libs/host_*`, `native/libs/playback`, `graph`, `realtime`, `apps/engine` or CMake change (as D), and `native/libs/host_headless` (H alone); push to main; nightly. Locally `node scripts/check-all.js --only headless` (Linux; WSL on Windows) |
 | **P** | pluginval strictness 5 on `siann_test_plugin` (VST3; AU on macOS) | `desktop` job | VST3: all three; AU: macos | as D |
 | **U** | Electron unit tests (`app/test/unit`, `node --test` on `dist/`) | `app` job | ubuntu, windows, macos | PR when `app/` changes; push to main; nightly |
 | **E** | Playwright Electron e2e (`app/test/e2e`) against the core-only `siann-engine` on the fake device | `app` job | ubuntu (xvfb, 150 % scale), windows, macos | as U |
@@ -1761,11 +1761,15 @@ document without the fields hashes as before; a slot's `master` needs v3),
 `master_session_test`, `fixture-parity`, `protocol-parity`, `mcp_adapter_test`
 `[master]`.
 
-### M7 (landed features)
+### M7 Embedded (landed features)
+
+| Feature | N | B | Platforms | Gaps |
+|---|---|---|---|---|
+| m7-arm64-ci (`native-arm64` job, "Native core (ubuntu arm64)") | Y (the whole core-only ctest suite on `ubuntu-24.04-arm`, natively, with `--no-tests=error`; the job fails unless `uname -m` is `aarch64` and `file` reports the built `siann-engine` as aarch64; headless by configuration: the job configures without `SIANN_WITH_JUCE` and installs no desktop package, which the B tests assert on the YAML, since JUCE links statically and no `ldd` output could show it; `ldd` listing no libX11 or libxcb is a secondary check) | Y (`test/ci-workflow.test.js`: "a native-arm64 job builds and tests the core on a Linux arm64 runner", "the arm64 job is headless: core-only, no JUCE, no X11", "the arm64 job runs the whole ctest suite", "the arm64 job proves it ran on arm64 and linked nothing graphical", "the native, RTSan, desktop and app jobs build through the compiler cache" (its cache keyed `native-arm64`), "no nightly job blocks a pull request: ci.yml has none of them and ci-ok needs what it did" (ci-ok's `needs`), "the spec and the test matrix describe the arm64 job", "a pull request that changes ci.yml or .github/actions takes every job", "CI ok fails a job its paths selected that did not pass, a skip included", "the land step confirms that a job the pull request adds or changes ran and passed", "the arm64 job is tracked until the headless host builds in it", "the headless host is looked for in the source tree, not in a build directory", "the arm64 tracking check: the headless host landing closes the gap, and must build on arm64" and "the m7-arm64-ci row of the test matrix names tests that exist") | N: ubuntu arm64 only, by definition (rule 4: the feature is the Linux arm64 job; x64 Linux, Windows and macOS run the same suite in `native`); B: ubuntu, windows, macos | Since m7-headless-host the job also builds the embedded target: a second tree, `native/build/arm64-headless`, configured with `-DSIANN_WITH_HEADLESS=ON` after installing `libasound2-dev`, `liblilv-dev` and `jackd2`, built whole and run through its whole ctest suite with `--no-tests=error` (the row below; section 6's gap 18 is closed). The tracking test requires those steps for as long as `siann-host-headless` is in the source tree (build directories, `build*` and `out`, are not read); the packages alone do not pass. The B tests read the YAML only: the acceptance's evidence is the `native-arm64` run of the feature's own pull request, ran and passed, not skipped, linked in it by the land step (a pull request that changes `ci.yml` takes every job, section 3.3, and `CI ok` fails a selected job that did not pass). Before that run, the local proxy for aarch64's unsigned plain `char`: the core-only tree configured with `-DSIANN_WERROR=ON -DCMAKE_CXX_FLAGS=-funsigned-char` under GCC 13 (Ubuntu 24.04, as on the runner) on x64, built and run through the whole ctest suite (2026-12-28, at fix round 2: built clean, 1908 of 1909 ctest cases passed; the other, "DELETE, idle and session.open expire the open requests", fails about once in 60 runs on that host alone, an AMD Zen 5 whose `RDSEED` returns zeros to `std::random_device`, so two agent ids collide; not a `char` issue) |
 
 | Feature | N | H | R | D | B | Platforms | Gaps |
 |---|---|---|---|---|---|---|---|
-| m7-headless-host (`siann-host-headless`: `AlsaAudioDevice`, `JackAudioDevice`, `AlsaMidiDevices`, `Lv2PluginHost`; the `headless` preset; `features.automation.precision.lv2`) | Y (the core build: `engine_plugins_test` "a core build has no VST3, AU or LV2 host") | Y (`alsa_audio_device_test` on a scripted PCM: the stop contract, xrun recovery, a lost PCM, S16/S32 conversion, what open() reports, no allocation on the audio path; `alsa_pcm_integration_test` through alsa-lib's null and file PCMs (`ALSA_CONFIG_PATH`): played and captured audio sample for sample, the stop contract, the listing; `jack_audio_device_test` against a dummy jackd of its own: the stop contract, loopback, the server going away, and `HeadlessAudioDevice` opening `JACK/<server>` on JACK and listing `JACK/default` only when the default server (`JACK_DEFAULT_SERVER`) answers; `alsa_midi_device_test` decoding (and the sequencer, gated, 3.1); `lv2_plugin_host_test` with siann_test_plugin's LV2 build: a scan that runs no plugin code, `scanPath`, latency reported and heard, state and `bad_state`, `getState` holding `process()` out (a block during a save passes dry), parameters, block-accurate parameter events, an instrument's MIDI at its offsets, owed note-offs, sysex counting and overflow, no allocation, `plugin_load_failed` for 32 channels and an unknown required feature, `editor_failed`; what a load may run (one lilv world per bundle): a second bundle that redeclares an approved plugin's URI with another `lv2:binary`, at a newer, the same or an older version and read before or after, changes neither what is listed nor which binary runs, a binary outside its bundle (a relative or absolute reference, a linked file or directory) is `plugin_load_failed` with no code run, a bundle the path rule refuses is skipped by the scan and never read or run, `LV2_PATH`'s bundles are listed; `setState` answers `bad_state` for a control value that is not finite and clamps one to the port's range; `plugin_registry_test`: an LV2 install keyed by `{path, uid}`, approved, probed, restored and resolved on its own; `headless_link_test` (no X11, xcb, Wayland, GTK or JUCE library in siann-engine's or the tests' dependencies, no `juce::` symbol), `headless_configure_conflict_test`, `clap_plugin_host_test`'s gui case checking that the CLAP test plugin has no gui extension (3.1); engine: `engine_plugins_test` (formats `["clap","lv2"]`, precision `lv2: "block"`, `plugin.instantiate` of the LV2 test plugin the registry scanned, two plugins of one LV2 bundle approved, loaded and withdrawn independently and kept in the registry file, an unapproved bundle in a `--plugin-dir` that redeclares an approved plugin loading no code of its own, `no_plugin_host` for vst3 and au), `engine_headless_device_test` (`ALSA/null` listed and run; on a dummy jackd, `JACK/default` listed when the default server answers and `JACK/<server>` run through the hardware device), `engine_launch_test` (no device, `engine.devices`)) | - (the headless suite runs under GCC; RTSan's job builds the core) | - | Y (`check-all-changed`, `ci-workflow`, `headless-preset`, `precision-docs`) | ubuntu (H) | the sequencer test needs `/dev/snd/seq`, which hosted runners lack (3.1); the arm64 board run is M7's later feature; no new method, so no MCP tool (rule 2); no UI; tour states changed: none |
+| m7-headless-host (`siann-host-headless`: `AlsaAudioDevice`, `JackAudioDevice`, `AlsaMidiDevices`, `Lv2PluginHost`; the `headless` preset; `features.automation.precision.lv2`) | Y (the core build: `engine_plugins_test` "a core build has no VST3, AU or LV2 host") | Y (`alsa_audio_device_test` on a scripted PCM: the stop contract, xrun recovery, a lost PCM, S16/S32 conversion, what open() reports, no allocation on the audio path; `alsa_pcm_integration_test` through alsa-lib's null and file PCMs (`ALSA_CONFIG_PATH`): played and captured audio sample for sample, the stop contract, the listing; `jack_audio_device_test` against a dummy jackd of its own: the stop contract, loopback, the server going away, and `HeadlessAudioDevice` opening `JACK/<server>` on JACK and listing `JACK/default` only when the default server (`JACK_DEFAULT_SERVER`) answers; `alsa_midi_device_test` decoding (and the sequencer, gated, 3.1); `lv2_plugin_host_test` with siann_test_plugin's LV2 build: a scan that runs no plugin code, `scanPath`, latency reported and heard, state and `bad_state`, `getState` holding `process()` out (a block during a save passes dry), parameters, block-accurate parameter events, an instrument's MIDI at its offsets, owed note-offs, sysex counting and overflow, no allocation, `plugin_load_failed` for 32 channels and an unknown required feature, `editor_failed`; what a load may run (one lilv world per bundle): a second bundle that redeclares an approved plugin's URI with another `lv2:binary`, at a newer, the same or an older version and read before or after, changes neither what is listed nor which binary runs, a binary outside its bundle (a relative or absolute reference, a linked file or directory) is `plugin_load_failed` with no code run, a bundle the path rule refuses is skipped by the scan and never read or run, `LV2_PATH`'s bundles are listed; `setState` answers `bad_state` for a control value that is not finite and clamps one to the port's range; `plugin_registry_test`: an LV2 install keyed by `{path, uid}`, approved, probed, restored and resolved on its own; `headless_link_test` (no X11, xcb, Wayland, GTK or JUCE library in siann-engine's or the tests' dependencies, no `juce::` symbol), `headless_configure_conflict_test`, `clap_plugin_host_test`'s gui case checking that the CLAP test plugin has no gui extension (3.1); engine: `engine_plugins_test` (formats `["clap","lv2"]`, precision `lv2: "block"`, `plugin.instantiate` of the LV2 test plugin the registry scanned, two plugins of one LV2 bundle approved, loaded and withdrawn independently and kept in the registry file, an unapproved bundle in a `--plugin-dir` that redeclares an approved plugin loading no code of its own, `no_plugin_host` for vst3 and au), `engine_headless_device_test` (`ALSA/null` listed and run; on a dummy jackd, `JACK/default` listed when the default server answers and `JACK/<server>` run through the hardware device), `engine_launch_test` (no device, `engine.devices`)) | - (the headless suite runs under GCC; RTSan's job builds the core) | - | Y (`check-all-changed`, `ci-workflow`, `headless-preset`, `precision-docs`) | ubuntu x64 (the `headless` job) and ubuntu arm64 (the `native-arm64` job's second tree, the same suite on aarch64) | the sequencer test needs `/dev/snd/seq`, which hosted runners lack (3.1); the arm64 board run is M7's later feature; no new method, so no MCP tool (rule 2); no UI; tour states changed: none |
 
 Per acceptance item (`m7-headless-host`): "No JUCE and no X11 in the headless
 build" `headless_link_test` (and the job installs no X11 package,
@@ -1777,6 +1781,11 @@ contract: no callback after `stop()`, a slow callback finished first, a second
 realtime thread) and `alsa_pcm_integration_test` on alsa-lib's null PCM; "LV2
 through lilv implements PluginHost" `lv2_plugin_host_test` (the shared
 `hosting_checks.hpp` checks of CLAP, VST3 and AU) and `engine_plugins_test`.
+"The headless host's targets and tests build and run in the native-arm64 CI job"
+the steps "Headless host packages", "Configure the headless host", "Build the
+headless host" and "Test the headless host" of `native-arm64`, held by
+`ci-workflow` "the arm64 job is tracked until the headless host builds in it";
+the evidence is that job's run on the feature's pull request.
 
 ### The rest of M6b, M6c, M7, with the counts of M5b and M6a
 
@@ -1912,7 +1921,11 @@ unit only, no e2e reproduces them.
   cases and `engine_headless_device_test`'s JACK case SKIP with "jackd is not
   installed" where it is missing; the `headless` job installs jackd2, so they run
   there. The no-library and no-server case never skips.
-- **Never**: Linux arm64 (spec CI matrix lists it; M7), macOS universal binary,
+- **Linux arm64 only**: the `native-arm64` job (m7-arm64-ci), the core-only
+  suite on `ubuntu-24.04-arm` and then, in a second tree, the headless host's
+  (layer H; m7-headless-host); arm64 is the embedded target (spec, "Embedded
+  Linux"), and the same suites run on x64 in the `native` and `headless` jobs.
+- **Never**: macOS universal binary,
   TSAN builds (spec "Realtime safety" layer; not yet built).
 
 ### 3.2 Env-gated and manual tests (never in CI)
@@ -1959,7 +1972,10 @@ build) since `m5b-nightly-quality` (gap 7 closed), not the installer's job; a
 change in another core library (`model`, `session`, `command`, ...) runs N and
 R only; a change in `native/libs/host_headless` runs H alone, and every path that
 runs D runs H too (m7-headless-host); a change in `native/` never runs the app e2e against the new engine
-until main. The nightly schedule of `ci.yml` (18:30 UTC) runs everything;
+until main. A pull request that changes `.github/workflows/ci.yml` or
+`.github/actions/` takes every job (since m7-arm64-ci): no local step runs a
+job's YAML, so a new or edited job runs on its own pull request, not first on
+main; check-all keeps `.github/` at the node step. The nightly schedule of `ci.yml` (18:30 UTC) runs everything;
 `nightly.yml` (00:45 UTC) runs the layers no pull request runs (T, Fn, A, Z, C,
 Pf), and `long-tests.yml` (03:17 UTC) layer L.
 
@@ -2102,6 +2118,20 @@ The audit's proposals, all done since:
 5. `long-tests.yml` on macos-latest (gap 12): done by `m5b-nightly-quality`.
 6. Desktop job on core-library PRs (gap 7): done by `m5b-nightly-quality` (`DESKTOP_PATHS`).
 7. App unit coverage printed in the app job (`--experimental-test-coverage`), no minimum: done by `m5b-nightly-quality`.
+
+Since then:
+
+- m7-arm64-ci: the `native-arm64` job ("Native core (ubuntu arm64)") on GitHub's
+  hosted `ubuntu-24.04-arm` runner, gated on the `native` output like `native`,
+  with its own compiler cache (`name: native-arm64`) and in ci-ok's `needs`. No
+  emulation and no cross toolchain; the spec's CI matrix entry "Linux arm64
+  headless build" is no longer in 3.1's "Never". The `changes` job takes every
+  job for a pull request that changes `ci.yml` or `.github/actions/`, so a
+  workflow change runs the jobs it touches before main. `CI ok` fails a job its paths
+  selected that did not pass, a skip included.
+- m7-headless-host: the `headless` job (layer H) on ubuntu-24.04, and the
+  headless host built and tested on aarch64 too, in a second tree of the
+  `native-arm64` job (gap 18 closed).
 
 ## 8. How to keep it complete
 
