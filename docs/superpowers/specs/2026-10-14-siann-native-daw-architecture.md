@@ -6245,9 +6245,20 @@ Not used: Taskflow (allocates at runtime).
 
 ## Build, test and CI
 
-- CMake, C++20; MSVC (Windows), Apple Clang (macOS), GCC/Clang (Linux, arm64
-  cross-compile).
-- CI matrix: Windows x64, macOS universal, Linux x64, Linux arm64 headless build.
+- CMake, C++20; MSVC (Windows), Apple Clang (macOS), GCC/Clang (Linux x64 and
+  arm64, built natively on an arm64 runner rather than cross-compiled).
+- CI matrix: Windows x64, macOS universal, Linux x64, Linux arm64 headless build
+  and test.
+  The Linux arm64 job ("Native core (ubuntu arm64)", job `native-arm64`,
+  m7-arm64-ci) runs on GitHub's hosted arm64 runner `ubuntu-24.04-arm`, free for
+  a public repository, with no emulation and no cross toolchain: it configures
+  the core-only tree (no JUCE, no X11, no desktop packages) with
+  `-DSIANN_WERROR=ON`, builds it, runs the whole ctest suite with
+  `--no-tests=error`, checks that the runner is `aarch64` and that the built
+  `siann-engine` is an aarch64 binary linking no X11, xcb or JUCE library, and is
+  selected by the same `native` path output as the x64 native job. The headless
+  host's targets and tests (m7-headless-host) join it when they land in the
+  default core-only tree.
   Plus a Linux x64 RealtimeSanitizer job ("Native core RTSan (ubuntu, Clang 20)"):
   Clang 20 from apt.llvm.org, the core built with `-DSIANN_RTSAN=ON`
   (`-fsanitize=realtime` on every target, third-party code included), the whole
