@@ -644,8 +644,11 @@ input.marker-rename {
    corner, over the number's column so nothing of the mockup moves. The rows'
    headers (m5c-ui-clips-automation; automation-a) are ui/project-zone.css's
    .lane-head, one .alane-heads per track placed under its header by
-   TrackList.tsx, the add row last. */
-.lanes-arrow { position: absolute; left: var(--track-colour-w); bottom: 0; width: var(--track-number-w); height: var(--icon-s); display: grid; place-items: center; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--tx-4); }
+   TrackList.tsx, the add row last. The arrow has automation-a's .aut look,
+   its size, radius, colour and hover (11.1), centred in the number's column. */
+.lanes-arrow { position: absolute; left: calc(var(--track-colour-w) + (var(--track-number-w) - var(--icon)) / 2); bottom: 0; width: var(--icon); height: var(--icon-s); min-height: 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-s); background: transparent; color: var(--tx-3); }
+/* button. outweighs the generic button hover (min-height and --bg-5) above. */
+button.lanes-arrow:hover { background: var(--bg-4); color: var(--tx-1); }
 .lanes-arrow[aria-expanded="false"] > svg { transform: rotate(-90deg); }
 .alane-heads { position: absolute; left: 0; right: 0; }
 /* automation-a's .lane-add: the app's own rule (the report does not list it as shared). */

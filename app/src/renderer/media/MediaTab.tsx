@@ -16,7 +16,7 @@
 // the list stay. The mockup draws the tab but not its
 // content, so the content's rules are shell.css's, from existing tokens.
 
-import { useContext, useMemo, useState, useSyncExternalStore, type DragEvent, type KeyboardEvent } from 'react';
+import { useContext, useEffect, useMemo, useState, useSyncExternalStore, type DragEvent, type KeyboardEvent } from 'react';
 
 import { formatSeconds } from '../format';
 import type { Locale } from '../i18n/locale';
@@ -29,7 +29,7 @@ import type { Snapshot } from '../model/read-model';
 import { useEditGuard } from '../plans/heard-context';
 import { CapabilitiesContext, useCapabilities } from '../shell/Capable';
 import type { TimelineCommand } from '../timeline/commands';
-import { revealedMedia, subscribeRevealed } from './reveal';
+import { pendingReveal, revealState, subscribeRevealed, takeReveal } from './reveal';
 
 // What the window gives the Media tab and the event display: the preload
 // bridge (null in a plain browser tab), the importer and the toasts.
@@ -66,6 +66,16 @@ export function mediaRows(snapshot: Snapshot | null, query: string): MediaRow[] 
       uses: uses.get(media.id) ?? 0,
     }))
     .filter((row) => wanted === '' || row.name.toLowerCase().includes(wanted) || row.id.toLowerCase().includes(wanted));
+}
+
+// What a pending Show in Media needs (UI redesign 11.1, "The clip's menu"):
+// 'scroll' to its row when the list shows it, 'clear' the search that hides
+// it, 'drop' the request for a file no longer in the session, 'wait' before
+// the first snapshot.
+export function revealStep(snapshot: Snapshot | null, query: string, mediaId: string): 'scroll' | 'clear' | 'drop' | 'wait' {
+  if (!snapshot) return 'wait';
+  if (!snapshot.media.some((media) => media.id === mediaId)) return 'drop';
+  return mediaRows(snapshot, query).some((row) => row.id === mediaId) ? 'scroll' : 'clear';
 }
 
 // media.rename with the trimmed name; nothing for an empty or unchanged one.
@@ -266,7 +276,27 @@ export function MediaTab({ client, media }: MediaTabProps) {
   const importing = useSyncExternalStore(importer ? importer.subscribe : noSubscribe, importer ? importer.getSnapshot : noImports, importer ? importer.getSnapshot : noImports);
   const [query, setQuery] = useState('');
   const [renaming, setRenaming] = useState<string | null>(null);
-  const selected = useSyncExternalStore(subscribeRevealed, revealedMedia, revealedMedia);
+  const reveal = useSyncExternalStore(subscribeRevealed, revealState, revealState);
+  const selected = reveal.mediaId;
+  // Show in Media scrolls its row into view (11.1), once per reveal: a search
+  // that hides the row is cleared first, and the request is taken when the
+  // row is in the DOM (the tab may mount after it).
+  useEffect(() => {
+    const pending = pendingReveal();
+    if (!pending || pending.mediaId === null) return;
+    const step = revealStep(snapshot, query, pending.mediaId);
+    if (step === 'wait') return;
+    if (step === 'clear') {
+      setQuery('');
+      return;
+    }
+    if (step === 'scroll') {
+      const row = document.querySelector(`[data-testid="media-tab"] [data-testid="media-row-${CSS.escape(pending.mediaId)}"]`);
+      if (!row) return;
+      row.scrollIntoView({ block: 'nearest' });
+    }
+    takeReveal(pending.seq);
+  }, [reveal, snapshot, query]);
   const actions = useMemo(
     () => new MediaActions({ client, toasts: media?.toasts ?? { push: () => 0 }, locale: () => localeStore().getSnapshot() }),
     [client, media],

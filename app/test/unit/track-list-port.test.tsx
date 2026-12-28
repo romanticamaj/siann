@@ -1036,8 +1036,11 @@ test('the lanes arrow takes automation-a\'s .aut size, radius, colour and hover'
   const autHover = declarations(ARRANGE_HTML, '.th .idx .aut:hover');
   const shell = read('app/renderer/shell.css');
   const arrow = declarations(shell, '.lanes-arrow');
-  const hover = declarations(shell, '.lanes-arrow:hover');
+  // button. matches the generic button hover's weight, which it follows.
+  const hover = declarations(shell, 'button.lanes-arrow:hover');
   for (const property of ['width', 'height', 'border-radius']) assert.equal(tokenPx(arrow[property] ?? ''), aut[property], property);
+  // The generic button's min-height (--control-h) would stretch it past .aut's height.
+  assert.equal(arrow['min-height'], '0');
   assert.equal(arrow.color, aut.color);
   assert.equal(hover.background, autHover.background);
   assert.equal(hover.color, autHover.color);
