@@ -35,7 +35,7 @@ import { engineClient, type EngineClient } from './support/engine-client';
 import { FAKE_INPUT, launchElectron, type AudioChoice } from './support/launch';
 import { routeDevices } from './support/device-route';
 import { MAC, WINDOWS } from '../unit/support/devices';
-import { launchApp, seedBundle, selectPlan } from './support/seed';
+import { launchApp, openSection, seedBundle, selectPlan } from './support/seed';
 import { Walkthrough, type Criterion } from './support/walkthrough';
 
 const APP_DIR = path.resolve(__dirname, '..', '..');
@@ -2470,6 +2470,7 @@ test('Inputs and outputs tour (m5c-ui-io-names)', async () => {
     await expect(page.getByTestId('studio-setup')).toBeHidden();
 
     await page.getByTestId('track-header-trk_vox').locator('.name').click();
+    await openSection(page, 'routing');
     await page.getByTestId('inspector-input').click();
     await expect(page.locator('.input-menu')).toBeVisible();
     await shoot(page, 'Input picker: the Inspector', `The In row's picker: the open device's inputs by name with live levels, the track's own width first (a seeded track is stereo: the pair "Vox mic", then its sides "${t('io.left', { name: 'Vox mic' })}" and the right), No input, and Studio Setup… to rename or pair. Reference: audio-setup/shots/track-io.png.`, { number: next(), ...feature });
@@ -3328,3 +3329,65 @@ test('Event display menus and automation lanes tour (m5c-ui-clips-automation)', 
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: event display menus and automation lanes states to ${number - 1} in ${OUT}`);
 });
+
+// The Channel zone and the Inspector (m5c-ui-channel-inspector; UI redesign
+// 11.1; the mix-ai review's channel-a and the arrange review's inspector-a):
+// six states appended after the others, their numbers from the highest so far
+// plus one.
+const CHANNEL_INSPECTOR_FEATURE = 'm5c-ui-channel-inspector';
+
+test('Channel zone and Inspector tour (m5c-ui-channel-inspector)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== CHANNEL_INSPECTOR_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(118, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: CHANNEL_INSPECTOR_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-channel-inspector-'));
+  let engine: EngineClient | undefined;
+  try {
+    const bundle = prepareBundle();
+    cliExec(bundle, { op: 'bus.add', busId: 'bus_tour_verb', name: 'Verb' });
+    cliExec(bundle, { op: 'send.add', sendId: 'snd_tour_verb', trackId: 'trk_voxlead', busId: 'bus_tour_verb', levelMilliDb: -12000, pre: true });
+    cliExec(bundle, { op: 'track.set_notes', trackId: 'trk_voxlead', notes: 'Double the chorus at bar 17\nKeep the breath before the bridge.' });
+    await launch(path.dirname(bundle));
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await expect.poll(async () => (await timeline<Rect[]>('clips')).length).toBeGreaterThan(0);
+    await waveformsDrawn();
+    engine = await engineClient(page);
+    await expect(page.locator('.i-empty')).toBeVisible();
+    await shoot(page, 'Inspector: nothing selected', 'With no track selected the Inspector shows the project (its name, tracks and buses, length, tempo and rate), Add Track with its key, and the first steps with their keys. Reference: 2026-12-20-siann-ux-review/arrange/shots/inspector-a.png.', { number: next(), ...feature });
+    await page.getByTestId('track-header-trk_voxlead').locator('.name').click();
+    await expect(page.locator('[data-part="inspector-sends"]')).not.toHaveClass(/\bshut\b/);
+    await shoot(page, 'Inspector: a track\'s sections', 'A track selected: each section is one line with its summary (Routing "Input → Output", Inserts "None", Automation "Read", Notepad its first line); Sends holds a send, so it opened by itself. Reference: inspector-a.png.', { number: next(), ...feature });
+    await page.getByTestId('inspector-notepad-toggle').click({ modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'] });
+    await expect(page.locator('[data-part="inspector-notepad"]')).not.toHaveClass(/\bshut\b/);
+    await shoot(page, 'Inspector: one section by Ctrl-click', 'Ctrl-click (Cmd-click on macOS) on Notepad\'s head opened it and shut every other section; the sections stay as left for every track and after a restart. Reference: inspector-a.png.', { number: next(), ...feature });
+    await page.getByTestId('inspector-sends-add').click();
+    await expect(page.getByTestId('send-menu')).toBeVisible();
+    await shoot(page, 'Inspector: + on a shut head', 'The + beside a shut head (here Sends) opens its menu and leaves the section shut. Reference: inspector-a.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await page.getByTestId('zone-button-channel').click();
+    await expect(page.getByTestId('channel-mixer-strip-trk_voxlead')).toBeVisible();
+    await shoot(page, 'Channel zone: the selected track', 'The Channel zone at 148 px: the track\'s head, Routing, Inserts with "+ Insert", Sends with the value whole and "+ Send", then pan, M S R W and record, the fader (at most 240 px), its readout and the name. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/channel-a.png.', { number: next(), ...feature });
+    await resize({ width: 1440, height: 600 });
+    await expect(page.getByTestId('channel-mixer-strip-trk_voxlead')).toBeVisible();
+    await shoot(page, 'Channel zone: a short window', 'A shorter window: the fader gives way down to 140 px and the sections above it scroll as one, with no scrollbar, while pan, the buttons, the readout and the name stay. Reference: channel-a.png.', { number: next(), ...feature });
+    await resize(WIDE);
+  } finally {
+    engine?.close();
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: Channel zone and Inspector states to ${number - 1} in ${OUT}`);
+});
+

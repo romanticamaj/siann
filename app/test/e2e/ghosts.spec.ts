@@ -156,9 +156,11 @@ test('a plan of every kind: the ghost list, and unticking a step removes exactly
 
 test('every ghost id is in the window, on the DOM and on the canvas', async () => {
   for (const id of ['proposal-pill', 'inspector-agent-changes']) {
+    // Agent changes is in the window while the selected track has a pending change (m5c-ui-channel-inspector), as trk_a has.
     if (id === 'inspector-agent-changes') await page.getByTestId('track-header-trk_a').click({ position: { x: 30, y: 30 } });
     await expect(page.locator(`[data-part="${id}"]`)).toHaveCount(1);
   }
+  await expect(page.locator('[data-part="inspector-agent-changes"]')).not.toHaveClass(/\bshut\b/);
   await expect(page.locator('[data-part-item="track"][data-part-key="ghost"]')).toHaveCount(1);
   await expect(page.locator('[data-part-item="strip"][data-part-key="ghost"]')).toHaveCount(1);
   const strip = page.getByTestId('mixer-strip-trk_a');

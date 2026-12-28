@@ -13,6 +13,7 @@ import {
   ARROW_STEP_LARGE,
   DEFAULT_LAYOUT,
   DEFAULT_SIZES,
+  INSPECTOR_SECTIONS,
   EVENT_MIN_HEIGHT,
   EVENT_MIN_WIDTH,
   LAYOUT_KEY,
@@ -55,7 +56,7 @@ const start = () => initialShellState(DEFAULT_LAYOUT);
 
 test('the defaults are 216, 280 and 348 px, nothing collapsed, under siann.layout.v1', () => {
   assert.equal(LAYOUT_KEY, 'siann.layout.v1');
-  assert.deepEqual(DEFAULT_SIZES, { channel: 96, left: 216, lower: 280, right: 348 });
+  assert.deepEqual(DEFAULT_SIZES, { channel: 148, left: 216, lower: 280, right: 348 });
   assert.deepEqual(DEFAULT_LAYOUT.sizes, DEFAULT_SIZES);
   // The Channel zone (m5b-ui-editor-channel) is off by default.
   assert.deepEqual(DEFAULT_LAYOUT.collapsed, { channel: true, left: false, lower: false, right: false });
@@ -313,7 +314,7 @@ test('serialize and parse one object; unknown or corrupt JSON falls back to the 
   const partial = parseLayout(
     JSON.stringify({ sizes: { left: 'wide', lower: 200, right: -5 }, collapsed: { left: 'yes', right: true }, tabs: { lower: 'nope' }, stripWidth: 3, trackHeights: { s: { t: 'x' } } }),
   );
-  assert.deepEqual(partial.sizes, { channel: 96, left: 216, lower: 200, right: 348 });
+  assert.deepEqual(partial.sizes, { channel: 148, left: 216, lower: 200, right: 348 });
   assert.deepEqual(partial.collapsed, { channel: true, left: false, lower: false, right: true });
   assert.deepEqual(partial.tabs, DEFAULT_LAYOUT.tabs);
   assert.equal(partial.stripWidth, 'normal');
@@ -321,7 +322,7 @@ test('serialize and parse one object; unknown or corrupt JSON falls back to the 
 });
 
 test('the same stored layout serves every session; only the reserved track heights are per session id', () => {
-  const layout: Layout = { ...DEFAULT_LAYOUT, sizes: { channel: 96, left: 250, lower: 200, right: 400 }, trackHeights: { ses_a: { trk_1: 96 } } };
+  const layout: Layout = { ...DEFAULT_LAYOUT, sizes: { channel: 148, left: 250, lower: 200, right: 400 }, trackHeights: { ses_a: { trk_1: 96 } } };
   const a = viewFor(layout, 'ses_a');
   const b = viewFor(layout, 'ses_b');
   assert.deepEqual({ ...a, trackHeights: null }, { ...b, trackHeights: null }, 'no lane is open in either');
@@ -336,7 +337,7 @@ test('the layout store reads and writes one key and survives storage that throws
     getItem: (key: string) => saved.get(key) ?? null,
     setItem: (key: string, value: string) => void saved.set(key, value),
   };
-  saved.set(LAYOUT_KEY, serializeLayout({ ...DEFAULT_LAYOUT, sizes: { channel: 96, left: 300, lower: 200, right: 400 } }));
+  saved.set(LAYOUT_KEY, serializeLayout({ ...DEFAULT_LAYOUT, sizes: { channel: 148, left: 300, lower: 200, right: 400 } }));
   const store = createLayoutStore({ storage });
   assert.equal(store.getSnapshot().layout.sizes.left, 300);
   let calls = 0;
@@ -638,26 +639,26 @@ test('tabs: a stored Media tab falls back to Plans when the engine has no Media 
 });
 
 // m5b-ui-editor-channel (UI redesign 2.1, 2.3, 2.4): the Channel zone is a
-// zone of its own at the window's left edge, 96 px by default, 80 to 160 px,
-// off by default, kept in siann.layout.v1, and the lower zone has the Editor
-// tab beside MixConsole.
-test('the Channel zone: 96 px, 80-160, collapsed by default; a drag below 80 collapses; steps, edges and reset', () => {
-  assert.deepEqual(limits('channel', WIDE), { min: 80, max: 160 });
+// zone of its own at the window's left edge, off by default, kept in
+// siann.layout.v1, and the lower zone has the Editor tab beside MixConsole.
+// m5c-ui-channel-inspector (11.1, 4A): 148 px by default, 148 to 240 px.
+test('the Channel zone: 148 px, 148-240, collapsed by default; a drag below 148 collapses; steps, edges and reset', () => {
+  assert.deepEqual(limits('channel', WIDE), { min: 148, max: 240 });
   assert.equal(effectiveLayout(start(), WIDE).zones.channel.visible, false, 'off by default');
   const shown = reduce(start(), { type: 'toggle', zone: 'channel', viewport: WIDE });
   assert.equal(effectiveLayout(shown, WIDE).zones.channel.visible, true);
-  assert.equal(effectiveLayout(shown, WIDE).zones.channel.size, 96);
-  assert.equal(reduce(shown, { type: 'resize', zone: 'channel', size: 400, viewport: WIDE }).layout.sizes.channel, 160);
-  assert.equal(reduce(shown, { type: 'resize', zone: 'channel', size: 120, viewport: WIDE }).layout.sizes.channel, 120);
-  const collapsed = reduce(shown, { type: 'resize', zone: 'channel', size: 79, viewport: WIDE });
+  assert.equal(effectiveLayout(shown, WIDE).zones.channel.size, 148);
+  assert.equal(reduce(shown, { type: 'resize', zone: 'channel', size: 400, viewport: WIDE }).layout.sizes.channel, 240);
+  assert.equal(reduce(shown, { type: 'resize', zone: 'channel', size: 200, viewport: WIDE }).layout.sizes.channel, 200);
+  const collapsed = reduce(shown, { type: 'resize', zone: 'channel', size: 147, viewport: WIDE });
   assert.equal(collapsed.layout.collapsed.channel, true);
-  assert.equal(collapsed.layout.sizes.channel, 96, 'the last size is kept');
-  assert.equal(reduce(shown, { type: 'step', zone: 'channel', direction: 1, viewport: WIDE }).layout.sizes.channel, 104);
-  assert.equal(reduce(shown, { type: 'step', zone: 'channel', direction: -1, large: true, viewport: WIDE }).layout.sizes.channel, 80);
-  assert.equal(reduce(shown, { type: 'edge', zone: 'channel', edge: 'max', viewport: WIDE }).layout.sizes.channel, 160);
-  assert.equal(reduce(shown, { type: 'edge', zone: 'channel', edge: 'min', viewport: WIDE }).layout.sizes.channel, 80);
-  const reset = reduce(reduce(shown, { type: 'resize', zone: 'channel', size: 150, viewport: WIDE }), { type: 'reset', zone: 'channel', viewport: WIDE });
-  assert.equal(reset.layout.sizes.channel, 96);
+  assert.equal(collapsed.layout.sizes.channel, 148, 'the last size is kept');
+  assert.equal(reduce(shown, { type: 'step', zone: 'channel', direction: 1, viewport: WIDE }).layout.sizes.channel, 156);
+  assert.equal(reduce(shown, { type: 'step', zone: 'channel', direction: -1, large: true, viewport: WIDE }).layout.sizes.channel, 148);
+  assert.equal(reduce(shown, { type: 'edge', zone: 'channel', edge: 'max', viewport: WIDE }).layout.sizes.channel, 240);
+  assert.equal(reduce(shown, { type: 'edge', zone: 'channel', edge: 'min', viewport: WIDE }).layout.sizes.channel, 148);
+  const reset = reduce(reduce(shown, { type: 'resize', zone: 'channel', size: 220, viewport: WIDE }), { type: 'reset', zone: 'channel', viewport: WIDE });
+  assert.equal(reset.layout.sizes.channel, 148);
   // Shown and hidden independently of the left zone.
   const leftHidden = reduce(shown, { type: 'hide', zone: 'left', viewport: WIDE });
   assert.equal(effectiveLayout(leftHidden, WIDE).zones.channel.visible, true);
@@ -665,28 +666,31 @@ test('the Channel zone: 96 px, 80-160, collapsed by default; a drag below 80 col
   assert.equal(reduce(shown, { type: 'toggle', zone: 'channel', viewport: WIDE }).layout.collapsed.channel, true);
 });
 
-test('the Channel zone round-trips through siann.layout.v1; a stored layout without it loads it off at 96 px', () => {
-  const layout = run(start(), { type: 'show', zone: 'channel', viewport: WIDE }, { type: 'resize', zone: 'channel', size: 130, viewport: WIDE }).layout;
+test('the Channel zone round-trips through siann.layout.v1; a stored layout without it loads it off at 148 px, a stored 96 loads as 148', () => {
+  const layout = run(start(), { type: 'show', zone: 'channel', viewport: WIDE }, { type: 'resize', zone: 'channel', size: 190, viewport: WIDE }).layout;
   const object = JSON.parse(serializeLayout(layout)) as { sizes: Record<string, unknown>; collapsed: Record<string, unknown> };
-  assert.equal(object.sizes.channel, 130);
+  assert.equal(object.sizes.channel, 190);
   assert.equal(object.collapsed.channel, false);
   assert.deepEqual(parseLayout(serializeLayout(layout)), layout);
-  // A layout stored before this feature.
+  // A layout stored before m5b-ui-editor-channel.
   const old = parseLayout(JSON.stringify({ sizes: { left: 300, lower: 200, right: 400 }, collapsed: { left: false, lower: false, right: false } }));
   assert.equal(old.collapsed.channel, true);
-  assert.equal(old.sizes.channel, 96);
+  assert.equal(old.sizes.channel, 148);
   assert.equal(old.sizes.left, 300);
+  // A layout stored by m5b-ui-editor-channel: its 96 px default and its range are under the minimum.
+  assert.equal(parseLayout(JSON.stringify({ sizes: { channel: 96 } })).sizes.channel, 148);
+  assert.equal(parseLayout(JSON.stringify({ sizes: { channel: 160 } })).sizes.channel, 160);
   // Out of range: below the minimum falls back, above the maximum clamps.
-  assert.equal(parseLayout(JSON.stringify({ sizes: { channel: 50 } })).sizes.channel, 96);
-  assert.equal(parseLayout(JSON.stringify({ sizes: { channel: 500 } })).sizes.channel, 160);
+  assert.equal(parseLayout(JSON.stringify({ sizes: { channel: 50 } })).sizes.channel, 148);
+  assert.equal(parseLayout(JSON.stringify({ sizes: { channel: 500 } })).sizes.channel, 240);
   assert.equal(parseLayout(JSON.stringify({ collapsed: { channel: 'no' } })).collapsed.channel, true);
 });
 
-test('the event display keeps its width: the lower, the right, the left, then the Channel zone give way, the stored layout untouched', () => {
+test('the event display keeps its width: the lower, the right, the left, then the Channel zone give way (to 148, then hidden), the stored layout untouched', () => {
   const big = run(
     start(),
     { type: 'show', zone: 'channel', viewport: WIDE },
-    { type: 'resize', zone: 'channel', size: 160, viewport: WIDE },
+    { type: 'resize', zone: 'channel', size: 240, viewport: WIDE },
     { type: 'resize', zone: 'left', size: 420, viewport: WIDE },
     { type: 'resize', zone: 'right', size: 560, viewport: WIDE },
   );
@@ -700,7 +704,7 @@ test('the event display keeps its width: the lower, the right, the left, then th
     const viewport = { width: w, height: 900 };
     const shown = effectiveLayout(big, viewport);
     assert.ok(width(shown, viewport) >= floor, `${w}: project zone ${width(shown, viewport)} px`);
-    assert.equal(shown.zones.channel.size, 160, `${w}: the Channel zone gives way last`);
+    assert.equal(shown.zones.channel.size, 240, `${w}: the Channel zone gives way last`);
   }
   // At 1300 the right zone has given way (to its minimum, then hidden); the left and the Channel zone keep theirs.
   const at1300 = effectiveLayout(big, { width: 1300, height: 900 });
@@ -714,14 +718,18 @@ test('the event display keeps its width: the lower, the right, the left, then th
   assert.equal(narrow.zones.left.visible, false, 'the left zone hides first');
   assert.equal(narrow.zones.channel.visible, true);
   assert.ok(width(narrow, tab) >= floor);
-  // Narrower still: the Channel zone shrinks to 80, then hides.
-  const tight: Viewport = { width: 660, height: 900 };
+  // Narrower still: the Channel zone shrinks toward 148, then hides.
+  const tight: Viewport = { width: 800, height: 900 };
   const tighter = effectiveLayout(run(opened, { type: 'show', zone: 'channel', viewport: tight }), tight);
   assert.equal(tighter.zones.channel.visible, true);
-  assert.equal(tighter.zones.channel.size, 660 - floor - 1);
-  const tiny: Viewport = { width: 600, height: 900 };
-  assert.equal(effectiveLayout(run(opened, { type: 'show', zone: 'channel', viewport: tiny }), tiny).zones.channel.visible, false);
-  assert.equal(big.layout.sizes.channel, 160, 'the stored layout is not rewritten');
+  assert.equal(tighter.zones.channel.size, 800 - floor - 1);
+  const least: Viewport = { width: floor + 1 + 148, height: 900 };
+  const atLeast = effectiveLayout(run(opened, { type: 'show', zone: 'channel', viewport: least }), least);
+  assert.equal(atLeast.zones.channel.visible, true);
+  assert.equal(atLeast.zones.channel.size, 148, 'its minimum');
+  const tiny: Viewport = { width: floor + 148, height: 900 };
+  assert.equal(effectiveLayout(run(opened, { type: 'show', zone: 'channel', viewport: tiny }), tiny).zones.channel.visible, false, 'under its minimum: hidden');
+  assert.equal(big.layout.sizes.channel, 240, 'the stored layout is not rewritten');
   assert.equal(big.layout.collapsed.channel, false);
 });
 
@@ -767,31 +775,56 @@ test('nextTab steps through a zone\'s tabs and wraps; a one-tab zone stays', () 
   assert.equal(nextTab('channel', 'channel', -1), 'channel');
 });
 
-// m5b-ui-notepad (UI redesign 3.4): whether the Inspector's Notepad section is
-// open is kept in siann.layout.v1, shut by default as the mockup draws it.
-test('the Notepad and Automation sections: shut by default, toggled by its action, parsed field by field and stored', () => {
-  assert.deepEqual(DEFAULT_LAYOUT.inspector, { notepad: false, automation: false });
-  const open = reduce(start(), { type: 'section', section: 'notepad' });
-  assert.deepEqual(open.layout.inspector, { notepad: true, automation: false });
-  // m6a-ui-automation: the Automation section opens on its own.
-  assert.deepEqual(reduce(open, { type: 'section', section: 'automation' }).layout.inspector, { notepad: true, automation: true });
-  assert.deepEqual(reduce(open, { type: 'section', section: 'notepad' }).layout.inspector, { notepad: false, automation: false });
-  assert.equal(reduce(open, { type: 'section', section: 'notepad', open: true }), open, 'unchanged: the same state');
-  assert.deepEqual(reduce(start(), { type: 'section', section: 'sends' as 'notepad' }).layout, DEFAULT_LAYOUT, 'an unknown section changes nothing');
-  assert.deepEqual(open.layout.sizes, DEFAULT_LAYOUT.sizes);
-  // A layout stored before this feature has no inspector field: the default.
-  assert.deepEqual(parseLayout(JSON.stringify({ trackList: 300 })).inspector, { notepad: false, automation: false });
-  for (const bad of ['yes', 1, null, [], { notepad: 'open', automation: 2 }]) assert.deepEqual(parseLayout(JSON.stringify({ inspector: bad })).inspector, { notepad: false, automation: false }, JSON.stringify(bad));
-  assert.deepEqual(parseLayout(JSON.stringify({ inspector: { notepad: true } })).inspector, { notepad: true, automation: false });
-  const layout: Layout = { ...DEFAULT_LAYOUT, inspector: { notepad: true, automation: true } };
+// m5b-ui-notepad (UI redesign 3.4), m6a-ui-automation and
+// m5c-ui-channel-inspector (11.1, "The Channel zone and the Inspector", (f)):
+// siann.layout.v1 keeps per Inspector section true, false or nothing, nothing
+// being the automatic rule; the stored booleans of notepad and automation read
+// as before.
+test('the Inspector sections: nothing stored by default, each true, false or absent, parsed field by field', () => {
+  assert.deepEqual(INSPECTOR_SECTIONS, ['routing', 'inserts', 'sends', 'agentChanges', 'automation', 'notepad']);
+  assert.deepEqual(DEFAULT_LAYOUT.inspector, {});
+  // A layout stored before this feature has no inspector field: nothing stored.
+  assert.deepEqual(parseLayout(JSON.stringify({ trackList: 300 })).inspector, {});
+  for (const bad of ['yes', 1, null, [], { notepad: 'open', automation: 2, sends: null }]) assert.deepEqual(parseLayout(JSON.stringify({ inspector: bad })).inspector, {}, JSON.stringify(bad));
+  for (const section of INSPECTOR_SECTIONS) {
+    assert.deepEqual(parseLayout(JSON.stringify({ inspector: { [section]: true } })).inspector, { [section]: true }, `${section} true`);
+    assert.deepEqual(parseLayout(JSON.stringify({ inspector: { [section]: false } })).inspector, { [section]: false }, `${section} false`);
+    assert.deepEqual(parseLayout(JSON.stringify({ inspector: { [section]: 'x' } })).inspector, {}, `${section} not a boolean: absent`);
+  }
+  assert.deepEqual(parseLayout(JSON.stringify({ inspector: { inserts: true, editor: true } })).inspector, { inserts: true }, 'an unknown section is dropped');
+  // The booleans of m5b-ui-notepad and m6a-ui-automation round-trip.
+  const old = parseLayout(JSON.stringify({ inspector: { notepad: true, automation: false } }));
+  assert.deepEqual(old.inspector, { notepad: true, automation: false });
+  assert.deepEqual(JSON.parse(serializeLayout(old)).inspector, { notepad: true, automation: false });
+  const layout: Layout = { ...DEFAULT_LAYOUT, inspector: { routing: true, sends: false, agentChanges: false, notepad: true } };
   assert.deepEqual(parseLayout(serializeLayout(layout)), layout);
+});
+
+test('a section head sets its section explicitly; Ctrl-click opens one and shuts the others, all recorded', () => {
+  const open = reduce(start(), { type: 'section', section: 'sends', open: true });
+  assert.deepEqual(open.layout.inspector, { sends: true });
+  const shut = reduce(open, { type: 'section', section: 'sends', open: false });
+  assert.deepEqual(shut.layout.inspector, { sends: false }, 'false is kept, not dropped: it overrides the automatic rule');
+  assert.equal(reduce(open, { type: 'section', section: 'sends', open: true }), open, 'unchanged: the same state');
+  // Without open the stored value flips (nothing reads as shut).
+  assert.deepEqual(reduce(start(), { type: 'section', section: 'notepad' }).layout.inspector, { notepad: true });
+  assert.deepEqual(reduce(open, { type: 'section', section: 'routing', open: true }).layout.inspector, { sends: true, routing: true });
+  assert.deepEqual(reduce(start(), { type: 'section', section: 'editor' as 'notepad', open: true }).layout, DEFAULT_LAYOUT, 'an unknown section changes nothing');
+  const only = reduce(open, { type: 'sectionOnly', section: 'automation' });
+  assert.deepEqual(only.layout.inspector, { routing: false, inserts: false, sends: false, agentChanges: false, automation: true, notepad: false });
+  assert.equal(reduce(only, { type: 'sectionOnly', section: 'automation' }), only, 'unchanged: the same state');
+  assert.deepEqual(reduce(start(), { type: 'sectionOnly', section: 'editor' as 'notepad' }).layout, DEFAULT_LAYOUT);
+  assert.deepEqual(only.layout.sizes, DEFAULT_LAYOUT.sizes);
 
   const saved = new Map<string, string>();
   const store = createLayoutStore({ storage: { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => void saved.set(k, v) } });
-  store.dispatch({ type: 'section', section: 'notepad' });
-  assert.deepEqual((JSON.parse(saved.get(LAYOUT_KEY)!) as { inspector: unknown }).inspector, { notepad: true, automation: false });
+  store.dispatch({ type: 'section', section: 'notepad', open: true });
+  store.dispatch({ type: 'section', section: 'inserts', open: false });
+  assert.deepEqual((JSON.parse(saved.get(LAYOUT_KEY)!) as { inspector: unknown }).inspector, { notepad: true, inserts: false });
   const reloaded = createLayoutStore({ storage: { getItem: (k) => saved.get(k) ?? null, setItem: () => undefined } });
-  assert.deepEqual(reloaded.getSnapshot().layout.inspector, { notepad: true, automation: false });
+  assert.deepEqual(reloaded.getSnapshot().layout.inspector, { notepad: true, inserts: false });
+  reloaded.dispatch({ type: 'sectionOnly', section: 'sends' });
+  assert.deepEqual(reloaded.getSnapshot().layout.inspector, { routing: false, inserts: false, sends: true, agentChanges: false, automation: false, notepad: false });
 });
 
 

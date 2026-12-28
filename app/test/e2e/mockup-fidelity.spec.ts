@@ -672,7 +672,7 @@ async function sendsBusesStates(page: Page, dir: string, locale: string, notes: 
     await page.getByTestId(`track-header-${vox}`).click({ position: { x: 30, y: 30 } });
     await expect(page.locator('[data-part="inspector-sends"]').getByTestId('islot-send-snd_fid_verb')).toBeVisible();
     await shootRegion('left-zone', 'left-zone.sends.app.png');
-    notes.push(`The Inspector's Sends section open with Vox Lead's two sends (Verb post-fader, Delay pre-fader) and "+ Add send", under the Routing section's In and Out rows, is ${locale}/left-zone.sends.app.png, the app's alone. The mockup draws the Sends section shut (sec('Sends','','0')); the app draws it open with its body whenever the engine lists features.sends and send.add, so left-zone.app.png has it open, with no send, where left-zone.mockup.png has it shut, and the geometry row of inspector-sends shows the difference (UI redesign 3.4; 10.11, 25). Compare it with ${locale}/left-zone.mockup.png.`);
+    notes.push(`The Inspector's Sends section open with Vox Lead's two sends (Verb post-fader, Delay pre-fader) and the + of its head, under the shut Routing section's "Input → Output" summary, is ${locale}/left-zone.sends.app.png, the app's alone. The mockup draws the Sends section shut (sec('Sends','','0')); the app opens it by itself when it holds a send (m5c-ui-channel-inspector, UI redesign 11.1), so left-zone.app.png, with no send, has it shut as the mockup does. Compare it with ${locale}/left-zone.mockup.png.`);
 
     // The Sends rack: the strips' send slots (m5c-ui-sends: the on dot, the name and the value, always shown).
     await racks.getByTestId('rack-sends').click();

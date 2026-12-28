@@ -270,3 +270,14 @@ export async function selectPlan(page: Page, hash: string): Promise<void> {
   if (shown !== id) await page.getByTestId(`plan-${id}`).click();
   await expect(card).toHaveAttribute('data-plan', id);
 }
+
+// The Inspector's sections are one line each until opened, Routing and the
+// others shut by default (m5c-ui-channel-inspector; UI redesign 11.1 "The
+// Channel zone and the Inspector" (f)): opens one by a click on its head
+// unless it is open already; the choice is kept in siann.layout.v1.
+export async function openSection(page: Page, part: string): Promise<void> {
+  const toggle = page.getByTestId(`inspector-${part}-toggle`);
+  await expect(toggle).toBeVisible();
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+}

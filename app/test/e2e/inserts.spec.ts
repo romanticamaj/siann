@@ -417,12 +417,14 @@ test.describe('block A: the test plugin on the core engine', () => {
     await rack().evaluate((el) => (el.scrollTop = 0));
     await page.getByTestId(`slot-bypass-${ids[2]}`).focus();
     await expect.poll(() => rack().evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-    // The Inspector lists all three and one empty slot.
+    // The Inspector lists all three, open by itself, no empty slot; the head's + adds (m5c-ui-channel-inspector).
     await page.getByTestId(`track-header-${TRACK}`).click();
     const section = page.locator('[data-part="inspector-inserts"]');
+    await expect(section).not.toHaveClass(/\bshut\b/);
     await expect(section.locator('.islot:not(.empty)')).toHaveCount(3);
-    await expect(section.locator('.islot.empty')).toHaveCount(1);
+    await expect(section.locator('.islot.empty')).toHaveCount(0);
     await expect(section.locator('.sec-h')).toContainText('3');
+    await expect(section.getByTestId('inspector-inserts-add')).toBeVisible();
   });
 
   test('the Inserts switch hides and shows every rack and survives a reload', async () => {
@@ -520,10 +522,9 @@ test.describe('block C: reduced capabilities', () => {
     const last = await page.locator('[data-part="lower-tabs"]').evaluate((el) => el.lastElementChild?.className);
     expect(last).toBe('mixer-racks');
     await page.getByTestId(`track-header-${TRACK}`).click();
+    // Left out, taking no space (11.2, m5c-ui-channel-inspector).
     await expect(page.locator('[data-part="inspector-inserts"]')).toHaveCount(0);
-    const hold = page.locator('.inspector-hold.inserts');
-    await expect(hold).toHaveCount(1);
-    expect(await hold.evaluate((el) => el.getBoundingClientRect().height)).toBe(117);
+    await expect(page.locator('.inspector-hold')).toHaveCount(0);
   });
 
   test('without features.masterGain the master is the M5 meter', async () => {

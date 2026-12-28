@@ -16,7 +16,8 @@
 // - the In row: sec('Routing')'s first .irow (a span, then .pick with the
 //   input's name and ic('chev','s')) inside the box held for the section;
 // - against capabilities without features.recording none of them is in the
-//   DOM and each box stays (msr-box, transport-hold-tbtn, the Routing box).
+//   DOM and each box stays (msr-box, transport-hold-tbtn) where 3.0 still
+//   holds; the Inspector leaves them out (m5c-ui-channel-inspector, 11.2).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -506,10 +507,10 @@ test('against capabilities without features.recording none of the parts is in th
   const r1 = find(find(zones.headers, byTestId('track-header-trk_a')), byClass('r1'));
   assert.equal(elements(r1).filter((el) => classes(el).includes('msr-box')).length >= 3, true, 'the boxes of record, read and write');
   const buttons = find(zones.inspector, byClass('i-btns'));
-  // Read and write's boxes too; e (m5b-ui-editor-channel) needs no engine method.
-  elements(buttons).slice(2, 6).forEach((el, i) => assertEmptyBox(el, `i-btns box ${i}`));
-  const routing = find(zones.inspector, (el) => classes(el).includes('inspector-hold') && classes(el).includes('routing'));
-  assertEmptyBox(routing, 'the Routing box');
+  // The Inspector leaves the parts out (11.2); e (m5b-ui-editor-channel) needs no engine method.
+  assert.equal(findAll(buttons, byClass('msr-box')).length, 0);
+  assert.equal(elements(buttons).at(-1)!.attrs['data-part'], 'inspector-edit');
+  assert.equal(findAll(zones.inspector, byClass('inspector-hold')).length, 0);
   // The reduced fixture has no transport at all; the full one without recording keeps it.
   const transport = renderTransport({ caps: { ...FULL, features: { ...FULL.features, recording: false } } });
   const group = find(transport, byAttr('data-part', 'transport-buttons'));

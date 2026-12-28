@@ -23,7 +23,7 @@ import { contrastOf } from './support/contrast';
 import { engineClient } from './support/engine-client';
 import { FAKE_INPUT } from './support/launch';
 import { PAD_SWELL_MEDIA, planSteps, prepareBundle } from './support/fidelity-session';
-import { Agent, agentFor, launchApp, seedBundle, seedUnusedMedia, selectPlan } from './support/seed';
+import { Agent, agentFor, launchApp, openSection, seedBundle, seedUnusedMedia, selectPlan } from './support/seed';
 
 const SIZES = [
   { width: 1440, height: 900 },
@@ -1198,7 +1198,7 @@ test('every step of the fidelity session\'s plan, a placed and a moved clip incl
 // pseudo-locale's padded word is no locale's layout). Chinese text of the
 // module is at least 11 px (11.2, D12).
 const PLUGIN = process.env.SIANN_TEST_PLUGIN_CLAP;
-const RACKS = '[data-part=mixer-racks] button, .slot.empty, .insert-slot > .v, .islot button, .islot.empty, .islot-state, [data-part=inspector-inserts] .sec-h';
+const RACKS = '[data-part=mixer-racks] button, .slot.empty, .insert-slot > .v, .islot button, .islot-state, [data-part=inspector-inserts] .sec-h, [data-part=inspector-inserts] .hint';
 const PICKER = '.picker > .ph, .picker > input, .picker .list > .mh, .picker .fmt, .picker .need, .picker > .pf > span';
 const QUESTION = '.dlg.ask h3, .dlg.ask .ft button';
 const FAILED = '.picker .pk-btns button, .picker .pk-state > small';
@@ -1339,7 +1339,7 @@ test('the rack switch, the slots, the Inspector\'s Inserts section and the picke
 // (the empty slot's, a send's, a bus's output menu with its loop reason) and
 // the MixConsole's Add Bus button fit too. The bus name in a slot ellipsises
 // inside its box by design, so the check is on the controls and the value.
-const SENDS = '[data-part=mixer-racks] button, [data-part=mixer-racks] .seglab, .send-slot .v, .slot.empty, .islot button, .islot.empty, [data-part=inspector-routing] .irow > span:first-child, [data-part=inspector-sends] .sec-h, [data-part=inspector-routing] .sec-h';
+const SENDS = '[data-part=mixer-racks] button, [data-part=mixer-racks] .seglab, .send-slot .v, .slot.empty, .islot button, .islot .v, [data-part=inspector-routing] .irow > span:first-child, [data-part=inspector-sends] .sec-h, [data-part=inspector-routing] .sec-h';
 const ROUTING = '.ins[data-rack=routing] .slot, [data-part=inspector-routing] .pick';
 const MENU = (root: string) => `.${root} .mh, .${root} .mi, .${root} .mi small, .${root} .mi kbd`;
 
@@ -1370,6 +1370,9 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
       await expect(page.getByTestId('mixer-strip-bus-bus_fit')).toBeVisible();
       await page.getByTestId('track-header-trk_keys').click();
       await expect(page.locator('[data-part="inspector-routing"]')).toBeVisible();
+      // Routing is shut by default (m5c-ui-channel-inspector): opened once, it stays open for the run.
+      if ((await page.getByTestId('inspector-routing-toggle').getAttribute('aria-expanded')) !== 'true') await page.getByTestId('inspector-routing-toggle').click();
+      await expect(page.getByTestId('inspector-out-row')).toBeVisible();
     }
     const at = `${locale} ${size.width}x${size.height}`;
     await page.evaluate((next) => (window as unknown as { __siannLocale: { setLocale(l: string): void } }).__siannLocale.setLocale(next), locale);
@@ -2438,6 +2441,7 @@ test('Record, the In row while a recording commits and the toast of a continued 
   await expect.poll(() => (state()?.takes ?? []).length > 1 && Number(state()!.takes!.at(-1)!.durableFrames) > 0, { timeout: 20_000 }).toBe(true);
   await page.getByTestId('transport-stop').click();
   await expect(page.getByTestId('transport-record')).toHaveAttribute('aria-disabled', 'true');
+  await openSection(page, 'routing');
   await expect(page.getByTestId('inspector-input')).toHaveAttribute('aria-disabled', 'true');
   await expect(page.getByTestId('toast')).toHaveCount(1);
   // The toast goes by itself: its text is raised again in each locale below.
@@ -2785,6 +2789,7 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
       // The Inspector is in the left zone, collapsed under 1100 px.
       await layOut(size, ['left']);
       await page.getByTestId('track-header-trk_vox').locator('.name').click();
+      await openSection(page, 'routing');
       await page.getByTestId('inspector-input').click();
       await expect(page.locator('.input-menu')).toBeVisible();
       await check(`${where} (Inspector's picker)`, MENU);
@@ -3042,3 +3047,89 @@ test('the event display\'s menus, the info line with its tip, the lane headers, 
   }
   expect(failures).toEqual([]);
 });
+
+// m5c-ui-channel-inspector (UI redesign 11.1 "The Channel zone and the
+// Inspector", 11.2): the Inspector's heads with their summaries, the empty
+// state and the Channel zone's head, section titles, empty slots and send
+// values fit in every locale at either window size. A head is one line: its
+// title whole, the name part of a summary shortened with an ellipsis (its
+// whole text in the tooltip), a count never shortened; the Channel zone's
+// text stays inside its 148 px. Chinese text of the module is at least 11 px.
+test('the Inspector\'s heads, summaries and empty state and the Channel zone fit in every locale at either window size', async () => {
+  test.setTimeout(240_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-channel-'));
+  const sessionDir = seedBundle(scratch, TRACKS);
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'] });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  await resize(SIZES[0]!);
+  const engine = await engineClient(page);
+  await engine.call('command.execute', { commands: [
+    { op: 'bus.add', busId: 'bus_fit', name: 'Reverb Plate Long Tail' },
+    { op: 'send.add', sendId: 'snd_fit', trackId: 'trk_voxlead', busId: 'bus_fit', levelMilliDb: -12000, pre: true },
+    { op: 'track.set_notes', trackId: 'trk_voxlead', notes: 'Double the chorus vocal at bar 17 and keep the breath before the bridge.' },
+  ] });
+  engine.close();
+  const HEADS = '[data-zone=left] .sec-h, [data-zone=left] .sec-sum.count, [data-zone=left] .i-empty button, [data-zone=left] .i-empty kbd, [data-zone=left] .i-empty dt';
+  const CHANNEL = '.channel-zone .zh .ch, .channel-zone .sec-h, .channel-zone .slot.empty, .channel-zone .send-slot .v, .channel-zone .btns';
+  const failures: string[] = [];
+  // The empty state first: nothing selected yet.
+  await expect(page.locator('.i-empty')).toHaveCount(1);
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    for (const size of SIZES) {
+      await layOut(size, ['left']);
+      for (const entry of await overflowing(HEADS)) failures.push(`${locale} ${size.width}x${size.height} (empty): ${entry}`);
+      for (const entry of await wrapped('[data-zone=left] .i-empty button, [data-zone=left] .i-empty dt, [data-zone=left] .i-empty li > span')) failures.push(`${locale} ${size.width}x${size.height} (empty): ${entry}`);
+    }
+  }
+  await page.getByTestId('track-header-trk_voxlead').locator('.name').click();
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    for (const size of SIZES) {
+      await layOut(size, ['left', 'channel']);
+      for (const entry of await overflowing(`${HEADS}, ${CHANNEL}`)) failures.push(`${locale} ${size.width}x${size.height}: ${entry}`);
+      for (const entry of await wrapped('[data-zone=left] .sec-h, .channel-zone .sec-h, .channel-zone .slot.empty')) failures.push(`${locale} ${size.width}x${size.height}: ${entry}`);
+      // A summary that is a name shortens inside the head with its whole text in the tooltip; the title is whole.
+      const heads = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-zone=left] .sec-h')].map((head) => {
+        const sum = head.querySelector<HTMLElement>('.sec-sum');
+        const range = document.createRange();
+        const title = [...head.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim());
+        let titleCut = false;
+        if (title) {
+          range.selectNodeContents(title);
+          const r = range.getBoundingClientRect();
+          titleCut = r.right > head.getBoundingClientRect().right + 0.5 || (sum !== null && sum.getClientRects().length > 0 && r.right > sum.getBoundingClientRect().left + 0.5);
+        }
+        const cut = sum !== null && sum.scrollWidth > sum.clientWidth;
+        return { head: head.dataset.testid ?? '', titleCut, cut, count: sum?.classList.contains('count') ?? false, tip: sum?.title ?? '', text: sum?.textContent ?? '' };
+      }));
+      for (const h of heads) {
+        if (h.titleCut) failures.push(`${locale} ${size.width}x${size.height}: ${h.head} title cut`);
+        if (h.cut && h.count) failures.push(`${locale} ${size.width}x${size.height}: ${h.head} count cut`);
+        if (h.cut && h.tip !== h.text) failures.push(`${locale} ${size.width}x${size.height}: ${h.head} shortened without its tooltip`);
+      }
+      // Chinese text of the module is at least 11 px.
+      if (locale.startsWith('zh')) {
+        const small = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-zone=left] .sec-h, [data-zone=left] .sec-sum, [data-zone=left] .hint, .channel-zone .zh, .channel-zone .sec-h, .channel-zone .slot.empty')]
+          .filter((el) => el.getClientRects().length > 0 && parseFloat(getComputedStyle(el).fontSize) < 11)
+          .map((el) => `${el.className} ${getComputedStyle(el).fontSize}`));
+        for (const entry of small) failures.push(`${locale} ${size.width}x${size.height}: under 11 px: ${entry}`);
+      }
+      // The Channel zone's text stays inside the zone.
+      const inside = await page.evaluate(() => {
+        const zone = document.querySelector('[data-zone=channel]')?.getBoundingClientRect();
+        if (!zone) return true;
+        return [...document.querySelectorAll<HTMLElement>('.channel-zone .zh *, .channel-zone .sec-h *, .channel-zone .btns > *, .channel-zone .readout > *')].every((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width === 0 || (r.left >= zone.left - 0.5 && r.right <= zone.right + 0.5);
+        });
+      });
+      if (!inside) failures.push(`${locale} ${size.width}x${size.height}: a part leaves the Channel zone`);
+    }
+  }
+  expect(failures).toEqual([]);
+});
+

@@ -625,16 +625,17 @@ test('the Inspector agrees with the strip, during a held drag and after the comm
 // Inspector issue the strip's commands, one revision each, and the strip and
 // the track header follow; the zone carries the mockup's ids of its landed
 // parts and none of a pending one; with no track selected it shows its head
-// and foot only.
+// and the empty state (m5c-ui-channel-inspector: no foot).
 test('volume, pan, mute and solo from the Inspector make one revision each, and the strip and the header follow', async () => {
   await launch();
-  // No track selected: the head and the foot, nothing between them.
+  // No track selected: the head and inspector-a's empty state.
   const zone = page.getByTestId('zone-left-body');
-  expect(await zone.evaluate((el) => Array.from(el.children).map((c) => c.className))).toEqual(['z-head', 'z-foot']);
+  expect(await zone.evaluate((el) => Array.from(el.children).map((c) => c.className))).toEqual(['z-head', 'i-empty']);
   await selectClip();
   expect(await zone.evaluate((el) => Array.from(el.children).map((c) => c.className.split(' ')[0]))).toEqual([
-    // Routing and Sends (m5b-ui-sends-buses), Inserts (m5b-ui-inserts-master), Automation (m6a-ui-automation), Agent changes, Notepad (m5b-ui-notepad).
-    'z-head', 'i-track', 'sec', 'sec', 'sec', 'sec', 'sec', 'sec', 'z-foot',
+    // Routing and Sends (m5b-ui-sends-buses), Inserts (m5b-ui-inserts-master), Automation (m6a-ui-automation), Notepad (m5b-ui-notepad);
+    // Agent changes only with a pending change, and no foot (m5c-ui-channel-inspector).
+    'z-head', 'i-track', 'sec', 'sec', 'sec', 'sec', 'sec',
   ]);
   await expect(page.locator('[data-part="inspector-name"] small')).toHaveText('Stereo');
 
@@ -646,7 +647,8 @@ test('volume, pan, mute and solo from the Inspector make one revision each, and 
   const glob = (pattern: string) => new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
   const gateOf = (id: string) => manifest.gates[manifest.rules.find((rule) => rule.match.some((p) => glob(p).test(id)))!.gate];
   // The ids of the mockup's left zone.
-  const ids = ['left-zone', 'inspector-head', 'inspector-track', 'inspector-name', 'inspector-buttons', 'inspector-mute', 'inspector-solo', 'inspector-record', 'inspector-monitor', 'inspector-read', 'inspector-write', 'inspector-edit', 'inspector-volume', 'inspector-pan', 'inspector-routing', 'inspector-inserts', 'inspector-sends', 'inspector-automation', 'inspector-agent-changes', 'inspector-notepad', 'inspector-tabs'];
+  // Agent changes is shown only with a pending change and the foot (inspector-tabs) is gone (m5c-ui-channel-inspector).
+  const ids = ['left-zone', 'inspector-head', 'inspector-track', 'inspector-name', 'inspector-buttons', 'inspector-mute', 'inspector-solo', 'inspector-record', 'inspector-monitor', 'inspector-read', 'inspector-write', 'inspector-edit', 'inspector-volume', 'inspector-pan', 'inspector-routing', 'inspector-inserts', 'inspector-sends', 'inspector-automation', 'inspector-notepad'];
   const shown = await page.evaluate(() => [
     ...Array.from(document.querySelectorAll('[data-region]')).map((el) => el.getAttribute('data-region')!),
     ...Array.from(document.querySelectorAll('[data-part]')).map((el) => el.getAttribute('data-part')!),

@@ -402,10 +402,7 @@ test('(7) without the lanes no control is in the DOM and the neighbours keep the
       const box = (await page.getByTestId(`mixer-strip-${id}`).locator('.nametag').boundingBox())!;
       out[id] = [box.x, box.y];
     }
-    for (const id of ['inspector-agent-changes', 'inspector-notepad']) {
-      const box = (await page.locator(`[data-part="${id}"]`).boundingBox())!;
-      out[id] = [box.x, box.y];
-    }
+    // The Inspector's sections below Automation move up when it is left out (11.2, m5c-ui-channel-inspector): not measured.
     return out;
   };
   // Unrounded: the Inspector's sections start at fractions of a pixel, so two
