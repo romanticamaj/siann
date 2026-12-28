@@ -351,6 +351,7 @@ export const zhHans: Catalog = {
   'agent.tool.execute': '执行了指令',
   'agent.tool.job_status': '查看了任务',
   'agent.tool.render': '开始了渲染',
+  'agent.tool.bounce': '开始了缩混导出',
   'agent.tool.open_session': '打开了工程',
   'agent.tool.save_session': '保存了工程',
   'agent.tool.play': '开始了播放',
