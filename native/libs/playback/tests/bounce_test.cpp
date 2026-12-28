@@ -405,7 +405,7 @@ TEST_CASE("A bounce while playing stops the transport, restores the playhead and
     live.out.assign(2, {});
     live.pump(4);
     CHECK_FALSE(live.engine.transport().playing());
-    CHECK(live.engine.driver().playhead() == playhead);
+    CHECK(live.engine.driver().playhead() == playhead + kBlock);  // where the fade-out left it
 
     // Playing again from 0 is renderOffline of the newest document after the fade-in.
     live.engine.transport().locate(0);
@@ -420,6 +420,77 @@ TEST_CASE("A bounce while playing stops the transport, restores the playhead and
     CHECK(blocks(live.out[0], 1, n) == blocks(expected[0], 1, n));
     CHECK(blocks(live.out[1], 1, n) == blocks(expected[1], 1, n));
     CHECK(live.engine.underruns() == 0);
+}
+
+TEST_CASE("A bounce while playing ducks the output to silence over the fade before the device stops",
+          "[bounce][transport]") {
+    Fixture f;
+    Live live(f.session);
+    live.pump(12);
+    REQUIRE(live.engine.transport().playing());
+    const std::int64_t playhead = live.engine.driver().playhead();
+    const std::size_t heard = live.out[0].size();
+    const auto expected = offline(f.doc(), f.bundle(), playhead + 2 * kBlock);
+
+    auto run = live.engine.beginBounce(0, 1'000, {"mix"});
+    // The engine waited for the callback (the rig pumps the manual device while it
+    // waits): one more block, the fade-out from full level, rendered while rolling.
+    REQUIRE(live.out[0].size() == heard + static_cast<std::size_t>(kBlock));
+    for (int c = 0; c < 2; ++c) {
+        INFO("channel " << c);
+        const auto& out = live.out[static_cast<std::size_t>(c)];
+        bool ramp = true;
+        for (int i = 0; i < kBlock; ++i) {
+            const float gain = static_cast<float>(kBlock - i) / static_cast<float>(kBlock);
+            const float want = expected[static_cast<std::size_t>(c)][static_cast<std::size_t>(playhead + i)] * gain;
+            ramp = ramp && out[heard + static_cast<std::size_t>(i)] == want;
+        }
+        CHECK(ramp);
+        CHECK(out[heard] != 0.0f);  // the fade starts at full level: no cut at the stop
+    }
+    CHECK_FALSE(live.engine.transport().playing());
+    (void)run->render();
+    live.engine.endBounce();
+    CHECK(live.engine.driver().playhead() == playhead + kBlock);
+}
+
+TEST_CASE("A bounce while stopped does not wait for a fade", "[bounce][transport]") {
+    Fixture f;
+    Live live(f.session);
+    live.pump(4);
+    live.engine.transport().stop();
+    live.pump(2);
+    const std::size_t heard = live.out[0].size();
+    auto run = live.engine.beginBounce(0, 1'000, {"mix"});
+    CHECK(live.out[0].size() == heard);
+    (void)run->render();
+    live.engine.endBounce();
+}
+
+// ---- monitoring: offline rendering ignores `monitor` and renders the clips --------
+
+TEST_CASE("A track monitoring its input, or armed on auto while stopped, bounces its clips as renderOffline",
+          "[bounce][monitor]") {
+    Fixture f;
+    f.exec(R"({"op":"track.set_monitor","trackId":"trk_a","monitor":"input"})");
+    f.exec(R"({"op":"track.set_monitor","trackId":"trk_b","monitor":"auto"})");
+    f.exec(place("clp_b0", "trk_b", "med_mono", 0, 0, 1'000));  // trk_b sounds from frame 0
+    Live live(f.session);
+    live.engine.monitorGate("trk_b").armed = true;
+    live.pump(4);
+    live.engine.transport().stop();
+    live.pump(4);  // stopped and armed: trk_b's monitor has moved to the input
+    const std::int64_t end = engine::documentEnd(f.doc());
+    const Outputs out = bounce(live, {"mix", "track:trk_a", "track:trk_b"});
+    REQUIRE(out.size() == 3);
+    const Document doc = f.doc();
+    const Document onlyA = withCommands(doc, {R"({"op":"track.remove","trackId":"trk_b"})"});
+    const Document onlyB = withCommands(doc, {R"({"op":"track.remove","trackId":"trk_a"})"});
+    CHECK(out[0].samples == reference(doc, f.bundle(), 0, end).samples);
+    CHECK(out[1].samples == reference(onlyA, f.bundle(), 0, end).samples);
+    CHECK(out[2].samples == reference(onlyB, f.bundle(), 0, end).samples);
+    CHECK_FALSE(silent(out[1]));
+    CHECK_FALSE(silent(out[2]));
 }
 
 TEST_CASE("A second bounce while one runs is bounce_active", "[bounce]") {

@@ -152,6 +152,11 @@ struct PlaybackOptions {
     // m6a-write-passes: the time of a pass's revision (ISO 8601 UTC); empty is
     // "1970-01-01T00:00:00Z".
     std::function<std::string()> clock;
+    // m6c-bounce: beginBounce() calls it while it waits for the device callback to
+    // render the fade-out of a playing transport (spec, "Graph ownership", Bounce,
+    // item 1). Empty: it sleeps 200 us, a device thread running the callback. A
+    // manual device pumps a block here (tests).
+    std::function<void()> awaitDevice;
 };
 
 // m6a-write-passes: a lane target {ref, param} (spec, "siann-model", M6a
