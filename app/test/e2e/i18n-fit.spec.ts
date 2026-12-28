@@ -2249,6 +2249,8 @@ test('the record path\'s cards, the monitor menu, the notice and the latency row
       await check(`${where} (notice)`, NOTICE, 'monitor-notice');
       await page.getByTestId('monitor-notice-ok').click();
       await expect(page.getByTestId('monitor-notice')).toBeHidden();
+      // Routing is shut by default (m5c-ui-channel-inspector): the latency row is in its body.
+      await openSection(page, 'routing');
       await expect(page.getByTestId('monitor-latency')).toBeVisible();
       await check(`${where} (latency row)`, LATENCY, 'monitor-latency');
       // The mockup's .mini is one line: the figure, then the link. Only the pseudo-locale's long words may wrap it.
@@ -2824,6 +2826,7 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
     for (const size of SIZES) {
       await layOut(size, ['left']);
       await page.getByTestId('track-header-trk_vox').locator('.name').click();
+      await openSection(page, 'routing');
       await expect(page.getByTestId('inspector-input')).toHaveClass(/unset/);
       await check(`${next} ${size.width}x${size.height} (no input)`, UNSET);
       // The MixConsole's In slot with no input open: its state at 4.5:1 and, in Chinese, 11 px.
