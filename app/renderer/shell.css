@@ -476,8 +476,13 @@ code, dd { font-family: var(--font-mono); }
 .marker-head svg.i { width: var(--marker-icon); height: var(--marker-icon); }
 :lang(zh) .marker-head .mk-word, :lang(zh) .marker-head .mb { font-size: var(--fs-small); }
 /* The word and the spacer after it share one gap, so a word that gave way
-   leaves no double gap behind; the buttons shrink only once it has. */
-.marker-head .mk-word { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: calc(var(--space) * -1); }
+   leaves no double gap behind; the buttons shrink only once it has. The word
+   is all or nothing, never a cut letter: its box is one line of a wrapping
+   row whose first line the ::before (a zero-width space) holds, so a word
+   wider than the box goes whole to a second line the box does not show. The
+   flag keeps the row's name (MarkerMenus.tsx). */
+.marker-head .mk-word { flex: 0 1000 auto; min-width: 0; display: flex; flex-wrap: wrap; align-content: flex-start; height: 1lh; overflow: hidden; white-space: nowrap; margin-right: calc(var(--space) * -1); }
+.marker-head .mk-word::before { content: "\200B"; }
 .marker-head .mb > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .marker-head .mb > svg { flex: none; }
 .marker-head .mb { flex: 0 0.001 auto; min-width: 0; overflow: hidden; height: calc(var(--space) * 4.5); padding: 0 var(--space-5q); border: var(--hairline) solid transparent; border-radius: var(--radius-s); display: flex; align-items: center; gap: var(--space-3q); color: var(--tx-2); font-size: var(--fs-10h); }

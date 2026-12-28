@@ -43,8 +43,11 @@ export function MarkerHeadView({ t, guard, hasLocators, hasMarkers, goToOpen, on
   const goReason = hasMarkers ? null : t('markers.noMarkers');
   return (
     <div className="mk marker-head" data-part="marker-head">
-      <Icon name="flag" small />
-      <span className="mk-word">{t('markers.label')}</span>
+      {/* The flag names the row; the word beside it gives way whole in a narrow list (shell.css). */}
+      <Icon name="flag" small label={t('markers.label')} />
+      <span className="mk-word" aria-hidden="true">
+        {t('markers.label')}
+      </span>
       <span className="spacer" />
       <button
         type="button"
