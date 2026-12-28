@@ -50,7 +50,19 @@ bool isLoopbackAddress(std::string_view address) noexcept {
     if (address == "::1" || address == "[::1]" || address == "localhost") {
         return true;
     }
-    return address.rfind("127.", 0) == 0;
+    // 127.0.0.0/8, written as an IPv4 address (not a name that starts with "127.").
+    if (address.rfind("127.", 0) != 0) {
+        return false;
+    }
+    int dots = 0;
+    for (const char c : address) {
+        if (c == '.') {
+            ++dots;
+        } else if (c < '0' || c > '9') {
+            return false;
+        }
+    }
+    return dots == 3;
 }
 
 LanNames lanNames(std::string_view hostName, const std::vector<std::string>& addresses, bool loopbackBind) {
