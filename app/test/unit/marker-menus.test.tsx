@@ -41,6 +41,16 @@ test('the head is div.mk with the flag, Markers, a spacer and the three .mb butt
   assert.equal(app.attrs['data-part'], 'marker-head');
   assert.deepEqual(ported(app).map(sig), elements(mockup).map(sig));
   assert.equal(text(find(app, byClass('mk-word'))), 'Markers');
+  // The flag carries the row's name (the review of 2026-12-28): the word gives
+  // way whole in a narrow list, and the flag still says "Markers" to a screen
+  // reader and in its tooltip; the word is then decoration beside it.
+  const flag = elements(app)[0]!;
+  assert.equal(flag.tag, 'svg');
+  assert.equal(flag.attrs.role, 'img');
+  assert.equal(flag.attrs['aria-label'], 'Markers');
+  assert.equal(flag.attrs['aria-hidden'], undefined);
+  assert.equal(text(find(flag, (el) => el.tag === 'title')), 'Markers');
+  assert.equal(find(app, byClass('mk-word')).attrs['aria-hidden'], 'true');
   const buttons = findAll(app, byClass('mb'));
   assert.deepEqual(buttons.map((b) => b.attrs['data-testid']), ['marker-add', 'marker-add-cycle', 'marker-go-to']);
   // Each word in its own span, so it can shorten with an ellipsis beside its icon.
@@ -55,6 +65,7 @@ test('the head is div.mk with the flag, Markers, a spacer and the three .mb butt
   // zh-TW: the mockup's words.
   const zhApp = head({ t: zh });
   assert.equal(text(find(zhApp, byClass('mk-word'))), '標記');
+  assert.equal(elements(zhApp)[0]!.attrs['aria-label'], '標記');
   const mButtons = elements(mockup).filter((el) => classes(el).includes('mb'));
   assert.deepEqual(findAll(zhApp, byClass('mb')).map(text), mButtons.map(text));
 });

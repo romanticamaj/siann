@@ -251,6 +251,19 @@ async function markerHeadFits(whole: 'all' | 'buttons' | 'none'): Promise<string
     inside('the flag', head.querySelector(':scope > svg')!);
     const shortened = (el: HTMLElement) => el.scrollWidth > el.clientWidth || el.getBoundingClientRect().width < 0.5;
     const word = head.querySelector<HTMLElement>('.mk-word')!;
+    // The word is all or nothing in every locale and mode (the review of
+    // 2026-12-28: en showed a sliver of the "M" of "Markers"): its text is
+    // whole inside its box, or no part of it is drawn there, and then the
+    // flag still names the row.
+    const letters = document.createRange();
+    letters.selectNodeContents(word);
+    const drawn = letters.getBoundingClientRect();
+    const frame = word.getBoundingClientRect();
+    const whole = drawn.left >= frame.left - 0.5 && drawn.right <= frame.right + 0.5 && drawn.top >= frame.top - 0.5 && drawn.bottom <= frame.bottom + 0.5;
+    const gone = frame.width < 0.5 || drawn.top >= frame.bottom - 0.5;
+    if (!whole && !gone) out.push(`"${word.textContent}" is cut: its text ${drawn.left.toFixed(1)} to ${drawn.right.toFixed(1)} in a box ${frame.left.toFixed(1)} to ${frame.right.toFixed(1)}`);
+    const flag = head.querySelector(':scope > svg')!;
+    if (flag.getAttribute('role') !== 'img' || (flag.getAttribute('aria-label') ?? '') !== (word.textContent ?? '') || !(word.textContent ?? '').trim()) out.push(`the flag's accessible name is "${flag.getAttribute('aria-label')}", not "${word.textContent}"`);
     let buttonShort = false;
     for (const button of head.querySelectorAll<HTMLElement>('.mb')) {
       const name = button.dataset.testid ?? 'a button';
