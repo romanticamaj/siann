@@ -70,6 +70,10 @@ test.beforeEach(async () => {
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   await expect(page.getByTestId('tool-select')).toBeVisible();
   engine = await engineClient(page);
+  // Zoom Full: the three clips (2 s to 5 s) in view.
+  await expect.poll(async () => (await hook<unknown[]>('clips')).length).toBe(3);
+  await page.locator('.zoomer [data-command="view.zoomFull"]').click();
+  await expect.poll(async () => (await hook<{ framesPerPixel: number }>('view')).framesPerPixel).not.toBe(100);
 });
 
 test.afterEach(async () => {
@@ -191,9 +195,9 @@ test('(3) the menu key and Shift+F10 open the menu of the selection; Escape clos
   await expect(menu).toBeVisible();
   await page.keyboard.press('Escape');
   // Two clips selected: the head is the count.
-  await page.keyboard.down('Control');
+  await page.keyboard.down('Shift');
   await page.mouse.click(...(await centre('clp_3')));
-  await page.keyboard.up('Control');
+  await page.keyboard.up('Shift');
   await page.keyboard.press('Shift+F10');
   await expect(menu.locator('.mh')).toHaveText('2 clips');
   await page.keyboard.press('Escape');
@@ -201,7 +205,8 @@ test('(3) the menu key and Shift+F10 open the menu of the selection; Escape clos
 
 test('(4) the menu of empty space: Paste after a copy at the snapped frame, Move cursor here, Add marker here, a tool chosen', async () => {
   const box = (await page.getByTestId('timeline-canvas').boundingBox())!;
-  const r = await rect('clp_1');
+  // Vox's lane after clp_3 (2 s to 3 s): empty space.
+  const r = await rect('clp_3');
   const empty: [number, number] = [box.x + box.width - 40, box.y + r.y + r.height / 2];
   await page.mouse.click(...empty, { button: 'right' });
   const menu = page.getByTestId('event-display-menu');
@@ -244,11 +249,15 @@ test('(5) the info line: six underlined values and the tip; the fade curve menu 
       { op: 'clip.set_fade', clipId: 'clp_3', fadeIn: { length: '2400', curve: 'linear' } },
     ],
   });
-  await page.mouse.click(...(await centre('clp_1')));
-  await page.keyboard.down('Control');
-  await page.mouse.click(...(await centre('clp_3')));
+  // Shift-click toggles a clip in (selection.ts); the last one clicked, clp_1, is the primary one.
   await page.mouse.click(...(await centre('clp_2')));
-  await page.keyboard.up('Control');
+  await expect.poll(() => hook<string[]>('selectedClips')).toEqual(['clp_2']);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(...(await centre('clp_3')));
+  await expect.poll(() => hook<string[]>('selectedClips')).toEqual(['clp_2', 'clp_3']);
+  await page.mouse.click(...(await centre('clp_1')));
+  await page.keyboard.up('Shift');
+  await expect.poll(() => hook<string[]>('selectedClips')).toEqual(['clp_2', 'clp_3', 'clp_1']);
   const line = page.getByTestId('info-line');
   await expect(line.locator('b.num.ed')).toHaveCount(6);
   await expect(line.locator('.tip')).toHaveText(en['info.tip']);
@@ -263,8 +272,11 @@ test('(5) the info line: six underlined values and the tip; the fade curve menu 
     expect(now.find((c) => c.id === 'clp_3')!.fadeIn).toEqual({ length: '2400', curve: 'equal_power' });
     expect(now.find((c) => c.id === 'clp_2')!.fadeIn, 'a clip without the fade is left alone').toBeUndefined();
   });
-  // Nothing selected: the hint line says what a right-click does.
-  await page.keyboard.press('Escape');
+  // Nothing selected (a click on empty space): the hint line says what a right-click does.
+  const box = (await page.getByTestId('timeline-canvas').boundingBox())!;
+  const vox = await rect('clp_3');
+  await page.mouse.click(box.x + box.width - 40, box.y + vox.y + vox.height / 2);
+  await expect.poll(() => hook<string[]>('selectedClips')).toEqual([]);
   await expect(line).toContainText(en['info.rightClick']);
 });
 

@@ -4573,7 +4573,7 @@ export class TimelineCanvas {
       const from = plan.kind === 'trim' && plan.edge === 'right' ? end(base) : BigInt(base.position);
       const to = plan.kind === 'trim' && plan.edge === 'right' ? end(preview) : BigInt(preview.position);
       const words = dragWords(from, to, tempo, rate, this.#options.locale?.t() ?? translator('en'));
-      this.#showTooltip(tooltip, formatBbt(edge[1]!), { x: drag.startX, y: drag.startY }, words);
+      this.#showTooltip(tooltip, text, { x: drag.startX, y: drag.startY }, words);
       return;
     }
     this.#showTooltip(tooltip, text, { x: drag.startX, y: drag.startY });

@@ -143,7 +143,7 @@ export function LaneHeads({ t, snapshot, track, rows, top, can, guard, layout, s
           }}
         >
           <Icon name="plus" small />
-          {t('automationRows.add')}
+          <span>{t('automationRows.add')}</span>
         </button>
       ) : (
         <div className="lane-add" aria-hidden="true" />
@@ -190,7 +190,8 @@ interface LaneHeadProps {
 }
 
 function LaneHead({ t, snapshot, track, row, host, guard, frame, precision, onParam, onClose }: LaneHeadProps) {
-  const name = laneName(row.name, t);
+  // A send's level is named as the parameter menu names it.
+  const name = row.name.kind === 'level' ? t('automationRows.sendLevel', { bus: row.name.bus }) : laneName(row.name, t);
   const count = rowPoints(row).length;
   return (
     <div className="lane-head" data-testid={`lane-head-${row.key}`} style={{ '--c': `var(${trackColourVar(track.id)})` } as CSSProperties}>
@@ -218,7 +219,7 @@ function LaneHead({ t, snapshot, track, row, host, guard, frame, precision, onPa
           </button>
         </div>
         <div className="l2">
-          {t('automationRows.atCursor')}{' '}
+          <span className="at">{t('automationRows.atCursor')}</span>{' '}
           <b data-testid={`lane-value-${row.key}`} data-lane-value={row.key}>
             {cursorValueText(snapshot, row, frame)}
           </b>

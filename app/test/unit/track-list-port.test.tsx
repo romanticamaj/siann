@@ -907,15 +907,19 @@ test('a lane header follows automation-a\'s .lane-head: i.col, a spacer, .lb wit
   assert.equal(close.attrs['aria-label'], 'Close the Volume lane');
   assert.deepEqual(elements(close).map((el) => el.tag), ['svg']);
   const l2 = find(gain!, byClass('l2'));
-  assert.deepEqual(elements(l2).map(sig), elements(find(mockup, byClass('l2'))).map(sig));
-  assert.equal(text(l2), 'At cursor 0.0 dB3 points');
+  // The mockup's words "At cursor" are a text node; the app wraps them in span.at so that
+  // they, not the value, give way in a long locale at the smallest width (i18n-fit).
+  assert.deepEqual(elements(l2).filter((el) => !classes(el).includes('at')).map(sig), elements(find(mockup, byClass('l2'))).map(sig));
+  assert.equal(text(find(l2, byClass('at'))), 'At cursor');
+  const words = (row: ReturnType<typeof find>) => elements(row).map(text).join(' ');
+  assert.equal(words(l2), 'At cursor 0.0 dB 3 points');
   assert.equal(find(l2, (el) => el.tag === 'b').attrs['data-testid'], 'lane-value-track:trk_a/gain');
   // No lane yet: the track's own value and no point.
-  assert.equal(text(find(pan!, byClass('l2'))), 'At cursor C0 points');
+  assert.equal(words(find(pan!, byClass('l2'))), 'At cursor C 0 points');
   assert.ok(!('data-part' in gain!.attrs) && findAll(gain!, byAttr('data-part')).length === 0, 'new parts carry no data-part');
   // The zh-TW words are the mockup's.
   const zh = find(render([track('trk_a')], { open: ['trk_a'], lanes: [lane('l1', TRK, 'gain')], locale: 'zh-Hant' }), byClass('l2'));
-  assert.ok(text(zh).startsWith('游標處 '));
+  assert.ok(words(zh).startsWith('游標處 '));
   assert.ok(text(zh).endsWith('0 個點'));
 });
 
@@ -944,7 +948,8 @@ test('while armed a lane header says the mode\'s write; the add row is button.la
   const mockAdd = find(automationHeadersMarkup(), byClass('lane-add'));
   assert.equal(sig(add), sig(mockAdd));
   assert.equal(add.attrs['aria-haspopup'], 'menu');
-  assert.deepEqual(elements(add).map((el) => el.tag), elements(mockAdd).map((el) => el.tag));
+  // The mockup's words are a text node; the app wraps them in a span so that they shorten in a long locale.
+  assert.deepEqual(elements(add).map((el) => el.tag), [...elements(mockAdd).map((el) => el.tag), 'span']);
   assert.equal(text(add), 'Add automation lane');
   assert.equal(text(tid(render([track('trk_a')], { open: ['trk_a'], locale: 'zh-Hant' }), 'lane-add-trk_a')), text(mockAdd));
   // Without automation.add_lane the add row is still a row (the rows' height) and its button is absent.

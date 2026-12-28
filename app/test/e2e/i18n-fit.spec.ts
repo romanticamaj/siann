@@ -2815,7 +2815,8 @@ test('the event display\'s menus, the info line with its tip, the lane headers, 
       // The info line of the selected clip, with its fades and its tip.
       await page.mouse.click(canvas.x + clip!.x + clip!.width / 2, canvas.y + clip!.y + clip!.height / 2);
       await expect(page.getByTestId('info-line')).toHaveAttribute('data-clip', 'clp_fit');
-      for (const entry of await overflowing(INFO)) failures.push(`${what} (info line): ${entry}`);
+      // The fields and the curve buttons stay whole; the tip gives way first (event-display-a), so it may shorten.
+      for (const entry of await overflowing(INFO.replace(', [data-testid=info-line] .tip', ''))) failures.push(`${what} (info line): ${entry}`);
       for (const entry of await wrapped(INFO)) failures.push(`${what} (info line): ${entry}`);
       // The clip's menu.
       await page.mouse.click(canvas.x + clip!.x + clip!.width / 2, canvas.y + clip!.y + clip!.height / 2, { button: 'right' });
@@ -2823,8 +2824,9 @@ test('the event display\'s menus, the info line with its tip, the lane headers, 
       for (const entry of await overflowing(MENU_TEXT('clip-menu'))) failures.push(`${what} (clip menu): ${entry}`);
       for (const entry of await wrapped(MENU_TEXT('clip-menu'))) failures.push(`${what} (clip menu): ${entry}`);
       await page.keyboard.press('Escape');
-      // The menu of empty space.
-      await page.mouse.click(canvas.x + canvas.width - 20, canvas.y + canvas.height - 40, { button: 'right' });
+      // The menu of empty space: the clip's lane beside the clip (below it are the open automation rows, which open none).
+      const spaceX = clip!.x + clip!.width + 30 < canvas.width ? clip!.x + clip!.width + 20 : clip!.x - 20;
+      await page.mouse.click(canvas.x + spaceX, canvas.y + clip!.y + clip!.height / 2, { button: 'right' });
       await expect(page.getByTestId('event-display-menu')).toBeVisible();
       for (const entry of await overflowing(MENU_TEXT('event-display-menu'))) failures.push(`${what} (empty space menu): ${entry}`);
       for (const entry of await wrapped(MENU_TEXT('event-display-menu'))) failures.push(`${what} (empty space menu): ${entry}`);

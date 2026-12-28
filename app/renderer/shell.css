@@ -466,12 +466,12 @@ code, dd { font-family: var(--font-mono); }
 /* The info line (m5c-ui-clips-automation; event-display-a): an editable value
    underlined, the tip at the right giving way first, the hint line's
    "Right-click: menu", a fade's curve button (its chevron alone). */
-.infoline .f b.ed { cursor: text; border-bottom: var(--hairline) dotted var(--tx-4); border-radius: var(--radius-s); padding: 0 var(--space-half); }
-.infoline .f b.ed:hover { background: var(--bg-3); color: var(--tx-0); }
-.infoline .tip { margin-left: auto; padding-left: var(--space-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--tx-hint); }
+[data-part="info-line"] b.ed { cursor: text; border-bottom: var(--hairline) dotted var(--tx-4); border-radius: var(--radius-s); padding: 0 var(--space-half); }
+[data-part="info-line"] b.ed:hover { background: var(--bg-3); color: var(--tx-0); }
+[data-part="info-line"] > .tip { margin-left: auto; padding-left: var(--space-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--tx-hint); }
 .info-hint .rc { color: var(--tx-hint); }
-.infoline .f .curve { align-self: center; display: grid; place-items: center; width: var(--icon-s); height: var(--icon-s); padding: 0; border: 0; border-radius: var(--radius-s); background: transparent; color: var(--tx-3); }
-.infoline .f .curve:hover, .infoline .f .curve[aria-expanded="true"] { background: var(--bg-3); color: var(--tx-1); }
+[data-part="info-line"] .curve { align-self: center; display: grid; place-items: center; width: var(--icon-s); height: var(--icon-s); padding: 0; border: 0; border-radius: var(--radius-s); background: transparent; color: var(--tx-3); }
+[data-part="info-line"] .curve:hover, [data-part="info-line"] .curve[aria-expanded="true"] { background: var(--bg-3); color: var(--tx-1); }
 /* The marker head (UI redesign 11.1; ruler-markers): the review's gaps;
    "Markers" gives way first in a narrow list, then the buttons' words (each
    whole in its tooltip). */
@@ -662,13 +662,17 @@ input.marker-rename {
 .lane-add { box-sizing: border-box; height: calc(6 * var(--space)); display: flex; align-items: center; gap: var(--space-5q); width: 100%; padding: 0 var(--space-2) 0 calc(var(--track-colour-w) + var(--track-number-w) + var(--space)); border: 0; border-bottom: var(--hairline) solid var(--divider); border-radius: 0; background: var(--lane-odd); color: var(--tx-2); font-size: var(--fs-small); white-space: nowrap; overflow: hidden; }
 button.lane-add:hover { color: var(--tx-0); background: var(--bg-3); }
 /* Short of room the parameter's name shortens (its whole name in the title),
-   the chevron, R and the close button stay; the point count gives way to the value. */
-.lane-head .param { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: start; }
-.lane-head .param > svg, .lane-head .l1 > .msr, .lane-head .x { flex: none; }
-.lane-head .x { padding: 0; border: 0; background: transparent; }
-.lane-head .l2 { white-space: nowrap; min-width: 0; }
-.lane-head .l2 > span { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.lane-head .l2 .armed { color: var(--rec); }
+   the chevron, R (.msr, flex: none) and the close button stay; the point count gives way to the value. */
+.alane-heads .lane-head .param { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: start; }
+.alane-heads .lane-head .param > svg, .alane-heads .lane-head .x { flex: none; }
+.alane-heads .lane-head .x { padding: 0; border: 0; background: transparent; }
+.alane-heads .lane-head .l2 { white-space: nowrap; min-width: 0; }
+/* Short of room the words give way (the count, then "At cursor"); the value stays whole. */
+.alane-heads .lane-head .l2 > .at, .alane-heads .lane-head .l2 > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.alane-heads .lane-head .l2 > span:last-child { margin-left: auto; }
+.alane-heads .lane-head .l2 > b { flex: none; }
+.lane-add > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.alane-heads .lane-head .l2 .armed { color: var(--rec); }
 /* The take lanes (m6b-ui-take-lanes; UI redesign 3.5; the arrange mockup's
    takes-a): one .take-lanes per track with open take lanes, after every .th
    and .lane-head, placed under its header as the automation rows' heads are;
