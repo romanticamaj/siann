@@ -273,7 +273,7 @@ test('(3) W is the arm state: Touch on gain and pan, another connection\'s too, 
 test('(4) a lane: the arrow opens it, key 8 adds and drags a point, Object Selection moves, drags a segment and deletes; one revision and one undo each', async () => {
   await start();
   await openLanes();
-  await expect(page.getByTestId(`lane-head-${REF}/gain`)).toHaveAttribute('title', /Volume.*sample-accurate/);
+  await expect(page.getByTestId(`lane-param-${REF}/gain`)).toHaveAttribute('title', /Volume.*sample-accurate/);
   await selectTool('Digit8', 'tool-draw');
   const gain = await row('gain');
   const mid = gain.y + gain.height / 2;
@@ -449,4 +449,236 @@ test('(7) without the lanes no control is in the DOM and the neighbours keep the
   expect(await hook<unknown[]>('laneRows')).toEqual([]);
   // Play moves left by Draw's box (and the hairline gap); nothing else moves.
   sameBoxes(await boxes(), draw.width + 2.01);
+});
+
+// m5c-ui-clips-automation (UI redesign 11.1, "Rows and the lane header", "A
+// click adds a point, and W's menu"; the arrange review's automation-a).
+const commits = async (id?: string): Promise<number> =>
+  page.evaluate((counted) => {
+    const w = window as unknown as { __siannCommits?: number; __siannCommitsBy?: Record<string, number> };
+    return (counted === null ? w.__siannCommits : w.__siannCommitsBy?.[counted]) ?? 0;
+  }, id ?? null);
+const laneFrames = (): Promise<number> => page.evaluate(() => (window as unknown as { __siannTransport: { laneValueFrames(): number } }).__siannTransport.laneValueFrames());
+
+test('(8) a lane header: its parameter, the value at the cursor, its own R, the close button and the point count; rows 72 px with an add row', async () => {
+  await start();
+  await drawPoint(200, 0.5);
+  const gainHead = page.getByTestId(`lane-head-${REF}/gain`);
+  await expect(gainHead.locator('.param')).toHaveText('Volume');
+  await expect(gainHead.locator('.l2')).toContainText('At cursor');
+  await expect(gainHead.locator('.l2')).toContainText('1 point');
+  await expect(page.getByTestId(`lane-value-${REF}/gain`)).toHaveText(/dB$/);
+  await expect(page.getByTestId(`lane-value-${REF}/pan`)).toHaveText('C');
+  const gain = await row('gain');
+  expect(gain.height).toBe(72);
+  const box = (await gainHead.boundingBox())!;
+  expect(Math.round(box.height)).toBe(72);
+  await expect(page.getByTestId(`lane-add-${TRK}`)).toBeVisible();
+  expect(Math.round((await page.getByTestId(`lane-add-${TRK}`).boundingBox())!.height)).toBe(24);
+  // Its R: one automation.set_read of its own lane; the pan row's is disabled without a lane.
+  await expect(page.getByTestId(`lane-read-${REF}/pan`)).toHaveAttribute('aria-disabled', 'true');
+  await undoable('a lane\'s R', () => page.getByTestId(`lane-read-${REF}/gain`).click(), async () => {
+    expect((await laneOf('gain'))!.read).toBe(false);
+    await pressed(`lane-read-${REF}/gain`, false);
+  });
+  // The scale: drawn on the canvas, its marks at the row's values.
+  const scale = await hook<Array<{ label: string; y: number }>>('laneScale', `${REF}/gain`);
+  expect(scale.map((m) => m.label)).toEqual(['+6', '0', '-12', '-40']);
+  // The close button hides the row and keeps the lane; the add row's menu shows it again.
+  await page.getByTestId(`lane-close-${REF}/gain`).click();
+  await expect(gainHead).toHaveCount(0);
+  expect(await laneOf('gain'), 'the data stays').toBeDefined();
+  await page.getByTestId(`lane-add-${TRK}`).click();
+  const add = page.getByTestId('lane-add-menu');
+  await expect(add).toBeVisible();
+  await add.getByRole('menuitem', { name: 'Volume' }).click();
+  await expect(gainHead).toBeVisible();
+  // The parameter's menu changes the row to another parameter in place (a send of the track to Verb).
+  await engine!.call('command.execute', { commands: [{ op: 'send.add', sendId: 'snd_v', trackId: TRK, busId: BUS, levelMilliDb: 0, pre: false }] });
+  await page.getByTestId(`lane-param-${REF}/gain`).click();
+  const params = page.getByTestId('lane-param-menu');
+  await expect(params.getByRole('menuitemradio', { name: 'Volume' })).toHaveAttribute('aria-checked', 'true');
+  await params.getByRole('menuitemradio', { name: /Send: Verb level/ }).click();
+  // The row re-added from the add menu came last (after Pan); the change keeps its place.
+  await expect(page.getByTestId('lane-head-send:snd_v/level').locator('.param')).toHaveText('Send: Verb level');
+  await expect(page.locator('.lane-head').last()).toHaveAttribute('data-testid', 'lane-head-send:snd_v/level');
+  await expect(page.locator('.lane-head')).toHaveCount(2);
+});
+
+test('(9) Object Selection: a click on empty row space adds a point, a click on a segment adds one on the curve, one revision each', async () => {
+  await start();
+  await drawPoint(200, 0.5);
+  await oneRevision('a second point', async () => press(500, (await row('gain')).y + 20));
+  await selectTool('Digit1', 'tool-select');
+  const gain = await row('gain');
+  const [a, b] = gain.points;
+  // A press on the segment released where it was: a point with the curve's value.
+  const mx = (a!.x + b!.x) / 2;
+  const my = (a!.y + b!.y) / 2;
+  await undoable('a click on a segment', () => press(mx, my), async () => {
+    const now = (await laneOf('gain'))!.points;
+    expect(now).toHaveLength(3);
+    expect(now[1]!.value).toBeGreaterThan(Math.min(now[0]!.value, now[2]!.value) - 1);
+    expect(now[1]!.value).toBeLessThan(Math.max(now[0]!.value, now[2]!.value) + 1);
+    expect(await hook<string[]>('selectedPoints')).toEqual([now[1]!.position]);
+  });
+  // A click on empty row space: a point there.
+  await undoable('a click on empty row space', () => press(320, gain.y + gain.height - 8), async () => {
+    expect((await laneOf('gain'))!.points).toHaveLength(3);
+  });
+});
+
+test('(10) W\'s menu: right-click, the menu key and a long press open it; a choice re-arms that channel; a long press sends no toggle', async () => {
+  await start();
+  const w = page.getByTestId(`track-write-${TRK}`);
+  await w.click({ button: 'right' });
+  const menu = page.getByTestId('write-menu');
+  await expect(menu).toBeVisible();
+  await expect(menu.locator('.mh')).toHaveText(en['writeMenu.title']);
+  await expect(menu.getByRole('menuitemradio')).toHaveText([/Touch/, /Latch/, /Write/]);
+  await expect(menu.getByRole('menuitemradio', { name: /Touch/ })).toHaveAttribute('aria-checked', 'true');
+  await expect(menu.getByRole('menuitemcheckbox', { name: /Trim/ })).toHaveAttribute('aria-checked', 'false');
+  await menu.getByRole('menuitemradio', { name: /Latch/ }).click();
+  expect(await armed(), 'not armed: nothing is armed').toEqual([]);
+  await w.click();
+  await expect.poll(armed).toEqual(arms('latch'));
+  await w.focus();
+  await page.keyboard.press('Shift+F10');
+  await expect(menu).toBeVisible();
+  await menu.getByRole('menuitemradio', { name: /^Write/ }).click();
+  await expect.poll(armed).toEqual(arms('write'));
+  // A long press opens it and sends no toggle.
+  const box = (await w.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect(menu).toBeVisible({ timeout: 2_000 });
+  await page.mouse.up();
+  await expect(menu.getByRole('menuitemcheckbox', { name: /Trim/ })).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+  expect(await armed(), 'the long press toggled nothing').toEqual(arms('write'));
+  // On a mixer strip too.
+  await page.getByTestId(`strip-write-${TRK}`).click({ button: 'right' });
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+});
+
+test('(11) the value at the cursor follows the playhead with zero React commits; a stopped window runs no animation frame (profiling bundle)', async () => {
+  test.setTimeout(180_000);
+  await start({ SIANN_SHELL_PROFILING: '1' });
+  await drawPoint(200, 0.2);
+  await oneRevision('a second point', async () => press(600, (await row('gain')).y + 60));
+  const value = page.getByTestId(`lane-value-${REF}/gain`);
+  // Stopped: no animation frame for the lane values over a while.
+  const idle = await laneFrames();
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  await expect.poll(async () => (await laneFrames()) - idle, { timeout: 3_000, intervals: [500, 500, 500] }).toBe(0);
+  await engine!.call('transport.locate', { frames: '0' });
+  const first = await value.textContent();
+  await engine!.call('transport.play');
+  const startFrames = await laneFrames();
+  await expect.poll(laneFrames).toBeGreaterThan(startFrames + 10);
+  const before = { timeline: await commits('timeline') };
+  await expect(value).not.toHaveText(first ?? '', { timeout: 20_000 });
+  await expect.poll(laneFrames).toBeGreaterThan(startFrames + 60);
+  expect(await commits('timeline'), 'the value is written without a React commit').toBe(before.timeline);
+  await engine!.call('transport.stop');
+  // Stopped again: the frames stop.
+  await expect.poll(async () => {
+    const a = await laneFrames();
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    return (await laneFrames()) - a;
+  }).toBe(0);
+});
+
+// Fix round 1 of m5c-ui-clips-automation (UI redesign 11.1, "Which rows a
+// track shows"). The two menus of the lane headers are drawn where they open
+// and on top: every item's centre is inside the window and hits the item
+// itself (inside the track list they were clipped by its overflow and placed
+// by its transform, and a click only reached them because Playwright scrolls
+// first, so the check reads the page, it does not click). Add with nothing
+// left is aria-disabled with its reason and opens nothing.
+test('(12) the parameter menu and the add menu are seen where they open; Add with nothing left is aria-disabled "Every parameter is shown"', async () => {
+  await start();
+  await openLanes();
+  const seen = async (testid: string, from: string) => {
+    const menu = page.getByTestId(testid);
+    await expect(menu).toBeVisible();
+    const found = await page.evaluate(
+      ({ id, opener }) => {
+        const root = document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+        const button = document.querySelector<HTMLElement>(`[data-testid="${opener}"]`)!.getBoundingClientRect();
+        const out: string[] = [];
+        const box = root.getBoundingClientRect();
+        // Under its button, or above it when the window has no room below.
+        if (Math.abs(box.left - button.left) > 1 || (Math.abs(box.top - button.bottom) > 1 && Math.abs(box.bottom - button.top) > 1)) out.push(`the menu at ${box.left},${box.top}, not at its button at ${button.left},${button.bottom}`);
+        for (const item of root.querySelectorAll<HTMLElement>('.mi')) {
+          const r = item.getBoundingClientRect();
+          const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
+          if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) out.push(`"${item.textContent}" outside the window`);
+          else if (!item.contains(document.elementFromPoint(x, y))) out.push(`"${item.textContent}" is under ${document.elementFromPoint(x, y)?.className ?? 'nothing'}`);
+        }
+        if (root.querySelectorAll('.mi').length === 0) out.push('no item');
+        return out;
+      },
+      { id: testid, opener: from },
+    );
+    expect(found, testid).toEqual([]);
+  };
+  // Volume and Pan shown, no send: nothing to add.
+  const add = page.getByTestId(`lane-add-${TRK}`);
+  await expect(add).toHaveAttribute('aria-disabled', 'true');
+  await expect(add).toHaveAttribute('title', en['automationRows.allShown']);
+  await add.click({ force: true });
+  await expect(page.getByTestId('lane-add-menu')).toHaveCount(0);
+  // The parameter menu at its button.
+  await page.getByTestId(`lane-param-${REF}/gain`).click();
+  await seen('lane-param-menu', `lane-param-${REF}/gain`);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('lane-param-menu')).toHaveCount(0);
+  // Pan closed: Add offers it, at the add row.
+  await page.getByTestId(`lane-close-${REF}/pan`).click();
+  await expect(add).not.toHaveAttribute('aria-disabled', 'true');
+  await add.click();
+  await seen('lane-add-menu', `lane-add-${TRK}`);
+  await page.getByTestId('lane-add-menu').getByRole('menuitem', { name: 'Pan' }).click();
+  await expect(page.getByTestId(`lane-head-${REF}/pan`)).toBeVisible();
+});
+
+test('(13) the lanes arrow has automation-a\'s .aut look: 16 by 14 px with a 3 px radius in --tx-3, --bg-4 and --tx-1 on hover, in its place', async () => {
+  await start();
+  const header = page.getByTestId(`track-header-${TRK}`);
+  const arrow = page.getByTestId(`track-lanes-${TRK}`);
+  await expect(arrow).toBeVisible();
+  // The colours the tokens give, read from a probe.
+  const tokens = await page.evaluate(() => {
+    const probe = document.createElement('div');
+    document.body.appendChild(probe);
+    const read = (name: string) => {
+      probe.style.color = `var(${name})`;
+      return getComputedStyle(probe).color;
+    };
+    const out = { tx3: read('--tx-3'), tx1: read('--tx-1'), bg4: '' };
+    probe.style.backgroundColor = 'var(--bg-4)';
+    out.bg4 = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return out;
+  });
+  const look = () => arrow.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const box = el.getBoundingClientRect();
+    return { width: box.width, height: box.height, radius: style.borderTopLeftRadius, color: style.color, background: style.backgroundColor };
+  });
+  await page.mouse.move(1, 1);
+  const rest = await look();
+  expect({ width: rest.width, height: rest.height, radius: rest.radius, color: rest.color }).toEqual({ width: 16, height: 14, radius: '3px', color: tokens.tx3 });
+  // Its place: the header's lower-left corner, inside the number's column.
+  const [h, a, idx] = [(await header.boundingBox())!, (await arrow.boundingBox())!, (await header.locator('.idx').boundingBox())!];
+  expect(Math.abs(a.y + a.height - (h.y + h.height))).toBeLessThanOrEqual(1);
+  expect(a.x).toBeGreaterThanOrEqual(idx.x - 0.5);
+  expect(a.x + a.width).toBeLessThanOrEqual(idx.x + idx.width + 0.5);
+  await arrow.hover();
+  await expect.poll(async () => {
+    const over = await look();
+    return { color: over.color, background: over.background };
+  }).toEqual({ color: tokens.tx1, background: tokens.bg4 });
 });

@@ -10,7 +10,13 @@
 //   by the part) while any of the channel's targets is armed, by any
 //   connection; a click sends one automation.arm. The edit guard does not
 //   hold it, since arming commits nothing.
+// - W's menu (m5c-ui-clips-automation; UI redesign 11.1): a right-click, the
+//   menu key, Shift+F10 or a 500 ms press opens write-menu.ts's items (the
+//   long press's release toggles nothing); a choice is the controller's
+//   choose for that channel. Absent without the write passes.
 // An engine that cannot show one leaves its box empty.
+
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 
 import { useT } from '../i18n/t';
 import type { AutomationController } from '../model/automation-control';
@@ -19,6 +25,10 @@ import { useAutomationHost, useAutomationValue } from './automation-context';
 import { useCapabilities } from './Capable';
 import { automationGates } from '../model/automation';
 import { Hold } from './Hold';
+import { LongPress } from './long-press';
+import { Overlay } from './Overlay';
+import { writeMenuChange, writeMenuItems } from './write-menu';
+import { EventDisplayMenu } from '../timeline/EventDisplayMenu';
 
 interface ButtonProps {
   readonly host: AutomationController;
@@ -64,12 +74,104 @@ function WriteButton(props: ButtonProps) {
   const t = useT();
   const armed = useAutomationValue(host, (c) => c.isArmed(channel));
   const label = t('automation.writeLabel', { channel: name });
+  // m5c-ui-clips-automation: W's menu, on a right-click, the menu key,
+  // Shift+F10 or a long press (whose release sends no toggle), where the
+  // engine lists the write passes.
+  const menuListed = automationGates(useCapabilities()).write;
+  const ref = useRef<HTMLButtonElement | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const held = useRef(false);
+  const open = () => {
+    const box = ref.current?.getBoundingClientRect();
+    setMenu({ x: box?.left ?? 0, y: box?.bottom ?? 0 });
+  };
+  const press = useMemo(
+    () =>
+      new LongPress(timer, () => {
+        held.current = true;
+        open();
+      }),
+    [],
+  );
+  useEffect(() => () => press.cancel(), [press]);
+  const closeMenu = useCallback(() => {
+    setMenu(null);
+    ref.current?.focus();
+  }, []);
   return (
-    <button type="button" className={armed ? 'msr on' : 'msr'} data-testid={testId} {...partProps(props)} aria-pressed={armed} aria-label={label} title={label} onClick={() => host.toggleWrite(channel)}>
-      W
-    </button>
+    <>
+      <button
+        type="button"
+        className={armed ? 'msr on' : 'msr'}
+        data-testid={testId}
+        {...partProps(props)}
+        aria-pressed={armed}
+        aria-label={label}
+        title={label}
+        ref={ref}
+        {...(menuListed ? { 'aria-haspopup': 'menu' as const, 'aria-expanded': menu !== null } : {})}
+        onPointerDown={(event: ReactPointerEvent<HTMLButtonElement>) => {
+          if (!menuListed || event.button !== 0) return;
+          held.current = false;
+          press.down();
+        }}
+        onPointerUp={() => press.up()}
+        onPointerLeave={() => press.cancel()}
+        onPointerCancel={() => press.cancel()}
+        onClick={() => {
+          if (held.current) {
+            held.current = false;
+            return;
+          }
+          host.toggleWrite(channel);
+        }}
+        onContextMenu={(event: MouseEvent<HTMLButtonElement>) => {
+          if (!menuListed) return;
+          event.preventDefault();
+          event.stopPropagation();
+          press.cancel();
+          open();
+        }}
+        onKeyDown={(event: KeyboardEvent<HTMLButtonElement>) => {
+          if (!menuListed || !(event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) return;
+          event.preventDefault();
+          event.stopPropagation();
+          open();
+        }}
+      >
+        W
+      </button>
+      {menu ? (
+        <Overlay>
+          <WriteMenu host={host} channel={channel} at={menu} onClose={closeMenu} />
+        </Overlay>
+      ) : null}
+    </>
   );
 }
+
+function WriteMenu({ host, channel, at, onClose }: { host: AutomationController; channel: string; at: { x: number; y: number }; onClose: () => void }) {
+  const t = useT();
+  const mode = useAutomationValue(host, (c) => c.shown(channel).mode);
+  const trim = useAutomationValue(host, (c) => c.shown(channel).trim);
+  const choice = { mode, trim };
+  return (
+    <EventDisplayMenu
+      label={t('writeMenu.title')}
+      testid="write-menu"
+      header={null}
+      items={writeMenuItems(choice, t)}
+      at={at}
+      onChoose={(id) => host.choose(writeMenuChange(id, choice), channel)}
+      onClose={onClose}
+    />
+  );
+}
+
+const timer = (fn: () => void, ms: number) => {
+  const id = setTimeout(fn, ms);
+  return () => clearTimeout(id);
+};
 
 export interface ReadWriteProps {
   readonly channel: string;

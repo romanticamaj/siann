@@ -45,6 +45,17 @@ export interface MenuItem<Id extends string> {
   readonly reason: string | null;
   // Items of one group stand together; a separator between groups.
   readonly group: number;
+  // m5c-ui-clips-automation (the event display's menus, the lane menus, W's
+  // menu): a radio or a checkbox item, checked or not (.mi.chk); a heading
+  // (.mh) before the item; a text in place of the label's (a parameter's or a
+  // title's own name); a sentence in a <small> after it; a test id in place
+  // of the menu's own.
+  readonly role?: 'menuitem' | 'menuitemradio' | 'menuitemcheckbox';
+  readonly checked?: boolean;
+  readonly head?: string;
+  readonly text?: string;
+  readonly hint?: string;
+  readonly testid?: string;
 }
 
 export type RulerMenuAction =

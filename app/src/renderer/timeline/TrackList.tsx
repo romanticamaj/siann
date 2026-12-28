@@ -116,11 +116,13 @@ import { recordGates } from '../model/record';
 import { useRecordHost } from '../shell/record-context';
 import { RecordEnable } from '../shell/Recording';
 import type { LayoutStore } from '../shell/layout-store';
-import { openLaneRows, rowCounts } from './automation-lanes';
+import { openLaneRows, rowCounts, type LaneRow } from './automation-lanes';
+import { shownRows } from './automation-rows';
+import { LaneHeads, useLaneValues } from './LaneHeads';
 import { dimmedTracks } from './dimming';
-import { DEFAULT_LANE_HEIGHT, clampLaneHeight, laneRowTop, type Viewport } from './geometry';
+import { AUTOMATION_LANE_HEIGHT, DEFAULT_LANE_HEIGHT, LANE_ADD_HEIGHT, clampLaneHeight, laneRowTop, type Viewport } from './geometry';
 import { HeaderMeters, type SlotRect } from './HeaderMeters';
-import { accurateSlots, laneName, laneTitle, precisionOf } from './lane-precision';
+import { accurateSlots, precisionOf } from './lane-precision';
 import { markersEnabled } from './markers';
 import { MarkerHead } from './MarkerMenus';
 import type { TrackSelectMode } from './selection';
@@ -170,6 +172,7 @@ const NO_TRACK_GHOSTS: TrackGhosts = Object.freeze({ gain: [], pan: [], mute: []
 const NOTHING = () => undefined;
 const NO_STATUS: EngineStatusSource = { getSnapshot: () => null, subscribe: () => NOTHING };
 const NO_OPEN: readonly string[] = Object.freeze([]);
+const NO_ROWS: Readonly<Record<string, readonly string[]>> = Object.freeze({});
 const NO_FRESH: ReadonlySet<string> = new Set();
 const IGNORE = () => undefined;
 
@@ -221,7 +224,21 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
   const dimmed = dimmedTracks(snapshot?.tracks ?? []);
   const selected = new Set(selectedTrackIds ?? (selectedTrackId ? [selectedTrackId] : []));
   const view = useGhostView();
-  const rows = openLaneRows(snapshot, lanesListed ? open : NO_OPEN);
+  // m5c-ui-clips-automation: the stored rows of each track decide which show.
+  const stored = useSyncExternalStore(
+    (listener) => layout.subscribe(listener),
+    () => (sessionId !== null ? layout.getSnapshot().layout.automationRows[sessionId] : undefined) ?? NO_ROWS,
+    () => (sessionId !== null ? layout.getSnapshot().layout.automationRows[sessionId] : undefined) ?? NO_ROWS,
+  );
+  const rows = openLaneRows(snapshot, lanesListed ? open : NO_OPEN, (s, tr) => shownRows(s, tr, stored[tr.id]));
+  const rowsByKey = new Map<string, LaneRow>();
+  for (const list of rows.values()) for (const row of list) rowsByKey.set(row.key, row);
+  const [laneRoot, setLaneRoot] = useState<HTMLDivElement | null>(null);
+  useLaneValues(laneRoot, client, realtime, rowsByKey);
+  const columnRef = useCallback((el: HTMLDivElement | null) => {
+    column.current = el;
+    setLaneRoot(el);
+  }, []);
   // The take lanes (m6b-ui-take-lanes): each track's lanes in use, and the open ones.
   const takeGates = takeLaneGates(can);
   const takesOpen = useSyncExternalStore(
@@ -395,7 +412,7 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
         onScroll={onNativeScroll}
         ref={body}
       >
-        <div className="track-list-column" ref={column}>
+        <div className="track-list-column" ref={columnRef}>
           {order.map((trackId, index) => {
             const track = snapshot?.entities[`track:${trackId}`] as TrackEntity | undefined;
             if (!track || !snapshot) return null;
@@ -429,22 +446,27 @@ export function TrackList({ client, realtime, timeline, layout, sessionId = null
             );
           })}
           {view.ghosts.map((g) => (g.kind === 'track-add' ? <GhostHeader key={`ghost-${g.trackId}`} ghost={g} view={view} /> : null))}
-          {order.flatMap((trackId) => {
+          {order.map((trackId) => {
+            const list = rows.get(trackId);
+            const track = snapshot?.entities[`track:${trackId}`] as TrackEntity | undefined;
+            if (!list || !track || !snapshot) return null;
             const at: Viewport = { ...COLUMN, laneHeights: heights, laneRows: rowCounts(rows), takeRows };
-            return (rows.get(trackId) ?? []).map((row, index) => {
-              const name = laneName(row.name, t);
-              return (
-                <div
-                  key={row.key}
-                  className="lane-head"
-                  data-testid={`lane-head-${row.key}`}
-                  title={laneTitle(name, precisionOf(row.target, capabilities, status), t)}
-                  style={{ '--c': `var(${trackColourVar(trackId)})`, top: `${laneRowTop(order, trackId, index, at)}px` } as CSSProperties}
-                >
-                  <span {...ISOLATE}>{name}</span>
-                </div>
-              );
-            });
+            return (
+              <LaneHeads
+                key={`lanes-${trackId}`}
+                t={t}
+                snapshot={snapshot}
+                track={track}
+                rows={list}
+                top={laneRowTop(order, trackId, 0, at)}
+                can={can}
+                guard={guard}
+                layout={layout}
+                sessionId={sessionId}
+                frame={BigInt(realtime?.playhead()?.playheadSamples ?? '0')}
+                precision={(row) => precisionOf(row.target, capabilities, status)}
+              />
+            );
           })}
           {order.map((trackId) => {
             const lanes = takes.get(trackId);
@@ -650,7 +672,7 @@ export function TrackHeaderView({ track, number, height, dimmed, selected, canRe
 
   const classes = ['th', dimmed ? 'muted' : '', selected ? 'sel' : '', ghosts.remove ? 'ghost-removed' : '', fresh ? 'new' : ''].filter(Boolean).join(' ');
   // Below the header: its open take lanes with their foot row, then its open automation rows.
-  const below = laneRows * DEFAULT_LANE_HEIGHT + (takeCount !== null && takesOpen ? takeCount * TAKE_LANE_HEIGHT + TAKE_FOOT_HEIGHT : 0);
+  const below = (lanesOpen ? laneRows * AUTOMATION_LANE_HEIGHT + LANE_ADD_HEIGHT : 0) + (takeCount !== null && takesOpen ? takeCount * TAKE_LANE_HEIGHT + TAKE_FOOT_HEIGHT : 0);
   const style = { '--c': `var(${trackColourVar(id)})`, height: `${height}px`, ...(below > 0 ? { marginBottom: `${below}px` } : {}) } as CSSProperties;
   const gain = ghosts.gain.at(-1);
   const rename = ghosts.rename.at(-1);

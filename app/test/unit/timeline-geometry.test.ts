@@ -10,7 +10,9 @@ import {
   CLIP_RADIUS,
   CLIP_TITLE_HEIGHT,
   CORNER_PX,
+  AUTOMATION_LANE_HEIGHT,
   DEFAULT_LANE_HEIGHT,
+  LANE_ADD_HEIGHT,
   GAIN_MIN_HEIGHT,
   GAIN_MIN_WIDTH,
   HANDLE_PX,
@@ -372,7 +374,8 @@ test('take rows are 40 px from the --space token, and the foot row is --zone-foo
 test('open take rows and their foot row sit under the track\'s lane, before its automation rows, and push the next track down', () => {
   const order = ['trk_b', 'trk_a'];
   const view: Viewport = { ...VIEW, takeRows: { trk_b: 3 }, laneRows: { trk_b: 1 } };
-  const block = 60 + 3 * TAKE_LANE_HEIGHT + TAKE_FOOT_HEIGHT + DEFAULT_LANE_HEIGHT;
+  // m5c-ui-clips-automation: an automation row is 72 px and the add row 24 px follows the rows.
+  const block = 60 + 3 * TAKE_LANE_HEIGHT + TAKE_FOOT_HEIGHT + AUTOMATION_LANE_HEIGHT + LANE_ADD_HEIGHT;
   assert.deepEqual(laneTops(order, view), [20, 20 + block]);
   assert.equal(lanesHeight(order, view), block + 60);
   assert.equal(takeRowTop(order, 'trk_b', 0, view), 80);

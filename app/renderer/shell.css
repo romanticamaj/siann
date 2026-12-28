@@ -319,9 +319,8 @@ code, dd { font-family: var(--font-mono); }
   border-radius: var(--radius-m);
 }
 .click-level-value { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--tx-2); }
-/* The position display's time format menu (right-click; spec 3.2) and the
-   event display's context menu (m5-ui-port-toolbar), one look. */
-.time-format-menu, .event-display-menu {
+/* The position display's time format menu (right-click; spec 3.2). */
+.time-format-menu {
   position: fixed;
   z-index: 30;
   display: flex;
@@ -464,6 +463,15 @@ code, dd { font-family: var(--font-mono); }
 .info-hint > span { flex: none; }
 .info-hint > span:nth-child(2) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .info-hint .keys { margin-left: auto; }
+/* The info line (m5c-ui-clips-automation; event-display-a): an editable value
+   underlined, the tip at the right giving way first, the hint line's
+   "Right-click: menu", a fade's curve button (its chevron alone). */
+[data-part="info-line"] b.ed { cursor: text; border-bottom: var(--hairline) dotted var(--tx-4); border-radius: var(--radius-s); padding: 0 var(--space-half); }
+[data-part="info-line"] b.ed:hover { background: var(--bg-3); color: var(--tx-0); }
+[data-part="info-line"] > .tip { margin-left: auto; padding-left: var(--space-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--tx-hint); }
+.info-hint .rc { color: var(--tx-hint); }
+[data-part="info-line"] .curve { align-self: center; display: grid; place-items: center; width: var(--icon-s); height: var(--icon-s); padding: 0; border: 0; border-radius: var(--radius-s); background: transparent; color: var(--tx-3); }
+[data-part="info-line"] .curve:hover, [data-part="info-line"] .curve[aria-expanded="true"] { background: var(--bg-3); color: var(--tx-1); }
 /* The marker head (UI redesign 11.1; ruler-markers): the review's gaps;
    "Markers" gives way first in a narrow list, then the buttons' words (each
    whole in its tooltip). */
@@ -490,7 +498,7 @@ code, dd { font-family: var(--font-mono); }
 .marker-head .mb[aria-disabled="true"] { color: var(--tx-hint); background: none; border-color: transparent; }
 /* The toolbar's menus, the ruler's and the marker menus on the shared .menu,
    and a tool's tooltip on the shared .tooltip: at client coordinates. */
-.grid-menu, .snap-type-menu, .ruler-menu, .marker-menu, .marker-go-menu, .tool-tooltip { position: fixed; outline: none; }
+.grid-menu, .snap-type-menu, .ruler-menu, .marker-menu, .marker-go-menu, .tool-tooltip, .event-display-menu { position: fixed; outline: none; }
 /* The zoom control and the tooltip on one line each; their Chinese small text 11 px. */
 .zone-project .zoomer { white-space: nowrap; }
 :lang(zh) .zone-project .zoomer .zt, :lang(zh) .tool-tooltip small { font-size: var(--fs-small); }
@@ -502,9 +510,9 @@ code, dd { font-family: var(--font-mono); }
    disabled item's reason: a <small> at the right in the UI font, as
    toolbar-a's kbd in --font-ui and the report's .mi rule ("做不到的項目變灰並
    在右邊寫原因"); Chinese in a hint, a gesture or a reason is 11 px. */
-.grid-menu .mi small, .snap-type-menu .mi small, .ruler-menu .mi small, .marker-menu .mi small { margin-left: auto; padding-left: var(--space-2); color: var(--tx-hint); font-size: var(--fs-10h); }
-:lang(zh) .grid-menu .mi small, :lang(zh) .snap-type-menu .mi small, :lang(zh) .ruler-menu .mi small, :lang(zh) .marker-menu .mi small, :lang(zh) .ruler-menu .mi kbd, :lang(zh) .marker-menu .mi kbd { font-size: var(--fs-small); }
-.grid-menu .mi[aria-disabled="true"], .snap-type-menu .mi[aria-disabled="true"], .ruler-menu .mi[aria-disabled="true"], .marker-menu .mi[aria-disabled="true"] { color: var(--tx-hint); background: none; }
+.grid-menu .mi small, .snap-type-menu .mi small, .ruler-menu .mi small, .marker-menu .mi small, .event-display-menu .mi small { margin-left: auto; padding-left: var(--space-2); color: var(--tx-hint); font-size: var(--fs-10h); }
+:lang(zh) .grid-menu .mi small, :lang(zh) .snap-type-menu .mi small, :lang(zh) .ruler-menu .mi small, :lang(zh) .marker-menu .mi small, :lang(zh) .ruler-menu .mi kbd, :lang(zh) .marker-menu .mi kbd, :lang(zh) .event-display-menu .mi small, :lang(zh) .event-display-menu .mi kbd { font-size: var(--fs-small); }
+.grid-menu .mi[aria-disabled="true"], .snap-type-menu .mi[aria-disabled="true"], .ruler-menu .mi[aria-disabled="true"], .marker-menu .mi[aria-disabled="true"], .event-display-menu .mi[aria-disabled="true"] { color: var(--tx-hint); background: none; }
 .marker-go-menu .mono { flex: none; width: calc(var(--space) * 8.5); color: var(--tx-2); }
 /* The Media tab (m5b-ui-media, m5c-ui-media-meter; UR-5, 11.1 "The Media
    tab"): the mix-ai mockup's media section (the reference of 11.2), ported
@@ -619,21 +627,13 @@ code, dd { font-family: var(--font-mono); }
   border: 0;
 }
 .timeline-overlay { touch-action: none; }
-.drag-tooltip {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 3;
-  padding: var(--space-half) var(--space-1h);
-  border-radius: var(--radius-s);
-  background: var(--bg-4);
-  color: var(--tx-1);
-  font-size: var(--fs-small);
-  font-variant-numeric: tabular-nums;
-  white-space: pre;
-  pointer-events: none;
-}
+/* The drag tooltip is the shared two-line .tooltip (ui/base.css; UI redesign
+   11.1, "The drag tooltip and a muted clip"): placed from the event
+   display's corner by the canvas's transform, its figures in even columns
+   while they change, and its Chinese second line 11 px (11.2). */
+.drag-tooltip { top: 0; left: 0; font-variant-numeric: tabular-nums; }
 .drag-tooltip[hidden] { display: none; }
+:lang(zh) .drag-tooltip small { font-size: var(--fs-small); }
 /* The marker rename field (m5b-ui-markers; UI redesign 3.2): an input over a
    marker's label in the marker track row, which the mockup does not draw.
    TimelineCanvas sets its left and width; it fills the row. */
@@ -674,26 +674,37 @@ input.marker-rename {
 .track-resize { position: absolute; left: 0; right: 0; bottom: 0; height: var(--space-5q); cursor: ns-resize; }
 /* The automation lanes (m6a-ui-automation; UI redesign 3.2, "Automation
    lanes"; the mockup draws none): the arrow at the header's lower-left
-   corner, over the number's column so nothing of the mockup moves, and one
-   header per open lane row under the track's, placed by TrackList.tsx. */
-.lanes-arrow { position: absolute; left: var(--track-colour-w); bottom: 0; width: var(--track-number-w); height: var(--icon-s); display: grid; place-items: center; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--tx-4); }
+   corner, over the number's column so nothing of the mockup moves. The rows'
+   headers (m5c-ui-clips-automation; automation-a) are ui/project-zone.css's
+   .lane-head, one .alane-heads per track placed under its header by
+   TrackList.tsx, the add row last. The arrow has automation-a's .aut look,
+   its size, radius, colour and hover (11.1), centred in the number's column. */
+.lanes-arrow { position: absolute; left: calc(var(--track-colour-w) + (var(--track-number-w) - var(--icon)) / 2); bottom: 0; width: var(--icon); height: var(--icon-s); min-height: 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-s); background: transparent; color: var(--tx-3); }
+/* button. outweighs the generic button hover (min-height and --bg-5) above. */
+button.lanes-arrow:hover { background: var(--bg-4); color: var(--tx-1); }
 .lanes-arrow[aria-expanded="false"] > svg { transform: rotate(-90deg); }
-.lane-head {
-  position: absolute;
-  left: 0;
-  right: 0;
-  box-sizing: border-box;
-  height: var(--track-h);
-  display: flex;
-  align-items: center;
-  padding: 0 var(--space-2) 0 calc(var(--track-number-w) + var(--space-2));
-  border-left: var(--track-colour-w) solid var(--c);
-  border-bottom: var(--hairline) solid var(--divider);
-  background: var(--bg-1);
-  color: var(--tx-3);
-  font-size: var(--fs-small);
-}
-.lane-head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alane-heads { position: absolute; left: 0; right: 0; }
+/* automation-a's .lane-add: the app's own rule (the report does not list it as shared). */
+.lane-add { box-sizing: border-box; height: calc(6 * var(--space)); display: flex; align-items: center; gap: var(--space-5q); width: 100%; padding: 0 var(--space-2) 0 calc(var(--track-colour-w) + var(--track-number-w) + var(--space)); border: 0; border-bottom: var(--hairline) solid var(--divider); border-radius: 0; background: var(--lane-odd); color: var(--tx-2); font-size: var(--fs-small); white-space: nowrap; overflow: hidden; }
+button.lane-add:hover { color: var(--tx-0); background: var(--bg-3); }
+/* Nothing left to add: --tx-hint with no hover, the reason its tooltip (11.1). */
+button.lane-add[aria-disabled="true"], button.lane-add[aria-disabled="true"]:hover { color: var(--tx-hint); background: var(--lane-odd); cursor: default; }
+/* 11.1, "Styles": the close button keeps 4.5 to 1 (--tx-hint, not the shared
+   rule's --tx-3); Chinese text in .l2 and the add row is --fs-small (11.2). */
+.alane-heads .lane-head .x:not(:hover) { color: var(--tx-hint); }
+:lang(zh) .alane-heads .lane-head .l2, :lang(zh) .lane-add { font-size: var(--fs-small); }
+/* Short of room the parameter's name shortens (its whole name in the title),
+   the chevron, R (.msr, flex: none) and the close button stay; the point count gives way to the value. */
+.alane-heads .lane-head .param { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: start; }
+.alane-heads .lane-head .param > svg, .alane-heads .lane-head .x { flex: none; }
+.alane-heads .lane-head .x { padding: 0; border: 0; background: transparent; }
+.alane-heads .lane-head .l2 { white-space: nowrap; min-width: 0; }
+/* Short of room the words give way (the count, then "At cursor"); the value stays whole. */
+.alane-heads .lane-head .l2 > .at, .alane-heads .lane-head .l2 > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.alane-heads .lane-head .l2 > span:last-child { margin-left: auto; }
+.alane-heads .lane-head .l2 > b { flex: none; }
+.lane-add > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.alane-heads .lane-head .l2 .armed { color: var(--rec); }
 /* The take lanes (m6b-ui-take-lanes; UI redesign 3.5; the arrange mockup's
    takes-a): one .take-lanes per track with open take lanes, after every .th
    and .lane-head, placed under its header as the automation rows' heads are;
@@ -731,7 +742,6 @@ input.marker-rename {
 @container (max-width: 200px) {
   .th .idx, .th .r2, .th .r1 > .msr-box:nth-child(n+4), .th .r1 > [data-part-of="record"], .th .r1 > [data-part-of="read"], .th .r1 > [data-part-of="write"], .lanes-arrow, .corner .cnt { display: none; }
   .th { grid-template-columns: var(--track-colour-w) minmax(0, 1fr); }
-  .lane-head { padding-left: var(--space-2); }
 }
 .divider-tracklist { width: var(--divider-w); cursor: ew-resize; }
 .divider-tracklist[data-active="true"] { background: var(--tx-3); }

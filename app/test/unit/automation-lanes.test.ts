@@ -16,18 +16,20 @@ import {
   MINUS_INFINITY_MILLI_DB,
   POINT_RADIUS,
   clampValue,
+  cursorValueText,
   curvePoints,
   laneHit,
   laneRows,
   laneValueAt,
   positionOfValue,
+  scaleMarks,
   valueOfPosition,
   valueToY,
   visiblePoints,
   yToValue,
   type LaneKind,
 } from '../../src/renderer/timeline/automation-lanes';
-import { DEFAULT_LANE_HEIGHT, LANES_TOP, laneRowAt, laneRowTop, laneTops, lanesHeight, trackAt, type Viewport } from '../../src/renderer/timeline/geometry';
+import { AUTOMATION_LANE_HEIGHT, DEFAULT_LANE_HEIGHT, LANE_ADD_HEIGHT, LANES_TOP, laneRowAt, laneRowTop, laneTops, lanesHeight, rowsHeightOf, trackAt, type Viewport } from '../../src/renderer/timeline/geometry';
 import { lane, sampleSnapshot, track, withLanes } from './support/timeline';
 
 const VIEW: Viewport = { framesPerPixel: 100, scrollFrames: '0', rulerHeight: 20, lanesTop: LANES_TOP, laneHeight: DEFAULT_LANE_HEIGHT, width: 1000, height: 600 };
@@ -83,21 +85,56 @@ test('the rows: Volume and Pan always, then the sends\' level lanes in sends ord
   ]);
 });
 
-test('open rows stand under their track, --track-h each, and the tracks below move down', () => {
+// m5c-ui-clips-automation (UI redesign 11.1, "The lane header and the rows"):
+// a row is 72 px (18 --space) whatever the track's height, and after a track's
+// rows one 24 px add row (6 --space).
+test('open rows stand under their track, 72 px each, then the 24 px add row, and the tracks below move down', () => {
+  assert.equal(AUTOMATION_LANE_HEIGHT, 72);
+  assert.equal(LANE_ADD_HEIGHT, 24);
   const order = ['trk_b', 'trk_a'];
   const view: Viewport = { ...VIEW, laneRows: { trk_b: 2 }, laneHeights: { trk_b: 96 }, scrollY: 10 };
   const top = LANES_TOP - 10;
-  assert.deepEqual(laneTops(order, view), [top, top + 96 + 2 * DEFAULT_LANE_HEIGHT]);
-  assert.equal(lanesHeight(order, view), 96 + 3 * DEFAULT_LANE_HEIGHT);
-  assert.equal(laneRowTop(order, 'trk_b', 1, view), top + 96 + DEFAULT_LANE_HEIGHT);
+  assert.equal(rowsHeightOf('trk_b', view), 2 * 72 + 24);
+  assert.equal(rowsHeightOf('trk_a', view), 0, 'closed: no rows, no add row');
+  assert.equal(rowsHeightOf('trk_c', { ...view, laneRows: { trk_c: 0 } }), 24, 'open with every row closed: the add row alone');
+  assert.deepEqual(laneTops(order, view), [top, top + 96 + 2 * 72 + 24]);
+  assert.equal(lanesHeight(order, view), 96 + 2 * 72 + 24 + DEFAULT_LANE_HEIGHT);
+  assert.equal(laneRowTop(order, 'trk_b', 1, view), top + 96 + 72);
+  assert.equal(laneRowTop(order, 'trk_b', 2, view), top + 96 + 144, 'the add row follows the last row');
   assert.equal(laneRowAt(order, top + 95, view), null, 'the track\'s own lane');
-  assert.deepEqual(laneRowAt(order, top + 96, view), { trackId: 'trk_b', index: 0, y: top + 96, height: DEFAULT_LANE_HEIGHT });
-  assert.deepEqual(laneRowAt(order, top + 96 + DEFAULT_LANE_HEIGHT, view), { trackId: 'trk_b', index: 1, y: top + 96 + DEFAULT_LANE_HEIGHT, height: DEFAULT_LANE_HEIGHT });
-  assert.equal(laneRowAt(order, top + 96 + 2 * DEFAULT_LANE_HEIGHT, view), null, 'the next track');
+  assert.deepEqual(laneRowAt(order, top + 96, view), { trackId: 'trk_b', index: 0, y: top + 96, height: 72, pad: false });
+  assert.deepEqual(laneRowAt(order, top + 96 + 72, view), { trackId: 'trk_b', index: 1, y: top + 96 + 72, height: 72, pad: false });
+  assert.deepEqual(laneRowAt(order, top + 96 + 144 + 3, view), { trackId: 'trk_b', index: 2, y: top + 96 + 144, height: 24, pad: true });
+  assert.equal(laneRowAt(order, top + 96 + 144 + 24, view), null, 'the next track');
   assert.equal(laneRowAt(order, LANES_TOP - 1, { ...view, scrollY: 100 }), null, 'never under the ruler');
   // A row belongs to its track for a drop or a range.
   assert.equal(trackAt(sampleSnapshot(), top + 96 + 5, view), 'trk_b');
-  assert.equal(trackAt(sampleSnapshot(), top + 96 + 2 * DEFAULT_LANE_HEIGHT + 5, view), 'trk_a');
+  assert.equal(trackAt(sampleSnapshot(), top + 96 + 144 + 24 + 5, view), 'trk_a');
+});
+
+test('the scale: +6, 0, -12 and -40 dB on the taper for gain and level, R C L for pan, 100 50 0 % for a slot', () => {
+  const box = { y: 100, height: 72 };
+  const marks = (kind: LaneKind) => scaleMarks(kind, box).map((m) => [m.label, Math.round(m.y * 100) / 100]);
+  const y = (kind: LaneKind, value: number) => Math.round(valueToY(kind, value, box) * 100) / 100;
+  assert.deepEqual(marks('gain'), [['+6', y('gain', 6000)], ['0', y('gain', 0)], ['-12', y('gain', -12000)], ['-40', y('gain', -40000)]]);
+  assert.deepEqual(marks('level'), marks('gain'));
+  // +6 dB is the top of the travel, the inset below the row's edge.
+  assert.equal(scaleMarks('gain', box)[0]!.y, 100 + LANE_INSET);
+  assert.ok(scaleMarks('gain', box).every((m, i, all) => i === 0 || m.y > all[i - 1]!.y), 'downwards');
+  assert.deepEqual(marks('pan'), [['R', 100 + LANE_INSET], ['C', 136], ['L', 172 - LANE_INSET]]);
+  assert.deepEqual(marks('slot'), [['100 %', 100 + LANE_INSET], ['50 %', 136], ['0 %', 172 - LANE_INSET]]);
+});
+
+test('the value at the cursor: the lane\'s value there, else the parameter\'s own document value', () => {
+  const base = sampleSnapshot();
+  const tr = { ...track('trk_a'), gainMilliDb: -4200, pan: -2500 } as TrackEntity;
+  const snapshot = { ...base, entities: { ...base.entities, 'track:trk_a': tr } } as Snapshot;
+  const withGain = withLanes(snapshot, [lane('l1', 'track:trk_a', 'gain', [['0', 0], ['1000', -6000]])]);
+  const rows = laneRows(withGain, tr);
+  assert.equal(cursorValueText(withGain, rows[0]!, 500n), '-3.0 dB', 'between the points');
+  assert.equal(cursorValueText(withGain, rows[0]!, 5000n), '-6.0 dB', 'held after the last');
+  assert.equal(cursorValueText(withGain, rows[1]!, 500n), 'L25', 'no points: the track\'s pan');
+  assert.equal(cursorValueText(snapshot, laneRows(snapshot, tr)[0]!, 0n), '-4.2 dB', 'no lane: the track\'s gain');
 });
 
 test('positions: the fader taper for gain and level, linear for pan and a slot, the ends exact', () => {

@@ -9,7 +9,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { clipTitle, withoutAudioExtension } from '../../src/renderer/timeline/clip-title';
+import { translator } from '../../src/renderer/i18n/t';
+import { clipTitle, mutedTitle, withoutAudioExtension } from '../../src/renderer/timeline/clip-title';
 import { clip, media, snapshotOf, track } from './support/timeline';
 
 test('the title is the media name, else the media id', () => {
@@ -50,4 +51,13 @@ test('an imported file\'s title drops its audio extension', () => {
   for (const ext of ['wav', 'wave', 'bwf', 'w64', 'rf64', 'flac', 'aif', 'aiff', 'aifc', 'caf', 'mp3', 'm4a', 'aac', 'ogg', 'opus']) {
     assert.equal(withoutAudioExtension(`a.${ext}`), 'a', ext);
   }
+});
+
+// m5c-ui-clips-automation (UI redesign 11.1, "The drag tooltip and a muted
+// clip"): a muted clip's title reads "<title> · Muted" in the track's own row.
+test('a muted clip\'s title says so, in every locale; an unmuted one keeps its title', () => {
+  assert.equal(mutedTitle('Riser', true, translator('en')), 'Riser · Muted');
+  assert.equal(mutedTitle('Riser', true, translator('zh-Hant')), 'Riser · 已靜音');
+  assert.equal(mutedTitle('Riser', true, translator('zh-Hans')), 'Riser · 已静音');
+  assert.equal(mutedTitle('Riser', false, translator('en')), 'Riser');
 });

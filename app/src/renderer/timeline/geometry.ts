@@ -91,7 +91,19 @@ export function takeBlockHeightOf(trackId: string, view: Viewport): number {
 // The height of everything under a track's lane: its open take lanes and its
 // open automation rows.
 export function rowsHeightOf(trackId: string, view: Viewport): number {
-  return takeBlockHeightOf(trackId, view) + (view.laneRows?.[trackId] ?? 0) * DEFAULT_LANE_HEIGHT;
+  return takeBlockHeightOf(trackId, view) + automationBlockHeightOf(trackId, view);
+}
+
+// An open track's automation rows and the add row after them
+// (m5c-ui-clips-automation; UI redesign 11.1, "Rows and the lane header"):
+// 72 px each, automation-a's .alane, then the 24 px add row; a closed track
+// (absent from laneRows) has neither.
+export const AUTOMATION_LANE_HEIGHT = 18 * Number.parseFloat(TOKENS.space);
+export const LANE_ADD_HEIGHT = 6 * Number.parseFloat(TOKENS.space);
+
+export function automationBlockHeightOf(trackId: string, view: Viewport): number {
+  const rows = view.laneRows?.[trackId];
+  return rows === undefined ? 0 : rows * AUTOMATION_LANE_HEIGHT + LANE_ADD_HEIGHT;
 }
 
 // Where the lanes begin: below the ruler and the marker track row.
@@ -118,7 +130,7 @@ export function lanesHeight(trackOrder: readonly string[], view: Viewport): numb
 
 // The top of a track's automation row, in canvas pixels (under its take lanes).
 export function laneRowTop(trackOrder: readonly string[], trackId: string, index: number, view: Viewport): number {
-  return laneTops(trackOrder, view)[trackOrder.indexOf(trackId)]! + laneHeightOf(trackId, view) + takeBlockHeightOf(trackId, view) + index * DEFAULT_LANE_HEIGHT;
+  return laneTops(trackOrder, view)[trackOrder.indexOf(trackId)]! + laneHeightOf(trackId, view) + takeBlockHeightOf(trackId, view) + index * AUTOMATION_LANE_HEIGHT;
 }
 
 // The top of a track's take lane row, and of its foot row, in canvas pixels.
@@ -158,9 +170,12 @@ export function takeRowAt(trackOrder: readonly string[], y: number, view: Viewpo
 
 export interface LaneRowAt {
   readonly trackId: string;
+  // The row's index among the track's automation rows; the add row's is their count.
   readonly index: number;
   readonly y: number;
   readonly height: number;
+  // The add row (m5c-ui-clips-automation).
+  readonly pad: boolean;
 }
 
 // The automation row under y, or null.
@@ -174,8 +189,10 @@ export function laneRowAt(trackOrder: readonly string[], y: number, view: Viewpo
     const first = lane + takeBlockHeightOf(trackId, view);
     if (y < first) return null;
     if (y >= lane + rowsHeightOf(trackId, view)) continue;
-    const index = Math.floor((y - first) / DEFAULT_LANE_HEIGHT);
-    return { trackId, index, y: first + index * DEFAULT_LANE_HEIGHT, height: DEFAULT_LANE_HEIGHT };
+    const rows = view.laneRows[trackId] ?? 0;
+    const index = Math.min(rows, Math.floor((y - first) / AUTOMATION_LANE_HEIGHT));
+    const pad = index === rows;
+    return { trackId, index, y: first + index * AUTOMATION_LANE_HEIGHT, height: pad ? LANE_ADD_HEIGHT : AUTOMATION_LANE_HEIGHT, pad };
   }
   return null;
 }

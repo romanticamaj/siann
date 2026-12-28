@@ -3029,7 +3029,7 @@ test('Media and meter tour (m5c-ui-media-meter)', async () => {
     if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
     shots.splice(i, 1);
   }
-  let number = Math.max(90, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  let number = Math.max(98, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
   const next = () => number++;
   const feature = { feature: MEDIA_METER_FEATURE };
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-media-meter-'));
@@ -3120,7 +3120,7 @@ test('Media and meter tour (m5c-ui-media-meter)', async () => {
   console.log(`UX tour: media and meter states to ${number - 1} in ${OUT}`);
 });
 
-// ---- 99 onward (m5c-ui-inserts; UI redesign 3.4, 11.1 "Inserts and the
+// ---- 107 onward (m5c-ui-inserts; UI redesign 3.4, 11.1 "Inserts and the
 // plugin picker"; the mix-ai mockup's inserts-a and inserts-states), appended
 // after the toolbar and ruler tour's: the first-use question naming the file,
 // the picker at the slot with Recently used and All plugins, a loaded slot's
@@ -3141,7 +3141,7 @@ test('Inserts tour (m5c-ui-inserts)', async () => {
     if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
     shots.splice(i, 1);
   }
-  let number = Math.max(98, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  let number = Math.max(106, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
   const next = () => number++;
   const feature = { feature: INSERTS_FEATURE };
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-inserts-'));
@@ -3211,4 +3211,91 @@ test('Inserts tour (m5c-ui-inserts)', async () => {
   }
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: inserts states to ${number - 1} in ${OUT}`);
+});
+
+// The event display's menus and the automation lanes
+// (m5c-ui-clips-automation; UI redesign 11.1; the arrange review's
+// event-display-a and automation-a): states appended after the others, their
+// numbers from the highest so far plus one.
+const CLIPS_AUTOMATION_FEATURE = 'm5c-ui-clips-automation';
+
+test('Event display menus and automation lanes tour (m5c-ui-clips-automation)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== CLIPS_AUTOMATION_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(112, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: CLIPS_AUTOMATION_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-clips-automation-'));
+  let engine: EngineClient | undefined;
+  try {
+    const bundle = prepareBundle();
+    await launch(path.dirname(bundle));
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await waveformsDrawn();
+    const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
+    engine = await engineClient(page);
+    const clips = await timeline<Rect[]>('clips');
+    const first = clips.find((c) => c.width > 120) ?? clips[0]!;
+    await page.mouse.click(canvas.x + first.x + first.width / 2, canvas.y + first.y + first.height / 2, { button: 'right' });
+    await expect(page.getByTestId('clip-menu')).toBeVisible();
+    await shoot(page, 'Event display: a clip\'s menu', 'A right-click on a clip selects it and opens its menu: its title, then Cut, Copy, Duplicate, Repeat… and Delete; Split at Cursor (disabled with its reason while the cursor is not over the clip), Glue and Mute; Locators to Selection, Loop Selection and Zoom to Clip; Open in Editor and Show in Media, each with its key from the preset. Reference: 2026-12-20-siann-ux-review/arrange/shots/event-display-a.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('clip-menu')).toHaveCount(0);
+    await shoot(page, 'Info line: a selected clip', 'The selected clip\'s info line: its colour and title, then Start, End, Length, Offset, Volume, Fade In and Fade Out; the six values that can be typed are underlined, and "Underlined values can be typed" stands at the right. Reference: event-display-a.png.', { number: next(), ...feature });
+    // The fade curve's menu: the clip gets a fade in, whose curve button opens it.
+    await engine.call('command.execute', { commands: [{ op: 'clip.set_fade', clipId: first.clipId, fadeIn: { length: '4800', curve: 'linear' } }] });
+    await page.getByTestId('info-curve-fadeIn').click();
+    await expect(page.getByTestId('fade-curve-menu')).toBeVisible();
+    await shoot(page, 'Info line: the fade curve menu', 'Beside a fade\'s value the curve button opens its menu: Linear and Equal power, the clip\'s curve checked; a choice is one command over every selected clip with that fade (a double-click on the fade still switches it). Reference: event-display-a.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('fade-curve-menu')).toHaveCount(0);
+    await engine.call('session.undo');
+    await page.mouse.click(canvas.x + canvas.width - 20, canvas.y + canvas.height - 40, { button: 'right' });
+    await expect(page.getByTestId('event-display-menu')).toBeVisible();
+    await shoot(page, 'Event display: the menu of empty space', 'A right-click on empty space: Paste and Paste at Origin (disabled, "Nothing copied"), Move cursor here, Add marker here, Import audio here…, Select All, Zoom Full, Media, and under "Tools" the tools with their keys, the active one checked. Reference: event-display-a.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await page.mouse.move(canvas.x + first.x + first.width / 2, canvas.y + first.y + first.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(canvas.x + first.x + first.width / 2 + 60, canvas.y + first.y + first.height / 2, { steps: 6 });
+    await expect(page.getByTestId('drag-tooltip').locator('small')).not.toBeEmpty();
+    await shoot(page, 'Event display: a clip dragged', 'A clip dragged: the shared two-line tooltip gives the new position and, under it, the move in words ("1 beat later").', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    const points = [[0, -24000], [1, -6000], [2, -6000], [3, 3000], [4, -12000]].map(([quarter, value]) => ({ position: String((quarter! * RATE) / 4), value }));
+    await engine.call('command.execute', { commands: [{ op: 'automation.add_lane', laneId: 'lane_kick_gain', target: { ref: 'track:trk_kick', param: 'gain' }, points }] });
+    await page.getByTestId('track-lanes-trk_kick').click();
+    await expect(page.locator('.lane-head')).toHaveCount(2);
+    await shoot(page, 'Automation: a track\'s lanes with their headers and scale', 'The arrow opened Volume and Pan under the first track, 72 px each: each header has the parameter and its menu, its own R and the close button, then "At cursor" and the value at the cursor, and the point count; the rows carry their scale (+6, 0, -12, -40 dB; R, C, L). "+ Add automation lane" ends the track\'s rows. Reference: automation-a.png.', { number: next(), ...feature });
+    await page.getByTestId('lane-param-track:trk_kick/gain').click();
+    await expect(page.getByTestId('lane-param-menu')).toBeVisible();
+    await shoot(page, 'Automation: the parameter menu', 'The parameter\'s button opens the parameters of the channel (Volume, Pan, a send\'s level) and of each insert, the shown one checked. Reference: automation-a.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    // Volume and Pan shown, no send: nothing to add until Pan's row is closed.
+    await expect(page.getByTestId('lane-add-trk_kick')).toHaveAttribute('aria-disabled', 'true');
+    await page.getByTestId('lane-close-track:trk_kick/pan').click();
+    await page.getByTestId('lane-add-trk_kick').click();
+    await expect(page.getByTestId('lane-add-menu')).toBeVisible();
+    await shoot(page, 'Automation: the add menu', 'Pan\'s row closed (its lane stays), "+ Add automation lane" lists the parameters not shown; with every one shown it is disabled, "Every parameter is shown". Reference: automation-a.png.', { number: next(), ...feature });
+    await page.getByTestId('lane-add-menu-track:trk_kick/pan').click();
+    await expect(page.locator('.lane-head')).toHaveCount(2);
+    await page.getByTestId('track-write-trk_kick').click({ button: 'right' });
+    await expect(page.getByTestId('write-menu')).toBeVisible();
+    await shoot(page, 'Automation: W\'s menu', 'A right-click (or a long press) on W opens "Write mode": Touch, Latch and Write, each with its sentence, then Trim. Reference: automation-a.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+  } finally {
+    engine?.close();
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: event display menus and automation lanes states to ${number - 1} in ${OUT}`);
 });

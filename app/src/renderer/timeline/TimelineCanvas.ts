@@ -165,7 +165,7 @@ import type { ReadModel, Snapshot } from '../model/read-model';
 import { MAX_LEAD_MS, PlayheadClock } from '../transport/playhead-clock';
 import { nextScroll } from './auto-scroll';
 import { gestureCommand, newClipId, type TimelineCommand } from './commands';
-import { clipTitle } from './clip-title';
+import { clipTitle, mutedTitle } from './clip-title';
 import { CLIP_DIMMED_ALPHA, dimmedTracks } from './dimming';
 import {
   ARROW,
@@ -230,6 +230,7 @@ import {
   type NudgeMode,
 } from './edit-commands';
 import {
+  AUTOMATION_LANE_HEIGHT,
   CLIP_INSET_TOP,
   CLIP_RADIUS,
   CLIP_TITLE_HEIGHT,
@@ -245,9 +246,11 @@ import {
   clipRects,
   cornerHandles,
   deltaFrames,
+  automationBlockHeightOf,
   frameToX,
   gainBox,
   hitTest,
+  LANE_ADD_HEIGHT,
   laneHeightOf,
   laneRowAt,
   laneRowTop,
@@ -273,9 +276,11 @@ import {
   type Viewport,
 } from './geometry';
 import { deriveLaneId, targetKey } from '../model/automation';
-import { POINT_RADIUS, curvePoints, laneHit, laneValueText, openLaneRows, rowCounts, rowPoints, valueToY, visiblePoints, yToValue, type LanePoint, type LaneRow, type RowBox } from './automation-lanes';
+import { LANE_INSET, POINT_RADIUS, curvePoints, laneHit, laneValueText, openLaneRows, rowCounts, rowPoints, scaleMarks, valueToY, visiblePoints, yToValue, type LanePoint, type LaneRow, type RowBox } from './automation-lanes';
+import { shownRows } from './automation-rows';
+import { dragTip } from './drag-words';
 import { addPoint, laneCommand, laneDragged, removePoints, type LaneDrag, type LaneDragged } from './lane-edit';
-import { formatBbt, formatBbtDelta, framesToTicks } from './musical-time';
+import { formatBbt, framesToTicks } from './musical-time';
 import { barOf, gridMarks, rulerMarks } from './ruler';
 import {
   clickSelection,
@@ -420,7 +425,8 @@ export interface TimelineCanvasOptions {
   readonly laneHeights?: LaneHeightSource;
   // The tracks whose automation lanes are open (m6a-ui-automation), and its
   // changes; none when absent or on an engine without the lanes.
-  readonly automationLanes?: { open(): readonly string[]; subscribe(listener: () => void): () => void };
+  // rows(): the stored rows of each track (m5c-ui-clips-automation; absent: 3.2's rows).
+  readonly automationLanes?: { open(): readonly string[]; rows?(): Readonly<Record<string, readonly string[]>>; subscribe(listener: () => void): () => void };
   // Takes in lanes (m6b-ui-take-lanes; UI redesign 3.5): whether the engine
   // lists them (features.clipLanes and clip.set_mute), the tracks whose take
   // lanes are open and its changes, and the take menu a closed track's take
@@ -563,6 +569,16 @@ export interface PeakColumns {
 }
 
 // What the e2e reads through window.__siannTimeline (SIANN_SHELL_TEST=1 only).
+// What a right-click is over (m5c-ui-clips-automation; Timeline.tsx opens the
+// menu clip-menu.ts's menuOf names).
+export type CanvasContext =
+  | { readonly kind: 'ruler'; readonly frame: bigint }
+  | { readonly kind: 'marker'; readonly markerId: string }
+  | { readonly kind: 'clip'; readonly clipId: string; readonly frame: bigint }
+  | { readonly kind: 'lane'; readonly trackId: string | null; readonly frame: bigint }
+  | { readonly kind: 'row' }
+  | { readonly kind: 'none' };
+
 export interface TimelineTestHooks {
   // Each clip's lane rectangle and its title (clip-title.ts) as last drawn.
   clips(): Array<ClipRect & { readonly title: string }>;
@@ -621,6 +637,8 @@ export interface TimelineTestHooks {
   clipAlpha(clipId: string): number | null;
   // The open automation rows (m6a-ui-automation) and the selected points' frames.
   laneRows(): LaneRowDrawn[];
+  // The scale marks of the open row of a key (m5c-ui-clips-automation), as drawn.
+  laneScale(key: string): Array<{ readonly label: string; readonly y: number }>;
   // The open take lane rows as last drawn (m6b-ui-take-lanes), the foot rows apart.
   takeRows(): TakeRowDrawn[];
   selectedPoints(): string[];
@@ -796,6 +814,12 @@ interface LocatorDrag {
 interface Palette {
   readonly bg2: string;
   readonly bgWell: string;
+  // An automation row's scale (m5c-ui-clips-automation).
+  readonly line: string;
+  readonly txHint: string;
+  readonly fs9: string;
+  readonly fontNum: string;
+  readonly fontWeightNum: string;
   readonly laneEven: string;
   readonly laneOdd: string;
   readonly beatLine: string;
@@ -1217,7 +1241,7 @@ export class TimelineCanvas {
   // selected; 'none' for the rest of the marker row (with or without the
   // marker track), which opens nothing; null over the lanes, the event
   // display's own.
-  contextAt(clientX: number, clientY: number): { readonly kind: 'ruler'; readonly frame: bigint } | { readonly kind: 'marker'; readonly markerId: string } | { readonly kind: 'none' } | null {
+  contextAt(clientX: number, clientY: number): CanvasContext | null {
     const box = this.#overlay.getBoundingClientRect();
     const x = clientX - box.left;
     const y = clientY - box.top;
@@ -1227,7 +1251,7 @@ export class TimelineCanvas {
       const frame = frameAt(x, this.#view);
       return { kind: 'ruler', frame: snapshot ? this.#locatorGrid(snapshot).snap(frame) : frame };
     }
-    if (y >= LANES_TOP) return null;
+    if (y >= LANES_TOP) return this.#lanesContext(x, y);
     const hit = this.#markersOn() ? markerHit(this.#markerShapes, x, y) : null;
     if (!hit || hit.part === 'empty') return { kind: 'none' };
     this.#selectMarker(hit.markerId);
@@ -1458,6 +1482,27 @@ export class TimelineCanvas {
     const at = atOrigin ? 'origin' : this.#cursorFrame();
     await this.#send((clipId) => pasteCommand(snapshot, clipboard, at, clipId), true);
     return true;
+  }
+
+  // The space menu's Paste here (m5c-ui-clips-automation): the clipboard at a frame.
+  async pasteAt(frame: bigint): Promise<boolean> {
+    const snapshot = this.#options.model.getSnapshot();
+    const clipboard = (this.#options.clipboard ?? CLIPBOARD).get();
+    if (!snapshot || !clipboard) return false;
+    await this.#send((clipId) => pasteCommand(snapshot, clipboard, frame < 0n ? 0n : frame, clipId), true);
+    return true;
+  }
+
+  // What the event display's menus can do now (m5c-ui-clips-automation):
+  // something copied, the cursor inside a selected clip, a run to glue.
+  menuState(): { readonly clipboard: boolean; readonly cursorInside: boolean; readonly glue: boolean } {
+    const snapshot = this.#options.model.getSnapshot();
+    const ids = this.#state.selectedClipIds;
+    const cursor = this.#cursorNow();
+    const clipboard = (this.#options.clipboard ?? CLIPBOARD).get() !== null;
+    if (!snapshot || ids.length === 0) return { clipboard, cursorInside: false, glue: false };
+    const cursorInside = cursor !== null && splitAtCursorCommand(snapshot, ids, BigInt(cursor), () => 'probe') !== null;
+    return { clipboard, cursorInside, glue: glueSelectionCommand(snapshot, ids) !== null };
   }
 
   // Ctrl+K once counted: `count` copies of the selection after it.
@@ -1704,11 +1749,19 @@ export class TimelineCanvas {
         const order = this.#options.model.getSnapshot()?.trackOrder ?? [];
         return [...this.#laneRows].flatMap(([trackId, rows]) =>
           rows.map((row, index) => {
-            const box = { y: laneRowTop(order, trackId, index, this.#view), height: DEFAULT_LANE_HEIGHT };
+            const box = { y: laneRowTop(order, trackId, index, this.#view), height: AUTOMATION_LANE_HEIGHT };
             const points = rowPoints(row).map(({ position, value }) => ({ position, value, x: frameToX(position, this.#view), y: valueToY(row.kind, value, box) }));
             return { key: row.key, trackId, ...box, lane: row.lane?.id ?? null, points };
           }),
         );
+      },
+      laneScale: (key) => {
+        const order = this.#options.model.getSnapshot()?.trackOrder ?? [];
+        for (const [trackId, rows] of this.#laneRows) {
+          const index = rows.findIndex((row) => row.key === key);
+          if (index >= 0) return scaleMarks(rows[index]!.kind, { y: laneRowTop(order, trackId, index, this.#view), height: AUTOMATION_LANE_HEIGHT });
+        }
+        return [];
       },
       selectedPoints: () => [...(this.#selectedPoints?.positions ?? [])],
     };
@@ -1891,7 +1944,7 @@ export class TimelineCanvas {
     // A removed marker is no longer selected, and its rename field closes.
     if (this.#selectedMarker !== null && !snapshot?.entities[`marker:${this.#selectedMarker}`]) this.#selectedMarker = null;
     // The automation rows of this snapshot, and the selected points their lane still has (m6a-ui-automation).
-    this.#laneRows = openLaneRows(snapshot, this.#options.automationLanes?.open() ?? []);
+    this.#laneRows = this.#openRows(snapshot);
     const points = this.#selectedPoints;
     if (points && snapshot) {
       const lane = snapshot.automationLanes.find((l) => targetKey(l.target) === points.key);
@@ -2911,6 +2964,40 @@ export class TimelineCanvas {
     this.#invalidateOverlay();
   }
 
+  // The shown rows of the open tracks (m5c-ui-clips-automation: the stored list decides).
+  #openRows(snapshot: Snapshot | null): ReadonlyMap<string, readonly LaneRow[]> {
+    const lanes = this.#options.automationLanes;
+    const stored = lanes?.rows?.() ?? {};
+    return openLaneRows(snapshot, lanes?.open() ?? [], (s, track) => shownRows(s, track, stored[track.id]));
+  }
+
+  // What a right-click on the lanes is over (m5c-ui-clips-automation; UI
+  // redesign 11.1): an automation row, the add row, a take row or its foot
+  // is a row (no menu); a clip is the clip's (selected when outside the
+  // selection); empty space is the lane's, at the snapped edit frame.
+  #lanesContext(x: number, y: number): CanvasContext | null {
+    const snapshot = this.#options.model.getSnapshot();
+    if (!snapshot) return null;
+    const order = snapshot.trackOrder;
+    if (laneRowAt(order, y, this.#view) || takeRowAt(order, y, this.#view)) return { kind: 'row' };
+    const frame = this.#snapper(snapshot)(xToFrame(x, this.#view));
+    const hit = hitTest(this.#rects, x, y, { fades: this.#fadeHits() });
+    if (hit) {
+      const clipId = hit.rect.clipId;
+      if (!this.#state.selectedClipIds.includes(clipId)) this.#select([clipId], clipId);
+      return { kind: 'clip', clipId, frame: frame < 0n ? 0n : frame };
+    }
+    return { kind: 'lane', trackId: trackAt(snapshot, y, this.#view), frame: frame < 0n ? 0n : frame };
+  }
+
+  // Where a clip is in client coordinates (the menu key opens its menu there), or null.
+  clipClientBox(clipId: string): { readonly x: number; readonly y: number } | null {
+    const rect = this.#rects.find((r) => r.clipId === clipId);
+    if (!rect) return null;
+    const box = this.#overlay.getBoundingClientRect();
+    return { x: box.left + Math.max(0, rect.x) + 8, y: box.top + rect.y + rect.height / 2 };
+  }
+
   // The open automation row of a key, with the snapshot's lane, or null.
   #laneRow(key: string): LaneRow | null {
     for (const rows of this.#laneRows.values()) for (const row of rows) if (row.key === key) return row;
@@ -2933,7 +3020,8 @@ export class TimelineCanvas {
     const { part } = laneHit(under.row.kind, rowPoints(under.row), under.box, this.#view, x, y);
     if (part === 'point') return 'grab';
     if (tool === 'draw') return 'crosshair';
-    return part === 'segment' ? 'ns-resize' : 'default';
+    // m5c-ui-clips-automation: Object Selection adds a point on empty row space.
+    return part === 'segment' ? 'ns-resize' : 'crosshair';
   }
 
   #selectPoints(next: { readonly key: string; readonly positions: ReadonlySet<string> } | null): void {
@@ -2960,8 +3048,8 @@ export class TimelineCanvas {
     const draw = this.#state.tool === 'draw';
     const hit = laneHit(row.kind, points, box, this.#view, x, y);
     const editable = this.#allows(row.lane ? 'automation.set_points' : 'automation.add_lane');
-    const begin = (grabbed: LaneDrag['grabbed'], list: readonly LanePoint[], drawn = false) => {
-      this.#laneDrag = { row, box, snapshot, points: list, grabbed, drawn, startX: x, startY: y, dx: 0, dy: 0, noSnap, moved: false };
+    const begin = (grabbed: LaneDrag['grabbed'], list: readonly LanePoint[], drawn = false, at?: bigint) => {
+      this.#laneDrag = { row, box, snapshot, points: list, grabbed, drawn, ...(at === undefined ? {} : { at }), startX: x, startY: y, dx: 0, dy: 0, noSnap, moved: false };
       this.#capture(e);
       this.#invalidateContent();
     };
@@ -2978,16 +3066,21 @@ export class TimelineCanvas {
       if (editable) begin({ part: 'points', positions, at }, points);
       return true;
     }
-    if (draw) {
+    // Draw, and Object Selection on empty row space (m5c-ui-clips-automation;
+    // UI redesign 11.1, "A click adds a point"): a point at the snapped frame,
+    // dragged until the release; it becomes the selection.
+    if (draw || hit.part !== 'segment') {
       if (!editable) return true;
       const added = addPoint(points, row.kind, this.#snapper(snapshot, noSnap)(xToFrame(x, this.#view)), yToValue(row.kind, y, box));
+      if (!draw) this.#select([], null);
       begin({ part: 'points', positions: new Set([added.position]), at: added.position }, added.points, true);
       return true;
     }
-    if (hit.part !== 'segment') return false;
     this.#select([], null);
     this.#selectPoints(null);
-    if (editable) begin({ part: 'segment', index: hit.index }, points);
+    // A segment: released within the drag threshold it adds a point on the curve there.
+    const at = this.#snapper(snapshot, noSnap)(xToFrame(x, this.#view));
+    if (editable) begin({ part: 'segment', index: hit.index }, points, false, at < 0n ? 0n : at);
     return true;
   }
 
@@ -3006,14 +3099,15 @@ export class TimelineCanvas {
     this.invalidate();
     const { row, snapshot, grabbed } = drag;
     const select = this.#state.tool === 'select';
-    if (!drag.moved && !drag.drawn) {
+    const segmentClick = grabbed.part === 'segment' && !drag.moved && drag.at !== undefined;
+    if (!drag.moved && !drag.drawn && !segmentClick) {
       if (select && grabbed.part === 'points' && !drag.noSnap) this.#selectPoints({ key: row.key, positions: new Set([grabbed.at]) });
       return;
     }
     const send = (laneId: string | null) => this.#send(() => laneCommand(snapshot, row.target, plan.points, laneId));
     if (row.lane) void send(null);
     else void deriveLaneId(snapshot, row.target).then(send);
-    if (select && grabbed.part === 'points') this.#selectPoints({ key: row.key, positions: new Set(plan.selected) });
+    if (select && plan.selected.length > 0) this.#selectPoints({ key: row.key, positions: new Set(plan.selected) });
   }
 
   // The open rows (m6a-ui-automation; the mockup draws none): a lane's
@@ -3028,8 +3122,9 @@ export class TimelineCanvas {
     const plan = drag ? this.#lanePlan(drag) : null;
     for (const [trackId, rows] of this.#laneRows) {
       rows.forEach((row, index) => {
-        const box: RowBox = { y: laneRowTop(order, trackId, index, view), height: DEFAULT_LANE_HEIGHT };
+        const box: RowBox = { y: laneRowTop(order, trackId, index, view), height: AUTOMATION_LANE_HEIGHT };
         if (box.y > height || box.y + box.height < top) return;
+        this.#drawScale(ctx, row, box, palette);
         const open = drag?.row.key === row.key;
         const points = open && plan ? plan.points : rowPoints(row);
         const curve = curvePoints(row.kind, points, box, view);
@@ -3055,6 +3150,34 @@ export class TimelineCanvas {
       });
     }
     ctx.globalAlpha = 1;
+  }
+
+  // A row's scale (m5c-ui-clips-automation; automation-a's .gl): a --line
+  // rule at each mark across the row, its label in --fs-9 --font-num
+  // --tx-hint on --lane-even, fixed at the view's left.
+  #drawScale(ctx: CanvasRenderingContext2D, row: LaneRow, box: RowBox, palette: Palette): void {
+    const width = this.#view.width;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, box.y, width, box.height);
+    ctx.clip();
+    ctx.globalAlpha = 1;
+    ctx.font = `${palette.fontWeightNum} ${palette.fs9} ${palette.fontNum}`;
+    ctx.textBaseline = 'top';
+    const pad = LANE_INSET / 2;
+    const size = Number.parseFloat(palette.fs9) || 0;
+    for (const mark of scaleMarks(row.kind, box)) {
+      const y = Math.round(mark.y);
+      ctx.fillStyle = palette.line;
+      ctx.fillRect(0, y, width, 1);
+      const labelTop = Math.min(y + 1, box.y + box.height - size - pad);
+      const textWidth = ctx.measureText(mark.label).width;
+      ctx.fillStyle = palette.laneEven;
+      ctx.fillRect(LANE_INSET, labelTop, textWidth + 2 * pad, size + pad);
+      ctx.fillStyle = palette.txHint;
+      ctx.fillText(mark.label, LANE_INSET + pad, labelTop);
+    }
+    ctx.restore();
   }
 
   // One command.execute for a finished gesture or key command. already_exists
@@ -3199,6 +3322,11 @@ export class TimelineCanvas {
     return {
       bg2: read('--bg-2'),
       bgWell: read('--bg-well'),
+      line: read('--line'),
+      txHint: read('--tx-hint'),
+      fs9: read('--fs-9'),
+      fontNum: read('--font-num') || 'monospace',
+      fontWeightNum: read('--fw-ui') || 'normal',
       laneEven: read('--lane-even'),
       laneOdd: read('--lane-odd'),
       beatLine: read('--white-a026'),
@@ -3275,7 +3403,7 @@ export class TimelineCanvas {
     const adds = ghosts.filter((g): g is Extract<Ghost, { kind: 'track-add' }> => g.kind === 'track-add');
     this.#ghostLanes = adds.length;
     // The open automation rows (m6a-ui-automation), as the snapshot has them now.
-    this.#laneRows = openLaneRows(snapshot, this.#options.automationLanes?.open() ?? []);
+    this.#laneRows = this.#openRows(snapshot);
     this.#takeRows = this.#openTakeRows(snapshot);
     this.#view = { ...this.#view, laneRows: rowCounts(this.#laneRows), takeRows: Object.fromEntries([...this.#takeRows].map(([id, rows]) => [id, rows.length])) };
     // The scroll stays inside the lanes (the proposed ones too) when tracks go or shrink.
@@ -3318,7 +3446,8 @@ export class TimelineCanvas {
       const box = clipBox(rect);
       parts.push({ id: `clip-${index + 1}`, x: box.x, y: box.y, w: box.width, h: box.height });
       masks.push({ x: box.x, y: box.y + CLIP_TITLE_HEIGHT, w: box.width, h: Math.max(0, box.height - CLIP_TITLE_HEIGHT) });
-      if (snapshot) titles.set(rect.clipId, this.#clipTitle(snapshot, rect, words));
+      // m5c-ui-clips-automation: a muted clip's title says so in its own row (a take row's muted clips are the takes not chosen).
+      if (snapshot) titles.set(rect.clipId, mutedTitle(this.#clipTitle(snapshot, rect, words), rect.takeRow === undefined && (snapshot.entities[`clip:${rect.clipId}`] as ClipEntity | undefined)?.muted === true, words));
     });
     this.#contentParts = parts;
     this.#masks = masks;
@@ -3381,6 +3510,10 @@ export class TimelineCanvas {
       order.forEach((trackId, index) => {
         const takes = view.takeRows?.[trackId] ?? 0;
         if (takes > 0) ctx.fillRect(0, tops[index]! + laneHeightOf(trackId, view) + takes * TAKE_LANE_HEIGHT, width, TAKE_FOOT_HEIGHT);
+        // The automation rows and the add row (m5c-ui-clips-automation;
+        // automation-a's .alane and .alane-pad): --lane-even, no grid.
+        const block = automationBlockHeightOf(trackId, view);
+        if (block > 0) ctx.fillRect(0, tops[index]! + laneHeightOf(trackId, view) + takeBlockHeightOf(trackId, view), width, block);
       });
       ctx.fillStyle = palette.divider;
       order.forEach((trackId, index) => {
@@ -3388,7 +3521,12 @@ export class TimelineCanvas {
         const takes = view.takeRows?.[trackId] ?? 0;
         for (let row = 1; row <= takes; row += 1) ctx.fillRect(0, lane + row * TAKE_LANE_HEIGHT - 1, width, 1);
         const first = lane + takeBlockHeightOf(trackId, view);
-        for (let row = 0; row <= (view.laneRows?.[trackId] ?? 0); row += 1) ctx.fillRect(0, first + row * DEFAULT_LANE_HEIGHT - 1, width, 1);
+        // The divider under the lane (or its take block), then under each automation row and the add row.
+        ctx.fillRect(0, first - 1, width, 1);
+        const rows = view.laneRows?.[trackId];
+        if (rows === undefined) return;
+        for (let row = 1; row <= rows; row += 1) ctx.fillRect(0, first + row * AUTOMATION_LANE_HEIGHT - 1, width, 1);
+        ctx.fillRect(0, first + rows * AUTOMATION_LANE_HEIGHT + LANE_ADD_HEIGHT - 1, width, 1);
       });
       this.#drawGhostLanes(ctx, ghostLanes, adds.map((g) => g.mode), palette);
       this.#drawRemovedLanes(ctx, ghostDraw.lanesRemoved, palette);
@@ -4386,9 +4524,10 @@ export class TimelineCanvas {
     ctx.fillRect(Math.round(x), box.y, 1, box.height);
   }
 
-  // The drag tooltip: for a clip the new position (start, or the resized
-  // edge) and the delta in bars.beats.ticks, the same in every locale; for
-  // the volume control the gain and, in brackets, the change.
+  // The drag tooltip, the shared two-line .tooltip: for a clip the new
+  // position (start, or the resized edge) in bars.beats.ticks, the same in
+  // every locale, and in its <small> the move in words; for the volume
+  // control the gain and, in brackets, the change.
   #placeTooltip(snapshot: Snapshot | null, plan: Plan | null): void {
     const tooltip = this.#options.tooltip;
     const drag = this.#drag;
@@ -4422,21 +4561,27 @@ export class TimelineCanvas {
       }
       const tempo = snapshot.root?.tempo ?? [];
       const rate = snapshot.root?.sampleRate ?? 48000;
-      const ticks = (frames: bigint) => framesToTicks(Number(frames), tempo, rate);
       const base = drag.rect;
       const preview = this.#preview(base, snapshot, plan, drag);
       const end = (r: ClipRect) => BigInt(r.position) + BigInt(r.length);
-      const edge =
-        plan.kind === 'trim' && plan.edge === 'right'
-          ? [ticks(end(base)), ticks(end(preview))]
-          : [ticks(BigInt(base.position)), ticks(BigInt(preview.position))];
-      text = `${formatBbt(edge[1]!)}  ${formatBbtDelta(edge[1]! - edge[0]!)}`;
+      // m5c-ui-clips-automation (UI redesign 11.1): the position on the first
+      // line, the move in words on the second, in place of the tick delta.
+      const from = plan.kind === 'trim' && plan.edge === 'right' ? end(base) : BigInt(base.position);
+      const to = plan.kind === 'trim' && plan.edge === 'right' ? end(preview) : BigInt(preview.position);
+      const tip = dragTip(from, to, tempo, rate, this.#options.locale?.t() ?? translator('en'));
+      this.#showTooltip(tooltip, tip.line, { x: drag.startX, y: drag.startY }, tip.words);
+      return;
     }
     this.#showTooltip(tooltip, text, { x: drag.startX, y: drag.startY });
   }
 
-  #showTooltip(tooltip: HTMLElement, text: string, from: { x: number; y: number }): void {
+  #showTooltip(tooltip: HTMLElement, text: string, from: { x: number; y: number }, second: string | null = null): void {
     tooltip.textContent = text;
+    if (second !== null && typeof document !== 'undefined') {
+      const small = document.createElement('small');
+      small.textContent = second;
+      tooltip.appendChild(small);
+    }
     const pointer = this.#lastPointer ?? from;
     tooltip.style.transform = `translate(${Math.round(pointer.x + 12)}px, ${Math.round(pointer.y + 12)}px)`;
     tooltip.hidden = false;

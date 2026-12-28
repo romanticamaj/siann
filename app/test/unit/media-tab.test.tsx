@@ -28,8 +28,10 @@ import {
   MediaTabView,
   removeMediaCommand,
   renameMediaCommand,
+  revealStep,
   type MediaTabViewProps,
 } from '../../src/renderer/media/MediaTab';
+import { pendingReveal, revealedMedia, revealMedia, subscribeRevealed, takeReveal } from '../../src/renderer/media/reveal';
 import type { MediaEntity } from '../../src/renderer/model/document';
 import { GUARD_REASON } from '../../src/renderer/model/edit-guard';
 import { FakeSessionClient, until } from './support/fakes';
@@ -361,4 +363,48 @@ test('while a proposal is heard Import, Insert, the drag, the rename and Remove 
   for (const id of ['media-import', 'media-insert', 'media-rename', 'media-remove']) (byTestId(tree, id)!.props.onClick as () => void)();
   assert.equal(calls, 0);
   assert.equal(findAll(view({ guard: reason, renaming: 'med_1' }), byAttr('data-testid', 'media-rename-input')).length, 0);
+});
+
+// Show in Media (m5c-ui-clips-automation; UI redesign 11.1, "The clip's
+// menu"): the row is selected and scrolled into view. A reveal is a request
+// taken once, so revealing the same file again scrolls again; a search that
+// hides the row is cleared first, and a file no longer in the session drops
+// the request.
+test('a reveal is a request taken once; the same file revealed again is a new one', () => {
+  revealMedia(null);
+  const first = pendingReveal();
+  assert.equal(first, null, 'nothing pending without a file');
+  revealMedia('med_2');
+  const pending = pendingReveal()!;
+  assert.equal(pending.mediaId, 'med_2');
+  assert.equal(revealedMedia(), 'med_2');
+  takeReveal(pending.seq);
+  assert.equal(pendingReveal(), null, 'taken');
+  assert.equal(revealedMedia(), 'med_2', 'the row stays selected');
+  let heard = 0;
+  const stop = subscribeRevealed(() => {
+    heard += 1;
+  });
+  revealMedia('med_2');
+  stop();
+  assert.equal(heard, 1, 'the same file revealed again is heard');
+  const again = pendingReveal()!;
+  assert.equal(again.mediaId, 'med_2');
+  assert.ok(again.seq > pending.seq);
+  takeReveal(pending.seq);
+  assert.notEqual(pendingReveal(), null, 'an older take leaves the newer request');
+  takeReveal(again.seq);
+  assert.equal(pendingReveal(), null);
+  revealMedia(null);
+});
+
+test('a pending reveal scrolls to a listed row, clears a search that hides it and drops a file no longer in the session', () => {
+  assert.equal(revealStep(session(), '', 'med_2'), 'scroll');
+  assert.equal(revealStep(session(), 'pad', 'med_2'), 'scroll');
+  assert.equal(revealStep(session(), 'kick', 'med_2'), 'clear', 'the search hides pad_swell.wav');
+  assert.equal(revealStep(session(), '', 'med_gone'), 'drop');
+  assert.equal(revealStep(null, '', 'med_2'), 'wait', 'no document yet');
+  // m5c-ui-media-meter's Unused filter hides a used file as a search does.
+  assert.equal(revealStep(session(), '', 'med_1', 'unused'), 'clear', 'the Unused filter hides the used kick.wav');
+  assert.equal(revealStep(session(), '', 'med_2', 'unused'), 'scroll');
 });

@@ -751,11 +751,12 @@ test('a selected clip has the 1.5 px outline of draw(), a drag shows a tooltip, 
   const tip = page.getByTestId('drag-tooltip');
   await expect(tip).toBeVisible();
   const fpp = (await view()).framesPerPixel;
-  // 60 px at the zoom from frame 0: the new position and the delta in bars.beats.ticks.
+  // 60 px at the zoom from frame 0: the new position in bars.beats.ticks and,
+  // in place of the delta, the move in words (m5c-ui-clips-automation).
   const ticks = Math.round((60 * fpp) / 12.5);
   const bbt = `1.${Math.floor(ticks / 1920) + 1}.${String(ticks % 1920).padStart(3, '0')}`;
   await expect(tip).toContainText(bbt);
-  await expect(tip).toContainText('+');
+  await expect(tip.locator('small')).toContainText('later');
   await page.mouse.up();
   await expect(tip).toBeHidden();
   await expect(page.getByTestId('revision')).toHaveText(`r${before + 1}`);
@@ -1263,7 +1264,10 @@ test('Ctrl+P and the event display\'s context menu open the Media tab, a row dra
   await page.mouse.click(canvas.x + canvas.width * 0.8, canvas.y + canvas.height - 40, { button: 'right' });
   const menu = page.getByTestId('event-display-menu');
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole('menuitem')).toHaveCount(1);
+  // m5c-ui-clips-automation: the menu of empty space (event-display-a), Media in its third group, the tools as radios.
+  await expect(menu.locator('.mh')).toHaveText(en['clipMenu.tools']);
+  await expect(menu.getByTestId('menu-open-media')).toBeVisible();
+  await expect(menu.getByRole('menuitemradio', { name: /Object Selection/ })).toHaveAttribute('aria-checked', 'true');
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
   await page.mouse.click(canvas.x + canvas.width * 0.8, canvas.y + canvas.height - 40, { button: 'right' });

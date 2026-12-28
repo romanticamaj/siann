@@ -56,6 +56,7 @@ export interface MediaPeaks {
   get(contentHash: string): PeakPyramid | null;
   subscribe(listener: () => void): () => void;
 }
+import { pendingReveal, revealState, subscribeRevealed, takeReveal } from './reveal';
 
 // What the window gives the Media tab and the event display: the preload
 // bridge (null in a plain browser tab), the importer, the toasts, and the
@@ -113,6 +114,16 @@ export function mediaCounts(snapshot: Snapshot | null): { readonly all: number; 
   if (!snapshot) return { all: 0, unused: 0 };
   const rows = allRows(snapshot);
   return { all: rows.length, unused: rows.filter((row) => row.uses === 0).length };
+}
+
+// What a pending Show in Media needs (UI redesign 11.1, "The clip's menu"):
+// 'scroll' to its row when the list shows it, 'clear' the search or the
+// Unused filter that hides it, 'drop' the request for a file no longer in the
+// session, 'wait' before the first snapshot.
+export function revealStep(snapshot: Snapshot | null, query: string, mediaId: string, filter: MediaFilter = 'all'): 'scroll' | 'clear' | 'drop' | 'wait' {
+  if (!snapshot) return 'wait';
+  if (!snapshot.media.some((media) => media.id === mediaId)) return 'drop';
+  return mediaRows(snapshot, query, filter).some((row) => row.id === mediaId) ? 'scroll' : 'clear';
 }
 
 // media.rename with the trimmed name; nothing for an empty or unchanged one.
@@ -478,6 +489,30 @@ export function MediaTab({ client, media, commands }: MediaTabProps) {
   const [filter, setFilter] = useState<MediaFilter>('all');
   const [selected, setSelected] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const reveal = useSyncExternalStore(subscribeRevealed, revealState, revealState);
+  // Show in Media selects its row and scrolls it into view (11.1), once per
+  // reveal: a search or the Unused filter that hides the row is cleared
+  // first, and the request is taken when the row is in the DOM (the tab may
+  // mount after it). The row is the tab's one selection, so the footer names
+  // it and Insert, Rename and Remove act on it.
+  useEffect(() => {
+    const pending = pendingReveal();
+    if (!pending || pending.mediaId === null) return;
+    const step = revealStep(snapshot, query, pending.mediaId, filter);
+    if (step === 'wait') return;
+    if (step === 'clear') {
+      setQuery('');
+      setFilter('all');
+      return;
+    }
+    if (step === 'scroll') {
+      const row = document.querySelector(`[data-testid="media-tab"] [data-testid="media-row-${CSS.escape(pending.mediaId)}"]`);
+      if (!row) return;
+      setSelected(pending.mediaId);
+      row.scrollIntoView({ block: 'nearest' });
+    }
+    takeReveal(pending.seq);
+  }, [reveal, snapshot, query, filter]);
   const actions = useMemo(
     () => new MediaActions({ client, toasts: media?.toasts ?? { push: () => 0 }, locale: () => localeStore().getSnapshot() }),
     [client, media],

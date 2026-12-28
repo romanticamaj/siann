@@ -2921,3 +2921,112 @@ test('the Media tab, the import options, the meter options and the DSP panel fit
   }
   expect(failures).toEqual([]);
 });
+
+// m5c-ui-clips-automation (UI redesign 11.1; event-display-a, automation-a):
+// the clip's menu, the menu of empty space, the info line with its fades and
+// its tip, the lane headers and the add row at the default and at the
+// smallest track list width, and W's menu, in every locale at both sizes.
+// A lane header's name gives way first (an ellipsis), then the point count;
+// R, the close button and the value never shrink.
+test('the event display\'s menus, the info line with its tip, the lane headers, the add row and W\'s menu fit in every locale at either window size', async () => {
+  test.setTimeout(240_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-clips-automation-'));
+  const sessionDir = seedBundle(scratch, TRACKS, [{ id: 'clp_fit', trackId: 'trk_kick', at: 0.25 }]);
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'] });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const engine = await engineClient(page);
+  await engine.call('command.execute', {
+    commands: [
+      { op: 'clip.set_fade', clipId: 'clp_fit', fadeIn: { length: '2400', curve: 'linear' }, fadeOut: { length: '2400', curve: 'equal_power' } },
+      { op: 'automation.add_lane', laneId: 'lane_fit', target: { ref: 'track:trk_kick', param: 'gain' }, points: [{ position: '0', value: -3000 }, { position: '24000', value: -6000 }] },
+    ],
+  });
+  engine.close();
+  const clip = await page.evaluate(async () => {
+    const hooks = (window as unknown as { __siannTimeline?: { clips(): Array<{ clipId: string; x: number; y: number; width: number; height: number }> } }).__siannTimeline;
+    if (!hooks) throw new Error('window.__siannTimeline is missing (SIANN_SHELL_TEST=1)');
+    for (let i = 0; i < 200; i += 1) {
+      const found = hooks.clips().find((c) => c.clipId === 'clp_fit');
+      if (found) return found;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    return null;
+  });
+  expect(clip).not.toBeNull();
+  await page.getByTestId('track-lanes-trk_kick').click();
+  await expect(page.locator('.lane-head')).toHaveCount(2);
+  const failures: string[] = [];
+  const LANES = '.lane-head .param, .lane-head .l2, .lane-head .l2 > span, .lane-head .msr, .lane-head .x, .lane-add';
+  const INFO = '[data-testid=info-line] .f, [data-testid=info-line] .tip, [data-testid=info-line] .curve';
+  const lanesInside = () =>
+    page.evaluate(() => {
+      const out: string[] = [];
+      for (const head of document.querySelectorAll<HTMLElement>('.lane-head')) {
+        const box = head.getBoundingClientRect();
+        for (const part of head.querySelectorAll<HTMLElement>('.msr, .x, .l2 b')) {
+          const r = part.getBoundingClientRect();
+          if (r.width === 0) out.push(`${part.className} has no width`);
+          if (r.right > box.right + 0.5) out.push(`${part.className} "${part.textContent}" past the header's right edge`);
+          if (part.scrollWidth > part.clientWidth) out.push(`${part.className} "${part.textContent}" shrank`);
+        }
+      }
+      return out;
+    });
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    for (const size of SIZES) {
+      const what = `${locale} ${size.width}x${size.height}`;
+      await layOut(size, size.width < 1100 ? ['left', 'lower'] : []);
+      const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
+      // The info line of the selected clip, with its fades and its tip.
+      await page.mouse.click(canvas.x + clip!.x + clip!.width / 2, canvas.y + clip!.y + clip!.height / 2);
+      await expect(page.getByTestId('info-line')).toHaveAttribute('data-clip', 'clp_fit');
+      // The fields and the curve buttons stay whole; the tip gives way first (event-display-a), so it may shorten.
+      for (const entry of await overflowing(INFO.replace(', [data-testid=info-line] .tip', ''))) failures.push(`${what} (info line): ${entry}`);
+      for (const entry of await wrapped(INFO)) failures.push(`${what} (info line): ${entry}`);
+      // The clip's menu.
+      await page.mouse.click(canvas.x + clip!.x + clip!.width / 2, canvas.y + clip!.y + clip!.height / 2, { button: 'right' });
+      await expect(page.getByTestId('clip-menu')).toBeVisible();
+      for (const entry of await overflowing(MENU_TEXT('clip-menu'))) failures.push(`${what} (clip menu): ${entry}`);
+      for (const entry of await wrapped(MENU_TEXT('clip-menu'))) failures.push(`${what} (clip menu): ${entry}`);
+      await page.keyboard.press('Escape');
+      // The menu of empty space: the clip's lane beside the clip (below it are the open automation rows, which open none).
+      const spaceX = clip!.x + clip!.width + 30 < canvas.width ? clip!.x + clip!.width + 20 : clip!.x - 20;
+      await page.mouse.click(canvas.x + spaceX, canvas.y + clip!.y + clip!.height / 2, { button: 'right' });
+      await expect(page.getByTestId('event-display-menu')).toBeVisible();
+      for (const entry of await overflowing(MENU_TEXT('event-display-menu'))) failures.push(`${what} (empty space menu): ${entry}`);
+      for (const entry of await wrapped(MENU_TEXT('event-display-menu'))) failures.push(`${what} (empty space menu): ${entry}`);
+      await page.keyboard.press('Escape');
+      // W's menu.
+      await page.getByTestId('track-write-trk_kick').click({ button: 'right' });
+      await expect(page.getByTestId('write-menu')).toBeVisible();
+      for (const entry of await overflowing(MENU_TEXT('write-menu'))) failures.push(`${what} (W menu): ${entry}`);
+      await page.keyboard.press('Escape');
+      // The lane headers and the add row, at the default and the smallest track list width.
+      for (const edge of ['default', 'min'] as const) {
+        if (edge === 'min') {
+          await page.getByTestId('separator-tracklist').focus();
+          await page.keyboard.press('Home');
+        }
+        for (const entry of await lanesInside()) failures.push(`${what} ${edge} (lane head): ${entry}`);
+        for (const entry of await wrapped(LANES)) failures.push(`${what} ${edge} (lane head): ${entry}`);
+        if (edge === 'default') for (const entry of await overflowing('.lane-add, .lane-head .msr, .lane-head .x')) failures.push(`${what} (lane head): ${entry}`);
+      }
+      // 11.1, "Styles": Chinese text in .l2, .lane-add and the info line's .tip
+      // is at least 11 px; the close button keeps 4.5 to 1 (--tx-hint, not --tx-3).
+      if (locale.startsWith('zh')) {
+        const small = await page.locator('.lane-head .l2, .lane-head .l2 > span, .lane-add, .lane-add > span, [data-testid=info-line] .tip').evaluateAll((els) =>
+          els.filter((el) => el.getClientRects().length > 0).map((el) => ({ what: `${el.className} "${(el.textContent ?? '').trim().slice(0, 16)}"`, px: parseFloat(getComputedStyle(el).fontSize) })),
+        );
+        for (const entry of small) if (entry.px < 11) failures.push(`${what} (lane head): ${entry.what} at ${entry.px}px under 11px`);
+      }
+      const close = await contrastOf(page.locator('.lane-head .x').first());
+      if (close < 4.5) failures.push(`${what} (lane head): the close button's contrast ${close.toFixed(2)} under 4.5`);
+      await page.getByTestId('separator-tracklist').focus();
+      await page.keyboard.press('Enter');
+    }
+  }
+  expect(failures).toEqual([]);
+});

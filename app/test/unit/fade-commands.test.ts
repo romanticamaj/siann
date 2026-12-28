@@ -16,7 +16,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import type { ClipEntity } from '../../src/renderer/model/document';
-import { fadeCurveToggleCommand, fadeDragCommand } from '../../src/renderer/timeline/fades';
+import { fadeCurveCommand, fadeCurveToggleCommand, fadeDragCommand } from '../../src/renderer/timeline/fades';
 import { snapperFor } from '../../src/renderer/timeline/snap';
 import { applyClipCommands } from './support/apply';
 import { clip, media, snapshotOf, track } from './support/timeline';
@@ -84,4 +84,31 @@ test('the curve toggle: linear <-> equal power with the same length; nothing on 
   assert.equal(fadeCurveToggleCommand(bare, 'clp_k', 'fadeIn'), null);
   assert.equal(fadeCurveToggleCommand(bare, 'clp_k', 'fadeOut'), null);
   assert.equal(fadeCurveToggleCommand(s, 'clp_gone', 'fadeIn'), null);
+});
+
+// m5c-ui-clips-automation (UI redesign 11.1, "The info line"): the info line's
+// curve choice is one command list of clip.set_fade for each selected clip
+// that has that fade and another curve, its length kept; a clip without the
+// fade is left alone; nothing when none changes.
+test('the curve choice: one command list over the selected clips that have the fade, lengths kept', () => {
+  const a = { ...clip('clp_a', 'trk_k', 'med_k', '0', '0', '96000'), fadeIn: { length: '480', curve: 'linear' as const } };
+  const b = { ...clip('clp_b', 'trk_k', 'med_k', '200000', '0', '96000'), fadeIn: { length: '960', curve: 'equal_power' as const }, fadeOut: { length: '100', curve: 'linear' as const } };
+  const c = clip('clp_c', 'trk_k', 'med_k', '400000', '0', '96000');
+  const d = { ...clip('clp_d', 'trk_k', 'med_k', '600000', '0', '96000'), fadeIn: { length: '120', curve: 'linear' as const } };
+  const s = snapshotOf(['trk_k'], [track('trk_k')], [media('med_k', '480000')], [a, b, c, d], 'r5');
+  const command = fadeCurveCommand(s, ['clp_a', 'clp_b', 'clp_c', 'clp_d'], 'fadeIn', 'equal_power')!;
+  assert.deepEqual(command, {
+    expectedRevision: 'r5',
+    commands: [
+      { op: 'clip.set_fade', clipId: 'clp_a', fadeIn: { length: '480', curve: 'equal_power' } },
+      { op: 'clip.set_fade', clipId: 'clp_d', fadeIn: { length: '120', curve: 'equal_power' } },
+    ],
+  });
+  const after = applyClipCommands(s, command.commands as never);
+  assert.equal(after.get('clp_a')?.fadeIn?.curve, 'equal_power');
+  assert.equal(after.get('clp_b')?.fadeOut?.length, '100', 'the other side untouched');
+  assert.deepEqual(fadeCurveCommand(s, ['clp_b'], 'fadeOut', 'equal_power')!.commands, [{ op: 'clip.set_fade', clipId: 'clp_b', fadeOut: { length: '100', curve: 'equal_power' } }]);
+  assert.equal(fadeCurveCommand(s, ['clp_b'], 'fadeIn', 'equal_power'), null, 'already that curve');
+  assert.equal(fadeCurveCommand(s, ['clp_c'], 'fadeIn', 'linear'), null, 'no fade');
+  assert.equal(fadeCurveCommand(s, [], 'fadeIn', 'linear'), null);
 });
