@@ -136,7 +136,10 @@ target_link_libraries(siann_third_party_ixwebsocket PUBLIC mbedtls)
 if(WIN32)
   target_compile_definitions(siann_third_party_ixwebsocket PRIVATE _CRT_SECURE_NO_WARNINGS)
   # crypt32: IXSocketMbedTLS reads the system store for a client's CA "SYSTEM" (unused by the engine).
-  target_link_libraries(siann_third_party_ixwebsocket PUBLIC ws2_32 wsock32 shlwapi crypt32)
+  # No wsock32: ws2_32 exports every socket call IXWebSocket and siann-protocol make, and
+  # with both on the link line some resolved to WSOCK32.dll, which the package's import
+  # allow list (test/package/imports.test.js) does not hold.
+  target_link_libraries(siann_third_party_ixwebsocket PUBLIC ws2_32 shlwapi crypt32)
 else()
   find_package(Threads REQUIRED)
   target_link_libraries(siann_third_party_ixwebsocket PUBLIC Threads::Threads)

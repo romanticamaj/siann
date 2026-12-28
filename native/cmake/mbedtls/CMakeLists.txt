@@ -26,7 +26,12 @@ set(CMAKE_DISABLE_FIND_PACKAGE_PythonInterp ON)
 # Thread-safe in every build (decision 3): siann_crypto_config.h turns on
 # MBEDTLS_THREADING_C, with pthreads on POSIX and SIANN's own primitives on
 # Windows (native/libs/protocol/src/tls_threading_win.cpp, threading_alt.h here).
-set(TF_PSA_CRYPTO_USER_CONFIG_FILE "${CMAKE_CURRENT_SOURCE_DIR}/siann_crypto_config.h")
+# A cache entry, forced: upstream declares it with set(... CACHE), which under its
+# old CMP0126 drops a normal variable of the same name on a fresh configure, and
+# the library would then build without threading (a link error for
+# mbedtls_threading_set_alt on Windows).
+set(TF_PSA_CRYPTO_USER_CONFIG_FILE "${CMAKE_CURRENT_SOURCE_DIR}/siann_crypto_config.h"
+    CACHE FILEPATH "TF-PSA-Crypto user config file (appended to default)." FORCE)
 if(NOT WIN32)
   set(LINK_WITH_PTHREAD ON)
 endif()
