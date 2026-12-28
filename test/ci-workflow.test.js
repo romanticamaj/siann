@@ -329,7 +329,9 @@ test('the Node job enforces 70 % branch coverage of bin/** on ubuntu only', () =
 });
 
 test('the native, RTSan, desktop and app jobs build through the compiler cache', () => {
-  for (const id of ['native', 'rtsan', 'desktop', 'app']) {
+  // native-arm64 keys a cache of its own: the key has runner.os but no
+  // architecture, so sharing native's name would mix x64 and arm64 objects.
+  for (const id of ['native', 'native-arm64', 'rtsan', 'desktop', 'app']) {
     const { text } = job(id);
     const cache = text.indexOf('uses: ./.github/actions/compiler-cache');
     assert.ok(cache >= 0, `${id} uses the compiler cache`);
@@ -376,6 +378,66 @@ test('a CI ok job passes only when every job passed or was skipped for its paths
   assert.match(text, /join\(needs\.\*\.result, ' '\)/);
   assert.match(text, /success\|skipped\) ;;/);
   assert.match(text, /exit 1/);
+});
+
+// ---- The Linux arm64 job (m7-arm64-ci; spec, "Build, test and CI") ----
+// GitHub's hosted arm64 runner builds and tests the core natively: no QEMU, no
+// cross toolchain, the whole suite at full speed.
+
+test('a native-arm64 job builds and tests the core on a Linux arm64 runner', () => {
+  const { text } = job('native-arm64');
+  assert.match(text, /\n {4}runs-on: ubuntu-24\.04-arm\n/, 'a pinned arm64 label, not a matrix');
+  assert.doesNotMatch(text, /matrix/);
+  assert.match(text, /\n {4}needs: changes\n/);
+  assert.ok(text.includes("\n    if: needs.changes.outputs.native == 'true'\n"), 'gated on the native output');
+  assert.match(text, /\n {4}timeout-minutes: \d+\n/);
+});
+
+test('the arm64 job is headless: core-only, no JUCE, no X11', () => {
+  const { text } = job('native-arm64');
+  const configure = text.split('\n').find((line) => /cmake\s+-S\s+native/.test(line));
+  assert.ok(configure, 'the job configures native/');
+  assert.match(configure, /cmake -S native -B native\/build\/arm64\b.*-DSIANN_WERROR=ON/);
+  assert.match(text, /cmake --build native\/build\/arm64\b/);
+  assert.doesNotMatch(text, /SIANN_WITH_JUCE|xvfb|openbox|libx11|libgtk/i);
+});
+
+test('the arm64 job runs the whole ctest suite', () => {
+  const { text } = job('native-arm64');
+  const ctest = text.split('\n').find((line) => /\bctest\b/.test(line));
+  assert.ok(ctest, 'the job runs ctest');
+  assert.match(ctest, /ctest --test-dir native\/build\/arm64\b/);
+  for (const flag of ['--output-on-failure', '--timeout 300', '--no-tests=error']) assert.ok(ctest.includes(flag), flag);
+  assert.doesNotMatch(text, /ctest[^\n]*\s-R\s/, 'the whole suite, not a filter');
+});
+
+test('the arm64 job proves it ran on arm64 and linked nothing graphical', () => {
+  const { text } = job('native-arm64');
+  assert.match(text, /test "\$\(uname -m\)" = aarch64/, 'the job fails off an arm64 runner');
+  assert.ok(text.includes('native/build/arm64/apps/engine/siann-engine'), 'the checks read the built engine');
+  assert.match(text, /\bfile [^\n]*siann-engine[^\n]*\n[^\n]*aarch64|\bfile [^\n]*aarch64/);
+  assert.match(text, /\bldd\b/);
+  for (const lib of ['libX11', 'libxcb', 'libjuce']) assert.ok(text.includes(lib), `ldd is checked for ${lib}`);
+  // The runner check comes before the build, the binary check after the tests.
+  assert.ok(text.indexOf('uname -m') < text.search(/cmake\s+-S\s+native/));
+  assert.ok(text.search(/\bldd\b/) > text.search(/\bctest\b/));
+});
+
+test('the spec and the test matrix describe the arm64 job', () => {
+  const spec = specText();
+  const start = spec.indexOf('\n## Build, test and CI\n');
+  assert.ok(start >= 0, 'the spec has a "Build, test and CI" section');
+  const section = spec.slice(start, spec.indexOf('\n## ', start + 1));
+  assert.match(section, /ubuntu-24\.04-arm/);
+  assert.match(section, /native-arm64/);
+  const matrix = fs.readFileSync(path.join(__dirname, '..', 'docs', 'harness', 'test-matrix.md'), 'utf8').replace(/\r\n/g, '\n');
+  const never = matrix.split('\n- ').find((bullet) => bullet.startsWith('**Never**'));
+  assert.ok(never, 'section 3 has a "Never" bullet');
+  assert.doesNotMatch(never, /arm64/i, 'Linux arm64 runs now');
+  const layerN = matrix.split('\n').find((line) => line.startsWith('| **N** |'));
+  assert.ok(layerN, 'section 1 has the layer N row');
+  assert.match(layerN, /native-arm64/);
+  assert.match(matrix, /\n\| m7-arm64-ci\b/, 'section 2 has the feature row');
 });
 
 // ---- The Windows installer (m5b-package-windows, acceptances 3 and 7) ----
@@ -577,7 +639,7 @@ test('no nightly job blocks a pull request: ci.yml has none of them and ci-ok ne
   for (const id of NIGHTLY_JOBS) assert.ok(!ids.includes(id), `ci.yml has no ${id} job`);
   const needs = /(?:^|\n) {4}needs: \[([^\]]*)\]/.exec(job('ci-ok').text);
   assert.deepEqual(needs[1].split(',').map((s) => s.trim()),
-    ['changes', 'node', 'native', 'rtsan', 'bridge-engine', 'desktop', 'app', 'package']);
+    ['changes', 'node', 'native', 'native-arm64', 'rtsan', 'bridge-engine', 'desktop', 'app', 'package']);
 });
 
 test('nightly tour: ux-tour.spec.ts in en, zh-Hant and zh-Hans on windows and ubuntu against the core-only engine', () => {
