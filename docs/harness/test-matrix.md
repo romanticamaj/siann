@@ -1628,8 +1628,12 @@ Per acceptance item (`m6c-sidechain`): 1 (the null test) `plugin_graph_test`
 "PDC null test: a sidechain from the document lines up with the main input" and
 its variants (the latent insert on the key's track, a bus source, the keyed slot
 on a bus and on the master, an instance without the sidechain capability);
-`sidechain_playback_test` (the same document through the graph driver,
-`plugin.set_sidechain` during playback, the source's mute). 2 (the command)
+`sidechain_playback_test` `[pdc]` (the same variants through the graph driver,
+each with an unkeyed 64-frame instance of the test plugin on the main path (with
+a track or a bus as the key's source, and in front of a keyed track, bus or master
+slot) or on the key's track, so the key and the main input arrive at different
+latencies), and
+`plugin.set_sidechain` during playback and the source's mute. 2 (the command)
 `sidechain_commands_test` (one revision on the slot, undo and redo, a plan step,
 `not_found` and `invalid_params`, `routing_cycle` from the four commands with the
 hash unchanged, `track.remove` and `bus.remove` cascades restored by one undo,
