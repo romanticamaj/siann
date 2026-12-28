@@ -27,8 +27,11 @@ env:
 jobs:
   # Which jobs a pull request needs, from the paths it changes: the table in
   # scripts/check-all.js (`--changed`), the same one agents run locally. Pushes to
-  # main, the nightly schedule and manual runs take every job. A plain git diff
-  # in a step: no third-party action.
+  # main, the nightly schedule and manual runs take every job, and so does a pull
+  # request that changes this workflow or .github/actions: no local step runs a
+  # job's YAML, so a job is checked only by running it, before it reaches main
+  # (check-all keeps .github/ at node). A plain git diff in a step: no
+  # third-party action.
   changes:
     name: Changed paths
     timeout-minutes: 10
@@ -48,7 +51,7 @@ jobs:
         id: pick
         shell: bash
         run: |
-          if [ "${{ github.event_name }}" = pull_request ]; then
+          if [ "${{ github.event_name }}" = pull_request ] && git diff --quiet HEAD^1 HEAD -- .github/workflows/ci.yml .github/actions; then
             node scripts/check-all.js --changed --base HEAD^1 --plan --json > "$RUNNER_TEMP/plan.json"
           else
             echo '{"steps":["node","native","bridge","desktop","app","package","gcc"],"changed":null}' > "$RUNNER_TEMP/plan.json"
@@ -123,6 +126,50 @@ jobs:
         run: cmake --build native/build/ci --config Debug
       - name: Test
         run: ctest --test-dir native/build/ci -C Debug --output-on-failure --timeout 300
+      - name: Compiler cache statistics
+        if: always()
+        shell: bash
+        run: ccache -s 2>/dev/null || sccache --show-stats 2>/dev/null || true
+
+  # The Linux arm64 headless build and test (m7-arm64-ci; spec, "Build, test and
+  # CI"). GitHub's hosted arm64 runner, free for a public repository, builds the
+  # core-only tree natively (no QEMU, no cross toolchain) and runs the whole
+  # suite at full speed. Headless by configuration: no SIANN_WITH_JUCE and no
+  # desktop packages, which test/ci-workflow.test.js asserts.
+  native-arm64:
+    name: Native core (ubuntu arm64)
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    timeout-minutes: 90
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Runner is arm64
+        run: |
+          uname -m
+          test "$(uname -m)" = aarch64
+      - uses: ./.github/actions/compiler-cache
+        with:
+          name: native-arm64
+      - name: Configure
+        run: cmake -S native -B native/build/arm64 -DCMAKE_BUILD_TYPE=Debug -DSIANN_WERROR=ON
+      - name: Build
+        run: cmake --build native/build/arm64 --config Debug
+      - name: Test
+        run: ctest --test-dir native/build/arm64 -C Debug --output-on-failure --timeout 300 --no-tests=error
+      # A secondary check. What makes the build headless is the Configure step
+      # (no SIANN_WITH_JUCE): JUCE links statically, so ldd never lists it. ldd
+      # shows the shared X11 and xcb libraries a graphical dependency brings.
+      - name: Headless engine
+        run: |
+          engine=native/build/arm64/apps/engine/siann-engine
+          file "$engine"
+          file "$engine" | grep -q aarch64
+          ldd "$engine"
+          if ldd "$engine" | grep -Ei 'libX11|libxcb|libjuce'; then
+            echo "siann-engine links a graphical library" >&2
+            exit 1
+          fi
       - name: Compiler cache statistics
         if: always()
         shell: bash
@@ -715,13 +762,24 @@ jobs:
   ci-ok:
     name: CI ok
     if: always()
-    needs: [changes, node, native, rtsan, bridge-engine, desktop, app, package]
+    needs: [changes, node, native, native-arm64, rtsan, bridge-engine, desktop, app, package]
     timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
-      - name: Every job passed or was skipped
+      - name: Every job passed, or was skipped because its paths did not select it
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          # job:result:selected. A job its paths selected must succeed: a skip
+          # passes only for a job the changes job did not select.
+          SELECTED: >-
+            node:${{ needs.node.result }}:true
+            native:${{ needs.native.result }}:${{ needs.changes.outputs.native }}
+            native-arm64:${{ needs.native-arm64.result }}:${{ needs.changes.outputs.native }}
+            rtsan:${{ needs.rtsan.result }}:${{ needs.changes.outputs.native }}
+            bridge-engine:${{ needs.bridge-engine.result }}:${{ needs.changes.outputs.bridge }}
+            desktop:${{ needs.desktop.result }}:${{ needs.changes.outputs.desktop }}
+            app:${{ needs.app.result }}:${{ needs.changes.outputs.app }}
+            package:${{ needs.package.result }}:${{ needs.changes.outputs.package }}
         run: |
           echo "results: $RESULTS"
           for result in $RESULTS; do
@@ -729,4 +787,11 @@ jobs:
               success|skipped) ;;
               *) echo "a job ended with $result"; exit 1 ;;
             esac
+          done
+          for entry in $SELECTED; do
+            id=${entry%%:*}; rest=${entry#*:}; result=${rest%%:*}; selected=${rest#*:}
+            if [ "$selected" = true ] && [ "$result" != success ]; then
+              echo "$id was selected by its paths and ended with $result"
+              exit 1
+            fi
           done
