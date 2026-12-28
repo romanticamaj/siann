@@ -715,7 +715,11 @@ records who that is:
   automation. On return to realtime the overlay is re-sent with the live epoch.
 - Bounce (m6c-bounce; decided by Fable, delegated by the maintainer, 2026-12-28):
   1. `render.bounce` on the command thread stops the transport (a running one is
-     ducked and stopped), calls `AudioDevice::stop()`, sets the driver to `offline`
+     ducked and stopped: the next callback fades the output to silence over the
+     fade length while the transport still rolls, stops the transport where the
+     fade ended and stays silent; the command thread waits for that callback, at
+     most the watchdog's 500 ms, so only a device that stopped calling back is
+     cut), calls `AudioDevice::stop()`, sets the driver to `offline`
      and hands the live graph, its pinned plugin instances (`setBlocksComing` as for
      a callback source) and the butler to the offline-render thread, which is the
      jobs worker; the loop locates to `start`, waits for the butler instead of
@@ -4091,7 +4095,12 @@ stem is bit-identical to the `renderOffline` of the same document with every oth
 channel removed and the master at unity without inserts. A hosted plugin carries
 its state from earlier playback into the bounce, so the bit-identity with a fresh
 render holds for plugins whose output depends only on their input since the locate
-(the test plugin, a pure delay).
+(the test plugin, a pure delay). A track's `monitor` does not change a bounce, as it does not
+change an offline render: offline (`ProcessContext::offline`) a `MonitorInputNode`
+outputs the track's clips from the first frame whatever the mode, the arm or the
+blend it carried from playback, and a compensation line behind it stores them all,
+so a track on `input`, or on `auto` armed while stopped, bounces its clips into
+the mix and its stem.
 
 ### siann-dsp (pure C++)
 
