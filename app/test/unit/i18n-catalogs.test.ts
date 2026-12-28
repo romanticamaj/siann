@@ -791,3 +791,46 @@ test('the names, pairs and levels have their strings in the three catalogs, in t
   assert.equal(en['io.left'], '{name} L');
   assert.equal(en['io.right'], '{name} R');
 });
+
+// m5c-ui-inserts (UI redesign 11.1, "Inserts and the plugin picker", D5): the
+// picker and the slots say "Allow" (允許 / 允许) everywhere; "Approve" (核准)
+// is the plans' word and appears under no picker.* or inserts.* key. The words
+// of inserts-a and inserts-states are the mockup's in zh-Hant.
+test('the picker and the slots say Allow, never Approve, in every catalog (m5c-ui-inserts)', () => {
+  const catalogs: ReadonlyArray<readonly [string, Catalog]> = [['en', en], ['zh-Hant', zhHant], ['zh-Hans', zhHans]];
+  for (const [name, catalog] of catalogs) {
+    for (const key of Object.keys(catalog).filter((k) => k.startsWith('picker.') || k.startsWith('inserts.'))) {
+      const value = catalog[key as Key];
+      const text = typeof value === 'function' ? (value as (p: Record<string, number>) => string)({ count: 2, n: 2 }) : value;
+      assert.ok(!/Approve|approve|核准|批准/.test(text), `${name} ${key}: ${text}`);
+    }
+  }
+  assert.equal(en['picker.allowInsert'], 'Allow and insert');
+  assert.equal(zhHant['picker.allowInsert'], '允許並插入');
+  assert.equal(zhHans['picker.allowInsert'], '允许并插入');
+  const words: Readonly<Record<string, string>> = {
+    'picker.recent': '最近使用',
+    'picker.all': '全部外掛',
+    'picker.need': '第一次使用，需要你允許',
+    'picker.keySelect': '選擇',
+    'picker.keyInsert': '插入並開啟編輯器',
+    'picker.keyClose': '關閉',
+    'picker.reading': '正在讀取這台電腦的外掛清單…',
+    'picker.noneTitle': '找不到任何外掛',
+    'picker.retry': '再試一次',
+    'picker.back': '回到清單',
+    'inserts.menu.openEditor': '開啟編輯器',
+    'inserts.menu.editorHint': '雙擊',
+    'inserts.menu.bypass': '旁通',
+    'inserts.menu.bypassHint': '點圓點',
+    'inserts.menu.replace': '更換外掛…',
+    'inserts.menu.remove': '移除',
+    'inserts.menu.another': '改用別的外掛…',
+    'inserts.menu.removeSlot': '移除這一格',
+    'inserts.word.missing': '找不到',
+  };
+  for (const [key, text] of Object.entries(words)) {
+    assert.equal(zhHant[key as Key], text, key);
+    assert.ok(key in en && key in zhHans, key);
+  }
+});

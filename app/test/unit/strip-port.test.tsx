@@ -423,7 +423,8 @@ test('without features.masterGain, master.set_gain or the gesture methods the ma
 // ---- m5b-ui-inserts-master: the insert rack of a track strip, strip()'s
 // .ins: a .slot per plugin_slot in the track's inserts order, .slot.empty '+'
 // filling the two positions, all slots then one empty slot when there are two
-// or more; each filled slot holds its name and the added bypass, e and Remove.
+// or more; each filled slot is inserts-a's (m5c-ui-inserts, UI redesign 11.1
+// D6): the dot (bypass), the name and the invisible .slot-open.
 
 const pluginSlot = (id: string, trackId: string, name: string, bypass = false): PluginSlotEntity => ({
   schema: 'siann.entity.plugin_slot.v1',
@@ -443,20 +444,19 @@ test('the rack: strip()\'s .ins with a .slot per insert in signal order and .slo
   const mockup = find(mockupStrip(0), byClass('ins'));
   assert.equal(app.attrs['data-part-of'], 'inserts');
   assert.ok(!('aria-hidden' in app.attrs));
-  assert.deepEqual(elements(app).map(sig), elements(mockup).map(sig));
-  assert.deepEqual(elements(app).map(sig), ['div.slot', 'div.empty.slot']);
+  assert.deepEqual(elements(app).map((el) => el.tag), elements(mockup).map((el) => el.tag));
+  assert.deepEqual(elements(app).map(sig), ['div.insert-slot.slot', 'div.empty.slot']);
   const [filled, empty] = elements(app);
-  assert.equal(text(find(filled!, byClass('slot-name'))), text(elements(mockup)[0]!));
+  assert.equal(text(find(filled!, byClass('n'))), text(elements(mockup)[0]!));
   assert.equal(text(empty!), text(elements(mockup)[1]!), '+');
   assert.equal(empty!.attrs.role, 'button');
   assert.equal(empty!.attrs.tabindex, '0');
   assert.equal(empty!.attrs['aria-label'], 'Add insert to Kick');
-  // The three buttons added to the slot: bypass, e, Remove.
+  // inserts-a's slot: the dot (bypass) and the slot's own opener, no hover buttons (m5c-ui-inserts).
   const buttons = findAll(filled!, (el) => el.tag === 'button');
-  assert.deepEqual(buttons.map((b) => b.attrs['data-testid']), ['slot-bypass-slt_1', 'slot-edit-slt_1', 'slot-remove-slt_1']);
-  assert.equal(text(buttons[1]!), 'e');
+  assert.deepEqual(buttons.map((b) => b.attrs['data-testid']), ['slot-bypass-slt_1', 'slot-open-slt_1']);
   assert.equal(buttons[0]!.attrs['aria-pressed'], 'false');
-  assert.equal(buttons[1]!.attrs['aria-pressed'], 'false', 'e is unlit until an editor opens');
+  assert.ok(!('data-editor' in filled!.attrs), 'no editor open');
   // No slot carries a fidelity id: the mockup has none for them.
   for (const el of findAll(app, () => true).slice(1)) assert.ok(!('data-part-of' in el.attrs) && !('data-part' in el.attrs), sig(el));
 });
@@ -467,8 +467,8 @@ test('the rack: no insert is two empty slots; two or more are every slot then on
   const many: TrackEntity = { ...kick(), inserts: ['slt_3', 'slt_1', 'slt_2'] };
   const slots = [pluginSlot('slt_1', 'trk_a', 'EQ'), pluginSlot('slt_2', 'trk_a', 'Verb', true), pluginSlot('slt_3', 'trk_a', 'Gate')];
   const rack = find(strips(render([many], { slots }))[0]!, byClass('ins'));
-  assert.deepEqual(elements(rack).map(sig), ['div.slot', 'div.slot', 'div.bypassed.slot', 'div.empty.slot']);
-  assert.deepEqual(findAll(rack, byClass('slot-name')).map(text), ['Gate', 'EQ', 'Verb'], 'the track\'s inserts order');
+  assert.deepEqual(elements(rack).map(sig), ['div.insert-slot.slot', 'div.insert-slot.slot', 'div.insert-slot.off.slot', 'div.empty.slot']);
+  assert.deepEqual(findAll(rack, byClass('n')).map(text), ['Gate', 'EQ', 'Verb'], 'the track\'s inserts order');
   assert.equal(find(rack, byAttr('data-testid', 'slot-bypass-slt_2')).attrs['aria-pressed'], 'true');
 });
 
@@ -490,7 +490,7 @@ test('no rack row without plugins, without plugin.instantiate or plugin.registry
   }
 });
 
-test('a slot without bypass, Remove or the editor methods leaves out that button; a missing plugin shows the engine\'s code', () => {
+test('a slot without bypass, Remove or the editor methods keeps its name and opener, the dot a mark', () => {
   const withOne: TrackEntity = { ...kick(), inserts: ['slt_1'] };
   const slots = [pluginSlot('slt_1', 'trk_a', 'Transient')];
   const less: Capabilities = {
@@ -499,8 +499,8 @@ test('a slot without bypass, Remove or the editor methods leaves out that button
     methods: (FULL.methods ?? []).filter((m) => m !== 'plugin.open_editor'),
   };
   const slot = find(strips(render([withOne], { slots, caps: less }))[0]!, byClass('slot'));
-  assert.deepEqual(findAll(slot, (el) => el.tag === 'button'), []);
-  assert.equal(text(find(slot, byClass('slot-name'))), 'Transient');
+  assert.deepEqual(elements(slot).map(sig), ['span.pw', 'span.n', 'button.slot-open']);
+  assert.equal(text(find(slot, byClass('n'))), 'Transient');
 });
 
 // ---- m5b-ui-ghosts (UI redesign 4.2): what a pending plan adds to a strip,
@@ -715,7 +715,7 @@ test('slot ghosts: a dashed slot numbered by its step for an insert, a dimmed sl
     ),
   );
   const rack = find(strips(root)[0]!, byClass('ins'));
-  assert.deepEqual(elements(rack).map(sig), ['div.ghost-removed.slot', 'div.bypassed.slot', 'div.ghost.slot', 'div.empty.slot']);
+  assert.deepEqual(elements(rack).map(sig), ['div.ghost-removed.insert-slot.slot', 'div.insert-slot.off.slot', 'div.ghost.slot', 'div.empty.slot']);
   const [removed, bypassed, added] = elements(rack);
   assert.equal(removed!.attrs['data-ghost'], '3');
   assert.ok(classes(find(bypassed!, byAttr('data-testid', 'slot-bypass-slt_2'))).includes('ghost'), 'the dashed ring on bypass');
