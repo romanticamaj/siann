@@ -8,8 +8,8 @@
 //
 // beginBounce() and endBounce() run on the command thread: beginBounce() takes the
 // live graph offline (the transport stops, the device stops) or refuses with
-// BouncePortError (recording, audition_active, not_found, invalid_params,
-// bounce_active), the code the server passes through; it returns the render the
+// BouncePortError (recording, audition_active, gesture_open, not_found,
+// invalid_params, bounce_active), the code the server passes through; it returns the render the
 // jobs worker (the offline-render thread) runs once. endBounce() gives the graph
 // back after the render returned or was never run, success or failure.
 

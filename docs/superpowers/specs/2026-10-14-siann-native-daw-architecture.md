@@ -729,8 +729,13 @@ records who that is:
      again (the bounce renders the graph of `sourceRevision`); gestures stay in the
      dispatcher's overlay (parameter changes wait in `paramInbox`, which nobody
      drains); `transport.play`, `transport.locate`, `transport.record`,
-     `audition.hear`, `audition.preview`, `engine.select_device` and a second
-     `render.bounce` answer `bounce_active`; `render.start` still queues behind it.
+     `audition.hear`, `audition.preview`, `engine.select_device`,
+     `engine.open_control_panel` and a second `render.bounce` answer
+     `bounce_active`; `render.start` still queues behind it. A control panel asked
+     for before the bounce, and a driver's own restart or a reopen after
+     `device_lost` that falls due meanwhile, wait for the device to be the engine's
+     again (item 3): the command thread never restarts the device while the
+     offline-render thread drives the graph's instances.
   3. On the job's end, success or failure, the command thread takes the graph back
      (`stopped`), installs the newest document's graph if one waited, re-sends the
      overlay (the held parameter changes are drained), restarts the device if it
@@ -738,8 +743,13 @@ records who that is:
   4. Refused before anything stops: `recording` while a recording runs or a take is
      being committed, `audition_active` while a proposal branch or a plan preview is
      heard (the heard graph would not be main's, and the completion command lands on
-     main), `bounce_unavailable` on a server without a live engine (no bounce port),
-     which reports `features.bounce: false`.
+     main), `gesture_open` while a parameter gesture holds a moved value or an armed
+     lane's write entry (Write armed, a Touch or Latch pass, or its value held until
+     its lanes are heard) holds a parameter (the live graph would render a value of
+     the dispatcher's overlay, not the document of `sourceRevision` and its
+     automation: end or cancel the gesture, disarm the lane), `bounce_unavailable` on
+     a server without a live engine (no bounce port), which reports
+     `features.bounce: false`.
 
 ### Publishing and retiring graphs
 
@@ -3585,7 +3595,7 @@ Bounce and stems):
   `sourceRevision` the head whose graph was rendered).
 - A failure commits nothing and removes every file the job created; a file the
   bundle held before is never removed. Codes: `bounce_unavailable`, `recording`,
-  `audition_active`, `not_found`, `invalid_params`, `bounce_active`, the
+  `audition_active`, `gesture_open`, `not_found`, `invalid_params`, `bounce_active`, the
   `EngineError` codes (`media_missing`, ...), `io_error`, `cancelled`
   (`session.open`, `session.create`, the server's stop, which wait for the render
   loop to end before the session changes), and the `CommandError` code of a
