@@ -91,18 +91,18 @@ test('slotWords: every code engine.status can give a slot, in words', () => {
 // ---- the menus' items
 
 test('the loaded slot\'s menu: editor, bypass, a line, Replace, Remove, each only with its command or methods; the guard holds all but the editor', () => {
-  const all = insertMenuItems({ bypass: false, editorOpen: false }, capabilitySelector(FULL), { guarded: false }, 'win');
+  const all = insertMenuItems({ bypass: false, editorOpen: false }, capabilitySelector(FULL), { guarded: false }, 'other');
   assert.deepEqual(all.map((i) => i.id), ['editor', 'bypass', 'replace', 'remove']);
   assert.deepEqual(all.map((i) => i.group), [0, 0, 1, 1]);
   assert.equal(en(all[0]!.label), 'Open editor');
   assert.equal(all[1]!.role, 'menuitemcheckbox');
   assert.equal(all[1]!.checked, false);
-  assert.equal(insertMenuItems({ bypass: true, editorOpen: true }, capabilitySelector(FULL), { guarded: false }, 'win')[1]!.checked, true);
-  assert.equal(en(insertMenuItems({ bypass: false, editorOpen: true }, capabilitySelector(FULL), { guarded: false }, 'win')[0]!.label), 'Close editor');
-  const held = insertMenuItems({ bypass: false, editorOpen: false }, capabilitySelector(FULL), { guarded: true }, 'win');
+  assert.equal(insertMenuItems({ bypass: true, editorOpen: true }, capabilitySelector(FULL), { guarded: false }, 'other')[1]!.checked, true);
+  assert.equal(en(insertMenuItems({ bypass: false, editorOpen: true }, capabilitySelector(FULL), { guarded: false }, 'other')[0]!.label), 'Close editor');
+  const held = insertMenuItems({ bypass: false, editorOpen: false }, capabilitySelector(FULL), { guarded: true }, 'other');
   assert.deepEqual(held.map((i) => [i.id, i.disabled]), [['editor', false], ['bypass', true], ['replace', true], ['remove', true]]);
   const without = (methods: string[], commands: string[]) =>
-    insertMenuItems({ bypass: false, editorOpen: false }, capabilitySelector({ ...FULL, methods: FULL.methods!.filter((m) => !methods.includes(m)), commands: FULL.commands!.filter((c) => !commands.includes(c)) }), { guarded: false }, 'win').map((i) => i.id);
+    insertMenuItems({ bypass: false, editorOpen: false }, capabilitySelector({ ...FULL, methods: FULL.methods!.filter((m) => !methods.includes(m)), commands: FULL.commands!.filter((c) => !commands.includes(c)) }), { guarded: false }, 'other').map((i) => i.id);
   assert.deepEqual(without(['plugin.close_editor'], []), ['bypass', 'replace', 'remove']);
   assert.deepEqual(without([], ['plugin.set_bypass']), ['editor', 'replace', 'remove']);
   assert.deepEqual(without([], ['plugin.insert']), ['editor', 'bypass', 'remove']);
@@ -128,7 +128,7 @@ const renderView = (node: ReactNode) => parse(renderToStaticMarkup(node));
 const shape = (menu: Element) => elements(menu).map((el) => (el.tag === 'hr' ? 'hr' : el.tag === 'button' ? 'item' : classes(el)[0]));
 
 test('the loaded slot\'s menu is inserts-a\'s: .mh "{plugin} · {owner}", the items with their hints, Remove on the error colour', () => {
-  const items = insertMenuItems({ bypass: true, editorOpen: false }, capabilitySelector(FULL), { guarded: false }, 'win');
+  const items = insertMenuItems({ bypass: true, editorOpen: false }, capabilitySelector(FULL), { guarded: false }, 'other');
   const menu = find(renderView(<InsertMenuView t={zh} plugin="SIANN Test Plugin" owner="Vox Lead" items={items} guard={null} onChoose={() => undefined} />), byClass('menu'));
   assert.deepEqual(shape(menu), shape(LOADED_MENU));
   assert.equal(text(find(menu, byClass('mh'))), text(find(LOADED_MENU, byClass('mh'))));

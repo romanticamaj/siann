@@ -1137,21 +1137,24 @@ export class Walkthrough {
     await expect.poll(async () => (await this.meter(`track:${this.trackA}`))!.clip).toBe(false);
     await expect(peakValue).not.toHaveClass(/\bclip\b/);
 
-    // An insert: an empty slot, the picker, the test plugin approved and chosen.
+    // An insert: an empty slot, the picker at the slot, the test plugin found
+    // by a search and chosen with Enter (allowed after the question when it
+    // is not yet; m5c-ui-inserts).
     const plugin = path.basename(testPlugin());
     const strip = page.getByTestId(`mixer-strip-${this.trackA}`);
     await expect(page.getByTestId('rack-inserts')).toHaveAttribute('aria-pressed', 'true');
     await strip.locator('.ins[data-rack="inserts"] .slot.empty').first().click();
     const picker = page.getByTestId('plugin-picker');
     await expect(picker).toBeVisible();
+    await picker.getByTestId('picker-search').fill(path.basename(plugin, '.clap'));
     const row = picker.locator(`[data-testid="picker-install"][data-file="${plugin}"]`);
     await expect(row).toHaveCount(1);
-    if ((await row.getByTestId('picker-choose').count()) === 0) {
-      await row.getByTestId('picker-approve').click();
-      await picker.getByTestId('confirm-dialog').getByTestId('confirm-ok').click();
-      await expect(row.getByTestId('picker-choose')).toHaveCount(1);
-    }
-    await this.oneRevision('insert', () => row.getByTestId('picker-choose').click());
+    await expect(row).toHaveAttribute('aria-selected', 'true');
+    const asks = (await row.getAttribute('data-approved')) === 'false';
+    await this.oneRevision('insert', async () => {
+      await picker.getByTestId('picker-search').press('Enter');
+      if (asks) await picker.getByTestId('confirm-dialog').getByTestId('confirm-ok').click();
+    });
     await expect(picker).toBeHidden();
     const slot = strip.locator('.ins[data-rack="inserts"] .slot:not(.empty)');
     await expect(slot).toHaveCount(1);

@@ -640,7 +640,7 @@ test('without plugins the Inserts section is an empty box kept by its calc() rul
   assert.match(css, /\.inspector-hold\.inserts \{ height: calc\(var\(--section-head-h\) \+ var\(--hairline\) \+ var\(--space-7q\) \+ var\(--space-9q\) \+ 3 \* var\(--control-h\) \+ 2 \* var\(--space\)\); \}/);
 });
 
-test('a missing plugin shows its state with the engine\'s code (engine.status plugins[])', () => {
+test('a missing plugin shows its state in words, not the engine\'s code (engine.status plugins[]; m5c-ui-inserts D9)', () => {
   const withOne: TrackEntity = { ...vox(), inserts: ['slt_1'] };
   const status = parseEngineStatus({
     device: null,
@@ -661,8 +661,8 @@ test('a missing plugin shows its state with the engine\'s code (engine.status pl
   const slot = find(markup, byAttr('data-testid', 'islot-slt_1'));
   assert.ok(classes(slot).includes('missing'));
   assert.equal(slot.attrs['data-state'], 'missing');
-  assert.equal(text(find(slot, byClass('islot-state'))), 'plugin_not_approved');
-  assert.equal(slot.attrs.title, 'Comp · plugin_not_approved: org.x is not approved');
+  assert.equal(text(find(slot, byClass('islot-state'))), 'Not allowed');
+  assert.equal(slot.attrs.title, 'Comp · Not allowed to load yet. The project uses it, but you have not allowed it on this computer.');
 });
 
 test('a slot ghost in the Inspector: a dashed slot numbered by its step, a dimmed removal, a ring on bypass', () => {

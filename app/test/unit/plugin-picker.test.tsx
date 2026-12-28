@@ -199,12 +199,12 @@ test('choosing a not-allowed install asks and sends nothing; cancel sends nothin
   const { picker } = controller(client);
   await picker.open({ trackId: 'trk_a' });
   assert.equal(await picker.chooseActive(), false);
-  assert.equal(picker.getSnapshot().confirm, SURGE);
+  assert.deepEqual(picker.getSnapshot().confirm, SURGE);
   assert.equal(picker.getSnapshot().open, true);
   picker.cancel();
   assert.equal(picker.getSnapshot().confirm, null);
   assert.equal(await picker.choose(SURGE), false);
-  assert.equal(picker.getSnapshot().confirm, SURGE);
+  assert.deepEqual(picker.getSnapshot().confirm, SURGE);
   picker.cancel();
   assert.deepEqual(methods(client), ['plugin.registry'], 'no approval, no insert');
 });
