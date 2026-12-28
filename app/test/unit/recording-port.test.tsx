@@ -144,7 +144,7 @@ function renderZones(options: Options = {}): { headers: Element; mixer: Element;
   return {
     headers: wrap(<TrackList client={client} realtime={null} timeline={null} layout={createLayoutStore({ storage: null })} selectedTrackId="trk_a" onSelectTrack={() => undefined} />),
     mixer: wrap(<Mixer client={client} gestures={{} as unknown as GestureController} realtime={{ subscribe: () => () => undefined } as unknown as RealtimeClient} selectedTrackId="trk_a" />),
-    inspector: wrap(<Inspector client={client} gestures={{} as unknown as GestureController} trackId="trk_a" />),
+    inspector: wrap(<Inspector client={client} gestures={{} as unknown as GestureController} trackId="trk_a" sections={{ routing: true }} />),
   };
 }
 
@@ -278,9 +278,9 @@ test('inspector-record and inspector-monitor are the third and fourth .msr of .i
   assert.ok(!classes(monitor).includes('on'));
   assert.equal(monitor.attrs['aria-pressed'], 'false');
   assert.ok((monitor.attrs.title ?? '').includes(translator('en')('monitor.mode.off')));
-  // The boxes of read and write stay; e landed with m5b-ui-editor-channel.
-  elements(buttons).slice(4, 6).forEach((el, i) => assertEmptyBox(el, `i-btns box ${i}`));
-  assert.equal(elements(buttons)[6]!.attrs['data-part'], 'inspector-edit');
+  // Without the automation host read and write are left out (11.2); e landed with m5b-ui-editor-channel.
+  assert.equal(elements(buttons).length, 5);
+  assert.equal(elements(buttons)[4]!.attrs['data-part'], 'inspector-edit');
 });
 
 test('a monitored track\'s monitor is lit with its mode in the tooltip', () => {
@@ -442,7 +442,7 @@ function inspectorOf(trackId: string, options: { caps?: Capabilities; status?: E
     renderToStaticMarkup(
       <CapabilitiesContext.Provider value={caps}>
         <RecordContext.Provider value={{ ...host(snap, caps, options.state ?? ARMED, status), ...(options.noSetup ? {} : { onStudioSetup: () => undefined }) }}>
-          <Inspector client={fakeClient(snap, caps)} gestures={{} as unknown as GestureController} trackId={trackId} />
+          <Inspector client={fakeClient(snap, caps)} gestures={{} as unknown as GestureController} trackId={trackId} sections={{ routing: true }} />
         </RecordContext.Provider>
       </CapabilitiesContext.Provider>,
     ),
@@ -520,13 +520,13 @@ test('against capabilities without features.recording none of the parts is in th
   assert.deepEqual(findAll(transport, byAttr('data-part', 'transport-record')), []);
 });
 
-test('an engine without track.set_monitor or features.monitoring has no monitor; its box stays', () => {
+test('an engine without track.set_monitor or features.monitoring has no monitor; it is left out', () => {
   const caps = { ...FULL, commands: (FULL.commands ?? []).filter((c) => c !== 'track.set_monitor') };
   const { inspector } = renderZones({ caps });
   assert.deepEqual(findAll(inspector, byAttr('data-part', 'inspector-monitor')), []);
   const buttons = find(inspector, byClass('i-btns'));
   assert.ok(elements(buttons)[2]!.attrs['data-part'] === 'inspector-record');
-  assertEmptyBox(elements(buttons)[3]!, 'the monitor box');
+  assert.equal(elements(buttons)[3]!.attrs['data-part'], 'inspector-edit', 'the monitor takes no space (11.2)');
 });
 
 test('while a proposal is heard Record, the In selector, the monitor and Keep are disabled with the guard\'s reason; record enable and Discard are not (4.5 C5; 10.11, 22)', () => {

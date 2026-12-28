@@ -612,7 +612,7 @@ test('--channel-zone-w is 148 px and new, the Channel zone\'s default size equal
   assert.ok(!('channel-zone-w' in before), '--channel-zone-w is new');
   assert.deepEqual(changedSince(before, tokens), []);
   const layout = read('app', 'src', 'renderer', 'shell', 'layout.ts');
-  const sizes = /DEFAULT_SIZES[^=]*=\s*\{([^}]*)\}/.exec(layout);
+  const sizes = /DEFAULT_SIZES[^=]*=[^{]*\{([^}]*)\}/.exec(layout);
   assert.ok(sizes, 'layout.ts declares DEFAULT_SIZES');
   assert.match(sizes[1], /channel:\s*148\b/, 'DEFAULT_SIZES.channel is the token\'s 148 px');
   assert.match(layout, /channel:\s*\{\s*min:\s*148,\s*max:\s*240\s*\}/, 'the drag range is 148 to 240 px');

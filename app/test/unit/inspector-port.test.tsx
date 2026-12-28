@@ -785,9 +785,9 @@ test('the Routing section by capability: In only, Out only, both; neither leaves
   const outOnly = rows(noRecording)!;
   assert.deepEqual(outOnly.map((el) => el.attrs['data-testid']), ['inspector-out-row']);
   assert.equal(text(find(section(noRecording)!, byClass('sec-sum'))), 'Master');
-  // In only: no Out row.
+  // In only: no Out row (the monitoring latency stays: features.monitoring).
   const inOnly = rows(noBuses)!;
-  assert.deepEqual(inOnly.map((el) => el.attrs['data-testid']), ['inspector-in-row', 'inspector-input-level']);
+  assert.deepEqual(inOnly.map((el) => el.attrs['data-testid']), ['inspector-in-row', 'inspector-input-level', 'monitor-latency']);
   assert.doesNotMatch(text(find(section(noBuses)!, byClass('sec-sum'))), /→/);
   // Neither: no section.
   for (const caps of [neither, null]) assert.equal(section(caps), undefined);
