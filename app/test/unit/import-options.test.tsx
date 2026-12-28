@@ -1,0 +1,212 @@
+// The import options (m5c-ui-media-meter; UI redesign 11.1, "Import
+// options"; the mix-ai mockup's dialogs, 匯入選項): after files are chosen
+// with the Media tab's Import or dropped on the tab, a .dlg asks where they
+// go: the media list only; on the selected audio track from the transport's
+// position, one after another (disabled with its reason without a selected
+// audio track); each file on a new track named after it, all at the
+// transport's position. "Remember my choice" keeps the option in
+// localStorage (siann.import.v1) and skips the dialog, except when the kept
+// option cannot apply; the Project menu's Import Audio Files... always shows
+// it with the kept option selected and the box ticked. Enter imports, Escape
+// cancels.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { isValidElement, type ReactElement, type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+
+import { translator } from '../../src/renderer/i18n/t';
+import { ImportOptionsDialogView, type ImportOptionsDialogViewProps } from '../../src/renderer/media/ImportOptionsDialog';
+import { IMPORT_KEY, ImportOptions, modeAvailable, parseImportChoice, type ImportContext } from '../../src/renderer/model/import-options';
+import type { ImportMode, ImportTarget } from '../../src/renderer/model/media-import';
+import { byAttr, byClass, find, findAll, parse, text } from './support/mockup';
+
+const en = translator('en');
+
+class MemoryStorage {
+  readonly items = new Map<string, string>();
+  getItem(key: string): string | null {
+    return this.items.get(key) ?? null;
+  }
+  setItem(key: string, value: string): void {
+    this.items.set(key, value);
+  }
+  removeItem(key: string): void {
+    this.items.delete(key);
+  }
+}
+
+const WITH_TRACK: ImportContext = { track: { id: 'trk_v', name: 'Vox BG' }, position: 4800n, canPlace: true, canAddTrack: true };
+const NO_TRACK: ImportContext = { ...WITH_TRACK, track: null };
+
+function setup(context: ImportContext = WITH_TRACK, storage = new MemoryStorage()) {
+  const imports: Array<{ paths: readonly string[]; mode: ImportMode; target?: ImportTarget }> = [];
+  let ctx = context;
+  const options = new ImportOptions({
+    storage,
+    importer: {
+      import: async (paths, mode, target) => {
+        imports.push({ paths, mode, ...(target ? { target } : {}) });
+      },
+    },
+    context: () => ctx,
+  });
+  return { options, imports, storage, setContext: (next: ImportContext) => (ctx = next) };
+}
+
+const PATHS = ['C:/a/vox_double_take2.wav', 'C:/a/gtr_L.wav', 'C:/a/gtr_R.wav'];
+
+test('the choice is kept as siann.import.v1; a bad or absent value is no choice', () => {
+  assert.equal(IMPORT_KEY, 'siann.import.v1');
+  assert.deepEqual(parseImportChoice(JSON.stringify({ mode: 'tracks', remember: true })), { mode: 'tracks', remember: true });
+  assert.deepEqual(parseImportChoice(JSON.stringify({ mode: 'track', remember: false })), { mode: 'track', remember: false });
+  for (const bad of [null, '', '{', '[]', JSON.stringify({ mode: 'all', remember: true }), JSON.stringify({ mode: 'list', remember: 'yes' })]) assert.equal(parseImportChoice(bad), null, String(bad));
+});
+
+test('which options apply: the list always, the selected track only with one, new tracks only with track.add', () => {
+  assert.equal(modeAvailable('list', NO_TRACK), true);
+  assert.equal(modeAvailable('track', WITH_TRACK), true);
+  assert.equal(modeAvailable('track', NO_TRACK), false);
+  assert.equal(modeAvailable('tracks', NO_TRACK), true);
+  assert.equal(modeAvailable('tracks', { ...NO_TRACK, canAddTrack: false }), false);
+  assert.equal(modeAvailable('track', { ...WITH_TRACK, canPlace: false }), false);
+});
+
+test('a request opens the dialog on the media list; confirming imports with the target and closes it', async () => {
+  const { options, imports, storage } = setup();
+  options.request(PATHS);
+  const view = options.getSnapshot();
+  assert.equal(view.open, true);
+  assert.deepEqual(view.names, ['vox_double_take2.wav', 'gtr_L.wav', 'gtr_R.wav']);
+  assert.equal(view.mode, 'list');
+  assert.equal(view.remember, false);
+  options.setMode('track');
+  options.confirm();
+  assert.equal(options.getSnapshot().open, false);
+  assert.deepEqual(imports, [{ paths: PATHS, mode: 'track', target: { trackId: 'trk_v', position: 4800n } }]);
+  assert.equal(storage.getItem(IMPORT_KEY), null, 'not remembered');
+  // An option that does not apply cannot be chosen.
+  const other = setup(NO_TRACK);
+  other.options.request(PATHS);
+  other.options.setMode('track');
+  assert.equal(other.options.getSnapshot().mode, 'list');
+});
+
+test('Cancel imports nothing', () => {
+  const { options, imports } = setup();
+  options.request(PATHS);
+  options.cancel();
+  assert.equal(options.getSnapshot().open, false);
+  assert.deepEqual(imports, []);
+});
+
+test('Remember keeps the option in the injected storage and skips the dialog next time, unless it cannot apply', () => {
+  const { options, imports, storage, setContext } = setup();
+  options.request(PATHS);
+  options.setMode('tracks');
+  options.setRemember(true);
+  options.confirm();
+  assert.deepEqual(JSON.parse(storage.getItem(IMPORT_KEY)!), { mode: 'tracks', remember: true });
+  options.request(['C:/b/next.wav']);
+  assert.equal(options.getSnapshot().open, false, 'no dialog');
+  assert.deepEqual(imports.at(-1), { paths: ['C:/b/next.wav'], mode: 'tracks', target: { trackId: 'trk_v', position: 4800n } });
+  // A kept "selected track" with no track selected asks again.
+  storage.setItem(IMPORT_KEY, JSON.stringify({ mode: 'track', remember: true }));
+  setContext(NO_TRACK);
+  options.request(['C:/b/again.wav']);
+  assert.equal(options.getSnapshot().open, true);
+  assert.equal(options.getSnapshot().mode, 'list', 'the kept option does not apply');
+  assert.equal(options.getSnapshot().remember, true);
+  options.setRemember(false);
+  options.confirm();
+  assert.equal(storage.getItem(IMPORT_KEY), null, 'unticking forgets the choice');
+});
+
+test('the Project menu\'s Import Audio Files... always asks, with the kept option selected and the box ticked', () => {
+  const storage = new MemoryStorage();
+  storage.setItem(IMPORT_KEY, JSON.stringify({ mode: 'tracks', remember: true }));
+  const { options } = setup(WITH_TRACK, storage);
+  options.request(PATHS, { ask: true });
+  assert.equal(options.getSnapshot().open, true);
+  assert.equal(options.getSnapshot().mode, 'tracks');
+  assert.equal(options.getSnapshot().remember, true);
+});
+
+// The dialog's markup: the accepted design's .dlg (m5c-ui-export's shared
+// classes), the dialogs mockup's three options and the remember box.
+function viewProps(overrides: Partial<ImportOptionsDialogViewProps> = {}): ImportOptionsDialogViewProps {
+  const nothing = () => undefined;
+  return {
+    view: { open: true, paths: PATHS, names: ['vox_double_take2.wav', 'gtr_L.wav', 'gtr_R.wav'], mode: 'list', remember: false, context: WITH_TRACK },
+    formats: ['wav', 'flac'],
+    sessionRate: 48000,
+    t: en,
+    onMode: nothing,
+    onRemember: nothing,
+    onConfirm: nothing,
+    onCancel: nothing,
+    ...overrides,
+  };
+}
+
+function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
+  const out: ReactElement<Record<string, unknown>>[] = [];
+  const walk = (n: ReactNode) => {
+    if (Array.isArray(n)) return n.forEach(walk);
+    if (!isValidElement(n)) return;
+    const el = n as ReactElement<Record<string, unknown>>;
+    out.push(el);
+    walk(el.props.children as ReactNode);
+  };
+  walk(node);
+  return out;
+}
+
+test('the dialog: the title counts the files, names them, three options, the formats hint, the remember box, Cancel and Import', () => {
+  const root = parse(renderToStaticMarkup(<ImportOptionsDialogView {...viewProps()} />));
+  const dialog = find(root, (el) => el.tag === 'dialog')!;
+  assert.deepEqual(dialog.attrs.class, 'dlg');
+  assert.equal(dialog.attrs['data-testid'], 'import-dialog');
+  assert.equal(text(find(dialog, (el) => el.tag === 'h3')!), 'Import 3 audio files');
+  assert.equal(text(find(dialog, byAttr('data-testid', 'import-names'))!), 'vox_double_take2.wav, gtr_L.wav, gtr_R.wav');
+  const radios = findAll(dialog, (el) => el.tag === 'input' && el.attrs.type === 'radio');
+  assert.equal(radios.length, 3);
+  assert.deepEqual(radios.map((r) => r.attrs['data-testid']), ['import-mode-list', 'import-mode-track', 'import-mode-tracks']);
+  assert.ok('checked' in radios[0]!.attrs);
+  const labels = findAll(find(dialog, byClass('radio'))!, (el) => el.tag === 'label').map(text);
+  assert.deepEqual(labels, ['Media list only', 'On the selected track (Vox BG), one after another from the cursor', 'Each file on a new track, all from the cursor']);
+  assert.equal(text(find(dialog, byAttr('data-testid', 'import-hint'))!), 'Files at another sample rate are converted to 48 kHz. Supported: WAV, FLAC.');
+  const remember = find(dialog, byAttr('data-testid', 'import-remember'))!;
+  assert.equal(remember.attrs.type, 'checkbox');
+  assert.equal(text(find(dialog, byClass('chkrow'))!), 'Remember my choice and do not ask again');
+  const buttons = findAll(find(dialog, byClass('ft'))!, (el) => el.tag === 'button');
+  assert.deepEqual(buttons.map((b) => [b.attrs.class, text(b)]), [['btn quiet', 'Cancel'], ['btn primary', 'Import']]);
+  // A single file reads in the singular.
+  const one = parse(renderToStaticMarkup(<ImportOptionsDialogView {...viewProps({ view: { ...viewProps().view, paths: [PATHS[0]!], names: ['vox_double_take2.wav'] } })} />));
+  assert.equal(text(find(one, (el) => el.tag === 'h3')!), 'Import 1 audio file');
+});
+
+test('without a selected audio track the second option is disabled with its reason', () => {
+  const root = parse(renderToStaticMarkup(<ImportOptionsDialogView {...viewProps({ view: { ...viewProps().view, context: NO_TRACK } })} />));
+  const radio = find(root, byAttr('data-testid', 'import-mode-track'))!;
+  assert.ok('disabled' in radio.attrs);
+  assert.equal(text(find(root, byAttr('data-testid', 'import-mode-track-reason'))!), 'Select an audio track first');
+  assert.ok(!('disabled' in find(root, byAttr('data-testid', 'import-mode-tracks'))!.attrs));
+});
+
+test('Enter imports and Escape cancels; the radios and the box report their choice', () => {
+  const calls: string[] = [];
+  const tree = ImportOptionsDialogView(
+    viewProps({ onConfirm: () => calls.push('confirm'), onCancel: () => calls.push('cancel'), onMode: (m) => calls.push(`mode ${m}`), onRemember: (r) => calls.push(`remember ${r}`) }),
+  );
+  const dialog = elements(tree).find((el) => el.type === 'dialog')!;
+  const key = (k: string, tag = 'INPUT') =>
+    (dialog.props.onKeyDown as (e: unknown) => void)({ key: k, target: { tagName: tag }, nativeEvent: {}, stopPropagation: () => undefined, preventDefault: () => undefined });
+  key('Enter');
+  key('Escape');
+  const radio = elements(tree).find((el) => el.props['data-testid'] === 'import-mode-tracks')!;
+  (radio.props.onChange as () => void)();
+  const box = elements(tree).find((el) => el.props['data-testid'] === 'import-remember')!;
+  (box.props.onChange as (e: unknown) => void)({ target: { checked: true } });
+  assert.deepEqual(calls, ['confirm', 'cancel', 'mode tracks', 'remember true']);
+});

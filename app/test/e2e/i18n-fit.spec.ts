@@ -1601,7 +1601,8 @@ test('the DSP load, the Meter tab, the loudness row and the Meter panel fit in e
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   const separator = page.getByTestId('separator-right');
-  const PARTS = ['[data-part="tab-meter"]', '[data-part="tab-plans"]', '[data-part-of="loudness"]', '.meter-panel .z-head', '.meter-panel .readout', '[data-testid="meter-reset-loudness"]'];
+  // m5c-ui-media-meter: the panel's head, the loudness column's labels, the option and the reset.
+  const PARTS = ['[data-part="tab-meter"]', '[data-part="tab-plans"]', '[data-part-of="loudness"]', '.meter-panel .agent b', '.meter-panel .agent .st', '.meter-panel .mv .k', '.meter-panel .chkrow', '[data-testid="meter-reset-loudness"]', '[data-testid="meter-panel-peak"]'];
   const failures: string[] = [];
   // Each locale at 1440x900, then each at 1024x700 (m5b-ui-keymap, acceptance 7).
   for (const [size, locale] of SIZES.flatMap((s) => LOCALES.map((l) => [s, l] as const))) {
@@ -2749,6 +2750,60 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
         await contrast(`${next} ${size.width}x${size.height} (no input)`, unset);
       }
       for (const entry of next === 'pseudo' ? await overflowing(SET_TO) : [...(await overflowing(SET_TO)), ...(await wrapped(SET_TO))]) failures.push(`${next} ${size.width}x${size.height} (the track's setting): ${entry}`);
+    }
+  }
+  expect(failures).toEqual([]);
+});
+
+// m5c-ui-media-meter (UI redesign 11.1): the Media tab's tool row, head,
+// rows and footer, the import options dialog, the meter options menu and the
+// DSP panel, in every locale at either window size, at the right zone's
+// default and minimum width; Chinese small text at 11 px or more.
+test('the Media tab, the import options, the meter options and the DSP panel fit in every locale at either window size (m5c-ui-media-meter)', async () => {
+  test.setTimeout(240_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-media-meter-'));
+  const sessionDir = seedBundle(scratch, TRACKS, [{ id: 'clp_kick', trackId: 'trk_kick', at: 0 }]);
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], hook: true });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const separator = page.getByTestId('separator-right');
+  const MEDIA = '.media-tab .mtool .btn, .media-tab .mtool .seg button, .media-tab .mhead > span, .media-tab .mfoot .btn, .media-tab .mrow .chn';
+  const DIALOG = '.dlg h3, .dlg .btn, .dlg .radio label, .dlg .chkrow';
+  const failures: string[] = [];
+  for (const [size, locale] of SIZES.flatMap((s) => LOCALES.map((l) => [s, l] as const))) {
+    if (locale === LOCALES[0]) await layOut(size, ['right']);
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    const at = (state: string) => `${locale} ${size.width}x${size.height} (${state})`;
+    await page.getByTestId('tab-right-media').click();
+    await page.getByTestId('media-row-med_seed').click();
+    for (const edge of ['Enter', 'Home']) {
+      await separator.focus();
+      await page.keyboard.press(edge);
+      for (const entry of await overflowing(MEDIA)) failures.push(`${at(`media ${edge}`)}: ${entry}`);
+      for (const entry of await wrapped('.media-tab .mfoot .btn, .media-tab .mhead > span, .media-tab .mtool .btn')) failures.push(`${at(`media ${edge}`)}: ${entry}`);
+    }
+    if (locale.startsWith('zh')) {
+      const small = await page.locator('.media-tab .mrow .chn').first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+      if (small < 11) failures.push(`${at('media')}: the channel badge is ${small} px`);
+    }
+    await expect(async () => {
+      await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('media.import')?.click());
+      await expect(page.getByTestId('import-dialog')).toBeVisible({ timeout: 1_000 });
+    }).toPass();
+    for (const entry of await overflowing(DIALOG)) failures.push(`${at('import options')}: ${entry}`);
+    for (const entry of await wrapped('.dlg .btn, .dlg h3')) failures.push(`${at('import options')}: ${entry}`);
+    await page.keyboard.press('Escape');
+    await page.getByTestId('tab-right-meter').click();
+    await page.getByTestId('meter-options').click();
+    for (const entry of await overflowing('.meter-options-menu .mi, .meter-options-menu .mh')) failures.push(`${at('meter options')}: ${entry}`);
+    await page.keyboard.press('Escape');
+    if (size.width > 1300) {
+      await page.locator('[data-part="dsp-load"]').click();
+      await expect(page.getByTestId('dsp-panel')).toBeVisible();
+      for (const entry of await overflowing('.menu.dsp .r > span, .menu.dsp .mh, .menu.dsp .btn')) failures.push(`${at('DSP panel')}: ${entry}`);
+      for (const entry of await wrapped('.menu.dsp .r > span, .menu.dsp .mh, .menu.dsp .btn')) failures.push(`${at('DSP panel')}: ${entry}`);
+      await page.keyboard.press('Escape');
     }
   }
   expect(failures).toEqual([]);

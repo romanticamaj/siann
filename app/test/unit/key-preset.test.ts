@@ -443,3 +443,16 @@ test('Up and Down are take.previous and take.next in the project zone, and nowhe
     ['ArrowDown', 'project', 'take.next'],
   ]);
 });
+
+// m5c-ui-media-meter (UI redesign 11.1, "The Media tab" (a)): Enter inserts
+// the selected media at the cursor and F2 renames it, in the right zone (the
+// Media tab registers them while it shows with a row selected); F2 stays
+// track.rename in the project zone; Import Audio Files... has no default chord.
+test('Enter and F2 in the right zone are the Media tab\'s Insert at cursor and Rename; media.import has no chord', () => {
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.commandId === 'media.insert'), [{ chord: 'Enter', commandId: 'media.insert', scope: 'right' }]);
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.commandId === 'media.rename'), [{ chord: 'F2', commandId: 'media.rename', scope: 'right' }]);
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.commandId === 'media.import'), []);
+  for (const id of ['media.insert', 'media.rename', 'media.import']) assert.ok((COMMAND_IDS as readonly string[]).includes(id), id);
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'F2').map((b) => [b.scope, b.commandId]).sort(), [['project', 'track.rename'], ['right', 'media.rename']]);
+  assert.ok(CUBASE_PRESET.some((b) => b.chord === 'Enter' && b.scope === 'window' && b.commandId === 'focus.enterZone'), 'the window\'s Enter stays');
+});

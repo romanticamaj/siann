@@ -16,6 +16,12 @@
 // features.load, features.loudness and meter.reset_loudness none of the three
 // ids is in the DOM, the empty boxes take the two tokens' widths and nothing
 // beside them moves; (e) under 1300 px the DSP load and its empty box go.
+// m5c-ui-media-meter (UI redesign 11.1): (f) the loudness target, kept on
+// this computer across a restart, its line and the line under it; (g) reset
+// when playback starts sends meter.reset_loudness on each start, and not when
+// turned off; (h) the DSP panel opens from the top bar, shows the poll's
+// values with no React commit and closes on Escape, the focus back on the
+// button; the options menu keeps the hold choice.
 // Waits are Playwright condition waits with bounded timeouts; none sleeps.
 
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -195,7 +201,10 @@ test('(c) the Meter tab: the master\'s wells, its peak value and the three loudn
   await expect(tab).toHaveAttribute('aria-selected', 'true');
   const panel = page.getByTestId('meter-panel');
   await expect(panel).toBeVisible();
-  await expect(panel.locator('.meter > .ch')).toHaveCount(2);
+  await expect(panel.locator('.bigmeter > .ch')).toHaveCount(2);
+  // The big meter uses the tab's height (UI redesign 11.1): taller than the strips' scale.
+  const tall = (await panel.locator('.bigmeter > .ch').first().boundingBox())!.height;
+  expect(tall).toBeGreaterThan(await tokenWidth('--meter-scale-h'));
   await expect(panel.locator('canvas')).toHaveCount(1);
   const [momentary, shortTerm, integrated] = ['loudness-momentary', 'loudness-short-term', 'loudness-integrated'].map((id) => page.getByTestId(id));
   for (const value of [momentary!, shortTerm!, integrated!]) await expect(value).toHaveText('-inf');
@@ -301,4 +310,99 @@ test('(e) under 1300 px neither the DSP load nor its empty box is displayed', as
   await expect(page.locator('.dsp-load-empty')).toHaveCount(1);
   await page.setViewportSize({ width: 1280, height: 800 });
   expect(await page.locator('.dsp-load-empty').evaluate((el) => getComputedStyle(el).display)).toBe('none');
+});
+
+const resetsSent = async () => (await sent()).filter((r) => r.method === 'meter.reset_loudness').length;
+
+test('(f) the loudness target: -14 by default, kept across a restart; its line moves and the line under it compares the integrated value', async () => {
+  await launch();
+  await page.locator('[data-part="tab-meter"]').click();
+  const target = page.getByTestId('meter-target');
+  await expect(target).toHaveValue('-14');
+  const line = page.getByTestId('meter-target-line');
+  await expect.poll(() => line.evaluate((el) => (el as HTMLElement).style.left)).toBe('53.3%');
+  await target.selectOption('-23');
+  await expect.poll(() => line.evaluate((el) => (el as HTMLElement).style.left)).toBe('23.3%');
+  // Playing: the integrated value is above -23, so the line says so in the warning colour.
+  await client!.call('transport.play');
+  await expect(page.getByTestId('loudness-integrated')).toHaveText(LUFS, { timeout: 10_000 });
+  const delta = page.getByTestId('meter-delta');
+  await expect(delta).toContainText('above the target', { timeout: 10_000 });
+  await expect(delta).toHaveClass(/\bover\b/);
+  const bar = page.getByTestId('meter-short-bar');
+  await expect.poll(async () => parseFloat(await bar.evaluate((el) => (el as HTMLElement).style.width))).toBeGreaterThan(0);
+  await client!.call('transport.stop');
+  // Kept on this computer: the same user data after a restart.
+  await launch();
+  await page.locator('[data-part="tab-meter"]').click();
+  await expect(page.getByTestId('meter-target')).toHaveValue('-23');
+  expect(JSON.parse((await page.evaluate(() => localStorage.getItem('siann.meter.v1')))!)).toMatchObject({ target: -23 });
+});
+
+test('(g) reset when playback starts sends meter.reset_loudness on each start; turned off it sends none', async () => {
+  await launch();
+  await page.locator('[data-part="tab-meter"]').click();
+  const box = page.getByTestId('meter-reset-on-play');
+  await expect(box).toBeChecked();
+  const before = await resetsSent();
+  await client!.call('transport.play');
+  await expect.poll(resetsSent).toBe(before + 1);
+  await client!.call('transport.stop');
+  await expect(page.getByTestId('loudness-momentary')).toHaveText('-inf', { timeout: 10_000 });
+  await client!.call('transport.play');
+  await expect.poll(resetsSent).toBe(before + 2);
+  await client!.call('transport.stop');
+  await box.uncheck();
+  await expect(page.getByTestId('loudness-momentary')).toHaveText('-inf', { timeout: 10_000 });
+  await client!.call('transport.play');
+  await expect(page.getByTestId('loudness-integrated')).toHaveText(LUFS, { timeout: 10_000 });
+  expect(await resetsSent()).toBe(before + 2);
+  await client!.call('transport.stop');
+  // The options menu (the gear): the hold's two choices, reset on play and the targets.
+  await page.getByTestId('meter-options').click();
+  const menu = page.getByTestId('meter-options-menu');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByTestId('meter-hold-timed')).toHaveAttribute('aria-checked', 'true');
+  await menu.getByTestId('meter-hold-reset').click();
+  await expect(menu).toHaveCount(0);
+  await page.getByTestId('meter-options').click();
+  await expect(page.getByTestId('meter-hold-reset')).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('meter-options-menu')).toHaveCount(0);
+  await expect(page.getByTestId('meter-options')).toBeFocused();
+  expect(JSON.parse((await page.evaluate(() => localStorage.getItem('siann.meter.v1')))!)).toMatchObject({ resetOnPlay: false, hold: 'reset' });
+});
+
+test('(h) the DSP panel opens from the top bar with the poll\'s values, commits nothing per poll, and closes on Escape', async () => {
+  await launch({ SIANN_SHELL_PROFILING: '1' });
+  const dsp = page.locator('[data-part="dsp-load"]');
+  await expect(dsp).toHaveAttribute('aria-expanded', 'false');
+  expect(await client!.call('transport.play')).toMatchObject({ playing: true });
+  await expect.poll(async () => (await polledLoad())?.average ?? 0).toBeGreaterThan(0.2);
+  await dsp.click();
+  const panel = page.getByTestId('dsp-panel');
+  await expect(panel).toBeVisible();
+  await expect(dsp).toHaveAttribute('aria-expanded', 'true');
+  const agrees = async () => {
+    const load = (await polledLoad())!;
+    return (await page.getByTestId('dsp-average').textContent()) === percent(load.average) && (await page.getByTestId('dsp-peak').textContent()) === percent(load.peak);
+  };
+  await expect.poll(agrees).toBe(true);
+  await expect(page.getByTestId('dsp-dropouts')).toHaveText(/^\d+$/);
+  await expect(panel).toContainText('buffer');
+  await expect(panel).toContainText('ms');
+  const before = await commitsOf('dsp-panel');
+  const polls = (await sent()).filter((r) => r.method === 'engine.status').length;
+  await expect.poll(async () => (await sent()).filter((r) => r.method === 'engine.status').length, { timeout: 10_000 }).toBeGreaterThan(polls + 2);
+  await expect.poll(agrees).toBe(true);
+  expect(await commitsOf('dsp-panel')).toBe(before);
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(dsp).toBeFocused();
+  // Audio settings... opens Studio Setup.
+  await dsp.click();
+  await page.getByTestId('dsp-audio-settings').click();
+  await expect(page.getByTestId('dsp-panel')).toHaveCount(0);
+  await expect(page.getByTestId('studio-setup')).toBeVisible();
+  await client!.call('transport.stop');
 });

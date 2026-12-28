@@ -3012,3 +3012,80 @@ test('Toolbar and ruler tour (m5c-ui-toolbar-ruler)', async () => {
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: toolbar and ruler states to ${number - 1} in ${OUT}`);
 });
+
+// m5c-ui-media-meter (UI redesign 11.1, "The Media tab", "Import options",
+// "The Meter tab", "The DSP panel"): appended states. References (Chinese
+// only): 2026-12-20-siann-ux-review/mix-ai/shots/media.png, meter.png and
+// dialogs.png.
+const MEDIA_METER_FEATURE = 'm5c-ui-media-meter';
+
+test('Media and meter tour (m5c-ui-media-meter)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== MEDIA_METER_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(90, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: MEDIA_METER_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-media-meter-'));
+  let engine: EngineClient | undefined;
+  try {
+    const bundle = prepareBundle();
+    // An unused file for the Unused filter and the footer's Remove.
+    const extra = path.join(scratch, 'audio', 'pad_swell.wav');
+    writeWav(extra, 2, (t) => 0.3 * Math.sin(TAU * 220 * t) * Math.min(1, t));
+    cli('import', bundle, extra, '--media-id', 'med_padswell');
+    cliExec(bundle, { op: 'media.rename', mediaId: 'med_padswell', name: 'pad_swell.wav' });
+    await launch(path.dirname(bundle));
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await page.getByTestId('tab-right-media').click();
+    await expect(page.getByTestId('media-tab')).toBeVisible();
+    await page.getByTestId('media-row-med_padswell').click();
+    await expect(page.locator('.mrow canvas.wf').first()).toBeVisible();
+    await shoot(page, 'Media tab: waveforms, the filter and the footer', 'The Media tab: the search, All N / Unused N and "Import audio files…"; one row per file with its waveform, name, length, the channel badge and its use count or "Unused" (no rate column). The unused pad_swell.wav is selected: the footer names it and holds Insert at cursor (Enter), Rename (F2) and Remove. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/media.png.', { number: next(), ...feature });
+    await page.getByTestId('media-row-med_kick').click();
+    await expect(page.getByTestId('media-remove')).toBeDisabled();
+    await shoot(page, 'Media tab: a used file cannot be removed', 'A file that clips use is selected: Remove is disabled and the footer says why ("used by N clips, so it cannot be removed"). Reference: media.png.', { number: next(), ...feature });
+    await app!.evaluate(({ dialog }, files) => {
+      (dialog as unknown as Record<string, unknown>).showOpenDialog = async () => ({ canceled: false, filePaths: files });
+    }, [extra, path.join(scratch, 'audio', 'kick.wav'), path.join(scratch, 'audio', 'snare.wav')]);
+    await page.getByTestId('track-header-trk_voxbg').click();
+    await page.getByTestId('tab-right-media').click();
+    await page.getByTestId('media-import').click();
+    await expect(page.getByTestId('import-dialog')).toBeVisible();
+    await shoot(page, 'Import options', 'After files are chosen (or dropped on the Media tab) the import options ask where they go: the media list only, on the selected track (Vox BG) one after another from the cursor, or each file on a new track; the formats and the conversion to the project\'s rate, and "Remember my choice". Reference: 2026-12-20-siann-ux-review/mix-ai/shots/dialogs.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('import-dialog')).toHaveCount(0);
+    // The Meter tab while the session plays.
+    await page.getByTestId('tab-right-meter').click();
+    await expect(page.getByTestId('meter-panel')).toBeVisible();
+    engine = await engineClient(page);
+    await engine.call('transport.play');
+    await expect(page.getByTestId('loudness-short-term')).toHaveText(/^[-+]?\d+\.\d$/, { timeout: 10_000 });
+    await expect(page.getByTestId('meter-delta')).not.toBeEmpty({ timeout: 10_000 });
+    await shoot(page, 'Meter tab: the big meter and the loudness target', 'The Meter tab while the session plays: the master\'s two channels over the tab\'s height with the scale, the peak value; short-term loudness large with its bar and the target\'s line, momentary and integrated, the target (-14 LUFS by default) and the line comparing the integrated value, "Reset when playback starts" and the reset. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/meter.png.', { number: next(), ...feature });
+    await page.getByTestId('meter-options').click();
+    await expect(page.getByTestId('meter-options-menu')).toBeVisible();
+    await shoot(page, 'Meter tab: the options menu', 'The gear at the head\'s right opens the meter options: the peak line\'s hold (1.5 s or until reset), reset loudness when playback starts, and the loudness target. Reference: dialogs.png (電平表選項).', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await page.locator('[data-part="dsp-load"]').click();
+    await expect(page.getByTestId('dsp-panel')).toBeVisible();
+    await expect(page.getByTestId('dsp-average')).toHaveText(/^\d+%$/);
+    await shoot(page, 'DSP panel', 'A click on the top bar\'s DSP load opens its panel: the average and peak load with bars, the dropouts, the device line (device · buffer · latency) and "Audio settings…", which opens Studio Setup. Reference: meter.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await engine.call('transport.stop');
+  } finally {
+    engine?.close();
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: media and meter states to ${number - 1} in ${OUT}`);
+});

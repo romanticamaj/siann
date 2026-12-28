@@ -153,3 +153,15 @@ test('the dialog with a query shows only what matches, and says so when nothing 
   const none = withLocale('en', () => renderToStaticMarkup(<KeyCommands open onClose={() => undefined} platform="other" initialQuery="zzzz" />));
   assert.ok(none.includes(`data-testid="key-commands-none">${say(t, 'keys.none')}<`), none);
 });
+
+// m5c-ui-media-meter: the Media tab's three commands are listed under Zones,
+// with their keys written for the platform (Enter and F2 in the right zone).
+test('the Media tab\'s Insert at cursor, Rename and Import Audio Files... are listed with their keys (m5c-ui-media-meter)', () => {
+  for (const id of ['media.insert', 'media.rename', 'media.import'] as const) {
+    assert.equal(categoryOf(id), 'zones', id);
+    for (const locale of LOCALES) assert.ok(commandName(translator(locale), id).length > 0, `${locale} ${id}`);
+  }
+  assert.deepEqual(chordsOf('media.insert').map((c) => formatChord(c, 'other')), ['Enter']);
+  assert.deepEqual(chordsOf('media.rename').map((c) => formatChord(c, 'other')), ['F2']);
+  assert.deepEqual(chordsOf('media.import'), []);
+});

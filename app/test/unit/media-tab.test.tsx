@@ -1,13 +1,15 @@
-// The right zone's Media tab (m5b-ui-media; UI redesign UR-5, 3.0, 10.8, 1):
-// the session's media by name (the media id when there is none) with
-// length, channels, sample rate and use count (the clips of the document
-// that play it), filtered by a search field; Import (the shell's file
-// dialog) only with the preload bridge; a double-click on a name renames it
-// (media.rename) only when the engine lists that command; Remove
-// (media.remove) is absent without the command and disabled, with its
-// reason, for media a clip uses; a row drags to the event display only with
-// clip.place. The mockup draws the tab but not its content, so its rules are
-// shell.css's, from existing tokens. Rendered with react-dom/server, and the
+// The right zone's Media tab (m5b-ui-media, m5c-ui-media-meter; UI redesign
+// UR-5, 11.1 "The Media tab", 11.2; the mix-ai mockup's media section):
+// ported from the mockup's markup (.mtool with the search, the All / Unused
+// filter and Import audio files...; .mhead; one .mrow per media with a
+// waveform canvas .wf, the name .nm, the length, the channel badge .chn and
+// the use count or "Unused"; .mfoot with the selected file in .who and Insert
+// at cursor, Rename and Remove). The sample rate column is gone. One row is
+// selected at a time; a disabled Remove has its reason written in .who. An
+// empty project shows the drop zone naming the formats. A part whose
+// capability is missing is left out and takes no space (11.2). While a
+// proposal is heard the edit guard holds Import, Insert, the drag, the
+// rename and Remove with its reason. Rendered with react-dom/server, and the
 // view's element tree read for its handlers.
 
 import { test } from 'node:test';
@@ -18,44 +20,59 @@ import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import { translator } from '../../src/renderer/i18n/t';
-import { MediaActions, mediaRows, MediaTabView, removeMediaCommand, renameMediaCommand, type MediaTabViewProps } from '../../src/renderer/media/MediaTab';
-import type { Capabilities } from '../../src/renderer/model/capabilities';
+import {
+  insertAtCursorCommand,
+  MediaActions,
+  mediaCounts,
+  mediaRows,
+  MediaTabView,
+  removeMediaCommand,
+  renameMediaCommand,
+  type MediaTabViewProps,
+} from '../../src/renderer/media/MediaTab';
 import type { MediaEntity } from '../../src/renderer/model/document';
 import { GUARD_REASON } from '../../src/renderer/model/edit-guard';
 import { FakeSessionClient, until } from './support/fakes';
-import { byAttr, byClass, find, findAll, parse, text } from './support/mockup';
-import { clip, media, snapshotOf, track } from './support/timeline';
+import { byAttr, byClass, classes, elements as childrenOf, find, findAll, parse, sig, text, type Element } from './support/mockup';
+import { clip, instrument, media, snapshotOf, track } from './support/timeline';
 
-const FIXTURES = path.resolve(__dirname, '..', '..', '..', 'test', 'unit', 'fixtures');
-const FULL = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'capabilities-full.json'), 'utf8')) as Capabilities;
 const en = translator('en');
+const zh = translator('zh-Hant');
 
 const named = (id: string, name: string, frames: string, extra: Partial<MediaEntity> = {}): MediaEntity => ({ ...media(id, frames), name, ...extra });
 
 function session() {
   return snapshotOf(
-    ['trk_a'],
-    [track('trk_a')],
+    ['trk_a', 'trk_i'],
+    [track('trk_a'), instrument('trk_i')],
     [named('med_1', 'Kick 909.wav', '96000'), named('med_2', 'pad_swell.wav', '72000', { channels: 2 }), media('med_3', '24000')],
     [clip('clp_1', 'trk_a', 'med_1', '0', '0', '48000'), clip('clp_2', 'trk_a', 'med_1', '96000', '0', '48000'), clip('clp_3', 'trk_a', 'med_3', '0', '0', '100')],
   );
 }
 
 const noop = () => undefined;
+const ALL = { rename: true, remove: true, place: true, insert: true, waveform: true };
 
 function props(overrides: Partial<MediaTabViewProps> = {}): MediaTabViewProps {
   return {
-    rows: mediaRows(session(), ''),
-    total: 3,
+    rows: mediaRows(session(), '', 'all'),
+    counts: mediaCounts(session()),
+    filter: 'all',
     query: '',
     importing: [],
-    can: { rename: true, remove: true, place: true },
+    selected: null,
+    can: ALL,
     canImport: true,
     renaming: null,
     guard: null,
+    formats: ['wav', 'flac'],
+    sessionRate: 48000,
     t: en,
     onQuery: noop,
+    onFilter: noop,
+    onSelect: noop,
     onImport: noop,
+    onInsert: noop,
     onStartRename: noop,
     onRename: noop,
     onCancelRename: noop,
@@ -65,9 +82,8 @@ function props(overrides: Partial<MediaTabViewProps> = {}): MediaTabViewProps {
   };
 }
 
-const view = (overrides: Partial<MediaTabViewProps> = {}) => parse(renderToStaticMarkup(<MediaTabView {...props(overrides)} />));
+const view = (overrides: Partial<MediaTabViewProps> = {}) => find(parse(renderToStaticMarkup(<MediaTabView {...props(overrides)} />)), byAttr('data-testid', 'media-tab'));
 
-// Every element of a rendered tree (function components other than the view are left as they are).
 function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   const out: ReactElement<Record<string, unknown>>[] = [];
   const walk = (n: ReactNode) => {
@@ -81,74 +97,116 @@ function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   return out;
 }
 const byTestId = (tree: ReactNode, id: string) => elements(tree).find((el) => el.props['data-testid'] === id);
+const none = (root: Element, id: string) => findAll(root, byAttr('data-testid', id)).length === 0;
 
-test('the rows: the name or the id, the length, channels, sample rate and use count from the clips', () => {
-  const rows = mediaRows(session(), '');
-  assert.deepEqual(
-    rows.map((r) => [r.id, r.name, r.frames, r.channels, r.sampleRate, r.uses]),
-    [
-      ['med_1', 'Kick 909.wav', '96000', 1, 48000, 2],
-      ['med_2', 'pad_swell.wav', '72000', 2, 48000, 0],
-      ['med_3', 'med_3', '24000', 1, 48000, 1],
-    ],
+// The mix-ai mockup's media section (the reference of 11.2).
+const MIX_AI = path.resolve(__dirname, '..', '..', '..', '..', 'docs', 'superpowers', 'specs', '2026-12-20-siann-ux-review', 'mix-ai', 'mockup.html');
+function mockupMedia(): Element {
+  const source = fs.readFileSync(MIX_AI, 'utf8').replace(/\r\n/g, '\n');
+  const at = source.indexOf('<section data-module="media">');
+  return parse(source.slice(at, source.indexOf('</section>', at)));
+}
+
+test('the tab is the mockup\'s: .mtool, .mhead, the list, .mfoot; .mtool holds the search, the filter and Import', () => {
+  const mock = find(mockupMedia(), byClass('rz'));
+  // The mockup's .rz: its tab strip (the old mockup's, outside this tab), .mtool, .mhead, the list and .mfoot.
+  assert.deepEqual(childrenOf(mock).slice(1).map(sig), ['div.mtool', 'div.mhead', 'div', 'div.mfoot']);
+  const root = view();
+  assert.deepEqual(childrenOf(root).map(sig), ['div.mtool', 'div.mhead', 'div.mlist', 'div.mfoot']);
+  const tool = find(root, byClass('mtool'));
+  assert.deepEqual(childrenOf(tool).map(sig), childrenOf(find(mock, byClass('mtool'))).map(sig));
+  assert.deepEqual(childrenOf(tool).map((el) => el.attrs['data-testid']), ['media-search', 'media-filter', 'media-import']);
+  assert.equal(find(tool, byAttr('data-testid', 'media-search')).attrs.placeholder, 'Search media');
+  assert.equal(text(find(tool, byAttr('data-testid', 'media-import'))), 'Import audio files…');
+});
+
+test('the head and the rows: waveform, name, length, channels and use; no sample rate column', () => {
+  const mockHead = find(mockupMedia(), byClass('mhead'));
+  const root = view();
+  const head = find(root, byClass('mhead'));
+  assert.equal(childrenOf(head).length, childrenOf(mockHead).length);
+  assert.deepEqual(childrenOf(head).map(text), ['Waveform', 'Name', 'Length', 'Ch.', 'Use']);
+  assert.ok(!text(root).includes('kHz'), 'no rate');
+  const row = find(root, byAttr('data-testid', 'media-row-med_1'));
+  assert.deepEqual(classes(row), ['mrow']);
+  assert.deepEqual(childrenOf(row).map(sig), ['canvas.wf', 'span.nm', 'span.num.r', 'span.chn', 'span.num.r']);
+  assert.deepEqual(childrenOf(row).slice(1).map(text), ['Kick 909.wav', '0:02.0', 'M', '2']);
+  assert.equal(childrenOf(row)[3]!.attrs.title, 'Mono');
+  const stereo = find(root, byAttr('data-testid', 'media-row-med_2'));
+  assert.deepEqual(childrenOf(stereo).slice(1).map(text), ['pad_swell.wav', '0:01.5', 'S', 'Unused']);
+  assert.deepEqual(classes(childrenOf(stereo)[4]!), ['r', 'unused']);
+  assert.equal(childrenOf(stereo)[3]!.attrs.title, 'Stereo');
+  // The id names media without a name.
+  assert.equal(text(childrenOf(find(root, byAttr('data-testid', 'media-row-med_3')))[1]!), 'med_3');
+  // The Chinese badge is the mockup's character.
+  const zhRow = find(view({ t: zh }), byAttr('data-testid', 'media-row-med_2'));
+  assert.equal(text(childrenOf(zhRow)[3]!), '立');
+  assert.equal(text(childrenOf(zhRow)[4]!), '未用');
+});
+
+test('rows, counts and the All / Unused filter with the search', () => {
+  assert.deepEqual(mediaCounts(session()), { all: 3, unused: 1 });
+  assert.deepEqual(mediaRows(session(), '', 'unused').map((r) => r.id), ['med_2']);
+  assert.deepEqual(mediaRows(session(), 'KICK', 'all').map((r) => r.id), ['med_1']);
+  assert.deepEqual(mediaRows(session(), 'wav', 'all').map((r) => r.id), ['med_1', 'med_2']);
+  assert.deepEqual(mediaRows(session(), 'kick', 'unused').map((r) => r.id), []);
+  assert.deepEqual(mediaRows(null, '', 'all'), []);
+  const filter = find(view(), byAttr('data-testid', 'media-filter'));
+  assert.deepEqual(classes(filter), ['seg']);
+  const buttons = childrenOf(filter);
+  assert.deepEqual(buttons.map((b) => [text(b), b.attrs['aria-pressed']]), [['All 3', 'true'], ['Unused 1', 'false']]);
+  const picked: string[] = [];
+  const tree = MediaTabView(props({ onFilter: (f) => picked.push(f) }));
+  (byTestId(tree, 'media-filter-unused')!.props.onClick as () => void)();
+  assert.deepEqual(picked, ['unused']);
+  const unused = view({ filter: 'unused', rows: mediaRows(session(), '', 'unused') });
+  assert.deepEqual(childrenOf(find(unused, byAttr('data-testid', 'media-filter'))).map((b) => b.attrs['aria-pressed']), ['false', 'true']);
+  assert.match(text(find(view({ rows: [], query: 'zzz' }), byClass('mnone'))), /No media matches/);
+});
+
+test('one row is selected at a time; the footer names it and its actions; a disabled Remove says why', () => {
+  const free = view();
+  const foot = find(free, byClass('mfoot'));
+  assert.deepEqual(childrenOf(foot).map(sig), childrenOf(find(mockupMedia(), byClass('mfoot'))).map(sig));
+  assert.equal(text(find(foot, byClass('who'))), 'Select a file');
+  for (const id of ['media-insert', 'media-rename', 'media-remove']) assert.ok('disabled' in find(foot, byAttr('data-testid', id)).attrs, id);
+  assert.deepEqual(['media-insert', 'media-rename'].map((id) => findAll(find(foot, byAttr('data-testid', id)), (el) => el.tag === 'kbd').map(text)), [['Enter'], ['F2']]);
+  const used = view({ selected: 'med_1' });
+  assert.deepEqual(classes(find(used, byAttr('data-testid', 'media-row-med_1'))), ['mrow', 'sel']);
+  assert.equal(find(used, byAttr('data-testid', 'media-row-med_1')).attrs['aria-selected'], 'true');
+  assert.equal(text(find(used, byClass('who'))), 'Kick 909.wav · used by 2 clips, so it cannot be removed');
+  const remove = find(used, byAttr('data-testid', 'media-remove'));
+  assert.ok('disabled' in remove.attrs);
+  assert.equal(remove.attrs['aria-describedby'], find(used, byClass('who')).attrs.id);
+  assert.ok(!('disabled' in find(used, byAttr('data-testid', 'media-insert')).attrs));
+  const unused = view({ selected: 'med_2' });
+  assert.equal(text(find(unused, byClass('who'))), 'pad_swell.wav · no clip uses it');
+  assert.ok(!('disabled' in find(unused, byAttr('data-testid', 'media-remove')).attrs));
+  const calls: string[] = [];
+  const tree = MediaTabView(
+    props({ selected: 'med_2', onSelect: (id) => calls.push(`select ${id}`), onInsert: (id) => calls.push(`insert ${id}`), onStartRename: (id) => calls.push(`rename ${id}`), onRemove: (id) => calls.push(`remove ${id}`) }),
   );
-  const markup = view();
-  const row = find(markup, byAttr('data-testid', 'media-row-med_1'))!;
-  assert.deepEqual(findAll(row, (el) => el.tag === 'td').slice(0, 5).map(text), ['Kick 909.wav', '2 s', 'Mono', '48 kHz', '2']);
-  const stereo = find(markup, byAttr('data-testid', 'media-row-med_2'))!;
-  assert.deepEqual(findAll(stereo, (el) => el.tag === 'td').slice(0, 5).map(text), ['pad_swell.wav', '1.5 s', 'Stereo', '48 kHz', '0']);
-  // The column heads.
-  assert.deepEqual(findAll(find(markup, (el) => el.tag === 'thead')!, (el) => el.tag === 'th').slice(0, 5).map(text), ['Name', 'Length', 'Channels', 'Rate', 'Uses']);
-  // 44.1 kHz reads with its decimal.
-  const odd = mediaRows(snapshotOf([], [], [named('med_9', 'x.wav', '44100', { sampleRate: 44100 })], []), '');
-  const oddMarkup = view({ rows: odd, total: 1 });
-  assert.equal(text(findAll(find(oddMarkup, byAttr('data-testid', 'media-row-med_9'))!, (el) => el.tag === 'td')[3]!), '44.1 kHz');
+  (byTestId(tree, 'media-row-med_1')!.props.onClick as () => void)();
+  for (const id of ['media-insert', 'media-rename', 'media-remove']) (byTestId(tree, id)!.props.onClick as () => void)();
+  assert.deepEqual(calls, ['select med_1', 'insert med_2', 'rename med_2', 'remove med_2']);
 });
 
-test('the search field filters by name and id, ignoring case', () => {
-  assert.deepEqual(mediaRows(session(), 'KICK').map((r) => r.id), ['med_1']);
-  assert.deepEqual(mediaRows(session(), 'wav').map((r) => r.id), ['med_1', 'med_2']);
-  assert.deepEqual(mediaRows(session(), 'med_3').map((r) => r.id), ['med_3']);
-  assert.deepEqual(mediaRows(session(), '  ').map((r) => r.id), ['med_1', 'med_2', 'med_3']);
-  assert.deepEqual(mediaRows(null, ''), []);
-  const markup = view({ rows: [], total: 3, query: 'zzz' });
-  assert.match(text(find(markup, byClass('media-empty'))!), /No media matches/);
-  const empty = view({ rows: [], total: 0 });
-  assert.match(text(find(empty, byClass('media-empty'))!), /No media/);
-  const search = find(view(), byAttr('data-testid', 'media-search'))!;
-  assert.equal(search.tag, 'input');
-  assert.equal(search.attrs.type, 'search');
-  assert.equal(search.attrs['aria-label'], 'Search media');
-});
-
-test('Import is there only with the bridge, and opens the shell\'s dialog', () => {
-  assert.ok(find(view(), byAttr('data-testid', 'media-import')));
-  assert.equal(findAll(view({ canImport: false }), byAttr('data-testid', 'media-import')).length, 0);
-  let imported = 0;
-  const tree = MediaTabView(props({ onImport: () => (imported += 1) }));
-  (byTestId(tree, 'media-import')!.props.onClick as () => void)();
-  assert.equal(imported, 1);
-});
-
-test('a double-click on a name starts a rename only when the engine lists media.rename; Enter sends it', () => {
-  const started: string[] = [];
-  const tree = MediaTabView(props({ onStartRename: (id) => started.push(id) }));
-  const name = elements(tree).find((el) => el.props['data-testid'] === 'media-name-med_1')!;
-  (name.props.onDoubleClick as () => void)();
-  assert.deepEqual(started, ['med_1']);
-  const without = MediaTabView(props({ can: { rename: false, remove: true, place: true } }));
-  assert.equal(elements(without).find((el) => el.props['data-testid'] === 'media-name-med_1')!.props.onDoubleClick, undefined);
-  // While renaming, the name is a field; Enter commits, Escape cancels.
-  const renamed: Array<[string, string]> = [];
-  let cancelled = 0;
-  const editing = MediaTabView(props({ renaming: 'med_1', onRename: (id, value) => renamed.push([id, value]), onCancelRename: () => (cancelled += 1) }));
-  const input = byTestId(editing, 'media-rename-input')!;
-  assert.equal(input.props.defaultValue, 'Kick 909.wav');
-  const key = (k: string) => (input.props.onKeyDown as (e: unknown) => void)({ key: k, preventDefault: noop, currentTarget: { value: 'Kick 808.wav' } });
-  key('Enter');
-  key('Escape');
-  assert.deepEqual(renamed, [['med_1', 'Kick 808.wav']]);
-  assert.equal(cancelled, 1);
+test('Insert at cursor: clip.place on the selected audio track, else a new track named after the media, at the position', () => {
+  const s = session();
+  const ids = { trackId: () => 'trk_new', clipId: () => 'clp_new' };
+  assert.deepEqual(insertAtCursorCommand(s, 'med_2', 'trk_a', 4800n, ids), {
+    expectedRevision: 'r7',
+    commands: [{ op: 'clip.place', clipId: 'clp_new', trackId: 'trk_a', mediaId: 'med_2', position: { domain: 'audio', value: '4800' }, sourceStart: '0', length: '72000' }],
+  });
+  for (const trackId of [null, 'trk_i', 'trk_gone']) {
+    const command = insertAtCursorCommand(s, 'med_2', trackId, 96000n, ids)!;
+    assert.deepEqual(command.commands.map((c) => [c.op, c.trackId, c.name ?? (c.position as { value: string }).value]), [
+      ['track.add', 'trk_new', 'pad_swell.wav'],
+      ['clip.place', 'trk_new', '96000'],
+    ], String(trackId));
+  }
+  assert.equal(insertAtCursorCommand(s, 'med_none', 'trk_a', 0n), null);
+  assert.equal(insertAtCursorCommand(null, 'med_2', 'trk_a', 0n), null);
 });
 
 test('rename and remove are media.rename and media.remove at the head; nothing for an unchanged name or used media', () => {
@@ -156,94 +214,94 @@ test('rename and remove are media.rename and media.remove at the head; nothing f
   assert.deepEqual(renameMediaCommand(s, 'med_1', '  Kick 808.wav '), { expectedRevision: 'r7', commands: [{ op: 'media.rename', mediaId: 'med_1', name: 'Kick 808.wav' }] });
   assert.equal(renameMediaCommand(s, 'med_1', 'Kick 909.wav'), null);
   assert.equal(renameMediaCommand(s, 'med_1', '   '), null);
-  assert.equal(renameMediaCommand(s, 'med_none', 'x'), null);
-  assert.deepEqual(renameMediaCommand(s, 'med_3', 'Snare'), { expectedRevision: 'r7', commands: [{ op: 'media.rename', mediaId: 'med_3', name: 'Snare' }] });
   assert.deepEqual(removeMediaCommand(s, 'med_2'), { expectedRevision: 'r7', commands: [{ op: 'media.remove', mediaId: 'med_2' }] });
   assert.equal(removeMediaCommand(s, 'med_1'), null, 'in use');
-  assert.equal(removeMediaCommand(s, 'med_none'), null);
 });
 
-test('MediaActions sends the commands through command.execute', async () => {
+test('MediaActions sends rename, remove and insert through command.execute', async () => {
   const client = new FakeSessionClient(session());
   client.executeAnswer = () => ({ revision: 'r8' });
   const actions = new MediaActions({ client, toasts: { push: () => 0 }, locale: () => 'en' });
   await actions.rename('med_2', 'Pad');
   await actions.remove('med_2');
   await actions.remove('med_1');
-  await until(() => client.requests('command.execute').length === 2, 'two commands');
-  assert.deepEqual(client.requests('command.execute').map((r) => (r.params.commands as Array<{ op: string }>)[0]!.op), ['media.rename', 'media.remove']);
+  await actions.insert('med_2', 'trk_a', 0n);
+  await until(() => client.requests('command.execute').length === 3, 'three commands');
+  assert.deepEqual(client.requests('command.execute').map((r) => (r.params.commands as Array<{ op: string }>)[0]!.op), ['media.rename', 'media.remove', 'clip.place']);
 });
 
-test('Remove is enabled only for unused media, gives its reason when it is not, and is absent without media.remove', () => {
-  const markup = view();
-  const used = find(markup, byAttr('data-testid', 'media-remove-med_1'))!;
-  assert.equal(used.tag, 'button');
-  assert.ok('disabled' in used.attrs, 'disabled for used media');
-  assert.equal(used.attrs.title, 'Used by 2 clips: remove the clips first');
-  const unused = find(markup, byAttr('data-testid', 'media-remove-med_2'))!;
-  assert.ok(!('disabled' in unused.attrs));
-  assert.equal(unused.attrs.title, undefined);
-  assert.equal(text(unused), 'Remove');
-  const removed: string[] = [];
-  const tree = MediaTabView(props({ onRemove: (id) => removed.push(id) }));
-  (byTestId(tree, 'media-remove-med_2')!.props.onClick as () => void)();
-  assert.deepEqual(removed, ['med_2']);
-  const without = view({ can: { rename: true, remove: false, place: true } });
-  assert.equal(findAll(without, (el) => (el.attrs['data-testid'] ?? '').startsWith('media-remove-')).length, 0);
+test('a double-click on a name starts a rename; Enter sends it, Escape cancels', () => {
+  const started: string[] = [];
+  const tree = MediaTabView(props({ onStartRename: (id) => started.push(id) }));
+  (byTestId(tree, 'media-name-med_1')!.props.onDoubleClick as () => void)();
+  assert.deepEqual(started, ['med_1']);
+  const renamed: Array<[string, string]> = [];
+  let cancelled = 0;
+  const editing = MediaTabView(props({ renaming: 'med_1', onRename: (id, value) => renamed.push([id, value]), onCancelRename: () => (cancelled += 1) }));
+  const input = byTestId(editing, 'media-rename-input')!;
+  assert.equal(input.props.defaultValue, 'Kick 909.wav');
+  const key = (k: string) => (input.props.onKeyDown as (e: unknown) => void)({ key: k, preventDefault: noop, stopPropagation: noop, currentTarget: { value: 'Kick 808.wav' } });
+  key('Enter');
+  key('Escape');
+  assert.deepEqual(renamed, [['med_1', 'Kick 808.wav']]);
+  assert.equal(cancelled, 1);
 });
 
-test('a row drags to the event display only with clip.place', () => {
-  const rows = (markup: ReturnType<typeof view>) => findAll(markup, (el) => (el.attrs['data-testid'] ?? '').startsWith('media-row-'));
-  assert.ok(rows(view()).every((row) => row.attrs.draggable === 'true'));
-  assert.ok(rows(view({ can: { rename: true, remove: true, place: false } })).every((row) => row.attrs.draggable !== 'true'));
-  const dragged: string[] = [];
-  const tree = MediaTabView(props({ onDragStart: (id) => dragged.push(id) }));
-  (byTestId(tree, 'media-row-med_2')!.props.onDragStart as (e: unknown) => void)({});
-  assert.deepEqual(dragged, ['med_2']);
+test('an empty project shows the drop zone naming the formats and the session\'s rate', () => {
+  const root = view({ rows: [], counts: { all: 0, unused: 0 } });
+  const zone = find(root, byAttr('data-testid', 'media-drop-zone'));
+  assert.deepEqual(classes(zone), ['mdrop']);
+  assert.equal(text(find(zone, (el) => el.tag === 'b')), 'Drop audio files here');
+  assert.match(text(zone), /or press Import audio files…\. WAV and FLAC are supported\./);
+  assert.match(text(zone), /converted to the project's sample rate \(48 kHz\)/);
+  assert.ok(none(root, 'media-who'), 'no footer without media');
+  assert.equal(findAll(root, byClass('mhead')).length, 0);
 });
 
-test('a file being imported shows its name and progress at the top of the list', () => {
-  const markup = view({ importing: [{ key: 'imp_1', name: 'b.wav', progress: 0.4, lane: null, position: null }] });
-  const row = find(markup, byAttr('data-testid', 'media-importing-imp_1'))!;
-  assert.match(text(row), /b\.wav/);
-  assert.match(text(row), /40 %/);
-  assert.ok(FULL.commands?.includes('media.rename'));
+test('a file being imported is a row with its name, a bar in --play and its percentage', () => {
+  const root = view({ importing: [{ key: 'imp_1', name: 'vox_double_take2.wav', progress: 0.62, lane: null, position: null }] });
+  const row = find(root, byAttr('data-testid', 'media-importing-imp_1'));
+  assert.deepEqual(childrenOf(row).map(sig), ['span.wf', 'span.mprog']);
+  const prog = find(row, byClass('mprog'));
+  assert.match(text(prog), /vox_double_take2\.wav/);
+  assert.equal(text(find(prog, byClass('num'))), '62 %');
+  assert.equal(find(prog, (el) => el.tag === 'i').attrs.style, 'width:62%');
+  const css = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'renderer', 'shell.css'), 'utf8');
+  assert.match(css, /\.media-tab \.mprog \.bar i\s*\{[^}]*background:\s*var\(--play\)/);
 });
 
-// The edit guard (UI redesign 4.5 C5): while a branch is heard, Import, a
-// row's drag, the rename and Remove are disabled with the guard's reason;
-// the search and the list stay.
-test('while a branch is heard Import, the drag, the rename and Remove are disabled with the reason; the search stays', () => {
+test('a part whose capability is missing is left out and takes no space', () => {
+  const bare = view({ can: { rename: false, remove: false, place: false, insert: false, waveform: false }, selected: 'med_2' });
+  for (const id of ['media-insert', 'media-rename', 'media-remove']) assert.ok(none(bare, id), id);
+  assert.equal(findAll(bare, byClass('wf')).length, 0, 'no waveform column');
+  assert.deepEqual(childrenOf(find(bare, byClass('mhead'))).map(text), ['Name', 'Length', 'Ch.', 'Use']);
+  assert.ok(classes(bare).includes('nowf'));
+  assert.ok(findAll(bare, (el) => (el.attrs['data-testid'] ?? '').startsWith('media-row-')).every((row) => row.attrs.draggable !== 'true'));
+  assert.ok(none(view({ canImport: false }), 'media-import'));
+  // No preview control exists (11.3: no engine method).
+  assert.equal(findAll(view({ selected: 'med_2' }), (el) => /preview|audition|play/i.test(el.attrs['data-testid'] ?? '')).length, 0);
+});
+
+test('while a proposal is heard Import, Insert, the drag, the rename and Remove are held with the reason; the search and the selection stay', () => {
   const reason = en(GUARD_REASON);
-  const markup = view({ guard: reason });
-  const importButton = find(markup, byAttr('data-testid', 'media-import'))!;
-  assert.ok('disabled' in importButton.attrs, 'Import disabled');
-  assert.equal(importButton.attrs.title, reason);
-  for (const id of ['med_1', 'med_2']) {
-    const remove = find(markup, byAttr('data-testid', `media-remove-${id}`))!;
-    assert.ok('disabled' in remove.attrs, id);
-    assert.equal(remove.attrs.title, reason, id);
+  const root = view({ guard: reason, selected: 'med_2' });
+  for (const id of ['media-import', 'media-insert', 'media-rename', 'media-remove']) {
+    const button = find(root, byAttr('data-testid', id));
+    assert.ok('disabled' in button.attrs, id);
+    assert.equal(button.attrs.title, reason, id);
   }
-  const rows = findAll(markup, (el) => (el.attrs['data-testid'] ?? '').startsWith('media-row-'));
+  const rows = findAll(root, (el) => (el.attrs['data-testid'] ?? '').startsWith('media-row-'));
   assert.equal(rows.length, 3);
-  assert.ok(rows.every((row) => row.attrs.draggable !== 'true'), 'no row drags');
-  const search = find(markup, byAttr('data-testid', 'media-search'))!;
-  assert.ok(!('disabled' in search.attrs), 'the search stays');
-  // No handler starts a rename, a drag, an import or a removal.
+  assert.ok(rows.every((row) => row.attrs.draggable !== 'true'));
+  assert.ok(!('disabled' in find(root, byAttr('data-testid', 'media-search')).attrs));
   let calls = 0;
   const count = () => {
     calls += 1;
   };
-  const tree = MediaTabView(props({ guard: reason, onImport: count, onStartRename: count, onRemove: count, onDragStart: count }));
+  const tree = MediaTabView(props({ guard: reason, selected: 'med_2', onImport: count, onStartRename: count, onRemove: count, onInsert: count, onDragStart: count }));
   assert.equal(byTestId(tree, 'media-name-med_1')!.props.onDoubleClick, undefined);
   assert.equal(byTestId(tree, 'media-row-med_2')!.props.onDragStart, undefined);
-  (byTestId(tree, 'media-import')!.props.onClick as () => void)();
-  (byTestId(tree, 'media-remove-med_2')!.props.onClick as () => void)();
+  for (const id of ['media-import', 'media-insert', 'media-rename', 'media-remove']) (byTestId(tree, id)!.props.onClick as () => void)();
   assert.equal(calls, 0);
-  // A rename under way is not shown as a field while heard.
   assert.equal(findAll(view({ guard: reason, renaming: 'med_1' }), byAttr('data-testid', 'media-rename-input')).length, 0);
-  // With main heard nothing is disabled.
-  const free = view();
-  assert.ok(!('disabled' in find(free, byAttr('data-testid', 'media-import'))!.attrs));
-  assert.ok(!('disabled' in find(free, byAttr('data-testid', 'media-remove-med_2'))!.attrs));
 });

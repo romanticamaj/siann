@@ -9,7 +9,7 @@
 //     .transport .tgroup (start, cycle, stop, .play, the Record hold),
 //                one .lcd (.cell position, time, locators, tempo, and the
 //                signature last: m5b-ui-signature), .tgroup with the metronome
-//     .tb-right  the DSP load (span.dsp; m5b-ui-meter), .zones (the Channel button's hold and
+//     .tb-right  the DSP load (button.dsp; m5b-ui-meter, m5c-ui-media-meter), .zones (the Channel button's hold and
 //                three .iconbtn), .aibtn with its .n
 //
 // An absent part's box is an element with no role, no tabindex, no data-part
@@ -244,7 +244,7 @@ test('the top bar has the mockup\'s structure: header.topbar > .tb-left + .trans
     'button.tbtn.record-toggle',
     'button.tbtn.wide.record-options-all',
   ]);
-  assert.deepEqual(children(markup, /<div class="tb-right">/), ['span.dsp[dsp-load]', 'span.zones[zone-buttons]', 'button.aibtn[plans-button]']);
+  assert.deepEqual(children(markup, /<div class="tb-right">/), ['button.dsp[dsp-load]', 'span.zones[zone-buttons]', 'button.aibtn[plans-button]']);
   assert.deepEqual(children(markup, /<span class="zones" /), [
     // m5b-ui-editor-channel: the Channel zone button, first of the four, off by default.
     'button.iconbtn[zone-button-channel]',
@@ -351,56 +351,82 @@ test('the locator cell on an engine without session.set_locators keeps --display
 const MOCKUP_HTML = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', '..', 'docs', 'superpowers', 'specs', '2026-11-13-siann-ui-redesign', 'mockup.html'), 'utf8');
 const WITHOUT_LOAD: Capabilities = { ...FULL, features: { ...FULL.features, load: false } };
 
-test('the DSP load is the mockup\'s markup: span.dsp[dsp-load] > DSP, span.bar > i, span.num', () => {
+test('the DSP load is the mockup\'s markup in a button: button.dsp[dsp-load] > DSP, span.bar[role=meter] > i, span.num', () => {
   // The mockup's own markup, read from mockup.html.
   const mock = /<span class="dsp" \$\{dp\('dsp-load'\)\}>(DSP )<span class="bar"><i><\/i><\/span><span class="num" style="color:var\(--tx-2\)">12%<\/span><\/span>/.exec(MOCKUP_HTML);
   assert.ok(mock, 'mockup.html still draws the DSP load as this port reads it');
   const load = countingLoad();
   const markup = render({ load });
-  const open = /<span class="dsp" data-part="dsp-load"[^>]*>/.exec(markup);
+  const open = /<button[^>]*class="dsp"[^>]*>/.exec(markup);
   assert.ok(open, markup);
-  assert.deepEqual(children(markup, /<span class="dsp" data-part="dsp-load"/), ['span.bar', 'span.num']);
-  const span = markup.slice(open.index, markup.indexOf('</span></span>', open.index) + '</span></span>'.length);
-  assert.match(span, /^<span class="dsp" data-part="dsp-load"[^>]*>DSP <span class="bar"><i><\/i><\/span><span class="num" style="color:var\(--tx-2\)"><\/span><\/span>$/, span);
+  assert.match(open[0], /data-part="dsp-load"/);
   assert.match(open[0], /data-testid="dsp-load"/);
-  assert.match(open[0], /role="meter"/);
+  assert.match(open[0], /type="button"/);
+  // m5c-ui-media-meter: the button opens the DSP panel.
+  assert.match(open[0], /aria-haspopup="dialog"/);
+  assert.match(open[0], /aria-expanded="false"/);
   assert.match(open[0], /aria-label="DSP load"/);
+  assert.ok(!/role="meter"/.test(open[0]), 'the meter role is on the bar, not the button');
+  assert.deepEqual(children(markup, /<button[^>]*class="dsp"/), ['span.bar', 'span.num']);
+  const span = markup.slice(open.index, markup.indexOf('</button>', open.index) + '</button>'.length);
+  assert.match(span, /^<button[^>]*>DSP <span class="bar" role="meter" aria-label="DSP load" aria-valuemin="0" aria-valuemax="100"><i><\/i><\/span><span class="num" style="color:var\(--tx-2\)"><\/span><\/button>$/, span);
   // Nothing of the load is read while rendering: the values are written by the binding.
   assert.equal(load.reads, 0);
   assert.equal(load.subscriptions, 0);
 });
 
-test('the DSP load binding writes the bar\'s width, the percentage and the peak tooltip on each load notification', () => {
+test('the DSP load binding writes the bar\'s width, the percentage, the peak tooltip and the warning state on each load notification', () => {
   const load = countingLoad();
   const bar = { style: { width: '' } };
   const num = { textContent: null as string | null };
   const attrs = new Map<string, string>();
-  const root = { title: '', setAttribute: (name: string, value: string) => void attrs.set(name, value) };
+  const meterAttrs = new Map<string, string>();
+  const root = { title: '', setAttribute: (name: string, value: string) => void attrs.set(name, value), removeAttribute: (name: string) => void attrs.delete(name) };
+  const meter = { setAttribute: (name: string, value: string) => void meterAttrs.set(name, value) };
   const t = translator('en');
-  const off = bindDspLoad(load, { root, bar, num }, (percent) => t('topbar.dspPeak', { percent }));
+  let latched = false;
+  const off = bindDspLoad(load, { root, meter, bar, num }, (percent) => t('topbar.dspPeak', { percent }), () => latched);
   assert.equal(load.subscriptions, 1);
   // No load yet: an empty bar at 0 %.
   assert.deepEqual([bar.style.width, num.textContent, root.title], ['0%', '0%', '']);
+  assert.equal(attrs.has('data-state'), false);
   load.set({ average: 0.123, peak: 0.31 });
   assert.deepEqual([bar.style.width, num.textContent], ['12.3%', '12%']);
   assert.equal(root.title, t('topbar.dspPeak', { percent: '31%' }));
-  assert.equal(attrs.get('aria-valuenow'), '12');
+  assert.equal(meterAttrs.get('aria-valuenow'), '12');
+  // Past 80 % average: the warning colour.
+  load.set({ average: 0.85, peak: 0.9 });
+  assert.equal(attrs.get('data-state'), 'warn');
   // Past the deadline: the text says so, the bar stops at its end.
   load.set({ average: 1.4, peak: 2.5 });
   assert.deepEqual([bar.style.width, num.textContent], ['100%', '140%']);
   assert.equal(root.title, t('topbar.dspPeak', { percent: '250%' }));
+  // A dropout since the panel was last open: the error colour.
+  latched = true;
+  load.set({ average: 0.1, peak: 0.2 });
+  assert.equal(attrs.get('data-state'), 'err');
+  latched = false;
+  load.set({ average: 0.1, peak: 0.3 });
+  assert.equal(attrs.has('data-state'), false);
   off();
   assert.equal(load.listeners.size, 0);
   load.set({ average: 0.5, peak: 0.5 });
-  assert.equal(num.textContent, '140%', 'nothing is written after unbinding');
+  assert.equal(num.textContent, '10%', 'nothing is written after unbinding');
   // The tooltip names the peak in every catalog.
   for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) assert.ok(translator(locale)('topbar.dspPeak', { percent: '31%' }).includes('31%'), locale);
+});
+
+test('the bar\'s warning and error colours are the tokens --warn and --err', () => {
+  const css = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'renderer', 'shell.css'), 'utf8');
+  assert.match(css, /\.dsp\[data-state="warn"\] \.bar i\s*\{[^}]*background:\s*var\(--warn\)/);
+  assert.match(css, /\.dsp\[data-state="err"\] \.bar i\s*\{[^}]*background:\s*var\(--err\)/);
 });
 
 test('without features.load the DSP load is absent and its box is an empty span.dsp-load-empty', () => {
   const markup = render({ capabilities: WITHOUT_LOAD });
   assert.ok(!markup.includes('data-part="dsp-load"'), 'no dsp-load id');
   assert.ok(!markup.includes('class="dsp"'), 'no .dsp');
+  assert.ok(!markup.includes('dsp-panel'), 'no panel');
   assert.deepEqual(children(markup, /<div class="tb-right">/), ['span.dsp-load-empty', 'span.zones[zone-buttons]', 'button.aibtn[plans-button]']);
   assert.match(markup, /<span class="dsp-load-empty" aria-hidden="true"><\/span>/);
   const box = /<span class="dsp-load-empty"[^>]*>/.exec(markup)![0];

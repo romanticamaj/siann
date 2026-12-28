@@ -296,6 +296,9 @@ export const DIFFERENCES: readonly Difference[] = [
   { chord: 'F2', scope: 'project', commandId: 'track.rename', cubase: 'Rename Selected Events', why: 'F2 only renames (3.6); clip names wait for E-4, so it renames the selected track (11.1)' },
   { chord: 'F3', scope: 'window', commandId: 'zone.lower.mixconsole', cubase: 'MixConsole (window)', why: 'the lower zone\'s MixConsole until the window exists (2.5, 3.6)' },
   { chord: 'F6', scope: 'window', commandId: 'focus.nextZone', cubase: 'Automation panel', why: 'zone focus (2.1, 3.6); the Automation panel takes another chord in M6a' },
+  // m5c-ui-media-meter (UI redesign 11.1, "The Media tab" (a)): in the Media tab, with a row selected.
+  { chord: 'F2', scope: 'right', commandId: 'media.rename', cubase: 'Rename Selected Events', why: 'F2 only renames (3.6); in the Media tab it renames the selected media (11.1)' },
+  { chord: 'Enter', scope: 'right', commandId: 'media.insert', cubase: 'Open/Close Editor', why: 'the Media tab\'s Insert at cursor, the footer\'s key (11.1); the window\'s Enter keeps the focus key elsewhere' },
   { chord: 'Mod+P', scope: 'window', commandId: 'media.open', cubase: 'Open Pool', why: 'the Media tab replaced the Pool (UR-5; 10.8, 1)' },
   { chord: 'Enter', scope: 'window', commandId: 'focus.enterZone', cubase: 'Open/Close Editor', why: 'the focus key, which opens the editor from the project zone with a clip selected (2.1, 3.6)' },
   { chord: 'ArrowUp', scope: 'project', commandId: 'take.previous', cubase: 'Select next / previous event; step tracks', why: 'the take lanes\' Up: the previous take where one is chosen (3.5 (c), 3.6); elsewhere the key is left to phase 3\'s stepping' },

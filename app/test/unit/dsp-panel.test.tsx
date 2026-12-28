@@ -1,0 +1,135 @@
+// The DSP panel (m5c-ui-media-meter; UI redesign 11.1, "The DSP panel"; the
+// mix-ai mockup's meter section, .menu.dsp): the top bar's DSP load is a
+// button that opens a small panel under it with the Average and Peak rows
+// (a bar and a percentage from engine.status load), the dropout count, the
+// line "device · buffer N · latency X ms" and Audio settings... (Studio
+// Setup; absent where it is unavailable). The values are written through
+// refs on each poll, never through React (5.6). The top bar's bar is the
+// warning colour above 80 % average load and the error colour once the
+// xruns rose above the count last seen with the panel open.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { isValidElement, type ReactElement, type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+
+import { translator } from '../../src/renderer/i18n/t';
+import type { EngineLoad } from '../../src/renderer/model/engine-status';
+import { parseEngineStatus } from '../../src/renderer/model/engine-status';
+import { bindDspPanel, DspPanelView, dspDeviceLine } from '../../src/renderer/shell/DspPanel';
+import { dspState, XrunLatch } from '../../src/renderer/shell/dsp-load';
+import { find, findAll, parse, sig, textOf, type Node } from './support/mockup-plan';
+
+const en = translator('en');
+const MIX_AI = path.resolve(__dirname, '..', '..', '..', '..', 'docs', 'superpowers', 'specs', '2026-12-20-siann-ux-review', 'mix-ai', 'mockup.html');
+
+function mockupPanel(): Node {
+  const source = fs.readFileSync(MIX_AI, 'utf8').replace(/\r\n/g, '\n');
+  const at = source.indexOf('<div class="menu dsp">');
+  return find(parse(source.slice(at, source.indexOf('</section>', at))), (n) => n.classes.includes('dsp'))!;
+}
+
+const STATUS = parseEngineStatus({
+  device: { id: 'asio:scarlett', sampleRate: 48000, bufferFrames: 128, inputLatencyFrames: 64, outputLatencyFrames: 190 },
+  deviceError: null,
+  xruns: '3',
+});
+
+function view(onSetup: (() => void) | undefined = () => undefined): Node {
+  const markup = renderToStaticMarkup(<DspPanelView status={STATUS} deviceName="Scarlett 4i4" t={en} onSetup={onSetup} />);
+  return find(parse(markup), (n) => n.classes.includes('dsp'))!;
+}
+
+test('the panel is the mockup\'s .menu.dsp: the head, Average, Peak, the dropouts, a rule, the device line and Audio settings...', () => {
+  const mock = mockupPanel();
+  const ours = view();
+  assert.deepEqual(ours.classes, ['menu', 'dsp']);
+  assert.equal(ours.attrs['data-testid'], 'dsp-panel');
+  assert.equal(ours.attrs.role, 'dialog');
+  assert.deepEqual(ours.children.map((n) => n.tag), mock.children.map((n) => n.tag));
+  assert.deepEqual(ours.children.slice(0, 4).map(sig), mock.children.slice(0, 4).map(sig));
+  const [head, average, peak, dropouts] = ours.children as [Node, Node, Node, Node];
+  assert.equal(textOf(head), 'Audio processing load');
+  for (const [row, label, id] of [
+    [average, 'Average', 'dsp-average'],
+    [peak, 'Peak', 'dsp-peak'],
+  ] as const) {
+    assert.deepEqual(row.children.map(sig), ['span', 'span.bar', 'span.num'], label);
+    assert.equal(textOf(row.children[0]!), label);
+    assert.equal(row.children[2]!.attrs['data-testid'], id);
+    assert.equal(textOf(row.children[2]!), '', `${label}: written through refs`);
+  }
+  assert.equal(textOf(dropouts.children[0]!), 'Dropouts');
+  assert.equal(textOf(dropouts.children[1]!), '3');
+  assert.equal(dropouts.children[1]!.attrs['data-testid'], 'dsp-dropouts');
+  assert.equal(textOf(ours.children[5]!), 'Scarlett 4i4 · buffer 128 · latency 5.3 ms');
+  const setup = ours.children[6]!;
+  assert.equal(sig(setup), 'button.btn.small');
+  assert.equal(setup.attrs['data-testid'], 'dsp-audio-settings');
+  assert.equal(textOf(setup), 'Audio settings…');
+  for (const el of findAll(ours, (n) => 'style' in n.attrs)) assert.doesNotMatch(el.attrs.style!, /#|rgb|\d+px/, el.attrs.style);
+});
+
+test('without Studio Setup there is no Audio settings button; without a device no device line', () => {
+  const ours = view(undefined);
+  assert.equal(find(ours, (n) => n.attrs['data-testid'] === 'dsp-audio-settings'), undefined);
+  assert.equal(dspDeviceLine(null, en, 'x'), null);
+  assert.equal(dspDeviceLine(parseEngineStatus({ device: null, deviceError: null, xruns: null }), en, 'x'), null);
+  assert.equal(dspDeviceLine(STATUS, translator('zh-Hant'), 'Scarlett 4i4'), 'Scarlett 4i4 · 緩衝 128 · 延遲 5.3 ms');
+});
+
+test('Audio settings... opens Studio Setup and closes the panel', () => {
+  const calls: string[] = [];
+  const tree = DspPanelView({ status: STATUS, deviceName: 'Scarlett 4i4', t: en, onSetup: () => calls.push('setup'), onClose: () => calls.push('close') });
+  const elements: ReactElement<Record<string, unknown>>[] = [];
+  const walk = (n: ReactNode) => {
+    if (Array.isArray(n)) return n.forEach(walk);
+    if (!isValidElement(n)) return;
+    const el = n as ReactElement<Record<string, unknown>>;
+    elements.push(el);
+    walk(el.props.children as ReactNode);
+  };
+  walk(tree);
+  (elements.find((el) => el.props['data-testid'] === 'dsp-audio-settings')!.props.onClick as () => void)();
+  assert.deepEqual(calls, ['close', 'setup']);
+});
+
+test('the panel\'s values are written from the load channel on each poll, not through React', () => {
+  let value: EngineLoad | null = null;
+  const listeners = new Set<() => void>();
+  const source = { getLoad: () => value, subscribeLoad: (l: () => void) => (listeners.add(l), () => void listeners.delete(l)) };
+  const el = () => ({ style: { width: '' }, textContent: null as string | null });
+  const targets = { averageBar: el(), averageNum: el(), peakBar: el(), peakNum: el() };
+  const off = bindDspPanel(source, targets);
+  assert.deepEqual([targets.averageBar.style.width, targets.averageNum.textContent, targets.peakNum.textContent], ['0%', '0%', '0%']);
+  value = { average: 0.123, peak: 0.31 };
+  for (const l of [...listeners]) l();
+  assert.deepEqual([targets.averageBar.style.width, targets.averageNum.textContent, targets.peakBar.style.width, targets.peakNum.textContent], ['12.3%', '12%', '31.0%', '31%']);
+  off();
+  assert.equal(listeners.size, 0);
+  const sourceText = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'src', 'renderer', 'shell', 'DspPanel.tsx'), 'utf8');
+  assert.doesNotMatch(sourceText, /getLoad\(\)\s*\?\.|useSyncExternalStore\([^)]*Load/);
+});
+
+test('the top bar\'s state: warn above 80 % average, err once the dropouts rose since the panel was last open', () => {
+  assert.equal(dspState(0.5, false), null);
+  assert.equal(dspState(0.8, false), null);
+  assert.equal(dspState(0.81, false), 'warn');
+  assert.equal(dspState(0.1, true), 'err');
+  assert.equal(dspState(0.95, true), 'err');
+  const latch = new XrunLatch();
+  assert.equal(latch.observe('2'), false, 'the first count seen is the baseline');
+  assert.equal(latch.observe('2'), false);
+  assert.equal(latch.observe('3'), true, 'a dropout latches');
+  assert.equal(latch.observe('3'), true, 'and stays');
+  latch.acknowledge();
+  assert.equal(latch.observe('3'), false, 'opening the panel clears it');
+  assert.equal(latch.observe(null), false);
+  assert.equal(latch.observe('4'), true);
+  // A new engine (the count restarts lower) is a new baseline.
+  latch.acknowledge();
+  assert.equal(latch.observe('0'), false);
+  assert.equal(latch.observe('1'), true);
+});
