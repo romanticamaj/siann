@@ -763,9 +763,20 @@ jobs:
     timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
-      - name: Every job passed or was skipped
+      - name: Every job passed, or was skipped because its paths did not select it
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          # job:result:selected. A job its paths selected must succeed: a skip
+          # passes only for a job the changes job did not select.
+          SELECTED: >-
+            node:${{ needs.node.result }}:true
+            native:${{ needs.native.result }}:${{ needs.changes.outputs.native }}
+            native-arm64:${{ needs.native-arm64.result }}:${{ needs.changes.outputs.native }}
+            rtsan:${{ needs.rtsan.result }}:${{ needs.changes.outputs.native }}
+            bridge-engine:${{ needs.bridge-engine.result }}:${{ needs.changes.outputs.bridge }}
+            desktop:${{ needs.desktop.result }}:${{ needs.changes.outputs.desktop }}
+            app:${{ needs.app.result }}:${{ needs.changes.outputs.app }}
+            package:${{ needs.package.result }}:${{ needs.changes.outputs.package }}
         run: |
           echo "results: $RESULTS"
           for result in $RESULTS; do
@@ -773,4 +784,11 @@ jobs:
               success|skipped) ;;
               *) echo "a job ended with $result"; exit 1 ;;
             esac
+          done
+          for entry in $SELECTED; do
+            id=${entry%%:*}; rest=${entry#*:}; result=${rest%%:*}; selected=${rest#*:}
+            if [ "$selected" = true ] && [ "$result" != success ]; then
+              echo "$id was selected by its paths and ended with $result"
+              exit 1
+            fi
           done
