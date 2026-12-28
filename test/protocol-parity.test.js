@@ -943,3 +943,35 @@ test('the main output pair, the test tone and the input meters are documented an
     assert.match(read('docs/schemas/protocol-core-v0.md'), new RegExp(`\`${feature}\``));
   }
 });
+
+// m6c-engine-master-channel: the master's mute and inserts. The engine reports
+// features.masterMute and features.masterInserts and lists master.set_mute; the
+// client fixtures that hold them do so, and the docs name both features, the
+// command and the master owner of a plugin slot.
+test('the master channel features and master.set_mute are documented and in the fixtures', () => {
+  const full = JSON.parse(read(FULL));
+  assert.equal(full.features.masterMute, true, 'features.masterMute');
+  assert.equal(full.features.masterInserts, true, 'features.masterInserts');
+  assert.ok(full.commands.includes('master.set_mute'), 'master.set_mute in capabilities-full.json');
+  // Every fixture of an engine with the master gain has both features and the command.
+  for (const file of [FULL, ...SUBSETS]) {
+    const fixture = JSON.parse(read(file));
+    const channel = fixture.features.masterGain === true;
+    assert.equal(fixture.features.masterMute === true, channel, `features.masterMute in ${file}`);
+    assert.equal(fixture.features.masterInserts === true, channel, `features.masterInserts in ${file}`);
+    assert.equal(fixture.commands.includes('master.set_mute'), channel, `master.set_mute in ${file}`);
+  }
+  const server = read(SERVER_CPP);
+  assert.match(server, /\{"masterMute", Value\(true\)\}/);
+  assert.match(server, /\{"masterInserts", Value\(true\)\}/);
+  const core = read('docs/schemas/protocol-core-v0.md');
+  assert.match(core, /`masterMute`/);
+  assert.match(core, /`masterInserts`/);
+  const engine = read('docs/schemas/protocol-engine-v0.md');
+  assert.match(engine, /master\.set_mute \{muted\}/);
+  assert.match(engine, /features\.masterMute/);
+  assert.match(engine, /features\.masterInserts/);
+  const plugins = read('docs/schemas/protocol-plugins-v0.md');
+  assert.match(plugins, /"master": true/);
+  assert.match(read(MCP_DOC), /master\.set_mute/);
+});

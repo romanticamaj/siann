@@ -329,7 +329,7 @@
       "acceptance": [
         "The card has the words, order and states of plans-a (UX review mix-ai/report.md, section 7): waiting for you, listening to A or B, apply N of M, reject with a reason, undo. Plans that wait are apart from the history. No hash or revision number is on the card.",
         "Listening with some steps ticked leaves the plan waiting and whole (e2e that unticks, listens, stops and then applies everything). Applying a part says what becomes of the rest before it happens.",
-        "A plan the project has outrun says which values changed and can ask the agent to redo it if an agent is connected. With no agent the tab explains how to connect one. The connection's secret is shown only if the app already may show it, hidden until asked for; otherwise the tab names the command that prints it.",
+        "A plan the project has outrun says which values changed and can ask the agent to redo it if an agent is connected. With no agent the tab explains how to connect one. The connection's secret is never drawn and never reaches the renderer: a Copy connection settings button makes the main process put the address and the key on the clipboard, and the tab shows only the address and a warning not to paste it in public (decided by the maintainer, 2026-12-25).",
         "Ghosts, step navigation and the key commands work as before; moving from step to step has a key.",
         "Every new string is in the three catalogs and passes the fit check; new tokens and shared rules are the ones the report lists; the tour appends the states; the pull request attaches screenshots of the app beside the accepted mockup, in en and zh-TW (UI redesign 11.2)."
       ]

@@ -1063,3 +1063,115 @@ TEST_CASE("flattenMidi gives a track's events at the reference's samples", "[eng
     // The end of the last clip, clp_late: its length stands after its last event.
     CHECK(documentEnd(doc) == siann::time::TempoMap(root.tempo).toAudio(siann::time::MusicTime{3'960}, root.sampleRate).samples);
 }
+
+// m6c-groups-vca (spec, "Channels and I/O", M6c derived gain): a member's
+// level is its own gain plus its VCA's, outside the own clamp; a muted VCA
+// silences the member and its sends; a post-fader send follows the VCA, a
+// pre-fader send does not; a channel outside the group is unchanged.
+
+namespace {
+
+void vcaSession(Fixture& f) {
+    f.exec(kPlaceA);
+    f.exec(R"({"op":"clip.place","clipId":"clp_b","trackId":"trk_b","mediaId":"med_imp",
+        "position":{"domain":"audio","value":"2000"},"sourceStart":"0","length":"100"})");
+    f.exec(R"({"op":"vca.add","vcaId":"vca_1","name":"VCA"})");
+    f.exec(R"({"op":"group.add","groupId":"grp_1","name":"G","members":["track:trk_a"],"vcaId":"vca_1"})");
+}
+
+siann::model::EntityRef trackRef(const std::string& id) {
+    return siann::model::EntityRef{siann::model::EntityType::track, id};
+}
+
+}  // namespace
+
+TEST_CASE("vca.set_gain of -6 dB lowers a member's render 6 dB and leaves its track entity alone", "[engine][vca]") {
+    Fixture f;
+    vcaSession(f);
+    const AudioBuffer before = renderOffline(f.doc(), f.library());
+    CHECK(left(before, 1'010) == 1.0f);
+    CHECK(left(before, 2'010) == 1.0f);
+    const auto trackHash = f.doc().entityHash(trackRef("trk_a"));
+    f.exec(R"({"op":"vca.set_gain","vcaId":"vca_1","gainMilliDb":-6000})");
+    CHECK(f.doc().entityHash(trackRef("trk_a")) == trackHash);
+    const AudioBuffer after = renderOffline(f.doc(), f.library());
+    const float g = siann::graph::gainFromMilliDb(-6'000);
+    CHECK(std::abs(left(after, 1'010) - g) < 1e-6f);
+    CHECK(std::abs(right(after, 1'010) - g) < 1e-6f);
+    // trk_b is not a member.
+    CHECK(left(after, 2'010) == 1.0f);
+    // The VCA adds to the member's own gain, outside its clamp.
+    f.exec(R"({"op":"track.set_gain","trackId":"trk_a","gainMilliDb":24000})");
+    f.exec(R"({"op":"vca.set_gain","vcaId":"vca_1","gainMilliDb":6000})");
+    const AudioBuffer loud = renderOffline(f.doc(), f.library());
+    CHECK(std::abs(left(loud, 1'010) - siann::graph::gainFromMilliDb(30'000)) < 1e-4f);
+    // A group without a VCA, or a VCA without a group, changes nothing.
+    f.exec(R"({"op":"group.set_vca","groupId":"grp_1","vcaId":null})");
+    CHECK(std::abs(left(renderOffline(f.doc(), f.library()), 1'010) - siann::graph::gainFromMilliDb(24'000)) <
+          1e-4f);
+}
+
+TEST_CASE("A post-fader send follows the VCA's gain; a pre-fader send does not", "[engine][vca][buses]") {
+    for (const bool pre : {false, true}) {
+        INFO("pre-fader " << pre);
+        Fixture f;
+        vcaSession(f);
+        // Only the send reaches the master: the track's own output goes to a muted bus.
+        f.exec(addBus("bus_dry"));
+        f.exec(R"({"op":"bus.set_mute","busId":"bus_dry","mute":true})");
+        f.exec(routeTrack("trk_a", "bus_dry"));
+        f.exec(addBus("bus_fx"));
+        f.exec(addSend("snd_1", "trk_a", "bus_fx", pre));
+        f.exec(R"({"op":"vca.set_gain","vcaId":"vca_1","gainMilliDb":-6000})");
+        const AudioBuffer out = renderOffline(f.doc(), f.library());
+        if (pre) {
+            CHECK(left(out, 1'010) == 1.0f);
+        } else {
+            CHECK(std::abs(left(out, 1'010) - siann::graph::gainFromMilliDb(-6'000)) < 1e-6f);
+        }
+    }
+}
+
+TEST_CASE("A muted VCA silences its member and both kinds of send; a non-member is unchanged",
+          "[engine][vca][buses]") {
+    Fixture f;
+    vcaSession(f);
+    f.exec(addBus("bus_fx"));
+    f.exec(addSend("snd_pre", "trk_a", "bus_fx", true));
+    f.exec(addSend("snd_post", "trk_a", "bus_fx", false));
+    CHECK(left(renderOffline(f.doc(), f.library()), 1'010) == 3.0f);
+    f.exec(R"({"op":"vca.set_mute","vcaId":"vca_1","mute":true})");
+    const AudioBuffer muted = renderOffline(f.doc(), f.library());
+    CHECK(left(muted, 1'010) == 0.0f);
+    CHECK(right(muted, 1'010) == 0.0f);
+    CHECK(left(muted, 2'010) == 1.0f);
+    CHECK(nonZero(muted) == 2);
+    // A VCA at minus infinity is silence too, sends included except the pre-fader one.
+    f.exec(R"({"op":"vca.set_mute","vcaId":"vca_1","mute":false})");
+    f.exec(R"({"op":"vca.set_gain","vcaId":"vca_1","gainMilliDb":-2147483648})");
+    CHECK(left(renderOffline(f.doc(), f.library()), 1'010) == 1.0f);  // the pre-fader send alone
+}
+
+TEST_CASE("A member bus is offset by its VCA", "[engine][vca][buses]") {
+    Fixture f;
+    vcaSession(f);
+    f.exec(addBus("bus_1"));
+    f.exec(routeTrack("trk_b", "bus_1"));
+    f.exec(R"({"op":"group.set_members","groupId":"grp_1","members":["bus:bus_1","track:trk_a"]})");
+    f.exec(R"({"op":"bus.set_gain","busId":"bus_1","gainMilliDb":-3000})");
+    f.exec(R"({"op":"vca.set_gain","vcaId":"vca_1","gainMilliDb":-6000})");
+    const AudioBuffer out = renderOffline(f.doc(), f.library());
+    CHECK(std::abs(left(out, 1'010) - siann::graph::gainFromMilliDb(-6'000)) < 1e-6f);
+    CHECK(std::abs(left(out, 2'010) - siann::graph::gainFromMilliDb(-9'000)) < 1e-6f);
+    f.exec(R"({"op":"vca.set_mute","vcaId":"vca_1","mute":true})");
+    CHECK(nonZero(renderOffline(f.doc(), f.library())) == 0);
+}
+
+TEST_CASE("A document with groups and VCAs at 0 dB renders bit-identically to the one without", "[engine][vca]") {
+    Fixture f;
+    f.exec(kPlaceA);
+    const AudioBuffer plain = renderOffline(f.doc(), f.library());
+    f.exec(R"({"op":"vca.add","vcaId":"vca_1","name":"VCA"})");
+    f.exec(R"({"op":"group.add","groupId":"grp_1","name":"G","members":["track:trk_a","track:trk_b"],"vcaId":"vca_1"})");
+    CHECK(renderOffline(f.doc(), f.library()).samples == plain.samples);
+}

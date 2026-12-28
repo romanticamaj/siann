@@ -88,7 +88,7 @@ TEST_CASE("Lanes survive a checkpoint and reopen, and journal-only replay, with 
     const auto scan = scanJournal(journal);
     REQUIRE(scan.records.size() == hashes.size() + 1);
     const Value checkpoint = siann::json::parse(siann::io::readFile(dir.bundle() / "session.json"));
-    CHECK(checkpoint.find("document")->find("schemaVersion")->asString() == "siann.session_document.v6");
+    CHECK(checkpoint.find("document")->find("schemaVersion")->asString() == "siann.session_document.v7");
     REQUIRE(checkpoint.find("document")->find("automationLanes") != nullptr);
     CHECK(checkpoint.find("document")->find("automationLanes")->asArray().size() == 1);
 

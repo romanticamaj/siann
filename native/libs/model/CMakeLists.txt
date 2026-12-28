@@ -14,7 +14,9 @@ if(SIANN_BUILD_TESTS)
     tests/automation_lane_test.cpp
     tests/marker_test.cpp
     tests/midi_clip_test.cpp
+    tests/vca_group_test.cpp
     tests/plugin_slot_test.cpp
+    tests/master_channel_test.cpp
   )
   target_link_libraries(siann_model_tests PRIVATE siann::model Catch2::Catch2WithMain)
   target_compile_definitions(siann_model_tests PRIVATE SIANN_FIXTURES_DIR="${SIANN_FIXTURES_DIR}")

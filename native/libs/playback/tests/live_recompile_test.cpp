@@ -456,3 +456,46 @@ TEST_CASE("A marker revision during playback publishes no new graph", "[playback
     CHECK(matches(p, reference, 10, p.blockCount()));
     CHECK(p.engine.underruns() == 0);
 }
+
+// m6c-engine-master-channel: the master's mute is the kMute parameter of its
+// fader (master:master), so muting and unmuting while playing set a parameter
+// and compile nothing. The master meter, after the fader, reads silence; the
+// track meters before it keep running.
+TEST_CASE("A master.set_mute revision during playback is a parameter set and only the master meter falls silent",
+          "[playback][live][master]") {
+    Fixture f;
+    Live p(f.session);
+    p.pump(10);
+    const std::size_t compiles = p.engine.compileCount();
+    const std::uint64_t epoch = p.engine.driver().liveEpoch();
+
+    f.exec(R"({"op":"master.set_mute","muted":true})");
+    REQUIRE(f.doc().master() != nullptr);
+    p.engine.update(f.doc());
+    p.pump(12);
+    CHECK(p.engine.compileCount() == compiles);
+    CHECK(p.engine.driver().liveEpoch() == epoch);
+    CHECK(p.inFlightBefore == std::vector<bool>(p.inFlightBefore.size(), false));
+    // After the mute's ramp the device output is silent, as the offline render is.
+    const auto muted = offline(f.doc(), f.bundle(), framesOf(p));
+    CHECK(matches(p, muted, 13, p.blockCount()));
+    CHECK(std::all_of(p.out[0].begin() + 13 * kBlock, p.out[0].end(), [](float s) { return s == 0.0f; }));
+    const auto master = p.engine.dispatcher().meter(playback::masterMeterKey());
+    const auto track = p.engine.dispatcher().meter("track:trk_a");
+    REQUIRE(master.has_value());
+    REQUIRE(track.has_value());
+    CHECK(master->reading.peak[0] == 0.0f);
+    CHECK(master->reading.peak[1] == 0.0f);
+    CHECK(track->reading.peak[0] > 0.0f);
+
+    // Unmuting at the defaults removes the entity: a parameter set back to the old sound.
+    f.exec(R"({"op":"master.set_mute","muted":false})");
+    REQUIRE(f.doc().master() == nullptr);
+    p.engine.update(f.doc());
+    p.pump(12);
+    CHECK(p.engine.compileCount() == compiles);
+    CHECK(p.engine.driver().liveEpoch() == epoch);
+    const auto reference = offline(f.doc(), f.bundle(), framesOf(p));
+    CHECK(matches(p, reference, 25, p.blockCount()));
+    CHECK(p.engine.underruns() == 0);
+}

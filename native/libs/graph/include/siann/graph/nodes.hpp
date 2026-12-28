@@ -115,6 +115,13 @@ public:
     // INT32_MIN (minus infinity) silences.
     static constexpr std::uint32_t kGainOverride = 4;
     static constexpr std::uint32_t kPanOverride = 5;
+    // m6c-groups-vca (spec, "Channels and I/O", M6c derived gain): the gain and
+    // the mute of the VCA of the channel's group. The VCA's gain is added in dB
+    // to the own gain after its clamp (and to a lane's value or a pass override),
+    // outside the range; at or below INT32_MIN it silences, as a muted VCA does,
+    // whatever kMute says. setParameter clamps it into the gain range.
+    static constexpr std::uint32_t kVcaGainMilliDb = 6;
+    static constexpr std::uint32_t kVcaMute = 7;
     static constexpr double kOverrideOff = 0.0;
     static constexpr double kOverrideAbsolute = 1.0;
     static constexpr double kOverrideTrim = 2.0;
@@ -132,7 +139,8 @@ public:
     // for that parameter is kept and not heard. Mute and solo silence still
     // silence. Without a curve the node is exactly the static fader.
     TrackFaderNode(int inputChannels, std::int32_t gainMilliDb, std::int32_t pan, bool mute,
-                   bool soloSilenced = false, FaderLanes lanes = {});
+                   bool soloSilenced = false, FaderLanes lanes = {}, std::int32_t vcaGainMilliDb = 0,
+                   bool vcaMute = false);
     std::vector<int> inputPorts() const override { return {inputChannels_}; }
     int outputChannels() const override { return 2; }
     void process(const ProcessContext& context, std::span<const AudioBufferView> inputs,
@@ -156,6 +164,8 @@ private:
     std::int32_t pan_;
     bool mute_;
     bool soloSilenced_;
+    std::int32_t vcaGainMilliDb_;
+    bool vcaMute_;
     float left_ = 0.0f;
     float right_ = 0.0f;
     float leftStep_ = 0.0f;
@@ -170,7 +180,8 @@ private:
     std::size_t panCursor_ = 0;
     ParamRamp staticGain_;  // linear, the parameter while no gain lane reads
     ParamRamp staticPan_;   // pan units, while no pan lane reads
-    ParamRamp audible_;     // 1 while neither muted nor solo-silenced, else 0
+    ParamRamp audible_;     // 1 while neither muted (own or VCA) nor solo-silenced, else 0
+    ParamRamp vcaGain_;     // linear, the VCA's gain (0 at minus infinity)
     double lawPan_ = 0.0;   // the pan the cached law sides were computed for
     float lawLeft_ = 0.0f;
     float lawRight_ = 0.0f;

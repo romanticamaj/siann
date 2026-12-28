@@ -130,7 +130,11 @@ TEST_CASE("The MIDI fixture gives the Node bridge's hashes and round-trips under
     CHECK(midiLeaves == 2);
     CHECK(formatHash(doc.documentHash()) == fixture.find("documentHash")->asString());
     CHECK(siann::model::entityTypeName(EntityType::midi_clip) == "midi_clip");
-    CHECK(siann::jcs::canonicalize(doc.toJson()) == siann::jcs::canonicalize(original));
+    // Written as v7 (m6c-groups-vca), with every other byte as read.
+    std::string expected = siann::jcs::canonicalize(original);
+    const std::string v6 = "siann.session_document.v6";
+    expected.replace(expected.find(v6), v6.size(), "siann.session_document.v7");
+    CHECK(siann::jcs::canonicalize(doc.toJson()) == expected);
     CHECK(Document::fromJson(doc.toJson()).documentHash() == doc.documentHash());
 
     // The shapes.
@@ -174,7 +178,7 @@ TEST_CASE("An audio track's JSON still says kind audio and keeps its literal has
     CHECK(siann::model::toJson(bare).find("midiInput") == nullptr);
 }
 
-TEST_CASE("The v5 lanes fixture reads and is written as v6 with every hash kept", "[model][midi][migration]") {
+TEST_CASE("The v5 lanes fixture reads and is written as v7 with every hash kept", "[model][midi][migration]") {
     for (const char* file : {kV1, "model/session-document-v2.json", "model/session-document-v3-buses.json",
                              "model/session-document-v4-markers.json", kV5}) {
         INFO(file);
@@ -187,7 +191,7 @@ TEST_CASE("The v5 lanes fixture reads and is written as v6 with every hash kept"
         CHECK(formatHash(doc.documentHash()) == fixture.find("documentHash")->asString());
         CHECK(doc.allMidiClips().empty());
         const Value written = doc.toJson();
-        CHECK(written.find("schemaVersion")->asString() == "siann.session_document.v6");
+        CHECK(written.find("schemaVersion")->asString() == "siann.session_document.v7");  // since m6c-groups-vca
         CHECK(written.find("midiClips") == nullptr);
         CHECK(Document::fromJson(written).documentHash() == doc.documentHash());
     }
@@ -208,7 +212,7 @@ TEST_CASE("A v1 to v5 document that carries MIDI is rejected", "[model][midi][mi
         CHECK(errorCode(asVersion(input, version)) == "unknown_field");
     }
     CHECK(errorCode(asVersion(table, 6)) == "no error");
-    CHECK(errorCode(asVersion(plain, 7)) == "unsupported_version");
+    CHECK(errorCode(asVersion(plain, 8)) == "unsupported_version");
     CHECK(errorCode(fixtureWith(kV6, R"("kind":"instrument")", R"("kind":"midi")")) == "invalid_field");
     CHECK(errorCode(fixtureWith(kV6, R"("kind":"instrument",)", "")) == "missing_field");
 }

@@ -288,7 +288,7 @@ test('parseRef reads "<type>:<id>" for every entity type and rejects anything el
   assert.deepEqual(parseRef('root:root'), { type: 'root', id: 'root' });
   assert.deepEqual(parseRef('plugin_slot:slt_1'), { type: 'plugin_slot', id: 'slt_1' });
   assert.deepEqual(parseRef('clip:clp-1'), { type: 'clip', id: 'clp-1' });
-  for (const bad of ['track', 'track:', ':x', 'vca:v1', 'track:a b', 'Track:t1']) assert.equal(parseRef(bad), null, bad);
+  for (const bad of ['track', 'track:', ':x', 'folder:f1', 'track:a b', 'Track:t1']) assert.equal(parseRef(bad), null, bad);
 });
 
 // The document hash of a snapshot with one entity replaced, through the
@@ -924,6 +924,75 @@ test('MIDI clips and an instrument track follow session.changed', async () => {
   const synced = await new ReadModel().fromSync(seq.midi.sync as unknown as SyncChunk[]);
   assert.equal(synced.documentHash, seq.midi.steps[4]!.documentHash);
   assert.deepEqual(ids(synced.midiClips), ['mcl_1', 'mcl_2']);
+});
+
+// m6c-groups-vca: the v7 model fixture hashes as the bridge says, so a session
+// with VCAs and groups syncs; their refs parse.
+test('a session with VCAs and groups syncs', async () => {
+  const fixture = readFixture<{ document: Record<string, unknown>; entityHashes: readonly unknown[]; documentHash: string }>(
+    'model',
+    'session-document-v7-groups.json',
+  );
+  const chunk = {
+    revision: 'r9',
+    seq: '0',
+    documentHash: fixture.documentHash,
+    entities: fixture.entityHashes.length,
+    meters: null,
+    chunk: fixture.document as unknown as SyncChunk['chunk'],
+    next: null,
+  } as unknown as SyncChunk;
+  const snapshot = await new ReadModel().fromSync([chunk]);
+  assert.equal(snapshot.documentHash, fixture.documentHash);
+  assert.deepEqual(snapshot.vcas.map((v) => [v.id, v.gainMilliDb, v.mute]), [
+    ['vca-1', -6000, false],
+    ['vca_spare', -2147483648, true],
+  ]);
+  assert.deepEqual(snapshot.groups.map((g) => [g.id, g.members, g.vcaId]), [
+    ['grp-keys', ['track:trk_keys'], undefined],
+    ['grp_drums', ['bus:bus-drums', 'track:trk_bass', 'track:trk_drums'], 'vca-1'],
+  ]);
+  assert.equal(snapshot.entities['vca:vca-1'], snapshot.vcas[0]);
+  assert.equal(snapshot.entities['group:grp_drums'], snapshot.groups[1]);
+  assert.deepEqual(parseRef('vca:vca-1'), { type: 'vca', id: 'vca-1' });
+  assert.deepEqual(parseRef('group:grp_drums'), { type: 'group', id: 'grp_drums' });
+});
+
+test('VCAs and groups follow session.changed; a VCA edit touches the VCA alone', async () => {
+  const model = new ReadModel();
+  await model.fromSync(chunks);
+  for (let i = 0; i < seq.steps.length; i += 1) await model.applyChanged(step(i).event, step(i).fetched);
+  for (const s of [...seq.locators.steps, ...seq.master.steps, ...seq.buses.steps, ...seq.markers.steps, ...seq.midi.steps]) {
+    await model.applyChanged(s.event as unknown as SessionChanged, s.fetch.result.entities as unknown as FetchedEntity[]);
+  }
+  const before = model.getSnapshot()!;
+  const snapshots: Snapshot[] = [];
+  for (let i = 0; i < seq.groups.steps.length; i += 1) {
+    const s = seq.groups.steps[i]!;
+    const snapshot = await model.applyChanged(
+      s.event as unknown as SessionChanged,
+      s.fetch.result.entities as unknown as FetchedEntity[],
+    );
+    assert.equal(snapshot.documentHash, s.documentHash, `step ${i}`);
+    snapshots.push(snapshot);
+  }
+  assert.deepEqual(ids(before.vcas), []);
+  assert.deepEqual(ids(snapshots[0]!.vcas), ['vca_1']);
+  assert.deepEqual(ids(snapshots[1]!.groups), ['grp_1']);
+  // vca.set_gain: the VCA changes, every track entity is the same object.
+  assert.equal(snapshots[2]!.vcas[0]!.gainMilliDb, -6000);
+  assert.equal(snapshots[2]!.entities['track:trk_1'], snapshots[1]!.entities['track:trk_1']);
+  assert.equal(snapshots[2]!.entities['track:trk_2'], snapshots[1]!.entities['track:trk_2']);
+  // group.set_mute: both members, the group unchanged.
+  assert.equal(track(snapshots[3]!, 'trk_1').mute, true);
+  assert.equal(track(snapshots[3]!, 'trk_2').mute, true);
+  assert.equal(snapshots[3]!.entities['group:grp_1'], snapshots[2]!.entities['group:grp_1']);
+  // track.remove of a member: the group holds the other one.
+  assert.deepEqual(snapshots[4]!.groups[0]!.members, ['track:trk_2']);
+  const synced = await new ReadModel().fromSync(seq.groups.sync as unknown as SyncChunk[]);
+  assert.equal(synced.documentHash, seq.groups.steps[3]!.documentHash);
+  assert.deepEqual(ids(synced.vcas), ['vca_1']);
+  assert.deepEqual(ids(synced.groups), ['grp_1']);
 });
 
 // m5b-ui-sends-buses (protocol-gestures-v0.md): a bus fader's gain and a
