@@ -579,20 +579,29 @@ test('(m) in a strip\'s send slot the pre mark and the level give way before the
     await oneRevision(async () => void (await client!.call('command.execute', { commands })));
   };
   // A short name: the name, the pre mark and the level, in that order.
+  await set([{ op: 'bus.rename', busId: bus, name: 'FX' }]);
   await set([{ op: 'send.set_pre', sendId, pre: true }]);
   await set([{ op: 'send.set_level', sendId, levelMilliDb: -12000 }]);
   await expect(page.getByTestId(`send-value-${sendId}`)).toHaveText(`${t('send.preMark')}${sendValueText(-12000)}`);
   expect(await pieces()).toEqual({ nameCut: false, inSlot: true, pre: 'whole', level: 'whole', preBeforeLevel: true });
-  // The review's name: whole; whatever of the value has no room is gone, whole, the pre mark first.
-  await set([{ op: 'bus.rename', busId: bus, name: 'Delay Throw' }]);
-  await expect(page.getByTestId(`send-level-${sendId}`)).toHaveText('Delay Throw');
+  // A longer name stays whole; whatever of the value has no room beside it is gone, whole, the pre mark first.
+  await set([{ op: 'bus.rename', busId: bus, name: 'Drum Bus' }]);
+  await expect(page.getByTestId(`send-level-${sendId}`)).toHaveText('Drum Bus');
   const tight = await pieces();
   expect([tight.nameCut, tight.inSlot]).toEqual([false, true]);
   expect(['whole', 'gone']).toContain(tight.pre);
   expect(['whole', 'gone']).toContain(tight.level);
   if (tight.pre === 'whole') expect(tight.level).toBe('whole');
+  expect(tight.pre === 'gone' || tight.level === 'gone', 'the 80 px slot cannot hold all three').toBe(true);
+  // The review's name is wider than the slot: it takes the slot's whole
+  // width beside the dot and shortens with an ellipsis inside it, the value gone.
+  const nameWidth = () => page.getByTestId(`send-level-${sendId}`).evaluate((el) => el.getBoundingClientRect().width);
+  const before = await nameWidth();
+  await set([{ op: 'bus.rename', busId: bus, name: 'Delay Throw' }]);
+  await expect(page.getByTestId(`send-level-${sendId}`)).toHaveText('Delay Throw');
+  expect(await pieces()).toMatchObject({ inSlot: true, pre: 'gone', level: 'gone' });
+  expect(await nameWidth()).toBeGreaterThanOrEqual(before);
   await expect(slot).toHaveAttribute('title', `Delay Throw · ${formatDb(-12000)} · ${t('send.pre')}`);
-  // A name wider than the slot shortens with an ellipsis inside it, the value gone.
   await set([{ op: 'bus.rename', busId: bus, name: 'Delay Throw for the last chorus' }]);
   await expect(page.getByTestId(`send-level-${sendId}`)).toHaveText('Delay Throw for the last chorus');
   expect(await pieces()).toMatchObject({ nameCut: true, inSlot: true, pre: 'gone', level: 'gone' });

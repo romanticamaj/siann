@@ -162,7 +162,7 @@ test('the view is start-a\'s two columns in div.start[role=region], the audio ro
   assert.deepEqual(children(markup, /<div class="start" /), ['form.new', 'div.rec']);
   // The default name comes from the shell's first free one, the folder and the path from the shell.
   assert.match(markup, /<input class="input" id="start-name"[^>]*value="Untitled Project 3"/);
-  assert.ok(markup.includes(`>${path.join(MUSIC, 'Untitled Project 3.siann')}</b>`), markup);
+  assert.ok(markup.includes(`title="${path.join(MUSIC, 'Untitled Project 3.siann')}">`) && markup.includes('Untitled Project 3.siann</b>'), markup);
   // The first row that is not missing is selected.
   assert.match(markup, /<li role="option" aria-selected="true"[^>]*data-testid="start-recent-1"/);
 });

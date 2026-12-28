@@ -939,6 +939,13 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 }
 .composer textarea::placeholder { color: var(--tx-3); opacity: 1; }
 .composer textarea:disabled { cursor: default; }
+/* No agent to ask (none connected, or the shown one gone): the whole box is
+   dimmed as plans-a's column D draws it, its sentence on plans-a's
+   placeholder colour (--tx-label, here --tx-hint), and the send control
+   takes no second dimming inside it. */
+.plans .composer:has(textarea:disabled) { opacity: .5; }
+.plans .composer textarea:disabled::placeholder { color: var(--tx-hint); }
+.plans .composer:has(textarea:disabled) .send[aria-disabled="true"] { opacity: 1; }
 .plans .composer .send { flex: none; cursor: pointer; }
 .plans .composer .send[aria-disabled="true"] { opacity: .5; cursor: default; }
 .requests {
@@ -1374,7 +1381,8 @@ dialog.dlg:focus { outline: none; }
 .start-view label { display: block; color: var(--tx-2); font-size: var(--fs-small); margin: 0 0 var(--space); }
 .start-view .fld { margin: 0 0 var(--space-3h); }
 .start-view .path { display: flex; gap: var(--space-1h); }
-.start-view .where { color: var(--tx-hint); font-size: var(--fs-small); margin-top: var(--space-5q); word-break: break-all; }
+/* The path breaks after a separator (StartView's <wbr>s); a folder name wider than the line breaks where it must. */
+.start-view .where { color: var(--tx-hint); font-size: var(--fs-small); margin-top: var(--space-5q); overflow-wrap: anywhere; }
 .start-view .where b { color: var(--tx-2); font-weight: 500; }
 .start-view .err { color: var(--err-2); font-size: var(--fs-small); margin-top: var(--space-5q); overflow-wrap: anywhere; }
 .start-view .err button { margin: 0 0 0 var(--space); padding: 0; min-height: 0; border: 0; background: none; text-decoration: underline; color: var(--tx-1); white-space: normal; }
@@ -1580,9 +1588,18 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 .slot.send-slot > .pw { flex: none; width: var(--insert-slot-dot); height: var(--insert-slot-dot); min-height: 0; padding: 0; border: 0; border-radius: var(--radius-round); background: var(--tx-4); cursor: pointer; }
 .slot.send-slot > .pw.on { background: var(--ok); }
 .slot.send-slot > .pw:disabled { cursor: default; }
-.slot.send-slot > .n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.slot.send-slot > .n { flex: 1 0 auto; min-width: 0; max-width: calc(100% - var(--insert-slot-dot) - 2 * var(--space)); overflow: hidden; text-overflow: ellipsis; }
 .send-slot > .v { flex: none; font: var(--fw-ui) var(--fs-micro) var(--font-num); color: var(--tx-2); cursor: text; }
 .send-slot > .v > .pre { font-family: var(--font-ui); }
+/* A strip's slot is narrow: the value gives way before the bus's name does.
+   The name keeps its whole width (it shortens only once it alone fills the
+   slot beside the dot) and the value takes what is left, whole pieces only:
+   it is a one-line wrapping row laid from the right, so the pre mark goes
+   first and then the level (the ::before, a zero-width space, holds the
+   first line at its height, so the level leaves whole instead of being cut). The slot's tooltip has all three. */
+.slot.send-slot > .v { flex: 0 1 auto; min-width: 0; display: flex; flex-flow: row-reverse wrap; align-content: flex-start; height: 1lh; overflow: hidden; white-space: nowrap; }
+.slot.send-slot > .v::before { content: "\200B"; }
+.slot.send-slot > .v > .pre { order: 1; }
 :lang(zh) .send-slot > .v > .pre { font-size: var(--fs-small); }
 .send-slot > .value-input { flex: 1 1 auto; min-width: 0; }
 /* The send menus and the output menu (m5c-ui-sends; the mix-ai mockup's

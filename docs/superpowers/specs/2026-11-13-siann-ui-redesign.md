@@ -902,7 +902,7 @@ Recommendation: **use the system's Chinese UI fonts; do not bundle Noto Sans TC 
 | Audition | 試聽 | 试听 | |
 | Merge / discard | 合併 / 捨棄 | 合并 / 放弃 | |
 | Needs review / applied / rejected / stale | 待審核 / 已套用 / 已拒絕 / 已過期 | 待审核 / 已应用 / 已拒绝 / 已过期 | |
-| Agent | 代理 | 智能体 | |
+| Agent (shown to the user: AI assistant) | AI 助手 | AI 助手 | The Plans tab says "AI assistant" / "AI 助手" everywhere: its heading, the composer (placeholder, label, tooltip, request rows), the empty agent row and the `agent_busy` / `agent_not_connected` refusals (11.1, "Words"; the review of 2026-12-28; `test/unit/i18n-catalogs.test.ts`). 代理 / 智能体 are no longer used there; the Inspector's "Agent changes" section (代理變更 / 代理变更) keeps its wording until that section is reviewed |
 | Main (the branch) | 主線 | 主线 | |
 | Hearing | 監聽中 | 监听中 | |
 | Engine connected / disconnected | 引擎已連線 / 引擎已中斷 | 引擎已连接 / 引擎已断开 | |

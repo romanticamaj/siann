@@ -302,7 +302,7 @@ test('waiting plans sit apart from history; the card has plans-a\'s parts and no
       const apply = acts.querySelector<HTMLElement>('[data-testid="plan-approve-apply"]')!;
       const reject = acts.querySelector<HTMLElement>('[data-testid="plan-reject"]')!;
       const inner = acts.getBoundingClientRect().right - parseFloat(getComputedStyle(acts).paddingRight);
-      return { toEdge: Math.round(inner - apply.getBoundingClientRect().right), sameRow: Math.abs(apply.getBoundingClientRect().top - reject.getBoundingClientRect().top) < 1, disabled: (apply as HTMLButtonElement).disabled, last: acts.lastElementChild === apply };
+      return { toEdge: Math.abs(Math.round(inner - apply.getBoundingClientRect().right)), sameRow: Math.abs(apply.getBoundingClientRect().top - reject.getBoundingClientRect().top) < 1, disabled: (apply as HTMLButtonElement).disabled, last: acts.lastElementChild === apply };
     });
   await expect(page.getByTestId('plan-approve-apply')).toBeEnabled();
   expect(await applyEdge()).toEqual({ toEdge: 0, sameRow: true, disabled: false, last: true });

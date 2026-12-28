@@ -1027,7 +1027,7 @@ test('the AI plans states fit in every locale at either window size, Chinese tex
   for (const size of SIZES) {
     await layOut(size, ['right']);
     const head = await page.getByTestId('plan-steps-head').evaluate((el) => [...el.children].map((child) => ({ text: (child.textContent ?? '').trim(), lines: new Set([...child.getClientRects()].map((r) => Math.round(r.top))).size, top: Math.round(child.getBoundingClientRect().top), height: Math.round(child.getBoundingClientRect().height) })));
-    expect(head.map((part) => part.text), `en ${size.width}`).toEqual([t('plans.changesListening', { count: 3 }), t('plans.ticksLockedShort')]);
+    expect(head.map((part) => part.text), `en ${size.width}`).toEqual([translator('en')('plans.changesListening', { count: 3 }), translator('en')('plans.ticksLockedShort')]);
     expect(head.map((part) => part.lines), `en ${size.width}: one line each`).toEqual([1, 1]);
     expect(head[0]!.height, `en ${size.width}: the same height`).toBe(head[1]!.height);
   }
@@ -1197,6 +1197,9 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
       const out: string[] = [];
       for (const el of document.querySelectorAll<HTMLElement>(selector)) {
         if (el.getClientRects().length === 0) continue;
+        // A strip's send value gives way to the bus's name in whole pieces (the pre mark, then the
+        // level), each on a line the value's box does not show: measured piece by piece below.
+        if (el.matches('.slot.send-slot > .v')) continue;
         if (el.scrollWidth > el.clientWidth) out.push(`${el.className} "${(el.textContent ?? '').trim().slice(0, 40)}" ${el.scrollWidth} > ${el.clientWidth}`);
         for (const node of el.childNodes) {
           if (node.nodeType !== Node.TEXT_NODE || !node.textContent?.trim()) continue;
@@ -1241,6 +1244,27 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
       if (r.value > r.right) failures.push(`${at}: ${id}, the value ends past the slot`);
     }
     await expect(page.getByTestId('send-value-snd_fit_pre').locator('.pre')).toHaveText(new RegExp('.'));
+    // The value's pieces: each whole inside the value's box or gone from it, never cut; the level
+    // shows in every shipped locale beside this bus's short name, and the name is never shortened for them.
+    const pieces = await page.locator('.slot.send-slot').evaluateAll((slots) =>
+      slots.map((slot) => {
+        const value = slot.querySelector<HTMLElement>('.v')!;
+        const name = slot.querySelector<HTMLElement>('.n')!;
+        const box = value.getBoundingClientRect();
+        const state = (rect: DOMRect) => (rect.left >= box.left - 0.5 && rect.right <= box.right + 0.5 && rect.top >= box.top - 0.5 && rect.bottom <= box.bottom + 0.5 ? 'whole' : rect.top >= box.bottom - 0.5 ? 'gone' : 'cut');
+        const range = document.createRange();
+        range.selectNodeContents([...value.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!);
+        const pre = value.querySelector<HTMLElement>('.pre');
+        return { id: (slot as HTMLElement).dataset.sendId ?? '', level: state(range.getBoundingClientRect()), pre: pre ? state(pre.getBoundingClientRect()) : 'none', nameCut: name.scrollWidth > name.clientWidth };
+      }),
+    );
+    if (pieces.length < 2) failures.push(`${at}: ${pieces.length} send slots to measure`);
+    for (const piece of pieces) {
+      if (piece.level === 'cut' || piece.pre === 'cut') failures.push(`${at}: ${piece.id}, the value is cut (level ${piece.level}, pre mark ${piece.pre})`);
+      if (piece.pre === 'whole' && piece.level !== 'whole') failures.push(`${at}: ${piece.id}, the pre mark shows without the level`);
+      if (locale !== 'pseudo' && piece.level !== 'whole') failures.push(`${at}: ${piece.id}, the level is not shown`);
+      if (piece.nameCut && piece.level !== 'gone') failures.push(`${at}: ${piece.id}, the name is shortened while the value shows`);
+    }
     for (const entry of await measure(SENDS)) failures.push(`${at}: ${entry}`);
     // A send's menu (a right-click on its name).
     await page.getByTestId('send-level-snd_fit').click({ button: 'right' });
