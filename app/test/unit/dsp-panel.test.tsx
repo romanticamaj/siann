@@ -196,5 +196,5 @@ test('TopBar\'s DspLoad opens and closes the panel through the dropouts\' bindin
   const sets = body.match(/setOpen\([^)]*\)/g) ?? [];
   assert.deepEqual(sets, ['setOpen(next)'], 'one place sets the panel\'s state');
   assert.match(body, /dropouts\.current\?\.panel\(next\);\s*setOpen\(next\);/);
-  assert.doesNotMatch(body, /new XrunLatch|\.acknowledge\(/);
+  assert.doesNotMatch(body, /\.acknowledge\(|\.observe\(|writeDspState/, 'the latch is driven by the binding only');
 });

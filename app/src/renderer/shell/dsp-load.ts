@@ -6,7 +6,8 @@
 // through the elements' refs from the EngineStatusStore's load channel. The
 // button's data-state is 'warn' above 80 % average load and 'err' once the
 // dropouts (engine.status xruns) rose above the count last seen with the DSP
-// panel open (XrunLatch); shell.css colours the bar from it. Framework-free.
+// panel open (XrunLatch, wired to the status poll and to the panel by
+// bindDspDropouts); shell.css colours the bar from it. Framework-free.
 
 import { formatLoadPercent, loadBarWidth } from '../format';
 import type { EngineLoad, EngineLoadSource } from '../model/engine-status';
@@ -63,11 +64,15 @@ export function bindDspLoad(source: EngineLoadSource, targets: DspLoadTargets, p
 // Whether the dropouts rose since the panel was last open. The first count
 // seen is the baseline; opening the panel (acknowledge) takes the next count
 // seen as the new one, and a count lower than the baseline (a new engine)
-// is a new baseline too.
+// is a new baseline too. While the panel is open (panel(true)) every count
+// seen is the baseline, since the panel shows it: the baseline is "the count
+// last seen with the panel open" (11.1), and closing the panel leaves
+// nothing latched for a count that rose while it was open.
 export class XrunLatch {
   #baseline: bigint | null = null;
   #pending = true;
   #latched = false;
+  #open = false;
 
   get latched(): boolean {
     return this.#latched;
@@ -76,7 +81,7 @@ export class XrunLatch {
   observe(xruns: string | null): boolean {
     if (xruns === null || !/^\d+$/.test(xruns)) return this.#latched;
     const count = BigInt(xruns);
-    if (this.#pending || this.#baseline === null || count < this.#baseline) {
+    if (this.#open || this.#pending || this.#baseline === null || count < this.#baseline) {
       this.#baseline = count;
       this.#pending = false;
       this.#latched = false;
@@ -90,4 +95,48 @@ export class XrunLatch {
     this.#pending = true;
     this.#latched = false;
   }
+
+  // The panel opens or closes: both acknowledge.
+  panel(open: boolean): void {
+    this.#open = open;
+    this.acknowledge();
+  }
+}
+
+export interface DspDropoutsSource {
+  getSnapshot(): { readonly xruns: string | null } | null;
+  subscribe(listener: () => void): () => void;
+  getLoad?(): EngineLoad | null;
+}
+
+export interface DspDropouts {
+  // The DSP panel opened or closed.
+  panel(open: boolean): void;
+  latched(): boolean;
+  off(): void;
+}
+
+// The dropouts' side of the button's data-state: every status the source
+// reports is observed, a rise writes 'err', and the panel opening or closing
+// acknowledges (the count then in the status is the new baseline) and writes
+// the state without it. The one wiring of XrunLatch to the panel: TopBar's
+// DspLoad calls panel() wherever it sets the panel's state.
+export function bindDspDropouts(source: DspDropoutsSource, root: DspStateTarget, latch: XrunLatch = new XrunLatch()): DspDropouts {
+  const count = () => source.getSnapshot()?.xruns ?? null;
+  const write = () => writeDspState(root, dspState(source.getLoad?.()?.average ?? 0, latch.latched));
+  const observe = () => {
+    const before = latch.latched;
+    if (latch.observe(count()) !== before) write();
+  };
+  observe();
+  const off = source.subscribe(observe);
+  return {
+    panel(open: boolean): void {
+      latch.panel(open);
+      latch.observe(count());
+      write();
+    },
+    latched: () => latch.latched,
+    off,
+  };
 }

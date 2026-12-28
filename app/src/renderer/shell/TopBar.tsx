@@ -55,7 +55,7 @@ import { ISOLATE } from '../plans/isolate';
 import { BranchChip } from './BranchChip';
 import { useCapabilities } from './Capable';
 import { Counted } from './Counted';
-import { bindDspLoad, dspState, writeDspState, XrunLatch } from './dsp-load';
+import { bindDspDropouts, bindDspLoad, XrunLatch, type DspDropouts } from './dsp-load';
 import { bindDspPanel, DspPanelView } from './DspPanel';
 import { Hold } from './Hold';
 import { Icon, type IconName } from './icons';
@@ -116,41 +116,38 @@ function DspLoad({ source, devices, onStudioSetup }: { source: EngineStatusSourc
   const meter = useRef<HTMLSpanElement | null>(null);
   const bar = useRef<HTMLElement | null>(null);
   const num = useRef<HTMLSpanElement | null>(null);
+  // The latch outlives a rebinding (a new language rebinds the tooltip).
   const latch = useRef<XrunLatch | null>(null);
   latch.current ??= new XrunLatch();
+  const dropouts = useRef<DspDropouts | null>(null);
   const [open, setOpen] = useState(false);
   useEffect(() => {
     const { getLoad, subscribeLoad } = source;
     const el = root.current;
     if (!el || !meter.current || !bar.current || !num.current || !getLoad || !subscribeLoad) return undefined;
     const channel = { getLoad: () => getLoad.call(source), subscribeLoad: (listener: () => void) => subscribeLoad.call(source, listener) };
-    const dropouts = latch.current!;
-    const offLoad = bindDspLoad(channel, { root: el, meter: meter.current, bar: bar.current, num: num.current }, (percent) => t('topbar.dspPeak', { percent }), () => dropouts.latched);
-    // The dropouts come with the snapshot: a rise latches the error colour.
-    const observe = () => {
-      const before = dropouts.latched;
-      const now = dropouts.observe(source.getSnapshot()?.xruns ?? null);
-      if (now !== before) writeDspState(el, dspState(channel.getLoad()?.average ?? 0, now));
-    };
-    observe();
-    const offStatus = source.subscribe(observe);
+    // The dropouts come with the snapshot: a rise latches the error colour (dsp-load.ts bindDspDropouts).
+    const bound = bindDspDropouts({ getSnapshot: () => source.getSnapshot(), subscribe: (listener) => source.subscribe(listener), getLoad: channel.getLoad }, el, latch.current!);
+    dropouts.current = bound;
+    const offLoad = bindDspLoad(channel, { root: el, meter: meter.current, bar: bar.current, num: num.current }, (percent) => t('topbar.dspPeak', { percent }), bound.latched);
     return () => {
       offLoad();
-      offStatus();
+      bound.off();
+      dropouts.current = null;
     };
   }, [source, t]);
-  const toggle = () => {
-    if (!open) {
-      latch.current!.acknowledge();
-      latch.current!.observe(source.getSnapshot()?.xruns ?? null);
-      if (root.current) writeDspState(root.current, dspState(source.getLoad?.()?.average ?? 0, false));
-    }
-    setOpen(!open);
-  };
-  const close = useCallback(() => {
-    setOpen(false);
-    root.current?.focus();
+  // The one place the panel opens or closes: both acknowledge the dropouts
+  // (11.1: the error colour is for a rise above the count last seen with the
+  // panel open, so one that rose while it was open does not outlive it).
+  const show = useCallback((next: boolean) => {
+    dropouts.current?.panel(next);
+    setOpen(next);
   }, []);
+  const toggle = () => show(!open);
+  const close = useCallback(() => {
+    show(false);
+    root.current?.focus();
+  }, [show]);
   return (
     <>
       <Counted id="dsp-load">
