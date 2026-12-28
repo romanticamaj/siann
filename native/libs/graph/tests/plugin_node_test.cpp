@@ -489,3 +489,77 @@ TEST_CASE("A PluginNode with lanes allocates nothing while processing", "[graph]
         CHECK(plugin.calls.load() == 20);
     }
 }
+
+// m6c-sidechain (spec, "Channels and I/O" and "siann-host"): a node given a key
+// port has a second input port and hands it to the instance as the key.
+namespace {
+
+Rig buildKeyed(DoublePlugin& plugin, int keyChannels) {
+    GraphBuilder b;
+    const NodeId main = b.add(std::make_unique<ConstantNode>(2), "main");
+    const NodeId key = b.add(std::make_unique<ConstantNode>(2), "key");
+    auto node = std::make_unique<PluginNode>(plugin, 2, 48'000, false, &fakeNow);
+    node->setKeyChannels(keyChannels);
+    PluginNode* raw = node.get();
+    const NodeId slot = b.add(std::move(node), "plugin");
+    b.connect(main, slot);
+    if (keyChannels > 0) {
+        b.connect(key, slot, 1);
+    }
+    b.setOutput(slot);
+    return {std::move(b).compile(256), raw, slot};
+}
+
+}  // namespace
+
+TEST_CASE("A keyed PluginNode has a second input port and passes it to the instance as the key",
+          "[graph][plugin][sidechain]") {
+    DoublePlugin plugin(0, 1.0f);
+    plugin.keyed = true;
+    Rig rig = buildKeyed(plugin, 2);
+    CHECK(rig.node->inputPorts() == std::vector<int>{2, 2});
+    CHECK(rig.node->keyChannels() == 2);
+    rig.graph->process(ProcessContext{0, 256});
+    CHECK(plugin.lastKeyChannels.load() == 2);
+    // Main minus key, the same constant: silence.
+    for (int c = 0; c < 2; ++c) {
+        CHECK(std::all_of(rig.graph->output().channel(c), rig.graph->output().channel(c) + 256,
+                          [](float s) { return s == 0.0f; }));
+    }
+}
+
+TEST_CASE("A keyed PluginNode's bypass copies the main input only", "[graph][plugin][sidechain]") {
+    DoublePlugin plugin(0, 1.0f);
+    plugin.keyed = true;
+    Rig rig = buildKeyed(plugin, 2);
+    rig.node->setBypass(true);
+    rig.graph->process(ProcessContext{0, 256});
+    CHECK(plugin.calls.load() == 0);
+    CHECK(rig.graph->output().channel(0)[7] == 0.25f);
+    CHECK(rig.graph->output().channel(1)[7] == 0.5f);
+}
+
+TEST_CASE("A PluginNode without a key keeps one port and hands the instance no key", "[graph][plugin][sidechain]") {
+    DoublePlugin plugin(0, 1.0f);
+    plugin.keyed = true;
+    Rig rig = buildKeyed(plugin, 0);
+    CHECK(rig.node->inputPorts() == std::vector<int>{2});
+    CHECK(rig.node->keyChannels() == 0);
+    rig.graph->process(ProcessContext{0, 256});
+    CHECK(plugin.lastKeyChannels.load() == 0);
+    CHECK(rig.graph->output().channel(0)[7] == 0.25f);
+}
+
+TEST_CASE("A keyed PluginNode does not allocate while processing", "[graph][plugin][sidechain][rt]") {
+    DoublePlugin plugin(16);
+    plugin.keyed = true;
+    Rig rig = buildKeyed(plugin, 2);
+    const auto before = siann::rt::allocationViolations();
+    {
+        siann::rt::ScopedRealtimeThread realtime;
+        for (int i = 0; i < 8; ++i) {
+            rig.graph->process(ProcessContext{i * 256, 256});
+        }
+    }
+    CHECK(siann::rt::allocationViolations() == before);
+}

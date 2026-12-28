@@ -214,11 +214,12 @@ test('(g) Rename Project is one revision that one undo takes back; Show in File 
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('rename-dialog')).toBeHidden();
   const name = page.getByTestId('session-name');
-  await expect(name).toHaveAttribute('title', /^Night Drive/);
+  // The name is data-name; while changed the tooltip says so in words (m5c-ui-start-projects).
+  await expect(name).toHaveAttribute('data-name', 'Night Drive');
   const revision = (r: unknown) => Number(String(r).slice(1));
   expect(revision((await head()).revision)).toBe(revision(before.revision) + 1);
   await clickMenu('edit.undo');
-  await expect(name).toHaveAttribute('title', /^I18n/);
+  await expect(name).toHaveAttribute('data-name', /^I18n/);
 
   await clickMenu('project.showInFolder');
   await expect.poll(shown).toEqual([bundle]);
@@ -251,5 +252,5 @@ test('(h) an Enter or Escape that belongs to an input-method composition neither
   await expect(field).toHaveValue('夜車');
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('rename-dialog')).toBeHidden();
-  await expect(page.getByTestId('session-name')).toHaveAttribute('title', /^夜車/);
+  await expect(page.getByTestId('session-name')).toHaveAttribute('data-name', /^夜車/);
 });

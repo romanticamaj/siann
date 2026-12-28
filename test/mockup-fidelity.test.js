@@ -873,7 +873,8 @@ test('the small-window breakpoints of shell.css are the ones spec 2.4 and 3.0 de
   // width switches that on or off.
   assert.match(outside, /\.tb-left > \.session \{ flex: 0 1000000 auto; \}/);
   assert.match(outside, /\[data-part="branch-chip"\] \{ flex: 0 1 auto; \}/);
-  assert.match(outside, /\.session:has\(> span\)::before, \[data-part="branch-chip"\]:where\(\[data-heard="proposal"\]\)::before \{ max-width: var\(--session-name-min-w\); height: 0; overflow: clip; visibility: hidden; \}/);
+  // (The name is the span that is not the saved dot, m5c-ui-start-projects.)
+  assert.match(outside, /\.session:has\(> span:not\(\.dot\)\)::before, \[data-part="branch-chip"\]:where\(\[data-heard="proposal"\]\)::before \{ max-width: var\(--session-name-min-w\); height: 0; overflow: clip; visibility: hidden; \}/);
   assert.doesNotMatch(css, /\.session \{ flex-shrink/);
   // The steps a bar takes early, by what fits (top-bar-fit.ts): the same parts as the widths' rules.
   assert.match(outside, /\.topbar\[data-tight\] :is\(\[data-part="branch-chip"\], \.dsp, \.dsp-load-empty\), \.topbar\[data-tight\] \.transport \.tbtn\.record-toggle \{ display: none; \}/);

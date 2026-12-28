@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import type { ClipEntity, FetchedEntity, MediaEntity, SessionChanged, SyncChunk, TrackEntity } from '../../src/renderer/model/document';
+import type { ClipEntity, FetchedEntity, MediaEntity, PluginSlotEntity, SessionChanged, SyncChunk, TrackEntity } from '../../src/renderer/model/document';
 import { parseRef } from '../../src/renderer/model/document';
 import { ReadModel, ReadModelError, type Snapshot } from '../../src/renderer/model/read-model';
 import { readFixture } from './support/fixtures';
@@ -1015,4 +1015,28 @@ test('(j) a gesture overlay on a bus gain and on a send level; select() shows it
   for (const [ref, field] of [['send:s1', 'gainMilliDb'], ['send:s1', 'pan'], ['track:trk_1', 'levelMilliDb']] as const) {
     assert.throws(() => model.beginGesture(ref, field), (e: unknown) => e instanceof ReadModelError && e.code === 'not_continuous', `${ref} ${field}`);
   }
+});
+
+// m6c-sidechain: a slot's sidechain ({trackId} or {busId}) syncs with the fixture's
+// document hash and is typed on the slot.
+test('a session whose slots carry a sidechain syncs and types the source', async () => {
+  const fixture = readFixture<{ document: Record<string, unknown>; entityHashes: readonly unknown[]; documentHash: string }>(
+    'model',
+    'session-document-v7-sidechain.json',
+  );
+  const chunk = {
+    revision: 'r9',
+    seq: '0',
+    documentHash: fixture.documentHash,
+    entities: fixture.entityHashes.length,
+    meters: null,
+    chunk: fixture.document as unknown as SyncChunk['chunk'],
+    next: null,
+  } as unknown as SyncChunk;
+  const snapshot = await new ReadModel().fromSync([chunk]);
+  assert.equal(snapshot.documentHash, fixture.documentHash);
+  const slot = (id: string) => snapshot.entities[`plugin_slot:${id}`] as PluginSlotEntity;
+  const key: PluginSlotEntity['sidechain'] = slot('slt_comp').sidechain;
+  assert.deepEqual(key, { trackId: 'trk-vox' });
+  assert.deepEqual(slot('slt_eq').sidechain, { busId: 'bus_fx' });
 });

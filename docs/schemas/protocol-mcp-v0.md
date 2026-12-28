@@ -225,7 +225,7 @@ device the served session plays on for every client, and so is `select_midi_inpu
 command `session.set_locators` through `execute` (trusted) or a plan, and the
 master gain (m5b-engine-master) with the command `master.set_gain` the same way, and
 its mute (m6c-engine-master-channel) with `master.set_mute`; no tool is dedicated to
-any of them. A slot on the master is the command `plugin.insert` with `master: true`, through `execute` or a plan step. Buses and sends (m5b-engine-buses-sends) likewise go
+any of them. A slot on the master is the command `plugin.insert` with `master: true`, through `execute` or a plan step, and a slot's sidechain (m6c-sidechain) is the command `plugin.set_sidechain` the same way. Buses and sends (m5b-engine-buses-sends) likewise go
 through `execute` or a plan with their commands, and `list_commands` returns
 `command.list`'s `{commands, cascades}` unchanged. Markers (m5b-engine-markers)
 are the same: `marker.add`, `marker.move`, `marker.rename` and `marker.remove`

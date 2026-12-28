@@ -308,6 +308,7 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
     // m6a-lanes: the same curves as the offline graph (engine::flattenAutomation).
     const std::map<std::string, engine::TargetCurves> automation = engine::flattenAutomation(document);
     std::map<std::string, engine::TrackTaps> taps;
+    std::map<std::string, graph::NodeId> slotNodes;  // every slot's node, for the key edges (m6c-sidechain)
     for (const engine::FlatTrack& flat : flatTracks) {
         const model::Track& track = *flat.track;
         // An instrument track streams nothing: its first slot plays its MIDI clips
@@ -391,6 +392,7 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
                     }
                     const graph::NodeId insert = builder.add(std::move(node), track.id + ".insert." + slot->id);
                     compiled.slots.emplace(pluginSlotKey(slot->id), insert);
+                    slotNodes.emplace(slot->id, insert);
                     builder.connect(previous, insert);
                     previous = insert;
                 }
@@ -407,8 +409,9 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
     // Buses (each with a meter after its fader), sends and every track's output,
     // as in the offline graph (m5b-engine-buses-sends).
     engine::MixHooks hooks;
-    hooks.insert = [&compiled](const model::PluginSlot& slot, graph::NodeId node) {
+    hooks.insert = [&compiled, &slotNodes](const model::PluginSlot& slot, graph::NodeId node) {
         compiled.slots.emplace(pluginSlotKey(slot.id), node);
+        slotNodes.emplace(slot.id, node);
     };
     hooks.afterFader = [&compiled, &builder](const model::Bus& bus, graph::NodeId fader) {
         const graph::NodeId meter = builder.add(std::make_unique<graph::MeterNode>(2), "bus." + bus.id + ".meter");
@@ -426,10 +429,10 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
     // The master's inserts and its fader after the sum of the tracks
     // (m5b-engine-master, m6c-engine-master-channel): a stereo fader at pan
     // centre, which multiplies by exactly 1.0f at 0 dB unmuted.
-    const graph::NodeId masterGain = engine::wireMaster(
-        builder, document, master, plugins, automation, [&compiled](const model::PluginSlot& slot, graph::NodeId node) {
-            compiled.slots.emplace(pluginSlotKey(slot.id), node);
-        });
+    const graph::NodeId masterGain = engine::wireMaster(builder, document, master, plugins, automation, hooks.insert);
+    // Each keyed slot's key edge from its source's post-fader tap (m6c-sidechain),
+    // as in the offline graph.
+    engine::wireSidechains(builder, document, slotNodes, taps, wiring);
     compiled.slots.emplace(masterSlotKey(), masterGain);
     // The master meter is the output, so it sees the final mix after the gain.
     const graph::NodeId masterMeter = builder.add(std::make_unique<graph::MeterNode>(2), "master.meter");

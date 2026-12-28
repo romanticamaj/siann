@@ -198,6 +198,9 @@ export const COMMAND_IDS = [
   'project.exportAudio',
   'project.rename',
   'project.showInFolder',
+  // Close Project (m5c-ui-start-projects; spec 11.1): no key, reached from
+  // the File menu and the project menu.
+  'project.close',
 ] as const;
 export type CommandId = (typeof COMMAND_IDS)[number];
 

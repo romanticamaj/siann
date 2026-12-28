@@ -191,6 +191,19 @@ struct Send {
     friend bool operator==(const Send&, const Send&) = default;
 };
 
+// The source of a slot's sidechain (m6c-sidechain; spec "siann-model", M6c
+// sidechain): exactly one of trackId or busId, JSON {trackId} or {busId}. The
+// master is never a source.
+struct SidechainSource {
+    std::string trackId;
+    std::string busId;
+
+    // "track:<id>" or "bus:<id>".
+    std::string ref() const { return trackId.empty() ? "bus:" + busId : "track:" + trackId; }
+
+    friend bool operator==(const SidechainSource&, const SidechainSource&) = default;
+};
+
 // A plugin insert on a track or a bus (M4, spec "siann-model", M4 plugin_slot). The
 // document holds the state blob's hash only; the blob lives in <bundle>/blobs.
 // A slot belongs to exactly one track or bus (m5b-engine-buses-sends), or to the
@@ -209,6 +222,9 @@ struct PluginSlot {
     // m6c-engine-master-channel: the master owns the slot (no trackId or busId);
     // written only as true.
     bool master = false;
+    // m6c-sidechain: the channel whose post-fader signal keys the slot; omitted
+    // from the JSON when none, so a slot without a key keeps its hash.
+    std::optional<SidechainSource> sidechain;
 
     friend bool operator==(const PluginSlot&, const PluginSlot&) = default;
 };

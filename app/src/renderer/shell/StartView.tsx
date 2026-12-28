@@ -1,12 +1,30 @@
-// The start view (m5b-ui-project; UI redesign UR-4): over the zones when the
-// shell has no bundle to start on (none recorded, or the last one gone) and
-// launched the engine on its scratch bundle. New Project and Open (the
-// shell's dialogs) and the recent list, each row the bundle's name over its
-// path; it goes once New or Open succeeds. Everything here needs the shell,
-// so without its port (a plain browser tab) the view is absent (spec 3.0),
-// and each control needs its method too: New session.create, Open and the
-// rows session.open. The mockup has no start view: its markup is the app's,
-// styled in shell.css from existing tokens.
+// The start view (m5b-ui-project, m5c-ui-start-projects; UI redesign UR-4,
+// 11.1; the arrange mockup's start-a): over the zones while the engine serves
+// the shell's scratch bundle (no bundle recorded, the last one gone, or
+// Close Project). Ported from start-a's markup, so its structure and class
+// names are the mockup's and shell.css draws them under .start-view:
+//
+//   div.start[role=region]
+//     form.new   the new project form: the name (the shell's first free
+//                "Untitled Project N"), the place with Browse… and the path
+//                that will be created (the shell makes it), the tempo, the
+//                sample rate the device gives, Create (Enter). A name that
+//                exists has the mockup's line with Use "<free name>" and
+//                disables Create; a name a folder cannot carry says why; a
+//                refusal of the engine is said there too.
+//     div.rec    the recent projects as a listbox: the filter, each row its
+//                name over its folder and when it was opened (the full date
+//                in the tooltip), a missing one "Folder not found"; the
+//                first live row selected; Up and Down, Enter to open (the
+//                menu on a missing row), a double click, the "⋯" button or
+//                a right-click for the row menu (Open, Show in File Manager,
+//                Remove from list); Open Other Project… and the count.
+//   div.audio-row  the first-run audio row of m5c-ui-status-first-run.
+//
+// The time signature is not drawn (11.3); the mockup's Studio Setup link is
+// the audio row's button. Everything here needs the shell, so without its
+// port (a plain browser tab) the view is absent (spec 3.0), and each column
+// needs its method: the form session.create, the list session.open.
 //
 // The audio row (m5c-ui-status-first-run; UI redesign 11.1; the audio-setup
 // mockup's `first-run`): the output and the input in use, by name (or None),
@@ -16,17 +34,24 @@
 // while the first input waits for the first record enable, the row names it
 // and says the system will ask for the microphone then.
 
-import { useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
 
-import { localeStore, translator, useT } from '../i18n/t';
+import { recentTime } from '../i18n/intl';
+import type { Locale } from '../i18n/locale';
+import { localeStore, translator, useLocale, useT } from '../i18n/t';
+import { COMMIT_CHORD, currentPlatform, formatChord, keyOf, type Platform } from '../keys/chord-label';
 import { deviceKinds, deviceName, firstOfKind, type AudioDevice, type DeviceSelection } from '../model/device-groups';
 import type { DeviceListSource } from '../model/device-list';
 import type { EngineStatus, EngineStatusSource } from '../model/engine-status';
-import type { ProjectController } from '../model/project';
-import { studioSetupAvailable } from '../model/studio-setup';
+import { formCheck, formatFormTempo, reasonLine, type FormCheck, type NewTarget } from '../model/new-project';
+import type { ProjectController, RecentProject } from '../model/project';
+import { countLine, enterAction, filterRecent, firstSelectable, moveSelection, rowMenu, type RowAction } from '../model/recent-list';
+import { khz, studioSetupAvailable } from '../model/studio-setup';
+import { DEFAULT_MILLI_BPM } from '../timeline/musical-time';
 import { useCapabilities } from './Capable';
 import { Icon } from './icons';
-import { ISOLATE } from '../plans/isolate';
+import { Overlay } from './Overlay';
+import { listKey, usePopupAt } from './RecordCard';
 
 export interface StartAudioProps {
   readonly status: EngineStatus | null;
@@ -108,54 +133,509 @@ function StartAudio({ audio }: { readonly audio: StartAudioSources }) {
   return <StartAudioRow status={status} devices={list.devices} kept={choice.kept()} waiting={waiting} platform={audio.platform} onStudioSetup={audio.onStudioSetup} onUse={audio.onUse} />;
 }
 
-export function StartView({ project, audio }: { readonly project: ProjectController; readonly audio?: StartAudioSources | null }) {
-  const t = useT();
-  const can = useCapabilities();
-  const view = useSyncExternalStore(project.subscribe, project.getSnapshot, project.getSnapshot);
-  if (!view.shell || !view.startView) return null;
-  const canOpen = can.has('session.open');
+
+export interface NewProjectFormProps {
+  readonly name: string;
+  readonly folder: string;
+  readonly target: NewTarget | null;
+  readonly tempoText: string;
+  // The engine lists session.set_tempo: the tempo field is there.
+  readonly withTempo: boolean;
+  // The sample rate the new project takes ("48 kHz") and the device that gives it.
+  readonly rate: { readonly khz: string; readonly device: string | null };
+  readonly check: FormCheck;
+  // A refusal of the engine, worded.
+  readonly error: string | null;
+  readonly busy: boolean;
+  // The shell's folder dialog exists: Browse… is there.
+  readonly browse: boolean;
+  readonly nameRef?: (el: HTMLInputElement | null) => void;
+  readonly onName: (name: string) => void;
+  readonly onTempo: (text: string) => void;
+  readonly onBrowse: () => void;
+  readonly onUseFree: (name: string) => void;
+  readonly onSubmit: () => void;
+}
+
+// start-a's form.new, without the time signature.
+export function NewProjectForm({ name, folder, target, tempoText, withTempo, rate, check, error, busy, browse, nameRef, onName, onTempo, onBrowse, onUseFree, onSubmit }: NewProjectFormProps) {
+  const t = translator(localeStore().getSnapshot());
+  const where = target?.path ?? '';
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (check.create && !busy) onSubmit();
+  };
+  let line = null;
+  if (check.clash !== null) {
+    const free = check.clash;
+    line = (
+      <div className="err" id="start-name-err" role="alert" data-testid="start-clash">
+        {t('start.clash', { name })}
+        <button type="button" data-testid="start-use-free" onClick={() => onUseFree(free)}>
+          {t('start.useFree', { name: free })}
+        </button>
+      </div>
+    );
+  } else if (check.reason !== null) {
+    line = (
+      <div className="err" id="start-name-err" role="alert" data-testid="start-reason">
+        {reasonLine(t, check.reason)}
+      </div>
+    );
+  } else if (error !== null) {
+    line = (
+      <div className="err" id="start-name-err" role="alert" data-testid="start-error">
+        {error}
+      </div>
+    );
+  }
+  const bad = check.clash !== null || check.reason !== null;
   return (
-    <div className="start-view" data-region="start-view" data-testid="start-view" role="region" aria-label={t('start.label')}>
-      <div className="start-panel">
-        <h2>{t('start.title')}</h2>
-        <div className="start-actions">
-          {can.has('session.create') ? (
-            <button type="button" className="start-primary" data-testid="start-new" disabled={view.busy} onClick={() => void project.newProject()}>
-              {t('menu.newProject')}
-            </button>
-          ) : null}
-          {canOpen ? (
-            <button type="button" data-testid="start-open" disabled={view.busy} onClick={() => void project.open()}>
-              {t('menu.open')}
+    <form className="new" data-testid="start-form" noValidate onSubmit={submit}>
+      <h2>{t('start.newTitle')}</h2>
+      <div className="fld">
+        <label htmlFor="start-name">{t('start.name')}</label>
+        <input
+          ref={nameRef}
+          className={bad ? 'input bad' : 'input'}
+          id="start-name"
+          data-testid="start-name"
+          autoComplete="off"
+          spellCheck={false}
+          aria-invalid={bad ? true : undefined}
+          aria-describedby={line ? 'start-name-err' : undefined}
+          value={name}
+          onChange={(event) => onName(event.target.value)}
+          // The name is selected when the field takes focus: typing replaces it.
+          onFocus={(event) => event.currentTarget.select()}
+        />
+        {line}
+      </div>
+      <div className="fld">
+        <label htmlFor="start-place">{t('start.place')}</label>
+        <div className="path">
+          <input className="input" id="start-place" data-testid="start-place" readOnly title={folder} value={folder} />
+          {browse ? (
+            <button type="button" className="btn" data-testid="start-browse" onClick={onBrowse}>
+              {t('start.browse')}
             </button>
           ) : null}
         </div>
-        {canOpen ? (
-          <>
-            <h3>{t('start.recent')}</h3>
-            {view.recent.length > 0 ? (
-              <ul className="start-recent">
-                {view.recent.map((entry, i) => (
-                  <li key={entry.path}>
-                    <button type="button" data-testid={`start-recent-${i + 1}`} title={entry.path} disabled={view.busy} onClick={() => void project.openPath(entry.path)}>
-                      <b {...ISOLATE}>{entry.name}</b>
-                      <span className="start-path" {...ISOLATE}>{entry.path}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="start-empty">{t('start.noRecent')}</p>
-            )}
-          </>
+        <div className="where">
+          {t('start.where')}
+          <b data-testid="start-where" title={where}>
+            {where}
+          </b>
+        </div>
+      </div>
+      <div className="facts">
+        {withTempo ? (
+          <div>
+            <label htmlFor="start-tempo">{t('start.tempo')}</label>
+            <input
+              className={check.tempoBad ? 'input mono bad' : 'input mono'}
+              id="start-tempo"
+              data-testid="start-tempo"
+              inputMode="decimal"
+              autoComplete="off"
+              aria-invalid={check.tempoBad ? true : undefined}
+              value={tempoText}
+              onChange={(event) => onTempo(event.target.value)}
+            />
+          </div>
         ) : null}
-        {audio && studioSetupAvailable(can) ? <StartAudio audio={audio} /> : null}
-        {view.error !== null ? (
-          <p className="start-error" data-testid="start-error" role="alert">
-            {view.error}
-          </p>
+        <div className="rate">
+          <label>{t('start.rate')}</label>
+          <div className="ro" data-testid="start-rate">
+            <span className="mono">{rate.khz}</span>
+            {rate.device !== null ? <span className="hint">{t('start.rateDevice', { device: rate.device })}</span> : null}
+          </div>
+        </div>
+      </div>
+      <div className="create">
+        <button type="submit" className="btn primary" data-testid="start-create" disabled={!check.create || busy}>
+          {t('start.create')}
+        </button>
+        <span className="hint">{formatChord(COMMIT_CHORD, currentPlatform())}</span>
+      </div>
+    </form>
+  );
+}
+
+export interface RecentColumnProps {
+  // The rows the filter keeps.
+  readonly rows: readonly RecentProject[];
+  // The record's rows before the filter.
+  readonly total: number;
+  readonly filter: string;
+  // The selected row's index in `rows`, -1 with none.
+  readonly selected: number;
+  readonly now: Date;
+  readonly locale: Locale;
+  // Open Other Project…'s key, written for the platform.
+  readonly openChord: string;
+  readonly listRef?: (el: HTMLUListElement | null) => void;
+  readonly filterRef?: (el: HTMLInputElement | null) => void;
+  readonly onFilter: (text: string) => void;
+  readonly onSelect: (index: number) => void;
+  readonly onOpen: (index: number) => void;
+  readonly onMenu: (index: number, anchor: HTMLElement) => void;
+  readonly onOpenOther: () => void;
+  readonly onKeyDown: (event: KeyboardEvent<HTMLUListElement>) => void;
+  readonly onFilterKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
+}
+
+// start-a's div.rec.
+export function RecentColumn({ rows, total, filter, selected, now, locale, openChord, listRef, filterRef, onFilter, onSelect, onOpen, onMenu, onOpenOther, onKeyDown, onFilterKeyDown }: RecentColumnProps) {
+  const t = translator(locale);
+  return (
+    <div className="rec">
+      <div className="rec-head">
+        <h2 id="start-recent-title">{t('start.recent')}</h2>
+        <input
+          ref={filterRef}
+          className="input"
+          data-testid="start-filter"
+          placeholder={t('start.filter')}
+          aria-label={t('start.filter')}
+          autoComplete="off"
+          spellCheck={false}
+          value={filter}
+          onChange={(event) => onFilter(event.target.value)}
+          onKeyDown={onFilterKeyDown}
+        />
+      </div>
+      <ul ref={listRef} className="rec-list" role="listbox" aria-labelledby="start-recent-title" data-testid="start-recent" tabIndex={-1} onKeyDown={onKeyDown}>
+        {rows.length === 0 ? (
+          <li className="none" role="option" aria-disabled="true" aria-selected="false">
+            <span />
+            <span className="hint">{total === 0 ? t('start.noRecent') : t('start.noMatch')}</span>
+          </li>
+        ) : (
+          rows.map((row, i) => {
+            const when = row.missing ? null : recentTime(row.openedAt, now, locale);
+            return (
+              <li
+                key={row.path}
+                role="option"
+                aria-selected={i === selected}
+                tabIndex={i === selected ? 0 : -1}
+                className={row.missing ? 'missing' : ''}
+                title={row.path}
+                data-testid={`start-recent-${i + 1}`}
+                onClick={() => onSelect(i)}
+                onDoubleClick={() => onOpen(i)}
+                onContextMenu={(event: MouseEvent<HTMLLIElement>) => {
+                  event.preventDefault();
+                  onSelect(i);
+                  onMenu(i, event.currentTarget);
+                }}
+              >
+                <span className="ic">
+                  <Icon name="wavei" />
+                </span>
+                <span>
+                  <b title={row.name}>{row.name}</b>
+                  <small title={row.folder}>{row.folder}</small>
+                </span>
+                <span className="when">
+                  {row.missing ? (
+                    <time data-testid={`start-missing-${i + 1}`}>{t('start.notFound')}</time>
+                  ) : when ? (
+                    <time dateTime={when.datetime} title={when.full}>
+                      {when.text}
+                    </time>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="iconbtn more"
+                    aria-label={t('start.more', { name: row.name })}
+                    tabIndex={-1}
+                    data-testid={`start-more-${i + 1}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onSelect(i);
+                      onMenu(i, event.currentTarget);
+                    }}
+                  >
+                    <Icon name="dots" />
+                  </button>
+                </span>
+              </li>
+            );
+          })
+        )}
+      </ul>
+      <div className="rec-foot">
+        <button type="button" className="btn" data-testid="start-open" onClick={onOpenOther}>
+          {t('start.openOther')} <kbd>{openChord}</kbd>
+        </button>
+        <span className="hint" data-testid="start-count">
+          {countLine(t, rows.length)}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export interface RecentMenuProps {
+  readonly items: readonly RowAction[];
+  // The row's project name.
+  readonly label: string;
+  readonly platform: Platform;
+  readonly onPick: (action: RowAction) => void;
+  readonly popup?: ReturnType<typeof usePopupAt>;
+}
+
+// start-a's #recMenu: Open, Show in File Manager, a rule, Remove from list.
+export function RecentMenu({ items, label, platform, onPick, popup }: RecentMenuProps) {
+  const t = translator(localeStore().getSnapshot());
+  const buttons = useRef<Array<HTMLButtonElement | null>>([]);
+  const words: Record<RowAction, string> = {
+    open: t('start.menu.open'),
+    show: platform === 'mac' ? t('menu.showInFinder') : t('command.project.showInFolder'),
+    remove: t('start.menu.remove'),
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (popup) event.stopPropagation();
+    const list = buttons.current.filter((el): el is HTMLButtonElement => el !== null);
+    const next = listKey(event.key, Math.max(list.findIndex((el) => el === document.activeElement), 0), list.length);
+    if (typeof next !== 'number') return;
+    event.preventDefault();
+    list[next]?.focus();
+  };
+  return (
+    <div className="menu recent-menu" role="menu" aria-label={label} data-testid="start-row-menu" tabIndex={-1} {...(popup ? { ref: popup.ref, style: popup.style } : {})} onKeyDown={onKeyDown}>
+      {items.map((action, i) => (
+        <Fragment key={action}>
+          {action === 'remove' && i > 0 ? <hr /> : null}
+          <button
+            type="button"
+            className="mi"
+            role="menuitem"
+            data-testid={`start-menu-${action}`}
+            ref={(el) => {
+              buttons.current[i] = el;
+            }}
+            onClick={() => onPick(action)}
+          >
+            {words[action]}
+          </button>
+        </Fragment>
+      ))}
+    </div>
+  );
+}
+
+// The row menu placed at its row's "⋯" (or the row), in the page's layer.
+function RecentMenuAt({ anchor, items, label, platform, onClose, onPick }: { anchor: HTMLElement | null; items: readonly RowAction[]; label: string; platform: Platform; onClose: () => void; onPick: (action: RowAction) => void }) {
+  const popup = usePopupAt(anchor, onClose, '.mi');
+  return (
+    <Overlay>
+      <RecentMenu items={items} label={label} platform={platform} onPick={onPick} popup={popup} />
+    </Overlay>
+  );
+}
+
+export interface StartViewProps {
+  readonly project: ProjectController;
+  readonly audio?: StartAudioSources | null;
+  // The clock the recent times read (tests fix it).
+  readonly now?: () => Date;
+}
+
+export function StartView({ project, audio, now = () => new Date() }: StartViewProps) {
+  const t = useT();
+  const locale = useLocale();
+  const can = useCapabilities();
+  const view = useSyncExternalStore(project.subscribe, project.getSnapshot, project.getSnapshot);
+  const status = useSyncExternalStore(
+    (listener) => (audio ? audio.engineStatus.subscribe(listener) : () => undefined),
+    () => (audio ? audio.engineStatus.getSnapshot() : null),
+    () => (audio ? audio.engineStatus.getSnapshot() : null),
+  );
+  const devices = useSyncExternalStore(
+    (listener) => (audio ? audio.devices.subscribe(listener) : () => undefined),
+    () => (audio ? audio.devices.getSnapshot() : null),
+    () => (audio ? audio.devices.getSnapshot() : null),
+  );
+  const platform = audio?.platform ?? currentPlatform();
+  const [tempoText, setTempoText] = useState(() => formatFormTempo(DEFAULT_MILLI_BPM));
+  const [filter, setFilter] = useState('');
+  const rows = filterRecent(view.recent, filter);
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ readonly path: string; readonly anchor: HTMLElement } | null>(null);
+  const nameField = useRef<HTMLInputElement | null>(null);
+  const filterField = useRef<HTMLInputElement | null>(null);
+  const list = useRef<HTMLUListElement | null>(null);
+
+  // The selected row: the one chosen while it is still listed, else the first live one.
+  const chosen = selectedPath === null ? -1 : rows.findIndex((row) => row.path === selectedPath);
+  const selected = chosen >= 0 ? chosen : firstSelectable(rows);
+  const focusRow = useCallback((index: number) => {
+    list.current?.querySelectorAll<HTMLLIElement>('li[role="option"]')[index]?.focus();
+  }, []);
+
+  // The focus the controller asks for when the view appears: the name field
+  // or the first live row, once that element is there (the form and the
+  // list may arrive a render after the request).
+  const focusDone = useRef(-1);
+  useEffect(() => {
+    if (!view.shell || !view.startView || focusDone.current === view.focus.seq) return;
+    const first = firstSelectable(view.recent);
+    const toRow = view.focus.target === 'recent' && first >= 0;
+    const element = toRow ? list.current?.querySelectorAll<HTMLLIElement>('li[role="option"]')[first] : nameField.current;
+    if (!element) return;
+    focusDone.current = view.focus.seq;
+    if (toRow) {
+      setSelectedPath(null);
+      setFilter('');
+    }
+    element.focus();
+  });
+
+  if (!view.shell || !view.startView) return null;
+  const canCreate = can.has('session.create');
+  const canOpen = can.has('session.open');
+  const withTempo = can.command('session.set_tempo');
+  const form = view.form;
+  const check = formCheck({ name: form?.name ?? '', tempoText, target: form?.target ?? null, withTempo, busy: view.busy });
+  const device = status?.device ?? null;
+  const rate = { khz: t('status.sampleRate', { khz: khz(device?.sampleRate ?? 48_000) }), device: device ? deviceName(device.id, devices?.devices ?? []) : null };
+
+  const open = (index: number) => {
+    const row = rows[index];
+    if (!row || view.busy) return;
+    if (enterAction(row) === 'open') void project.openPath(row.path);
+    else {
+      const anchor = list.current?.querySelectorAll<HTMLElement>('li[role="option"]')[index];
+      if (anchor) setMenu({ path: row.path, anchor });
+    }
+  };
+  const onListKey = (event: KeyboardEvent<HTMLUListElement>) => {
+    if (rows.length === 0) return;
+    const key = event.key;
+    if (key === 'ArrowDown' || key === 'ArrowUp') {
+      event.preventDefault();
+      event.stopPropagation();
+      const next = moveSelection(rows.length, selected, key === 'ArrowDown' ? 1 : -1);
+      setSelectedPath(rows[next]?.path ?? null);
+      focusRow(next);
+    } else if (key === 'Home' || key === 'End') {
+      event.preventDefault();
+      event.stopPropagation();
+      const next = key === 'Home' ? 0 : rows.length - 1;
+      setSelectedPath(rows[next]?.path ?? null);
+      focusRow(next);
+    } else if (key === 'Enter' && selected >= 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      open(selected);
+    } else if ((key === 'ContextMenu' || (key === 'F10' && event.shiftKey)) && selected >= 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      const anchor = list.current?.querySelectorAll<HTMLElement>('li[role="option"]')[selected];
+      const row = rows[selected];
+      if (anchor && row) setMenu({ path: row.path, anchor });
+    }
+  };
+  const onFilterKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'ArrowDown' || rows.length === 0) return;
+    event.preventDefault();
+    const index = Math.max(selected, 0);
+    setSelectedPath(rows[index]?.path ?? null);
+    focusRow(index);
+  };
+  const menuRow = menu ? view.recent.find((row) => row.path === menu.path) ?? null : null;
+  const closeMenu = () => {
+    const at = menu ? rows.findIndex((row) => row.path === menu.path) : -1;
+    setMenu(null);
+    if (at >= 0) focusRow(at);
+  };
+  return (
+    <div className="start-view" data-region="start-view" data-testid="start-view">
+      <div className="start" role="region" aria-label={t('start.label')}>
+        {canCreate && form ? (
+          <NewProjectForm
+            name={form.name}
+            folder={form.folder}
+            target={form.target}
+            tempoText={tempoText}
+            withTempo={withTempo}
+            rate={rate}
+            check={check}
+            error={view.createError}
+            busy={view.busy}
+            browse
+            nameRef={(el) => {
+              nameField.current = el;
+            }}
+            onName={(name) => project.setFormName(name)}
+            onTempo={setTempoText}
+            onBrowse={() => void project.browse()}
+            onUseFree={(name) => {
+              project.setFormName(name);
+              nameField.current?.focus();
+            }}
+            onSubmit={() => void project.create({ folder: form.folder, name: form.name, milliBpm: check.milliBpm }, can)}
+          />
+        ) : null}
+        {canOpen ? (
+          <RecentColumn
+            rows={rows}
+            total={view.recent.length}
+            filter={filter}
+            selected={selected}
+            now={now()}
+            locale={locale}
+            openChord={keyOf('project.open', platform)}
+            listRef={(el) => {
+              list.current = el;
+            }}
+            filterRef={(el) => {
+              filterField.current = el;
+            }}
+            onFilter={(text) => {
+              setFilter(text);
+              setSelectedPath(null);
+            }}
+            onSelect={(index) => setSelectedPath(rows[index]?.path ?? null)}
+            onOpen={open}
+            onMenu={(index, anchor) => {
+              const row = rows[index];
+              if (row) setMenu({ path: row.path, anchor });
+            }}
+            onOpenOther={() => void project.open()}
+            onKeyDown={onListKey}
+            onFilterKeyDown={onFilterKey}
+          />
         ) : null}
       </div>
+      {audio && studioSetupAvailable(can) ? <StartAudio audio={audio} /> : null}
+      {view.error !== null ? (
+        <p className="start-error" data-testid="start-error-line" role="alert">
+          {view.error}
+        </p>
+      ) : null}
+      {menu && menuRow ? (
+        <RecentMenuAt
+          anchor={menu.anchor}
+          items={rowMenu(menuRow, { open: canOpen, show: true })}
+          label={menuRow.name}
+          platform={platform}
+          onClose={closeMenu}
+          onPick={(action) => {
+            const row = menuRow;
+            setMenu(null);
+            if (action === 'open') void project.openPath(row.path);
+            else if (action === 'show') void project.showRecent(row.path);
+            else {
+              void project.forget(row.path);
+              requestAnimationFrame(() => (list.current?.querySelector<HTMLLIElement>('li[role="option"][tabindex="0"]') ?? filterField.current)?.focus());
+            }
+          }}
+        />
+      ) : null}
     </div>
   );
 }
