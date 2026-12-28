@@ -36,6 +36,7 @@ CLAP SDK 1.2.10 (commit `195b42a004144fab0b3cf95e9c067187d15365b7`, MIT per its
 | `libs/playback` (`siann-playback`) | `siann::playback` | Playback assembly above `siann-engine` and `siann-realtime`: session document to streaming graph (streaming player and track fader per track, master bus) with the entity-to-slot map, playback engine owning the driver, dispatcher and butler, fader gestures committed as one revision; in-memory `MediaReader` for FLAC |
 | `libs/protocol` (`siann-protocol`) | `siann::protocol` | Protocol server v0 (spec "siann-protocol"): per-launch token handshake in the first message, Origin allow list with the app scheme `siann://app`, request envelope with `sessionId` and idempotency `requestId`, one response per request with stable error codes, bounded inbox to the command thread, idempotency cache; the transport is a thin adapter interface with one IXWebSocket implementation (`127.0.0.1`, `GET /v0/health` with a bearer token); events v1 (`docs/schemas/protocol-events-v1.md`): one event sequence per session with bounded per-connection outboxes (drops show as seq gaps), `session.changed` with changed IDs, chunked `session.sync` pinned at one revision, `session.fetch`, `session.undo`/`redo`, binary latest-wins meter frames on `/v1/realtime` (`MeterPublisher` reads the `ControlDispatcher`), and the build's source URL and commit in the auth reply and `engine.about` (`cmake/SiannBuildInfo.cmake`, ADR-0017) |
 | `libs/host_desktop` (`siann-host-desktop`) | `siann::host_desktop` | JUCE 9 audio devices (WASAPI, ASIO, CoreAudio, ALSA) behind `AudioDevice`, opening at the device's own rate when it cannot run at the session's; VST3 and AU plugins and their editors behind `PluginHost`, and the main thread's message loop; built with `SIANN_WITH_JUCE=ON` (preset `desktop`), AGPLv3 per ADR-0017 |
+| `libs/host_headless` (`siann-host-headless`) | `siann::host_headless` | The headless host target (m7-headless-host), Linux only, no JUCE and no X11: ALSA PCMs (`AlsaAudioDevice`, alsa-lib linked) and JACK (`JackAudioDevice`, libjack opened at run time) behind `AudioDevice` with the stop contract, ALSA sequencer MIDI inputs behind `MidiDevices`, LV2 plugins through lilv behind `PluginHost` (no editors; block-accurate parameters; `siann_test_plugin` as a hand-written LV2 in two bundles); lilv, serd, sord, sratom, zix and the LV2 headers (ISC) pinned in `cmake/SiannLv2.cmake` and built as static C libraries; built with `SIANN_WITH_HEADLESS=ON` (preset `headless`), never beside `SIANN_WITH_JUCE` |
 
 `siann-hash` sits below `siann-model` and `siann-command`. It must pass the same
 fixtures as the Node bridge (`src/hash/`): `fixtures/jcs/cases.json`,
@@ -216,6 +217,29 @@ exist, or a pluginval failure, prints `FAIL` and the script exits 1. Without
 pluginval (`--pluginval` or `SIANN_PLUGINVAL`) it exits 2. `--json` prints
 `{ok, plugins: [{id, path, result}]}`, `--output-dir` keeps pluginval's logs.
 pluginval checks no CLAP: Surge XT's CLAP stays with the hosting tests.
+
+### Headless host (Linux or WSL)
+
+The `headless` preset (m7-headless-host) builds the headless host target
+(`SIANN_WITH_HEADLESS=ON`): siann-engine opens ALSA PCMs (`--device ALSA/<pcm>`)
+and JACK servers (`--device JACK/<server>`), reads ALSA sequencer MIDI and hosts
+CLAP and LV2 plugins, with no JUCE and no X11. It configures on Linux only and
+never with `SIANN_WITH_JUCE`. On Ubuntu or WSL:
+
+```sh
+sudo apt-get install -y libasound2-dev jackd2 ninja-build
+cd native
+cmake --preset headless
+cmake --build --preset headless
+ctest --preset headless
+```
+
+The ALSA tests need no sound card: they write their own ALSA configuration
+(`ALSA_CONFIG_PATH`) with alsa-lib's `null` PCM and `file` PCMs. The JACK tests
+start a dummy `jackd` of their own and skip without one; the sequencer test skips
+without `/dev/snd/seq`. `headless_link_test` fails on any X11, xcb, Wayland, GTK or
+JUCE library among siann-engine's run-time dependencies. `node scripts/check-all.js
+--only headless` runs the three commands, in WSL on Windows.
 
 ### RealtimeSanitizer (Linux or WSL, Clang 20+)
 
