@@ -12,6 +12,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
@@ -165,7 +167,7 @@ function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
 test('the dialog: the title counts the files, names them, three options, the formats hint, the remember box, Cancel and Import', () => {
   const root = parse(renderToStaticMarkup(<ImportOptionsDialogView {...viewProps()} />));
   const dialog = find(root, (el) => el.tag === 'dialog')!;
-  assert.deepEqual(dialog.attrs.class, 'dlg');
+  assert.deepEqual(dialog.attrs.class, 'dlg import-options');
   assert.equal(dialog.attrs['data-testid'], 'import-dialog');
   assert.equal(text(find(dialog, (el) => el.tag === 'h3')!), 'Import 3 audio files');
   assert.equal(text(find(dialog, byAttr('data-testid', 'import-names'))!), 'vox_double_take2.wav, gtr_L.wav, gtr_R.wav');
@@ -209,4 +211,40 @@ test('Enter imports and Escape cancels; the radios and the box report their choi
   const box = elements(tree).find((el) => el.props['data-testid'] === 'import-remember')!;
   (box.props.onChange as (e: unknown) => void)({ target: { checked: true } });
   assert.deepEqual(calls, ['confirm', 'cancel', 'mode tracks', 'remember true']);
+});
+
+// 11.2: a part whose engine feature is missing is left out, never shown
+// disabled without a reason. Without clip.place only the media list is
+// offered; without track.add "each file on a new track" is left out. The
+// selected-track option without a selected track stays, disabled with its
+// reason (a state the user can change).
+test('an option whose command the engine does not list is left out', () => {
+  const ids = (context: ImportContext) =>
+    findAll(parse(renderToStaticMarkup(<ImportOptionsDialogView {...viewProps({ view: { ...viewProps().view, context } })} />)), (el) => el.tag === 'input' && el.attrs.type === 'radio').map((r) => r.attrs['data-testid']);
+  assert.deepEqual(ids({ ...WITH_TRACK, canPlace: false }), ['import-mode-list']);
+  assert.deepEqual(ids({ ...NO_TRACK, canPlace: false, canAddTrack: false }), ['import-mode-list']);
+  assert.deepEqual(ids({ ...WITH_TRACK, canAddTrack: false }), ['import-mode-list', 'import-mode-track']);
+  assert.deepEqual(ids({ ...NO_TRACK, canAddTrack: false }), ['import-mode-list', 'import-mode-track']);
+  assert.deepEqual(ids(NO_TRACK), ['import-mode-list', 'import-mode-track', 'import-mode-tracks']);
+});
+
+// 11.1 "Styles": the feature's rules sit under its own roots and the shared
+// .dlg rules (ui/layout.css, accepted for m5c-ui-export) are not changed from
+// shell.css. Every import-options rule is under .dlg.import-options, so the
+// export dialog's radios, hints and body keep the shared look; .chkrow is
+// drawn under the Meter tab's and the import dialog's roots only.
+test('shell.css scopes the import options under .dlg.import-options and .chkrow under its two roots', () => {
+  const css = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'renderer', 'shell.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const selectors = [...css.matchAll(/([^{}]+)\{[^{}]*\}/g)].flatMap((m) => m[1]!.split(',').map((x) => x.trim().replace(/\s+/g, ' ')));
+  for (const loose of ['.dlg > .bd > p.hint', '.dlg > .bd > .radio', '.dlg .radio label input:disabled', '.dlg .chkrow', '.chkrow', '.dlg .radio label', '.dlg .radio small']) {
+    assert.ok(!selectors.includes(loose), `${loose} restyles every dialog`);
+  }
+  for (const selector of selectors.filter((s) => s.includes('.chkrow'))) assert.match(selector, /^(\.meter-panel |\.dlg\.import-options )/, selector);
+  for (const selector of selectors.filter((s) => /^\.dlg\b/.test(s) && /\.radio label|\.radio small|> \.bd > /.test(s))) assert.match(selector, /^\.dlg\.import-options /, selector);
+  for (const scoped of ['.dlg.import-options > .bd > p.hint', '.dlg.import-options > .bd > .radio', '.dlg.import-options .radio label input:disabled', '.dlg.import-options .radio label', '.dlg.import-options .chkrow', '.meter-panel .chkrow']) {
+    assert.ok(selectors.includes(scoped), scoped);
+  }
+  // The reason of an unavailable option is a sentence: the UI font, not the number font the shared .radio small takes.
+  const small = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((m) => m[1]!.split(',').some((x) => x.trim().replace(/\s+/g, ' ') === '.dlg.import-options .radio small'));
+  assert.match(small?.[2] ?? '', /font-family:\s*var\(--font-ui\)/);
 });
