@@ -36,7 +36,7 @@ gaps here when it lands.
 
 | Code | Layer | Where | Runs in CI on | When |
 |---|---|---|---|---|
-| **N** | Native Catch2, core-only build (`native/**/tests`, ctest) | `native` job | ubuntu, windows, macos | PR when `native/` changes; every push to main; nightly |
+| **N** | Native Catch2, core-only build (`native/**/tests`, ctest) | `native` job; `native-arm64` job (m7-arm64-ci: the same suite with `--no-tests=error`, plus the runner's `aarch64` and the engine's `file` and `ldd` checks) | ubuntu, windows, macos; ubuntu arm64 (`native-arm64` job, `ubuntu-24.04-arm`) | PR when `native/` changes; every push to main; nightly |
 | **R** | Native suite under Clang 20 RealtimeSanitizer (`-DSIANN_RTSAN=ON`, `halt_on_error=1`) + `[src]` | `rtsan` job | ubuntu only | as N |
 | **D** | Native suite with JUCE (`-DSIANN_WITH_JUCE=ON`: `siann_host_desktop_tests`, the JUCE half of `engine_launch_test`, `cli_realtime_test [juce]`) | `desktop` job | ubuntu (xvfb + openbox), windows, macos | PR when `native/libs/host_*`, `native/libs/playback`, `graph`, `realtime`, `apps/engine`, CMake or `app/` change; push to main; nightly |
 | **P** | pluginval strictness 5 on `siann_test_plugin` (VST3; AU on macOS) | `desktop` job | VST3: all three; AU: macos | as D |
@@ -1760,7 +1760,13 @@ document without the fields hashes as before; a slot's `master` needs v3),
 `master_session_test`, `fixture-parity`, `protocol-parity`, `mcp_adapter_test`
 `[master]`.
 
-### The rest of M6b, M6c, M7 (not started), with the counts of M5b and M6a
+### M7 Embedded (landed features)
+
+| Feature | N | B | Platforms | Gaps |
+|---|---|---|---|---|
+| m7-arm64-ci (`native-arm64` job, "Native core (ubuntu arm64)") | Y (the whole core-only ctest suite on `ubuntu-24.04-arm`, natively, with `--no-tests=error`; the job fails unless `uname -m` is `aarch64` and `file` reports the built `siann-engine` as aarch64; headless by configuration: the job configures without `SIANN_WITH_JUCE` and installs no desktop package, which the B tests assert on the YAML, since JUCE links statically and no `ldd` output could show it; `ldd` listing no libX11 or libxcb is a secondary check) | Y (`test/ci-workflow.test.js`: "a native-arm64 job builds and tests the core on a Linux arm64 runner", "the arm64 job is headless: core-only, no JUCE, no X11", "the arm64 job runs the whole ctest suite", "the arm64 job proves it ran on arm64 and linked nothing graphical", "the native, RTSan, desktop and app jobs build through the compiler cache" (its cache keyed `native-arm64`), "no nightly job blocks a pull request: ci.yml has none of them and ci-ok needs what it did" (ci-ok's `needs`), "the spec and the test matrix describe the arm64 job", "a pull request that changes ci.yml or .github/actions takes every job", "CI ok fails a job its paths selected that did not pass, a skip included", "the land step confirms that a job the pull request adds or changes ran and passed", "the arm64 job is tracked until the headless host builds in it", "the headless host is looked for in the source tree, not in a build directory", "the arm64 tracking check: the headless host landing closes the gap, and must build on arm64" and "the m7-arm64-ci row of the test matrix names tests that exist") | N: ubuntu arm64 only, by definition (rule 4: the feature is the Linux arm64 job; x64 Linux, Windows and macOS run the same suite in `native`); B: ubuntu, windows, macos | The job builds the core-only tree only: `siann-host-headless` (ALSA, ALSA MIDI, LV2 via lilv), the embedded target the spec's "Embedded Linux" names, does not exist yet, and m7-headless-host adds its targets, packages and tests to `native-arm64` (its second acceptance item; section 6, gap 18); from the moment `siann-host-headless` is in the source tree (build directories, `build*` and `out`, are not read), the tracking test requires the job to install ALSA and lilv, configure a tree with the host's option (`-DSIANN_WITH_HEADLESS=ON`, or the `headless` preset), build all of that tree and run its whole ctest suite with `--no-tests=error`, whichever branch brings the host; the packages alone do not pass. The B tests read the YAML only: the acceptance's evidence is the `native-arm64` run of the feature's own pull request, ran and passed, not skipped, linked in it by the land step (a pull request that changes `ci.yml` takes every job, section 3.3, and `CI ok` fails a selected job that did not pass). Before that run, the local proxy for aarch64's unsigned plain `char`: the core-only tree configured with `-DSIANN_WERROR=ON -DCMAKE_CXX_FLAGS=-funsigned-char` under GCC 13 (Ubuntu 24.04, as on the runner) on x64, built and run through the whole ctest suite (2026-12-28, at fix round 2: built clean, 1908 of 1909 ctest cases passed; the other, "DELETE, idle and session.open expire the open requests", fails about once in 60 runs on that host alone, an AMD Zen 5 whose `RDSEED` returns zeros to `std::random_device`, so two agent ids collide; not a `char` issue) |
+
+### The rest of M6b, M6c, M7, with the counts of M5b and M6a
 
 No code, so no tests. What matters now is whether each acceptance item says how
 it will be tested. Share of acceptance items that name a test (unit, e2e,
@@ -1873,7 +1879,10 @@ unit only, no e2e reproduces them.
   and the tour and the scenario are reference renderings, not per-OS behaviour.
   Display-dependent JUCE tests run under xvfb + openbox; e2e runs at 1.5 device
   pixel ratio there only.
-- **Never**: Linux arm64 (spec CI matrix lists it; M7), macOS universal binary,
+- **Linux arm64 only**: the `native-arm64` job (m7-arm64-ci), the core-only
+  suite on `ubuntu-24.04-arm`; arm64 is the embedded target (spec, "Embedded
+  Linux"), and the same suite runs on x64 in the `native` job.
+- **Never**: macOS universal binary,
   TSAN builds (spec "Realtime safety" layer; not yet built).
 
 ### 3.2 Env-gated and manual tests (never in CI)
@@ -1919,7 +1928,10 @@ A pull request runs only the jobs its paths need (`stepsForPath` in
 build) since `m5b-nightly-quality` (gap 7 closed), not the installer's job; a
 change in another core library (`model`, `session`, `command`, ...) runs N and
 R only; a change in `native/` never runs the app e2e against the new engine
-until main. The nightly schedule of `ci.yml` (18:30 UTC) runs everything;
+until main. A pull request that changes `.github/workflows/ci.yml` or
+`.github/actions/` takes every job (since m7-arm64-ci): no local step runs a
+job's YAML, so a new or edited job runs on its own pull request, not first on
+main; check-all keeps `.github/` at the node step. The nightly schedule of `ci.yml` (18:30 UTC) runs everything;
 `nightly.yml` (00:45 UTC) runs the layers no pull request runs (T, Fn, A, Z, C,
 Pf), and `long-tests.yml` (03:17 UTC) layer L.
 
@@ -2021,6 +2033,7 @@ Playwright, which is not measured. The `bin/siann.js` branch figure, 42 % before
 | # | Gap | Risk | Proposed test | Owner |
 |---|---|---|---|---|
 | 8 | macOS-specific behaviour manual only (editor float/level, `m0-macos-bundle`, AU third-party); the engine helper bundle's Info.plist with its microphone usage text and the `com.apple.security.device.audio-input` entitlement do not exist yet (m5c-ui-status-first-run puts the usage text in `app/electron-builder.json` only) | Medium | an XCTest-free check in the desktop job: window level of an open editor via `CGWindowListCopyWindowInfo`; bundle `Info.plist` assertions (the usage text, the entitlement) once m0-macos-bundle is built | M0 / M5 exit |
+| 18 | The `native-arm64` job builds and tests the core-only tree, not the embedded target: `siann-host-headless` (ALSA, ALSA MIDI, LV2 via lilv) is not built on arm64 until m7-headless-host lands it there | Medium: M7's goal is the headless engine on an arm64 board, and an ALSA or lilv build break on aarch64 would show only on the board | m7-headless-host's second acceptance item: its targets, packages (`libasound2-dev`, lilv) and tests in `native-arm64`; `test/ci-workflow.test.js` refuses desktop packages there, not headless ones, and once the host is in the tree requires the job to configure it (`-DSIANN_WITH_HEADLESS=ON`), build it and run its ctest | m7-headless-host |
 | 11 | `read-model-sequence.json` never checked against the engine | Low-medium | native test that replays the sequence's commands and compares the emitted events | M5 follow-up |
 | 13 | m4-crash-recovery 3, m4-engine-device 3: ordering / link not asserted | Low | ctest: `siann-engine --print-error-mode` (test-only flag) before any plugin; CMake check that `siann_engine_*_tests` link `siann_rt_alloc_guard` | M4 follow-up |
 | 14 | No TSAN build | Low-medium: data races in the command/protocol thread handoff | a nightly `-fsanitize=thread` job over the protocol and realtime suites | M7 hardening |
@@ -2057,6 +2070,17 @@ The audit's proposals, all done since:
 5. `long-tests.yml` on macos-latest (gap 12): done by `m5b-nightly-quality`.
 6. Desktop job on core-library PRs (gap 7): done by `m5b-nightly-quality` (`DESKTOP_PATHS`).
 7. App unit coverage printed in the app job (`--experimental-test-coverage`), no minimum: done by `m5b-nightly-quality`.
+
+Since then:
+
+- m7-arm64-ci: the `native-arm64` job ("Native core (ubuntu arm64)") on GitHub's
+  hosted `ubuntu-24.04-arm` runner, gated on the `native` output like `native`,
+  with its own compiler cache (`name: native-arm64`) and in ci-ok's `needs`. No
+  emulation and no cross toolchain; the spec's CI matrix entry "Linux arm64
+  headless build" is no longer in 3.1's "Never". The `changes` job takes every
+  job for a pull request that changes `ci.yml` or `.github/actions/`, so a
+  workflow change runs the jobs it touches before main. `CI ok` fails a job its paths
+  selected that did not pass, a skip included.
 
 ## 8. How to keep it complete
 
