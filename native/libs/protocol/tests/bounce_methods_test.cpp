@@ -229,6 +229,7 @@ TEST_CASE("Equal outputs share one media entity, and a repeat bounce commits not
     REQUIRE(f.head().commands.size() == 1);
     CHECK(f.session.history().revisions().size() == 3);
 
+    port.outputs = {silence(2'400)};  // one target, one output
     const std::string again = at(f.ok(c, "render.bounce", bounceParams("Stems", {"track:trk_a"})), "jobId").asString();
     f.server.runJobs();
     f.server.pump();
@@ -336,7 +337,8 @@ TEST_CASE("session.open during a bounce cancels it before the session changes; n
     while (!port.rendering.load()) {
         std::this_thread::yield();
     }
-    f.ok(c, "session.open", Value(Object{{"path", Value(std::string(other.u8string().begin(), other.u8string().end()))}}));
+    const std::u8string otherPath = other.u8string();
+    f.ok(c, "session.open", Value(Object{{"path", Value(std::string(otherPath.begin(), otherPath.end()))}}));
     REQUIRE(f.server.waitJob(jobId, std::chrono::milliseconds(60'000)));
     const std::optional<Value> status = f.server.jobStatus(jobId);
     REQUIRE(status.has_value());
