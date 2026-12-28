@@ -19,7 +19,7 @@ import type { ReactNode } from 'react';
 import { translator } from '../../src/renderer/i18n/t';
 import { allowState, insertMenuItems, slotWords, stateMenuItems } from '../../src/renderer/mixer/inserts';
 import { InsertMenuView, InsertStateMenuView } from '../../src/renderer/mixer/InsertMenu';
-import { InsertRack, InspectorInserts, samePath } from '../../src/renderer/mixer/InsertSlot';
+import { InsertRack, InspectorInserts, pickerAt, samePath } from '../../src/renderer/mixer/InsertSlot';
 import { InsertsContext, type InsertsHost } from '../../src/renderer/mixer/inserts-context';
 import { capabilitySelector, type Capabilities } from '../../src/renderer/model/capabilities';
 import type { PluginSlotEntity, TrackEntity } from '../../src/renderer/model/document';
@@ -299,4 +299,14 @@ test('shell.css sets the module\'s 10 px text to --fs-small (11 px) under :lang(
   for (const selector of ['.slot.insert-slot > .v', '.islot-state', '.picker .pk-state small', '.picker .need', '.picker > .pf', '.insert-menu .mi small']) {
     assert.ok(zh(selector), `:lang(zh) ${selector} { font-size: var(--fs-small) }`);
   }
+});
+
+// D1: the picker opens at the slot that asked for it, at the slot's right
+// edge and top (usePopup keeps it inside the window). Two slots give two
+// places, so a constant or the slot's left edge fails.
+test('pickerAt: the slot\'s right edge and its top', () => {
+  const slot = (left: number, top: number, width: number, height: number) =>
+    ({ getBoundingClientRect: () => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top }) }) as unknown as Parameters<typeof pickerAt>[0];
+  assert.deepEqual(pickerAt(slot(120, 640, 78, 18)), { x: 198, y: 640 });
+  assert.deepEqual(pickerAt(slot(8, 96.5, 229, 22)), { x: 237, y: 96.5 });
 });

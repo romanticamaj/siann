@@ -142,9 +142,17 @@ test.describe('block A: the test plugin on the core engine', () => {
     await empty.click();
     const picker = page.getByTestId('plugin-picker');
     await expect(picker).toBeVisible();
-    // At the slot (its top, kept inside the window), not a centred dialog; no close button.
+    // At the slot (D1), not a centred dialog: its left edge on the slot's right edge and its top on
+    // the slot's top (this window leaves room for both, so nothing moves it), inside the window. No
+    // close button.
     const box = (await picker.boundingBox())!;
-    expect(Math.abs(box.y - slotBox.y) < 2 || box.y + box.height <= (page.viewportSize()?.height ?? 10_000)).toBe(true);
+    const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+    const slotRight = slotBox.x + slotBox.width;
+    expect(slotRight + box.width, 'the test window leaves room right of the slot').toBeLessThanOrEqual(viewport.width);
+    expect(Math.abs(box.x - slotRight), 'the picker\'s left edge is on the slot\'s right edge').toBeLessThanOrEqual(2);
+    expect(slotBox.y + box.height, 'the test window leaves room under the slot\'s top').toBeLessThanOrEqual(viewport.height);
+    expect(Math.abs(box.y - slotBox.y), 'the picker\'s top is on the slot\'s top').toBeLessThanOrEqual(2);
+    expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
     await expect(picker.locator('.ph')).toHaveText('Insert on FX · slot 1');
     await expect(picker.locator('dialog, [data-testid="picker-close"]')).toHaveCount(0);
     const search = picker.getByTestId('picker-search');
