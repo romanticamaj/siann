@@ -706,6 +706,22 @@ test('the top bar gives way at 1360, 1300 and 1100 px as spec 2.4 says', async (
   expect(m.holds, '1361: holds keep their space').toEqual([true, true]);
   expect([m.toggles, m.collapsed], '1361: the toggles').toEqual([true, false]);
   expect(m.gapAfterLeft, '1361').toBeLessThanOrEqual(24);
+  // The DSP load as a button (m5c-ui-media-meter) takes the room the mockup's
+  // span.dsp takes, its margin: the bar's budget at 1361 px holds a load of two
+  // figures with the session's name at its least, and has nothing over for a
+  // button's padding (a 13 % load collapsed the toggles when it had it).
+  const dsp = await page.getByTestId('dsp-load').evaluate((el) => {
+    const style = getComputedStyle(el);
+    const probe = document.createElement('span');
+    probe.className = 'dsp';
+    el.parentElement!.append(probe);
+    const mockup = Number.parseFloat(getComputedStyle(probe).marginRight);
+    probe.remove();
+    const around = ['marginLeft', 'marginRight', 'paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'] as const;
+    return { around: around.reduce((sum, key) => sum + Number.parseFloat(style[key]), 0), mockup };
+  });
+  expect(dsp.mockup, 'the mockup\'s .dsp has its margin').toBeGreaterThan(0);
+  expect(dsp.around, '1361: the DSP button takes the span\'s room').toBeCloseTo(dsp.mockup, 1);
 
   await resize({ width: 1360, height: 800 });
   m = await measure();

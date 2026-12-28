@@ -212,3 +212,20 @@ test('the dropouts\' count carries the catalog\'s counter word: "3 次" in Chine
   assert.equal(count('zh-Hant', null), '0 次', 'no status yet');
   assert.equal(count('en', null), '0');
 });
+
+// The DSP load is a button since m5c-ui-media-meter. It holds the room of the
+// mockup's span.dsp and no more (no padding, no border, the span's margin):
+// the top bar's budget at 1361 px has none over (e2e shell-layout measures
+// it). Its hover box is drawn around it by a shadow, which takes no room.
+test('button.dsp takes the span\'s room in the top bar: no padding, its hover box drawn, not laid out', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'renderer', 'shell.css'), 'utf8');
+  const rule = /(?:^|\n)button\.dsp \{([^}]*)\}/.exec(css);
+  assert.ok(rule, 'button.dsp has its rule');
+  const decl = (body: string, name: string) => new RegExp(`(?:^|;)\\s*${name}:\\s*([^;]+);`).exec(body)?.[1]?.trim();
+  assert.equal(decl(rule![1]!, 'padding'), '0');
+  assert.equal(decl(rule![1]!, 'border'), '0');
+  assert.equal(decl(rule![1]!, 'margin'), undefined, 'the margin is the mockup\'s .dsp margin');
+  const hover = /(?:^|\n)button\.dsp:hover, button\.dsp\[aria-expanded="true"\] \{([^}]*)\}/.exec(css);
+  assert.ok(hover, 'the hover rule');
+  assert.equal(decl(hover![1]!, 'box-shadow'), '0 0 0 var(--space-half) var(--bg-4)');
+});
