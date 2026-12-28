@@ -4,7 +4,7 @@ import { defineConfig } from '@playwright/test';
 // Playwright's Electron driver), one worker, so each test owns the one app and
 // engine it starts. "chromium": the built bundle in Playwright's own Chromium
 // (plain-tab.spec.ts, m5-ui-shell), which needs `npx playwright install
-// chromium`. Waits are Playwright condition waits bounded by these timeouts,
+// chromium`, as does lan.spec.ts (m7-lan-mode). Waits are Playwright condition waits bounded by these timeouts,
 // never sleeps.
 
 // The UX screenshot tour runs only when asked for (SIANN_UX_TOUR=1).
@@ -12,6 +12,8 @@ const tour = process.env.SIANN_UX_TOUR === '1' ? [] : ['**/ux-tour.spec.ts'];
 // The performance scenario (m5b-nightly-quality) likewise only under SIANN_PERF=1.
 const perf = process.env.SIANN_PERF === '1' ? [] : ['**/perf.spec.ts'];
 const PLAIN_TAB = '**/plain-tab.spec.ts';
+// LAN mode (m7-lan-mode): the served UI of a real siann-engine --lan in the same Chromium.
+const LAN = '**/lan.spec.ts';
 // The packaged app (m5b-package-windows): its own project, which exists only
 // when SIANN_PACKAGED_EXE names a packaged SIANN.exe (the package step of
 // scripts/check-all.js and the package CI job run `--project packaged`).
@@ -34,8 +36,8 @@ export default defineConfig({
   expect: { timeout: 20_000 },
   reporter: process.env.CI ? [['list'], ['github']] : 'list',
   projects: [
-    { name: 'electron', testIgnore: [...tour, ...perf, PLAIN_TAB, PACKAGED, FIDELITY] },
-    { name: 'chromium', testMatch: PLAIN_TAB, use: { browserName: 'chromium' } },
+    { name: 'electron', testIgnore: [...tour, ...perf, PLAIN_TAB, LAN, PACKAGED, FIDELITY] },
+    { name: 'chromium', testMatch: [PLAIN_TAB, LAN], use: { browserName: 'chromium' } },
     ...packaged,
     ...fidelity,
   ],
