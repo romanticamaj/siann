@@ -1311,6 +1311,7 @@ export const zhHant: Catalog = {
   'automationRows.points': ({ count }) => `${count} 個點`,
   'automationRows.armed': '{mode}寫入',
   'automationRows.add': '新增自動化軌',
+  'automationRows.allShown': '每個參數都已顯示',
   'automationRows.close': '收起 {name} 自動化軌',
   'automationRows.closeTip': '收起這一軌（資料保留）',
   'automationRows.read': '讀取 {name} 自動化軌',

@@ -7,7 +7,7 @@
 
 import type { T } from '../i18n/t';
 import type { TempoPoint } from '../model/document';
-import { TICKS_PER_BAR, TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, framesToTicks } from './musical-time';
+import { TICKS_PER_BAR, TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, formatBbt, framesToTicks } from './musical-time';
 
 export function dragWords(from: bigint, to: bigint, tempo: readonly TempoPoint[], sampleRate: number, t: T): string | null {
   if (from === to) return null;
@@ -25,4 +25,12 @@ export function dragWords(from: bigint, to: bigint, tempo: readonly TempoPoint[]
   const amount = parts.join(' ');
   if (rest > 0) return t(later ? 'drag.aboutLater' : 'drag.aboutEarlier', { amount });
   return t(later ? 'drag.later' : 'drag.earlier', { amount });
+}
+
+// A clip's drag tooltip, the shared two-line .tooltip: the new position (the
+// start, or the resized edge) in bars.beats.ticks on the first line, 3.1's
+// format in every locale, and the move in words for its <small> (null for no
+// move) in place of the tick delta, which no line carries.
+export function dragTip(from: bigint, to: bigint, tempo: readonly TempoPoint[], sampleRate: number, t: T): { line: string; words: string | null } {
+  return { line: formatBbt(framesToTicks(Number(to), tempo, sampleRate)), words: dragWords(from, to, tempo, sampleRate, t) };
 }

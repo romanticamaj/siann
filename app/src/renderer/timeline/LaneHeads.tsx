@@ -12,7 +12,12 @@
 //   row's target is armed the mode's write.
 // - The value is written outside React (laneValueWriter): synchronously when
 //   stopped, on each animation frame only while playing.
-// - The add row (button.lane-add, automation.add_lane) opens the add menu.
+// - The add row (button.lane-add, automation.add_lane) opens the add menu;
+//   with nothing left to add it is aria-disabled, "Every parameter is shown"
+//   its tooltip, and opens nothing.
+// - Both menus are drawn at the page's level (<Overlay>): the track list's
+//   column is transformed and its body clips, so a fixed menu inside it would
+//   be placed against the column and cut off.
 // - A close, a change or an add stores the track's whole list in
 //   siann.layout.v1 (automationRows); from then on it alone decides.
 
@@ -28,6 +33,7 @@ import type { SessionClient } from '../model/session-client';
 import { useAutomationHost, useAutomationValue } from '../shell/automation-context';
 import type { CapabilitySelector } from '../model/capabilities';
 import { Icon } from '../shell/icons';
+import { Overlay } from '../shell/Overlay';
 import type { LayoutStore } from '../shell/layout-store';
 import { PlayheadClock } from '../transport/playhead-clock';
 import { cursorValueText, rowPoints, type LaneRow } from './automation-lanes';
@@ -113,6 +119,8 @@ export function LaneHeads({ t, snapshot, track, rows, top, can, guard, layout, s
   };
   const gates = { sends: can.command('send.add') || (track.sends ?? []).length > 0 };
   const readListed = host !== null && automationGates(can).read;
+  const addable = addMenuItems(snapshot, track, keys, gates, t);
+  const allShown = addable.length === 0;
   return (
     <div className="alane-heads" style={{ top: `${top}px` }}>
       {rows.map((row) => (
@@ -135,9 +143,9 @@ export function LaneHeads({ t, snapshot, track, rows, top, can, guard, layout, s
           type="button"
           className="lane-add"
           data-testid={`lane-add-${track.id}`}
-          aria-haspopup="menu"
-          aria-expanded={menu?.kind === 'add'}
+          {...(allShown ? { 'aria-disabled': 'true' as const, title: t('automationRows.allShown') } : { 'aria-haspopup': 'menu' as const, 'aria-expanded': menu?.kind === 'add' })}
           onClick={(event) => {
+            if (allShown) return;
             const box = event.currentTarget.getBoundingClientRect();
             setMenu({ kind: 'add', x: box.left, y: box.bottom });
           }}
@@ -149,28 +157,32 @@ export function LaneHeads({ t, snapshot, track, rows, top, can, guard, layout, s
         <div className="lane-add" aria-hidden="true" />
       )}
       {menu?.kind === 'param' ? (
-        <EventDisplayMenu
-          key={`param,${menu.key}`}
-          label={t('automationRows.paramMenu')}
-          testid="lane-param-menu"
-          header={null}
-          items={paramMenuItems(snapshot, track, keys, menu.key, gates, t)}
-          at={menu}
-          onChoose={(to) => store(changeRowKeys(keys, menu.key, to))}
-          onClose={() => setMenu(null)}
-        />
+        <Overlay>
+          <EventDisplayMenu
+            key={`param,${menu.key}`}
+            label={t('automationRows.paramMenu')}
+            testid="lane-param-menu"
+            header={null}
+            items={paramMenuItems(snapshot, track, keys, menu.key, gates, t)}
+            at={menu}
+            onChoose={(to) => store(changeRowKeys(keys, menu.key, to))}
+            onClose={() => setMenu(null)}
+          />
+        </Overlay>
       ) : null}
-      {menu?.kind === 'add' ? (
-        <EventDisplayMenu
-          key="add"
-          label={t('automationRows.add')}
-          testid="lane-add-menu"
-          header={null}
-          items={addMenuItems(snapshot, track, keys, gates, t)}
-          at={menu}
-          onChoose={(key) => store(addRowKey(keys, key))}
-          onClose={() => setMenu(null)}
-        />
+      {menu?.kind === 'add' && !allShown ? (
+        <Overlay>
+          <EventDisplayMenu
+            key="add"
+            label={t('automationRows.add')}
+            testid="lane-add-menu"
+            header={null}
+            items={addable}
+            at={menu}
+            onChoose={(key) => store(addRowKey(keys, key))}
+            onClose={() => setMenu(null)}
+          />
+        </Overlay>
       ) : null}
     </div>
   );

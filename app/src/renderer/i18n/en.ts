@@ -1402,6 +1402,7 @@ export const en = {
   'automationRows.points': ({ count }: { count: number }): string => plural('en', count, { one: `${count} point`, other: `${count} points` }),
   'automationRows.armed': '{mode} write',
   'automationRows.add': 'Add automation lane',
+  'automationRows.allShown': 'Every parameter is shown',
   'automationRows.close': 'Close the {name} lane',
   'automationRows.closeTip': 'Close this lane (its points stay)',
   'automationRows.read': 'Read the {name} lane',

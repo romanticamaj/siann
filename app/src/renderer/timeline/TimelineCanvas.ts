@@ -278,9 +278,9 @@ import {
 import { deriveLaneId, targetKey } from '../model/automation';
 import { LANE_INSET, POINT_RADIUS, curvePoints, laneHit, laneValueText, openLaneRows, rowCounts, rowPoints, scaleMarks, valueToY, visiblePoints, yToValue, type LanePoint, type LaneRow, type RowBox } from './automation-lanes';
 import { shownRows } from './automation-rows';
-import { dragWords } from './drag-words';
+import { dragTip } from './drag-words';
 import { addPoint, laneCommand, laneDragged, removePoints, type LaneDrag, type LaneDragged } from './lane-edit';
-import { formatBbt, formatBbtDelta, framesToTicks } from './musical-time';
+import { formatBbt, framesToTicks } from './musical-time';
 import { barOf, gridMarks, rulerMarks } from './ruler';
 import {
   clickSelection,
@@ -4524,9 +4524,10 @@ export class TimelineCanvas {
     ctx.fillRect(Math.round(x), box.y, 1, box.height);
   }
 
-  // The drag tooltip: for a clip the new position (start, or the resized
-  // edge) and the delta in bars.beats.ticks, the same in every locale; for
-  // the volume control the gain and, in brackets, the change.
+  // The drag tooltip, the shared two-line .tooltip: for a clip the new
+  // position (start, or the resized edge) in bars.beats.ticks, the same in
+  // every locale, and in its <small> the move in words; for the volume
+  // control the gain and, in brackets, the change.
   #placeTooltip(snapshot: Snapshot | null, plan: Plan | null): void {
     const tooltip = this.#options.tooltip;
     const drag = this.#drag;
@@ -4560,20 +4561,15 @@ export class TimelineCanvas {
       }
       const tempo = snapshot.root?.tempo ?? [];
       const rate = snapshot.root?.sampleRate ?? 48000;
-      const ticks = (frames: bigint) => framesToTicks(Number(frames), tempo, rate);
       const base = drag.rect;
       const preview = this.#preview(base, snapshot, plan, drag);
       const end = (r: ClipRect) => BigInt(r.position) + BigInt(r.length);
-      const edge =
-        plan.kind === 'trim' && plan.edge === 'right'
-          ? [ticks(end(base)), ticks(end(preview))]
-          : [ticks(BigInt(base.position)), ticks(BigInt(preview.position))];
-      text = `${formatBbt(edge[1]!)}  ${formatBbtDelta(edge[1]! - edge[0]!)}`;
-      // m5c-ui-clips-automation (UI redesign 11.1): the second line says the move in words.
+      // m5c-ui-clips-automation (UI redesign 11.1): the position on the first
+      // line, the move in words on the second, in place of the tick delta.
       const from = plan.kind === 'trim' && plan.edge === 'right' ? end(base) : BigInt(base.position);
       const to = plan.kind === 'trim' && plan.edge === 'right' ? end(preview) : BigInt(preview.position);
-      const words = dragWords(from, to, tempo, rate, this.#options.locale?.t() ?? translator('en'));
-      this.#showTooltip(tooltip, text, { x: drag.startX, y: drag.startY }, words);
+      const tip = dragTip(from, to, tempo, rate, this.#options.locale?.t() ?? translator('en'));
+      this.#showTooltip(tooltip, tip.line, { x: drag.startX, y: drag.startY }, tip.words);
       return;
     }
     this.#showTooltip(tooltip, text, { x: drag.startX, y: drag.startY });

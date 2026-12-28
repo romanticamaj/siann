@@ -1277,7 +1277,7 @@ export function Timeline({
         >
           <canvas ref={contentRef} id="tl" data-testid="timeline-content" />
           <canvas ref={overlayRef} className="timeline-layer timeline-overlay" data-testid="timeline-canvas" />
-          <div ref={tooltipRef} className="drag-tooltip" data-testid="drag-tooltip" role="status" hidden />
+          <div ref={tooltipRef} className="tooltip drag-tooltip" data-testid="drag-tooltip" role="status" hidden />
           {view
             ? placeholders.map((placeholder) => {
                 const box = placeholderBox(placeholder, order, view);

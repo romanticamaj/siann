@@ -592,23 +592,13 @@ button.media-remove { min-height: 0; padding: 0 var(--space-1h); font-size: var(
   border: 0;
 }
 .timeline-overlay { touch-action: none; }
-.drag-tooltip {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 3;
-  padding: var(--space-half) var(--space-1h);
-  border-radius: var(--radius-s);
-  background: var(--bg-4);
-  color: var(--tx-1);
-  font-size: var(--fs-small);
-  font-variant-numeric: tabular-nums;
-  white-space: pre;
-  pointer-events: none;
-}
+/* The drag tooltip is the shared two-line .tooltip (ui/base.css; UI redesign
+   11.1, "The drag tooltip and a muted clip"): placed from the event
+   display's corner by the canvas's transform, its figures in even columns
+   while they change, and its Chinese second line 11 px (11.2). */
+.drag-tooltip { top: 0; left: 0; font-variant-numeric: tabular-nums; }
 .drag-tooltip[hidden] { display: none; }
-/* The second line says the move in words (m5c-ui-clips-automation). */
-.drag-tooltip small { display: block; margin-top: var(--space-half); color: var(--tx-2); font-size: var(--fs-10h); }
+:lang(zh) .drag-tooltip small { font-size: var(--fs-small); }
 /* The Media tab's row Show in Media revealed. */
 tr.sel[data-testid^="media-row-"] { background: var(--bg-selected); }
 /* The marker rename field (m5b-ui-markers; UI redesign 3.2): an input over a
@@ -661,6 +651,12 @@ input.marker-rename {
 /* automation-a's .lane-add: the app's own rule (the report does not list it as shared). */
 .lane-add { box-sizing: border-box; height: calc(6 * var(--space)); display: flex; align-items: center; gap: var(--space-5q); width: 100%; padding: 0 var(--space-2) 0 calc(var(--track-colour-w) + var(--track-number-w) + var(--space)); border: 0; border-bottom: var(--hairline) solid var(--divider); border-radius: 0; background: var(--lane-odd); color: var(--tx-2); font-size: var(--fs-small); white-space: nowrap; overflow: hidden; }
 button.lane-add:hover { color: var(--tx-0); background: var(--bg-3); }
+/* Nothing left to add: --tx-hint with no hover, the reason its tooltip (11.1). */
+button.lane-add[aria-disabled="true"], button.lane-add[aria-disabled="true"]:hover { color: var(--tx-hint); background: var(--lane-odd); cursor: default; }
+/* 11.1, "Styles": the close button keeps 4.5 to 1 (--tx-hint, not the shared
+   rule's --tx-3); Chinese text in .l2 and the add row is --fs-small (11.2). */
+.alane-heads .lane-head .x:not(:hover) { color: var(--tx-hint); }
+:lang(zh) .alane-heads .lane-head .l2, :lang(zh) .lane-add { font-size: var(--fs-small); }
 /* Short of room the parameter's name shortens (its whole name in the title),
    the chevron, R (.msr, flex: none) and the close button stay; the point count gives way to the value. */
 .alane-heads .lane-head .param { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: start; }
