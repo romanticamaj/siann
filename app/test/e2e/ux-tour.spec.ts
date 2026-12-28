@@ -3060,7 +3060,7 @@ test('Inserts tour (m5c-ui-inserts)', async () => {
     await expect(page.getByTestId('slot-slt_tour_wait')).toHaveAttribute('data-words', 'notAllowed');
     await page.getByTestId('slot-open-slt_tour_wait').click();
     await expect(page.getByTestId('insert-state-allow')).toBeVisible();
-    await shoot(page, 'Insert slot: a plugin not allowed yet', 'Vox BG\'s first slot names a plugin installed but not allowed on this computer: "Not allowed" on the slot; its menu says the project uses it and you have not allowed it here, then Use another plugin…, Allow… (the question naming the file; the slot loads after SIANN restarts) and Remove this slot. Reference: mix-ai/shots/inserts-states.png (state 6).', { number: next(), ...feature });
+    await shoot(page, 'Insert slot: a plugin not allowed yet', 'Vox BG\'s first slot names a plugin installed but not allowed on this computer: "Locked" on the slot; its menu says the project uses it and you have not allowed it here, then Use another plugin…, Allow… (the question naming the file; the slot loads after SIANN restarts) and Remove this slot. Reference: mix-ai/shots/inserts-states.png (state 6).', { number: next(), ...feature });
     await page.keyboard.press('Escape');
     const picker = page.getByTestId('plugin-picker');
     const row = picker.locator(`[data-testid="picker-install"][data-file="${path.basename(TEST_PLUGIN!)}"]`);
@@ -3070,9 +3070,9 @@ test('Inserts tour (m5c-ui-inserts)', async () => {
     await page.keyboard.type(path.basename(TEST_PLUGIN!, '.clap'));
     await expect(row).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Enter');
-    await expect(picker.getByTestId('confirm-dialog')).toBeVisible();
+    await expect(picker.getByTestId('allow-dialog')).toBeVisible();
     await shoot(page, 'Plugin picker: the first-use question', 'Enter on an install not allowed yet asks first, every time until it is allowed: "Allow "SIANN Test Plugin" to load?", why SIANN asks, and the file\'s whole path; "Allow and insert" is an ordinary primary button (not the agent violet), Cancel allows nothing. Only that button runs plugin.approve, then the insert. Reference: mix-ai/shots/inserts-a.png (#pk) and inserts-states.png.', { number: next(), ...feature });
-    await picker.getByTestId('confirm-dialog').getByTestId('confirm-ok').click();
+    await picker.getByTestId('allow-dialog').getByTestId('allow-ok').click();
     await expect(picker).toBeHidden();
     await expect(page.getByTestId('mixer-strip-trk_voxlead').locator('.ins[data-rack="inserts"] .slot:not(.empty)')).toHaveCount(1);
     // The picker with Recently used and All plugins.
@@ -3092,7 +3092,7 @@ test('Inserts tour (m5c-ui-inserts)', async () => {
     await page.keyboard.type('broken');
     await expect(picker.locator('[data-testid="picker-install"][data-file="broken.clap"]')).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Enter');
-    await picker.getByTestId('confirm-dialog').getByTestId('confirm-ok').click();
+    await picker.getByTestId('allow-dialog').getByTestId('allow-ok').click();
     await expect(picker.getByTestId('picker-state')).toHaveAttribute('data-phase', 'failed');
     await shoot(page, 'Plugin picker: a plugin that could not be loaded', 'Allowed, a library that does not load (a text file named broken.clap): the picker says so in words, that it was not added to the project, Try again and Back to list, and the engine\'s code small at the end. No revision; the install stays not allowed. Reference: mix-ai/shots/inserts-states.png (state 4).', { number: next(), ...feature });
     await page.keyboard.press('Escape');

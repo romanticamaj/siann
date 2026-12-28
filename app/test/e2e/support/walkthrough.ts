@@ -1154,7 +1154,7 @@ export class Walkthrough {
     const asks = (await row.getAttribute('data-approved')) === 'false';
     await this.oneRevision('insert', async () => {
       await page.keyboard.press('Enter');
-      if (asks) await picker.getByTestId('confirm-dialog').getByTestId('confirm-ok').click();
+      if (asks) await picker.getByTestId('allow-dialog').getByTestId('allow-ok').click();
     });
     await expect(picker).toBeHidden();
     const slot = strip.locator('.ins[data-rack="inserts"] .slot:not(.empty)');

@@ -467,14 +467,14 @@ function render(picker: PickerController, options: { caps?: Capabilities | null;
 const panel = (root: Element) => find(root, byAttr('data-testid', 'plugin-picker'));
 const options = (root: Element) => findAll(root, byAttr('role', 'option'));
 
-test('the panel is inserts-a\'s #pk: .menu.plugin-picker > .ph + input + .list[role=listbox] + .pf; no dialog, no close button, no category or vendor', async () => {
+test('the panel is inserts-a\'s #pk: .menu.picker > .ph + input + .list[role=listbox] + .pf; no dialog, no close button, no category or vendor', async () => {
   const recent = createRecentPlugins({ storage: memory() });
   recent.record(TEST_PLUGIN);
   const { picker } = controller(fakeClient({ 'plugin.registry': registry(TEST_PLUGIN, SURGE, REVERB) }), { recent });
   await picker.open({ trackId: 'trk_a' }, { at: { x: 10, y: 20 } });
   const root = panel(render(picker));
   assert.equal(root.tag, 'div');
-  assert.deepEqual(classes(root).sort(), ['menu', 'plugin-picker']);
+  assert.deepEqual(classes(root).sort(), classes(PK).sort(), 'the mockup\'s classes, .menu.picker');
   assert.deepEqual(elements(root).map(sig), ['div.ph', 'input', 'div.list', 'div.pf']);
   assert.deepEqual(elements(PK).map((el) => el.tag), elements(root).map((el) => el.tag), 'the mockup\'s order');
   assert.equal(findAll(root, (el) => el.tag === 'dialog').length, 0);
@@ -543,18 +543,38 @@ test('without plugin.approve a not-allowed row is aria-disabled with the reason;
   }
 });
 
-test('the question names the plugin and the file\'s whole path; its primary button is "Allow and insert"', async () => {
+test('the question is the shared .dlg.ask dialog: its title names the plugin, .code the file\'s whole path, Cancel quiet and focused first, "Allow and insert" the dialogs\' primary', async () => {
   const { picker } = controller(fakeClient({ 'plugin.registry': registry(SURGE) }));
   await picker.open({ trackId: 'trk_a' });
   await picker.choose(SURGE);
-  const confirm = find(render(picker), byAttr('data-testid', 'confirm-dialog'));
-  assert.ok(text(confirm).includes('Allow "Surge XT" to load?'), text(confirm));
-  assert.ok(text(confirm).includes('/plugins/Surge XT.clap'));
-  const ok = find(confirm, byAttr('data-testid', 'confirm-ok'));
-  assert.equal(text(ok), 'Allow and insert');
-  assert.ok(classes(ok).includes('primary'));
-  assert.ok(!classes(ok).includes('danger'));
-  assert.equal(text(find(confirm, byAttr('data-testid', 'confirm-cancel'))), 'Cancel');
+  const root = render(picker);
+  assert.equal(findAll(root, byAttr('data-testid', 'confirm-dialog')).length, 0, 'not the destructive confirmation');
+  const ask = find(root, byAttr('data-testid', 'allow-dialog'));
+  assert.equal(ask.tag, 'dialog');
+  assert.deepEqual(classes(ask).sort(), ['ask', 'dlg']);
+  assert.equal(ask.attrs.role, 'alertdialog');
+  assert.deepEqual(elements(ask).map(sig), ['h3', 'div.bd', 'div.ft'], 'export\'s question: the title, the body, the buttons');
+  const title = find(ask, (el) => el.tag === 'h3');
+  assert.equal(text(title), 'Allow "Surge XT" to load?');
+  assert.equal(ask.attrs['aria-labelledby'], title.attrs.id);
+  const body = find(ask, byClass('bd'));
+  assert.ok(text(find(body, (el) => el.tag === 'p')).length > 20);
+  const code = find(body, byClass('code'));
+  assert.equal(text(code), '/plugins/Surge XT.clap');
+  assert.equal(code.attrs['data-testid'], 'allow-path');
+  const buttons = findAll(find(ask, byClass('ft')), (el) => el.tag === 'button');
+  assert.deepEqual(buttons.map((b) => b.attrs['data-testid']), ['allow-cancel', 'allow-ok']);
+  assert.deepEqual(buttons.map((b) => classes(b).sort()), [['btn', 'quiet'], ['btn', 'primary']]);
+  assert.deepEqual(buttons.map(text), ['Cancel', 'Allow and insert']);
+  assert.equal(find(root, byAttr('data-testid', 'plugin-picker')).attrs['data-phase'], 'list', 'the list stays under the question');
+});
+
+test('shell.css draws the picker as .picker and the question with the shared .dlg rules: no .plugin-picker, no second primary button', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'app', 'renderer', 'shell.css'), 'utf8');
+  assert.ok(!/\.plugin-picker\b/.test(css), 'the old class is gone');
+  assert.ok(/^\.picker \{/m.test(css), 'the mockup\'s .picker');
+  assert.ok(!/\.confirm-dialog[^{]*\.primary/.test(css), 'no copy of .dlg .btn.primary');
+  assert.ok(!/\.confirm-dialog-(detail|note)/.test(css));
 });
 
 test('the four states in words: reading and checking are role=status with the spinner, none found names the formats, failed is role=alert with its code small', async () => {

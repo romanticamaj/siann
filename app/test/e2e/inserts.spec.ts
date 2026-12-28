@@ -163,12 +163,16 @@ test.describe('block A: the test plugin on the core engine', () => {
     // Enter asks first: the question names the file's whole path; Cancel approves nothing.
     const unchanged = await revisions();
     await page.keyboard.press('Enter');
-    const confirm = picker.getByTestId('confirm-dialog');
+    const confirm = picker.getByTestId('allow-dialog');
     await expect(confirm).toBeVisible();
     const fullPath = (await row.getAttribute('data-path'))!;
-    await expect(confirm.getByTestId('confirm-detail')).toHaveText(fullPath);
-    await expect(confirm.getByTestId('confirm-ok')).toHaveText('Allow and insert');
-    await confirm.getByTestId('confirm-cancel').click();
+    // The shared dialog's question (.dlg.ask): the path in .code, Cancel quiet and focused first, the dialogs' primary.
+    await expect(confirm).toHaveClass('dlg ask');
+    await expect(confirm.getByTestId('allow-path')).toHaveText(fullPath);
+    await expect(confirm.getByTestId('allow-cancel')).toBeFocused();
+    await expect(confirm.getByTestId('allow-ok')).toHaveText('Allow and insert');
+    await expect(confirm.getByTestId('allow-ok')).toHaveClass('btn primary');
+    await confirm.getByTestId('allow-cancel').click();
     await expect(confirm).toBeHidden();
     expect((await installOf(file))?.approved, 'Cancel approves nothing').toBe(false);
     expect(await revisions()).toBe(unchanged);
@@ -177,7 +181,7 @@ test.describe('block A: the test plugin on the core engine', () => {
     await search.focus();
     await page.keyboard.press('Enter');
     await expect(confirm).toBeVisible();
-    await confirm.getByTestId('confirm-ok').click();
+    await confirm.getByTestId('allow-ok').click();
     // Allowed and inserted: one revision; the picker closes; the slot shows the plugin's name.
     await expect.poll(() => revisions()).toBe(unchanged + 1);
     await expect(picker).toBeHidden();
@@ -295,7 +299,7 @@ test.describe('block A: the test plugin on the core engine', () => {
     await expect(row).toHaveAttribute('aria-selected', 'true');
     const unchanged = await revisions();
     await page.keyboard.press('Enter');
-    await picker.getByTestId('confirm-dialog').getByTestId('confirm-ok').click();
+    await picker.getByTestId('allow-dialog').getByTestId('allow-ok').click();
     const state = picker.getByTestId('picker-state');
     await expect(state).toHaveAttribute('data-phase', 'failed');
     await expect(state).toHaveAttribute('role', 'alert');
@@ -339,22 +343,48 @@ test.describe('block A: the test plugin on the core engine', () => {
     // Not allowed yet: Allow… asks, naming the file, then says the slot loads after a relaunch.
     const wait = page.getByTestId('slot-slt_wait');
     await expect(wait).toHaveAttribute('data-words', 'notAllowed');
-    await expect(wait.locator('.v')).toHaveText('Not allowed');
+    await expect(wait.locator('.v')).toHaveText('Locked');
+    // The word stays whole inside the 80 px slot, and the name keeps room for its ellipsis.
+    const room = await wait.evaluate((slot) => {
+      const v = slot.querySelector<HTMLElement>('.v')!;
+      const n = slot.querySelector<HTMLElement>('.n')!;
+      return { right: v.getBoundingClientRect().right, inner: slot.getBoundingClientRect().left + slot.clientLeft + slot.clientWidth, name: n.getBoundingClientRect().width, em: parseFloat(getComputedStyle(n).fontSize) };
+    });
+    expect(room.right).toBeLessThanOrEqual(room.inner + 0.5);
+    expect(room.name).toBeGreaterThanOrEqual(room.em);
     await page.getByTestId('slot-open-slt_wait').click();
     await expect(stateMenu.locator('.about b')).toHaveText('Not allowed to load yet');
     const allow = stateMenu.getByTestId('insert-state-allow');
     await expect(allow).toBeVisible();
     const unchanged = await revisions();
     await allow.click();
-    const confirm = page.getByTestId('slot-slt_wait').getByTestId('confirm-dialog');
+    const confirm = page.getByTestId('slot-slt_wait').getByTestId('allow-dialog');
     await expect(confirm).toBeVisible();
-    await expect(confirm.getByTestId('confirm-detail')).toContainText(path.basename(pluginPath));
-    await expect(confirm.getByTestId('confirm-ok')).toHaveText('Allow');
-    await confirm.getByTestId('confirm-ok').click();
+    await expect(confirm).toHaveClass('dlg ask');
+    await expect(confirm.getByTestId('allow-path')).toContainText(path.basename(pluginPath));
+    await expect(confirm.getByTestId('allow-ok')).toHaveText('Allow');
+    await confirm.getByTestId('allow-ok').click();
     await expect(page.getByTestId('insert-state-allowed')).toHaveText('Allowed. It loads after SIANN restarts.');
     expect((await installOf(path.basename(pluginPath)))?.approved).toBe(true);
     expect(await revisions(), 'an approval is no revision').toBe(unchanged);
     await page.keyboard.press('Escape');
+    await expect(stateMenu).toBeHidden();
+    // Every slot of that install says so, from the registry: the same slot's menu opened again (no Allow…, not the
+    // not-allowed sentence), and the same slot in the Channel zone's strip, a slot instance that never asked.
+    for (const opener of ['slot-open-slt_wait', 'channel-slot-open-slt_wait']) {
+      if (opener.startsWith('channel-')) {
+        await page.getByTestId('edit-trk_two').click();
+        await expect(page.getByTestId('channel-mixer-strip-trk_two')).toBeVisible();
+      }
+      await page.getByTestId(opener).click();
+      await expect(stateMenu).toBeVisible();
+      await expect(stateMenu.getByTestId('insert-state-allowed'), opener).toHaveText('Allowed. It loads after SIANN restarts.');
+      await expect(stateMenu.getByTestId('insert-state-allow'), opener).toHaveCount(0);
+      await expect(stateMenu, opener).not.toContainText('you have not allowed it');
+      await page.keyboard.press('Escape');
+      await expect(stateMenu).toBeHidden();
+    }
+    await page.getByTestId('edit-trk_two').click();
 
     // Remove this slot: one revision.
     await page.getByTestId('slot-open-slt_gone').click();

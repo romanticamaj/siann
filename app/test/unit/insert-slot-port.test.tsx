@@ -17,7 +17,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactNode } from 'react';
 
 import { translator } from '../../src/renderer/i18n/t';
-import { insertMenuItems, slotWords, stateMenuItems } from '../../src/renderer/mixer/inserts';
+import { allowState, insertMenuItems, slotWords, stateMenuItems } from '../../src/renderer/mixer/inserts';
 import { InsertMenuView, InsertStateMenuView } from '../../src/renderer/mixer/InsertMenu';
 import { InsertRack, InspectorInserts, samePath } from '../../src/renderer/mixer/InsertSlot';
 import { InsertsContext, type InsertsHost } from '../../src/renderer/mixer/inserts-context';
@@ -55,14 +55,14 @@ const statusOf = (plugins: ReadonlyArray<{ slotId: string; state: string; code?:
 test('slotWords: every code engine.status can give a slot, in words', () => {
   const table: ReadonlyArray<readonly [string, string | undefined, string | null, string | null]> = [
     // state, code -> kind, word (en)
-    ['missing', 'plugin_not_approved', 'notAllowed', 'Not allowed'],
+    ['missing', 'plugin_not_approved', 'notAllowed', 'Locked'],
     ['missing', 'plugin_not_registered', 'missing', 'Missing'],
     ['missing', 'plugin_not_found', 'missing', 'Missing'],
     ['missing', 'plugin_load_failed', 'failed', 'Failed'],
     ['missing', 'no_plugin_host', 'failed', 'Failed'],
     ['missing', 'something_new', 'failed', 'Failed'],
     ['missing', undefined, 'failed', 'Failed'],
-    ['missing', 'plugin_missing', 'loading', 'Loading…'],
+    ['missing', 'plugin_missing', 'loading', 'Loading'],
     ['running', 'state_missing', 'defaults', null],
   ];
   for (const [state, code, kind, word] of table) {
@@ -171,6 +171,8 @@ test('states 5 and 6: .mh "{plugin} · {owner} slot {n}", the bold line and the 
   const done = find(allowed, byAttr('data-testid', 'insert-state-allowed'));
   assert.equal(text(done), 'Allowed. It loads after SIANN restarts.');
   assert.equal(done.attrs.role, 'status');
+  assert.equal(findAll(allowed, byClass('about')).length, 0, 'the not-allowed sentence is no longer true');
+  assert.ok(!text(allowed).includes('you have not allowed it'), text(allowed));
 });
 
 // ---- the slots
@@ -237,7 +239,7 @@ test('without plugin.set_bypass the dot is a mark, not a button', () => {
 
 for (const [code, word, kind] of [
   ['plugin_not_found', 'Missing', 'missing'],
-  ['plugin_not_approved', 'Not allowed', 'notAllowed'],
+  ['plugin_not_approved', 'Locked', 'notAllowed'],
   ['plugin_load_failed', 'Failed', 'failed'],
 ] as const) {
   test(`a ${kind} slot: the warn icon, the name, the word ${word} (no code), the sentence as its description`, () => {
@@ -267,7 +269,7 @@ test('the Inspector\'s .islot keeps its buttons and shows the word, not the code
   const root = renderRack([pluginSlot('slt_1', 'Comp'), pluginSlot('slt_2', 'Gate')], statusOf([{ slotId: 'slt_2', state: 'missing', code: 'plugin_not_approved' }]), { inspector: true });
   const [comp, gate] = findAll(root, (el) => classes(el).includes('islot') && !classes(el).includes('empty'));
   assert.deepEqual(findAll(comp!, (el) => el.tag === 'button').map((b) => b.attrs['data-testid']), ['islot-edit-slt_1', 'islot-bypass-slt_1', 'islot-remove-slt_1']);
-  assert.equal(text(find(gate!, byClass('islot-state'))), 'Not allowed');
+  assert.equal(text(find(gate!, byClass('islot-state'))), 'Locked');
   assert.ok(!text(gate!).includes('plugin_not_approved'));
 });
 
@@ -276,4 +278,25 @@ test('Allow… finds the slot\'s install by its path, whatever the separators, w
   assert.equal(samePath('/plugins/Surge XT.clap', '/plugins/Surge XT.clap'), true);
   assert.equal(samePath('/plugins/Surge XT.clap', '/Plugins/surge xt.clap'), false);
   assert.equal(samePath('C:/Plugins/A.clap', 'C:/Plugins/B.clap'), false);
+});
+
+// ---- Allow… in every slot of the install (D10)
+
+test('allowState: the allowed line and Allow… come from the registry\'s approved flag, so every slot of the install agrees', () => {
+  const install = { format: 'clap', uid: 'org.siann.test-plugin', name: 'SIANN Test Plugin', path: '/plugins/SIANN Test Plugin.clap', approved: false };
+  assert.deepEqual(allowState(null), { allowable: false, allowed: false }, 'no matching install: neither');
+  assert.deepEqual(allowState(install), { allowable: true, allowed: false }, 'not allowed yet: Allow…');
+  // Allowed from another slot, the Channel zone's strip, or before a reload: the line, no Allow….
+  assert.deepEqual(allowState({ ...install, approved: true }), { allowable: false, allowed: true });
+});
+
+// ---- Chinese text is at least 11 px (11.2, D12)
+
+test('shell.css sets the module\'s 10 px text to --fs-small (11 px) under :lang(zh): the slot\'s word, .islot-state and the picker\'s small lines', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'app', 'renderer', 'shell.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selectors: m[1]!.split(',').map((x) => x.trim().replace(/\s+/g, ' ')), body: m[2]! }));
+  const zh = (selector: string) => rules.some((r) => r.selectors.includes(`:lang(zh) ${selector}`) && /font-size:\s*var\(--fs-small\)/.test(r.body));
+  for (const selector of ['.slot.insert-slot > .v', '.islot-state', '.picker .pk-state small', '.picker .need', '.picker > .pf', '.insert-menu .mi small']) {
+    assert.ok(zh(selector), `:lang(zh) ${selector} { font-size: var(--fs-small) }`);
+  }
 });

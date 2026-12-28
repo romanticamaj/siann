@@ -661,7 +661,7 @@ test('a missing plugin shows its state in words, not the engine\'s code (engine.
   const slot = find(markup, byAttr('data-testid', 'islot-slt_1'));
   assert.ok(classes(slot).includes('missing'));
   assert.equal(slot.attrs['data-state'], 'missing');
-  assert.equal(text(find(slot, byClass('islot-state'))), 'Not allowed');
+  assert.equal(text(find(slot, byClass('islot-state'))), 'Locked');
   assert.equal(slot.attrs.title, 'Comp · Not allowed to load yet. The project uses it, but you have not allowed it on this computer.');
 });
 

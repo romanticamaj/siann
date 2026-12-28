@@ -665,7 +665,7 @@ async function insertsStates(page: Page, dir: string, locale: string, notes: str
     await expect(page.getByTestId('insert-state-menu')).toBeVisible();
     await page.mouse.move(VIEW.width - 2, 1);
     await pair('inserts-states', 'inserts-states.png');
-    notes.push(`A slot whose plugin is not on this computer (Kick's second: the warn icon, the name and "Missing") with its menu (state 5: what that means, Use another plugin…, Remove this slot), and Keys' second slot not allowed yet ("Not allowed"), is ${locale}/inserts-states.app.png; ${locale}/inserts-states.side-by-side.png sets it beside docs/superpowers/specs/2026-12-20-siann-ux-review/mix-ai/shots/inserts-states.png (left; ${locale}/inserts-states.mockup.png). The picker's reading, none found and checking states cannot be held against the real engine: unit renders only.`);
+    notes.push(`A slot whose plugin is not on this computer (Kick's second: the warn icon, the name and "Missing") with its menu (state 5: what that means, Use another plugin…, Remove this slot), and Keys' second slot not allowed yet ("Locked"), is ${locale}/inserts-states.app.png; ${locale}/inserts-states.side-by-side.png sets it beside docs/superpowers/specs/2026-12-20-siann-ux-review/mix-ai/shots/inserts-states.png (left; ${locale}/inserts-states.mockup.png). The picker's reading, none found and checking states cannot be held against the real engine: unit renders only.`);
     await page.keyboard.press('Escape');
     await page.getByTestId('slot-open-slt_fid_wait').click();
     await expect(page.getByTestId('insert-state-allow')).toBeVisible();
