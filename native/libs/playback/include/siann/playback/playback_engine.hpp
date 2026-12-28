@@ -498,8 +498,13 @@ public:
     // "track:<id>" or "bus:<id>" of the heard document; frames defaults to
     // documentEnd() - start. Throws BounceError (invalid_params, not_found,
     // bounce_active; gesture_open while a moved gesture or a write entry holds a
-    // parameter) before anything stops. endBounce() without a bounce does
-    // nothing.
+    // parameter) before anything stops. A head whose graph cannot be built
+    // (a commit that waits for its compile, or one whose compile failed in
+    // tick()) is compiled after the stop; when that throws (engine::EngineError,
+    // media::MediaError) the device runs again if it ran, the playhead is where
+    // it was, the transport stays stopped, no bounce is open and the error
+    // passes through (spec, "Graph ownership", Bounce, item 5). endBounce()
+    // without a bounce does nothing.
     std::unique_ptr<BounceRun> beginBounce(std::int64_t start, std::optional<std::int64_t> frames,
                                            const std::vector<std::string>& targets);
     void endBounce();
@@ -647,6 +652,9 @@ private:
     std::map<std::string, detail::TrackStream> liveTracks_;  // newest published graph
     std::optional<model::Document> latest_;
     std::optional<model::Document> pendingDoc_;
+    // The last compile threw: no graph, live or prepared, is latest_'s. The next
+    // update() compiles whatever it changed, and a bounce compiles first.
+    bool graphStale_ = false;
     std::size_t compileCount_ = 0;
     std::uint64_t destroyedUnderruns_ = 0;
     realtime::Butler butler_;

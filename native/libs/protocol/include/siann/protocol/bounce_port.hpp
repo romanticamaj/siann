@@ -10,8 +10,11 @@
 // live graph offline (the transport stops, the device stops) or refuses with
 // BouncePortError (recording, audition_active, gesture_open, not_found,
 // invalid_params, bounce_active), the code the server passes through; it returns the render the
-// jobs worker (the offline-render thread) runs once. endBounce() gives the graph
-// back after the render returned or was never run, success or failure.
+// jobs worker (the offline-render thread) runs once. A head whose graph cannot be
+// built is not a refusal: the port gives back what it took and returns a render
+// that throws the EngineError code, so the job fails (Bounce, item 5).
+// endBounce() gives the graph back after the render returned or was never run,
+// success or failure.
 
 #include <atomic>
 #include <cstdint>

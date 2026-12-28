@@ -185,14 +185,27 @@ std::unique_ptr<BounceRun> PlaybackEngine::beginBounce(std::int64_t start, std::
     transport_.stop();
     driver_.stop();  // the callback has exited: the live graph is this thread's
     driver_.poll();  // stopped: what waited for the callback is applied
+    const auto restore = [&] {
+        if (state.deviceRan && device_ != nullptr) {
+            device_->close();
+            driver_.start(*device_, deviceConfig_);
+        }
+    };
     // The bounce renders the heard document: a compile that waited is published now.
     if (prepared_) {
         publishPrepared();
     }
-    if (pendingDoc_) {
-        const model::Document document = std::move(*pendingDoc_);
+    // A commit that waits for its compile, or a head whose compile failed in
+    // tick() (the file may be back): the graph is latest_'s or the bounce does
+    // not start (spec, "Graph ownership", Bounce, item 5).
+    if (pendingDoc_ || graphStale_) {
         pendingDoc_.reset();
-        compile(document);
+        try {
+            compile(*latest_);
+        } catch (...) {
+            restore();  // the older graph plays on, as after a failed compile in tick()
+            throw;
+        }
         const std::uint64_t generation = driver_.appliedLocate();
         const std::int64_t playhead = driver_.playhead();
         for (realtime::DiskStream* stream : prepared_->fresh) {
@@ -203,12 +216,6 @@ std::unique_ptr<BounceRun> PlaybackEngine::beginBounce(std::int64_t start, std::
     publishLanes();
 
     std::vector<detail::BounceTap> taps;
-    const auto restore = [&] {
-        if (state.deviceRan && device_ != nullptr) {
-            device_->close();
-            driver_.start(*device_, deviceConfig_);
-        }
-    };
     const graph::PreparedGraph* live = driver_.liveGraph();
     if (live == nullptr) {
         restore();

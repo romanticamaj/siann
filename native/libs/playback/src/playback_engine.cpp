@@ -751,6 +751,9 @@ void PlaybackEngine::setClick(bool enabled, std::int32_t gainMilliDb) {
 }
 
 void PlaybackEngine::compile(const model::Document& document) {
+    // Until this compile is through, the document has no graph: a failure (a
+    // media file that is gone) leaves the older graph live and says so here.
+    graphStale_ = true;
     detail::PreparedPlayback prepared;
     // m6a-write-passes: an open Trim entry keeps hearing its reference; the
     // entries that are gone end with this graph.
@@ -775,6 +778,7 @@ void PlaybackEngine::compile(const model::Document& document) {
     }
     prepared.since = std::chrono::steady_clock::now();
     prepared_ = std::move(prepared);
+    graphStale_ = false;
 }
 
 bool PlaybackEngine::preparedReady() const {
@@ -856,7 +860,9 @@ void PlaybackEngine::update(const model::Document& document) {
     // A compile that waits or is pending is older than this document: recompile.
     hearTimeline(document, &*latest_);
     disarmRemoved(document);
-    const bool compiling = prepared_ || pendingDoc_;
+    // After a failed compile the live graph is not latest_'s: a difference from
+    // latest_ says nothing about the graph, so this document is compiled.
+    const bool compiling = prepared_ || pendingDoc_ || graphStale_;
     if (!compiling && onlyFaderChanges(*latest_, document)) {
         setParameters(dispatcher_, *latest_, document,
                       [this](const realtime::ParamKey& key, double value) { setStaticValue(key, value); });

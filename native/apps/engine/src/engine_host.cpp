@@ -401,6 +401,21 @@ private:
     std::unique_ptr<playback::BounceRun> run_;
 };
 
+// A bounce whose head has no graph (spec, "Graph ownership", Bounce, item 5): the
+// engine has given the device back, and the job fails with the compile's code.
+class FailedBounce final : public protocol::BounceRender {
+public:
+    FailedBounce(std::string code, std::string message) : code_(std::move(code)), message_(std::move(message)) {}
+    std::vector<media::AudioBuffer> render(const std::atomic<bool>&,
+                                           const std::function<void(std::int64_t, std::int64_t)>&) override {
+        throw protocol::BouncePortError(code_, message_);
+    }
+
+private:
+    std::string code_;
+    std::string message_;
+};
+
 }  // namespace
 
 std::unique_ptr<protocol::BounceRender> EngineHost::beginBounce(const protocol::BounceSpec& spec) {
@@ -417,6 +432,12 @@ std::unique_ptr<protocol::BounceRender> EngineHost::beginBounce(const protocol::
         return std::make_unique<EngineBounce>(engine_->beginBounce(spec.start, spec.frames, spec.targets));
     } catch (const playback::BounceError& e) {
         throw protocol::BouncePortError(e.code(), e.what());
+    } catch (const engine::EngineError& e) {
+        say("cannot compile the session for a bounce (" + e.code() + "): " + e.what());
+        return std::make_unique<FailedBounce>(e.code(), e.what());
+    } catch (const media::MediaError& e) {
+        say("cannot compile the session for a bounce (" + e.code() + "): " + e.what());
+        return std::make_unique<FailedBounce>(e.code(), e.what());
     }
 }
 
