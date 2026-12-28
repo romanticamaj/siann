@@ -15,7 +15,9 @@
 //     div.mfoot     the selected file and why Remove cannot (.who), Insert
 //                   at cursor (Enter), Rename (F2) and Remove
 //
-// One row is selected at a time. Insert at cursor is one command.execute:
+// One row is selected at a time, with the pointer or the keyboard (the rows
+// are a listbox with one tab stop: the arrows, Home and End move the
+// selection, Enter or Space selects the focused row). Insert at cursor is one command.execute:
 // clip.place at the transport's position on the selected audio track, or
 // track.add named after the media plus clip.place. Enter and F2 are
 // right-zone key commands registered while the tab shows with a row
@@ -257,6 +259,33 @@ export interface MediaTabViewProps {
 
 const khz = (rate: number) => String(Number((rate / 1000).toFixed(1)));
 
+// A row's keys (the listbox's roving tabindex; 11.2, what works today keeps
+// working: Insert, Rename and Remove need a selected row). Up, Down, Home and
+// End select the neighbour and move the focus to it. Enter or Space on a row
+// that is not selected selects it, and the window's commands do not see the
+// key (Enter would insert the previous selection, Space would play). On the
+// selected row both go on to the window: Enter is Insert at cursor. A chord
+// with a modifier is a command's (Alt+Down: the next plan step), and a key in
+// the rename field is the field's.
+function rowKey(event: KeyboardEvent<HTMLElement>, id: string, selected: boolean, rows: readonly MediaRow[], select: (id: string) => void): void {
+  if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const at = rows.findIndex((row) => row.id === id);
+  const to = event.key === 'ArrowDown' ? at + 1 : event.key === 'ArrowUp' ? at - 1 : event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : null;
+  if (to !== null) {
+    event.preventDefault();
+    const next = rows[to];
+    if (!next || to === at) return;
+    select(next.id);
+    event.currentTarget.parentElement?.querySelector<HTMLElement>(`[data-testid="media-row-${next.id}"]`)?.focus();
+    return;
+  }
+  if ((event.key === 'Enter' || event.key === ' ') && !selected) {
+    event.preventDefault();
+    event.stopPropagation();
+    select(id);
+  }
+}
+
 // The tab's content, without effects.
 export function MediaTabView(props: MediaTabViewProps) {
   const { rows, counts, filter, query, importing, selected, can: allowed, canImport, renaming: editing, guard, formats, sessionRate, peaks, t } = props;
@@ -332,6 +361,7 @@ export function MediaTabView(props: MediaTabViewProps) {
               draggable={draggable ? true : undefined}
               onDragStart={draggable ? (event: DragEvent<HTMLElement>) => props.onDragStart(row.id, event) : undefined}
               onClick={() => props.onSelect(row.id)}
+              onKeyDown={(event: KeyboardEvent<HTMLElement>) => rowKey(event, row.id, on, rows, props.onSelect)}
             >
               {can.waveform ? <Waveform hash={row.contentHash} frames={row.frames} peaks={peaks} /> : null}
               <span className="nm" data-testid={`media-name-${row.id}`} dir="auto" title={row.name} onDoubleClick={can.rename && !held ? () => props.onStartRename(row.id) : undefined}>

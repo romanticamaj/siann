@@ -514,15 +514,23 @@ code, dd { font-family: var(--font-mono); }
    no space), the import rows' bar in --play, .mfoot with the selected file
    and the actions, and the empty project's drop zone. */
 .media-tab { display: flex; flex-direction: column; min-height: 0; flex: 1; font-size: var(--fs-body); }
-.media-tab .mtool { flex: none; display: flex; gap: var(--space-1h); padding: var(--space-2); }
-.media-tab .mtool input { flex: 1; min-width: 0; height: calc(var(--space) * 6.5); padding: 0 var(--space-9q); border-radius: var(--radius-m); border: var(--hairline) solid var(--line-2); background: var(--bg-slot); color: var(--tx-1); }
+/* The search field's placeholder is its label, shown whole (11.2): the field is at least as wide as
+   it in each locale ("Search media" 79 px, 搜尋媒體 48 px, plus the padding and the hairlines), and
+   when the row lacks room for it beside the filter and Import, Import goes to a second line. */
+.media-tab .mtool { flex: none; display: flex; flex-wrap: wrap; gap: var(--space-1h); padding: var(--space-2); }
+.media-tab .mtool input { flex: 1; min-width: calc(var(--space) * 25); height: calc(var(--space) * 6.5); padding: 0 var(--space-9q); border-radius: var(--radius-m); border: var(--hairline) solid var(--line-2); background: var(--bg-slot); color: var(--tx-1); }
+:lang(zh) .media-tab .mtool input { min-width: calc(var(--space) * 17.5); }
 .media-tab .mtool > div { height: calc(var(--space) * 6.5); }
 .media-tab .mtool > div > button { min-height: 0; border: 0; background: none; color: var(--tx-hint); font-size: var(--fs-small); padding: 0 var(--space-9q); border-radius: var(--radius-s); white-space: nowrap; }
 .media-tab .mtool > div > button[aria-pressed="true"] { background: var(--bg-5); color: var(--tx-0); }
 .media-tab .mtool .btn { flex: none; height: calc(var(--space) * 6.5); padding: 0 var(--space-3); font-weight: 500; }
-/* The mockup's columns, the channels' 2 px wider: its 22 px column holds 聲道 at 11 px with nothing to spare. */
-.media-tab .mhead, .media-tab .mrow { display: grid; grid-template-columns: calc(var(--space) * 16) minmax(0, 1fr) calc(var(--space) * 12.5) calc(var(--space) * 6) calc(var(--space) * 7.5); gap: var(--space-2); align-items: center; padding: 0 var(--space-2h); }
-.media-tab.nowf .mhead, .media-tab.nowf .mrow { grid-template-columns: minmax(0, 1fr) calc(var(--space) * 12.5) calc(var(--space) * 5.5) calc(var(--space) * 7.5); }
+/* The mockup's columns, the channels' 2 px wider: its 22 px column holds 聲道 at 11 px with nothing to spare.
+   The use column is the mockup's 30 px in Chinese (未用); elsewhere it holds "Unused" (45 px at 12 px), a
+   state that is never the part that is cut (11.2), and the name column gives the difference. */
+.media-tab .mhead, .media-tab .mrow { display: grid; grid-template-columns: calc(var(--space) * 16) minmax(0, 1fr) calc(var(--space) * 12.5) calc(var(--space) * 6) calc(var(--space) * 12); gap: var(--space-2); align-items: center; padding: 0 var(--space-2h); }
+.media-tab.nowf .mhead, .media-tab.nowf .mrow { grid-template-columns: minmax(0, 1fr) calc(var(--space) * 12.5) calc(var(--space) * 5.5) calc(var(--space) * 12); }
+:lang(zh) .media-tab .mhead, :lang(zh) .media-tab .mrow { grid-template-columns: calc(var(--space) * 16) minmax(0, 1fr) calc(var(--space) * 12.5) calc(var(--space) * 6) calc(var(--space) * 7.5); }
+:lang(zh) .media-tab.nowf .mhead, :lang(zh) .media-tab.nowf .mrow { grid-template-columns: minmax(0, 1fr) calc(var(--space) * 12.5) calc(var(--space) * 5.5) calc(var(--space) * 7.5); }
 .media-tab .mhead { flex: none; height: calc(var(--space) * 5.5); color: var(--tx-hint); font-size: var(--fs-10h); border-top: var(--hairline) solid var(--line); border-bottom: var(--hairline) solid var(--line); background: var(--bg-2); white-space: nowrap; }
 :lang(zh) .media-tab .mhead { font-size: var(--fs-small); }
 .media-tab .mhead .r { text-align: right; }

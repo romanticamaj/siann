@@ -2786,7 +2786,8 @@ test('the Media tab, the import options, the meter options and the DSP panel fit
       for (const input of document.querySelectorAll<HTMLInputElement>('.media-tab .mtool input')) {
         if (input.getClientRects().length === 0) continue;
         const style = getComputedStyle(input);
-        context.font = style.font;
+        // The longhands: the shorthand reads empty when a longhand has no shorthand value (canvas then measures 10px sans-serif).
+        context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
         const needed = Math.ceil(context.measureText(input.placeholder).width);
         const room = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
         if (needed > room) out.push(`input "${input.placeholder}" ${needed} > ${room}`);
