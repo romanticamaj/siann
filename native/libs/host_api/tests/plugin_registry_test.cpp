@@ -142,3 +142,110 @@ TEST_CASE("plugin registry: resolve by uid with the path as a hint", "[host][reg
         CHECK(ignored.message.find("inside_bundle") != std::string::npos);
     }
 }
+
+// m7-headless-host (spec, M7 amendment 6): an LV2 path is a bundle, and a bundle of
+// several plugins is the rule, so an LV2 install is {path, plugin URI}.
+TEST_CASE("plugin registry: each plugin of an LV2 bundle is an install of its own", "[host][registry][lv2]") {
+    const std::string bundle = "/usr/lib/lv2/many.lv2";
+    const std::string amp = "urn:example:amp";
+    const std::string delay = "urn:example:delay";
+    PluginRegistry registry;
+    CHECK(PluginRegistry::keyedByUid("lv2"));
+    CHECK_FALSE(PluginRegistry::keyedByUid("clap"));
+    CHECK_FALSE(PluginRegistry::keyedByUid("vst3"));
+    CHECK_FALSE(PluginRegistry::keyedByUid("au"));
+
+    // The scan knows each URI from the Turtle: two installs at one path.
+    const PluginInstall& first = registry.addScanned("lv2", bundle, "Amp", amp);
+    CHECK(first.uid == std::optional<std::string>{amp});
+    CHECK_FALSE(first.approved);
+    registry.addScanned("lv2", bundle, "Delay", delay);
+    registry.addScanned("lv2", bundle, "Amp", amp);  // a second scan adds nothing
+    REQUIRE(registry.installs().size() == 2);
+    CHECK(registry.installsAt("lv2", bundle).size() == 2);
+    CHECK(registry.installsAt("lv2", "/usr/lib/lv2/./x/../many.lv2").size() == 2);
+    CHECK(registry.installsAt("clap", bundle).empty());
+
+    // The uid names one; the path alone names none of several.
+    REQUIRE(registry.find("lv2", bundle, amp) != nullptr);
+    CHECK(registry.find("lv2", bundle, amp)->name == "Amp");
+    CHECK(registry.find("lv2", bundle, delay)->name == "Delay");
+    CHECK(registry.find("lv2", bundle, "urn:example:other") == nullptr);
+    CHECK(registry.find("lv2", bundle) == nullptr);
+    CHECK(registry.approve("lv2", bundle, true) == ApproveOutcome::not_registered);
+
+    // Approved one by one, each leaving the other as it was.
+    CHECK(registry.approve("lv2", bundle, true, amp) == ApproveOutcome::done);
+    CHECK(registry.find("lv2", bundle, amp)->approved);
+    CHECK_FALSE(registry.find("lv2", bundle, delay)->approved);
+    CHECK(registry.approve("lv2", bundle, true, delay) == ApproveOutcome::done);
+    CHECK(registry.find("lv2", bundle, amp)->approved);
+    CHECK(registry.find("lv2", bundle, delay)->approved);
+    // A probe of one is that install's: it withdraws nothing from the other.
+    CHECK(registry.setProbed("lv2", bundle, delay, "Delay 2"));
+    CHECK(registry.find("lv2", bundle, amp)->approved);
+    CHECK(registry.find("lv2", bundle, delay)->approved);
+    CHECK(registry.find("lv2", bundle, delay)->name == "Delay 2");
+    CHECK_FALSE(registry.setProbed("lv2", bundle, "urn:example:other", "Other"));
+    CHECK(registry.installs().size() == 2);
+
+    // Both resolve, each to itself, with or without the bundle as the hint.
+    for (const std::string& uid : {amp, delay}) {
+        for (const char* hint : {"", "/usr/lib/lv2/many.lv2"}) {
+            const auto resolved = registry.resolve("lv2", uid, hint);
+            REQUIRE(resolved.install.has_value());
+            CHECK(resolved.install->uid == std::optional<std::string>{uid});
+            CHECK(resolved.install->path == bundle);
+        }
+    }
+    CHECK(registry.approve("lv2", bundle, false, amp) == ApproveOutcome::done);
+    CHECK(registry.resolve("lv2", amp, bundle).code == "plugin_not_approved");
+    CHECK(registry.resolve("lv2", delay, bundle).install.has_value());
+    // A plugin the bundle does not hold: the path is registered, the plugin is not.
+    const auto other = registry.resolve("lv2", "urn:example:other", bundle);
+    CHECK(other.code == "plugin_not_registered");
+    CHECK(other.message.find("unregistered_path") == std::string::npos);
+}
+
+TEST_CASE("plugin registry: a kept LV2 approval goes to the plugin it names", "[host][registry][lv2]") {
+    const std::string bundle = "/usr/lib/lv2/many.lv2";
+    PluginRegistry registry;
+    registry.addScanned("lv2", bundle, "Amp", "urn:example:amp");
+    registry.addScanned("lv2", bundle, "Delay", "urn:example:delay");
+    CHECK(registry.restore(PluginInstall{"lv2", bundle, "urn:example:delay", "Delay", true}));
+    CHECK(registry.find("lv2", bundle, "urn:example:delay")->approved);
+    CHECK_FALSE(registry.find("lv2", bundle, "urn:example:amp")->approved);
+    // An approval for a plugin the bundle no longer holds, or one that names none of several, adds nothing.
+    CHECK_FALSE(registry.restore(PluginInstall{"lv2", bundle, "urn:example:gone", "Gone", true}));
+    CHECK_FALSE(registry.restore(PluginInstall{"lv2", bundle, std::nullopt, "?", true}));
+    CHECK(registry.installs().size() == 2);
+    CHECK_FALSE(registry.find("lv2", bundle, "urn:example:amp")->approved);
+
+    // Two bundles that hold the same plugin: two installs of it, the hint choosing.
+    PluginRegistry copies;
+    for (const char* path : {"/a/x.lv2", "/b/x.lv2"}) {
+        copies.addScanned("lv2", path, "Amp", "urn:example:amp");
+        REQUIRE(copies.approve("lv2", path, true, "urn:example:amp") == ApproveOutcome::done);
+    }
+    CHECK(copies.resolve("lv2", "urn:example:amp", "/b/x.lv2").install->path == "/b/x.lv2");
+    CHECK(copies.resolve("lv2", "urn:example:amp", "").message.find("ambiguous") != std::string::npos);
+    // A bundle of one plugin is named by its path alone, as every other format's install.
+    CHECK(copies.find("lv2", "/a/x.lv2") != nullptr);
+    CHECK(copies.approve("lv2", "/a/x.lv2", false) == ApproveOutcome::done);
+    CHECK_FALSE(copies.find("lv2", "/a/x.lv2", "urn:example:amp")->approved);
+}
+
+TEST_CASE("plugin registry: the other formats stay one install a path, whatever uid is named", "[host][registry]") {
+    PluginRegistry registry;
+    registry.addScanned("clap", "/p/shell.clap", "shell", "org.example.ignored");
+    REQUIRE(registry.installs().size() == 1);
+    CHECK_FALSE(registry.installs().front().uid.has_value());  // known once probed
+    REQUIRE(registry.setProbed("clap", "/p/shell.clap", "org.example.one", "One"));
+    REQUIRE(registry.approve("clap", "/p/shell.clap", true) == ApproveOutcome::done);
+    // Another plugin of the library moves the install to it, and takes the approval away.
+    REQUIRE(registry.setProbed("clap", "/p/shell.clap", "org.example.two", "Two"));
+    CHECK(registry.installs().size() == 1);
+    CHECK(registry.find("clap", "/p/shell.clap", "org.example.one") == registry.find("clap", "/p/shell.clap"));
+    CHECK_FALSE(registry.find("clap", "/p/shell.clap")->approved);
+    CHECK(registry.find("clap", "/p/shell.clap")->uid == std::optional<std::string>{"org.example.two"});
+}

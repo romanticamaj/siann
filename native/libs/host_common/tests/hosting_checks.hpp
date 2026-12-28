@@ -411,7 +411,9 @@ private:
 // Acceptance item 2 against siann_test_plugin, in whichever format the descriptor
 // names: a runtime latency change, reported and heard; state that really moves a
 // default instance; and the editor, where the descriptor says there is one.
-inline void checkBuiltTestPlugin(const Pump& pump, host::PluginHost& host, const host::PluginDescriptor& descriptor) {
+// `checkTail` is false for a format without a tail report (LV2): its "tail" is state only.
+inline void checkBuiltTestPlugin(const Pump& pump, host::PluginHost& host, const host::PluginDescriptor& descriptor,
+                                 bool checkTail = true) {
     rt::MpscQueue<host::PluginEvent> events(64);
     auto instance = host.instantiate(descriptor, sampleRate, blockFrames);
     instance->control().setEventSink([&](const host::PluginEvent& event) { events.push(event); });
@@ -423,7 +425,7 @@ inline void checkBuiltTestPlugin(const Pump& pump, host::PluginHost& host, const
     instance->control().setParameter(latency, 1.0);
     CHECK(nextReportedLatency(pump, events) == 512);
     CHECK(instance->latencyFrames() == 512);
-    CHECK(instance->tailFrames() == longTailFrames);
+    CHECK(instance->tailFrames() == (checkTail ? longTailFrames : 0));
     CHECK(measureDelay(*instance).frames == 512);
 
     instance->control().setParameter(gain, 0.25);
@@ -438,7 +440,7 @@ inline void checkBuiltTestPlugin(const Pump& pump, host::PluginHost& host, const
     // On return: setState's own tail read. A hosted VST3's controller also reports
     // a restart here, which reads it again; a hosted AU reports nothing
     // synchronously, so on macOS this line stands on that read alone.
-    CHECK(restored->tailFrames() == longTailFrames);
+    CHECK(restored->tailFrames() == (checkTail ? longTailFrames : 0));
     CHECK(restored->control().getParameter(gain) == Catch::Approx(0.25));
     CHECK(restored->control().getParameter(latency) == Catch::Approx(1.0));
     REQUIRE(pump([&] { return restored->latencyFrames() == 512; }));

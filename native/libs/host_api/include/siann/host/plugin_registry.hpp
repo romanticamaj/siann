@@ -8,7 +8,15 @@
 // Installs are keyed by {format, path}, each {uid, name, approved}. A scanned
 // install has no uid (PluginHost::scan runs no plugin code); the uid is known
 // once the install has been probed (scanPath), which plugin.approve does on the
-// user's say-so. Only a probed install can be approved. resolve() picks among
+// user's say-so. Only a probed install can be approved.
+//
+// An LV2 install is one plugin of a bundle, keyed by {format, path, uid}
+// (m7-headless-host; spec, M7 amendment 6): the path is the bundle directory, a
+// bundle of several plugins is the rule in LV2, and the scan reads each plugin's
+// URI from the bundle's Turtle without running code. So an LV2 install has its
+// uid from the scan on, a bundle holds as many installs as plugins, and each is
+// approved on its own. The calls below take the uid that names one; without it
+// they mean the path's install when it holds exactly one. resolve() picks among
 // the approved installs of a uid: one is it; several, and the slot's path (the
 // hint) chooses; none is plugin_not_approved when an unapproved install of the
 // uid (or at the hint) is registered, plugin_not_registered otherwise. A hint
@@ -55,16 +63,27 @@ public:
     // Two spellings of one path: separators, dot segments and, on Windows, ASCII case.
     static bool samePath(std::string_view a, std::string_view b) { return pathKey(a) == pathKey(b); }
 
-    // A scanned install; one already there under {format, path} keeps its uid,
-    // name and approval.
-    const PluginInstall& addScanned(std::string format, std::string path, std::string name) {
-        if (PluginInstall* known = findMutable(format, path)) {
+    // Whether a format's install is one plugin of its path, keyed by {format, path,
+    // uid}: LV2, whose path is a bundle of plugins. Every other format's path is
+    // one install, whichever of its plugins it is approved as.
+    static bool keyedByUid(std::string_view format) { return format == "lv2"; }
+
+    // A scanned install; one already there under its key keeps its uid, name and
+    // approval. `uid` is what the scan knows without running code: an LV2 plugin's
+    // URI, which is part of its key; nothing for the other formats.
+    const PluginInstall& addScanned(std::string format, std::string path, std::string name,
+                                    std::optional<std::string> uid = std::nullopt) {
+        const bool keyed = keyedByUid(format) && uid && !uid->empty();
+        if (PluginInstall* known = findMutable(format, path, keyed ? std::string_view(*uid) : std::string_view())) {
             return *known;
         }
         PluginInstall install;
         install.format = std::move(format);
         install.path = std::move(path);
         install.name = std::move(name);
+        if (keyed) {
+            install.uid = std::move(uid);
+        }
         installs_.push_back(std::move(install));
         return installs_.back();
     }
@@ -72,7 +91,7 @@ public:
     // What a kept file says of an install: its uid, name and approval, onto the
     // scanned install at that path. False, and nothing added, for a path nothing scanned.
     bool restore(const PluginInstall& kept) {
-        PluginInstall* known = findMutable(kept.format, kept.path);
+        PluginInstall* known = findMutable(kept.format, kept.path, kept.uid ? std::string_view(*kept.uid) : std::string_view());
         if (known == nullptr) {
             return false;
         }
@@ -85,9 +104,10 @@ public:
     }
 
     // A probe's result. A probe that finds another uid than the one recorded
-    // withdraws the approval: it was given to other code.
+    // withdraws the approval: it was given to other code. (Not for LV2: the uid
+    // names the install, so a probe of another plugin is another install's.)
     bool setProbed(std::string_view format, std::string_view path, std::string uid, std::string name) {
-        PluginInstall* known = findMutable(format, path);
+        PluginInstall* known = findMutable(format, path, uid);
         if (known == nullptr) {
             return false;
         }
@@ -99,8 +119,8 @@ public:
         return true;
     }
 
-    ApproveOutcome approve(std::string_view format, std::string_view path, bool approved) {
-        PluginInstall* known = findMutable(format, path);
+    ApproveOutcome approve(std::string_view format, std::string_view path, bool approved, std::string_view uid = {}) {
+        PluginInstall* known = findMutable(format, path, uid);
         if (known == nullptr) {
             return ApproveOutcome::not_registered;
         }
@@ -111,12 +131,39 @@ public:
         return ApproveOutcome::done;
     }
 
-    const PluginInstall* find(std::string_view format, std::string_view path) const {
+    // The install at {format, path}. For a format keyed by uid, the one `uid` names
+    // there (or the path's install that has no uid yet); without a uid, the path's
+    // install when it holds exactly one, since a path of several names none of them.
+    const PluginInstall* find(std::string_view format, std::string_view path, std::string_view uid = {}) const {
+        const std::vector<const PluginInstall*> there = installsAt(format, path);
+        if (!keyedByUid(format)) {
+            return there.empty() ? nullptr : there.front();
+        }
+        if (uid.empty()) {
+            return there.size() == 1 ? there.front() : nullptr;
+        }
+        const PluginInstall* unnamed = nullptr;
+        for (const PluginInstall* one : there) {
+            if (one->uid && *one->uid == uid) {
+                return one;
+            }
+            if (!one->uid) {
+                unnamed = one;
+            }
+        }
+        return unnamed;
+    }
+
+    // Every install at {format, path}: one, or an LV2 bundle's plugins.
+    std::vector<const PluginInstall*> installsAt(std::string_view format, std::string_view path) const {
         const std::string key = pathKey(path);
-        const auto found = std::find_if(installs_.begin(), installs_.end(), [&](const PluginInstall& one) {
-            return one.format == format && pathKey(one.path) == key;
-        });
-        return found == installs_.end() ? nullptr : &*found;
+        std::vector<const PluginInstall*> out;
+        for (const PluginInstall& one : installs_) {
+            if (one.format == format && pathKey(one.path) == key) {
+                out.push_back(&one);
+            }
+        }
+        return out;
     }
 
     // In the order they were added.
@@ -141,8 +188,8 @@ public:
         std::string reason(hintRefusal);
         const PluginInstall* atHint = nullptr;
         if (reason.empty() && !hint.empty()) {
-            atHint = find(format, hint);
-            if (atHint == nullptr) {
+            atHint = find(format, hint, uid);
+            if (atHint == nullptr && installsAt(format, hint).empty()) {
                 reason = "unregistered_path";
             }
         }
@@ -193,8 +240,8 @@ private:
         return key;
     }
 
-    PluginInstall* findMutable(std::string_view format, std::string_view path) {
-        return const_cast<PluginInstall*>(std::as_const(*this).find(format, path));
+    PluginInstall* findMutable(std::string_view format, std::string_view path, std::string_view uid = {}) {
+        return const_cast<PluginInstall*>(std::as_const(*this).find(format, path, uid));
     }
 
     std::vector<PluginInstall> installs_;

@@ -44,6 +44,7 @@ test('the precision table in protocol-plugins-v0.md equals the engine constant',
     ['clap', 'sample'],
     ['vst3', 'block'],
     ['au', 'block'],
+    ['lv2', 'block'],
   ]);
   assert.deepEqual(docRows(read(DOC)), engine);
 });

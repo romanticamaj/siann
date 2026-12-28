@@ -10,6 +10,11 @@ if(SIANN_WITH_JUCE)
   target_sources(siann_engine_app PRIVATE src/main_thread_desktop.cpp src/device_desktop.cpp)
   target_link_libraries(siann_engine_app PUBLIC siann::host_desktop)
   target_compile_definitions(siann_engine_app PUBLIC SIANN_ENGINE_WITH_JUCE=1)
+elseif(SIANN_WITH_HEADLESS)
+  # m7-headless-host: ALSA, JACK and ALSA sequencer devices, LV2 beside CLAP; no JUCE.
+  target_sources(siann_engine_app PRIVATE src/main_thread_core.cpp src/device_headless.cpp)
+  target_link_libraries(siann_engine_app PUBLIC siann::host_headless)
+  target_compile_definitions(siann_engine_app PUBLIC SIANN_ENGINE_WITH_HEADLESS=1)
 else()
   target_sources(siann_engine_app PRIVATE src/main_thread_core.cpp src/device_core.cpp)
 endif()
@@ -41,6 +46,17 @@ if(SIANN_BUILD_TESTS)
     add_dependencies(siann_engine_host_tests siann_test_plugin_VST3)
     target_compile_definitions(siann_engine_host_tests PRIVATE
       SIANN_TEST_PLUGIN_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:siann_test_plugin_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
+  endif()
+  if(SIANN_WITH_HEADLESS)
+    # The LV2 test plugin from its bundle, and the headless devices (m7-headless-host).
+    target_sources(siann_engine_host_tests PRIVATE tests/engine_headless_device_test.cpp)
+    # jack_server.hpp: the dummy jackd the JACK case runs against.
+    target_include_directories(siann_engine_host_tests PRIVATE src
+      "${PROJECT_SOURCE_DIR}/libs/host_headless/tests")
+    add_dependencies(siann_engine_host_tests siann_test_plugin_LV2)
+    target_compile_definitions(siann_engine_host_tests PRIVATE
+      SIANN_TEST_PLUGIN_LV2="$<TARGET_PROPERTY:siann_test_plugin_LV2,SIANN_PLUGIN_FILE>"
+      SIANN_TEST_PLUGIN_LV2_VARIANTS="$<TARGET_PROPERTY:siann_test_plugin_LV2,SIANN_PLUGIN_VARIANTS>")
   endif()
   siann_apply_compile_options(siann_engine_host_tests)
   catch_discover_tests(siann_engine_host_tests)

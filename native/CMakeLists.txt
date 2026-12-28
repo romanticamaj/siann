@@ -15,6 +15,10 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(SIANN_BUILD_TESTS "Build SIANN native tests" ON)
 option(SIANN_WERROR "Treat compiler warnings as errors" OFF)
 option(SIANN_WITH_JUCE "Build the JUCE desktop host target (AGPLv3, ADR-0017)" OFF)
+# The headless host target (m7-headless-host; spec, "Embedded Linux"): ALSA and JACK
+# devices, ALSA sequencer MIDI and LV2 through lilv, with no JUCE and no X11. Linux
+# only, and never beside the desktop target: one engine links one host target.
+option(SIANN_WITH_HEADLESS "Build the headless host target (ALSA, JACK, LV2; Linux, no JUCE)" OFF)
 set(SIANN_FIXTURES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../fixtures"
     CACHE PATH "Fixtures shared by the Node bridge and the native engine")
 
@@ -76,10 +80,24 @@ if(SIANN_COVERAGE)
   add_link_options(-fprofile-instr-generate)
 endif()
 
+if(SIANN_WITH_HEADLESS)
+  if(SIANN_WITH_JUCE)
+    message(FATAL_ERROR "SIANN_WITH_HEADLESS and SIANN_WITH_JUCE are separate host targets: turn one off")
+  endif()
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "SIANN_WITH_HEADLESS builds on Linux only (ALSA); this is ${CMAKE_SYSTEM_NAME}")
+  endif()
+  # lilv and its libraries are C (cmake/SiannLv2.cmake).
+  enable_language(C)
+endif()
+
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(SiannCompileOptions)
 include(SiannThirdParty)
 include(SiannBuildInfo)
+if(SIANN_WITH_HEADLESS)
+  include(SiannLv2)
+endif()
 
 if(SIANN_BUILD_TESTS)
   enable_testing()
@@ -119,6 +137,9 @@ add_subdirectory(libs/host_clap)
 if(SIANN_WITH_JUCE)
   include(SiannJuce)
   add_subdirectory(libs/host_desktop)
+endif()
+if(SIANN_WITH_HEADLESS)
+  add_subdirectory(libs/host_headless)
 endif()
 
 add_subdirectory(apps/cli)

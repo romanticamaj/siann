@@ -752,6 +752,9 @@ TEST_CASE("without a device the engine still starts and serves", "[engine][trans
 #if defined(SIANN_ENGINE_WITH_JUCE)
     const std::vector<std::string> args =
         withArgs(bareArgs(dir.path() / "Song.siann"), {"--device", "No Such Type/No Such Device"});
+#elif defined(SIANN_ENGINE_WITH_HEADLESS)
+    const std::vector<std::string> args =
+        withArgs(bareArgs(dir.path() / "Song.siann"), {"--device", "ALSA/siann_no_such_pcm"});
 #else
     const std::vector<std::string> args = bareArgs(dir.path() / "Song.siann");
 #endif
@@ -766,7 +769,7 @@ TEST_CASE("without a device the engine still starts and serves", "[engine][trans
         const Value status = client.ok("engine.status");
         CHECK(at(status, "device").kind() == Value::Kind::null);
         const std::string code = at(at(status, "deviceError"), "code").asString();
-#if defined(SIANN_ENGINE_WITH_JUCE)
+#if defined(SIANN_ENGINE_WITH_JUCE) || defined(SIANN_ENGINE_WITH_HEADLESS)
         CHECK((code == "no_device" || code == "device_open_failed"));
 #else
         CHECK(code == "no_audio_backend");
@@ -953,6 +956,10 @@ TEST_CASE("engine.devices lists fake on every build, and what siann-cli devices 
             INFO(one.type << "/" << one.name);
             CHECK(ids.count(one.type + "/" + one.name) == 1);
         }
+        CHECK(ids.size() == devices.size());
+#elif defined(SIANN_ENGINE_WITH_HEADLESS)
+        // m7-headless-host: ALSA's PCMs, "null" among them on every system.
+        CHECK(ids.count("ALSA/null") == 1);
         CHECK(ids.size() == devices.size());
 #else
         CHECK(devices.size() == 1);

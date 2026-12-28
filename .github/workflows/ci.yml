@@ -42,6 +42,7 @@ jobs:
       desktop: ${{ steps.pick.outputs.desktop }}
       app: ${{ steps.pick.outputs.app }}
       package: ${{ steps.pick.outputs.package }}
+      headless: ${{ steps.pick.outputs.headless }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,7 +55,7 @@ jobs:
           if [ "${{ github.event_name }}" = pull_request ] && git diff --quiet HEAD^1 HEAD -- .github/workflows/ci.yml .github/actions; then
             node scripts/check-all.js --changed --base HEAD^1 --plan --json > "$RUNNER_TEMP/plan.json"
           else
-            echo '{"steps":["node","native","bridge","desktop","app","package","gcc"],"changed":null}' > "$RUNNER_TEMP/plan.json"
+            echo '{"steps":["node","native","bridge","desktop","headless","app","package","gcc"],"changed":null}' > "$RUNNER_TEMP/plan.json"
           fi
           cat "$RUNNER_TEMP/plan.json"
           # gcc's CI counterpart is the Linux native job. The desktop job also runs
@@ -67,6 +68,7 @@ jobs:
               desktop: steps.has("desktop") || steps.has("app"),
               app: steps.has("app"),
               package: steps.has("package"),
+              headless: steps.has("headless"),
             };
             for (const [k, v] of Object.entries(out)) console.log(`${k}=${v}`);
           ' "$RUNNER_TEMP/plan.json" | tee -a "$GITHUB_OUTPUT"
@@ -170,6 +172,22 @@ jobs:
             echo "siann-engine links a graphical library" >&2
             exit 1
           fi
+      # The embedded target (m7-headless-host): siann-host-headless with ALSA, JACK,
+      # ALSA sequencer MIDI and LV2 through lilv, in a tree of its own beside the
+      # core's, so aarch64 builds and tests the host the board runs and not only
+      # the core. lilv and what it builds on are compiled from pinned sources
+      # (native/cmake/SiannLv2.cmake); liblilv-dev brings the system's LV2
+      # directories the scan reads, and jackd2 the server the JACK tests start.
+      # headless_link_test in that suite checks the headless siann-engine for X11,
+      # xcb, Wayland, GTK and JUCE.
+      - name: Headless host packages
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev liblilv-dev jackd2
+      - name: Configure the headless host
+        run: cmake -S native -B native/build/arm64-headless -DCMAKE_BUILD_TYPE=Debug -DSIANN_WERROR=ON -DSIANN_WITH_HEADLESS=ON
+      - name: Build the headless host
+        run: cmake --build native/build/arm64-headless --config Debug
+      - name: Test the headless host
+        run: ctest --test-dir native/build/arm64-headless -C Debug --output-on-failure --timeout 300 --no-tests=error
       - name: Compiler cache statistics
         if: always()
         shell: bash
@@ -375,6 +393,34 @@ jobs:
   # matrix layer G): the core-only siann-engine target the app job builds, then
   # every test the SIANN_RUN_ENGINE_TESTS gate guards (npm test with the gate on:
   # the gated tests run, the rest run again) on the three desktop OSes.
+  # m7-headless-host: the headless host target (ALSA, JACK, ALSA sequencer MIDI, LV2
+  # through lilv) on Linux, the embedded target's OS. No JUCE and no X11: nothing of
+  # X11 is installed, and headless_link_test fails on any X11, Wayland, GTK or JUCE
+  # library in siann-engine's dependencies. jackd2 runs the JACK tests against a
+  # dummy server; the ALSA tests use alsa-lib's null and file PCMs, so neither skips.
+  headless:
+    name: Headless host (ubuntu-24.04)
+    needs: changes
+    if: needs.changes.outputs.headless == 'true'
+    timeout-minutes: 90
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ALSA, JACK and Ninja
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev jackd2 ninja-build
+      - uses: ./.github/actions/compiler-cache
+        with:
+          name: headless
+      - name: Configure
+        run: cmake -S native -B native/build/headless -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSIANN_WERROR=ON -DSIANN_WITH_HEADLESS=ON
+      - name: Build
+        run: cmake --build native/build/headless
+      - name: Test
+        run: ctest --test-dir native/build/headless --output-on-failure --timeout 300
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache -s || true
+
   bridge-engine:
     name: Bridge against siann-engine (${{ matrix.os }})
     needs: changes
@@ -762,7 +808,7 @@ jobs:
   ci-ok:
     name: CI ok
     if: always()
-    needs: [changes, node, native, native-arm64, rtsan, bridge-engine, desktop, app, package]
+    needs: [changes, node, native, native-arm64, rtsan, bridge-engine, desktop, headless, app, package]
     timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
@@ -778,6 +824,7 @@ jobs:
             rtsan:${{ needs.rtsan.result }}:${{ needs.changes.outputs.native }}
             bridge-engine:${{ needs.bridge-engine.result }}:${{ needs.changes.outputs.bridge }}
             desktop:${{ needs.desktop.result }}:${{ needs.changes.outputs.desktop }}
+            headless:${{ needs.headless.result }}:${{ needs.changes.outputs.headless }}
             app:${{ needs.app.result }}:${{ needs.changes.outputs.app }}
             package:${{ needs.package.result }}:${{ needs.changes.outputs.package }}
         run: |

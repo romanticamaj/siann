@@ -29,10 +29,14 @@
 #include "siann/host/juce_editor_window.hpp"
 #include "siann/host/juce_plugin_host.hpp"
 #endif
+#if defined(SIANN_ENGINE_WITH_HEADLESS)
+#include "siann/host/lv2_plugin_host.hpp"
+#endif
 
 namespace siann::engine_app {
 
-// The engine's plugin hosts: CLAP in every build, JUCE's formats with JUCE. With
+// The engine's plugin hosts: CLAP in every build, JUCE's formats with JUCE, LV2 in the
+// headless build (m7-headless-host). With
 // JUCE, CLAP editors embed into the desktop target's windows (m5-clap-editor-window);
 // the factory is declared first so it outlives the CLAP host and its instances.
 struct PluginHostSet {
@@ -41,7 +45,10 @@ struct PluginHostSet {
     host::ClapPluginHost clap{&editorWindows};
     host::JucePluginHost juce;
 #else
-    host::ClapPluginHost clap{nullptr};  // the headless target: no window to embed into
+    host::ClapPluginHost clap{nullptr};  // no window to embed into
+#endif
+#if defined(SIANN_ENGINE_WITH_HEADLESS)
+    host::Lv2PluginHost lv2;  // m7-headless-host: LV2 through lilv, no editors
 #endif
 
     playback::PluginHosts byFormat() {
@@ -51,6 +58,9 @@ struct PluginHostSet {
 #if defined(__APPLE__)
         hosts.emplace("au", &juce);
 #endif
+#endif
+#if defined(SIANN_ENGINE_WITH_HEADLESS)
+        hosts.emplace("lv2", &lv2);
 #endif
         return hosts;
     }
@@ -218,6 +228,11 @@ EngineHost::EngineHost(session::Session& session, EngineHostOptions options)
     // m6a-write-passes: a pass's revision carries the host's time, as a take's does.
     playbackOptions_.clock = [this] { return timestamp(); };
     controlPanels_ = options.controlPanels;
+#if defined(SIANN_ENGINE_WITH_HEADLESS)
+    // What never loads is never read either: the LV2 host skips a refused bundle
+    // before its Turtle, and refuses a plugin's library by the same rule.
+    pluginHosts_->lv2.setPathRefusal([this](const std::string& path) { return installRefusal(path); });
+#endif
     fillRegistry(options.pluginDirs);  // before the first load resolves through it
     bind(session);
     if (options.watchDeviceList) {
@@ -582,7 +597,11 @@ void EngineHost::fillRegistry(const std::vector<std::string>& pluginDirs) {
                     say("the " + found.format + " plugin " + found.path + " is not registered (" + *refused + ")");
                     continue;
                 }
-                registry_.addScanned(found.format, found.path, found.name);
+                // An LV2 scan names each plugin of a bundle: {path, uid} is the install.
+                registry_.addScanned(found.format, found.path, found.name,
+                                     host::PluginRegistry::keyedByUid(found.format) && !found.uid.empty()
+                                         ? std::optional<std::string>(found.uid)
+                                         : std::nullopt);
             }
         } catch (const std::exception& error) {
             say("cannot list the " + format + " plugins: " + error.what());
@@ -614,7 +633,8 @@ void EngineHost::keepRegistry() const {
     }
     std::vector<host::PluginInstall> installs;
     for (const host::PluginInstall& install : registry_.installs()) {
-        if (install.uid || install.approved) {
+        // An LV2 install has its uid from the scan: only an approval is news of it.
+        if (install.approved || (install.uid && !host::PluginRegistry::keyedByUid(install.format))) {
             installs.push_back(install);
         }
     }
@@ -638,18 +658,43 @@ std::vector<protocol::PluginRegistryEntry> EngineHost::registry() const {
 
 protocol::PluginRegistryEntry EngineHost::approve(const std::string& format, const std::string& path, bool approved,
                                                   const std::optional<std::string>& uid) {
-    const host::PluginInstall* install = registry_.find(format, path);
+    // An LV2 install is one plugin of a bundle (spec, M7 amendment 6): the uid names
+    // which, and a bundle of several needs it.
+    const bool perPlugin = host::PluginRegistry::keyedByUid(format);
+    const host::PluginInstall* install = registry_.find(format, path, uid.value_or(""));
     if (install == nullptr) {
-        throw protocol::PluginPortError("plugin_not_registered", "unregistered_path: no " + format +
-                                                                     " plugin is registered at " + path);
+        const std::vector<const host::PluginInstall*> there = registry_.installsAt(format, path);
+        if (there.empty()) {
+            throw protocol::PluginPortError("plugin_not_registered", "unregistered_path: no " + format +
+                                                                         " plugin is registered at " + path);
+        }
+        if (const auto refused = installRefusal(there.front()->path)) {
+            throw protocol::PluginPortError("plugin_not_registered",
+                                            there.front()->path + " is refused (" + *refused + ")");
+        }
+        std::string held;
+        for (const host::PluginInstall* one : there) {
+            held += (held.empty() ? "" : ", ") + one->uid.value_or("");
+        }
+        if (uid) {
+            throw protocol::PluginPortError("plugin_not_found", "no plugin " + *uid + " in " + there.front()->path +
+                                                                    "; it holds " + held);
+        }
+        throw protocol::PluginPortError("invalid_params", there.front()->path + " holds " +
+                                                              std::to_string(there.size()) + " plugins (" + held +
+                                                              "): plugin.approve needs a uid naming one");
     }
     if (const auto refused = installRefusal(install->path)) {
         throw protocol::PluginPortError("plugin_not_registered", install->path + " is refused (" + *refused + ")");
     }
     const host::PluginInstall before = *install;
+    // The plugin the approval is for: an LV2 install's own, otherwise the one named.
+    const std::optional<std::string> wanted = perPlugin && install->uid ? install->uid : uid;
     // A uid other than the one recorded is another plugin of the library: probe
-    // again, so the approval goes to code the library does hold.
-    if (approved && (!install->uid || (uid && *uid != *install->uid))) {
+    // again, so the approval goes to code the library does hold. An LV2 approval
+    // always reads the bundle again (Turtle, no code): it is given to a plugin the
+    // bundle holds now.
+    if (approved && (perPlugin || !install->uid || (uid && *uid != *install->uid))) {
         // The user's choice to run this code: probe it now.
         const playback::PluginHosts hosts = pluginHosts_->byFormat();
         const auto found = hosts.find(format);
@@ -674,11 +719,11 @@ protocol::PluginRegistryEntry EngineHost::approve(const std::string& format, con
             held += (held.empty() ? "" : ", ") + one.uid;
         }
         const host::PluginDescriptor* chosen = nullptr;
-        if (uid) {
+        if (wanted) {
             const auto named = std::find_if(probed.begin(), probed.end(),
-                                            [&](const host::PluginDescriptor& one) { return one.uid == *uid; });
+                                            [&](const host::PluginDescriptor& one) { return one.uid == *wanted; });
             if (named == probed.end()) {
-                throw protocol::PluginPortError("plugin_not_found", "no plugin " + *uid + " in " + install->path +
+                throw protocol::PluginPortError("plugin_not_found", "no plugin " + *wanted + " in " + install->path +
                                                                         "; it holds " + held);
             }
             chosen = &*named;
@@ -692,7 +737,8 @@ protocol::PluginRegistryEntry EngineHost::approve(const std::string& format, con
         registry_.setProbed(format, install->path, chosen->uid, chosen->name);
     }
     const std::string installPath = install->path;
-    if (registry_.approve(format, installPath, approved) != host::ApproveOutcome::done) {
+    const std::string installUid = perPlugin ? install->uid.value_or("") : std::string();
+    if (registry_.approve(format, installPath, approved, installUid) != host::ApproveOutcome::done) {
         throw protocol::PluginPortError("plugin_load_failed", "the probe of " + installPath + " named no plugin");
     }
     try {
@@ -701,7 +747,7 @@ protocol::PluginRegistryEntry EngineHost::approve(const std::string& format, con
         registry_.restore(before);  // not kept, so not approved either
         throw;
     }
-    return entryOf(*registry_.find(format, installPath));
+    return entryOf(*registry_.find(format, installPath, installUid));
 }
 
 // Why an install's path may not load: on a share, or inside the session's bundle.
@@ -727,8 +773,22 @@ protocol::PluginInstantiateResult EngineHost::instantiate(const protocol::Plugin
     // approved install's; a uid alone needs exactly one approved install.
     host::PluginInstall chosen;
     if (!request.descriptor.path.empty()) {
-        const host::PluginInstall* install = registry_.find(request.descriptor.format, request.descriptor.path);
+        const host::PluginInstall* install =
+            registry_.find(request.descriptor.format, request.descriptor.path, request.descriptor.uid);
         if (install == nullptr) {
+            // An LV2 bundle's plugins are installs of their own: the path is registered,
+            // and the descriptor names none of them.
+            const std::size_t there = registry_.installsAt(request.descriptor.format, request.descriptor.path).size();
+            if (there > 0 && !request.descriptor.uid.empty()) {
+                throw protocol::PluginPortError("plugin_not_found", "no plugin " + request.descriptor.uid + " in " +
+                                                                        request.descriptor.path);
+            }
+            if (there > 0) {
+                throw protocol::PluginPortError("plugin_not_registered",
+                                                request.descriptor.path + " holds " + std::to_string(there) + " " +
+                                                    request.descriptor.format +
+                                                    " plugins and the descriptor names none of them (ambiguous)");
+            }
             throw protocol::PluginPortError("plugin_not_registered", "unregistered_path: no " +
                                                                          request.descriptor.format +
                                                                          " plugin is registered at " +

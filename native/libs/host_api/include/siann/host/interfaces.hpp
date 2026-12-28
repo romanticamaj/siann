@@ -16,7 +16,9 @@
 // PluginControl run on the main thread, getState with processing paused where the
 // format requires it (VST3, AU and CLAP do not: a CLAP getState with a value still
 // on its way waits for a block to deliver it while blocks are coming, see
-// setBlocksComing, and pauses to flush it only when none is). capabilities,
+// setBlocksComing, and pauses to flush it only when none is; LV2 does, its
+// state:interface being in the instantiation class, so an LV2 save during playback
+// passes blocks through dry). capabilities,
 // latencyFrames and tailFrames may be read from any thread and never enter the
 // plugin. Plugin events arrive on any thread, see
 // setEventSink. Control-only calls are a separate interface from process() (spec,
@@ -332,7 +334,9 @@ public:
     virtual ~PluginHost() = default;
     // Main thread. What the format's default locations and `extraDirectories`
     // (UTF-8; the engine's --plugin-dir) hold, without running any plugin code:
-    // format, path and name only, each path once.
+    // format, path and name only, each path once. LV2 lists each plugin of a
+    // bundle, with its uid (the URI the bundle's Turtle states): the path once
+    // for each of its plugins.
     virtual std::vector<PluginDescriptor> scan(const std::vector<std::string>& extraDirectories = {}) = 0;
     // Main thread. Probes one bundle, which may hold several plugins. This loads
     // it and opens an instance, so a plugin that crashes here crashes the process

@@ -53,6 +53,20 @@
       "cacheVariables": {
         "SIANN_RTSAN": "ON"
       }
+    },
+    {
+      "name": "headless",
+      "displayName": "Debug, Ninja, headless host: ALSA, JACK, LV2 through lilv; no JUCE, no X11 (Linux)",
+      "inherits": "dev",
+      "binaryDir": "${sourceDir}/build/headless",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "SIANN_WITH_HEADLESS": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -75,6 +89,10 @@
     {
       "name": "rtsan",
       "configurePreset": "rtsan"
+    },
+    {
+      "name": "headless",
+      "configurePreset": "headless"
     }
   ],
   "testPresets": [
@@ -129,6 +147,16 @@
       },
       "execution": {
         "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "headless",
+      "configurePreset": "headless",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "timeout": 300
       }
     }
   ]

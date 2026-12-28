@@ -1433,6 +1433,7 @@ PDC determines graph structure, so it is part of compilation, not a post-pass.
 | CLAP plugins | Sample-accurate (events carry sample offsets), up to 1024 events a block beyond one per parameter; past that, a parameter's newest value lands at the start of the next block |
 | VST3 plugins | v1 through JUCE: block-accurate. Later option: a direct VST3 host path passing `IParameterChanges` with sample offsets |
 | AU plugins | Block-accurate (with sub-block splitting as a later option) |
+| LV2 plugins (headless) | Block-accurate: a control port holds one value per `run()`; the last value of a block's events per port is set before the plugin runs (m7-headless-host) |
 
 The documented precision is shown to users and agents.
 
@@ -1522,7 +1523,7 @@ M6a amendments (m6a-precision):
 4. Shown to users and agents. `engine.capabilities` carries
    `features.automation.precision`: `builtin: "sample"` and, for each format
    in `features.plugins.formats`, `clap: "sample"`, `vst3: "block"`, `au:
-   "block"` (one constant in `siann-host-api`); the MCP tool
+   "block"`, `lv2: "block"` (the headless build, m7-headless-host) (one constant in `siann-host-api`); the MCP tool
    `describe_capabilities` returns it, and `docs/schemas/protocol-plugins-v0.md`
    carries the table with these definitions. Each instance's
    `sampleAccurateParameters` (the `plugin.instantiate` result,
@@ -4298,6 +4299,110 @@ The interfaces below are defined in `siann-host-api`.
 - `AlsaAudioDevice` / `JackAudioDevice`, ALSA sequencer MIDI.
 - `Lv2PluginHost` via lilv (ISC).
 
+M7 amendments (m7-headless-host):
+
+1. The build. `SIANN_WITH_HEADLESS` (the `headless` preset, Linux only) builds
+   `siann-host-headless` and links it into siann-engine instead of the core-only
+   device stubs. It is refused beside `SIANN_WITH_JUCE` and off Linux at configure
+   time: one engine links one host target. No JUCE and no X11: `headless_link_test`
+   fails on any X11, xcb, Wayland, GTK or JUCE library among the engine's run-time
+   dependencies and on any `juce::` symbol in it. siann-cli is unchanged (its
+   realtime commands still need JUCE).
+2. Devices. `AlsaAudioDevice` opens a PCM by name (`ALSA/<pcm>`, the names
+   `snd_device_name_hint` lists; `ALSA/` alone is `default`) for interleaved
+   read/write, the session's rate where the PCM takes it, else its own (the
+   engine's device-side SRC applies), float, S32 or S16 in that order. Its thread
+   runs `SCHED_FIFO` where allowed and marks the callback realtime only; the
+   blocking `snd_pcm_readi`/`writei` stay outside that mark. An xrun (`-EPIPE`,
+   `-ESTRPIPE`) is recovered with `snd_pcm_recover` and the device runs on; any
+   other error, or a failed recovery, stops it and reports it lost, after the
+   last callback, on its own thread outside the realtime mark (the stop contract
+   of every `AudioDevice`). `JackAudioDevice` (`JACK/<server>`, `JACK/default`)
+   opens libjack at run time, so a board without JACK still starts; its process
+   callback is the realtime callback and a server shutdown reports the device
+   lost. `engine.devices` lists ALSA's PCMs and the default JACK server when one
+   runs; nothing notifies on a change (as on Linux with JUCE).
+3. MIDI. `AlsaMidiDevices` lists the sequencer ports that can be read and
+   subscribed (`<client>:<port>`); a device subscribes its own port to one and
+   turns note, key pressure, controller, program, channel pressure and pitch
+   bend events into MIDI bytes with steady-clock time stamps. The source's port
+   or client going away reports the device lost.
+4. LV2. `Lv2PluginHost` keeps one lilv world per bundle, never one for all
+   (amended 2026-12-28, review of m7-headless-host). lilv answers a plugin's
+   `lv2:binary` from every statement its world holds, whichever bundle made it, and
+   lets a bundle replace a plugin an earlier one declared; in one shared world an
+   unapproved bundle in `LV2_PATH` or a `--plugin-dir` could name the library that
+   loads for an approved plugin, against item 21 (the approved install's path
+   decides what code loads). So `scan` and `scanPath` read each bundle into a world
+   of its own and drop it, and `instantiate` reads the approved bundle, alone, into
+   a new world the instance keeps (no LV2 specification bundle is needed in it: the
+   host asks only for what the bundle's own Turtle states). Before the plugin is
+   opened, the library lilv would open (`lilv_plugin_get_library_uri`) is resolved,
+   links included, and refused (`plugin_load_failed`) unless it is a file inside the
+   bundle's directory that `model::pluginPathRefusal` lets through. The engine gives
+   the host that refusal over its session (`setPathRefusal`): a refused bundle
+   (inside the session's bundle, on a share) is skipped by `scan` before its Turtle
+   is read (without item 21's diagnostic, which the engine writes for a refused path
+   a scan lists), and is `plugin_load_failed` for `scanPath` and `instantiate`. The host
+   lists `LV2_PATH`'s directories itself (else `~/.lv2:/usr/local/lib/lv2:/usr/lib/lv2`),
+   a directory that is a bundle or each bundle directly inside it, and never calls
+   `lilv_world_load_all`. `scan` reads each bundle's
+   Turtle and runs no plugin code, and lists every plugin of every bundle with its
+   URI as uid (amendment 6); `scanPath` lists every plugin of a bundle. Features: `urid:map`,
+   `urid:unmap`, `options:options` (sample rate, block lengths, sequence size)
+   and `buf-size:boundedBlockLength`; a plugin that requires another feature, an
+   option outside those, a port kind the host cannot connect, or more than 31
+   audio channels a way is `plugin_load_failed`. Control input ports are the
+   parameters (normalized over the port's range; ids are port symbols), control
+   outputs are read-only parameters; a `lv2:reportsLatency` port is the latency,
+   reported through the event sink when it changes. MIDI goes in and out as atom
+   sequences of `midi:MidiEvent`, at their offsets; the output counts its sysex
+   and, past 2048 events, an overflow. State is the control inputs and the
+   plugin's POD properties (`state:interface`), in SIANN's envelope. `setState`
+   checks the control values as a caller's (a blob is a file of the session): one
+   that is not finite is `bad_state` and changes nothing, one outside its port's
+   `[lv2:minimum, lv2:maximum]` is clamped to it, as `setParameter` clamps. No editor:
+   `openEditor` is `editor_failed`. Threading: `instantiate`, `scanPath`,
+   `getState`, `setState` and `setParameter` are the main thread's; `run()` is
+   the audio thread's and takes no lock and allocates nothing (all buffers are
+   made at instantiation). `getState`, `setState` and `setEventSink` hold
+   `process()` out (a block in flight finishes first; later ones pass input
+   through and owe their note-offs). `getState` too, unlike CLAP's: LV2's
+   `state:interface` is in the instantiation threading class, so its `save` must
+   not run beside `run()`, and a save during playback passes blocks through dry
+   for as long as each LV2 instance's save takes (`lv2_plugin_host_test` "LV2
+   getState holds process() out: a block during a save passes its input through
+   dry"). A latency change follows `setParameter` by
+   its return: while blocks are coming a block reports it, otherwise a silent
+   block run under a pause does.
+5. Errors. The headless build answers `no_plugin_host` for `vst3` and `au` and
+   hosts `clap` and `lv2` (`features.plugins.formats`); the core-only build also
+   answers `no_plugin_host` for `lv2`. `no_audio_backend` stays the core-only
+   build's answer: the headless build opens real devices and answers `no_device` or
+   `device_open_failed`.
+6. The registry's key for LV2 (2026-12-28, review of m7-headless-host). Item 21
+   keys an install by `{format, path}`, and an LV2 path is a bundle directory that
+   usually holds several plugins, so that key let one plugin of a bundle be approved
+   at a time. An LV2 install is keyed by `{path, plugin URI}`: each plugin of a
+   bundle is an install of its own, listed by `plugin.registry` once each, approved
+   and loaded independently (`host::PluginRegistry::keyedByUid`; the other formats
+   keep `{format, path}`, a library of several plugins there being one install
+   approved as one plugin at a time). `scan` gives each LV2 plugin's URI, which the
+   Turtle states without running code, so an LV2 entry has its `uid` before it is
+   approved. `plugin.approve {format: "lv2", path, uid}` names the plugin; without a
+   `uid` it means the bundle's plugin when the bundle holds one and is
+   `invalid_params` naming the uids when it holds several, and a `uid` the bundle
+   does not hold is `plugin_not_found`. Approving reads the bundle again
+   (`scanPath`, Turtle only) and fails as any probe does when the plugin is no
+   longer there. `plugin.instantiate` with an LV2 `path` takes the `uid` to choose
+   among the bundle's installs the same way (`plugin_not_registered` naming the
+   ambiguity without one), and a slot resolves by `{format, uid}` as before, its
+   path choosing among bundles that hold the same plugin. The registry file keeps
+   an LV2 install under its `uid`, approved ones only (an unapproved one says
+   nothing the scan does not). The key is the maintainer's; that an LV2 install has
+   its uid from the scan on and that an approval reads the bundle again were decided
+   by Fable, delegated by the maintainer, 2026-12-28.
+
 Shared by both targets:
 
 - `ClapPluginHost` via the CLAP SDK. CLAP is the only format available in both
@@ -5147,7 +5252,9 @@ spec check):
     `invalid_params` naming the uids it holds, a uid it does not hold is
     `plugin_not_found`, and another uid than the recorded one probes again and moves
     the install to it (one plugin of such a library is approved at a time;
-    follow-ups).
+    follow-ups). LV2 is the exception (m7-headless-host, "siann-host", M7 amendment
+    6): its installs are keyed by `{path, plugin URI}`, one for each plugin of a
+    bundle, each approved on its own.
 Protocol v0, devices and sessions (decided with m5-engine-sessions-devices; item 21
 is m5-plugin-registry's):
 
@@ -6600,7 +6707,8 @@ before adoption, including transitive dependencies.
 | ASIO | Steinberg ASIO SDK, bundled with JUCE 9 | GPLv3 option since October 2025; shipped (ADR-0017) |
 | VST3 | Steinberg VST3 SDK (via JUCE) | MIT since VST 3.8 |
 | CLAP hosting | CLAP SDK 1.2.10, first adopted in M4 by m4-clap-host | MIT |
-| LV2 hosting (headless) | lilv, serd, sord | ISC |
+| LV2 hosting (headless) | lilv 0.28.0, serd 0.32.10, sord 0.16.22, sratom 0.6.22, zix 0.8.2 and the LV2 1.18.10 headers, pinned to commits by m7-headless-host and built from source as static C libraries (`native/cmake/SiannLv2.cmake`) | ISC (each) |
+| ALSA (headless) | alsa-lib, the system's, linked; JACK's libjack opened at run time (`dlopen`), not linked | LGPL-2.1+ (dynamic); LGPL-2.1+ (not linked) |
 | Media decoding | dr_libs, libFLAC, libvorbis/libogg | public domain/MIT-0, BSD |
 | Resampling (offline and device-side realtime) | r8brain-free-src; libsamplerate as realtime fallback | MIT; BSD-2 |
 | Time-stretch | signalsmith-stretch (default); Rubber Band optional | MIT; GPL or commercial |
@@ -6655,13 +6763,15 @@ Not used: Taskflow (allocates at runtime).
   check of the binary's shared libraries could show it. The job also checks
   that the runner is `aarch64` and that the built `siann-engine` is an aarch64
   binary, and, as a secondary check, that `ldd` lists no libX11 or libxcb for
-  it. Until m7-headless-host lands, the job builds
-  the core only, not the embedded target ("Embedded Linux"):
-  m7-headless-host adds `siann-host-headless`'s targets and tests to it, with
-  the headless packages they need (ALSA, lilv) and no desktop package (its
-  second acceptance item; test matrix, section 6), and from the moment
-  `siann-host-headless` is in the tree the job must configure it (its CMake
-  option), build it and run its tests, whichever branch brings it. `CI ok` fails a job its paths selected that did not pass,
+  it. Since m7-headless-host the job also builds the embedded target ("Embedded
+  Linux") in a second tree: it installs the headless packages (`libasound2-dev`,
+  `liblilv-dev`, `jackd2`) and no desktop package, configures
+  `native/build/arm64-headless` with `-DSIANN_WITH_HEADLESS=ON`, builds all of it
+  and runs its whole ctest suite with `--no-tests=error`, `siann-host-headless`'s
+  tests and `headless_link_test` included (m7-headless-host's second acceptance
+  item). `test/ci-workflow.test.js` ("the arm64 job is tracked until the headless
+  host builds in it") requires each of those steps for as long as the host is in
+  the tree. `CI ok` fails a job its paths selected that did not pass,
   a skip included, so a green `CI ok` on the job's own pull request is a run of it.
   Plus a Linux x64 RealtimeSanitizer job ("Native core RTSan (ubuntu, Clang 20)"):
   Clang 20 from apt.llvm.org, the core built with `-DSIANN_RTSAN=ON`
