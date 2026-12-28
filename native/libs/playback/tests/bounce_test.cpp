@@ -61,11 +61,6 @@ bool silent(const media::AudioBuffer& buffer) {
     return true;
 }
 
-// Interleaved stereo frames [from, to) of a buffer.
-std::vector<float> frames(const media::AudioBuffer& buffer, std::int64_t from, std::int64_t to) {
-    return {buffer.samples.begin() + from * 2, buffer.samples.begin() + to * 2};
-}
-
 std::string addBus(const std::string& id) {
     return R"({"op":"bus.add","busId":")" + id + R"(","name":")" + id + R"("})";
 }
