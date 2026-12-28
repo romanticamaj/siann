@@ -7039,8 +7039,10 @@ Not used: Taskflow (allocates at runtime).
     `siann_fuzz_ws_request` (a sequence of JSON requests over the WebSocket),
     `siann_fuzz_meter_frame` and `siann_fuzz_loudness_frame` (the binary frame
     decoders of `realtime_channel.hpp`), `siann_fuzz_mcp_http` (the
-    `POST /v0/mcp` body through the adapter) and `siann_fuzz_command_json`
-    (command and plan JSON parsed and validated). Each runs for the same fixed
+    `POST /v0/mcp` body through the adapter), `siann_fuzz_command_json`
+    (command and plan JSON parsed and validated), and, from m7-lan-mode,
+    `siann_fuzz_lan_static_path` (the LAN listener's served-UI path parser) and
+    `siann_fuzz_lan_pair_body` (the `POST /v0/pair` body). Each runs for the same fixed
     `-max_total_time` from its committed corpus, `native/fuzz/corpus/<target>/`
     (generated from the protocol fixtures and the plan fixtures by
     `scripts/generate-fuzz-corpus.js`), and any `crash-*`, `leak-*`,
@@ -7081,7 +7083,7 @@ Test layers:
 | Stress | fake device driving callbacks at small buffers; deadline-miss counting; rapid graph swaps; queue overflow; device hot-unplug; disk full; sample-rate mismatch |
 | PDC | null tests across direct, send, aux, sidechain; latency change during playback |
 | Parity | offline vs realtime null test (through the same SRC when SRC is active); single vs multi-thread bit-identical (when threading exists) |
-| Fuzz | protocol input and command JSON: `siann_fuzz_protocol_frame`, `siann_fuzz_ws_request`, `siann_fuzz_meter_frame`, `siann_fuzz_loudness_frame`, `siann_fuzz_mcp_http`, `siann_fuzz_command_json` (libFuzzer nightly); the same harnesses as the seeded `fuzz_smoke_test` ctest in every native build. The media decoders (WAV, FLAC) are not fuzzed yet |
+| Fuzz | protocol input and command JSON: `siann_fuzz_protocol_frame`, `siann_fuzz_ws_request`, `siann_fuzz_meter_frame`, `siann_fuzz_loudness_frame`, `siann_fuzz_mcp_http`, `siann_fuzz_command_json`, `siann_fuzz_lan_static_path`, `siann_fuzz_lan_pair_body` (libFuzzer nightly); the same harnesses as the seeded `fuzz_smoke_test` ctest in every native build. The media decoders (WAV, FLAC) are not fuzzed yet |
 | Plugin (L3) | a built-in hostile test plugin (`siann_hostile_plugin`: allocates, throws, changes latency, sleeps, calls back into the host, crashes on a parameter; outcomes under "siann-host: two targets, one interface", Hostile test plugin) plus pluginval-checked real plugins (VST3 and AU at strictness 5; pluginval is JUCE-based and checks no CLAP; `siann_test_plugin` in CI, the compatibility set on maintainer runs) |
 | Recovery | kill the engine at random points during recording and editing; verify recovery criteria |
 | L4 manual | DAWproject into Cubase / Studio One / Bitwig; recorded per release |
