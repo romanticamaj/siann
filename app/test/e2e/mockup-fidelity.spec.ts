@@ -1065,8 +1065,9 @@ for (const [locale, setting] of Object.entries(MANIFEST.locales)) {
       await page.getByTestId('zone-button-channel').click();
       const channel = page.getByTestId('zone-channel');
       await expect(channel).toBeVisible();
-      await expect(channel.locator('.strip')).toHaveCount(1);
-      await expect.poll(async () => Math.round((await channel.boundingBox())?.width ?? 0)).toBe(96);
+      // channel-a's column at 148 px (m5c-ui-channel-inspector).
+      await expect(channel.locator('.cz')).toHaveCount(1);
+      await expect.poll(async () => Math.round((await channel.boundingBox())?.width ?? 0)).toBe(148);
       await expect(page.locator('[data-part="inspector-edit"]')).toHaveAttribute('aria-pressed', 'true');
       await expect(page.locator('[data-testid^="edit-"][aria-pressed="true"]')).toHaveCount(1);
       await page.mouse.move(VIEW.width - 2, 1);
@@ -1081,8 +1082,10 @@ for (const [locale, setting] of Object.entries(MANIFEST.locales)) {
       const colours = new Set<number>();
       for (let i = 0; i < drawn.data.length; i += 4) colours.add((drawn.data[i]! << 16) | (drawn.data[i + 1]! << 8) | drawn.data[i + 2]!);
       fs.writeFileSync(path.join(dir, 'channel.app.png'), channelShot);
+      const zoneBox = (await channel.boundingBox())!;
+      fs.writeFileSync(path.join(dir, 'channel-zone.app.png'), encodePng(crop(decodePng(channelShot), { x: zoneBox.x, y: zoneBox.y, w: zoneBox.width, h: zoneBox.height })));
       expect(colours.size, 'the event display in channel.app.png has more than its background').toBeGreaterThan(16);
-      notes.push(`The Channel zone open on the selected track, with its e lit on the MixConsole's strip and in the Inspector, is ${locale}/channel.app.png (the whole window), the app's alone: the mockup draws the zone button only.`);
+      notes.push(`The Channel zone open on the selected track, with its e lit on the MixConsole's strip and in the Inspector, is ${locale}/channel.app.png (the whole window); the zone alone, channel-a's column, is ${locale}/channel-zone.app.png, to compare by eye with docs/superpowers/specs/2026-12-20-siann-ux-review/mix-ai/shots/channel-a.png (the UI redesign mockup draws the zone button only).`);
       await page.getByTestId('zone-button-channel').click();
       await expect(channel).toBeHidden();
       // The columns have animated back: the event display is where it was measured.
@@ -1164,7 +1167,7 @@ for (const [locale, setting] of Object.entries(MANIFEST.locales)) {
       await page.mouse.move(VIEW.width - 2, 1);
       await painted(page);
       fs.writeFileSync(path.join(dir, 'left-zone.empty.app.png'), encodePng(crop(decodePng(await page.screenshot()), leftZone)));
-      notes.push(`The left zone with no track selected is ${locale}/left-zone.empty.app.png, the app's alone: the mockup always shows a selected track.`);
+      notes.push(`The left zone with no track selected, inspector-a's empty state (m5c-ui-channel-inspector), is ${locale}/left-zone.empty.app.png, to compare by eye with the arrange mockup's docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/shots/inspector-a.png: the UI redesign mockup always shows a selected track.`);
     }
 
     // m5b-ui-sends-buses' states the mockup does not draw, the app's alone:
