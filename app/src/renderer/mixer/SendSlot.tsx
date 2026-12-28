@@ -229,6 +229,7 @@ function FilledSlot({ variant, client, gestures, sendId, entity, busName, trackN
       </span>
       <span className="v" data-testid={`${prefix}send-value-${sendId}`} onDoubleClick={() => setEditing(true)}>
         {pre ? <span className="pre">{t('send.preMark')}</span> : null}
+        {pre && whole ? ' ' : null}
         {sendValueText(level, whole)}
       </span>
     </>

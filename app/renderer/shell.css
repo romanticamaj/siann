@@ -888,8 +888,8 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
    strip's fixed rows: pan, the buttons, the fader, the readout and the name
    tag. The fader is at most ten cap heights (240 px) and at least --fader-h
    (140 px): a tall window gives the spare room to the spacer, a short one
-   scrolls the sections as one part with no scrollbar drawn (the wheel and a
-   focused slot scroll it). The slots are the strip's (.slot), 4 px taller
+   takes the fader down to 140 px first and only then scrolls the sections
+   as one part with no scrollbar drawn (the wheel and a focused slot scroll it). The slots are the strip's (.slot), 4 px taller
    and in the small size, so a Chinese name is 11 px (11.2). */
 .zone-channel > .zone-body { padding: 0; overflow: hidden; }
 .channel-zone { position: relative; display: flex; height: 100%; min-height: 0; background: var(--bg-0); }
@@ -898,31 +898,41 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .channel-zone .zh > .tdot { flex: none; width: var(--space-9q); height: var(--space-9q); border-radius: var(--radius-s); }
 .channel-zone .zh > .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .channel-zone .zh > .ch { flex: none; margin-left: auto; color: var(--tx-hint); font-weight: var(--fw-ui); font-size: var(--fs-small); }
-.channel-zone .cz-secs { flex: 0 100 auto; min-height: 0; overflow: hidden auto; scrollbar-width: none; }
+.channel-zone .cz-secs { flex: 0 1 auto; min-height: 0; overflow: hidden auto; scrollbar-width: none; }
 .channel-zone .cz-secs::-webkit-scrollbar { display: none; }
 .channel-zone .cz-secs > .sec-h { height: calc(var(--section-head-h) - var(--space)); justify-content: space-between; padding: 0 var(--space-2); background: var(--bg-1); color: var(--tx-hint); border-top: var(--hairline) solid var(--line); border-bottom: var(--hairline) solid var(--line); }
 .channel-zone .cz-secs > .sec-h > span { margin-left: 0; color: inherit; }
 .channel-zone .cz-secs > .sec-h > .count { font-family: var(--font-num); }
 .channel-zone .cz-secs > .sec-b { padding: var(--space) var(--space-1h); gap: var(--space-3q); }
 .channel-zone .cz-secs > .sec-b > .slot { flex: none; height: calc(var(--insert-slot-h) + var(--space)); font-size: var(--fs-small); }
-.channel-zone .cz-secs > .sec-b > .slot.insert-slot, .channel-zone .cz-secs > .sec-b > .slot.send-slot, .channel-zone .cz-secs > .sec-b > .slot:has(> .slot-open) { position: relative; }
-.channel-zone .cz-secs > .sec-b > .slot:has(> .slot-open) { cursor: pointer; }
-.channel-zone .cz-secs > .sec-b > .slot:has(> .slot-open:focus-visible) { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
-.channel-zone .cz-secs > .sec-b > .slot.insert-slot::before, .channel-zone .cz-secs > .sec-b > .slot.send-slot::before, .channel-zone .cz-secs > .sec-b > .slot.unset::before, .channel-zone .cz-secs > .sec-b > .slot:has(> em)::before { display: none; }
+.channel-zone .cz-secs > .sec-b > .slot.insert-slot, .channel-zone .cz-secs > .sec-b > .slot.send-slot { position: relative; }
+.channel-zone .cz-secs > .sec-b > .slot.insert-slot::before, .channel-zone .cz-secs > .sec-b > .slot.send-slot::before { display: none; }
 .channel-zone .cz-secs > .sec-b > .slot.empty { color: var(--tx-hint); }
 .channel-zone .cz-secs > .sec-b > .slot.empty[role="button"]:hover, .channel-zone .cz-secs > .sec-b > .slot.empty[role="button"]:focus-visible { color: var(--tx-1); border-color: var(--line-2); background: var(--bg-3); }
 .channel-zone .cz-secs > .sec-b > button.slot { min-height: 0; font: inherit; font-size: var(--fs-small); text-align: left; cursor: pointer; }
 .channel-zone .cz-secs > .sec-b > button.slot:disabled, .channel-zone .cz-secs > .sec-b > button.slot[aria-disabled="true"] { cursor: default; }
-.channel-zone .cz-secs > .sec-b > .slot > em { font-style: normal; color: var(--tx-2); flex: none; }
-.channel-zone .cz-secs > .sec-b > .slot > em + span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-/* The zone's send slot is wide enough for the whole value (channel-a: "pre -12.0"): the bus's name gives way. */
+/* The zone's send slot is wide enough for the whole value (channel-a: "前 −12.0 dB"): the bus's name gives way. */
 .channel-zone .cz-secs > .sec-b > .slot.send-slot > .n { flex: 1 1 auto; max-width: none; }
 .channel-zone .cz-secs > .sec-b > .slot.send-slot > .v { flex: none; }
-.channel-zone .cz-secs > .sec-b > .slot.unset { border-style: dashed; background: transparent; color: var(--tx-hint); }
+/* Routing (channel-a's .kv rows): a 30 px label column, wider only for a longer
+   label than the shipped catalogs' (In, Out; --tx-hint for
+   the report's --tx-label) and a 4 px gap, then button.slot.route, the name in
+   .n (--tx-2) and the chevron as its ::after, a 4 px triangle; no dot. With no
+   input device open the input's slot is dashed (.unset). */
+.channel-zone .cz-secs > .sec-b > .kv { display: grid; grid-template-columns: minmax(calc(var(--space) * 7 + var(--space-half)), max-content) minmax(0, 1fr); align-items: center; gap: var(--space); font-size: var(--fs-small); color: var(--tx-hint); white-space: nowrap; }
+.channel-zone .kv > .slot.route { position: relative; width: 100%; min-width: 0; min-height: 0; height: calc(var(--insert-slot-h) + var(--space)); font: inherit; font-size: var(--fs-small); text-align: left; cursor: pointer; }
+.channel-zone .kv > .slot.route:disabled, .channel-zone .kv > .slot.route[aria-disabled="true"] { cursor: default; }
+.channel-zone .kv > .slot.route::before { display: none; }
+.channel-zone .kv > .slot.route > .n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--tx-2); }
+.channel-zone .kv > .slot.route::after { content: ""; flex: none; border: var(--space) solid transparent; border-top-color: var(--tx-hint); margin-top: var(--space); }
+.channel-zone .kv > .slot.route.unset { border-style: dashed; background: transparent; }
+.channel-zone .kv > .slot.route.unset > .n { color: var(--tx-hint); }
 .channel-zone .cz-gap { flex: 1 1 0; min-height: 0; border-top: var(--hairline) solid var(--line); }
 .channel-zone .cz > .panrow { flex: none; height: var(--strip-pan-h); }
 .channel-zone .cz > .btns { flex: none; height: var(--strip-row-h); }
-.channel-zone .cz > .fad { flex: 0 1 auto; height: calc(var(--fader-cap-h) * 10); min-height: var(--fader-h); }
+/* The fader gives way first (11.1 (c)): its shrink weight dwarfs the sections', so a
+   short window takes the fader down to --fader-h before the sections scroll. */
+.channel-zone .cz > .fad { flex: 0 100000 auto; height: calc(var(--fader-cap-h) * 10); min-height: var(--fader-h); }
 .channel-zone .cz > .readout { flex: none; height: var(--strip-readout-h); }
 .channel-zone .cz > .nametag { flex: none; height: var(--strip-row-h); }
 .channel-meters { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; }

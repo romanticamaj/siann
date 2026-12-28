@@ -95,12 +95,14 @@ export function runSendMenuItem(id: SendMenuId, sendId: string, deps: SendMenuDe
 
 // A send's level as its slot shows it (sends-a's fmtS): one decimal below
 // 10 dB, whole dB from there, -inf at the minimum: 0.0, -6.0, -12, +3.5.
-// whole: one decimal at every level, as the Channel zone's wider slot shows
-// it (channel-a: -12.0; m5c-ui-channel-inspector).
+// whole: the value written whole, as the Channel zone's wider slot shows it
+// (UI redesign 11.1 (b); channel-a: "−12.0 dB"): one decimal at every level
+// and the unit (m5c-ui-channel-inspector).
 export function sendValueText(milliDb: number, whole = false): string {
-  if (milliDb === MINUS_INFINITY_MILLI_DB) return '-inf';
+  const unit = whole ? ' dB' : '';
+  if (milliDb === MINUS_INFINITY_MILLI_DB) return `-inf${unit}`;
   const tenths = Math.round(Math.abs(milliDb) / 100);
-  if (tenths === 0) return '0.0';
+  if (tenths === 0) return `0.0${unit}`;
   const sign = milliDb > 0 ? '+' : '-';
-  return tenths >= 100 && !whole ? `${sign}${Math.round(tenths / 10)}` : `${sign}${(tenths / 10).toFixed(1)}`;
+  return tenths >= 100 && !whole ? `${sign}${Math.round(tenths / 10)}` : `${sign}${(tenths / 10).toFixed(1)}${unit}`;
 }

@@ -32,14 +32,16 @@ export function InputSlotHold() {
   return <div className="slot hold" aria-hidden="true" />;
 }
 
-export function InputSlot({ track, prefix = '' }: { track: TrackEntity; prefix?: string }) {
+// kind 'route': the Channel zone's Routing row (channel-a's button.slot.route,
+// the name alone in .n; the row's .kv column says In).
+export function InputSlot({ track, prefix = '', kind = 'slot' }: { track: TrackEntity; prefix?: string; kind?: 'slot' | 'route' }) {
   const can = useCapabilities();
   const host = useRecordHost();
   if (!host || !recordGates(can).input) return null;
-  return <InputSlotOf host={host} track={track} prefix={prefix} studio={studioSetupAvailable(can)} />;
+  return <InputSlotOf host={host} track={track} prefix={prefix} studio={studioSetupAvailable(can)} kind={kind} />;
 }
 
-function InputSlotOf({ host, track, prefix, studio }: { host: RecordHost; track: TrackEntity; prefix: string; studio: boolean }) {
+function InputSlotOf({ host, track, prefix, studio, kind }: { host: RecordHost; track: TrackEntity; prefix: string; studio: boolean; kind: 'slot' | 'route' }) {
   const t = useT();
   const open = useRecordValue<number | null>(host, (c) => c.openChannels(), null);
   const guard = useEditGuard();
@@ -49,16 +51,22 @@ function InputSlotOf({ host, track, prefix, studio }: { host: RecordHost; track:
   if (open === null) {
     const setting = current ? t('io.setTo', { input: portName(current, { open: null, driver: null }, t) }) : t('io.unset');
     return (
-      <button type="button" className="slot unset" data-testid={testId} title={setting} disabled={!studio} onClick={() => host.onStudioSetup?.()}>
-        <em>{t('io.slotIn')}</em>
-        <span>{t('io.slotNoDevice')}</span>
+      <button type="button" className={kind === 'route' ? 'slot route unset' : 'slot unset'} data-testid={testId} title={setting} disabled={!studio} onClick={() => host.onStudioSetup?.()}>
+        {kind === 'route' ? (
+          <span className="n">{t('io.slotNoDevice')}</span>
+        ) : (
+          <>
+            <em>{t('io.slotIn')}</em>
+            <span>{t('io.slotNoDevice')}</span>
+          </>
+        )}
       </button>
     );
   }
   return (
     <InputPicker
       id={`${prefix}strip-input-${track.id}`}
-      kind="slot"
+      kind={kind}
       testId={testId}
       label={t('input.select', { track: track.name })}
       width={track.channels === 2 ? 2 : 1}

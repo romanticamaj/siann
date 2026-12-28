@@ -9,7 +9,9 @@
 //       div.zh                    the colour dot, the name, mono or stereo
 //       div.cz-secs               Routing, Inserts and Sends, a .sec-h (the
 //                                 title, the count) and a .sec-b each:
-//                                 Routing the input slot and the output slot,
+//                                 Routing a .kv row each (the label In or
+//                                 Out, then button.slot.route: the name, the
+//                                 chevron),
 //                                 Inserts every slot then "+ Insert", Sends
 //                                 every send then "+ Send" (no rack limit);
 //                                 it scrolls when the window is short, and a
@@ -62,7 +64,7 @@ import { MeterBoard } from './meter-board';
 import { MetersContext } from './meters-context';
 import type { MeterTestHooks } from './MixerMeters';
 import { useMeterBoard } from './Mixer';
-import { OutputSlot } from './OutputSelector';
+import { OutputRoute } from './OutputSelector';
 import { routingListed, sendsListed } from './routing';
 import { SendSlots } from './SendSlot';
 import { Fader, Meter, PanRow, PeakValue, Scale, toggleTrack, useTrack } from './Strip';
@@ -126,8 +128,13 @@ function Column({ client, gestures, track, view }: { client: SessionClient; gest
       <div className="cz-secs">
         {input || output ? (
           <ZoneSection title={t('inspector.routing')}>
-            <InputSlot track={track} prefix={PREFIX} />
-            {output ? <OutputSlot client={client} owner={{ kind: 'track', id }} name={track.name} prefix={PREFIX} /> : null}
+            {input ? (
+              <div className="kv">
+                {t('input.label')}
+                <InputSlot track={track} prefix={PREFIX} kind="route" />
+              </div>
+            ) : null}
+            {output ? <OutputRoute client={client} owner={{ kind: 'track', id }} name={track.name} prefix={PREFIX} /> : null}
           </ZoneSection>
         ) : null}
         {pluginsListed(can) ? (

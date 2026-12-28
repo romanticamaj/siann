@@ -88,13 +88,15 @@ function useOutput(client: SessionClient, owner: OutputOwner): SelectorState {
   return { value: busId, current, choices, choose, refusal: refused ? refusalLine(refused.code, refused.message, locale) : null, guard };
 }
 
-// The invisible button over a slot or a .pick that opens the output menu.
-function MenuButton({ className, testId, owner, ownerName, output, disabled, title }: { className: string; testId: string; owner: OutputOwner; ownerName: string; output: SelectorState; disabled: boolean; title?: string }) {
+// The invisible button over a slot or a .pick that opens the output menu; with
+// children, the visible button itself (the Channel zone's .slot.route), the
+// menu opening at it.
+function MenuButton({ className, testId, owner, ownerName, output, disabled, title, children }: { className: string; testId: string; owner: OutputOwner; ownerName: string; output: SelectorState; disabled: boolean; title?: string; children?: ReactNode }) {
   const t = useT();
   const button = useRef<HTMLButtonElement | null>(null);
   const [at, setAt] = useState<PopupPosition | null>(null);
   const menuId = `output-menu-${testId}`;
-  const anchor = () => button.current?.parentElement ?? button.current;
+  const anchor = () => (children !== undefined ? button.current : (button.current?.parentElement ?? button.current));
   return (
     <>
       <button
@@ -112,7 +114,9 @@ function MenuButton({ className, testId, owner, ownerName, output, disabled, tit
           const el = anchor();
           setAt((open) => (open !== null || !el ? null : below(el)));
         }}
-      />
+      >
+        {children}
+      </button>
       {at !== null ? (
         <OutputMenu
           id={menuId}
@@ -171,13 +175,21 @@ function OutSlot({ output, owner, name, prefix }: { output: SelectorState; owner
   );
 }
 
-// The Channel zone's output slot (m5c-ui-channel-inspector, channel-a's
-// Routing): the strip's Out slot and its refusal line, without the rack's box.
-export function OutputSlot({ client, owner, name, prefix = '' }: { client: SessionClient; owner: OutputOwner; name: string; prefix?: string }) {
+// The Channel zone's output row (m5c-ui-channel-inspector, channel-a's
+// Routing): `div.kv` with the label Out, then `button.slot.route` with the
+// name in .n (the chevron is its ::after), opening the output menu at the
+// slot; the refusal line follows the row.
+export function OutputRoute({ client, owner, name, prefix = '' }: { client: SessionClient; owner: OutputOwner; name: string; prefix?: string }) {
+  const t = useT();
   const output = useOutput(client, owner);
   return (
     <>
-      <OutSlot output={output} owner={owner} name={name} prefix={prefix} />
+      <div className="kv">
+        {t('routing.out')}
+        <MenuButton className="slot route" testId={`${prefix}output-${owner.id}`} owner={owner} ownerName={name} output={output} disabled={output.guard !== null} title={output.guard ?? output.current}>
+          <span className="n">{output.current}</span>
+        </MenuButton>
+      </div>
       {output.refusal !== null ? <Refusal prefix={prefix} owner={owner} text={output.refusal} /> : null}
     </>
   );
