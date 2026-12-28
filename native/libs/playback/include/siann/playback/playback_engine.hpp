@@ -201,7 +201,7 @@ struct PassEnded {
 inline constexpr std::size_t kMaxArmedTargets = 64;
 
 // A refused or failed bounce (m6c-bounce): code() is the protocol error code
-// (invalid_params, not_found, bounce_active, cancelled, engine_unavailable).
+// (invalid_params, not_found, bounce_active, cancelled, bounce_unavailable).
 class BounceError : public std::runtime_error {
 public:
     BounceError(std::string code, const std::string& message) : std::runtime_error(message), code_(std::move(code)) {}
@@ -242,7 +242,7 @@ class PlaybackEngine;
 // (output frames done, frames) after each block.
 class BounceRun {
 public:
-    BounceRun(realtime::GraphDriver& driver, realtime::Butler& butler, bool pumpButler, graph::PreparedGraph& graph,
+    BounceRun(realtime::GraphDriver& driver, realtime::Butler& butler, bool pumpButler, graph::PreparedGraph& prepared,
               std::uint64_t generation, std::int64_t start, std::int64_t frames, std::int64_t sampleRate,
               std::vector<detail::BounceTap> taps, std::vector<realtime::DiskStream*> streams);
     BounceRun(const BounceRun&) = delete;

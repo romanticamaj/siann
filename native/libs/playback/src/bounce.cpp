@@ -55,13 +55,13 @@ void checkTargets(const model::Document& document, const std::vector<std::string
 }  // namespace
 
 BounceRun::BounceRun(realtime::GraphDriver& driver, realtime::Butler& butler, bool pumpButler,
-                     graph::PreparedGraph& graph, std::uint64_t generation, std::int64_t start, std::int64_t frames,
+                     graph::PreparedGraph& prepared, std::uint64_t generation, std::int64_t start, std::int64_t frames,
                      std::int64_t sampleRate, std::vector<detail::BounceTap> taps,
                      std::vector<realtime::DiskStream*> streams)
     : driver_(driver),
       butler_(butler),
       pumpButler_(pumpButler),
-      graph_(graph),
+      graph_(prepared),
       generation_(generation),
       start_(start),
       frames_(frames),
@@ -187,7 +187,7 @@ std::unique_ptr<BounceRun> PlaybackEngine::beginBounce(std::int64_t start, std::
     const graph::PreparedGraph* live = driver_.liveGraph();
     if (live == nullptr) {
         restore();
-        throw BounceError("engine_unavailable", "no graph to bounce");
+        throw BounceError("bounce_unavailable", "no graph to bounce");
     }
     for (const std::string& target : targets) {
         detail::BounceTap tap;
@@ -216,14 +216,14 @@ std::unique_ptr<BounceRun> PlaybackEngine::beginBounce(std::int64_t start, std::
     }
     transport_.locate(start);  // the butler prepares the bounce's range
     const std::uint64_t generation = transport_.generation();
-    graph::PreparedGraph* graph = driver_.beginOffline();
-    if (graph == nullptr) {
+    graph::PreparedGraph* taken = driver_.beginOffline();
+    if (taken == nullptr) {
         restore();
-        throw BounceError("engine_unavailable", "no graph to bounce");
+        throw BounceError("bounce_unavailable", "no graph to bounce");
     }
     plugins_.setBlocksComing(true);  // the offline-render thread is the instances' source of blocks
     bounce_ = state;
-    return std::make_unique<BounceRun>(driver_, butler_, !options_.butlerThread, *graph, generation, start, length,
+    return std::make_unique<BounceRun>(driver_, butler_, !options_.butlerThread, *taken, generation, start, length,
                                        latest_->root().sampleRate, std::move(taps), std::move(streams));
 }
 
