@@ -45,7 +45,7 @@ export function ImportOptionsDialogView({ view, formats, sessionRate, t, onMode,
   return (
     <dialog
       ref={dialogRef}
-      className="dlg"
+      className="dlg import-options"
       data-testid="import-dialog"
       aria-labelledby="import-title"
       onCancel={(event) => {
@@ -61,8 +61,9 @@ export function ImportOptionsDialogView({ view, formats, sessionRate, t, onMode,
         </p>
         <div className="radio" role="radiogroup" aria-labelledby="import-title">
           {option('list', t('import.list'), null)}
-          {option('track', track ? t('import.track', { track: track.name }) : t('import.trackPlain'), track ? null : t('import.trackReason'))}
-          {option('tracks', t('import.tracks'), null)}
+          {/* An option whose command the engine does not list is left out (11.2). */}
+          {view.context.canPlace ? option('track', track ? t('import.track', { track: track.name }) : t('import.trackPlain'), track ? null : t('import.trackReason')) : null}
+          {view.context.canPlace && view.context.canAddTrack ? option('tracks', t('import.tracks'), null) : null}
         </div>
         <p className="hint" data-testid="import-hint">
           {t('import.hint', { khz: khz(sessionRate), formats: formats.map((format) => format.toUpperCase()).join(t('import.separator')) })}
