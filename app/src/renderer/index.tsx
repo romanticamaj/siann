@@ -97,6 +97,7 @@ import { announceDeviceChanges, announceReconnects, ToastStore } from './shell/t
 import { DeviceListStore } from './model/device-list';
 import { setCommitSink } from './shell/Counted';
 import { displayWrites, transportEnabled } from './shell/Transport';
+import { laneValueFrames } from './timeline/LaneHeads';
 import type { MeterTestHooks } from './mixer/MixerMeters';
 import type { EditorTestHooks } from './editor/SampleEditorCanvas';
 import { PickerController } from './mixer/picker';
@@ -190,6 +191,8 @@ declare global {
     // latched() reads it.
     __siannTransport?: {
       displayWrites(): number;
+      // The animation frames the lane headers' values ran (m5c-ui-clips-automation).
+      laneValueFrames(): number;
       playhead(): string | null;
       latch(ref: string, at: string, level: number): void;
       latched(): HeardLatchReading | null;
@@ -300,6 +303,7 @@ if (testHooks) {
   const heard = new HeardLatch(realtime);
   window.__siannTransport = {
     displayWrites,
+    laneValueFrames,
     playhead: () => realtime.playhead()?.playheadSamples ?? null,
     latch: (ref, at, level) => heard.arm(ref, at, level),
     latched: () => heard.read(),

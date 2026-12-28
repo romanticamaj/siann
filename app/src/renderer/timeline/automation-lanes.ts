@@ -81,12 +81,18 @@ export function laneRows(snapshot: Snapshot, track: TrackEntity): LaneRow[] {
   return rows;
 }
 
-// The rows of each track whose lanes are open, by track id.
-export function openLaneRows(snapshot: Snapshot | null, open: readonly string[]): ReadonlyMap<string, readonly LaneRow[]> {
+// The rows of each track whose lanes are open, by track id; `rowsOf` gives a
+// track's shown rows (automation-rows.ts's shownRows over the stored list,
+// m5c-ui-clips-automation), laneRows when absent.
+export function openLaneRows(
+  snapshot: Snapshot | null,
+  open: readonly string[],
+  rowsOf: (snapshot: Snapshot, track: TrackEntity) => readonly LaneRow[] = laneRows,
+): ReadonlyMap<string, readonly LaneRow[]> {
   const rows = new Map<string, readonly LaneRow[]>();
   for (const id of open) {
     const track = snapshot?.entities[`track:${id}`] as TrackEntity | undefined;
-    if (snapshot && track) rows.set(id, laneRows(snapshot, track));
+    if (snapshot && track) rows.set(id, rowsOf(snapshot, track));
   }
   return rows;
 }
@@ -260,4 +266,42 @@ export function laneHit(kind: LaneKind, points: readonly LanePoint[], row: RowBo
   const ys = [left, x, right].map((at) => valueToY(kind, valueAt(kind, points, frameAt(at)), row));
   const near = y >= Math.min(...ys) - SEGMENT_HIT_PX && y <= Math.max(...ys) + SEGMENT_HIT_PX;
   return near ? { part: 'segment', index: next - 1 } : { part: 'row' };
+}
+
+// The row's scale (m5c-ui-clips-automation; UI redesign 11.1, "Rows and the
+// lane header"; automation-a's .gl lines): for gain and level +6, 0, -12 and
+// -40 dB on the fader taper; for pan R, C and L; for a slot 100 %, 50 % and
+// 0 %. Top to bottom, at their values' heights.
+export interface ScaleMark {
+  readonly label: string;
+  readonly y: number;
+}
+
+const GAIN_MARKS: ReadonlyArray<readonly [string, number]> = [['+6', 6000], ['0', 0], ['-12', -12000], ['-40', -40000]];
+const PAN_MARKS: ReadonlyArray<readonly [string, number]> = [['R', PAN_MAX], ['C', 0], ['L', -PAN_MAX]];
+const SLOT_MARKS: ReadonlyArray<readonly [string, number]> = [['100 %', SLOT_MAX], ['50 %', SLOT_MAX / 2], ['0 %', 0]];
+
+export function scaleMarks(kind: LaneKind, row: RowBox): ScaleMark[] {
+  const marks = isGain(kind) ? GAIN_MARKS : kind === 'pan' ? PAN_MARKS : SLOT_MARKS;
+  return marks.map(([label, value]) => ({ label, y: valueToY(kind, value, row) }));
+}
+
+// The value at the cursor in a lane header (automation-a's .l2 "At cursor"):
+// the lane's value at the frame; without points the target's own value (a
+// track's gain or pan, a send's level); a slot's parameter without points has
+// none to show.
+export function cursorValueText(snapshot: Snapshot, row: LaneRow, frame: bigint): string {
+  const value = laneValueAt(row.kind, rowPoints(row), frame);
+  if (value !== null) return laneValueText(row.kind, value);
+  const own = ownValue(snapshot, row);
+  return own === null ? '—' : laneValueText(row.kind, own);
+}
+
+function ownValue(snapshot: Snapshot, row: LaneRow): number | null {
+  const entity = snapshot.entities[row.target.ref] as { readonly gainMilliDb?: number; readonly pan?: number; readonly levelMilliDb?: number } | undefined;
+  if (!entity) return null;
+  if (row.kind === 'gain') return entity.gainMilliDb ?? 0;
+  if (row.kind === 'pan') return entity.pan ?? 0;
+  if (row.kind === 'level') return entity.levelMilliDb ?? 0;
+  return null;
 }

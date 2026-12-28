@@ -220,6 +220,21 @@ export function fadeCurveToggleCommand(snapshot: Snapshot, clipId: string, side:
   return { expectedRevision: snapshot.revision, commands: [{ op: 'clip.set_fade', clipId: clip.id, [side]: { length: fade.length, curve } }] };
 }
 
+// The info line's curve choice (m5c-ui-clips-automation; UI redesign 11.1,
+// "The info line"): one command list of clip.set_fade for each selected clip
+// that has that side's fade with another curve, its length kept; null when no
+// clip changes.
+export function fadeCurveCommand(snapshot: Snapshot, clipIds: readonly string[], side: FadeSide, curve: FadeCurve): TimelineCommand | null {
+  const commands: Array<Record<string, unknown> & { op: string }> = [];
+  for (const id of clipIds) {
+    const clip = clipOf(snapshot, id);
+    const fade = clip?.[side];
+    if (!clip || !fade || fade.curve === curve) continue;
+    commands.push({ op: 'clip.set_fade', clipId: clip.id, [side]: { length: fade.length, curve } });
+  }
+  return commands.length === 0 ? null : { expectedRevision: snapshot.revision, commands };
+}
+
 // ---- milliseconds (UI redesign 3.2, "Info line"; 6.2): "<n> ms", the same in every locale.
 
 // Frames as whole milliseconds, rounded half up.

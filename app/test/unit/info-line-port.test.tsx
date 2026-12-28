@@ -214,7 +214,9 @@ test('the four editable fields keep span.f > b.num and take the focus; end stays
     const field = find(app, byAttr('data-part', id));
     const mField = find(mockup, byAttr('data-part', id));
     assert.equal(sig(field), 'span.f', id);
-    assert.deepEqual(field.children.map((c) => (typeof c === 'string' ? '#text' : sig(c))), mField.children.map((c) => (typeof c === 'string' ? '#text' : sig(c))), id);
+    // m5c-ui-clips-automation: an editable value is b.num.ed (event-display-a), End stays b.num.
+    const edited = (c: Element | string) => (typeof c === 'string' ? '#text' : sig(c) === 'b.ed.num' && EDITABLE.includes(id) ? 'b.num' : sig(c));
+    assert.deepEqual(field.children.map(edited), mField.children.map((c) => (typeof c === 'string' ? '#text' : sig(c))), id);
     assert.equal(text(field), text(mField), id);
     const num = find(field, byClass('num'));
     if (EDITABLE.includes(id)) {

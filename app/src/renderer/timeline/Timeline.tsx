@@ -90,6 +90,13 @@ import { infoLineEditCommand, type InfoField } from './info-line';
 import { InfoLine } from './InfoLine';
 import { RepeatDialog } from './RepeatDialog';
 import { EventDisplayMenu } from './EventDisplayMenu';
+import { clipMenuHead, clipMenuItems, CLIP_MENU_COMMANDS, spaceMenuItems, type ClipMenuId, type SpaceMenuId } from './clip-menu';
+import { clipTitle, mutedTitle } from './clip-title';
+import { fadeCurveCommand } from './fades';
+import { TOOL_ORDER } from './tools';
+import { TOOL_COMMANDS } from './tool-hints';
+import { revealMedia } from '../media/reveal';
+import type { ClipEntity } from '../model/document';
 import { frameToX, laneHeightOf, laneTops, lanesHeight, lanesTopOf } from './geometry';
 import { placementCommand } from './media-drop';
 import type { MediaEntity, TrackEntity } from '../model/document';
@@ -123,6 +130,7 @@ import { ZoomerView } from './Zoomer';
 import type { MarkerEntity } from '../model/document';
 
 const EMPTY_HEIGHTS: Readonly<Record<string, number>> = Object.freeze({});
+const NO_ROWS: Readonly<Record<string, readonly string[]>> = Object.freeze({});
 const NO_IDS: readonly string[] = Object.freeze([]);
 
 // The zoom slider's scale (m5c-ui-toolbar-ruler: the slider is the zoom control's, Zoomer.tsx).
@@ -424,8 +432,9 @@ export function Timeline({
   const [repeating, setRepeating] = useState(false);
   const toastsRef = useRef(toasts);
   toastsRef.current = toasts;
-  // The event display's context menu (where it opened).
-  const [displayMenu, setDisplayMenu] = useState<{ x: number; y: number } | null>(null);
+  // The event display's menus (m5c-ui-clips-automation): the clip's or the
+  // empty space's, at client coordinates; "here" is the snapped frame.
+  const [displayMenu, setDisplayMenu] = useState<{ x: number; y: number; kind: 'clip' | 'space'; frame: bigint } | null>(null);
   // The ruler's and a marker's menus (m5c-ui-toolbar-ruler), at client coordinates.
   const [rulerMenu, setRulerMenu] = useState<{ x: number; y: number; frame: bigint } | null>(null);
   const [markerMenu, setMarkerMenu] = useState<{ x: number; y: number; markerId: string } | null>(null);
@@ -566,12 +575,15 @@ export function Timeline({
       // m6a-ui-automation: the open lanes of this session, while the engine lists them.
       automationLanes: {
         open: () => (sessionId !== null && automationGates(canRef.current).lanes ? layout.getSnapshot().layout.automationLanes[sessionId] : undefined) ?? NO_IDS,
+        // m5c-ui-clips-automation: the stored rows of each track.
+        rows: () => (sessionId !== null ? layout.getSnapshot().layout.automationRows[sessionId] : undefined) ?? NO_ROWS,
         subscribe: (listener) => {
-          const lanes = () => layout.getSnapshot().layout.automationLanes;
+          const lanes = () => layout.getSnapshot().layout;
           let last = lanes();
           return layout.subscribe(() => {
-            if (lanes() === last) return;
-            last = lanes();
+            const now = lanes();
+            if (now.automationLanes === last.automationLanes && now.automationRows === last.automationRows) return;
+            last = now;
             listener();
           });
         },
@@ -966,6 +978,27 @@ export function Timeline({
     onSelectClips?.(state.selectedClipIds);
   }, [onSelectClips, state.selectedClipIds]);
 
+  // The menu key and Shift+F10 (m5c-ui-clips-automation; UI redesign 11.1):
+  // with the focus in the project zone and clips selected, the clip's menu of
+  // the selection at its primary clip. An element's own menu key comes first.
+  useEffect(() => {
+    if (!timeline) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !(event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) return;
+      const focus = document.activeElement;
+      if (!(focus instanceof HTMLElement) || !focus.closest('.zone-project') || focus.closest('[role="menu"], input, textarea, select')) return;
+      const { selectedClipIds, selectedClipId } = timeline.getState();
+      const clipId = selectedClipId ?? selectedClipIds[0];
+      if (!clipId) return;
+      const at = timeline.clipClientBox(clipId);
+      if (!at) return;
+      event.preventDefault();
+      setDisplayMenu({ x: at.x, y: at.y, kind: 'clip', frame: 0n });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [timeline]);
+
   // A reconnect clears the selection (UI redesign spec 4.5 C8).
   const seenReconnects = useRef(reconnects);
   useEffect(() => {
@@ -977,6 +1010,7 @@ export function Timeline({
     setMenu(null);
     setTakeMenu(null);
     setRenaming(null);
+    setDisplayMenu(null);
   }, [timeline, reconnects]);
 
   const selectTrack = useCallback((trackId: string, mode: TrackSelectMode) => onSelectTrack?.(trackId, mode), [onSelectTrack]);
@@ -1057,6 +1091,82 @@ export function Timeline({
     gates: { markers: markerGate, locators: bandGate, locate: can.has('transport.locate') },
     guard: guarded ? t(GUARD_REASON) : null,
   });
+  // The clip's menu (m5c-ui-clips-automation): its model now, and what an item does.
+  const primaryClip = state.selectedClipId ?? state.selectedClipIds[0] ?? null;
+  const clipEntity = primaryClip && snapshot ? (snapshot.entities[`clip:${primaryClip}`] as ClipEntity | undefined) : undefined;
+  const clipInput = () => {
+    const now = timeline?.menuState() ?? { clipboard: false, cursorInside: false, glue: false };
+    const loopGates = loopClick?.gates() ?? { locators: false, cycle: false, click: false };
+    return {
+      count: state.selectedClipIds.length,
+      title: clipEntity && snapshot ? mutedTitle(clipTitle(snapshot, clipEntity), clipEntity.muted === true, t) : (primaryClip ?? ''),
+      muted: clipEntity?.muted === true,
+      gates,
+      locators: loopClick !== undefined && loopGates.locators,
+      loop: loopClick !== undefined && loopGates.locators && loopGates.cycle && can.has('transport.locate') && can.has('transport.play'),
+      editor: onOpenEditor !== undefined,
+      media: mediaTab && onOpenMedia !== undefined,
+      cursorInside: now.cursorInside,
+      glue: now.glue,
+      device: loopClick?.deviceReady() ?? false,
+      guard: guarded ? t(GUARD_REASON) : null,
+    };
+  };
+  const chooseClip = (id: ClipMenuId) => {
+    if (!timeline) return;
+    if (id === 'editor') {
+      if (primaryClip) onOpenEditor?.(primaryClip);
+      return;
+    }
+    if (id === 'showMedia') {
+      revealMedia(clipEntity?.mediaId ?? null);
+      onOpenMedia?.();
+      return;
+    }
+    const command = CLIP_MENU_COMMANDS[id];
+    commands.run(command.startsWith('transport.') ? 'window' : 'project', command);
+  };
+  // The menu of empty space (m5c-ui-clips-automation).
+  const toolReasons: Partial<Record<Tool, string>> = {};
+  for (const tool of TOOL_ORDER) {
+    if (guarded && GUARDED_TOOLS.has(tool)) toolReasons[tool] = t(GUARD_REASON);
+    else if (tool === 'play' && playAvailability.reason) toolReasons[tool] = playAvailability.reason;
+  }
+  const spaceInput = () => ({
+    clipboard: timeline?.menuState().clipboard ?? false,
+    gates,
+    locate: can.has('transport.locate'),
+    markers: markerGate && can.command('marker.add'),
+    importable: mediaTab && bridge !== null && media !== null && can.command('clip.place') && can.command('track.add'),
+    media: mediaTab && onOpenMedia !== undefined,
+    tool: state.tool,
+    tools: TOOL_ORDER.filter((tool) => gates[TOOL_GATES[tool]]),
+    disabledTools: toolReasons,
+    guard: guarded ? t(GUARD_REASON) : null,
+  });
+  const chooseSpace = (id: SpaceMenuId, frame: bigint, at: { x: number; y: number }) => {
+    const current = client.model.getSnapshot();
+    if (!timeline || !current) return;
+    if (id.startsWith('tool:')) {
+      const tool = id.slice('tool:'.length) as Tool;
+      commands.run('project', TOOL_COMMANDS[tool]);
+    } else if (id === 'paste') void timeline.pasteAt(frame);
+    else if (id === 'pasteAtOrigin') void timeline.paste(true);
+    else if (id === 'locate') timeline.locateTo(frame);
+    else if (id === 'marker') chooseRuler('marker', frame);
+    else if (id === 'import') {
+      if (!bridge || !media) return;
+      void bridge.choose({ formats: acceptedFormats(capabilities), label: t('media.formats') }).then((paths) => {
+        if (paths.length === 0) return;
+        const plan = timeline.dropPlan(at.x, at.y, paths.length);
+        const files = paths.map((path) => ({ name: path.split(/[\\/]/).pop() ?? path, path }));
+        if (plan) void media.importer.drop(files, plan);
+        else void media.importer.importFiles(paths);
+      });
+    } else if (id === 'selectAll') timeline.selectAll();
+    else if (id === 'zoomFull') timeline.zoomFull();
+    else if (id === 'media') onOpenMedia?.();
+  };
   const chooseRuler = (id: RulerMenuId, frame: bigint) => {
     const current = client.model.getSnapshot();
     if (!timeline || !current) return;
@@ -1111,6 +1221,15 @@ export function Timeline({
               }
             : undefined
         }
+        onFadeCurve={
+          timeline && can.feature('clipFades') && can.command('clip.set_fade')
+            ? (side, curve) => {
+                const current = client.model.getSnapshot();
+                if (!current || !allowed('clip.set_fade')) return;
+                void timeline.sendCommand(fadeCurveCommand(current, state.selectedClipIds, side, curve));
+              }
+            : undefined
+        }
       />
       <div className="arr-body" data-part="arrange" ref={bodyRef} style={{ gridTemplateColumns: `${trackListWidth}px var(--divider-w) minmax(0, 1fr)` }}>
         <TrackList
@@ -1149,7 +1268,9 @@ export function Timeline({
             if (on?.kind === 'none') return;
             if (on?.kind === 'ruler') return setRulerMenu({ x: event.clientX, y: event.clientY, frame: on.frame });
             if (on?.kind === 'marker') return setMarkerMenu({ x: event.clientX, y: event.clientY, markerId: on.markerId });
-            if (mediaTab && onOpenMedia) setDisplayMenu({ x: event.clientX, y: event.clientY });
+            // m5c-ui-clips-automation: a clip's menu, or the empty space's; none on a row.
+            if (on?.kind === 'clip') return setDisplayMenu({ x: event.clientX, y: event.clientY, kind: 'clip', frame: on.frame });
+            if (on?.kind === 'lane') setDisplayMenu({ x: event.clientX, y: event.clientY, kind: 'space', frame: on.frame });
           }}
           onDragOver={dropTarget ? onDragOver : undefined}
           onDrop={dropTarget ? onDrop : undefined}
@@ -1234,14 +1355,27 @@ export function Timeline({
           onClose={() => setMarkerMenu(null)}
         />
       ) : null}
-      {displayMenu && mediaTab && onOpenMedia ? (
+      {displayMenu?.kind === 'clip' && state.selectedClipIds.length > 0 ? (
         <EventDisplayMenu
-          x={displayMenu.x}
-          y={displayMenu.y}
-          onOpenMedia={() => {
-            setDisplayMenu(null);
-            onOpenMedia();
-          }}
+          key={`clip,${displayMenu.x},${displayMenu.y}`}
+          label={t('clipMenu.label')}
+          testid="clip-menu"
+          header={clipMenuHead(clipInput(), t)}
+          items={clipMenuItems(clipInput(), t, currentPlatform())}
+          at={displayMenu}
+          onChoose={chooseClip}
+          onClose={() => setDisplayMenu(null)}
+        />
+      ) : null}
+      {displayMenu?.kind === 'space' ? (
+        <EventDisplayMenu
+          key={`space,${displayMenu.x},${displayMenu.y}`}
+          label={t('media.menu')}
+          testid="event-display-menu"
+          header={null}
+          items={spaceMenuItems(spaceInput(), t, currentPlatform())}
+          at={displayMenu}
+          onChoose={(id) => chooseSpace(id, displayMenu.frame, displayMenu)}
           onClose={() => setDisplayMenu(null)}
         />
       ) : null}

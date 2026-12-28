@@ -29,6 +29,7 @@ import type { Snapshot } from '../model/read-model';
 import { useEditGuard } from '../plans/heard-context';
 import { CapabilitiesContext, useCapabilities } from '../shell/Capable';
 import type { TimelineCommand } from '../timeline/commands';
+import { revealedMedia, subscribeRevealed } from './reveal';
 
 // What the window gives the Media tab and the event display: the preload
 // bridge (null in a plain browser tab), the importer and the toasts.
@@ -133,10 +134,12 @@ export interface MediaTabViewProps {
   readonly onCancelRename: () => void;
   readonly onRemove: (mediaId: string) => void;
   readonly onDragStart: (mediaId: string, event: DragEvent<HTMLElement>) => void;
+  // The row Show in Media revealed (m5c-ui-clips-automation), aria-selected.
+  readonly selected?: string | null;
 }
 
 // The tab's content, without effects.
-export function MediaTabView({ rows, total, query, importing, can: allowed, canImport, renaming: editing, guard, t, onQuery, onImport, onStartRename, onRename, onCancelRename, onRemove, onDragStart }: MediaTabViewProps) {
+export function MediaTabView({ rows, total, query, importing, can: allowed, canImport, renaming: editing, guard, t, onQuery, onImport, onStartRename, onRename, onCancelRename, onRemove, onDragStart, selected = null }: MediaTabViewProps) {
   const held = guard !== null;
   const can = { rename: allowed.rename, remove: allowed.remove, place: allowed.place && !held };
   const renaming = held ? null : editing;
@@ -183,6 +186,7 @@ export function MediaTabView({ rows, total, query, importing, can: allowed, canI
               <tr
                 key={row.id}
                 data-testid={`media-row-${row.id}`}
+                {...(selected === row.id ? { className: 'sel', 'aria-selected': true } : {})}
                 draggable={can.place ? true : undefined}
                 onDragStart={can.place ? (event: DragEvent<HTMLElement>) => onDragStart(row.id, event) : undefined}
               >
@@ -262,6 +266,7 @@ export function MediaTab({ client, media }: MediaTabProps) {
   const importing = useSyncExternalStore(importer ? importer.subscribe : noSubscribe, importer ? importer.getSnapshot : noImports, importer ? importer.getSnapshot : noImports);
   const [query, setQuery] = useState('');
   const [renaming, setRenaming] = useState<string | null>(null);
+  const selected = useSyncExternalStore(subscribeRevealed, revealedMedia, revealedMedia);
   const actions = useMemo(
     () => new MediaActions({ client, toasts: media?.toasts ?? { push: () => 0 }, locale: () => localeStore().getSnapshot() }),
     [client, media],
@@ -278,6 +283,7 @@ export function MediaTab({ client, media }: MediaTabProps) {
       can={{ rename: can.command('media.rename'), remove: can.command('media.remove'), place: can.command('clip.place') && bridge !== null }}
       canImport={bridge !== null && importer !== undefined}
       renaming={renaming}
+      selected={selected}
       guard={guard}
       t={t}
       onQuery={setQuery}

@@ -9,6 +9,7 @@
 // m5-ui-port-toolbar's info line reuses it. Framework-free.
 
 import type { ClipEntity, MediaEntity } from '../model/document';
+import type { T } from '../i18n/t';
 import type { Snapshot } from '../model/read-model';
 
 // The extensions of audio files, whatever their case: the formats the engine
@@ -27,4 +28,11 @@ export function clipTitle(snapshot: Snapshot, clip: Pick<ClipEntity, 'mediaId'>)
   const media = snapshot.entities[`media:${clip.mediaId}`] as MediaEntity | undefined;
   const name = media?.schema === 'siann.entity.media.v1' ? media.name : undefined;
   return name ? withoutAudioExtension(name) : clip.mediaId;
+}
+
+// A muted clip's title (m5c-ui-clips-automation; UI redesign 11.1, "The drag
+// tooltip and a muted clip"; event-display-a): "<title> · Muted", in the
+// clip's own title strip. An unmuted clip keeps its title.
+export function mutedTitle(title: string, muted: boolean, t: T): string {
+  return muted ? t('clip.muted', { title }) : title;
 }

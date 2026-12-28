@@ -499,7 +499,9 @@ test('(8) a lane header: its parameter, the value at the cursor, its own R, the 
   const params = page.getByTestId('lane-param-menu');
   await expect(params.getByRole('menuitemradio', { name: 'Volume' })).toHaveAttribute('aria-checked', 'true');
   await params.getByRole('menuitemradio', { name: /Send: Verb level/ }).click();
-  await expect(page.locator('.lane-head').first().locator('.param')).toHaveText('Send: Verb level');
+  // The row re-added from the add menu came last (after Pan); the change keeps its place.
+  await expect(page.getByTestId('lane-head-send:snd_v/level').locator('.param')).toHaveText('Send: Verb level');
+  await expect(page.locator('.lane-head').last()).toHaveAttribute('data-testid', 'lane-head-send:snd_v/level');
   await expect(page.locator('.lane-head')).toHaveCount(2);
 });
 

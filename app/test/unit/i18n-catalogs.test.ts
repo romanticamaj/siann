@@ -87,6 +87,12 @@ const SENTINELS: Partial<Record<Key, Record<string, string | number>>> = {
   'takes.openedNone': { n: 7 },
   'takes.openedOn': { track: 'Zq', n: 7, take: 5 },
   'takes.openedOnNone': { track: 'Zq', n: 7 },
+  // m5c-ui-clips-automation: the clip menu's head, the drag's words and a lane's point count.
+  'clipMenu.count': { count: 7 },
+  'drag.bars': { count: 7 },
+  'drag.beats': { count: 7 },
+  'drag.sixteenths': { count: 7 },
+  'automationRows.points': { count: 7 },
 };
 
 // Simplified / Traditional pairs (spec 6.3 and the glossary of 6.5).

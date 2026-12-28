@@ -5,7 +5,7 @@
 
 import { laneOn, type AutomationTarget } from '../model/automation';
 import type { Snapshot } from '../model/read-model';
-import { clampValue, positionOfValue, travelOf, valueOfPosition, type LaneKind, type LanePoint, type LaneRow, type RowBox } from './automation-lanes';
+import { clampValue, laneValueAt, positionOfValue, travelOf, valueOfPosition, type LaneKind, type LanePoint, type LaneRow, type RowBox } from './automation-lanes';
 import type { TimelineCommand } from './commands';
 
 const MAX_POSITION = 1n << 42n;
@@ -21,6 +21,13 @@ export function addPoint(points: readonly LanePoint[], kind: LaneKind, frame: bi
   if (index < 0) next.push(point);
   else next.splice(index, next[index]!.position === point.position ? 1 : 0, point);
   return { points: next, position: point.position };
+}
+
+// A click on a segment (m5c-ui-clips-automation; UI redesign 11.1, "A click
+// adds a point"): a point at the frame with the curve's value there, so the
+// shape does not change.
+export function segmentPoint(points: readonly LanePoint[], kind: LaneKind, frame: bigint): { readonly points: LanePoint[]; readonly position: string } {
+  return addPoint(points, kind, frame, laneValueAt(kind, points, frame) ?? 0);
 }
 
 // A value moved by a fraction of the row's travel; exact without one.
@@ -92,6 +99,9 @@ export interface LaneDrag {
   readonly grabbed: { readonly part: 'points'; readonly positions: ReadonlySet<string>; readonly at: string } | { readonly part: 'segment'; readonly index: number };
   // The Draw tool placed a point with the press: the release commits it without a move too.
   readonly drawn: boolean;
+  // Where a segment was pressed (m5c-ui-clips-automation): released there,
+  // within DRAG_THRESHOLD_PX, the press adds a point on the curve.
+  readonly at?: bigint;
   readonly startX: number;
   readonly startY: number;
   dx: number;
@@ -115,6 +125,10 @@ export function laneDragged(drag: LaneDrag, time: bigint, snap: (frame: bigint) 
   const { kind } = drag.row;
   const height = drag.moved ? travelOf(drag.dy, drag.box) : 0;
   if (drag.grabbed.part === 'segment') {
+    if (!drag.moved && drag.at !== undefined) {
+      const added = segmentPoint(drag.points, kind, drag.at);
+      return { points: added.points, selected: [added.position], shown: added.points.find((p) => p.position === added.position)! };
+    }
     const points = moveSegment(drag.points, kind, drag.grabbed.index, height);
     return { points, selected: [], shown: points[drag.grabbed.index]! };
   }
