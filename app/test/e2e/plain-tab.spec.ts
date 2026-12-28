@@ -72,7 +72,7 @@ test('the bundle renders its disconnected state in a plain tab without an except
   // 3.0), so a plain tab has no start view and no control for them; Ctrl+N and
   // Ctrl+O run nothing.
   await expect(page.getByTestId('start-view')).toHaveCount(0);
-  await expect(page.getByTestId('start-new')).toHaveCount(0);
+  await expect(page.getByTestId('start-form')).toHaveCount(0);
   await expect(page.getByTestId('start-open')).toHaveCount(0);
   await page.keyboard.press('Control+KeyN');
   await page.keyboard.press('Control+KeyO');

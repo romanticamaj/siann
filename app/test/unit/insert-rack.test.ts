@@ -1,6 +1,7 @@
 // The insert rack's pure logic (m5b-ui-inserts-master; UI redesign 3.4, 3.0):
 // the rack row of a strip holds two slots as the mockup draws it
-// (--strip-inserts-h, --insert-slot-h): fewer than two inserts leave empty
+// (--strip-rack-h, --insert-slot-h since m5c-ui-mixconsole, UI redesign 11.1;
+// two racks at once leave the two positions unchanged): fewer than two inserts leave empty
 // slots in the remaining positions; two or more list every slot in signal
 // order and one empty slot after them. The Inspector lists every slot and one
 // empty slot. Every empty slot inserts at the end of the chain. A slot's state
@@ -13,7 +14,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { buttonsListed, insertIndex, inspectorRows, pluginsListed, rackRows, slotState } from '../../src/renderer/mixer/inserts';
+import { buttonsListed, insertIndex, inspectorRows, pluginsListed, RACK_POSITIONS, rackRows, slotState } from '../../src/renderer/mixer/inserts';
 import { capabilitySelector, type Capabilities } from '../../src/renderer/model/capabilities';
 import { parseEngineStatus } from '../../src/renderer/model/engine-status';
 
@@ -25,6 +26,7 @@ const slot = (slotId: string) => ({ kind: 'slot', slotId });
 const EMPTY = { kind: 'empty' };
 
 test('rackRows: two positions, empty slots fill them; two or more slots are all listed, then one empty slot', () => {
+  assert.equal(RACK_POSITIONS, 2, 'two positions, with one rack shown or two (m5c-ui-mixconsole)');
   assert.deepEqual(rackRows([]), [EMPTY, EMPTY]);
   assert.deepEqual(rackRows(['slt_1']), [slot('slt_1'), EMPTY]);
   assert.deepEqual(rackRows(['slt_1', 'slt_2']), [slot('slt_1'), slot('slt_2'), EMPTY]);

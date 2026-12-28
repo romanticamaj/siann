@@ -165,6 +165,9 @@ struct EdgeRamp {
 class GraphBuilder {
 public:
     NodeId add(std::unique_ptr<Node> node, std::string name);
+    // The node added as `id`, before compile (nullptr for an unknown id): what a
+    // later wiring pass asks of it, such as its input ports (m6c-sidechain).
+    const Node* node(NodeId id) const noexcept { return id < nodes_.size() ? nodes_[id].get() : nullptr; }
     // Sums the source's output, times gain, into the destination's input port.
     void connect(NodeId from, NodeId to, int port = 0, float gain = 1.0f);
     // The same, as the low-latency monitoring edge of a strip (spec, "Latency

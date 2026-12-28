@@ -211,7 +211,7 @@ function busMixer(heard: string | null, shown: 'routing' | 'sends', caps: Capabi
     subscribe: () => () => undefined,
   };
   const client = { model, getState: () => ({ status: 'connected', legend: null }), subscribe: () => () => undefined, execute: async () => undefined } as unknown as SessionClient;
-  return within(heard, <Mixer client={client} gestures={gestures} realtime={realtime} racks={{ shown }} busSelection={new BusSelection()} />, caps);
+  return within(heard, <Mixer client={client} gestures={gestures} realtime={realtime} racks={{ shown: [shown] }} busSelection={new BusSelection()} />, caps);
 }
 
 const BEFORE_PASSES: Capabilities = { ...FULL, features: { ...FULL.features, automationWritePasses: false } };

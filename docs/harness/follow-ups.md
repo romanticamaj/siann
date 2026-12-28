@@ -398,18 +398,44 @@ No owner yet for any of these.
 
 For `m5c-ui-mixconsole`, which owns the MixConsole's geometry:
 
-1. The send slot keeps the insert slot's height and the strip's rack rows; the
-   mix-ai mockup's rack heights (18 px a slot) and its dividers between strips
-   are left to it, as is the master pinned at the right while the strips scroll.
-   The slot's text goes with its height: the shared `.slot` is 9.5 px
-   (`--fs-9h`), where sends-a draws 11 px in a 16 px slot, so a Chinese bus
-   name in a send slot ("匯流排 1") is under the 11 px minimum of 11.2 until
-   the slot grows (the whole name is in its tooltip).
+1. Closed by `m5c-ui-mixconsole` (UI redesign 11.1, "MixConsole strips"): the
+   rack box is `--strip-rack-h` (40 px) and a slot `--insert-slot-h` (16 px),
+   the slot's text is 11 px (`--fs-small`) in a strip's rack, the dividers
+   between the tracks, the buses and the master are drawn, and the master stays
+   at the right while the strips scroll.
 2. The send's fill keeps `--bg-5` on the slot; the mockup draws a translucent
    blue with a line at its end, which would need a new token.
 3. The bus strip keeps the track strip's background; the mockup's darker bus
    strip would need a new token or a shared rule. Only the name tag is ported
    (`.strip.bus .nametag`).
+
+## After interface wave 5 (m5c-ui-mixconsole, m5c-ui-start-projects)
+
+Left by the review at landing, 2026-12-24:
+
+1. The fader at the default lower zone: with two racks lit at 280 px the fader
+   is about 60 px and the scale shows five labels, where the accepted design
+   promised 140 px (UI redesign 11.1, "Heights"). A taller default is a change
+   to `--lower-zone-h`, the maintainer's.
+2. The MixConsole draws no scrollbar and the master is pinned, so nothing but a
+   strip cut under the master's shadow says that more strips or Add Bus lie to
+   the right. A scroll cue needs a look the mockup does not give.
+3. The saved state: the amber dot stays in the session button and the status
+   bar still reads "Saved · rN"; the words are the tooltip, the accessible
+   name and the menu's first line. Read strictly, acceptance item 2 of
+   `m5c-ui-start-projects` asks for words in place of both (UI redesign 11.1,
+   "The saved state in words").
+4. The fidelity run makes its seeded project folders at the system drive's root
+   on Windows (`C:\siann-fidelity-*`), so that no user name is in a
+   screenshot; a run that is killed leaves them there.
+5. The fidelity run has no state for `mixconsole-a` (two racks at 372 px, the
+   strips scrolled under the pinned master, a selected strip): only the tour
+   shoots them (72 to 74), one locale per run.
+6. A bus cannot be renamed from the keyboard: its name tag takes the focus and
+   selects, but the rename is a double-click only.
+7. A project on a network share cannot be created or listed: the shell refuses
+   a share path as the engine's `session.create` does (UI redesign 11.1,
+   "Paths from the renderer").
 
 ## Where tests run
 

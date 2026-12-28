@@ -448,3 +448,27 @@ test('the groups and VCAs model fixture matches its Node generator and keeps eve
   const members = document.groups.flatMap((g) => g.members);
   assert.equal(new Set(members).size, members.length);
 });
+
+// m6c-sidechain: plugin_slot.sidechain is optional and omitted when none, so the
+// format stays v7 and only the two keyed slots change their hashes.
+test('the sidechain model fixture matches its Node generator and keeps every other v7 entity hash', () => {
+  const { FIXTURE_FILE_V7_SIDECHAIN, buildFixtureV7Sidechain, FIXTURE_FILE_V7_GROUPS } = generators.model;
+  const committed = JSON.parse(fs.readFileSync(FIXTURE_FILE_V7_SIDECHAIN, 'utf8'));
+  assert.deepEqual(committed, buildFixtureV7Sidechain());
+  assert.equal(committed.document.schemaVersion, 'siann.session_document.v7');
+  const v7 = JSON.parse(fs.readFileSync(FIXTURE_FILE_V7_GROUPS, 'utf8'));
+  const byRef = (leaves) => new Map(leaves.map((leaf) => [`${leaf.type}:${leaf.id}`, leaf.entityHash]));
+  const before = byRef(v7.entityHashes);
+  const after = byRef(committed.entityHashes);
+  assert.deepEqual([...after.keys()], [...before.keys()]);
+  assert.deepEqual([...before.keys()].filter((ref) => before.get(ref) !== after.get(ref)).sort(),
+    ['plugin_slot:slt_comp', 'plugin_slot:slt_eq']);
+  const slots = new Map(committed.document.pluginSlots.map((slot) => [slot.id, slot]));
+  assert.deepEqual(slots.get('slt_eq').sidechain, { busId: 'bus_fx' });
+  assert.deepEqual(slots.get('slt_comp').sidechain, { trackId: 'trk-vox' });
+  for (const [id, slot] of slots) {
+    if (slot.sidechain) assert.equal(after.get(`plugin_slot:${id}`), sha256Jcs(slot));
+    else assert.equal('sidechain' in slot, false);
+  }
+  assert.equal(documentHash(committed.entityHashes), committed.documentHash);
+});

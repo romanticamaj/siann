@@ -25,6 +25,14 @@ function cli(...args: string[]): void {
   if (result.status !== 0) throw new Error(`siann-cli ${args.join(' ')}: ${result.stdout} ${result.stderr}`);
 }
 
+// An empty bundle named `name` at `bundle` (m5c-ui-start-projects: the recent
+// list's projects); returns the bundle.
+export function createBundle(bundle: string, name: string): string {
+  fs.mkdirSync(path.dirname(bundle), { recursive: true });
+  cli('create', bundle, '--name', name, '--rate', '48000');
+  return bundle;
+}
+
 export interface SeedTrack {
   readonly id: string;
   readonly name: string;
