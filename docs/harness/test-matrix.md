@@ -36,7 +36,7 @@ gaps here when it lands.
 
 | Code | Layer | Where | Runs in CI on | When |
 |---|---|---|---|---|
-| **N** | Native Catch2, core-only build (`native/**/tests`, ctest) | `native` job | ubuntu, windows, macos | PR when `native/` changes; every push to main; nightly |
+| **N** | Native Catch2, core-only build (`native/**/tests`, ctest) | `native` job; `native-arm64` job (m7-arm64-ci: the same suite with `--no-tests=error`, plus the runner's `aarch64` and the engine's `file` and `ldd` checks) | ubuntu, windows, macos; ubuntu arm64 (`native-arm64` job, `ubuntu-24.04-arm`) | PR when `native/` changes; every push to main; nightly |
 | **R** | Native suite under Clang 20 RealtimeSanitizer (`-DSIANN_RTSAN=ON`, `halt_on_error=1`) + `[src]` | `rtsan` job | ubuntu only | as N |
 | **D** | Native suite with JUCE (`-DSIANN_WITH_JUCE=ON`: `siann_host_desktop_tests`, the JUCE half of `engine_launch_test`, `cli_realtime_test [juce]`) | `desktop` job | ubuntu (xvfb + openbox), windows, macos | PR when `native/libs/host_*`, `native/libs/playback`, `graph`, `realtime`, `apps/engine`, CMake or `app/` change; push to main; nightly |
 | **P** | pluginval strictness 5 on `siann_test_plugin` (VST3; AU on macOS) | `desktop` job | VST3: all three; AU: macos | as D |
@@ -1657,7 +1657,13 @@ document without the fields hashes as before; a slot's `master` needs v3),
 `master_session_test`, `fixture-parity`, `protocol-parity`, `mcp_adapter_test`
 `[master]`.
 
-### The rest of M6b, M6c, M7 (not started), with the counts of M5b and M6a
+### M7 Embedded (landed features)
+
+| Feature | N | B | Platforms | Gaps |
+|---|---|---|---|---|
+| m7-arm64-ci (`native-arm64` job, "Native core (ubuntu arm64)") | Y (the whole core-only ctest suite on `ubuntu-24.04-arm`, natively, with `--no-tests=error`; the job fails unless `uname -m` is `aarch64`, `file` reports the built `siann-engine` as aarch64 and `ldd` shows no libX11, libxcb or JUCE library) | Y (`test/ci-workflow.test.js`: "a native-arm64 job builds and tests the core on a Linux arm64 runner", "the arm64 job is headless: core-only, no JUCE, no X11", "the arm64 job runs the whole ctest suite", "the arm64 job proves it ran on arm64 and linked nothing graphical", the compiler cache keyed `native-arm64`, ci-ok's `needs`, and "the spec and the test matrix describe the arm64 job") | N: ubuntu arm64 only, by definition (rule 4: the feature is the Linux arm64 job; x64 Linux, Windows and macOS run the same suite in `native`); B: ubuntu, windows, macos | - (the acceptance's evidence is also a green run of the job, dispatched on the branch with `gh workflow run ci.yml` and linked in the pull request, since a PR touching only `.github/`, `test/` and docs does not set the `native` output) |
+
+### The rest of M6b, M6c, M7, with the counts of M5b and M6a
 
 No code, so no tests. What matters now is whether each acceptance item says how
 it will be tested. Share of acceptance items that name a test (unit, e2e,
@@ -1759,7 +1765,10 @@ onto session.create, media.import, plans, session.save and render.start.
   and the tour and the scenario are reference renderings, not per-OS behaviour.
   Display-dependent JUCE tests run under xvfb + openbox; e2e runs at 1.5 device
   pixel ratio there only.
-- **Never**: Linux arm64 (spec CI matrix lists it; M7), macOS universal binary,
+- **Linux arm64 only**: the `native-arm64` job (m7-arm64-ci), the core-only
+  suite on `ubuntu-24.04-arm`; arm64 is the embedded target (spec, "Embedded
+  Linux"), and the same suite runs on x64 in the `native` job.
+- **Never**: macOS universal binary,
   TSAN builds (spec "Realtime safety" layer; not yet built).
 
 ### 3.2 Env-gated and manual tests (never in CI)
@@ -1937,6 +1946,14 @@ The audit's proposals, all done since:
 5. `long-tests.yml` on macos-latest (gap 12): done by `m5b-nightly-quality`.
 6. Desktop job on core-library PRs (gap 7): done by `m5b-nightly-quality` (`DESKTOP_PATHS`).
 7. App unit coverage printed in the app job (`--experimental-test-coverage`), no minimum: done by `m5b-nightly-quality`.
+
+Since then:
+
+- m7-arm64-ci: the `native-arm64` job ("Native core (ubuntu arm64)") on GitHub's
+  hosted `ubuntu-24.04-arm` runner, gated on the `native` output like `native`,
+  with its own compiler cache (`name: native-arm64`) and in ci-ok's `needs`. No
+  emulation and no cross toolchain; the spec's CI matrix entry "Linux arm64
+  headless build" is no longer in 3.1's "Never".
 
 ## 8. How to keep it complete
 
