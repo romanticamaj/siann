@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <filesystem>
@@ -14,6 +15,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -214,6 +216,53 @@ TEST_CASE("The LV2 audio path allocates nothing, with the main thread setting va
     instance->control().setState(state);
     CHECK(playing.finish() == 0);
     CHECK(playing.blocks() > 0);
+}
+
+// Spec, "siann-host: two targets, one interface", M7 amendment 4: LV2's state
+// interface is in the instantiation threading class, so getState holds process() out
+// as setState does. Unlike CLAP, a save during playback passes blocks through dry.
+// With "watchRestore" on, the test plugin's save (and restore) takes restoreWatch, so a
+// block that comes during getState is held out; "gain" at 0.5 tells a processed block
+// (its last sample 0.5) from a dry one (1.0).
+TEST_CASE("LV2 getState holds process() out: a block during a save passes its input through dry", "[lv2]") {
+    Lv2PluginHost host;
+    auto instance = host.instantiate(descriptor(), sampleRate, blockFrames);
+    instance->control().setParameter(parameterIndex(*instance, "watchRestore"), 1.0);
+    instance->control().setParameter(parameterIndex(*instance, "gain"), 0.5);
+    runBlocks(*instance);
+    Audio input(2, blockFrames);
+    Audio output(2, blockFrames);
+    for (int c = 0; c < 2; ++c) {
+        input.channel(c).assign(static_cast<std::size_t>(blockFrames), 1.0f);
+    }
+    std::atomic<bool> processed{false};
+    std::atomic<bool> dry{false};
+    std::atomic<bool> stop{false};
+    std::thread audio([&] {
+        const siann::rt::ScopedRealtimeThread realtime;
+        while (!stop.load()) {
+            instance->process(input.view(), output.view(), {});
+            const float last = output.channel(0).back();
+            if (last == 1.0f) {
+                dry.store(true);
+            } else if (last == 0.5f) {
+                processed.store(true);
+            }
+        }
+    });
+    while (!processed.load()) {
+        std::this_thread::yield();  // the plugin runs before any save
+    }
+    CHECK_FALSE(dry.load());
+    for (int i = 0; i < 50 && !dry.load(); ++i) {
+        (void)instance->control().getState();
+    }
+    stop.store(true);
+    audio.join();
+    CHECK(dry.load());
+    // The pause ends with the save: the next block is the plugin's again.
+    instance->process(input.view(), output.view(), {});
+    CHECK(output.channel(0).back() == 0.5f);
 }
 
 TEST_CASE("A plugin with more than 31 channels a way, or a feature no host supplies, does not load", "[lv2]") {

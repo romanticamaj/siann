@@ -82,3 +82,31 @@ test('siann-engine takes the headless devices and LV2 host only in the headless 
   assert.match(hosts, /#if defined\(SIANN_ENGINE_WITH_HEADLESS\)\s*\n\s*host::Lv2PluginHost lv2;/);
   assert.match(hosts, /hosts\.emplace\("lv2", &lv2\);/);
 });
+
+test('the headless build checks that the CLAP test plugin has no gui extension, and does not skip it', () => {
+  // Section 3.1 of the test matrix: in the headless job nothing skips but the
+  // sequencer case. The headless build leaves X11 out on purpose, so the gui case
+  // checks the plugin offers no gui extension there instead of skipping.
+  const plugin = read('libs/host_clap/test_plugin/CMakeLists.txt');
+  assert.match(plugin, /set\(SIANN_TEST_PLUGIN_HEADLESS \$\{SIANN_WITH_HEADLESS\} PARENT_SCOPE\)/);
+  const cmake = read('libs/host_clap/CMakeLists.txt');
+  assert.match(cmake, /if\(SIANN_TEST_PLUGIN_HEADLESS\)\s*\n\s*target_compile_definitions\(siann_host_clap_tests PRIVATE SIANN_TEST_PLUGIN_HEADLESS=1\)/);
+  const source = read('libs/host_clap/tests/clap_plugin_host_test.cpp');
+  const body = source.slice(source.indexOf('TEST_CASE("clap host: the test plugin offers the gui extension for the platform API"'));
+  const guiCase = body.slice(0, body.indexOf('\n}\n'));
+  assert.match(guiCase, /#elif defined\(SIANN_TEST_PLUGIN_HEADLESS\)\s*\n\s*checkNoGuiExtension\(\);\s*\n#elif defined\(SIANN_TEST_PLUGIN_X11\)/);
+  const matrix = fs.readFileSync(path.join(NATIVE, '..', 'docs', 'harness', 'test-matrix.md'), 'utf8').replace(/\r\n/g, '\n');
+  const bullet = matrix.slice(matrix.indexOf('- **Linux only** (m7-headless-host, layer H)'));
+  assert.match(bullet.slice(0, bullet.indexOf('\n- **')), /checkNoGuiExtension|no gui extension/);
+});
+
+test('spec amendment 4 says LV2 getState holds process() out, unlike CLAP, and a test pins it', () => {
+  const spec = fs.readFileSync(path.join(NATIVE, '..', 'docs', 'superpowers', 'specs', '2026-10-14-siann-native-daw-architecture.md'), 'utf8').replace(/\r\n/g, '\n');
+  const start = spec.indexOf('M7 amendments (m7-headless-host):');
+  const amendments = spec.slice(start, spec.indexOf('\nShared by both targets:', start));
+  const lv2 = amendments.slice(amendments.indexOf('4. LV2.'), amendments.indexOf('5. Errors.'));
+  assert.match(lv2.replace(/\s+/g, ' '), /`getState`, `setState` and `setEventSink` hold `process\(\)` out/);
+  assert.match(lv2.replace(/\s+/g, ' '), /a save during playback passes blocks through dry/);
+  const tests = read('libs/host_headless/tests/lv2_plugin_host_test.cpp');
+  assert.match(tests, /TEST_CASE\("LV2 getState holds process\(\) out: a block during a save passes its input through dry"/);
+});
