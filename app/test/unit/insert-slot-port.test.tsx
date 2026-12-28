@@ -19,7 +19,7 @@ import type { ReactNode } from 'react';
 import { translator } from '../../src/renderer/i18n/t';
 import { insertMenuItems, slotWords, stateMenuItems } from '../../src/renderer/mixer/inserts';
 import { InsertMenuView, InsertStateMenuView } from '../../src/renderer/mixer/InsertMenu';
-import { InsertRack, InspectorInserts } from '../../src/renderer/mixer/InsertSlot';
+import { InsertRack, InspectorInserts, samePath } from '../../src/renderer/mixer/InsertSlot';
 import { InsertsContext, type InsertsHost } from '../../src/renderer/mixer/inserts-context';
 import { capabilitySelector, type Capabilities } from '../../src/renderer/model/capabilities';
 import type { PluginSlotEntity, TrackEntity } from '../../src/renderer/model/document';
@@ -269,4 +269,11 @@ test('the Inspector\'s .islot keeps its buttons and shows the word, not the code
   assert.deepEqual(findAll(comp!, (el) => el.tag === 'button').map((b) => b.attrs['data-testid']), ['islot-edit-slt_1', 'islot-bypass-slt_1', 'islot-remove-slt_1']);
   assert.equal(text(find(gate!, byClass('islot-state'))), 'Not allowed');
   assert.ok(!text(gate!).includes('plugin_not_approved'));
+});
+
+test('Allow… finds the slot\'s install by its path, whatever the separators, without case on a Windows drive only', () => {
+  assert.equal(samePath('C:\\Plugins\\Surge XT.clap', 'c:/plugins/Surge XT.clap'), true);
+  assert.equal(samePath('/plugins/Surge XT.clap', '/plugins/Surge XT.clap'), true);
+  assert.equal(samePath('/plugins/Surge XT.clap', '/Plugins/surge xt.clap'), false);
+  assert.equal(samePath('C:/Plugins/A.clap', 'C:/Plugins/B.clap'), false);
 });

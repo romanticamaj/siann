@@ -3050,6 +3050,18 @@ test('Inserts tour (m5c-ui-inserts)', async () => {
     await resize(WIDE);
     await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
     await scrollTo('mixer');
+    // A missing slot and its menu.
+    await expect(page.getByTestId('slot-slt_tour_gone')).toHaveAttribute('data-words', 'missing');
+    await page.getByTestId('slot-open-slt_tour_gone').click();
+    await expect(page.getByTestId('insert-state-menu')).toBeVisible();
+    await shoot(page, 'Insert slot: a plugin missing on this computer', 'Keys\' first slot names a plugin this computer does not have: the warn icon, its name and "Missing" on the warn frame (no code). Any activation opens its menu: "LSP Compressor · Keys slot 1", "Not on this computer" and what that means, Use another plugin… and Remove this slot. Reference: mix-ai/shots/inserts-states.png (state 5).', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    // A slot not allowed yet and its menu (before the question below allows the test plugin).
+    await expect(page.getByTestId('slot-slt_tour_wait')).toHaveAttribute('data-words', 'notAllowed');
+    await page.getByTestId('slot-open-slt_tour_wait').click();
+    await expect(page.getByTestId('insert-state-allow')).toBeVisible();
+    await shoot(page, 'Insert slot: a plugin not allowed yet', 'Vox BG\'s first slot names a plugin installed but not allowed on this computer: "Not allowed" on the slot; its menu says the project uses it and you have not allowed it here, then Use another plugin…, Allow… (the question naming the file; the slot loads after SIANN restarts) and Remove this slot. Reference: mix-ai/shots/inserts-states.png (state 6).', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
     const picker = page.getByTestId('plugin-picker');
     const row = picker.locator(`[data-testid="picker-install"][data-file="${path.basename(TEST_PLUGIN!)}"]`);
     // The first-use question.
@@ -3085,18 +3097,6 @@ test('Inserts tour (m5c-ui-inserts)', async () => {
     await shoot(page, 'Plugin picker: a plugin that could not be loaded', 'Allowed, a library that does not load (a text file named broken.clap): the picker says so in words, that it was not added to the project, Try again and Back to list, and the engine\'s code small at the end. No revision; the install stays not allowed. Reference: mix-ai/shots/inserts-states.png (state 4).', { number: next(), ...feature });
     await page.keyboard.press('Escape');
     await expect(picker).toBeHidden();
-    // A missing slot and its menu.
-    await expect(page.getByTestId('slot-slt_tour_gone')).toHaveAttribute('data-words', 'missing');
-    await page.getByTestId('slot-open-slt_tour_gone').click();
-    await expect(page.getByTestId('insert-state-menu')).toBeVisible();
-    await shoot(page, 'Insert slot: a plugin missing on this computer', 'Keys\' first slot names a plugin this computer does not have: the warn icon, its name and "Missing" on the warn frame (no code). Any activation opens its menu: "LSP Compressor · Keys slot 1", "Not on this computer" and what that means, Use another plugin… and Remove this slot. Reference: mix-ai/shots/inserts-states.png (state 5).', { number: next(), ...feature });
-    await page.keyboard.press('Escape');
-    // A slot not allowed yet and its menu.
-    await expect(page.getByTestId('slot-slt_tour_wait')).toHaveAttribute('data-words', 'notAllowed');
-    await page.getByTestId('slot-open-slt_tour_wait').click();
-    await expect(page.getByTestId('insert-state-allow')).toBeVisible();
-    await shoot(page, 'Insert slot: a plugin not allowed yet', 'Vox BG\'s first slot names a plugin installed but not allowed on this computer: "Not allowed" on the slot; its menu says the project uses it and you have not allowed it here, then Use another plugin…, Allow… (the question naming the file; the slot loads after SIANN restarts) and Remove this slot. Reference: mix-ai/shots/inserts-states.png (state 6).', { number: next(), ...feature });
-    await page.keyboard.press('Escape');
   } finally {
     await app?.close().catch(() => undefined);
     app = undefined;

@@ -608,6 +608,81 @@ async function sendsBusesStates(page: Page, dir: string, locale: string, notes: 
   }
 }
 
+// m5c-ui-inserts' states (UI redesign 11.1, "Inserts and the plugin
+// picker"), beside the mix-ai mockup's shots (Chinese only, 11.2): the picker
+// at an empty slot of Kick and a loaded slot's menu (inserts-a), then a slot
+// whose plugin is not on this computer and one not allowed yet, each with
+// its menu (inserts-states 5 and 6). The two slots are inserted by one
+// command.execute each and taken back after; the test plugin is allowed
+// again. Without SIANN_TEST_PLUGIN_CLAP the racks hold no plugin: skipped.
+async function insertsStates(page: Page, dir: string, locale: string, notes: string[]): Promise<void> {
+  const plugin = process.env.SIANN_TEST_PLUGIN_CLAP;
+  if (!plugin) {
+    notes.push('SIANN_TEST_PLUGIN_CLAP is not set: the picker and the slot states of m5c-ui-inserts were not shot.');
+    return;
+  }
+  const shots = path.join(REPO, 'docs', 'superpowers', 'specs', '2026-12-20-siann-ux-review', 'mix-ai', 'shots');
+  const pair = async (file: string, mockup: string) => {
+    await painted(page);
+    const app = decodePng(await page.screenshot());
+    fs.writeFileSync(path.join(dir, `${file}.app.png`), encodePng(app));
+    fs.copyFileSync(path.join(shots, mockup), path.join(dir, `${file}.mockup.png`));
+    fs.writeFileSync(path.join(dir, `${file}.side-by-side.png`), encodePng(sideBySide(decodePng(fs.readFileSync(path.join(shots, mockup))), app)));
+  };
+  const kick = TRACK_IDS[0]!;
+  const keys = TRACK_IDS[3]!;
+  const strip = (id: string) => page.getByTestId(`mixer-strip-${id}`).locator('.ins[data-rack="inserts"]');
+  await expect(strip(kick).locator('.slot:not(.empty)')).toHaveCount(1);
+  // The picker at Kick's empty slot.
+  await strip(kick).locator('.slot.empty').first().click();
+  const picker = page.getByTestId('plugin-picker');
+  await expect(picker).toBeVisible();
+  await expect(picker.getByTestId('picker-install').first()).toBeVisible();
+  await page.mouse.move(VIEW.width - 2, 1);
+  await pair('inserts-a', 'inserts-a.png');
+  notes.push(`The plugin picker at Kick's empty slot (the head with the owner, the search field, All plugins with each install's format, the key hints) is ${locale}/inserts-a.app.png; ${locale}/inserts-a.side-by-side.png sets it beside docs/superpowers/specs/2026-12-20-siann-ux-review/mix-ai/shots/inserts-a.png (left; ${locale}/inserts-a.mockup.png). The mockup's picker sits over Bass with Recently used; here the slots were filled by the protocol, so no plugin was used from the picker yet.`);
+  await page.keyboard.press('Escape');
+  await expect(picker).toHaveCount(0);
+  // A loaded slot's menu.
+  await strip(kick).locator('.slot:not(.empty)').first().click({ button: 'right' });
+  await expect(page.getByTestId('insert-menu')).toBeVisible();
+  await page.mouse.move(VIEW.width - 2, 1);
+  await pair('insert-menu', 'inserts-a.png');
+  notes.push(`A loaded slot's menu (Open editor, Bypass, Replace plugin…, Remove, with their hints) is ${locale}/insert-menu.app.png; ${locale}/insert-menu.side-by-side.png sets it beside inserts-a.png (left), whose slot menu is drawn beside the picker.`);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('insert-menu')).toHaveCount(0);
+  // A missing slot on Kick and a not-allowed one on Keys, each with its menu.
+  const engine = await engineClient(page);
+  try {
+    const registry = (await engine.call('plugin.registry')) as { plugins: Array<{ format: string; path: string; uid: string | null }> };
+    const install = registry.plugins.find((p) => path.basename(p.path) === path.basename(plugin))!;
+    await engine.call('command.execute', { commands: [{ op: 'plugin.insert', trackId: kick, index: 1, slotId: 'slt_fid_gone', descriptor: { format: 'clap', uid: 'org.example.lsp-compressor', name: 'LSP Compressor', path: path.join(os.tmpdir(), 'siann-fidelity-gone', 'LSP Compressor.clap') }, stateBlob: null }] });
+    await engine.call('plugin.approve', { format: install.format, path: install.path, approved: false });
+    await engine.call('command.execute', { commands: [{ op: 'plugin.insert', trackId: keys, index: 1, slotId: 'slt_fid_wait', descriptor: { format: install.format, uid: install.uid ?? 'org.siann.test-plugin', name: 'SIANN Test Plugin', path: install.path }, stateBlob: null }] });
+    await expect(page.getByTestId('slot-slt_fid_gone')).toHaveAttribute('data-words', 'missing');
+    await expect(page.getByTestId('slot-slt_fid_wait')).toHaveAttribute('data-words', 'notAllowed');
+    await page.getByTestId('slot-open-slt_fid_gone').click();
+    await expect(page.getByTestId('insert-state-menu')).toBeVisible();
+    await page.mouse.move(VIEW.width - 2, 1);
+    await pair('inserts-states', 'inserts-states.png');
+    notes.push(`A slot whose plugin is not on this computer (Kick's second: the warn icon, the name and "Missing") with its menu (state 5: what that means, Use another plugin…, Remove this slot), and Keys' second slot not allowed yet ("Not allowed"), is ${locale}/inserts-states.app.png; ${locale}/inserts-states.side-by-side.png sets it beside docs/superpowers/specs/2026-12-20-siann-ux-review/mix-ai/shots/inserts-states.png (left; ${locale}/inserts-states.mockup.png). The picker's reading, none found and checking states cannot be held against the real engine: unit renders only.`);
+    await page.keyboard.press('Escape');
+    await page.getByTestId('slot-open-slt_fid_wait').click();
+    await expect(page.getByTestId('insert-state-allow')).toBeVisible();
+    await page.mouse.move(VIEW.width - 2, 1);
+    await pair('inserts-states.not-allowed', 'inserts-states.png');
+    notes.push(`The menu of the slot not allowed yet (state 6: Use another plugin…, Allow…, Remove this slot) is ${locale}/inserts-states.not-allowed.app.png, beside inserts-states.png in ${locale}/inserts-states.not-allowed.side-by-side.png.`);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('insert-state-menu')).toHaveCount(0);
+    await engine.call('session.undo');
+    await engine.call('session.undo');
+    await engine.call('plugin.approve', { format: install.format, path: install.path, approved: true });
+    await expect(page.locator('[data-testid="slot-slt_fid_gone"], [data-testid="slot-slt_fid_wait"]')).toHaveCount(0);
+  } finally {
+    engine.close();
+  }
+}
+
 // m6a-ui-automation's app-only states (UI redesign 3.2, "Automation lanes";
 // 3.5): the mockup draws W unlit, the Automation section shut, no lane row and
 // the Draw tool not chosen. Vox Lead, the mockup's selected track, is armed
@@ -978,6 +1053,11 @@ for (const [locale, setting] of Object.entries(MANIFEST.locales)) {
     // menu with its looping destination disabled (m5c-ui-sends) and the
     // removal confirmation (taken back after).
     await sendsBusesStates(page, dir, locale, notes, mockupParts.parts);
+
+    // m5c-ui-inserts' states beside the mix-ai mockup's shots: the picker at
+    // a slot, a loaded slot's menu, a missing and a not-allowed slot with
+    // their menus (taken back after).
+    await insertsStates(page, dir, locale, notes);
 
     // m6a-ui-automation's states the mockup does not draw, the app's alone:
     // W lit, the Automation section open, a track's lanes open and the Draw

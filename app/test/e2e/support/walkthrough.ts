@@ -1146,13 +1146,14 @@ export class Walkthrough {
     await strip.locator('.ins[data-rack="inserts"] .slot.empty').first().click();
     const picker = page.getByTestId('plugin-picker');
     await expect(picker).toBeVisible();
-    await picker.getByTestId('picker-search').fill(path.basename(plugin, '.clap'));
+    await expect(picker.getByTestId('picker-search')).toBeFocused();
+    await page.keyboard.type(path.basename(plugin, '.clap'));
     const row = picker.locator(`[data-testid="picker-install"][data-file="${plugin}"]`);
     await expect(row).toHaveCount(1);
     await expect(row).toHaveAttribute('aria-selected', 'true');
     const asks = (await row.getAttribute('data-approved')) === 'false';
     await this.oneRevision('insert', async () => {
-      await picker.getByTestId('picker-search').press('Enter');
+      await page.keyboard.press('Enter');
       if (asks) await picker.getByTestId('confirm-dialog').getByTestId('confirm-ok').click();
     });
     await expect(picker).toBeHidden();

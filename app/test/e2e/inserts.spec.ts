@@ -189,9 +189,9 @@ test.describe('block A: the test plugin on the core engine', () => {
     await expect(rack().locator('.slot.empty')).toHaveCount(1);
     const slotId = (await slots().first().getAttribute('data-slot-id'))!;
     expect(slotId).toMatch(/^slt_/);
-    // The focus is on the new slot; the core engine's editor_failed after the insert is silent.
+    // The focus is on the new slot; no editor error after the insert (the core
+    // engine reports no editor, or answers editor_failed, which stays silent).
     await expect(page.getByTestId(`slot-open-${slotId}`)).toBeFocused();
-    await expect.poll(sentMethods).toContain('plugin.open_editor');
     await expect(page.getByTestId('toast-message').filter({ hasText: 'editor_failed' })).toHaveCount(0);
 
     // The dot: one revision through plugin.set_bypass; undo takes it back.
@@ -263,6 +263,7 @@ test.describe('block A: the test plugin on the core engine', () => {
     await page.keyboard.press('Enter');
     await expect.poll(() => revisions()).toBe(before + 1);
     await expect(picker).toBeHidden();
+    await expect(page.getByTestId(`slot-${slotId}`)).toHaveCount(0);
     await expect(slots()).toHaveCount(1);
     const replaced = (await slots().first().getAttribute('data-slot-id'))!;
     expect(replaced).not.toBe(slotId);
@@ -345,7 +346,7 @@ test.describe('block A: the test plugin on the core engine', () => {
     await expect(allow).toBeVisible();
     const unchanged = await revisions();
     await allow.click();
-    const confirm = page.getByTestId('confirm-dialog');
+    const confirm = page.getByTestId('slot-slt_wait').getByTestId('confirm-dialog');
     await expect(confirm).toBeVisible();
     await expect(confirm.getByTestId('confirm-detail')).toContainText(path.basename(pluginPath));
     await expect(confirm.getByTestId('confirm-ok')).toHaveText('Allow');

@@ -1198,7 +1198,8 @@ const RACKS = '[data-part=mixer-racks] button, .slot.empty, .insert-slot > .v, .
 const PICKER = '.plugin-picker > .ph, .plugin-picker > input, .plugin-picker .list > .mh, .plugin-picker .fmt, .plugin-picker .need, .plugin-picker > .pf > span';
 const QUESTION = '.confirm-dialog button';
 const FAILED = '.plugin-picker .pk-btns button, .plugin-picker .pk-state > small';
-const MENUS = '.insert-menu .mh, .insert-menu .mi, .insert-menu .done';
+// A menu's head names the plugin, which ellipsises by design as on the slot.
+const MENUS = '.insert-menu .mi, .insert-menu .done';
 
 test('the rack switch, the slots, the Inspector\'s Inserts section and the picker fit in every locale at either window size', async () => {
   test.skip(!PLUGIN, 'set SIANN_TEST_PLUGIN_CLAP');
