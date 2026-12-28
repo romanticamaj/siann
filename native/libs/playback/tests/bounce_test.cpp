@@ -590,3 +590,108 @@ TEST_CASE("A cancelled bounce stops at its next block and gives the graph back",
     live.engine.endBounce();
     CHECK(live.engine.driver().state() == realtime::DriverState::realtime);
 }
+
+// ---- a head whose graph cannot be built (spec, "Graph ownership", Bounce, item 5) ----
+
+namespace {
+
+// Commits a clip of new media on trk_a and removes the media's file: the head
+// is a document compile() refuses with media_missing. Returns the file's path
+// and bytes, to put it back.
+struct MissingMedia {
+    fs::path file;
+    std::string bytes;
+
+    explicit MissingMedia(Fixture& f) {
+        f.importWav("med_x", 2, 30'000);
+        f.exec(place("clp_x", "trk_a", "med_x", 2'000, 0, 20'000));
+        file = session::mediaPath(f.bundle(), f.doc().media("med_x")->contentHash);
+        bytes = io::readFile(file);
+        fs::remove(file);
+    }
+    void putBack() const { io::writeFileAtomic(file, bytes); }
+};
+
+std::string beginCode(Live& live) {
+    try {
+        (void)live.engine.beginBounce(0, 20'000, {"mix"});
+    } catch (const engine::EngineError& error) {
+        return error.code();
+    }
+    return "none";
+}
+
+// The device runs (a stopped manual device throws on a pump), nothing is offline,
+// the transport is stopped where the fade-out left it.
+void checkGivenBack(Live& live, std::int64_t playhead) {
+    CHECK_FALSE(live.engine.bouncing());
+    CHECK(live.engine.driver().state() == realtime::DriverState::realtime);
+    CHECK_FALSE(live.engine.transport().playing());
+    live.pump(2);
+    CHECK(live.engine.driver().playhead() == playhead + kBlock);
+}
+
+}  // namespace
+
+TEST_CASE("A bounce while a commit with missing media waits to compile fails with media_missing and gives the "
+          "device and the playhead back",
+          "[bounce][media_missing]") {
+    Fixture f;
+    Live live(f.session);
+    live.pump(12);
+    REQUIRE(live.engine.transport().playing());
+    const std::int64_t playhead = live.engine.driver().playhead();
+    const MissingMedia missing(f);
+    live.engine.update(f.doc());  // no tick: the commit waits for its compile
+
+    CHECK(beginCode(live) == "media_missing");
+    checkGivenBack(live, playhead);
+
+    // The head still has no graph: a second bounce is not one of the older graph.
+    CHECK(beginCode(live) == "media_missing");
+    checkGivenBack(live, playhead);
+
+    // With the file back the bounce is the head's.
+    missing.putBack();
+    const Outputs out = bounce(live, {"mix"}, 0, 20'000);
+    CHECK(out[0].samples == reference(f.doc(), f.bundle(), 0, 20'000).samples);
+    CHECK(live.engine.driver().state() == realtime::DriverState::realtime);
+}
+
+TEST_CASE("A bounce after the tick's compile failed does not render the older graph as the head's",
+          "[bounce][media_missing]") {
+    Fixture f;
+    Live live(f.session);
+    live.pump(12);
+    const std::int64_t playhead = live.engine.driver().playhead();
+    const Document older = f.doc();
+    const MissingMedia missing(f);
+    live.engine.update(f.doc());
+    try {
+        live.engine.tick();  // the host's tick: the compile fails, the older graph plays on
+        FAIL("the compile went through");
+    } catch (const engine::EngineError& error) {
+        CHECK(error.code() == "media_missing");
+    }
+    live.pump(2);
+    REQUIRE(live.engine.transport().playing());
+
+    SECTION("the file is still missing: media_missing, and the device and the playhead are given back") {
+        CHECK(beginCode(live) == "media_missing");
+        checkGivenBack(live, playhead + 2 * kBlock);
+    }
+    SECTION("the file is back: the bounce compiles the head and renders it") {
+        missing.putBack();
+        const Outputs out = bounce(live, {"mix"}, 0, 20'000);
+        CHECK(out[0].samples == reference(f.doc(), f.bundle(), 0, 20'000).samples);
+        CHECK(out[0].samples != reference(older, f.bundle(), 0, 20'000).samples);
+    }
+    SECTION("a later fader edit compiles the head it belongs to, not only a parameter of the older graph") {
+        missing.putBack();
+        f.exec(R"({"op":"track.set_gain","trackId":"trk_b","gainMilliDb":-6000})");
+        live.engine.update(f.doc());
+        live.pump(4);
+        const Outputs out = bounce(live, {"mix"}, 0, 20'000);
+        CHECK(out[0].samples == reference(f.doc(), f.bundle(), 0, 20'000).samples);
+    }
+}

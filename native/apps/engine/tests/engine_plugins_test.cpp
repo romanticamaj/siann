@@ -889,3 +889,77 @@ TEST_CASE("render.bounce with a CLAP plugin on a track and on the master equals 
     CHECK_FALSE(rig.host->status().playing);
     CHECK(rig.host->playback().driver().state() == realtime::DriverState::realtime);
 }
+
+// A head whose graph cannot be built (spec, "Graph ownership", Bounce, item 5): the
+// job fails with the EngineError code, the device runs again, and the older graph
+// is never rendered as the head's.
+TEST_CASE("render.bounce of a head with missing media ends failed with media_missing, commits nothing and leaves "
+          "the device running",
+          "[engine][bounce][media_missing]") {
+    ManualRig rig(false);
+    rig.pump(8);
+    rig.host->play();
+    rig.pump(8);
+    REQUIRE(rig.host->status().playing);
+    rig.fixture.importWav("med_x", 2, 30'000);
+    const std::filesystem::path file =
+        session::mediaPath(rig.fixture.bundle(), rig.fixture.doc().media("med_x")->contentHash);
+    const std::string bytes = io::readFile(file);
+    rig.pump(2);
+    std::filesystem::remove(file);
+    rig.harness->commit(rig.connection, {json::parse(live_rig::place("clp_x", "trk_a", "med_x", 2'000, 0, 20'000))});
+    const std::string head = rig.fixture.session.history().head().envelope.id;
+    const std::size_t mediaCount = rig.fixture.doc().allMedia().size();
+
+    const Value range(Object{{"name", Value("mix")}, {"frames", Value("20000")}});
+    const auto finished = [&](const std::string& method) {
+        const std::string jobId = at(rig.ok(method, range), "jobId").asString();
+        rig.harness->server.runJobs();
+        rig.harness->server.pump();
+        return rig.ok("job.status", Value(Object{{"jobId", Value(jobId)}}));
+    };
+    const auto failsAndGivesBack = [&] {
+        const Value status = finished("render.bounce");
+        INFO(protocol::testing::canonical(status));
+        REQUIRE(at(status, "state").asString() == "failed");
+        CHECK(at(at(status, "error"), "code").asString() == "media_missing");
+        CHECK(rig.fixture.session.history().head().envelope.id == head);
+        CHECK(rig.fixture.doc().allMedia().size() == mediaCount);
+        // The device runs (a stopped manual device throws on a pump) and was never
+        // taken for lost; the transport is stopped, as after any bounce.
+        rig.pump(4);
+        CHECK(rig.host->playback().driver().state() == realtime::DriverState::realtime);
+        CHECK_FALSE(rig.host->playback().bouncing());
+        CHECK_FALSE(rig.host->status().deviceError.has_value());
+        CHECK_FALSE(rig.host->status().playing);
+    };
+
+    SECTION("the commit still waits for its compile") {
+        failsAndGivesBack();
+        failsAndGivesBack();  // and again, now that the compile has failed once
+    }
+    SECTION("the host's tick already failed to compile it: the older graph is not bounced as the head's") {
+        rig.pump(2);
+        bool said = false;
+        for (const std::string& line : rig.diagnostics) {
+            said = said || line.find("media_missing") != std::string::npos;
+        }
+        REQUIRE(said);
+        failsAndGivesBack();
+    }
+
+    // With the file back, the bounce is the head's: it equals render.start's file.
+    io::writeFileAtomic(file, bytes);
+    const Value done = finished("render.bounce");
+    INFO(protocol::testing::canonical(done));
+    REQUIRE(at(done, "state").asString() == "done");
+    CHECK(at(at(done, "result"), "sourceRevision").asString() == head);
+    const model::Media* media =
+        rig.fixture.doc().media(at(at(at(done, "result"), "outputs").asArray().at(0), "mediaId").asString());
+    REQUIRE(media != nullptr);
+    const media::AudioBuffer fromBounce =
+        media::decodeWav(io::readFile(session::mediaPath(rig.fixture.bundle(), media->contentHash)));
+    REQUIRE(at(finished("render.start"), "state").asString() == "done");
+    const media::AudioBuffer fromRender = media::decodeWav(io::readFile(rig.fixture.bundle() / "renders" / "mix.wav"));
+    CHECK(fromBounce.samples == fromRender.samples);
+}
