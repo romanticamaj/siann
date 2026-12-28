@@ -18,7 +18,8 @@ import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import { translator } from '../../src/renderer/i18n/t';
-import { MediaActions, mediaRows, MediaTabView, removeMediaCommand, renameMediaCommand, type MediaTabViewProps } from '../../src/renderer/media/MediaTab';
+import { MediaActions, mediaRows, MediaTabView, removeMediaCommand, renameMediaCommand, revealStep, type MediaTabViewProps } from '../../src/renderer/media/MediaTab';
+import { pendingReveal, revealedMedia, revealMedia, subscribeRevealed, takeReveal } from '../../src/renderer/media/reveal';
 import type { Capabilities } from '../../src/renderer/model/capabilities';
 import type { MediaEntity } from '../../src/renderer/model/document';
 import { GUARD_REASON } from '../../src/renderer/model/edit-guard';
@@ -246,4 +247,45 @@ test('while a branch is heard Import, the drag, the rename and Remove are disabl
   const free = view();
   assert.ok(!('disabled' in find(free, byAttr('data-testid', 'media-import'))!.attrs));
   assert.ok(!('disabled' in find(free, byAttr('data-testid', 'media-remove-med_2'))!.attrs));
+});
+
+// Show in Media (m5c-ui-clips-automation; UI redesign 11.1, "The clip's
+// menu"): the row is selected and scrolled into view. A reveal is a request
+// taken once, so revealing the same file again scrolls again; a search that
+// hides the row is cleared first, and a file no longer in the session drops
+// the request.
+test('a reveal is a request taken once; the same file revealed again is a new one', () => {
+  revealMedia(null);
+  const first = pendingReveal();
+  assert.equal(first, null, 'nothing pending without a file');
+  revealMedia('med_2');
+  const pending = pendingReveal()!;
+  assert.equal(pending.mediaId, 'med_2');
+  assert.equal(revealedMedia(), 'med_2');
+  takeReveal(pending.seq);
+  assert.equal(pendingReveal(), null, 'taken');
+  assert.equal(revealedMedia(), 'med_2', 'the row stays selected');
+  let heard = 0;
+  const stop = subscribeRevealed(() => {
+    heard += 1;
+  });
+  revealMedia('med_2');
+  stop();
+  assert.equal(heard, 1, 'the same file revealed again is heard');
+  const again = pendingReveal()!;
+  assert.equal(again.mediaId, 'med_2');
+  assert.ok(again.seq > pending.seq);
+  takeReveal(pending.seq);
+  assert.notEqual(pendingReveal(), null, 'an older take leaves the newer request');
+  takeReveal(again.seq);
+  assert.equal(pendingReveal(), null);
+  revealMedia(null);
+});
+
+test('a pending reveal scrolls to a listed row, clears a search that hides it and drops a file no longer in the session', () => {
+  assert.equal(revealStep(session(), '', 'med_2'), 'scroll');
+  assert.equal(revealStep(session(), 'pad', 'med_2'), 'scroll');
+  assert.equal(revealStep(session(), 'kick', 'med_2'), 'clear', 'the search hides pad_swell.wav');
+  assert.equal(revealStep(session(), '', 'med_gone'), 'drop');
+  assert.equal(revealStep(null, '', 'med_2'), 'wait', 'no document yet');
 });

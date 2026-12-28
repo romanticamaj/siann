@@ -80,7 +80,10 @@ function squareWav(file: string): void {
 // second on the paced fake device). `name` is the session's name: the
 // default is four letters, and a layout test that measures the top bar seeds
 // a name a user would give (m5c-ui-transport: the top bar's overlap test).
-export function seedBundle(scratch: string, tracks: readonly SeedTrack[], clips: readonly SeedClip[] = [], options: { tempoMilliBpm?: number; name?: string } = {}): string {
+// `mediaBefore` imports the clips' file under these ids before med_seed, so
+// med_seed is the Media tab's last row (m5c-ui-clips-automation: Show in
+// Media scrolls it into view).
+export function seedBundle(scratch: string, tracks: readonly SeedTrack[], clips: readonly SeedClip[] = [], options: { tempoMilliBpm?: number; name?: string; mediaBefore?: readonly string[] } = {}): string {
   const bundle = path.join(scratch, 'sessions', 'Untitled.siann');
   fs.mkdirSync(path.dirname(bundle), { recursive: true });
   cli('create', bundle, '--name', options.name ?? 'I18n', '--rate', '48000');
@@ -97,6 +100,7 @@ export function seedBundle(scratch: string, tracks: readonly SeedTrack[], clips:
   if (clips.length > 0) {
     const wav = path.join(scratch, 'seed-square.wav');
     squareWav(wav);
+    for (const id of options.mediaBefore ?? []) cli('import', bundle, wav, '--media-id', id);
     cli('import', bundle, wav, '--media-id', 'med_seed');
     for (const clip of clips) {
       exec({

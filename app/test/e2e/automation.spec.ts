@@ -643,3 +643,42 @@ test('(12) the parameter menu and the add menu are seen where they open; Add wit
   await page.getByTestId('lane-add-menu').getByRole('menuitem', { name: 'Pan' }).click();
   await expect(page.getByTestId(`lane-head-${REF}/pan`)).toBeVisible();
 });
+
+test('(13) the lanes arrow has automation-a\'s .aut look: 16 by 14 px with a 3 px radius in --tx-3, --bg-4 and --tx-1 on hover, in its place', async () => {
+  await start();
+  const header = page.getByTestId(`track-header-${TRK}`);
+  const arrow = page.getByTestId(`track-lanes-${TRK}`);
+  await expect(arrow).toBeVisible();
+  // The colours the tokens give, read from a probe.
+  const tokens = await page.evaluate(() => {
+    const probe = document.createElement('div');
+    document.body.appendChild(probe);
+    const read = (name: string) => {
+      probe.style.color = `var(${name})`;
+      return getComputedStyle(probe).color;
+    };
+    const out = { tx3: read('--tx-3'), tx1: read('--tx-1'), bg4: '' };
+    probe.style.backgroundColor = 'var(--bg-4)';
+    out.bg4 = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return out;
+  });
+  const look = () => arrow.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const box = el.getBoundingClientRect();
+    return { width: box.width, height: box.height, radius: style.borderTopLeftRadius, color: style.color, background: style.backgroundColor };
+  });
+  await page.mouse.move(1, 1);
+  const rest = await look();
+  expect({ width: rest.width, height: rest.height, radius: rest.radius, color: rest.color }).toEqual({ width: 16, height: 14, radius: '3px', color: tokens.tx3 });
+  // Its place: the header's lower-left corner, inside the number's column.
+  const [h, a, idx] = [(await header.boundingBox())!, (await arrow.boundingBox())!, (await header.locator('.idx').boundingBox())!];
+  expect(Math.abs(a.y + a.height - (h.y + h.height))).toBeLessThanOrEqual(1);
+  expect(a.x).toBeGreaterThanOrEqual(idx.x - 0.5);
+  expect(a.x + a.width).toBeLessThanOrEqual(idx.x + idx.width + 0.5);
+  await arrow.hover();
+  await expect.poll(async () => {
+    const over = await look();
+    return { color: over.color, background: over.background };
+  }).toEqual({ color: tokens.tx1, background: tokens.bg4 });
+});

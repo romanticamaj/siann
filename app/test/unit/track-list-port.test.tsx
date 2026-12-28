@@ -51,7 +51,7 @@ import type { Ghost } from '../../src/renderer/plans/ghosts';
 import { createLayoutStore } from '../../src/renderer/shell/layout-store';
 import { trackColourVar } from '../../src/renderer/timeline/track-colour';
 import { TrackHeaderView, TrackList } from '../../src/renderer/timeline/TrackList';
-import { automationHeadersMarkup } from './support/arrange-mockup';
+import { ARRANGE_HTML, automationHeadersMarkup } from './support/arrange-mockup';
 import { byAttr, byClass, classes, elements, find, findAll, loadMockup, parse, sig, styleOf, text, type Element } from './support/mockup';
 import { clip, instrument, lane, media, snapshotOf, track, withLanes } from './support/timeline';
 
@@ -1004,4 +1004,41 @@ test('the add row is aria-disabled "Every parameter is shown" with nothing left 
   const open = tid(parse(renderToStaticMarkup(node)), 'lane-add-trk_a');
   assert.ok(!('aria-disabled' in open.attrs));
   assert.equal(open.attrs['aria-haspopup'], 'menu');
+});
+
+// 11.1, "The lane header and the rows" and "Styles": the arrow keeps its
+// behaviour and place and takes automation-a's .aut look, its size, radius,
+// colour and hover; shell.css names the tokens whose values are the
+// mockup's literals.
+test('the lanes arrow takes automation-a\'s .aut size, radius, colour and hover', () => {
+  const ROOT = path.resolve(__dirname, '..', '..', '..', '..');
+  const read = (file: string) => fs.readFileSync(path.join(ROOT, file), 'utf8').replace(/\r\n/g, '\n');
+  const declarations = (css: string, selector: string): Record<string, string> => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = new RegExp(`(?:^|[}\\n])\\s*${escaped}\\s*\\{([^}]*)\\}`).exec(css);
+    assert.ok(match, `a rule for ${selector}`);
+    return Object.fromEntries(
+      match[1]!
+        .split(';')
+        .map((d) => d.trim())
+        .filter(Boolean)
+        .map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]),
+    );
+  };
+  const tokens = read('app/renderer/tokens.css');
+  const tokenPx = (value: string): string => {
+    const name = /^var\((--[\w-]+)\)$/.exec(value)?.[1];
+    assert.ok(name, `${value} names a token`);
+    const raw = new RegExp(`${name}:\\s*([^;]+);`).exec(tokens)![1]!.trim();
+    return /^calc\((\d+(?:\.\d+)?px) \* var\(--scale\)\)$/.exec(raw)?.[1] ?? raw;
+  };
+  const aut = declarations(ARRANGE_HTML, '.th .idx .aut');
+  const autHover = declarations(ARRANGE_HTML, '.th .idx .aut:hover');
+  const shell = read('app/renderer/shell.css');
+  const arrow = declarations(shell, '.lanes-arrow');
+  const hover = declarations(shell, '.lanes-arrow:hover');
+  for (const property of ['width', 'height', 'border-radius']) assert.equal(tokenPx(arrow[property] ?? ''), aut[property], property);
+  assert.equal(arrow.color, aut.color);
+  assert.equal(hover.background, autHover.background);
+  assert.equal(hover.color, autHover.color);
 });
