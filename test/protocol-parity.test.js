@@ -1000,3 +1000,80 @@ test('the master channel features and master.set_mute are documented and in the 
   assert.match(plugins, /"master": true/);
   assert.match(read(MCP_DOC), /master\.set_mute/);
 });
+
+// m7-lan-mode (docs/schemas/protocol-lan-v0.md, Scopes): the LAN scope table in
+// the code (kLanScopes, lan_scopes.cpp) equals the doc's table, row by row, and
+// holds every method of kMethods exactly once. The native protocol_parity_test
+// holds kMethods against the code's table on every OS.
+const LAN_SCOPES_CPP = 'native/libs/protocol/src/lan_scopes.cpp';
+const LAN_DOC = 'docs/schemas/protocol-lan-v0.md';
+const LAN_ROWS = { read_only: 'read_only', operate: 'operate', approve: 'approve', 'none (host-path)': 'host_path', 'none (MCP only)': 'mcp_only' };
+
+function extractLanScopes(text) {
+  const body = initializer(text, 'LanScopeEntry', 'kLanScopes');
+  if (body === null) return null;
+  return [...body.matchAll(/\{"([a-z_.]+)",\s*LanRow::([a-z_]+)\}/g)].map(([, method, row]) => ({ method, row }));
+}
+
+function extractDocLanScopes(text) {
+  for (const table of tables(text)) {
+    if (table.header[0] !== 'Scope') continue;
+    const out = [];
+    for (const row of table.rows) {
+      const name = LAN_ROWS[row[0].trim()];
+      if (!name) continue;
+      for (const method of backticked(row[1] || '')) {
+        if (DOTTED.test(method)) out.push({ method, row: name });
+      }
+    }
+    return out;
+  }
+  return null;
+}
+
+function checkLanScopes(code, doc, methods) {
+  const failures = [];
+  const key = (entry) => `${entry.method} ${entry.row}`;
+  const docKeys = new Set(doc.map(key));
+  const codeKeys = new Set(code.map(key));
+  for (const entry of code) {
+    if (!docKeys.has(key(entry))) failures.push({ name: entry.method, place: `${LAN_DOC} scope table (not in row ${entry.row})` });
+  }
+  for (const entry of doc) {
+    if (!codeKeys.has(key(entry))) failures.push({ name: entry.method, place: `${LAN_SCOPES_CPP} (not in row ${entry.row})` });
+  }
+  const counts = new Map();
+  for (const entry of code) counts.set(entry.method, (counts.get(entry.method) || 0) + 1);
+  for (const method of methods) {
+    if ((counts.get(method) || 0) !== 1) failures.push({ name: method, place: `${LAN_SCOPES_CPP} (rows: ${counts.get(method) || 0})` });
+  }
+  for (const method of counts.keys()) {
+    if (!methods.includes(method)) failures.push({ name: method, place: `${LAN_SCOPES_CPP} (not served)` });
+  }
+  return failures;
+}
+
+test('the LAN scope table in the code equals the table of protocol-lan-v0.md and covers kMethods', () => {
+  const code = extractLanScopes(read(LAN_SCOPES_CPP));
+  const doc = extractDocLanScopes(read(LAN_DOC));
+  const methods = extractMethods(read(SERVER_CPP));
+  assert.ok(Array.isArray(code) && code.length >= 60, `kLanScopes found in ${LAN_SCOPES_CPP}`);
+  assert.ok(Array.isArray(doc) && doc.length >= 60, `the scope table of ${LAN_DOC} is read`);
+  assert.deepEqual(checkLanScopes(code, doc, methods), []);
+  // The check names a planted difference.
+  const moved = code.map((entry) => (entry.method === 'transport.play' ? { ...entry, row: 'approve' } : entry));
+  assert.ok(checkLanScopes(moved, doc, methods).some((failure) => failure.name === 'transport.play'));
+  assert.ok(checkLanScopes(code.slice(1), doc.slice(1), methods).some((failure) => failure.name === code[0].method));
+  assert.ok(checkLanScopes(code, doc, [...methods, 'lan.planted']).some((failure) => failure.name === 'lan.planted'));
+});
+
+test('the LAN client methods are served, without a tool, documented and in the fixture', () => {
+  const full = JSON.parse(read(FULL));
+  for (const method of ['lan.pairing_start', 'lan.pairing_cancel', 'lan.clients', 'lan.revoke']) {
+    assert.ok(full.methods.includes(method), `${method} in capabilities-full.json`);
+    assert.ok(extractExclusions(read(ADAPTER_CPP)).some((entry) => entry.method === method && entry.reason), `${method} in kNotMcp`);
+    assert.ok(extractDocExclusions(read(MCP_DOC)).some((entry) => entry.method === method), `${method} in "Methods without a tool"`);
+  }
+  assert.equal(full.features.lan, true, 'features.lan in capabilities-full.json');
+  assert.match(read(LAN_DOC), /\| Method \| Params \| Result \| Errors \| Who \|/);
+});
