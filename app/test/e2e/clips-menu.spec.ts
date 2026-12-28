@@ -10,9 +10,12 @@
 // (2) Split at Cursor is disabled with its reason while the cursor is not over
 //     the clip; Mute reads Unmute on a muted clip, whose title says so.
 // (3) The menu key and Shift+F10 open the menu of the selection; Escape closes it.
+// (2b) A right-click on a clip inside a selection of several, not its primary
+//     clip: Mute or Unmute is worded by the clicked clip's state.
 // (4) The menu of empty space: Paste disabled until something is copied, then
-//     pasted at the snapped frame under the pointer; Move cursor here locates;
-//     Add marker here adds one marker; a tool's radio chooses it.
+//     pasted at the project cursor as Ctrl+V pastes, not under the pointer;
+//     Move cursor here locates; Add marker here adds one marker; a tool's
+//     radio chooses it.
 // (5) The info line: underlined values, the tip, the fade curve button's menu is
 //     one command list over the selected clips with the fade.
 // (6) A clip dragged: the tooltip's second line says the move in words.
@@ -187,6 +190,25 @@ test('(2) Split at Cursor disabled with its reason off the clip; Unmute and the 
   });
 });
 
+test('(2b) in a selection of several the menu is the clicked clip\'s: Unmute on a muted clip that is not the primary one, Mute on the unmuted one', async () => {
+  await engine!.call('command.execute', { commands: [{ op: 'clip.set_mute', clipId: 'clp_2', muted: true }] });
+  await expect.poll(async () => (await hook<Array<{ clipId: string; title: string }>>('clips')).find((c) => c.clipId === 'clp_2')?.title).toMatch(/ · Muted$/);
+  // clp_2 (muted), then Shift+click clp_1 (not muted): clp_1 is the primary clip.
+  await page.mouse.click(...(await centre('clp_2')));
+  await page.keyboard.down('Shift');
+  await page.mouse.click(...(await centre('clp_1')));
+  await page.keyboard.up('Shift');
+  await expect.poll(async () => [...(await hook<string[]>('selectedClips'))].sort()).toEqual(['clp_1', 'clp_2']);
+  expect(await hook<string | null>('primaryClip'), 'the Shift+clicked clip is the primary one').toBe('clp_1');
+  const menu = await clipMenu('clp_2');
+  await expect.poll(async () => [...(await hook<string[]>('selectedClips'))].sort(), 'a clip inside the selection keeps it').toEqual(['clp_1', 'clp_2']);
+  await expect(menu.locator('.mh')).toHaveText('2 clips');
+  await expect(menu.getByTestId('clip-menu-mute')).toHaveText(/^Unmute/);
+  await page.keyboard.press('Escape');
+  await expect((await clipMenu('clp_1')).getByTestId('clip-menu-mute')).toHaveText(/^Mute/);
+  await page.keyboard.press('Escape');
+});
+
 test('(3) the menu key and Shift+F10 open the menu of the selection; Escape closes it and gives the focus back', async () => {
   await page.mouse.click(...(await centre('clp_2')));
   await expect.poll(() => hook<string[]>('selectedClips')).toEqual(['clp_2']);
@@ -210,7 +232,7 @@ test('(3) the menu key and Shift+F10 open the menu of the selection; Escape clos
   await page.keyboard.press('Escape');
 });
 
-test('(4) the menu of empty space: Paste after a copy at the snapped frame, Move cursor here, Add marker here, a tool chosen', async () => {
+test('(4) the menu of empty space: Paste after a copy at the project cursor as its key pastes, Move cursor here, Add marker here, a tool chosen', async () => {
   const box = (await page.getByTestId('timeline-canvas').boundingBox())!;
   // Vox's lane after clp_3 (2 s to 3 s): empty space.
   const r = await rect('clp_3');
@@ -226,13 +248,26 @@ test('(4) the menu of empty space: Paste after a copy at the snapped frame, Move
   await menu.getByRole('menuitemradio', { name: /Split/ }).click();
   await expect(page.getByTestId('tool-split')).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('Digit1');
-  // Copy, then Paste here: one revision, the copy where the right-click was.
+  // Copy, then Paste: one revision, the copy at the project cursor (6 s) as Ctrl+V pastes it, not
+  // where the right-click was (the lane's right end, where "Move cursor here" goes).
   await page.mouse.click(...(await centre('clp_1')));
   await page.keyboard.press('ControlOrMeta+KeyC');
+  const cursor = 6 * RATE;
+  await engine!.call('transport.locate', { frames: String(cursor) });
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __siannTransport: { playhead(): string | null } }).__siannTransport.playhead())).toBe(String(cursor));
   await page.mouse.click(...empty, { button: 'right' });
   await expect(menu.getByTestId('event-display-menu-paste')).not.toHaveAttribute('aria-disabled', 'true');
-  await undoable('Paste here', () => menu.getByTestId('event-display-menu-paste').click(), async () => {
-    expect(await clips()).toHaveLength(4);
+  await expect(menu.getByTestId('event-display-menu-paste')).toHaveText(/^Paste\s*Ctrl\+V$/);
+  await undoable('Paste', () => menu.getByTestId('event-display-menu-paste').click(), async () => {
+    const now = await clips();
+    expect(now).toHaveLength(4);
+    const pasted = now.find((c) => !['clp_1', 'clp_2', 'clp_3'].includes(c.id))!;
+    expect(pasted.position.value, 'pasted at the project cursor').toBe(String(cursor));
+  });
+  // Ctrl+V pastes at the same place: the item and its key are one command.
+  await undoable('Ctrl+V', () => page.keyboard.press('ControlOrMeta+KeyV'), async () => {
+    const pasted = (await clips()).find((c) => !['clp_1', 'clp_2', 'clp_3'].includes(c.id))!;
+    expect(pasted.position.value).toBe(String(cursor));
   });
   // Move cursor here: a transport.locate, no revision.
   const before = await head();

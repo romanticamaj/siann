@@ -15,8 +15,9 @@ import * as path from 'node:path';
 
 import { translator } from '../../src/renderer/i18n/t';
 import { formatChord } from '../../src/renderer/keys/chord-label';
+import { CUBASE_PRESET } from '../../src/renderer/keys/preset-cubase';
 import { capabilitySelector, type Capabilities } from '../../src/renderer/model/capabilities';
-import { CLIP_MENU_COMMANDS, clipMenuHead, clipMenuItems, menuOf, spaceMenuItems, type ClipMenuInput, type SpaceMenuInput } from '../../src/renderer/timeline/clip-menu';
+import { CLIP_MENU_COMMANDS, clipMenuHead, clipMenuItems, menuClip, menuOf, SPACE_MENU_COMMANDS, spaceMenuItems, type ClipMenuInput, type SpaceMenuInput } from '../../src/renderer/timeline/clip-menu';
 import { editGates } from '../../src/renderer/timeline/Timeline';
 
 const FIXTURES = path.resolve(__dirname, '..', '..', '..', 'test', 'unit', 'fixtures');
@@ -211,4 +212,31 @@ test('which menu a right-click opens: a clip\'s, the empty space\'s, the ruler\'
   assert.equal(menuOf({ kind: 'row' }), null);
   assert.equal(menuOf({ kind: 'none' }), null);
   assert.equal(menuOf(null), null);
+});
+
+// The clip the menu is about (11.1, "The clip's menu": Mute or Unmute "worded
+// by the clicked clip's state", Show in Media "with the clip's media row"):
+// the clicked clip while it is in the selection, also when it is not the
+// primary one; the primary one for the menu key, or once the clicked clip
+// left the selection.
+test('menuClip: the clicked clip of a selection, not its primary clip', () => {
+  assert.equal(menuClip('clp_b', ['clp_a', 'clp_b'], 'clp_a'), 'clp_b', 'a clip inside the selection that is not the primary one');
+  assert.equal(menuClip('clp_a', ['clp_a', 'clp_b'], 'clp_a'), 'clp_a');
+  assert.equal(menuClip(null, ['clp_a', 'clp_b'], 'clp_a'), 'clp_a', 'the menu key: the primary clip');
+  assert.equal(menuClip('clp_gone', ['clp_a'], 'clp_a'), 'clp_a', 'the clicked clip left the selection');
+  assert.equal(menuClip(null, [], null), null);
+});
+
+// The menu of empty space: Paste and Paste at Origin run the command whose
+// key they show (11.1: Paste goes to the project cursor as Ctrl+V does, not
+// to the pointer; only the items named "here" use the pointer's frame).
+test('the empty-space menu\'s Paste and Paste at Origin run the commands whose keys they show', () => {
+  assert.deepEqual(SPACE_MENU_COMMANDS, { paste: 'edit.paste', pasteAtOrigin: 'edit.pasteAtOrigin' });
+  const items = spaceMenuItems(spaceInput(), t, 'other');
+  for (const [id, command] of Object.entries(SPACE_MENU_COMMANDS)) {
+    const item = items.find((i) => i.id === id)!;
+    assert.equal(item.key, formatChord(CUBASE_PRESET.find((b) => b.commandId === command)!.chord, 'other'), id);
+    assert.equal(item.label, `command.${command}`, id);
+    assert.doesNotMatch(t(item.label), /here/i, `${id} is not a "here" item`);
+  }
 });
