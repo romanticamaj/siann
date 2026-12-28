@@ -601,3 +601,49 @@ test('the Media tab: waveforms, the All / Unused filter, the footer\'s Insert at
   await field.press('Enter');
   await expect(page.getByTestId(`media-name-${unused}`)).toHaveText('Pad');
 });
+
+// The rows are a listbox with one tabbable row (11.2, what works today keeps
+// working): the keyboard alone selects a row, Inserts it at the cursor with
+// Enter and reaches Remove, as the per-row Remove button allowed before.
+test('the keyboard alone selects a row (Space, the arrows), inserts it with Enter and removes an unused file', async () => {
+  const bundle = prepare();
+  cli('import', bundle, demo('kick.wav', 110), '--media-id', 'med_kick');
+  cli('import', bundle, demo('pad.wav', 330), '--media-id', 'med_pad');
+  await launch(bundle);
+  await page.getByTestId('track-header-trk_b').click();
+  await openMedia(page);
+  await expect(page.locator('[data-testid^="media-row-"]')).toHaveCount(2);
+  const [first, second] = await mediaRows();
+  const row = (id: string) => page.getByTestId(`media-row-${id}`);
+  // Nothing selected: the first row is the one tab stop.
+  await expect(row(first!)).toHaveAttribute('tabindex', '0');
+  await expect(row(second!)).toHaveAttribute('tabindex', '-1');
+  await row(first!).focus();
+  await page.keyboard.press('Space');
+  await expect(row(first!)).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('media-remove')).toBeEnabled();
+  // Space selected the row; it did not start playback.
+  expect(await sent('transport.play')).toBe(0);
+  await page.keyboard.press('ArrowDown');
+  await expect(row(second!)).toHaveAttribute('aria-selected', 'true');
+  await expect(row(second!)).toBeFocused();
+  await expect(row(second!)).toHaveAttribute('tabindex', '0');
+  // Enter on the selected row: Insert at cursor, one command.execute, on the selected track.
+  const executes = await sent('command.execute');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('clip-count')).toHaveText('1');
+  expect(await sent('command.execute')).toBe(executes + 1);
+  await expect.poll(async () => (await clips()).map((c) => [c.trackId, c.mediaId])).toEqual([['trk_b', second]]);
+  // Up selects the unused file again; Tab reaches the footer's Remove past Insert and Rename.
+  await row(second!).focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(row(first!)).toHaveAttribute('aria-selected', 'true');
+  await expect(row(first!)).toBeFocused();
+  for (const id of ['media-insert', 'media-rename', 'media-remove']) {
+    await page.keyboard.press('Tab');
+    await expect(page.getByTestId(id)).toBeFocused();
+  }
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-testid^="media-row-"]')).toHaveCount(1);
+  await expect(row(second!)).toBeVisible();
+});

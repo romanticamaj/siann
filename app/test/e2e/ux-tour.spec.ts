@@ -3035,6 +3035,18 @@ test('Media and meter tour (m5c-ui-media-meter)', async () => {
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-media-meter-'));
   let engine: EngineClient | undefined;
   try {
+    // The empty project's drop zone (the mix-ai mockup's media section, 空白專案時): a project with no media.
+    const empty = path.join(scratch, 'empty', 'Untitled.siann');
+    fs.mkdirSync(path.dirname(empty), { recursive: true });
+    cli('create', empty, '--name', 'UX Tour', '--rate', String(RATE));
+    await launch(path.dirname(empty));
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await page.getByTestId('tab-right-media').click();
+    await expect(page.getByTestId('media-drop-zone')).toBeVisible();
+    await shoot(page, 'Media tab: the empty project\'s drop zone', 'A project with no media: the tool row (the search, All 0 / Unused 0 and "Import audio files…") over the drop zone, which names the formats it takes and the session\'s rate files are converted to; no head, no rows and no footer. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/media.png (空白專案時).', { number: next(), ...feature });
+    await app!.close();
+    app = undefined;
     const bundle = prepareBundle();
     // An unused file for the Unused filter and the footer's Remove.
     const extra = path.join(scratch, 'audio', 'pad_swell.wav');
@@ -3062,6 +3074,22 @@ test('Media and meter tour (m5c-ui-media-meter)', async () => {
     await shoot(page, 'Import options', 'After files are chosen (or dropped on the Media tab) the import options ask where they go: the media list only, on the selected track (Vox BG) one after another from the cursor, or each file on a new track; the formats and the conversion to the project\'s rate, and "Remember my choice". Reference: 2026-12-20-siann-ux-review/mix-ai/shots/dialogs.png.', { number: next(), ...feature });
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('import-dialog')).toHaveCount(0);
+    // A damaged file: the import fails and a sentence says why, never the bare code (report section 6).
+    const broken = path.join(scratch, 'audio', 'broken.wav');
+    writeWav(broken, 1, (t) => 0.3 * Math.sin(TAU * 330 * t));
+    fs.truncateSync(broken, 200);
+    await app!.evaluate(({ dialog }, files) => {
+      (dialog as unknown as Record<string, unknown>).showOpenDialog = async () => ({ canceled: false, filePaths: files });
+    }, [broken]);
+    await page.getByTestId('media-import').click();
+    await expect(page.getByTestId('import-dialog')).toBeVisible();
+    await page.getByTestId('import-mode-list').check();
+    await page.getByTestId('import-confirm').click();
+    await expect(page.getByTestId('toast-message').last()).toContainText('broken.wav');
+    await expect(page.locator('[data-testid^="media-importing-"]')).toHaveCount(0);
+    await shoot(page, 'Media tab: an explained import failure', 'A damaged WAV chosen with Import: the import fails, nothing is added to the list, and the toast says in one sentence which file and why ("the file is damaged or cannot be read as audio"), never the engine\'s code. Reference: the UX report, section 6.', { number: next(), ...feature });
+    while ((await page.getByTestId('toast').count()) > 0) await page.locator('.toast-close').first().click();
+    await expect(page.getByTestId('toast')).toHaveCount(0);
     // The Meter tab while the session plays.
     await page.getByTestId('tab-right-meter').click();
     await expect(page.getByTestId('meter-panel')).toBeVisible();

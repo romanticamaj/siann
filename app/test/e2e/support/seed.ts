@@ -113,6 +113,17 @@ export function seedBundle(scratch: string, tracks: readonly SeedTrack[], clips:
   return path.dirname(bundle);
 }
 
+// Imports the one-second square wave into the bundle seedBundle made at
+// `sessionDir` as media `mediaId` named `name`, with no clip using it: the
+// Media tab shows the row as "Unused" (m5c-ui-media-meter's fit check).
+export function seedUnusedMedia(scratch: string, sessionDir: string, mediaId: string, name: string): void {
+  const bundle = path.join(sessionDir, 'Untitled.siann');
+  const wav = path.join(scratch, `${mediaId}.wav`);
+  squareWav(wav);
+  cli('import', bundle, wav, '--media-id', mediaId);
+  cli('exec', bundle, JSON.stringify({ op: 'media.rename', mediaId, name }));
+}
+
 // A large generated bundle for the performance scenario (perf.spec.ts): `tracks`
 // tracks and `clips` one-second clips of one short WAV, imported once, dealt
 // round-robin over the tracks, end to end on each. Every command goes in one

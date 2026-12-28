@@ -191,6 +191,63 @@ test('one row is selected at a time; the footer names it and its actions; a disa
   assert.deepEqual(calls, ['select med_1', 'insert med_2', 'rename med_2', 'remove med_2']);
 });
 
+// A listbox with a roving tabindex: the keyboard selects a row (11.2, what
+// works today keeps working: Insert, Rename and Remove need a selected row).
+// Up, Down, Home and End select and focus the neighbour; Enter or Space on a
+// row that is not selected selects it and keeps the key from the window's
+// commands (Enter would otherwise insert the previous selection, Space play).
+// On the selected row both go on to the window: Enter is Insert at cursor.
+test('the keyboard selects a row: arrows, Home and End move the selection and the focus; Enter or Space selects the focused row', () => {
+  const ids = mediaRows(session(), '', 'all').map((row) => row.id);
+  assert.deepEqual(ids, ['med_1', 'med_2', 'med_3']);
+  const press = (selected: string | null, rowId: string, key: string, modifiers: Partial<Record<'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey', boolean>> = {}) => {
+    const calls: string[] = [];
+    const focused: string[] = [];
+    let prevented = false;
+    let stopped = false;
+    const tree = MediaTabView(props({ selected, onSelect: (id) => calls.push(id) }));
+    const row = byTestId(tree, `media-row-${rowId}`)!;
+    assert.equal(typeof row.props.onKeyDown, 'function', 'the row has a key handler');
+    const current = {
+      parentElement: {
+        querySelector: (selector: string) => ({ focus: () => focused.push(/media-row-([^"\]]+)/.exec(selector)?.[1] ?? selector) }),
+      },
+    };
+    (row.props.onKeyDown as (e: unknown) => void)({
+      key,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      ...modifiers,
+      target: current,
+      currentTarget: current,
+      preventDefault: () => (prevented = true),
+      stopPropagation: () => (stopped = true),
+    });
+    return { calls, focused, prevented, stopped };
+  };
+  assert.deepEqual(press('med_1', 'med_1', 'ArrowDown'), { calls: ['med_2'], focused: ['med_2'], prevented: true, stopped: false });
+  assert.deepEqual(press('med_2', 'med_2', 'ArrowUp'), { calls: ['med_1'], focused: ['med_1'], prevented: true, stopped: false });
+  assert.deepEqual(press('med_2', 'med_2', 'End'), { calls: ['med_3'], focused: ['med_3'], prevented: true, stopped: false });
+  assert.deepEqual(press('med_3', 'med_3', 'Home'), { calls: ['med_1'], focused: ['med_1'], prevented: true, stopped: false });
+  // At an end the selection stays, and the key does not scroll the list.
+  assert.deepEqual(press('med_3', 'med_3', 'ArrowDown'), { calls: [], focused: [], prevented: true, stopped: false });
+  // Nothing selected: Down from the tabbable first row selects the next one.
+  assert.deepEqual(press(null, 'med_1', 'ArrowDown'), { calls: ['med_2'], focused: ['med_2'], prevented: true, stopped: false });
+  // Enter and Space select the focused row that is not selected.
+  assert.deepEqual(press(null, 'med_1', 'Enter'), { calls: ['med_1'], focused: [], prevented: true, stopped: true });
+  assert.deepEqual(press('med_1', 'med_2', ' '), { calls: ['med_2'], focused: [], prevented: true, stopped: true });
+  // On the selected row they are the window's (Enter: Insert at cursor).
+  assert.deepEqual(press('med_1', 'med_1', 'Enter'), { calls: [], focused: [], prevented: false, stopped: false });
+  assert.deepEqual(press('med_1', 'med_1', ' '), { calls: [], focused: [], prevented: false, stopped: false });
+  // A chord with a modifier is a command's (Alt+Down: the next plan step).
+  assert.deepEqual(press('med_1', 'med_1', 'ArrowDown', { altKey: true }), { calls: [], focused: [], prevented: false, stopped: false });
+  // The rename field's keys are its own.
+  const tree = MediaTabView(props({ selected: 'med_1', renaming: 'med_1', onSelect: () => assert.fail('no selection while renaming') }));
+  (byTestId(tree, 'media-row-med_1')!.props.onKeyDown as (e: unknown) => void)({ key: 'ArrowDown', target: 'input', currentTarget: {}, preventDefault: noop, stopPropagation: noop });
+});
+
 test('Insert at cursor: clip.place on the selected audio track, else a new track named after the media, at the position', () => {
   const s = session();
   const ids = { trackId: () => 'trk_new', clipId: () => 'clp_new' };

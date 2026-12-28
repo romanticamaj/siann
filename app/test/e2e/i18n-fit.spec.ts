@@ -23,7 +23,7 @@ import { contrastOf } from './support/contrast';
 import { engineClient } from './support/engine-client';
 import { FAKE_INPUT } from './support/launch';
 import { PAD_SWELL_MEDIA, planSteps, prepareBundle } from './support/fidelity-session';
-import { Agent, agentFor, launchApp, seedBundle, selectPlan } from './support/seed';
+import { Agent, agentFor, launchApp, seedBundle, seedUnusedMedia, selectPlan } from './support/seed';
 
 const SIZES = [
   { width: 1440, height: 900 },
@@ -2761,11 +2761,15 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
 // m5c-ui-media-meter (UI redesign 11.1): the Media tab's tool row, head,
 // rows and footer, the import options dialog, the meter options menu and the
 // DSP panel, in every locale at either window size, at the right zone's
-// default and minimum width; Chinese small text at 11 px or more.
+// default and minimum width; Chinese small text at 11 px or more. A used and
+// an unused file are listed, so a row's "Unused" (a state, never the part
+// that is cut, 11.2) is measured, and the search field shows its whole
+// placeholder.
 test('the Media tab, the import options, the meter options and the DSP panel fit in every locale at either window size (m5c-ui-media-meter)', async () => {
   test.setTimeout(240_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-media-meter-'));
   const sessionDir = seedBundle(scratch, TRACKS, [{ id: 'clp_kick', trackId: 'trk_kick', at: 0 }]);
+  seedUnusedMedia(scratch, sessionDir, 'med_pad', 'pad_swell.wav');
   app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], hook: true });
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
@@ -2773,7 +2777,22 @@ test('the Media tab, the import options, the meter options and the DSP panel fit
   // The controls fit in every locale; the header cells and the channel badge (not controls: a header
   // cell shortens with an ellipsis) fit in the three catalogs, the pseudo-locale aside.
   const MEDIA = '.media-tab .mtool .btn, .media-tab .mtool .seg button, .media-tab .mfoot .btn';
-  const MEDIA_TEXT = '.media-tab .mhead > span, .media-tab .mrow .chn';
+  const MEDIA_TEXT = '.media-tab .mhead > span, .media-tab .mrow .chn, .media-tab .mrow .unused';
+  // The search field's placeholder is its label: shown whole, never "Sear".
+  const placeholderCut = () =>
+    page.evaluate(() => {
+      const out: string[] = [];
+      const context = document.createElement('canvas').getContext('2d')!;
+      for (const input of document.querySelectorAll<HTMLInputElement>('.media-tab .mtool input')) {
+        if (input.getClientRects().length === 0) continue;
+        const style = getComputedStyle(input);
+        context.font = style.font;
+        const needed = Math.ceil(context.measureText(input.placeholder).width);
+        const room = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        if (needed > room) out.push(`input "${input.placeholder}" ${needed} > ${room}`);
+      }
+      return out;
+    });
   const DIALOG = '.dlg h3, .dlg .btn, .dlg .radio label, .dlg .chkrow';
   // The Project menu's Import Audio Files... asks the shell's open dialog first: answered with two names
   // (the options dialog is closed with Escape, so nothing is read).
@@ -2788,10 +2807,12 @@ test('the Media tab, the import options, the meter options and the DSP panel fit
     const at = (state: string) => `${locale} ${size.width}x${size.height} (${state})`;
     await page.getByTestId('tab-right-media').click();
     await page.getByTestId('media-row-med_seed').click();
+    await expect(page.getByTestId('media-row-med_pad').locator('.unused')).toBeVisible();
     for (const edge of ['Enter', 'Home']) {
       await separator.focus();
       await page.keyboard.press(edge);
       for (const entry of await overflowing(locale === 'pseudo' ? MEDIA : `${MEDIA}, ${MEDIA_TEXT}`)) failures.push(`${at(`media ${edge}`)}: ${entry}`);
+      if (locale !== 'pseudo') for (const entry of await placeholderCut()) failures.push(`${at(`media ${edge}`)}: ${entry}`);
       for (const entry of await wrapped('.media-tab .mfoot .btn, .media-tab .mhead > span, .media-tab .mtool .btn')) failures.push(`${at(`media ${edge}`)}: ${entry}`);
     }
     if (locale.startsWith('zh')) {
