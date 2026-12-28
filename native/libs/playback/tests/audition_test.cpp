@@ -800,3 +800,234 @@ TEST_CASE("A gesture cancelled or refused while a preview is heard returns the s
     CHECK(f.session.history().revisions().size() == revisions);
     REQUIRE(a.previewed().has_value());
 }
+
+// ---- Take audition (architecture spec, "Proposal audition (A/B)", decided
+// 2026-12-27): one take of a track heard in place of the chosen one, on main's
+// head, with the ordinary duck-and-swap and nothing committed.
+
+namespace {
+
+std::string placeOnLane(const std::string& clipId, const std::string& mediaId, std::int64_t at, std::int64_t from,
+                        std::int64_t length, int lane) {
+    return R"({"op":"clip.place","clipId":")" + clipId + R"(","trackId":"trk_a","mediaId":")" + mediaId +
+           R"(","position":{"domain":"audio","value":")" + std::to_string(at) + R"("},"sourceStart":")" +
+           std::to_string(from) + R"(","length":")" + std::to_string(length) + R"(","lane":)" + std::to_string(lane) +
+           "}";
+}
+
+std::string muteClip(const std::string& clipId, bool muted) {
+    return R"({"op":"clip.set_mute","clipId":")" + clipId + R"(","muted":)" + (muted ? "true" : "false") + "}";
+}
+
+// trk_a gets two more takes over clp_a (lane 0, heard): clp_t2 on lane 1 and
+// clp_t3 on lane 2, both muted, each from another part of the media.
+void addTakes(Fixture& f) {
+    f.session.commit({cmd(placeOnLane("clp_t2", "med_st", 0, 5'000, 50'000, 1)), cmd(muteClip("clp_t2", true)),
+                      cmd(placeOnLane("clp_t3", "med_st", 0, 9'000, 50'000, 2)), cmd(muteClip("clp_t3", true))},
+                     "test", "t");
+}
+
+// The document choosing the take would commit, built by hand: the take
+// unmuted, the heard one muted.
+Document chosen(const Fixture& f, const std::string& take, const std::string& heard) {
+    return command::prepareTransaction(f.doc(), {cmd(muteClip(take, false)), cmd(muteClip(heard, true))}).result;
+}
+
+std::string commandCode(const std::function<void()>& action) {
+    try {
+        action();
+    } catch (const command::CommandError& error) {
+        return error.code();
+    }
+    return "no error";
+}
+
+}  // namespace
+
+TEST_CASE("Hearing a take plays the track with that take in place of the chosen one, by duck-and-swap",
+          "[playback][audition][take]") {
+    Fixture f;
+    addTakes(f);
+    Live p(f.session);
+    Auditioner a(p.engine, f.session);
+    p.pump(40);
+    const Document mainDoc = f.doc();
+    const std::uint64_t epoch = p.engine.driver().liveEpoch();
+    const std::size_t streams = p.engine.streamCount();
+    CHECK_FALSE(a.taken().has_value());
+
+    const auto allocations = rt::allocationViolations();
+    a.take("trk_a", 1);
+    p.pump(30);
+
+    REQUIRE(a.taken().has_value());
+    CHECK(a.taken()->trackId == "trk_a");
+    CHECK(a.taken()->lane == 1);
+    CHECK_FALSE(a.heard().has_value());
+    CHECK_FALSE(a.previewed().has_value());
+    CHECK(p.engine.driver().liveEpoch() != epoch);
+    CHECK(f.doc().documentHash() == mainDoc.documentHash());  // main is untouched
+    CHECK(f.doc().clip("clp_t2")->muted);
+    const int duck = p.lastDuckBlock();
+    REQUIRE(duck >= 40);
+    const Document takeDoc = chosen(f, "clp_t2", "clp_a");
+    const auto mainRef = offline(mainDoc, f.bundle(), framesOf(p));
+    const auto takeRef = offline(takeDoc, f.bundle(), framesOf(p));
+    REQUIRE(mainRef != takeRef);  // the takes sound different
+    CHECK(matches(p, mainRef, 1, duck));
+    CHECK(matches(p, takeRef, duck + 2, p.blockCount()));
+    CHECK(withinDuckEnvelope(p, mainRef, takeRef, duck));
+    // Only the live graph exists, on the streams the track had.
+    CHECK(p.engine.driver().ownedGraphs() == 1);
+    CHECK(p.engine.streamCount() == streams);
+    CHECK(p.engine.underruns() == 0);
+    CHECK(rt::allocationViolations() == allocations);
+
+    // Hearing main again is another duck-and-swap back to the chosen take.
+    a.hear(Auditioner::Side::main);
+    p.pump(30);
+    CHECK_FALSE(a.taken().has_value());
+    const int back = p.lastDuckBlock();
+    REQUIRE(back > duck + 1);
+    const auto mainAgain = offline(mainDoc, f.bundle(), framesOf(p));
+    const auto takeAgain = offline(takeDoc, f.bundle(), framesOf(p));
+    CHECK(matches(p, takeAgain, duck + 2, back));
+    CHECK(matches(p, mainAgain, back + 2, p.blockCount()));
+    CHECK(p.engine.underruns() == 0);
+    CHECK(rt::allocationViolations() == allocations);
+}
+
+TEST_CASE("Hearing a take and main again leaves the history, the journal and the plan store as they were",
+          "[playback][audition][take]") {
+    Fixture f;
+    addTakes(f);
+    Live p(f.session);
+    Auditioner a(p.engine, f.session);
+    p.pump(10);
+    const command::History& history = f.session.history();
+    const std::size_t revisions = history.revisions().size();
+    const std::string head = history.head().envelope.id;
+    const auto documentHash = history.head().envelope.documentHash;
+    const std::string journal = io::readFile(f.bundle() / "journal.ndjson");
+    const std::uint64_t generation = f.session.plans().generation();
+
+    a.take("trk_a", 2);
+    p.pump(30);
+    a.take("trk_a", 1);
+    p.pump(30);
+    a.hear(Auditioner::Side::main);
+    p.pump(30);
+
+    CHECK(history.revisions().size() == revisions);
+    CHECK(history.head().envelope.id == head);
+    CHECK(history.head().envelope.documentHash == documentHash);
+    CHECK(history.branches().empty());
+    CHECK(io::readFile(f.bundle() / "journal.ndjson") == journal);
+    CHECK(f.session.plans().generation() == generation);
+    CHECK(f.session.plans().size() == 0);
+    // No revision id was consumed: the next commit takes the id it would have.
+    f.exec(kGainB);
+    CHECK(history.head().envelope.id == "r" + std::to_string(revisions + 1));
+}
+
+TEST_CASE("One side is heard: a take replaces a branch, a preview and another take, and they replace it",
+          "[playback][audition][take]") {
+    Fixture f;
+    addTakes(f);
+    Live p(f.session);
+    Auditioner a(p.engine, f.session);
+    p.pump(10);
+    const std::string hash = submitThreeSteps(f);
+    const command::BranchId b = proposeTrackC(f);
+
+    a.audition(b);
+    a.take("trk_a", 1);
+    CHECK_FALSE(a.heard().has_value());
+    CHECK(a.taken() == std::optional<playback::AuditionTake>{playback::AuditionTake{"trk_a", 1}});
+    CHECK_FALSE(p.engine.gestureBranch().has_value());  // gestures commit onto main again
+
+    a.take("trk_a", 2);  // another take
+    CHECK(a.taken() == std::optional<playback::AuditionTake>{playback::AuditionTake{"trk_a", 2}});
+    p.pump(30);
+    const auto third = offline(chosen(f, "clp_t3", "clp_a"), f.bundle(), framesOf(p));
+    CHECK(matches(p, third, p.lastDuckBlock() + 2, p.blockCount()));
+
+    a.preview(hash, std::vector<std::size_t>{0, 2});
+    CHECK_FALSE(a.taken().has_value());
+    REQUIRE(a.previewed().has_value());
+    a.take("trk_a", 1);
+    CHECK_FALSE(a.previewed().has_value());
+    CHECK(a.taken().has_value());
+
+    a.audition(b);
+    CHECK_FALSE(a.taken().has_value());
+    CHECK(a.heard() == std::optional<command::BranchId>{b});
+
+    // The take already chosen is heard too: the side is the take, the sound main's.
+    a.take("trk_a", 0);
+    CHECK(a.taken() == std::optional<playback::AuditionTake>{playback::AuditionTake{"trk_a", 0}});
+    p.pump(30);
+    const auto mainRef = offline(f.doc(), f.bundle(), framesOf(p));
+    CHECK(matches(p, mainRef, p.lastDuckBlock() + 2, p.blockCount()));
+}
+
+TEST_CASE("A main commit ends a take audition and a branch commit does not", "[playback][audition][take]") {
+    Fixture f;
+    addTakes(f);
+    Live p(f.session);
+    Auditioner a(p.engine, f.session);
+    p.pump(10);
+    const command::BranchId b = proposeTrackC(f);
+    a.take("trk_a", 1);
+    p.pump(30);
+
+    f.session.commitOn(b, {cmd(R"({"op":"track.set_gain","trackId":"trk_c","gainMilliDb":-2000})")}, "agent", "t");
+    a.onBranchCommitted(b);
+    CHECK(a.taken().has_value());
+
+    // Any commit on main, an unrelated one too: main's new head is heard.
+    f.exec(kGainB);
+    a.onMainCommitted();
+    CHECK_FALSE(a.taken().has_value());
+    CHECK_FALSE(a.heard().has_value());
+    p.pump(30);
+    const auto mainRef = offline(f.doc(), f.bundle(), framesOf(p));
+    CHECK(matches(p, mainRef, p.lastDuckBlock() + 2, p.blockCount()));
+
+    // Merging a proposal is a main commit as well.
+    a.take("trk_a", 1);
+    a.merge(b, "user", "t");
+    CHECK_FALSE(a.taken().has_value());
+    p.pump(30);
+    CHECK(p.engine.slots().count(playback::trackSlotKey("trk_c")) == 1);
+}
+
+TEST_CASE("A take audition that is refused changes nothing", "[playback][audition][take][budget]") {
+    Fixture f;
+    addTakes(f);
+    PlaybackOptions options = testOptions();
+    options.auditionBudget.maxNodes = 1;
+    Live p(f.session, options);
+    Auditioner a(p.engine, f.session);
+    p.pump(20);
+    const std::uint64_t epoch = p.engine.driver().liveEpoch();
+    const std::size_t compiles = p.engine.compileCount();
+
+    CHECK(commandCode([&] { a.take("trk_none", 0); }) == "not_found");
+    CHECK(commandCode([&] { a.take("trk_a", 9); }) == "not_found");
+    CHECK(commandCode([&] { a.take("trk_b", 0); }) == "not_found");  // a clip, no take
+    try {
+        a.take("trk_a", 1);
+        FAIL("the take is over the budget");
+    } catch (const AuditionError& error) {
+        CHECK(error.code() == "audition_budget_exceeded");
+        REQUIRE(error.detail().has_value());
+        CHECK(error.detail()->resource == "cpu");
+        CHECK(error.detail()->budget == 1);
+    }
+    p.pump(10);
+    CHECK_FALSE(a.taken().has_value());
+    CHECK_FALSE(a.heard().has_value());
+    CHECK(p.engine.driver().liveEpoch() == epoch);
+    CHECK(p.engine.compileCount() == compiles);
+}

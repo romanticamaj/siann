@@ -9,11 +9,20 @@ import { createContext, useContext } from 'react';
 
 import { useT } from '../i18n/t';
 import { GUARD_REASON, structuralBlocked } from '../model/edit-guard';
+import type { HeardTake } from '../model/plan-store';
 
 export const HeardContext = createContext<string | null>(null);
 
 export function useHeard(): string | null {
   return useContext(HeardContext);
+}
+
+// The take heard in place of a track's chosen one (take audition; UI redesign
+// 3.5 (f)): App provides the PlanStore's heardTake; without a provider, none.
+export const HeardTakeContext = createContext<HeardTake | null>(null);
+
+export function useHeardTake(): HeardTake | null {
+  return useContext(HeardTakeContext);
 }
 
 export function useEditGuard(): string | null {
