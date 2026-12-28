@@ -386,13 +386,14 @@ PluginSlot pluginSlotFromJson(const Value& value, Format format) {
     }
     p.bypass = r.boolean("bypass");
     if (const Value* source = r.optional("sidechain")) {
-        // m6c-sidechain: {trackId} or {busId}, a string id, nothing else; any
-        // version may carry it (the version rule: an optional field).
+        // m6c-sidechain: {trackId} or {busId}, a string id that is not empty,
+        // nothing else; any version may carry it (the version rule: an optional
+        // field).
         const Value* trackId = source->kind() == Value::Kind::object ? source->find("trackId") : nullptr;
         const Value* busId = source->kind() == Value::Kind::object ? source->find("busId") : nullptr;
         const Value* id = trackId != nullptr ? trackId : busId;
         if (source->kind() != Value::Kind::object || source->asObject().size() != 1 || id == nullptr ||
-            id->kind() != Value::Kind::string) {
+            id->kind() != Value::Kind::string || id->asString().empty()) {
             r.fail("sidechain", "must be {trackId} or {busId} with a string id");
         }
         SidechainSource key;

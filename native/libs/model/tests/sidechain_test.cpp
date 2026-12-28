@@ -244,6 +244,23 @@ TEST_CASE("A sidechain with both keys, neither, another key or the wrong kind is
     CHECK(errorCode(fixtureWith(keyed, R"("sidechain":{"busId":7})")) == "invalid_field");
     CHECK(errorCode(fixtureWith(keyed, R"("sidechain":"bus_fx")")) == "invalid_field");
     CHECK(errorCode(fixtureWith(keyed, R"("sidechain":null)")) == "invalid_field");
+    // An empty string names no channel: refused on read, not left to validate().
+    CHECK(errorCode(fixtureWith(keyed, R"("sidechain":{"busId":""})")) == "invalid_field");
+    CHECK(errorCode(fixtureWith(keyed, R"("sidechain":{"trackId":""})")) == "invalid_field");
+}
+
+// Not reachable from JSON (the reader refuses both shapes): a source built in
+// memory that names both channels or neither.
+TEST_CASE("validate reports invalid_sidechain for a source naming both channels or neither", "[model][sidechain]") {
+    Builder neither;
+    neither.slot("slt_1", "trk_a", siann::model::SidechainSource{});
+    CHECK(has(codes(neither.doc), "invalid_sidechain"));
+    Builder both;
+    siann::model::SidechainSource two;
+    two.trackId = "trk_b";
+    two.busId = "bus_x";
+    both.slot("slt_1", "trk_a", two);
+    CHECK(has(codes(both.doc), "invalid_sidechain"));
 }
 
 TEST_CASE("validate reports a sidechain naming a missing track or bus", "[model][sidechain]") {

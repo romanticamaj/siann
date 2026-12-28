@@ -3088,10 +3088,11 @@ Rules:
   `sidechain`, `{trackId}` or `{busId}`, the one channel whose signal keys the
   slot; omitted when none, so every existing slot keeps its JSON and hash and the
   document format stays v7 (the version rule: an optional field of an existing
-  entity type). A `sidechain` with both keys, neither, another key or a value of
-  the wrong kind is `invalid_field`. Command `plugin.set_sidechain {slotId,
-  source: {trackId} | {busId} | null}`: one revision declaring only the slot,
-  undoable, usable as a plan step; an unknown slot, track or bus is `not_found`;
+  entity type). A `sidechain` with both keys, neither, another key, a value of
+  the wrong kind or an empty id is `invalid_field`. Command `plugin.set_sidechain
+  {slotId, source: {trackId} | {busId} | null}`: one revision declaring only the
+  slot, undoable, usable as a plan step; an unknown slot, track or bus is
+  `not_found` (an empty id too, as a track or a bus of the kind the source named);
   a missing, mistyped or extra field, or a source naming both or neither,
   `invalid_params`; a source that would close a loop `routing_cycle`, nothing
   changed. The slot may belong to a track, a bus or the master; the master is
@@ -3100,7 +3101,9 @@ Rules:
   (`plugin_slot` is already in both `command.list` cascades); `plugin.remove`
   needs nothing. `validate()` rejects a `sidechain` naming an unknown track or
   bus (`unknown_track` or `unknown_bus`, as for a send) and a routing loop
-  (`routing_cycle`, "Channels and I/O"). `engine.capabilities` lists
+  (`routing_cycle`, "Channels and I/O"); a source that names both channels or
+  neither is `invalid_sidechain`, which only a document built in memory can
+  hold, since the reader refuses both shapes. `engine.capabilities` lists
   `features.sidechain: true` and `plugin.set_sidechain` in `commands`; no
   protocol method or MCP tool is added (MCP reaches it through `execute`); an
   `engine.status` `plugins[]` row carries the slot's `sidechain` when set. Out

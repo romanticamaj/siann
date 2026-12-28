@@ -115,6 +115,17 @@ TEST_CASE("plugin.set_sidechain refuses unknown entities and malformed params", 
     CHECK(errorCode(doc, R"({"op":"plugin.set_sidechain","slotId":"slt_a","source":null,"extra":1})") ==
           "invalid_params");
     CHECK(errorCode(doc, R"({"op":"plugin.set_sidechain","slotId":7,"source":null})") == "invalid_params");
+    // An empty id is looked up as the kind the source named: no track has it.
+    const auto message = [&](const std::string& json) -> std::string {
+        try {
+            (void)prepare(doc, cmd(json));
+        } catch (const CommandError& error) {
+            return error.code() + ": " + error.what();
+        }
+        return "no error";
+    };
+    CHECK(message(setSidechain("slt_a", R"({"trackId":""})")) == "not_found: no track with id ");
+    CHECK(message(setSidechain("slt_a", R"({"busId":""})")) == "not_found: no bus with id ");
 }
 
 TEST_CASE("plugin.set_sidechain refuses a loop with routing_cycle and changes nothing", "[command][sidechain]") {

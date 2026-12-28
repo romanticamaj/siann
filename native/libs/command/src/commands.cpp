@@ -588,9 +588,10 @@ Prepared pluginSetSidechain(const Document& doc, const Command& command) {
     model::PluginSlot s = requireSlot(doc, p->string("slotId"));
     const json::Value& source = p->require("source");
     std::optional<model::SidechainSource> key;
+    bool onTrack = false;
     if (!source.isNull()) {
         FieldReader r(source, "source");
-        const bool onTrack = r.optional("trackId") != nullptr;
+        onTrack = r.optional("trackId") != nullptr;
         const bool onBus = r.optional("busId") != nullptr;
         if (onTrack == onBus) {
             r.fail(onTrack ? "busId" : "trackId", "a source names exactly one of trackId or busId");
@@ -605,7 +606,9 @@ Prepared pluginSetSidechain(const Document& doc, const Command& command) {
         key = std::move(chosen);
     }
     p.finish();
-    if (key && !key->trackId.empty()) {
+    // By the key the source named, so an empty id is a missing track or a
+    // missing bus, never the other kind.
+    if (key && onTrack) {
         requireTrack(doc, key->trackId);
     } else if (key) {
         requireBus(doc, key->busId);
