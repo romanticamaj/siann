@@ -30,7 +30,8 @@
     "session.create", "media.import", "transport.set_cycle", "transport.set_click", "meter.reset_loudness",
     "transport.set_punch", "transport.set_preroll", "transport.set_count_in",
     "agent.request", "agent.cancel_request", "agent.requests", "agent.next_request", "agent.answer_request", "automation.arm", "automation.arm_state",
-    "engine.set_main_output", "engine.test_tone", "engine.input_meters"
+    "engine.set_main_output", "engine.test_tone", "engine.input_meters",
+    "render.bounce"
   ],
   "features": {
     "plans": true,
@@ -39,6 +40,7 @@
     "auditionPreview": true,
     "transport": true,
     "render": true,
+    "bounce": true,
     "plugins": {"formats": ["clap"], "flags": ["sampleAccurateParameters", "midiInput", "midiOutput", "sidechain", "variableLatency", "editor"]},
     "gestures": true,
     "peaks": true,
