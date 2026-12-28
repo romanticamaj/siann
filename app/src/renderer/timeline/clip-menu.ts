@@ -17,7 +17,8 @@
 // | Move cursor here, Add marker here, Import audio here… (absent without the
 // bridge or media.import) | Select All, Zoom Full, Media | "Tools" and the
 // tools as radios, the active one checked, each with its key. "Here" is the
-// snapped edit frame under the pointer. Pure.
+// snapped edit frame under the pointer, for the three items that say "here";
+// Paste is edit.paste, at the project cursor as its key. Pure.
 
 import type { T } from '../i18n/t';
 import { keyOf, type Platform } from '../keys/chord-label';
@@ -109,6 +110,15 @@ export interface SpaceMenuInput {
   readonly guard: string | null;
 }
 
+// The clip a clip menu is about (11.1, "The clip's menu"): the clicked clip
+// while it is in the selection, whether or not it is the primary one, so Mute
+// or Unmute is worded by it and Show in Media reveals its file; the primary
+// clip for the menu key (nothing clicked), or once the clicked clip left the
+// selection. The other items act on the selection, as their keys do.
+export function menuClip(clicked: string | null, selected: readonly string[], primary: string | null): string | null {
+  return clicked !== null && selected.includes(clicked) ? clicked : primary;
+}
+
 // The items the edit guard holds (they send structural commands).
 const GUARDED: ReadonlySet<ClipMenuId> = new Set<ClipMenuId>(['cut', 'duplicate', 'repeat', 'delete', 'split', 'glue', 'mute']);
 
@@ -142,6 +152,12 @@ export function clipMenuItems(input: ClipMenuInput, t: T, platform: Platform): M
 }
 
 export type SpaceMenuId = 'paste' | 'pasteAtOrigin' | 'locate' | 'marker' | 'import' | 'selectAll' | 'zoomFull' | 'media' | `tool:${Tool}`;
+
+// The empty-space items that are a key command run it through the key
+// layer's registry, as the clip menu's do: Paste pastes at the project cursor
+// as Ctrl+V does, not at the pointer (only the items named "here" use the
+// pointer's frame).
+export const SPACE_MENU_COMMANDS = { paste: 'edit.paste', pasteAtOrigin: 'edit.pasteAtOrigin' } as const satisfies Partial<Record<SpaceMenuId, CommandId>>;
 
 const TOOL_LABELS: Readonly<Record<Tool, MenuItem<SpaceMenuId>['label']>> = {
   select: 'command.tool.select',

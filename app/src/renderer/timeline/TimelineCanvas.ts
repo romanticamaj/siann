@@ -610,6 +610,8 @@ export interface TimelineTestHooks {
   guidance(): string | null;
   // Every selected clip (m5-ui-edit-basics).
   selectedClips(): string[];
+  // The primary one of them (the last clicked), or null.
+  primaryClip(): string | null;
   tool(): Tool;
   snap(): SnapSettings;
   // The snap guide's x in the last overlay frame, or null without one.
@@ -1484,15 +1486,6 @@ export class TimelineCanvas {
     return true;
   }
 
-  // The space menu's Paste here (m5c-ui-clips-automation): the clipboard at a frame.
-  async pasteAt(frame: bigint): Promise<boolean> {
-    const snapshot = this.#options.model.getSnapshot();
-    const clipboard = (this.#options.clipboard ?? CLIPBOARD).get();
-    if (!snapshot || !clipboard) return false;
-    await this.#send((clipId) => pasteCommand(snapshot, clipboard, frame < 0n ? 0n : frame, clipId), true);
-    return true;
-  }
-
   // What the event display's menus can do now (m5c-ui-clips-automation):
   // something copied, the cursor inside a selected clip, a run to glue.
   menuState(): { readonly clipboard: boolean; readonly cursorInside: boolean; readonly glue: boolean } {
@@ -1710,6 +1703,7 @@ export class TimelineCanvas {
       dimmedLanes: () => [...this.#dimmed],
       guidance: () => this.#guidance,
       selectedClips: () => [...this.#state.selectedClipIds],
+      primaryClip: () => this.#state.selectedClipId,
       tool: () => this.#state.tool,
       snap: () => ({ ...this.#snap }),
       snapGuide: () => this.#guideX,
