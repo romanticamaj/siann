@@ -111,12 +111,14 @@ void ClipPlayerNode::process(const ProcessContext& context, std::span<const Audi
 }
 
 TrackFaderNode::TrackFaderNode(int inputChannels, std::int32_t gainMilliDb, std::int32_t pan, bool mute,
-                               bool soloSilenced, FaderLanes lanes)
+                               bool soloSilenced, FaderLanes lanes, std::int32_t vcaGainMilliDb, bool vcaMute)
     : inputChannels_(inputChannels),
       gainMilliDb_(gainMilliDb),
       pan_(pan),
       mute_(mute),
       soloSilenced_(soloSilenced),
+      vcaGainMilliDb_(vcaGainMilliDb),
+      vcaMute_(vcaMute),
       lanes_(std::move(lanes)),
       automated_(!lanes_.gain.empty() || !lanes_.pan.empty()) {
     retarget(0);
@@ -127,9 +129,14 @@ TrackFaderNode::TrackFaderNode(int inputChannels, std::int32_t gainMilliDb, std:
 void TrackFaderNode::retarget(int rampFrames) noexcept {
     float left = 0.0f;
     float right = 0.0f;
-    const bool audible = !mute_ && !soloSilenced_;
+    const bool audible = !mute_ && !soloSilenced_ && !vcaMute_;
     if (audible) {
-        const float gain = gainFromMilliDb(gainMilliDb_);
+        // The derived gain (m6c-groups-vca): the own gain plus the VCA's, in dB,
+        // in one conversion, so a VCA at 0 dB is the own gain bit for bit.
+        const float gain = gainMilliDb_ == INT32_MIN || vcaGainMilliDb_ == INT32_MIN
+                               ? 0.0f
+                               : static_cast<float>(amplitudeFromMilliDb(static_cast<double>(gainMilliDb_) +
+                                                                         static_cast<double>(vcaGainMilliDb_)));
         float leftSide = 0.0f;
         float rightSide = 0.0f;
         panLaw(inputChannels_, static_cast<double>(pan_), leftSide, rightSide);
@@ -143,6 +150,8 @@ void TrackFaderNode::retarget(int rampFrames) noexcept {
     staticGain_.set(static_cast<double>(gainFromMilliDb(gainMilliDb_)), laneRamp);
     staticPan_.set(static_cast<double>(pan_), laneRamp);
     audible_.set(audible ? 1.0 : 0.0, laneRamp);
+    vcaGain_.set(vcaGainMilliDb_ == INT32_MIN ? 0.0 : amplitudeFromMilliDb(static_cast<double>(vcaGainMilliDb_)),
+                 laneRamp);
     leftTarget_ = left;
     rightTarget_ = right;
     if (rampFrames <= 0) {
@@ -173,6 +182,15 @@ void TrackFaderNode::setParameter(std::uint32_t paramId, double value, int rampF
         case kMute:
             mute_ = value != 0.0;
             break;
+        case kVcaGainMilliDb:
+            vcaGainMilliDb_ = value <= static_cast<double>(INT32_MIN)
+                                  ? INT32_MIN
+                                  : static_cast<std::int32_t>(std::lround(std::clamp(
+                                        value, static_cast<double>(kMinGainMilliDb), static_cast<double>(kMaxGainMilliDb))));
+            break;
+        case kVcaMute:
+            vcaMute_ = value != 0.0;
+            break;
         case kGainOverride:
             gainOverride_ = std::clamp(std::round(value), kOverrideOff, kOverrideTrim);
             return;
@@ -195,6 +213,12 @@ bool TrackFaderNode::parameterValue(std::uint32_t paramId, double& value) const 
             return true;
         case kMute:
             value = mute_ ? 1.0 : 0.0;
+            return true;
+        case kVcaGainMilliDb:
+            value = static_cast<double>(vcaGainMilliDb_);
+            return true;
+        case kVcaMute:
+            value = vcaMute_ ? 1.0 : 0.0;
             return true;
         case kGainOverride:
             value = gainOverride_;
@@ -257,13 +281,16 @@ void TrackFaderNode::processLanes(const ProcessContext& context, std::span<const
         const double heldGain = staticGain_.next();
         const double heldPan = staticPan_.next();
         const auto heard = static_cast<float>(audible_.next());
+        const double vca = vcaGain_.next();
         // A pass override (m6a-write-passes) puts the parameter in place of
-        // the lane (absolute) or on top of it (trim).
-        float gain = static_cast<float>(heldGain);
+        // the lane (absolute) or on top of it (trim). The VCA's gain
+        // (m6c-groups-vca) multiplies whichever is heard, outside its clamp.
+        double own = heldGain;
         if (!lanes_.gain.empty() && gainOverride_ != kOverrideAbsolute) {
             const double lane = lanes_.gain.valueAt(t, gainCursor_);
-            gain = static_cast<float>(gainOverride_ == kOverrideTrim ? trimmedAmplitude(lane, gainMilliDb_) : lane);
+            own = gainOverride_ == kOverrideTrim ? trimmedAmplitude(lane, gainMilliDb_) : lane;
         }
+        const auto gain = static_cast<float>(own * vca);
         double pan = heldPan;
         if (!lanes_.pan.empty() && panOverride_ != kOverrideAbsolute) {
             const double lane = lanes_.pan.valueAt(t, panCursor_);

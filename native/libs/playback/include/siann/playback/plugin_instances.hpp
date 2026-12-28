@@ -70,6 +70,9 @@ struct PluginInstanceStatus {
     std::string slotId;
     std::string trackId;  // empty for a bus's slot
     std::string busId;    // empty for a track's slot (m5b-engine-buses-sends)
+    bool master = false;  // the master's slot (m6c-engine-master-channel)
+    // The slot's key source in the document asked about (m6c-sidechain).
+    std::optional<model::SidechainSource> sidechain;
     std::string format;
     std::string uid;
     bool running = false;  // false: missing
@@ -194,6 +197,7 @@ private:
         std::unique_ptr<host::PluginInstance> instance;
     };
     Entry& install(const model::PluginSlot& slot, LoadedPlugin loaded);
+    void keySlot(Entry& entry);
     void tell(Entry& entry, bool coming);
     void resync(Entry& entry);
     bool pinned(std::uint64_t index) const;

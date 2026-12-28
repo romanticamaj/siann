@@ -103,7 +103,8 @@ void requireCommittable(const std::string& target, std::uint32_t paramId) {
     if (isMasterTarget(target)) {
         if (paramId != graph::TrackFaderNode::kGainMilliDb) {
             throw std::invalid_argument("master parameter " + std::to_string(paramId) +
-                                        " cannot be committed by a gesture: the master has a gain only");
+                                        " cannot be committed by a gesture: the master's only gesture target is its gain"
+                                        " (its mute is the command master.set_mute)");
         }
         return;
     }
@@ -168,6 +169,18 @@ bool lanesInGraph(const model::Document& before, const model::Document& after,
 double masterValue(const model::Document& document) {
     const model::Master* value = document.master();
     return value != nullptr ? static_cast<double>(value->gain.milliDb) : 0.0;
+}
+
+// The master mute as the audio thread holds it (m6c-engine-master-channel).
+double masterMuteValue(const model::Document& document) {
+    const model::Master* value = document.master();
+    return value != nullptr && value->mute ? 1.0 : 0.0;
+}
+
+// The master's inserts: a change of them is a change of the graph.
+std::vector<std::string> masterInserts(const model::Document& document) {
+    const model::Master* value = document.master();
+    return value != nullptr ? value->inserts : std::vector<std::string>{};
 }
 
 // The command that commits a gesture's last value, and the value the audio
@@ -295,6 +308,7 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
     // m6a-lanes: the same curves as the offline graph (engine::flattenAutomation).
     const std::map<std::string, engine::TargetCurves> automation = engine::flattenAutomation(document);
     std::map<std::string, engine::TrackTaps> taps;
+    std::map<std::string, graph::NodeId> slotNodes;  // every slot's node, for the key edges (m6c-sidechain)
     for (const engine::FlatTrack& flat : flatTracks) {
         const model::Track& track = *flat.track;
         // An instrument track streams nothing: its first slot plays its MIDI clips
@@ -331,11 +345,14 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
             player = builder.add(std::make_unique<realtime::StreamingPlayerNode>(*stream), track.id + ".stream");
         }
         // The fader's kMute is the track's own mute, the value a mute gesture
-        // writes; solo silence stays separate so no gesture can lift it.
+        // writes; solo silence stays separate so no gesture can lift it, and so
+        // does its VCA's mute (m6c-groups-vca, kVcaMute).
+        const engine::VcaState vca = engine::vcaState(document, "track:" + track.id);
         const graph::NodeId fader = builder.add(
             std::make_unique<graph::TrackFaderNode>(track.channels, track.gain.milliDb, track.pan, track.mute,
                                                     flat.soloSilenced,
-                                                    engine::faderLanes(automation, "track:" + track.id)),
+                                                    engine::faderLanes(automation, "track:" + track.id),
+                                                    vca.gainMilliDb, vca.mute),
             track.id + ".fader");
         const graph::NodeId meter = builder.add(std::make_unique<graph::MeterNode>(2), track.id + ".meter");
         // m5b-engine-monitoring: the strip of a monitored track starts with its
@@ -375,6 +392,7 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
                     }
                     const graph::NodeId insert = builder.add(std::move(node), track.id + ".insert." + slot->id);
                     compiled.slots.emplace(pluginSlotKey(slot->id), insert);
+                    slotNodes.emplace(slot->id, insert);
                     builder.connect(previous, insert);
                     previous = insert;
                 }
@@ -391,8 +409,9 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
     // Buses (each with a meter after its fader), sends and every track's output,
     // as in the offline graph (m5b-engine-buses-sends).
     engine::MixHooks hooks;
-    hooks.insert = [&compiled](const model::PluginSlot& slot, graph::NodeId node) {
+    hooks.insert = [&compiled, &slotNodes](const model::PluginSlot& slot, graph::NodeId node) {
         compiled.slots.emplace(pluginSlotKey(slot.id), node);
+        slotNodes.emplace(slot.id, node);
     };
     hooks.afterFader = [&compiled, &builder](const model::Bus& bus, graph::NodeId fader) {
         const graph::NodeId meter = builder.add(std::make_unique<graph::MeterNode>(2), "bus." + bus.id + ".meter");
@@ -407,14 +426,13 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
     for (const auto& [sendId, node] : wiring.sends) {
         compiled.slots.emplace(sendSlotKey(sendId), node);
     }
-    // The master gain after the sum of the tracks (m5b-engine-master): a stereo
-    // fader at pan centre, which multiplies by exactly 1.0f at 0 dB.
-    const model::Master* masterEntity = document.master();
-    const graph::NodeId masterGain = builder.add(
-        std::make_unique<graph::TrackFaderNode>(2, masterEntity != nullptr ? masterEntity->gain.milliDb : 0, 0, false,
-                                                false, engine::faderLanes(automation, "master:master")),
-        "master.gain");
-    builder.connect(master, masterGain);
+    // The master's inserts and its fader after the sum of the tracks
+    // (m5b-engine-master, m6c-engine-master-channel): a stereo fader at pan
+    // centre, which multiplies by exactly 1.0f at 0 dB unmuted.
+    const graph::NodeId masterGain = engine::wireMaster(builder, document, master, plugins, automation, hooks.insert);
+    // Each keyed slot's key edge from its source's post-fader tap (m6c-sidechain),
+    // as in the offline graph.
+    engine::wireSidechains(builder, document, slotNodes, taps, wiring);
     compiled.slots.emplace(masterSlotKey(), masterGain);
     // The master meter is the output, so it sees the final mix after the gain.
     const graph::NodeId masterMeter = builder.add(std::make_unique<graph::MeterNode>(2), "master.meter");
@@ -429,19 +447,31 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
 }
 
 // True when the edit changes nothing but track gain, pan or mute, the master
-// gain (a parameter of the master gain node however the entity changes), bus
+// gain and mute (parameters of the master fader however the entity changes, as
+// long as its inserts stay; m6c-engine-master-channel), bus
 // gain, pan or mute, send level or enabled (while the solo-silence set stays
 // the same), the locators (the transport's cycle range, never part of a
 // graph), markers (m5b-engine-markers; never part of a graph) and clips' take
-// lanes (m6b-clip-lane; not sound, so setParameters sets nothing for them). An
+// lanes (m6b-clip-lane; not sound, so setParameters sets nothing for them), and
+// a VCA's name, gain or mute (m6c-groups-vca; its members' fader parameters). An
+// added or removed VCA and any group edit change who follows which VCA: then
+// the graph is compiled again. An
 // automation lane (m6a-lanes) is not one of them: its segments live in the
 // graph. A revision of lanes alone swaps the live graph's lane tables without a
 // duck (onlyLaneChanges, m6a-write-passes); with anything else it recompiles.
 bool onlyFaderChanges(const model::Document& before, const model::Document& after) {
     bool mixChanged = false;
     for (const model::DiffEntry& entry : model::diff(before, after)) {
-        if (entry.entity.type == model::EntityType::locators || entry.entity.type == model::EntityType::master ||
-            entry.entity.type == model::EntityType::marker) {
+        if (entry.entity.type == model::EntityType::locators || entry.entity.type == model::EntityType::marker) {
+            continue;
+        }
+        if (entry.entity.type == model::EntityType::master) {
+            if (masterInserts(before) != masterInserts(after)) {
+                return false;  // the master's insert chain is part of the graph
+            }
+            continue;
+        }
+        if (entry.entity.type == model::EntityType::vca && entry.change == model::DiffEntry::Change::modified) {
             continue;
         }
         if (entry.entity.type == model::EntityType::bus || entry.entity.type == model::EntityType::send) {
@@ -508,7 +538,13 @@ void setParameters(realtime::ControlDispatcher& dispatcher, const model::Documen
     for (const model::DiffEntry& entry : model::diff(before, after)) {
         switch (entry.entity.type) {
             case model::EntityType::master:
-                setStatic(realtime::ParamKey{masterSlotKey(), graph::TrackFaderNode::kGainMilliDb}, masterValue(after));
+                if (masterValue(before) != masterValue(after)) {
+                    setStatic(realtime::ParamKey{masterSlotKey(), graph::TrackFaderNode::kGainMilliDb},
+                              masterValue(after));
+                }
+                if (masterMuteValue(before) != masterMuteValue(after)) {
+                    setStatic(realtime::ParamKey{masterSlotKey(), graph::TrackFaderNode::kMute}, masterMuteValue(after));
+                }
                 break;
             case model::EntityType::bus: {
                 const model::Bus& old = *before.bus(entry.entity.id);
@@ -541,11 +577,42 @@ void setParameters(realtime::ControlDispatcher& dispatcher, const model::Documen
                         setStatic(realtime::ParamKey{key, paramId}, documentValue(now, paramId));
                     }
                 }
-                // A track mute silences its sends too, pre-fader ones included.
+                // A track mute silences its sends too, pre-fader ones included, as
+                // its VCA's mute does (m6c-groups-vca).
                 if (old.mute != now.mute) {
+                    const bool silenced = now.mute || engine::vcaState(after, "track:" + now.id).mute;
                     for (const std::string& sendId : now.sends) {
                         dispatcher.setParameter(realtime::ParamKey{sendSlotKey(sendId), graph::SendNode::kSourceMute},
+                                                silenced ? 1.0 : 0.0, 0);
+                    }
+                }
+                break;
+            }
+            case model::EntityType::vca: {
+                // m6c-groups-vca: the VCA's gain and mute on every member's fader,
+                // and its mute on a member track's sends with the track's own.
+                const model::Vca& now = *after.vca(entry.entity.id);
+                for (const model::Group* group : after.allGroups()) {
+                    if (group->vcaId != now.id) {
+                        continue;
+                    }
+                    for (const std::string& ref : group->members) {
+                        const bool onBus = ref.rfind("bus:", 0) == 0;
+                        const std::string id = ref.substr(ref.find(':') + 1);
+                        const std::string key = onBus ? busSlotKey(id) : trackSlotKey(id);
+                        dispatcher.setParameter(realtime::ParamKey{key, graph::TrackFaderNode::kVcaGainMilliDb},
+                                                static_cast<double>(now.gain.milliDb), 0);
+                        dispatcher.setParameter(realtime::ParamKey{key, graph::TrackFaderNode::kVcaMute},
                                                 now.mute ? 1.0 : 0.0, 0);
+                        const model::Track* track = onBus ? nullptr : after.track(id);
+                        if (track == nullptr) {
+                            continue;
+                        }
+                        for (const std::string& sendId : track->sends) {
+                            dispatcher.setParameter(
+                                realtime::ParamKey{sendSlotKey(sendId), graph::SendNode::kSourceMute},
+                                track->mute || now.mute ? 1.0 : 0.0, 0);
+                        }
                     }
                 }
                 break;
@@ -847,13 +914,16 @@ void PlaybackEngine::updateGesture(const std::string& target, std::uint32_t para
     } else if (!lane || (waiting_.count(*lane) == 0 && !trimHeld(*lane))) {
         dispatcher_.updateGesture(key, value, rampFrames);
     }  // else it waits for the release of the entry that holds the parameter
-    // A held track mute silences the track's sends as the committed mute will.
+    // A held track mute silences the track's sends as the committed mute will;
+    // a muted VCA keeps them silent whatever the gesture (m6c-groups-vca).
     if (paramId == graph::TrackFaderNode::kMute && !isMasterTarget(target) && !isBusTarget(target) &&
         !isSendTarget(target) && !std::isnan(value)) {
-        if (const model::Track* track = gestureValueDocument().track(target)) {
+        const model::Document& document = gestureValueDocument();
+        if (const model::Track* track = document.track(target)) {
+            const bool silenced = value != 0.0 || engine::vcaState(document, "track:" + track->id).mute;
             for (const std::string& sendId : track->sends) {
                 dispatcher_.setParameter(realtime::ParamKey{sendSlotKey(sendId), graph::SendNode::kSourceMute},
-                                         value != 0.0 ? 1.0 : 0.0, rampFrames);
+                                         silenced ? 1.0 : 0.0, rampFrames);
             }
         }
     }
@@ -873,10 +943,12 @@ void PlaybackEngine::setGestureValue(const std::string& target, std::uint32_t pa
     setStaticValue(gestureKey(target, paramId), value);
     if (paramId == graph::TrackFaderNode::kMute && !isMasterTarget(target) && !isBusTarget(target) &&
         !isSendTarget(target)) {
-        if (const model::Track* track = gestureValueDocument().track(target)) {
+        const model::Document& document = gestureValueDocument();
+        if (const model::Track* track = document.track(target)) {
+            const bool silenced = value != 0.0 || engine::vcaState(document, "track:" + track->id).mute;
             for (const std::string& sendId : track->sends) {
                 dispatcher_.setParameter(realtime::ParamKey{sendSlotKey(sendId), graph::SendNode::kSourceMute},
-                                         value != 0.0 ? 1.0 : 0.0, 0);
+                                         silenced ? 1.0 : 0.0, 0);
             }
         }
     }
@@ -1082,7 +1154,8 @@ AuditionCost PlaybackEngine::estimateCost(const model::Document& document) const
         ++cost.newStreams;
         cost.bytes += 2 * ringFrames * static_cast<std::size_t>(track.track->channels) * sizeof(float);
     }
-    // As compileWith(): the master bus, its gain and its meter, per track a
+    // As compileWith(): the master bus, its gain and its meter (its inserts are
+    // among the plugin slots), per track a
     // player, a fader and a meter (and a monitor input when it monitors), per
     // bus a sum, a fader and a meter, a node per send, and the plugin slots.
     cost.nodes = 3 + 3 * flat.size() + 3 * document.allBuses().size() + document.allSends().size() +

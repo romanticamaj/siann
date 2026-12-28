@@ -554,6 +554,59 @@ test('(f) the strip\'s send slot: the dot, the name and the value; the name keep
   expect((await entity(`bus:${bus}`))?.name).toBe('Bus 1');
 });
 
+// The review of wave 5 (2026-12-28): a pre-fader send to "Delay Throw" read
+// "De… 前-12". The bus's name is what the slot is for: it stays whole while
+// it fits beside the dot, and the pre mark and then the level give way,
+// each whole (never a cut figure); the slot's tooltip keeps all three.
+test('(m) in a strip\'s send slot the pre mark and the level give way before the bus\'s name does, each whole', async () => {
+  await launch();
+  const bus = await addBusFromMenu();
+  const sendId = await addSend(KEYS, 'Bus 1');
+  const slot = page.getByTestId(`send-${sendId}`);
+  const pieces = () =>
+    slot.evaluate((el) => {
+      const name = el.querySelector<HTMLElement>('.n')!;
+      const value = el.querySelector<HTMLElement>('.v')!;
+      const box = value.getBoundingClientRect();
+      // Each piece of the value (the pre mark, the level) is whole inside the value's box, or outside it.
+      const state = (rect: DOMRect) => (rect.width === 0 ? 'none' : rect.left >= box.left - 0.5 && rect.right <= box.right + 0.5 && rect.top >= box.top - 0.5 && rect.bottom <= box.bottom + 0.5 ? 'whole' : rect.top >= box.bottom - 0.5 || rect.right <= box.left + 0.5 || rect.left >= box.right - 0.5 ? 'gone' : 'cut');
+      const pre = value.querySelector<HTMLElement>('.pre');
+      const range = document.createRange();
+      range.selectNodeContents([...value.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!);
+      return { nameCut: name.scrollWidth > name.clientWidth, inSlot: name.getBoundingClientRect().right <= el.getBoundingClientRect().right, pre: pre ? state(pre.getBoundingClientRect()) : 'none', level: state(range.getBoundingClientRect()), preBeforeLevel: pre ? pre.getBoundingClientRect().left < range.getBoundingClientRect().left : null };
+    });
+  const set = async (commands: Array<Record<string, unknown>>) => {
+    await oneRevision(async () => void (await client!.call('command.execute', { commands })));
+  };
+  // A short name: the name, the pre mark and the level, in that order.
+  await set([{ op: 'bus.rename', busId: bus, name: 'FX' }]);
+  await set([{ op: 'send.set_pre', sendId, pre: true }]);
+  await set([{ op: 'send.set_level', sendId, levelMilliDb: -12000 }]);
+  await expect(page.getByTestId(`send-value-${sendId}`)).toHaveText(`${t('send.preMark')}${sendValueText(-12000)}`);
+  expect(await pieces()).toEqual({ nameCut: false, inSlot: true, pre: 'whole', level: 'whole', preBeforeLevel: true });
+  // A longer name stays whole; whatever of the value has no room beside it is gone, whole, the pre mark first.
+  await set([{ op: 'bus.rename', busId: bus, name: 'Drum Bus' }]);
+  await expect(page.getByTestId(`send-level-${sendId}`)).toHaveText('Drum Bus');
+  const tight = await pieces();
+  expect([tight.nameCut, tight.inSlot]).toEqual([false, true]);
+  expect(['whole', 'gone']).toContain(tight.pre);
+  expect(['whole', 'gone']).toContain(tight.level);
+  if (tight.pre === 'whole') expect(tight.level).toBe('whole');
+  expect(tight.pre === 'gone' || tight.level === 'gone', 'the 80 px slot cannot hold all three').toBe(true);
+  // The review's name is wider than the slot: it takes the slot's whole
+  // width beside the dot and shortens with an ellipsis inside it, the value gone.
+  const nameWidth = () => page.getByTestId(`send-level-${sendId}`).evaluate((el) => el.getBoundingClientRect().width);
+  const before = await nameWidth();
+  await set([{ op: 'bus.rename', busId: bus, name: 'Delay Throw' }]);
+  await expect(page.getByTestId(`send-level-${sendId}`)).toHaveText('Delay Throw');
+  expect(await pieces()).toMatchObject({ inSlot: true, pre: 'gone', level: 'gone' });
+  expect(await nameWidth()).toBeGreaterThanOrEqual(before);
+  await expect(slot).toHaveAttribute('title', `Delay Throw · ${formatDb(-12000)} · ${t('send.pre')}`);
+  await set([{ op: 'bus.rename', busId: bus, name: 'Delay Throw for the last chorus' }]);
+  await expect(page.getByTestId(`send-level-${sendId}`)).toHaveText('Delay Throw for the last chorus');
+  expect(await pieces()).toMatchObject({ nameCut: true, inSlot: true, pre: 'gone', level: 'gone' });
+});
+
 test('(g) a bus strip: the fader is one bus gain gesture, M and S one revision each; Escape clears the selection; the Inspector\'s Out row routes the track', async () => {
   await launch();
   const bus = await addBusFromMenu();

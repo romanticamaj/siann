@@ -415,6 +415,22 @@ test('every key of en.ts is used by the renderer', () => {
   assert.deepEqual(unused, [], 'catalog keys no renderer source names: delete them from every catalog');
 });
 
+// The Plans tab names the other side once (the review of 2026-12-28; UI
+// redesign 11.1, "Words"): "AI assistant" / "AI 助手" in its heading, its
+// composer, its empty agent row and the refusals the composer shows, never
+// "agent" / "代理" / "智能体" beside it.
+test('the Plans tab says AI assistant / AI 助手, never agent / 代理 / 智能体', () => {
+  const keys = ['connect.title', 'connect.body', 'composer.placeholderNone', 'composer.label', 'composer.noAgent', 'composer.requests', 'agent.none', 'error.agent_busy', 'error.agent_not_connected'] as const;
+  for (const key of keys) {
+    assert.match(en[key] as string, /AI assistant/, `en ${key}`);
+    assert.doesNotMatch(en[key] as string, /\bagents?\b/i, `en ${key}`);
+    for (const [name, catalog] of [['zh-Hant', zhHant], ['zh-Hans', zhHans]] as const) {
+      assert.match(catalog[key] as string, /AI 助手/, `${name} ${key}`);
+      assert.doesNotMatch(catalog[key] as string, /代理|智能体/, `${name} ${key}`);
+    }
+  }
+});
+
 test("the agent row's words and the titled toast are in every catalog, the mockup's in en and zh-TW (m5b-ui-plan-metadata)", () => {
   const keys = ['agent.connected', 'agent.disconnected', 'agent.idle', 'agent.none', 'agent.tool.other', 'agent.tool.submit_plan', 'toast.planArrivedTitled'] as const;
   for (const key of keys) {
@@ -424,7 +440,7 @@ test("the agent row's words and the titled toast are in every catalog, the mocku
     }
   }
   assert.equal(en['agent.transport.mcp'], 'MCP');
-  assert.equal(en['agent.none'], 'No agent connected');
+  assert.equal(en['agent.none'], 'No AI assistant connected');
   // The mockup's "connected · idle" and its zh-TW words.
   assert.equal(`${en['agent.connected']} · ${en['agent.idle']}`, 'connected · idle');
   assert.equal(`${zhHant['agent.connected']} · ${zhHant['agent.idle']}`, '已連線 · 閒置');

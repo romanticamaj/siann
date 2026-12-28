@@ -231,6 +231,18 @@ others show the whole clip on both sides, its events included:
     "after": {"length": "3840", "events": [["0", 144, 60, 100], ["960", 128, 60, 0]], ...}}
 ```
 
+The group and VCA commands (m6c-groups-vca) are steps like any other; their
+entities are `{type: "vca", id}` and `{type: "group", id}` in the read and write
+sets and `vca:<id>` and `group:<id>` in a preview. A VCA step previews the VCA
+alone, never a member channel. `group.adjust_gain`, `group.set_mute` and
+`group.set_solo` preview every member and not the group:
+
+```json
+{"op": "group.adjust_gain", "groupId": "grp_1", "deltaMilliDb": -3000}
+-> {"ref": "track:trk_1", "before": {"gainMilliDb": 0, ...}, "after": {"gainMilliDb": -3000, ...}},
+   {"ref": "track:trk_2", "before": {"gainMilliDb": -6000, ...}, "after": {"gainMilliDb": -9000, ...}}
+```
+
 A `track.set_notes` step (m5b-engine-track-notes) previews the track without
 `notes` before and with them after; `notes: ""` removes the field from `after`.
 

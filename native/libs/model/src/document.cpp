@@ -120,13 +120,16 @@ std::string_view entityTypeName(EntityType type) noexcept {
         case EntityType::marker: return "marker";
         case EntityType::automation_lane: return "automation_lane";
         case EntityType::midi_clip: return "midi_clip";
+        case EntityType::vca: return "vca";
+        case EntityType::group: return "group";
     }
     return "unknown";
 }
 
 namespace {
 
-constexpr std::string_view kDocumentSchema = "siann.session_document.v6";
+constexpr std::string_view kDocumentSchema = "siann.session_document.v7";
+constexpr std::string_view kDocumentSchemaV6 = "siann.session_document.v6";
 constexpr std::string_view kDocumentSchemaV5 = "siann.session_document.v5";
 constexpr std::string_view kDocumentSchemaV4 = "siann.session_document.v4";
 constexpr std::string_view kDocumentSchemaV3 = "siann.session_document.v3";
@@ -137,6 +140,8 @@ constexpr std::string_view kSendSchema = "siann.entity.send.v1";
 constexpr std::string_view kMarkerSchema = "siann.entity.marker.v1";
 constexpr std::string_view kAutomationLaneSchema = "siann.entity.automation_lane.v1";
 constexpr std::string_view kMidiClipSchema = "siann.entity.midi_clip.v1";
+constexpr std::string_view kVcaSchema = "siann.entity.vca.v1";
+constexpr std::string_view kGroupSchema = "siann.entity.group.v1";
 constexpr std::string_view kLocatorsSchema = "siann.entity.locators.v1";
 constexpr std::string_view kMasterSchema = "siann.entity.master.v1";
 constexpr std::string_view kRootSchema = "siann.entity.root.v1";
@@ -159,7 +164,7 @@ Value number(std::int64_t v) {
 }
 
 // The format version a document was read in; later fields are unknown in earlier ones.
-enum class Format { v1 = 1, v2 = 2, v3 = 3, v4 = 4, v5 = 5, v6 = 6 };
+enum class Format { v1 = 1, v2 = 2, v3 = 3, v4 = 4, v5 = 5, v6 = 6, v7 = 7 };
 
 std::vector<std::string> idList(detail::FieldReader& r, const Value& list, std::string_view key) {
     if (list.kind() != Value::Kind::array) {
@@ -346,15 +351,24 @@ PluginSlot pluginSlotFromJson(const Value& value, Format format) {
     PluginSlot p;
     p.id = r.string("id");
     if (format >= Format::v3) {
-        // Exactly one owner (m5b-engine-buses-sends).
+        // Exactly one owner (m5b-engine-buses-sends), the master a third one
+        // (m6c-engine-master-channel), written only as "master": true.
         const bool onTrack = r.optional("trackId") != nullptr;
         const bool onBus = r.optional("busId") != nullptr;
-        if (onTrack == onBus) {
-            r.fail(onTrack ? "busId" : "trackId", "a slot carries exactly one of trackId or busId");
+        const bool onMaster = r.optional("master") != nullptr;
+        if (onMaster) {
+            p.master = r.boolean("master");
+            if (!p.master) {
+                r.fail("master", "must be true when present (a track's or a bus's slot omits it)");
+            }
+        }
+        if (static_cast<int>(onTrack) + static_cast<int>(onBus) + static_cast<int>(onMaster) != 1) {
+            r.fail(onTrack ? (onBus ? "busId" : "master") : "trackId",
+                   "a slot carries exactly one of trackId, busId or master");
         }
         if (onTrack) {
             p.trackId = r.string("trackId");
-        } else {
+        } else if (onBus) {
             p.busId = r.string("busId");
         }
     } else {
@@ -371,6 +385,21 @@ PluginSlot pluginSlotFromJson(const Value& value, Format format) {
         r.fail("stateBlob", "must be a string or null");
     }
     p.bypass = r.boolean("bypass");
+    if (const Value* source = r.optional("sidechain")) {
+        // m6c-sidechain: {trackId} or {busId}, a string id that is not empty,
+        // nothing else; any version may carry it (the version rule: an optional
+        // field).
+        const Value* trackId = source->kind() == Value::Kind::object ? source->find("trackId") : nullptr;
+        const Value* busId = source->kind() == Value::Kind::object ? source->find("busId") : nullptr;
+        const Value* id = trackId != nullptr ? trackId : busId;
+        if (source->kind() != Value::Kind::object || source->asObject().size() != 1 || id == nullptr ||
+            id->kind() != Value::Kind::string || id->asString().empty()) {
+            r.fail("sidechain", "must be {trackId} or {busId} with a string id");
+        }
+        SidechainSource key;
+        (trackId != nullptr ? key.trackId : key.busId) = id->asString();
+        p.sidechain = std::move(key);
+    }
     r.finish();
     return p;
 }
@@ -469,6 +498,36 @@ Clip clipFromJson(const Value& value) {
     }
     r.finish();
     return c;
+}
+
+// A VCA (m6c-groups-vca). The gain range, the name and the id are validate()'s.
+Vca vcaFromJson(const Value& value) {
+    detail::FieldReader r(value, "vca");
+    r.expectSchema(kVcaSchema);
+    Vca v;
+    v.id = r.string("id");
+    v.name = r.string("name");
+    v.gain = Gain{static_cast<std::int32_t>(r.integer("gainMilliDb", INT32_MIN, INT32_MAX))};
+    v.mute = r.boolean("mute");
+    r.finish();
+    return v;
+}
+
+// A group (m6c-groups-vca). Only the shape is checked here: the members' refs,
+// their order and the entities they and vcaId name are validate()'s. vcaId is
+// present only while set.
+Group groupFromJson(const Value& value) {
+    detail::FieldReader r(value, "group");
+    r.expectSchema(kGroupSchema);
+    Group g;
+    g.id = r.string("id");
+    g.name = r.string("name");
+    g.members = idList(r, r.require("members"), "members");
+    if (r.optional("vcaId") != nullptr) {
+        g.vcaId = r.string("vcaId");
+    }
+    r.finish();
+    return g;
 }
 
 // A marker (m5b-engine-markers). Only the shape is checked here; the ranges
@@ -580,6 +639,20 @@ Master masterFromJson(const Value& value) {
     }
     Master m;
     m.gain = Gain{static_cast<std::int32_t>(r.integer("gainMilliDb", INT32_MIN, INT32_MAX))};
+    // m6c-engine-master-channel: mute present only as true, inserts only while
+    // not empty (one encoding per state).
+    if (r.optional("mute") != nullptr) {
+        m.mute = r.boolean("mute");
+        if (!m.mute) {
+            r.fail("mute", "must be true when present (a master that is not muted omits it)");
+        }
+    }
+    if (const Value* inserts = r.optional("inserts")) {
+        m.inserts = idList(r, *inserts, "inserts");
+        if (m.inserts.empty()) {
+            r.fail("inserts", "must not be empty when present (a master without inserts omits it)");
+        }
+    }
     r.finish();
     return m;
 }
@@ -867,12 +940,22 @@ Value toJson(const PluginSlot& slot) {
         {"stateBlob", slot.stateBlob ? Value(*slot.stateBlob) : Value()},
         {"bypass", Value(slot.bypass)},
     };
-    // The owner: trackId on a track's slot (its M4 hash), busId on a bus's.
+    // The owner: trackId on a track's slot (its M4 hash), busId on a bus's,
+    // "master": true on the master's (m6c-engine-master-channel).
     if (!slot.trackId.empty()) {
         out.emplace_back("trackId", Value(slot.trackId));
     }
     if (!slot.busId.empty()) {
         out.emplace_back("busId", Value(slot.busId));
+    }
+    if (slot.master) {
+        out.emplace_back("master", Value(true));
+    }
+    // m6c-sidechain: omitted when none, so a slot without a key keeps its hash.
+    if (slot.sidechain) {
+        out.emplace_back("sidechain", slot.sidechain->trackId.empty()
+                                          ? Value(Object{{"busId", Value(slot.sidechain->busId)}})
+                                          : Value(Object{{"trackId", Value(slot.sidechain->trackId)}}));
     }
     return Value(std::move(out));
 }
@@ -1037,6 +1120,29 @@ Value toJson(const MidiClip& value) {
     return Value(std::move(out));
 }
 
+Value toJson(const Vca& value) {
+    return Value(Object{
+        {"schema", str(kVcaSchema)},
+        {"id", Value(value.id)},
+        {"name", Value(value.name)},
+        {"gainMilliDb", number(value.gain.milliDb)},
+        {"mute", Value(value.mute)},
+    });
+}
+
+Value toJson(const Group& value) {
+    Object out{
+        {"schema", str(kGroupSchema)},
+        {"id", Value(value.id)},
+        {"name", Value(value.name)},
+        {"members", idArray(value.members)},
+    };
+    if (value.vcaId) {
+        out.emplace_back("vcaId", Value(*value.vcaId));
+    }
+    return Value(std::move(out));
+}
+
 Value toJson(const Locators& value) {
     return Value(Object{
         {"schema", str(kLocatorsSchema)},
@@ -1047,11 +1153,20 @@ Value toJson(const Locators& value) {
 }
 
 Value toJson(const Master& value) {
-    return Value(Object{
+    Object out{
         {"schema", str(kMasterSchema)},
         {"id", str(kMasterId)},
         {"gainMilliDb", number(value.gain.milliDb)},
-    });
+    };
+    // Omitted at their defaults (m6c-engine-master-channel), so a gain-only
+    // master keeps its M5b hash.
+    if (value.mute) {
+        out.emplace_back("mute", Value(true));
+    }
+    if (!value.inserts.empty()) {
+        out.emplace_back("inserts", idArray(value.inserts));
+    }
+    return Value(std::move(out));
 }
 
 Value toJson(const Clip& clip) {
@@ -1104,6 +1219,8 @@ Document Document::create(std::string name, std::int64_t sampleRate, std::int32_
     doc.markers_ = std::make_shared<const TableVec<Marker>>();
     doc.lanes_ = std::make_shared<const TableVec<AutomationLane>>();
     doc.midiClips_ = std::make_shared<const TableVec<MidiClip>>();
+    doc.vcas_ = std::make_shared<const TableVec<Vca>>();
+    doc.groups_ = std::make_shared<const TableVec<Group>>();
     const auto issues = doc.validate();
     if (!issues.empty()) {
         throw ModelError("invalid_document", issues.front().message);
@@ -1138,8 +1255,13 @@ namespace {
 // when empty), the track kind instrument and the optional Track.midiInput, so a v5
 // document reads unchanged with audio tracks only. An earlier document that carries
 // midiClips or midiInput fails as unknown_field, an instrument track as invalid_field.
+//
+// v6 to v7 (m6c-groups-vca): v7 only adds the optional vcas and groups tables,
+// omitted when empty, so a v6 document reads unchanged with neither. An earlier
+// document that carries either fails the field check as unknown_field.
 std::optional<Format> formatOf(std::string_view version) {
-    if (version == kDocumentSchema) return Format::v6;
+    if (version == kDocumentSchema) return Format::v7;
+    if (version == kDocumentSchemaV6) return Format::v6;
     if (version == kDocumentSchemaV5) return Format::v5;
     if (version == kDocumentSchemaV4) return Format::v4;
     if (version == kDocumentSchemaV3) return Format::v3;
@@ -1180,6 +1302,10 @@ Document Document::fromJson(const Value& value) {
     if (format >= Format::v6) {
         (void)r.optional("midiClips");
     }
+    if (format >= Format::v7) {
+        (void)r.optional("vcas");
+        (void)r.optional("groups");
+    }
     r.finish();
 
     Document doc;
@@ -1195,6 +1321,8 @@ Document Document::fromJson(const Value& value) {
     doc.markers_ = tableFromJson<Marker>(value, "markers", &markerFromJson, true);
     doc.lanes_ = tableFromJson<AutomationLane>(value, "automationLanes", &automationLaneFromJson, true);
     doc.midiClips_ = tableFromJson<MidiClip>(value, "midiClips", &midiClipFromJson, true);
+    doc.vcas_ = tableFromJson<Vca>(value, "vcas", &vcaFromJson, true);
+    doc.groups_ = tableFromJson<Group>(value, "groups", &groupFromJson, true);
     if (locatorsJson != nullptr) {
         doc.locators_ = makeStored(locatorsFromJson(*locatorsJson));
     }
@@ -1248,6 +1376,13 @@ Value Document::toJson() const {
     if (!midiClips_->empty()) {
         out.emplace_back("midiClips", tableToJson(*midiClips_));
     }
+    // Likewise (m6c-groups-vca), VCAs before groups.
+    if (!vcas_->empty()) {
+        out.emplace_back("vcas", tableToJson(*vcas_));
+    }
+    if (!groups_->empty()) {
+        out.emplace_back("groups", tableToJson(*groups_));
+    }
     return Value(std::move(out));
 }
 
@@ -1278,6 +1413,102 @@ std::vector<const PluginSlot*> Document::slotsOnBus(std::string_view busId) cons
         }
     }
     return out;
+}
+
+std::vector<const PluginSlot*> Document::slotsOnMaster() const {
+    std::vector<const PluginSlot*> out;
+    if (master_) {
+        for (const auto& id : master_->value.inserts) {
+            if (const PluginSlot* p = pluginSlot(id)) {
+                out.push_back(p);
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<const PluginSlot*> Document::slotsKeyedBy(std::string_view ref) const {
+    std::vector<const PluginSlot*> out;
+    for (const auto& item : *slots_) {
+        const PluginSlot& p = item->value;
+        if (p.sidechain && p.sidechain->ref() == ref) {
+            out.push_back(&p);
+        }
+    }
+    return out;
+}
+
+std::map<std::string, std::vector<std::string>, std::less<>> Document::feedGraph() const {
+    std::map<std::string, std::set<std::string>, std::less<>> edges;
+    for (const auto& item : *tracks_) {
+        const Track& t = item->value;
+        auto& to = edges["track:" + t.id];
+        if (t.output) {
+            to.insert("bus:" + *t.output);
+        }
+        for (const auto& sendId : t.sends) {
+            if (const Send* s = send(sendId)) {
+                to.insert("bus:" + s->busId);
+            }
+        }
+    }
+    for (const auto& item : *buses_) {
+        const Bus& b = item->value;
+        auto& to = edges["bus:" + b.id];
+        if (b.output) {
+            to.insert("bus:" + *b.output);
+        }
+    }
+    for (const auto& item : *slots_) {
+        const PluginSlot& p = item->value;
+        if (p.sidechain) {
+            edges[p.sidechain->ref()].insert(p.master            ? std::string("master:") + std::string(kMasterId)
+                                             : !p.busId.empty() ? "bus:" + p.busId
+                                                                : "track:" + p.trackId);
+        }
+    }
+    std::map<std::string, std::vector<std::string>, std::less<>> out;
+    for (auto& [from, to] : edges) {
+        out.emplace(from, std::vector<std::string>(to.begin(), to.end()));
+    }
+    return out;
+}
+
+namespace {
+
+// A depth-first walk from `ref` over the feeds graph; every channel once.
+bool reachesItself(const std::map<std::string, std::vector<std::string>, std::less<>>& graph, std::string_view ref) {
+    std::set<std::string_view> seen;
+    std::vector<std::string_view> pending;
+    const auto push = [&](std::string_view from) {
+        if (const auto found = graph.find(from); found != graph.end()) {
+            pending.insert(pending.end(), found->second.begin(), found->second.end());
+        }
+    };
+    push(ref);
+    while (!pending.empty()) {
+        const std::string_view next = pending.back();
+        pending.pop_back();
+        if (next == ref) {
+            return true;
+        }
+        if (seen.insert(next).second) {
+            push(next);
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+std::vector<std::string> Document::feeds(std::string_view ref) const {
+    const auto graph = feedGraph();
+    const auto found = graph.find(ref);
+    return found == graph.end() ? std::vector<std::string>{} : found->second;
+}
+
+bool Document::feedsItself(std::string_view ref) const {
+    return reachesItself(feedGraph(), ref);
 }
 
 const Bus* Document::bus(std::string_view id) const noexcept {
@@ -1417,6 +1648,71 @@ Document Document::withMidiClip(MidiClip value) const {
 Document Document::withoutMidiClip(std::string_view id) const {
     Document doc = *this;
     doc.midiClips_ = remove(*midiClips_, id);
+    return doc;
+}
+
+const Vca* Document::vca(std::string_view id) const noexcept {
+    const auto* s = findStored(*vcas_, id);
+    return s ? &s->value : nullptr;
+}
+
+const Group* Document::group(std::string_view id) const noexcept {
+    const auto* s = findStored(*groups_, id);
+    return s ? &s->value : nullptr;
+}
+
+const Group* Document::groupOf(std::string_view ref) const noexcept {
+    for (const auto& item : *groups_) {
+        const auto& members = item->value.members;
+        if (std::find(members.begin(), members.end(), ref) != members.end()) {
+            return &item->value;
+        }
+    }
+    return nullptr;
+}
+
+const Vca* Document::vcaFor(std::string_view ref) const noexcept {
+    const Group* owner = groupOf(ref);
+    return owner != nullptr && owner->vcaId ? vca(*owner->vcaId) : nullptr;
+}
+
+std::vector<const Vca*> Document::allVcas() const {
+    std::vector<const Vca*> out;
+    for (const auto& item : *vcas_) {
+        out.push_back(&item->value);
+    }
+    return out;
+}
+
+std::vector<const Group*> Document::allGroups() const {
+    std::vector<const Group*> out;
+    for (const auto& item : *groups_) {
+        out.push_back(&item->value);
+    }
+    return out;
+}
+
+Document Document::withVca(Vca value) const {
+    Document doc = *this;
+    doc.vcas_ = upsert(*vcas_, std::move(value));
+    return doc;
+}
+
+Document Document::withoutVca(std::string_view id) const {
+    Document doc = *this;
+    doc.vcas_ = remove(*vcas_, id);
+    return doc;
+}
+
+Document Document::withGroup(Group value) const {
+    Document doc = *this;
+    doc.groups_ = upsert(*groups_, std::move(value));
+    return doc;
+}
+
+Document Document::withoutGroup(std::string_view id) const {
+    Document doc = *this;
+    doc.groups_ = remove(*groups_, id);
     return doc;
 }
 
@@ -1760,9 +2056,19 @@ std::vector<ValidationIssue> Document::validate() const {
         if (!hash::isValidEntityId(p.id)) {
             issue(out, "invalid_id", EntityType::plugin_slot, p.id, "invalid plugin slot id");
         }
-        if (p.trackId.empty() == p.busId.empty()) {
+        const int owners =
+            static_cast<int>(!p.trackId.empty()) + static_cast<int>(!p.busId.empty()) + static_cast<int>(p.master);
+        if (owners != 1) {
             issue(out, "invalid_field", EntityType::plugin_slot, p.id,
-                  "a plugin slot carries exactly one of trackId or busId");
+                  "a plugin slot carries exactly one of trackId, busId or master");
+        } else if (p.master) {
+            // m6c-engine-master-channel: listed in master.inserts.
+            const Master* owner = master();
+            if (owner == nullptr ||
+                std::find(owner->inserts.begin(), owner->inserts.end(), p.id) == owner->inserts.end()) {
+                issue(out, "insert_mismatch", EntityType::plugin_slot, p.id,
+                      "the master does not list the slot in inserts");
+            }
         } else if (!p.busId.empty()) {
             const Bus* owner = bus(p.busId);
             if (owner == nullptr) {
@@ -1785,6 +2091,18 @@ std::vector<ValidationIssue> Document::validate() const {
             issue(out, "invalid_state_blob", EntityType::plugin_slot, p.id,
                   "stateBlob must be null or sha256:<64 lowercase hex>");
         }
+        // m6c-sidechain: the key comes from a channel that exists.
+        if (p.sidechain) {
+            const SidechainSource& key = *p.sidechain;
+            if (key.trackId.empty() == key.busId.empty()) {
+                issue(out, "invalid_sidechain", EntityType::plugin_slot, p.id,
+                      "a sidechain names exactly one of trackId or busId");
+            } else if (!key.trackId.empty() && track(key.trackId) == nullptr) {
+                issue(out, "unknown_track", EntityType::plugin_slot, p.id, "the slot's sidechain names a missing track");
+            } else if (!key.busId.empty() && bus(key.busId) == nullptr) {
+                issue(out, "unknown_bus", EntityType::plugin_slot, p.id, "the slot's sidechain names a missing bus");
+            }
+        }
     }
     if (locators_) {
         const Locators& l = locators_->value;
@@ -1797,14 +2115,27 @@ std::vector<ValidationIssue> Document::validate() const {
     validateMarkers(out);
     validateAutomation(out);
     validateMidi(out);
+    validateGroups(out);
     if (master_) {
-        const Gain& gain = master_->value.gain;
+        const Master& m = master_->value;
+        const Gain& gain = m.gain;
         if (!gain.isValid()) {
             issue(out, "invalid_gain", EntityType::master, std::string(kMasterId), "master gain is out of range");
-        } else if (gain.milliDb == 0) {
-            // The entity exists only while the gain is not 0 dB.
+        } else if (isDefaultMaster(m)) {
+            // The entity exists only while the gain is not 0 dB, it is muted or
+            // it has inserts (m6c-engine-master-channel).
             issue(out, "invalid_master", EntityType::master, std::string(kMasterId),
-                  "a master at 0 dB is absent, not stored");
+                  "a master at 0 dB, unmuted and without inserts is absent, not stored");
+        }
+        // Every id in master.inserts names a master slot, once.
+        std::set<std::string_view> seen;
+        for (const auto& id : m.inserts) {
+            const PluginSlot* p = pluginSlot(id);
+            if (p == nullptr || !p->master || !seen.insert(id).second) {
+                issue(out, "insert_mismatch", EntityType::master, std::string(kMasterId),
+                      "master inserts must list each of its plugin slots exactly once");
+                break;
+            }
         }
     }
     return out;
@@ -1813,6 +2144,7 @@ std::vector<ValidationIssue> Document::validate() const {
 // Buses, sends, root.busOrder and the bus output chains (m5b-engine-buses-sends).
 void Document::validateRouting(std::vector<ValidationIssue>& out) const {
     const std::string rootId(kRootId);
+    const auto feeding = feedGraph();
     {
         std::set<std::string, std::less<>> listed;
         bool mismatch = false;
@@ -1854,15 +2186,16 @@ void Document::validateRouting(std::vector<ValidationIssue>& out) const {
                 break;
             }
         }
-        // A bus whose output chain comes back to it. The walk stops at the
-        // master, at a missing bus, or after as many steps as there are buses.
-        const Bus* next = b.output ? bus(*b.output) : nullptr;
-        for (std::size_t steps = 0; next != nullptr && steps < buses_->size(); ++steps) {
-            if (next->id == b.id) {
-                issue(out, "routing_cycle", EntityType::bus, b.id, "the bus's output chain reaches the bus itself");
-                break;
-            }
-            next = next->output ? bus(*next->output) : nullptr;
+        // A bus that feeds itself: through its output chain, or since
+        // m6c-sidechain through a key edge ("Channels and I/O").
+        if (reachesItself(feeding, "bus:" + b.id)) {
+            issue(out, "routing_cycle", EntityType::bus, b.id, "the bus feeds itself through its routing");
+        }
+    }
+    // A track that feeds itself, which only a key edge makes possible (m6c-sidechain).
+    for (const auto& item : *tracks_) {
+        if (reachesItself(feeding, "track:" + item->value.id)) {
+            issue(out, "routing_cycle", EntityType::track, item->value.id, "the track feeds itself through its routing");
         }
     }
     for (const auto& item : *sends_) {
@@ -2020,6 +2353,65 @@ void Document::validateMidi(std::vector<ValidationIssue>& out) const {
     }
 }
 
+// VCAs and groups (m6c-groups-vca). A group's issues are one per kind: a member
+// that is not a "track:<id>" or "bus:<id>" ref, or members out of order or
+// repeated (invalid_field); a member or a vcaId that names nothing
+// (unknown_entity); a channel already in a group earlier by id (group_conflict).
+void Document::validateGroups(std::vector<ValidationIssue>& out) const {
+    for (const auto& item : *vcas_) {
+        const Vca& v = item->value;
+        if (!hash::isValidEntityId(v.id)) {
+            issue(out, "invalid_id", EntityType::vca, v.id, "invalid VCA id");
+        }
+        if (!isDisplaySafeName(v.name)) {
+            issue(out, "invalid_name", EntityType::vca, v.id, kUnsafeNameMessage);
+        }
+        if (!v.gain.isValid()) {
+            issue(out, "invalid_gain", EntityType::vca, v.id, "VCA gain is out of range");
+        }
+    }
+    std::set<std::string_view> grouped;
+    for (const auto& item : *groups_) {
+        const Group& g = item->value;
+        if (!hash::isValidEntityId(g.id)) {
+            issue(out, "invalid_id", EntityType::group, g.id, "invalid group id");
+        }
+        if (!isDisplaySafeName(g.name)) {
+            issue(out, "invalid_name", EntityType::group, g.id, kUnsafeNameMessage);
+        }
+        bool wellFormed = true;
+        bool missing = g.vcaId && vca(*g.vcaId) == nullptr;
+        for (std::size_t i = 0; i < g.members.size() && wellFormed; ++i) {
+            const std::string_view ref = g.members[i];
+            const std::size_t colon = ref.find(':');
+            const std::string_view kind = colon == std::string_view::npos ? ref : ref.substr(0, colon);
+            const std::string_view id = colon == std::string_view::npos ? std::string_view{} : ref.substr(colon + 1);
+            if ((kind != "track" && kind != "bus") || !hash::isValidEntityId(id) || (i > 0 && g.members[i - 1] >= ref)) {
+                wellFormed = false;
+            } else if (kind == "track" ? track(id) == nullptr : bus(id) == nullptr) {
+                missing = true;
+            }
+        }
+        if (!wellFormed) {
+            issue(out, "invalid_field", EntityType::group, g.id,
+                  "group members are track:<id> and bus:<id> refs, sorted and unique");
+        }
+        if (missing) {
+            issue(out, "unknown_entity", EntityType::group, g.id, "the group names a missing channel or VCA");
+        }
+        if (!wellFormed) {
+            continue;
+        }
+        bool conflict = false;
+        for (const std::string& ref : g.members) {
+            conflict = !grouped.insert(ref).second || conflict;
+        }
+        if (conflict) {
+            issue(out, "group_conflict", EntityType::group, g.id, "a channel is in at most one group");
+        }
+    }
+}
+
 hash::Digest Document::entityHash(const EntityRef& ref) const {
     const std::optional<hash::Digest> found = findEntityHash(ref);
     if (!found) {
@@ -2070,6 +2462,12 @@ std::optional<hash::Digest> Document::findEntityHash(const EntityRef& ref) const
         case EntityType::midi_clip:
             if (const auto* s = findStored(*midiClips_, ref.id)) found = &s->hash;
             break;
+        case EntityType::vca:
+            if (const auto* s = findStored(*vcas_, ref.id)) found = &s->hash;
+            break;
+        case EntityType::group:
+            if (const auto* s = findStored(*groups_, ref.id)) found = &s->hash;
+            break;
     }
     if (found == nullptr) {
         return std::nullopt;
@@ -2096,6 +2494,8 @@ hash::Digest Document::documentHash() const {
     collectLeaves(EntityType::marker, *markers_, leaves);
     collectLeaves(EntityType::automation_lane, *lanes_, leaves);
     collectLeaves(EntityType::midi_clip, *midiClips_, leaves);
+    collectLeaves(EntityType::vca, *vcas_, leaves);
+    collectLeaves(EntityType::group, *groups_, leaves);
     try {
         return hash::documentHash(std::move(leaves));
     } catch (const hash::DocumentHashError& error) {
@@ -2147,6 +2547,14 @@ bool Document::sharesEntity(const Document& other, const EntityRef& ref) const n
             const auto* a = findStored(*midiClips_, ref.id);
             return a != nullptr && a == findStored(*other.midiClips_, ref.id);
         }
+        case EntityType::vca: {
+            const auto* a = findStored(*vcas_, ref.id);
+            return a != nullptr && a == findStored(*other.vcas_, ref.id);
+        }
+        case EntityType::group: {
+            const auto* a = findStored(*groups_, ref.id);
+            return a != nullptr && a == findStored(*other.groups_, ref.id);
+        }
     }
     return false;
 }
@@ -2185,6 +2593,8 @@ std::vector<DiffEntry> diff(const Document& before, const Document& after) {
     diffTables(EntityType::marker, *before.markers_, *after.markers_, out);
     diffTables(EntityType::automation_lane, *before.lanes_, *after.lanes_, out);
     diffTables(EntityType::midi_clip, *before.midiClips_, *after.midiClips_, out);
+    diffTables(EntityType::vca, *before.vcas_, *after.vcas_, out);
+    diffTables(EntityType::group, *before.groups_, *after.groups_, out);
     return out;
 }
 

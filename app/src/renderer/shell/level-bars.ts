@@ -44,8 +44,6 @@ export interface LevelFrames {
   cancel(handle: number): void;
 }
 
-const MAX_DT_SECONDS = 0.25;
-
 // The strip meter's scale: 0 at the floor, 1 at full scale.
 export function levelFraction(db: number): number {
   if (!(db > FLOOR_DB)) return 0;
@@ -92,7 +90,8 @@ export class LevelBars {
     this.#handle = null;
     if (this.#targets.size === 0) return;
     this.#meters.sync();
-    const dt = this.#last === null ? 0 : Math.min(MAX_DT_SECONDS, Math.max(0, (time - this.#last) / 1000));
+    // The whole time since the last frame, however late this one is (MixerMeters).
+    const dt = this.#last === null ? 0 : Math.max(0, (time - this.#last) / 1000);
     this.#last = time;
     this.#meters.advance(dt, time);
     for (const target of this.#targets) this.#write(target);

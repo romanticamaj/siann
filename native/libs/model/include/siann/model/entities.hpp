@@ -191,10 +191,24 @@ struct Send {
     friend bool operator==(const Send&, const Send&) = default;
 };
 
+// The source of a slot's sidechain (m6c-sidechain; spec "siann-model", M6c
+// sidechain): exactly one of trackId or busId, JSON {trackId} or {busId}. The
+// master is never a source.
+struct SidechainSource {
+    std::string trackId;
+    std::string busId;
+
+    // "track:<id>" or "bus:<id>".
+    std::string ref() const { return trackId.empty() ? "bus:" + busId : "track:" + trackId; }
+
+    friend bool operator==(const SidechainSource&, const SidechainSource&) = default;
+};
+
 // A plugin insert on a track or a bus (M4, spec "siann-model", M4 plugin_slot). The
 // document holds the state blob's hash only; the blob lives in <bundle>/blobs.
-// A slot belongs to exactly one track or bus (m5b-engine-buses-sends): one of
-// trackId and busId is set, the other empty and omitted from the JSON.
+// A slot belongs to exactly one track or bus (m5b-engine-buses-sends), or to the
+// master (m6c-engine-master-channel): one of trackId, busId and master is set,
+// the others empty (false) and omitted from the JSON.
 struct PluginSlot {
     std::string id;
     std::string trackId;
@@ -205,6 +219,12 @@ struct PluginSlot {
     std::string path;  // an install hint, not part of uid
     std::optional<std::string> stateBlob;  // "sha256:<64 lowercase hex>" or none
     bool bypass = false;
+    // m6c-engine-master-channel: the master owns the slot (no trackId or busId);
+    // written only as true.
+    bool master = false;
+    // m6c-sidechain: the channel whose post-fader signal keys the slot; omitted
+    // from the JSON when none, so a slot without a key keeps its hash.
+    std::optional<SidechainSource> sidechain;
 
     friend bool operator==(const PluginSlot&, const PluginSlot&) = default;
 };
@@ -219,14 +239,25 @@ struct Locators {
     friend bool operator==(const Locators&, const Locators&) = default;
 };
 
-// The master gain (m5b-engine-master, UI redesign E-11): a singleton entity with
-// id "master" and the track gain's range. Present only while the gain is not
-// 0 dB, so a document whose master is at 0 dB hashes as it did before.
+// The master (m5b-engine-master, UI redesign E-11): a singleton entity with id
+// "master", the track gain's range and, since m6c-engine-master-channel, a mute
+// and inserts. Present only while the gain is not 0 dB, it is muted or it has
+// inserts, so a document whose master is at its defaults hashes as before.
 struct Master {
     Gain gain;
+    // m6c-engine-master-channel: written only as true, omitted while false.
+    bool mute = false;
+    // The master's plugin slot ids in signal order; omitted from the JSON when empty.
+    std::vector<std::string> inserts{};
 
     friend bool operator==(const Master&, const Master&) = default;
 };
+
+// True for a master at 0 dB, unmuted and without inserts: such a master is
+// absent from the document, never stored (m6c-engine-master-channel).
+inline bool isDefaultMaster(const Master& master) noexcept {
+    return master.gain.milliDb == 0 && !master.mute && master.inserts.empty();
+}
 
 // A clip fade's gain curve (m5b-engine-clip-fades): x for linear,
 // sin(x * pi / 2) for equal power ("siann-graph and siann-engine").
@@ -367,6 +398,31 @@ struct MidiClip {
 };
 
 inline constexpr std::size_t kMaxMidiClipEvents = 65'536;
+
+// A VCA (m6c-groups-vca, spec "siann-model", M6c vca and group): ref vca:<id>.
+// No audio passes through it: each channel of a group that names it hears its
+// own gain plus the VCA's (outside the own clamp), and is silenced while the VCA
+// is muted or at minus infinity. Its gain is in the track gain's range.
+struct Vca {
+    std::string id;
+    std::string name;
+    Gain gain;
+    bool mute = false;
+
+    friend bool operator==(const Vca&, const Vca&) = default;
+};
+
+// A group (m6c-groups-vca): ref group:<id>. members are "track:<id>" and
+// "bus:<id>" refs, sorted and unique, possibly none; a channel is in at most one
+// group. vcaId, when set, names the VCA its channels follow.
+struct Group {
+    std::string id;
+    std::string name;
+    std::vector<std::string> members;
+    std::optional<std::string> vcaId;
+
+    friend bool operator==(const Group&, const Group&) = default;
+};
 
 // The first of a MIDI clip's own rules that it breaks, as the code validate()
 // reports (invalid_clip_length, position_out_of_range, too_many_events or

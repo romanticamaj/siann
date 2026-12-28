@@ -35,6 +35,11 @@
 // instrument track is added, gets a MIDI input, two MIDI clips are placed on it and
 // one gets other events; then one clip is removed, and track.remove takes the track
 // and the other clip with it, so the document hash returns to its value before.
+// A twelfth part (m6c-groups-vca), after the MIDI steps and in format v7: a VCA is
+// added, a group of trk_1 and trk_2 with that VCA, vca.set_gain changes the VCA
+// alone (its changedIds hold only vca:<id>), group.set_mute changes both members
+// (and not the group), and track.remove of trk_1 takes its clip and edits the
+// group it leaves; a sync lists the vcas and groups tables after the MIDI clips.
 // Hashes come from the bridge's fixture-verified src/hash (RFC 8785 and RFC 6962), independent
 // of the renderer code the fixture tests.
 const fs = require('node:fs');
@@ -140,7 +145,8 @@ function entitiesOf(document) {
   // Buses and sends after the master, each in id order (m5b-engine-buses-sends).
   // Markers after the sends, in id order (m5b-engine-markers); MIDI clips last
   // (m6b-midi-model; no document here has automation lanes, which come between).
-  for (const [table, type] of [['buses', 'bus'], ['sends', 'send'], ['markers', 'marker'], ['midiClips', 'midi_clip']]) {
+  // VCAs, then groups, after the MIDI clips (m6c-groups-vca).
+  for (const [table, type] of [['buses', 'bus'], ['sends', 'send'], ['markers', 'marker'], ['midiClips', 'midi_clip'], ['vcas', 'vca'], ['groups', 'group']]) {
     const rows = [...(document[table] || [])].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     for (const entity of rows) out.push({ type, entity });
   }
@@ -201,7 +207,8 @@ function syncChunks(document, revision, seq) {
     // Buses and sends only in a chunk that holds rows (m5b-engine-buses-sends).
     // Markers likewise (m5b-engine-markers), after the sends, and MIDI clips
     // (m6b-midi-model) last.
-    for (const [table, type] of [['buses', 'bus'], ['sends', 'send'], ['markers', 'marker'], ['midiClips', 'midi_clip']]) {
+    // VCAs and groups (m6c-groups-vca) after them.
+    for (const [table, type] of [['buses', 'bus'], ['sends', 'send'], ['markers', 'marker'], ['midiClips', 'midi_clip'], ['vcas', 'vca'], ['groups', 'group']]) {
       const rows = slice.filter((e) => e.type === type).map((e) => e.entity);
       if (rows.length > 0) chunk[table] = rows;
     }
@@ -464,6 +471,40 @@ function buildMidiSteps(after) {
   });
 }
 
+// After the MIDI steps, in format v7 (m6c-groups-vca): vca.add, group.add,
+// vca.set_gain, group.set_mute, then track.remove of a member.
+function buildGroupSteps(after) {
+  const start = clone(after.document);
+  start.schemaVersion = 'siann.session_document.v7';
+  return recordSteps(start, Number(after.event.seq), Number(after.event.revision.slice(1)), (commit) => {
+    commit((d) => {
+      d.vcas = [{ schema: 'siann.entity.vca.v1', id: 'vca_1', name: 'Drums VCA', gainMilliDb: 0, mute: false }];
+    }, [{ ref: 'vca:vca_1', change: 'added' }]);
+    commit((d) => {
+      d.groups = [{
+        schema: 'siann.entity.group.v1', id: 'grp_1', name: 'Drums', members: ['track:trk_1', 'track:trk_2'], vcaId: 'vca_1',
+      }];
+    }, [{ ref: 'group:grp_1', change: 'added' }]);
+    commit((d) => {
+      d.vcas[0].gainMilliDb = -6000;
+    }, [{ ref: 'vca:vca_1', change: 'modified' }]);
+    commit((d) => {
+      for (const t of d.tracks) t.mute = true;
+    }, [{ ref: 'track:trk_1', change: 'modified' }, { ref: 'track:trk_2', change: 'modified' }]);
+    commit((d) => {
+      d.tracks = d.tracks.filter((x) => x.id !== 'trk_1');
+      d.clips = d.clips.filter((c) => c.trackId !== 'trk_1');
+      d.root.trackOrder = d.root.trackOrder.filter((id) => id !== 'trk_1');
+      d.groups[0].members = ['track:trk_2'];
+    }, [
+      { ref: 'root:root', change: 'modified' },
+      { ref: 'track:trk_1', change: 'removed' },
+      { ref: 'clip:clp_1', change: 'removed' },
+      { ref: 'group:grp_1', change: 'modified' },
+    ]);
+  });
+}
+
 function recordSteps(initial, firstSeq, firstRevision, run) {
   const steps = [];
   let document = initial;
@@ -568,6 +609,8 @@ function buildFixture() {
   const markersEnd = markerSteps[markerSteps.length - 1];
   const midiSteps = buildMidiSteps(markersEnd);
   const withMidi = midiSteps[4];
+  const groupSteps = buildGroupSteps(midiSteps[midiSteps.length - 1]);
+  const withGroup = groupSteps[3];
   return {
     schemaVersion: 'siann.protocol_fixtures.v1',
     description:
@@ -628,6 +671,11 @@ function buildFixture() {
       steps: midiSteps,
       // A sync pinned at the revision that holds the track and both MIDI clips.
       sync: syncChunks(withMidi.document, withMidi.event.revision, withMidi.event.seq),
+    },
+    groups: {
+      steps: groupSteps,
+      // A sync pinned at the revision whose group has muted both members.
+      sync: syncChunks(withGroup.document, withGroup.event.revision, withGroup.event.seq),
     },
   };
 }

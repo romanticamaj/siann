@@ -867,6 +867,19 @@ records who that is:
   meter therefore reads what the listener hears from the session, never the click. The offline graph (`engine::compileDocument`) is the same up to the
   master bus, which is its output: the master gain applies there too, with no
   meter and no click, so offline and realtime renders agree.
+- The master as a channel (m6c-engine-master-channel; decided by Fable,
+  delegated by the maintainer, 2026-11-18, UI redesign 10.11; amends the M5b
+  rule that the master holds a gain only): the full order is the master sum, the
+  master inserts (stereo, `PluginNode(2, ...)`, in the order of `master.inserts`;
+  a slot whose plugin did not load passes through, as on a bus), the master fader
+  (`master.gain`: the gain, then the mute, ramped as a track's), the master meter,
+  the driver's duck and rise, the loudness meter, the click, device-side SRC. The
+  offline graph has the same inserts and fader. A muted master outputs silence
+  in realtime and in an offline render; the master meter and the loudness meter,
+  which follow it, read silence, while every track, bus and input meter before
+  it keeps running. The click and the count-in are added by the graph driver
+  after the graph's output, so the master mute never silences them (and the
+  offline driver has none). The master still has no pan.
 - Buses (m5b-engine-buses-sends): a bus sums the tracks and buses that output to
   it and the sends that target it, then runs its inserts and its fader (gain, pan,
   mute) and feeds its meter (meter key `bus:<id>`). The meter legend lists the
@@ -1221,6 +1234,21 @@ PDC determines graph structure, so it is part of compilation, not a post-pass.
   driver's `latency()` sums it with the device terms into `recordOffsetFrames`.
   A latency change during a take does not move it (until cue mixes, the master
   path is the only monitored path).
+  Master inserts (m6c-engine-master-channel) sit after the last summing input,
+  the master's: they get no compensation delay of their own (every edge into
+  the master is aligned before them), and their latency adds to the graph's
+  total latency and so to `recordOffsetFrames` and `monitorInputPathFrames`,
+  like the latency of an insert on a bus every track passes through.
+  A keyed insert (m6c-sidechain), on the master or anywhere, is a node with two
+  inputs: the compiler aligns its main input and its key like any summing input
+  (`compensationDelay = max - edge` on each), so a key that arrives later than
+  the main signal delays the main edge into that insert, and that delay is part
+  of the owner's path latency (for a monitored track it is part of the track's
+  own inserts in `monitorPathLatency`; for the master it adds to the graph's
+  total latency). m6c-sidechain tests it from the document: a track with a
+  latent insert followed by a slot keyed by a second track carrying the same
+  clip nulls to exact zero offline and through the graph driver, and still nulls
+  when the latent insert is on the key's track instead.
   A captured MIDI event (m6b-midi-record) whose timeline sample is `t` is placed at
   `t - monitoredPathLatency - outputLatency (output SRC included) - midiInputDelay`,
   where `midiInputDelay` is the constant delay of MIDI input ("MIDI", Time): one device
@@ -1334,6 +1362,11 @@ PDC determines graph structure, so it is part of compilation, not a post-pass.
   another bus (m5b-engine-buses-sends), alignment happens at each bus input of a
   chain in turn: a three-level chain (track -> bus -> bus -> bus -> master) with a
   latent insert on each level nulls against a direct copy offline and in realtime.
+  The sidechain path is tested twice: in the graph (a key edge into a node's
+  second port, M1) and from the document (m6c-sidechain: a slot's `sidechain`
+  compiled by `compileDocument` and by the playback engine, nulling to exact zero
+  with the latent insert on either track, on a bus source and on a keyed bus or
+  master slot).
 - The main output pair, the test tone and the device-input meters (m5c-engine-io,
   Protocol v0 item 46) change no latency term: the pair shares the device's output
   latency, and the tone and the meters are outside the graph and PDC.
@@ -1778,7 +1811,8 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   delegation (Fable rule), 2026-11-15): the target
   `{ref: "master:master", param: "gain"}` is the master gain, under the same
   lease rules; `gesture.end` commits one `master.set_gain`. The master has no pan
-  or mute target. It always exists as a target: while the `master` entity is
+  target; its mute (m6c-engine-master-channel) is the command `master.set_mute`,
+  not a gesture target, as a bus's mute is a command. It always exists as a target: while the `master` entity is
   absent its start value is 0, so `not_found` does not apply to it.
 - M5b (m5b-engine-buses-sends): the target `{ref: "bus:<id>", param: "gain"}` is
   a bus fader and `gesture.end` commits one `bus.set_gain`; the target
@@ -2165,6 +2199,31 @@ M5 amendments (m5-mixer, Protocol v0 item 24):
   prepares them on a worker (`prepareTakes`) and commits in a later tick
   (`commitPrepared`, below); `siann-cli` does both in one call (`commitTakes`). A take that
   captured nothing moves to `trash/`.
+- Take names: the `media.add` of a committed take carries a `name`, so the media of
+  a take is named in the document as an imported file's is (M5b `Media.name`), and a
+  client titles its clips with that name instead of `med_<takeId>`. The name is
+  `<track name>_<NN>` ("Vox_01", "Vox_02"), as Cubase names a recorded event: the
+  maintainer is a Cubase user, and beside a loop pass's lane word the title reads
+  "Vox_02 · Take 3" (UI redesign 3.5), where a name with the word "Take" in it
+  would say it twice. `NN` has two digits, zero-padded, and more past 99
+  ("Vox_100"). The track is the one the take's clips go on, read from main's head
+  when the take commits (for a take recovered onto a new track, that track's name,
+  which is the take id); a later `track.rename` does not rename the media. Each `/`
+  and `\` of the track's name becomes `-`, so the name never reads as a path (an
+  export may use it as a file name). A track name that is empty or only spaces
+  gives `Audio_<NN>`, Cubase's name for an unnamed track's events. The track's part
+  is cut to 230 bytes at a whole UTF-8 character, the same cut whatever the number,
+  so the name always fits the 255 bytes of a media name and the numbers of one
+  track name count on. The number is one more than the highest among the media of
+  main's head whose name is exactly that track part, `_` and 1 to 18 decimal
+  digits, however padded (a name a user gave counts: after "Vox_007" comes
+  "Vox_08"), and the takes of one commit count on in the order they commit, so the
+  engine gives no two media of the document the same take name; 01 when there is
+  none. The number is not a counter kept anywhere: a take an undo removed frees its
+  number, and the commands of the revision hold the name, so a replay, a save and a
+  reload give the same one. `media.rename` changes the name as any media's. A MIDI
+  take has no media and no name.
+  Decided by Fable, delegated by the maintainer, 2026-12-27.
 - Every end is named: `endedBy` is `stop` (asked for, `maxFrames` reached, or the
   capture window's end passed at a punch-out),
   `overflow` (a block did not fit the ring; `overflows` > 0), `disk` (the writer
@@ -2596,19 +2655,25 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
 - Overlapping clips on one track are summed. Takes are told apart by `Clip.lane` (M6b),
   which changes no sound; the take that is heard is the unmuted one. Comping over
   ranges and track alternatives come after M6b.
-- Plugin slots store their negotiated bus layout and sidechain configuration.
+- Plugin slots store their sidechain source (m6c-sidechain); the negotiated bus layout
+  is not document data yet.
 - M5b routing (m5b-engine-buses-sends; decided by the main session under the maintainer's Cubase-reference ruling, 2026-11-15: Cubase is the reference, and
   Cubase routes a Group channel to another Group). A track outputs to the master
   or to one bus, `track.set_output {trackId, output: {busId} | null}` (null the
   master); a bus outputs to the master or to another bus, `bus.set_output {busId,
   output: {busId} | null}` (null the master); a send goes from a track to a bus.
   Each is one revision declaring only the routed track or bus; an unknown track or
-  bus is `not_found`, another field `invalid_params`. Tracks are leaves: nothing
-  outputs or sends to a track, so a loop can only close through bus outputs. A
-  `bus.set_output` whose target is the bus itself, or a bus whose output chain
-  reaches it, is refused with `routing_cycle` and nothing changes; `validate()`
-  rejects a document whose bus outputs form a cycle (`routing_cycle`). A track's
-  output or send can never form one. The graph compiles nested buses in output
+  bus is `not_found`, another field `invalid_params`. Since m6c-sidechain a
+  channel X feeds Y when Y is X's output bus, the target bus of one of X's sends
+  (enabled or not: a disabled send stays in the graph), or the owner of a slot
+  whose `sidechain` is X. No channel may feed itself, directly or through others:
+  `plugin.set_sidechain`, `bus.set_output`, `track.set_output` and `send.add`
+  refuse the edit with `routing_cycle` and change nothing, and `validate()`
+  rejects such a document. A slot keyed by its own channel is the shortest loop
+  (the key is tapped after the fader, which is after the inserts). The relation
+  is computed from the document alone, whether or not the plugin has a sidechain
+  port or is loaded. (Before m6c-sidechain tracks were leaves, so a loop could
+  only close through bus outputs.) The graph compiles nested buses in output
   order, and PDC aligns at every bus input ("Latency model"). The alternative,
   buses that always feed the master in M5b with `routing_cycle` moved to M6c, was
   not taken.
@@ -2630,6 +2695,43 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
   always structural. The solo-silence set is computed from the document alone
   (offline and realtime agree): a solo exists when any track or bus has `solo`,
   a muted channel still counts for reach, and the master is never in the set.
+- M6c derived gain (m6c-groups-vca; decided by Fable, delegated by the maintainer,
+  under the Cubase-reference ruling of 2026-11-15). A track or bus that is a
+  member of a group with a VCA ("siann-model", M6c `vca` and `group`) is heard at
+  its own gain (the static value, its gain lane's value, or a write pass's
+  absolute or trimmed override, each clamped to the member's own range as before)
+  plus the VCA's gain in dB, added after that clamp, so the sum may pass +24 dB.
+  A VCA at minus infinity silences its members. A VCA mute silences a member as
+  its own mute does: a track's pre-fader and post-fader sends included. A
+  post-fader send follows the VCA gain (it taps after the fader, which applies
+  it); a pre-fader send does not. The VCA changes no solo-silence set. The value
+  is computed from the document alone, so offline and realtime agree.
+  `vca.set_gain` and `vca.set_mute` are parameter changes of the members' faders
+  and of their tracks' sends (no recompile); `vca.add`, `vca.remove` and every
+  `group.*` structure command recompile. `group.adjust_gain`, `group.set_mute`
+  and `group.set_solo` change the members' own fields and take the path those
+  fields take (a parameter set, or a recompile when the solo-silence set
+  changes). Out of scope: automation lanes and gestures on a VCA, VCA solo,
+  nested VCAs, linking parameters other than gain, mute and solo.
+- M6c sidechain (m6c-sidechain; decided by Fable, delegated by the maintainer,
+  under the Cubase-reference ruling of 2026-11-15). The key of a slot is its
+  source channel's post-fader signal, stereo: what the source's fader outputs,
+  so it follows the source's gain, pan, mute, VCA and solo-silence, like a
+  post-fader send at unity (Cubase's output-as-side-chain). A sidechain changes
+  no solo-silence set: a key route does not count for reach, so soloing the
+  keyed channel silences its key unless the source is soloed too.
+  `plugin.set_sidechain` is structural and recompiles. The graph gives the
+  slot's PluginNode a second input port and one edge from the source's
+  post-fader tap (the bus fader's output for a bus) to it. The host hands the
+  key to the plugin's first input port after the main one: channel for channel,
+  a mono port takes the mean of left and right, further channels and further
+  ports get silence. A slot whose instance reports no channels on its sidechain
+  port (`sidechainChannels()` is 0: no `sidechain` capability, or a plugin that
+  refused the bus), a bypassed slot, and a slot without an instance keep the
+  routing in the document and get no key port and no key edge (and so no latency
+  from it): `engine::keyChannels` asks the instance for the channels, not for
+  the capability flag. A monitored track's key edge is an ordinary edge and
+  keeps its compensation.
 - The main output (m5c-engine-io, Protocol v0 item 46) is an adjacent pair of the
   running device's outputs, `first, first + 1`, chosen per engine and kept with the
   device selection, never in the document; the default is the first two, and a pair
@@ -2691,10 +2793,12 @@ SessionDocument
  |- tracks, buses, auxInputs, vcas, groups, ioPorts
  |- tempoMap, meterMap
  |- locators (singleton entity; punch reuses it in M5b, m5b-engine-punch-count-in)
- |- master (singleton entity, M5b; present only while its gain is not 0 dB)
+ |- master (singleton entity, M5b; gain, M6c mute and inserts; present only
+ |         while its gain is not 0 dB, it is muted or it has inserts)
  |- markers (table of marker entities, M5b; omitted while empty)
  |- automationLanes (table of automation_lane entities, M6a; omitted while empty)
  |- midiClips (table of midi_clip entities, M6b; omitted while empty)
+ |- vcas, groups (tables of vca and group entities, M6c; each omitted while empty)
  `- media: MediaPool (MediaSource by MediaId, content hash)
 
 Track
@@ -2711,13 +2815,19 @@ Clip            id, source MediaId, position (Position), sourceStart, length,
                 gain, fades, muted, lane (0 to 255, omitted while 0; M6b)
 MidiClip        id, track, position (MusicTime), length, events [tick, status,
                 data1, data2], lane, muted (M6b)
-PluginSlot      id, descriptor (format, uid), stateBlob (BlobId), busLayout, bypass
+PluginSlot      id, descriptor (format, uid), stateBlob (BlobId), bypass,
+                sidechain (the one track or bus that keys it; M6c). The
+                negotiated bus layout is not stored: the host negotiates it
+                at load
 Bus             id, name, fader (gain, pan, mute, solo), inserts, output (a bus
                 or the master)
 Send            id, source track, target bus, level, pre/post, enabled (send pan
                 is not in M5b)
 AutomationLane  id, target {ref, param}, read, points [{position, value}]
                 (M6a; write modes are state of a pass, not of the lane)
+Vca             id, name, gain, mute (M6c; no audio path, pan, solo or inserts)
+Group           id, name, members [track or bus refs], vcaId? (M6c; a link group
+                with at most one VCA)
 ```
 
 Rules:
@@ -2737,12 +2847,14 @@ Rules:
 - M4 `plugin_slot` (m4-plugin-node; decided by Fable, delegated by the maintainer, 2026-11-08):
   `{id, trackId, format, uid, name, path, stateBlob, bypass}`. `path` is an
   install hint and is not part of `uid`; `stateBlob` is `"sha256:<hex>"` or
-  null; `busLayout` arrives with sidechain routing (M6c). `Track` gains
+  null; `sidechain` arrives with m6c-sidechain (below); `busLayout` is not
+  stored. `Track` gains
   `inserts`, the ordered slot ids (part of the track's hash). Commands:
   `plugin.insert {trackId, index, slotId, descriptor, stateBlob}` (`index` clamps
   to the end; `already_exists` on a used id), `plugin.remove {slotId}`,
   `plugin.set_bypass {slotId, bypass}`; `track.remove` declares its slots as
-  cascades. M5b (m5b-engine-buses-sends): a slot carries exactly one of
+  cascades (and, since M6c, the group it leaves; m6c-groups-vca, M6c `vca` and
+  `group` below). M5b (m5b-engine-buses-sends): a slot carries exactly one of
   `trackId` or `busId` (`busId` is omitted on a track's slot, so every existing
   slot hash holds, and `trackId` on a bus's slot; both or neither is
   `invalid_field`), `plugin.insert` takes
@@ -2753,7 +2865,19 @@ Rules:
   (`invalid_params` otherwise, `not_found` for an unknown one), instantiates a
   bus's plugin with two channels and completes with a `plugin.insert` carrying
   the same field; an `engine.status` `plugins[]` row carries `busId` in place
-  of `trackId` for a bus's slot. Validation checks the hash's form only: a blob absent from `blobs/` at
+  of `trackId` for a bus's slot. M6c (m6c-engine-master-channel): a slot carries
+  exactly one of `trackId`, `busId` or `master: true`; `master` is omitted
+  unless true, so every track and bus slot keeps its JSON and hash, and
+  `master: false` or two owners is `invalid_field`. A master slot is listed in
+  `master.inserts` and the reverse (`insert_mismatch`). `plugin.insert {master:
+  true, index, slotId, descriptor, stateBlob}` declares `{master:master,
+  plugin_slot:<id>}`, and `plugin.remove` of a master slot declares the same
+  pair; `plugin.insert` with two owners or `master: false` is `invalid_params`.
+  `plugin.instantiate {master: true, ...}` instantiates with two channels and
+  completes with that `plugin.insert`; `plugin.set_bypass` and the editor
+  methods address the slot by `slotId` unchanged, and the registry and approval
+  rules are the same. An `engine.status` `plugins[]` row carries `master: true`
+  in place of `trackId` or `busId` for a master slot. Validation checks the hash's form only: a blob absent from `blobs/` at
   instantiation loads the plugin with its default state and reports it `running`
   with `error {code: "state_missing"}`; rebuilding the document never needs the
   blob or the plugin. `inserts` is omitted from the track's JSON when it is
@@ -2911,7 +3035,7 @@ Rules:
   state, as a fade of length `"0"`). The schema stays `siann.entity.clip.v1` and
   clip mute adds no document format (the version rule below: an optional
   field omitted at its default does not move the version; the engine writes
-  the current format, `siann.session_document.v6` since m6b-midi-model), and any
+  the current format, `siann.session_document.v7` since m6c-groups-vca), and any
   document version may carry it, as `fadeIn` and `fadeOut`. Command
   `clip.set_mute {clipId, muted}`: `muted` is a required boolean (missing, not a
   boolean, or an extra field: `invalid_params`), an unknown clip `not_found`; it
@@ -2960,9 +3084,8 @@ Rules:
   while the gain is not 0 dB: the document holds at most one, a document that
   carries it with `gainMilliDb: 0` is rejected, it is omitted from the document
   JSON when absent, and every existing bundle, checkpoint and fixture keeps its
-  entity and document hashes. The master holds a gain only (E-11): the mockup's
-  master mute and buttons (`strip-master-mute`, `strip-master-buttons`) have no
-  field yet, which m5b-ui-inserts-master's plan has to account for. Command `master.set_gain {gainMilliDb}` declares exactly
+  entity and document hashes. In M5b the master held a gain only (E-11); M6c
+  (m6c-engine-master-channel, next paragraph) adds its mute and inserts. Command `master.set_gain {gainMilliDb}` declares exactly
   `{master:master}`, is one revision and undoable; `master.set_gain 0` removes
   the entity, so the document hashes as it did before the first set, and
   `plan.preview` shows `before: null` (or `after: null`) for the 0 dB side. The
@@ -2975,6 +3098,63 @@ Rules:
   the playback engine's entity diff picks a parameter set rather than a recompile
   without a field-level root comparison; the master will grow mute and inserts;
   and `locators` (E-1) set the precedent.
+  M6c (m6c-engine-master-channel; decided by Fable, delegated by the maintainer,
+  2026-11-18, UI redesign 10.11): the entity is `{schema:
+  "siann.entity.master.v1", id: "master", gainMilliDb, mute?, inserts?}`.
+  `mute` is written only as `true` and omitted while false; `inserts`, the
+  ordered ids of the master's plugin slots, is omitted while empty (`mute:
+  false`, an empty `inserts` or a value of the wrong kind is `invalid_field`, one
+  encoding per state). The entity exists while the gain is not 0 dB, or it is
+  muted, or it has inserts; a stored master with all three at their defaults is
+  `invalid_master`, and `gainMilliDb` stays required and may be 0 when `mute` or
+  `inserts` is present. `master.set_gain 0`, `master.set_mute false` and
+  `plugin.remove` of the last master slot each remove the entity when the rest
+  is at its default, so the document hashes as it did before; `master.set_gain`
+  keeps the mute and the inserts. Command `master.set_mute {muted}`: `muted` is
+  a required boolean (missing, not a boolean, or an extra field:
+  `invalid_params`); it declares exactly `{master:master}`, is one undoable
+  revision usable as a plan step, and setting the value the master already has
+  is a revision whose document is unchanged. There is no automation lane on the
+  master mute; a `plugin_slot:<id>` lane works on a master slot as on any slot.
+  The entity schema stays `siann.entity.master.v1` and the feature adds no
+  document format (the version rule: optional fields of an existing
+  entity type omitted at their defaults; the engine writes the current format,
+  v7 since m6c-groups-vca). `engine.capabilities` reports
+  `features.masterMute` and `features.masterInserts`, both true like
+  `features.buses`; `features.plugins` still says whether a plugin host exists.
+- M6c sidechain (m6c-sidechain; decided by Fable, delegated by the maintainer,
+  under the Cubase-reference ruling of 2026-11-15). A `plugin_slot` gains
+  `sidechain`, `{trackId}` or `{busId}`, the one channel whose signal keys the
+  slot; omitted when none, so every existing slot keeps its JSON and hash and the
+  document format stays v7 (the version rule: an optional field of an existing
+  entity type). A `sidechain` with both keys, neither, another key, a value of
+  the wrong kind or an empty id is `invalid_field`. Command `plugin.set_sidechain
+  {slotId, source: {trackId} | {busId} | null}`: one revision declaring only the
+  slot, undoable, usable as a plan step; an unknown slot, track or bus is
+  `not_found` (an empty id too, as a track or a bus of the kind the source named);
+  a missing, mistyped or extra field, or a source naming both or neither,
+  `invalid_params`; a source that would close a loop `routing_cycle`, nothing
+  changed. The slot may belong to a track, a bus or the master; the master is
+  never a source. `track.remove` and `bus.remove` clear `sidechain` on every
+  slot keyed by the removed channel and declare those slots as cascades
+  (`plugin_slot` is already in both `command.list` cascades); `plugin.remove`
+  needs nothing. `validate()` rejects a `sidechain` naming an unknown track or
+  bus (`unknown_track` or `unknown_bus`, as for a send) and a routing loop
+  (`routing_cycle`, "Channels and I/O"); a source that names both channels or
+  neither is `invalid_sidechain`, which only a document built in memory can
+  hold, since the reader refuses both shapes. `engine.capabilities` lists
+  `features.sidechain: true` and `plugin.set_sidechain` in `commands`; no
+  protocol method or MCP tool is added (MCP reaches it through `execute`); an
+  `engine.status` `plugins[]` row carries the slot's `sidechain` when set. Out
+  of scope in M6c: a pre-fader key tap, a key level, several sources on one
+  slot, the slot's stored `busLayout` (the host keeps negotiating it at load),
+  and any UI. The feature's manifest entry (`.claude/milestones/M6c.json`) went
+  from one acceptance item, "Sidechain inputs from the document line up with the
+  main input (null test)", to four, and from one spec section to five: the first
+  item is the original with its test layers named, the other three add the
+  command, the port mapping and the protocol surface, so the list is stricter
+  and includes the original. Acceptance expanded by the implementing branch,
+  accepted by Fable, delegated by the maintainer, 2026-12-28.
 - M5b `bus` and `send` (m5b-engine-buses-sends, UR-10; shapes from its plan
   phase, 2026-11-15; routing decided by the main session under the maintainer's Cubase-reference ruling, 2026-11-15, "Channels and I/O"): `bus` is
   `{schema: "siann.entity.bus.v1", id, name, channels: 2, gainMilliDb, pan, mute,
@@ -3010,10 +3190,15 @@ Rules:
   the bus only.
   `bus.remove` removes the bus's sends and slots, routes the tracks and buses
   that output to it to the master in the same revision, and declares all of them
-  as cascades; `track.remove` cascades the track's sends. `validate()` rejects a
+  as cascades; `track.remove` cascades the track's sends. Since M6c
+  (m6c-groups-vca) `track.remove` and `bus.remove` also drop the removed channel
+  from its group's `members` and declare that group (`group` in both
+  `command.list` cascades). `validate()` rejects a
   send or an output naming an unknown track or bus, a duplicate id in
   `Track.sends` or `root.busOrder`, a `busOrder` that differs from the bus
-  table, and a cyclic bus output chain (`routing_cycle`).
+  table, and a routing loop (`routing_cycle`): a cyclic bus output chain and,
+  since m6c-sidechain, any loop of the feeds relation that a key edge closes,
+  through tracks as well as buses ("Channels and I/O").
 - Document version rule (from m5b-engine-buses-sends and m5b-engine-markers,
   which both add entity types in wave 3): each feature that adds an entity type
   raises `siann.session_document` by one from origin/main when it lands (v3, then
@@ -3023,10 +3208,25 @@ Rules:
   m5b-engine-buses-sends landed first with v3, so m5b-engine-markers takes v4, and
   neither claims a number without checking origin/main. An optional field of an
   existing entity type that is omitted at its default (the clip fades, a track's
-  notes, a clip's `muted` or `lane`) does not raise the version: every earlier document
-  reads as before, and any version may carry the field. m6b-midi-model adds the
+  notes, a clip's `muted` or `lane`, the master's `mute` and `inserts` and a
+  slot's `master`, m6c-engine-master-channel) does not raise the version: every earlier document
+  reads as before, and any version may carry the field. One limit: a slot's
+  owner other than a track is read in v3 and later only. A v1 or v2 slot is a
+  track's and needs `trackId`, so a slot with `master: true` there is refused
+  when the document is read (`missing_field` for the `trackId`), as one with
+  `busId` is; the master's own `mute` reads in every version that has the
+  master (v2 and later), and its `inserts` then name v3 slots. No writer
+  produces a v1 or v2 document. m6b-midi-model adds the
   entity type `midi_clip`, so it takes v6, and the track kind `instrument` and
-  `Track.midiInput`, which mean nothing without it, are v6's too.
+  `Track.midiInput`, which mean nothing without it, are v6's too. The three wave-1
+  features of M6c (m6c-groups-vca, m6c-sidechain, m6c-engine-master-channel) run
+  in parallel, and each that changes the format takes the next free version at
+  landing: the first to merge takes v7, a later one rebases onto it, takes v8 and
+  regenerates its fixtures. m6c-groups-vca adds the entity types `vca` and
+  `group` and, written against v6, claims v7. m6c-sidechain adds only the
+  optional `plugin_slot.sidechain` and takes no version: v7 stays current, and a
+  document of any version may carry the field (a `busId` source needs a bus, so
+  v3 or later in practice).
 - M5b `marker` (m5b-engine-markers, UI redesign E-8 / UR-9): a marker is a
   document entity of its own, `{schema: "siann.entity.marker.v1", id, number,
   name, position, length?}`, ref `marker:<id>`, with its own Merkle leaf. `id` is
@@ -3237,13 +3437,84 @@ Rules:
     track of kind `instrument` and `Track.midiInput`. v1 to v5 are read through
     migrations that add nothing (every entity and document hash is kept) and are
     rejected when they carry any of the three (`unknown_field` for `midiClips` and
-    `midiInput`, `invalid_field` for the kind). The engine always writes v6, and an
-    earlier bundle is rewritten as v6 at its next checkpoint while its journal
-    records stay as written.
+    `midiInput`, `invalid_field` for the kind). From m6b-midi-model to
+    m6c-groups-vca, which brings v7 (below), the engine wrote v6, and an earlier
+    bundle was rewritten at its next checkpoint while its journal records stayed
+    as written.
   - The app holds the clips in its read model and draws none (no MIDI UI is in M6b,
     "MIDI"); an instrument track has its header and its strip like any track.
     Their audio input and record enable are there too, and the engine refuses them
     (`invalid_params`, `no_input`); the feature that brings the MIDI UI replaces them.
+- M6c `vca` and `group` (m6c-groups-vca; decided by Fable, delegated by the
+  maintainer, under the Cubase-reference ruling of 2026-11-15: a link group plus a
+  VCA fader, research/2026-11-13-cubase-reference.md 5.7):
+  - `vca` is a document entity of its own, `{schema: "siann.entity.vca.v1", id,
+    name, gainMilliDb, mute}`, ref `vca:<id>`, with its own Merkle leaf.
+    `gainMilliDb` has the track gain's range, JSON form and error (`invalid_gain`);
+    `name` follows the Names rule (`invalid_name`). A VCA has no audio path, no
+    pan, no solo and no inserts: it only scales its members ("Channels and I/O",
+    M6c derived gain).
+  - `group` is a document entity of its own, `{schema: "siann.entity.group.v1",
+    id, name, members, vcaId?}`, ref `group:<id>`, with its own Merkle leaf.
+    `members` is a sorted, duplicate-free list of refs `track:<id>` or `bus:<id>`
+    (it may be empty); `vcaId` names the group's VCA and is omitted while the
+    group has none.
+  - `Document::validate` codes: a member or a `vcaId` that names no entity is
+    `unknown_entity`; a member ref that is not `track:<id>` or `bus:<id>` (the
+    master, a VCA, a group, anything else), an unsorted or duplicated `members`
+    list is `invalid_field`; a channel that is a member of two groups is
+    `group_conflict` (reported on the later group in id order). So a channel has
+    at most one VCA, and VCAs do not nest.
+  - The `vcas` and `groups` tables are sorted by id and omitted from the JSON
+    while empty, so every v1 to v6 document, checkpoint and fixture keeps its
+    entity and document hashes.
+  - VCA commands, each one revision declaring exactly `{vca:<id>}`, undoable and
+    usable as a plan step: `vca.add {vcaId, name}` (a VCA at 0 dB, not muted;
+    `already_exists` on a used id), `vca.rename {vcaId, name}`,
+    `vca.set_gain {vcaId, gainMilliDb}`, `vca.set_mute {vcaId, mute}`, and
+    `vca.remove {vcaId}`, which also clears `vcaId` in every group that names the
+    VCA and declares those groups as cascades (`vca.remove: [group]` in
+    `command.list`). No member track or bus is declared or changed by any VCA
+    command: its entity hash holds, and it is absent from the journal's diff and
+    from `session.changed`.
+  - Group structure commands, each one revision declaring exactly `{group:<id>}`:
+    `group.add {groupId, name, members?, vcaId?}` (`members` default empty,
+    `vcaId` a VCA's id when given: a group without a VCA leaves the field out, and
+    `vcaId: null` is `invalid_params` here, `null` being `group.set_vca`'s way to
+    clear it; `already_exists` on a used id), `group.remove {groupId}`,
+    `group.rename {groupId, name}`, `group.set_members {groupId, members}` and
+    `group.set_vca {groupId, vcaId | null}`. `members` is given in any order and
+    stored sorted; a duplicate is `invalid_params`, a member already in another
+    group `group_conflict`.
+  - Group edits, each ONE revision declaring every member and not the group:
+    `group.adjust_gain {groupId, deltaMilliDb}` adds the difference to each
+    member's own gain (a member at minus infinity stays there; if any member would
+    leave the gain range the command is `invalid_gain` and nothing changes;
+    automation lanes are not touched), `group.set_mute {groupId, mute}` and
+    `group.set_solo {groupId, solo}` set each member's flag. One undo restores
+    every member. On a group with no members each of the three is still one
+    revision: it declares nothing, changes no entity (the document hash holds and
+    the journal record's diff is empty) and is undone like any other. Its
+    params are checked all the same (a missing or mistyped field is
+    `invalid_params`); with no member there is no gain to leave the range, so no
+    `invalid_gain`.
+  - An unknown group, VCA or member is `not_found`; any other field, a missing or
+    mistyped one included, `invalid_params`.
+  - `track.remove` and `bus.remove` drop the removed channel from its group's
+    `members` and declare that group (`group` in their `command.list` cascades).
+  - Out of scope in M6c: automation lanes and gestures on a VCA (a lane target
+    `vca:<id>` stays `invalid_lane_target`, and `invalid_params` from
+    `automation.add_lane`, like any target the lanes do not take), VCA solo, nested VCAs, and linking any
+    parameter other than gain, mute and solo. No UI ships with this feature: the
+    app learns the two entity types so that a `session.changed` naming them does
+    not break its sync (the UI redesign's "Groups, VCA, link groups" row has no
+    feature in the M6c manifest yet).
+  - The document format is `siann.session_document.v7`: v7 may hold `vcas` and
+    `groups`. v1 to v6 are read through migrations that add nothing (every entity
+    and document hash is kept); a v1 to v6 document that carries either table is
+    rejected (`unknown_field`). The engine always writes v7, and an earlier bundle
+    is rewritten as v7 at its next checkpoint while its journal records stay as
+    written.
 
 ### siann-command (pure C++) — the core of SIANN
 
@@ -3278,6 +3549,15 @@ Rules:
   documents; the actual changed IDs must be a subset of the declared ones, otherwise
   the command fails and nothing is published. The journal records the actual diff.
 - VCA and group effects on derived values (effective gain) are not "touched" entities.
+  Defined by m6c-groups-vca (siann-model, M6c `vca` and `group`): `vca.add`,
+  `vca.rename`, `vca.set_gain`, `vca.set_mute` and `vca.remove` declare exactly
+  `{vca:<id>}` (`vca.remove` also the groups whose `vcaId` it clears, as
+  cascades), and a member's heard gain changes with no member declared, diffed or
+  in `session.changed`. `group.add`, `group.remove`, `group.rename`,
+  `group.set_members` and `group.set_vca` declare exactly `{group:<id>}`.
+  `group.adjust_gain`, `group.set_mute` and `group.set_solo` are ONE revision each
+  that declares every member (and not the group), so one undo restores them all.
+  `track.remove` and `bus.remove` cascade to the group of the removed channel.
 - Automation commands (m6a-lanes): `automation.add_lane`, `automation.remove_lane`,
   `automation.set_points` and `automation.set_read`, each one revision declaring
   exactly `{automation_lane:<id>}`; their parameters, codes and cascades are in
@@ -3373,7 +3653,9 @@ Jobs v0, recover (m6b-commit-off-thread; "Recording"):
 Jobs v0, plugins (m4-plugin-node; decided by Fable, delegated by the maintainer, 2026-11-08):
 
 - `plugin.instantiate {trackId, index, descriptor: {format, path?, uid?},
-  stateBlob?}` runs on the command thread (the main thread in M4) inside the
+  stateBlob?}` (in place of `trackId`, `busId` from m5b-engine-buses-sends or
+  `master: true` from m6c-engine-master-channel: exactly one owner, the master's
+  plugin instantiated with two channels as a bus's) runs on the command thread (the main thread in M4) inside the
   request, not on the worker: it resolves the descriptor through the plugin
   registry (Protocol v0 item 21; m5-plugin-registry) and instantiates the
   approved install's path, never one the request names and never with a probe of
@@ -3743,7 +4025,11 @@ Decisions of 2026-11-15 (m5b-engine-agent-requests; human gate
     so a marker edit changes neither the root's hash nor any other entity's. A MIDI
     clip is an entity of type `midi_clip` with ref `midi_clip:<id>` and its own leaf
     likewise; the ticks of its events are decimal strings, their status and data
-    bytes JSON integers (m6b-midi-model). The left and right locators
+    bytes JSON integers (m6b-midi-model). A VCA is an entity of type `vca` with
+    ref `vca:<id>` and a group an entity of type `group` with ref `group:<id>`,
+    each with its own leaf (m6c-groups-vca): a VCA or group edit changes no
+    member's hash, and a group's `members` and `vcaId` are part of the group's
+    hash alone. The left and right locators
     are a singleton entity of type `locators` with ID `locators`:
     `{schema: "siann.entity.locators.v1", id: "locators", left, right}`, both
     audio-domain frames as decimal strings, `0 <= left < right <= 2^42`
@@ -3785,9 +4071,11 @@ GraphCompiler
    - flattened clip lists, automation segments, tempo lookup
 
 PreparedGraph   nodes (TrackNode, ClipPlayerNode, MidiSourceNode,
-                PluginNode, BusNode, SendNode, SidechainNode, InputNode,
+                PluginNode, BusNode, SendNode, InputNode,
                 DiskWriterTap, MeterNode, FakeLatency in test builds), schedule,
-                epoch
+                epoch. There is no sidechain node: a keyed slot's PluginNode
+                has a second input port, the key, fed by an ordinary edge
+                (m6c-sidechain)
 
 Engine
   +process(block)       audio callback: drain graphInbox, paramInbox; render;
@@ -3962,6 +4250,42 @@ Shared by both targets:
 - The interface is message-shaped and never exposes raw pointers into plugin
   internals, so a later out-of-process worker (shared-memory audio ring, messages for
   params and state) can implement it without changing callers.
+- m6c-sidechain: the instance takes the block's key as a second input view
+  (`processWithKey(input, key, output, events)`; the key is empty when the slot
+  has none, and `process` is the no-key form) and reports the channel count of
+  its sidechain port (`sidechainChannels()`, 0 without one); CLAP maps the key to
+  its second audio input port, JUCE's formats to the channels of the second input
+  bus. JUCE's formats enable that bus only while the slot is keyed: the owner of
+  the instance (the instance table before each compile, a render's instance set
+  when it loads) calls `PluginControl::setSidechainEnabled(keyed)` with whether
+  the slot names a source, and the host enables the bus for a keyed slot and
+  puts it back as the plugin had it at load when the key goes. An unkeyed slot
+  therefore runs the plugin with the buses it had before sidechains existed: a
+  VST3 that listens to its aux bus whenever the bus is active is not keyed by
+  silence. (The branch first enabled the bus at load for every plugin; changed
+  before landing, 2026-12-28.) The change re-prepares the plugin on the main
+  thread with no block inside it, like `setState`: a block in flight finishes,
+  later ones pass their input through until it returns, the plugin's delay
+  lines start empty, and latency and tail are read again; the held-out block
+  reads none of the channel layout being changed. `sidechainChannels()` is 0
+  while the bus is disabled. The `sidechain` capability says the port is
+  usable: for CLAP the second audio input port exists; for JUCE's formats the
+  second input bus is enabled with channels, or the plugin let the host enable
+  it with at least one channel, within the channel limit, when the host tried
+  at load (before `prepareToPlay`, the bus disabled again afterwards). A plugin
+  that lists a second input bus and refuses to enable it reports no capability,
+  no channels, and gets no key. Mapping is by
+  port, never by flat channel index, so a mono track in front of a stereo main
+  port does not shift the key: the main view fills the first port channel for
+  channel, the key fills the second (a mono port takes the mean of left and
+  right), further channels and further ports get silence. No lock, allocation or
+  copy beyond the scratch already preallocated. The CLAP test plugin's
+  `sidechain` layout and the desktop test plugin's `sidechain` layout each output
+  main minus key (before the delay), so each adapter has a null test; both have a
+  `sidechainMono` layout for the mean. The desktop test plugin also has
+  `sidechainExternal` (while its bus is enabled it outputs the key alone: the
+  test that an unkeyed slot still hears its main input) and `sidechainRefused`
+  (the bus is listed and never enabled).
 - Capability flags per instance (sample-accurate params, MIDI in/out, sidechain,
   variable latency, editor) are reported to the command layer and to agents. Where
   (m4-juce-formats, decided 2026-11-08): `engine.capabilities` carries the host's
@@ -4375,6 +4699,15 @@ Protocol v0, agent methods (decided with m3-mcp; the MCP mapping is in
       true) to `engine.capabilities`; m5b-engine-markers adds `features.markers:
       true` and the commands `marker.add`, `marker.move`, `marker.rename` and
       `marker.remove` to `commands` (no new method or MCP tool).
+      m6c-engine-master-channel adds `features.masterMute` and
+      `features.masterInserts` (both true) and the command `master.set_mute` to
+      `commands`; MCP reaches it and `plugin.insert {master: true}` through
+      `execute` (no new method or MCP tool), and an `engine.status` `plugins[]`
+      row of a master slot carries `master: true` in place of `trackId`.
+      m6c-sidechain adds `features.sidechain` (true) and the command
+      `plugin.set_sidechain` to `commands`; MCP reaches it through `execute` (no
+      new method or MCP tool), and an `engine.status` `plugins[]` row carries the
+      slot's `sidechain` (`{trackId}` or `{busId}`) when it has one.
     - `engine.capabilities {}` -> `{about, scope, scopes: ["propose", "trusted"],
       commands, methods, features: {plans: true, proposals: true, audition: <a port
       is present>, transport: <a port is present>, render: true, plugins,
@@ -5713,11 +6046,12 @@ MySong.siann/                    a directory
   `session_locked` too. A reused pid keeps a stale lock alive until that process
   ends; the user removes the file by hand then.
 - Atomic writes everywhere (temp + rename). Version field and migration functions
-  for every format change. The checkpoint's document is `siann.session_document.v6`
-  since m6b-midi-model (v2 from m5-ui-engine-loop-click, v3 from
-  m5b-engine-buses-sends, v4 from m5b-engine-markers, v5 from m6a-lanes); a v1 to
-  v5 checkpoint and journal records of those versions are read through the
-  migrations of "siann-model", the checkpoint is rewritten as v6 at the next
+  for every format change. The checkpoint's document is `siann.session_document.v7`
+  since m6c-groups-vca (v2 from m5-ui-engine-loop-click, v3 from
+  m5b-engine-buses-sends, v4 from m5b-engine-markers, v5 from m6a-lanes, v6 from
+  m6b-midi-model); a v1 to
+  v6 checkpoint and journal records of those versions are read through the
+  migrations of "siann-model", the checkpoint is rewritten as v7 at the next
   checkpoint, and
   the journal records stay as written.
 - The checkpoint may carry `transport: {cycle: <bool>, punch: {in: <bool>, out:
@@ -6350,7 +6684,7 @@ review instead of pushing on.
 | Milestone | Scope | Exit criteria | Kill criterion |
 |---|---|---|---|
 | M0 Spike | Electron + engine helper process on macOS and Windows; JUCE hosting inside the engine helper process; IXWebSocket server; `siann-host-api` interfaces drafted | Engine starts/stops with the app; renderer connects with token handshake; one third-party VST3 and one AU load, save/restore state, report latency, open editors; signed (Developer ID, hardened runtime) and notarized macOS build runs, built by hand once; focus/Cmd-Tab behavior acceptable | No acceptable editor-window behavior on macOS after 2 weeks: evaluate engine-in-main-process or Tracktion |
-| M1 Headless core | time, midi, model, command, revision DAG, journal WAL, checkpoints, session bundle, JCS and Merkle hashing, `siann-host-api`, minimal graph (GraphCompiler, PreparedGraph, ClipPlayerNode, TrackNode with gain, BusNode, SendNode, SidechainNode, MeterNode, FakeLatency), WAV/FLAC decode via dr_libs, offline import conversion, synchronous offline render, CLI | CLI creates a session, imports audio, places clips, sets gain, renders WAV; replay gives identical document hashes; offline PDC null tests pass across direct, send, aux and sidechain paths with static `FakeLatency`; a kill at each commit step (after blob write, after journal append, during checkpoint replace) recovers correctly; Node and C++ pass the same JCS, hash and time fixtures | Structural sharing too slow for 500-track documents: revisit data structure |
+| M1 Headless core | time, midi, model, command, revision DAG, journal WAL, checkpoints, session bundle, JCS and Merkle hashing, `siann-host-api`, minimal graph (GraphCompiler, PreparedGraph, ClipPlayerNode, TrackNode with gain, BusNode, SendNode, the sidechain key edge into a node's second input port (no node of its own), MeterNode, FakeLatency), WAV/FLAC decode via dr_libs, offline import conversion, synchronous offline render, CLI | CLI creates a session, imports audio, places clips, sets gain, renders WAV; replay gives identical document hashes; offline PDC null tests pass across direct, send, aux and sidechain paths with static `FakeLatency`; a kill at each commit step (after blob write, after journal append, during checkpoint replace) recovers correctly; Node and C++ pass the same JCS, hash and time fixtures | Structural sharing too slow for 500-track documents: revisit data structure |
 | M2 Realtime engine | graph driver, control dispatcher and queues from revision 3 (tested first against a fake audio device), JUCE device, transport, single-threaded graph, structural and parameter channels, outboxes, retire queue, state migration, runtime latency changes, disk streaming, input node, simple recording to disk, device-side SRC | 32 tracks playback without xruns (deadline misses, measured by `siann-cli bench`; disk underruns and SRC underfill also zero) at 256 samples, also with SRC active (44.1 kHz session on a 48 kHz WASAPI shared device); SRC quality and record-offset tests pass; realtime PDC null tests pass, including a latency change during playback; gesture via parameter channel; record 10 minutes and recover after kill; realtime-safety checks clean | Persistent xruns not fixable within the design: Tracktion decision gate |
 | M3 Agent access | Protocol server, consistency and security rules, MCP adapter, plans with approval, rollback, audition | An MCP client builds a session through approved plans, rolls back, auditions a branch; reconnect and gap sync tested | — |
 | M4 Plugins | CLAP host first (both targets), then JUCE VST3/AU; capabilities; hostile test plugin | Third-party plugins load, save state, compensate latency, survive restart; capability flags exposed to agents | — |

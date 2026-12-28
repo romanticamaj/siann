@@ -41,6 +41,7 @@ struct PluginInstantiateRequest {
     std::string slotId;   // chosen by the server, unused in the head document
     std::string trackId;  // exists in the head document; empty for a bus's slot
     std::string busId;    // exists in the head document; empty for a track's slot (m5b-engine-buses-sends)
+    bool master = false;  // the master's slot: trackId and busId empty (m6c-engine-master-channel)
     std::int64_t index = 0;
     PluginDescriptorInfo descriptor;
     // A blob already in <bundle>/blobs to restore ("sha256:<hex>"); empty: the
@@ -69,6 +70,8 @@ struct PluginStatus {
     std::string slotId;
     std::string trackId;  // empty for a bus's slot
     std::string busId;    // empty for a track's slot (m5b-engine-buses-sends)
+    bool master = false;  // the master's slot (m6c-engine-master-channel)
+    std::optional<model::SidechainSource> sidechain;  // the slot's key source (m6c-sidechain)
     std::string format;
     std::string uid;
     bool running = false;  // false: "missing"

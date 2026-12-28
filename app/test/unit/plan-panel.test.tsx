@@ -202,7 +202,10 @@ test('while the plan is heard the ticks are disabled with the reason, B is press
     assert.match(tick[0], /disabled=""/);
     assert.ok(tick[0].includes(`title="${t('plans.ticksLocked')}"`), tick[0]);
   }
-  assert.ok(heard.includes('data-testid="plan-ticks-locked"'));
+  // The head's right-hand words are the short ones (the en row stays on one
+  // line beside "Changes · listening to N"); the whole reason is their tooltip.
+  assert.ok(heard.includes(`<span data-testid="plan-ticks-locked" title="${t('plans.ticksLocked')}">${t('plans.ticksLockedShort')}</span>`), heard);
+  assert.equal(t('plans.ticksLockedShort'), 'Ticks locked');
   assert.ok(!heard.includes('data-testid="steps-all"') && !heard.includes('data-testid="steps-none"'));
   assert.ok(heard.includes('Changes · listening to 2'));
   assert.match(heard, /data-testid="plan-listen-b"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*data-testid="plan-listen-b"/);
@@ -290,6 +293,10 @@ test('while the card settles Apply is disabled and its reason is its tooltip and
   const id = /aria-describedby="([^"]+)"/.exec(button)?.[1];
   assert.ok(id, 'described by an element');
   assert.ok(markup.includes(`id="${id}" hidden="">${t('actionReason.settling')}</span>`), 'whose text is the reason');
+  // The reason stands before the button, so Apply is still the row's last
+  // child and keeps plans-a's width while it is disabled (shell.css, .acts > :last-child).
+  assert.match(markup, /<span id="[^"]+" hidden="">[^<]*<\/span><button[^>]*data-testid="plan-approve-apply"/, 'the reason before its button');
+  assert.match(markup, /data-testid="plan-approve-apply"[^>]*>(?:(?!<\/button>).)*<\/button><\/div>/s, 'Apply ends the row');
   // Reject and the A/B pair stay.
   assert.doesNotMatch(/<button[^>]*data-testid="plan-reject"[^>]*>/.exec(markup)![0], / disabled=""/);
   assert.doesNotMatch(/<button[^>]*data-testid="plan-listen-b"[^>]*>/.exec(markup)![0], / disabled=""/);

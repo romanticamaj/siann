@@ -16,10 +16,13 @@ export type EntityType =
   | 'send'
   | 'marker'
   | 'automation_lane'
-  | 'midi_clip';
+  | 'midi_clip'
+  | 'vca'
+  | 'group';
 
 export const ENTITY_TYPES: readonly EntityType[] = [
   'root', 'media', 'track', 'clip', 'plugin_slot', 'locators', 'master', 'bus', 'send', 'marker', 'automation_lane', 'midi_clip',
+  'vca', 'group',
 ];
 
 export interface TempoPoint {
@@ -126,6 +129,9 @@ export interface PluginSlotEntity {
   readonly path: string;
   readonly stateBlob?: string;
   readonly bypass: boolean;
+  // m6c-sidechain: the one channel whose post-fader signal keys the plugin,
+  // present only while set. Nothing draws it yet.
+  readonly sidechain?: { readonly trackId: string } | { readonly busId: string };
 }
 
 // The left and right locators (m5-ui-engine-loop-click): a singleton entity,
@@ -216,7 +222,30 @@ export interface MidiClipEntity {
   readonly muted?: true;
 }
 
+// A VCA (m6c-groups-vca; protocol-engine-v0.md): no audio passes through it;
+// the channels of each group that names it hear their own gain plus its gain,
+// and are silent while it is muted. Nothing draws it yet.
+export interface VcaEntity {
+  readonly schema: 'siann.entity.vca.v1';
+  readonly id: string;
+  readonly name: string;
+  readonly gainMilliDb: number;
+  readonly mute: boolean;
+}
+
+// A group (m6c-groups-vca): "track:<id>" and "bus:<id>" refs, sorted, a channel
+// in at most one group; vcaId present only while set. Nothing draws it yet.
+export interface GroupEntity {
+  readonly schema: 'siann.entity.group.v1';
+  readonly id: string;
+  readonly name: string;
+  readonly members: readonly string[];
+  readonly vcaId?: string;
+}
+
 export type Entity =
+  | VcaEntity
+  | GroupEntity
   | MidiClipEntity
   | AutomationLaneEntity
   | MarkerEntity
@@ -235,7 +264,7 @@ export interface EntityRef {
   readonly id: string;
 }
 
-const REF_RE = /^(root|media|track|clip|plugin_slot|locators|master|bus|send|marker|automation_lane|midi_clip):([A-Za-z0-9_-]{1,64})$/;
+const REF_RE = /^(root|media|track|clip|plugin_slot|locators|master|bus|send|marker|automation_lane|midi_clip|vca|group):([A-Za-z0-9_-]{1,64})$/;
 
 // "<type>:<id>" as session.fetch and changedIds name an entity; null for
 // anything else.
@@ -260,6 +289,9 @@ export const TABLES = [
   ['automationLanes', 'automation_lane'],
   // After the lanes (m6b-midi-model); only in a chunk that holds MIDI clips.
   ['midiClips', 'midi_clip'],
+  // After the MIDI clips, VCAs then groups (m6c-groups-vca); each only in a chunk that holds rows.
+  ['vcas', 'vca'],
+  ['groups', 'group'],
 ] as const;
 
 export interface SyncChunk {
@@ -284,6 +316,8 @@ export interface SyncChunk {
     readonly markers?: readonly MarkerEntity[];
     readonly automationLanes?: readonly AutomationLaneEntity[];
     readonly midiClips?: readonly MidiClipEntity[];
+    readonly vcas?: readonly VcaEntity[];
+    readonly groups?: readonly GroupEntity[];
   };
   readonly next: string | null;
 }

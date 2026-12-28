@@ -156,6 +156,34 @@ test('(a) a first launch: the name field has the focus; a name and Enter create 
   await expect(page.getByTestId('session-name')).not.toHaveAttribute('data-unsaved', 'true');
 });
 
+// The review of wave 5 (2026-12-28): "Will create" broke its path inside a
+// folder's name. It breaks after a separator: every line but the last ends
+// with \\ or /.
+test('(h) the "Will create" path wraps after a separator, never inside a name', async () => {
+  await launch();
+  await startView();
+  const where = page.getByTestId('start-where');
+  await expect(where.locator('wbr')).not.toHaveCount(0);
+  const lines = await where.evaluate((el) => {
+    const out = new Map<number, string>();
+    for (const node of el.childNodes) {
+      if (node.nodeType !== Node.TEXT_NODE) continue;
+      const text = node.textContent ?? '';
+      for (let i = 0; i < text.length; i += 1) {
+        const range = document.createRange();
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        const top = Math.round(range.getBoundingClientRect().top);
+        out.set(top, (out.get(top) ?? '') + text[i]);
+      }
+    }
+    return [...out.entries()].sort((a, b) => a[0] - b[0]).map((entry) => entry[1]);
+  });
+  expect(lines.join('')).toBe(await where.textContent());
+  expect(lines.length, 'the path is long enough to wrap in the form').toBeGreaterThan(1);
+  for (const line of lines.slice(0, -1)) expect(line, lines.join(' | ')).toMatch(/[\\/]$/);
+});
+
 test('(b) an existing name: Create disabled, nothing sent, the bundle untouched; Use "name 2" creates the sibling', async () => {
   const taken = createBundle(path.join(projects, 'Taken.siann'), 'Taken');
   const before = tree(taken);

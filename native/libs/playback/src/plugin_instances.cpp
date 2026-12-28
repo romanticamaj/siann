@@ -171,15 +171,25 @@ void PluginInstanceTable::sync(const model::Document& document) {
                 entry.slot = *slot;  // bypass and name follow the document
                 entry.inDocument = true;
                 entry.adopted = false;
+                keySlot(entry);
                 continue;
             }
         }
-        install(*slot, loadPlugin(*slot, hosts_, registry_, bundle_, sampleRate_, maxBlockFrames_));
+        keySlot(install(*slot, loadPlugin(*slot, hosts_, registry_, bundle_, sampleRate_, maxBlockFrames_)));
     }
     for (auto& [id, entry] : entries_) {
         entry->inDocument = present.count(id) != 0;
     }
     collect();
+}
+
+// m6c-sidechain: the instance's sidechain bus follows the slot's key, before the
+// compile asks for the slot's node (engine::keyChannels reads the channels). An
+// instance a graph still processes is held out of it meanwhile, as for setState.
+void PluginInstanceTable::keySlot(Entry& entry) {
+    if (entry.instance) {
+        entry.instance->control().setSidechainEnabled(entry.slot.sidechain.has_value());
+    }
 }
 
 void PluginInstanceTable::adopt(const model::PluginSlot& slot, std::unique_ptr<host::PluginInstance> instance,
@@ -241,6 +251,7 @@ std::unique_ptr<graph::Node> PluginInstanceTable::pluginNode(const model::Plugin
                                                     &entry.timer, &entry.parameters, &entry.heldNotes,
                                                     &entry.inputKeys);
     node->setBypass(slot.bypass);
+    node->setKeyChannels(engine::keyChannels(slot, *entry.instance));  // m6c-sidechain
     compiling_.insert(entry.index);
     return node;
 }
@@ -415,6 +426,7 @@ std::optional<PluginInstanceStatus> PluginInstanceTable::status(std::string_view
     out.slotId = entry.slot.id;
     out.trackId = entry.slot.trackId;
     out.busId = entry.slot.busId;
+    out.master = entry.slot.master;
     out.format = entry.slot.format;
     out.uid = entry.slot.uid;
     out.error = entry.error;
@@ -437,19 +449,23 @@ std::vector<PluginInstanceStatus> PluginInstanceTable::status(const model::Docum
     std::vector<PluginInstanceStatus> out;
     auto add = [&](const model::PluginSlot& slot) {
         if (auto one = status(slot.id)) {
+            one->sidechain = slot.sidechain;  // the document's, not the table's copy
             out.push_back(std::move(*one));
         } else {
             PluginInstanceStatus missing;
             missing.slotId = slot.id;
             missing.trackId = slot.trackId;
             missing.busId = slot.busId;
+            missing.master = slot.master;
+            missing.sidechain = slot.sidechain;
             missing.format = slot.format;
             missing.uid = slot.uid;
             missing.error = PluginProblem{"plugin_missing", "the slot has not been loaded yet"};
             out.push_back(std::move(missing));
         }
     };
-    // Tracks in order, then buses in order (m5b-engine-buses-sends).
+    // Tracks in order, then buses in order (m5b-engine-buses-sends), then the
+    // master's (m6c-engine-master-channel).
     for (const model::Track* track : document.tracksInOrder()) {
         for (const model::PluginSlot* slot : document.slotsOnTrack(track->id)) {
             add(*slot);
@@ -459,6 +475,9 @@ std::vector<PluginInstanceStatus> PluginInstanceTable::status(const model::Docum
         for (const model::PluginSlot* slot : document.slotsOnBus(bus->id)) {
             add(*slot);
         }
+    }
+    for (const model::PluginSlot* slot : document.slotsOnMaster()) {
+        add(*slot);
     }
     return out;
 }
@@ -474,6 +493,8 @@ RenderInstanceSet::RenderInstanceSet(const model::Document& document, const Plug
         if (loaded.instance) {
             // Read here, on the control thread: the render compiles on its own thread.
             parameterIds_.emplace(slot->id, parameterIds(*loaded.instance));
+            // m6c-sidechain: the sidechain bus of a keyed slot, before the compile.
+            loaded.instance->control().setSidechainEnabled(slot->sidechain.has_value());
             instances_.emplace(slot->id, std::move(loaded.instance));
         }
         if (loaded.error) {
@@ -500,6 +521,7 @@ std::unique_ptr<graph::Node> RenderInstanceSet::pluginNode(const model::PluginSl
     }
     auto node = std::make_unique<graph::PluginNode>(*found->second, channels, sampleRate_, false);
     node->setBypass(slot.bypass);
+    node->setKeyChannels(engine::keyChannels(slot, *found->second));  // m6c-sidechain
     return node;
 }
 

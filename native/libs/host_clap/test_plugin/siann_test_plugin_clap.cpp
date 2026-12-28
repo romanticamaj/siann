@@ -55,6 +55,9 @@
 // ports of instances created after it is set: "wide" has 32 channels on the main
 // ports, "buses" 16 stereo output ports (32 channels in all, each port within the
 // host's limit), "sidechain" a second input port and note ports in both directions.
+// m6c-sidechain: the sidechain layouts output main minus key, before the delay, so
+// a key equal to the main input nulls; "sidechainMono" is "sidechain" with a mono
+// second port, whose one channel is subtracted from both.
 // "instrument" (m6b-midi-graph) has a note input port of the MIDI dialect and no
 // latency with "latency" off: each note-on adds 1 to the input at its own sample,
 // before the delay and "gain", so an impulse says where the note landed, and
@@ -164,7 +167,9 @@ constexpr bool indexOf(clap_id id, std::uint32_t& index) {
     return true;
 }
 
-enum class Layout { stereo, wide, buses, sidechain, instrument, instrumentNotes };
+enum class Layout { stereo, wide, buses, sidechain, sidechainMono, instrument, instrumentNotes };
+
+constexpr bool isSidechain(Layout layout) { return layout == Layout::sidechain || layout == Layout::sidechainMono; }
 
 constexpr bool isInstrument(Layout layout) { return layout == Layout::instrument || layout == Layout::instrumentNotes; }
 
@@ -385,13 +390,20 @@ struct TestPlugin {
         const std::uint32_t active = delay.load(std::memory_order_relaxed);
         const clap_audio_buffer_t& input = process.audio_inputs[0];
         const clap_audio_buffer_t& output = process.audio_outputs[0];
+        // The sidechain layouts: the key port, subtracted before the delay.
+        const clap_audio_buffer_t* key =
+            isSidechain(layout) && process.audio_inputs_count > 1 ? &process.audio_inputs[1] : nullptr;
         const std::uint32_t channels = std::min({input.channel_count, output.channel_count, std::uint32_t{2}});
         constexpr std::uint32_t mask = ringFrames - 1;
         for (std::uint32_t c = 0; c < channels; ++c) {
             auto& line = ring[c];
+            const float* keyed = key == nullptr || key->channel_count == 0
+                                     ? nullptr
+                                     : key->data32[std::min(c, key->channel_count - 1)];
             for (std::uint32_t i = begin; i < end; ++i) {
                 const std::uint32_t write = (writeIndex + i) & mask;
-                line[write] = input.data32[c][i] + (i == begin ? impulse : 0.0f);
+                const float sample = keyed == nullptr ? input.data32[c][i] : input.data32[c][i] - keyed[i];
+                line[write] = sample + (i == begin ? impulse : 0.0f);
                 output.data32[c][i] = line[(write - active) & mask] * gain;
             }
         }
@@ -415,7 +427,7 @@ TestPlugin& self(const clap_plugin_t* plugin) { return *static_cast<TestPlugin*>
 std::uint32_t audioPortCount(const clap_plugin_t* plugin, bool isInput) {
     const Layout layout = self(plugin).layout;
     if (isInput) {
-        return layout == Layout::sidechain ? 2 : 1;
+        return isSidechain(layout) ? 2 : 1;
     }
     return layout == Layout::buses ? busesOutputPorts : 1;
 }
@@ -425,12 +437,13 @@ bool audioPortGet(const clap_plugin_t* plugin, std::uint32_t index, bool isInput
         return false;
     }
     const bool wide = self(plugin).layout == Layout::wide;
+    const bool mono = self(plugin).layout == Layout::sidechainMono && isInput && index == 1;
     *info = {};
     info->id = index;
     std::snprintf(info->name, sizeof(info->name), "%s %u", isInput ? "In" : "Out", static_cast<unsigned>(index));
     info->flags = index == 0 ? CLAP_AUDIO_PORT_IS_MAIN : 0;
-    info->channel_count = wide ? wideChannels : 2;
-    info->port_type = wide ? nullptr : CLAP_PORT_STEREO;
+    info->channel_count = wide ? wideChannels : mono ? 1 : 2;
+    info->port_type = wide ? nullptr : mono ? CLAP_PORT_MONO : CLAP_PORT_STEREO;
     info->in_place_pair = CLAP_INVALID_ID;
     return true;
 }
@@ -916,7 +929,7 @@ const void* pluginGetExtension(const clap_plugin_t* plugin, const char* id) {
         return &audioPorts;
     }
     if (std::strcmp(id, CLAP_EXT_NOTE_PORTS) == 0) {
-        return self(plugin).layout == Layout::sidechain || isInstrument(self(plugin).layout) ? &notePorts : nullptr;
+        return isSidechain(self(plugin).layout) || isInstrument(self(plugin).layout) ? &notePorts : nullptr;
     }
     if (std::strcmp(id, CLAP_EXT_PARAMS) == 0) {
         return &params;
@@ -1006,6 +1019,7 @@ const clap_plugin_t* factoryCreate(const clap_plugin_factory_t*, const clap_host
     test->layout = layout == "wide"              ? Layout::wide
                    : layout == "buses"           ? Layout::buses
                    : layout == "sidechain"       ? Layout::sidechain
+                   : layout == "sidechainMono"   ? Layout::sidechainMono
                    : layout == "instrument"      ? Layout::instrument
                    : layout == "instrumentNotes" ? Layout::instrumentNotes
                                                  : Layout::stereo;

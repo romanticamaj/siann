@@ -103,6 +103,13 @@ export interface Sequence {
     steps: SequenceStep[];
     sync: Sequence['sync'];
   };
+  // m6c-groups-vca: after the MIDI steps, in format v7: vca.add, group.add,
+  // vca.set_gain (the VCA alone), group.set_mute (its members) and track.remove of
+  // a member (its group), and a sync at the group.set_mute step.
+  groups: {
+    steps: SequenceStep[];
+    sync: Sequence['sync'];
+  };
 }
 
 export function sequence(): Sequence {

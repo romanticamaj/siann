@@ -217,7 +217,8 @@ test("the group heads are plans-a's: the name, then the card's place or the hist
   const zone = appRightZone(render());
   const grps = findAll(find(zone, hasClass('p-scroll'))!, hasClass('grp'));
   assert.deepEqual(grps.map((g) => g.children.map((c) => c.tag)), [['span', 'span'], ['span', 'span']]);
-  assert.deepEqual(grps.map((g) => g.children.map(textOf)), [['Waiting for you · 2', 'No. 1'], ['History', '2 plans']]);
+  // The place counts by arrival: in this fixture the plan that needs an update arrived first, so the card's is No. 2.
+  assert.deepEqual(grps.map((g) => g.children.map(textOf)), [['Waiting for you · 2', 'No. 2'], ['History', '2 plans']]);
   // The zh-TW words are plans-a's.
   const zh = translator('zh-Hant');
   assert.deepEqual([zh('plans.waiting', { count: 2 }), zh('plans.waitingPosition', { position: 1 }), zh('plans.history'), zh('plans.historyCount', { count: 4 })], ['待你決定 · 2', '第 1 份', '紀錄', '4 份']);

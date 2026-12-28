@@ -180,9 +180,10 @@ test('two files dropped on a track import and land on consecutive tracks at the 
   await expect(page.getByTestId(/^media-placeholder-/)).toHaveCount(0);
   await expect.poll(async () => (await clips()).length).toBe(2);
   const placed = (await clips()).sort((a, b) => a.trackId.localeCompare(b.trackId));
+  // A clip's title is its media's name without the audio file extension (UI redesign 3.0).
   expect(placed.map((c) => [c.trackId, c.position, c.title])).toEqual([
-    ['trk_b', String(BEAT), 'kick.wav'],
-    ['trk_c', String(BEAT), 'snare.wav'],
+    ['trk_b', String(BEAT), 'kick'],
+    ['trk_c', String(BEAT), 'snare'],
   ]);
   // The Media tab lists both.
   await openMedia(page);
@@ -202,7 +203,7 @@ test('two files dropped on a track import and land on consecutive tracks at the 
   await expect.poll(async () => (await clips()).some((c) => c.trackId === 'trk_a')).toBe(true);
   const third = (await clips()).find((c) => c.trackId === 'trk_a')!;
   expect(third.mediaId).toBe(placed[0]!.mediaId);
-  expect(third.title).toBe('kick.wav');
+  expect(third.title).toBe('kick');
 
   // Undo: N undos remove the N clips of a drop; the media stay until further undos.
   await page.getByTestId('zone-project').click({ position: { x: 5, y: 5 } });

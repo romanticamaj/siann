@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -61,10 +62,18 @@ public:
         settled.emplace_back(slot.id, inserted);
         settledSlots.push_back(slot);
     }
+    // As the engine's port does (EngineHost::requireInstance): a slot the
+    // document does not hold is not_found. Off unless a test sets slotExists.
+    void requireSlot(const std::string& slotId) const {
+        if (slotExists && !slotExists(slotId)) {
+            throw PluginPortError("not_found", "no plugin slot " + slotId);
+        }
+    }
     PluginEditorState openEditor(const std::string& slotId) override {
         if (editorRefusal) {
             throw PluginPortError(*editorRefusal, "no editor");
         }
+        requireSlot(slotId);
         open = true;
         return {slotId, true, 4242};
     }
@@ -72,6 +81,7 @@ public:
         if (editorRefusal) {
             throw PluginPortError(*editorRefusal, "no editor");
         }
+        requireSlot(slotId);
         open = false;
         return {slotId, false, 0};
     }
@@ -80,6 +90,7 @@ public:
         if (parameterRefusal) {
             throw PluginPortError(*parameterRefusal, "the port refused the parameter");
         }
+        requireSlot(slotId);
         parameterSets.push_back({slotId, paramId, value});
     }
     std::vector<PluginStatus> plugins() const override { return reported; }
@@ -127,6 +138,7 @@ public:
     std::vector<model::PluginSlot> settledSlots;
     std::optional<std::string> refusal;
     std::optional<std::string> editorRefusal;
+    std::function<bool(const std::string&)> slotExists;  // unset: every slot id is taken
     bool open = false;
     struct ParameterSet {
         std::string slotId;
@@ -800,4 +812,187 @@ TEST_CASE("engine.status names a bus's slot by busId", "[protocol][plugin][buses
     CHECK(plugins[0].find("busId") == nullptr);
     CHECK(at(plugins[1], "busId").asString() == "b1");
     CHECK(plugins[1].find("trackId") == nullptr);
+}
+
+// ---- m6c-engine-master-channel: a plugin slot on the master --------------------
+
+TEST_CASE("plugin.instantiate takes the master as a third owner and inserts on it", "[protocol][plugin][master]") {
+    FakePluginPort port;
+    Fixture f(withPort(port));
+    const ConnectionId c = f.authed(true);
+    f.commit(c, Array{trackAdd("trk_1")});
+    const Value descriptor(Object{{"format", Value("clap")}, {"path", Value("/plugins/test.clap")}});
+
+    const Value started = f.ok(c, "plugin.instantiate",
+                               Value(Object{{"master", Value(true)}, {"index", Value(0)}, {"descriptor", descriptor}}));
+    CHECK(at(started, "state").asString() == "done");
+    const std::string slotId = at(at(started, "result"), "slotId").asString();
+    const model::PluginSlot* slot = f.head().document.pluginSlot(slotId);
+    REQUIRE(slot != nullptr);
+    CHECK(slot->master);
+    CHECK(slot->trackId.empty());
+    CHECK(slot->busId.empty());
+    REQUIRE(f.head().document.master() != nullptr);
+    CHECK(f.head().document.master()->inserts == std::vector<std::string>{slotId});
+    REQUIRE(f.head().commands.size() == 1);
+    CHECK(f.head().commands[0].op() == "plugin.insert");
+    CHECK(at(f.head().commands[0].json, "master").asBool());
+    REQUIRE(port.requests.size() == 1);
+    CHECK(port.requests[0].master);
+    CHECK(port.requests[0].trackId.empty());
+    CHECK(port.requests[0].busId.empty());
+    REQUIRE(port.settledSlots.size() == 1);
+    CHECK(port.settledSlots[0] == *slot);
+
+    const auto call = [&](Object params) {
+        params.emplace_back("index", Value(0));
+        params.emplace_back("descriptor", descriptor);
+        return f.call(c, "plugin.instantiate", Value(std::move(params)));
+    };
+    CHECK(errorCode(call(Object{{"master", Value(false)}})) == "invalid_params");
+    CHECK(errorCode(call(Object{{"master", Value(1)}})) == "invalid_params");
+    CHECK(errorCode(call(Object{{"master", Value(true)}, {"trackId", Value("trk_1")}})) == "invalid_params");
+    CHECK(errorCode(call(Object{{"master", Value(true)}, {"busId", Value("b1")}})) == "invalid_params");
+    CHECK(port.instantiated == 1);
+
+    // The registry's refusals come back as a failed job, as for a track.
+    for (const char* code : {"plugin_not_registered", "plugin_not_approved", "no_plugin_host"}) {
+        port.refusal = code;
+        const Value failed = call(Object{{"master", Value(true)}});
+        INFO(code);
+        CHECK(at(at(at(failed, "result"), "error"), "code").asString() == code);
+    }
+    port.refusal.reset();
+
+    // The editor methods and plugin.set_parameter address the slot by id,
+    // whatever its owner: they work on the master slot while it exists, through
+    // a port that refuses a slot the document does not hold.
+    port.slotExists = [&f](const std::string& id) { return f.head().document.pluginSlot(id) != nullptr; };
+    const Object bySlot{{"slotId", Value(slotId)}};
+    const std::string headBefore = f.head().envelope.id;
+    CHECK(errorCode(f.call(c, "plugin.open_editor", Value(Object{{"slotId", Value("slt_none")}}))) == "not_found");
+    CHECK_FALSE(port.open);
+    const Value opened = f.ok(c, "plugin.open_editor", Value(bySlot));
+    CHECK(at(opened, "slotId").asString() == slotId);
+    CHECK(at(opened, "editorOpen").asBool());
+    CHECK(port.open);
+    const Value set = f.ok(c, "plugin.set_parameter", setParameterParams(slotId, "8890", 0.25));
+    CHECK(at(set, "slotId").asString() == slotId);
+    REQUIRE(port.parameterSets.size() == 1);
+    CHECK(port.parameterSets[0].slotId == slotId);
+    CHECK(port.parameterSets[0].value == 0.25);
+    const Value closed = f.ok(c, "plugin.close_editor", Value(bySlot));
+    CHECK(at(closed, "slotId").asString() == slotId);
+    CHECK_FALSE(at(closed, "editorOpen").asBool());
+    CHECK_FALSE(port.open);
+    CHECK(f.head().envelope.id == headBefore);  // none of the three is a revision
+
+    // set_bypass and plugin.remove on the master slot, through command.execute.
+    f.commit(c, Array{Value(Object{{"op", Value("plugin.set_bypass")}, {"slotId", Value(slotId)}, {"bypass", Value(true)}})});
+    CHECK(f.head().document.pluginSlot(slotId)->bypass);
+    const Value removed = f.commit(c, Array{Value(Object{{"op", Value("plugin.remove")}, {"slotId", Value(slotId)}})});
+    CHECK(f.head().document.pluginSlot(slotId) == nullptr);
+    CHECK(f.head().document.master() == nullptr);
+    (void)removed;
+    // Once removed, the slot is gone for the editor methods too.
+    CHECK(errorCode(f.call(c, "plugin.open_editor", Value(bySlot))) == "not_found");
+    CHECK(errorCode(f.call(c, "plugin.close_editor", Value(bySlot))) == "not_found");
+    CHECK(errorCode(f.call(c, "plugin.set_parameter", setParameterParams(slotId, "8890", 0.5))) == "not_found");
+    CHECK(port.parameterSets.size() == 1);
+}
+
+TEST_CASE("engine.status names a master slot by master: true", "[protocol][plugin][master]") {
+    FakePluginPort port;
+    StatusPort transport;
+    ServerOptions options = withPort(port);
+    options.transportPort = &transport;
+    Fixture f(options);
+    const ConnectionId c = f.authed();
+    PluginStatus onMaster;
+    onMaster.slotId = "slt_m";
+    onMaster.master = true;
+    onMaster.format = "clap";
+    onMaster.uid = "org.siann.test-plugin";
+    onMaster.running = true;
+    port.reported = {onMaster};
+    const Value status = f.ok(c, "engine.status");
+    const auto& plugins = at(status, "plugins").asArray();
+    REQUIRE(plugins.size() == 1);
+    CHECK(at(plugins[0], "master").asBool());
+    CHECK(plugins[0].find("trackId") == nullptr);
+    CHECK(plugins[0].find("busId") == nullptr);
+}
+
+// ---- m6c-sidechain: a slot's key source -------------------------------------------
+
+TEST_CASE("engine.capabilities lists plugin.set_sidechain and features.sidechain", "[protocol][plugin][sidechain]") {
+    Fixture f;
+    const Value capabilities = f.ok(f.authed(), "engine.capabilities");
+    CHECK(at(at(capabilities, "features"), "sidechain").asBool());
+    bool listed = false;
+    for (const Value& name : at(capabilities, "commands").asArray()) {
+        listed = listed || name.asString() == "plugin.set_sidechain";
+    }
+    CHECK(listed);
+}
+
+TEST_CASE("plugin.set_sidechain through command.execute is one revision; fetch carries the slot's sidechain",
+          "[protocol][plugin][sidechain]") {
+    Fixture f;
+    const ConnectionId c = f.authed();
+    f.commit(c, Array{trackAdd("trk_a"), trackAdd("trk_b"),
+                      Value(Object{{"op", Value("plugin.insert")},
+                                   {"trackId", Value("trk_a")},
+                                   {"index", Value(0)},
+                                   {"slotId", Value("slt_k")},
+                                   {"descriptor", Value(Object{{"format", Value("clap")}, {"uid", Value("u")}})},
+                                   {"stateBlob", Value(nullptr)}})});
+    const auto before = f.head().envelope.documentHash;
+    const Value key = Value(Object{{"op", Value("plugin.set_sidechain")},
+                                   {"slotId", Value("slt_k")},
+                                   {"source", Value(Object{{"trackId", Value("trk_b")}})}});
+    const Value result = f.commit(c, Array{key});
+    REQUIRE(at(at(result, "revision"), "diff").asArray().size() == 1);
+    CHECK(at(at(result, "revision"), "diff").asArray()[0].asString() == "plugin_slot:slt_k");
+    const Value fetched = f.ok(c, "session.fetch", Value(Object{{"refs", Value(Array{Value("plugin_slot:slt_k")})}}));
+    const Value& slot = at(at(fetched, "entities").asArray()[0], "entity");
+    CHECK(at(at(slot, "sidechain"), "trackId").asString() == "trk_b");
+
+    // A key from the slot's own track is a loop; null clears it and the hash returns.
+    const auto execute = [&](Value command) {
+        return f.call(c, "command.execute", Value(Object{{"commands", Value(Array{std::move(command)})}}));
+    };
+    CHECK(errorCode(execute(Value(Object{{"op", Value("plugin.set_sidechain")},
+                                         {"slotId", Value("slt_k")},
+                                         {"source", Value(Object{{"trackId", Value("trk_a")}})}}))) == "routing_cycle");
+    f.commit(c, Array{Value(Object{{"op", Value("plugin.set_sidechain")},
+                                   {"slotId", Value("slt_k")},
+                                   {"source", Value(nullptr)}})});
+    CHECK(f.head().envelope.documentHash == before);
+}
+
+TEST_CASE("engine.status carries a slot's sidechain when it has one", "[protocol][plugin][sidechain]") {
+    FakePluginPort port;
+    StatusPort transport;
+    ServerOptions options = withPort(port);
+    options.transportPort = &transport;
+    Fixture f(options);
+    const ConnectionId c = f.authed();
+    PluginStatus keyed;
+    keyed.slotId = "slt_k";
+    keyed.trackId = "trk_a";
+    keyed.format = "clap";
+    keyed.uid = "u";
+    keyed.running = true;
+    keyed.sidechain = model::SidechainSource{"", "bus_s"};
+    PluginStatus plain = keyed;
+    plain.slotId = "slt_p";
+    plain.sidechain.reset();
+    port.reported = {keyed, plain};
+    const Value status = f.ok(c, "engine.status");
+    const auto& plugins = at(status, "plugins").asArray();
+    REQUIRE(plugins.size() == 2);
+    CHECK(at(at(plugins[0], "sidechain"), "busId").asString() == "bus_s");
+    CHECK(at(plugins[0], "sidechain").find("trackId") == nullptr);
+    CHECK(plugins[1].find("sidechain") == nullptr);
 }

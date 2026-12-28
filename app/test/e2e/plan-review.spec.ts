@@ -281,14 +281,37 @@ test('waiting plans sit apart from history; the card has plans-a\'s parts and no
   // The newest waiting plan is the card; the earlier one a waiting row above History.
   await expect(card(hash)).toBeVisible();
   await expect(page.getByTestId(`plan-${hash8(earlier)}`)).toHaveClass(/\bhrow\b/);
-  // plans-a's head: the count, and at the right the card's place among the waiting plans.
-  await expect(page.getByTestId('plan-group-waiting').locator(':scope > span')).toHaveText([t('plans.waiting', { count: 2 }), t('plans.waitingPosition', { position: 1 })]);
+  // plans-a's head: the count, and at the right the card's place among the waiting plans, counted
+  // by arrival: the newest of two is No. 2, and the earlier one, picked, No. 1.
+  await expect(page.getByTestId('plan-group-waiting').locator(':scope > span')).toHaveText([t('plans.waiting', { count: 2 }), t('plans.waitingPosition', { position: 2 })]);
+  await selectPlan(page, earlier);
+  await expect(page.getByTestId('plan-group-position')).toHaveText(t('plans.waitingPosition', { position: 1 }));
+  await selectPlan(page, hash);
+  await expect(page.getByTestId('plan-group-position')).toHaveText(t('plans.waitingPosition', { position: 2 }));
   const head = await page.getByTestId('plan-group-waiting').evaluate((grp) => {
     const [name, place] = [...grp.children].map((c) => c.getBoundingClientRect());
     return { atRight: Math.abs(grp.getBoundingClientRect().right - parseFloat(getComputedStyle(grp).paddingRight) - place!.right) < 1, apart: place!.left > name!.right };
   });
   expect(head).toEqual({ atRight: true, apart: true });
   await expect(page.getByTestId('plan-group-history')).toHaveCount(0);
+  // Apply keeps plans-a's width in every state: it ends at the row's right
+  // edge enabled, and disabled with a reason too (its hidden description
+  // stands before it, so it is still the row's last child).
+  const applyEdge = () =>
+    page.getByTestId('plan-actions').evaluate((acts) => {
+      const apply = acts.querySelector<HTMLElement>('[data-testid="plan-approve-apply"]')!;
+      const reject = acts.querySelector<HTMLElement>('[data-testid="plan-reject"]')!;
+      const inner = acts.getBoundingClientRect().right - parseFloat(getComputedStyle(acts).paddingRight);
+      return { toEdge: Math.abs(Math.round(inner - apply.getBoundingClientRect().right)), sameRow: Math.abs(apply.getBoundingClientRect().top - reject.getBoundingClientRect().top) < 1, disabled: (apply as HTMLButtonElement).disabled, last: acts.lastElementChild === apply };
+    });
+  await expect(page.getByTestId('plan-approve-apply')).toBeEnabled();
+  expect(await applyEdge()).toEqual({ toEdge: 0, sameRow: true, disabled: false, last: true });
+  await page.getByTestId('steps-none').click();
+  await expect(page.getByTestId('plan-approve-apply')).toBeDisabled();
+  await expect(page.getByTestId('plan-approve-apply')).toHaveAttribute('aria-describedby', /.+/);
+  expect(await applyEdge()).toEqual({ toEdge: 0, sameRow: true, disabled: true, last: true });
+  await page.getByTestId('steps-all').click();
+  await expect(page.getByTestId('plan-approve-apply')).toBeEnabled();
   for (const id of ['right-tabs', 'tab-plans', 'plan-card', 'plan-head', 'plan-meta', 'plan-badge', 'plan-steps', 'plan-steps-head', 'plan-actions', 'agent-row', 'plan-title', 'composer']) {
     await expect(page.locator(`[data-region="right-zone"] [data-part="${id}"]`), id).toHaveCount(1);
   }
@@ -359,7 +382,8 @@ test('listening with some steps ticked leaves the plan waiting and whole; stop, 
   expect([changed.heard, changed.plan, changed.steps]).toEqual(['preview', hash, [0, 1, 3, 5]]);
   // The ticks are locked while the plan is heard, with the reason.
   for (const index of [0, 2]) await expect(page.getByTestId(`step-${index}`).getByRole('checkbox')).toBeDisabled();
-  await expect(page.getByTestId('plan-ticks-locked')).toHaveText(t('plans.ticksLocked'));
+  await expect(page.getByTestId('plan-ticks-locked')).toHaveText(t('plans.ticksLockedShort'));
+  await expect(page.getByTestId('plan-ticks-locked')).toHaveAttribute('title', t('plans.ticksLocked'));
   await expect(page.locator('[data-part="plan-steps-head"]')).toContainText(t('plans.changesListening', { count: 4 }));
   await expect(page.getByTestId('audition-banner')).toBeVisible();
   await expect(page.getByTestId('about-track-count')).toHaveText('2');

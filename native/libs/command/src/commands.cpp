@@ -60,6 +60,23 @@ EntityRef slotRef(std::string id) {
 EntityRef busRef(std::string id) {
     return {EntityType::bus, std::move(id)};
 }
+const EntityRef kMasterRef{EntityType::master, std::string(model::kMasterId)};
+
+// The master as the commands see it: its defaults while the entity is absent.
+model::Master masterOf(const Document& doc) {
+    const model::Master* master = doc.master();
+    return master != nullptr ? *master : model::Master{};
+}
+
+// Stores the master, or removes it at its defaults (m6c-engine-master-channel:
+// present only while the gain is not 0 dB, it is muted or it has inserts), so a
+// master back at its defaults hashes as the document did before.
+Document storeMaster(const Document& doc, model::Master master) {
+    if (model::isDefaultMaster(master)) {
+        return doc.master() != nullptr ? doc.withoutMaster() : doc;
+    }
+    return doc.withMaster(std::move(master));
+}
 EntityRef sendRef(std::string id) {
     return {EntityType::send, std::move(id)};
 }
@@ -72,6 +89,27 @@ EntityRef laneRef(std::string id) {
 
 EntityRef midiClipRef(std::string id) {
     return {EntityType::midi_clip, std::move(id)};
+}
+
+EntityRef vcaRef(std::string id) {
+    return {EntityType::vca, std::move(id)};
+}
+
+EntityRef groupRef(std::string id) {
+    return {EntityType::group, std::move(id)};
+}
+
+// Drops `ref` from the group that holds it, if any, and declares the group
+// (m6c-groups-vca: the cascades of track.remove and bus.remove).
+void leaveGroup(const Document& doc, const std::string& ref, Document& result, DeclaredEffects& effects) {
+    const model::Group* owner = doc.groupOf(ref);
+    if (owner == nullptr) {
+        return;
+    }
+    model::Group edited = *owner;
+    edited.members.erase(std::remove(edited.members.begin(), edited.members.end(), ref), edited.members.end());
+    effects.insert(groupRef(edited.id));
+    result = result.withGroup(std::move(edited));
 }
 
 // Removes every lane whose target ref is `ref` from `result` and declares it
@@ -212,6 +250,21 @@ Prepared trackAdd(const Document& doc, const Command& command) {
     return {{kRoot, trackRef(id)}, doc.withTrack(std::move(t)).withRoot(std::move(root))};
 }
 
+// Clears the key of every slot `ref` fed (m6c-sidechain): the cascade of
+// track.remove and bus.remove.
+void clearKeysFrom(const Document& doc, const std::string& ref, Document& result, DeclaredEffects& effects) {
+    for (const model::PluginSlot* keyed : doc.slotsKeyedBy(ref)) {
+        const model::PluginSlot* current = result.pluginSlot(keyed->id);
+        if (current == nullptr) {
+            continue;  // removed with its owner
+        }
+        model::PluginSlot cleared = *current;
+        cleared.sidechain.reset();
+        effects.insert(slotRef(cleared.id));
+        result = result.withPluginSlot(std::move(cleared));
+    }
+}
+
 Prepared trackRemove(const Document& doc, const Command& command) {
     Params p(command);
     const std::string id = p->string("trackId");
@@ -238,6 +291,8 @@ Prepared trackRemove(const Document& doc, const Command& command) {
         removeLanesOn(doc, "send:" + s->id, result, effects);
     }
     removeLanesOn(doc, "track:" + id, result, effects);
+    leaveGroup(doc, "track:" + id, result, effects);
+    clearKeysFrom(doc, "track:" + id, result, effects);
     auto root = doc.root();
     root.trackOrder.erase(std::remove(root.trackOrder.begin(), root.trackOrder.end(), id), root.trackOrder.end());
     return {std::move(effects), result.withoutTrack(id).withRoot(std::move(root))};
@@ -398,20 +453,30 @@ const model::PluginSlot& requireSlot(const Document& doc, const std::string& id)
     return *s;
 }
 
-// plugin.insert {trackId, index, slotId, descriptor{format, uid, name?, path?},
-// stateBlob}: the completion command of plugin.instantiate. index clamps to the end.
+// plugin.insert {trackId | busId | master: true, index, slotId, descriptor{format,
+// uid, name?, path?}, stateBlob}: the completion command of plugin.instantiate.
+// index clamps to the end.
 Prepared pluginInsert(const Document& doc, const Command& command) {
     Params p(command);
     model::PluginSlot s;
-    // Exactly one owner (m5b-engine-buses-sends).
+    // Exactly one owner (m5b-engine-buses-sends), the master a third one, given
+    // only as true (m6c-engine-master-channel).
     const bool onTrack = p->optional("trackId") != nullptr;
-    if (onTrack == (p->optional("busId") != nullptr)) {
-        p->fail(onTrack ? "busId" : "trackId", "plugin.insert takes exactly one of trackId or busId");
+    const bool onBus = p->optional("busId") != nullptr;
+    const bool onMaster = p->optional("master") != nullptr;
+    if (onMaster && !p->boolean("master")) {
+        p->fail("master", "must be true when given");
+    }
+    if (static_cast<int>(onTrack) + static_cast<int>(onBus) + static_cast<int>(onMaster) != 1) {
+        p->fail(onTrack ? (onBus ? "busId" : "master") : "trackId",
+                "plugin.insert takes exactly one of trackId, busId or master");
     }
     if (onTrack) {
         s.trackId = p->string("trackId");
-    } else {
+    } else if (onBus) {
         s.busId = p->string("busId");
+    } else {
+        s.master = true;
     }
     const std::int64_t index = p->integer("index", 0, INT32_MAX);
     s.id = p->string("slotId");
@@ -446,7 +511,12 @@ Prepared pluginInsert(const Document& doc, const Command& command) {
         const auto at = std::min<std::size_t>(static_cast<std::size_t>(index), inserts.size());
         inserts.insert(inserts.begin() + static_cast<std::ptrdiff_t>(at), slotId);
     };
-    if (!onTrack) {
+    if (onMaster) {
+        model::Master m = masterOf(doc);
+        insertAt(m.inserts);
+        return {{kMasterRef, slotRef(slotId)}, storeMaster(doc.withPluginSlot(std::move(s)), std::move(m))};
+    }
+    if (onBus) {
         model::Bus b = requireBus(doc, s.busId);
         insertAt(b.inserts);
         const std::string busId = b.id;
@@ -467,6 +537,13 @@ Prepared pluginRemove(const Document& doc, const Command& command) {
     DeclaredEffects effects{slotRef(id)};
     Document result = doc.withoutPluginSlot(id);
     removeLanesOn(doc, "plugin_slot:" + id, result, effects);
+    if (slot.master) {
+        // The master's last slot takes the entity with it at its defaults.
+        model::Master m = masterOf(doc);
+        m.inserts.erase(std::remove(m.inserts.begin(), m.inserts.end(), id), m.inserts.end());
+        effects.insert(kMasterRef);
+        return {std::move(effects), storeMaster(result, std::move(m))};
+    }
     if (!slot.busId.empty()) {
         model::Bus b = requireBus(doc, slot.busId);
         b.inserts.erase(std::remove(b.inserts.begin(), b.inserts.end(), id), b.inserts.end());
@@ -487,6 +564,63 @@ Prepared pluginSetBypass(const Document& doc, const Command& command) {
     const std::string id = s.id;
     return {{slotRef(id)}, doc.withPluginSlot(std::move(s))};
 }
+
+// m6c-sidechain (spec, "Channels and I/O"): the edit refused when `ref`, the
+// channel it changed, would feed itself.
+void refuseLoop(const Document& result, const std::string& ref) {
+    if (result.feedsItself(ref)) {
+        throw CommandError("routing_cycle", ref + " would feed itself");
+    }
+}
+
+// The channel that owns a slot: "track:<id>", "bus:<id>" or "master:master".
+std::string ownerRef(const model::PluginSlot& slot) {
+    return slot.master ? std::string("master:") + std::string(model::kMasterId)
+           : !slot.busId.empty() ? "bus:" + slot.busId
+                                 : "track:" + slot.trackId;
+}
+
+// plugin.set_sidechain {slotId, source: {trackId} | {busId} | null}
+// (m6c-sidechain): one revision on the slot. An unknown slot, track or bus is
+// not_found; a source naming both or neither invalid_params; a loop routing_cycle.
+Prepared pluginSetSidechain(const Document& doc, const Command& command) {
+    Params p(command);
+    model::PluginSlot s = requireSlot(doc, p->string("slotId"));
+    const json::Value& source = p->require("source");
+    std::optional<model::SidechainSource> key;
+    bool onTrack = false;
+    if (!source.isNull()) {
+        FieldReader r(source, "source");
+        onTrack = r.optional("trackId") != nullptr;
+        const bool onBus = r.optional("busId") != nullptr;
+        if (onTrack == onBus) {
+            r.fail(onTrack ? "busId" : "trackId", "a source names exactly one of trackId or busId");
+        }
+        model::SidechainSource chosen;
+        if (onTrack) {
+            chosen.trackId = r.string("trackId");
+        } else {
+            chosen.busId = r.string("busId");
+        }
+        r.finish();
+        key = std::move(chosen);
+    }
+    p.finish();
+    // By the key the source named, so an empty id is a missing track or a
+    // missing bus, never the other kind.
+    if (key && onTrack) {
+        requireTrack(doc, key->trackId);
+    } else if (key) {
+        requireBus(doc, key->busId);
+    }
+    s.sidechain = std::move(key);
+    const std::string id = s.id;
+    const std::string owner = ownerRef(s);
+    Document result = doc.withPluginSlot(std::move(s));
+    refuseLoop(result, owner);
+    return {{slotRef(id)}, std::move(result)};
+}
+
 
 Prepared sessionRename(const Document& doc, const Command& command) {
     Params p(command);
@@ -530,19 +664,31 @@ Prepared sessionSetLocators(const Document& doc, const Command& command) {
 }
 
 // The master gain (m5b-engine-master): {gainMilliDb}, the track gain's range and
-// error. The entity exists only while the gain is not 0 dB, so 0 removes it, or
-// leaves the document as it is when there is none (a revision with an empty
-// diff, as track.set_gain to the value already set). Always declares exactly
-// master:master, so a master change never touches root:root.
+// error. The entity exists only while it is not at its defaults (gain 0 dB,
+// unmuted, no inserts; m6c-engine-master-channel), so 0 on a master at its other
+// defaults removes it, or leaves the document as it is when there is none (a
+// revision with an empty diff, as track.set_gain to the value already set). The
+// mute and the inserts are kept. Always declares exactly master:master, so a
+// master change never touches root:root.
 Prepared masterSetGain(const Document& doc, const Command& command) {
     Params p(command);
     const Gain gain = gainParam(*p, "gainMilliDb");
     p.finish();
-    const EntityRef ref{EntityType::master, std::string(model::kMasterId)};
-    if (gain.milliDb == 0) {
-        return {{ref}, doc.master() != nullptr ? doc.withoutMaster() : doc};
-    }
-    return {{ref}, doc.withMaster(model::Master{gain})};
+    model::Master m = masterOf(doc);
+    m.gain = gain;
+    return {{kMasterRef}, storeMaster(doc, std::move(m))};
+}
+
+// The master mute (m6c-engine-master-channel): {muted}, a required boolean. As
+// master.set_gain: declares exactly master:master, and unmuting a master at its
+// other defaults removes the entity.
+Prepared masterSetMute(const Document& doc, const Command& command) {
+    Params p(command);
+    const bool muted = p->boolean("muted");
+    p.finish();
+    model::Master m = masterOf(doc);
+    m.mute = muted;
+    return {{kMasterRef}, storeMaster(doc, std::move(m))};
 }
 
 // A track's input (m5b-engine-record): {port, channels} or null, as one edit of
@@ -784,24 +930,30 @@ Prepared busRemove(const Document& doc, const Command& command) {
         }
     }
     removeLanesOn(doc, "bus:" + id, result, effects);
+    leaveGroup(doc, "bus:" + id, result, effects);
+    clearKeysFrom(doc, "bus:" + id, result, effects);
     auto root = doc.root();
     root.busOrder.erase(std::remove(root.busOrder.begin(), root.busOrder.end(), id), root.busOrder.end());
     return {std::move(effects), result.withoutBus(id).withRoot(std::move(root))};
 }
 
 // bus.set_output {busId, output: {busId} | null}: a route back to the bus itself,
-// directly or through a chain of buses, is routing_cycle.
+// directly or through other channels (a chain of buses, or since m6c-sidechain
+// a key edge), is routing_cycle.
 Prepared busSetOutput(const Document& doc, const Command& command) {
-    return editBus(doc, command, [&doc](model::Bus& b, FieldReader& r) {
-        b.output = outputParam(doc, r);
-        const model::Bus* next = b.output ? doc.bus(*b.output) : nullptr;
-        for (std::size_t steps = 0; next != nullptr && steps <= doc.allBuses().size(); ++steps) {
-            if (next->id == b.id) {
-                throw CommandError("routing_cycle", "bus " + b.id + " would reach itself through its output");
-            }
-            next = next->output ? doc.bus(*next->output) : nullptr;
-        }
-    });
+    Prepared prepared =
+        editBus(doc, command, [&doc](model::Bus& b, FieldReader& r) { b.output = outputParam(doc, r); });
+    refuseLoop(prepared.result, "bus:" + prepared.effects.begin()->id);
+    return prepared;
+}
+
+// track.set_output {trackId, output: {busId} | null}: since m6c-sidechain a route
+// can close a loop through a key edge (routing_cycle).
+Prepared trackSetOutput(const Document& doc, const Command& command) {
+    Prepared prepared =
+        editTrack(doc, command, [&doc](Track& t, FieldReader& r) { t.output = outputParam(doc, r); });
+    refuseLoop(prepared.result, "track:" + prepared.effects.begin()->id);
+    return prepared;
 }
 
 // send.add {sendId, trackId, busId, levelMilliDb?, pre?, enabled?, index?}.
@@ -835,7 +987,11 @@ Prepared sendAdd(const Document& doc, const Command& command) {
     t.sends.insert(t.sends.begin() + static_cast<std::ptrdiff_t>(at), s.id);
     const std::string id = s.id;
     const std::string trackId = t.id;
-    return {{trackRef(trackId), sendRef(id)}, doc.withSend(std::move(s)).withTrack(std::move(t))};
+    Document result = doc.withSend(std::move(s)).withTrack(std::move(t));
+    // A send feeds its bus enabled or not, so it can close a loop through a key
+    // edge (m6c-sidechain).
+    refuseLoop(result, "track:" + trackId);
+    return {{trackRef(trackId), sendRef(id)}, std::move(result)};
 }
 
 Prepared sendRemove(const Document& doc, const Command& command) {
@@ -1209,6 +1365,218 @@ Prepared automationSetRead(const Document& doc, const Command& command) {
     return {{laneRef(id)}, doc.withAutomationLane(std::move(lane))};
 }
 
+// ---- VCAs and groups (m6c-groups-vca) ----------------------------------------
+
+const model::Vca& requireVca(const Document& doc, const std::string& id) {
+    const model::Vca* v = doc.vca(id);
+    if (v == nullptr) {
+        throw CommandError("not_found", "no VCA with id " + id);
+    }
+    return *v;
+}
+
+const model::Group& requireGroup(const Document& doc, const std::string& id) {
+    const model::Group* g = doc.group(id);
+    if (g == nullptr) {
+        throw CommandError("not_found", "no group with id " + id);
+    }
+    return *g;
+}
+
+// A member ref's entity: track:<id> or bus:<id>, as members holds it.
+EntityRef memberRef(const std::string& ref) {
+    const std::size_t colon = ref.find(':');
+    const std::string id = ref.substr(colon + 1);
+    return ref.compare(0, colon, "track") == 0 ? trackRef(id) : busRef(id);
+}
+
+// members: an array of "track:<id>" and "bus:<id>" refs to channels that exist,
+// each once, returned sorted. Another ref or a repeat is invalid_params; a
+// channel that does not exist is not_found.
+std::vector<std::string> membersParam(const Document& doc, FieldReader& r) {
+    const json::Value& list = r.require("members");
+    if (list.kind() != json::Value::Kind::array) {
+        r.fail("members", "must be an array of track:<id> and bus:<id> refs");
+    }
+    std::vector<std::string> members;
+    for (const json::Value& item : list.asArray()) {
+        if (item.kind() != json::Value::Kind::string) {
+            r.fail("members", "must contain strings");
+        }
+        const std::string& ref = item.asString();
+        const std::size_t colon = ref.find(':');
+        const std::string kind = colon == std::string::npos ? ref : ref.substr(0, colon);
+        const std::string id = colon == std::string::npos ? std::string() : ref.substr(colon + 1);
+        if ((kind != "track" && kind != "bus") || id.empty()) {
+            r.fail("members", "a member is track:<id> or bus:<id>, not " + ref);
+        }
+        if (kind == "track" ? doc.track(id) == nullptr : doc.bus(id) == nullptr) {
+            throw CommandError("not_found", "no " + kind + " with id " + id);
+        }
+        members.push_back(ref);
+    }
+    std::sort(members.begin(), members.end());
+    if (std::adjacent_find(members.begin(), members.end()) != members.end()) {
+        r.fail("members", "must not repeat a channel");
+    }
+    return members;
+}
+
+// group.set_vca's vcaId: a VCA that exists, or null for none.
+std::optional<std::string> vcaIdParam(const Document& doc, FieldReader& r) {
+    if (r.require("vcaId").kind() == json::Value::Kind::null) {
+        return std::nullopt;
+    }
+    return requireVca(doc, r.string("vcaId")).id;
+}
+
+Prepared editVca(const Document& doc, const Command& command,
+                 const std::function<void(model::Vca&, FieldReader&)>& edit) {
+    Params p(command);
+    model::Vca v = requireVca(doc, p->string("vcaId"));
+    edit(v, *p);
+    p.finish();
+    const std::string id = v.id;
+    return {{vcaRef(id)}, doc.withVca(std::move(v))};
+}
+
+Prepared editGroup(const Document& doc, const Command& command,
+                   const std::function<void(model::Group&, FieldReader&)>& edit) {
+    Params p(command);
+    model::Group g = requireGroup(doc, p->string("groupId"));
+    edit(g, *p);
+    p.finish();
+    const std::string id = g.id;
+    return {{groupRef(id)}, doc.withGroup(std::move(g))};
+}
+
+// A change to every member of a group, in one revision: each member is declared
+// (not the group), whether or not its value changes.
+Prepared editMembers(const Document& doc, const Command& command,
+                     const std::function<void(Track&)>& onTrack, const std::function<void(model::Bus&)>& onBus,
+                     const std::function<void(FieldReader&)>& read) {
+    Params p(command);
+    const std::string groupId = p->string("groupId");
+    const model::Group& g = requireGroup(doc, groupId);
+    read(*p);
+    p.finish();
+    DeclaredEffects effects;
+    Document result = doc;
+    for (const std::string& ref : g.members) {
+        const EntityRef member = memberRef(ref);
+        effects.insert(member);
+        if (member.type == EntityType::track) {
+            Track t = *doc.track(member.id);
+            onTrack(t);
+            result = result.withTrack(std::move(t));
+        } else {
+            model::Bus b = *doc.bus(member.id);
+            onBus(b);
+            result = result.withBus(std::move(b));
+        }
+    }
+    return {std::move(effects), std::move(result)};
+}
+
+// vca.add {vcaId, name}: at 0 dB, not muted.
+Prepared vcaAdd(const Document& doc, const Command& command) {
+    Params p(command);
+    model::Vca v;
+    v.id = p->string("vcaId");
+    v.name = nameParam(*p);
+    p.finish();
+    if (doc.vca(v.id) != nullptr) {
+        throw CommandError("already_exists", "a VCA with id " + v.id + " already exists");
+    }
+    const std::string id = v.id;
+    return {{vcaRef(id)}, doc.withVca(std::move(v))};
+}
+
+// vca.remove {vcaId}: the groups that name it keep their members and lose vcaId.
+Prepared vcaRemove(const Document& doc, const Command& command) {
+    Params p(command);
+    const std::string id = p->string("vcaId");
+    p.finish();
+    requireVca(doc, id);
+    DeclaredEffects effects{vcaRef(id)};
+    Document result = doc;
+    for (const model::Group* g : doc.allGroups()) {
+        if (g->vcaId == id) {
+            model::Group edited = *g;
+            edited.vcaId.reset();
+            effects.insert(groupRef(edited.id));
+            result = result.withGroup(std::move(edited));
+        }
+    }
+    return {std::move(effects), result.withoutVca(id)};
+}
+
+// group.add {groupId, name, members?, vcaId?}: members default to none, vcaId to
+// no VCA. vcaId is a VCA's id when given: null is group.set_vca's way to clear
+// it and invalid_params here (r.string refuses it). A channel already in another
+// group is group_conflict (validate).
+Prepared groupAdd(const Document& doc, const Command& command) {
+    Params p(command);
+    model::Group g;
+    g.id = p->string("groupId");
+    g.name = nameParam(*p);
+    if (p->optional("members") != nullptr) {
+        g.members = membersParam(doc, *p);
+    }
+    if (p->optional("vcaId") != nullptr) {
+        g.vcaId = requireVca(doc, p->string("vcaId")).id;
+    }
+    p.finish();
+    if (doc.group(g.id) != nullptr) {
+        throw CommandError("already_exists", "a group with id " + g.id + " already exists");
+    }
+    const std::string id = g.id;
+    return {{groupRef(id)}, doc.withGroup(std::move(g))};
+}
+
+Prepared groupRemove(const Document& doc, const Command& command) {
+    Params p(command);
+    const std::string id = p->string("groupId");
+    p.finish();
+    requireGroup(doc, id);
+    return {{groupRef(id)}, doc.withoutGroup(id)};
+}
+
+// group.adjust_gain {groupId, deltaMilliDb}: every member's gain moves by the
+// delta; a member at minus infinity stays there. A member the delta would take
+// out of [-144 dB, +24 dB] refuses the whole command (invalid_gain).
+Prepared groupAdjustGain(const Document& doc, const Command& command) {
+    std::int64_t delta = 0;
+    const auto moved = [&delta](Gain gain) {
+        if (gain.isMinusInfinity()) {
+            return gain;
+        }
+        const std::int64_t to = static_cast<std::int64_t>(gain.milliDb) + delta;
+        if (to < Gain::kMinMilliDb || to > Gain::kMaxMilliDb) {
+            throw CommandError("invalid_gain", "the delta takes a member's gain out of -144 dB to +24 dB");
+        }
+        return Gain{static_cast<std::int32_t>(to)};
+    };
+    return editMembers(
+        doc, command, [&moved](Track& t) { t.gain = moved(t.gain); },
+        [&moved](model::Bus& b) { b.gain = moved(b.gain); },
+        [&delta](FieldReader& r) { delta = r.integer("deltaMilliDb", INT32_MIN, INT32_MAX); });
+}
+
+Prepared groupSetMute(const Document& doc, const Command& command) {
+    bool value = false;
+    return editMembers(
+        doc, command, [&value](Track& t) { t.mute = value; }, [&value](model::Bus& b) { b.mute = value; },
+        [&value](FieldReader& r) { value = r.boolean("mute"); });
+}
+
+Prepared groupSetSolo(const Document& doc, const Command& command) {
+    bool value = false;
+    return editMembers(
+        doc, command, [&value](Track& t) { t.solo = value; }, [&value](model::Bus& b) { b.solo = value; },
+        [&value](FieldReader& r) { value = r.boolean("solo"); });
+}
+
 using Handler = Prepared (*)(const Document&, const Command&);
 
 const std::map<std::string, Handler, std::less<>>& registry() {
@@ -1262,11 +1630,29 @@ const std::map<std::string, Handler, std::less<>>& registry() {
              return editClip(d, c, [](Clip& clip, FieldReader& r) { clip.muted = r.boolean("muted"); });
          }},
         {"clip.trim", &clipTrim},
+        {"group.add", &groupAdd},
+        {"group.adjust_gain", &groupAdjustGain},
+        {"group.remove", &groupRemove},
+        {"group.rename",
+         [](const Document& d, const Command& c) {
+             return editGroup(d, c, [](model::Group& g, FieldReader& r) { g.name = nameParam(r); });
+         }},
+        {"group.set_members",
+         [](const Document& d, const Command& c) {
+             return editGroup(d, c, [&d](model::Group& g, FieldReader& r) { g.members = membersParam(d, r); });
+         }},
+        {"group.set_mute", &groupSetMute},
+        {"group.set_solo", &groupSetSolo},
+        {"group.set_vca",
+         [](const Document& d, const Command& c) {
+             return editGroup(d, c, [&d](model::Group& g, FieldReader& r) { g.vcaId = vcaIdParam(d, r); });
+         }},
         {"marker.add", &markerAdd},
         {"marker.move", &markerMove},
         {"marker.remove", &markerRemove},
         {"marker.rename", &markerRename},
         {"master.set_gain", &masterSetGain},
+        {"master.set_mute", &masterSetMute},
         {"media.add", &mediaAdd},
         {"media.remove", &mediaRemove},
         {"media.rename", &mediaRename},
@@ -1287,6 +1673,7 @@ const std::map<std::string, Handler, std::less<>>& registry() {
         {"plugin.insert", &pluginInsert},
         {"plugin.remove", &pluginRemove},
         {"plugin.set_bypass", &pluginSetBypass},
+        {"plugin.set_sidechain", &pluginSetSidechain},
         {"send.add", &sendAdd},
         {"send.remove", &sendRemove},
         {"send.set_enabled",
@@ -1317,10 +1704,7 @@ const std::map<std::string, Handler, std::less<>>& registry() {
         {"track.set_input", &trackSetInput},
         {"track.set_midi_input", &trackSetMidiInput},
         {"track.set_monitor", &trackSetMonitor},
-        {"track.set_output",
-         [](const Document& d, const Command& c) {
-             return editTrack(d, c, [&d](Track& t, FieldReader& r) { t.output = outputParam(d, r); });
-         }},
+        {"track.set_output", &trackSetOutput},
         {"track.set_mute",
          [](const Document& d, const Command& c) {
              return editTrack(d, c, [](Track& t, FieldReader& r) { t.mute = r.boolean("mute"); });
@@ -1335,6 +1719,20 @@ const std::map<std::string, Handler, std::less<>>& registry() {
         {"track.set_solo",
          [](const Document& d, const Command& c) {
              return editTrack(d, c, [](Track& t, FieldReader& r) { t.solo = r.boolean("solo"); });
+         }},
+        {"vca.add", &vcaAdd},
+        {"vca.remove", &vcaRemove},
+        {"vca.rename",
+         [](const Document& d, const Command& c) {
+             return editVca(d, c, [](model::Vca& v, FieldReader& r) { v.name = nameParam(r); });
+         }},
+        {"vca.set_gain",
+         [](const Document& d, const Command& c) {
+             return editVca(d, c, [](model::Vca& v, FieldReader& r) { v.gain = gainParam(r, "gainMilliDb"); });
+         }},
+        {"vca.set_mute",
+         [](const Document& d, const Command& c) {
+             return editVca(d, c, [](model::Vca& v, FieldReader& r) { v.mute = r.boolean("mute"); });
          }},
     };
     return handlers;
@@ -1400,12 +1798,15 @@ std::map<std::string, std::vector<std::string>> commandCascades() {
     // Sorted entity type names a command may remove or change besides its
     // target (spec, Protocol v0 item 14): a bus that output to the removed bus
     // is changed; a track losing a send to it is changed; the lanes on what is
-    // removed go with it (m6a-lanes), the lanes on a removed slot too (m6a-precision).
+    // removed go with it (m6a-lanes), the lanes on a removed slot too (m6a-precision);
+    // the group a removed channel leaves, and the groups whose vcaId a removed VCA
+    // clears (m6c-groups-vca).
     return {
-        {"bus.remove", {"automation_lane", "bus", "plugin_slot", "root", "send", "track"}},
+        {"bus.remove", {"automation_lane", "bus", "group", "plugin_slot", "root", "send", "track"}},
         {"plugin.remove", {"automation_lane"}},
         {"send.remove", {"automation_lane"}},
-        {"track.remove", {"automation_lane", "clip", "midi_clip", "plugin_slot", "root", "send"}},
+        {"track.remove", {"automation_lane", "clip", "group", "midi_clip", "plugin_slot", "root", "send"}},
+        {"vca.remove", {"group"}},
     };
 }
 

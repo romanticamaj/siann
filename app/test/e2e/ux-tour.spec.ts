@@ -491,7 +491,8 @@ function prepareBundle(): string {
     writeWav(file, stem.seconds, stem.sample);
     cli('import', bundle, file, '--media-id', `med_${slug(name).replace(/-/g, '')}`);
     // Named as the Media tab's import names a file (m5b-ui-media): the clips
-    // of states 01, 02, 06, 10, 11, 12 and 25 are titled with it.
+    // of states 01, 02, 06, 10, 11, 12 and 25 are titled with it, without the
+    // extension (UI redesign 3.0, decided 2026-12-27).
     cliExec(bundle, { op: 'media.rename', mediaId: `med_${slug(name).replace(/-/g, '')}`, name: `${name}.wav` });
   }
   let clipNumber = 0;
@@ -554,7 +555,7 @@ test('UX screenshot tour', async () => {
   await resize(WIDE);
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   await expect(page.getByTestId('about-track-count')).toHaveText('0');
-  await shoot(page, 'Empty session', 'First launch on an empty session directory: the engine created a new session with no tracks, clips or plans. The Plans tab is open: the agent row reads "No agent connected" and, at the foot of the tab, the "ask the agent" box is disabled, its tooltip giving the reason (m5b-ui-composer).');
+  await shoot(page, 'Empty session', 'First launch on an empty session directory: the engine created a new session with no tracks, clips or plans. The Plans tab is open: the agent row reads "No AI assistant connected" and, at the foot of the tab, the "ask the agent" box is disabled, its tooltip giving the reason (m5b-ui-composer).');
   await app!.close();
   app = undefined;
 
@@ -568,7 +569,7 @@ test('UX screenshot tour', async () => {
   await waveformsDrawn();
   watcher = await engineClient(page, { events: true });
   const summary = 'Kick 0 dB, Snare -2.5 dB, Bass -4 dB, Keys -8 dB pan L35, Vox Lead +1.5 dB solo, Vox BG -9 dB pan R40, FX -12 dB muted';
-  await shoot(page, 'Session loaded', `A 7-track session (${summary}); 10 clips with waveforms from the engine's peaks. Transport stopped. The Plans tab is open: the agent row reads "No agent connected" and, at the tab's foot, the "ask the agent" box is disabled, its tooltip giving the reason (m5b-ui-composer).`);
+  await shoot(page, 'Session loaded', `A 7-track session (${summary}); 10 clips with waveforms from the engine's peaks. Transport stopped. The Plans tab is open: the agent row reads "No AI assistant connected" and, at the tab's foot, the "ask the agent" box is disabled, its tooltip giving the reason (m5b-ui-composer).`);
   await shoot(page, 'Session loaded full page', 'The same state as the whole page: since m5-ui-shell the page never scrolls, so this is the window.', { fullPage: true });
 
   // m5b-ui-inserts-master: Vox Lead gets the test plugin as an insert (approved
@@ -821,7 +822,7 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Engine disconnected',
-    `The engine process was killed; status "${down}" while the shell waits ${RESTART_MS / 1000} s to restart it. A full-width banner under the top bar says the engine is disconnected; the agent row reads "No agent connected" (the agents are forgotten with the engine) and the "ask the agent" box is disabled with its reason; the four zones are dimmed and inert, so no control can send a request (the top bar's zone buttons and the status bar stay live).`,
+    `The engine process was killed; status "${down}" while the shell waits ${RESTART_MS / 1000} s to restart it. A full-width banner under the top bar says the engine is disconnected; the agent row reads "No AI assistant connected" (the agents are forgotten with the engine) and the "ask the agent" box is disabled with its reason; the four zones are dimmed and inert, so no control can send a request (the top bar's zone buttons and the status bar stay live).`,
   );
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected', { timeout: RESTART_MS + 30_000 });
   // The toast is shot while it shows (it dismisses itself after a few seconds).
@@ -835,7 +836,7 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Engine reconnected',
-    `The shell restarted the engine on the same bundle and the renderer reconnected to a new session. The banner is gone, the zones are live again, the clip selection is cleared, and a toast names the recovered revision ("${toastText}"). The new engine has no agent yet: the agent row reads "No agent connected" and the "ask the agent" box at the tab's foot is disabled, its tooltip giving the reason, until state 26 connects an agent.`,
+    `The shell restarted the engine on the same bundle and the renderer reconnected to a new session. The banner is gone, the zones are live again, the clip selection is cleared, and a toast names the recovered revision ("${toastText}"). The new engine has no agent yet: the agent row reads "No AI assistant connected" and the "ask the agent" box at the tab's foot is disabled, its tooltip giving the reason, until state 26 connects an agent.`,
   );
 
   // ---- 25 (m5-ui-edit-basics; 23 and 24 are m5-ui-loop-click's): the
@@ -2810,7 +2811,7 @@ test('AI plans tour (m5c-ui-plans)', async () => {
     // No agent: how to connect.
     await expect(page.getByTestId('agent-connect')).toBeVisible();
     await expect(page.getByTestId('agent-connect-address')).toContainText('127.0.0.1');
-    await shoot(page, 'AI plans: no agent connected', 'No agent is connected: the Plans tab explains how to connect one: the MCP address (127.0.0.1 and the engine\'s port) with Copy, which puts the address and the key on the clipboard from the main process (the key is never drawn and never reaches the window), and the warning that whoever has the key can change the project. Reference: mix-ai/shots/plans-a.png (the empty state).', { number: next(), ...feature });
+    await shoot(page, 'AI plans: no agent connected', 'No AI assistant is connected: the Plans tab explains how to connect one: the MCP address (127.0.0.1 and the engine\'s port) with Copy, which puts the address and the key on the clipboard from the main process (the key is never drawn and never reaches the window), and the warning that whoever has the key can change the project. At the tab\'s foot the box is dimmed and reads "Connect an AI assistant to ask it for changes here" (plans-a\'s column D). Reference: mix-ai/shots/plans-a.png (the empty state).', { number: next(), ...feature });
     await page.getByTestId('agent-connect-copy').click();
     await expect(page.getByTestId('agent-connect-copied')).toHaveAttribute('data-ok', 'true');
     await shoot(page, 'AI plans: connection copied', 'Copy pressed: "Copied" beside the button; the clipboard holds the address and the Authorization header with the key, none of it in the page.', { number: next(), ...feature });
@@ -2831,14 +2832,19 @@ test('AI plans tour (m5c-ui-plans)', async () => {
     await selectPlan(page, liftHash);
     await expect(page.getByTestId('plan-group-waiting')).toBeVisible();
     await scrollTo('plan-review');
-    await shoot(page, 'AI plans: waiting for you', `Two plans wait (${hash8(liftHash)} on the card, ${hash8(tidyHash)} as a row under it): "Waiting for you · 2" heads them apart from History, with "No. 1" at the right (the card's place among them, plans-a's "第 1 份"). The card: the badge, the title and the intent, "by ux-tour · <time> · 5 changes" (no hash, no revision), the five changes in user wording, the A/B block, Reject... and "Apply 5 / 5". Reference: mix-ai/shots/plans-a.png.`, { number: next(), ...feature });
+    // A plan that has just taken the card settles first (plans/selection.ts, APPLY_SETTLE_MS): the shot shows Apply as it is at rest.
+    await expect(page.getByTestId('plan-approve-apply')).toBeEnabled();
+    await shoot(page, 'AI plans: waiting for you', `Two plans wait (${hash8(liftHash)} on the card, ${hash8(tidyHash)} as a row under it): "Waiting for you · 2" heads them apart from History, with "No. 1" at the right (the card's place among them by arrival: it came first; plans-a's "第 1 份"). The card: the badge, the title and the intent, "by ux-tour · <time> · 5 changes" (no hash, no revision), the five changes in user wording, the A/B block, Reject... and "Apply 5 / 5". Reference: mix-ai/shots/plans-a.png.`, { number: next(), ...feature });
     for (const step of [2, 4]) await page.getByTestId(`step-${step}`).getByRole('checkbox').uncheck();
     await expect(page.getByTestId('plan-rest')).toBeVisible();
+    await expect(page.getByTestId('plan-approve-apply')).toBeEnabled();
     await shoot(page, 'AI plans: a partial selection says what happens to the rest', 'Changes 3 and 5 unticked: the primary reads "Apply 3 / 5" and the line above it says the 2 unticked changes go back to ux-tour; the plan stays waiting and whole until Apply.', { number: next(), ...feature });
     await page.getByTestId('plan-listen-b').click();
     await expect(page.getByTestId('plan-ticks-locked')).toBeVisible();
     await expect(page.getByTestId('audition-banner')).toBeVisible();
-    await shoot(page, 'AI plans: listening to the plan', 'B ("With changes") pressed: the three ticked changes are heard as a preview and the project is unchanged; the banner says so with Stop listening (Esc); the ticks are locked with the line saying so; the plan is still waiting and whole. A ("Original") stops.', { number: next(), ...feature });
+    // What is heard is what is ticked, so Apply 3 / 5 can run from here.
+    await expect(page.getByTestId('plan-approve-apply')).toBeEnabled();
+    await shoot(page, 'AI plans: listening to the plan', 'B ("Changed") pressed: the three ticked changes are heard as a preview and the project is unchanged; the banner says so with Stop listening (Esc); the steps head reads "Changes · listening to 3" with "Ticks locked" at its right, on one line (the whole reason in its tooltip); Apply 3 / 5 stays enabled, since what is heard is what is ticked; the plan is still waiting and whole. A ("Original") stops.', { number: next(), ...feature });
     await page.getByTestId('plan-listen-a').click();
     await expect(page.getByTestId('audition-banner')).toHaveCount(0);
     await page.getByTestId('plan-technical').click();

@@ -805,11 +805,20 @@ Value pluginStatusJson(const PluginStatus& plugin) {
                {"unmeasuredCallbacks", decimalOrNull(plugin.unmeasuredCallbacks)},
                {"midiOutputOverflows", decimalOrNull(plugin.midiOutputOverflows)},
                {"midiOutputSysex", decimalOrNull(plugin.midiOutputSysex)}};
-    // The owner: trackId for a track's slot, busId for a bus's (m5b-engine-buses-sends).
-    if (!plugin.busId.empty()) {
+    // The owner: trackId for a track's slot, busId for a bus's (m5b-engine-buses-sends),
+    // master: true for the master's (m6c-engine-master-channel).
+    if (plugin.master) {
+        out.emplace_back("master", Value(true));
+    } else if (!plugin.busId.empty()) {
         out.emplace_back("busId", Value(plugin.busId));
     } else {
         out.emplace_back("trackId", Value(plugin.trackId));
+    }
+    // m6c-sidechain: the slot's key source, {trackId} or {busId}, only when set.
+    if (plugin.sidechain) {
+        out.emplace_back("sidechain", plugin.sidechain->trackId.empty()
+                                          ? Value(Object{{"busId", Value(plugin.sidechain->busId)}})
+                                          : Value(Object{{"trackId", Value(plugin.sidechain->trackId)}}));
     }
     if (plugin.error) {
         out.emplace_back("error", errorValue(plugin.error->first, plugin.error->second));
@@ -1729,14 +1738,22 @@ struct ProtocolServer::Impl {
         const std::string kind(method);
         PluginPort& plugins = requirePluginPort();
         PluginInstantiateRequest wanted;
-        // Exactly one owner, a track or a bus (m5b-engine-buses-sends).
+        // Exactly one owner, a track or a bus (m5b-engine-buses-sends), or the
+        // master, given only as true (m6c-engine-master-channel).
         const std::optional<std::string> trackId = optionalString(request.params, "trackId", method);
         const std::optional<std::string> busId = optionalString(request.params, "busId", method);
-        if (trackId.has_value() == busId.has_value()) {
-            throw ProtocolError("invalid_params", "plugin.instantiate takes exactly one of trackId or busId");
+        const Value* masterParam = request.params.find("master");
+        if (masterParam != nullptr && (masterParam->kind() != Value::Kind::boolean || !masterParam->asBool())) {
+            throw ProtocolError("invalid_params", "plugin.instantiate: master must be true when given");
+        }
+        const bool onMaster = masterParam != nullptr;
+        if (static_cast<int>(trackId.has_value()) + static_cast<int>(busId.has_value()) + static_cast<int>(onMaster) !=
+            1) {
+            throw ProtocolError("invalid_params", "plugin.instantiate takes exactly one of trackId, busId or master");
         }
         wanted.trackId = trackId.value_or("");
         wanted.busId = busId.value_or("");
+        wanted.master = onMaster;
         const Value* index = request.params.find("index");
         if (index == nullptr || index->kind() != Value::Kind::number || index->asNumber() < 0 ||
             index->asNumber() > 1e9 || index->asNumber() != static_cast<double>(static_cast<std::int64_t>(index->asNumber()))) {
@@ -1808,7 +1825,9 @@ struct ProtocolServer::Impl {
         PluginDescriptorInfo probed = loaded.descriptor;
         probed.name = model::withoutUnsafeCharacters(probed.name);
         const Value insert(Object{{"op", Value("plugin.insert")},
-                                  {busId ? "busId" : "trackId", Value(busId ? wanted.busId : wanted.trackId)},
+                                  onMaster ? std::make_pair(std::string("master"), Value(true))
+                                           : std::make_pair(std::string(busId ? "busId" : "trackId"),
+                                                            Value(busId ? wanted.busId : wanted.trackId)),
                                   {"index", Value(static_cast<double>(wanted.index))},
                                   {"slotId", Value(wanted.slotId)},
                                   {"descriptor", descriptorJson(probed)},
@@ -1817,6 +1836,7 @@ struct ProtocolServer::Impl {
         slot.id = wanted.slotId;
         slot.trackId = wanted.trackId;
         slot.busId = wanted.busId;
+        slot.master = wanted.master;
         slot.format = probed.format;
         slot.uid = probed.uid;
         slot.name = probed.name;
@@ -2269,6 +2289,11 @@ struct ProtocolServer::Impl {
                                       {"monitoring", Value(options.recordPort != nullptr &&
                                                            options.recordPort->monitoringAvailable())},
                                       {"masterGain", Value(true)},
+                                      // m6c-engine-master-channel: master.set_mute, plugin slots on the master.
+                                      {"masterMute", Value(true)},
+                                      {"masterInserts", Value(true)},
+                                      // m6c-sidechain: plugin.set_sidechain, a slot's key source.
+                                      {"sidechain", Value(true)},
                                       {"buses", Value(true)},
                                       {"sends", Value(true)},
                                       {"clipFades", Value(true)},

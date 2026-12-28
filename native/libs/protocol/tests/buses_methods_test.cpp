@@ -93,13 +93,14 @@ TEST_CASE("command.list returns commands, still a string array, and cascades", "
         CHECK(commands[i].asString() == command::commandNames()[i]);
     }
     const Value expected(Object{
-        {"bus.remove", Value(Array{Value("automation_lane"), Value("bus"), Value("plugin_slot"), Value("root"),
-                                   Value("send"), Value("track")})},
+        {"bus.remove", Value(Array{Value("automation_lane"), Value("bus"), Value("group"), Value("plugin_slot"),
+                                   Value("root"), Value("send"), Value("track")})},  // group from m6c-groups-vca
         {"plugin.remove", Value(Array{Value("automation_lane")})},  // m6a-precision
         {"send.remove", Value(Array{Value("automation_lane")})},
         {"track.remove",
-         Value(Array{Value("automation_lane"), Value("clip"), Value("midi_clip"), Value("plugin_slot"), Value("root"),
-                     Value("send")})},  // midi_clip from m6b-midi-model
+         Value(Array{Value("automation_lane"), Value("clip"), Value("group"), Value("midi_clip"), Value("plugin_slot"),
+                     Value("root"), Value("send")})},  // midi_clip from m6b-midi-model, group from m6c-groups-vca
+        {"vca.remove", Value(Array{Value("group")})},  // m6c-groups-vca
     });
     CHECK(canonical(at(listed, "cascades")) == canonical(expected));
 }
