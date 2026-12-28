@@ -113,7 +113,7 @@ TEST_CASE("a token unused for 90 days is invalid_token and its client is gone", 
     CHECK_FALSE(authFails(f, kept.token));
 }
 
-TEST_CASE("--lan-forget-clients leaves no client and keeps the certificate", "[lan][clients]") {
+TEST_CASE("starting with --lan-forget-clients leaves no client and keeps the certificate", "[lan][clients]") {
     auto world = std::make_shared<LanWorld>();
     LanStateDir state;
     std::string token;

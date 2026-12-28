@@ -73,9 +73,9 @@ struct LanRig {
         lan.forgetClients = forgetClients;
         lan.wallClock = [w] { return w->wall; };
         lan.identity = [] { return LanIdentity{"studio-pc", {"192.168.1.20"}}; };
-        lan.random = [w](std::uint8_t* out, std::size_t size) {
+        lan.random = [w](std::uint8_t* bytes, std::size_t size) {
             for (std::size_t i = 0; i < size; ++i) {
-                out[i] = static_cast<std::uint8_t>(w->random() & 0xFF);
+                bytes[i] = static_cast<std::uint8_t>(w->random() & 0xFF);
             }
         };
         out.lan = std::move(lan);

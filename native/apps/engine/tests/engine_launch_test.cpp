@@ -602,7 +602,7 @@ TEST_CASE("a bad --session exits 1 with a JSON error on stderr and nothing on st
 // launch errors and the ready line's lan member. The certificate is made at
 // run time in the test's temporary directory; the TLS client pins its
 // fingerprint and adds nothing to a trust store.
-TEST_CASE("--host with an address that is not loopback is host_not_loopback, with and without --lan",
+TEST_CASE("a --host address that is not loopback is host_not_loopback, with and without --lan",
           "[engine][launch][lan]") {
     TempDir dir;
     const std::string bundle = utf8(dir.path() / "Song.siann");
