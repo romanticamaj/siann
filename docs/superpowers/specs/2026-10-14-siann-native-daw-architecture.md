@@ -4327,9 +4327,28 @@ M7 amendments (m7-headless-host):
    turns note, key pressure, controller, program, channel pressure and pitch
    bend events into MIDI bytes with steady-clock time stamps. The source's port
    or client going away reports the device lost.
-4. LV2. `Lv2PluginHost` keeps one lilv world per host. `scan` reads each bundle's
-   Turtle and runs no plugin code (a bundle of one plugin is listed with its URI as
-   uid); `scanPath` lists every plugin of a bundle. Features: `urid:map`,
+4. LV2. `Lv2PluginHost` keeps one lilv world per bundle, never one for all
+   (amended 2026-12-28, review of m7-headless-host). lilv answers a plugin's
+   `lv2:binary` from every statement its world holds, whichever bundle made it, and
+   lets a bundle replace a plugin an earlier one declared; in one shared world an
+   unapproved bundle in `LV2_PATH` or a `--plugin-dir` could name the library that
+   loads for an approved plugin, against item 21 (the approved install's path
+   decides what code loads). So `scan` and `scanPath` read each bundle into a world
+   of its own and drop it, and `instantiate` reads the approved bundle, alone, into
+   a new world the instance keeps (no LV2 specification bundle is needed in it: the
+   host asks only for what the bundle's own Turtle states). Before the plugin is
+   opened, the library lilv would open (`lilv_plugin_get_library_uri`) is resolved,
+   links included, and refused (`plugin_load_failed`) unless it is a file inside the
+   bundle's directory that `model::pluginPathRefusal` lets through. The engine gives
+   the host that refusal over its session (`setPathRefusal`): a refused bundle
+   (inside the session's bundle, on a share) is skipped by `scan` before its Turtle
+   is read (without item 21's diagnostic, which the engine writes for a refused path
+   a scan lists), and is `plugin_load_failed` for `scanPath` and `instantiate`. The host
+   lists `LV2_PATH`'s directories itself (else `~/.lv2:/usr/local/lib/lv2:/usr/lib/lv2`),
+   a directory that is a bundle or each bundle directly inside it, and never calls
+   `lilv_world_load_all`. `scan` reads each bundle's
+   Turtle and runs no plugin code, and lists every plugin of every bundle with its
+   URI as uid (amendment 6); `scanPath` lists every plugin of a bundle. Features: `urid:map`,
    `urid:unmap`, `options:options` (sample rate, block lengths, sequence size)
    and `buf-size:boundedBlockLength`; a plugin that requires another feature, an
    option outside those, a port kind the host cannot connect, or more than 31
@@ -4339,7 +4358,10 @@ M7 amendments (m7-headless-host):
    reported through the event sink when it changes. MIDI goes in and out as atom
    sequences of `midi:MidiEvent`, at their offsets; the output counts its sysex
    and, past 2048 events, an overflow. State is the control inputs and the
-   plugin's POD properties (`state:interface`), in SIANN's envelope. No editor:
+   plugin's POD properties (`state:interface`), in SIANN's envelope. `setState`
+   checks the control values as a caller's (a blob is a file of the session): one
+   that is not finite is `bad_state` and changes nothing, one outside its port's
+   `[lv2:minimum, lv2:maximum]` is clamped to it, as `setParameter` clamps. No editor:
    `openEditor` is `editor_failed`. Threading: `instantiate`, `scanPath`,
    `getState`, `setState` and `setParameter` are the main thread's; `run()` is
    the audio thread's and takes no lock and allocates nothing (all buffers are
@@ -4358,6 +4380,28 @@ M7 amendments (m7-headless-host):
    answers `no_plugin_host` for `lv2`. `no_audio_backend` stays the core-only
    build's answer: the headless build opens real devices and answers `no_device` or
    `device_open_failed`.
+6. The registry's key for LV2 (2026-12-28, review of m7-headless-host). Item 21
+   keys an install by `{format, path}`, and an LV2 path is a bundle directory that
+   usually holds several plugins, so that key let one plugin of a bundle be approved
+   at a time. An LV2 install is keyed by `{path, plugin URI}`: each plugin of a
+   bundle is an install of its own, listed by `plugin.registry` once each, approved
+   and loaded independently (`host::PluginRegistry::keyedByUid`; the other formats
+   keep `{format, path}`, a library of several plugins there being one install
+   approved as one plugin at a time). `scan` gives each LV2 plugin's URI, which the
+   Turtle states without running code, so an LV2 entry has its `uid` before it is
+   approved. `plugin.approve {format: "lv2", path, uid}` names the plugin; without a
+   `uid` it means the bundle's plugin when the bundle holds one and is
+   `invalid_params` naming the uids when it holds several, and a `uid` the bundle
+   does not hold is `plugin_not_found`. Approving reads the bundle again
+   (`scanPath`, Turtle only) and fails as any probe does when the plugin is no
+   longer there. `plugin.instantiate` with an LV2 `path` takes the `uid` to choose
+   among the bundle's installs the same way (`plugin_not_registered` naming the
+   ambiguity without one), and a slot resolves by `{format, uid}` as before, its
+   path choosing among bundles that hold the same plugin. The registry file keeps
+   an LV2 install under its `uid`, approved ones only (an unapproved one says
+   nothing the scan does not). The key is the maintainer's; that an LV2 install has
+   its uid from the scan on and that an approval reads the bundle again were decided
+   by Fable, delegated by the maintainer, 2026-12-28.
 
 Shared by both targets:
 
@@ -5208,7 +5252,9 @@ spec check):
     `invalid_params` naming the uids it holds, a uid it does not hold is
     `plugin_not_found`, and another uid than the recorded one probes again and moves
     the install to it (one plugin of such a library is approved at a time;
-    follow-ups).
+    follow-ups). LV2 is the exception (m7-headless-host, "siann-host", M7 amendment
+    6): its installs are keyed by `{path, plugin URI}`, one for each plugin of a
+    bundle, each approved on its own.
 Protocol v0, devices and sessions (decided with m5-engine-sessions-devices; item 21
 is m5-plugin-registry's):
 
