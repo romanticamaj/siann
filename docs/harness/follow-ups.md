@@ -448,6 +448,25 @@ Left by the review at landing, 2026-12-24:
    leaves both the Bars + Beats check and Seconds out rather than show an item
    that does nothing.
 
+## After m5c-ui-inserts (decided in its spec check)
+
+Engine additions the plugin picker and the slots of `m5c-ui-inserts` would use
+(UI redesign 11.1, "Inserts and the plugin picker"). Item 9 of "Later: from the
+plan phase of M5b" (several plugins in one library) stays open.
+
+1. `plugin.registry` does not report the folders it scans, so the picker's
+   "No plugins found" state names the formats and leaves out the folder's path
+   line that `inserts-states` draws (D8).
+2. `plugin.approve` does not load a slot that is already missing:
+   `PluginInstanceTable::sync` keeps an entry whose plugin is unchanged
+   (`native/libs/playback/src/plugin_instances.cpp`), so the approval takes
+   effect at the next instantiate or relaunch, and the slot's menu says "Allowed.
+   It loads after SIANN restarts." (D10). Loading at once needs the engine to
+   retry a missing slot after an approval.
+3. There is no `plugin.move`: an insert cannot be moved in its chain (11.3,
+   "moving an insert"); Replace is `plugin.remove` and `plugin.insert` in one
+   `command.execute`, which drops the old slot's automation lanes (D7).
+
 ## Where tests run
 
 - GitHub Actions is the required gate. It has no audio device and no third-party

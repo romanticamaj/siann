@@ -80,7 +80,8 @@ function squareWav(file: string): void {
 // second on the paced fake device). `name` is the session's name: the
 // default is four letters, and a layout test that measures the top bar seeds
 // a name a user would give (m5c-ui-transport: the top bar's overlap test).
-export function seedBundle(scratch: string, tracks: readonly SeedTrack[], clips: readonly SeedClip[] = [], options: { tempoMilliBpm?: number; name?: string } = {}): string {
+// options.commands: more commands after the tracks, one revision each (m5c-ui-inserts: plugin.insert of a slot that will not load).
+export function seedBundle(scratch: string, tracks: readonly SeedTrack[], clips: readonly SeedClip[] = [], options: { tempoMilliBpm?: number; name?: string; commands?: readonly Record<string, unknown>[] } = {}): string {
   const bundle = path.join(scratch, 'sessions', 'Untitled.siann');
   fs.mkdirSync(path.dirname(bundle), { recursive: true });
   cli('create', bundle, '--name', options.name ?? 'I18n', '--rate', '48000');
@@ -93,6 +94,7 @@ export function seedBundle(scratch: string, tracks: readonly SeedTrack[], clips:
     if (track.solo) exec({ op: 'track.set_solo', trackId: track.id, solo: true });
     if (track.input) exec({ op: 'track.set_input', trackId: track.id, input: track.input });
   }
+  for (const command of options.commands ?? []) exec(command);
   if (options.tempoMilliBpm) exec({ op: 'session.set_tempo', tempo: [{ ticks: '0', milliBpm: options.tempoMilliBpm }] });
   if (clips.length > 0) {
     const wav = path.join(scratch, 'seed-square.wav');

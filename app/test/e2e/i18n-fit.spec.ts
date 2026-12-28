@@ -1183,26 +1183,52 @@ test('every step of the fidelity session\'s plan, a placed and a moved clip incl
   expect(failures).toEqual([]);
 });
 
-// m5b-ui-inserts-master: the rack switch, the slot buttons (bypass, e,
-// Remove, the empty slot's +), the Inspector's Inserts section and the open
-// plugin picker fit in en, zh-TW, zh-CN and the pseudo-locale at 1440x900
-// and 1024x700, the lower and the left zone shown (a small window starts
-// with them collapsed). The slot's plugin name ellipsises inside its box by
-// design, so the check is on the controls.
-// A strip's slot shows its buttons while hovered: they are measured on the
-// hovered slot.
+// m5b-ui-inserts-master, m5c-ui-inserts: the rack switch, the strip's slot
+// (its dot and the empty slot's +), the Inspector's Inserts section, the
+// plugin picker at the slot (its head, search field, group heads, a row's
+// format or first-use line, the key hints), the first-use question, the
+// failed panel's buttons and code, a loaded slot's menu, and a missing and a
+// not-allowed slot with their words and menus fit in en, zh-TW, zh-CN and the
+// pseudo-locale at 1440x900 and 1024x700, the lower and the left zone shown
+// (a small window starts with them collapsed). A slot's plugin name
+// ellipsises inside its box by design (the word beside it stays whole), so
+// the check is on the controls and the words. A word is measured against the
+// slot that clips it too, not only its own box: in each shipped locale it
+// ends inside the slot and leaves the name at least one em (D9; the
+// pseudo-locale's padded word is no locale's layout). Chinese text of the
+// module is at least 11 px (11.2, D12).
 const PLUGIN = process.env.SIANN_TEST_PLUGIN_CLAP;
-const RACKS = '[data-part=mixer-racks] button, .slot.empty, .slot:hover button, .islot button, .islot.empty, [data-part=inspector-inserts] .sec-h';
-const PICKER = '.plugin-picker button, .plugin-picker .picker-format, .plugin-picker .picker-state';
+const RACKS = '[data-part=mixer-racks] button, .slot.empty, .insert-slot > .v, .islot button, .islot.empty, .islot-state, [data-part=inspector-inserts] .sec-h';
+const PICKER = '.picker > .ph, .picker > input, .picker .list > .mh, .picker .fmt, .picker .need, .picker > .pf > span';
+const QUESTION = '.dlg.ask h3, .dlg.ask .ft button';
+const FAILED = '.picker .pk-btns button, .picker .pk-state > small';
+// The module's text that the shared rules or shell.css set under 11 px in English.
+const SMALL = '.insert-slot > .v, .islot-state, .picker .need, .picker > .pf > span, .picker .pk-state small, .insert-menu .mi small';
+// A menu's head names the plugin, which ellipsises by design as on the slot.
+// The allowed line (.done) is a sentence, as .about: it may wrap in the
+// pseudo-locale, whose padded sentence is no locale's layout, and stays one
+// line in the shipped locales.
+const MENUS = '.insert-menu .mi';
+const DONE = '.insert-menu .done';
 
 test('the rack switch, the slots, the Inspector\'s Inserts section and the picker fit in every locale at either window size', async () => {
   test.skip(!PLUGIN, 'set SIANN_TEST_PLUGIN_CLAP');
-  test.setTimeout(240_000);
+  test.setTimeout(360_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-inserts-'));
-  const sessionDir = seedBundle(scratch, TRACKS);
-  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], env: { SIANN_ENGINE_TEST_ARGS: JSON.stringify(['--device', 'fake', '--plugin-dir', path.dirname(PLUGIN!)]) } });
+  const broken = path.join(scratch, 'broken-plugins');
+  fs.mkdirSync(broken, { recursive: true });
+  fs.writeFileSync(path.join(broken, 'broken.clap'), 'not a plugin library\n');
+  // A slot whose plugin is not on this computer, and one of the test plugin not allowed yet (it loads at open, before the approval below).
+  const sessionDir = seedBundle(scratch, TRACKS, [], {
+    commands: [
+      { op: 'plugin.insert', trackId: 'trk_voxlead', index: 0, slotId: 'slt_fit_gone', descriptor: { format: 'clap', uid: 'org.example.lsp-compressor', name: 'LSP Compressor', path: path.join(scratch, 'gone', 'LSP Compressor.clap') }, stateBlob: null },
+      { op: 'plugin.insert', trackId: 'trk_voxbg', index: 0, slotId: 'slt_fit_wait', descriptor: { format: 'clap', uid: 'org.siann.test-plugin', name: 'SIANN Test Plugin', path: PLUGIN! }, stateBlob: null },
+    ],
+  });
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], env: { SIANN_ENGINE_TEST_ARGS: JSON.stringify(['--device', 'fake', '--plugin-dir', path.dirname(PLUGIN!), '--plugin-dir', broken]) } });
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  await expect(page.getByTestId('slot-slt_fit_wait')).toHaveAttribute('data-words', 'notAllowed');
   const engine = await engineClient(page);
   const registry = (await engine.call('plugin.registry')) as { plugins: Array<{ format: string; path: string }> };
   const install = registry.plugins.find((p) => path.basename(p.path) === path.basename(PLUGIN!))!;
@@ -1224,25 +1250,78 @@ test('the rack switch, the slots, the Inspector\'s Inserts section and the picke
     }
     return out;
   }, selector);
+  // Each slot's word against the slot that clips it, and the room it leaves the name.
+  const words = () => page.evaluate(() => {
+    const out: Array<{ id: string; word: string; over: number; name: number; em: number }> = [];
+    for (const slot of document.querySelectorAll<HTMLElement>('.slot.insert-slot')) {
+      const v = slot.querySelector<HTMLElement>(':scope > .v');
+      const n = slot.querySelector<HTMLElement>(':scope > .n');
+      if (!v || !n || slot.getClientRects().length === 0) continue;
+      const inner = slot.getBoundingClientRect().left + slot.clientLeft + slot.clientWidth;
+      out.push({ id: slot.dataset.testid ?? '', word: v.textContent ?? '', over: v.getBoundingClientRect().right - inner, name: n.getBoundingClientRect().width, em: parseFloat(getComputedStyle(n).fontSize) });
+    }
+    return out;
+  });
+  const under11 = (selector: string) => page.evaluate((selector) => {
+    const out: string[] = [];
+    for (const el of document.querySelectorAll<HTMLElement>(selector)) {
+      if (el.getClientRects().length === 0 || !(el.textContent ?? '').trim()) continue;
+      const size = parseFloat(getComputedStyle(el).fontSize);
+      if (size < 11) out.push(`${el.className || el.tagName.toLowerCase()} "${(el.textContent ?? '').trim().slice(0, 30)}" is ${size} px, under 11 px`);
+    }
+    return out;
+  }, selector);
+  const picker = page.getByTestId('plugin-picker');
+  const keysSlot = page.getByTestId('mixer-strip-trk_keys').locator('.slot:not(.empty)');
   // At 1440x900 and at 1024x700 (m5b-ui-keymap, acceptance 7).
   for (const size of SIZES) {
     await layOut(size, ['lower', 'left']);
-    await expect(page.getByTestId('mixer-strip-trk_keys').locator('.slot:not(.empty)')).toBeVisible();
+    await expect(keysSlot).toBeVisible();
     await page.getByTestId('track-header-trk_keys').click();
     await expect(page.locator('[data-part="inspector-inserts"] .islot:not(.empty)')).toBeVisible();
     for (const locale of LOCALES) {
       const at = `${locale} ${size.width}x${size.height}`;
       await page.evaluate((next) => (window as unknown as { __siannLocale: { setLocale(l: string): void } }).__siannLocale.setLocale(next), locale);
       await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
-      await page.getByTestId('mixer-strip-trk_keys').locator('.slot:not(.empty)').hover();
-      await expect(page.getByTestId('mixer-strip-trk_keys').locator('.slot:hover button')).toHaveCount(3);
       for (const entry of await measure(RACKS)) failures.push(`${at}: ${entry}`);
+      const zh = locale === 'zh-Hant' || locale === 'zh-Hans';
+      const shown = await words();
+      if (shown.length < 2) failures.push(`${at}: the missing and not-allowed slots show no word`);
+      for (const w of shown) {
+        if (locale !== 'pseudo' && w.over > 0.5) failures.push(`${at}: ${w.id}'s word "${w.word}" is cut by its slot by ${w.over.toFixed(1)} px`);
+        if (locale !== 'pseudo' && w.name < w.em) failures.push(`${at}: ${w.id}'s name has ${w.name.toFixed(1)} px beside "${w.word}", under one em (${w.em} px)`);
+      }
+      if (zh) for (const entry of await under11(SMALL)) failures.push(`${at}: ${entry}`);
+      // The picker, the question, the failed panel.
       await page.getByTestId('mixer-strip-trk_bass').locator('.slot.empty').first().click();
-      await expect(page.getByTestId('plugin-picker')).toBeVisible();
+      await expect(picker).toBeVisible();
       await expect(page.getByTestId('picker-install').first()).toBeVisible();
       for (const entry of await measure(PICKER)) failures.push(`${at}: ${entry}`);
-      await page.getByTestId('picker-close').click();
-      await expect(page.getByTestId('plugin-picker')).toBeHidden();
+      if (zh) for (const entry of await under11(SMALL)) failures.push(`${at}: ${entry}`);
+      await picker.getByTestId('picker-search').fill('broken');
+      await picker.getByTestId('picker-search').press('Enter');
+      await expect(picker.getByTestId('allow-dialog')).toBeVisible();
+      for (const entry of await measure(QUESTION)) failures.push(`${at}: ${entry}`);
+      await picker.getByTestId('allow-ok').click();
+      await expect(picker.getByTestId('picker-state')).toHaveAttribute('data-phase', 'failed');
+      for (const entry of await measure(FAILED)) failures.push(`${at}: ${entry}`);
+      if (zh) for (const entry of await under11(SMALL)) failures.push(`${at}: ${entry}`);
+      await page.keyboard.press('Escape');
+      await expect(picker).toBeHidden();
+      // A loaded slot's menu, then the menus of a missing and a not-allowed slot.
+      await keysSlot.click({ button: 'right' });
+      await expect(page.getByTestId('insert-menu')).toBeVisible();
+      for (const entry of await measure(MENUS)) failures.push(`${at}: ${entry}`);
+      if (zh) for (const entry of await under11(SMALL)) failures.push(`${at}: ${entry}`);
+      await page.keyboard.press('Escape');
+      for (const id of ['slt_fit_gone', 'slt_fit_wait']) {
+        await page.getByTestId(`slot-open-${id}`).click();
+        await expect(page.getByTestId('insert-state-menu')).toBeVisible();
+        for (const entry of await measure(MENUS)) failures.push(`${at}: ${entry}`);
+        if (locale !== 'pseudo') for (const entry of await measure(DONE)) failures.push(`${at}: ${entry}`);
+        await page.keyboard.press('Escape');
+        await expect(page.getByTestId('insert-state-menu')).toHaveCount(0);
+      }
     }
   }
   expect(failures).toEqual([]);

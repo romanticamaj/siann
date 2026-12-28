@@ -100,6 +100,7 @@ import { displayWrites, transportEnabled } from './shell/Transport';
 import type { MeterTestHooks } from './mixer/MixerMeters';
 import type { EditorTestHooks } from './editor/SampleEditorCanvas';
 import { PickerController } from './mixer/picker';
+import { createRecentPlugins } from './mixer/plugin-recent';
 import { BusSelection } from './mixer/bus-selection';
 import { PluginActions } from './model/plugin-actions';
 import { createFrameRecorder, installFrameMarks, readyLineAt, type FrameTestHooks } from './perf/frame-marks';
@@ -477,7 +478,17 @@ if (testHooks) window.__siannMedia = { seen: () => importer.seen(), results: () 
 
 // The insert racks (m5b-ui-inserts-master): the plugin methods, the picker an empty slot opens, and engine.status for each slot's state.
 const pluginActions = new PluginActions({ client, toasts, locale: () => locales.getSnapshot() });
-const inserts = { actions: pluginActions, picker: new PickerController({ actions: pluginActions }), status: engineStatus };
+// m5c-ui-inserts: the picker's recent plugins (this computer's, localStorage),
+// and the methods it asks for: the editor after an insert, plugin.approve
+// after the question (3.0).
+const pluginsCan = () => capabilitySelector(client.getState().capabilities);
+const picker = new PickerController({
+  actions: pluginActions,
+  recent: createRecentPlugins({ storage: localStorageOrNull() }),
+  canEditor: () => pluginsCan().has('plugin.open_editor') && pluginsCan().has('plugin.close_editor'),
+  canApprove: () => pluginsCan().has('plugin.approve'),
+});
+const inserts = { actions: pluginActions, picker, status: engineStatus };
 
 let endpoint: EngineEndpoint | null = null;
 const peaks = new PeaksCache({

@@ -658,11 +658,11 @@ test('(h) an insert on a bus strip is one plugin.instantiate with its busId', as
     const picker = page.getByTestId('plugin-picker');
     await expect(picker).toBeVisible();
     await picker.getByTestId('picker-search').fill(path.basename(PLUGIN!, '.clap'));
-    await picker.locator(`[data-testid="picker-install"][data-file="${path.basename(PLUGIN!)}"]`).getByTestId('picker-choose').click();
+    await picker.locator(`[data-testid="picker-install"][data-file="${path.basename(PLUGIN!)}"]`).click();
   });
   const inserts = ((await entity(`bus:${bus}`))?.inserts as string[] | undefined) ?? [];
   expect(inserts).toHaveLength(1);
-  await expect(busStrip(bus).locator('.ins[data-rack="inserts"] .slot:not(.empty) .slot-name')).toHaveText('SIANN Test Plugin');
+  await expect(busStrip(bus).locator('.ins[data-rack="inserts"] .slot:not(.empty) .n')).toHaveText('SIANN Test Plugin');
   const sent = await page.evaluate(() => (window as unknown as { __siannClient: { sent(): Array<{ method: string; params: Record<string, unknown> }> } }).__siannClient.sent());
   const instantiated = sent.filter((r) => r.method === 'plugin.instantiate');
   expect(instantiated.map((r) => [r.params.busId, r.params.trackId])).toEqual([[bus, undefined]]);

@@ -14,7 +14,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { translator } from '../../src/renderer/i18n/t';
 import { Mixer } from '../../src/renderer/mixer/Mixer';
 import { PickerController } from '../../src/renderer/mixer/picker';
-import { PluginPicker } from '../../src/renderer/mixer/PluginPicker';
+import { PickerPanel } from '../../src/renderer/mixer/PluginPicker';
 import type { Capabilities } from '../../src/renderer/model/capabilities';
 import type { PluginSlotEntity } from '../../src/renderer/model/document';
 import { PluginActions } from '../../src/renderer/model/plugin-actions';
@@ -117,9 +117,10 @@ test('M and S of a strip are disabled with the reason while a branch is heard; t
   assert.ok(!('disabled' in find(free, byAttr('data-testid', 'mute-trk_a')).attrs));
 });
 
-// ---- The inserts of m5b-ui-inserts-master under the guard: bypass, Remove,
-// an empty slot and the picker's choice commit onto main, so they are held
-// while a branch is heard; e (the plugin's own window) stays.
+// ---- The inserts of m5b-ui-inserts-master under the guard: bypass (the
+// strip slot's dot since m5c-ui-inserts), an empty slot and the picker's
+// choice commit onto main, so they are held while a branch is heard; the slot's
+// opener (the plugin's own window, the menu) stays.
 
 const slotEntity = (id: string, name: string): PluginSlotEntity => ({ schema: 'siann.entity.plugin_slot.v1', id, trackId: 'trk_a', format: 'clap', uid: 'u', name, path: '/p/' + id, bypass: false });
 
@@ -136,35 +137,35 @@ function rackMixer(heard: string | null): Element {
   return within(heard, <Mixer client={client} gestures={gestures} realtime={realtime} />);
 }
 
-test('bypass, Remove and the empty slot of a rack are held with the reason while a branch is heard; e stays', () => {
+test('the dot and the empty slot of a rack are held with the reason while a branch is heard; the slot\'s opener stays', () => {
   const heard = rackMixer('p1');
-  for (const id of ['slot-bypass-slt_1', 'slot-remove-slt_1']) {
+  for (const id of ['slot-bypass-slt_1']) {
     const button = find(heard, byAttr('data-testid', id));
     assert.ok('disabled' in button.attrs, id);
     assert.equal(button.attrs.title, REASON, id);
   }
-  assert.ok(!('disabled' in find(heard, byAttr('data-testid', 'slot-edit-slt_1')).attrs), 'e stays');
+  assert.ok(!('disabled' in find(heard, byAttr('data-testid', 'slot-open-slt_1')).attrs), 'the opener stays');
   const empty = find(heard, byAttr('data-testid', 'slot-add-trk_a-1'));
   assert.equal(empty.attrs['aria-disabled'], 'true');
   assert.equal(empty.attrs.title, REASON);
   for (const side of ['main', null]) {
     const free = rackMixer(side);
-    for (const id of ['slot-bypass-slt_1', 'slot-remove-slt_1']) assert.ok(!('disabled' in find(free, byAttr('data-testid', id)).attrs), id);
+    for (const id of ['slot-bypass-slt_1']) assert.ok(!('disabled' in find(free, byAttr('data-testid', id)).attrs), id);
     const add = find(free, byAttr('data-testid', 'slot-add-trk_a-1'));
     assert.ok(!('aria-disabled' in add.attrs));
     assert.notEqual(add.attrs.title, REASON);
   }
 });
 
-test('the picker does not insert while a branch is heard: its choice is disabled with the reason', async () => {
+test('the picker does not insert while a branch is heard: its rows are held with the reason', async () => {
   const entry = { format: 'clap', path: '/plugins/x.clap', uid: 'org.x', name: 'X', approved: true };
   const client = { model: { getSnapshot: () => null, select: () => undefined }, request: async () => ({ plugins: [entry] }) };
   const picker = new PickerController({ actions: new PluginActions({ client: client as never }) });
-  await picker.open('trk_a');
-  const choose = (heard: string | null) => find(within(heard, <PluginPicker picker={picker} />), byAttr('data-testid', 'picker-choose'));
-  assert.ok('disabled' in choose('p1').attrs);
+  await picker.open({ trackId: 'trk_a' });
+  const choose = (heard: string | null) => find(within(heard, <PickerPanel picker={picker} />), byAttr('data-testid', 'picker-install'));
+  assert.equal(choose('p1').attrs['aria-disabled'], 'true');
   assert.equal(choose('p1').attrs.title, REASON);
-  assert.ok(!('disabled' in choose('main').attrs));
+  assert.ok(!('aria-disabled' in choose('main').attrs));
   assert.equal(choose('main').attrs.title, entry.path);
 });
 

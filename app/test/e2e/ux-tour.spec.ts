@@ -1112,10 +1112,10 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Insert rack and plugin picker',
-    `Vox Lead's insert rack holds the SIANN Test Plugin (its name; bypass, e for its editor and Remove, added to the mockup's .slot, show while it is hovered or focused) above one empty + slot; a click on an empty slot of Bass opened the plugin picker: the ${installs} installs of plugin.registry by name and format with a search field, an approved one chosen with its row, an unapproved one with Approve (after a confirmation that names the file). Choosing one inserts it at the end of the chain as one revision. The picker is app-only (the mockup draws none), so the review reads this state alone; a plugin's editor is a native window outside the page.`,
+    `Vox Lead's insert rack holds the SIANN Test Plugin (the mix-ai mockup's inserts-a slot: the dot bypasses it, a double-click or Enter opens its editor, a right-click or Shift+F10 its menu, Delete removes it) above one empty + slot; a click on an empty slot of Bass opened the plugin picker at that slot (m5c-ui-inserts): "Insert on Bass · slot 1", the search field with the focus, the ${installs} installs of plugin.registry under All plugins (Recently used comes first once one was inserted), each with its format or "First use: needs your permission", and the key hints. Enter inserts the active row at the end of the chain as one revision and opens its editor; an install not yet allowed asks first, naming the file. Esc closes it. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/inserts-a.png.`,
     { number: 34 },
   );
-  await page.getByTestId('picker-close').click();
+  await page.keyboard.press('Escape');
   await expect(page.getByTestId('plugin-picker')).toBeHidden();
 
   // ---- 35 and 36 (m5b-ui-recording; UI redesign 3.1, 3.5; 10.11, 16 and 17):
@@ -3118,4 +3118,97 @@ test('Media and meter tour (m5c-ui-media-meter)', async () => {
   }
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: media and meter states to ${number - 1} in ${OUT}`);
+});
+
+// ---- 99 onward (m5c-ui-inserts; UI redesign 3.4, 11.1 "Inserts and the
+// plugin picker"; the mix-ai mockup's inserts-a and inserts-states), appended
+// after the toolbar and ruler tour's: the first-use question naming the file,
+// the picker at the slot with Recently used and All plugins, a loaded slot's
+// menu, the failed panel of a library that does not load (a text file named
+// broken.clap in a second plugin folder), a missing slot and its menu, a slot
+// not allowed yet and its menu. Reading the list, none found and being
+// checked cannot be held against the real engine: unit renders only.
+const INSERTS_FEATURE = 'm5c-ui-inserts';
+
+test('Inserts tour (m5c-ui-inserts)', async () => {
+  test.skip(!TEST_PLUGIN, 'set SIANN_TEST_PLUGIN_CLAP');
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== INSERTS_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(98, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: INSERTS_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-inserts-'));
+  try {
+    const bundle = prepareBundle();
+    // A slot whose plugin is not on this computer, and one of the test plugin, not allowed yet in this user data.
+    cliExec(bundle, { op: 'plugin.insert', trackId: 'trk_keys', index: 0, slotId: 'slt_tour_gone', descriptor: { format: 'clap', uid: 'org.example.lsp-compressor', name: 'LSP Compressor', path: path.join(scratch, 'gone', 'LSP Compressor.clap') }, stateBlob: null });
+    cliExec(bundle, { op: 'plugin.insert', trackId: 'trk_voxbg', index: 0, slotId: 'slt_tour_wait', descriptor: { format: 'clap', uid: 'org.siann.test-plugin', name: 'SIANN Test Plugin', path: TEST_PLUGIN! }, stateBlob: null });
+    const broken = path.join(scratch, 'broken-plugins');
+    fs.mkdirSync(broken, { recursive: true });
+    fs.writeFileSync(path.join(broken, 'broken.clap'), 'not a plugin library\n');
+    await launch(path.dirname(bundle), { SIANN_ENGINE_TEST_ARGS: JSON.stringify(['--device', 'fake', '--plugin-dir', path.dirname(TEST_PLUGIN!), '--plugin-dir', broken]) });
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    await scrollTo('mixer');
+    // A missing slot and its menu.
+    await expect(page.getByTestId('slot-slt_tour_gone')).toHaveAttribute('data-words', 'missing');
+    await page.getByTestId('slot-open-slt_tour_gone').click();
+    await expect(page.getByTestId('insert-state-menu')).toBeVisible();
+    await shoot(page, 'Insert slot: a plugin missing on this computer', 'Keys\' first slot names a plugin this computer does not have: the warn icon, its name and "Missing" on the warn frame (no code). Any activation opens its menu: "LSP Compressor · Keys slot 1", "Not on this computer" and what that means, Use another plugin… and Remove this slot. Reference: mix-ai/shots/inserts-states.png (state 5).', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    // A slot not allowed yet and its menu (before the question below allows the test plugin).
+    await expect(page.getByTestId('slot-slt_tour_wait')).toHaveAttribute('data-words', 'notAllowed');
+    await page.getByTestId('slot-open-slt_tour_wait').click();
+    await expect(page.getByTestId('insert-state-allow')).toBeVisible();
+    await shoot(page, 'Insert slot: a plugin not allowed yet', 'Vox BG\'s first slot names a plugin installed but not allowed on this computer: "Locked" on the slot; its menu says the project uses it and you have not allowed it here, then Use another plugin…, Allow… (the question naming the file; the slot loads after SIANN restarts) and Remove this slot. Reference: mix-ai/shots/inserts-states.png (state 6).', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    const picker = page.getByTestId('plugin-picker');
+    const row = picker.locator(`[data-testid="picker-install"][data-file="${path.basename(TEST_PLUGIN!)}"]`);
+    // The first-use question.
+    await page.getByTestId('mixer-strip-trk_voxlead').locator('.ins[data-rack="inserts"] .slot.empty').first().click();
+    await expect(picker).toBeVisible();
+    await page.keyboard.type(path.basename(TEST_PLUGIN!, '.clap'));
+    await expect(row).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Enter');
+    await expect(picker.getByTestId('allow-dialog')).toBeVisible();
+    await shoot(page, 'Plugin picker: the first-use question', 'Enter on an install not allowed yet asks first, every time until it is allowed: "Allow "SIANN Test Plugin" to load?", why SIANN asks, and the file\'s whole path; "Allow and insert" is an ordinary primary button (not the agent violet), Cancel allows nothing. Only that button runs plugin.approve, then the insert. Reference: mix-ai/shots/inserts-a.png (#pk) and inserts-states.png.', { number: next(), ...feature });
+    await picker.getByTestId('allow-dialog').getByTestId('allow-ok').click();
+    await expect(picker).toBeHidden();
+    await expect(page.getByTestId('mixer-strip-trk_voxlead').locator('.ins[data-rack="inserts"] .slot:not(.empty)')).toHaveCount(1);
+    // The picker with Recently used and All plugins.
+    await page.getByTestId('mixer-strip-trk_bass').locator('.ins[data-rack="inserts"] .slot.empty').first().click();
+    await expect(picker.locator('.list > .mh').first()).toHaveText(translator(LOCALE as Locale)('picker.recent'));
+    await shoot(page, 'Plugin picker: at the slot, Recently used and All plugins', 'A click on an empty slot of Bass opens the picker at that slot: "Insert on Bass · slot 1", the search field with the focus, Recently used (the five last inserted on this computer that are still installed) then All plugins by name, each with its format or "First use: needs your permission", and the key hints. Up and Down move the active row, typing filters, Enter inserts and opens the editor, Esc closes. No categories or vendors. Reference: mix-ai/shots/inserts-a.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(picker).toBeHidden();
+    // A loaded slot's menu.
+    const loaded = page.getByTestId('mixer-strip-trk_voxlead').locator('.ins[data-rack="inserts"] .slot:not(.empty)').first();
+    await loaded.click({ button: 'right' });
+    await expect(page.getByTestId('insert-menu')).toBeVisible();
+    await shoot(page, 'Insert slot: its menu', 'A right-click, Shift+F10 or the menu key on a loaded slot: "SIANN Test Plugin · Vox Lead", Open editor (Double-click), Bypass (Click the dot), then Replace plugin… (one revision, one undo) and Remove (Delete) on the error colour. Reference: mix-ai/shots/inserts-a.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    // The failed panel.
+    await page.getByTestId('mixer-strip-trk_bass').locator('.ins[data-rack="inserts"] .slot.empty').first().click();
+    await page.keyboard.type('broken');
+    await expect(picker.locator('[data-testid="picker-install"][data-file="broken.clap"]')).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Enter');
+    await picker.getByTestId('allow-dialog').getByTestId('allow-ok').click();
+    await expect(picker.getByTestId('picker-state')).toHaveAttribute('data-phase', 'failed');
+    await shoot(page, 'Plugin picker: a plugin that could not be loaded', 'Allowed, a library that does not load (a text file named broken.clap): the picker says so in words, that it was not added to the project, Try again and Back to list, and the engine\'s code small at the end. No revision; the install stays not allowed. Reference: mix-ai/shots/inserts-states.png (state 4).', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(picker).toBeHidden();
+  } finally {
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: inserts states to ${number - 1} in ${OUT}`);
 });
