@@ -1808,9 +1808,15 @@ TEST_CASE("while a bounce runs the host's tick reports no device loss and reopen
         Rig rig(1);  // the first open is refused: the reopen waits for the backoff
         REQUIRE(rig.host->status().deviceError.has_value());
         CHECK(rig.held->opens == 1);
+        const protocol::DeviceProblem refused = *rig.host->status().deviceError;
+        const std::size_t said = rig.diagnostics.size();
         auto render = rig.host->beginBounce(mixOf(4'096));
-        rig.advance(1s);
+        rig.advance(1s);  // the reopen falls due: no attempt while the driver is offline
         CHECK(rig.held->opens == 1);
+        REQUIRE(rig.host->status().deviceError.has_value());
+        CHECK(rig.host->status().deviceError->code == refused.code);
+        CHECK(rig.host->status().deviceError->message == refused.message);
+        CHECK(rig.diagnostics.size() == said);
         renderAll(*render);
         rig.host->endBounce();
         CHECK(rig.held->opens == 1);
