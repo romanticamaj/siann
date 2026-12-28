@@ -17,7 +17,7 @@
 
 import type { MouseEvent, ReactNode } from 'react';
 
-import { platformOf } from '../keys/dispatcher';
+import { composingKey, platformOf } from '../keys/dispatcher';
 import { Icon } from './icons';
 import type { Summary } from './inspector-sections';
 
@@ -55,7 +55,21 @@ export function SectionSummary({ summary }: { summary: Summary | null }) {
 export function Section({ part, testId, title, summary, open, onToggle, plus, children }: SectionProps) {
   return (
     <div className={open ? 'sec' : 'sec shut'} data-part={part}>
-      <button type="button" className="sec-h" data-testid={testId} aria-expanded={open} onClick={(event) => onToggle(onlyThis(event))}>
+      <button
+        type="button"
+        className="sec-h"
+        data-testid={testId}
+        aria-expanded={open}
+        onClick={(event) => onToggle(onlyThis(event))}
+        onKeyDown={(event) => {
+          // Enter and Space toggle here, before the window's keys (Space is no transport key on a head).
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          if (composingKey(event.nativeEvent)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onToggle(false);
+        }}
+      >
         <Icon name="chev" small />
         {title}
         <SectionSummary summary={summary} />
