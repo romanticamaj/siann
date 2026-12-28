@@ -8,8 +8,12 @@
 // certificate lives in a temporary --lan-state. The paths: the pairing screen,
 // a refused code, pairing with the bootstrap code, the connected shell, a
 // reload with the stored token, a revoke from the loopback UI credential
-// taking the page back to the pairing screen, pairing again with a new code,
-// a read_only device refused transport.play;
+// taking the page back to the pairing screen, pairing again with a new code
+// (operate); with that tab still open, a second context paired read_only shows
+// the same session (the session name and the track headers of a track the
+// loopback UI added) without the transport bar its scope denies, and its
+// transport.play is refused with scope_denied while the first tab's play
+// button starts the transport (engine.status playing);
 // and the pairing screen's controls fit in en, zh-Hant and zh-Hans. Runs in
 // the Playwright project "chromium". Waits are condition waits, never sleeps.
 
@@ -117,9 +121,19 @@ async function open(locale = 'en-US'): Promise<{ context: BrowserContext; page: 
   return { context, page, errors };
 }
 
-test('pairing, the connected shell, a reload, a revoke and pairing again', async () => {
+// What a tab shows of the session: its name and its track headers, in order.
+async function shown(page: Page): Promise<{ name: string | null; tracks: (string | null)[] }> {
+  return {
+    name: await page.getByTestId('session-name').getAttribute('data-name'),
+    tracks: await page.locator('[data-part-item=track]').evaluateAll((heads) => heads.map((head) => head.getAttribute('data-testid'))),
+  };
+}
+
+test('pairing, the connected shell, a reload, a revoke, pairing again and a read_only second context', async () => {
   const code = ready.lan.pairingCode;
   if (!code) throw new Error('the first --lan start names a bootstrap code');
+  // A track the loopback UI adds: both LAN tabs must show it.
+  await loopback('command.execute', { commands: [{ op: 'track.add', trackId: 'trk_lan', name: 'Lan Bass', channels: 2 }] });
   const { context, page, errors } = await open();
   // No stored token: the pairing screen over the disconnected shell.
   await expect(page.getByTestId('pairing-screen')).toBeVisible();
@@ -146,6 +160,9 @@ test('pairing, the connected shell, a reload, a revoke and pairing again', async
   await expect(page.getByTestId('pairing-screen')).toHaveCount(0);
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   await expect(page.getByTestId('connection-banner')).toHaveCount(0);
+  // It shows the session: the track the loopback UI added, and the transport bar approve may use.
+  await expect(page.getByTestId('track-header-trk_lan')).toBeVisible();
+  await expect(page.getByTestId('transport-play')).toBeVisible();
   const token = await page.evaluate(() => localStorage.getItem('siann.lan.token'));
   expect(token).toMatch(/^[0-9a-f]{64}$/);
   const listed = (await loopback('lan.clients')).clients as { clientId: string; name: string; scope: string; connected: boolean }[];
@@ -170,15 +187,32 @@ test('pairing, the connected shell, a reload, a revoke and pairing again', async
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   const again = (await loopback('lan.clients')).clients as { name: string; scope: string }[];
   expect(again.map(({ name, scope }) => ({ name, scope }))).toEqual([{ name: 'Tablet 2', scope: 'operate' }]);
-  expect(errors).toEqual([]);
-  await context.close();
+  await expect(page.getByTestId('track-header-trk_lan')).toBeVisible();
+  await expect(page.getByTestId('transport-play')).toBeVisible();
 
-  // A read_only device connects and reads, and is refused transport.play.
+  // With the operate tab still open, a read_only device connects in a second
+  // context and shows the same session.
   const viewer = await open();
   const readOnly = await loopback('lan.pairing_start', { scope: 'read_only', name: 'Viewer' });
   await viewer.page.getByTestId('pairing-code').fill(String(readOnly.code));
   await viewer.page.getByTestId('pairing-ok').click();
   await expect(viewer.page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  await expect(viewer.page.getByTestId('track-header-trk_lan')).toBeVisible();
+  const first = await shown(page);
+  expect(first.name).toBeTruthy();
+  expect(first.tracks).toContain('track-header-trk_lan');
+  expect(await shown(viewer.page)).toEqual(first);
+  const clients = (await loopback('lan.clients')).clients as { name: string; scope: string; connected: boolean }[];
+  expect(clients.map(({ name, scope, connected }) => ({ name, scope, connected }))).toEqual([
+    { name: 'Tablet 2', scope: 'operate', connected: true },
+    { name: 'Viewer', scope: 'read_only', connected: true },
+  ]);
+  // The renderer hides what read_only denies: no transport bar in the viewer.
+  await expect(viewer.page.getByTestId('transport-play')).toHaveCount(0);
+  expect((await loopback('engine.status')).playing).toBe(false);
+
+  // The viewer's play request is refused; the transport does not move.
   const refused = await viewer.page.evaluate(
     () =>
       new Promise<unknown>((resolve) => {
@@ -196,8 +230,19 @@ test('pairing, the connected shell, a reload, a revoke and pairing again', async
       }),
   );
   expect(refused).toBe('scope_denied');
+  expect((await loopback('engine.status')).playing).toBe(false);
+
+  // The operate tab's play starts the transport.
+  await page.getByTestId('transport-play').click();
+  await expect(page.getByTestId('transport-play')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await loopback('engine.status')).playing).toBe(true);
+  await page.getByTestId('transport-play').click();
+  await expect(page.getByTestId('transport-play')).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(async () => (await loopback('engine.status')).playing).toBe(false);
+  expect(errors).toEqual([]);
   expect(viewer.errors).toEqual([]);
   await viewer.context.close();
+  await context.close();
 });
 
 test('the pairing screen fits in en, zh-Hant and zh-Hans', async () => {

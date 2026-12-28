@@ -1067,6 +1067,26 @@ test('the LAN scope table in the code equals the table of protocol-lan-v0.md and
   assert.ok(checkLanScopes(code, doc, [...methods, 'lan.planted']).some((failure) => failure.name === 'lan.planted'));
 });
 
+// The renderer hides what a LAN client's scope denies (protocol-lan-v0.md,
+// Scopes, last paragraph) from its own copy of the table, LAN_SCOPE_ROWS in
+// app/src/renderer/model/lan-scopes.ts: it equals kLanScopes row by row.
+const LAN_SCOPES_TS = 'app/src/renderer/model/lan-scopes.ts';
+
+function extractRendererLanScopes(text) {
+  const start = text.indexOf('LAN_SCOPE_ROWS');
+  if (start < 0) return null;
+  const end = text.indexOf('];', start);
+  return [...text.slice(start, end).matchAll(/\['([a-z_.]+)',\s*'([a-z_]+)'\]/g)].map(([, method, row]) => ({ method, row }));
+}
+
+test('the renderer\'s LAN scope table equals kLanScopes', () => {
+  const code = extractLanScopes(read(LAN_SCOPES_CPP));
+  const renderer = extractRendererLanScopes(read(LAN_SCOPES_TS));
+  assert.ok(Array.isArray(renderer) && renderer.length >= 60, `LAN_SCOPE_ROWS found in ${LAN_SCOPES_TS}`);
+  const key = (entry) => `${entry.method} ${entry.row}`;
+  assert.deepEqual(renderer.map(key).sort(), code.map(key).sort());
+});
+
 test('the LAN client methods are served, without a tool, documented and in the fixture', () => {
   const full = JSON.parse(read(FULL));
   for (const method of ['lan.pairing_start', 'lan.pairing_cancel', 'lan.clients', 'lan.revoke']) {
