@@ -137,11 +137,20 @@ struct Live {
     std::vector<std::vector<float>> out{2};
     std::vector<bool> inFlightBefore;  // per block: a graph waited in the inbox
 
-    explicit Live(Session& session, const PlaybackOptions& options = testOptions()) : engine(session, options) {
+    explicit Live(Session& session, const PlaybackOptions& options = testOptions())
+        : engine(session, pumping(options)) {
         engine.load();
         engine.start(device, deviceConfig());
     }
     ~Live() { engine.stop(); }
+
+    // While beginBounce() waits for a fade-out, the manual device renders a block.
+    PlaybackOptions pumping(PlaybackOptions options) {
+        if (!options.awaitDevice) {
+            options.awaitDevice = [this] { device.pumpAll(1, out); };
+        }
+        return options;
+    }
 
     void pump(int blocks) {
         for (int b = 0; b < blocks; ++b) {

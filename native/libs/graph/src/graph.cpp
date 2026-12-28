@@ -382,15 +382,19 @@ void PreparedGraph::process(const ProcessContext& context, const EdgeRamp& ramp)
                 const std::size_t length = delay.ring.front().size();
                 const float resumeStep =
                     edge.monitor != nullptr ? 1.0f / static_cast<float>(edge.monitor->fadeFrames()) : 0.0f;
-                float resumed = delay.resume;  // where the envelope ends this block
+                // Offline (a bounce) the monitor outputs its clips: the line stores
+                // all of them, as compileDocument's line does without a monitor.
+                const bool monitored = edge.monitor != nullptr && !block.offline;
+                const float resumeFrom = block.offline ? 1.0f : delay.resume;
+                float resumed = resumeFrom;  // where the envelope ends this block
                 for (int c = 0; c < source.channelCount; ++c) {
                     auto& ring = delay.ring[static_cast<std::size_t>(c)];
                     std::size_t pos = delay.position;
-                    float resume = delay.resume;  // the same envelope on every channel
+                    float resume = resumeFrom;  // the same envelope on every channel
                     for (int i = 0; i < frames; ++i) {
                         const float now = source.channel(c)[i];
                         float delayed = ring[pos];
-                        if (edge.monitor != nullptr) {
+                        if (monitored) {
                             // Monitored input skips the compensation (crossfaded),
                             // and the line stores none of it (see DelayLine::resume).
                             const float blend = edge.monitor->inputBlend(i);
@@ -442,6 +446,11 @@ void PreparedGraph::process(const ProcessContext& context, const EdgeRamp& ramp)
 
 const AudioBufferView& PreparedGraph::output() const noexcept {
     return impl_->outputView;
+}
+
+const AudioBufferView& PreparedGraph::nodeOutput(NodeId node) const noexcept {
+    static const AudioBufferView kEmpty{};
+    return node < impl_->nodes.size() ? impl_->nodes[node].output.view : kEmpty;
 }
 
 int PreparedGraph::outputChannels() const noexcept {

@@ -444,6 +444,7 @@ export const en = {
   'agent.tool.execute': 'ran commands',
   'agent.tool.job_status': 'checked a job',
   'agent.tool.render': 'started a render',
+  'agent.tool.bounce': 'started a bounce',
   'agent.tool.open_session': 'opened a session',
   'agent.tool.save_session': 'saved the session',
   'agent.tool.play': 'started playback',

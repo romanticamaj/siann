@@ -391,6 +391,7 @@ export const zhHant: Catalog = {
   'agent.tool.execute': '執行了指令',
   'agent.tool.job_status': '查看了工作',
   'agent.tool.render': '開始了算繪',
+  'agent.tool.bounce': '開始了混音輸出',
   'agent.tool.open_session': '開啟了專案',
   'agent.tool.save_session': '儲存了專案',
   'agent.tool.play': '開始了播放',

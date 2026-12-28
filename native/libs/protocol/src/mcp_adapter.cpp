@@ -77,6 +77,12 @@ const std::vector<McpTool> kTools = {
     {"render", "render.start", McpScope::propose,
      "Starts an offline render of main's head to renders/<name>.wav; returns the job.",
      R"({"type":"object","properties":{"name":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,64}$"},"start":{"type":"string","description":"first sample, decimal"},"frames":{"type":"string","description":"frame count, decimal"}},"required":["name"],"additionalProperties":false})"},
+    // m6c-bounce: takes the user's transport and device for the bounce and commits
+    // its media to main, so it is trusted, as execute is.
+    {"bounce", "render.bounce", McpScope::trusted,
+     "Bounces main's head through the live engine: the mix and per-track or per-bus stems, each a stereo WAV added "
+     "to the media pool in one revision; stops the transport while it runs. Returns the job; poll job_status.",
+     R"({"type":"object","properties":{"name":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,64}$"},"targets":{"type":"array","items":{"type":"string","pattern":"^(mix|track:.+|bus:.+)$"},"minItems":1,"maxItems":256,"uniqueItems":true,"description":"mix, track:<id> or bus:<id>; default [mix]"},"start":{"type":"string","description":"first sample, decimal"},"frames":{"type":"string","description":"frame count, decimal"}},"required":["name"],"additionalProperties":false})"},
     {"open_session", "session.open", McpScope::trusted, "Opens another session bundle and serves it.",
      R"({"type":"object","properties":{"path":{"type":"string","description":"the bundle directory"}},"required":["path"],"additionalProperties":false})"},
     {"save_session", "session.save", McpScope::propose, "Writes the session checkpoint for main's head.", kEmpty},

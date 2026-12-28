@@ -46,6 +46,7 @@ if(SIANN_BUILD_TESTS)
     tests/midi_input_methods_test.cpp
     tests/plugin_methods_test.cpp
     tests/jobs_test.cpp
+    tests/bounce_methods_test.cpp
     tests/session_open_test.cpp
     tests/session_create_test.cpp
     tests/media_import_test.cpp

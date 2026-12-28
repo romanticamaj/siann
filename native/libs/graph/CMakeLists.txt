@@ -21,6 +21,7 @@ if(SIANN_BUILD_TESTS)
     tests/midi_input_node_test.cpp
     tests/plugin_node_test.cpp
     tests/vca_fader_test.cpp
+    tests/tap_test.cpp
   )
   # siann-hash reads the shared JSON fixture (tests only).
   target_link_libraries(siann_graph_tests PRIVATE siann::graph siann::hash siann_rt_alloc_guard Catch2::Catch2WithMain)

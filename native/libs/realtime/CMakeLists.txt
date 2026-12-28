@@ -32,6 +32,7 @@ if(SIANN_BUILD_TESTS)
     tests/capture_bank_test.cpp
     tests/monitoring_test.cpp
     tests/count_in_test.cpp
+    tests/offline_driver_test.cpp
     tests/automation_capture_test.cpp
     tests/midi_notes_test.cpp
     tests/midi_inbox_test.cpp

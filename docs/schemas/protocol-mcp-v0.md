@@ -141,6 +141,7 @@ same JSON-RPC `id` runs against the session served now.
 | `execute` | `command.execute` | trusted | `{commands: [command]}` |
 | `job_status` | `job.status` | propose | `{jobId}` |
 | `render` | `render.start` | propose | `{name, start?, frames?}` |
+| `bounce` | `render.bounce` | trusted | `{name, targets?, start?, frames?}` |
 | `open_session` | `session.open` | trusted | `{path}` |
 | `save_session` | `session.save` | propose | `{}` |
 | `play` | `transport.play` | propose | `{}` |
@@ -289,6 +290,11 @@ engine records `{kind: "mcp", name}` from the session's `clientInfo.name`.
 wrap `session.create` and `media.import` of [Protocol engine v0](protocol-engine-v0.md).
 Both read or write paths on the user's disk, so the propose scope never gets them;
 the import's job is polled with `job_status`.
+
+`bounce` (m6c-bounce) wraps `render.bounce` ([Protocol core v0](protocol-core-v0.md)) one
+to one. It is trusted: it stops the user's transport and device for its run and its
+completion commits `media.add` to main, as `execute` does; under `propose` it is
+`scope_denied`, starts nothing and is not cached. Its job is polled with `job_status`.
 
 `list_plans`, `preview_plan`, `undo` and `redo` (m5b-protocol-parity) wrap
 `plan.list`, `plan.preview` ([Protocol events v1](protocol-events-v1.md), Methods;
