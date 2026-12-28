@@ -1,5 +1,6 @@
 #include "jobs.hpp"
 
+#include <algorithm>
 #include <exception>
 #include <string_view>
 #include <utility>
@@ -174,6 +175,57 @@ std::vector<FinishedRecover> JobRunner::takeFinishedRecovers() {
     return std::exchange(finishedRecovers_, {});
 }
 
+std::string JobRunner::startBounce(BounceRequest request) {
+    std::string id;
+    {
+        std::lock_guard lock(mutex_);
+        id = "job_" + std::to_string(next_++);
+        Job job;
+        job.id = id;
+        job.kind = "render.bounce";
+        job.bounce = std::move(request);
+        job.progress = std::make_shared<session::ImportProgress>();
+        jobs_.emplace(id, std::move(job));
+        queue_.push_back(id);
+    }
+    changed_.notify_all();
+    return id;
+}
+
+std::vector<FinishedBounce> JobRunner::takeFinishedBounces() {
+    std::lock_guard lock(mutex_);
+    return std::exchange(finishedBounces_, {});
+}
+
+void JobRunner::finishUnrun(Job& job, BounceRequest request) {
+    request.render.reset();
+    job.state = JobState::running;  // until the command thread has given the graph back
+    job.renderEnded = true;
+    finishedBounces_.push_back(FinishedBounce{job.id, request.owner, std::move(request.sourceRevision), {},
+                                              "cancelled", "the bounce was cancelled before it started"});
+}
+
+bool JobRunner::cancelBounce(const std::string& jobId, std::chrono::milliseconds timeout) {
+    std::unique_lock lock(mutex_);
+    const auto it = jobs_.find(jobId);
+    if (it == jobs_.end() || it->second.kind != "render.bounce") {
+        return false;
+    }
+    Job& job = it->second;
+    if (job.bounce) {
+        queue_.erase(std::remove(queue_.begin(), queue_.end(), jobId), queue_.end());
+        BounceRequest request = std::move(*job.bounce);
+        job.bounce.reset();
+        finishUnrun(job, std::move(request));
+        changed_.notify_all();
+    } else if (job.state == JobState::running && !job.renderEnded && job.progress) {
+        job.progress->cancel = true;
+    }
+    return changed_.wait_for(lock, timeout, [&] {
+        return job.renderEnded || job.state == JobState::done || job.state == JobState::failed;
+    });
+}
+
 void JobRunner::complete(const std::string& jobId, json::Value result) {
     {
         std::lock_guard lock(mutex_);
@@ -212,6 +264,13 @@ void JobRunner::cancelUncommitted() {
         std::lock_guard lock(mutex_);
         for (auto it = queue_.begin(); it != queue_.end();) {
             Job& job = jobs_.at(*it);
+            if (job.bounce) {
+                BounceRequest request = std::move(*job.bounce);
+                job.bounce.reset();
+                finishUnrun(job, std::move(request));
+                it = queue_.erase(it);
+                continue;
+            }
             if (!job.import && !job.recover) {
                 ++it;
                 continue;
@@ -233,6 +292,13 @@ void JobRunner::cancelUncommitted() {
             }
             if (job.cancel) {
                 *job.cancel = true;
+            }
+        }
+        for (FinishedBounce& finished : finishedBounces_) {
+            if (finished.errorCode.empty()) {
+                // Written but not committed: the command thread removes its files.
+                finished.errorCode = "cancelled";
+                finished.errorMessage = "the bounce was cancelled before its commit";
             }
         }
         imports = std::exchange(finishedImports_, {});
@@ -341,6 +407,12 @@ bool JobRunner::runOne(std::unique_lock<std::mutex>& lock) {
         RecoverRequest request = std::move(*job.recover);
         job.recover.reset();
         runRecover(lock, job, std::move(request));
+        return true;
+    }
+    if (job.bounce) {
+        BounceRequest request = std::move(*job.bounce);
+        job.bounce.reset();
+        runBounce(lock, job, std::move(request));
         return true;
     }
     std::optional<RenderRequest> renderRequest = std::move(job.request);
@@ -489,6 +561,72 @@ void JobRunner::runRecover(std::unique_lock<std::mutex>& lock, Job& job, Recover
             FinishedRecover{job.id, request.owner, std::move(request.trackId), std::move(*prepared)});
         announceReady(lock);
     }
+}
+
+// As runImport: called and returns with the lock held. Every outcome goes to the
+// command thread, which gives the graph back before it commits or fails the job.
+void JobRunner::runBounce(std::unique_lock<std::mutex>& lock, Job& job, BounceRequest request) {
+    const std::shared_ptr<session::ImportProgress> progress = job.progress;
+    lock.unlock();
+
+    FinishedBounce finished{job.id, request.owner, std::move(request.sourceRevision), {}, {}, {}};
+    std::string code;
+    std::string message;
+    const auto cancelled = [&] {
+        if (progress->cancel) {
+            throw BouncePortError("cancelled", "the bounce was cancelled");
+        }
+    };
+    try {
+        const std::vector<media::AudioBuffer> outputs =
+            request.render->render(progress->cancel, [&](std::int64_t done, std::int64_t total) {
+                progress->framesTotal = total;
+                progress->framesDone = done;
+            });
+        cancelled();
+        for (const media::AudioBuffer& output : outputs) {
+            cancelled();
+            // Stored byte for byte at the session rate, named on the command thread.
+            session::ImportSource source;
+            source.format = model::MediaFormat::wav;
+            source.original = media::encodeWavFloat32(output);
+            source.originalHash = hash::sha256(source.original);
+            finished.prepared.push_back(session::prepareImport(request.bundle, request.sessionRate, source));
+        }
+        cancelled();
+    } catch (const BouncePortError& e) {
+        code = e.code();
+        message = e.what();
+    } catch (const engine::EngineError& e) {
+        code = e.code();
+        message = e.what();
+    } catch (const media::MediaError& e) {
+        code = e.code();
+        message = e.what();
+    } catch (const io::IoError& e) {
+        code = "io_error";
+        message = e.what();
+    } catch (const std::exception& e) {
+        code = "internal_error";
+        message = e.what();
+    } catch (...) {
+        code = "internal_error";
+        message = "the bounce threw a non-standard exception";
+    }
+    if (!code.empty()) {
+        for (const session::PreparedImport& prepared : finished.prepared) {
+            session::discardImport(prepared);
+        }
+        finished.prepared.clear();
+        finished.errorCode = std::move(code);
+        finished.errorMessage = std::move(message);
+    }
+    request.render.reset();
+
+    lock.lock();
+    job.renderEnded = true;
+    finishedBounces_.push_back(std::move(finished));
+    announceReady(lock);
 }
 
 std::size_t JobRunner::runQueued() {

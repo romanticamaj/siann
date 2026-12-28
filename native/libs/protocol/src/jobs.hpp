@@ -11,7 +11,10 @@
 // writes its media and peaks on the worker, then waits, still running, until the
 // command thread has committed media.add (takeFinishedImports, complete). A recover
 // job (record.recover_take) does the same with a pending take (m6b-commit-off-thread:
-// takeFinishedRecovers).
+// takeFinishedRecovers). A bounce job (render.bounce, m6c-bounce) runs the engine
+// host's render of the live graph and writes each output as media and peaks, then
+// waits, still running, until the command thread has given the graph back and
+// committed the media.add revision (takeFinishedBounces), success or failure.
 
 #include <atomic>
 #include <chrono>
@@ -36,6 +39,7 @@
 #include "siann/hash/json.hpp"
 #include "siann/hash/sha256.hpp"
 #include "siann/model/document.hpp"
+#include "siann/protocol/bounce_port.hpp"
 #include "siann/session/media_import.hpp"
 #include "siann/session/takes.hpp"
 
@@ -101,6 +105,28 @@ struct FinishedRecover {
     session::PreparedTake prepared;
 };
 
+// render.bounce (Jobs v0, bounce): the engine host's render, made by
+// BouncePort::beginBounce on the command thread.
+struct BounceRequest {
+    std::unique_ptr<BounceRender> render;
+    std::filesystem::path bundle;
+    std::int64_t sessionRate = 0;
+    std::string sourceRevision;
+    const void* owner = nullptr;  // as ImportRequest's
+};
+
+// A bounce whose render ended: its outputs written (one PreparedImport per target,
+// in order) or the failure. Every one reaches the command thread, which gives the
+// graph back first.
+struct FinishedBounce {
+    std::string jobId;
+    const void* owner = nullptr;
+    std::string sourceRevision;
+    std::vector<session::PreparedImport> prepared;
+    std::string errorCode;  // set: the job fails with it
+    std::string errorMessage;
+};
+
 class JobRunner {
 public:
     // `wake` runs (on the worker, outside the lock) when a job is ready for its
@@ -123,6 +149,15 @@ public:
     std::string startRecover(RecoverRequest request);
     // As takeFinishedImports, the takes prepared since the last call.
     std::vector<FinishedRecover> takeFinishedRecovers();
+    // Queues a bounce and returns its id.
+    std::string startBounce(BounceRequest request);
+    // The bounces whose render ended since the last call, still `running`, for the
+    // command thread to finish (endBounce, then commit or fail).
+    std::vector<FinishedBounce> takeFinishedBounces();
+    // Ends a bounce's render early: a queued one is finished at once (cancelled), a
+    // running one is cancelled at its next block; then waits until its render has
+    // returned. False for an unknown id or on timeout.
+    bool cancelBounce(const std::string& jobId, std::chrono::milliseconds timeout);
     void complete(const std::string& jobId, json::Value result);
     void fail(const std::string& jobId, std::string code, std::string message);
     // Cancels every job that has yet to commit into the session, the imports and the
@@ -159,6 +194,8 @@ private:
         std::optional<PeaksRequest> peaks;     // until it runs (kind peaks)
         std::optional<ImportRequest> import;   // until it runs (kind media.import)
         std::optional<RecoverRequest> recover;  // until it runs (kind record.recover_take)
+        std::optional<BounceRequest> bounce;    // until it runs (kind render.bounce)
+        bool renderEnded = false;               // kind render.bounce: in finishedBounces_ or taken
         std::shared_ptr<session::ImportProgress> progress;  // kind media.import
         std::shared_ptr<std::atomic<bool>> cancel;          // kind record.recover_take
         media::AudioSource* liveSource = nullptr;  // while the worker reads it
@@ -172,6 +209,9 @@ private:
     // The worker's part of an import; the lock is released while it reads.
     void runImport(std::unique_lock<std::mutex>& lock, Job& job, ImportRequest request);
     void runRecover(std::unique_lock<std::mutex>& lock, Job& job, RecoverRequest request);
+    void runBounce(std::unique_lock<std::mutex>& lock, Job& job, BounceRequest request);
+    // With the lock held: a bounce that never ran, handed to the command thread cancelled.
+    void finishUnrun(Job& job, BounceRequest request);
     // Both called with the lock held: ends a job failed; tells everyone who waits
     // that one is ready for its commit.
     static void setFailed(Job& job, std::string code, std::string message);
@@ -185,6 +225,7 @@ private:
     std::vector<std::shared_ptr<engine::PluginNodeSource>> finishedPlugins_;
     std::vector<FinishedImport> finishedImports_;
     std::vector<FinishedRecover> finishedRecovers_;
+    std::vector<FinishedBounce> finishedBounces_;
     std::function<void()> wake_;
     std::uint64_t next_ = 1;
     bool stopping_ = false;
