@@ -1612,7 +1612,9 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
    name and its word (.v) on the --warn frame; a slot loading, its word. */
 .ins > .slot.insert-slot { position: relative; }
 .ins > .slot.insert-slot::before { display: none; }
-.insert-slot > .pw, .insert-slot > .n, .insert-slot > .v, .insert-slot > svg.i.s { position: relative; z-index: 1; }
+/* The opener lies over the name and the word; the dot over the opener. */
+.insert-slot > .slot-open { z-index: 1; }
+.insert-slot > .pw { position: relative; z-index: 2; }
 .slot.insert-slot > .pw { flex: none; width: var(--insert-slot-dot); height: var(--insert-slot-dot); min-height: 0; padding: 0; border: 0; border-radius: var(--radius-round); background: var(--ok); cursor: pointer; }
 .slot.insert-slot.off > .pw { background: var(--tx-4); }
 .slot.insert-slot > .pw:disabled { cursor: default; }
@@ -1717,7 +1719,7 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
    is the menu's row: its name, then its format (.fmt) or the first-use line
    (.need); the active one on --bg-5 (.cur). The states stand in the list's
    place, the spinner in --tx-2 (not violet: 11.2). */
-.menu.plugin-picker { position: fixed; z-index: 30; width: min(calc(var(--space) * 95), calc(100vw - 2 * var(--space-2))); padding: 0; outline: none; }
+.plugin-picker { position: fixed; z-index: 30; width: min(calc(var(--space) * 95), calc(100vw - 2 * var(--space-2))); padding: 0; outline: none; }
 .plugin-picker > .ph { padding: var(--space-2) var(--space-2h) 0; font-size: var(--fs-body); color: var(--tx-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plugin-picker > .ph b { color: var(--tx-0); font-weight: 600; }
 .plugin-picker > input { display: block; width: calc(100% - 2 * var(--space-2h)); margin: var(--space-2) var(--space-2h); height: var(--control-h); border-radius: var(--radius-m); border: var(--hairline) solid var(--line-2); background: var(--bg-slot); color: var(--tx-0); padding: 0 var(--space-2); font: inherit; }
@@ -1747,6 +1749,7 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
    menu of a slot that did not load says why (.about, its line on --warn-2)
    and, after Allow…, that the slot loads after a relaunch (.done). */
 .insert-menu { position: fixed; outline: none; max-width: calc(var(--space) * 70); }
+.insert-state-menu { width: calc(var(--space) * 70); }
 .insert-menu .mh { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .insert-menu .mi small { margin-left: auto; padding-left: var(--space-2); color: var(--tx-hint); font-size: var(--fs-10h); }
 :lang(zh) .insert-menu .mi small { font-size: var(--fs-small); }

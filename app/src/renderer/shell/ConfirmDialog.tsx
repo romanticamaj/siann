@@ -24,6 +24,9 @@ export interface ConfirmDialogProps {
   readonly tone?: 'danger' | 'primary';
 }
 
+// The action's class by its tone, as a literal table (the class check).
+const TONE_CLASS = { danger: 'danger', primary: 'primary' } as const;
+
 export function ConfirmDialog({ open, message, confirmLabel, cancelLabel, onConfirm, onCancel, note, detail, tone = 'danger' }: ConfirmDialogProps) {
   const ref = useRef<HTMLDialogElement | null>(null);
   const cancel = useRef<HTMLButtonElement | null>(null);
@@ -77,7 +80,7 @@ export function ConfirmDialog({ open, message, confirmLabel, cancelLabel, onConf
         <button type="button" ref={cancel} data-testid="confirm-cancel" onClick={onCancel}>
           {cancelLabel}
         </button>
-        <button type="button" className={tone} data-testid="confirm-ok" onClick={onConfirm}>
+        <button type="button" className={TONE_CLASS[tone]} data-testid="confirm-ok" onClick={onConfirm}>
           {confirmLabel}
         </button>
       </div>

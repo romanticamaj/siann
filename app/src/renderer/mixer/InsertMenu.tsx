@@ -35,12 +35,12 @@ interface Frame {
   readonly id?: string;
 }
 
-const ROOT_CLASS = { slot: 'menu insert-menu', state: 'menu insert-menu insert-state-menu' } as const;
+const INSERT_MENU_CLASS = { slot: 'menu insert-menu', state: 'menu insert-menu insert-state-menu' } as const;
 
-function MenuRoot({ kind, testId, label, frame, children }: { kind: keyof typeof ROOT_CLASS; testId: string; label: string; frame: Frame; children: ReactNode }) {
+function MenuRoot({ kind, testId, label, frame, children }: { kind: keyof typeof INSERT_MENU_CLASS; testId: string; label: string; frame: Frame; children: ReactNode }) {
   return (
     <div
-      className={ROOT_CLASS[kind]}
+      className={INSERT_MENU_CLASS[kind]}
       id={frame.id}
       data-testid={testId}
       data-popup=""

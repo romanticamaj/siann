@@ -357,6 +357,8 @@ export function PluginPicker(props: PluginPickerProps) {
   // Where the focus goes back to after a choice or a key closed the picker:
   // the opener, or, when an insert replaced it, the rack it stood in.
   const opener = useRef<Element | null>(null);
+  // Its rack, noted while the opener is in the page (an insert can unmount it).
+  const openerRack = useRef<Element | null>(null);
   const back = useRef(false);
   const wasOpen = useRef(false);
   useEffect(() => {
@@ -370,7 +372,7 @@ export function PluginPicker(props: PluginPickerProps) {
     if (!back.current) return undefined;
     back.current = false;
     const from = opener.current;
-    const rack = from?.closest('[data-rack], .sec-b') ?? null;
+    const rack = openerRack.current;
     const inserted = state.inserted;
     let frames = 0;
     let raf = 0;
@@ -399,6 +401,7 @@ export function PluginPicker(props: PluginPickerProps) {
         at={state.at ?? { x: 0, y: 0 }}
         onMount={(el) => {
           opener.current = el;
+          openerRack.current = el?.closest('[data-rack], .sec-b') ?? null;
         }}
         onChoosing={() => {
           back.current = true;

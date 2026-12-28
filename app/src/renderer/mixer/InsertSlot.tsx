@@ -111,6 +111,13 @@ export const pickerAt = (el: Element): PopupPosition => {
 const SLOT_CLASS = { strip: 'slot', inspector: 'islot' } as const;
 const NAME_CLASS = { strip: 'slot-name', inspector: 'islot-name' } as const;
 
+// Two paths of one file: the same once their separators agree, without case for a Windows drive path.
+export function samePath(a: string, b: string): boolean {
+  const x = a.replace(/\\/g, '/');
+  const y = b.replace(/\\/g, '/');
+  return x === y || (/^[a-z]:\//i.test(x) && x.toLowerCase() === y.toLowerCase());
+}
+
 // The words of a slot that did not load: missing, not allowed or failed.
 const unloaded = (words: SlotWords | null): boolean => words !== null && (words.kind === 'missing' || words.kind === 'notAllowed' || words.kind === 'failed');
 
@@ -160,7 +167,7 @@ function StripSlot({ slotId, slot, index, owner, ownerName, ghosts, view, host, 
   const ring = ghosts.bypass.find((g) => g.slotId === slotId);
   const base = `${prefix}slot`;
   const title = useSlotTitle(name, words);
-  const classes = ['slot', 'insert-slot', bypass ? 'off' : '', failed ? 'missing' : '', words?.kind === 'loading' ? 'loading' : '', removal ? 'ghost-removed' : ''].filter(Boolean).join(' ');
+  const stripClasses = ['slot', 'insert-slot', bypass ? 'off' : '', failed ? 'missing' : '', words?.kind === 'loading' ? 'loading' : '', removal ? 'ghost-removed' : ''].filter(Boolean).join(' ');
   const menuId = `insert-menu-${prefix}${slotId}`;
   const openMenu = () => {
     if (!box.current) return;
@@ -168,7 +175,7 @@ function StripSlot({ slotId, slot, index, owner, ownerName, ghosts, view, host, 
     // Allow… needs the registered install the slot names.
     if (words?.kind === 'notAllowed' && can.has('plugin.approve') && host && slot) {
       void host.actions.registry().then(
-        (installs) => setInstall(installs.find((e) => e.format === slot.format && (e.path === slot.path || (e.uid !== null && e.uid === slot.uid))) ?? null),
+        (installs) => setInstall(installs.find((e) => e.format === slot.format && (samePath(e.path, slot.path) || (e.uid !== null && e.uid === slot.uid))) ?? null),
         () => setInstall(null),
       );
     }
@@ -183,6 +190,9 @@ function StripSlot({ slotId, slot, index, owner, ownerName, ghosts, view, host, 
     if (guard === null && box.current) void host?.picker.open(owner, { at: pickerAt(box.current), replace: { slotId } });
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // Only the slot's own controls: not a key of its question or its menus (drawn inside it in React's tree).
+    const target = event.target as HTMLElement;
+    if (target !== event.currentTarget && target.parentElement !== event.currentTarget) return;
     if (asksForMenu(event)) {
       event.preventDefault();
       event.stopPropagation();
@@ -231,7 +241,7 @@ function StripSlot({ slotId, slot, index, owner, ownerName, ghosts, view, host, 
   return (
     <div
       ref={box}
-      className={classes}
+      className={stripClasses}
       data-testid={`${base}-${slotId}`}
       data-slot-id={slotId}
       data-state={slotState(status, slotId).state}
@@ -337,7 +347,7 @@ function InspectorSlot({ slotId, slot, ghosts, view, host, buttons }: SlotProps)
   const removal = ghosts.remove.find((g) => g.slotId === slotId);
   const ring = ghosts.bypass.find((g) => g.slotId === slotId);
   const title = useSlotTitle(name, words);
-  const classes = ['islot', bypass ? 'bypassed' : '', failed ? 'missing' : '', removal ? 'ghost-removed' : ''].filter(Boolean).join(' ');
+  const islotClasses = ['islot', bypass ? 'bypassed' : '', failed ? 'missing' : '', removal ? 'ghost-removed' : ''].filter(Boolean).join(' ');
   const bypassButton = buttons.bypass ? (
     <button
       type="button"
@@ -381,7 +391,7 @@ function InspectorSlot({ slotId, slot, ghosts, view, host, buttons }: SlotProps)
   ) : null;
   return (
     <div
-      className={classes}
+      className={islotClasses}
       data-testid={`islot-${slotId}`}
       data-slot-id={slotId}
       data-state={slotState(status, slotId).state}
