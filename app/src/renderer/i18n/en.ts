@@ -1228,6 +1228,17 @@ export const en = {
   'rename.name': 'Name',
   'rename.folder': 'The project folder keeps its name.',
   'rename.confirm': 'Rename',
+  // The pairing screen of the served UI (m7-lan-mode).
+  'pairing.title': 'Connect to SIANN',
+  'pairing.intro': 'Type the pairing code SIANN shows on the computer it runs on.',
+  'pairing.code': 'Pairing code',
+  'pairing.name': 'Device name',
+  'pairing.confirm': 'Connect',
+  'pairing.error.failed': 'That code did not work. Check it, or ask for a new one.',
+  'pairing.error.rateLimited': 'Too many tries. Wait a minute, then try again.',
+  'pairing.error.clientLimit': 'SIANN has as many paired devices as it allows. Remove one first.',
+  'pairing.error.unreachable': 'SIANN cannot be reached. Check the address and the network.',
+  'pairing.error.revoked': 'This device is no longer paired. Type a new code.',
   'command.help.keyCommands': 'Key Commands',
   // m6a-ui-tools (UI redesign 3.2, 3.6).
   'command.tool.range': 'Range Selection Tool',
