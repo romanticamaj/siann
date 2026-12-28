@@ -56,6 +56,25 @@ test('only index.tsx references window.siann', () => {
   );
 });
 
+// m5c-ui-plans (UI redesign 11.1; decided by the maintainer, 2026-12-25): the
+// MCP key never reaches the renderer. No renderer source names mcpToken, the
+// preload bridge passes the endpoint on as {port, token} only and exposes one
+// call for the connection settings, copyAgentConnection(): Promise<boolean>,
+// which invokes siann:agent:copy-connection and hands back a boolean.
+const PRELOAD = path.resolve(RENDERER, '..', 'preload', 'preload.ts');
+
+test('no renderer source names the MCP key, and the preload bridge only answers whether it copied the settings', () => {
+  assert.deepEqual(matches(/mcpToken/), []);
+  const preload = fs.readFileSync(PRELOAD, 'utf8');
+  assert.ok(!/mcpToken/.test(preload), 'the preload bridge does not name mcpToken');
+  assert.match(preload, /copyAgentConnection: async \(\): Promise<boolean> => \(await ipcRenderer\.invoke\('siann:agent:copy-connection'\)\) === true/);
+  // The endpoint keeps to the port and the WebSocket token.
+  assert.match(preload, /return typeof port === 'number' && typeof token === 'string' \? \{ port, token \} : null;/);
+  const main = fs.readFileSync(path.resolve(RENDERER, '..', 'main', 'main.ts'), 'utf8');
+  assert.match(main, /'siann:agent:copy-connection'/);
+  assert.match(main, /copyConnectionHandler\(/);
+});
+
 // m5-ui-loop-click's renderer additions name tokens (docs/harness/agent-rules.md,
 // "UI fidelity": no colour or size literal in renderer CSS or TypeScript).
 // test/ui-tokens.test.js counts px, em, rem and pt only, and in code only px

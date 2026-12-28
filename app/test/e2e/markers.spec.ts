@@ -480,9 +480,9 @@ test('a pending plan\'s marker steps: a ghost flag and a ghost range numbered by
   expect(Math.round(flag.x)).toBe(Math.round(await xOf(3 * RATE + RATE / 2)));
   const range = parts.find((p) => p.id === 'marker-ghost-add-2')!;
   expect(Math.round(range.w)).toBe(Math.round(RATE / 4 / (await view()).framesPerPixel));
-  // The marker steps read as step text in the Plans tab and count as edits.
+  // The marker steps read as step text in the Plans tab, all ticked.
   await expect(page.getByTestId('step-text-1')).toContainText('Ghost');
-  await expect(page.locator('[data-plan-chip="edit"], .sum').first()).toContainText('4');
+  await expect(page.locator('[data-part="plan-steps-head"]')).toContainText('5 / 5');
   await page.getByTestId('plan-reject').click();
   await page.getByTestId('plan-reject').click();
 });

@@ -1,36 +1,63 @@
-// A history row of the Plans tab (m5-ui-port-plans; mockup.html's .hrow;
-// UI redesign 10.10, P1-13): an earlier plan's title line (b), one badge and
-// one detail line (small), styled by ui/right-zone.css. The title keeps to one
-// line with an ellipsis (shell.css), the whole title in its tooltip and in the
-// button's name. The row is the button
-// that selects the plan (a click, or Enter), keeping the test id
-// plan-<hash8> the cards had. Words come from plans/history.ts; no id is
-// shown, and the agent's and the user's text is isolated.
+// A row of the Plans tab's groups (m5c-ui-plans; the mix-ai mockup's plans-a
+// .hrow; UI redesign 11.1), styled by ui/right-zone.css (.hrow) and shell.css
+// under the Plans tab (.tt, .sub, .btn.small):
+//
+//   .hrow  span.tt (the title), span.badge (the status), span.sub (the
+//          detail line), and for an applied plan span.sub > button.btn.small
+//          (Undo this plan, plan.rollback)
+//
+// A waiting plan's row is a button that selects it onto the card (a click or
+// Enter). Words come from plans/history.ts; no id is shown, and the agent's
+// and the user's text is isolated. The title keeps to one line with an
+// ellipsis, the whole title in its tooltip.
 
+import { useT } from '../i18n/t';
+import { Icon } from '../shell/icons';
 import { badgeClass } from './card';
 import type { HistoryRow as HistoryRowData } from './history';
 import { ISOLATE } from './isolate';
 
-const DETAIL_TEST_IDS: Record<HistoryRowData['detailKind'], string | null> = {
-  split: 'plan-split',
-  reason: 'plan-reason',
-  partOf: 'plan-part-of',
-  summary: null,
-};
+export interface HistoryRowProps {
+  readonly row: HistoryRowData;
+  readonly onSelect: () => void;
+  // Undo this plan, when the engine lists plan.rollback; absent otherwise.
+  readonly onUndo?: (() => void) | null;
+  readonly busy?: boolean;
+}
 
-export function HistoryRow({ row, onSelect }: { row: HistoryRowData; onSelect: () => void }) {
-  const detail = DETAIL_TEST_IDS[row.detailKind];
-  return (
-    <button type="button" className="hrow" data-part-item="plan-history" data-testid={`plan-${row.shortHash}`} data-plan={row.shortHash} onClick={onSelect}>
-      <b title={row.title} {...ISOLATE}>
+export function HistoryRow({ row, onSelect, onUndo = null, busy = false }: HistoryRowProps) {
+  const t = useT();
+  const parts = (
+    <>
+      <span className="tt" title={row.title} {...ISOLATE}>
         {row.title}
-      </b>
-      <span className={badgeClass(row.badge)} data-testid={`plan-state-${row.shortHash}`} data-state={row.state} data-badge={row.badge}>
-        {row.badgeText}
       </span>
-      <small {...(detail ? { 'data-testid': `${detail}-${row.shortHash}` } : {})} {...ISOLATE}>
+      <span className={badgeClass(row.status)} data-testid={`plan-state-${row.key}`} data-state={row.state} data-status={row.status}>
+        {row.statusText}
+      </span>
+      <span className="sub" data-testid={`plan-detail-${row.key}`} {...ISOLATE}>
         {row.detail}
-      </small>
-    </button>
+      </span>
+    </>
+  );
+  if (row.selects) {
+    return (
+      <button type="button" className="hrow" data-part-item="plan-history" data-testid={`plan-${row.key}`} data-plan={row.key} onClick={onSelect}>
+        {parts}
+      </button>
+    );
+  }
+  return (
+    <div className="hrow" data-part-item="plan-history" data-testid={`plan-${row.key}`} data-plan={row.key}>
+      {parts}
+      {row.undo && onUndo ? (
+        <span className="sub">
+          <button type="button" className="btn small" data-testid={`plan-undo-${row.key}`} disabled={busy} onClick={onUndo}>
+            <Icon name="undo" small />
+            {t('plans.undo')}
+          </button>
+        </span>
+      ) : null}
+    </div>
   );
 }

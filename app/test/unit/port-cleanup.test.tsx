@@ -30,7 +30,6 @@ import { SessionClient } from '../../src/renderer/model/session-client';
 import { TransportController } from '../../src/renderer/model/transport';
 import { UndoHistory } from '../../src/renderer/model/undo-history';
 import { namesFromSnapshot } from '../../src/renderer/plans/describe';
-import { HearingSwitch } from '../../src/renderer/plans/HearingSwitch';
 import { PlanPanelView } from '../../src/renderer/plans/PlanPanel';
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
 import { Inspector } from '../../src/renderer/shell/Inspector';
@@ -219,7 +218,6 @@ function renderWindow(): string {
             onHotStep={() => undefined}
           />
         }
-        rightHead={<HearingSwitch client={client} plans={plans} />}
       />
     </CapabilitiesContext.Provider>,
   );

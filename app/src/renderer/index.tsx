@@ -140,6 +140,9 @@ declare global {
       // cannot tell), and the project or a render in the file manager; names only.
       exports?: { exists(name: string): Promise<boolean | null> };
       shell?: { show(target: { kind: 'project' } | { kind: 'render'; name: string }): Promise<boolean> };
+      // The Plans tab's Copy connection settings (m5c-ui-plans): true once the
+      // main process put the MCP address and key on the clipboard; never the text.
+      copyAgentConnection?(): Promise<boolean>;
       // The power-save blocker while recording (m5b-ui-recording).
       power?: { recording(on: boolean): void };
       // The kept audio device (m5c-ui-device-choice).
@@ -351,6 +354,9 @@ const deviceList = new DeviceListStore({ client, onChanged: () => void engineSta
 const onMac = platformOf(navigator.platform) === 'mac';
 const askMicrophone = onMac && audioBridge?.askMicrophone ? async () => (await audioBridge.askMicrophone!()) === 'granted' : undefined;
 const openMicrophoneSettings = audioBridge?.openMicrophoneSettings ? () => void audioBridge.openMicrophoneSettings!() : undefined;
+// The Plans tab's Copy connection settings (m5c-ui-plans): the main process
+// writes the MCP address and key; the renderer learns only whether it did.
+const copyAgentConnection = bridge?.copyAgentConnection ? () => bridge.copyAgentConnection!() : undefined;
 const openAudioMidiSetup = onMac && audioBridge?.openAudioMidiSetup ? () => void audioBridge.openAudioMidiSetup!() : undefined;
 const studioSetup: StudioSetupController = new StudioSetupController({
   client,
@@ -720,6 +726,7 @@ const app = (
     deviceChoice={deviceChoice}
     io={io}
     {...(openMicrophoneSettings ? { onMicrophoneSettings: openMicrophoneSettings } : {})}
+    {...(copyAgentConnection ? { copyAgentConnection } : {})}
     {...(openAudioMidiSetup ? { onAudioMidiSetup: openAudioMidiSetup } : {})}
     inserts={inserts}
     media={media}

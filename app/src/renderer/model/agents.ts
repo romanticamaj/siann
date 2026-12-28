@@ -88,7 +88,7 @@ export interface AgentRowText {
   readonly state: 'connected' | 'disconnected' | 'none';
   readonly name: string | null;
   readonly transport: string | null;
-  // "connected · idle", "disconnected · submitted a plan", or "No agent connected".
+  // "connected · idle", "disconnected · submitted a plan", or "No AI assistant connected".
   readonly text: string;
   // The time of the last action, for the tooltip.
   readonly title: string | null;

@@ -41,6 +41,13 @@ export const CUBASE_PRESET: readonly Binding[] = [
   // primary action. Enter and NumpadEnter keep theirs.
   { chord: 'Shift+A', commandId: 'audition.flip', scope: 'window' },
   { chord: 'Mod+Enter', commandId: 'plans.primary', scope: 'right' },
+  // m5c-ui-plans (spec 3.6, 11.1): Alt+Down / Alt+Up move from step to step
+  // of the selected plan and locate each, in the right zone only (Cubase
+  // zooms tracks with them in the project window); Escape there stops a
+  // preview, and otherwise keeps its command (focus.zoneRoot).
+  { chord: 'Alt+ArrowDown', commandId: 'plans.stepNext', scope: 'right' },
+  { chord: 'Alt+ArrowUp', commandId: 'plans.stepPrev', scope: 'right' },
+  { chord: 'Escape', commandId: 'plans.stopListening', scope: 'right' },
   // The focus frame (zone-focus.ts). Tab and Shift+Tab cycle the zones from a
   // zone or the page and walk a zone's controls from inside it; F6 and
   // Shift+F6 cycle the zones from anywhere; Enter on a zone enters it and

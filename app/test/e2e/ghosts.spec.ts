@@ -391,7 +391,7 @@ test('a click on a ghost cap or a ghost clip pins its step and shows its row on 
 test('the pill names the plan and toggles the ghosts, as Ctrl+Alt+G does', async () => {
   const pill = page.locator('[data-part="proposal-pill"]');
   await expect(pill.locator('b')).toContainText('Pad');
-  await expect(pill).toContainText('12 steps');
+  await expect(pill).toContainText('12 changes');
   const tog = pill.locator('.tog');
   await expect(tog).toHaveAttribute('aria-pressed', 'true');
   await tog.click();
@@ -437,6 +437,31 @@ test('the DOM ghosts fade in over 150 ms, and not at all with reduced motion', a
   await page.emulateMedia({ reducedMotion: 'no-preference' });
 });
 
+// m5c-ui-plans: while B plays the plan (audition.preview) the ghosts are what
+// is heard: the ticked steps' ghosts, solid, the real value the faint outline;
+// the ticks are locked, and A brings the dashed ghosts back.
+test('while B plays the plan its ticked steps\' ghosts are solid; A brings them back dashed (m5c-ui-plans)', async () => {
+  const modes = () => page.evaluate(() => (window as unknown as { __siannGhosts: { list(): Array<{ kind: string; step: number; mode?: string }> } }).__siannGhosts.list().map((g) => `${g.kind} ${g.step} ${g.mode ?? ''}`));
+  await expect.poll(async () => (await ghosts()).length).toBe(EXPECTED.length);
+  await expect.poll(async () => (await modes()).every((m) => !m.endsWith(' solid'))).toBe(true);
+  await step(2).getByRole('checkbox').uncheck();
+  // step-2 is the third step (the gain on trk_a): its ghost is numbered 3.
+  await expect.poll(async () => (await ghosts()).length).toBe(EXPECTED.length - 1);
+  const ticked = EXPECTED.filter(([, at]) => at !== 3).map(([kind, at]) => ({ kind, step: at }));
+  await page.getByTestId('plan-listen-b').click();
+  await expect.poll(async () => (await engine.call('session.inspect')).heard).toBe('preview');
+  await expect(page.getByTestId('plan-ticks-locked')).toBeVisible();
+  await expect(step(1).getByRole('checkbox')).toBeDisabled();
+  await expect.poll(async () => pairs(await ghosts())).toEqual(pairs(ticked));
+  await expect.poll(async () => (await modes()).every((m) => m.endsWith(' solid'))).toBe(true);
+  await page.getByTestId('plan-listen-a').click();
+  await expect.poll(async () => (await engine.call('session.inspect')).heard).toBe('main');
+  await expect.poll(async () => pairs(await ghosts())).toEqual(pairs(ticked));
+  await expect.poll(async () => (await modes()).every((m) => !m.endsWith(' solid'))).toBe(true);
+  await step(2).getByRole('checkbox').check();
+  await expect.poll(async () => (await ghosts()).length).toBe(EXPECTED.length);
+});
+
 test('an applied, a rejected or a stale plan has no ghosts and no pill, and nothing follows the toolbar\'s refusal line', async () => {
   const noGhosts = async () => {
     await expect.poll(async () => (await ghosts()).length).toBe(0);
@@ -455,7 +480,7 @@ test('an applied, a rejected or a stale plan has no ghosts and no pill, and noth
   await selectPlan(page, stale);
   await expect.poll(async () => (await ghosts()).length).toBe(1);
   await engine.call('command.execute', { commands: [{ op: 'track.set_gain', trackId: 'trk_a', gainMilliDb: -4000 }] });
-  await expect(page.getByTestId(`plan-stale-${hash8(stale)}`)).toBeVisible();
+  await expect(page.getByTestId(`plan-state-${hash8(stale)}`)).toHaveAttribute('data-status', 'needsUpdate');
   await noGhosts();
   // Applied.
   const applied = await submit([{ op: 'track.set_pan', trackId: 'trk_b', pan: 1000 }]);

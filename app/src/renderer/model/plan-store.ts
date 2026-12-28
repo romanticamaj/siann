@@ -20,6 +20,12 @@
 // re-read on rejected ends there: only an event without a note (an engine
 // before E-7) still reads plan.status. The re-read on approved stays, for
 // approvedAt, which plan.changed does not carry.
+//
+// m5c-ui-plans: while a plan preview is heard (audition.changed {heard:
+// "preview", plan, steps}, m5c-engine-audition-ticked) the store keeps the
+// preview's plan and steps beside `heard`; session.inspect reports only
+// "preview", so after a reconnect the preview is unknown (null) until the next
+// audition.changed.
 
 import type { ClientState, EventMessage } from './session-client';
 
@@ -54,6 +60,12 @@ export interface PlanEntry {
   readonly raw: Readonly<Record<string, unknown>>;
 }
 
+// The plan preview heard: its plan and its ticked steps, sorted.
+export interface PlanPreviewHeard {
+  readonly plan: string;
+  readonly steps: readonly number[];
+}
+
 // A take heard: the track and its lane (take N is lane N - 1).
 export interface HeardTake {
   readonly trackId: string;
@@ -79,6 +91,9 @@ export interface PlanSnapshot {
   // The side heard ("main" or a branch id), or null when unknown (no engine,
   // no auditioner).
   readonly heard: string | null;
+  // While heard is "preview": the preview's plan and steps when the store
+  // knows them (from audition.changed), else null.
+  readonly preview: PlanPreviewHeard | null;
   // The take heard in place of a track's chosen one (take audition; UI redesign
   // 3.5 (f)), or null. The engine's side is then "take"; here `heard` stays
   // "main": the take heard is main's document with one track's take swapped,
@@ -153,10 +168,38 @@ function freezeSnapshot(
   needsStatus: string[],
   heard: string | null,
   firstSeen: ReadonlyMap<string, number> = new Map(),
+  preview: PlanPreviewHeard | null = null,
   heardTake: HeardTake | null = null,
 ): PlanSnapshot {
   const byHash = new Map(plans.map((p) => [p.hash, p] as const));
-  return Object.freeze({ plans: Object.freeze(plans), byHash, needsStatus: Object.freeze(needsStatus), heard, heardTake, firstSeen });
+  return Object.freeze({
+    plans: Object.freeze(plans),
+    byHash,
+    needsStatus: Object.freeze(needsStatus),
+    heard,
+    preview: heard === 'preview' ? preview : null,
+    // A take is heard on main only (the engine's side is then "take").
+    heardTake: heard === 'main' ? heardTake : null,
+    firstSeen,
+  });
+}
+
+// The preview an audition.changed event carries, or null.
+export function previewOf(event: Readonly<Record<string, unknown>>): PlanPreviewHeard | null {
+  if (typeof event.plan !== 'string' || !Array.isArray(event.steps)) return null;
+  const steps = event.steps.filter((s): s is number => Number.isInteger(s) && (s as number) >= 0);
+  return Object.freeze({ plan: event.plan, steps: Object.freeze([...steps].sort((a, b) => a - b)) });
+}
+
+// What comes with the side heard: the preview of "preview", the take of "take".
+export type HeardExtra = PlanPreviewHeard | HeardTake;
+
+function isPreviewHeard(extra: HeardExtra | null): extra is PlanPreviewHeard {
+  return extra !== null && 'plan' in extra;
+}
+
+function isHeardTake(extra: HeardExtra | null): extra is HeardTake {
+  return extra !== null && 'trackId' in extra;
 }
 
 export class PlanStore {
@@ -199,7 +242,7 @@ export class PlanStore {
     const plans = list.map(planEntry).filter((p): p is PlanEntry => p !== null);
     const held = new Set(plans.map((p) => p.hash));
     const current = this.#snapshot;
-    this.#set(freezeSnapshot(plans, current.needsStatus.filter((h) => !held.has(h)), current.heard, current.firstSeen, current.heardTake));
+    this.#set(freezeSnapshot(plans, current.needsStatus.filter((h) => !held.has(h)), current.heard, current.firstSeen, current.preview, current.heardTake));
     for (const plan of plans) this.#arrived(plan);
   }
 
@@ -212,7 +255,7 @@ export class PlanStore {
     if (index >= 0) plans[index] = entry;
     else plans.push(entry);
     const current = this.#snapshot;
-    this.#set(freezeSnapshot(plans, current.needsStatus.filter((h) => h !== entry.hash), current.heard, current.firstSeen, current.heardTake));
+    this.#set(freezeSnapshot(plans, current.needsStatus.filter((h) => h !== entry.hash), current.heard, current.firstSeen, current.preview, current.heardTake));
     this.#arrived(entry);
   }
 
@@ -231,7 +274,7 @@ export class PlanStore {
         const firstSeen = new Map(snapshot.firstSeen);
         if (!firstSeen.has(hash)) firstSeen.set(hash, this.#now());
         this.#announce.add(hash);
-        this.#set(freezeSnapshot([...snapshot.plans], [...snapshot.needsStatus, hash], snapshot.heard, firstSeen, snapshot.heardTake));
+        this.#set(freezeSnapshot([...snapshot.plans], [...snapshot.needsStatus, hash], snapshot.heard, firstSeen, snapshot.preview, snapshot.heardTake));
       }
       return true;
     }
@@ -249,19 +292,21 @@ export class PlanStore {
     const reread = became && (event.state === 'approved' || (event.state === 'rejected' && !noted));
     if (JSON.stringify(next.raw) === JSON.stringify(current.raw)) return reread;
     const plans = snapshot.plans.map((p) => (p.hash === hash ? next : p));
-    this.#set(freezeSnapshot(plans, [...snapshot.needsStatus], snapshot.heard, snapshot.firstSeen, snapshot.heardTake));
+    this.#set(freezeSnapshot(plans, [...snapshot.needsStatus], snapshot.heard, snapshot.firstSeen, snapshot.preview, snapshot.heardTake));
     return reread;
   }
 
-  // The side the engine says is heard. "take" (with the take it names) is main
-  // with that take heard; a "take" that names none is main.
-  setHeard(heard: string | null, take: HeardTake | null = null): void {
+  // The side the engine says is heard, and what comes with it. "preview" comes
+  // with the preview's plan and steps when known. "take" (with the take it
+  // names) is main with that take heard; a "take" that names none is main.
+  setHeard(heard: string | null, extra: HeardExtra | null = null): void {
     const snapshot = this.#snapshot;
     const side = heard === 'take' ? 'main' : heard;
-    const heardTake = heard === 'take' ? take : null;
+    const preview = heard === 'preview' && isPreviewHeard(extra) ? extra : null;
+    const heardTake = heard === 'take' && isHeardTake(extra) ? extra : null;
     const same = (a: HeardTake | null, b: HeardTake | null) => a === b || (a !== null && b !== null && a.trackId === b.trackId && a.lane === b.lane);
-    if (side === snapshot.heard && same(heardTake, snapshot.heardTake)) return;
-    this.#set(freezeSnapshot([...snapshot.plans], [...snapshot.needsStatus], side, snapshot.firstSeen, heardTake));
+    if (side === snapshot.heard && JSON.stringify(preview) === JSON.stringify(snapshot.preview) && same(heardTake, snapshot.heardTake)) return;
+    this.#set(freezeSnapshot([...snapshot.plans], [...snapshot.needsStatus], side, snapshot.firstSeen, preview, heardTake));
   }
 
   #arrived(plan: PlanEntry): void {
@@ -294,7 +339,11 @@ export class PlanStore {
         (result) => {
           if (detached || generation !== inspectGeneration) return;
           const heard = (result as { heard?: unknown } | null)?.heard;
-          this.setHeard(typeof heard === 'string' ? heard : null, parseHeardTake((result as { take?: unknown } | null)?.take));
+          if (typeof heard !== 'string') this.setHeard(null);
+          // session.inspect names no preview: keep the one an event gave.
+          else if (heard === 'preview') this.setHeard(heard, this.#snapshot.preview);
+          else if (heard === 'take') this.setHeard(heard, parseHeardTake((result as { take?: unknown } | null)?.take));
+          else this.setHeard(heard);
         },
         () => undefined,
       );
@@ -330,7 +379,9 @@ export class PlanStore {
         if (this.applyChanged(event) && typeof event.plan === 'string') status(event.plan);
       }),
       client.onEvent('audition.changed', (event) => {
-        if (!detached && typeof event.heard === 'string') this.setHeard(event.heard, parseHeardTake(event));
+        if (!detached && typeof event.heard === 'string') {
+          this.setHeard(event.heard, event.heard === 'preview' ? previewOf(event) : event.heard === 'take' ? parseHeardTake(event) : null);
+        }
       }),
       client.onEvent('session.changed', () => {
         if (!detached) list();

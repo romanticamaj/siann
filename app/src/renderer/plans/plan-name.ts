@@ -36,17 +36,28 @@ export function planNameParts(plan: PlanEntry | undefined, t: T, names: StepName
 }
 
 export interface HeardName {
-  // The branch heard (never shown).
+  // The branch heard (never shown), or "preview" for a plan preview.
   readonly branch: string;
   // The name of the plan that owns it, or the generic word when no held plan does.
   readonly name: PlanName;
+  // A plan preview (m5c-ui-plans): the steps heard and the plan's step count.
+  readonly preview?: { readonly count: number; readonly total: number };
 }
 
-// The heard proposal's name (m5b-ui-audition; UI redesign 4.3), for the
-// banner and the branch chip alike; null while main is heard or the side is unknown.
-export function heardPlanName(snapshot: Pick<PlanSnapshot, 'heard' | 'plans'>, t: T, names: StepNames, can: CapabilitySelector): HeardName | null {
+// The heard plan's name (m5b-ui-audition; UI redesign 4.3), for the banner
+// and the branch chip alike; null while main is heard or the side is unknown.
+// A plan preview (m5c-ui-plans, 11.1) is named from audition.changed's plan
+// and steps: the plan's name and "N of M"; without them (after a reconnect)
+// the generic word.
+export function heardPlanName(snapshot: Pick<PlanSnapshot, 'heard' | 'plans'> & { readonly preview?: PlanSnapshot['preview'] }, t: T, names: StepNames, can: CapabilitySelector): HeardName | null {
   const branch = snapshot.heard;
   if (branch === null || branch === 'main') return null;
+  if (branch === 'preview') {
+    const preview = snapshot.preview ?? null;
+    const plan = preview ? snapshot.plans.find((p) => p.hash === preview.plan) : undefined;
+    if (!preview || !plan) return { branch, name: { kind: 'generic' } };
+    return { branch, name: planName(plan, t, names, can), preview: { count: preview.steps.length, total: plan.steps.length } };
+  }
   const plan = snapshot.plans.find((p) => p.proposalBranch === branch);
   return { branch, name: planName(plan, t, names, can) };
 }

@@ -89,6 +89,22 @@ test('every command once, with its name and its keys from the preset, in every l
   assert.deepEqual(row('help.keyCommands', 'other').keys, []);
 });
 
+// m5c-ui-plans: step to step through a plan's changes, Ctrl+Return for the
+// primary and Escape to stop listening, in the Plans category.
+test("the Plans tab's key commands: Alt+Down / Alt+Up step through the changes, Shift+A, Ctrl+Return and Escape (m5c-ui-plans)", () => {
+  const plans = keyCommandGroups(translator('en'), 'other').find((g) => g.category === 'plans')!;
+  const keysOf = (id: string) => plans.rows.find((r) => r.commandId === id)?.keys;
+  assert.deepEqual(keysOf('plans.stepNext'), ['Alt+Down']);
+  assert.deepEqual(keysOf('plans.stepPrev'), ['Alt+Up']);
+  assert.ok(keysOf('plans.stopListening')?.includes('Esc'), String(keysOf('plans.stopListening')));
+  assert.ok(keysOf('audition.flip')?.includes('Shift+A') ?? keyCommandGroups(translator('en'), 'other').flatMap((g) => g.rows).find((r) => r.commandId === 'audition.flip')?.keys.includes('Shift+A'));
+  assert.ok(keysOf('plans.primary')?.includes('Ctrl+Enter'), String(keysOf('plans.primary')));
+  for (const locale of LOCALES) {
+    const names = keyCommandGroups(translator(locale), 'other').find((g) => g.category === 'plans')!.rows.map((r) => r.name).join(' ');
+    assert.doesNotMatch(names, /approve|merge|proposal|核准|合併|提案|批准|合并/i, locale);
+  }
+});
+
 test('the search narrows the list by name and by key, in the current language', () => {
   const t = translator('en');
   const names = (query: string, platform: 'mac' | 'other' = 'other') => keyCommandGroups(t, platform, query).flatMap((g) => g.rows.map((r) => r.commandId));
