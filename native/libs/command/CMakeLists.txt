@@ -17,6 +17,7 @@ if(SIANN_BUILD_TESTS)
     tests/group_vca_commands_test.cpp
     tests/history_test.cpp
     tests/master_channel_commands_test.cpp
+    tests/sidechain_commands_test.cpp
     tests/midi_commands_test.cpp
     tests/plan_hash_test.cpp
     tests/plan_test.cpp

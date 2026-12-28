@@ -5,6 +5,8 @@
 // Entity hashes are computed once, when an entity enters a document.
 
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -114,6 +116,18 @@ public:
     std::vector<const PluginSlot*> slotsOnBus(std::string_view busId) const;
     // The master's slots in master.inserts order (m6c-engine-master-channel).
     std::vector<const PluginSlot*> slotsOnMaster() const;
+    // m6c-sidechain: the slots whose sidechain is `ref` ("track:<id>" or
+    // "bus:<id>"), in id order.
+    std::vector<const PluginSlot*> slotsKeyedBy(std::string_view ref) const;
+    // m6c-sidechain (spec, "Channels and I/O"): what channel `ref` ("track:<id>"
+    // or "bus:<id>") feeds, sorted and unique: its output bus, the target bus of
+    // each of its sends (enabled or not), and the owner of each slot it keys
+    // ("track:<id>", "bus:<id>" or "master:master"; the master feeds nothing).
+    // From the document alone, whether or not a plugin is loaded.
+    std::vector<std::string> feeds(std::string_view ref) const;
+    // True when `ref` feeds itself, directly or through other channels: a
+    // routing loop (routing_cycle). Missing channels end a path.
+    bool feedsItself(std::string_view ref) const;
     // In root.busOrder; ids that name no bus are skipped.
     std::vector<const Bus*> busesInOrder() const;
     std::vector<const Bus*> allBuses() const;
@@ -187,6 +201,8 @@ private:
     using Table = std::shared_ptr<const std::vector<StoredPtr<T>>>;
 
     Document() = default;
+    // m6c-sidechain: every channel ref to what it feeds (feeds()), built once.
+    std::map<std::string, std::vector<std::string>, std::less<>> feedGraph() const;
     void validateRouting(std::vector<ValidationIssue>& out) const;
     void validateMarkers(std::vector<ValidationIssue>& out) const;
     void validateAutomation(std::vector<ValidationIssue>& out) const;

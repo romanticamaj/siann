@@ -385,6 +385,20 @@ PluginSlot pluginSlotFromJson(const Value& value, Format format) {
         r.fail("stateBlob", "must be a string or null");
     }
     p.bypass = r.boolean("bypass");
+    if (const Value* source = r.optional("sidechain")) {
+        // m6c-sidechain: {trackId} or {busId}, a string id, nothing else; any
+        // version may carry it (the version rule: an optional field).
+        const Value* trackId = source->kind() == Value::Kind::object ? source->find("trackId") : nullptr;
+        const Value* busId = source->kind() == Value::Kind::object ? source->find("busId") : nullptr;
+        const Value* id = trackId != nullptr ? trackId : busId;
+        if (source->kind() != Value::Kind::object || source->asObject().size() != 1 || id == nullptr ||
+            id->kind() != Value::Kind::string) {
+            r.fail("sidechain", "must be {trackId} or {busId} with a string id");
+        }
+        SidechainSource key;
+        (trackId != nullptr ? key.trackId : key.busId) = id->asString();
+        p.sidechain = std::move(key);
+    }
     r.finish();
     return p;
 }
@@ -936,6 +950,12 @@ Value toJson(const PluginSlot& slot) {
     if (slot.master) {
         out.emplace_back("master", Value(true));
     }
+    // m6c-sidechain: omitted when none, so a slot without a key keeps its hash.
+    if (slot.sidechain) {
+        out.emplace_back("sidechain", slot.sidechain->trackId.empty()
+                                          ? Value(Object{{"busId", Value(slot.sidechain->busId)}})
+                                          : Value(Object{{"trackId", Value(slot.sidechain->trackId)}}));
+    }
     return Value(std::move(out));
 }
 
@@ -1404,6 +1424,90 @@ std::vector<const PluginSlot*> Document::slotsOnMaster() const {
         }
     }
     return out;
+}
+
+std::vector<const PluginSlot*> Document::slotsKeyedBy(std::string_view ref) const {
+    std::vector<const PluginSlot*> out;
+    for (const auto& item : *slots_) {
+        const PluginSlot& p = item->value;
+        if (p.sidechain && p.sidechain->ref() == ref) {
+            out.push_back(&p);
+        }
+    }
+    return out;
+}
+
+std::map<std::string, std::vector<std::string>, std::less<>> Document::feedGraph() const {
+    std::map<std::string, std::set<std::string>, std::less<>> edges;
+    for (const auto& item : *tracks_) {
+        const Track& t = item->value;
+        auto& to = edges["track:" + t.id];
+        if (t.output) {
+            to.insert("bus:" + *t.output);
+        }
+        for (const auto& sendId : t.sends) {
+            if (const Send* s = send(sendId)) {
+                to.insert("bus:" + s->busId);
+            }
+        }
+    }
+    for (const auto& item : *buses_) {
+        const Bus& b = item->value;
+        auto& to = edges["bus:" + b.id];
+        if (b.output) {
+            to.insert("bus:" + *b.output);
+        }
+    }
+    for (const auto& item : *slots_) {
+        const PluginSlot& p = item->value;
+        if (p.sidechain) {
+            edges[p.sidechain->ref()].insert(p.master            ? std::string("master:") + std::string(kMasterId)
+                                             : !p.busId.empty() ? "bus:" + p.busId
+                                                                : "track:" + p.trackId);
+        }
+    }
+    std::map<std::string, std::vector<std::string>, std::less<>> out;
+    for (auto& [from, to] : edges) {
+        out.emplace(from, std::vector<std::string>(to.begin(), to.end()));
+    }
+    return out;
+}
+
+namespace {
+
+// A depth-first walk from `ref` over the feeds graph; every channel once.
+bool reachesItself(const std::map<std::string, std::vector<std::string>, std::less<>>& graph, std::string_view ref) {
+    std::set<std::string_view> seen;
+    std::vector<std::string_view> pending;
+    const auto push = [&](std::string_view from) {
+        if (const auto found = graph.find(from); found != graph.end()) {
+            pending.insert(pending.end(), found->second.begin(), found->second.end());
+        }
+    };
+    push(ref);
+    while (!pending.empty()) {
+        const std::string_view next = pending.back();
+        pending.pop_back();
+        if (next == ref) {
+            return true;
+        }
+        if (seen.insert(next).second) {
+            push(next);
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+std::vector<std::string> Document::feeds(std::string_view ref) const {
+    const auto graph = feedGraph();
+    const auto found = graph.find(ref);
+    return found == graph.end() ? std::vector<std::string>{} : found->second;
+}
+
+bool Document::feedsItself(std::string_view ref) const {
+    return reachesItself(feedGraph(), ref);
 }
 
 const Bus* Document::bus(std::string_view id) const noexcept {
@@ -1986,6 +2090,18 @@ std::vector<ValidationIssue> Document::validate() const {
             issue(out, "invalid_state_blob", EntityType::plugin_slot, p.id,
                   "stateBlob must be null or sha256:<64 lowercase hex>");
         }
+        // m6c-sidechain: the key comes from a channel that exists.
+        if (p.sidechain) {
+            const SidechainSource& key = *p.sidechain;
+            if (key.trackId.empty() == key.busId.empty()) {
+                issue(out, "invalid_sidechain", EntityType::plugin_slot, p.id,
+                      "a sidechain names exactly one of trackId or busId");
+            } else if (!key.trackId.empty() && track(key.trackId) == nullptr) {
+                issue(out, "unknown_track", EntityType::plugin_slot, p.id, "the slot's sidechain names a missing track");
+            } else if (!key.busId.empty() && bus(key.busId) == nullptr) {
+                issue(out, "unknown_bus", EntityType::plugin_slot, p.id, "the slot's sidechain names a missing bus");
+            }
+        }
     }
     if (locators_) {
         const Locators& l = locators_->value;
@@ -2027,6 +2143,7 @@ std::vector<ValidationIssue> Document::validate() const {
 // Buses, sends, root.busOrder and the bus output chains (m5b-engine-buses-sends).
 void Document::validateRouting(std::vector<ValidationIssue>& out) const {
     const std::string rootId(kRootId);
+    const auto feeding = feedGraph();
     {
         std::set<std::string, std::less<>> listed;
         bool mismatch = false;
@@ -2068,15 +2185,16 @@ void Document::validateRouting(std::vector<ValidationIssue>& out) const {
                 break;
             }
         }
-        // A bus whose output chain comes back to it. The walk stops at the
-        // master, at a missing bus, or after as many steps as there are buses.
-        const Bus* next = b.output ? bus(*b.output) : nullptr;
-        for (std::size_t steps = 0; next != nullptr && steps < buses_->size(); ++steps) {
-            if (next->id == b.id) {
-                issue(out, "routing_cycle", EntityType::bus, b.id, "the bus's output chain reaches the bus itself");
-                break;
-            }
-            next = next->output ? bus(*next->output) : nullptr;
+        // A bus that feeds itself: through its output chain, or since
+        // m6c-sidechain through a key edge ("Channels and I/O").
+        if (reachesItself(feeding, "bus:" + b.id)) {
+            issue(out, "routing_cycle", EntityType::bus, b.id, "the bus feeds itself through its routing");
+        }
+    }
+    // A track that feeds itself, which only a key edge makes possible (m6c-sidechain).
+    for (const auto& item : *tracks_) {
+        if (reachesItself(feeding, "track:" + item->value.id)) {
+            issue(out, "routing_cycle", EntityType::track, item->value.id, "the track feeds itself through its routing");
         }
     }
     for (const auto& item : *sends_) {

@@ -623,6 +623,17 @@ TEST_CASE("plugin host: a block with fewer channels than the plugin still proces
     CHECK(measured.allocations == 0);
 }
 
+// m6c-sidechain (spec, "siann-host"): the key reaches the second input bus, which
+// the host enables at load (the test plugin's is disabled by default), by port.
+TEST_CASE("plugin host: the key reaches a VST3's sidechain bus by port", "[juce][plugin][sidechain]") {
+    host::MainThreadLoop loop;
+    host::JucePluginHost host;
+    const auto descriptor = testPlugin(host);
+    checkSidechain([&] { return host.instantiate(descriptor, sampleRate, blockFrames); });
+    auto plain = loadTestPlugin(host);
+    CHECK(plain->sidechainChannels() == 0);
+}
+
 // maxPluginChannels (31; spec, PluginHost contract): juce::AudioBuffer holds that
 // many channel pointers without allocating. siann_test_plugin's "buses" layout has
 // 16 stereo output buses, 32 channels; the host is unharmed afterwards.

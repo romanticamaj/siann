@@ -49,6 +49,12 @@
 // host::kMaxBlockOutputEvents events, every note-off before anything else; the rest
 // are dropped and counted (takeDroppedMidi()).
 //
+// Sidechain (m6c-sidechain; spec, "Channels and I/O"): setKeyChannels() gives the
+// node a second input port of that many channels, the key, which process() hands
+// the instance through PluginInstance::processWithKey. The compiler aligns the key
+// with the main input like any summing input. Bypassed, the node copies the main
+// input only. Without a key the node has its one port, as before.
+//
 // Nothing here takes a lock or allocates after construction; a ctest check
 // (SiannNoLocks.cmake) keeps lock names out of this file's source.
 
@@ -119,7 +125,13 @@ public:
                PendingParameters* sharedParameters = nullptr, host::HeldNotes* sharedHeldNotes = nullptr,
                MidiInputKeys* sharedInputKeys = nullptr);
 
-    std::vector<int> inputPorts() const override { return {channels_}; }
+    std::vector<int> inputPorts() const override {
+        return keyChannels_ > 0 ? std::vector<int>{channels_, keyChannels_} : std::vector<int>{channels_};
+    }
+    // Control thread, before the node is added to a builder: a key port of
+    // `channels` (0: none).
+    void setKeyChannels(int channels) noexcept { keyChannels_ = channels; }
+    int keyChannels() const noexcept { return keyChannels_; }
     int outputChannels() const override { return channels_; }
     // The instance's latency (read every block by the graph), 0 while bypassed.
     std::int64_t latency() const override;
@@ -179,6 +191,7 @@ private:
     std::vector<host::BlockEvent> laneEvents_;  // room for pending, one per lane and the point bound
     bool sampleAccurate_ = false;
     int channels_;
+    int keyChannels_ = 0;
     std::int64_t sampleRate_;
     bool timed_;
     NowNanos now_;

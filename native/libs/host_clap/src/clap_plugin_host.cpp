@@ -184,6 +184,16 @@ public:
     int tailFrames() const override { return tailFrames_.load(std::memory_order_relaxed); }
 
     void process(const AudioBufferView& input, const AudioBufferView& output, EventList events) noexcept override {
+        processWithKey(input, AudioBufferView{}, output, events);
+    }
+
+    // m6c-sidechain: the key goes to the second audio input port (runPlugin).
+    int sidechainChannels() const noexcept override {
+        return inputBuffers_.size() > 1 ? static_cast<int>(inputBuffers_[1].channel_count) : 0;
+    }
+
+    void processWithKey(const AudioBufferView& input, const AudioBufferView& key, const AudioBufferView& output,
+                        EventList events) noexcept override {
         const int frames = output.frames;
         if (frames <= 0 || frames > maxBlockFrames_) {
             output.clear();
@@ -208,7 +218,7 @@ public:
                     lastBlockNanos_.store(nowNanos(), std::memory_order_relaxed);
                     blocksStarted_.fetch_add(1);  // before the block takes any value
                     counted = true;
-                    runPlugin(input, output, events, frames);
+                    runPlugin(input, key, output, events, frames);
                     blocksRun_.fetch_add(1);
                 } else {
                     skipBlock(input, output, events, frames);
@@ -895,7 +905,8 @@ private:
     }
 
     // Throws what the plugin throws; process() catches it.
-    void runPlugin(const AudioBufferView& input, const AudioBufferView& output, EventList events, int frames) {
+    void runPlugin(const AudioBufferView& input, const AudioBufferView& key, const AudioBufferView& output,
+                   EventList events, int frames) {
         const auto stride = static_cast<std::size_t>(maxBlockFrames_);
         const auto bytes = static_cast<std::size_t>(frames) * sizeof(float);
         // Channels of the plugin the view does not have run on scratch.
@@ -903,18 +914,41 @@ private:
             outputPointers_[c] = static_cast<int>(c) < output.channelCount ? output.channels[c]
                                                                            : outputScratch_.data() + c * stride;
         }
-        for (std::size_t c = 0; c < inputPointers_.size(); ++c) {
-            float* source = static_cast<int>(c) < input.channelCount ? input.channels[c] : nullptr;
-            float* scratch = inputScratch_.data() + c * stride;
-            if (source == nullptr) {
-                std::memset(scratch, 0, bytes);
-                inputPointers_[c] = scratch;
-            } else if (isOutputChannel(source)) {
-                std::memcpy(scratch, source, bytes);  // a plugin may write output before it reads input
-                inputPointers_[c] = scratch;
-            } else {
-                inputPointers_[c] = source;
+        // By port (m6c-sidechain): the main view fills port 0 channel for channel,
+        // the key port 1 (a mono port takes the mean of left and right), every
+        // other channel gets silence.
+        std::size_t first = 0;
+        for (std::size_t port = 0; port < inputBuffers_.size(); ++port) {
+            const auto count = static_cast<std::size_t>(inputBuffers_[port].channel_count);
+            for (std::size_t k = 0; k < count; ++k) {
+                const std::size_t c = first + k;
+                float* scratch = inputScratch_.data() + c * stride;
+                float* source = nullptr;
+                if (port == 0) {
+                    source = static_cast<int>(k) < input.channelCount ? input.channels[k] : nullptr;
+                } else if (port == 1 && key.channelCount > 0) {
+                    if (count == 1 && key.channelCount > 1) {
+                        const float* left = key.channels[0];
+                        const float* right = key.channels[1];
+                        for (int i = 0; i < frames; ++i) {
+                            scratch[i] = (left[i] + right[i]) * 0.5f;
+                        }
+                        inputPointers_[c] = scratch;
+                        continue;
+                    }
+                    source = static_cast<int>(k) < key.channelCount ? key.channels[k] : nullptr;
+                }
+                if (source == nullptr) {
+                    std::memset(scratch, 0, bytes);
+                    inputPointers_[c] = scratch;
+                } else if (isOutputChannel(source)) {
+                    std::memcpy(scratch, source, bytes);  // a plugin may write output before it reads input
+                    inputPointers_[c] = scratch;
+                } else {
+                    inputPointers_[c] = source;
+                }
             }
+            first += count;
         }
 
         flushRequested_.store(false);  // this block is the flush; after the store, so a later request stays

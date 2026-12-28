@@ -2223,6 +2223,85 @@ TEST_CASE("approvals live in the --plugin-registry file and a relaunch loads the
     CHECK(stopEngine(relaunched) == 0);
 }
 
+// m6c-sidechain end to end: siann_test_plugin's "sidechain" layout (main minus key,
+// 64 frames late) on trk_1, keyed by trk_2 through plugin.set_sidechain; both
+// tracks carry the same clip and trk_2 outputs to a muted bus, so render.start
+// writes silence. Before the key the render is not silent.
+TEST_CASE("a keyed CLAP slot rendered by render.start nulls against its key", "[engine][launch][sidechain]") {
+    ix::initNetSystem();
+    const ScopedEnv layout("SIANN_TEST_PLUGIN_LAYOUT", "sidechain");
+    TempDir dir;
+    const fs::path bundle = dir.path() / "Song.siann";
+    constexpr std::int64_t frames = 12'000;
+    {
+        session::Session s =
+            session::Session::create(bundle, model::Document::create("Song", 48'000), "test", "2026-12-28T00:00:00Z");
+        const fs::path wav = dir.path() / "distinct.wav";
+        io::writeFileAtomic(wav, media::encodeWavFloat32(live_rig::distinct(2, frames)));
+        session::importMedia(s, wav, "med_d", "test", "2026-12-28T00:00:00Z");
+        for (const std::string& json :
+             {live_rig::addTrack("trk_1"), live_rig::addTrack("trk_2"),
+              live_rig::place("clp_1", "trk_1", "med_d", 0, 0, frames),
+              live_rig::place("clp_2", "trk_2", "med_d", 0, 0, frames),
+              std::string(R"({"op":"bus.add","busId":"bus_m","name":"Muted"})"),
+              std::string(R"({"op":"bus.set_mute","busId":"bus_m","mute":true})"),
+              std::string(R"({"op":"track.set_output","trackId":"trk_2","output":{"busId":"bus_m"}})")}) {
+            s.commit({live_rig::cmd(json)}, "test", "2026-12-28T00:00:00Z");
+        }
+    }
+    PipedProcess child(SIANN_ENGINE_EXE, launchArgs(bundle));
+    const Value ready = readyLine(child);
+    {
+        EngineClient client(ready);
+        CHECK(at(at(client.ok("engine.capabilities"), "features"), "sidechain").asBool());
+        client.ok("plugin.approve", approveParams("clap", SIANN_TEST_PLUGIN_CLAP));
+        const Value loaded = client.ok("plugin.instantiate", instantiateParams("clap", SIANN_TEST_PLUGIN_CLAP));
+        REQUIRE(at(loaded, "state").asString() == "done");
+        const std::string slotId = at(at(loaded, "result"), "slotId").asString();
+        const auto render = [&](const std::string& name) {
+            const Value started = client.ok("render.start", Value(Object{{"name", Value(name)},
+                                                                         {"start", Value("0")},
+                                                                         {"frames", Value(std::to_string(frames))}}));
+            const std::string jobId = at(started, "jobId").asString();
+            bool done = false;
+            for (int i = 0; i < 3'000 && !done; ++i) {
+                const std::string state =
+                    at(client.ok("job.status", Value(Object{{"jobId", Value(jobId)}})), "state").asString();
+                REQUIRE(state != "failed");
+                done = state == "done";
+            }
+            REQUIRE(done);
+            return media::decodeWav(io::readFile(bundle / "renders" / (name + ".wav")));
+        };
+        const auto silent = [](const media::AudioBuffer& b) {
+            return std::all_of(b.samples.begin(), b.samples.end(), [](float s) { return s == 0.0f; });
+        };
+        CHECK_FALSE(silent(render("unkeyed")));
+
+        client.ok("command.execute",
+                  json::parse(R"({"commands":[{"op":"plugin.set_sidechain","slotId":")" + slotId +
+                              R"(","source":{"trackId":"trk_2"}}]})"));
+        // engine.status reports the heard document, which follows the commit
+        // once the playing graph has been recompiled.
+        Value status;
+        for (int i = 0; i < 500; ++i) {
+            status = client.ok("engine.status");
+            const Value* row = pluginEntry(status, slotId);
+            if (row != nullptr && row->find("sidechain") != nullptr) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        const Value* slot = pluginEntry(status, slotId);
+        REQUIRE(slot != nullptr);
+        CHECK(at(at(*slot, "sidechain"), "trackId").asString() == "trk_2");
+        const media::AudioBuffer keyed = render("keyed");
+        REQUIRE(keyed.info.frames == frames);
+        CHECK(silent(keyed));
+    }
+    CHECK(stopEngine(child) == 0);
+}
+
 TEST_CASE("a document naming an unknown uid and a real library never opens it", "[engine][launch][registry]") {
     ix::initNetSystem();
     TempDir dir;

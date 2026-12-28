@@ -217,6 +217,19 @@ graph::NodeId wireMaster(graph::GraphBuilder& builder, const model::Document& do
                          const PluginNodeSource* plugins, const std::map<std::string, TargetCurves>& automation,
                          const std::function<void(const model::PluginSlot&, graph::NodeId)>& insert = {});
 
+// m6c-sidechain (spec, "Channels and I/O"): the key port a slot's node gets, 2
+// (the source's stereo post-fader signal) when the slot has a sidechain, is not
+// bypassed and the instance reports the sidechain capability, else 0 (no edge).
+// Every PluginNodeSource that hosts instances gives its node this many.
+int keyChannels(const model::PluginSlot& slot, const host::PluginInstance& instance);
+// m6c-sidechain, shared by the offline and the realtime graph, after wireMix and
+// wireMaster: for every slot in `slotNodes` (slot id to its node) whose node has a
+// key port, an ordinary edge from its source's post-fader tap (`tracks`' postFader,
+// or the bus's fader in `wiring`) into port 1. The compiler aligns it with the
+// main input. A source missing from the maps adds nothing.
+void wireSidechains(graph::GraphBuilder& builder, const model::Document& document,
+                    const std::map<std::string, graph::NodeId>& slotNodes,
+                    const std::map<std::string, TrackTaps>& tracks, const MixWiring& wiring);
 // Per track: clip player (an instrument track: MidiSourceNode), the track's inserts in
 // order (with a source), fader, into its output (the master bus or a bus, see wireMix).
 // Without a source every slot passes audio through and an instrument track is silent.

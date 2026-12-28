@@ -1203,6 +1203,16 @@ PDC determines graph structure, so it is part of compilation, not a post-pass.
   the master is aligned before them), and their latency adds to the graph's
   total latency and so to `recordOffsetFrames` and `monitorInputPathFrames`,
   like the latency of an insert on a bus every track passes through.
+  A keyed insert (m6c-sidechain), on the master or anywhere, is a node with two
+  inputs: the compiler aligns its main input and its key like any summing input
+  (`compensationDelay = max - edge` on each), so a key that arrives later than
+  the main signal delays the main edge into that insert, and that delay is part
+  of the owner's path latency (for a monitored track it is part of the track's
+  own inserts in `monitorPathLatency`; for the master it adds to the graph's
+  total latency). m6c-sidechain tests it from the document: a track with a
+  latent insert followed by a slot keyed by a second track carrying the same
+  clip nulls to exact zero offline and through the graph driver, and still nulls
+  when the latent insert is on the key's track instead.
   A captured MIDI event (m6b-midi-record) whose timeline sample is `t` is placed at
   `t - monitoredPathLatency - outputLatency (output SRC included) - midiInputDelay`,
   where `midiInputDelay` is the constant delay of MIDI input ("MIDI", Time): one device
@@ -1316,6 +1326,11 @@ PDC determines graph structure, so it is part of compilation, not a post-pass.
   another bus (m5b-engine-buses-sends), alignment happens at each bus input of a
   chain in turn: a three-level chain (track -> bus -> bus -> bus -> master) with a
   latent insert on each level nulls against a direct copy offline and in realtime.
+  The sidechain path is tested twice: in the graph (a key edge into a node's
+  second port, M1) and from the document (m6c-sidechain: a slot's `sidechain`
+  compiled by `compileDocument` and by the playback engine, nulling to exact zero
+  with the latent insert on either track, on a bus source and on a keyed bus or
+  master slot).
 - The main output pair, the test tone and the device-input meters (m5c-engine-io,
   Protocol v0 item 46) change no latency term: the pair shares the device's output
   latency, and the tone and the meters are outside the graph and PDC.
@@ -2604,19 +2619,25 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
 - Overlapping clips on one track are summed. Takes are told apart by `Clip.lane` (M6b),
   which changes no sound; the take that is heard is the unmuted one. Comping over
   ranges and track alternatives come after M6b.
-- Plugin slots store their negotiated bus layout and sidechain configuration.
+- Plugin slots store their sidechain source (m6c-sidechain); the negotiated bus layout
+  is not document data yet.
 - M5b routing (m5b-engine-buses-sends; decided by the main session under the maintainer's Cubase-reference ruling, 2026-11-15: Cubase is the reference, and
   Cubase routes a Group channel to another Group). A track outputs to the master
   or to one bus, `track.set_output {trackId, output: {busId} | null}` (null the
   master); a bus outputs to the master or to another bus, `bus.set_output {busId,
   output: {busId} | null}` (null the master); a send goes from a track to a bus.
   Each is one revision declaring only the routed track or bus; an unknown track or
-  bus is `not_found`, another field `invalid_params`. Tracks are leaves: nothing
-  outputs or sends to a track, so a loop can only close through bus outputs. A
-  `bus.set_output` whose target is the bus itself, or a bus whose output chain
-  reaches it, is refused with `routing_cycle` and nothing changes; `validate()`
-  rejects a document whose bus outputs form a cycle (`routing_cycle`). A track's
-  output or send can never form one. The graph compiles nested buses in output
+  bus is `not_found`, another field `invalid_params`. Since m6c-sidechain a
+  channel X feeds Y when Y is X's output bus, the target bus of one of X's sends
+  (enabled or not: a disabled send stays in the graph), or the owner of a slot
+  whose `sidechain` is X. No channel may feed itself, directly or through others:
+  `plugin.set_sidechain`, `bus.set_output`, `track.set_output` and `send.add`
+  refuse the edit with `routing_cycle` and change nothing, and `validate()`
+  rejects such a document. A slot keyed by its own channel is the shortest loop
+  (the key is tapped after the fader, which is after the inserts). The relation
+  is computed from the document alone, whether or not the plugin has a sidechain
+  port or is loaded. (Before m6c-sidechain tracks were leaves, so a loop could
+  only close through bus outputs.) The graph compiles nested buses in output
   order, and PDC aligns at every bus input ("Latency model"). The alternative,
   buses that always feed the master in M5b with `routing_cycle` moved to M6c, was
   not taken.
@@ -2656,6 +2677,22 @@ Every command prints one JSON object; exit codes stay 0, 1 (error with a code) a
   fields take (a parameter set, or a recompile when the solo-silence set
   changes). Out of scope: automation lanes and gestures on a VCA, VCA solo,
   nested VCAs, linking parameters other than gain, mute and solo.
+- M6c sidechain (m6c-sidechain; decided by Fable, delegated by the maintainer,
+  under the Cubase-reference ruling of 2026-11-15). The key of a slot is its
+  source channel's post-fader signal, stereo: what the source's fader outputs,
+  so it follows the source's gain, pan, mute, VCA and solo-silence, like a
+  post-fader send at unity (Cubase's output-as-side-chain). A sidechain changes
+  no solo-silence set: a key route does not count for reach, so soloing the
+  keyed channel silences its key unless the source is soloed too.
+  `plugin.set_sidechain` is structural and recompiles. The graph gives the
+  slot's PluginNode a second input port and one edge from the source's
+  post-fader tap (the bus fader's output for a bus) to it. The host hands the
+  key to the plugin's first input port after the main one: channel for channel,
+  a mono port takes the mean of left and right, further channels and further
+  ports get silence. A slot whose instance reports no `sidechain` capability, a
+  bypassed slot, and a slot without an instance keep the routing in the document
+  and get no key edge (and so no latency from it). A monitored track's key edge
+  is an ordinary edge and keeps its compensation.
 - The main output (m5c-engine-io, Protocol v0 item 46) is an adjacent pair of the
   running device's outputs, `first, first + 1`, chosen per engine and kept with the
   device selection, never in the document; the default is the first two, and a pair
@@ -2768,7 +2805,8 @@ Rules:
 - M4 `plugin_slot` (m4-plugin-node; decided by Fable, delegated by the maintainer, 2026-11-08):
   `{id, trackId, format, uid, name, path, stateBlob, bypass}`. `path` is an
   install hint and is not part of `uid`; `stateBlob` is `"sha256:<hex>"` or
-  null; `busLayout` arrives with sidechain routing (M6c). `Track` gains
+  null; `sidechain` arrives with m6c-sidechain (below); `busLayout` is not
+  stored. `Track` gains
   `inserts`, the ordered slot ids (part of the track's hash). Commands:
   `plugin.insert {trackId, index, slotId, descriptor, stateBlob}` (`index` clamps
   to the end; `already_exists` on a used id), `plugin.remove {slotId}`,
@@ -3042,6 +3080,30 @@ Rules:
   v7 since m6c-groups-vca). `engine.capabilities` reports
   `features.masterMute` and `features.masterInserts`, both true like
   `features.buses`; `features.plugins` still says whether a plugin host exists.
+- M6c sidechain (m6c-sidechain; decided by Fable, delegated by the maintainer,
+  under the Cubase-reference ruling of 2026-11-15). A `plugin_slot` gains
+  `sidechain`, `{trackId}` or `{busId}`, the one channel whose signal keys the
+  slot; omitted when none, so every existing slot keeps its JSON and hash and the
+  document format stays v7 (the version rule: an optional field of an existing
+  entity type). A `sidechain` with both keys, neither, another key or a value of
+  the wrong kind is `invalid_field`. Command `plugin.set_sidechain {slotId,
+  source: {trackId} | {busId} | null}`: one revision declaring only the slot,
+  undoable, usable as a plan step; an unknown slot, track or bus is `not_found`;
+  a missing, mistyped or extra field, or a source naming both or neither,
+  `invalid_params`; a source that would close a loop `routing_cycle`, nothing
+  changed. The slot may belong to a track, a bus or the master; the master is
+  never a source. `track.remove` and `bus.remove` clear `sidechain` on every
+  slot keyed by the removed channel and declare those slots as cascades
+  (`plugin_slot` is already in both `command.list` cascades); `plugin.remove`
+  needs nothing. `validate()` rejects a `sidechain` naming an unknown track or
+  bus (`unknown_track` or `unknown_bus`, as for a send) and a routing loop
+  (`routing_cycle`, "Channels and I/O"). `engine.capabilities` lists
+  `features.sidechain: true` and `plugin.set_sidechain` in `commands`; no
+  protocol method or MCP tool is added (MCP reaches it through `execute`); an
+  `engine.status` `plugins[]` row carries the slot's `sidechain` when set. Out
+  of scope in M6c: a pre-fader key tap, a key level, several sources on one
+  slot, the slot's stored `busLayout` (the host keeps negotiating it at load),
+  and any UI.
 - M5b `bus` and `send` (m5b-engine-buses-sends, UR-10; shapes from its plan
   phase, 2026-11-15; routing decided by the main session under the maintainer's Cubase-reference ruling, 2026-11-15, "Channels and I/O"): `bus` is
   `{schema: "siann.entity.bus.v1", id, name, channels: 2, gainMilliDb, pan, mute,
@@ -3108,7 +3170,10 @@ Rules:
   in parallel, and each that changes the format takes the next free version at
   landing: the first to merge takes v7, a later one rebases onto it, takes v8 and
   regenerates its fixtures. m6c-groups-vca adds the entity types `vca` and
-  `group` and, written against v6, claims v7.
+  `group` and, written against v6, claims v7. m6c-sidechain adds only the
+  optional `plugin_slot.sidechain` and takes no version: v7 stays current, and a
+  document of any version may carry the field (a `busId` source needs a bus, so
+  v3 or later in practice).
 - M5b `marker` (m5b-engine-markers, UI redesign E-8 / UR-9): a marker is a
   document entity of its own, `{schema: "siann.entity.marker.v1", id, number,
   name, position, length?}`, ref `marker:<id>`, with its own Merkle leaf. `id` is
@@ -4130,6 +4195,19 @@ Shared by both targets:
 - The interface is message-shaped and never exposes raw pointers into plugin
   internals, so a later out-of-process worker (shared-memory audio ring, messages for
   params and state) can implement it without changing callers.
+- m6c-sidechain: the instance takes the block's key as a second input view
+  (`processWithKey(input, key, output, events)`; the key is empty when the slot
+  has none, and `process` is the no-key form) and reports the channel count of
+  its sidechain port (`sidechainChannels()`, 0 without one); CLAP maps the key to
+  its second audio input port, JUCE's formats to the channels of the second input
+  bus, which the host enables at load when the plugin has one. Mapping is by
+  port, never by flat channel index, so a mono track in front of a stereo main
+  port does not shift the key: the main view fills the first port channel for
+  channel, the key fills the second (a mono port takes the mean of left and
+  right), further channels and further ports get silence. No lock, allocation or
+  copy beyond the scratch already preallocated. The CLAP test plugin's
+  `sidechain` layout and the desktop test plugin's `sidechain` layout each output
+  main minus key (before the delay), so each adapter has a null test.
 - Capability flags per instance (sample-accurate params, MIDI in/out, sidechain,
   variable latency, editor) are reported to the command layer and to agents. Where
   (m4-juce-formats, decided 2026-11-08): `engine.capabilities` carries the host's
@@ -4548,6 +4626,10 @@ Protocol v0, agent methods (decided with m3-mcp; the MCP mapping is in
       `commands`; MCP reaches it and `plugin.insert {master: true}` through
       `execute` (no new method or MCP tool), and an `engine.status` `plugins[]`
       row of a master slot carries `master: true` in place of `trackId`.
+      m6c-sidechain adds `features.sidechain` (true) and the command
+      `plugin.set_sidechain` to `commands`; MCP reaches it through `execute` (no
+      new method or MCP tool), and an `engine.status` `plugins[]` row carries the
+      slot's `sidechain` (`{trackId}` or `{busId}`) when it has one.
     - `engine.capabilities {}` -> `{about, scope, scopes: ["propose", "trusted"],
       commands, methods, features: {plans: true, proposals: true, audition: <a port
       is present>, transport: <a port is present>, render: true, plugins,
