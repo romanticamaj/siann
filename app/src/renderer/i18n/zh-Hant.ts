@@ -61,6 +61,7 @@ export const zhHant: Catalog = {
   'dsp.average': '平均',
   'dsp.peak': '最高',
   'dsp.dropouts': '聲音中斷（爆音）',
+  'dsp.dropoutCount': '{count} 次',
   'dsp.device': '{device} · 緩衝 {buffer} · 延遲 {ms} ms',
   'dsp.settings': '音訊設定…',
   'inspector.label': '檢視器',

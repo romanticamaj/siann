@@ -100,7 +100,7 @@ export function DspPanelView({ status, deviceName, t, onSetup, onClose, refs, st
         <div className="r">
           <span>{t('dsp.dropouts')}</span>
           <span className="num" data-testid="dsp-dropouts">
-            {status?.xruns ?? '0'}
+            {t('dsp.dropoutCount', { count: status?.xruns ?? '0' })}
           </span>
         </div>
         <hr />

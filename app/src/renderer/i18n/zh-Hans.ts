@@ -61,6 +61,7 @@ export const zhHans: Catalog = {
   'dsp.average': '平均',
   'dsp.peak': '最高',
   'dsp.dropouts': '声音中断（爆音）',
+  'dsp.dropoutCount': '{count} 次',
   'dsp.device': '{device} · 缓冲 {buffer} · 延迟 {ms} ms',
   'dsp.settings': '音频设置…',
   'inspector.label': '检查器',

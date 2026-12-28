@@ -72,6 +72,7 @@ export const en = {
   'dsp.average': 'Average',
   'dsp.peak': 'Peak',
   'dsp.dropouts': 'Dropouts',
+  'dsp.dropoutCount': '{count}',
   'dsp.device': '{device} · buffer {buffer} · latency {ms} ms',
   'dsp.settings': 'Audio settings…',
   'inspector.label': 'Inspector',

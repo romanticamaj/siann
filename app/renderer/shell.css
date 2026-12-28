@@ -1011,7 +1011,7 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .meter-panel .mv select { width: 100%; margin-top: var(--space); height: calc(var(--space) * 6); padding: 0 var(--space-1h); color: var(--tx-1); font-size: var(--fs-body); }
 .meter-panel .delta { margin-top: var(--space-1h); font-size: var(--fs-body); color: var(--tx-hint); }
 .meter-panel .delta.over { color: var(--warn-2); }
-.meter-panel .chkrow, .dlg.import-options .chkrow { display: flex; align-items: center; gap: var(--space-7q); font-size: var(--fs-body); color: var(--tx-2); white-space: nowrap; }
+.meter-panel .chkrow, .import-options .chkrow { display: flex; align-items: center; gap: var(--space-7q); font-size: var(--fs-body); color: var(--tx-2); white-space: nowrap; }
 .meter-panel .mv > .btn { align-self: flex-start; }
 .meter-panel-canvas { position: absolute; inset: 0; pointer-events: none; }
 /* The agent row, the plan's title and its intent (m5b-ui-plan-metadata; UI
@@ -2081,15 +2081,15 @@ button.dsp:focus-visible { outline: var(--space-half) solid var(--focus-ring); o
 /* The import options (m5c-ui-media-meter; UI redesign 11.1, "Import
    options"): the shared .dlg's .radio, the files' names and the hint, and
    "Remember my choice" (.chkrow). Every rule is under the dialog's own root,
-   .dlg.import-options, so the shared dialog look (ui/layout.css) and the
+   .import-options, so the shared dialog look (ui/layout.css) and the
    export dialog's radios are as they were. */
-.dlg.import-options > .bd > p.hint { margin: 0 0 var(--space-3); overflow-wrap: anywhere; }
-.dlg.import-options > .bd > .radio { margin-bottom: var(--space-3); }
-.dlg.import-options .radio label input:disabled { opacity: var(--offline-opacity); }
+.import-options > .bd > p.hint { margin: 0 0 var(--space-3); overflow-wrap: anywhere; }
+.import-options > .bd > .radio { margin-bottom: var(--space-3); }
+.import-options .radio label input:disabled { opacity: var(--offline-opacity); }
 /* A long translation of a mode wraps inside the dialog (the shared .radio keeps a label on one line). */
-.dlg.import-options .radio label { white-space: normal; }
+.import-options .radio label { white-space: normal; }
 /* The reason of an unavailable option is a sentence: the UI font (11.1, a hint that is a sentence). */
-.dlg.import-options .radio small { font-family: var(--font-ui); }
-.dlg.import-options .chkrow { margin-top: var(--space-3); }
+.import-options .radio small { font-family: var(--font-ui); }
+.import-options .chkrow { margin-top: var(--space-3); }
 /* The Meter tab's options menu (the gear): the shared .menu and .mi. */
 .meter-options { min-width: calc(var(--space) * 45); }
