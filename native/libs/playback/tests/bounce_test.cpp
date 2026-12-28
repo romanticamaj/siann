@@ -525,6 +525,56 @@ TEST_CASE("A second bounce while one runs is bounce_active", "[bounce]") {
     live.engine.endBounce();
 }
 
+// The bounce renders the document of sourceRevision and its automation, never a
+// value only the dispatcher's overlay holds (spec, "Graph ownership", Bounce, item 4).
+TEST_CASE("A bounce is gesture_open while a gesture or an armed lane's write entry holds a parameter, before "
+          "anything stops",
+          "[bounce][gesture]") {
+    Fixture f;
+    f.exec(R"({"op":"automation.add_lane","laneId":"aut_g","target":{"ref":"track:trk_a","param":"gain"},)"
+           R"("points":[{"position":"0","value":-12000},{"position":"20000","value":0}]})");
+    Live live(f.session);
+    live.pump(4);
+    const auto code = [&] {
+        try {
+            auto run = live.engine.beginBounce(0, 20'000, {"mix"});
+            (void)run->render();
+            live.engine.endBounce();
+        } catch (const BounceError& error) {
+            return error.code();
+        }
+        return std::string("none");
+    };
+    const auto untouched = [&] {
+        CHECK_FALSE(live.engine.bouncing());
+        CHECK(live.engine.driver().state() == realtime::DriverState::realtime);
+        CHECK(live.engine.transport().playing());
+    };
+    const std::uint32_t gain = graph::TrackFaderNode::kGainMilliDb;
+    SECTION("a gesture that moved") {
+        live.engine.beginGesture("trk_a", gain);
+        live.engine.updateGesture("trk_a", gain, -30'000, 0);
+        live.pump(2);
+        CHECK(code() == "gesture_open");
+        untouched();
+        live.engine.cancelGesture("trk_a", gain);
+        live.pump(2);
+    }
+    SECTION("an armed Write lane, whose entry holds the fader over the lane") {
+        live.engine.arm({playback::LaneTargetRef{"track:trk_a", "gain"}}, playback::PassMode::write, false, "tester");
+        live.pump(2);
+        CHECK(code() == "gesture_open");
+        untouched();
+        live.engine.arm({playback::LaneTargetRef{"track:trk_a", "gain"}}, playback::PassMode::off, false, "tester");
+        live.pump(4);  // the entry's close reaches the audio thread and the override is released
+    }
+    // Once nothing holds a parameter, the bounce is the document's.
+    auto run = live.engine.beginBounce(0, 20'000, {"mix"});
+    const Outputs out = run->render();
+    live.engine.endBounce();
+    CHECK(out[0].samples == reference(f.doc(), f.bundle(), 0, 20'000).samples);
+}
+
 TEST_CASE("A cancelled bounce stops at its next block and gives the graph back", "[bounce]") {
     Fixture f;
     Live live(f.session);

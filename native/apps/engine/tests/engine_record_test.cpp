@@ -13,6 +13,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -45,6 +46,7 @@
 #include "siann/media/peaks.hpp"
 #include "siann/media/wav_file_reader.hpp"
 #include "siann/media/wav_stream_writer.hpp"
+#include "siann/protocol/bounce_port.hpp"
 #include "siann/protocol/plugin_port.hpp"
 #include "siann/protocol/record_port.hpp"
 #include "siann/protocol/transport_port.hpp"
@@ -3729,4 +3731,49 @@ TEST_CASE("the host's input meters start from silence when switched on again and
     rig.pump(1);
     silentOf(0);
     silentOf(1);
+}
+
+// ---- m6c-bounce: render.bounce waits for a recording and its commit -------------------
+
+TEST_CASE("render.bounce is recording on the host while a recording runs or its takes commit, before anything stops",
+          "[engine][record][bounce]") {
+    HeldWorker worker;
+    RecordRig rig([&](EngineHostOptions& options) { worker.attach(options); });
+    protocol::BounceSpec spec;
+    spec.frames = 4'096;
+    spec.targets = {"mix"};
+    const auto code = [&] {
+        try {
+            (void)rig.host->beginBounce(spec);
+        } catch (const protocol::BouncePortError& error) {
+            return error.code();
+        }
+        return std::string("none");
+    };
+    (void)startTwoTakes(rig);
+    CHECK(code() == "recording");
+    CHECK(rig.host->recordState().recording);  // the recording runs on
+    CHECK_FALSE(rig.engine().bouncing());
+    CHECK(rig.engine().driver().state() == realtime::DriverState::realtime);
+    rig.pump(2);
+
+    (void)rig.host->record(false);
+    REQUIRE(worker.held.size() == 1);
+    REQUIRE(rig.host->recordState().committing);
+    CHECK(code() == "recording");
+    CHECK_FALSE(rig.engine().bouncing());
+    CHECK(rig.engine().driver().state() == realtime::DriverState::realtime);
+
+    // Committed: the bounce runs.
+    worker.release();
+    rig.pump(2);
+    REQUIRE_FALSE(rig.host->recordState().committing);
+    (void)rig.host->stop();
+    rig.pump(2);
+    auto render = rig.host->beginBounce(spec);
+    REQUIRE(render != nullptr);
+    const std::atomic<bool> cancel{false};
+    (void)render->render(cancel, {});
+    rig.host->endBounce();
+    CHECK(rig.engine().driver().state() == realtime::DriverState::realtime);
 }

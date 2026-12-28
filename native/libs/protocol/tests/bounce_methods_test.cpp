@@ -272,7 +272,8 @@ TEST_CASE("render.bounce refuses malformed and unknown targets, a missing port a
     // or the graph answer bounce_active while the first runs.
     const std::string jobId = at(f.ok(c, "render.bounce", bounceParams("a")), "jobId").asString();
     for (const char* method : {"render.bounce", "transport.play", "transport.locate", "transport.record",
-                               "audition.hear", "audition.preview", "engine.select_device"}) {
+                               "audition.hear", "audition.preview", "engine.select_device",
+                               "engine.open_control_panel"}) {
         INFO(method);
         CHECK(errorCode(f.call(c, method, bounceParams("a"))) == "bounce_active");
     }
