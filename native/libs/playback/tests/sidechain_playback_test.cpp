@@ -354,6 +354,40 @@ TEST_CASE("A keyed slot whose instance refuses its sidechain bus gets no key por
     CHECK(node->inputPorts() == std::vector<int>{2});
 }
 
+// Spec, "Latency model": when the key arrives later than the main signal, the main
+// edge into the keyed insert waits for it, and on a monitored track that wait is
+// part of the track's own path (monitorInputPathFrames); the key edge stays an
+// ordinary, compensated edge, so the output still nulls.
+TEST_CASE("A monitored track's keyed insert adds the main edge's wait to the monitoring path",
+          "[playback][plugin][sidechain][monitor][pdc]") {
+    const ScopedLayout layout("sidechain");
+    SourceFixture f;
+    f.exec(R"({"op":"track.set_monitor","trackId":"trk_a","monitor":"auto"})");
+    f.exec(insertSlot("slt_lat", "trk_b", 0));  // the key's track is 64 frames late
+    f.exec(insertSlot("slt_key", "trk_a", 0));
+    host::ClapPluginHost host;
+    Live live(f.session, pluginOptions(host));
+    REQUIRE(live.engine.plugins().instance("slt_lat") != nullptr);
+    REQUIRE(live.engine.plugins().instance("slt_key") != nullptr);
+    pump(live, host, 8);
+    REQUIRE(live.engine.driver().liveGraph() != nullptr);
+    CHECK(live.engine.driver().liveGraph()->totalLatency() == 64);
+    const realtime::LatencyReport before = live.engine.driver().latency();
+
+    edit(f, live, R"({"op":"plugin.set_sidechain","slotId":"slt_key","source":{"trackId":"trk_b"}})");
+    pump(live, host, 12);
+    const int swapped = live.lastDuckBlock();
+    REQUIRE(swapped >= 0);
+    REQUIRE(live.engine.driver().liveGraph() != nullptr);
+    // The main edge waits 64 frames for the key, in front of the slot's own 64.
+    CHECK(live.engine.driver().liveGraph()->totalLatency() == 128);
+    const realtime::LatencyReport after = live.engine.driver().latency();
+    CHECK(after.monitorInputPathFrames == before.monitorInputPathFrames + 64);
+    CHECK(after.recordOffsetFrames == before.recordOffsetFrames + 64);
+    pump(live, host, 20);
+    CHECK(silent(live, swapped + 3, live.blockCount()));
+}
+
 // The PDC null tests through the graph driver (spec, "Latency model"): the latent
 // insert's 64 frames make the main input and the key arrive apart.
 

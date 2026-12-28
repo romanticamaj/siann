@@ -7,6 +7,7 @@
 #include <map>
 #include <random>
 #include <string>
+#include <vector>
 
 #include "plugin_double.hpp"
 #include "siann/engine/offline.hpp"
@@ -657,4 +658,74 @@ TEST_CASE("A slot whose instance reports no sidechain channels gets no key port,
     CHECK(seen == 2);
     CHECK(keyedLatency == 300);
     CHECK(allZero(keyed));
+}
+
+// Spec, "Channels and I/O": a key route does not count for solo reach.
+TEST_CASE("Soloing the keyed channel silences its key unless the source is soloed too", "[engine][plugin][sidechain][solo]") {
+    KeyFixture f;
+    f.exec(insert("slt_key", "trk_a", 0));
+    const auto rendered = [&] {
+        DoublePlugin keyed;
+        keyed.keyed = true;
+        KeyedSource source;
+        source.plugins = {{"slt_key", &keyed}};
+        return render(f.doc(), f.library(), &source);
+    };
+    f.exec(R"({"op":"track.set_solo","trackId":"trk_a","solo":true})");
+    const AudioBuffer unkeyed = rendered();  // A soloed, no key: A is heard
+    REQUIRE_FALSE(allZero(unkeyed));
+    f.key("slt_key", R"({"trackId":"trk_b"})");
+    // B is not soloed and the key gives it no reach: solo-silenced, it keys silence.
+    CHECK(rendered().samples == unkeyed.samples);
+    f.exec(R"({"op":"track.set_solo","trackId":"trk_b","solo":true})");
+    CHECK(allZero(rendered()));
+    // Without any solo the key is back as well.
+    f.exec(R"({"op":"track.set_solo","trackId":"trk_a","solo":false})");
+    f.exec(R"({"op":"track.set_solo","trackId":"trk_b","solo":false})");
+    CHECK(allZero(rendered()));
+}
+
+// Spec, "Channels and I/O": the key is what the source's fader outputs. The keyed
+// slot's output, A minus the key, is compared with A alone minus B alone, B heard
+// through the master with the same fader.
+TEST_CASE("The key follows the source's gain, pan and VCA", "[engine][plugin][sidechain]") {
+    const auto check = [](const std::vector<std::string>& edits, bool keySilent) {
+        const auto rendered = [](KeyFixture& f) {
+            DoublePlugin keyed;
+            keyed.keyed = true;
+            KeyedSource source;
+            source.plugins = {{"slt_key", &keyed}};
+            return render(f.doc(), f.library(), &source);
+        };
+        KeyFixture f;
+        f.exec(insert("slt_key", "trk_a", 0));
+        for (const std::string& edit : edits) {
+            f.exec(edit);
+        }
+        const AudioBuffer alone = rendered(f);  // A, unkeyed
+        f.key("slt_key", R"({"trackId":"trk_b"})");
+        const AudioBuffer keyed = rendered(f);
+        f.key("slt_key", "null");
+        f.exec(R"({"op":"track.set_mute","trackId":"trk_a","mute":true})");
+        f.exec(R"({"op":"track.set_output","trackId":"trk_b","output":null})");
+        const AudioBuffer source = rendered(f);  // B's post-fader signal
+        REQUIRE(keyed.samples.size() == alone.samples.size());
+        REQUIRE(source.samples.size() == alone.samples.size());
+        CHECK(allZero(source) == keySilent);
+        // Not the null of an unchanged key: the edit is heard through the key.
+        CHECK_FALSE(allZero(keyed));
+        bool follows = true;
+        for (std::size_t i = 0; i < keyed.samples.size(); ++i) {
+            follows = follows && std::abs(keyed.samples[i] - (alone.samples[i] - source.samples[i])) <= 1e-6f;
+        }
+        CHECK(follows);
+    };
+    const std::string vca = R"({"op":"vca.add","vcaId":"vca_1","name":"VCA"})";
+    const std::string group = R"({"op":"group.add","groupId":"grp_1","name":"G","members":["track:trk_b"],"vcaId":"vca_1"})";
+    SECTION("gain") { check({R"({"op":"track.set_gain","trackId":"trk_b","gainMilliDb":-6000})"}, false); }
+    SECTION("pan") { check({R"({"op":"track.set_pan","trackId":"trk_b","pan":5000})"}, false); }
+    SECTION("a VCA's gain") {
+        check({vca, group, R"({"op":"vca.set_gain","vcaId":"vca_1","gainMilliDb":-6000})"}, false);
+    }
+    SECTION("a VCA's mute") { check({vca, group, R"({"op":"vca.set_mute","vcaId":"vca_1","mute":true})"}, true); }
 }
