@@ -242,15 +242,19 @@ void PluginNode::process(const ProcessContext& context, std::span<const AudioBuf
     // The views the graph hands over cover maxBlockFrames; the instance sees this block.
     const AudioBufferView in{input.channels, input.channelCount, context.frames};
     const AudioBufferView out{output.channels, output.channelCount, context.frames};
+    // m6c-sidechain: port 1, aligned with the main input by the compiler.
+    const AudioBufferView key = keyChannels_ > 0 && inputs.size() > 1
+                                    ? AudioBufferView{inputs[1].channels, inputs[1].channelCount, context.frames}
+                                    : AudioBufferView{};
     const host::EventList parameters = lanes_.empty() ? parameters_->events() : laneBlockEvents(context);
     const host::EventList events = takesMidi_ ? withMidi(parameters) : parameters;
     if (!timed_) {
-        instance_->process(in, out, events);
+        instance_->processWithKey(in, key, out, events);
         parameters_->clear();
         return;
     }
     const std::int64_t started = now_();
-    instance_->process(in, out, events);
+    instance_->processWithKey(in, key, out, events);
     timer_->record(context.frames, sampleRate_, now_() - started);
     parameters_->clear();
 }
