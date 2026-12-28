@@ -16,6 +16,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -165,8 +166,18 @@ private:
 
 }  // namespace
 
+// urid:map and urid:unmap are one table for the host: every world and instance shares it.
+struct Lv2PluginHost::Urids : UridTable {};
+
+// One lilv world, holding one bundle's Turtle and nothing else. lilv answers a
+// plugin's lv2:binary from every statement its world holds, whichever bundle made
+// it, and lets a bundle replace a plugin an earlier one declared; so no world here
+// ever holds two bundles (Protocol v0 item 21: the approved install's path decides
+// what code loads). scan and scanPath make one per bundle and drop it; an instance
+// keeps the one it was made from.
 struct Lv2PluginHost::World {
-    World() : world(lilv_world_new()) {
+    World(std::shared_ptr<Urids> table, const fs::path& bundleDirectory)
+        : world(lilv_world_new()), urids(std::move(table)), bundle(bundleDirectory) {
         if (world == nullptr) {
             throw PluginError("plugin_load_failed", "lilv cannot create a world");
         }
@@ -185,6 +196,8 @@ struct Lv2PluginHost::World {
         microVersion = lilv_new_uri(world, LV2_CORE__microVersion);
         requiredOption = lilv_new_uri(world, LV2_OPTIONS__requiredOption);
         doapName = lilv_new_uri(world, "http://usefulinc.com/ns/doap#name");
+        OwnedNode node(lilv_new_uri(world, bundleUri(bundle).c_str()));
+        lilv_world_load_bundle(world, node.node);
     }
     ~World() {
         for (LilvNode* node : {audioPort, controlPort, cvPort, inputPort, outputPort, atomPort, midiEvent, reportsLatency,
@@ -215,54 +228,23 @@ struct Lv2PluginHost::World {
         return uri;
     }
 
+    // Links resolved, so a refusal and the bundle's bounds read where the files are.
     static fs::path canonicalDirectory(const std::string& path) {
         std::error_code ec;
         fs::path canonical = fs::weakly_canonical(fs::path(path), ec);
         return ec ? fs::path(path).lexically_normal() : canonical;
     }
 
-    void loadSystem() {
-        if (systemLoaded) {
-            return;
-        }
-        systemLoaded = true;
-        lilv_world_load_all(world);
-        const LilvPlugins* plugins = lilv_world_get_all_plugins(world);
-        LILV_FOREACH(plugins, i, plugins) {
-            loaded.insert(text(lilv_plugin_get_bundle_uri(lilv_plugins_get(plugins, i))));
-        }
-    }
-
-    void loadBundle(const fs::path& directory) {
-        const std::string uri = bundleUri(directory);
-        if (!loaded.insert(uri).second) {
-            return;
-        }
-        OwnedNode node(lilv_new_uri(world, uri.c_str()));
-        lilv_world_load_bundle(world, node.node);
-    }
-
-    // The plugins whose bundle is `directory`.
-    std::vector<const LilvPlugin*> pluginsIn(const fs::path& directory) {
-        const std::string uri = bundleUri(directory);
+    // The bundle's plugins, by URI: an order that does not depend on lilv's.
+    std::vector<const LilvPlugin*> plugins() const {
         std::vector<const LilvPlugin*> out;
-        const LilvPlugins* plugins = lilv_world_get_all_plugins(world);
-        LILV_FOREACH(plugins, i, plugins) {
-            const LilvPlugin* plugin = lilv_plugins_get(plugins, i);
-            if (text(lilv_plugin_get_bundle_uri(plugin)) == uri) {
-                out.push_back(plugin);
-            }
+        const LilvPlugins* all = lilv_world_get_all_plugins(world);
+        LILV_FOREACH(plugins, i, all) {
+            out.push_back(lilv_plugins_get(all, i));
         }
-        return out;
-    }
-
-    static std::string bundlePath(const LilvPlugin* plugin) {
-        char* path = lilv_file_uri_parse(text(lilv_plugin_get_bundle_uri(plugin)).c_str(), nullptr);
-        std::string out = path != nullptr ? path : "";
-        lilv_free(path);
-        while (out.size() > 1 && out.back() == '/') {
-            out.pop_back();
-        }
+        std::sort(out.begin(), out.end(), [](const LilvPlugin* a, const LilvPlugin* b) {
+            return text(lilv_plugin_get_uri(a)) < text(lilv_plugin_get_uri(b));
+        });
         return out;
     }
 
@@ -272,7 +254,7 @@ struct Lv2PluginHost::World {
         descriptor.uid = text(lilv_plugin_get_uri(plugin));
         OwnedNode name(lilv_plugin_get_name(plugin));
         descriptor.name = text(name.node);
-        descriptor.path = bundlePath(plugin);
+        descriptor.path = utf8(bundle);
         if (probed) {
             OwnedNode author(lilv_plugin_get_author_name(plugin));
             descriptor.vendor = text(author.node);
@@ -305,9 +287,8 @@ struct Lv2PluginHost::World {
     LilvNode* microVersion;
     LilvNode* requiredOption;
     LilvNode* doapName;
-    UridTable urids;
-    std::set<std::string> loaded;
-    bool systemLoaded = false;
+    std::shared_ptr<Urids> urids;
+    fs::path bundle;  // canonical
 };
 
 namespace {
@@ -343,6 +324,10 @@ struct Parameter {
     float plainOf(double normalizedValue) const {
         return static_cast<float>(minimum + std::clamp(normalizedValue, 0.0, 1.0) * (maximum - minimum));
     }
+    // A plain value from outside (a state blob), held to the port's range as plainOf holds one.
+    float inRange(float value) const {
+        return std::clamp(value, std::min(minimum, maximum), std::max(minimum, maximum));
+    }
 };
 
 class Lv2Instance final : public PluginInstance, public PluginControl {
@@ -356,7 +341,7 @@ public:
           sampleRate_(sampleRate),
           maxBlock_(std::max(maxBlockFrames, kSilentBlockFrames)),
           parameters_(countParameters()) {
-        UridTable& urids = world_->urids;
+        UridTable& urids = *world_->urids;
         uridSequence_ = urids.map(LV2_ATOM__Sequence);
         uridChunk_ = urids.map(LV2_ATOM__Chunk);
         uridMidiEvent_ = urids.map(LV2_MIDI__MidiEvent);
@@ -610,9 +595,15 @@ public:
         for (std::uint32_t n = reader.u32(), i = 0; i < n; ++i) {
             const std::string symbol = reader.string();
             const float value = reader.f32();
+            // A blob is a file of the session: its values are checked as a caller's are.
+            // One that is no number is refused whole; one outside the port's range is
+            // held to it, as setParameter holds a value.
+            if (!std::isfinite(value)) {
+                throw PluginError("bad_state", "the LV2 plugin state holds a value that is not a number for " + symbol);
+            }
             for (std::size_t s = 0; s < parameters_.size(); ++s) {
                 if (!parameters_[s].output && ports_[parameters_[s].port].symbol == symbol) {
-                    controls.emplace_back(s, value);
+                    controls.emplace_back(s, parameters_[s].inRange(value));
                 }
             }
         }
@@ -739,7 +730,7 @@ private:
         if ((flags & LV2_STATE_IS_POD) == 0) {
             return LV2_STATE_ERR_BAD_FLAGS;
         }
-        UridTable& urids = context->self->world_->urids;
+        UridTable& urids = *context->self->world_->urids;
         const char* keyUri = urids.unmap(key);
         const char* typeUri = urids.unmap(type);
         if (keyUri == nullptr || typeUri == nullptr) {
@@ -758,7 +749,7 @@ private:
     static const void* retrieve(LV2_State_Handle handle, std::uint32_t key, std::size_t* size, std::uint32_t* type,
                                 std::uint32_t* flags) {
         auto* context = static_cast<RestoreContext*>(handle);
-        UridTable& urids = context->self->world_->urids;
+        UridTable& urids = *context->self->world_->urids;
         const char* keyUri = urids.unmap(key);
         if (keyUri == nullptr) {
             return nullptr;
@@ -1086,46 +1077,125 @@ void requireSupported(World& world, const LilvPlugin* plugin, const std::string&
     }
 }
 
+// Where bundles are looked for without being named: LV2_PATH, else the path lilv is
+// built with (SiannLv2.cmake). A leading ~ is the home directory.
+std::vector<std::string> systemDirectories() {
+    const char* set = std::getenv("LV2_PATH");
+    const std::string path = set != nullptr && *set != '\0' ? set : "~/.lv2:/usr/local/lib/lv2:/usr/lib/lv2";
+    std::vector<std::string> out;
+    std::size_t at = 0;
+    while (at <= path.size()) {
+        const std::size_t end = std::min(path.find(':', at), path.size());
+        std::string one = path.substr(at, end - at);
+        at = end + 1;
+        if (one.empty()) {
+            continue;
+        }
+        if (one[0] == '~' && (one.size() == 1 || one[1] == '/')) {
+            const char* home = std::getenv("HOME");
+            if (home == nullptr || *home == '\0') {
+                continue;
+            }
+            one = home + one.substr(1);
+        }
+        out.push_back(std::move(one));
+    }
+    return out;
+}
+
+// The bundles a directory names: itself when it holds a manifest, else each of its
+// directories that does. Canonical, so a linked bundle is judged where it is.
+std::vector<fs::path> bundlesUnder(const std::string& directory) {
+    std::vector<fs::path> out;
+    std::error_code ec;
+    const fs::path root = World::canonicalDirectory(directory);
+    if (!fs::is_directory(root, ec)) {
+        return out;
+    }
+    if (fs::exists(root / "manifest.ttl", ec)) {
+        out.push_back(root);
+        return out;
+    }
+    for (fs::directory_iterator entry(root, ec), end; !ec && entry != end; entry.increment(ec)) {
+        std::error_code entryError;
+        if (entry->is_directory(entryError) && fs::exists(entry->path() / "manifest.ttl", entryError)) {
+            out.push_back(World::canonicalDirectory(utf8(entry->path())));
+        }
+    }
+    return out;
+}
+
+// The library lilv opens for `plugin`, which must be a file of the bundle: canonical,
+// inside the bundle's directory, and not refused. A manifest names its binary with
+// any URI it likes, and a link inside the bundle can lead anywhere; the registry
+// approved the bundle's path, so nothing outside it runs (Protocol v0 item 21). The
+// file is checked here and opened by lilv a moment later: someone who can write
+// into the approved bundle between the two already holds the code that runs.
+void requireLibraryInBundle(const LilvPlugin* plugin, const fs::path& bundle, const std::string& uid,
+                            const Lv2PluginHost::PathRefusal& refusal) {
+    const auto refuse = [&](const std::string& why) {
+        throw PluginError("plugin_load_failed", "the LV2 plugin " + uid + " in " + utf8(bundle) + " does not load: " + why);
+    };
+    const LilvNode* library = lilv_plugin_get_library_uri(plugin);
+    if (library == nullptr || !lilv_node_is_uri(library)) {
+        refuse("it names no lv2:binary");
+    }
+    char* hostname = nullptr;
+    char* parsed = lilv_file_uri_parse(lilv_node_as_uri(library), &hostname);
+    const std::string file = parsed != nullptr ? parsed : "";
+    const std::string host = hostname != nullptr ? hostname : "";
+    lilv_free(parsed);
+    lilv_free(hostname);
+    if (file.empty() || !host.empty()) {
+        refuse("its lv2:binary " + text(library) + " is no file of this machine");
+    }
+    std::error_code ec;
+    const fs::path canonical = fs::canonical(fs::path(file), ec);
+    if (ec || !fs::is_regular_file(canonical, ec)) {
+        refuse("its lv2:binary " + file + " is no file");
+    }
+    const fs::path relative = canonical.lexically_relative(bundle);
+    if (relative.empty() || relative.is_absolute() || *relative.begin() == ".." || *relative.begin() == ".") {
+        refuse("its lv2:binary " + utf8(canonical) + " is outside the bundle");
+    }
+    if (refusal) {
+        if (const auto reason = refusal(utf8(canonical))) {
+            refuse("its lv2:binary " + utf8(canonical) + " is refused (" + *reason + ")");
+        }
+    }
+}
+
 }  // namespace
 
-Lv2PluginHost::Lv2PluginHost() : world_(std::make_shared<World>()) {}
+Lv2PluginHost::Lv2PluginHost() : urids_(std::make_shared<Urids>()) {}
 
 Lv2PluginHost::~Lv2PluginHost() = default;
 
+void Lv2PluginHost::setPathRefusal(PathRefusal refusal) {
+    refusal_ = std::move(refusal);
+}
+
 std::vector<PluginDescriptor> Lv2PluginHost::scan(const std::vector<std::string>& extraDirectories) {
-    world_->loadSystem();
-    for (const std::string& directory : extraDirectories) {
-        std::error_code ec;
-        const fs::path root = World::canonicalDirectory(directory);
-        if (!fs::is_directory(root, ec)) {
-            continue;
-        }
-        if (fs::exists(root / "manifest.ttl", ec)) {
-            world_->loadBundle(root);
-            continue;
-        }
-        for (const fs::directory_entry& entry : fs::directory_iterator(root, ec)) {
-            if (entry.is_directory(ec) && fs::exists(entry.path() / "manifest.ttl", ec)) {
-                world_->loadBundle(World::canonicalDirectory(utf8(entry.path())));
-            }
+    std::set<fs::path> bundles;  // each once, in an order that does not depend on the directories'
+    std::vector<std::string> directories = systemDirectories();
+    directories.insert(directories.end(), extraDirectories.begin(), extraDirectories.end());
+    for (const std::string& directory : directories) {
+        for (fs::path& bundle : bundlesUnder(directory)) {
+            bundles.insert(std::move(bundle));
         }
     }
-    // One descriptor per bundle path: a bundle of one plugin names it (its uid is
-    // known without running code), a bundle of several leaves the choice to the probe.
-    std::map<std::string, std::vector<const LilvPlugin*>> byBundle;
-    const LilvPlugins* plugins = lilv_world_get_all_plugins(world_->world);
-    LILV_FOREACH(plugins, i, plugins) {
-        const LilvPlugin* plugin = lilv_plugins_get(plugins, i);
-        byBundle[World::bundlePath(plugin)].push_back(plugin);
-    }
+    // One descriptor per plugin: its URI is known from the Turtle, without running
+    // code, and each plugin of a bundle is an install of its own.
     std::vector<PluginDescriptor> out;
-    for (const auto& [path, inBundle] : byBundle) {
-        PluginDescriptor descriptor = world_->describe(inBundle.front(), false);
-        if (inBundle.size() > 1) {
-            descriptor.uid.clear();
-            descriptor.name = fs::path(path).filename().string();
+    for (const fs::path& bundle : bundles) {
+        // A refused bundle (inside the session's bundle, on a share) is not read at all.
+        if (refusal_ && refusal_(utf8(bundle))) {
+            continue;
         }
-        out.push_back(std::move(descriptor));
+        World world(urids_, bundle);
+        for (const LilvPlugin* plugin : world.plugins()) {
+            out.push_back(world.describe(plugin, false));
+        }
     }
     return out;
 }
@@ -1139,10 +1209,15 @@ std::vector<PluginDescriptor> Lv2PluginHost::scanPath(const std::string& path) {
     if (!fs::is_directory(bundle, ec) || !fs::exists(bundle / "manifest.ttl", ec)) {
         throw PluginError("plugin_load_failed", path + " is no LV2 bundle (no manifest.ttl)");
     }
-    world_->loadBundle(bundle);
+    if (refusal_) {
+        if (const auto reason = refusal_(utf8(bundle))) {
+            throw PluginError("plugin_load_failed", "the LV2 bundle " + path + " is refused (" + *reason + ")");
+        }
+    }
+    World world(urids_, bundle);
     std::vector<PluginDescriptor> out;
-    for (const LilvPlugin* plugin : world_->pluginsIn(bundle)) {
-        out.push_back(world_->describe(plugin, true));
+    for (const LilvPlugin* plugin : world.plugins()) {
+        out.push_back(world.describe(plugin, true));
     }
     if (out.empty()) {
         throw PluginError("plugin_load_failed", "the LV2 bundle " + path + " holds no plugin");
@@ -1160,13 +1235,26 @@ std::unique_ptr<PluginInstance> Lv2PluginHost::instantiate(const PluginDescripto
     if (!fs::is_directory(bundle, ec) || !fs::exists(bundle / "manifest.ttl", ec)) {
         throw PluginError("plugin_not_found", "no LV2 bundle at " + descriptor.path);
     }
-    world_->loadBundle(bundle);
-    const std::vector<const LilvPlugin*> inBundle = world_->pluginsIn(bundle);
+    if (refusal_) {
+        if (const auto reason = refusal_(utf8(bundle))) {
+            throw PluginError("plugin_load_failed", "the LV2 bundle " + descriptor.path + " is refused (" + *reason + ")");
+        }
+    }
+    // A world of this instance's own, holding the named bundle and no other: what
+    // another bundle says of the plugin cannot reach it.
+    auto world = std::make_shared<World>(urids_, bundle);
+    const std::vector<const LilvPlugin*> inBundle = world->plugins();
     const LilvPlugin* chosen = nullptr;
+    if (descriptor.uid.empty()) {
+        if (inBundle.size() > 1) {
+            throw PluginError("plugin_not_found", descriptor.path + " holds " + std::to_string(inBundle.size()) +
+                                                      " LV2 plugins, and the descriptor names none of them");
+        }
+        chosen = inBundle.empty() ? nullptr : inBundle.front();
+    }
     for (const LilvPlugin* plugin : inBundle) {
-        if (descriptor.uid.empty() || text(lilv_plugin_get_uri(plugin)) == descriptor.uid) {
+        if (chosen == nullptr && text(lilv_plugin_get_uri(plugin)) == descriptor.uid) {
             chosen = plugin;
-            break;
         }
     }
     if (chosen == nullptr) {
@@ -1175,9 +1263,10 @@ std::unique_ptr<PluginInstance> Lv2PluginHost::instantiate(const PluginDescripto
                                                   " in " + descriptor.path);
     }
     const std::string uid = text(lilv_plugin_get_uri(chosen));
-    requireSupported(*world_, chosen, uid);
-    std::vector<Port> ports = describePorts(*world_, chosen, uid);
-    return std::make_unique<Lv2Instance>(world_, chosen, std::move(ports), sampleRate, maxBlockFrames);
+    requireSupported(*world, chosen, uid);
+    std::vector<Port> ports = describePorts(*world, chosen, uid);
+    requireLibraryInBundle(chosen, bundle, uid, refusal_);
+    return std::make_unique<Lv2Instance>(std::move(world), chosen, std::move(ports), sampleRate, maxBlockFrames);
 }
 
 }  // namespace siann::host

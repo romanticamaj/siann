@@ -334,7 +334,9 @@ public:
     virtual ~PluginHost() = default;
     // Main thread. What the format's default locations and `extraDirectories`
     // (UTF-8; the engine's --plugin-dir) hold, without running any plugin code:
-    // format, path and name only, each path once.
+    // format, path and name only, each path once. LV2 lists each plugin of a
+    // bundle, with its uid (the URI the bundle's Turtle states): the path once
+    // for each of its plugins.
     virtual std::vector<PluginDescriptor> scan(const std::vector<std::string>& extraDirectories = {}) = 0;
     // Main thread. Probes one bundle, which may hold several plugins. This loads
     // it and opens an instance, so a plugin that crashes here crashes the process

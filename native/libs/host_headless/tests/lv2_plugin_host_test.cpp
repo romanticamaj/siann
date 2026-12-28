@@ -18,6 +18,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unistd.h>
@@ -484,6 +485,81 @@ TEST_CASE("LV2 setState refuses a control value that is no number and clamps one
     instance->control().setState(stateWithControl(*instance, "gain", 0.25f));
     CHECK(controlInState(instance->control().getState(), "gain") == 0.25f);
     CHECK(gainHeard(*instance) == 0.25f);
+}
+
+// The engine gives the host its rule for paths that never load (the session's
+// bundle, a share): such a bundle is not read, listed, probed or run.
+TEST_CASE("A bundle the path rule refuses is skipped by the LV2 scan and never loads", "[lv2][registry]") {
+    const ScratchDirectory scratch("refused");
+    const fs::path inside = scratch.path / "Song.siann" / "plugins";
+    const fs::path refused = inside / "shipped.lv2";
+    writeBundle(refused, kBinary);
+    fs::copy_file(fs::path(kBundle) / kBinary, refused / kBinary);
+    // A bundle elsewhere whose binary is a link into the refused place.
+    const fs::path linked = scratch.path / "linked.lv2";
+    writeBundle(linked, kBinary);
+    fs::create_symlink(refused / kBinary, linked / kBinary);
+    // And one reached through a link: judged where it is, not where the link is.
+    fs::create_directory_symlink(refused, scratch.path / "alias.lv2");
+
+    const LoadMarker marker;
+    Lv2PluginHost host;
+    std::vector<std::string> asked;
+    const std::string session = (scratch.path / "Song.siann").string();
+    host.setPathRefusal([&](const std::string& path) -> std::optional<std::string> {
+        asked.push_back(path);
+        return path.rfind(session + "/", 0) == 0 ? std::optional<std::string>{"inside_bundle"} : std::nullopt;
+    });
+    std::vector<std::string> listed;
+    for (const auto& d : host.scan({scratch.path.string(), inside.string()})) {
+        if (d.path.rfind(scratch.path.string(), 0) == 0) {
+            listed.push_back(d.path);
+        }
+    }
+    CHECK(listed == std::vector<std::string>{linked.string()});  // not shipped.lv2, by either name
+    CHECK(std::count(asked.begin(), asked.end(), refused.string()) == 1);
+
+    for (const fs::path& bundle : {refused, scratch.path / "alias.lv2"}) {
+        std::string message;
+        try {
+            host.scanPath(bundle.string());
+        } catch (const PluginError& error) {
+            CHECK(error.code() == "plugin_load_failed");
+            message = error.what();
+        }
+        CHECK(message.find("inside_bundle") != std::string::npos);
+        CHECK(errorCode([&] { host.instantiate(descriptor(kUri, bundle.string()), sampleRate, blockFrames); }) ==
+              "plugin_load_failed");
+    }
+    // The bundle outside may be read; its library, resolved, is refused.
+    CHECK(host.scanPath(linked.string()).size() == 1);
+    CHECK(errorCode([&] { host.instantiate(descriptor(kUri, linked.string()), sampleRate, blockFrames); }) ==
+          "plugin_load_failed");
+    CHECK(marker.loaded().empty());
+
+    // Without the rule the same bundle loads: the rule is what kept it out.
+    host.setPathRefusal({});
+    auto instance = host.instantiate(descriptor(kUri, refused.string()), sampleRate, blockFrames);
+    CHECK(marker.loaded() == (refused / kBinary).string() + "\n");
+}
+
+// What scan reads without being told: LV2_PATH, each bundle of each directory.
+TEST_CASE("The LV2 scan reads the bundles of LV2_PATH, each in a world of its own", "[lv2]") {
+    const ScratchDirectory scratch("path");
+    writeBundle(scratch.path / "one" / "a.lv2", kBinary);
+    writeBundle(scratch.path / "two" / "b.lv2", kBinary);
+    fs::create_directories(scratch.path / "two" / "not-a-bundle");
+    const ScopedEnvironment environment(
+        "LV2_PATH", (scratch.path / "one").string() + ":" + (scratch.path / "missing").string() + "::" +
+                        (scratch.path / "two").string());
+    Lv2PluginHost host;
+    std::vector<std::string> listed;
+    for (const auto& d : host.scan()) {
+        CHECK(d.uid == kUri);  // the same plugin in both, and both listed
+        listed.push_back(d.path);
+    }
+    CHECK(listed == std::vector<std::string>{(scratch.path / "one" / "a.lv2").string(),
+                                             (scratch.path / "two" / "b.lv2").string()});
 }
 
 TEST_CASE("A plugin with more than 31 channels a way, or a feature no host supplies, does not load", "[lv2]") {

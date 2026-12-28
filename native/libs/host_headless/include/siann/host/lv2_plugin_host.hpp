@@ -5,23 +5,41 @@
 // behind this header. Main thread, as interfaces.hpp says, except where it says
 // otherwise.
 //
-// Scanning reads Turtle only: scan() loads the bundles of LV2_PATH (or lilv's default
-// path) and of every `*.lv2` directory in `extraDirectories`, and lists each plugin
-// as format "lv2", uid its URI, path its bundle directory and name its doap:name,
-// without opening a plugin binary. scanPath() does the same for one bundle and adds
-// the vendor, the version (lv2:minorVersion.lv2:microVersion) and hasEditor, which
-// is false: the headless target shows no editors. instantiate() opens the plugin
-// named by the uid in the bundle the path names (the bundle decides the install);
-// without a uid, that bundle's first plugin. It throws plugin_not_found for a path
-// or uid that names nothing, and plugin_load_failed for a plugin that needs a feature
-// this host does not supply, has a port of a type it does not connect, has more than
-// 31 audio channels either way, or fails to instantiate.
+// Scanning reads Turtle only: scan() reads the bundles of LV2_PATH (or
+// ~/.lv2:/usr/local/lib/lv2:/usr/lib/lv2) and of `extraDirectories` (a directory
+// that is a bundle, or each bundle directly inside it) and lists every plugin as
+// format "lv2", uid its URI, path its bundle directory (canonical) and name its
+// doap:name, without opening a plugin binary: one descriptor per plugin, so a bundle
+// of several is listed once for each ({path, uid} is the install; spec, M7
+// amendment 6). scanPath() does the same for one bundle and adds the vendor, the
+// version (lv2:minorVersion.lv2:microVersion) and hasEditor, which is false: the
+// headless target shows no editors.
+//
+// What code loads (Protocol v0 item 21; spec, M7 amendment 4): the path decides. lilv
+// answers a plugin's lv2:binary from everything a world holds, so this host never
+// puts two bundles in one world: scan and scanPath read each bundle in a world of
+// its own and drop it, and instantiate() reads the named bundle, alone, into a new
+// world that the instance keeps. A bundle elsewhere that declares the same plugin
+// changes neither what is listed for this one nor what loads. Before the plugin is
+// opened, the library lilv would open (lilv_plugin_get_library_uri) is resolved,
+// links included, and refused unless it is a file inside the bundle's directory.
+// setPathRefusal() gives the host the engine's rule for paths that never load (a
+// share, the session's bundle): a refused bundle is skipped by scan before its
+// Turtle is read and is plugin_load_failed for scanPath and instantiate, and so is
+// a library the rule refuses.
+//
+// instantiate() opens the plugin named by the uid in the bundle the path names;
+// without a uid, the bundle's plugin when it holds one. It throws plugin_not_found
+// for a path or uid that names nothing (a bundle of several and no uid included),
+// and plugin_load_failed for a plugin that needs a feature this host does not
+// supply, has a port of a type it does not connect, has more than 31 audio channels
+// either way, has its binary outside its bundle, or fails to instantiate.
 //
 // The features supplied: urid:map and urid:unmap (one map per host, every URI the
 // host uses mapped at instantiate), options:options with the sample rate and the
 // buf-size bounds (minBlockLength 0, maxBlockLength, sequenceSize, nominalBlockLength),
-// buf-size:boundedBlockLength, and state:loadDefaultState. A plugin's lv2:optionalFeature
-// it does not get is its own business.
+// and buf-size:boundedBlockLength. A plugin's lv2:optionalFeature it does not get is
+// its own business.
 //
 // An instance: control input ports are its parameters, by port symbol, then its
 // control output ports (read only, automatable false). Values are normalized over the
@@ -43,9 +61,13 @@
 // no lock and does not allocate.
 //
 // State blobs are the envelope of state_envelope.hpp around the control input values
-// by symbol and the plugin's state:interface properties (POD only).
+// by symbol and the plugin's state:interface properties (POD only). setState checks
+// the values as a caller's: one that is not finite is bad_state and changes nothing,
+// one outside its port's [lv2:minimum, lv2:maximum] is clamped to it.
 
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -66,10 +88,18 @@ public:
     std::unique_ptr<PluginInstance> instantiate(const PluginDescriptor& descriptor, std::int64_t sampleRate,
                                                 int maxBlockFrames) override;
 
+    // Why a path may not be read or run ("unc_path", "inside_bundle"), or nothing.
+    // The engine passes model::pluginPathRefusal over its session; without one,
+    // no path is refused. Main thread, before the calls it is to apply to.
+    using PathRefusal = std::function<std::optional<std::string>(const std::string& path)>;
+    void setPathRefusal(PathRefusal refusal);
+
     struct World;
+    struct Urids;
 
 private:
-    std::shared_ptr<World> world_;
+    std::shared_ptr<Urids> urids_;  // urid:map, one table for the host
+    PathRefusal refusal_;
 };
 
 }  // namespace siann::host

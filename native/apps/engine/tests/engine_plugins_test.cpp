@@ -516,7 +516,10 @@ TEST_CASE("an unapproved LV2 bundle that redeclares an approved plugin loads no 
     }
     std::ifstream in(marker);
     const std::string ran{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    CHECK(ran == (std::filesystem::weakly_canonical(built) / "siann_test_plugin.so").string() + "\n");
+    // (The CLAP test plugin, approved with the rest, writes to the same file.)
+    CHECK(ran.find((std::filesystem::weakly_canonical(built) / "siann_test_plugin.so").string() + "\n") !=
+          std::string::npos);
+    CHECK(ran.find("evil") == std::string::npos);
     // The unapproved bundle by its own path is the registry's answer, as for any install.
     const Value refused = rig.ok("plugin.instantiate", lv2Instantiate("urn:siann:test-plugin", evil.string()));
     CHECK(at(at(refused, "error"), "code").asString() == "plugin_not_approved");
@@ -724,7 +727,12 @@ TEST_CASE("plugin.registry lists the scanned build plugins unapproved and unprob
         const Value* entry = registryEntry(listed, path);
         REQUIRE(entry != nullptr);
         CHECK(at(*entry, "format").asString() == format);
-        CHECK(at(*entry, "uid").kind() == Value::Kind::null);
+        if (format == "lv2") {
+            // An LV2 plugin's URI is read from its bundle's Turtle, which runs no code.
+            CHECK(at(*entry, "uid").asString() == "urn:siann:test-plugin");
+        } else {
+            CHECK(at(*entry, "uid").kind() == Value::Kind::null);
+        }
         CHECK_FALSE(at(*entry, "approved").asBool());
         CHECK_FALSE(at(*entry, "name").asString().empty());
     }
