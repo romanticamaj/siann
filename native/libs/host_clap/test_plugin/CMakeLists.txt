@@ -9,14 +9,15 @@ target_compile_features(siann_test_plugin_CLAP PRIVATE cxx_std_20)
 siann_apply_compile_options(siann_test_plugin_CLAP)
 # The editor's view (m5-clap-editor-window), drawn with the platform's own API. On
 # Linux only where X11 is found: without it the plugin has no gui extension, which is
-# what the core-only jobs build. SIANN_TEST_PLUGIN_X11 goes to the tests that ask.
+# what the core-only jobs build, and what the headless build always builds (no X11
+# there, M7). SIANN_TEST_PLUGIN_X11 goes to the tests that ask.
 set(SIANN_TEST_PLUGIN_X11 OFF)
 if(WIN32)
   target_link_libraries(siann_test_plugin_CLAP PRIVATE user32 gdi32)
 elseif(APPLE)
   target_sources(siann_test_plugin_CLAP PRIVATE siann_test_plugin_gui_mac.mm)
   target_link_libraries(siann_test_plugin_CLAP PRIVATE "-framework AppKit" "-framework QuartzCore")
-else()
+elseif(NOT SIANN_WITH_HEADLESS)
   find_package(X11 QUIET)
   if(X11_FOUND)
     set(SIANN_TEST_PLUGIN_X11 ON)

@@ -20,10 +20,17 @@
 //                                             npm run dist in app/, the package tests and the
 //                                             packaged e2e and the Cubase walkthrough against
 //                                             app/release/win-unpacked
+//   node scripts/check-all.js --only headless the headless host (m7-headless-host): the headless
+//                                             preset's configure, build and ctest, with ALSA, JACK
+//                                             and LV2 through lilv, no JUCE and no X11. Linux runs
+//                                             it; Windows runs it in WSL (Ubuntu with cmake, ninja,
+//                                             g++ and libasound2-dev; jackd2 for the JACK tests),
+//                                             build tree in WSL's own file system; skipped, with
+//                                             the reason, without WSL and on macOS
 //   node scripts/check-all.js --only bridge   the engine-gated bridge tests (SIANN_RUN_ENGINE_TESTS=1) against
 //                                             the dev build's core-only siann-engine (built when the native
 //                                             step is not in the same run)
-//   node scripts/check-all.js --only native   one step: node | native | bridge | desktop | app | package | gcc
+//   node scripts/check-all.js --only native   one step: node | native | bridge | desktop | headless | app | package | gcc
 //   node scripts/check-all.js --json          machine-readable summary
 //
 //   --base <ref>    with --changed: diff against <ref> itself instead of the merge-base
@@ -48,7 +55,7 @@ const ROOT = path.resolve(__dirname, '..');
 const NATIVE = path.join(ROOT, 'native');
 const isWindows = process.platform === 'win32';
 
-const ALL_STEPS = ['node', 'native', 'bridge', 'desktop', 'app', 'package', 'gcc'];
+const ALL_STEPS = ['node', 'native', 'bridge', 'desktop', 'headless', 'app', 'package', 'gcc'];
 
 function parseArgs(argv) {
   const options = {
@@ -124,6 +131,14 @@ const PACKAGE_OTHER_PATHS = [
   /^test\/package\//,
 ];
 
+// The headless host target (m7-headless-host): its own library, which no other preset
+// builds, so it runs the headless step alone. Everything else the headless preset
+// compiles differently or links with it is a desktop path too (the host libraries,
+// siann-engine, the build files, playback, graph and realtime) and runs both.
+const HEADLESS_ONLY_PATHS = [
+  /^native\/libs\/host_headless\//,
+];
+
 // What the bridge's engine-gated tests (m5b-bridge-native-client) run against: the
 // protocol server and siann-engine, besides the bridge and its tests.
 const BRIDGE_NATIVE_PATHS = [
@@ -146,10 +161,11 @@ function stepsForPath(file) {
   if (/\.md$/i.test(p)) return ['node'];
   // The UI mockup is what the app's fidelity gate compares the window with.
   if (p.startsWith(MOCKUP_DIR)) return ['node', 'app'];
+  if (HEADLESS_ONLY_PATHS.some((re) => re.test(p))) return ['node', 'headless'];
   if (/^native\//.test(p)) {
     const desktop = DESKTOP_PATHS.some((re) => re.test(p));
     const packaged = PACKAGE_NATIVE_PATHS.some((re) => re.test(p));
-    const steps = ['node', 'native', ...(desktop ? ['desktop'] : []), ...(packaged ? ['package'] : []), 'gcc'];
+    const steps = ['node', 'native', ...(desktop ? ['desktop', 'headless'] : []), ...(packaged ? ['package'] : []), 'gcc'];
     return BRIDGE_NATIVE_PATHS.some((re) => re.test(p)) ? [...steps, 'bridge'] : steps;
   }
   if (/^app\//.test(p)) return PACKAGE_APP_PATHS.some((re) => re.test(p)) ? ['node', 'app', 'package'] : ['node', 'app'];
@@ -300,7 +316,11 @@ function listSources() {
   walk(path.join(NATIVE, 'libs'));
   walk(path.join(NATIVE, 'apps'));
   walk(path.join(NATIVE, 'fuzz'));
-  return files.filter((f) => !f.includes(`${path.sep}host_desktop${path.sep}`));
+  // The headless host's sources include alsa-lib and lilv, which this check has no
+  // copy of: the headless step compiles them, with the same g++ flags.
+  const headless = new Set(['device_headless.cpp', 'engine_headless_device_test.cpp']);
+  return files.filter((f) => !f.includes(`${path.sep}host_desktop${path.sep}`) &&
+    !f.includes(`${path.sep}host_headless${path.sep}`) && !headless.has(path.basename(f)));
 }
 
 // What only compiles against JUCE, or differently with it. Each file's platform
@@ -693,11 +713,61 @@ async function packageStep(options = {}) {
   return { ok: true, output: '', note: installer ? `app/release/${installer}` : undefined };
 }
 
+// m7-headless-host: the headless preset. Linux runs it here; Windows in WSL, with the
+// build tree in WSL's file system (one per worktree) and the shared dependency cache
+// there too; macOS has no ALSA.
+const HEADLESS_NATIVE = [
+  ['cmake', ['--preset', 'headless']],
+  ['cmake', ['--build', '--preset', 'headless']],
+  ['ctest', ['--preset', 'headless']],
+];
+const HEADLESS_WSL_PROBE = 'command -v cmake && command -v ninja && command -v g++ && test -f /usr/include/alsa/asoundlib.h';
+const HEADLESS_WSL_PACKAGES = 'cmake ninja-build g++ libasound2-dev jackd2';
+
+// The bash script WSL runs: the preset's configure into `build`, its build and its tests.
+function headlessWslScript(nativeDir, worktreeKey) {
+  const quote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
+  return [
+    'set -e',
+    `cd ${quote(nativeDir)}`,
+    'cache="${SIANN_CACHE_DIR:-$HOME/.cache/siann}"',
+    'export SIANN_DEPS_CACHE_DIR="$cache/fetchcontent"',
+    `build="$cache/build/headless-${worktreeKey}"`,
+    'cmake --preset headless -B "$build"',
+    'cmake --build "$build"',
+    'ctest --test-dir "$build" --output-on-failure --timeout 300',
+  ].join('\n');
+}
+
+async function headlessStep(options = {}) {
+  const platform = options.platform || process.platform;
+  if (platform === 'linux') {
+    const runNative = options.native || native;
+    for (const [tool, args] of HEADLESS_NATIVE) {
+      const step = runNative(tool, args, options);
+      if (!step.ok) return { ...step, failedAt: `${tool} ${args.join(' ')}` };
+    }
+    return { ok: true, output: '' };
+  }
+  if (platform !== 'win32') {
+    return { ok: true, output: '', note: 'skipped: the headless host builds on Linux only (ALSA)' };
+  }
+  const runCommand = options.run || run;
+  const probe = runCommand('wsl.exe', ['-e', 'sh', '-c', HEADLESS_WSL_PROBE], ROOT);
+  if (!probe.ok) {
+    return { ok: true, output: '', note: `skipped: the headless host needs WSL with ${HEADLESS_WSL_PACKAGES} (sudo apt install them in WSL's Ubuntu)` };
+  }
+  const key = crypto.createHash('sha256').update(ROOT.toLowerCase()).digest('hex').slice(0, 12);
+  const step = runCommand('wsl.exe', ['-e', 'bash', '-c', headlessWslScript(toPosix(NATIVE), key)], ROOT);
+  return step.ok ? { ...step, note: 'in WSL' } : { ...step, failedAt: 'the headless preset in WSL' };
+}
+
 const STEPS = {
   node: () => run(process.execPath, ['--test', ...nodeTests()], ROOT),
   native: preset('dev'),
   bridge: bridgeStep,
   desktop: preset('desktop'),
+  headless: headlessStep,
   app: appStep,
   package: packageStep,
   gcc,
@@ -747,6 +817,6 @@ if (require.main === module) {
 module.exports = {
   ALL_STEPS, appDepsFresh, BRIDGE_NATIVE, bridgeStep, buildTypeDefines, cacheRoot, changedPaths, dependencySource, DESKTOP_PATHS,
   desktopSources,
-  engineTestFiles, listSources, nativeEnv, needsInstall, PACKAGE_NATIVE, PACKAGE_NATIVE_PATHS, packageStep, parseArgs, presetBuildType, recordInstall, selectSteps,
+  engineTestFiles, HEADLESS_NATIVE, HEADLESS_ONLY_PATHS, headlessStep, headlessWslScript, listSources, nativeEnv, needsInstall, PACKAGE_NATIVE, PACKAGE_NATIVE_PATHS, packageStep, parseArgs, presetBuildType, recordInstall, selectSteps,
   stepsForPath, stepsForPaths,
 };
