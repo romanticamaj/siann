@@ -491,7 +491,8 @@ function prepareBundle(): string {
     writeWav(file, stem.seconds, stem.sample);
     cli('import', bundle, file, '--media-id', `med_${slug(name).replace(/-/g, '')}`);
     // Named as the Media tab's import names a file (m5b-ui-media): the clips
-    // of states 01, 02, 06, 10, 11, 12 and 25 are titled with it.
+    // of states 01, 02, 06, 10, 11, 12 and 25 are titled with it, without the
+    // extension (UI redesign 3.0, decided 2026-12-27).
     cliExec(bundle, { op: 'media.rename', mediaId: `med_${slug(name).replace(/-/g, '')}`, name: `${name}.wav` });
   }
   let clipNumber = 0;

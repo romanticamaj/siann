@@ -350,7 +350,9 @@ announced by `session.changed` with `changedIds [{ref: "locators:locators", chan
 The master gain is document data too (m5b-engine-master): a `master.set_gain`
 revision, from `command.execute`, a plan or a master gesture's end, is announced by
 `session.changed`, `added` on the first set away from 0 dB, `modified` on a change,
-`removed` when it is set back to 0 dB:
+`removed` when it is set back to 0 dB; a `master.set_mute` revision and a slot inserted on
+or removed from the master (m6c-engine-master-channel) are announced the same way, the
+entity `removed` once it is back at 0 dB, unmuted and without inserts:
 
 ```json
 {"type": "session.changed", "revision": "r14", "parents": ["r13"], "cause": "command", "actor": "protocol",
@@ -368,6 +370,11 @@ Automation lanes likewise (m6a-lanes): each `automation.*` revision, and a
 `changedIds` as `{ref: "automation_lane:<id>", change}`. MIDI clips too
 (m6b-midi-model): each `midi_clip.*` revision, and a `track.remove` of an
 instrument track with clips, lists them as `{ref: "midi_clip:<id>", change}`.
+VCAs and groups too (m6c-groups-vca): `vca:<id>` and `group:<id>`. A VCA
+command lists the VCA (and, for `vca.remove`, the groups it leaves) and never a
+member channel; `group.adjust_gain`, `group.set_mute` and `group.set_solo` list
+every member and not the group; a `track.remove` or `bus.remove` of a member
+lists its group as `modified`.
 
 ### `record.changed` (m5b-engine-record)
 
@@ -529,7 +536,9 @@ happen in between.
   only in the chunk that holds it (a document without locators syncs as before);
   its ref is `locators:locators`. `master` (m5b-engine-master) is the same: a
   single object listed after `locators`, present only in the chunk that holds it
-  and only while the master gain is not 0 dB; its ref is `master:master`. `buses`
+  and only while the master gain is not 0 dB, the master is muted or it has inserts
+  (m6c-engine-master-channel: `mute` and `inserts`, [Protocol engine v0](protocol-engine-v0.md));
+  its ref is `master:master`. `buses`
   and `sends` (m5b-engine-buses-sends) are tables listed after the master, each
   present only in a chunk that holds rows; their refs are `bus:<id>` and
   `send:<id>`. `markers` (m5b-engine-markers) is a table listed after `sends`,
@@ -537,12 +546,14 @@ happen in between.
   `automationLanes` (m6a-lanes) is a table listed after `markers`, present only
   in a chunk that holds lanes; its ref is `automation_lane:<id>`. `midiClips`
   (m6b-midi-model) is a table listed after `automationLanes`, present only in a
-  chunk that holds MIDI clips; its ref is `midi_clip:<id>`.
+  chunk that holds MIDI clips; its ref is `midi_clip:<id>`. `vcas` and then
+  `groups` (m6c-groups-vca) are tables listed after `midiClips`, each present
+  only in a chunk that holds rows; their refs are `vca:<id>` and `group:<id>`.
 - Entity JSON is the hashed form, so a client recomputes entity and document
   hashes from the chunks. Concatenating the chunks gives
-  `{schemaVersion: "siann.session_document.v6", root, media, tracks, clips,
+  `{schemaVersion: "siann.session_document.v7", root, media, tracks, clips,
   pluginSlots?, locators?, master?, buses?, sends?, markers?, automationLanes?,
-  midiClips?}`.
+  midiClips?, vcas?, groups?}`.
 - `next` is `null` on the last chunk. A cursor that does not belong to the
   connection's current sync (stale, forged, or after a newer sync started) is
   `sync_cursor_invalid`; a cursor that is not a string is `invalid_params`.
@@ -558,7 +569,7 @@ Params `{refs: ["<type>:<id>", ...], revision?: "rN"}` (`refs` non-empty; `type`
 is `root`, `media`, `track`, `clip` or `plugin_slot`, the last as
 `plugin_slot:<id>`; the root is `root:root`, and the singletons `locators:locators`
 and `master:master`, m5b-engine-master; `bus:<id>`, `send:<id>` and `marker:<id>`,
-m5b-engine-buses-sends and m5b-engine-markers; `automation_lane:<id>`, m6a-lanes; `midi_clip:<id>`, m6b-midi-model).
+m5b-engine-buses-sends and m5b-engine-markers; `automation_lane:<id>`, m6a-lanes; `midi_clip:<id>`, m6b-midi-model; `vca:<id>` and `group:<id>`, m6c-groups-vca).
 Result at
 `revision`, or at the head without it:
 

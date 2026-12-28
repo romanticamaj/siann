@@ -59,6 +59,8 @@ export function snapshotOf(
     markers: [],
     automationLanes: [],
     midiClips: [],
+    vcas: [],
+    groups: [],
     trackOrder,
   });
 }

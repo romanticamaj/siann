@@ -115,9 +115,9 @@ TEST_CASE("The automation lanes fixture gives the Node bridge's hashes and round
     CHECK(laneLeaves == 6);
     CHECK(formatHash(doc.documentHash()) == fixture.find("documentHash")->asString());
     CHECK(siann::model::entityTypeName(EntityType::automation_lane) == "automation_lane");
-    // toJson writes v6 (m6b-midi-model) and otherwise the same JCS text.
+    // toJson writes v7 (m6c-groups-vca) and otherwise the same JCS text.
     std::string current = siann::jcs::canonicalize(original);
-    current.replace(current.find("siann.session_document.v5"), 25, "siann.session_document.v6");
+    current.replace(current.find("siann.session_document.v5"), 25, "siann.session_document.v7");
     CHECK(siann::jcs::canonicalize(doc.toJson()) == current);
     CHECK(Document::fromJson(doc.toJson()).documentHash() == doc.documentHash());
 
@@ -150,7 +150,7 @@ TEST_CASE("A document without lanes keeps its v4 hashes and writes no automation
     const Document doc = Document::fromJson(*fixture.find("document"));
     CHECK(formatHash(doc.documentHash()) == fixture.find("documentHash")->asString());
     const Value written = doc.toJson();
-    CHECK(written.find("schemaVersion")->asString() == "siann.session_document.v6");  // since m6b-midi-model
+    CHECK(written.find("schemaVersion")->asString() == "siann.session_document.v7");  // since m6c-groups-vca
     CHECK(written.find("automationLanes") == nullptr);
     CHECK(Document::fromJson(written).documentHash() == doc.documentHash());
     // Adding a lane and removing it again gives the document hash back.
@@ -268,6 +268,19 @@ TEST_CASE("Lane validation: points, values, limits, targets and one lane per tar
     // A plugin slot takes any parameter id since m6a-precision ("[precision]" below).
     CHECK(codesWith(lane("a", "plugin_slot:slt_comp", "gain")).empty());
     CHECK(codesWith(lane("a", "clip:clp_1", "gain")) == Codes{"invalid_lane_target"});
+    // A VCA is no lane target (m6c-groups-vca, out of scope in M6c), whether or
+    // not the VCA exists.
+    siann::model::Vca vca;
+    vca.id = "vca_1";
+    vca.name = "VCA";
+    const Document withVca = base.withVca(vca);
+    REQUIRE(withVca.validate().empty());
+    for (const char* param : {"gain", "mute"}) {
+        INFO(param);
+        CHECK(codes(withVca.withAutomationLane(lane("a", "vca:vca_1", param))) == Codes{"invalid_lane_target"});
+        CHECK(codesWith(lane("a", "vca:vca_none", param)) == Codes{"invalid_lane_target"});
+        CHECK(codesWith(lane("a", "group:grp_none", param)) == Codes{"invalid_lane_target"});
+    }
     CHECK(codesWith(lane("a", "track", "gain")) == Codes{"invalid_lane_target"});
     CHECK(codesWith(lane("a!", "track:trk_bass", "gain")) == Codes{"invalid_id"});
 

@@ -927,6 +927,16 @@ TEST_CASE("A master gesture moves the sound without a recompile and its end comm
         CHECK_THROWS_AS(p.engine.beginGesture(master, TrackFaderNode::kPan), std::invalid_argument);
         CHECK_THROWS_AS(p.engine.beginGesture(master, TrackFaderNode::kMute), std::invalid_argument);
         CHECK_THROWS_AS(p.engine.updateGesture(master, TrackFaderNode::kPan, 1.0, 0), std::invalid_argument);
+        // The refusal states the M6c rule: the master has a mute, which is the
+        // command master.set_mute and not a gesture target.
+        std::string refusal;
+        try {
+            p.engine.beginGesture(master, TrackFaderNode::kMute);
+        } catch (const std::invalid_argument& error) {
+            refusal = error.what();
+        }
+        CHECK(refusal.find("master.set_mute") != std::string::npos);
+        CHECK(refusal.find("has a gain only") == std::string::npos);
     }
 
     SECTION("a master gesture that never moved commits nothing") {
@@ -1542,4 +1552,112 @@ TEST_CASE("An instrument track plays silence and its edits recompile during play
     // Alone, the instrument track is silent.
     const Document alone = withCommand(f.doc(), R"({"op":"clip.remove","clipId":"clp_a"})");
     CHECK(silent(offline(alone, f.bundle(), 4 * kBlock)[0]));
+}
+
+// m6c-groups-vca (spec, "Channels and I/O", M6c derived gain): a VCA's gain and
+// mute reach every member's fader, and a member track's sends, as parameter
+// sets with no recompile, sample-identical to renderOffline; changing which
+// channels a VCA controls recompiles.
+
+namespace {
+
+// busSession with vca_1 controlling grp_1: trk_a (a post-fader send), trk_b (a
+// pre-fader send) and bus_grp.
+void vcaSession(Fixture& f) {
+    busSession(f);
+    f.exec(R"({"op":"vca.add","vcaId":"vca_1","name":"VCA"})");
+    f.exec(R"({"op":"group.add","groupId":"grp_1","name":"G",)"
+           R"("members":["bus:bus_grp","track:trk_a","track:trk_b"],"vcaId":"vca_1"})");
+}
+
+}  // namespace
+
+TEST_CASE("Realtime with a VCA is sample-identical to renderOffline after the fade-in", "[playback][vca]") {
+    Fixture f;
+    vcaSession(f);
+    f.exec(R"({"op":"vca.set_gain","vcaId":"vca_1","gainMilliDb":-4500})");
+    checkSampleIdentical(f);
+}
+
+TEST_CASE("vca.set_gain and vca.set_mute change the members with no recompile and match renderOffline",
+          "[playback][vca]") {
+    Fixture f;
+    vcaSession(f);
+    const fs::path bundle = f.bundle();
+    const auto frames = static_cast<std::int64_t>(60) * kBlock;
+    Player p(f.session);
+    p.pump(2);
+    const std::size_t compiles = p.engine.compileCount();
+    const std::uint64_t epoch = p.engine.driver().liveEpoch();
+    int at = 2;
+    auto step = [&](const std::string& json) {
+        INFO(json);
+        f.exec(json);
+        p.engine.update(f.doc());
+        p.engine.tick();
+        p.pump(2);
+        const auto reference = offline(f.doc(), bundle, frames);
+        CHECK(blocks(p.out[0], at + 1, at + 2) == blocks(reference[0], at + 1, at + 2));
+        CHECK(blocks(p.out[1], at + 1, at + 2) == blocks(reference[1], at + 1, at + 2));
+        at += 2;
+    };
+    step(R"({"op":"vca.set_gain","vcaId":"vca_1","gainMilliDb":-6000})");
+    step(R"({"op":"vca.set_gain","vcaId":"vca_1","gainMilliDb":3000})");
+    step(R"({"op":"vca.rename","vcaId":"vca_1","name":"Drums"})");
+    step(R"({"op":"vca.set_gain","vcaId":"vca_1","gainMilliDb":-2147483648})");
+    step(R"({"op":"vca.set_gain","vcaId":"vca_1","gainMilliDb":0})");
+    // A muted VCA silences trk_b's pre-fader send; the track's own mute and the
+    // VCA's are each enough.
+    step(R"({"op":"vca.set_mute","vcaId":"vca_1","mute":true})");
+    step(R"({"op":"track.set_mute","trackId":"trk_b","mute":true})");
+    step(R"({"op":"vca.set_mute","vcaId":"vca_1","mute":false})");
+    step(R"({"op":"track.set_mute","trackId":"trk_b","mute":false})");
+    step(R"({"op":"vca.set_mute","vcaId":"vca_1","mute":true})");
+    CHECK(p.engine.compileCount() == compiles);
+    CHECK(p.engine.driver().liveEpoch() == epoch);
+
+    // A mute gesture released on a member cannot lift its VCA's mute from the
+    // member's pre-fader send.
+    p.engine.beginGesture("trk_b", TrackFaderNode::kMute);
+    p.engine.updateGesture("trk_b", TrackFaderNode::kMute, 1.0, 0);
+    p.engine.updateGesture("trk_b", TrackFaderNode::kMute, 0.0, 0);
+    p.engine.tick();
+    p.pump(2);
+    const auto reference = offline(f.doc(), bundle, frames);
+    CHECK(blocks(p.out[0], at + 1, at + 2) == blocks(reference[0], at + 1, at + 2));
+    CHECK(blocks(p.out[1], at + 1, at + 2) == blocks(reference[1], at + 1, at + 2));
+    (void)p.engine.endGesture("trk_b", TrackFaderNode::kMute, "user", "t9");
+    CHECK(p.engine.compileCount() == compiles);
+    CHECK(p.engine.underruns() == 0);
+}
+
+TEST_CASE("Changing which channels a VCA controls recompiles and matches renderOffline", "[playback][vca]") {
+    Fixture f;
+    vcaSession(f);
+    f.exec(R"({"op":"vca.set_gain","vcaId":"vca_1","gainMilliDb":-6000})");
+    const fs::path bundle = f.bundle();
+    const auto frames = static_cast<std::int64_t>(80) * kBlock;
+    Player p(f.session);
+    p.pump(2);
+    int at = 2;
+    std::size_t compiles = p.engine.compileCount();
+    auto step = [&](const std::string& json) {
+        INFO(json);
+        f.exec(json);
+        p.engine.update(f.doc());
+        p.engine.tick();
+        p.pump(6);
+        CHECK(p.engine.compileCount() == compiles + 1);
+        compiles = p.engine.compileCount();
+        const auto reference = offline(f.doc(), bundle, frames);
+        CHECK(blocks(p.out[0], at + 4, at + 6) == blocks(reference[0], at + 4, at + 6));
+        CHECK(blocks(p.out[1], at + 4, at + 6) == blocks(reference[1], at + 4, at + 6));
+        at += 6;
+    };
+    step(R"({"op":"group.set_vca","groupId":"grp_1","vcaId":null})");
+    step(R"({"op":"group.set_vca","groupId":"grp_1","vcaId":"vca_1"})");
+    step(R"({"op":"group.set_members","groupId":"grp_1","members":["track:trk_a"]})");
+    step(R"({"op":"vca.add","vcaId":"vca_2","name":"Two"})");
+    step(R"({"op":"vca.remove","vcaId":"vca_1"})");
+    CHECK(p.engine.underruns() == 0);
 }

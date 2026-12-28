@@ -921,7 +921,7 @@ screenshots by eye.
 
 | Feature | N | D | U | E | F | M (tour) | Platforms | Gaps |
 |---|---|---|---|---|---|---|---|---|
-| m5c-ui-record-path (UI redesign 11.1, "From plugged in to recording"; `record-path`) | | | Y (`record-cards`: the card of each case (no device, no input open with the device's name, nothing armed with the selected, the first or no audio track, a track without an input with its ports and its width first, inputUnavailable), Record's cards for record enable under no device and no input, null for recording, the guard, committing and disconnected; `record-store`: `chooseInputAndArm` (one `track.set_input`, then one `record.arm`; a refusal one toast and no arm; the guard sends nothing), the macOS first free input on a record enable, `setMonitor` (off, auto, input; nothing for the same mode; the waiting input first; the guard; its answer once the engine accepted or refused), `onBlocked` of R and Num *; `engine-status`: `monitorRoundTripFrames`; `monitor-latency`: frames to ms at the session rate, null while off; `layout`: `monitorNotice`; `record-card`, `recording-port`: the card's, the menu's, the notice's and the latency row's markup against `record-path`, the blocked button's ARIA, the listbox and menu keys, the long press on an injected clock, the notice once per run and never again and only for the mode its press requested (`NoticeRequest`), no action and no Adjust buffer without Studio Setup, the input card's options `aria-disabled` with the reason under the edit guard; `transport-controls`, `play-tool`: no engine code in the no-device tooltips; `i18n-catalogs`; Node `ui-tokens`: `--popover-w` and the module's rules) | Y (`record-path.spec`, real engine and fake device: three actions from a first start and again after a restart, the request count, no Studio Setup; Record without an input by mouse and keyboard; nothing armed; a track without an input; no device (`device-route` lost); monitor's menu, the notice kept after a restart, the latency against `engine.status`, its row on one line under the picker and one line high when hidden, its link to Studio Setup and another buffer size chosen there; `i18n-fit`: the four cards, the menu, the notice and the latency row at 1440x900 and 1024x700 in four locales) | - (the accepted mockup is the UX review's; a report against the old one) | Y (Record blocked without an input, nothing armed, the input card, the monitor menu, the notice, monitoring with the latency row, recording, Record without a device; appended) | 3 (`record-path.spec` a takes the macOS deferred input on darwin: R opens it and takes the first free port; 3.1) | the input card under the edit guard and the cards without Studio Setup have unit tests only (no e2e hears a proposal or runs a reduced engine here) |
+| m5c-ui-record-path (UI redesign 11.1, "From plugged in to recording"; `record-path`) | | | Y (`record-cards`: the card of each case (no device, no input open with the device's name, nothing armed with the selected, the first or no audio track, a track without an input with its ports and its width first, inputUnavailable), Record's cards for record enable under no device and no input, null for recording, the guard, committing and disconnected; `record-store`: `chooseInputAndArm` (one `track.set_input`, then one `record.arm`; a refusal one toast and no arm; the guard sends nothing), the macOS first free input on a record enable, `setMonitor` (off, auto, input; nothing for the same mode; the waiting input first; the guard; its answer once the engine accepted or refused), `onBlocked` of R and Num *; `engine-status`: `monitorRoundTripFrames`; `monitor-latency`: frames to ms at the session rate, null while off; `layout`: `monitorNotice`; `record-card`, `recording-port`: the card's, the menu's, the notice's and the latency row's markup against `record-path`, the blocked button's ARIA, the listbox and menu keys, the long press on an injected clock, the notice once per run and never again and only for the mode its press requested (`NoticeRequest`), no action and no Adjust buffer without Studio Setup, the input card's options `aria-disabled` with the reason under the edit guard; `transport-controls`, `play-tool`: no engine code in the no-device tooltips; `i18n-catalogs`; Node `ui-tokens`: `--popover-w` and the module's rules) | Y (`record-path.spec`, real engine and fake device: three actions from a first start and again after a restart, the request count, no Studio Setup; Record without an input by mouse and keyboard; nothing armed; a track without an input; a track whose input is beyond the open input, with its own title and sentence, and a choice replacing it (g); the input card while a proposal is heard, its options `aria-disabled` with the edit guard's reason, a click, Enter and Space choosing and sending nothing, the listbox's keys and Escape still working, and a choice going through once main is heard again (h); on capabilities without `engine.devices` and `engine.select_device`, the no-input and no-device cards of Record and record enable as the reason alone, focused themselves and closed by Escape with the focus back, and the latency row without Adjust buffer (i); no device (`device-route` lost); monitor's menu, the notice kept after a restart, the latency against `engine.status`, its row on one line under the picker and one line high when hidden, its link to Studio Setup and another buffer size chosen there; `i18n-fit`: the four cards, the menu, the notice and the latency row at 1440x900 and 1024x700 in four locales) | - (the accepted mockup is the UX review's; a report against the old one) | Y (Record blocked without an input, nothing armed, the input card, the monitor menu, the notice, monitoring with the latency row, recording, Record without a device; appended) | 3 (`record-path.spec` a takes the macOS deferred input on darwin: R opens it and takes the first free port; 3.1) | - (the input card under the edit guard and the cards without Studio Setup, unit-tested only until 2026-12-27, are `record-path.spec` h and i) |
 
 Per acceptance item (`m5c-ui-record-path`): 1 `record-cards`, `record-store`
 (`chooseInputAndArm`, the macOS arm, `onBlocked`), `record-card`,
@@ -1616,6 +1616,47 @@ interrupted ..."; `engine_launch_test` "a MIDI take a kill interrupted is recove
 ..." and the `--test-midi-script` usage errors. 7 `record_methods_test` `[midi]`,
 `mcp_adapter_test`, `protocol-parity` "MIDI recording is documented and in the
 fixtures", app unit `capabilities`.
+
+### M6c (landed features)
+
+| Feature | N | R | D | B | Platforms | Gaps |
+|---|---|---|---|---|---|---|
+| m6c-groups-vca (`Vca`, `Group`, `vca.*`, `group.*`, derived gain, format v7) | Y (`vca_group_test`, `group_vca_commands_test`, `vca_group_session_test`, `group_vca_methods_test`, graph `vca_fader_test`, `[vca]` in `offline_test` and `playback_test`; `commands_test`, `buses_methods_test`, `mcp_adapter_test` cascades) | Y (`vca_fader_test` with `siann_rt_alloc_guard`; `playback_test` `[vca]`: no recompile on a VCA's gain, mute or name) | Y (`read-model`, `edit-guard`, `capabilities`) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the commands go through `execute` and plans; 3: no UI and no part of the mockup; tour states changed: none) |
+| m6c-engine-master-channel (`Master.mute`, `Master.inserts`, `PluginSlot.master`, `master.set_mute`, `features.masterMute`, `features.masterInserts`) | Y (`[master]` in model `master_channel_test`, command `master_channel_commands_test`, session `master_session_test`, engine `plugin_graph_test`, playback `click_test`, `live_recompile_test` and `plugin_instances_test`, protocol `master_methods_test`, `plugin_methods_test` and `mcp_adapter_test`; the catalogs in `commands_test` (`[command]`, the list of names) and `cli_test` (the count)) | Y (`live_recompile_test` with `siann_rt_alloc_guard`: the mute is a parameter set, no recompile) | - (the fake plugin host stands for a real one; the null test runs against the same plugin on a bus) | Y (`fixture-parity` with `session-document-v6-master-channel.json` from `scripts/generate-model-fixtures.js`, `protocol-parity` with the capabilities fixtures) | 3 | - (no new method, so no MCP tool (rule 2): the command and `plugin.insert {master: true}` go through `execute` and plans; no UI, the strip's parts are `m6c-ui-master-channel`'s; tour states changed: none) |
+
+Per acceptance item (`m6c-groups-vca`): "VCA effects on derived gain are not
+touched entities" `group_vca_commands_test` (a VCA command declares the VCA
+alone, no member's entity hash moves), `group_vca_methods_test` (no member in
+`session.changed`), `read-model-fixtures` `groups` (the steps' changed ids);
+derived gain `vca_fader_test`, `offline_test` `[vca]`, `playback_test` `[vca]`.
+"group edits are one revision" `group_vca_commands_test` (`group.adjust_gain`,
+`group.set_mute`, `group.set_solo`: one revision, one undo restores every
+member; an empty group is one revision with an empty diff, undone),
+`vca_group_session_test` (journal replay and rollback; the journal records of
+`vca.set_gain`, `vca.set_mute` and `vca.rename` carry the VCA alone, and an
+empty group's edit is one journaled revision with an empty diff that replays).
+Out of scope, pinned: a lane target `vca:<id>` is `invalid_lane_target`
+(`automation_lane_test`, `group_vca_commands_test`); `group.add` refuses
+`vcaId: null` (`group_vca_commands_test`).
+
+Per acceptance item (`m6c-engine-master-channel`): 2 (the mute)
+`master_channel_commands_test` (one revision, undo and redo, a plan step and its
+rollback), `plugin_graph_test` "A muted master renders all-zero frames ...",
+`live_recompile_test` "A master.set_mute revision during playback is a parameter
+set and only the master meter falls silent", `click_test` "The click is
+unchanged by a muted master". 3 (master slots) `master_channel_commands_test`
+(`plugin.insert` and `plugin.remove` on the master), `plugin_methods_test`
+`[master]` (`plugin.instantiate {master: true}`, the registry refusals,
+`plugin.set_bypass`, `plugin.remove`, and `plugin.open_editor`,
+`plugin.set_parameter` and `plugin.close_editor` on a live master slot through
+a port that refuses an unknown slot), `plugin_instances_test` `[master]`,
+`plugin_graph_test` "The master's inserts run in order, stereo, before the
+master gain and mute" and the two `[master][pdc]` null tests (against the same
+plugin on a bus, alone and behind a latent track insert). 4
+`master_methods_test` (`engine.capabilities`), `master_channel_test` (a
+document without the fields hashes as before; a slot's `master` needs v3),
+`master_session_test`, `fixture-parity`, `protocol-parity`, `mcp_adapter_test`
+`[master]`.
 
 ### The rest of M6b, M6c, M7 (not started), with the counts of M5b and M6a
 

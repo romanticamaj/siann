@@ -25,7 +25,8 @@ const ACTOR_KINDS = Object.freeze(['mcp', 'ui']);
 const HASHED_FIELDS = Object.freeze(['schema', 'baseRevision', 'steps', 'readSet', 'writeSet', 'parentPlan']);
 const PLAN_STATES = Object.freeze(['draft', 'validated', 'approved', 'rejected', 'applied', 'rolled_back']);
 const ENTITY_TYPES = Object.freeze([
-  'automation_lane', 'bus', 'clip', 'locators', 'marker', 'master', 'media', 'midi_clip', 'plugin_slot', 'root', 'send', 'track',
+  'automation_lane', 'bus', 'clip', 'group', 'locators', 'marker', 'master', 'media', 'midi_clip', 'plugin_slot', 'root', 'send',
+  'track', 'vca',
 ]);
 // Singleton entity types, whose only id is their type name.
 const SINGLETON_TYPES = Object.freeze(['locators', 'master', 'root']);

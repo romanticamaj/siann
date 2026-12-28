@@ -87,6 +87,18 @@ test('each frame writes the width of each channel\'s bar, the hold tick and the 
   assert.equal(frames.next.length, 0);
 });
 
+test('the ballistics advance by the whole time between two frames, a late frame included', () => {
+  const frames = new Frames();
+  const meters = new Meters();
+  const bars = new LevelBars(meters, frames);
+  bars.add({ ref: 'master', root: el(), bars: [el()] });
+  frames.run(1000);
+  frames.run(1016);
+  // The next frame comes four seconds later (a loaded machine, a long task).
+  frames.run(5016);
+  assert.deepEqual(meters.advanced, [0, 0.016, 4]);
+});
+
 test('one loop for every bar shown; a mono bar writes both channels\' louder level', () => {
   const frames = new Frames();
   const meters = new Meters();

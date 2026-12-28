@@ -415,6 +415,7 @@ std::optional<PluginInstanceStatus> PluginInstanceTable::status(std::string_view
     out.slotId = entry.slot.id;
     out.trackId = entry.slot.trackId;
     out.busId = entry.slot.busId;
+    out.master = entry.slot.master;
     out.format = entry.slot.format;
     out.uid = entry.slot.uid;
     out.error = entry.error;
@@ -443,13 +444,15 @@ std::vector<PluginInstanceStatus> PluginInstanceTable::status(const model::Docum
             missing.slotId = slot.id;
             missing.trackId = slot.trackId;
             missing.busId = slot.busId;
+            missing.master = slot.master;
             missing.format = slot.format;
             missing.uid = slot.uid;
             missing.error = PluginProblem{"plugin_missing", "the slot has not been loaded yet"};
             out.push_back(std::move(missing));
         }
     };
-    // Tracks in order, then buses in order (m5b-engine-buses-sends).
+    // Tracks in order, then buses in order (m5b-engine-buses-sends), then the
+    // master's (m6c-engine-master-channel).
     for (const model::Track* track : document.tracksInOrder()) {
         for (const model::PluginSlot* slot : document.slotsOnTrack(track->id)) {
             add(*slot);
@@ -459,6 +462,9 @@ std::vector<PluginInstanceStatus> PluginInstanceTable::status(const model::Docum
         for (const model::PluginSlot* slot : document.slotsOnBus(bus->id)) {
             add(*slot);
         }
+    }
+    for (const model::PluginSlot* slot : document.slotsOnMaster()) {
+        add(*slot);
     }
     return out;
 }

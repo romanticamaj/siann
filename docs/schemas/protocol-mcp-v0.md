@@ -223,8 +223,9 @@ codes (`no_device` included). `select_device` is trusted because it changes the
 device the served session plays on for every client, and so is `select_midi_inputs`
 (m6b-midi-input, item 42): it decides what reaches the user's instruments. The locators are set with the
 command `session.set_locators` through `execute` (trusted) or a plan, and the
-master gain (m5b-engine-master) with the command `master.set_gain` the same way; no
-tool is dedicated to either. Buses and sends (m5b-engine-buses-sends) likewise go
+master gain (m5b-engine-master) with the command `master.set_gain` the same way, and
+its mute (m6c-engine-master-channel) with `master.set_mute`; no tool is dedicated to
+any of them. A slot on the master is the command `plugin.insert` with `master: true`, through `execute` or a plan step. Buses and sends (m5b-engine-buses-sends) likewise go
 through `execute` or a plan with their commands, and `list_commands` returns
 `command.list`'s `{commands, cascades}` unchanged. Markers (m5b-engine-markers)
 are the same: `marker.add`, `marker.move`, `marker.rename` and `marker.remove`
@@ -243,6 +244,10 @@ A clip's take lane (m6b-clip-lane) too: `clip.set_lane`, and `clip.place` with a
 Instrument tracks and MIDI clips (m6b-midi-model) too: `track.add` with a `kind`,
 `track.set_midi_input`, `midi_clip.place`, `midi_clip.remove`, `midi_clip.move`,
 `midi_clip.set_events` and `midi_clip.set_mute`.
+Groups and VCAs (m6c-groups-vca) too: `vca.add`, `vca.remove`, `vca.rename`,
+`vca.set_gain`, `vca.set_mute`, `group.add`, `group.remove`, `group.rename`,
+`group.set_members`, `group.set_vca`, `group.adjust_gain`, `group.set_mute` and
+`group.set_solo`.
 
 `engine_status` carries `load {average, peak}` (m5b-engine-load-loudness, Protocol
 v0 item 31) like the method it wraps. No tool wraps `meter.reset_loudness`, by

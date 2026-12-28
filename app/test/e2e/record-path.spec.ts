@@ -21,7 +21,18 @@
 // e. no device (every open of the fake device fails): the card;
 // f. monitor: the menu (right-click, Shift+F10), the notice once per run and
 //    never again after a restart, the latency row against engine.status and
-//    its link to Studio Setup.
+//    its link to Studio Setup;
+// g. a track whose input is beyond the open input: the input card with its
+//    own title and sentence, and a choice replaces the input and arms;
+// h. while a proposal is heard the input card opens from record enable with
+//    its options aria-disabled and the edit guard's reason: a click, Enter
+//    and Space choose nothing and send nothing, the listbox's keys and Escape
+//    still work; with main heard again a choice sets the input and arms;
+// i. on an engine without Studio Setup (engine.capabilities without
+//    engine.devices and engine.select_device) the no-input and the no-device
+//    cards are their title and sentence with no action, take the focus
+//    themselves and close on Escape with the focus back on the button, and
+//    the latency row is the figure alone.
 //
 // Waits are condition polls, never sleeps.
 
@@ -32,9 +43,10 @@ import * as path from 'node:path';
 
 import { en } from '../../src/renderer/i18n/en';
 import { translator } from '../../src/renderer/i18n/t';
+import { inputLabel } from '../../src/renderer/model/input-ports';
 import { engineClient, type EngineClient } from './support/engine-client';
 import { FAKE_INPUT, type AudioChoice } from './support/launch';
-import { launchApp, seedBundle, type SeedTrack } from './support/seed';
+import { agentFor, APP_DIR, launchApp, seedBundle, type SeedTrack } from './support/seed';
 
 const MAC = process.platform === 'darwin';
 const MOD = MAC ? 'Meta' : 'Control';
@@ -68,8 +80,8 @@ function seed(tracks: readonly SeedTrack[]): void {
   sessionDir = seedBundle(scratch, tracks);
 }
 
-async function launch(options: { audio?: AudioChoice | null; engineArgs?: readonly string[] } = {}): Promise<void> {
-  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], ...(options.audio !== undefined ? { audio: options.audio } : {}), ...(options.engineArgs ? { extraEngineArgs: options.engineArgs } : {}) });
+async function launch(options: { audio?: AudioChoice | null; engineArgs?: readonly string[]; env?: Record<string, string> } = {}): Promise<void> {
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], ...(options.audio !== undefined ? { audio: options.audio } : {}), ...(options.engineArgs ? { extraEngineArgs: options.engineArgs } : {}), ...(options.env ? { env: options.env } : {}) });
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   engine = await engineClient(page);
@@ -441,4 +453,183 @@ test('f: the monitor menu, the notice once per run and never after Don\'t remind
   await expect(page.locator('[data-part="inspector-monitor"]')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('monitor-latency')).toBeVisible();
   await expect(page.getByTestId('monitor-notice')).toBeHidden();
+});
+
+// The input a track records from, as the document has it (null: none).
+async function trackInput(id: string): Promise<{ port: number; channels: number } | null> {
+  const chunk = (await engine!.call('session.sync')).chunk as { tracks?: Array<{ id: string; input?: { port: number; channels: number } }> };
+  return chunk.tracks?.find((track) => track.id === id)?.input ?? null;
+}
+
+test('g: a track whose input is beyond the open input: its own card; a choice replaces the input and arms it', async () => {
+  // The fake device opens two inputs: the fifth is beyond them.
+  const beyond = { port: 4, channels: 1 };
+  seed([
+    { id: 'trk_a', name: 'Alpha', input: { port: 0, channels: 1 } },
+    { id: 'trk_far', name: 'Far', input: beyond },
+  ]);
+  await launch({ audio: FAKE_INPUT });
+  await inputOpen();
+  const button = page.getByTestId('track-record-trk_far');
+  await expect(button).toHaveAttribute('aria-disabled', 'true');
+  await expect(button).toHaveAttribute('title', new RegExp(t('record.reason.inputUnavailable', { track: 'Far' })));
+  await button.click({ force: true });
+  await expect(card()).toBeVisible();
+  await expect(card().locator('b.t')).toHaveText(t('record.card.unavailableTitle', { track: 'Far' }));
+  await expect(card().locator('p')).toHaveText(t('record.card.unavailable', { input: inputLabel(beyond, Number.MAX_SAFE_INTEGER, t) }));
+  await expect(card().getByRole('listbox')).toHaveAttribute('aria-label', t('record.card.inputs', { track: 'Far' }));
+  const options = card().getByRole('option');
+  await expect(options).toHaveCount(3);
+  await expect(options.first()).toBeFocused();
+  for (const option of await options.all()) await expect(option).not.toHaveAttribute('aria-disabled', 'true');
+  const before = (await sent()).length;
+  await page.getByTestId('record-card-option-m1').click();
+  await expect(card()).toBeHidden();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  const caused = gestures((await sent()).slice(before)).filter((r) => r.method !== 'engine.input_meters');
+  expect(caused.map((r) => r.method)).toEqual(['command.execute', 'record.arm']);
+  expect(caused[0]!.params.commands).toEqual([{ op: 'track.set_input', trackId: 'trk_far', input: { port: 1, channels: 1 } }]);
+  expect(await armed()).toEqual(['trk_far']);
+  expect(await trackInput('trk_far')).toEqual({ port: 1, channels: 1 });
+});
+
+test('h: while a proposal is heard the input card\'s options are disabled with the guard\'s reason and choose nothing; with main heard a choice sets the input and arms', async () => {
+  seed([
+    { id: 'trk_a', name: 'Alpha', input: { port: 0, channels: 1 } },
+    { id: 'trk_m', name: 'Bare' },
+  ]);
+  await launch({ audio: FAKE_INPUT });
+  await inputOpen();
+  // A proposal, heard: a plan on Alpha, approved and proposed, its branch chosen.
+  const agent = await agentFor(app!);
+  const plan = (await agent.tool('submit_plan', { steps: [{ op: 'track.set_gain', trackId: 'trk_a', gainMilliDb: -6000 }] })).hash as string;
+  await engine!.call('plan.approve', { plan });
+  const branch = (await engine!.call('plan.propose', { plan })).branch as string;
+  await engine!.call('audition.hear', { side: branch });
+  expect((await engine!.call('session.inspect')).heard).toBe(branch);
+  const head = (await engine!.call('session.inspect')).revision as string;
+
+  // Record enable is engine state, so its card still opens (UI redesign 10.11, 22).
+  const button = page.getByTestId('track-record-trk_m');
+  await expect(button).toHaveAttribute('aria-disabled', 'true');
+  await expect(button).toHaveAttribute('aria-haspopup', 'dialog');
+  await button.click({ force: true });
+  await expect(card()).toBeVisible();
+  await expect(card().locator('b.t')).toHaveText(t('record.card.trackInputTitle', { track: 'Bare' }));
+  await expect(card().locator('p')).toHaveText(t('record.card.trackInput'));
+  const options = card().getByRole('option');
+  await expect(options).toHaveCount(3);
+  // Every option says why it chooses nothing.
+  for (const option of await options.all()) {
+    await expect(option).toHaveAttribute('aria-disabled', 'true');
+    await expect(option).toHaveAttribute('title', en['guard.structural']);
+  }
+  // The list keeps its one tab stop and its keys.
+  await expect(options.first()).toBeFocused();
+  await expect(card().locator('[role="option"][tabindex="0"]')).toHaveCount(1);
+  await page.keyboard.press('ArrowDown');
+  await expect(options.nth(1)).toBeFocused();
+  await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
+  // A click, Enter and Space choose nothing: the card stays and nothing is sent.
+  const before = (await sent()).length;
+  // aria-disabled: Playwright's actionability check refuses it, a person's click does not.
+  await options.first().click({ force: true });
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Space');
+  await engine!.call('session.inspect');
+  await expect(card()).toBeVisible();
+  expect(gestures((await sent()).slice(before)).filter((r) => r.method !== 'engine.input_meters')).toEqual([]);
+  expect(await armed()).toEqual([]);
+  expect(await trackInput('trk_m')).toBeNull();
+  expect((await engine!.call('session.inspect')).revision).toBe(head);
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  // Escape closes it with the focus back on its button.
+  await page.keyboard.press('Escape');
+  await expect(card()).toBeHidden();
+  await expect(button).toBeFocused();
+
+  // An open card follows the guard: with main heard again its options choose.
+  await button.click({ force: true });
+  await expect(card()).toBeVisible();
+  await expect(options.first()).toHaveAttribute('aria-disabled', 'true');
+  await engine!.call('audition.hear', { side: 'main' });
+  for (const option of await options.all()) {
+    await expect(option).not.toHaveAttribute('aria-disabled', 'true');
+    await expect(option).not.toHaveAttribute('title', en['guard.structural']);
+  }
+  const then = (await sent()).length;
+  await page.getByTestId('record-card-option-m0').click();
+  await expect(card()).toBeHidden();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  // The Plans tab reads its plan's preview again after the commit: a read, no gesture.
+  const caused = gestures((await sent()).slice(then)).filter((r) => r.method !== 'engine.input_meters' && r.method !== 'plan.preview');
+  expect(caused.map((r) => r.method)).toEqual(['command.execute', 'record.arm']);
+  expect(caused[0]!.params.commands).toEqual([{ op: 'track.set_input', trackId: 'trk_m', input: { port: 0, channels: 1 } }]);
+  expect(await armed()).toEqual(['trk_m']);
+});
+
+// engine.capabilities as the full engine answers it, without Studio Setup's two methods.
+function withoutStudioSetup(): string {
+  const file = path.join(scratch, 'caps-no-studio-setup.json');
+  const fixture = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'test', 'unit', 'fixtures', 'capabilities-full.json'), 'utf8')) as { methods: string[] };
+  fixture.methods = fixture.methods.filter((m) => m !== 'engine.devices' && m !== 'engine.select_device');
+  fs.writeFileSync(file, JSON.stringify(fixture));
+  return file;
+}
+
+// A card without an action: its title and sentence, nothing to press, the
+// focus on the card itself; Escape closes it with the focus back on `button`.
+async function reasonAlone(button: Locator, sentence: string | RegExp): Promise<void> {
+  await button.click({ force: true });
+  await expect(card()).toBeVisible();
+  await expect(card()).toHaveAttribute('role', 'dialog');
+  await expect(card().locator('b.t')).toHaveText(t('record.card.title'));
+  await expect(card().locator('p')).toHaveText(sentence);
+  await expect(page.getByTestId('record-card-action')).toHaveCount(0);
+  await expect(card().locator('button, [role="option"], .acts')).toHaveCount(0);
+  await expect(card()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(card()).toBeHidden();
+  await expect(button).toBeFocused();
+}
+
+test('i: without Studio Setup the no-input and no-device cards are the reason alone, and the latency row has no link', async () => {
+  seed([{ id: 'trk_vox', name: 'Vox', input: { port: 0, channels: 1 } }]);
+  const env = { SIANN_TEST_CAPABILITIES: withoutStudioSetup() };
+  // No input open: the window cannot ask for one.
+  await launch({ env });
+  const record = page.getByTestId('transport-record');
+  // The reason alone in the tooltip too: no hint at a Studio Setup that is not there.
+  await expect(record).toHaveAttribute('title', en['record.reason.noInput']);
+  const before = (await sent()).length;
+  const noInput = new RegExp(`^${en['record.card.noInput'].replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('\\{device\\}', '.+')}$`);
+  await reasonAlone(record, noInput);
+  await reasonAlone(page.getByTestId('track-record-trk_vox'), noInput);
+  await expect(page.getByTestId('studio-setup')).toHaveCount(0);
+  expect(gestures((await sent()).slice(before))).toEqual([]);
+  expect((await sent()).filter((r) => r.method === 'engine.devices' || r.method === 'engine.select_device')).toEqual([]);
+
+  // The latency row: with an input open (opened from outside the window) and
+  // the track monitoring, the figure alone, no Adjust buffer.
+  await engine!.call('engine.select_device', { id: 'fake', inputId: 'fake' });
+  await inputOpen();
+  await selectTrack('trk_vox');
+  await page.locator('[data-part="inspector-monitor"]').click();
+  await expect(page.getByTestId('monitor-notice')).toBeVisible();
+  await page.getByTestId('monitor-notice-ok').click();
+  const latency = page.getByTestId('monitor-latency');
+  await expect(latency).toBeVisible();
+  const frames = (await engine!.call('engine.status')).monitorRoundTripFrames as number;
+  await expect(latency.locator('b.num')).toHaveText(`${((frames / RATE) * 1000).toFixed(1)} ms`);
+  await expect(latency.getByRole('button')).toHaveCount(0);
+  await expect(latency).not.toContainText(t('monitor.adjustBuffer'));
+
+  // No device (every open of the fake device fails): the same, for Record and record enable.
+  await quit();
+  await launch({ env, engineArgs: ['--fake-open-failures', '1000'] });
+  const blocked = page.getByTestId('transport-record');
+  await expect(blocked).toHaveAttribute('title', en['record.reason.noDevice']);
+  await reasonAlone(blocked, t('record.card.noDevice'));
+  await reasonAlone(page.getByTestId('track-record-trk_vox'), t('record.card.noDevice'));
+  await expect(page.getByTestId('studio-setup')).toHaveCount(0);
 });
