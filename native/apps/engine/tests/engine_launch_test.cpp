@@ -2282,16 +2282,16 @@ TEST_CASE("a keyed CLAP slot rendered by render.start nulls against its key", "[
                   json::parse(R"({"commands":[{"op":"plugin.set_sidechain","slotId":")" + slotId +
                               R"(","source":{"trackId":"trk_2"}}]})"));
         // engine.status reports the heard document, which follows the commit
-        // once the playing graph has been recompiled.
+        // once the playing graph has been recompiled: asked again, one round
+        // trip at a time, until the row carries the key.
         Value status;
-        for (int i = 0; i < 500; ++i) {
+        bool keyedRow = false;
+        for (int i = 0; i < 3'000 && !keyedRow; ++i) {
             status = client.ok("engine.status");
             const Value* row = pluginEntry(status, slotId);
-            if (row != nullptr && row->find("sidechain") != nullptr) {
-                break;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            keyedRow = row != nullptr && row->find("sidechain") != nullptr;
         }
+        REQUIRE(keyedRow);
         const Value* slot = pluginEntry(status, slotId);
         REQUIRE(slot != nullptr);
         CHECK(at(at(*slot, "sidechain"), "trackId").asString() == "trk_2");
