@@ -2776,7 +2776,10 @@ Clip            id, source MediaId, position (Position), sourceStart, length,
                 gain, fades, muted, lane (0 to 255, omitted while 0; M6b)
 MidiClip        id, track, position (MusicTime), length, events [tick, status,
                 data1, data2], lane, muted (M6b)
-PluginSlot      id, descriptor (format, uid), stateBlob (BlobId), busLayout, bypass
+PluginSlot      id, descriptor (format, uid), stateBlob (BlobId), bypass,
+                sidechain (the one track or bus that keys it; M6c). The
+                negotiated bus layout is not stored: the host negotiates it
+                at load
 Bus             id, name, fader (gain, pan, mute, solo), inserts, output (a bus
                 or the master)
 Send            id, source track, target bus, level, pre/post, enabled (send pan
@@ -3103,7 +3106,13 @@ Rules:
   `engine.status` `plugins[]` row carries the slot's `sidechain` when set. Out
   of scope in M6c: a pre-fader key tap, a key level, several sources on one
   slot, the slot's stored `busLayout` (the host keeps negotiating it at load),
-  and any UI.
+  and any UI. The feature's manifest entry (`.claude/milestones/M6c.json`) went
+  from one acceptance item, "Sidechain inputs from the document line up with the
+  main input (null test)", to four, and from one spec section to five: the first
+  item is the original with its test layers named, the other three add the
+  command, the port mapping and the protocol surface, so the list is stricter
+  and includes the original. Acceptance expanded by the implementing branch,
+  accepted by Fable, delegated by the maintainer, 2026-12-28.
 - M5b `bus` and `send` (m5b-engine-buses-sends, UR-10; shapes from its plan
   phase, 2026-11-15; routing decided by the main session under the maintainer's Cubase-reference ruling, 2026-11-15, "Channels and I/O"): `bus` is
   `{schema: "siann.entity.bus.v1", id, name, channels: 2, gainMilliDb, pan, mute,
@@ -3145,7 +3154,9 @@ Rules:
   `command.list` cascades). `validate()` rejects a
   send or an output naming an unknown track or bus, a duplicate id in
   `Track.sends` or `root.busOrder`, a `busOrder` that differs from the bus
-  table, and a cyclic bus output chain (`routing_cycle`).
+  table, and a routing loop (`routing_cycle`): a cyclic bus output chain and,
+  since m6c-sidechain, any loop of the feeds relation that a key edge closes,
+  through tracks as well as buses ("Channels and I/O").
 - Document version rule (from m5b-engine-buses-sends and m5b-engine-markers,
   which both add entity types in wave 3): each feature that adds an entity type
   raises `siann.session_document` by one from origin/main when it lands (v3, then
@@ -4018,9 +4029,11 @@ GraphCompiler
    - flattened clip lists, automation segments, tempo lookup
 
 PreparedGraph   nodes (TrackNode, ClipPlayerNode, MidiSourceNode,
-                PluginNode, BusNode, SendNode, SidechainNode, InputNode,
+                PluginNode, BusNode, SendNode, InputNode,
                 DiskWriterTap, MeterNode, FakeLatency in test builds), schedule,
-                epoch
+                epoch. There is no sidechain node: a keyed slot's PluginNode
+                has a second input port, the key, fed by an ordinary edge
+                (m6c-sidechain)
 
 Engine
   +process(block)       audio callback: drain graphInbox, paramInbox; render;
@@ -6579,7 +6592,7 @@ review instead of pushing on.
 | Milestone | Scope | Exit criteria | Kill criterion |
 |---|---|---|---|
 | M0 Spike | Electron + engine helper process on macOS and Windows; JUCE hosting inside the engine helper process; IXWebSocket server; `siann-host-api` interfaces drafted | Engine starts/stops with the app; renderer connects with token handshake; one third-party VST3 and one AU load, save/restore state, report latency, open editors; signed (Developer ID, hardened runtime) and notarized macOS build runs, built by hand once; focus/Cmd-Tab behavior acceptable | No acceptable editor-window behavior on macOS after 2 weeks: evaluate engine-in-main-process or Tracktion |
-| M1 Headless core | time, midi, model, command, revision DAG, journal WAL, checkpoints, session bundle, JCS and Merkle hashing, `siann-host-api`, minimal graph (GraphCompiler, PreparedGraph, ClipPlayerNode, TrackNode with gain, BusNode, SendNode, SidechainNode, MeterNode, FakeLatency), WAV/FLAC decode via dr_libs, offline import conversion, synchronous offline render, CLI | CLI creates a session, imports audio, places clips, sets gain, renders WAV; replay gives identical document hashes; offline PDC null tests pass across direct, send, aux and sidechain paths with static `FakeLatency`; a kill at each commit step (after blob write, after journal append, during checkpoint replace) recovers correctly; Node and C++ pass the same JCS, hash and time fixtures | Structural sharing too slow for 500-track documents: revisit data structure |
+| M1 Headless core | time, midi, model, command, revision DAG, journal WAL, checkpoints, session bundle, JCS and Merkle hashing, `siann-host-api`, minimal graph (GraphCompiler, PreparedGraph, ClipPlayerNode, TrackNode with gain, BusNode, SendNode, the sidechain key edge into a node's second input port (no node of its own), MeterNode, FakeLatency), WAV/FLAC decode via dr_libs, offline import conversion, synchronous offline render, CLI | CLI creates a session, imports audio, places clips, sets gain, renders WAV; replay gives identical document hashes; offline PDC null tests pass across direct, send, aux and sidechain paths with static `FakeLatency`; a kill at each commit step (after blob write, after journal append, during checkpoint replace) recovers correctly; Node and C++ pass the same JCS, hash and time fixtures | Structural sharing too slow for 500-track documents: revisit data structure |
 | M2 Realtime engine | graph driver, control dispatcher and queues from revision 3 (tested first against a fake audio device), JUCE device, transport, single-threaded graph, structural and parameter channels, outboxes, retire queue, state migration, runtime latency changes, disk streaming, input node, simple recording to disk, device-side SRC | 32 tracks playback without xruns (deadline misses, measured by `siann-cli bench`; disk underruns and SRC underfill also zero) at 256 samples, also with SRC active (44.1 kHz session on a 48 kHz WASAPI shared device); SRC quality and record-offset tests pass; realtime PDC null tests pass, including a latency change during playback; gesture via parameter channel; record 10 minutes and recover after kill; realtime-safety checks clean | Persistent xruns not fixable within the design: Tracktion decision gate |
 | M3 Agent access | Protocol server, consistency and security rules, MCP adapter, plans with approval, rollback, audition | An MCP client builds a session through approved plans, rolls back, auditions a branch; reconnect and gap sync tested | — |
 | M4 Plugins | CLAP host first (both targets), then JUCE VST3/AU; capabilities; hostile test plugin | Third-party plugins load, save state, compensate latency, survive restart; capability flags exposed to agents | — |
