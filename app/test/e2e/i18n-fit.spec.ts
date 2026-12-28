@@ -1205,7 +1205,11 @@ const FAILED = '.picker .pk-btns button, .picker .pk-state > small';
 // The module's text that the shared rules or shell.css set under 11 px in English.
 const SMALL = '.insert-slot > .v, .islot-state, .picker .need, .picker > .pf > span, .picker .pk-state small, .insert-menu .mi small';
 // A menu's head names the plugin, which ellipsises by design as on the slot.
-const MENUS = '.insert-menu .mi, .insert-menu .done';
+// The allowed line (.done) is a sentence, as .about: it may wrap in the
+// pseudo-locale, whose padded sentence is no locale's layout, and stays one
+// line in the shipped locales.
+const MENUS = '.insert-menu .mi';
+const DONE = '.insert-menu .done';
 
 test('the rack switch, the slots, the Inspector\'s Inserts section and the picker fit in every locale at either window size', async () => {
   test.skip(!PLUGIN, 'set SIANN_TEST_PLUGIN_CLAP');
@@ -1314,6 +1318,7 @@ test('the rack switch, the slots, the Inspector\'s Inserts section and the picke
         await page.getByTestId(`slot-open-${id}`).click();
         await expect(page.getByTestId('insert-state-menu')).toBeVisible();
         for (const entry of await measure(MENUS)) failures.push(`${at}: ${entry}`);
+        if (locale !== 'pseudo') for (const entry of await measure(DONE)) failures.push(`${at}: ${entry}`);
         await page.keyboard.press('Escape');
         await expect(page.getByTestId('insert-state-menu')).toHaveCount(0);
       }
