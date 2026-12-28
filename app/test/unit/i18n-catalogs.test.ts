@@ -49,6 +49,8 @@ const SAME_AS_ENGLISH: ReadonlySet<Key> = new Set<Key>([
   'topbar.dsp',
   'strip.loudnessShortTerm',
   'meter.lufs',
+  // A triplet grid in the grid field, "1/8T": the DAW notation in every locale (m5c-ui-toolbar-ruler).
+  'grid.tripletValue',
 ]);
 
 // The parameters each function message is called with. Strings are sentinels

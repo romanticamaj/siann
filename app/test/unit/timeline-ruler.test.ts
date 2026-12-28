@@ -118,12 +118,48 @@ test('the marks across a view are bar numbers, then beats and subdivisions zoome
   const labels = close.map((m) => m.label);
   assert.equal(labels[0], '1');
   assert.ok(labels.includes('1.2'), labels.join(' '));
-  assert.ok(labels.includes('1.1.960'), labels.join(' '));
+  assert.ok(labels.includes('1.1.3'), labels.join(' '));
   assert.ok(close.filter((m) => m.kind === 'bar').every((m) => /^\d+$/.test(m.label)));
   // Scrolled: the first mark is the first one at or after the left edge.
   const scrolled = rulerMarks({ ...view, scrollFrames: '100000' }, T120, RATE);
   assert.equal(scrolled[0]!.label, '3');
   assert.equal(scrolled[0]!.x, 92);
+});
+
+// m5c-ui-toolbar-ruler (UI redesign 11.1, "The ruler's text"; ruler-markers):
+// a bar reads its number, a beat bar.beat, a finer mark bar.beat.sixteenth
+// (1-based), and a mark off the sixteenth (the 1/32 step) has no label. No
+// tick count reaches the ruler.
+test('finer marks read bar.beat.sixteenth, a 1/32 mark off the sixteenth has no label, and no tick count appears', () => {
+  const bar9 = 8 * 7680;
+  const view = (framesPerPixel: number): Viewport => ({ framesPerPixel, scrollFrames: String(8 * 96000), rulerHeight: RULER_HEIGHT, laneHeight: 53, width: 900, height: 300, scrollY: 0 });
+  const label = (marks: ReturnType<typeof rulerMarks>, ticks: number) => marks.find((m) => m.ticks === ticks)?.label;
+  // 100 frames per pixel: the 1/8 step.
+  const eighths = rulerMarks(view(100), T120, RATE);
+  assert.equal(chooseRulerStep(12.5 / 100).ticks, 960);
+  assert.equal(label(eighths, bar9), '9');
+  assert.equal(label(eighths, bar9 + 1920), '9.2');
+  assert.equal(label(eighths, bar9 + 1920 + 960), '9.2.3');
+  // 80 frames per pixel: the 1/16 step.
+  const sixteenths = rulerMarks(view(80), T120, RATE);
+  assert.equal(chooseRulerStep(12.5 / 80).ticks, 480);
+  assert.equal(label(sixteenths, bar9 + 1920 + 480), '9.2.2');
+  assert.equal(label(sixteenths, bar9 + 1920 + 1440), '9.2.4');
+  // 20 frames per pixel: the 1/32 step; a mark between sixteenths draws no label.
+  // 2000 px at 20 frames per pixel: 3200 ticks from bar 9, past its second beat.
+  const thirtySeconds = rulerMarks({ ...view(20), width: 2000 }, T120, RATE);
+  assert.equal(chooseRulerStep(12.5 / 20).ticks, 240);
+  assert.equal(label(thirtySeconds, bar9 + 1920 + 240), '');
+  assert.equal(label(thirtySeconds, bar9 + 1920 + 480), '9.2.2');
+  assert.equal(label(thirtySeconds, bar9), '9');
+  for (const tempo of [T120, CHANGE]) {
+    for (const fpp of [1, 5, 20, 46, 50, 80, 93, 100, 200, 375, 400, 1000, 2400, 10000, 100000]) {
+      for (const mark of rulerMarks(view(fpp), tempo, RATE)) {
+        assert.doesNotMatch(mark.label, /\.\d{3}$/, `${fpp}: ${mark.label}`);
+        assert.match(mark.label, /^(\d+(\.[1-4]){0,2})?$/, `${fpp}: ${mark.label}`);
+      }
+    }
+  }
 });
 
 // UI redesign spec 3.2 and 1.4: the ruler is 40 px, an 18 px locator half

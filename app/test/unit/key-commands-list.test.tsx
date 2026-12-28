@@ -39,6 +39,7 @@ test('every command is in exactly one category, the ten in their order', () => {
   for (const id of COMMAND_IDS) assert.ok(KEY_CATEGORIES.includes(categoryOf(id)), id);
   assert.equal(categoryOf('transport.rewind'), 'transport');
   assert.equal(categoryOf('marker.goTo3'), 'markers');
+  assert.equal(categoryOf('marker.addCycle'), 'markers');
   assert.equal(categoryOf('tool.glue'), 'tools');
   assert.equal(categoryOf('edit.glue'), 'edit');
   // m6a-ui-tools: the four tools and F9 / F10 are Tools, the range and mute commands Edit.

@@ -265,8 +265,19 @@ const PATHS = {
 
 export type IconName = keyof typeof PATHS;
 
-// The mockup's ic(name, 's'): <svg class="i s" viewBox="0 0 16 16">.
-export function Icon({ name, small = false }: { name: IconName; small?: boolean }) {
+// The mockup's ic(name, 's'): <svg class="i s" viewBox="0 0 16 16">. An icon
+// is decoration beside its control's words; one that stands for words that
+// may not be shown (the marker head's flag) takes them as `label`: its
+// accessible name and its tooltip.
+export function Icon({ name, small = false, label }: { name: IconName; small?: boolean; label?: string }) {
+  if (label !== undefined) {
+    return (
+      <svg className={small ? 'i s' : 'i'} viewBox="0 0 16 16" role="img" aria-label={label} focusable="false">
+        <title>{label}</title>
+        {PATHS[name]}
+      </svg>
+    );
+  }
   return (
     <svg className={small ? 'i s' : 'i'} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
       {PATHS[name]}

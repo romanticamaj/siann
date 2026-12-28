@@ -41,3 +41,14 @@ svg.i.s{width:var(--icon-s);height:var(--icon-s)}
 .lvl.two::after{content:"";position:absolute;left:0;right:0;top:calc(var(--level-h) - var(--hairline));height:var(--hairline);background:var(--divider)}
 .lvl.short{width:calc(var(--level-w) * 2 / 3)}
 .lvl.idle i,.lvl.idle u{display:none}
+/* The event display's zoom control and a tool's tooltip (m5c-ui-toolbar-ruler; the review's toolbar-a .zoomer and .tooltip, its literals mapped to tokens). */
+.zoomer{position:absolute;right:var(--space-2);bottom:calc(var(--scrollbar-h) + var(--space-1h));z-index:6;display:flex;align-items:center;gap:var(--space-half);height:var(--control-h);padding:0 var(--space-3q);background:var(--bg-2);border:var(--hairline) solid var(--line-2);border-radius:var(--radius-6);box-shadow:var(--menu-shadow)}
+.zoomer .zb{width:calc(var(--space) * 5);height:calc(var(--space) * 4.5);border-radius:var(--radius-s);display:grid;place-items:center;color:var(--tx-2)}
+.zoomer .zb:hover{background:var(--bg-4);color:var(--tx-0)}
+.zoomer input{width:calc(var(--space) * 21);height:var(--space-3h);accent-color:var(--lit-1)}
+.zoomer .zt{font-size:var(--fs-10h);color:var(--tx-2);padding:0 var(--space-5q);height:calc(var(--space) * 4.5);border-radius:var(--radius-s);border-left:var(--hairline) solid var(--line-2);margin-left:var(--space-half)}
+.zoomer .zt:hover{color:var(--tx-0)}
+.zoomer .sep{height:var(--space-3h)}
+.tooltip{position:absolute;z-index:40;background:var(--bg-0);border:var(--hairline) solid var(--line-2);border-radius:var(--radius-m);padding:var(--space-1h) var(--space-2);font-size:var(--fs-small);color:var(--tx-1);box-shadow:var(--menu-shadow);white-space:nowrap;pointer-events:none}
+.tooltip kbd{margin-left:var(--space);border:0;padding:0;background:none;color:var(--tx-hint);font:var(--fw-ui) var(--fs-10h) var(--font-num)}
+.tooltip small{display:block;color:var(--tx-2);font-size:var(--fs-10h);margin-top:var(--space-half)}

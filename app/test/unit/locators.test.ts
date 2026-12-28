@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { RULER_HEIGHT, RULER_UPPER, type Viewport } from '../../src/renderer/timeline/geometry';
 import {
   BAND_BOTTOM_GAP,
+  bandText,
   BAND_LINE,
   BAND_TOP,
   END_HIT_PX,
@@ -182,4 +183,29 @@ test('the document entity reads as a range, and the display reads it in bars and
     { ticks: String(2 * 7680), milliBpm: 60000 },
   ];
   assert.equal(formatLocators({ left: 192000n, right: 192000n + 48000n * 5n }, tempo, 48000), '3.1 – 4.2');
+});
+
+// m5c-ui-toolbar-ruler (UI redesign 11.1, "The ruler's text"; ruler-markers'
+// locband): the band reads "L 9.1" at its left, "13.1 R" at its right and the
+// catalog's Cycle in the middle while cycle is on; when it is too narrow the
+// word goes first, then the positions, leaving L and R. Measured with a fake
+// font, 6 px a character; the parts are LABEL_INSET apart and inside the ends.
+test('the band\'s text by width: word and positions, then positions, then L and R', () => {
+  const measure = (text: string) => text.length * 6;
+  const range = { left: 768000n, right: 1152000n };
+  const I = LABEL_INSET;
+  const full = 30 + 30 + 36 + 2 * I + 2 * I;
+  const plain = 30 + 36 + I + 2 * I;
+  const at = (width: number, cycle = true) => bandText(range, [], 48000, cycle, 'Cycle', width, measure);
+  assert.deepEqual(at(1000), { left: 'L 9.1', middle: 'Cycle', right: '13.1 R' });
+  assert.deepEqual(at(full), { left: 'L 9.1', middle: 'Cycle', right: '13.1 R' });
+  assert.deepEqual(at(full - 1), { left: 'L 9.1', middle: '', right: '13.1 R' }, 'the word goes first');
+  assert.deepEqual(at(plain), { left: 'L 9.1', middle: '', right: '13.1 R' });
+  assert.deepEqual(at(plain - 1), { left: 'L', middle: '', right: 'R' }, 'then the positions');
+  assert.deepEqual(at(4), { left: 'L', middle: '', right: 'R' });
+  // Cycle off: no word, whatever the width.
+  assert.deepEqual(at(1000, false), { left: 'L 9.1', middle: '', right: '13.1 R' });
+  // bar.beat, never a tick count, across a tempo change.
+  const change = [{ ticks: '0', milliBpm: 120000 }, { ticks: '7680', milliBpm: 60000 }];
+  assert.deepEqual(bandText({ left: 96000n, right: 144000n }, change, 48000, true, 'Cycle', 1000, measure), { left: 'L 2.1', middle: 'Cycle', right: '2.2 R' });
 });

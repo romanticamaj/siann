@@ -1344,7 +1344,7 @@ test('no leftover class: every class the renderer emits is styled, and every cla
   const { classes, computed } = emittedClasses();
   // The scan is exact: no class name is computed from a value it cannot enumerate.
   assert.deepEqual(computed, [], 'build the class from a literal table (const NAME = { key: \'class\' })');
-  for (const name of ['app', 'zone', 'zone-lower', 'zone-project', 'zone-left', 'zone-right', 'divider-left', 'divider-right', 'divider-lower', 'tool-empty', 'strip', 'msr', 'badge', 'undone', 'clip', 'shut', 'overlaypill']) {
+  for (const name of ['app', 'zone', 'zone-lower', 'zone-project', 'zone-left', 'zone-right', 'divider-left', 'divider-right', 'divider-lower', 'zoomer', 'strip', 'msr', 'badge', 'undone', 'clip', 'shut', 'overlaypill']) {
     assert.ok(classes.has(name), `the scan finds .${name}`);
   }
   for (const name of classes) assert.match(name, /^-?[_a-zA-Z][\w-]*$/, `"${name}" is a class name`);
@@ -1498,8 +1498,8 @@ test('m5b-ui-edit-more: its gate is report, its parts are tools 4 and 5 and thei
 // ---- m6a-ui-tools (UI redesign 3.0, 3.2, 10.4, 10.11): tools 2, 6, 7 and 9
 // landed, so their gate is report and their hold tokens are gone from
 // tokens.css, tokens.ts and shell.css. The Mute tool can be absent at runtime
-// (an engine without clip mute): its box is the existing .tool-empty box,
-// which --tool-w sizes, so no empty-width token is added.
+// (an engine without clip mute): since m5c-ui-toolbar-ruler (UI redesign
+// 11.2) an absent tool takes no space, so no empty-width token is added.
 
 test('m6a-ui-tools: its gate is report, its parts are tools 2, 6, 7 and 9 and their hold tokens are gone', () => {
   assert.equal(MANIFEST.gates['m6a-ui-tools'], 'report');
@@ -1514,7 +1514,7 @@ test('m6a-ui-tools: its gate is report, its parts are tools 2, 6, 7 and 9 and th
     assert.doesNotMatch(shell, new RegExp(`hold-${id}\\b`), `no shell.css rule for the hold of ${id}`);
     assert.doesNotMatch(tokens, new RegExp(`--${id}-empty-w`), `no empty-width token for ${id}`);
   }
-  assert.match(shell, /\.tool-empty\b[^{]*\{[^}]*width:\s*var\(--tool-w\)/, 'the empty tool box takes --tool-w');
+  assert.doesNotMatch(shell, /\.tool-empty\b/, 'an absent tool takes no space (m5c-ui-toolbar-ruler)');
   assert.ok(!Object.values(MANIFEST.gates).includes('enforce'));
 });
 
@@ -1640,4 +1640,32 @@ test('m5b-ui-media: the gate is report, --hold-tab-media-w is gone and --tab-med
   assert.ok(!MANIFEST.pixels.dynamic.includes('plan-step-*-title'));
   // The rule itself does not change.
   assert.deepEqual(MANIFEST.rules.find((rule) => rule.gate === 'm5b-ui-media').match, ['tab-media', 'plan-step-*-title']);
+});
+
+// ---- m5c-ui-toolbar-ruler (UI redesign 11.1 "Styles", 11.2): the zoom
+// control and the tools' tooltip are the review's shared rules .zoomer and
+// .tooltip, added to app/renderer/ui/base.css on existing tokens (the report
+// lists both); the toolbar's empty boxes are gone, an absent part takes no
+// space; the other new classes are scoped in shell.css under their component.
+test('m5c-ui-toolbar-ruler: .zoomer and .tooltip are shared rules of base.css on existing tokens, and the empty boxes are gone', () => {
+  const base = read('app', 'renderer', 'ui', 'base.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const selectors = cssRules(base).map((rule) => rule.selector);
+  for (const name of ['zoomer', 'tooltip']) {
+    assert.ok(selectors.some((s) => s === `.${name}`), `.${name} in base.css`);
+  }
+  for (const s of ['.zoomer .zb', '.zoomer input', '.zoomer .zt', '.zoomer .sep', '.tooltip kbd', '.tooltip small']) assert.ok(selectors.includes(s), s);
+  // Every value of the new rules is a token, a keyword or zero: no colour, size or shadow literal.
+  const bodies = [...base.matchAll(/(\.(?:zoomer|tooltip)[^{]*)\{([^}]*)\}/g)].map((m) => m[2]);
+  assert.ok(bodies.length >= 8);
+  for (const body of bodies) {
+    assert.doesNotMatch(body, /#[0-9a-f]{3,8}\b|rgba?\(|\b\d+(\.\d+)?px\b/i, body);
+  }
+  const tokens = read('app', 'renderer', 'tokens.css');
+  const defined = new Set([...tokens.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
+  for (const body of bodies) for (const m of body.matchAll(/var\((--[\w-]+)\)/g)) assert.ok(defined.has(m[1]), `${m[1]} is an existing token`);
+  const shell = read('app', 'renderer', 'shell.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.doesNotMatch(shell, /\.(tool-empty|field-empty|auto-scroll-empty|grid-type-menu)\b/);
+  assert.doesNotMatch(shell, /\.hscroll u\b/, 'the zoom slider left the scroll bar');
+  // shell.css restyles neither shared rule.
+  assert.deepEqual(cssRules(shell).map((rule) => rule.selector).filter((s) => /^\.(zoomer|tooltip)(?![\w-])/.test(s)), []);
 });

@@ -274,6 +274,14 @@ export function addCycleCommand(snapshot: Snapshot, from: bigint, to: bigint, sn
   return one(snapshot, { op: 'marker.add', markerId, position: start.toString(), length: (end - start).toString() });
 }
 
+// Add Cycle Marker (m5c-ui-toolbar-ruler; spec 3.6, the marker head's + Cycle
+// and the Project menu): a cycle marker over the locators as they are, no
+// snap; nothing without locators or for an empty range.
+export function addCycleFromLocatorsCommand(snapshot: Snapshot, locators: LocatorRange | null, markerId: string): TimelineCommand | null {
+  if (!locators) return null;
+  return addCycleCommand(snapshot, locators.left, locators.right, (frame) => frame, markerId);
+}
+
 // A drag of a marker by `delta` frames: its position snapped, stopped at 0
 // and (with a cycle marker's length) at 2^42; nothing when it stays.
 export function moveMarkerCommand(snapshot: Snapshot, markerId: string, delta: bigint, snap: Snapper): TimelineCommand | null {

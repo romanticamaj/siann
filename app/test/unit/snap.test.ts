@@ -14,6 +14,11 @@ import { framesToTicks, ticksToFrames } from '../../src/renderer/timeline/musica
 import {
   ADAPT_STEPS_TICKS,
   DEFAULT_SNAP,
+  GRID_TYPES,
+  gridStepFrames,
+  isGridType,
+  tripletApplies,
+  type GridType,
   SNAP_MAGNET_PX,
   SNAP_MIN_PX,
   SNAP_TYPES,
@@ -246,4 +251,100 @@ test('snap off or the ignore flag is the identity for every type', () => {
       assert.equal(move(100000n, 1000n, -200000n), -100000n, `${type}: never before 0`);
     }
   }
+});
+
+// ---- m5c-ui-toolbar-ruler (UI redesign 11.1, "The grid"; toolbar-a): Bar,
+// Beat, 1/2 to 1/32, a Triplets tick and Adapt to Zoom. The steps below are
+// written by hand from note arithmetic at 1920 ticks per quarter (a whole
+// note is 7680, a triplet two thirds of its note), not read from snap.ts.
+
+const HAND_STEPS: ReadonlyArray<readonly [string, boolean, number]> = [
+  ['bar', false, 7680],
+  ['beat', false, 1920],
+  ['1/2', false, 3840],
+  ['1/4', false, 1920],
+  ['1/8', false, 960],
+  ['1/16', false, 480],
+  ['1/32', false, 240],
+  ['1/2', true, 2560],
+  ['1/4', true, 1280],
+  ['1/8', true, 640],
+  ['1/16', true, 320],
+  ['1/32', true, 160],
+];
+
+// 120 BPM, then 60 BPM from tick 15360 (bar 3) at 48 kHz: a quarter is 24000
+// frames before frame 192000 and 48000 after it, 12.5 and 25 frames a tick.
+const CHANGE: readonly TempoPoint[] = [
+  { ticks: '0', milliBpm: 120000 },
+  { ticks: '15360', milliBpm: 60000 },
+];
+const AT = 192000n;
+
+test('the grid values in the menu\'s order, and their steps in ticks with and without Triplets', () => {
+  assert.deepEqual([...GRID_TYPES], ['bar', 'beat', '1/2', '1/4', '1/8', '1/16', '1/32', 'adapt']);
+  for (const grid of GRID_TYPES) assert.ok(isGridType(grid), grid);
+  for (const bad of ['triplet', '1/64', '1/3', '', null]) assert.ok(!isGridType(bad), String(bad));
+  for (const [grid, triplet, ticks] of HAND_STEPS) assert.equal(gridStepTicks({ grid: grid as GridType, triplet }), ticks, `${grid}${triplet ? 'T' : ''}`);
+  // Triplets change nothing for Bar, Beat and Adapt to Zoom.
+  assert.equal(gridStepTicks({ grid: 'bar', triplet: true }), 7680);
+  assert.equal(gridStepTicks({ grid: 'beat', triplet: true }), 1920);
+  for (const px of [0.001, 0.01, 0.1]) assert.equal(gridStepTicks({ grid: 'adapt', triplet: true }, px), gridStepTicks({ grid: 'adapt' }, px), String(px));
+  assert.ok(!tripletApplies('bar') && !tripletApplies('beat') && !tripletApplies('adapt'));
+  for (const grid of ['1/2', '1/4', '1/8', '1/16', '1/32'] as const) assert.ok(tripletApplies(grid), grid);
+  assert.equal(DEFAULT_SNAP.grid, 'adapt', 'Adapt to Zoom stays the default');
+  assert.equal(DEFAULT_SNAP.triplet, false);
+});
+
+test('every grid value snaps to its own lines on both sides of a tempo change, each a whole frame', () => {
+  for (const [grid, triplet, ticks] of HAND_STEPS) {
+    const name = `${grid}${triplet ? 'T' : ''}`;
+    const before = ticks * 12.5;
+    const after = ticks * 25;
+    assert.ok(Number.isInteger(before) && Number.isInteger(after), `${name}: whole frames`);
+    const snap = snapperFor({ on: true, grid: grid as GridType, triplet, type: 'grid' }, 100, CHANGE, RATE);
+    const b = BigInt(before);
+    const a = BigInt(after);
+    // Before the change: the line one step before it and the change itself.
+    assert.equal(snap(AT - b / 2n - 1n), AT - b, `${name}: just over half a step before the change`);
+    assert.equal(snap(AT - b / 2n + 1n), AT, `${name}: just under half a step before the change`);
+    // After it: the change and the line one step after it.
+    assert.equal(snap(AT + a / 2n - 1n), AT, `${name}: just under half a step after the change`);
+    assert.equal(snap(AT + a / 2n + 1n), AT + a, `${name}: just over half a step after the change`);
+    assert.equal(snap(AT - 1n), AT, `${name}: next to the change`);
+    assert.equal(snap(AT + 1n), AT, `${name}: next to the change`);
+    assert.equal(snap(0n), 0n, name);
+    assert.equal(snap(-500n), 0n, name);
+  }
+  // 1/32T: 2000 frames a line before, 4000 after.
+  const t32 = snapperFor({ on: true, grid: '1/32', triplet: true }, 100, CHANGE, RATE);
+  assert.equal(t32(AT - 2600n), AT - 2000n);
+  assert.equal(t32(AT + 2900n), AT + 4000n);
+});
+
+test('Triplets with Bar, Beat or Adapt to Zoom snap as without', () => {
+  for (const grid of ['bar', 'beat', 'adapt'] as const) {
+    for (const fpp of [10, 100, 2000]) {
+      const plain = snapperFor({ on: true, grid, triplet: false }, fpp, CHANGE, RATE);
+      const triple = snapperFor({ on: true, grid, triplet: true }, fpp, CHANGE, RATE);
+      for (const frame of [1n, 7777n, 100001n, 191000n, 193333n, 250000n]) assert.equal(triple(frame), plain(frame), `${grid} at ${fpp}: ${frame}`);
+    }
+  }
+});
+
+test('Grid Relative with 1/16T moves by whole triplet sixteenths across the tempo change', () => {
+  // 1/16T is 320 ticks: 4000 frames before the change, 8000 after.
+  const move = moveSnapperFor({ on: true, grid: '1/16', triplet: true, type: 'gridRelative' }, { framesPerPixel: 100, tempo: CHANGE, sampleRate: RATE });
+  // A start at 190000 (tick 15200, half a step past its line), dragged 8000
+  // frames to tick 15600: one step, to tick 15520 = 192000 + 160 * 25.
+  assert.equal(move(190000n, 1000n, 8000n), 6000n);
+  // Dragged back 3000 frames (tick 14960): one step back, tick 14880 = 186000.
+  assert.equal(move(190000n, 1000n, -3000n), -4000n);
+});
+
+test('gridStepFrames: 1/8 and 1/8T on both sides of the tempo change', () => {
+  assert.equal(gridStepFrames({ on: true, grid: '1/8' }, 100, CHANGE, RATE, 0n), 12000n);
+  assert.equal(gridStepFrames({ on: true, grid: '1/8' }, 100, CHANGE, RATE, AT), 24000n);
+  assert.equal(gridStepFrames({ on: true, grid: '1/8', triplet: true }, 100, CHANGE, RATE, 0n), 8000n);
+  assert.equal(gridStepFrames({ on: true, grid: '1/8', triplet: true }, 100, CHANGE, RATE, AT), 16000n);
 });
