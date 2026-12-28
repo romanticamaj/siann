@@ -812,7 +812,7 @@ export const zhHant: Catalog = {
   'pill.toggle': '就地顯示計畫（{key}）',
   'pill.ghosts': '預覽',
   'plans.locate': '就地顯示步驟 {n}',
-  'inspector.agentChanges': '代理變更',
+  'inspector.agentChanges': '代理變更',
   'inspector.summary.none': '沒有',
   'inspector.summary.pending': ({ count }) => `${count} 個待審核`,
   'inspector.inserts.hint': '還沒有插入效果。',

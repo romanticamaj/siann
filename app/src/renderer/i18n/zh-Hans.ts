@@ -812,7 +812,7 @@ export const zhHans: Catalog = {
   'pill.toggle': '就地显示计划（{key}）',
   'pill.ghosts': '预览',
   'plans.locate': '就地显示步骤 {n}',
-  'inspector.agentChanges': '代理变更',
+  'inspector.agentChanges': '代理变更',
   'inspector.summary.none': '没有',
   'inspector.summary.pending': ({ count }) => `${count} 个待审核`,
   'inspector.inserts.hint': '还没有插入效果。',

@@ -893,7 +893,7 @@ export const en = {
   'pill.toggle': 'Show the plan in place ({key})',
   'pill.ghosts': 'Ghosts',
   'plans.locate': 'Show step {n} in place',
-  'inspector.agentChanges': 'Agent changes',
+  'inspector.agentChanges': 'Agent changes',
   'inspector.summary.none': 'None',
   'inspector.summary.pending': ({ count }: { count: number }): string => `${count} pending`,
   'inspector.inserts.hint': 'No inserts yet.',
