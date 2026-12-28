@@ -608,13 +608,16 @@ function bandRig(snapshot: Snapshot, band = bandSource()) {
 
 const UPPER_Y = RULER_UPPER / 2;
 
+// The band's end labels (m5c-ui-toolbar-ruler: "L 9.1" and "13.1 R" where they fit, else L and R).
+const isEnd = (text: string, end: 'L' | 'R') => text === end || (end === 'L' ? text.startsWith('L ') : text.endsWith(' R'));
+
 test('the band is drawn light with cycle on and grey with it off, no band without locators', () => {
   const r = bandRig(withLocators(sampleSnapshot(), '10000', '30000'));
   const band = r.hooks.locatorBand();
   assert.ok(band);
   assert.deepEqual({ x: band.x, y: band.y, width: band.width, height: band.height }, { ...bandRect({ left: 10000n, right: 30000n }, r.hooks.view())! });
   assert.equal(band.cycle, true);
-  assert.ok(r.surface.contentCalls.texts.includes('L') && r.surface.contentCalls.texts.includes('R'));
+  assert.ok(r.surface.contentCalls.texts.some((t) => isEnd(t, 'L')) && r.surface.contentCalls.texts.some((t) => isEnd(t, 'R')));
   r.band.setCycle(false);
   flushFrames();
   assert.equal(r.hooks.locatorBand()?.cycle, false);
@@ -638,12 +641,13 @@ test('the band fills, lines and labels in the light palette with cycle on and th
     // The band's own fills are in the ruler's upper half (the grid's bar lines share --white-a060).
     const fillAt = (style: string) => calls.fills.filter((f) => f.style === style && f.rect[1] < RULER_UPPER).map((f) => f.rect);
     const tintAt = () => calls.fills.filter((f) => f.style === '--white-a028').map((f) => f.rect);
-    const labelStyle = (text: string) => calls.labels.filter((l) => l.text === text).map((l) => l.style);
+    const labelStyle = (end: 'L' | 'R') => calls.labels.filter((l) => isEnd(l.text, end)).map((l) => l.style);
     const tint: [number, number, number, number] = [rect.x, LANES_TOP, rect.width, 300 - SCROLLBAR - LANES_TOP];
     const assertDrawn = (on: boolean) => {
       const fill = on ? '--tx-1-a200' : '--white-a060';
       const line = on ? '--tx-1' : '--tx-3';
-      const label = on ? '--lit-1' : '--tx-3';
+      // The band's text passes 4.5 to 1 in both states (UI redesign 11.1, "The ruler's text"): --tx-2 off.
+      const label = on ? '--lit-1' : '--tx-2';
       assert.deepEqual(fillAt(fill), [[rect.x, rect.y, rect.width, rect.height]], `the band's fill (cycle ${on ? 'on' : 'off'})`);
       assert.ok(fillAt(line).some(([x, y, w]) => x === rect.x && y === rect.y && w === rect.width), `the band's top line (cycle ${on ? 'on' : 'off'})`);
       assert.equal(calls.paths.filter((p) => p.style === line).length, 2, 'both flags in the line colour');
@@ -735,6 +739,84 @@ test('the upper half: draw on release, click the band to toggle, drag the band a
   drag(600, 600);
   assert.equal(r.band.toggles(), 1);
   r.canvas.destroy();
+});
+
+// m5c-ui-toolbar-ruler (UI redesign 11.1, "The ruler's text"): the band's
+// text passes 4.5 to 1 in both states on the band's fill over the ruler's
+// upper half and over the toolbar's surface; the colours are the ones the
+// canvas draws in (each token read as its own name), their values tokens.ts's.
+function luminance(colour: string): number {
+  const hex = /^#([0-9a-f]{6})$/i.exec(colour);
+  const rgb = hex ? [0, 2, 4].map((i) => Number.parseInt(hex[1]!.slice(i, i + 2), 16)) : null;
+  if (!rgb) throw new Error(`not a #rrggbb colour: ${colour}`);
+  const [r, g, b] = rgb.map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
+
+// An rgb(r g b / a) fill over a #rrggbb surface, as #rrggbb.
+function over(fill: string, surface: string): string {
+  const m = /^rgb\((\d+) (\d+) (\d+) \/ (\.\d+|[01](?:\.\d+)?)\)$/.exec(fill);
+  if (!m) throw new Error(`not an rgb(r g b / a) fill: ${fill}`);
+  const a = Number(m[4]);
+  const base = [0, 2, 4].map((i) => Number.parseInt(surface.slice(1 + i, 3 + i), 16));
+  return `#${[1, 2, 3].map((i, k) => Math.round(Number(m[i]) * a + base[k]! * (1 - a)).toString(16).padStart(2, '0')).join('')}`;
+}
+
+function contrast(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi! + 0.05) / (lo! + 0.05);
+}
+
+test('the band\'s text passes 4.5 to 1 in both states, on the band over the ruler and over the toolbar\'s surface', () => {
+  withNamedTokens(() => {
+    const r = bandRig(withLocators(sampleSnapshot(), '10000', '30000'));
+    const calls = r.surface.contentCalls;
+    const value = (style: string) => TOKENS[style.replace(/^--/, '') as keyof typeof TOKENS] as string;
+    for (const cycle of [true, false]) {
+      calls.clear();
+      r.band.setCycle(cycle);
+      flushFrames();
+      const labels = calls.labels.filter((l) => isEnd(l.text, 'L') || isEnd(l.text, 'R'));
+      assert.ok(labels.length >= 2, `the band's labels (cycle ${cycle ? 'on' : 'off'})`);
+      const fill = cycle ? '--tx-1-a200' : '--white-a060';
+      for (const label of labels) {
+        for (const surface of ['--ruler-upper', '--bg-2']) {
+          const ratio = contrast(value(label.style), over(value(fill), value(surface)));
+          assert.ok(ratio >= 4.5, `${label.text} in ${label.style} on ${fill} over ${surface}: ${ratio.toFixed(2)} to 1 (cycle ${cycle ? 'on' : 'off'})`);
+        }
+      }
+    }
+    r.canvas.destroy();
+  });
+});
+
+// m5c-ui-toolbar-ruler (UI redesign 11.1, "The ruler's menu"): a right-click
+// on the ruler names the frame under the pointer snapped as a locator click
+// is; the marker row (with or without markers) is the ruler's and the
+// marker's alone: its empty space opens nothing, and the event display's own
+// menu is for the lanes only.
+test('contextAt: the ruler\'s frame is snapped as a locator click is; the marker row\'s empty space is inert', () => {
+  const r = bandRig(sampleSnapshot());
+  r.canvas.setSnap({ on: true, grid: 'beat' });
+  // A beat at 120 BPM is 24000 frames; x 230 is frame 23000 at 100 frames a pixel.
+  assert.deepEqual(r.canvas.contextAt(230, UPPER_Y), { kind: 'ruler', frame: 24000n });
+  assert.deepEqual(r.canvas.contextAt(230, RULER_HEIGHT - 2), { kind: 'ruler', frame: 24000n });
+  r.canvas.setSnap({ on: false, grid: 'beat' });
+  assert.deepEqual(r.canvas.contextAt(230, UPPER_Y), { kind: 'ruler', frame: 23000n });
+  // The marker row without the marker track: inert, not the event display's.
+  assert.deepEqual(r.canvas.contextAt(230, RULER_HEIGHT + 5), { kind: 'none' });
+  assert.equal(r.canvas.contextAt(230, LANES_TOP + 5), null, 'the lanes are the event display\'s');
+  r.canvas.destroy();
+  const m = markerRig();
+  // Past every marker (the cycle marker ends at 480 px): empty space in the row.
+  assert.deepEqual(m.canvas.contextAt(700, 50), { kind: 'none' });
+  const shape = m.hooks.markers().find((s) => s.id === 'mk_2')!;
+  assert.deepEqual(m.canvas.contextAt(shape.label.x + 2, 50), { kind: 'marker', markerId: 'mk_2' });
+  assert.equal(m.canvas.contextAt(700, LANES_TOP + 5), null);
+  m.canvas.destroy();
 });
 
 test('with snap on the drawn range lands on the grid', () => {

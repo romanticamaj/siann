@@ -4519,6 +4519,7 @@ McpAdapter       MCP (JSON-RPC) tools mapped onto the command registry and the
                  list_commands, describe_capabilities, inspect_session,
                  submit_plan, plan_status, approve_plan, reject_plan,
                  apply_plan, rollback_plan, propose_plan, audition,
+                 audition_plan, audition_take,
                  merge_proposal, discard_proposal, execute, job_status, render,
                  open_session, save_session, the transport, device, recording
                  and project tools, list_plans, preview_plan, undo, redo
@@ -4530,7 +4531,8 @@ Audition through the protocol needs the playback engine, which siann-protocol do
 not link (protocol links session, realtime and engine; playback sits above the
 engine). The server reaches it through an `AuditionPort` interface in
 `ServerOptions` (`audition(branch)`, hear main, `heard()`, `merge`, `discard`,
-`preview(plan, steps)` and `previewed()` (m5c-engine-audition-ticked), plus the
+`preview(plan, steps)` and `previewed()` (m5c-engine-audition-ticked),
+`take(trackId, lane)` and `taken()` (take audition, item 47), plus the
 commit and plan-store notifications the auditioner follows), implemented by the engine
 host over `playback::Auditioner`. `proposal.merge` and `proposal.discard` go
 through the port when one is present, so the sound follows (the m3-audition
@@ -4604,6 +4606,7 @@ as approval is. Everything else is `propose`: `list_commands`,
 `describe_capabilities`, `inspect_session`, `submit_plan`, `plan_status`,
 `list_plans`, `preview_plan` (both read only, m5b-protocol-parity),
 `reject_plan`, `propose_plan` (a branch; main is unchanged), `audition`,
+`audition_take` (`audition.take`, item 47: what is heard, nothing else),
 `discard_proposal`, `render`, `job_status`, `save_session`. In M3 the scope is set
 by the launcher (`ServerOptions::mcpScope`; the `siann-engine` executable
 (native/apps/engine, m0-electron-shell) takes `--mcp-trusted`); the
@@ -6033,6 +6036,27 @@ maintainer may change without a protocol change):
       2026-12-22: without it no test against the real engine executable could show
       a non-default pair working, only its fallback.
 
+Protocol v0, take audition (decided by Fable, delegated by the maintainer,
+2026-12-27; the design is in "Proposal audition (A/B)", the decision of that day):
+
+47. `audition.take {trackId, lane}` -> `{heard: "take", trackId, lane}` hears the
+    take on lane `lane` (an integer from 0 to 255; take N is lane N - 1) of track
+    `trackId` in place of the chosen one, replacing the side heard. There is no
+    method to stop it: `audition.hear {side: "main"}` ends it, as it ends a
+    preview. Errors: `audition_unavailable` (no audition port), `invalid_params`,
+    `not_found` (no such track, or no take clip on that lane),
+    `audition_budget_exceeded`. `session.inspect.heard` is `"take"` while a take is
+    heard, with `take: {trackId, lane}` beside it, and the event
+    `audition.changed` is `{heard: "take", trackId, lane}` then; another take is
+    a change, the take already heard is none. A take audition that ends outside
+    a request (its connection or MCP session ended, or a commit of the engine
+    host moved main's head) publishes `audition.changed {heard: "main"}` in that
+    pump; one that a request's commit ends publishes it after that request, as
+    every change of the side heard. `engine.capabilities` adds
+    `features.auditionTake` (true with an audition port) and lists the method. The
+    MCP tool is `audition_take`, `propose` (Scopes v0). The method changes no
+    plan and no revision: no `plan.changed`, no `session.changed`.
+
 ## Plugin editor windows
 
 1. Every plugin gets a generic parameter UI in the web frontend; agents use the same
@@ -6132,6 +6156,62 @@ steps before approval (UI redesign spec, 11.3).
   is, and `scope_denied` under `propose`. `audition.hear` stays `propose`, so an
   agent can end a preview but not start one. Nothing reaches the document
   without approval: review before apply is unchanged.
+
+Decided by Fable, delegated by the maintainer, 2026-12-27 (take audition):
+hearing one take of a track without choosing it (UI redesign spec, 3.5; the
+arrange mockup's `takes-a` draws a listen button on every take lane, as Cubase's
+lanes have).
+
+- A fourth side can be heard: one take of one track. A take is a lane of a
+  track (`Clip.lane`, "siann-model", M6b take lanes), and the take heard is
+  chosen by muting (`clip.set_mute`), so the only way to hear another take was to
+  commit a revision, or to submit a plan and preview it, which leaves the plan in
+  the store and in the Plans tab. A take audition leaves nothing: no revision, no
+  plan, no journal line, no revision id used, no change of the document, of the
+  plan store or of its generation, no `session.changed`, no `plan.changed`.
+- The document heard is main's head with the take chosen, by the rule of
+  choosing a whole take (UI redesign 3.5, (b)). The clips are the track's audio
+  clips whose position is in the audio domain (the app draws no other take). A
+  take clip of the lane is one that overlaps in time (start < other end and other
+  start < end) a clip of the track on another lane. Every take clip of the lane
+  is heard unmuted, and every unmuted clip of the track on another lane that
+  overlaps one of them is heard muted; the lane's clips that are not take clips,
+  and every other track, are heard as they are. The document is
+  `prepareTransaction` of those `clip.set_mute` steps on the head, so it is the
+  document choosing the take would commit, and it is valid by construction. A
+  take that is already the chosen one gives the head's own document: it is
+  heard all the same (the side heard is the take), and the sound does not change.
+- It is heard like a branch and a preview: the document goes to the playback
+  engine (`PlaybackEngine::update`), so the switch is the ordinary structural
+  transition (duck-and-swap on the audio thread, the graph compiled and its
+  streams prefilled off it, the old graph retired through the butler), under
+  the same budget (`audition_budget_exceeded`, nothing changed). Nothing new
+  runs on the audio thread, and nothing allocates or locks there. Transport and
+  playhead are shared and are not touched: hearing a take neither starts nor
+  stops playback, as hearing a branch does not.
+- One side is heard at a time. Hearing a take replaces a branch, a preview or
+  another take heard; hearing a branch or a preview replaces the take.
+- It ends, and main is heard, on `audition.hear {side: "main"}`; on any commit
+  on main (an edit, choosing a take, a gesture's commit, an undo or redo, a
+  merged proposal, a recording's or an import's commit by the engine host): the
+  take heard was derived from a head that is no longer main's, and an edit is the
+  person saying they are done listening. A commit on a proposal branch does not
+  end it. It also ends when the connection that started it closes (the UI socket,
+  or the MCP session by DELETE or idling), on `session.open` and
+  `session.create`, and with the process. Unlike a preview it does not follow
+  main's commits: the rule "it stops when the user edits" is simpler to predict
+  than a take that follows some edits and ends on others.
+- Gestures that end while a take is heard commit onto main, which ends the
+  audition. A take changes no parameter a gesture moves (only clip mutes
+  differ), so a gesture starts from and returns to main's values.
+- Refusals, each changing nothing, the side heard included: `invalid_params`
+  (`trackId` missing or not a string, `lane` missing or not an integer from 0 to
+  255, another param), `not_found` (no track `trackId`, or the track has no take
+  clip on that lane), `audition_budget_exceeded`, `audition_unavailable`.
+- Who may start it: any client. The UI token may; the MCP tool `audition_take`
+  is `propose`, as `audition` is: it changes only what the person hears and
+  leaves no trace, and an agent that compares takes before it proposes a comp is
+  a use we want. It mutates nothing, so it does not need `trusted`.
 
 ## Session bundle
 
@@ -6268,8 +6348,16 @@ MySong.siann/                    a directory
   still opens the bundle opened last (the record's first entry). Close Project
   and New with a project open are declined while recording or committing.
   The window follows `session.opened`: a session epoch in the session client
-  (bumped by `session.opened` and by an event that names another session, not
-  by a reconnect) drops the old session's selection and view. The saved mark
+  (bumped by `session.opened`, by an event that names another session, and by
+  the auth reply of a re-authentication that a `session_mismatch` forced when
+  it names another session than the one held, since the engine answers
+  requests before it sends a pump's events and that event is then lost with
+  the closed socket; not by any other reconnect) drops the old session's
+  selection and view. A `session.create` or `session.open` whose answer was
+  lost to that re-authentication is asked again from the idempotency cache
+  without running (`expectedRevision: "r0"`; Protocol events v1, "Client read
+  model"), so the start view never shows a refusal over a project the engine
+  serves. The saved mark
   is the renderer's: its baseline is the head revision at the first sync, at
   every epoch and the revision `session.save` answers. Studio Setup lists
   `engine.devices` by driver kind and by `name` (an id is never shown), sends
@@ -6451,32 +6539,35 @@ MySong.siann/                    a directory
   whose ids its change carries (a cascade, such as the clips, plugin slots and
   sends `track.remove` removes), else in an "Other changes" row (UI redesign
   10.10, P1-13 notes, c). Only the actions valid in the plan's
-  state are rendered, with one primary (redesign 4.5 C4):
-  - a validated plan offers "Approve N of M" (primary, N the ticked steps,
-    "Approve 6 of 6" with all ticked: `plan.approve`, then `plan.apply`; with
-    a proper subset `plan.approve {steps}`, then `plan.apply` of the sub-plan
-    whose hash that answer names), "Audition" (`plan.approve`,
-    `plan.propose`, then `audition.hear {side: branch}`; the card then reads
-    "approved for audition") and Reject (`plan.reject` with a note);
-  - an approved plan offers Apply (primary, `plan.apply`), Audition
-    (`plan.propose`, then `audition.hear`) and Reject (`plan.reject`, which the
-    protocol allows on an approved plan);
-  - a proposed plan (approved, with a `proposalBranch`) offers Merge (primary,
-    `proposal.merge`, which lands the plan), Hear main or Hear proposal
-    (`audition.hear`, whichever side is not heard) and Discard
-    (`proposal.discard`, the plan stays approved). While proposed, `plan.apply`
-    and `plan.reject` are `invalid_state` and the plan lands through
-    `proposal.merge`.
+  state are rendered, with one primary (redesign 4.5 C4; since m5c-ui-plans,
+  UI redesign 11.1, "AI plans", the words of the mix-ai review's plans-a):
+  - a validated plan offers the A/B switch, "Apply N / M" and "Reject...".
+    B is `audition.preview {plan, steps?}` with the ticked steps (absent when
+    every step is ticked), never `plan.approve`: the plan stays validated and
+    whole; A, or Stop listening, is `audition.hear {side: "main"}`. "Apply N /
+    M" (primary, N the ticked steps) is `plan.approve`, with `{steps}` for a
+    proper subset, then `plan.apply` of the plan or of the sub-plan whose hash
+    that answer names. "Reject..." is `plan.reject` with the note;
+  - an applied plan offers "Undo this plan" (`plan.rollback {plan}`);
+  - a plan another client left approved offers Apply (`plan.apply`) and
+    Reject (`plan.reject`, which the protocol allows on an approved plan); one
+    proposed on a branch (approved, with a `proposalBranch`) offers the A/B
+    switch (`audition.hear` of main or of the branch), Apply
+    (`proposal.merge`, which lands the plan) and Reject (`proposal.discard`;
+    `plan.apply` and `plan.reject` are `invalid_state` while it is proposed),
+    under the same words.
+  The words approve, merge, proposal and main are not shown.
   A chain stops at the first refusal, shows it, retries nothing and leaves the
   plan in the state the engine reports: a refused `plan.apply` leaves it
-  approved, a refused `audition.hear` leaves it proposed. A valid action that
-  cannot run now is disabled with the reason as its tooltip (redesign 3.0): a
-  stale plan's approve, apply and audition; with no step ticked, the approve.
-  Audition and the Hear buttons need an auditioner: while the side heard is
-  unknown (no audition port, or not yet read) they are not offered. The UI shows
+  approved. A valid action that cannot run now is disabled with the reason as
+  its tooltip (redesign 3.0): a stale plan ("needs update") cannot be applied or
+  heard; with no step ticked, Apply and B; while a preview is heard the ticks
+  are locked. The A/B switch needs an auditioner: while the side heard is
+  unknown (no audition port, or not yet read) it is not offered. The UI shows
   which side is heard from the event `audition.changed {heard}` (Protocol v0
-  item 25), published whenever the heard side changes, whoever asked (an
-  agent's MCP `audition` too); the renderer never guesses it. The model follows
+  item 25; `{heard: "preview", plan, steps}` for a plan preview), published
+  whenever the heard side changes, whoever asked (an agent's MCP `audition`
+  too); the renderer never guesses it. The model follows
   `session.changed` and `plan.changed`, never an optimistic plan state. A
   refusal is shown as its code and the catalog's text in every locale, not the
   engine's message (which names entity ids); a `plan_stale` answer names its
@@ -6485,13 +6576,16 @@ MySong.siann/                    a directory
   behind the refusal line's disclosure (P1-5: no entity id is visible without
   opening one). An applied or rolled-back plan is not previewed (its effects are
   already in the head, so a plan that added an entity would answer
-  `already_exists`); the UI shows "applied at <revision>" (`appliedRevision`)
-  instead.
+  `already_exists`); its history row shows the version (`appliedRevision`), and
+  the card shows no hash and no revision: those are behind its closed
+  "Technical details".
 - The step list is numbered from 1 with every step ticked by default, and Select
   all / Select none (protocol step indexes stay 0-based; only the display is
-  1-based). The default approves the whole plan; unticking steps lowers N,
+  1-based). The default applies the whole plan; unticking steps lowers N,
   partial approval of a non-empty proper subset
-  (m5-plan-review: "approve, reject and partial approve"; redesign 4.5 C1).
+  (m5-plan-review: "approve, reject and partial approve"; redesign 4.5 C1),
+  which the card says before the press: the unticked changes go back to the
+  plan's author and this plan closes.
 - Reusing open-source web DAW UI code requires a license check first (openDAW is
   AGPL).
 

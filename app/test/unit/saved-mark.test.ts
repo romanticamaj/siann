@@ -12,7 +12,7 @@ import { SavedMark, type SavedMarkClient } from '../../src/renderer/model/projec
 
 function fakeClient() {
   const listeners = new Set<() => void>();
-  let state = { epoch: 0, syncCount: 0 };
+  let state: { epoch: number; syncCount: number; sessionId: string | null } = { epoch: 0, syncCount: 0, sessionId: 'ses_0' };
   let revision: string | null = null;
   const client: SavedMarkClient = {
     getState: () => state,
@@ -36,8 +36,15 @@ function fakeClient() {
       revision = next;
       emit();
     },
-    epoch() {
-      state = { ...state, epoch: state.epoch + 1 };
+    // session.opened: an epoch, and the client names the opened session (a new
+    // one unless the client named it already: `sessionId`).
+    epoch(sessionId: string = `ses_${state.epoch + 1}`) {
+      state = { ...state, epoch: state.epoch + 1, sessionId };
+      emit();
+    },
+    // A new connection's auth reply names `sessionId`: no epoch (session-client.ts).
+    auth(sessionId: string) {
+      state = { ...state, sessionId };
       emit();
     },
   };
@@ -152,35 +159,102 @@ test('savedAt comes from the injected clock at saved(); the changes count is the
   mark.destroy();
 });
 
-test('a Save made for a project being served survives its epoch, whichever comes first; a failed open and the next epoch do not keep one', () => {
+// What the session client does when a project is created or opened (read
+// from model/session-client.ts and traced in the running app): the engine
+// publishes one session.opened, the first event that names the new session;
+// the client adopts the id and counts one epoch in the same update, then
+// syncs. The create's Save is sent once the client names the new session
+// (ProjectController's `served`), so it answers after the epoch, before or
+// after the sync. A Save belongs to the session the client names when it
+// answers; the time is dropped when an epoch names another session.
+test('a create: one epoch, the sync and the Save in either order; the Save\'s time stays until another session is opened', () => {
   const engine = fakeClient();
   const now = new Date('2026-12-24T06:32:00.000Z');
   const mark = new SavedMark(engine.client, () => now);
   engine.sync('r3');
   mark.saved('r3');
-  // New Project: opening(), session.create, session.save answers before the session.opened event.
-  mark.opening();
-  assert.equal(mark.savedAt(), null, 'the old project\'s Save is not the new one\'s');
+  // New Project: session.opened, then the Save before the sync lands.
+  engine.epoch('ses_a');
+  assert.equal(mark.savedAt(), null, 'the scratch session\'s Save is not the new project\'s');
   mark.saved('r1');
-  engine.epoch();
   engine.sync('r1');
   assert.deepEqual(mark.savedAt(), now);
   assert.equal(mark.getSnapshot(), false);
-  // The event first, then the Save.
-  mark.opening();
-  engine.epoch();
+  // An epoch that names the session the Save was made in (a session.opened
+  // reaching a connection whose auth reply already named it) keeps the time.
+  engine.epoch('ses_a');
+  engine.sync('r1');
+  assert.deepEqual(mark.savedAt(), now, 'the project did not change');
+  // Edits, a resync and a reconnect that names a restarted engine's session keep it too.
+  engine.head('r2');
+  engine.sync('r2');
+  engine.auth('ses_a2');
+  assert.deepEqual(mark.savedAt(), now);
+  // Another project: dropped.
+  engine.epoch('ses_b');
+  assert.equal(mark.savedAt(), null);
+  // The sync first, then the Save.
   engine.sync('r1');
   mark.saved('r1');
   assert.deepEqual(mark.savedAt(), now);
-  // Only the one epoch keeps it: the next (an engine restart, another project) drops it.
-  engine.epoch();
+  mark.destroy();
+});
+
+test('a Save of the project before, answered while the next one is being opened, is dropped at its epoch; a refused open keeps the open project\'s', () => {
+  const engine = fakeClient();
+  const now = new Date('2026-12-24T06:32:00.000Z');
+  const mark = new SavedMark(engine.client, () => now);
+  engine.sync('r3');
+  // Open is refused (session_locked): no epoch, the project is still the open one.
+  mark.saved('r3');
+  assert.deepEqual(mark.savedAt(), now);
+  // Save, then Open at once: session.save answers for the old session after
+  // session.open was sent and before its session.opened is read.
+  mark.saved('r3');
+  engine.epoch('ses_next');
   assert.equal(mark.savedAt(), null);
-  // A failed open: the epoch after it is not the project's.
+  // The auth reply of a new connection named the opened session before any
+  // epoch; the Save made in it survives the session.opened that follows.
+  engine.auth('ses_c');
   mark.saved('r1');
-  mark.opening();
+  engine.epoch('ses_c');
+  engine.sync('r1');
+  assert.deepEqual(mark.savedAt(), now);
+  mark.destroy();
+});
+
+// The project menu's first line is read when the top bar renders, and the
+// create's Save can answer after the opened session's first sync, when the
+// menu may already be open: the baseline and the mark do not change then
+// (the head is the saved revision already), only the time does, and the
+// listeners must hear it (start-projects.spec.ts (f) read "No changes since
+// it was opened" for good on a slow machine).
+test('a Save that changes only the time tells the listeners, and the stamp the top bar renders on changes', () => {
+  const engine = fakeClient();
+  let now = new Date('2026-12-24T06:32:00.000Z');
+  const mark = new SavedMark(engine.client, () => now);
+  engine.epoch('ses_a');
+  engine.sync('r1');
+  let told = 0;
+  mark.subscribe(() => (told += 1));
+  const before = mark.stamp();
+  assert.equal(mark.stamp(), before, 'the same string while nothing changed');
   mark.saved('r1');
-  mark.openFailed();
-  engine.epoch();
-  assert.equal(mark.savedAt(), null);
+  assert.equal(told, 1, 'the baseline was r1 already: the time alone changed');
+  assert.notEqual(mark.stamp(), before);
+  assert.equal(mark.getSnapshot(), false);
+  // A second Save a minute later moves the time again.
+  const first = mark.stamp();
+  now = new Date('2026-12-24T06:33:00.000Z');
+  mark.saved('r1');
+  assert.equal(told, 2);
+  assert.notEqual(mark.stamp(), first);
+  // The count of changes is in the stamp too: the line names it.
+  const saved = mark.stamp();
+  engine.head('r2');
+  const one = mark.stamp();
+  engine.head('r3');
+  assert.notEqual(one, saved);
+  assert.notEqual(mark.stamp(), one);
   mark.destroy();
 });

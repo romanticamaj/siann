@@ -401,7 +401,7 @@ const std::vector<std::string_view> kMethods = {
     "session.save",    "session.open",    "command.execute", "command.list",      "engine.about",
     "engine.capabilities", "plan.submit", "plan.status",     "plan.approve",      "plan.reject",
     "plan.apply",      "plan.rollback",   "plan.propose",    "proposal.merge",    "proposal.discard",
-    "audition.hear",   "audition.preview", "render.start",   "job.status",      "transport.play",    "transport.stop",
+    "audition.hear",   "audition.preview", "audition.take", "render.start",   "job.status",      "transport.play",    "transport.stop",
     "transport.locate", "engine.status", "plugin.instantiate", "plugin.open_editor", "plugin.close_editor",
     "plugin.set_parameter", "plugin.registry", "plugin.approve", "engine.devices", "engine.select_device",
     "engine.midi_inputs", "engine.select_midi_inputs", "engine.open_control_panel",
@@ -1705,7 +1705,13 @@ struct ProtocolServer::Impl {
                    {"revisions", Value(static_cast<double>(history.revisions().size()))},
                    {"branches", stringArray(history.branches())}};
         if (options.auditionPort != nullptr) {
-            out.emplace_back("heard", Value(heardName(heardSide())));
+            const HeardMark mark = heardSide();
+            out.emplace_back("heard", Value(heardName(mark)));
+            // Protocol v0 item 47: which take, while one is heard.
+            if (mark.take) {
+                out.emplace_back("take", Value(Object{{"trackId", Value(mark.take->trackId)},
+                                                      {"lane", Value(static_cast<int>(mark.take->lane))}}));
+            }
         }
         return Value(std::move(out));
     }
@@ -2302,6 +2308,8 @@ struct ProtocolServer::Impl {
                                       {"audition", Value(options.auditionPort != nullptr)},
                                       // m5c-engine-audition-ticked: audition.preview.
                                       {"auditionPreview", Value(options.auditionPort != nullptr)},
+                                      // Take audition (Protocol v0 item 47): audition.take.
+                                      {"auditionTake", Value(options.auditionPort != nullptr)},
                                       {"transport", Value(options.transportPort != nullptr)},
                                       {"render", Value(true)},
                                       // m6c-bounce: render.bounce.
@@ -2476,9 +2484,10 @@ struct ProtocolServer::Impl {
     // proposals of its plans or the ones it proposed (not_plan_actor otherwise).
     std::map<std::string, std::string, std::less<>> planActors_;
     std::map<command::BranchId, std::string, std::less<>> branchProposers_;
-    // Who started the plan preview heard (m5c-engine-audition-ticked): a UI
-    // connection, or an MCP session's agent (agentId set). Its end ends the
-    // preview; cleared once no preview is heard and when another session is served.
+    // Who started the plan preview heard (m5c-engine-audition-ticked) or the
+    // take heard (Protocol v0 item 47): a UI connection, or an MCP session's
+    // agent (agentId set). Its end ends the preview or the take audition;
+    // cleared once neither is heard and when another session is served.
     struct PreviewOwner {
         ConnectionId connection = 0;
         std::string agentId;
@@ -2954,11 +2963,37 @@ struct ProtocolServer::Impl {
         return success(request.requestId, Value(std::move(out)));
     }
 
-    // Command thread: ends the plan preview heard outside a request (its
-    // connection or MCP session ended) and says so at once.
+    // Take audition (Protocol v0 item 47): one take of a track heard in place
+    // of the chosen one, on main's head; nothing is committed.
+    std::string auditionTake(const Pending& request) {
+        const std::string_view method = "audition.take";
+        AuditionPort& auditionPort = requirePort();
+        onlyParams(request.params, {"trackId", "lane"}, method);
+        const std::string& trackId = requireString(request.params, "trackId", method);
+        const Value* given = request.params.find("lane");
+        const bool lane = given != nullptr && given->kind() == Value::Kind::number && given->asNumber() >= 0 &&
+                          given->asNumber() <= 255 &&
+                          given->asNumber() == static_cast<double>(static_cast<int>(given->asNumber()));
+        if (!lane) {
+            throw ProtocolError("invalid_params", "audition.take: lane is an integer from 0 to 255");
+        }
+        auditionPort.take(trackId, static_cast<std::uint8_t>(given->asNumber()));
+        // The connection (or MCP session) that started it; its end ends the audition.
+        previewOwner_ = PreviewOwner{request.connection, request.agentId};
+        return success(request.requestId, Value(heardJson(heardSide())));
+    }
+
+    // A plan preview or a take is heard: the sides that end with their owner.
+    bool transientHeard() const {
+        return options.auditionPort != nullptr &&
+               (options.auditionPort->previewed().has_value() || options.auditionPort->taken().has_value());
+    }
+
+    // Command thread: ends the plan preview or the take audition heard outside
+    // a request (its connection or MCP session ended) and says so at once.
     void endPreview() {
         previewOwner_.reset();
-        if (options.auditionPort == nullptr || !options.auditionPort->previewed()) {
+        if (!transientHeard()) {
             return;
         }
         options.auditionPort->hearMain();
@@ -2970,7 +3005,7 @@ struct ProtocolServer::Impl {
     // made its plan stale) is announced once; previewOwner_ outlives a
     // preview only then, since publishLifecycle clears it after a request.
     void publishPreviewEnded() {
-        if (!previewOwner_ || options.auditionPort == nullptr || options.auditionPort->previewed()) {
+        if (!previewOwner_ || options.auditionPort == nullptr || transientHeard()) {
             return;
         }
         previewOwner_.reset();
@@ -3519,6 +3554,9 @@ struct ProtocolServer::Impl {
         if (method == "audition.preview") {
             return auditionPreview(request);
         }
+        if (method == "audition.take") {
+            return auditionTake(request);
+        }
         if (method == "render.start") {
             return renderStart(request);
         }
@@ -3753,10 +3791,12 @@ struct ProtocolServer::Impl {
         }
     }
 
-    // What is heard: main, a branch, or a plan preview (m5c-engine-audition-ticked).
+    // What is heard: main, a branch, a plan preview (m5c-engine-audition-ticked)
+    // or a take (Protocol v0 item 47).
     struct HeardMark {
         std::optional<command::BranchId> branch;
         std::optional<AuditionPreviewData> preview;
+        std::optional<AuditionTakeData> take;
         friend bool operator==(const HeardMark&, const HeardMark&) = default;
     };
 
@@ -3764,14 +3804,19 @@ struct ProtocolServer::Impl {
         if (options.auditionPort == nullptr) {
             return {};
         }
-        return HeardMark{options.auditionPort->heard(), options.auditionPort->previewed()};
+        return HeardMark{options.auditionPort->heard(), options.auditionPort->previewed(),
+                         options.auditionPort->taken()};
     }
 
     static std::string heardName(const HeardMark& mark) {
+        if (mark.take) {
+            return "take";
+        }
         return mark.preview ? std::string("preview") : mark.branch.value_or("main");
     }
 
-    // audition.changed's payload: {heard}, or {heard: "preview", plan, steps}.
+    // audition.changed's payload: {heard}, {heard: "preview", plan, steps} or
+    // {heard: "take", trackId, lane}.
     static Object heardJson(const HeardMark& mark) {
         Object out{{"heard", Value(heardName(mark))}};
         if (mark.preview) {
@@ -3781,6 +3826,10 @@ struct ProtocolServer::Impl {
             }
             out.emplace_back("plan", Value(mark.preview->plan));
             out.emplace_back("steps", Value(std::move(ticked)));
+        }
+        if (mark.take) {
+            out.emplace_back("trackId", Value(mark.take->trackId));
+            out.emplace_back("lane", Value(static_cast<int>(mark.take->lane)));
         }
         return out;
     }
@@ -3826,7 +3875,7 @@ struct ProtocolServer::Impl {
         if (options.auditionPort != nullptr && heardAfter != heardBefore) {
             events.publish("audition.changed", heardJson(heardAfter));
         }
-        if (!heardAfter.preview) {
+        if (!heardAfter.preview && !heardAfter.take) {
             previewOwner_.reset();
         }
     }

@@ -77,18 +77,31 @@ export async function chooseGrid(page: Page, grid: GridType): Promise<void> {
   await expect(page.getByTestId('grid-type')).toHaveAttribute('data-grid', grid);
 }
 
-// Chooses a snap type from the snap field's menu (m5b-ui-edit-more; UI
-// redesign 3.2): the field's chevron opens it, a click elsewhere on the field
-// still turns snap on and off.
+// Chooses a snap type from the snap split's type button (m5c-ui-toolbar-ruler;
+// UI redesign 11.1): the second half of the split opens the menu, the first
+// half still turns snap on and off.
 export async function chooseSnapType(page: Page, type: SnapType): Promise<void> {
-  const field = page.getByTestId('snap-toggle');
-  const pressed = await field.getAttribute('aria-pressed');
-  await field.locator('svg').last().click();
+  const toggle = page.getByTestId('snap-toggle');
+  const field = page.getByTestId('snap-type');
+  const pressed = await toggle.getAttribute('aria-pressed');
+  await field.click();
   const menu = page.getByTestId('snap-type-menu');
   await expect(menu).toBeVisible();
   await menu.getByTestId(`snap-type-${type}`).click();
   await expect(menu).toHaveCount(0);
   await expect(field).toHaveAttribute('data-snap-type', type);
   // Opening the menu did not toggle snap.
-  await expect(field).toHaveAttribute('aria-pressed', pressed ?? 'true');
+  await expect(toggle).toHaveAttribute('aria-pressed', pressed ?? 'true');
+}
+
+// Turns triplets on or off from the grid menu (m5c-ui-toolbar-ruler).
+export async function setTriplet(page: Page, on: boolean): Promise<void> {
+  const field = page.getByTestId('grid-type');
+  if (((await field.getAttribute('data-triplet')) === 'true') === on) return;
+  await field.click();
+  const menu = page.getByTestId('grid-type-menu');
+  await expect(menu).toBeVisible();
+  await menu.getByTestId('grid-triplets').click();
+  await expect(menu).toHaveCount(0);
+  await expect(field).toHaveAttribute('data-triplet', String(on));
 }

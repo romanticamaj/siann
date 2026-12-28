@@ -178,7 +178,7 @@ test('the status bar shows device, latency, xruns and the side heard, and keeps 
   assert.match(outside, /<span class="devseg" data-part="status-device" data-testid="device" data-state="running"><span class="lead">fake · <\/span><b class="num">48 kHz<\/b> \/ <b class="num">256<\/b> · <span class="num" data-testid="latency">15\.0 ms<\/span><\/span>/);
   assert.match(outside, /<span data-part="status-xruns"><b class="num" data-testid="xruns">0<\/b> xruns<\/span>/);
   // The side heard in words (m5-ui-plan-panel): main or proposal, never a branch id; lower-case in the bar.
-  assert.match(outside, /<span class="hear" data-part="status-hearing"><svg class="i s"[^>]*>.*?<\/svg>Hearing <b data-testid="status-heard" data-heard="main">main<\/b><\/span>/);
+  assert.match(outside, /<span class="hear" data-part="status-hearing"><svg class="i s"[^>]*>.*?<\/svg>Hearing <b data-testid="status-heard" data-heard="main">original<\/b><\/span>/);
   assert.match(outside, /data-testid="saved-revision"/);
   assert.match(outside, /data-testid="locale-switch"/);
   // The diagnostics row's test id is about-track-count (UI redesign 10.8, 4): track-count is the track list head's count.
@@ -215,9 +215,9 @@ test('without engine.status or audition.hear in the capabilities, or before an a
 // in the mockup's words in every locale (UI redesign 10.7, 1).
 test('the status bar has the mockup\'s structure and words in en, zh-Hant and zh-Hans', () => {
   const words = {
-    en: { xruns: 'xruns', hearing: 'Hearing', main: 'main', saved: 'Saved', locale: 'English' },
-    'zh-Hant': { xruns: '次中斷', hearing: '監聽', main: '主線', saved: '已儲存', locale: '繁體中文' },
-    'zh-Hans': { xruns: '次中断', hearing: '监听', main: '主线', saved: '已保存', locale: '简体中文' },
+    en: { xruns: 'xruns', hearing: 'Hearing', main: 'original', saved: 'Saved', locale: 'English' },
+    'zh-Hant': { xruns: '次中斷', hearing: '監聽', main: '原本', saved: '已儲存', locale: '繁體中文' },
+    'zh-Hans': { xruns: '次中断', hearing: '监听', main: '原本', saved: '已保存', locale: '简体中文' },
   } as const;
   const plans = new PlanStore();
   plans.setHeard('main');
@@ -321,4 +321,36 @@ test('dropouts, lost, cannot open and none have the mockup\'s markup, and no eng
     // Only a running device shows the xruns.
     assert.ok(!html.includes('data-part="status-xruns"'), html);
   }
+});
+
+// Take audition (UI redesign 3.5 (f)): while a take is heard the hearing segment
+// names it in place of "main", in the catalog's words for a take.
+test('while a take is heard the hearing segment reads "take N" in every locale', () => {
+  const plans = new PlanStore();
+  plans.setHeard('take', { trackId: 'trk_v', lane: 1 });
+  const caps: Capabilities = { methods: ['engine.status', 'audition.hear', 'audition.take'], features: { auditionTake: true } };
+  const words = { en: ['Hearing', 'take 2'], 'zh-Hant': ['監聽', '第 2 次'], 'zh-Hans': ['监听', '第 2 次'] } as const;
+  for (const [locale, [hearing, take]] of Object.entries(words) as Array<[keyof typeof words, readonly [string, string]]>) {
+    installLocaleStore(fixedLocale(locale));
+    try {
+      const bar = renderToStaticMarkup(
+        <CapabilitiesContext.Provider value={caps}>
+          <StatusBar client={disconnectedClient()} plans={plans} engineStatus={statusSource(STATUS)} />
+        </CapabilitiesContext.Provider>,
+      );
+      assert.ok(bar.includes(`</svg>${hearing} <b data-testid="status-heard" data-heard="take">${take}</b></span>`), `${locale}: ${bar.slice(bar.indexOf('status-hearing') - 40, bar.indexOf('status-hearing') + 400)}`);
+      assert.match(bar, /<span class="hear" data-part="status-hearing" title="[^"]+">/, locale);
+    } finally {
+      installLocaleStore(fixedLocale('en'));
+    }
+  }
+  // Main again: the words of before.
+  plans.setHeard('main');
+  const bar = renderToStaticMarkup(
+    <CapabilitiesContext.Provider value={caps}>
+      <StatusBar client={disconnectedClient()} plans={plans} engineStatus={statusSource(STATUS)} />
+    </CapabilitiesContext.Provider>,
+  );
+  assert.ok(bar.includes('<span class="hear" data-part="status-hearing"><svg'), 'no title while main is heard');
+  assert.ok(bar.includes('<b data-testid="status-heard" data-heard="main">original</b>'));
 });

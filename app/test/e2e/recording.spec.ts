@@ -448,13 +448,13 @@ test('while a proposal is heard Record, the In selector and the monitor are disa
   await expect.poll(armed).toEqual(['trk_rec']);
   const record = page.getByTestId('transport-record');
   await expect(record).not.toHaveAttribute('aria-disabled', 'true');
-  // A plan on the source track, auditioned: the branch is heard.
+  // A plan on the source track, listened to (B, a preview): the plan is heard.
   const agent = await agentFor(app!);
   const hash = (await agent.tool('submit_plan', { steps: [{ op: 'track.set_gain', trackId: 'trk_src', gainMilliDb: -6000 }] })).hash as string;
   await selectPlan(page, hash);
-  await page.getByTestId('plan-audition').click();
+  await page.getByTestId('plan-listen-b').click();
   await expect.poll(async () => (await engine!.call('session.inspect')).heard as string).not.toBe('main');
-  await expect(page.getByTestId('hear-proposal')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('plan-listen-b')).toHaveAttribute('aria-pressed', 'true');
   const head = (await engine!.call('session.inspect')).revision as string;
   const guarded = async (control: Locator) => expect(control).toHaveAttribute('title', en['guard.structural']);
 
@@ -486,7 +486,7 @@ test('while a proposal is heard Record, the In selector and the monitor are disa
 
   // With main heard every control goes again.
   await engine!.call('audition.hear', { side: 'main' });
-  await expect(page.getByTestId('hear-main')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('plan-listen-a')).toHaveAttribute('aria-pressed', 'true');
   await expect(record).not.toHaveAttribute('aria-disabled', 'true');
   await expect(select).toBeEnabled();
   await expect(monitor).toBeEnabled();

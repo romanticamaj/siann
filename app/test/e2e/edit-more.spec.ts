@@ -579,7 +579,7 @@ test('the snap types: Events snaps a dragged clip to another clip\'s edge, Magne
   ]);
   await setSnap(true);
   await chooseSnapType(page, 'events');
-  await expect(page.getByTestId('snap-toggle').locator('em')).toHaveText('Events');
+  await expect(page.getByTestId('snap-type').locator('em')).toHaveText('Events');
   expect((await hook<{ type: string }>('snap')).type).toBe('events');
   const fpp = (await view()).framesPerPixel;
   await operation(
@@ -639,20 +639,12 @@ test('an engine without clip.remove leaves the Glue and Erase boxes empty, in th
   await expect(page.getByTestId('tool-split')).toBeVisible();
   for (const id of ['tool-4', 'tool-5']) await expect(page.locator(`[data-part="${id}"]`)).toHaveCount(0);
   for (const id of ['tool-glue', 'tool-erase']) await expect(page.getByTestId(id)).toHaveCount(0);
-  const empty = relaunched.locator('.tool-empty');
-  // Glue, Erase and (m6a-ui-tools) Range Selection, whose operations remove clips too.
-  await expect(empty).toHaveCount(3);
+  // Glue, Erase and (m6a-ui-tools) Range Selection, whose operations remove
+  // clips too, are absent and take no space (m5c-ui-toolbar-ruler, 11.2).
+  await expect(relaunched.locator('.tool-empty')).toHaveCount(0);
   await expect(page.locator('[data-part="tool-2"]')).toHaveCount(0);
-  for (const box of await empty.all()) {
-    await expect(box).toHaveAttribute('aria-hidden', 'true');
-    expect(await box.getAttribute('role')).toBeNull();
-    expect(await box.getAttribute('tabindex')).toBeNull();
-    // The box keeps a tool's space (--tool-w), empty.
-    expect((await box.boundingBox())!.width).toBeGreaterThan(0);
-    expect(await box.textContent()).toBe('');
-  }
-  // The tool group keeps its nine boxes and its row.
-  await expect(relaunched.locator(':scope > *')).toHaveCount(9);
+  // The tool group keeps its row with the six tools left.
+  await expect(relaunched.locator('button.b')).toHaveCount(6);
   const reducedBox = await relaunched.boundingBox();
   expect(Math.abs(reducedBox!.y - full!.y)).toBeLessThanOrEqual(1);
   // 4 and 5 do nothing; a click with the arrow still selects.

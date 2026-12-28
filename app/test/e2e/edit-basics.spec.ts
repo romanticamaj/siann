@@ -570,13 +570,13 @@ test('J toggles snap; grid Bar and Beat put a dragged clip on their lines; Adapt
   test.setTimeout(150_000);
   await launchWith([{ clipId: 'clp_s', trackId: 'trk_a', position: 0, length: 24000 }]);
   // Snap is on by default, grid Adapt to Zoom (UI redesign spec 4.5 C10).
-  expect(await snapState()).toEqual({ on: true, grid: 'adapt', type: 'grid' });
+  expect(await snapState()).toEqual({ on: true, grid: 'adapt', type: 'grid', triplet: false });
   await focusProject();
   await page.keyboard.press('KeyJ');
-  await expect.poll(snapState).toEqual({ on: false, grid: 'adapt', type: 'grid' });
+  await expect.poll(snapState).toEqual({ on: false, grid: 'adapt', type: 'grid', triplet: false });
   await expect(page.getByTestId('snap-toggle')).toHaveAttribute('aria-pressed', 'false');
   await page.keyboard.press('KeyJ');
-  await expect.poll(snapState).toEqual({ on: true, grid: 'adapt', type: 'grid' });
+  await expect.poll(snapState).toEqual({ on: true, grid: 'adapt', type: 'grid', triplet: false });
   await expect(page.getByTestId('snap-toggle')).toHaveAttribute('aria-pressed', 'true');
 
   const dropAt = async (dx: number, expected: (position: number) => void) =>

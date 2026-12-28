@@ -209,7 +209,8 @@ Deferred:
    submitted and reads them with `plan_status`).
 2. Plans stay in engine memory and are not persisted in the bundle (spec,
    "Plans"); a relaunch or `session.open` empties the review list.
-3. For `m5c-ui-plans` (from m5c-engine-audition-ticked): the app reads
+3. Done by `m5c-ui-plans` (UI redesign 11.1 and 4.5 C5): the preview is named from the event's `plan` and `steps`, and while it is heard the edit guard blocks what it blocks for a branch, a fader gesture committing onto main with the preview following it.
+   Before it: for `m5c-ui-plans` (from m5c-engine-audition-ticked): the app reads
    `heard: "preview"` as a proposal branch. `PlanStore`'s `audition.changed`
    handler stores it as the heard side (`app/src/renderer/model/plan-store.ts`),
    `structuralBlocked` (`model/edit-guard.ts`) then disables structural edits,
@@ -377,10 +378,10 @@ None of these blocks M5b; each has no owner yet unless it names one.
 
 No owner yet for any of these.
 
-1. The take lanes' listen button (the arrange mockup's `takes-a` draws a speaker on
-   each lane header): the engine cannot play one take without changing the document,
-   so the button is absent (UI redesign 3.5). It needs an engine way to audition a
-   lane, as plans are auditioned.
+1. Done (take audition, 2026-12-27): the take lanes' listen button (the arrange
+   mockup's `takes-a` draws a speaker on each lane header) plays its take through
+   `audition.take`, which changes no document, revision or plan (UI redesign 3.5 (f);
+   architecture spec, Protocol v0 item 47).
 2. MIDI take lanes: a loop recording on an instrument track gives MIDI clips with a
    lane, and the app draws no MIDI clip yet, so they get no take lane, no choice and
    no Keep or Takes to tracks.
@@ -436,6 +437,16 @@ Left by the review at landing, 2026-12-24:
 7. A project on a network share cannot be created or listed: the shell refuses
    a share path as the engine's `session.create` does (UI redesign 11.1,
    "Paths from the renderer").
+
+## After m5c-ui-toolbar-ruler (decided in its spec check)
+
+1. The hint line's "Right-click: menu" (toolbar-a's `#hintLine`) is left to
+   `m5c-ui-clips-automation`, which owns the clip menu it names; until then the
+   line names the tool, its sentence and the previous and next tool keys.
+2. The ruler's "Seconds" (ruler-markers' menu, drawn disabled "not supported by
+   the ruler yet") is phase 3: the ruler reads bars and beats only, and the menu
+   leaves both the Bars + Beats check and Seconds out rather than show an item
+   that does nothing.
 
 ## Where tests run
 

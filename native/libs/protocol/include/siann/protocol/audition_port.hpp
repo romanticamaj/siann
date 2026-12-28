@@ -34,6 +34,14 @@ struct AuditionPreviewData {
     friend bool operator==(const AuditionPreviewData&, const AuditionPreviewData&) = default;
 };
 
+// A take heard (take audition, Protocol v0 item 47): the track and the lane.
+struct AuditionTakeData {
+    std::string trackId;
+    std::uint8_t lane = 0;
+
+    friend bool operator==(const AuditionTakeData&, const AuditionTakeData&) = default;
+};
+
 // Thrown by a port. Codes: audition_budget_exceeded (with budget()),
 // audition_not_found, audition_unavailable.
 class AuditionPortError : public std::runtime_error {
@@ -85,6 +93,20 @@ public:
     virtual std::optional<AuditionPreviewData> previewed() const { return std::nullopt; }
     // A plan's state changed: a preview of a plan no longer validated ends.
     virtual void plansChanged() {}
+
+    // Take audition (spec, "Proposal audition (A/B)", decided 2026-12-27;
+    // Protocol v0 item 47). Hears the take on `lane` of `trackId` in place of
+    // the track's chosen one, on main's head, replacing the side heard; nothing
+    // is committed. Throws command::CommandError not_found or
+    // AuditionPortError; a refusal changes nothing. A port without an
+    // auditioner answers audition_unavailable.
+    virtual void take(const std::string& trackId, std::uint8_t lane) {
+        (void)trackId;
+        (void)lane;
+        throw AuditionPortError("audition_unavailable", "this port cannot hear a take");
+    }
+    // The take heard, or nothing (heard() is then main or a branch).
+    virtual std::optional<AuditionTakeData> taken() const { return std::nullopt; }
 };
 
 }  // namespace siann::protocol

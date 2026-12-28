@@ -15,14 +15,29 @@
 // Magnetic Cursor, magnetic to the project cursor. A magnetic type moves a
 // frame to the nearest target within SNAP_MAGNET_PX at the zoom and leaves it
 // where it is otherwise; the targets come in a SnapContext (snapContext),
-// which never holds a clip being dragged. Framework-free.
+// which never holds a clip being dragged.
+//
+// The note values of m5c-ui-toolbar-ruler (spec 3.2 "Grid type", 11.1): 1/2,
+// 1/4, 1/8, 1/16 and 1/32 notes, each straight or a triplet (two thirds of
+// it, the Triplets switch); a triplet does not apply to Bar, Beat or Adapt to
+// Zoom, which keep their step. Framework-free.
 
 import type { TempoPoint } from '../model/document';
 import type { Snapshot } from '../model/read-model';
 import { BEATS_PER_BAR, TICKS_PER_BAR, TICKS_PER_QUARTER, framesToTicks, tempoSegments, ticksToFrames } from './musical-time';
 
-export type GridType = 'bar' | 'beat' | 'adapt';
-export const GRID_TYPES: readonly GridType[] = ['bar', 'beat', 'adapt'];
+export type NoteValue = '1/2' | '1/4' | '1/8' | '1/16' | '1/32';
+export type GridType = 'bar' | 'beat' | NoteValue | 'adapt';
+// In the grid menu's order.
+export const GRID_TYPES: readonly GridType[] = ['bar', 'beat', '1/2', '1/4', '1/8', '1/16', '1/32', 'adapt'];
+// A note value's length in ticks, straight.
+const NOTE_TICKS: Readonly<Record<NoteValue, number>> = Object.freeze({
+  '1/2': TICKS_PER_QUARTER * 2,
+  '1/4': TICKS_PER_QUARTER,
+  '1/8': TICKS_PER_QUARTER / 2,
+  '1/16': TICKS_PER_QUARTER / 4,
+  '1/32': TICKS_PER_QUARTER / 8,
+});
 
 export type SnapType = 'grid' | 'gridRelative' | 'events' | 'cursor';
 export const SNAP_TYPES: readonly SnapType[] = ['grid', 'gridRelative', 'events', 'cursor'];
@@ -32,10 +47,12 @@ export interface SnapSettings {
   readonly grid: GridType;
   // Grid when absent.
   readonly type?: SnapType;
+  // Triplets (m5c-ui-toolbar-ruler); off when absent. A note value only.
+  readonly triplet?: boolean;
 }
 
-// Snap on, grid Adapt to Zoom (4.5 C10), type Grid.
-export const DEFAULT_SNAP: SnapSettings = Object.freeze({ on: true, grid: 'adapt', type: 'grid' });
+// Snap on, grid Adapt to Zoom (4.5 C10), type Grid, no triplets.
+export const DEFAULT_SNAP: SnapSettings = Object.freeze({ on: true, grid: 'adapt', type: 'grid', triplet: false });
 
 // The reach of Events and Magnetic Cursor, in CSS pixels at the current zoom.
 export const SNAP_MAGNET_PX = 8;
@@ -89,14 +106,24 @@ export const ADAPT_STEPS_TICKS: readonly number[] = Object.freeze([
 export const SNAP_MIN_PX = 10;
 
 export function isGridType(value: unknown): value is GridType {
-  return value === 'bar' || value === 'beat' || value === 'adapt';
+  return typeof value === 'string' && (GRID_TYPES as readonly string[]).includes(value);
 }
 
-// The grid step in ticks; Adapt to Zoom needs the pixels a tick is wide.
-export function gridStepTicks(grid: GridType, pxPerTick = 0): number {
-  if (grid === 'bar') return TICKS_PER_BAR;
-  if (grid === 'beat') return TICKS_PER_QUARTER;
-  return ADAPT_STEPS_TICKS.find((step) => step * pxPerTick >= SNAP_MIN_PX) ?? TICKS_PER_BAR;
+// Whether the Triplets switch applies to a grid: the note values only.
+export function tripletApplies(grid: GridType): grid is NoteValue {
+  return grid !== 'bar' && grid !== 'beat' && grid !== 'adapt';
+}
+
+// The grid step in ticks, of a grid type or of the grid and its triplet
+// switch; Adapt to Zoom needs the pixels a tick is wide.
+export function gridStepTicks(grid: GridType | { readonly grid: GridType; readonly triplet?: boolean }, pxPerTick = 0): number {
+  const type = typeof grid === 'string' ? grid : grid.grid;
+  const triplet = typeof grid === 'string' ? false : grid.triplet === true;
+  if (type === 'bar') return TICKS_PER_BAR;
+  if (type === 'beat') return TICKS_PER_QUARTER;
+  if (type === 'adapt') return ADAPT_STEPS_TICKS.find((step) => step * pxPerTick >= SNAP_MIN_PX) ?? TICKS_PER_BAR;
+  const straight = NOTE_TICKS[type];
+  return triplet ? (straight * 2) / 3 : straight;
 }
 
 // How many pixels a tick is wide at a zoom, at the tempo in force at `atFrame`.
@@ -111,9 +138,22 @@ export function pixelsPerTick(framesPerPixel: number, tempo: readonly TempoPoint
 // The nearest grid line of `stepTicks` to a frame, never before 0.
 export function snapFrame(frame: bigint, stepTicks: number, tempo: readonly TempoPoint[], sampleRate: number): bigint {
   if (frame <= 0n) return 0n;
-  const ticks = framesToTicks(Number(frame), tempo, sampleRate);
-  const line = Math.round(ticks / stepTicks) * stepTicks;
-  return BigInt(Math.max(0, ticksToFrames(line, tempo, sampleRate)));
+  // The ticks are rounded, so the nearest line is chosen in frames, from the
+  // lines either side (a tie goes to the later one).
+  const at = Number(frame);
+  const base = Math.floor(framesToTicks(at, tempo, sampleRate) / stepTicks);
+  let best = 0;
+  let distance = Infinity;
+  for (let n = base - 1; n <= base + 1; n += 1) {
+    if (n < 0) continue;
+    const line = ticksToFrames(n * stepTicks, tempo, sampleRate);
+    const d = Math.abs(line - at);
+    if (d <= distance) {
+      best = line;
+      distance = d;
+    }
+  }
+  return BigInt(Math.max(0, best));
 }
 
 export type Snapper = (frame: bigint) => bigint;
@@ -160,7 +200,7 @@ export function snapperFor(
     const reach = reachOf(framesPerPixel);
     return (frame) => magnet(frame, targets, reach) ?? frame;
   }
-  const step = gridStepTicks(settings.grid, pixelsPerTick(framesPerPixel, tempo, sampleRate, atFrame));
+  const step = gridStepTicks(settings, pixelsPerTick(framesPerPixel, tempo, sampleRate, atFrame));
   return (frame) => snapFrame(frame, step, tempo, sampleRate);
 }
 
@@ -202,7 +242,7 @@ export function moveSnapperFor(settings: SnapSettings, env: SnapEnv, ignore = fa
   }
   const grid = snapperFor(settings, framesPerPixel, tempo, sampleRate, false, atFrame);
   if (type === 'grid') return (start, _length, delta) => snappedMoveDelta(start, delta, grid);
-  const step = gridStepTicks(settings.grid, pixelsPerTick(framesPerPixel, tempo, sampleRate, atFrame));
+  const step = gridStepTicks(settings, pixelsPerTick(framesPerPixel, tempo, sampleRate, atFrame));
   return (start, _length, delta) => {
     const from = framesToTicks(Number(start), tempo, sampleRate);
     const to = framesToTicks(Number(start + delta), tempo, sampleRate);
@@ -219,7 +259,7 @@ export function moveSnapperFor(settings: SnapSettings, env: SnapEnv, ignore = fa
 // One grid step at a zoom in frames, from `atFrame` (at least 1): the least
 // gap a dragged locator end keeps from the other (m5-ui-loop-click; spec 3.2).
 export function gridStepFrames(settings: SnapSettings, framesPerPixel: number, tempo: readonly TempoPoint[], sampleRate: number, atFrame: bigint): bigint {
-  const step = gridStepTicks(settings.grid, pixelsPerTick(framesPerPixel, tempo, sampleRate, atFrame));
+  const step = gridStepTicks(settings, pixelsPerTick(framesPerPixel, tempo, sampleRate, atFrame));
   const at = Number(atFrame);
   const next = ticksToFrames(framesToTicks(at, tempo, sampleRate) + step, tempo, sampleRate);
   return BigInt(Math.max(1, Math.round(next - at)));

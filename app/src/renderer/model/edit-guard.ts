@@ -9,7 +9,8 @@
 
 export const GUARD_REASON = 'guard.structural' as const;
 
-// True while the side heard is a proposal branch (not main, not unknown).
+// True while the side heard is a proposal branch or a plan preview
+// (m5c-ui-plans: "preview"), not main and not unknown.
 export function structuralBlocked(heard: string | null): boolean {
   return heard !== null && heard !== 'main';
 }

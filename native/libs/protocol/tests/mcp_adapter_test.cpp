@@ -36,7 +36,7 @@ namespace {
 const std::vector<std::string> kTools = {
     "list_commands",  "describe_capabilities", "inspect_session", "submit_plan",   "plan_status",
     "approve_plan",   "reject_plan",           "apply_plan",      "rollback_plan", "propose_plan",
-    "audition",       "audition_plan",         "merge_proposal",  "discard_proposal", "execute",  "job_status",
+    "audition",       "audition_plan",         "audition_take",   "merge_proposal",  "discard_proposal", "execute",  "job_status",
     "render",         "bounce",                "open_session",    "save_session",  "play",          "stop",
     "locate",         "set_cycle",             "set_click",       "set_punch",     "set_preroll",
     "set_count_in",   "engine_status",         "list_devices",
@@ -51,7 +51,7 @@ const std::vector<std::string> kTools = {
 // count-in (m5b-engine-punch-count-in) three that start nothing.
 const std::vector<std::string> kProposeTools = {
     "list_commands", "describe_capabilities", "inspect_session", "submit_plan", "plan_status", "reject_plan",
-    "propose_plan",  "audition",              "discard_proposal", "job_status", "render",     "save_session",
+    "propose_plan",  "audition",              "audition_take",    "discard_proposal", "job_status", "render",     "save_session",
     "play",          "stop",                  "locate",           "set_cycle",  "set_click",  "set_punch",
     "set_preroll",   "set_count_in",          "engine_status",
     "list_devices",  "list_midi_inputs",      "list_plans",         "preview_plan",     "next_request", "answer_request",
@@ -551,6 +551,8 @@ TEST_CASE("every tool maps onto its protocol method", "[protocol][mcp]") {
     CHECK(at(mcp.error("propose_plan", Value(Object{{"plan", Value(none)}})), "code").asString() == "not_found");
     CHECK(at(mcp.error("audition", Value(Object{{"side", Value("main")}})), "code").asString() ==
           "audition_unavailable");
+    CHECK(at(mcp.error("audition_take", Value(Object{{"trackId", Value("trk_a")}, {"lane", Value(0)}})), "code")
+              .asString() == "audition_unavailable");
     CHECK(at(mcp.error("merge_proposal", Value(Object{{"branch", Value("p1")}})), "code").asString() == "not_found");
     CHECK(at(mcp.error("discard_proposal", Value(Object{{"branch", Value("p1")}})), "code").asString() ==
           "not_found");

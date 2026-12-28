@@ -156,6 +156,36 @@ test('(a) a first launch: the name field has the focus; a name and Enter create 
   await expect(page.getByTestId('session-name')).not.toHaveAttribute('data-unsaved', 'true');
 });
 
+// The review of wave 5 (2026-12-28): "Will create" broke its path inside a
+// folder's name. It breaks after a separator, or at a space between the words
+// of a name ("Untitled Project 1", where the browser may break as in any
+// text), never inside a word: every line but the last ends with \\, / or
+// white space.
+test('(h) the "Will create" path wraps after a separator, never inside a name', async () => {
+  await launch();
+  await startView();
+  const where = page.getByTestId('start-where');
+  await expect(where.locator('wbr')).not.toHaveCount(0);
+  const lines = await where.evaluate((el) => {
+    const out = new Map<number, string>();
+    for (const node of el.childNodes) {
+      if (node.nodeType !== Node.TEXT_NODE) continue;
+      const text = node.textContent ?? '';
+      for (let i = 0; i < text.length; i += 1) {
+        const range = document.createRange();
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        const top = Math.round(range.getBoundingClientRect().top);
+        out.set(top, (out.get(top) ?? '') + text[i]);
+      }
+    }
+    return [...out.entries()].sort((a, b) => a[0] - b[0]).map((entry) => entry[1]);
+  });
+  expect(lines.join('')).toBe(await where.textContent());
+  expect(lines.length, 'the path is long enough to wrap in the form').toBeGreaterThan(1);
+  for (const line of lines.slice(0, -1)) expect(line, `a line break inside a word: ${lines.join(' | ')}`).toMatch(/[\\/\s]$/);
+});
+
 test('(b) an existing name: Create disabled, nothing sent, the bundle untouched; Use "name 2" creates the sibling', async () => {
   const taken = createBundle(path.join(projects, 'Taken.siann'), 'Taken');
   const before = tree(taken);
@@ -328,6 +358,30 @@ test('(f) the project menu: Save clears the dot, the first line before and after
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('session-name')).toHaveAttribute('data-name', 'Menu Song');
   expect((await sentParams('session.open')).at(-1)).toEqual({ path: bundle });
+});
+
+// The menu's first line is read when the top bar renders. A Save that changes
+// neither the mark nor the baseline (the head is the saved revision already)
+// changes the time alone, and the line must follow it: the create's Save can
+// answer after the menu was opened ((f) read "No changes since it was opened"
+// for good on a slow machine).
+test('(h) the project menu\'s first line follows a Save that answers while the menu is open', async () => {
+  const one = createBundle(path.join(projects, 'One.siann'), 'One');
+  writeRecord([{ path: one, openedAt: new Date(Date.now() - 3_600_000).toISOString() }]);
+  // The launch opens the bundle opened last.
+  await launch();
+  const button = page.getByTestId('session-name');
+  await expect(button).toHaveAttribute('data-name', 'One');
+  await button.click();
+  const head = page.getByTestId('project-menu-head');
+  // Opened and not saved in this run.
+  await expect(head).toHaveText(en['saved.unchanged'].replace('{name}', 'One'));
+  // Save from the application menu, the project menu still open.
+  await expect.poll(() => app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('project.save')?.enabled ?? false)).toBe(true);
+  await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('project.save')!.click());
+  await expect(page.getByTestId('project-menu')).toBeVisible();
+  await expect(head).toHaveText(new RegExp(`^One · ${en['saved.saved'].replace('{name} · ', '').replace('{time}', '\\d\\d:\\d\\d')}$`));
+  await expect(button).not.toHaveAttribute('data-unsaved', 'true');
 });
 
 test('(g) the shell takes no path on the window\'s word: a folder it did not issue, a share and an invented bundle are refused, and the record does not change', async () => {

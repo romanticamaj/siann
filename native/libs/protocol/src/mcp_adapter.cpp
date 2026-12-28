@@ -62,6 +62,12 @@ const std::vector<McpTool> kTools = {
      "Hears the ticked steps of a plan that waits for review (every step without steps) on main's head, without "
      "approving or splitting it; audition with side main ends it.",
      R"({"type":"object","properties":{"plan":{"type":"string","description":"the plan hash, sha256:<hex>"},"steps":{"type":"array","items":{"type":"integer","minimum":0},"minItems":1,"uniqueItems":true,"description":"0-based step indexes; omitted, every step"}},"required":["plan"],"additionalProperties":false})"},
+    // Take audition (Protocol v0 item 47): it changes what is heard and nothing
+    // else, as audition does, so propose; audition {side: main} ends it.
+    {"audition_take", "audition.take", McpScope::propose,
+     "Hears one take of a track (a lane; take N is lane N - 1) in place of the chosen one, without choosing it: "
+     "no revision, no plan, the document unchanged. It ends on any commit on main; audition with side main ends it.",
+     R"({"type":"object","properties":{"trackId":{"type":"string","description":"the track"},"lane":{"type":"integer","minimum":0,"maximum":255,"description":"the take's lane, 0-based"}},"required":["trackId","lane"],"additionalProperties":false})"},
     {"merge_proposal", "proposal.merge", McpScope::trusted, "Merges a proposal branch into main.", kBranchOnly},
     {"discard_proposal", "proposal.discard", McpScope::propose, "Discards a proposal branch; under the propose scope only one this agent proposed or of its own plan.", kBranchOnly},
     {"execute", "command.execute", McpScope::trusted, "Executes commands on main as one revision.",

@@ -20,6 +20,16 @@ test('structural edits are blocked only while a branch is heard', () => {
   assert.equal(structuralBlocked(null), false, 'an unknown side (no engine, no auditioner) blocks nothing');
 });
 
+// m5c-ui-plans: a plan preview (audition.preview) is heard as "preview";
+// command.execute would commit onto the project while the sound is the plan's,
+// so structural edits are blocked while it is heard, with words that say how
+// to end it.
+test('structural edits are blocked while a plan preview is heard, and the reason says to stop listening', () => {
+  assert.equal(structuralBlocked('preview'), true);
+  assert.equal(en[GUARD_REASON], 'Not while listening to a plan: stop listening to edit');
+  for (const catalog of [en, zhHant, zhHans]) assert.doesNotMatch(catalog[GUARD_REASON], /proposal|提案/i);
+});
+
 test('the table of structural ops', () => {
   const structural = [
     'clip.place',

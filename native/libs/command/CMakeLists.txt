@@ -3,6 +3,7 @@ add_library(siann_command
   src/commands.cpp
   src/history.cpp
   src/plan.cpp
+  src/take.cpp
 )
 add_library(siann::command ALIAS siann_command)
 target_include_directories(siann_command PUBLIC include)
@@ -21,6 +22,7 @@ if(SIANN_BUILD_TESTS)
     tests/midi_commands_test.cpp
     tests/plan_hash_test.cpp
     tests/plan_test.cpp
+    tests/take_test.cpp
     tests/write_pass_test.cpp
   )
   target_link_libraries(siann_command_tests PRIVATE siann::command Catch2::Catch2WithMain)

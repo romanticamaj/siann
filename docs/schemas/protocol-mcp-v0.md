@@ -135,6 +135,7 @@ same JSON-RPC `id` runs against the session served now.
 | `propose_plan` | `plan.propose` | propose | `{plan}` |
 | `audition` | `audition.hear` | propose | `{side: "main" \| "<branch>"}` |
 | `audition_plan` | `audition.preview` | trusted | `{plan, steps?: [index]}` |
+| `audition_take` | `audition.take` | propose | `{trackId, lane}` |
 | `merge_proposal` | `proposal.merge` | trusted | `{branch}` |
 | `discard_proposal` | `proposal.discard` | propose | `{branch}` |
 | `execute` | `command.execute` | trusted | `{commands: [command]}` |
@@ -338,6 +339,12 @@ the command thread with the agent the request's `Mcp-Session-Id` names:
   cached). `audition {side: "main"}` stays `propose`, so an agent can end a
   preview the user started but cannot start one. A preview a trusted agent
   started ends when its MCP session ends (DELETE or idling).
+- `audition_take` (`audition.take`, take audition) hears one take of a track
+  in place of the chosen one. It is `propose`, as `audition` is: it changes only
+  what the user hears, commits nothing, stores no plan and leaves the document
+  as it is, and any commit on main ends it. An agent can compare takes with it
+  before it proposes a comp. The audition an agent started ends when its MCP
+  session ends; `audition {side: "main"}` ends anyone's.
 
 ### Methods without a tool
 

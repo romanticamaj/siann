@@ -76,8 +76,11 @@ export interface TopBarProps {
   readonly loopClick: LoopClickController;
   // What undo and redo can do now (redo dims with nothing to redo).
   readonly history: Pick<UndoHistory, 'getSnapshot' | 'subscribe'>;
-  // The saved mark (model/project.ts SavedMark): true while the head is newer than the last save.
-  readonly saved?: { getSnapshot(): boolean; subscribe(listener: () => void): () => void };
+  // The saved mark (model/project.ts SavedMark): true while the head is newer
+  // than the last save. Its stamp changes with the time of the last Save and
+  // the count of changes too: the bar renders on it, so the menu's first line
+  // (read on every render) follows a Save that answers while the menu is open.
+  readonly saved?: { getSnapshot(): boolean; stamp?(): string; subscribe(listener: () => void): () => void };
   // The start view is up: the scratch bundle's name is not shown.
   readonly nameHidden?: boolean;
   // The project menu's entries (ProjectMenu.tsx projectMenuEntries), or how
@@ -92,6 +95,7 @@ export interface TopBarProps {
 }
 
 const noMark = { getSnapshot: () => false, subscribe: () => () => undefined };
+const noStamp = (): string => '';
 
 // The mockup's span.dsp (mockup.html line 242): DSP, the bar, the percentage.
 function DspLoad({ source }: { source: EngineStatusSource }) {
@@ -159,6 +163,7 @@ export function TopBar({
     () => plans.getSnapshot().plans.filter((plan) => plan.state === 'validated').length,
   );
   const marked = useSyncExternalStore(saved.subscribe, saved.getSnapshot, saved.getSnapshot);
+  useSyncExternalStore(saved.subscribe, saved.stamp ?? noStamp, saved.stamp ?? noStamp);
   const name = nameHidden ? '' : (snapshot?.root?.name ?? '');
   const unsaved = marked && name !== '';
   const can = useCapabilities();

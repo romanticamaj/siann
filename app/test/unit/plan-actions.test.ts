@@ -1,10 +1,14 @@
 // The Plans tab's actions (m5-ui-plan-panel; spec "Frontend", plan review;
-// UI redesign 4.5 C4): per plan state the action set has one primary and the
-// secondary actions, and nothing else; a valid action that cannot run now
-// (stale plan, nothing ticked) is in the set but disabled with its reason.
-// "Approve and apply" and "Audition" are chains of today's methods: each stops
-// at the first refusal, reports where (failedAt) and what the engine reached
-// (reached), and retries nothing. The plan's state is left to plan.changed.
+// UI redesign 4.5 C4), in the words and states of plans-a since m5c-ui-plans
+// (UI redesign 11.1): a waiting plan has Apply N / M (or Apply) and Reject...,
+// and the A/B pair while the engine reports the side heard; B previews the
+// ticked steps (audition.preview: nothing approved, no branch, the plan stays
+// waiting and whole); an applied plan has Undo this plan (plan.rollback); a
+// plan that needs an update has Ask <agent> to redo it when an agent is
+// connected, and Reject.... "Approve and apply" is a chain of today's
+// methods: it stops at the first refusal, reports where (failedAt) and what
+// the engine reached (reached), and retries nothing. The plan's state is left
+// to plan.changed.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,15 +16,21 @@ import assert from 'node:assert/strict';
 import { ProtocolError } from '../../src/renderer/model/session-client';
 import type { PlanEntry } from '../../src/renderer/model/plan-store';
 import { translator } from '../../src/renderer/i18n/t';
+import { capabilitySelector, type Capabilities } from '../../src/renderer/model/capabilities';
 import {
-  actionCells,
+  actionAllowed,
   actionLabel,
   actionSet,
-  landedLabel,
+  landed,
+  listening,
+  planAction,
+  primaryAction,
   runAction,
+  ticksLocked,
   type ActionClient,
   type ActionId,
   type ActionSet,
+  type Audition,
   type PlanAction,
 } from '../../src/renderer/plans/actions';
 import { selection } from '../../src/renderer/plans/diff';
@@ -61,94 +71,183 @@ const ALL = selection(new Set([0, 1, 2, 3, 4]), 5);
 const SUBSET = selection(new Set([0, 1, 3]), 5);
 const NONE = selection(new Set(), 5);
 
-// The ids in display order: primary first.
+// The ids in display order: primary first, then Reject..., then the A/B pair.
 function ids(set: ActionSet): ActionId[] {
-  return [...(set.primary ? [set.primary.id] : []), ...set.secondary.map((a) => a.id)];
+  return [...(set.primary ? [set.primary.id] : []), ...set.secondary.map((a) => a.id), ...(set.listen ? [set.listen.a.id, set.listen.b.id] : [])];
 }
+
+const MAIN: Audition = { heard: 'main', preview: null };
+const UNKNOWN: Audition = { heard: null, preview: null };
+const heardBranch = (branch: string): Audition => ({ heard: branch, preview: null });
+const heardPreview = (steps: number[], plan = PLAN): Audition => ({ heard: 'preview', preview: { plan, steps } });
 
 function disabled(set: ActionSet): Record<string, string> {
   return Object.fromEntries(set.disabled);
 }
 
-test('the action set per state: one primary, the secondary actions, nothing else', () => {
+test('the action set per state: one primary, Reject..., the A/B pair, nothing else (plans-a)', () => {
   const cases: Array<[string, ActionSet, ActionId[], Record<string, string>]> = [
-    ['validated fresh, all ticked', actionSet(entry('validated'), 'main', ALL), ['approveApply', 'audition', 'reject'], {}],
-    ['validated, heard unknown', actionSet(entry('validated'), null, ALL), ['approveApply', 'reject'], {}],
-    ['validated, subset', actionSet(entry('validated'), 'main', SUBSET), ['approveApply', 'audition', 'reject'], {}],
-    [
-      'validated, none ticked',
-      actionSet(entry('validated'), 'main', NONE),
-      ['approveApply', 'audition', 'reject'],
-      { approveApply: 'noneTicked', audition: 'noneTicked' },
-    ],
-    [
-      'validated stale',
-      actionSet(entry('validated', { stale: true }), 'main', ALL),
-      ['approveApply', 'audition', 'reject'],
-      { approveApply: 'stale', audition: 'stale' },
-    ],
-    ['approved', actionSet(entry('approved'), 'main', ALL), ['apply', 'audition', 'reject'], {}],
-    ['approved, heard unknown', actionSet(entry('approved'), null, ALL), ['apply', 'reject'], {}],
-    [
-      'approved stale',
-      actionSet(entry('approved', { stale: true }), 'main', ALL),
-      ['apply', 'audition', 'reject'],
-      { apply: 'stale', audition: 'stale' },
-    ],
-    ['proposed, branch heard', actionSet(entry('approved', { proposalBranch: 'p1' }), 'p1', ALL), ['merge', 'hearMain', 'discard'], {}],
-    ['proposed, main heard', actionSet(entry('approved', { proposalBranch: 'p1' }), 'main', ALL), ['merge', 'hearProposal', 'discard'], {}],
-    ['proposed, another branch heard', actionSet(entry('approved', { proposalBranch: 'p1' }), 'p2', ALL), ['merge', 'hearProposal', 'discard'], {}],
-    ['proposed, heard unknown', actionSet(entry('approved', { proposalBranch: 'p1' }), null, ALL), ['merge', 'discard'], {}],
+    ['validated, all ticked', actionSet(entry('validated'), MAIN, ALL), ['apply', 'reject', 'stop', 'listen'], {}],
+    ['validated, side unknown: no A/B', actionSet(entry('validated'), UNKNOWN, ALL), ['apply', 'reject'], {}],
+    ['validated, subset', actionSet(entry('validated'), MAIN, SUBSET), ['apply', 'reject', 'stop', 'listen'], {}],
+    ['validated, none ticked', actionSet(entry('validated'), MAIN, NONE), ['apply', 'reject', 'stop', 'listen'], { apply: 'noneTicked', listen: 'noneTicked' }],
+    ['validated, needs update, no agent', actionSet(entry('validated', { stale: true }), MAIN, ALL), ['reject'], {}],
+    ['validated, needs update, an agent', actionSet(entry('validated', { stale: true }), MAIN, ALL, true), ['redo', 'reject'], {}],
+    ['approved by another client', actionSet(entry('approved'), MAIN, ALL), ['apply', 'reject'], {}],
+    ['approved on a branch, main heard', actionSet(entry('approved', { proposalBranch: 'p1' }), MAIN, ALL), ['apply', 'reject', 'stop', 'listen'], {}],
+    ['approved on a branch, branch heard', actionSet(entry('approved', { proposalBranch: 'p1' }), heardBranch('p1'), ALL), ['apply', 'reject', 'stop', 'listen'], {}],
+    ['applied', actionSet(entry('applied'), MAIN, ALL), ['undo'], {}],
   ];
   for (const [name, set, expected, reasons] of cases) {
     assert.deepEqual(ids(set), expected, name);
     assert.deepEqual(disabled(set), reasons, name);
-    assert.ok(set.primary !== null, `${name}: one primary`);
-    assert.ok(!set.secondary.some((a) => a.id === set.primary!.id), `${name}: the primary is not repeated`);
-    for (const id of set.disabled.keys()) assert.ok(expected.includes(id), `${name}: ${id} is disabled but not in the set`);
   }
-  for (const state of ['rejected', 'applied', 'rolled_back', 'draft'] as const) {
-    const set = actionSet(entry(state), 'main', ALL);
+  for (const state of ['rejected', 'rolled_back', 'draft'] as const) {
+    const set = actionSet(entry(state), MAIN, ALL);
     assert.equal(set.primary, null, state);
     assert.deepEqual(set.secondary, [], state);
-    assert.equal(set.disabled.size, 0, state);
+    assert.equal(set.listen, null, state);
   }
 });
 
-test('the primary carries the ticked subset and reads "Approve N of M"; all ticked is the whole plan', () => {
+test('A/B: B is pressed while this plan\'s preview or its branch is heard; the ticks lock then (m5c-ui-plans)', () => {
+  const plan = entry('validated');
+  assert.equal(actionSet(plan, MAIN, ALL).listen?.heard, 'a');
+  assert.equal(actionSet(plan, heardPreview([0, 1, 3]), SUBSET).listen?.heard, 'b');
+  // Another plan's preview: this card is not heard.
+  assert.equal(actionSet(plan, heardPreview([0], SUB), ALL).listen?.heard, 'a');
+  assert.equal(listening(plan, heardPreview([0, 1, 3])), true);
+  assert.equal(ticksLocked(plan, heardPreview([0, 1, 3])), true);
+  assert.equal(ticksLocked(plan, MAIN), false);
+  const branch = entry('approved', { proposalBranch: 'p1' });
+  assert.equal(listening(branch, heardBranch('p1')), true);
+  assert.equal(listening(branch, heardBranch('p2')), false);
+  // B carries the ticked subset; all ticked is the whole plan.
+  assert.deepEqual(actionSet(plan, MAIN, SUBSET).listen?.b, { id: 'listen', steps: [0, 1, 3] });
+  assert.deepEqual(actionSet(plan, MAIN, ALL).listen?.b, { id: 'listen' });
+});
+
+// The review at landing (2026-12-25): what Apply lands while B is heard is
+// what B plays. Its steps come from the preview the engine reports
+// (audition.changed), not from the ticks; when the engine's steps are unknown,
+// or are not the ticked ones (another client started the preview, or the
+// ticks were reset under it), Apply is disabled until listening stops.
+test('while the plan\'s preview is heard, Apply applies exactly the steps heard; unknown or different steps disable it', () => {
+  const plan = entry('validated');
   const t = translator('en');
-  const whole = actionSet(entry('validated'), 'main', ALL);
-  assert.equal(whole.primary!.steps, undefined, 'the whole plan: no steps sent');
-  // Every step ticked reads "Approve N of M" too (UI redesign 4.5 C4, P1-13).
-  assert.equal(actionLabel(whole.primary!, 5, t), 'Approve 5 of 5');
-  assert.equal(actionLabel(actionSet(entry('validated', { steps: 6 }), 'main', selection(null, 6)).primary!, 6, t), 'Approve 6 of 6');
-  assert.equal(actionLabel(whole.primary!, 6, translator('zh-Hant')), '核准 6 / 6');
-  assert.equal(actionLabel(whole.primary!, 6, translator('zh-Hans')), '核准 6 / 6');
-  const part = actionSet(entry('validated'), 'main', SUBSET);
-  assert.deepEqual(part.primary!.steps, [0, 1, 3]);
-  assert.equal(actionLabel(part.primary!, 5, t), 'Approve 3 of 5');
-  assert.deepEqual(part.secondary.find((a) => a.id === 'audition')!.steps, [0, 1, 3], 'Audition approves the same subset');
-  assert.equal(actionLabel({ id: 'audition' }, 5, t), 'Audition');
-  assert.equal(actionLabel({ id: 'hearMain' }, 5, t), 'Hear main');
-  for (const locale of ['zh-Hant', 'zh-Hans'] as const) {
-    const label = actionLabel(part.primary!, 5, translator(locale));
-    assert.ok(label.includes('3') && label.includes('5') && /\p{Script=Han}/u.test(label), `${locale}: ${label}`);
+  const allowed = () => true;
+  // Heard and ticked agree: the heard steps.
+  const same = actionSet(plan, heardPreview([0, 1, 3]), SUBSET);
+  assert.deepEqual(same.primary, { id: 'apply', steps: [0, 1, 3] });
+  assert.deepEqual(disabled(same), {});
+  assert.deepEqual(planAction(same.primary!, plan, ''), { kind: 'approveApply', plan: PLAN, steps: [0, 1, 3] });
+  const whole = actionSet(plan, heardPreview([0, 1, 2, 3, 4]), ALL);
+  assert.deepEqual(whole.primary, { id: 'apply' }, 'every step heard: the whole plan');
+  assert.deepEqual(disabled(whole), {});
+  // Three steps play, the ticks say five: never "Apply 5 / 5" over a preview of three.
+  const fewer = actionSet(plan, heardPreview([0, 1, 3]), ALL);
+  assert.deepEqual(fewer.primary, { id: 'apply', steps: [0, 1, 3] }, 'the entry is the heard steps, never the ticks');
+  assert.equal(actionLabel(fewer.primary!, plan, t), 'Apply 3 / 5');
+  assert.deepEqual(disabled(fewer), { apply: 'heardDiffers' });
+  assert.equal(primaryAction(fewer, allowed), null, 'Ctrl+Return runs nothing');
+  // Five steps play, three are ticked.
+  const more = actionSet(plan, heardPreview([0, 1, 2, 3, 4]), SUBSET);
+  assert.deepEqual(more.primary, { id: 'apply' });
+  assert.deepEqual(disabled(more), { apply: 'heardDiffers' });
+  // Other steps of the same count.
+  assert.deepEqual(disabled(actionSet(plan, heardPreview([0, 2, 3]), SUBSET)), { apply: 'heardDiffers' });
+  // A preview is heard and the store does not know which: nothing is applied on a guess.
+  const unknown = actionSet(plan, { heard: 'preview', preview: null }, SUBSET);
+  assert.deepEqual(disabled(unknown), { apply: 'heardUnknown' });
+  assert.equal(primaryAction(unknown, allowed), null);
+  // A (stop) and Reject stay: listening can always stop.
+  for (const set of [fewer, more, unknown]) {
+    assert.equal(set.disabled.has('stop'), false);
+    assert.equal(set.disabled.has('reject'), false);
+  }
+  // Once listening stops, Apply follows the ticks again.
+  const stopped = actionSet(plan, MAIN, SUBSET);
+  assert.deepEqual(stopped.primary, { id: 'apply', steps: [0, 1, 3] });
+  assert.deepEqual(disabled(stopped), {});
+  // Another plan's preview does not change this card's Apply.
+  assert.deepEqual(disabled(actionSet(plan, heardPreview([0], SUB), SUBSET)), {});
+  // Both reasons have their words in every catalog.
+  for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+    const tl = translator(locale);
+    for (const reason of ['heardDiffers', 'heardUnknown'] as const) assert.ok(tl(`actionReason.${reason}`).length > 0, `${locale} ${reason}`);
   }
 });
 
-test("the three cells of .acts per state: the secondary action, the primary, the danger button", () => {
-  // The mockup's .acts is a three-column grid (Audition, Approve, Reject); a
-  // state with fewer actions leaves its cell empty (UI redesign 10.10, P1-13).
-  const cells = (set: ActionSet) => actionCells(set).map((cell) => cell?.id ?? null);
-  assert.deepEqual(cells(actionSet(entry('validated'), 'main', ALL)), ['audition', 'approveApply', 'reject']);
-  assert.deepEqual(cells(actionSet(entry('validated'), null, ALL)), [null, 'approveApply', 'reject']);
-  assert.deepEqual(cells(actionSet(entry('approved'), 'main', ALL)), ['audition', 'apply', 'reject']);
-  assert.deepEqual(cells(actionSet(entry('approved', { proposalBranch: 'p1' }), 'p1', ALL)), ['hearMain', 'merge', 'discard']);
-  assert.deepEqual(cells(actionSet(entry('approved', { proposalBranch: 'p1' }), 'main', ALL)), ['hearProposal', 'merge', 'discard']);
-  assert.deepEqual(cells(actionSet(entry('approved', { proposalBranch: 'p1' }), null, ALL)), [null, 'merge', 'discard']);
-  assert.deepEqual(cells(actionSet(entry('rejected'), 'main', ALL)), [null, null, null]);
-  // The subset travels with the cell.
-  assert.deepEqual(actionCells(actionSet(entry('validated'), 'main', SUBSET))[0]!.steps, [0, 1, 3]);
+// A plan that has just taken the card (plans/selection.ts, SettleGate): Apply
+// is disabled with its reason, for the button and for Ctrl+Return alike.
+test('while the card settles Apply is disabled with a reason; listening, Reject, redo and undo are not', () => {
+  const allowed = () => true;
+  for (const plan of [entry('validated'), entry('approved'), entry('approved', { proposalBranch: 'p1' })]) {
+    const set = actionSet(plan, MAIN, ALL, false, true);
+    assert.deepEqual(disabled(set), { apply: 'settling' }, plan.state);
+    assert.equal(primaryAction(set, allowed), null, 'Ctrl+Return runs nothing');
+    assert.equal(set.primary?.id, 'apply', 'the button stays where it is');
+  }
+  assert.deepEqual(disabled(actionSet(entry('validated'), MAIN, ALL, false, false)), {});
+  assert.deepEqual(disabled(actionSet(entry('validated', { stale: true }), MAIN, ALL, true, true)), {}, 'redo asks, it applies nothing');
+  assert.deepEqual(disabled(actionSet(entry('applied'), MAIN, ALL, false, true)), {}, 'undo is a history row\'s');
+  // Another reason keeps its own words.
+  assert.equal(actionSet(entry('validated'), MAIN, NONE, false, true).disabled.get('apply'), 'noneTicked');
+  for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) assert.ok(translator(locale)('actionReason.settling').length > 0, locale);
+});
+
+test('the words: Apply N / M, Apply, Reject..., Undo this plan, Ask <agent> to redo it, Original and Changed; never Approve, Merge, Proposal or Main', () => {
+  const t = translator('en');
+  const plan = entry('validated');
+  const whole = actionSet(plan, MAIN, ALL);
+  assert.equal(actionLabel(whole.primary!, plan, t), 'Apply 5 / 5');
+  assert.deepEqual(whole.primary!.steps, undefined, 'all ticked: the whole plan');
+  const some = actionSet(plan, MAIN, SUBSET);
+  assert.deepEqual(some.primary!.steps, [0, 1, 3]);
+  assert.equal(actionLabel(some.primary!, plan, t), 'Apply 3 / 5');
+  assert.equal(actionLabel({ id: 'apply' }, entry('approved'), t), 'Apply');
+  assert.equal(actionLabel({ id: 'reject' }, plan, t), 'Reject…');
+  assert.equal(actionLabel({ id: 'undo' }, entry('applied'), t), 'Undo this plan');
+  assert.equal(actionLabel({ id: 'redo' }, plan, t, 'mix-assistant'), 'Ask mix-assistant to redo it');
+  assert.equal(actionLabel({ id: 'stop' }, plan, t), 'Original');
+  assert.equal(actionLabel({ id: 'listen' }, plan, t), 'Changed');
+  for (const id of ['apply', 'reject', 'undo', 'redo', 'stop', 'listen'] as const) {
+    for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+      const label = actionLabel({ id }, plan, translator(locale), 'x');
+      assert.doesNotMatch(label, /approve|merge|proposal|\bmain\b|核准|合併|合并|提案|主線|主线/i, `${locale} ${id}`);
+    }
+  }
+});
+
+test('what each action sends: B previews, Apply approves and applies (or merges a branch), Reject rejects (or discards a branch), Undo rolls back', () => {
+  const plan = entry('validated');
+  assert.deepEqual(planAction({ id: 'listen', steps: [0, 1] }, plan, ''), { kind: 'listen', plan: PLAN, steps: [0, 1] });
+  assert.deepEqual(planAction({ id: 'listen' }, plan, ''), { kind: 'listen', plan: PLAN });
+  assert.deepEqual(planAction({ id: 'stop' }, plan, ''), { kind: 'hear', side: 'main' });
+  assert.deepEqual(planAction({ id: 'apply', steps: [0, 1] }, plan, ''), { kind: 'approveApply', plan: PLAN, steps: [0, 1] });
+  assert.deepEqual(planAction({ id: 'reject' }, plan, 'too loud'), { kind: 'reject', plan: PLAN, note: 'too loud' });
+  assert.deepEqual(planAction({ id: 'undo' }, entry('applied'), ''), { kind: 'undo', plan: PLAN });
+  assert.deepEqual(planAction({ id: 'apply' }, entry('approved'), ''), { kind: 'apply', plan: PLAN });
+  const branch = entry('approved', { proposalBranch: 'p1' });
+  assert.deepEqual(planAction({ id: 'apply' }, branch, ''), { kind: 'merge', branch: 'p1' });
+  assert.deepEqual(planAction({ id: 'reject' }, branch, 'no'), { kind: 'discard', branch: 'p1' });
+  assert.deepEqual(planAction({ id: 'listen' }, branch, ''), { kind: 'hear', side: 'p1' });
+  // Redo is an agent request, sent by the panel.
+  assert.equal(planAction({ id: 'redo' }, plan, ''), null);
+});
+
+test('an action is offered only when engine.capabilities lists what it sends', () => {
+  const caps = (methods: string[], features: Record<string, boolean> = {}): Capabilities =>
+    ({ schema: 'siann.capabilities.v0', methods, events: [], features, limits: {} }) as unknown as Capabilities;
+  const plan = entry('validated');
+  const full = capabilitySelector(caps(['plan.approve', 'plan.apply', 'plan.reject', 'audition.preview', 'audition.hear', 'plan.rollback', 'agent.request'], { auditionPreview: true, agentRequests: true }));
+  for (const id of ['apply', 'reject', 'listen', 'stop'] as const) assert.equal(actionAllowed(id, plan, full), true, id);
+  assert.equal(actionAllowed('undo', entry('applied'), full), true);
+  assert.equal(actionAllowed('redo', plan, full), true);
+  const old = capabilitySelector(caps(['plan.approve', 'plan.apply', 'plan.reject', 'audition.hear']));
+  assert.equal(actionAllowed('listen', plan, old), false, 'no audition.preview: no B');
+  assert.equal(actionAllowed('undo', entry('applied'), old), false, 'no plan.rollback: no Undo');
+  assert.equal(actionAllowed('redo', plan, old), false, 'no agent.request: no redo');
 });
 
 const refusal = (code = 'invalid_state') => new ProtocolError(code, `refused: ${code}`);
@@ -226,67 +325,6 @@ test('Approve N of M: plan.approve {steps}, then plan.apply of the sub-plan the 
   assert.deepEqual(nameless.sent.map((s) => s.method), ['plan.approve'], 'plan.apply is not sent');
 });
 
-test('Audition from a validated plan: approve, propose, hear; a refusal at each position', async () => {
-  const expected: Sent[] = [
-    { method: 'plan.approve', params: { plan: PLAN } },
-    { method: 'plan.propose', params: { plan: PLAN } },
-    { method: 'audition.hear', params: { side: 'p4' } },
-  ];
-  const ok = engine(null);
-  const done = await runAction(ok, { kind: 'audition', plan: PLAN, approved: false });
-  assert.equal(done.ok, true);
-  assert.equal(done.reached, 'proposed');
-  assert.deepEqual(ok.sent, expected);
-  for (const [at, failedAt, reached] of [
-    [0, 'plan.approve', null],
-    [1, 'plan.propose', 'approved'],
-    [2, 'audition.hear', 'proposed'],
-  ] as const) {
-    const client = engine(at);
-    const outcome = await runAction(client, { kind: 'audition', plan: PLAN, approved: false });
-    assert.equal(outcome.ok, false, `refused at ${at}`);
-    assert.equal(outcome.failedAt, failedAt, `refused at ${at}`);
-    assert.equal(outcome.reached, reached, `refused at ${at}`);
-    assert.deepEqual(client.sent, expected.slice(0, at + 1), `refused at ${at}`);
-  }
-
-  // With a subset ticked the propose targets the sub-plan.
-  const sub = engine(null, { 'plan.approve': { hash: SUB, state: 'approved', parentPlan: PLAN } });
-  await runAction(sub, { kind: 'audition', plan: PLAN, steps: [0, 2], approved: false });
-  assert.deepEqual(sub.sent, [
-    { method: 'plan.approve', params: { plan: PLAN, steps: [0, 2] } },
-    { method: 'plan.propose', params: { plan: SUB } },
-    { method: 'audition.hear', params: { side: 'p4' } },
-  ]);
-});
-
-test('Audition from an approved plan: propose, hear; a refusal at each position', async () => {
-  const expected: Sent[] = [
-    { method: 'plan.propose', params: { plan: PLAN } },
-    { method: 'audition.hear', params: { side: 'p4' } },
-  ];
-  const ok = engine(null);
-  assert.equal((await runAction(ok, { kind: 'audition', plan: PLAN, approved: true })).ok, true);
-  assert.deepEqual(ok.sent, expected);
-  for (const [at, failedAt, reached] of [
-    [0, 'plan.propose', 'approved'],
-    [1, 'audition.hear', 'proposed'],
-  ] as const) {
-    const client = engine(at);
-    const outcome = await runAction(client, { kind: 'audition', plan: PLAN, approved: true });
-    assert.equal(outcome.ok, false);
-    assert.equal(outcome.failedAt, failedAt);
-    assert.equal(outcome.reached, reached);
-    assert.deepEqual(client.sent, expected.slice(0, at + 1));
-  }
-  // A propose answer without a branch: nothing to hear.
-  const nameless = engine(null, { 'plan.propose': { revision: { id: 'r5' } } });
-  const broken = await runAction(nameless, { kind: 'audition', plan: PLAN, approved: true });
-  assert.equal(broken.ok, false);
-  assert.equal(broken.ok ? null : broken.code, 'internal_error');
-  assert.deepEqual(nameless.sent.map((s) => s.method), ['plan.propose']);
-});
-
 test('single-request actions map to their protocol request', async () => {
   const cases: Array<[PlanAction, Sent]> = [
     [{ kind: 'reject', plan: PLAN, note: 'too loud' }, { method: 'plan.reject', params: { plan: PLAN, note: 'too loud' } }],
@@ -295,6 +333,9 @@ test('single-request actions map to their protocol request', async () => {
     [{ kind: 'discard', branch: 'p4' }, { method: 'proposal.discard', params: { branch: 'p4' } }],
     [{ kind: 'hear', side: 'main' }, { method: 'audition.hear', params: { side: 'main' } }],
     [{ kind: 'hear', side: 'p4' }, { method: 'audition.hear', params: { side: 'p4' } }],
+    [{ kind: 'listen', plan: PLAN }, { method: 'audition.preview', params: { plan: PLAN } }],
+    [{ kind: 'listen', plan: PLAN, steps: [0, 2] }, { method: 'audition.preview', params: { plan: PLAN, steps: [0, 2] } }],
+    [{ kind: 'undo', plan: PLAN }, { method: 'plan.rollback', params: { plan: PLAN } }],
   ];
   for (const [action, expected] of cases) {
     const client = engine(null);
@@ -325,11 +366,24 @@ test('plan_stale is reported with its changed entities and nothing is retried', 
   assert.equal(client.sent.length, 1, 'one request, no retry');
 });
 
-test('an applied or rolled-back plan names where it landed instead of previewing', () => {
-  assert.equal(landedLabel(entry('applied', { appliedRevision: 'r7' })), 'applied at r7');
-  assert.equal(landedLabel(entry('rolled_back', { appliedRevision: 'r7' })), 'rolled back (applied at r7)');
-  assert.equal(landedLabel(entry('applied')), 'applied');
-  for (const state of ['draft', 'validated', 'approved', 'rejected'] as const) {
-    assert.equal(landedLabel(entry(state)), null, state);
-  }
+test('plan_stale is reported with its changed entities and nothing is retried', async () => {
+  const client = new FakeActionClient(() => {
+    throw new ProtocolError('plan_stale', 'stale', undefined, {
+      plan: PLAN,
+      changedEntities: [{ ref: 'track:trk_a', change: 'modified' }],
+    });
+  });
+  const outcome = await runAction(client, { kind: 'approveApply', plan: PLAN });
+  assert.equal(outcome.ok, false);
+  if (outcome.ok) return;
+  assert.equal(outcome.code, 'plan_stale');
+  assert.deepEqual(outcome.changedEntities, ['track:trk_a']);
+  assert.match(outcome.message, /plan_stale/);
+  assert.equal(client.sent.length, 1, 'one request, no retry');
+});
+
+test('an applied or rolled-back plan has landed: no preview of it is asked', () => {
+  assert.equal(landed(entry('applied', { appliedRevision: 'r7' })), true);
+  assert.equal(landed(entry('rolled_back', { appliedRevision: 'r7' })), true);
+  for (const state of ['draft', 'validated', 'approved', 'rejected'] as const) assert.equal(landed(entry(state)), false, state);
 });

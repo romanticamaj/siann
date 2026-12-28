@@ -555,7 +555,7 @@ test('UX screenshot tour', async () => {
   await resize(WIDE);
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   await expect(page.getByTestId('about-track-count')).toHaveText('0');
-  await shoot(page, 'Empty session', 'First launch on an empty session directory: the engine created a new session with no tracks, clips or plans. The Plans tab is open: the agent row reads "No agent connected" and, at the foot of the tab, the "ask the agent" box is disabled, its tooltip giving the reason (m5b-ui-composer).');
+  await shoot(page, 'Empty session', 'First launch on an empty session directory: the engine created a new session with no tracks, clips or plans. The Plans tab is open: the agent row reads "No AI assistant connected" and, at the foot of the tab, the "ask the agent" box is disabled, its tooltip giving the reason (m5b-ui-composer).');
   await app!.close();
   app = undefined;
 
@@ -569,7 +569,7 @@ test('UX screenshot tour', async () => {
   await waveformsDrawn();
   watcher = await engineClient(page, { events: true });
   const summary = 'Kick 0 dB, Snare -2.5 dB, Bass -4 dB, Keys -8 dB pan L35, Vox Lead +1.5 dB solo, Vox BG -9 dB pan R40, FX -12 dB muted';
-  await shoot(page, 'Session loaded', `A 7-track session (${summary}); 10 clips with waveforms from the engine's peaks. Transport stopped. The Plans tab is open: the agent row reads "No agent connected" and, at the tab's foot, the "ask the agent" box is disabled, its tooltip giving the reason (m5b-ui-composer).`);
+  await shoot(page, 'Session loaded', `A 7-track session (${summary}); 10 clips with waveforms from the engine's peaks. Transport stopped. The Plans tab is open: the agent row reads "No AI assistant connected" and, at the tab's foot, the "ask the agent" box is disabled, its tooltip giving the reason (m5b-ui-composer).`);
   await shoot(page, 'Session loaded full page', 'The same state as the whole page: since m5-ui-shell the page never scrolls, so this is the window.', { fullPage: true });
 
   // m5b-ui-inserts-master: Vox Lead gets the test plugin as an insert (approved
@@ -728,50 +728,51 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Plan submitted with diff',
-    `An MCP agent submitted a 5-step mix plan (${hash8(mixHash)}): a toast says a plan arrived and the Plans button counts it. The Plans tab is the mockup's (m5-ui-port-plans): the tab row with the hearing switch, the plan as its card (a Needs review badge, when it arrived, its base revision and short hash; the count chips +1 track, 3 mix, 1 edit; m5b-ui-plan-metadata: the agent row heads the tab, "ux-tour · MCP", connected, its last tool in user wording ("submitted a plan"), and the plan, submitted without a title, leads its card with its first step while its intent box stays empty; at the tab's foot the "ask the agent" box (m5b-ui-composer), enabled, its placeholder naming the agent: "Ask ux-tour for a change…"), the steps numbered from 1 and all ticked under "Steps · 5 of 5 selected" and its Select none link, each in the mockup's wording with the old value struck and the new one emphasised (dB, L/C/R pan, names, no ids), and the three actions: Audition, the violet primary "Approve 5 of 5" and the icon-only Reject. Each step's raw JSON and entity diff are behind a click on its text. Since m5b-ui-ghosts the plan's ghosts are drawn in place (UI redesign 4.2): the proposed Pad as a dashed header, a hatched lane under the last one and a dashed strip labelled NEW · STEP 1 before the master; the Vox BG fader's ghost cap joined to its cap with both values and its step badge, the violet tick on the Keys pan knob, the dashed ring on FX's M and both names of the rename; the toolbar ends with the proposal pill naming the plan (its first step and the step count) with its Ghosts toggle.`,
+    `An MCP agent submitted a 5-step mix plan (${hash8(mixHash)}): a toast says a plan arrived and the Plans button counts it. The Plans tab is plans-a (m5c-ui-plans): the agent row heads it ("ux-tour · MCP", connected, its last tool in user wording), then "Waiting for you" with the plan as its one card: the badge "Waiting for you", the plan named by its first step (submitted without a title), "by ux-tour · <time> · 5 changes" (no hash, no revision), the changes numbered from 1 and all ticked under "Changes · 5 / 5 selected" with its Select none link, each in user wording with the old value and the new one (dB, L/C/R pan, names, no ids); the A/B block ("Original" and "With changes"), Reject... and the violet primary "Apply 5 / 5" with its key; Technical details closed at the card's foot. At the tab's foot the "ask the agent" box. The plan's ghosts are drawn in place (UI redesign 4.2): the proposed Pad as a dashed header, a hatched lane and a dashed strip labelled NEW · STEP 1; the Vox BG fader's ghost cap, the violet tick on the Keys pan knob, the dashed ring on FX's M and both names of the rename; the toolbar ends with the proposal pill naming the plan (its first step and "5 changes") with its Ghosts toggle.`,
   );
   await shoot(page, 'Plan submitted full page', 'The same state as the whole page (the window: the page never scrolls), with the plan\'s ghosts and the proposal pill.', { fullPage: true });
 
-  // Partial approval: steps 3 and 5 unticked, the primary reads "Approve 3 of 5".
+  // A partial apply: changes 3 and 5 unticked, the primary reads "Apply 3 / 5" and the card says what becomes of the rest.
   for (const step of [2, 4]) await page.getByTestId(`step-${step}`).getByRole('checkbox').uncheck();
   await expect(page.getByTestId('plan-approve-apply')).toBeEnabled();
+  await expect(page.getByTestId('plan-rest')).toBeVisible();
   await scrollTo('plan-review');
-  await shoot(page, 'Partial approval steps checked', 'Steps 3 and 5 unticked (pan Keys, rename FX): their boxes empty, the head reads "Steps · 3 of 5 selected" with its link now Select all, and the primary "Approve 3 of 5". The ghosts of the unticked steps are gone (the Keys pan tick, the second FX name): the picture shows what Approve 3 of 5 would do.');
+  await shoot(page, 'Partial approval steps checked', 'Changes 3 and 5 unticked (pan Keys, rename FX): their boxes empty, the head reads "Changes · 3 / 5 selected" with its link now Select all, the line above the actions says the 2 unticked changes go back to ux-tour, and the primary reads "Apply 3 / 5". The ghosts of the unticked changes are gone: the picture shows what Apply 3 / 5 would do.');
   await page.getByTestId('plan-approve-apply').click();
-  await expect(page.getByTestId(`plan-state-${hash8(mixHash)}`)).toHaveAttribute('data-state', 'rejected');
   const listed = (await watcher.call('plan.list')).plans as Array<Record<string, unknown>>;
   const subHash = listed.find((p) => p.parentPlan === mixHash)!.hash as string;
   await expect(page.getByTestId(`plan-state-${hash8(subHash)}`)).toHaveAttribute('data-state', 'applied');
-  await expect(page.getByTestId(`plan-split-${hash8(mixHash)}`)).toBeVisible();
+  await expect(page.getByTestId(`plan-${hash8(mixHash)}`)).toHaveCount(0);
+  await expect(page.getByTestId(`plan-undo-${hash8(subHash)}`)).toBeVisible();
   await scrollTo('plan-review');
   await shoot(
     page,
     'Partial approval sub-plan approved',
-    `"Approve 3 of 5" approved a 3-step sub-plan (${hash8(subHash)}, part of ${hash8(mixHash)}) and applied it as one revision (Pad added, Vox BG volume, FX unmuted): the card follows the sub-plan, its badge "Applied · <revision>" and "(part of ${hash8(mixHash)})" under it, its steps without boxes; the original plan is a history row under "Earlier" reading "Split, 3 of 5 approved". An applied plan has no ghosts and the toolbar no pill.`,
+    `"Apply 3 / 5" applied the three ticked changes as one revision (Pad added, Vox BG volume, FX unmuted): the plan left "Waiting for you" and is one row under History, "Applied 3 / 5", "2 changes returned to ux-tour" under its name, with "Undo this plan". An applied plan has no ghosts and the toolbar no pill.`,
   );
 
-  // Audition: a plan approved, proposed and heard in one action.
+  // Listening (B): a plan heard as a preview, the project unchanged.
   const lift = [
     { op: 'track.set_gain', trackId: 'trk_keys', gainMilliDb: -5000 },
     { op: 'track.set_pan', trackId: 'trk_voxbg', pan: 2500 },
     { op: 'track.set_solo', trackId: 'trk_voxlead', solo: false },
   ];
   const liftHash = await submit(client, lift);
-  await page.getByTestId('plan-audition').click();
+  await page.getByTestId('plan-listen-b').click();
   await expect(page.getByTestId('audition-banner')).toBeVisible();
-  await expect(page.getByTestId('hear-proposal')).toHaveAttribute('aria-pressed', 'true');
-  // m5b-ui-audition: the ghosts turn solid once the branch snapshot arrives.
+  await expect(page.getByTestId('plan-listen-b')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('plan-ticks-locked')).toBeVisible();
+  // The ghosts are what is heard: solid.
   await expect.poll(() => page.evaluate(() => (window as unknown as { __siannGhosts?: { list(): Array<{ mode?: string }> } }).__siannGhosts?.list().every((g) => g.mode === 'solid') ?? false)).toBe(true);
   await scrollTo('plan-review');
   await shoot(
     page,
     'Audition active',
-    `Audition on a validated 3-step plan (${hash8(liftHash)}): approved, proposed and heard in one action. The window has the 2 px violet frame; the branch chip in the top bar names the proposal as the banner does (its first step and "3 steps") instead of main r<head>; the card (selected from its history row) reads "Approved for audition" with Hear main, the primary Merge with its ⏎ (Ctrl+Return in the right zone) and the icon-only Discard; the banner under the top bar names the plan (untitled: by its first step and "3 steps") with Hear main, Merge and Discard; the hearing switch in the tab row and the status bar show Proposal; main is unchanged. The ghosts are solid, drawn from the branch snapshot (what is playing): the Keys and Vox BG caps and the pan tick, the ring on Vox Lead's S, with main's caps as faint outlines. Structural edits are disabled with the reason as their tooltip. The mockup has no hearing state: this state is the app's alone.`,
+    `B pressed on a waiting 3-change plan (${hash8(liftHash)}): its changes are heard as a preview (audition.preview), the project is unchanged and the plan stays waiting and whole. The window has the 2 px violet frame; the banner says "Listening to <plan>: 3 of 3 changes. The project is unchanged." with Stop listening; on the card "With changes" is pressed, the ticks are locked with the line saying so, and Apply 3 / 5 and Reject... stay. The ghosts are solid, what is playing: the Keys and Vox BG caps and the pan tick, the ring on Vox Lead's S, the real values as faint outlines. Structural edits are disabled with the reason as their tooltip.`,
   );
-  await page.getByTestId('banner-hear-main').click();
-  await expect(page.getByTestId('hear-main')).toHaveAttribute('aria-pressed', 'true');
-  await page.getByTestId('plan-discard').click();
-  await expect(page.getByTestId(`plan-state-${hash8(liftHash)}`)).toHaveText(translator(LOCALE as Locale)('badge.approved'));
+  await page.getByTestId('plan-listen-a').click();
+  await expect(page.getByTestId('audition-banner')).toHaveCount(0);
+  await expect(page.getByTestId(`plan-state-${hash8(liftHash)}`)).toHaveAttribute('data-state', 'validated');
 
   // A rejected plan with a reason.
   const tidy = [
@@ -779,30 +780,33 @@ test('UX screenshot tour', async () => {
     { op: 'track.set_gain', trackId: 'trk_kick', gainMilliDb: 3000 },
   ];
   const tidyHash = await submit(client, tidy);
-  // The reason row opens with the first press of Reject (UI redesign 10.10, P1-13).
+  await expect(page.getByTestId('plan-card')).toHaveAttribute('data-plan', hash8(tidyHash));
+  // Reject... asks why first (UI redesign 10.10, P1-13).
   await page.getByTestId('plan-reject').click();
   await page.getByTestId('plan-note').fill('Keep the FX riser; kick is loud enough');
   await scrollTo('plan-review');
-  await shoot(page, 'Reject note typed', `A second plan (${hash8(tidyHash)}: remove FX, kick +3 dB) selected; the first press of Reject opened the reason row above the actions, and a reason is typed in "Reason (sent to agent)" (Enter or Reject again sends it, Escape closes it). The plan is still validated: its ghosts (FX's strip dimmed and its clip cross-hatched, the Kick ghost cap) and the pill stay until it is rejected.`);
+  await shoot(page, 'Reject note typed', `A second plan (${hash8(tidyHash)}: remove FX, kick +3 dB) on the card; Reject... opened "Why not? (ux-tour reads this)" above the actions, with Cancel and Send rejection, and a reason is typed (Enter sends it, Escape closes it). The plan is still waiting: its ghosts (FX's strip dimmed and its clip cross-hatched, the Kick ghost cap) and the pill stay until it is rejected.`);
   await page.getByTestId('plan-reject').click();
   await expect(page.getByTestId(`plan-state-${hash8(tidyHash)}`)).toHaveAttribute('data-state', 'rejected');
-  await expect(page.getByTestId(`plan-reason-${hash8(tidyHash)}`)).toBeVisible();
+  await expect(page.getByTestId(`plan-detail-${hash8(tidyHash)}`)).toBeVisible();
   const rejected = await watcher.call('plan.status', { plan: tidyHash });
   await scrollTo('plan-review');
-  await shoot(page, 'Plan rejected with note', `Rejected; the card's badge reads Rejected and a row under it shows the reason the engine recorded ("${String(rejected.rejectionNote)}" · sent to agent), with no actions left. The reason row is closed and cleared after Reject.`);
+  await shoot(page, 'Plan rejected with note', `Rejected: the plan is a row under History, its badge Rejected and under its name the reason the engine recorded ("${String(rejected.rejectionNote)}") and who rejected it. "Waiting for you" keeps the plan still waiting.`);
 
-  // A stale plan: another client commits to an entity of the plan.
+  // A plan that needs an update: another client commits to an entity of the plan.
   const vox = [{ op: 'track.set_gain', trackId: 'trk_voxlead', gainMilliDb: -1000 }, { op: 'track.set_solo', trackId: 'trk_voxlead', solo: false }];
   const voxHash = await submit(client, vox);
+  await expect(page.getByTestId('plan-card')).toHaveAttribute('data-plan', hash8(voxHash));
   await watcher.call('command.execute', { commands: [{ op: 'track.set_gain', trackId: 'trk_voxlead', gainMilliDb: 500 }] });
-  await expect(page.getByTestId(`plan-stale-${hash8(voxHash)}`)).toBeVisible();
+  await expect(page.getByTestId(`plan-state-${hash8(voxHash)}`)).toHaveAttribute('data-status', 'needsUpdate');
   await expect(page.getByTestId('plan-stale-reasons')).toBeVisible();
-  await expect(page.getByTestId('plan-approve-apply')).toBeDisabled();
+  await expect(page.getByTestId('plan-redo')).toBeVisible();
+  await expect(page.getByTestId('plan-approve-apply')).toHaveCount(0);
   await scrollTo('plan-review');
   await shoot(
     page,
     'Plan stale error',
-    `A third plan (${hash8(voxHash)}) went stale when another client set the Vox Lead volume: the card carries a Stale badge beside Needs review, a row between the steps and the actions gives the reason in dB ("Vox Lead: volume was ${formatMilliDb(1500)}, now ${formatMilliDb(500)}"), and "Approve 2 of 2" is disabled with the reason as its tooltip; Reject stays.`,
+    `A third plan (${hash8(voxHash)}) needs an update since another client set the Vox Lead volume: its badge reads "Needs update", the notice says what changed in dB ("Vox Lead: volume was ${formatMilliDb(1500)}, now ${formatMilliDb(500)}"), the changes have no boxes, and the actions are Reject... and "Ask ux-tour to redo it" (an agent.request naming the plan and what changed); nothing to hear and nothing to apply.`,
   );
 
   // ---- 7. The engine dies: the window while the shell waits to restart it.
@@ -818,7 +822,7 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Engine disconnected',
-    `The engine process was killed; status "${down}" while the shell waits ${RESTART_MS / 1000} s to restart it. A full-width banner under the top bar says the engine is disconnected; the agent row reads "No agent connected" (the agents are forgotten with the engine) and the "ask the agent" box is disabled with its reason; the four zones are dimmed and inert, so no control can send a request (the top bar's zone buttons and the status bar stay live).`,
+    `The engine process was killed; status "${down}" while the shell waits ${RESTART_MS / 1000} s to restart it. A full-width banner under the top bar says the engine is disconnected; the agent row reads "No AI assistant connected" (the agents are forgotten with the engine) and the "ask the agent" box is disabled with its reason; the four zones are dimmed and inert, so no control can send a request (the top bar's zone buttons and the status bar stay live).`,
   );
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected', { timeout: RESTART_MS + 30_000 });
   // The toast is shot while it shows (it dismisses itself after a few seconds).
@@ -832,7 +836,7 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Engine reconnected',
-    `The shell restarted the engine on the same bundle and the renderer reconnected to a new session. The banner is gone, the zones are live again, the clip selection is cleared, and a toast names the recovered revision ("${toastText}"). The new engine has no agent yet: the agent row reads "No agent connected" and the "ask the agent" box at the tab's foot is disabled, its tooltip giving the reason, until state 26 connects an agent.`,
+    `The shell restarted the engine on the same bundle and the renderer reconnected to a new session. The banner is gone, the zones are live again, the clip selection is cleared, and a toast names the recovered revision ("${toastText}"). The new engine has no agent yet: the agent row reads "No AI assistant connected" and the "ask the agent" box at the tab's foot is disabled, its tooltip giving the reason, until state 26 connects an agent.`,
   );
 
   // ---- 25 (m5-ui-edit-basics; 23 and 24 are m5-ui-loop-click's): the
@@ -940,7 +944,7 @@ test('UX screenshot tour', async () => {
   await page.mouse.click(glueBox.x + leftPiece.x + leftPiece.width / 2, glueBox.y + leftPiece.y + leftPiece.height / 2);
   await expect(page.getByTestId('clip-count')).toHaveText(String(clipsBeforeGlue - 1));
   await expect.poll(async () => (await clipRect('clp_06_keys')).width).toBeGreaterThan(leftPiece.width);
-  await page.getByTestId('snap-toggle').locator('svg').last().click();
+  await page.getByTestId('snap-type').click();
   await expect(page.getByTestId('snap-type-menu')).toBeVisible();
   await shoot(
     page,
@@ -984,11 +988,11 @@ test('UX screenshot tour', async () => {
     { number: 27 },
   );
 
-  // ---- 28 (m5b-ui-audition; UI redesign 4.3, 4.5 C5): the same plan
-  // auditioned: its clip and track ghosts solid in the event display, the
+  // ---- 28 (m5b-ui-audition; UI redesign 4.3, 4.5 C5; m5c-ui-plans): the
+  // same plan heard with B: its clip and track ghosts solid in the event display, the
   // frame and the banner, and a structural control disabled with its reason.
   await page.mouse.move(0, 0);
-  await page.getByTestId('plan-audition').click();
+  await page.getByTestId('plan-listen-b').click();
   await expect(page.getByTestId('audition-banner')).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as unknown as { __siannGhosts?: { list(): Array<{ mode?: string }> } }).__siannGhosts?.list().filter((g) => g.mode === 'solid').length ?? 0)).toBeGreaterThanOrEqual(ghostPlan.length);
   await expect(page.getByTestId('tool-split')).toBeDisabled();
@@ -997,11 +1001,11 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Hearing a proposal with clip and track ghosts',
-    `The 6-step plan (${hash8(ghostHash)}) auditioned: the 2 px violet frame, the banner and the branch chip naming it, and its ghosts solid in the event display (the Strings lane, unhatched, and its placed clip; the moved Kick clip, its original now main's place as a faint outline), on the headers and the MixConsole (the Strings header and strip unhatched, the Bass cap solid with main's cap as a faint outline; Kick's M and the Keys knob solid, main's value the control itself), drawn from the branch snapshot. Structural edits are disabled while the proposal is heard: the Split tool, under the pointer, is dimmed and its tooltip gives the reason (the tooltip is the system's and is not in the capture); the fader and pan stay live and go to the side heard. The mockup has no hearing state: this state is the app's alone.`,
+    `The 6-step plan (${hash8(ghostHash)}) heard with B (a preview; m5c-ui-plans): the 2 px violet frame, the banner naming it, and its ghosts solid in the event display (the Strings lane, unhatched, and its placed clip; the moved Kick clip, its original now main's place as a faint outline), on the headers and the MixConsole (the Strings header and strip unhatched, the Bass cap solid with the real cap as a faint outline; Kick's M and the Keys knob solid, the real value the control itself), what is playing. Structural edits are disabled while the plan is heard: the Split tool, under the pointer, is dimmed and its tooltip gives the reason (the tooltip is the system's and is not in the capture); the fader and pan stay live and go to the side heard. The mockup has no hearing state: this state is the app's alone.`,
     { number: 28 },
   );
-  // Discarded, so what follows is as before.
-  await page.getByTestId('banner-discard').click();
+  // Stop listening (A), so what follows is as before.
+  await page.getByTestId('banner-hear-main').click();
   await expect(page.getByTestId('audition-banner')).toHaveCount(0);
   // ---- 40 (m5b-ui-meter): the Meter tab while playing: the master's meters
   // with peak hold, its peak value, momentary, short-term and integrated
@@ -1041,7 +1045,7 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Titled plan with intent',
-    `An MCP agent (clientInfo.name "ux-tour") submitted a plan with a title and an intent (${hash8(titled.hash as string)}): the agent row heads the Plans tab with the agent's name, MCP and "connected · submitted a plan" (the time in its tooltip); the card leads with the title "Lift the chorus" and the intent under it in two lines, then the count chips; the toast named the plan by its title.`,
+    `An MCP agent (clientInfo.name "ux-tour") submitted a plan with a title and an intent (${hash8(titled.hash as string)}): the agent row heads the Plans tab with the agent's name, MCP and "connected · submitted a plan" (the time in its tooltip); the card leads with the title "Lift the chorus" and the intent under it, then "by ux-tour · <time> · N changes"; the toast named the plan by its title.`,
     { number: 41 },
   );
 
@@ -1066,7 +1070,7 @@ test('UX screenshot tour', async () => {
   await shoot(
     page,
     'Request answered by a plan',
-    `A request typed in the "ask the agent" box at the foot of the Plans tab ("${asked.text}") and sent with Enter: the agent took it with next_request and answered it with a plan (${hash8(answeredPlan.hash as string)}, submit_plan with the request). Above the box the request's row reads answered, with its dismiss control; the card shows the plan the request led to, needing review: nothing changed in the session until it is approved.`,
+    `A request typed in the "ask the agent" box at the foot of the Plans tab ("${asked.text}") and sent with Enter: the agent took it with next_request and answered it with a plan (${hash8(answeredPlan.hash as string)}, submit_plan with the request). Above the box the request's row reads answered, with its dismiss control; the card shows the plan the request led to, waiting for you: nothing changed in the session until it is applied.`,
     { number: 42 },
   );
 
@@ -2179,7 +2183,17 @@ test('Take lanes tour (m6b-ui-take-lanes)', async () => {
     await expect(page.getByTestId('take-lanes-trk_take')).toBeInViewport();
     await page.getByTestId('track-header-trk_take').locator('.name').click();
     await expect(page.getByTestId('toast-message').filter({ hasText: String(passes) })).toHaveCount(1);
-    await shoot(page, 'Take lanes: open after a loop recording', `The ${passes} passes of the loop recording opened in ${passes} take lanes under the track (they open once by themselves), and a message says so, takes-a's status line ("Loop recorded ${passes} takes; take N is heard", N the heard one): each lane's head has its colour bar, number, "Take N", its length and Use, the heard one lit (Used); its clip is drawn full, the others dimmed. The header's button reads "${passes} takes"; the foot holds Keep the chosen one and Takes to tracks. The listen button of the mockup is left out (3.5). Reference: arrange/shots/takes-a.png.`, { number: next(), feature: TAKES_FEATURE });
+    await shoot(page, 'Take lanes: open after a loop recording', `The ${passes} passes of the loop recording opened in ${passes} take lanes under the track (they open once by themselves), and a message says so, takes-a's status line ("Loop recorded ${passes} takes; take N is heard", N the heard one): each lane's head has its colour bar, number, "Take N", its length and Use, the heard one lit (Used); its clip is drawn full, the others dimmed. The header's button reads "${passes} takes"; the foot holds Keep the chosen one and Takes to tracks. Each head has takes-a's listen button (the speaker) before Use, not lit: no take is listened to. Reference: arrange/shots/takes-a.png.`, { number: next(), feature: TAKES_FEATURE });
+
+    // A take heard without being chosen (take audition; 3.5 (f)): the first lane that is not the chosen one.
+    const usedLane = Number(((await page.getByTestId('take-lanes-trk_take').locator('.tk-head.on').getAttribute('data-testid')) ?? '').split('-').at(-1));
+    const listened = usedLane === 0 ? 1 : 0;
+    await page.getByTestId(`take-listen-trk_take-${listened}`).click();
+    await expect(page.getByTestId(`take-listen-trk_take-${listened}`)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('status-heard')).toHaveAttribute('data-heard', 'take');
+    await shoot(page, 'Take lanes: a take listened to', `Take ${listened + 1}'s listen button (the speaker before Use, where takes-a draws it) was pressed: the engine plays that take in place of the chosen one (audition.take) without choosing it, so the button is lit, the status bar reads "Hearing take ${listened + 1}", and Use, the lit head and the clips' mutes stay the chosen take's; no revision, no plan. A second press or Escape stops it, as does any edit. Reference: arrange/shots/takes-a.png (its lit speaker).`, { number: next(), feature: TAKES_FEATURE });
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('status-heard')).toHaveAttribute('data-heard', 'main');
 
     await page.getByTestId('track-takes-trk_take').click();
     await expect(page.getByTestId('take-lanes-trk_take')).toHaveCount(0);
@@ -2769,4 +2783,232 @@ test('Start view and project menu tour (m5c-ui-start-projects)', async () => {
   }
   fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
   console.log(`UX tour: start view states to ${number - 1} in ${OUT}`);
+});
+
+// ---- 81 to 90 (AI plans tour; m5c-ui-plans; UI redesign 4.4, 4.5, 11.1 "AI plans";
+// mix-ai/shots/plans-a.png): the Plans tab with no agent (how to connect:
+// the address and Copy, the key never drawn), then with one: a waiting plan
+// with a partial selection (what becomes of the rest), listening (B: the
+// ticks locked), Reject... asking why, a plan that needs an update with "Ask
+// <agent> to redo it", and History: Applied N / M with Undo this plan,
+// Rejected with the reason, Undone; Technical details open; and the
+// composer's context tag for a selected track, the toasts gone.
+const PLANS_FEATURE = 'm5c-ui-plans';
+
+test('AI plans tour (m5c-ui-plans)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== PLANS_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(80, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: PLANS_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-plans-'));
+  let engine: EngineClient | undefined;
+  try {
+    const bundle = prepareBundle();
+    await launch(path.dirname(bundle));
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    engine = await engineClient(page);
+    if ((await page.getByTestId('zone-right').getAttribute('data-visible')) !== 'true') await page.getByTestId('plans-button').click();
+    await page.getByTestId('tab-right-plans').click();
+    // No agent: how to connect.
+    await expect(page.getByTestId('agent-connect')).toBeVisible();
+    await expect(page.getByTestId('agent-connect-address')).toContainText('127.0.0.1');
+    await shoot(page, 'AI plans: no agent connected', 'No AI assistant is connected: the Plans tab explains how to connect one: the MCP address (127.0.0.1 and the engine\'s port) with Copy, which puts the address and the key on the clipboard from the main process (the key is never drawn and never reaches the window), and the warning that whoever has the key can change the project. At the tab\'s foot the box is dimmed and reads "Connect an AI assistant to ask it for changes here" (plans-a\'s column D). Reference: mix-ai/shots/plans-a.png (the empty state).', { number: next(), ...feature });
+    await page.getByTestId('agent-connect-copy').click();
+    await expect(page.getByTestId('agent-connect-copied')).toHaveAttribute('data-ok', 'true');
+    await shoot(page, 'AI plans: connection copied', 'Copy pressed: "Copied" beside the button; the clipboard holds the address and the Authorization header with the key, none of it in the page.', { number: next(), ...feature });
+
+    const client = await agent();
+    const lift = [
+      { op: 'track.add', trackId: 'trk_pad', name: 'Pad', channels: 2 },
+      { op: 'track.set_gain', trackId: 'trk_voxbg', gainMilliDb: -6000 },
+      { op: 'track.set_pan', trackId: 'trk_keys', pan: -2000 },
+      { op: 'track.set_mute', trackId: 'trk_fx', mute: false },
+      { op: 'track.rename', trackId: 'trk_fx', name: 'FX Riser' },
+    ];
+    const liftHash = (await client.tool('submit_plan', { steps: lift, title: 'Lift the chorus', intent: 'Add a pad under the chorus, bring the backing vocals forward and wake the riser up.' })).hash as string;
+    const tidy = [{ op: 'track.set_gain', trackId: 'trk_kick', gainMilliDb: 3000 }];
+    const tidyHash = (await client.tool('submit_plan', { steps: tidy, title: 'Louder kick' })).hash as string;
+    // Both arrived (the newest takes the card), then the first one chosen.
+    await selectPlan(page, tidyHash);
+    await selectPlan(page, liftHash);
+    await expect(page.getByTestId('plan-group-waiting')).toBeVisible();
+    await scrollTo('plan-review');
+    // A plan that has just taken the card settles first (plans/selection.ts, APPLY_SETTLE_MS): the shot shows Apply as it is at rest.
+    await expect(page.getByTestId('plan-approve-apply')).toBeEnabled();
+    await shoot(page, 'AI plans: waiting for you', `Two plans wait (${hash8(liftHash)} on the card, ${hash8(tidyHash)} as a row under it): "Waiting for you · 2" heads them apart from History, with "No. 1" at the right (the card's place among them by arrival: it came first; plans-a's "第 1 份"). The card: the badge, the title and the intent, "by ux-tour · <time> · 5 changes" (no hash, no revision), the five changes in user wording, the A/B block, Reject... and "Apply 5 / 5". Reference: mix-ai/shots/plans-a.png.`, { number: next(), ...feature });
+    for (const step of [2, 4]) await page.getByTestId(`step-${step}`).getByRole('checkbox').uncheck();
+    await expect(page.getByTestId('plan-rest')).toBeVisible();
+    await expect(page.getByTestId('plan-approve-apply')).toBeEnabled();
+    await shoot(page, 'AI plans: a partial selection says what happens to the rest', 'Changes 3 and 5 unticked: the primary reads "Apply 3 / 5" and the line above it says the 2 unticked changes go back to ux-tour; the plan stays waiting and whole until Apply.', { number: next(), ...feature });
+    await page.getByTestId('plan-listen-b').click();
+    await expect(page.getByTestId('plan-ticks-locked')).toBeVisible();
+    await expect(page.getByTestId('audition-banner')).toBeVisible();
+    // What is heard is what is ticked, so Apply 3 / 5 can run from here.
+    await expect(page.getByTestId('plan-approve-apply')).toBeEnabled();
+    await shoot(page, 'AI plans: listening to the plan', 'B ("Changed") pressed: the three ticked changes are heard as a preview and the project is unchanged; the banner says so with Stop listening (Esc); the steps head reads "Changes · listening to 3" with "Ticks locked" at its right, on one line (the whole reason in its tooltip); Apply 3 / 5 stays enabled, since what is heard is what is ticked; the plan is still waiting and whole. A ("Original") stops.', { number: next(), ...feature });
+    await page.getByTestId('plan-listen-a').click();
+    await expect(page.getByTestId('audition-banner')).toHaveCount(0);
+    await page.getByTestId('plan-technical').click();
+    await expect(page.getByTestId('plan-technical-body')).toBeVisible();
+    await shoot(page, 'AI plans: technical details', 'Technical details opened at the card\'s foot: the plan\'s hash, its base revision and each change\'s raw command, here and nowhere else on the card.', { number: next(), ...feature });
+    await page.getByTestId('plan-technical').click();
+    await page.getByTestId('plan-approve-apply').click();
+    const listed = (await engine.call('plan.list')).plans as Array<Record<string, unknown>>;
+    const subHash = listed.find((p) => p.parentPlan === liftHash)!.hash as string;
+    await expect(page.getByTestId(`plan-undo-${hash8(subHash)}`)).toBeVisible();
+
+    // Reject... asks why.
+    await selectPlan(page, tidyHash);
+    await page.getByTestId('plan-reject').click();
+    await page.getByTestId('plan-note').fill('Kick is loud enough already');
+    await scrollTo('plan-review');
+    await shoot(page, 'AI plans: Reject asks why', 'Reject... opened "Why not? (ux-tour reads this)" with Cancel and Send rejection; History below holds the applied plan, "Applied 3 / 5", "2 changes returned to ux-tour" and Undo this plan.', { number: next(), ...feature });
+    await page.getByTestId('plan-reject').click();
+    await expect(page.getByTestId(`plan-state-${hash8(tidyHash)}`)).toHaveAttribute('data-state', 'rejected');
+
+    // Needs update, and Ask ux-tour to redo it.
+    const vox = [{ op: 'track.set_gain', trackId: 'trk_voxlead', gainMilliDb: -1000 }];
+    const voxHash = (await client.tool('submit_plan', { steps: vox, title: 'Tuck the lead vocal' })).hash as string;
+    await selectPlan(page, voxHash);
+    await engine.call('command.execute', { commands: [{ op: 'track.set_gain', trackId: 'trk_voxlead', gainMilliDb: 500 }] });
+    await expect(page.getByTestId('plan-stale-reasons')).toBeVisible();
+    await expect(page.getByTestId('plan-redo')).toBeVisible();
+    await scrollTo('plan-review');
+    await shoot(page, 'AI plans: needs update', `The plan (${hash8(voxHash)}) needs an update: another client set the Vox Lead volume, and the notice says what changed ("Vox Lead: volume was ${formatMilliDb(1500)}, now ${formatMilliDb(500)}"); nothing to hear or apply; "Ask ux-tour to redo it" sends ux-tour a request naming the plan and the change. History: Applied 3 / 5 with Undo, Rejected with the reason.`, { number: next(), ...feature });
+
+    // History: Undo this plan.
+    await page.getByTestId(`plan-undo-${hash8(subHash)}`).click();
+    await expect(page.getByTestId(`plan-undo-${hash8(subHash)}`)).toHaveCount(0);
+    await scrollTo('plan-review');
+    await shoot(page, 'AI plans: history after Undo this plan', 'Undo this plan (plan.rollback) took the applied changes back out as one new revision: its row reads Undone; the rejected plan keeps its reason; the plan that needs an update still waits.', { number: next(), ...feature });
+
+    // The composer's context tag: Vox BG selected, the plan toasts gone so the box shows.
+    await page.getByTestId('track-header-trk_voxbg').click({ position: { x: 4, y: 4 } });
+    await expect(page.getByTestId('composer-about')).toBeVisible();
+    await expect(page.getByTestId('toast')).toHaveCount(0, { timeout: 30_000 });
+    await shoot(page, 'AI plans: the composer names the selected track', 'Vox BG selected: inside the "ask the agent" box, above its input row, the tag "About: Vox BG (the selected track)" with the track\'s colour dot and its x, which sends the next request without the selection (until the selection changes). The group heads carry plans-a\'s right-hand figures: the history\'s count beside "History". Reference: mix-ai/shots/plans-a.png column A.', { number: next(), ...feature });
+  } finally {
+    engine?.close();
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: AI plans states to ${number - 1} in ${OUT}`);
+});
+
+// ---- 91 to 98: the toolbar, the ruler and the marker head
+// (m5c-ui-toolbar-ruler; UI redesign 3.2, 3.6, 11.1; the UX review's arrange
+// mockup, toolbar-a and ruler-markers), appended after the AI plans tour's: the grid menu with its
+// note values and Triplets, a tool's tooltip, the hint line, the zoom control,
+// the ruler's menu, the marker head's Go to list; then, with the locators at
+// 5.1 and 9.1, cycle on, a named marker and a cycle marker, the locator band's
+// text, the Go to list with its Cycle markers section and a cycle marker's
+// menu (ruler-markers.png, ruler-markers-state2.png and -state3.png).
+const TOOLBAR_RULER_FEATURE = 'm5c-ui-toolbar-ruler';
+
+test('Toolbar and ruler tour (m5c-ui-toolbar-ruler)', async () => {
+  test.setTimeout(300_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const index = path.join(OUT, 'index.json');
+  if (shots.length === 0 && fs.existsSync(index)) for (const shot of JSON.parse(fs.readFileSync(index, 'utf8')) as Shot[]) shots.push(shot);
+  for (let i = shots.length - 1; i >= 0; i -= 1) {
+    if (shots[i]!.feature !== TOOLBAR_RULER_FEATURE) continue;
+    if (shots[i]!.file) fs.rmSync(path.join(OUT, shots[i]!.file!), { force: true });
+    shots.splice(i, 1);
+  }
+  let number = Math.max(90, ...shots.map((s) => (s.file ? parseInt(s.file, 10) : 0))) + 1;
+  const next = () => number++;
+  const feature = { feature: TOOLBAR_RULER_FEATURE };
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-ux-toolbar-ruler-'));
+  let engine: EngineClient | undefined;
+  try {
+    const bundle = prepareBundle();
+    await launch(path.dirname(bundle));
+    await resize(WIDE);
+    await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+    const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
+    await page.getByTestId('grid-type').click();
+    await expect(page.getByTestId('grid-type-menu')).toBeVisible();
+    await shoot(page, 'Toolbar: the grid menu', 'The grid field opens "Grid spacing": Bar, Beat, 1/2 to 1/32, Triplets (disabled with its reason for Bar, Beat and Adapt to Zoom) and Adapt to Zoom, the default, with "finer as you zoom in". The hint at the toolbar\'s right says what snapping does. Reference: 2026-12-20-siann-ux-review/arrange/shots/toolbar-a.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    // Opened by the keyboard's focus, with the pointer off the tools: a
+    // hover's tooltip closes when the pointer leaves the tool, and the window
+    // can report a leave before the screenshot is taken.
+    await page.mouse.move(canvas.x + 300, canvas.y + 200);
+    await page.getByTestId('tool-split').focus();
+    await expect(page.getByTestId('tool-tooltip')).toBeVisible();
+    await expect(page.getByTestId('tool-tooltip').locator('small')).not.toBeEmpty();
+    await shoot(page, 'Toolbar: a tool\'s tooltip and the hint line', 'The keyboard\'s focus on the Split tool (or the pointer over it) opens the shared two-line tooltip: the name, its key from the preset and one sentence of how to use it. With no clip selected the info line names the active tool, its sentence and F9 / F10. Reference: toolbar-a-state3.png.', { number: next(), ...feature });
+    // Still open once the screenshot is taken: the shot shows it.
+    await expect(page.getByTestId('tool-tooltip')).toBeVisible();
+    await page.getByTestId('tool-split').blur();
+    await expect(page.getByTestId('tool-tooltip')).toHaveCount(0);
+    await page.locator('.zoomer [data-command="view.zoomIn"]').hover();
+    await shoot(page, 'Event display: the zoom control', 'The zoom control at the event display\'s lower right: zoom out, the slider, zoom in, Full, Selection (disabled while no clip is selected), tracks shorter and taller; each names its key. Reference: toolbar-a.png.', { number: next(), ...feature });
+    await page.mouse.click(canvas.x + 300, canvas.y + 20, { button: 'right' });
+    await expect(page.getByTestId('ruler-menu')).toBeVisible();
+    await shoot(page, 'Ruler: its context menu', 'A right-click on the ruler: the position in bars and beats, Move cursor here, Set left locator here (Ctrl+click), Set right locator here (Alt+click), and Add marker here. Reference: ruler-markers.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await page.getByTestId('marker-add').click();
+    await page.getByTestId('marker-go-to').click();
+    await expect(page.getByTestId('marker-go-menu')).toBeVisible();
+    await shoot(page, 'Marker head: + Marker, + Cycle and the Go to list', 'The marker head has + Marker, + Cycle (disabled until the locators are set, with the reason) and Go to, which lists the position markers with their positions and keys, then the cycle markers. Reference: ruler-markers.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('marker-go-menu')).toHaveCount(0);
+    // The locators at 5.1 and 9.1 (120 BPM in 4/4: a bar is two seconds), a
+    // named marker at 3.1 and a cycle marker "Loop" over 9.1 to 13.1; cycle on.
+    const BAR = 2 * RATE;
+    engine = await engineClient(page);
+    await engine.call('command.execute', {
+      commands: [
+        { op: 'session.set_locators', left: String(4 * BAR), right: String(8 * BAR) },
+        { op: 'marker.add', markerId: 'mk_tour_verse', position: String(2 * BAR), name: 'Verse' },
+        { op: 'marker.add', markerId: 'mk_tour_loop', position: String(8 * BAR), length: String(4 * BAR), name: 'Loop' },
+      ],
+    });
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __siannTimeline: { markers(): unknown[] } }).__siannTimeline.markers().length)).toBe(3);
+    // From the session's start, zoomed out until 28 seconds (bar 15) are in view.
+    const viewOf = () => page.evaluate(() => (window as unknown as { __siannTimeline: { view(): { framesPerPixel: number; width: number } } }).__siannTimeline.view());
+    await page.mouse.click(canvas.x + canvas.width - 20, canvas.y + canvas.height - 40);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Shift+KeyF');
+    for (let i = 0; i < 16; i += 1) {
+      const v = await viewOf();
+      if (v.framesPerPixel * v.width >= RATE * 28) break;
+      await page.keyboard.press('KeyG');
+      await expect.poll(async () => (await viewOf()).framesPerPixel).toBeGreaterThan(v.framesPerPixel);
+    }
+    await page.getByTestId('transport-cycle').click();
+    await expect(page.getByTestId('transport-cycle')).toHaveAttribute('aria-pressed', 'true');
+    await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
+    await shoot(page, 'Ruler: the locator band with cycle on, and the markers', 'The locators at 5.1 and 9.1 with cycle on: the band reads "L 5.1", the catalog\'s Cycle and "9.1 R" (bar.beat, as the top bar\'s locator cell; no tick count), the lanes under it tinted. The marker row shows marker 1 at the cursor, "Verse" at 3.1 and the cycle marker "Loop" over 9.1 to 13.1. Reference: ruler-markers.png.', { number: next(), ...feature });
+    await page.getByTestId('marker-go-to').click();
+    await expect(page.getByTestId('marker-go-menu')).toBeVisible();
+    await expect(page.getByTestId('marker-go-menu').locator('.mh')).toHaveCount(2);
+    await shoot(page, 'Marker head: the Go to list with its cycle markers', 'Go to lists, under "Markers", the position markers in position order with their bar.beat position, number and name ("(unnamed)" without one) and the key of Go to Marker N, then, under "Cycle markers", "Loop", which sets the locators to its range. + Cycle is enabled now that the locators are set. Reference: ruler-markers-state3.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('marker-go-menu')).toHaveCount(0);
+    const loop = (await page.evaluate(() => (window as unknown as { __siannTimeline: { markers(): Array<{ id: string; label: { x: number } }> } }).__siannTimeline.markers())).find((s) => s.id === 'mk_tour_loop')!;
+    await page.mouse.click(canvas.x + loop.label.x + 4, canvas.y + 50, { button: 'right' });
+    await expect(page.getByTestId('marker-menu')).toBeVisible();
+    await shoot(page, 'Marker row: a cycle marker\'s menu', 'A right-click on the cycle marker "Loop" selects it and opens its menu: Rename (double-click), Move cursor to marker, Set locators to this range, Zoom to this range, and Delete marker (Delete). Reference: ruler-markers-state2.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+  } finally {
+    engine?.close();
+    await app?.close().catch(() => undefined);
+    app = undefined;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(OUT, 'index.json'), `${JSON.stringify(shots, null, 2)}\n`);
+  console.log(`UX tour: toolbar and ruler states to ${number - 1} in ${OUT}`);
 });

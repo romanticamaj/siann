@@ -8,7 +8,7 @@
 //
 // A request is sent from the box with the selected track and clip, taken by
 // next_request, answered by a plan that the card then shows as needing
-// review (the head revision unchanged until Approve), declined with a
+// review (the head revision unchanged until Apply), declined with a
 // message, cancelled from its row, and answered with a message. An Enter that
 // confirms an input-method composition sends nothing; from the box no
 // transport, edit or tool command runs while the focus keys still move the
@@ -16,6 +16,12 @@
 // no agent connected the box is disabled with its reason, and an agent's
 // DELETE /v0/mcp expires its open request. Against capabilities without the
 // feature the part is absent and its space stays.
+//
+// The context tag (m5c-ui-plans; UI redesign 11.1, plans-a): a selected track
+// shows "About: <track> (the selected track)" with the track's colour inside
+// the box, above its input row; a selected clip names its track; its remove
+// control drops the selection from the next agent.request, and a new
+// selection brings the tag back.
 
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
@@ -182,7 +188,7 @@ test('a request is sent, taken, answered by a plan the user then approves, decli
   await expect(page.getByTestId(`plan-state-${hash8(answer)}`)).toHaveAttribute('data-state', 'validated');
   expect((await requests()).find((r) => r.id === first!.id)).toMatchObject({ state: 'answered', plan: answer });
   expect(watcher!.ofType('session.changed').length).toBe(commits);
-  // Approve: the head advances by one revision.
+  // Apply: the head advances by one revision.
   await page.getByTestId('plan-approve-apply').click();
   await expect(page.getByTestId(`plan-state-${hash8(answer)}`)).toHaveAttribute('data-state', 'applied');
   await expect.poll(() => watcher!.ofType('session.changed').length).toBe(commits + 1);
@@ -212,6 +218,57 @@ test('a request is sent, taken, answered by a plan the user then approves, decli
   await row(fourth.id).getByTestId('request-dismiss').click();
   await expect(row(fourth.id)).toHaveCount(0);
   await expect(page.getByTestId('agent-requests')).toHaveCount(0);
+});
+
+test('the context tag names the selected track inside the box; removed, the request reaches the agent without the selection', async () => {
+  test.setTimeout(120_000);
+  const agent = await mixAssistant();
+  await expect(field()).toBeEnabled();
+  const tag = composer().getByTestId('composer-about');
+  // The tag's words (beside them the colour dot and the remove control).
+  const words = tag.locator(':scope > span:not(.tdot)');
+  await expect(tag).toHaveCount(0);
+  // A selected track: the tag, inside the box and before its input row, with the track's colour.
+  await page.getByTestId('track-header-trk_b').click({ position: { x: 4, y: 4 } });
+  await expect(words).toHaveText(t('composer.about', { name: 'Bass' }));
+  const placed = await composer().evaluate((box) => {
+    const ctx = box.querySelector<HTMLElement>(':scope > .ctx')!;
+    const row = box.querySelector<HTMLElement>(':scope > .in')!;
+    const dot = ctx.querySelector<HTMLElement>('.tdot')!;
+    const outer = box.getBoundingClientRect();
+    const inner = ctx.getBoundingClientRect();
+    return {
+      order: [...box.children].map((c) => c.className),
+      inside: inner.left >= outer.left && inner.right <= outer.right && inner.top >= outer.top && inner.bottom <= outer.bottom,
+      above: inner.bottom <= row.getBoundingClientRect().top + 0.5,
+      dot: getComputedStyle(dot).backgroundColor,
+      track: getComputedStyle(document.documentElement).getPropertyValue(dot.style.getPropertyValue('--c').replace(/^var\((.*)\)$/, '$1')).trim(),
+    };
+  });
+  expect(placed.order).toEqual(['ctx', 'in']);
+  expect(placed.inside).toBe(true);
+  expect(placed.above).toBe(true);
+  expect(placed.track).not.toBe('');
+  expect(placed.dot).not.toBe('rgba(0, 0, 0, 0)');
+  // A selected clip names its track (which the click selects too).
+  await clickClip('clp_a');
+  await expect(words).toHaveText(t('composer.about', { name: 'Drums' }));
+  // Sent with the tag: the selection goes with the request.
+  const withTag = await send('With the selection');
+  expect(withTag.context.selection).toEqual({ tracks: ['trk_a'], clips: ['clp_a'] });
+  // Removed: the tag goes and the next request carries no selection, while the clip stays selected.
+  await composer().getByTestId('composer-about-remove').click();
+  await expect(tag).toHaveCount(0);
+  const without = await send('Without the selection');
+  expect(without.context.selection).toEqual({ tracks: [], clips: [] });
+  await expect(tag).toHaveCount(0);
+  // A new selection brings the tag back, and it goes with the request again:
+  // Bass selected beside the still-selected Drums clip names both tracks.
+  await page.getByTestId('track-header-trk_b').click({ position: { x: 4, y: 4 } });
+  await expect(words).toHaveText(t('composer.aboutTracks', { name: 'Bass +1' }));
+  const again = await send('With the selection again');
+  expect(again.context.selection).toEqual({ tracks: ['trk_b'], clips: ['clp_a'] });
+  await agent.end();
 });
 
 test('an Enter that confirms an input-method composition sends nothing, and its Escape keeps the focus in the box', async () => {
@@ -299,8 +356,14 @@ test('a 17th open request is refused agent_busy, shown, and its text stays in th
 test('with no agent connected the box is disabled with its reason, and a disconnect expires the open request', async () => {
   await expect(field()).toBeDisabled();
   await expect(composer()).toHaveAttribute('title', t('composer.noAgent'));
+  // plans-a's column D: the box is dimmed and says what it waits for, whole.
+  await expect(field()).toHaveAttribute('placeholder', 'Connect an AI assistant to ask it for changes here');
+  await expect(composer()).toHaveCSS('opacity', '0.5');
+  await expect(page.getByTestId('composer-send')).toHaveCSS('opacity', '1');
+  expect(await field().evaluate((el) => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1), 'the placeholder is not cut').toBe(true);
   const agent = await mixAssistant();
   await expect(field()).toBeEnabled();
+  await expect(composer()).toHaveCSS('opacity', '1');
   const sent = await send('Lower the drums');
   await agent.end();
   await expect(rowState(sent.id)).toHaveText('expired');
@@ -399,7 +462,8 @@ test('against capabilities without the feature the box is not in the DOM and its
     const out: Record<string, { x: number; y: number; width: number; height: number }> = {};
     for (const [name, selector] of [
       ['right-tabs', '[data-part="right-tabs"]'],
-      ['agent-row', '[data-part="agent-row"]'],
+      // No agent yet: the connect block stands where the agent row will (m5c-ui-plans).
+      ['agent-connect', '[data-testid="agent-connect"]'],
       ['p-scroll', '.plans .p-scroll'],
     ]) {
       out[name] = (await page.locator(selector).boundingBox())!;
@@ -409,6 +473,7 @@ test('against capabilities without the feature the box is not in the DOM and its
   const full = await parts();
   const box = (await composer().boundingBox())!;
   const margin = await composer().evaluate((el) => parseFloat(getComputedStyle(el).marginBottom));
+  const line = await field().evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
   const capabilities = (await watcher!.call('engine.capabilities')) as { methods: string[]; features: Record<string, unknown> };
   const reduced = {
     ...capabilities,
@@ -426,13 +491,21 @@ test('against capabilities without the feature the box is not in the DOM and its
   for (const attr of ['role', 'tabindex', 'data-part', 'title']) expect(await empty.getAttribute(attr), attr).toBeNull();
   await expect(empty).toHaveText('');
   const reducedParts = await parts();
-  for (const [name, at] of Object.entries(full)) {
-    for (const side of ['x', 'y', 'width', 'height'] as const) expect(Math.abs(reducedParts[name]![side] - at[side]), `${name} ${side}`).toBeLessThanOrEqual(1);
-  }
-  // The empty box is the box with its bottom margin.
+  // The empty box is the box at rest (one line of text) with its bottom
+  // margin. With no agent the en box holds plans-a's column D sentence on
+  // two lines, so it stands one text line taller than the empty box, and the
+  // list above it is that much shorter; nothing else moves.
   const hold = (await empty.boundingBox())!;
-  expect(Math.abs(hold.y - box.y)).toBeLessThanOrEqual(1);
-  expect(Math.abs(hold.height - (box.height + margin))).toBeLessThanOrEqual(1);
+  const extra = box.height + margin - hold.height;
+  expect(extra, 'no more than the placeholder\'s second line').toBeGreaterThanOrEqual(-1);
+  expect(extra).toBeLessThanOrEqual(line + 1);
+  for (const [name, at] of Object.entries(full)) {
+    for (const side of ['x', 'y', 'width', 'height'] as const) {
+      const grown = name === 'p-scroll' && side === 'height' ? extra : 0;
+      expect(Math.abs(reducedParts[name]![side] - grown - at[side]), `${name} ${side}`).toBeLessThanOrEqual(1);
+    }
+  }
+  expect(Math.abs(hold.y - extra - box.y)).toBeLessThanOrEqual(1);
   // An agent connecting changes nothing.
   await mixAssistant();
   await expect(page.locator('[data-part="agent-row"] b')).toHaveText('mix-assistant');

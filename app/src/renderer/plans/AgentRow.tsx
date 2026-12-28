@@ -6,7 +6,7 @@
 //
 // The agent shown is model/agents.ts's shownAgent(). A disconnected agent's
 // .live carries the app-only modifier .off (shell.css: the dot without the
-// play colour); with no agent listed the row reads "No agent connected" and
+// play colour); with no agent listed the row reads "No AI assistant connected" and
 // has no name. The time of the last action is .live's tooltip. The name is
 // the agent's own text, so it is bidi-isolated; the row is one line, and a
 // long name ellipsises (shell.css).

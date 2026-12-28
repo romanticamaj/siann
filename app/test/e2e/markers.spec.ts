@@ -240,7 +240,7 @@ async function cursorAt(frame: number | bigint): Promise<void> {
 
 async function focusProject(): Promise<void> {
   const box = await canvas();
-  await page.mouse.click(box.x + box.width - 20, box.y + box.height - 10);
+  await page.mouse.click(box.x + box.width - 20, box.y + box.height - 40); // clear of the zoom control at the lower right
 }
 
 async function drag(from: { x: number; y: number }, dx: number, modifier?: 'ControlOrMeta'): Promise<void> {
@@ -257,7 +257,7 @@ const grid = async () => snapperFor({ on: true, grid: 'adapt' }, (await view()).
 
 test('the marker head and the marker track are in the window; the 20 px row lines the headers up with the lanes', async () => {
   await expect(page.locator('[data-part="marker-head"]')).toHaveCount(1);
-  await expect(page.locator('[data-part="marker-head"]')).toHaveText('Markers');
+  await expect(page.locator('[data-part="marker-head"] .mk-word')).toHaveText('Markers');
   await expect.poll(async () => (await hook<Part[]>('parts')).filter((p) => p.id === 'marker-track').map((p) => [p.x, p.y, p.h])).toEqual([[0, 40, 20]]);
   const head = (await page.locator('[data-part="marker-head"]').boundingBox())!;
   expect(Math.round(head.height)).toBe(20);
@@ -480,9 +480,9 @@ test('a pending plan\'s marker steps: a ghost flag and a ghost range numbered by
   expect(Math.round(flag.x)).toBe(Math.round(await xOf(3 * RATE + RATE / 2)));
   const range = parts.find((p) => p.id === 'marker-ghost-add-2')!;
   expect(Math.round(range.w)).toBe(Math.round(RATE / 4 / (await view()).framesPerPixel));
-  // The marker steps read as step text in the Plans tab and count as edits.
+  // The marker steps read as step text in the Plans tab, all ticked.
   await expect(page.getByTestId('step-text-1')).toContainText('Ghost');
-  await expect(page.locator('[data-plan-chip="edit"], .sum').first()).toContainText('4');
+  await expect(page.locator('[data-part="plan-steps-head"]')).toContainText('5 / 5');
   await page.getByTestId('plan-reject').click();
   await page.getByTestId('plan-reject').click();
 });

@@ -216,6 +216,43 @@ test('heard follows audition.changed and session.inspect, and is unknown while d
   assert.equal(store.getSnapshot().heard, null);
 });
 
+// m5c-ui-plans: audition.preview answers with audition.changed {heard:
+// "preview", plan, steps}; the store keeps the preview (its plan and sorted
+// steps) while the preview is heard, also across a session.inspect that names
+// no preview, and drops it when another side is heard.
+test('audition.changed keeps the preview heard (plan and steps) until another side is heard', async () => {
+  const client = new FakePlanClient();
+  client.answers.set('plan.list', () => ({ plans: [planObject(H1, 'validated')] }));
+  client.answers.set('session.inspect', () => ({ revision: 'r2', heard: 'main' }));
+  const store = new PlanStore();
+  store.attach(client);
+  client.setState({ status: 'connected', sessionId: 'ses_1', syncCount: 1 });
+  await until(() => store.getSnapshot().heard === 'main', 'heard from session.inspect');
+  assert.equal(store.getSnapshot().preview, null);
+
+  client.emit({ schema: 'siann.event.v1', seq: '3', type: 'audition.changed', heard: 'preview', plan: H1, steps: [4, 0, 1, 2] });
+  assert.equal(store.getSnapshot().heard, 'preview');
+  assert.deepEqual(store.getSnapshot().preview, { plan: H1, steps: [0, 1, 2, 4] });
+  // The plan stays whole and validated: no child, no branch.
+  assert.equal(store.getSnapshot().plans.length, 1);
+  assert.equal(store.getSnapshot().byHash.get(H1)?.state, 'validated');
+
+  // A sync's session.inspect says "preview" and names no plan: the preview is kept.
+  client.answers.set('session.inspect', () => ({ revision: 'r3', heard: 'preview' }));
+  client.setState({ status: 'connected', sessionId: 'ses_1', syncCount: 2 });
+  await until(() => client.count('session.inspect') === 2, 'the second inspect');
+  await settle();
+  assert.deepEqual(store.getSnapshot().preview, { plan: H1, steps: [0, 1, 2, 4] });
+
+  client.emit({ schema: 'siann.event.v1', seq: '4', type: 'audition.changed', heard: 'main' });
+  assert.equal(store.getSnapshot().heard, 'main');
+  assert.equal(store.getSnapshot().preview, null);
+  // A preview event without its plan: heard, the preview unknown.
+  client.emit({ schema: 'siann.event.v1', seq: '5', type: 'audition.changed', heard: 'preview' });
+  assert.equal(store.getSnapshot().heard, 'preview');
+  assert.equal(store.getSnapshot().preview, null);
+});
+
 // m5-ui-plan-panel: the card's time, the toast's arrivals, and the re-read of
 // the fields plan.changed does not carry (E-7).
 
@@ -359,4 +396,85 @@ test('a plan.changed with new metadata and the same state updates the held plan'
   await settle();
   assert.equal(store.getSnapshot().byHash.get(H1)!.title, 'Titled later');
   assert.equal(client.count('plan.status'), 0);
+});
+
+// Take audition (UI redesign 3.5 (f)): a take heard is main's document with one
+// track's take swapped, so the side stays main for the hearing switch, the
+// branch chip and the edit guard, and the take is told apart beside it.
+test('a take heard keeps the side main and names the take, from audition.changed and session.inspect', async () => {
+  const client = new FakePlanClient();
+  client.answers.set('plan.list', () => ({ plans: [] }));
+  client.answers.set('session.inspect', () => ({ revision: 'r2', heard: 'take', take: { trackId: 'trk_v', lane: 2 } }));
+  const store = new PlanStore();
+  assert.equal(store.getSnapshot().heardTake, null);
+  store.attach(client);
+  client.setState({ status: 'connected', sessionId: 'ses_1', syncCount: 1 });
+  await until(() => store.getSnapshot().heardTake !== null, 'the take from session.inspect');
+  assert.equal(store.getSnapshot().heard, 'main');
+  assert.deepEqual(store.getSnapshot().heardTake, { trackId: 'trk_v', lane: 2 });
+
+  // Another take is a change; the same take again is none.
+  let changes = 0;
+  const off = store.subscribe(() => {
+    changes += 1;
+  });
+  client.emit({ schema: 'siann.event.v1', seq: '3', type: 'audition.changed', heard: 'take', trackId: 'trk_v', lane: 0 });
+  assert.deepEqual(store.getSnapshot().heardTake, { trackId: 'trk_v', lane: 0 });
+  assert.equal(store.getSnapshot().heard, 'main');
+  assert.equal(changes, 1);
+  client.emit({ schema: 'siann.event.v1', seq: '4', type: 'audition.changed', heard: 'take', trackId: 'trk_v', lane: 0 });
+  assert.equal(changes, 1);
+
+  // Main, a branch or a preview heard: no take.
+  client.emit({ schema: 'siann.event.v1', seq: '5', type: 'audition.changed', heard: 'main' });
+  assert.equal(store.getSnapshot().heardTake, null);
+  assert.equal(store.getSnapshot().heard, 'main');
+  assert.equal(changes, 2);
+  client.emit({ schema: 'siann.event.v1', seq: '6', type: 'audition.changed', heard: 'take', trackId: 'trk_w', lane: 1 });
+  client.emit({ schema: 'siann.event.v1', seq: '7', type: 'audition.changed', heard: 'p3' });
+  assert.equal(store.getSnapshot().heard, 'p3');
+  assert.equal(store.getSnapshot().heardTake, null);
+
+  // A take the event does not name is main, with no take: never a guess.
+  client.emit({ schema: 'siann.event.v1', seq: '8', type: 'audition.changed', heard: 'take' });
+  assert.equal(store.getSnapshot().heard, 'main');
+  assert.equal(store.getSnapshot().heardTake, null);
+
+  // Disconnected, nothing is known.
+  client.emit({ schema: 'siann.event.v1', seq: '9', type: 'audition.changed', heard: 'take', trackId: 'trk_v', lane: 1 });
+  assert.notEqual(store.getSnapshot().heardTake, null);
+  client.setState({ status: 'disconnected' });
+  assert.equal(store.getSnapshot().heard, null);
+  assert.equal(store.getSnapshot().heardTake, null);
+  // A plan's change keeps the take heard.
+  off();
+});
+
+// Take audition and plan preview together (the merge of #227 into m5c-ui-plans):
+// each side carries only its own extra, and neither survives the other.
+test('the preview and the take heard exclude each other', () => {
+  const store = new PlanStore();
+  store.setHeard('preview', { plan: H1, steps: [0, 2] });
+  assert.equal(store.getSnapshot().heard, 'preview');
+  assert.deepEqual(store.getSnapshot().preview, { plan: H1, steps: [0, 2] });
+  assert.equal(store.getSnapshot().heardTake, null);
+
+  store.setHeard('take', { trackId: 'trk_v', lane: 1 });
+  assert.equal(store.getSnapshot().heard, 'main');
+  assert.equal(store.getSnapshot().preview, null);
+  assert.deepEqual(store.getSnapshot().heardTake, { trackId: 'trk_v', lane: 1 });
+
+  store.setHeard('preview', { plan: H1, steps: [1] });
+  assert.equal(store.getSnapshot().heard, 'preview');
+  assert.deepEqual(store.getSnapshot().preview, { plan: H1, steps: [1] });
+  assert.equal(store.getSnapshot().heardTake, null);
+
+  // The extra of the other side is never taken for this one.
+  store.setHeard('take', { plan: H1, steps: [1] });
+  assert.equal(store.getSnapshot().heard, 'main');
+  assert.equal(store.getSnapshot().heardTake, null);
+  store.setHeard('preview', { trackId: 'trk_v', lane: 1 });
+  assert.equal(store.getSnapshot().heard, 'preview');
+  assert.equal(store.getSnapshot().preview, null);
+  assert.equal(store.getSnapshot().heardTake, null);
 });
