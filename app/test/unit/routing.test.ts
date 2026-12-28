@@ -7,7 +7,7 @@
 // target) and is disabled; the master and a track's choices never are. A
 // switch is rendered only where its rack can be: Routing with features.buses
 // and track.set_output, Sends with features.sends and send.add, Inserts as
-// before; a stored rack the engine cannot show reads as none lit.
+// before.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,7 +15,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { capabilitySelector, type Capabilities } from '../../src/renderer/model/capabilities';
-import { availableRacks, busesListed, outputChoices, outputOf, routingListed, sendsListed, shownRack } from '../../src/renderer/mixer/routing';
+import { availableRacks, busesListed, outputChoices, outputOf, routingListed, sendsListed } from '../../src/renderer/mixer/routing';
 import { bus, busSnapshot } from './support/buses';
 import { track } from './support/timeline';
 
@@ -99,12 +99,9 @@ test('the gates: buses, routing and sends listed on the full engine, none on the
   assert.equal(routingListed(noBuses), false);
 });
 
-test('a switch per rack the engine can show; a stored rack it cannot reads as none', () => {
+// Which of the lit racks the strips show is shownRacks (mixer-racks.test.ts, m5c-ui-mixconsole).
+test('a switch per rack the engine can show', () => {
   assert.deepEqual(availableRacks(capabilitySelector(FULL)), { routing: true, inserts: true, sends: true });
   assert.deepEqual(availableRacks(capabilitySelector(NO_PLUGINS)), { routing: true, inserts: false, sends: true });
   assert.deepEqual(availableRacks(capabilitySelector(REDUCED)), { routing: false, inserts: false, sends: false });
-  const all = { routing: true, inserts: true, sends: true };
-  for (const rack of ['routing', 'inserts', 'sends', null] as const) assert.equal(shownRack(rack, all), rack);
-  assert.equal(shownRack('inserts', { routing: true, inserts: false, sends: true }), null);
-  assert.equal(shownRack('sends', { routing: false, inserts: false, sends: false }), null);
 });

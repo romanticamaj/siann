@@ -54,6 +54,10 @@ const SAME_AS_ENGLISH: ReadonlySet<Key> = new Set<Key>([
 // The parameters each function message is called with. Strings are sentinels
 // that must come back in every locale; numbers must come back as digits.
 const SENTINELS: Partial<Record<Key, Record<string, string | number>>> = {
+  // m5c-ui-start-projects: the recent list's count and the saved state's change counts.
+  'start.count': { count: 7 },
+  'saved.lastSaved': { name: 'NAME', time: 'TIME', count: 7 },
+  'saved.changesSinceOpen': { name: 'NAME', count: 7 },
   'plans.steps': { count: 7 },
   'plans.count': { count: 7 },
   'toast.planArrived': { steps: 7 },
@@ -382,7 +386,7 @@ test('the toolbar and info line words are in every catalog, the mockup\'s in en 
 // a quoted literal (a t('key') call, or a key table such as GRID_LABELS), or
 // through one of the dynamic prefixes below, each of which a renderer source
 // builds with a template (`zone.${zone}`).
-const DYNAMIC_PREFIXES = ['zone.', 'badge.', 'diff.kind.', 'actionReason.', 'agent.tool.', 'command.'] as const;
+const DYNAMIC_PREFIXES = ['zone.', 'badge.', 'diff.kind.', 'actionReason.', 'agent.tool.', 'command.', 'start.reason.', 'start.refused.'] as const;
 
 test('every key of en.ts is used by the renderer', () => {
   const renderer = path.resolve(__dirname, '..', '..', '..', 'src', 'renderer');

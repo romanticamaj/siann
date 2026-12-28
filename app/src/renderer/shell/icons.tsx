@@ -242,6 +242,16 @@ const PATHS = {
       <path d="M4.5 7 8 3.5 11.5 7" />
     </>
   ),
+  // The start view's recent rows (m5c-ui-start-projects): the arrange
+  // mockup's #wavei and #dots symbols (a 14 px grid), scaled to this 16 px grid.
+  wavei: <path d="M2.3 8h1.1M4.9 5.1v5.8M7.5 2.9v10.2M10.2 5.7v4.6M12.8 6.9v2.2" />,
+  dots: (
+    <>
+      <circle cx="4" cy="8" r="1" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="8" r="1" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="8" r="1" fill="currentColor" stroke="none" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS;

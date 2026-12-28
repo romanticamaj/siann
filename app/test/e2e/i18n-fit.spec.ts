@@ -374,35 +374,79 @@ test('no labelled control overflows or wraps its label in any locale at either w
   expect(failures).toEqual([]);
 });
 
-// m5b-ui-project: the start view (its New and Open buttons, its recent row)
-// and Studio Setup (its lists, figures and buttons) in the four locales at both sizes.
-test('the start view and Studio Setup fit in every locale at either window size', async () => {
-  test.setTimeout(150_000);
+// m5b-ui-project, m5c-ui-start-projects: the start view (its form with the
+// clash line, its recent list with a missing row, the row's menu), Studio
+// Setup (its lists, figures and buttons) and the project menu in the four
+// locales at both sizes. The start view's words the generic selectors miss
+// (the headings, the hints, the "Will create" line, the times, the count)
+// are measured too; the names and folders of projects are the user's and
+// shorten with their whole text in the tooltip, so they are not.
+const START_TEXT = '.start-view h2, .start-view .hint, .start-view .err, .start-view time, .start-view .where, [data-testid=start-count], [data-testid=project-menu] .mh, [data-testid=top-bar-hint]';
+const START_LINE = '.start-view h2, .start-view .hint, .start-view time, [data-testid=start-count], [data-testid=top-bar-hint]';
+
+test('the start view, the project menu and Studio Setup fit in every locale at either window size', async () => {
+  test.setTimeout(240_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-project-'));
   const userData = path.join(scratch, 'user-data');
-  // One recent bundle, gone, and a launch with no bundle: the start view with an empty list;
-  // then New gives the list a row for the next launch.
-  app = await launchApp({ sessionDir: null, userData, languages: ['en-US'] });
+  const projects = path.join(scratch, 'projects');
+  fs.mkdirSync(projects);
+  const launchProjects = () => launchApp({ sessionDir: null, userData, languages: ['en-US'], env: { SIANN_PROJECTS_DIR: projects } });
+  // A launch with no bundle: the start view with an empty list; the form makes
+  // a bundle with a long name, which the next launch lists beside a gone one.
+  app = await launchProjects();
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
-  const bundle = path.join(scratch, 'A project with a long name.siann');
-  await app.evaluate(({ dialog }, file) => {
-    (dialog as unknown as Record<string, unknown>).showSaveDialog = async () => ({ canceled: false, filePath: file });
-  }, bundle);
-  await page.getByTestId('start-new').click();
+  await expect(page.getByTestId('start-where')).toHaveText(/\.siann$/);
+  await page.getByTestId('start-name').fill('A project with a long name');
+  await page.getByTestId('start-name').press('Enter');
   await expect(page.getByTestId('start-view')).toHaveCount(0);
   await app.close();
-  // The bundle moved away: the next launch shows the start view, and New made a record of another one.
-  const other = path.join(scratch, 'Other.siann');
-  fs.renameSync(bundle, other);
-  fs.writeFileSync(path.join(userData, 'recent-projects.json'), JSON.stringify({ schema: 'siann.recent.v1', recent: [path.join(scratch, 'Gone.siann'), other] }));
-  app = await launchApp({ sessionDir: null, userData, languages: ['en-US'] });
+  const bundle = path.join(projects, 'A project with a long name.siann');
+  fs.writeFileSync(path.join(userData, 'recent-projects.json'), JSON.stringify({ schema: 'siann.recent.v2', recent: [{ path: path.join(projects, 'Gone.siann'), openedAt: new Date().toISOString() }, { path: bundle, openedAt: new Date(Date.now() - 86_400_000).toISOString() }], folder: projects }));
+  // The last bundle is gone: the start view.
+  app = await launchProjects();
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   await expect(page.getByTestId('start-view')).toBeVisible();
-  await expect(page.getByTestId('start-recent-1')).toBeVisible();
+  await expect(page.getByTestId('start-recent-1')).toHaveClass(/missing/);
+  await expect(page.getByTestId('start-recent-2')).toBeVisible();
+  // The clash line in the form: the bundle's own name.
+  await page.getByTestId('start-name').fill('A project with a long name');
+  await expect(page.getByTestId('start-clash')).toBeVisible();
 
   const failures: string[] = [];
+  // Small text that carries meaning has at least 4.5:1 (11.2; start view,
+  // "Styles"): the folder line and a missing project's name, on the list and
+  // on a hovered row's --bg-3, the hints, the chord in Open Other Project…
+  // (the Plans tab's unscoped ".btn kbd" would fade it) and the filter's
+  // placeholder, the field's only visible label.
+  const contrastFails = async () => {
+    for (const selector of ['.start-view .rec-list small', '.start-view .rec-list li.missing b', '.start-view .hint', '.start-view kbd']) {
+      const all = await page.locator(selector).all();
+      if (selector.endsWith('kbd') && all.length === 0) failures.push('no chord in the start view to measure');
+      for (const one of all) {
+        const ratio = await contrastOf(one);
+        if (ratio < 4.5) failures.push(`${selector}: contrast ${ratio.toFixed(2)} under 4.5`);
+      }
+    }
+    const placeholder = await page.getByTestId('start-filter').evaluate((input) => {
+      const lum = (colour: string) => {
+        const [r, g, b] = (colour.match(/[\d.]+/g) ?? []).slice(0, 3).map((v) => {
+          const c = Number(v) / 255;
+          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      const [text, ground] = [lum(getComputedStyle(input, '::placeholder').color), lum(getComputedStyle(input).backgroundColor)];
+      return (Math.max(text, ground) + 0.05) / (Math.min(text, ground) + 0.05);
+    });
+    if (placeholder < 4.5) failures.push(`the filter's placeholder: contrast ${placeholder.toFixed(2)} under 4.5`);
+  };
+  await contrastFails();
+  await page.getByTestId('start-recent-1').hover();
+  await contrastFails();
+  await page.getByTestId('start-recent-2').hover();
+  await contrastFails();
   const check = async (what: string, locale: string) => {
     for (const size of SIZES) {
       // Measured once the shell has laid the size out (its data-viewport), not
@@ -410,12 +454,21 @@ test('the start view and Studio Setup fit in every locale at either window size'
       await layOut(size);
       for (const entry of await overflowing()) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
       for (const entry of await wrapped()) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
+      for (const entry of await overflowing(START_TEXT)) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
+      for (const entry of await wrapped(START_LINE)) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
     }
   };
   for (const locale of LOCALES) {
     await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
     await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
     await check('start view', locale);
+    // The live row's menu (Open, Show in folder, Remove from list).
+    await page.getByTestId('start-recent-2').hover();
+    await page.getByTestId('start-more-2').click();
+    await expect(page.getByTestId('start-row-menu')).toBeVisible();
+    await check('start view row menu', locale);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('start-row-menu')).toHaveCount(0);
     await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
     await expect(page.getByTestId('studio-setup')).toBeVisible();
     // The lists stand once engine.devices has answered, the figures once
@@ -426,6 +479,20 @@ test('the start view and Studio Setup fit in every locale at either window size'
     await check('Studio Setup', locale);
     await page.getByTestId('setup-close').click();
     await expect(page.getByTestId('studio-setup')).toBeHidden();
+  }
+  // The project open: its menu, with a change since the save (the longest first line).
+  await page.getByTestId('start-recent-2').click();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('session-name')).toHaveAttribute('data-name', 'A project with a long name');
+  await page.evaluate(() => window.__siannLocale!.setLocale('en'));
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    await page.getByTestId('session-name').click();
+    await expect(page.getByTestId('project-menu')).toBeVisible();
+    await check('project menu', locale);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('project-menu')).toHaveCount(0);
   }
   expect(failures).toEqual([]);
 });
@@ -915,8 +982,8 @@ test('the rack switch, the slots, the Inspector\'s Inserts section and the picke
 // (the empty slot's, a send's, a bus's output menu with its loop reason) and
 // the MixConsole's Add Bus button fit too. The bus name in a slot ellipsises
 // inside its box by design, so the check is on the controls and the value.
-const SENDS = '[data-part=mixer-racks] button, .send-slot .v, .slot.empty, .islot button, .islot.empty, [data-part=inspector-routing] .irow > span:first-child, [data-part=inspector-sends] .sec-h, [data-part=inspector-routing] .sec-h';
-const ROUTING = '.ins .slot, [data-part=inspector-routing] .pick';
+const SENDS = '[data-part=mixer-racks] button, [data-part=mixer-racks] .seglab, .send-slot .v, .slot.empty, .islot button, .islot.empty, [data-part=inspector-routing] .irow > span:first-child, [data-part=inspector-sends] .sec-h, [data-part=inspector-routing] .sec-h';
+const ROUTING = '.ins[data-rack=routing] .slot, [data-part=inspector-routing] .pick';
 const MENU = (root: string) => `.${root} .mh, .${root} .mi, .${root} .mi small, .${root} .mi kbd`;
 
 test('the rack switches, the send slots, the output selector, the Routing and Sends sections, the send and output menus and Add Bus fit in every locale at either window size', async () => {
@@ -972,8 +1039,17 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
       for (const entry of sizes) if (parseFloat(entry.slice(entry.lastIndexOf(':') + 1)) < 11) failures.push(`${at}: ${what} hint "${entry}" px under 11 px`);
     };
     // The Sends rack: the strip's slots show the dot, the name and the value at rest.
+    // Inserts and Sends lit (two racks at most, m5c-ui-mixconsole; the loop ends with Routing and Inserts).
     await page.locator('[data-part="mixer-racks"]').getByTestId('rack-sends').click();
+    await expect(page.locator('[data-part="mixer-racks"] button[aria-pressed="true"]')).toHaveCount(2);
     await page.mouse.move(1, 1);
+    // The rack label and the switches stay inside the tab row (m5c-ui-mixconsole): nothing overflows it.
+    const tabRow = await page.locator('[data-part="lower-tabs"]').evaluate((row) => {
+      const box = row.getBoundingClientRect();
+      const group = row.querySelector('[data-part="mixer-racks"]')!.getBoundingClientRect();
+      return { over: row.scrollWidth - row.clientWidth, inside: group.left >= box.left - 0.5 && group.right <= box.right + 0.5 };
+    });
+    if (tabRow.over > 0 || !tabRow.inside) failures.push(`${at}: the tab row overflows by ${tabRow.over} px with the rack switches`);
     // The name keeps at least a quarter of the strip's 80 px slot beside the value (a pre-fader one's too)
     // in every shipped locale; the pseudo-locale's pre mark, padded to twice its length, may take the
     // name's room there, but the value stays whole inside the slot.
@@ -998,7 +1074,7 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('send-options-menu')).toHaveCount(0);
     // The empty slot's menu: the buses and add-bus-and-send.
-    await page.getByTestId('mixer-strip-trk_kick').locator('.slot.empty').first().click();
+    await page.getByTestId('mixer-strip-trk_kick').locator('.ins[data-rack="sends"] .slot.empty').first().click();
     await expect(page.getByTestId('send-menu')).toBeVisible();
     await expect(page.getByTestId('send-menu-add-bus')).toBeVisible();
     for (const entry of await measure(MENU('send-menu'))) failures.push(`${at}: add menu ${entry}`);
@@ -2078,7 +2154,7 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-io-names-'));
   const PORTS = '.studio-setup .pcol-h h3, .studio-setup .pcol-h > span:not(.r), .studio-setup .prow .n, .studio-setup .mainmark, .studio-setup .btn0.test, .studio-setup .io-none';
   const MENU = '.input-menu [role=option] > span, .input-menu .gh > span, .input-menu .mi > span';
-  const SLOT = '.strip .ins > .slot > em';
+  const SLOT = '.strip .ins[data-rack=routing] > .slot > em';
   // The picker's words end in its ellipsis (.nm); the setting's sentence may
   // wrap only where a locale's words do not fit the Inspector (the pseudo-locale).
   const UNSET = '.irow .pick.unset';
@@ -2186,7 +2262,7 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
         await expect(page.getByTestId('strip-input-trk_keys')).toBeVisible();
         await check(`${where} (In slot)`, SLOT);
         // The slot's In and Out labels and its port name: 4.5:1 and, in Chinese, 11 px.
-        if (next.startsWith('zh')) await zhSize(`${where} (In slot)`, `${SLOT}, .strip .ins > .slot > em + span`);
+        if (next.startsWith('zh')) await zhSize(`${where} (In slot)`, `${SLOT}, .strip .ins[data-rack=routing] > .slot > em + span`);
         await contrast(`${where} (In slot)`, SLOT);
         await page.getByTestId('strip-input-trk_keys').click();
         await expect(page.locator('.input-menu')).toBeVisible();
@@ -2215,7 +2291,7 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
         const routing = racks.getByTestId('rack-routing');
         if ((await routing.getAttribute('aria-pressed')) !== 'true') await routing.click();
         await expect(page.getByTestId('strip-input-trk_keys')).toHaveClass(/unset/);
-        const unset = '.strip .ins > .slot.unset > span';
+        const unset = '.strip .ins[data-rack=routing] > .slot.unset > span';
         if (next.startsWith('zh')) await zhSize(`${next} ${size.width}x${size.height} (no input)`, unset);
         await contrast(`${next} ${size.width}x${size.height} (no input)`, unset);
       }

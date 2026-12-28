@@ -120,7 +120,7 @@ test('the renderer connects with the token handshake', async () => {
   expect([...bridge.top].sort()).toEqual(['audio', 'engine', 'exports', 'media', 'menu', 'power', 'project', 'shell']);
   expect(bridge.exports).toEqual(['exists']);
   expect(bridge.shell).toEqual(['show']);
-  expect([...bridge.project].sort()).toEqual(['chooseNew', 'chooseOpen', 'onChange', 'opened', 'state']);
+  expect([...bridge.project].sort()).toEqual(['chooseFolder', 'chooseOpen', 'closed', 'forget', 'newTarget', 'onChange', 'opened', 'scratch', 'show', 'state']);
   expect([...bridge.menu].sort()).toEqual(['onCommand', 'set', 'textFocus']);
   expect([...bridge.engine].sort()).toEqual(['current', 'onChange']);
   expect([...bridge.media].sort()).toEqual(['choose', 'pathForFile']);

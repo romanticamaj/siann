@@ -430,7 +430,7 @@ function Slots({ variant, client, gestures = NO_GESTURES, track, view, positions
 export function SendRack(props: RackProps) {
   const t = useT();
   return (
-    <div className="ins" role="group" aria-label={t('sends.rack', { track: props.track.name })}>
+    <div className="ins" data-rack="sends" role="group" aria-label={t('sends.rack', { track: props.track.name })}>
       <Slots {...props} variant="strip" positions={RACK_POSITIONS} plus="+" />
     </div>
   );

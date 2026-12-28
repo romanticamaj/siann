@@ -149,7 +149,7 @@ export function RoutingRack({ client, owner, name, prefix = '', input = null }: 
       </div>
     ) : null;
   return (
-    <div className="ins" role="group" aria-label={t('routing.rack', { owner: name })}>
+    <div className="ins" data-rack="routing" role="group" aria-label={t('routing.rack', { owner: name })}>
       {holds ? (refusal ?? <InputSlotHold />) : input}
       <div className="slot" title={output.guard ?? output.current}>
         <em>{t('io.slotOut')}</em>
