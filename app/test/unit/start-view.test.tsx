@@ -184,7 +184,10 @@ test('the form: start-a\'s fields without the time signature, the sample rate re
       assert.ok(markup.includes(`<label for="start-place">${t('start.place')}</label>`), locale);
       assert.match(markup, /<div class="path"><input class="input" id="start-place" data-testid="start-place" readOnly="" title="[^"]*" value="[^"]*"\/><button type="button" class="btn" data-testid="start-browse">/);
       assert.ok(markup.includes(`>${t('start.browse')}</button>`), locale);
-      assert.ok(markup.includes(`<div class="where">${t('start.where')}<b data-testid="start-where" title="${FREE.path}">${FREE.path}</b></div>`), markup);
+      // The path may break after a separator, never inside a folder's name (a <wbr> after each \\ and /).
+      const breakable = FREE.path!.replace(/[\\/]/g, (separator) => `${separator}<wbr/>`);
+      assert.ok(breakable.includes('<wbr/>'), 'the path has separators');
+      assert.ok(markup.includes(`<div class="where">${t('start.where')}<b data-testid="start-where" title="${FREE.path}">${breakable}</b></div>`), markup);
       // The facts: the tempo, then the sample rate as a read-only line; no time signature.
       assert.deepEqual(children(markup, /<div class="facts">/), ['div', 'div.rate']);
       assert.match(markup, /<input class="input mono" id="start-tempo" data-testid="start-tempo" inputMode="decimal"[^>]*value="120.00"/);

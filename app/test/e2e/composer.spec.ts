@@ -356,8 +356,14 @@ test('a 17th open request is refused agent_busy, shown, and its text stays in th
 test('with no agent connected the box is disabled with its reason, and a disconnect expires the open request', async () => {
   await expect(field()).toBeDisabled();
   await expect(composer()).toHaveAttribute('title', t('composer.noAgent'));
+  // plans-a's column D: the box is dimmed and says what it waits for, whole.
+  await expect(field()).toHaveAttribute('placeholder', 'Connect an AI assistant to ask it for changes here');
+  await expect(composer()).toHaveCSS('opacity', '0.5');
+  await expect(page.getByTestId('composer-send')).toHaveCSS('opacity', '1');
+  expect(await field().evaluate((el) => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1), 'the placeholder is not cut').toBe(true);
   const agent = await mixAssistant();
   await expect(field()).toBeEnabled();
+  await expect(composer()).toHaveCSS('opacity', '1');
   const sent = await send('Lower the drums');
   await agent.end();
   await expect(rowState(sent.id)).toHaveText('expired');

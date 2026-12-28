@@ -47,6 +47,21 @@ test('the groups with a decided selection: no card, every waiting plan a row to 
   assert.deepEqual(groups.history.map((row) => row.hash), [A]);
 });
 
+// plans-a's "第 1 份": the waiting plans are numbered by arrival, the oldest
+// No. 1, whichever is on the card (the review of 2026-12-28).
+test('the card\'s place counts the waiting plans by arrival: the oldest is No. 1', () => {
+  const plans = [entry(A, 'applied'), entry(B, 'validated'), entry(C, 'validated')];
+  const at = (selected: string | null) => groupsOf(plans, selected, { heard: 'main', preview: null }, 0, new Map(), 'en', NAMES).cardPosition;
+  assert.equal(at(B), 1, 'the first to arrive');
+  assert.equal(at(C), 2);
+  assert.equal(at(null), 2, 'the default card is the newest, the last to arrive');
+  // The rows under the card stay newest first.
+  const three = [entry(A, 'validated'), entry(B, 'validated'), entry(C, 'validated')];
+  const groups = groupsOf(three, A, { heard: 'main', preview: null }, 0, new Map(), 'en', NAMES);
+  assert.equal(groups.cardPosition, 1);
+  assert.deepEqual(groups.waiting.map((row) => row.hash), [C, B]);
+});
+
 test('the Apply shortcut ignores a key repeat', () => {
   const arm = new ApplyArm();
   assert.equal(arm.press(A, false), true, 'the first press');

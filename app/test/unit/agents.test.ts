@@ -95,7 +95,7 @@ test('the row reads connected or disconnected, then idle or the last tool in use
   assert.match(gone.text, /^disconnected · /);
   const none = agentRow(null, t);
   assert.deepEqual(none, { state: 'none', name: null, transport: null, text: t('agent.none'), title: null });
-  assert.equal(t('agent.none'), 'No agent connected');
+  assert.equal(t('agent.none'), 'No AI assistant connected');
 });
 
 test('every MCP tool of protocol-mcp-v0.md has a catalog entry in en, zh-Hant and zh-Hans; an unknown tool the generic wording', () => {

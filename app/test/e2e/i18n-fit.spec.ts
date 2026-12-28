@@ -969,6 +969,13 @@ test('the AI plans states fit in every locale at either window size, Chinese tex
         for (const entry of await overflowing(PLANS)) failures.push(`${at}: ${entry}`);
         for (const entry of await wrapped(PLANS)) failures.push(`${at}: ${entry}`);
         for (const entry of await unpadded()) failures.push(`${at}: ${entry}`);
+        // The steps head is one row: neither "Changes · listening to 3" nor
+        // the words at its right take a second line in en, zh-Hant or zh-Hans
+        // (the pseudo-locale's stretched words are not a locale's layout).
+        if (next !== 'pseudo') for (const entry of await wrapped('.plans .steps-h > span')) failures.push(`${at}: the steps head: ${entry}`);
+        // The box at the tab's foot shows its whole placeholder (with no agent: plans-a's column D sentence).
+        const cut = await page.locator('[data-part="composer"] textarea').evaluateAll((els) => els.filter((el) => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1).map((el) => (el as HTMLTextAreaElement).placeholder));
+        for (const entry of cut) failures.push(`${at}: the composer's placeholder "${entry}" is cut`);
         if (next.startsWith('zh')) {
           const sizes = await page.locator(ZH_TEXT).evaluateAll((els) => els.filter((el) => el.getClientRects().length > 0).map((el) => `${(el.textContent ?? '').trim().slice(0, 20)}: ${parseFloat(getComputedStyle(el).fontSize)}`));
           for (const entry of sizes) if (parseFloat(entry.slice(entry.lastIndexOf(':') + 1)) < 11) failures.push(`${at}: "${entry}" px under 11 px`);
@@ -1016,6 +1023,15 @@ test('the AI plans states fit in every locale at either window size, Chinese tex
   // Listening: B, the ticks locked, the note.
   await page.getByTestId('plan-listen-b').click();
   await expect(page.getByTestId('plan-ticks-locked')).toBeVisible();
+  // en, by name: "Changes · listening to N" and "Ticks locked" share one line at either size.
+  for (const size of SIZES) {
+    await layOut(size, ['right']);
+    const head = await page.getByTestId('plan-steps-head').evaluate((el) => [...el.children].map((child) => ({ text: (child.textContent ?? '').trim(), lines: new Set([...child.getClientRects()].map((r) => Math.round(r.top))).size, top: Math.round(child.getBoundingClientRect().top), height: Math.round(child.getBoundingClientRect().height) })));
+    expect(head.map((part) => part.text), `en ${size.width}`).toEqual([t('plans.changesListening', { count: 3 }), t('plans.ticksLockedShort')]);
+    expect(head.map((part) => part.lines), `en ${size.width}: one line each`).toEqual([1, 1]);
+    expect(head[0]!.height, `en ${size.width}: the same height`).toBe(head[1]!.height);
+  }
+  await layOut(SIZES[0]!, ['right']);
   await measure('listening');
   await page.getByTestId('plan-stop-listening').click();
   await expect(page.getByTestId('plan-listen-a')).toHaveAttribute('aria-pressed', 'true');
