@@ -405,7 +405,7 @@ TEST_CASE("The command catalog is listed", "[command]") {
                        "clip.trim", "group.add", "group.adjust_gain", "group.remove", "group.rename", "group.set_members",
                        "group.set_mute", "group.set_solo", "group.set_vca", "marker.add", "marker.move", "marker.remove", "marker.rename", "master.set_gain", "master.set_mute", "media.add",
                        "media.remove", "media.rename", "midi_clip.move", "midi_clip.place", "midi_clip.remove",
-                       "midi_clip.set_events", "midi_clip.set_mute", "plugin.insert", "plugin.remove", "plugin.set_bypass",
+                       "midi_clip.set_events", "midi_clip.set_mute", "plugin.insert", "plugin.remove", "plugin.set_bypass", "plugin.set_sidechain",
                        "send.add", "send.remove", "send.set_enabled", "send.set_level", "send.set_pre", "session.rename",
                        "session.set_locators", "session.set_tempo", "track.add", "track.remove",
                        "track.rename", "track.set_gain", "track.set_input", "track.set_midi_input", "track.set_monitor", "track.set_mute",

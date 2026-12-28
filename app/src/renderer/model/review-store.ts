@@ -27,10 +27,16 @@
 // ghosts() is plans/heard-ghosts.ts's heardGhosts of them: solid, from the
 // branch, with main's values as the outline. Without the snapshot (after a
 // reconnect or a reload, until the next proposal.changed) they stay dashed.
+//
+// While the plan's preview is heard (m5c-ui-plans; UI redesign 4.3, 11.1:
+// audition.changed {heard: "preview", plan, steps}) ghosts() is
+// plans/heard-ghosts.ts's previewGhosts of the preview's steps: solid, from
+// plan.preview, without a branch snapshot. step(+1 / -1) moves the hot step
+// (Alt+Down / Alt+Up) and locates it, as a click on a step's text does.
 
 import type { BranchSnapshot } from './branch-snapshot';
-import { heardGhosts } from '../plans/heard-ghosts';
-import { landedLabel } from '../plans/actions';
+import { heardGhosts, previewGhosts } from '../plans/heard-ghosts';
+import { landed } from '../plans/actions';
 import type { PlanPreview } from '../plans/diff';
 import { ghostsOf, hasStripGhost, type Ghost } from '../plans/ghosts';
 import { cardPlan } from '../plans/selection';
@@ -107,6 +113,7 @@ export class ReviewStore {
     snapshot: Snapshot | null;
     ticked: ReadonlySet<number> | null;
     branch: BranchSnapshot | null;
+    heard: PlanSnapshot['preview'];
     ghosts: readonly Ghost[];
   } | null = null;
 
@@ -161,9 +168,16 @@ export class ReviewStore {
     const ticked = this.#state.ticked;
     const branch = this.heardBranch(plan);
     const memo = this.#memo;
-    if (memo && memo.plan === plan && memo.preview === preview && memo.snapshot === snapshot && memo.ticked === ticked && memo.branch === branch) return memo.ghosts;
-    const ghosts = Object.freeze([...heardGhosts(ghostsOf(plan.steps, preview, snapshot, ticked), branch, snapshot)]);
-    this.#memo = { plan, preview, snapshot, ticked, branch, ghosts };
+    const heardNow = this.#plans.getSnapshot().preview;
+    if (memo && memo.plan === plan && memo.preview === preview && memo.snapshot === snapshot && memo.ticked === ticked && memo.branch === branch && memo.heard === heardNow) return memo.ghosts;
+    const heard = this.#plans.getSnapshot();
+    const playing = heard.heard === 'preview' && heard.preview?.plan === plan.hash ? heard.preview.steps : null;
+    const ghosts = Object.freeze([
+      ...(playing !== null
+        ? previewGhosts(ghostsOf(plan.steps, preview, snapshot, new Set(playing)), playing)
+        : heardGhosts(ghostsOf(plan.steps, preview, snapshot, ticked), branch, snapshot)),
+    ]);
+    this.#memo = { plan, preview, snapshot, ticked, branch, heard: heardNow, ghosts };
     return ghosts;
   }
 
@@ -180,8 +194,10 @@ export class ReviewStore {
     return index === null ? null : index + 1;
   }
 
+  // Selecting the plan the card shows keeps its ticks (an action on the card
+  // pins it, m5c-ui-plans: B keeps the ticked steps it plays).
   select(hash: string): void {
-    this.#set({ selected: hash, ticked: null });
+    this.#set({ selected: hash, ticked: hash === this.#shown ? this.#state.ticked : null });
     this.#refresh();
   }
 
@@ -203,6 +219,19 @@ export class ReviewStore {
     this.#set({ pinnedStep: index });
     this.#emit();
     this.#reveal({ step: index + 1, mixer: hasStripGhost(this.ghosts(), index + 1), plans: false });
+  }
+
+  // Alt+Down / Alt+Up (plans.stepNext / plans.stepPrev): the next or the
+  // previous step from the pinned one (the hovered one, else the first or
+  // the last), located. False when the card has no plan or no step.
+  step(delta: 1 | -1): boolean {
+    const count = this.plan()?.steps.length ?? 0;
+    if (count === 0) return false;
+    const from = this.#state.pinnedStep ?? this.#state.hotStep;
+    const next = from === null ? (delta > 0 ? 0 : count - 1) : Math.min(count - 1, Math.max(0, from + delta));
+    this.#set({ hotStep: null });
+    this.locate(next);
+    return true;
   }
 
   // A click on a ghost of `step` (1-based).
@@ -244,7 +273,7 @@ export class ReviewStore {
       this.#shown = shown;
       this.#set({ ticked: null, hotStep: null, pinnedStep: null });
     }
-    const hash = plan && landedLabel(plan) === null ? plan.hash : null;
+    const hash = plan && !landed(plan) ? plan.hash : null;
     const revision = this.#client.model.getSnapshot()?.revision ?? null;
     const baseRevision = typeof plan?.raw.baseRevision === 'string' ? plan.raw.baseRevision : null;
     const staleKey = plan ? plan.stale.map((s) => `${s.ref}:${s.change}`).join(',') : '';

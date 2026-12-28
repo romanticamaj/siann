@@ -96,6 +96,24 @@ bool StreamingPlayerNode::tryClaim(std::uint64_t generation) noexcept {
     return true;
 }
 
+bool DiskStream::covers(std::int64_t position, std::size_t frames) const noexcept {
+    if (!ready()) {
+        return false;
+    }
+    const Slot* slot = slots_[liveSlot_].get();
+    std::size_t consumed = slot->ring.consumed();
+    if (heard_ > generation_) {
+        // The player switches to the newest locate's slot once it is offered.
+        slot = slots_[1 - liveSlot_].get();
+        if (slot->state.load(std::memory_order_acquire) != heard_) {
+            return false;
+        }
+        consumed = 0;
+    }
+    const std::int64_t end = slot->start + static_cast<std::int64_t>(consumed + slot->ring.readable());
+    return end >= position + static_cast<std::int64_t>(frames);
+}
+
 void StreamingPlayerNode::onLocate(std::uint64_t generation, std::int64_t) noexcept {
     // Remembered even before the butler took the stream; a graph swapped in
     // after a locate hears it again from the driver, which changes nothing for

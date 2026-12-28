@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "siann/command/command.hpp"
+#include "siann/command/take.hpp"
 
 namespace siann::playback {
 
@@ -50,6 +51,7 @@ void Auditioner::audition(const command::BranchId& branchId) {
     engine_.update(document);
     heard_ = branchId;
     preview_.reset();
+    take_.reset();
     engine_.setGestureBranch(branchId);
     engine_.setGestureHearsPreview(false);
 }
@@ -72,8 +74,22 @@ void Auditioner::preview(const std::string& planHash, std::optional<std::vector<
     std::sort(steps.begin(), steps.end());
     heard_.reset();
     preview_ = AuditionPreview{planHash, std::move(steps)};
+    take_.reset();
     engine_.setGestureBranch(std::nullopt);
     engine_.setGestureHearsPreview(true);  // gestures return to the preview's values
+}
+
+void Auditioner::take(const std::string& trackId, std::uint8_t lane) {
+    const model::Document document = command::takeDocument(session_.history().head().document, trackId, lane);
+    requireWithinBudget(document, "take " + std::to_string(lane + 1) + " of track " + trackId);
+    engine_.update(document);
+    heard_.reset();
+    preview_.reset();
+    take_ = AuditionTake{trackId, lane};
+    // Gestures commit onto main, which ends the audition; a take changes no
+    // value a gesture moves, so they start from and return to main's.
+    engine_.setGestureBranch(std::nullopt);
+    engine_.setGestureHearsPreview(false);
 }
 
 void Auditioner::onPlansChanged() {
@@ -90,11 +106,18 @@ void Auditioner::hear(Side) {
     engine_.update(session_.history().head().document);
     heard_.reset();
     preview_.reset();
+    take_.reset();
     engine_.setGestureBranch(std::nullopt);
     engine_.setGestureHearsPreview(false);
 }
 
 void Auditioner::onMainCommitted() {
+    if (take_) {
+        // The take was derived from a head that is no longer main's, and an
+        // edit ends the listening: main's new head is heard.
+        hear(Side::main);
+        return;
+    }
     if (preview_) {
         // The preview follows main's head; a stale plan, steps that no longer
         // apply or a switch over the budget end it.

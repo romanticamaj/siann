@@ -27,9 +27,10 @@ import type { Ghost } from '../../src/renderer/plans/ghosts';
 import { HeardContext } from '../../src/renderer/plans/heard-context';
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
 import { Toolbar } from '../../src/renderer/timeline/Toolbar';
+import type { Tool } from '../../src/renderer/timeline/tools';
 import { BusSelection } from '../../src/renderer/mixer/bus-selection';
 import { bus, busSnapshot, send } from './support/buses';
-import { byAttr, find, parse, type Element } from './support/mockup';
+import { byAttr, find, parse, text, type Element } from './support/mockup';
 import { snapshotOf, track } from './support/timeline';
 
 const FIXTURES = path.resolve(__dirname, '..', '..', '..', 'test', 'unit', 'fixtures');
@@ -46,10 +47,11 @@ function within(heard: string | null, node: ReactNode, caps: Capabilities = FULL
   );
 }
 
-const toolbar = (heard: string | null) =>
+const toolbar = (heard: string | null, openTip?: Tool) =>
   within(
     heard,
     <Toolbar
+      openTip={openTip}
       tool="select"
       snap={{ on: true, grid: 'bar' }}
       autoScroll={false}
@@ -67,19 +69,21 @@ test('the Split, Glue, Erase and Mute tools are disabled with the reason while a
   const heard = toolbar('p1');
   // Glue and Erase (m5b-ui-edit-more) only glue and erase, as Split only
   // splits; the Mute tool (m6a-ui-tools) only mutes.
-  for (const id of ['tool-split', 'tool-glue', 'tool-erase', 'tool-mute']) {
+  // m5c-ui-toolbar-ruler: aria-disabled (still hoverable), the reason in the tool's tooltip.
+  const tools: ReadonlyArray<readonly [string, Tool]> = [['tool-split', 'split'], ['tool-glue', 'glue'], ['tool-erase', 'erase'], ['tool-mute', 'mute']];
+  for (const [id, which] of tools) {
     const tool = find(heard, byAttr('data-testid', id));
-    assert.ok('disabled' in tool.attrs, id);
-    assert.equal(tool.attrs.title, REASON, id);
+    assert.equal(tool.attrs['aria-disabled'], 'true', id);
+    assert.equal(text(find(toolbar('p1', which), byAttr('data-testid', 'tool-tooltip'))).includes(REASON), true, id);
     for (const side of ['main', null]) {
       const free = find(toolbar(side), byAttr('data-testid', id));
-      assert.ok(!('disabled' in free.attrs), `${id} ${String(side)}`);
-      assert.notEqual(free.attrs.title, REASON, id);
+      assert.equal(free.attrs['aria-disabled'], undefined, `${id} ${String(side)}`);
+      assert.equal(text(find(toolbar(side, which), byAttr('data-testid', 'tool-tooltip'))).includes(REASON), false, id);
     }
   }
   // Choosing a tool and drawing a range, zooming and playing are not edits (UI redesign 3.2, "Tools").
   for (const id of ['tool-select', 'tool-range', 'tool-zoom', 'tool-play']) {
-    assert.ok(!('disabled' in find(heard, byAttr('data-testid', id)).attrs), id);
+    assert.equal(find(heard, byAttr('data-testid', id)).attrs['aria-disabled'], undefined, id);
   }
 });
 
@@ -211,7 +215,7 @@ function busMixer(heard: string | null, shown: 'routing' | 'sends', caps: Capabi
     subscribe: () => () => undefined,
   };
   const client = { model, getState: () => ({ status: 'connected', legend: null }), subscribe: () => () => undefined, execute: async () => undefined } as unknown as SessionClient;
-  return within(heard, <Mixer client={client} gestures={gestures} realtime={realtime} racks={{ shown }} busSelection={new BusSelection()} />, caps);
+  return within(heard, <Mixer client={client} gestures={gestures} realtime={realtime} racks={{ shown: [shown] }} busSelection={new BusSelection()} />, caps);
 }
 
 const BEFORE_PASSES: Capabilities = { ...FULL, features: { ...FULL.features, automationWritePasses: false } };

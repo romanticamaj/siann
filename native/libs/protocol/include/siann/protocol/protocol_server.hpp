@@ -80,6 +80,7 @@
 #include "siann/session/media_import.hpp"
 #include "siann/protocol/audition_port.hpp"
 #include "siann/protocol/automation_port.hpp"
+#include "siann/protocol/bounce_port.hpp"
 #include "siann/protocol/event_stream.hpp"
 #include "siann/protocol/gesture_port.hpp"
 #include "siann/protocol/plugin_port.hpp"
@@ -152,6 +153,9 @@ struct ServerOptions {
     // m6a-write-passes); nullptr: automation.arm and automation.arm_state are
     // not_supported. Must outlive the server.
     AutomationPort* automationPort = nullptr;
+    // The engine host's bounce of the live graph (m6c-bounce); nullptr:
+    // render.bounce is bounce_unavailable. Must outlive the server.
+    BouncePort* bouncePort = nullptr;
     // How long a gesture's lease lasts without a renewal, and the clock it is
     // measured on (empty: the steady clock; tests inject one).
     std::chrono::milliseconds gestureLeaseMs{5'000};

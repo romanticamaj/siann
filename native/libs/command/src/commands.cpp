@@ -250,6 +250,21 @@ Prepared trackAdd(const Document& doc, const Command& command) {
     return {{kRoot, trackRef(id)}, doc.withTrack(std::move(t)).withRoot(std::move(root))};
 }
 
+// Clears the key of every slot `ref` fed (m6c-sidechain): the cascade of
+// track.remove and bus.remove.
+void clearKeysFrom(const Document& doc, const std::string& ref, Document& result, DeclaredEffects& effects) {
+    for (const model::PluginSlot* keyed : doc.slotsKeyedBy(ref)) {
+        const model::PluginSlot* current = result.pluginSlot(keyed->id);
+        if (current == nullptr) {
+            continue;  // removed with its owner
+        }
+        model::PluginSlot cleared = *current;
+        cleared.sidechain.reset();
+        effects.insert(slotRef(cleared.id));
+        result = result.withPluginSlot(std::move(cleared));
+    }
+}
+
 Prepared trackRemove(const Document& doc, const Command& command) {
     Params p(command);
     const std::string id = p->string("trackId");
@@ -277,6 +292,7 @@ Prepared trackRemove(const Document& doc, const Command& command) {
     }
     removeLanesOn(doc, "track:" + id, result, effects);
     leaveGroup(doc, "track:" + id, result, effects);
+    clearKeysFrom(doc, "track:" + id, result, effects);
     auto root = doc.root();
     root.trackOrder.erase(std::remove(root.trackOrder.begin(), root.trackOrder.end(), id), root.trackOrder.end());
     return {std::move(effects), result.withoutTrack(id).withRoot(std::move(root))};
@@ -548,6 +564,63 @@ Prepared pluginSetBypass(const Document& doc, const Command& command) {
     const std::string id = s.id;
     return {{slotRef(id)}, doc.withPluginSlot(std::move(s))};
 }
+
+// m6c-sidechain (spec, "Channels and I/O"): the edit refused when `ref`, the
+// channel it changed, would feed itself.
+void refuseLoop(const Document& result, const std::string& ref) {
+    if (result.feedsItself(ref)) {
+        throw CommandError("routing_cycle", ref + " would feed itself");
+    }
+}
+
+// The channel that owns a slot: "track:<id>", "bus:<id>" or "master:master".
+std::string ownerRef(const model::PluginSlot& slot) {
+    return slot.master ? std::string("master:") + std::string(model::kMasterId)
+           : !slot.busId.empty() ? "bus:" + slot.busId
+                                 : "track:" + slot.trackId;
+}
+
+// plugin.set_sidechain {slotId, source: {trackId} | {busId} | null}
+// (m6c-sidechain): one revision on the slot. An unknown slot, track or bus is
+// not_found; a source naming both or neither invalid_params; a loop routing_cycle.
+Prepared pluginSetSidechain(const Document& doc, const Command& command) {
+    Params p(command);
+    model::PluginSlot s = requireSlot(doc, p->string("slotId"));
+    const json::Value& source = p->require("source");
+    std::optional<model::SidechainSource> key;
+    bool onTrack = false;
+    if (!source.isNull()) {
+        FieldReader r(source, "source");
+        onTrack = r.optional("trackId") != nullptr;
+        const bool onBus = r.optional("busId") != nullptr;
+        if (onTrack == onBus) {
+            r.fail(onTrack ? "busId" : "trackId", "a source names exactly one of trackId or busId");
+        }
+        model::SidechainSource chosen;
+        if (onTrack) {
+            chosen.trackId = r.string("trackId");
+        } else {
+            chosen.busId = r.string("busId");
+        }
+        r.finish();
+        key = std::move(chosen);
+    }
+    p.finish();
+    // By the key the source named, so an empty id is a missing track or a
+    // missing bus, never the other kind.
+    if (key && onTrack) {
+        requireTrack(doc, key->trackId);
+    } else if (key) {
+        requireBus(doc, key->busId);
+    }
+    s.sidechain = std::move(key);
+    const std::string id = s.id;
+    const std::string owner = ownerRef(s);
+    Document result = doc.withPluginSlot(std::move(s));
+    refuseLoop(result, owner);
+    return {{slotRef(id)}, std::move(result)};
+}
+
 
 Prepared sessionRename(const Document& doc, const Command& command) {
     Params p(command);
@@ -858,24 +931,29 @@ Prepared busRemove(const Document& doc, const Command& command) {
     }
     removeLanesOn(doc, "bus:" + id, result, effects);
     leaveGroup(doc, "bus:" + id, result, effects);
+    clearKeysFrom(doc, "bus:" + id, result, effects);
     auto root = doc.root();
     root.busOrder.erase(std::remove(root.busOrder.begin(), root.busOrder.end(), id), root.busOrder.end());
     return {std::move(effects), result.withoutBus(id).withRoot(std::move(root))};
 }
 
 // bus.set_output {busId, output: {busId} | null}: a route back to the bus itself,
-// directly or through a chain of buses, is routing_cycle.
+// directly or through other channels (a chain of buses, or since m6c-sidechain
+// a key edge), is routing_cycle.
 Prepared busSetOutput(const Document& doc, const Command& command) {
-    return editBus(doc, command, [&doc](model::Bus& b, FieldReader& r) {
-        b.output = outputParam(doc, r);
-        const model::Bus* next = b.output ? doc.bus(*b.output) : nullptr;
-        for (std::size_t steps = 0; next != nullptr && steps <= doc.allBuses().size(); ++steps) {
-            if (next->id == b.id) {
-                throw CommandError("routing_cycle", "bus " + b.id + " would reach itself through its output");
-            }
-            next = next->output ? doc.bus(*next->output) : nullptr;
-        }
-    });
+    Prepared prepared =
+        editBus(doc, command, [&doc](model::Bus& b, FieldReader& r) { b.output = outputParam(doc, r); });
+    refuseLoop(prepared.result, "bus:" + prepared.effects.begin()->id);
+    return prepared;
+}
+
+// track.set_output {trackId, output: {busId} | null}: since m6c-sidechain a route
+// can close a loop through a key edge (routing_cycle).
+Prepared trackSetOutput(const Document& doc, const Command& command) {
+    Prepared prepared =
+        editTrack(doc, command, [&doc](Track& t, FieldReader& r) { t.output = outputParam(doc, r); });
+    refuseLoop(prepared.result, "track:" + prepared.effects.begin()->id);
+    return prepared;
 }
 
 // send.add {sendId, trackId, busId, levelMilliDb?, pre?, enabled?, index?}.
@@ -909,7 +987,11 @@ Prepared sendAdd(const Document& doc, const Command& command) {
     t.sends.insert(t.sends.begin() + static_cast<std::ptrdiff_t>(at), s.id);
     const std::string id = s.id;
     const std::string trackId = t.id;
-    return {{trackRef(trackId), sendRef(id)}, doc.withSend(std::move(s)).withTrack(std::move(t))};
+    Document result = doc.withSend(std::move(s)).withTrack(std::move(t));
+    // A send feeds its bus enabled or not, so it can close a loop through a key
+    // edge (m6c-sidechain).
+    refuseLoop(result, "track:" + trackId);
+    return {{trackRef(trackId), sendRef(id)}, std::move(result)};
 }
 
 Prepared sendRemove(const Document& doc, const Command& command) {
@@ -1591,6 +1673,7 @@ const std::map<std::string, Handler, std::less<>>& registry() {
         {"plugin.insert", &pluginInsert},
         {"plugin.remove", &pluginRemove},
         {"plugin.set_bypass", &pluginSetBypass},
+        {"plugin.set_sidechain", &pluginSetSidechain},
         {"send.add", &sendAdd},
         {"send.remove", &sendRemove},
         {"send.set_enabled",
@@ -1621,10 +1704,7 @@ const std::map<std::string, Handler, std::less<>>& registry() {
         {"track.set_input", &trackSetInput},
         {"track.set_midi_input", &trackSetMidiInput},
         {"track.set_monitor", &trackSetMonitor},
-        {"track.set_output",
-         [](const Document& d, const Command& c) {
-             return editTrack(d, c, [&d](Track& t, FieldReader& r) { t.output = outputParam(d, r); });
-         }},
+        {"track.set_output", &trackSetOutput},
         {"track.set_mute",
          [](const Document& d, const Command& c) {
              return editTrack(d, c, [](Track& t, FieldReader& r) { t.mute = r.boolean("mute"); });

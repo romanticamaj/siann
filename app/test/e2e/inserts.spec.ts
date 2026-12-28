@@ -10,7 +10,8 @@
 //    slot shows the plugin's name; bypass and Remove are one revision each,
 //    and session.undo takes each back. A rack of three scrolls inside its row,
 //    by the wheel and to a focused slot; the Inspector lists every slot; the
-//    Inserts switch hides and shows every rack and survives a reload; e on the
+//    Inserts switch removes and brings back every rack (none lit, no rack row;
+//    m5c-ui-mixconsole) and survives a reload; e on the
 //    core engine answers editor_failed (a CLAP editor on the headless target);
 //    a plan's plugin.set_bypass and plugin.remove ring and dim a real slot.
 //    The engine also registers the platform's standard plugin directories, so
@@ -19,7 +20,7 @@
 //    editor.spec.ts): e opens the editor, lit from editorOpen, and e again
 //    closes it.
 // C. No gate: capabilities without features.plugins (no slot, switch or
-//    picker; the empty rack row; the Inspector's Inserts box of 117 px; the
+//    picker; no rack row (m5c-ui-mixconsole); the Inspector's Inserts box of 117 px; the
 //    tab row ends at its spacer) and without features.masterGain (the master
 //    is the M5 meter).
 //
@@ -171,8 +172,8 @@ test.describe('block A: the test plugin on the core engine', () => {
     expect(box.scroll).toBeGreaterThan(box.client);
     expect(box.top).toBe(0);
     expect(box.bar).toBe(0);
-    // The row keeps its size (--strip-inserts-h, 34 px at scale 1).
-    expect(box.client).toBeLessThanOrEqual(34);
+    // The row keeps its size (--strip-rack-h, 40 px at scale 1, m5c-ui-mixconsole).
+    expect(box.client).toBeLessThanOrEqual(40);
     await rack().hover();
     await page.mouse.wheel(0, 40);
     await expect.poll(() => rack().evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
@@ -197,7 +198,8 @@ test.describe('block A: the test plugin on the core engine', () => {
     await inserts.click();
     await expect(inserts).toHaveAttribute('aria-pressed', 'false');
     await expect(page.locator('.strip .ins .slot')).toHaveCount(0);
-    await expect(rack()).toHaveAttribute('aria-hidden', 'true');
+    // No rack lit: no rack row at all (m5c-ui-mixconsole, UI redesign 3.4).
+    await expect(rack()).toHaveCount(0);
     await page.reload();
     await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
     await expect(page.locator('[data-part="mixer-racks"]').getByTestId('rack-inserts')).toHaveAttribute('aria-pressed', 'false');
@@ -261,7 +263,7 @@ test.describe('block B: the editor on the desktop engine (Windows)', () => {
 });
 
 test.describe('block C: reduced capabilities', () => {
-  test('without features.plugins: no slot, switch or picker; the empty rack row; the Inspector\'s box; the tab row ends at its spacer', async () => {
+  test('without features.plugins: no slot, switch or picker; no rack row; the Inspector\'s box; the tab row ends at its spacer', async () => {
     await launch({ plugin: false, env: { SIANN_TEST_CAPABILITIES: path.join(FIXTURES, 'capabilities-no-plugins.json') } });
     await expect(page.locator('.slot')).toHaveCount(0);
     await expect(page.locator('.islot')).toHaveCount(0);
@@ -269,10 +271,10 @@ test.describe('block C: reduced capabilities', () => {
     await expect(page.getByTestId('rack-inserts')).toHaveCount(0);
     await expect(page.locator('[data-part="mixer-racks"] button')).toHaveCount(2);
     await expect(page.getByTestId('plugin-picker')).toHaveCount(0);
+    // Inserts lit by default but not available: no rack is shown, so no rack row (m5c-ui-mixconsole).
     for (const id of [TRACK, 'trk_two']) {
-      const ins = rack(id);
-      await expect(ins).toHaveAttribute('aria-hidden', 'true');
-      expect(await ins.evaluate((el) => [el.children.length, el.getAttribute('data-part-of'), el.getBoundingClientRect().height])).toEqual([0, null, 34]);
+      await expect(rack(id)).toHaveCount(0);
+      await expect(strip(id)).toHaveAttribute('data-racks', '0');
     }
     const last = await page.locator('[data-part="lower-tabs"]').evaluate((el) => el.lastElementChild?.className);
     expect(last).toBe('mixer-racks');

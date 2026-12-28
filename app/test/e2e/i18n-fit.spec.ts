@@ -1,7 +1,7 @@
 // Fit check (m5-ui-i18n; UI redesign spec 6.3): in en, zh-Hant, zh-Hans and
 // the pseudo-locale that pads every English string by 40 %, at 1440x900 and
 // 1024x700, on a session seeded like the tour's (its seven tracks and mixer
-// settings) with an agent's plan selected, a second plan auditioned (its
+// settings) with an agent's plan selected, a second plan listened to (B: its
 // banner shown) and a plan-arrival toast in the locale, no labelled control is wider
 // inside than it is shown (scrollWidth <= clientWidth), and no button, header
 // cell or term breaks its label over lines (Chinese wraps between any two
@@ -22,6 +22,7 @@ import { routeDevices } from './support/device-route';
 import { contrastOf } from './support/contrast';
 import { engineClient } from './support/engine-client';
 import { FAKE_INPUT } from './support/launch';
+import { PAD_SWELL_MEDIA, planSteps, prepareBundle } from './support/fidelity-session';
 import { Agent, agentFor, launchApp, seedBundle, selectPlan } from './support/seed';
 
 const SIZES = [
@@ -29,9 +30,10 @@ const SIZES = [
   { width: 1024, height: 700 },
 ];
 const LOCALES = ['en', 'zh-Hant', 'zh-Hans', 'pseudo'] as const;
-// The Plans tab's controls (m5-ui-port-plans): the tab, the hearing switch's
-// segments, the steps head's link, the three action buttons and the badges.
-const PLANS = '.p-head .tab, .ab .b, .steps-h a, .acts .btn, .plans .badge';
+// The Plans tab's controls (plans-a, m5c-ui-plans): the tabs, the card's A and
+// B, the steps head's link, the action buttons, the badges, the group heads,
+// a history row's Undo, Technical details and the connect block's Copy.
+const PLANS = '.p-head .tab, .card .ab button, .steps-h a, .acts .btn, .plans .badge, .plans .grp, .plans .hrow .btn, .plans .tech-toggle, .plans .empty .btn';
 // The MixConsole (m5-ui-port-mixer-strip): the knob, the pan value, M, S, the
 // readout (level and peak value) and the MixConsole tab, in the mockup's boxes.
 const MIXER = '[role=slider], [data-testid^=pan-value-], .readout, [data-testid^=fader-value-]';
@@ -47,6 +49,8 @@ const MEDIA = '[data-part=tab-media], [data-testid=media-import], [data-testid=m
 const GHOSTS = '.overlaypill, .overlaypill .tog, .step .go, .th.ghost .r1 > span, .th.ghost .r2 > span, .strip.ghost .btns > span';
 // The track list head (m5-ui-port-track-list): the .add button is a button; its count is text that must fit too.
 const LABELLED = `button, select, summary, label, th, dt, [role=tab], [role=button], [role=menuitemradio], [data-testid^=position-], [data-testid=transport-tempo], [data-testid=display-locators], [data-testid=display-signature], [data-testid=track-count], [data-testid=record-line], ${PLANS}, ${MIXER}, ${TOOLBAR}, ${GHOSTS}, ${MEDIA}`;
+// A menu's items and its heads (m5c-ui-toolbar-ruler: the Go to list and a marker's menu).
+const MENU_TEXT = (id: string) => `[data-testid=${id}] .mi, [data-testid=${id}] .mh`;
 const ONE_LINE = `button, summary, th, dt, [role=tab], [role=menuitemradio], [data-testid^=position-], [data-testid=transport-tempo], [data-testid=display-locators-value], [data-testid=display-signature-value], [data-testid=track-count], [data-testid=record-line], ${PLANS}, ${MIXER}, ${TOOLBAR}, ${GHOSTS}, ${MEDIA}`;
 
 // The tour's tracks (ux-tour.spec.ts), without the audio.
@@ -180,6 +184,102 @@ async function chipFits(): Promise<string[]> {
   });
 }
 
+// m5c-ui-toolbar-ruler (UI redesign 11.1, "What snapping does" and "The zoom
+// control"; acceptance 1): the toolbar stays inside the project zone, the
+// proposal pill shown. When it lacks room the hint shortens to nothing first,
+// then auto-scroll loses its word; the tools, the snap buttons, the grid field
+// and the pill with its Ghosts toggle stay whole. The info line and the event
+// display keep the zone's width, and the zoom control stands whole inside the
+// event display; the hint line's keys (no clip selected) stay in view.
+async function projectZoneFits(): Promise<string[]> {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    const zone = document.querySelector<HTMLElement>('[data-testid=zone-project]');
+    if (!zone || zone.getClientRects().length === 0) return out;
+    const zoneBox = zone.getBoundingClientRect();
+    const inside = (name: string, el: Element | null, box: DOMRect) => {
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (r.width < 0.5) out.push(`${name} is not shown`);
+      else if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push(`${name} runs out: ${r.left.toFixed(1)} to ${r.right.toFixed(1)}, its box ${box.left.toFixed(1)} to ${box.right.toFixed(1)}`);
+    };
+    const toolbar = zone.querySelector<HTMLElement>('[data-part=toolbar]');
+    const display = zone.querySelector<HTMLElement>('[data-part=event-display]');
+    const line = zone.querySelector<HTMLElement>('[data-part=info-line]');
+    inside('the toolbar', toolbar, zoneBox);
+    inside('the info line', line, zoneBox);
+    inside('the event display', display, zoneBox);
+    if (!toolbar || !display) return [...out, 'no toolbar or event display'];
+    const bar = toolbar.getBoundingClientRect();
+    for (const selector of ['[data-part=tools]', '[data-part=snap]', '[data-testid=snap-type]', '[data-part=grid-type]', '[data-part=auto-scroll] svg', '[data-part=proposal-pill]', '[data-part=proposal-pill] .tog']) {
+      inside(selector, toolbar.querySelector(selector), bar);
+    }
+    for (const selector of ['[data-part=tools]', '[data-part=snap]', '[data-testid=snap-type]', '[data-part=grid-type]', '[data-part=proposal-pill]']) {
+      const el = toolbar.querySelector<HTMLElement>(selector);
+      if (el && el.scrollWidth > el.clientWidth) out.push(`${selector} is shortened: ${el.scrollWidth} > ${el.clientWidth}`);
+    }
+    const hint = toolbar.querySelector<HTMLElement>('[data-testid=snap-hint]');
+    const word = toolbar.querySelector<HTMLElement>('[data-part=auto-scroll] > span');
+    if (hint && word && word.scrollWidth > word.clientWidth && hint.getBoundingClientRect().width >= 1) out.push(`auto-scroll's word is shortened while the hint shows ${hint.getBoundingClientRect().width.toFixed(1)} px`);
+    const zoomer = display.querySelector<HTMLElement>('.zoomer');
+    const displayBox = display.getBoundingClientRect();
+    inside('the zoom control', zoomer, displayBox);
+    for (const control of zoomer?.querySelectorAll<HTMLElement>('button, input') ?? []) inside(`the zoom control's ${control.dataset.command ?? 'slider'}`, control, displayBox);
+    if (line) for (const keys of line.querySelectorAll('.keys')) inside("the hint line's keys", keys, line.getBoundingClientRect());
+    return out;
+  });
+}
+
+// The marker head's fit (m5c-ui-toolbar-ruler; UI redesign 11.1, "Sizes and
+// fit of the marker head"): the flag and the three buttons inside the head,
+// each button's icon shown and its accessible name whole; the word "Markers"
+// gives way before any button's word shortens. `whole`: which words must show
+// whole, the buttons' or all of them.
+async function markerHeadFits(whole: 'all' | 'buttons' | 'none'): Promise<string[]> {
+  return page.evaluate((mode) => {
+    const all = mode === 'all';
+    const buttons = mode !== 'none';
+    const out: string[] = [];
+    const head = document.querySelector<HTMLElement>('[data-part=marker-head]');
+    if (!head) return ['no marker head'];
+    const box = head.getBoundingClientRect();
+    const inside = (name: string, el: Element) => {
+      const r = el.getBoundingClientRect();
+      if (r.width < 0.5) out.push(`${name} is not shown`);
+      else if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push(`${name} leaves the head: ${r.left.toFixed(1)} to ${r.right.toFixed(1)} in ${box.left.toFixed(1)} to ${box.right.toFixed(1)}`);
+    };
+    inside('the flag', head.querySelector(':scope > svg')!);
+    const shortened = (el: HTMLElement) => el.scrollWidth > el.clientWidth || el.getBoundingClientRect().width < 0.5;
+    const word = head.querySelector<HTMLElement>('.mk-word')!;
+    // The word is all or nothing in every locale and mode (the review of
+    // 2026-12-28: en showed a sliver of the "M" of "Markers"): its text is
+    // whole inside its box, or no part of it is drawn there, and then the
+    // flag still names the row.
+    const letters = document.createRange();
+    letters.selectNodeContents(word);
+    const drawn = letters.getBoundingClientRect();
+    const frame = word.getBoundingClientRect();
+    const whole = drawn.left >= frame.left - 0.5 && drawn.right <= frame.right + 0.5 && drawn.top >= frame.top - 0.5 && drawn.bottom <= frame.bottom + 0.5;
+    const gone = frame.width < 0.5 || drawn.top >= frame.bottom - 0.5;
+    if (!whole && !gone) out.push(`"${word.textContent}" is cut: its text ${drawn.left.toFixed(1)} to ${drawn.right.toFixed(1)} in a box ${frame.left.toFixed(1)} to ${frame.right.toFixed(1)}`);
+    const flag = head.querySelector(':scope > svg')!;
+    if (flag.getAttribute('role') !== 'img' || (flag.getAttribute('aria-label') ?? '') !== (word.textContent ?? '') || !(word.textContent ?? '').trim()) out.push(`the flag's accessible name is "${flag.getAttribute('aria-label')}", not "${word.textContent}"`);
+    let buttonShort = false;
+    for (const button of head.querySelectorAll<HTMLElement>('.mb')) {
+      const name = button.dataset.testid ?? 'a button';
+      inside(name, button);
+      inside(`${name}'s icon`, button.querySelector('svg')!);
+      if (!(button.getAttribute('aria-label') ?? '').trim()) out.push(`${name} has no accessible name`);
+      const text = button.querySelector<HTMLElement>(':scope > span')!;
+      if (shortened(text)) buttonShort = true;
+      if (buttons && shortened(text)) out.push(`${name}'s word is shortened: "${text.textContent}" ${text.scrollWidth} > ${text.clientWidth}`);
+    }
+    if (all && shortened(word)) out.push(`"${word.textContent}" is shortened: ${word.scrollWidth} > ${word.clientWidth}`);
+    if (buttonShort && word.getBoundingClientRect().width >= 1) out.push(`a button's word is shortened while "${word.textContent}" shows ${word.getBoundingClientRect().width.toFixed(1)} px`);
+    return out;
+  }, whole);
+}
+
 // Labels drawn on more than one line: the line boxes of each text node.
 async function wrapped(within: string = ONE_LINE): Promise<string[]> {
   return page.evaluate((selector) => {
@@ -227,23 +327,22 @@ test('no labelled control overflows or wraps its label in any locale at either w
   for (const id of ['tool-select', 'tool-range', 'tool-split', 'tool-glue', 'tool-erase', 'tool-zoom', 'tool-mute', 'tool-play', 'snap-toggle', 'grid-type']) await expect(page.getByTestId(id)).toBeVisible();
   const agent = await agentFor(app);
   if ((await page.getByTestId('zone-right').getAttribute('data-visible')) !== 'true') await page.getByTestId('plans-button').click();
-  // A plan auditioned: its card reads approved for audition and the banner shows.
+  // A plan listened to (B, a preview): its card reads Listening and the banner shows.
   const auditioned = await agent.tool('submit_plan', { steps: MIX_PASS.slice(1, 3) });
   await selectPlan(page, auditioned.hash as string);
-  await page.getByTestId('plan-audition').click();
+  await page.getByTestId('plan-listen-b').click();
   await expect(page.getByTestId('audition-banner')).toBeVisible();
-  // The plan under review, selected: its card (summary chips, steps with the
-  // one select link, the three actions), the reason row opened by Reject, the
-  // earlier plan's history row, and the hearing switch in the tab row.
+  // The plan under review, selected: its card (steps with the one select
+  // link, A and B, the actions), the reason row opened by Reject..., and the
+  // other waiting plan's row.
   const plan = await agent.tool('submit_plan', { steps: MIX_PASS });
   await selectPlan(page, plan.hash as string);
   await expect(page.getByTestId('plan-approve-apply')).toBeVisible();
   await page.getByTestId('plan-reject').click();
   await expect(page.getByTestId('plan-note')).toBeFocused();
-  for (const id of ['tab-right-plans', 'hear-main', 'hear-proposal', 'steps-none', 'plan-audition', 'plan-reject', `plan-${(auditioned.hash as string).slice(7, 15)}`]) {
+  for (const id of ['tab-right-plans', 'steps-none', 'plan-reject', 'plan-reject-cancel', 'plan-technical', `plan-${(auditioned.hash as string).slice(7, 15)}`]) {
     await expect(page.getByTestId(id)).toBeVisible();
   }
-  await expect(page.locator('[data-part="plan-summary"] > span')).toHaveCount(3);
   // m5b-ui-ghosts: the plan under review is reviewable, so its pill ends the toolbar and its ghosts are drawn.
   await expect(page.locator('[data-part="proposal-pill"]')).toBeVisible();
   await expect(page.locator('[data-part="proposal-pill"] .tog')).toBeVisible();
@@ -331,6 +430,9 @@ test('no labelled control overflows or wraps its label in any locale at either w
     await expect(page.getByTestId('time-format-menu')).toBeVisible();
     for (const size of SIZES) {
       await resize(size);
+      // The zones' grid is laid out for the new size (its data-viewport) and done animating to it.
+      await expect(page.getByTestId('shell')).toHaveAttribute('data-viewport', `${size.width}x${size.height}`);
+      await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === 'running').length)).toBe(0);
       // m5c-ui-transport: the toggles at 1440 px, the collapsed button at 1024 px, the line at both.
       // The pseudo-locale's bar does not hold the toggles at 1440 px: it takes
       // the 1360 px step by what fits (data-tight), so the collapsed button.
@@ -339,6 +441,7 @@ test('no labelled control overflows or wraps its label in any locale at either w
       for (const entry of await overflowing()) failures.push(`${locale} ${size.width}x${size.height}: ${entry}`);
       for (const entry of await wrapped()) failures.push(`${locale} ${size.width}x${size.height}: ${entry}`);
       for (const entry of await chipFits()) failures.push(`${locale} ${size.width}x${size.height}: ${entry}`);
+      for (const entry of await projectZoneFits()) failures.push(`${locale} ${size.width}x${size.height} (project zone): ${entry}`);
     }
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('time-format-menu')).toBeHidden();
@@ -374,35 +477,79 @@ test('no labelled control overflows or wraps its label in any locale at either w
   expect(failures).toEqual([]);
 });
 
-// m5b-ui-project: the start view (its New and Open buttons, its recent row)
-// and Studio Setup (its lists, figures and buttons) in the four locales at both sizes.
-test('the start view and Studio Setup fit in every locale at either window size', async () => {
-  test.setTimeout(150_000);
+// m5b-ui-project, m5c-ui-start-projects: the start view (its form with the
+// clash line, its recent list with a missing row, the row's menu), Studio
+// Setup (its lists, figures and buttons) and the project menu in the four
+// locales at both sizes. The start view's words the generic selectors miss
+// (the headings, the hints, the "Will create" line, the times, the count)
+// are measured too; the names and folders of projects are the user's and
+// shorten with their whole text in the tooltip, so they are not.
+const START_TEXT = '.start-view h2, .start-view .hint, .start-view .err, .start-view time, .start-view .where, [data-testid=start-count], [data-testid=project-menu] .mh, [data-testid=top-bar-hint]';
+const START_LINE = '.start-view h2, .start-view .hint, .start-view time, [data-testid=start-count], [data-testid=top-bar-hint]';
+
+test('the start view, the project menu and Studio Setup fit in every locale at either window size', async () => {
+  test.setTimeout(240_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-project-'));
   const userData = path.join(scratch, 'user-data');
-  // One recent bundle, gone, and a launch with no bundle: the start view with an empty list;
-  // then New gives the list a row for the next launch.
-  app = await launchApp({ sessionDir: null, userData, languages: ['en-US'] });
+  const projects = path.join(scratch, 'projects');
+  fs.mkdirSync(projects);
+  const launchProjects = () => launchApp({ sessionDir: null, userData, languages: ['en-US'], env: { SIANN_PROJECTS_DIR: projects } });
+  // A launch with no bundle: the start view with an empty list; the form makes
+  // a bundle with a long name, which the next launch lists beside a gone one.
+  app = await launchProjects();
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
-  const bundle = path.join(scratch, 'A project with a long name.siann');
-  await app.evaluate(({ dialog }, file) => {
-    (dialog as unknown as Record<string, unknown>).showSaveDialog = async () => ({ canceled: false, filePath: file });
-  }, bundle);
-  await page.getByTestId('start-new').click();
+  await expect(page.getByTestId('start-where')).toHaveText(/\.siann$/);
+  await page.getByTestId('start-name').fill('A project with a long name');
+  await page.getByTestId('start-name').press('Enter');
   await expect(page.getByTestId('start-view')).toHaveCount(0);
   await app.close();
-  // The bundle moved away: the next launch shows the start view, and New made a record of another one.
-  const other = path.join(scratch, 'Other.siann');
-  fs.renameSync(bundle, other);
-  fs.writeFileSync(path.join(userData, 'recent-projects.json'), JSON.stringify({ schema: 'siann.recent.v1', recent: [path.join(scratch, 'Gone.siann'), other] }));
-  app = await launchApp({ sessionDir: null, userData, languages: ['en-US'] });
+  const bundle = path.join(projects, 'A project with a long name.siann');
+  fs.writeFileSync(path.join(userData, 'recent-projects.json'), JSON.stringify({ schema: 'siann.recent.v2', recent: [{ path: path.join(projects, 'Gone.siann'), openedAt: new Date().toISOString() }, { path: bundle, openedAt: new Date(Date.now() - 86_400_000).toISOString() }], folder: projects }));
+  // The last bundle is gone: the start view.
+  app = await launchProjects();
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   await expect(page.getByTestId('start-view')).toBeVisible();
-  await expect(page.getByTestId('start-recent-1')).toBeVisible();
+  await expect(page.getByTestId('start-recent-1')).toHaveClass(/missing/);
+  await expect(page.getByTestId('start-recent-2')).toBeVisible();
+  // The clash line in the form: the bundle's own name.
+  await page.getByTestId('start-name').fill('A project with a long name');
+  await expect(page.getByTestId('start-clash')).toBeVisible();
 
   const failures: string[] = [];
+  // Small text that carries meaning has at least 4.5:1 (11.2; start view,
+  // "Styles"): the folder line and a missing project's name, on the list and
+  // on a hovered row's --bg-3, the hints, the chord in Open Other Project…
+  // (the Plans tab's unscoped ".btn kbd" would fade it) and the filter's
+  // placeholder, the field's only visible label.
+  const contrastFails = async () => {
+    for (const selector of ['.start-view .rec-list small', '.start-view .rec-list li.missing b', '.start-view .hint', '.start-view kbd']) {
+      const all = await page.locator(selector).all();
+      if (selector.endsWith('kbd') && all.length === 0) failures.push('no chord in the start view to measure');
+      for (const one of all) {
+        const ratio = await contrastOf(one);
+        if (ratio < 4.5) failures.push(`${selector}: contrast ${ratio.toFixed(2)} under 4.5`);
+      }
+    }
+    const placeholder = await page.getByTestId('start-filter').evaluate((input) => {
+      const lum = (colour: string) => {
+        const [r, g, b] = (colour.match(/[\d.]+/g) ?? []).slice(0, 3).map((v) => {
+          const c = Number(v) / 255;
+          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      const [text, ground] = [lum(getComputedStyle(input, '::placeholder').color), lum(getComputedStyle(input).backgroundColor)];
+      return (Math.max(text, ground) + 0.05) / (Math.min(text, ground) + 0.05);
+    });
+    if (placeholder < 4.5) failures.push(`the filter's placeholder: contrast ${placeholder.toFixed(2)} under 4.5`);
+  };
+  await contrastFails();
+  await page.getByTestId('start-recent-1').hover();
+  await contrastFails();
+  await page.getByTestId('start-recent-2').hover();
+  await contrastFails();
   const check = async (what: string, locale: string) => {
     for (const size of SIZES) {
       // Measured once the shell has laid the size out (its data-viewport), not
@@ -410,12 +557,21 @@ test('the start view and Studio Setup fit in every locale at either window size'
       await layOut(size);
       for (const entry of await overflowing()) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
       for (const entry of await wrapped()) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
+      for (const entry of await overflowing(START_TEXT)) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
+      for (const entry of await wrapped(START_LINE)) failures.push(`${what} ${locale} ${size.width}x${size.height}: ${entry}`);
     }
   };
   for (const locale of LOCALES) {
     await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
     await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
     await check('start view', locale);
+    // The live row's menu (Open, Show in folder, Remove from list).
+    await page.getByTestId('start-recent-2').hover();
+    await page.getByTestId('start-more-2').click();
+    await expect(page.getByTestId('start-row-menu')).toBeVisible();
+    await check('start view row menu', locale);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('start-row-menu')).toHaveCount(0);
     await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('studio.setup')!.click());
     await expect(page.getByTestId('studio-setup')).toBeVisible();
     // The lists stand once engine.devices has answered, the figures once
@@ -426,6 +582,20 @@ test('the start view and Studio Setup fit in every locale at either window size'
     await check('Studio Setup', locale);
     await page.getByTestId('setup-close').click();
     await expect(page.getByTestId('studio-setup')).toBeHidden();
+  }
+  // The project open: its menu, with a change since the save (the longest first line).
+  await page.getByTestId('start-recent-2').click();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('session-name')).toHaveAttribute('data-name', 'A project with a long name');
+  await page.evaluate(() => window.__siannLocale!.setLocale('en'));
+  for (const locale of LOCALES) {
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    await page.getByTestId('session-name').click();
+    await expect(page.getByTestId('project-menu')).toBeVisible();
+    await check('project menu', locale);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('project-menu')).toHaveCount(0);
   }
   expect(failures).toEqual([]);
 });
@@ -838,6 +1008,181 @@ test('the agent row and a titled card fit in every locale at 1440 px and at the 
   expect(failures).toEqual([]);
 });
 
+// m5c-ui-plans (UI redesign 11.1, "AI plans"; acceptance 5): the states of
+// plans-a fit in en, zh-Hant, zh-Hans and the pseudo-locale at 1440x900 and
+// 1024x700: no agent (the connect block with the address and Copy), waiting
+// with a partial selection (the rest line), listening (the ticks locked, A
+// and B, the note), Reject... open (Why not?, Cancel, Send rejection), a plan
+// that needs an update (the notice, Ask <agent> to redo it) and History
+// (Applied 4 / 6 with Undo this plan, Rejected with the reason). Chinese text
+// in the tab is at least 11 px, and its small text that carries meaning has
+// at least 4.5:1 (11.2). The card's buttons keep plans-a's side padding
+// (mix-ai/mockup.html .btn: 0 12px, --space-3) in every state, so a label
+// never runs from border to border, and in the needs-update card what
+// follows the notice (the button row, as plans-a C draws it, or the line on
+// the unticked steps before it) stands 12 px below it.
+test('the AI plans states fit in every locale at either window size, Chinese text at 11 px or more, contrast 4.5:1 (m5c-ui-plans)', async () => {
+  test.setTimeout(300_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-plans-'));
+  const sessionDir = seedBundle(scratch, TRACKS);
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'] });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const failures: string[] = [];
+  const setLocale = async (next: string) => {
+    await page.evaluate((l) => {
+      const store = (window as unknown as { __siannLocale?: { setLocale(l: string): void } }).__siannLocale;
+      if (!store) throw new Error('window.__siannLocale is missing (SIANN_SHELL_TEST=1)');
+      store.setLocale(l);
+    }, next);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', next);
+  };
+  const ZH_TEXT = '[data-region="right-zone"] :is(.grp, .badge, .meta, h3, .steps-h, .nm, .val, .note, .rest, .notice, .reason, .acts .btn, .hrow .tt, .hrow .sub, .empty, .empty li, .warn, .tech-toggle)';
+  const SMALL = ['[data-region="right-zone"] .meta > span:last-child', '[data-region="right-zone"] .steps-h > span', '[data-region="right-zone"] .note', '[data-region="right-zone"] .rest', '[data-region="right-zone"] .hrow .sub', '[data-region="right-zone"] .empty .warn', '[data-region="right-zone"] .notice li'];
+  // The card's buttons without plans-a's side padding, and what follows the
+  // notice without its 12 px.
+  const unpadded = () =>
+    page.evaluate(() => {
+      const out: string[] = [];
+      const probe = document.createElement('div');
+      probe.style.width = 'var(--space-3)';
+      document.body.append(probe);
+      const space3 = probe.getBoundingClientRect().width;
+      probe.remove();
+      for (const btn of document.querySelectorAll<HTMLElement>('[data-region="right-zone"] .card .acts .btn')) {
+        if (btn.getClientRects().length === 0) continue;
+        const style = getComputedStyle(btn);
+        for (const side of ['paddingLeft', 'paddingRight'] as const) {
+          if (Math.abs(parseFloat(style[side]) - space3) > 0.5) out.push(`.acts .btn "${(btn.textContent ?? '').trim()}" ${side} ${style[side]}, not ${space3}px`);
+        }
+      }
+      for (const next of document.querySelectorAll<HTMLElement>('[data-region="right-zone"] .card .notice + *')) {
+        const top = getComputedStyle(next).paddingTop;
+        if (Math.abs(parseFloat(top) - space3) > 0.5) out.push(`.notice + .${next.className} padding-top ${top}, not ${space3}px`);
+      }
+      return out;
+    });
+  const measure = async (state: string) => {
+    for (const next of LOCALES) {
+      await setLocale(next);
+      for (const size of SIZES) {
+        await layOut(size, ['right']);
+        const at = `${state} ${next} ${size.width}x${size.height}`;
+        for (const entry of await overflowing(PLANS)) failures.push(`${at}: ${entry}`);
+        for (const entry of await wrapped(PLANS)) failures.push(`${at}: ${entry}`);
+        for (const entry of await unpadded()) failures.push(`${at}: ${entry}`);
+        // The steps head is one row: neither "Changes · listening to 3" nor
+        // the words at its right take a second line in en, zh-Hant or zh-Hans
+        // (the pseudo-locale's stretched words are not a locale's layout).
+        if (next !== 'pseudo') for (const entry of await wrapped('.plans .steps-h > span')) failures.push(`${at}: the steps head: ${entry}`);
+        // The box at the tab's foot shows its whole placeholder (with no agent: plans-a's column D sentence).
+        const cut = await page.locator('[data-part="composer"] textarea').evaluateAll((els) => els.filter((el) => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1).map((el) => (el as HTMLTextAreaElement).placeholder));
+        for (const entry of cut) failures.push(`${at}: the composer's placeholder "${entry}" is cut`);
+        if (next.startsWith('zh')) {
+          const sizes = await page.locator(ZH_TEXT).evaluateAll((els) => els.filter((el) => el.getClientRects().length > 0).map((el) => `${(el.textContent ?? '').trim().slice(0, 20)}: ${parseFloat(getComputedStyle(el).fontSize)}`));
+          for (const entry of sizes) if (parseFloat(entry.slice(entry.lastIndexOf(':') + 1)) < 11) failures.push(`${at}: "${entry}" px under 11 px`);
+        }
+        for (const selector of SMALL) {
+          const found = page.locator(selector).first();
+          if ((await found.count()) === 0 || !(await found.isVisible())) continue;
+          const ratio = await contrastOf(found);
+          if (ratio < 4.5) failures.push(`${at}: ${selector}: contrast ${ratio.toFixed(2)} under 4.5`);
+        }
+      }
+    }
+    await setLocale('en');
+  };
+  await layOut(SIZES[0]!, ['right']);
+  // No agent: the connect block.
+  await expect(page.getByTestId('agent-connect')).toBeVisible();
+  await measure('no agent');
+  const ready = await app.evaluate(() => (globalThis as unknown as { __siannShell: { current(): { port: number; mcpToken: string } } }).__siannShell.current());
+  const agent = new Agent(ready.port, ready.mcpToken);
+  await agent.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'mix-assistant', version: '1' } });
+  // History: an applied partial plan (Applied 3 / 5, Undo) and a rejected one with its reason.
+  const applied = (await agent.tool('submit_plan', { steps: MIX_PASS, title: 'Tame the low end' })).hash as string;
+  await layOut(SIZES[0]!, ['right']);
+  await selectPlan(page, applied);
+  for (const index of [2, 4]) await page.getByTestId(`step-${index}`).getByRole('checkbox').uncheck();
+  await page.getByTestId('plan-approve-apply').click();
+  await expect(page.locator('.hrow .btn.small')).toHaveCount(1);
+  const rejected = (await agent.tool('submit_plan', { steps: MIX_PASS.slice(1, 2), title: 'Double the lead vocal' })).hash as string;
+  await selectPlan(page, rejected);
+  await page.getByTestId('plan-reject').click();
+  await page.getByTestId('plan-note').fill('Too wide for the verse, keep it mono.');
+  await page.getByTestId('plan-reject').click();
+  await expect(page.getByTestId('plan-group-history')).toBeVisible();
+  // Waiting, a partial selection: the rest line; then Reject... open.
+  const waiting = (await agent.tool('submit_plan', { steps: MIX_PASS.slice(1), title: 'Lift the chorus', intent: 'Bring the backing vocals forward and land the riser on the downbeat of bar 9.' })).hash as string;
+  await selectPlan(page, waiting);
+  await page.getByTestId('step-1').getByRole('checkbox').uncheck();
+  await expect(page.getByTestId('plan-rest')).toBeVisible();
+  await measure('waiting, partial');
+  await page.getByTestId('plan-reject').click();
+  await expect(page.getByTestId('plan-note')).toBeFocused();
+  await measure('reject open');
+  await page.getByTestId('plan-reject-cancel').click();
+  // Listening: B, the ticks locked, the note.
+  await page.getByTestId('plan-listen-b').click();
+  await expect(page.getByTestId('plan-ticks-locked')).toBeVisible();
+  // en, by name: "Changes · listening to N" and "Ticks locked" share one line at either size.
+  for (const size of SIZES) {
+    await layOut(size, ['right']);
+    const head = await page.getByTestId('plan-steps-head').evaluate((el) => [...el.children].map((child) => ({ text: (child.textContent ?? '').trim(), lines: new Set([...child.getClientRects()].map((r) => Math.round(r.top))).size, top: Math.round(child.getBoundingClientRect().top), height: Math.round(child.getBoundingClientRect().height) })));
+    expect(head.map((part) => part.text), `en ${size.width}`).toEqual([translator('en')('plans.changesListening', { count: 3 }), translator('en')('plans.ticksLockedShort')]);
+    expect(head.map((part) => part.lines), `en ${size.width}: one line each`).toEqual([1, 1]);
+    expect(head[0]!.height, `en ${size.width}: the same height`).toBe(head[1]!.height);
+  }
+  await layOut(SIZES[0]!, ['right']);
+  await measure('listening');
+  await page.getByTestId('plan-stop-listening').click();
+  await expect(page.getByTestId('plan-listen-a')).toHaveAttribute('aria-pressed', 'true');
+  // Needs update: another client changes what the plan changes.
+  const engine = await engineClient(page);
+  await engine.call('command.execute', { commands: [{ op: 'track.set_gain', trackId: 'trk_voxbg', gainMilliDb: -7000 }] });
+  engine.close();
+  await expect(page.getByTestId('plan-stale-reasons')).toBeVisible();
+  await expect(page.getByTestId('plan-redo')).toBeVisible();
+  await expect(page.locator('.card .notice + :is(.acts, .rest)')).toBeVisible();
+  await measure('needs update');
+  expect(failures).toEqual([]);
+});
+
+// m5c-ui-plans (UI redesign 11.1; plans-a, steps 2 and 6): on the fidelity
+// session's pending plan (support/fidelity-session.ts, "Lift the chorus"), a
+// step that places or moves a clip reads its whole change ("Place
+// pad_swell.wav on Pad", "Move Riser on FX") beside plans-a's short value
+// ("bar 9.1", "6.1 → 7.1"), and so does every other step: the value never
+// squeezes the change's name to a letter or two, in en, zh-Hant and zh-Hans
+// at 1440x900 and 1024x700.
+test('every step of the fidelity session\'s plan, a placed and a moved clip included, shows its whole name beside a short value in every locale (m5c-ui-plans)', async () => {
+  test.setTimeout(180_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-clip-steps-'));
+  const sessionDir = prepareBundle(scratch);
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'] });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  await layOut(SIZES[0]!, ['right']);
+  const agent = await agentFor(app);
+  const plan = (await agent.tool('submit_plan', { steps: planSteps() })).hash as string;
+  await selectPlan(page, plan);
+  await expect(page.getByTestId('step-text-1')).toContainText(PAD_SWELL_MEDIA);
+  await expect(page.getByTestId('step-text-5')).toContainText('Riser');
+  const failures: string[] = [];
+  for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+    await page.evaluate((l) => (window as unknown as { __siannLocale: { setLocale(l: string): void } }).__siannLocale.setLocale(l), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    for (const size of SIZES) {
+      await layOut(size, ['right']);
+      const cut = await page.locator('[data-testid^="step-text-"] .t').evaluateAll((els) =>
+        els.filter((el) => el.getClientRects().length > 0 && el.scrollWidth > el.clientWidth).map((el) => `"${(el.textContent ?? '').trim()}" ${el.scrollWidth} > ${el.clientWidth}`),
+      );
+      for (const entry of cut) failures.push(`${locale} ${size.width}x${size.height}: ${entry}`);
+    }
+  }
+  expect(failures).toEqual([]);
+});
+
 // m5b-ui-inserts-master: the rack switch, the slot buttons (bypass, e,
 // Remove, the empty slot's +), the Inspector's Inserts section and the open
 // plugin picker fit in en, zh-TW, zh-CN and the pseudo-locale at 1440x900
@@ -915,8 +1260,8 @@ test('the rack switch, the slots, the Inspector\'s Inserts section and the picke
 // (the empty slot's, a send's, a bus's output menu with its loop reason) and
 // the MixConsole's Add Bus button fit too. The bus name in a slot ellipsises
 // inside its box by design, so the check is on the controls and the value.
-const SENDS = '[data-part=mixer-racks] button, .send-slot .v, .slot.empty, .islot button, .islot.empty, [data-part=inspector-routing] .irow > span:first-child, [data-part=inspector-sends] .sec-h, [data-part=inspector-routing] .sec-h';
-const ROUTING = '.ins .slot, [data-part=inspector-routing] .pick';
+const SENDS = '[data-part=mixer-racks] button, [data-part=mixer-racks] .seglab, .send-slot .v, .slot.empty, .islot button, .islot.empty, [data-part=inspector-routing] .irow > span:first-child, [data-part=inspector-sends] .sec-h, [data-part=inspector-routing] .sec-h';
+const ROUTING = '.ins[data-rack=routing] .slot, [data-part=inspector-routing] .pick';
 const MENU = (root: string) => `.${root} .mh, .${root} .mi, .${root} .mi small, .${root} .mi kbd`;
 
 test('the rack switches, the send slots, the output selector, the Routing and Sends sections, the send and output menus and Add Bus fit in every locale at either window size', async () => {
@@ -954,6 +1299,9 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
       const out: string[] = [];
       for (const el of document.querySelectorAll<HTMLElement>(selector)) {
         if (el.getClientRects().length === 0) continue;
+        // A strip's send value gives way to the bus's name in whole pieces (the pre mark, then the
+        // level), each on a line the value's box does not show: measured piece by piece below.
+        if (el.matches('.slot.send-slot > .v')) continue;
         if (el.scrollWidth > el.clientWidth) out.push(`${el.className} "${(el.textContent ?? '').trim().slice(0, 40)}" ${el.scrollWidth} > ${el.clientWidth}`);
         for (const node of el.childNodes) {
           if (node.nodeType !== Node.TEXT_NODE || !node.textContent?.trim()) continue;
@@ -972,8 +1320,17 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
       for (const entry of sizes) if (parseFloat(entry.slice(entry.lastIndexOf(':') + 1)) < 11) failures.push(`${at}: ${what} hint "${entry}" px under 11 px`);
     };
     // The Sends rack: the strip's slots show the dot, the name and the value at rest.
+    // Inserts and Sends lit (two racks at most, m5c-ui-mixconsole; the loop ends with Routing and Inserts).
     await page.locator('[data-part="mixer-racks"]').getByTestId('rack-sends').click();
+    await expect(page.locator('[data-part="mixer-racks"] button[aria-pressed="true"]')).toHaveCount(2);
     await page.mouse.move(1, 1);
+    // The rack label and the switches stay inside the tab row (m5c-ui-mixconsole): nothing overflows it.
+    const tabRow = await page.locator('[data-part="lower-tabs"]').evaluate((row) => {
+      const box = row.getBoundingClientRect();
+      const group = row.querySelector('[data-part="mixer-racks"]')!.getBoundingClientRect();
+      return { over: row.scrollWidth - row.clientWidth, inside: group.left >= box.left - 0.5 && group.right <= box.right + 0.5 };
+    });
+    if (tabRow.over > 0 || !tabRow.inside) failures.push(`${at}: the tab row overflows by ${tabRow.over} px with the rack switches`);
     // The name keeps at least a quarter of the strip's 80 px slot beside the value (a pre-fader one's too)
     // in every shipped locale; the pseudo-locale's pre mark, padded to twice its length, may take the
     // name's room there, but the value stays whole inside the slot.
@@ -989,6 +1346,27 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
       if (r.value > r.right) failures.push(`${at}: ${id}, the value ends past the slot`);
     }
     await expect(page.getByTestId('send-value-snd_fit_pre').locator('.pre')).toHaveText(new RegExp('.'));
+    // The value's pieces: each whole inside the value's box or gone from it, never cut; the level
+    // shows in every shipped locale beside this bus's short name, and the name is never shortened for them.
+    const pieces = await page.locator('.slot.send-slot').evaluateAll((slots) =>
+      slots.map((slot) => {
+        const value = slot.querySelector<HTMLElement>('.v')!;
+        const name = slot.querySelector<HTMLElement>('.n')!;
+        const box = value.getBoundingClientRect();
+        const state = (rect: DOMRect) => (rect.left >= box.left - 0.5 && rect.right <= box.right + 0.5 && rect.top >= box.top - 0.5 && rect.bottom <= box.bottom + 0.5 ? 'whole' : rect.top >= box.bottom - 0.5 ? 'gone' : 'cut');
+        const range = document.createRange();
+        range.selectNodeContents([...value.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!);
+        const pre = value.querySelector<HTMLElement>('.pre');
+        return { id: (slot as HTMLElement).dataset.sendId ?? '', level: state(range.getBoundingClientRect()), pre: pre ? state(pre.getBoundingClientRect()) : 'none', nameCut: name.scrollWidth > name.clientWidth };
+      }),
+    );
+    if (pieces.length < 2) failures.push(`${at}: ${pieces.length} send slots to measure`);
+    for (const piece of pieces) {
+      if (piece.level === 'cut' || piece.pre === 'cut') failures.push(`${at}: ${piece.id}, the value is cut (level ${piece.level}, pre mark ${piece.pre})`);
+      if (piece.pre === 'whole' && piece.level !== 'whole') failures.push(`${at}: ${piece.id}, the pre mark shows without the level`);
+      if (locale !== 'pseudo' && piece.level !== 'whole') failures.push(`${at}: ${piece.id}, the level is not shown`);
+      if (piece.nameCut && piece.level !== 'gone') failures.push(`${at}: ${piece.id}, the name is shortened while the value shows`);
+    }
     for (const entry of await measure(SENDS)) failures.push(`${at}: ${entry}`);
     // A send's menu (a right-click on its name).
     await page.getByTestId('send-level-snd_fit').click({ button: 'right' });
@@ -998,7 +1376,7 @@ test('the rack switches, the send slots, the output selector, the Routing and Se
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('send-options-menu')).toHaveCount(0);
     // The empty slot's menu: the buses and add-bus-and-send.
-    await page.getByTestId('mixer-strip-trk_kick').locator('.slot.empty').first().click();
+    await page.getByTestId('mixer-strip-trk_kick').locator('.ins[data-rack="sends"] .slot.empty').first().click();
     await expect(page.getByTestId('send-menu')).toBeVisible();
     await expect(page.getByTestId('send-menu-add-bus')).toBeVisible();
     for (const entry of await measure(MENU('send-menu'))) failures.push(`${at}: add menu ${entry}`);
@@ -1054,17 +1432,36 @@ test('the snap type menu and the repeat dialog fit in every locale at either win
   });
   expect(clip).not.toBeNull();
   const canvas = (await page.getByTestId('timeline-canvas').boundingBox())!;
+  // m5c-ui-toolbar-ruler: a position marker and a cycle marker, for the Go to list and a marker's menu.
+  const engine = await engineClient(page);
+  await engine.call('command.execute', {
+    commands: [
+      { op: 'marker.add', markerId: 'mk_fit', position: '6000', name: 'Chorus' },
+      { op: 'marker.add', markerId: 'mk_fit_cycle', position: '30000', length: '24000', name: 'Loop' },
+    ],
+  });
+  engine.close();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __siannTimeline: { markers(): unknown[] } }).__siannTimeline.markers().length)).toBe(2);
   const failures: string[] = [];
   const DIALOG = '[data-testid=repeat-dialog] label, [data-testid=repeat-dialog] button, [data-testid=repeat-dialog] p';
-  const check = async (what: string, selector?: string) => {
+  // `open` shows what is measured again at each size, once the size is laid
+  // out (a tooltip is placed where its control is when it opens). A selector
+  // that matches nothing is a failure: the check would have measured nothing.
+  const check = async (what: string, selector?: string, open?: () => Promise<void>) => {
     for (const size of SIZES) {
       await resize(size);
+      // Measured once the shell has laid the size out and its zones stopped animating.
+      await expect(page.getByTestId('shell')).toHaveAttribute('data-viewport', `${size.width}x${size.height}`);
+      await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === 'running').length)).toBe(0);
+      if (open) await open();
       for (const entry of await overflowing()) failures.push(`${what} ${size.width}x${size.height}: ${entry}`);
       for (const entry of await wrapped()) failures.push(`${what} ${size.width}x${size.height}: ${entry}`);
       if (selector) {
         const report = await page.evaluate((sel) => {
+          const found = document.querySelectorAll<HTMLElement>(sel);
+          if (found.length === 0) return [`nothing matches ${sel}`];
           const out: string[] = [];
-          for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+          for (const el of found) {
             if (el.scrollWidth > el.clientWidth) out.push(`${el.tagName.toLowerCase()} "${(el.textContent ?? '').trim()}" ${el.scrollWidth} > ${el.clientWidth}`);
           }
           return out;
@@ -1073,6 +1470,18 @@ test('the snap type menu and the repeat dialog fit in every locale at either win
       }
     }
     await resize(SIZES[0]!);
+    if (open) await open();
+  };
+  // m5c-ui-toolbar-ruler (UI redesign 11.1, "Styles"; 11.2): a menu's hints,
+  // gestures and reasons carry meaning, so Chinese text in them is at least
+  // 11 px, though the shared `.menu .mi kbd` is 10.5 px. Every <small> is
+  // measured, and every kbd with Chinese in it ("Ctrl+按一下", "連按兩下").
+  const zhHints = async (locale: string, what: string, id: string) => {
+    if (locale !== 'zh-Hant' && locale !== 'zh-Hans') return;
+    const sizes = await page.locator(`[data-testid=${id}] .mi small, [data-testid=${id}] .mi kbd`).evaluateAll((els) =>
+      els.filter((el) => el.tagName === 'SMALL' || /[\u3400-\u9fff]/.test(el.textContent ?? '')).map((el) => ({ text: (el.textContent ?? '').trim(), px: parseFloat(getComputedStyle(el).fontSize) })));
+    if (sizes.length === 0) failures.push(`${locale}: the ${what} has no hint to measure`);
+    for (const { text, px } of sizes) if (px < 11) failures.push(`${locale}: the ${what}'s hint "${text}" is ${px} px, under 11 px`);
   };
   for (const locale of LOCALES) {
     await page.evaluate((next) => {
@@ -1082,12 +1491,90 @@ test('the snap type menu and the repeat dialog fit in every locale at either win
     }, locale);
     await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
     // The snap type menu, from the snap field's chevron.
-    await page.getByTestId('snap-toggle').locator('svg').last().click();
+    await page.getByTestId('snap-type').click();
     await expect(page.getByTestId('snap-type-menu')).toBeVisible();
     await expect(page.getByTestId('snap-type-menu').getByRole('menuitemradio')).toHaveCount(4);
     await check(`${locale} snap type menu`);
+    await zhHints(locale, 'snap type menu', 'snap-type-menu');
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('snap-type-menu')).toHaveCount(0);
+    // m5c-ui-toolbar-ruler: the grid menu, the ruler's menu and the marker head's Go to list.
+    await page.getByTestId('grid-type').click();
+    await expect(page.getByTestId('grid-type-menu')).toBeVisible();
+    await check(`${locale} grid menu`);
+    await zhHints(locale, 'grid menu', 'grid-type-menu');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('grid-type-menu')).toHaveCount(0);
+    await page.mouse.click(canvas.x + 200, canvas.y + 20, { button: 'right' });
+    await expect(page.getByTestId('ruler-menu')).toBeVisible();
+    await check(`${locale} ruler menu`);
+    await zhHints(locale, 'ruler menu', 'ruler-menu');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('ruler-menu')).toHaveCount(0);
+    // The marker head's Go to list, and a cycle marker's menu (every item a
+    // position marker's has, and the two range items).
+    await page.getByTestId('marker-go-to').click();
+    await expect(page.getByTestId('marker-go-menu')).toBeVisible();
+    await expect(page.getByTestId('marker-go-menu').getByRole('menuitem')).toHaveCount(2);
+    await check(`${locale} Go to list`, MENU_TEXT('marker-go-menu'));
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('marker-go-menu')).toHaveCount(0);
+    const cycle = (await page.evaluate(() => (window as unknown as { __siannTimeline: { markers(): Array<{ kind: string; label: { x: number; y: number; width: number } }> } }).__siannTimeline.markers())).find((s) => s.kind === 'cycle')!;
+    await page.mouse.click(canvas.x + cycle.label.x + 4, canvas.y + 50, { button: 'right' });
+    await expect(page.getByTestId('marker-menu')).toBeVisible();
+    await expect(page.getByTestId('marker-menu').getByRole('menuitem')).toHaveCount(5);
+    await check(`${locale} marker menu`, MENU_TEXT('marker-menu'));
+    await zhHints(locale, 'marker menu', 'marker-menu');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('marker-menu')).toHaveCount(0);
+    // A tool's tooltip (its name, key and sentence on two lines), the zoom
+    // control's words and, with no clip selected, the hint line (the tool's
+    // name, its sentence and the F9 / F10 keys at the right). The tooltip is
+    // opened by the keyboard's focus, with the pointer off the tools, and
+    // again at each size: a hover's tooltip closes as soon as the pointer
+    // leaves the tool, which a resize of the window or a leave of the
+    // document does without the test moving it.
+    const rangeTool = page.getByTestId('tool-range');
+    const openTip = async () => {
+      await rangeTool.blur();
+      await expect(page.getByTestId('tool-tooltip')).toHaveCount(0);
+      await rangeTool.focus();
+      await expect(page.getByTestId('tool-tooltip')).toBeVisible();
+      await expect(rangeTool).toHaveAttribute('aria-describedby', 'tool-tooltip');
+    };
+    await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
+    await check(`${locale} tool tooltip`, '[data-testid=tool-tooltip]', openTip);
+    const tip = await page.getByTestId('tool-tooltip').evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const lines = [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE || (n as Element).tagName === 'SMALL');
+      const tops = new Set(lines.map((n) => {
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        return [...range.getClientRects()].map((c) => Math.round(c.top)).join(',');
+      }));
+      return { inside: r.left >= 0 && r.right <= window.innerWidth + 0.5, lines: tops.size };
+    });
+    if (!tip.inside) failures.push(`${locale}: the tool tooltip leaves the window`);
+    if (tip.lines !== 2) failures.push(`${locale}: the tool tooltip is on ${tip.lines} lines, not 2`);
+    await rangeTool.blur();
+    await expect(page.getByTestId('tool-tooltip')).toHaveCount(0);
+    await check(`${locale} zoom control`, '.zoomer button');
+    await page.mouse.click(canvas.x + canvas.width - 20, canvas.y + canvas.height - 40);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('info-line')).toHaveClass(/hintmode/);
+    await check(`${locale} hint line`, '[data-part=info-line].hintmode');
+    for (const size of SIZES) {
+      await resize(size);
+      await expect(page.getByTestId('shell')).toHaveAttribute('data-viewport', `${size.width}x${size.height}`);
+      await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === 'running').length)).toBe(0);
+      const keys = await page.locator('[data-part=info-line] .keys').evaluate((el) => {
+        const line = el.parentElement!.getBoundingClientRect();
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.left >= line.left - 0.5 && r.right <= line.right + 0.5;
+      });
+      if (!keys) failures.push(`${locale} ${size.width}x${size.height}: the hint line's keys are not whole in view`);
+    }
+    await resize(SIZES[0]!);
     // The repeat dialog: the clip selected, Ctrl+K.
     await page.mouse.click(canvas.x + clip!.x + clip!.width / 2, canvas.y + clip!.y + clip!.height / 2);
     await expect(page.getByTestId('info-line')).toHaveAttribute('data-clip', 'clp_fit');
@@ -1169,7 +1656,11 @@ test('the DSP load, the Meter tab, the loudness row and the Meter panel fit in e
 // and the pseudo-locale, at 1440x900 and 1024x700: an open request sent and one taken,
 // under them the closed one in each closed state in turn (answered with a
 // message, declined, cancelled, then expired by the agent's disconnect).
-test('the composer, its send control, the request states and their controls fit in every locale at either window size', async () => {
+// m5c-ui-plans: with a track selected, the context tag inside the box ("About:
+// Vox BG (the selected track)", plans-a) and its remove control: the tag stays
+// in the box and the zone, the remove control is whole, and words cut by the
+// tag's width keep their whole text in the tooltip (11.2).
+test('the composer, its context tag, its send control, the request states and their controls fit in every locale at either window size', async () => {
   test.setTimeout(300_000);
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-composer-'));
   const sessionDir = seedBundle(scratch, TRACKS);
@@ -1193,7 +1684,7 @@ test('the composer, its send control, the request states and their controls fit 
   const failures: string[] = [];
   // Each locale at 1440x900, then each at 1024x700 (m5b-ui-keymap, acceptance
   // 7); the window goes back to 1440x900 for the next step.
-  const check = async (state: string) => {
+  const check = async (state: string, tag = false) => {
     for (const [size, locale] of SIZES.flatMap((s) => LOCALES.map((l) => [s, l] as const))) {
       if (locale === LOCALES[0]) {
         await layOut(size, ['right']);
@@ -1206,10 +1697,21 @@ test('the composer, its send control, the request states and their controls fit 
         store.setLocale(next);
       }, locale);
       await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
-      const report = await page.evaluate(() => {
+      const report = await page.evaluate((withTag) => {
         const out: string[] = [];
         const zone = document.querySelector<HTMLElement>('[data-region="right-zone"]')!.getBoundingClientRect();
-        for (const el of document.querySelectorAll<HTMLElement>('[data-part="composer"], [data-part="composer"] .send, .request-state, .request button, .composer-refusal')) {
+        const composer = document.querySelector<HTMLElement>('[data-part="composer"]')!.getBoundingClientRect();
+        const ctx = document.querySelector<HTMLElement>('[data-part="composer"] .ctx');
+        if (withTag !== (ctx !== null)) out.push(withTag ? 'no context tag' : 'a context tag without a selection');
+        if (ctx) {
+          const box = ctx.getBoundingClientRect();
+          if (box.left < composer.left - 0.5 || box.right > composer.right + 0.5 || box.top < composer.top - 0.5 || box.bottom > composer.bottom + 0.5) out.push(`tag "${ctx.textContent}" outside the box`);
+          const words = ctx.querySelector<HTMLElement>(':scope > span:not(.tdot)')!;
+          if (words.scrollWidth > words.clientWidth && words.title !== words.textContent) out.push(`tag "${words.textContent}" cut without its tooltip`);
+          const remove = ctx.querySelector<HTMLElement>('button')!.getBoundingClientRect();
+          if (remove.width < 1 || remove.right > box.right + 0.5 || remove.left < box.left - 0.5) out.push(`tag's remove control cut (${remove.left}-${remove.right} in ${box.left}-${box.right})`);
+        }
+        for (const el of document.querySelectorAll<HTMLElement>('[data-part="composer"], [data-part="composer"] .send, [data-part="composer"] .ctx, [data-part="composer"] .ctx button, .request-state, .request button, .composer-refusal')) {
           const box = el.getBoundingClientRect();
           if (el.scrollWidth > el.clientWidth) out.push(`${el.className} "${el.textContent}" ${el.scrollWidth} > ${el.clientWidth}`);
           if (box.right > zone.right + 0.5 || box.left < zone.left - 0.5) out.push(`${el.className} "${el.textContent}" outside the zone`);
@@ -1223,12 +1725,18 @@ test('the composer, its send control, the request states and their controls fit 
         const area = document.querySelector<HTMLTextAreaElement>('[data-part="composer"] textarea')!;
         if (area.value === '' && area.scrollHeight > area.clientHeight + 1) out.push(`placeholder "${area.placeholder}" wraps`);
         return out;
-      });
+      }, tag);
       for (const entry of report) failures.push(`${locale} ${what}: ${entry}`);
     }
     await layOut(SIZES[0]!, ['right']);
   };
   await check('empty');
+  // A selected track: the context tag inside the box (the longest name of the session).
+  await page.getByTestId('track-header-trk_voxlead').click({ position: { x: 4, y: 4 } });
+  await expect(page.getByTestId('composer-about')).toBeVisible();
+  await check('about', true);
+  await page.getByTestId('composer-about-remove').click();
+  await expect(page.getByTestId('composer-about')).toHaveCount(0);
   // next_request takes the oldest pending request.
   const take = async () => ((await agent.tool('next_request', { waitMs: 0 })).request as { id: string }).id;
   await send('Taken request');
@@ -1447,6 +1955,19 @@ test('the marker head and the marker rename field fit in every locale at either 
         return r.left >= list.left - 0.5 && r.right <= list.right + 0.5 && Math.round(r.height) === 20;
       });
       if (!inList) failures.push(`${locale} ${size.width}x${size.height}: the marker head leaves the track list or its 20 px row`);
+      // m5c-ui-toolbar-ruler (UI redesign 11.1, "Sizes and fit of the marker
+      // head"): at the track list's default width the buttons' words are
+      // whole, and in Chinese "Markers" too, as ruler-markers draws it (the
+      // English head is wider than the list, so "Markers" gives way; the
+      // pseudo-locale may shorten more); at its smallest (140 px) the head
+      // gives way by what fits.
+      for (const entry of await markerHeadFits(locale === 'pseudo' ? 'none' : locale === 'en' ? 'buttons' : 'all')) failures.push(`${locale} ${size.width}x${size.height} (marker head, default width): ${entry}`);
+      await page.getByTestId('separator-tracklist').focus();
+      await page.keyboard.press('Home');
+      await expect.poll(() => head.evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBeLessThanOrEqual(140);
+      for (const entry of await markerHeadFits('none')) failures.push(`${locale} ${size.width}x${size.height} (marker head, smallest width): ${entry}`);
+      await page.keyboard.press('Enter');
+      await expect.poll(() => head.evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBeGreaterThan(140);
       // The rename field over the marker's name, inside the marker row.
       await expect.poll(() => page.evaluate(() => (window as unknown as { __siannTimeline: { markers(): unknown[] } }).__siannTimeline.markers().length)).toBe(1);
       const shape = (await page.evaluate(() => (window as unknown as { __siannTimeline: { markers(): Array<{ id: string; label: { x: number; y: number; width: number } }> } }).__siannTimeline.markers()))[0]!;
@@ -1894,7 +2415,7 @@ async function takesInside(pseudo: boolean): Promise<string[]> {
     for (const row of document.querySelectorAll('.tk-head, .tk-foot')) {
       within(row, list, 'the track list');
       const box = row.getBoundingClientRect();
-      for (const el of row.querySelectorAll('.b > span, .b small, .use, .pickbtn')) {
+      for (const el of row.querySelectorAll('.b > span, .b small, .msr, .use, .pickbtn')) {
         within(el, box, 'its row');
         within(el, list, 'the track list');
       }
@@ -1952,6 +2473,14 @@ test('the take lanes\' controls fit in every locale at either window size', asyn
       // Use or the header's button.
       const SHORTENS = '.tk-head .b > span, .tk-foot .pickbtn';
       const whole = locale === 'pseudo' ? '.th .r2 .pickbtn, .tk-head .b small, .tk-head .use' : TAKES;
+      // The listen button (take audition; 3.5 (f)) keeps its whole box (--ms-w by --ms-h) beside Use in every locale.
+      await expect(page.locator('.tk-head .msr')).toHaveCount(3);
+      const squeezed = await page.evaluate(() => {
+        const size = (el: Element) => el.getBoundingClientRect();
+        const reference = size(document.querySelector('.th .r1 .msr')!);
+        return [...document.querySelectorAll('.tk-head .msr')].map(size).filter((r) => Math.abs(r.width - reference.width) > 0.5 || Math.abs(r.height - reference.height) > 0.5).map((r) => `the listen button is ${r.width.toFixed(1)} x ${r.height.toFixed(1)} px, a header's M is ${reference.width.toFixed(1)} x ${reference.height.toFixed(1)} px`);
+      });
+      for (const entry of squeezed) failures.push(`${locale} ${size.width}x${size.height} (take lanes): ${entry}`);
       for (const entry of await overflowing(whole)) failures.push(`${locale} ${size.width}x${size.height} (take lanes): ${entry}`);
       const untitled = await page.evaluate((selector) => [...document.querySelectorAll<HTMLElement>(selector)].filter((el) => el.title !== (el.textContent ?? '').trim()).map((el) => `"${el.textContent}" titled "${el.title}"`), SHORTENS);
       for (const entry of untitled) failures.push(`${locale} ${size.width}x${size.height} (take lanes): ${entry}`);
@@ -2078,7 +2607,7 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-io-names-'));
   const PORTS = '.studio-setup .pcol-h h3, .studio-setup .pcol-h > span:not(.r), .studio-setup .prow .n, .studio-setup .mainmark, .studio-setup .btn0.test, .studio-setup .io-none';
   const MENU = '.input-menu [role=option] > span, .input-menu .gh > span, .input-menu .mi > span';
-  const SLOT = '.strip .ins > .slot > em';
+  const SLOT = '.strip .ins[data-rack=routing] > .slot > em';
   // The picker's words end in its ellipsis (.nm); the setting's sentence may
   // wrap only where a locale's words do not fit the Inspector (the pseudo-locale).
   const UNSET = '.irow .pick.unset';
@@ -2186,7 +2715,7 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
         await expect(page.getByTestId('strip-input-trk_keys')).toBeVisible();
         await check(`${where} (In slot)`, SLOT);
         // The slot's In and Out labels and its port name: 4.5:1 and, in Chinese, 11 px.
-        if (next.startsWith('zh')) await zhSize(`${where} (In slot)`, `${SLOT}, .strip .ins > .slot > em + span`);
+        if (next.startsWith('zh')) await zhSize(`${where} (In slot)`, `${SLOT}, .strip .ins[data-rack=routing] > .slot > em + span`);
         await contrast(`${where} (In slot)`, SLOT);
         await page.getByTestId('strip-input-trk_keys').click();
         await expect(page.locator('.input-menu')).toBeVisible();
@@ -2215,7 +2744,7 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
         const routing = racks.getByTestId('rack-routing');
         if ((await routing.getAttribute('aria-pressed')) !== 'true') await routing.click();
         await expect(page.getByTestId('strip-input-trk_keys')).toHaveClass(/unset/);
-        const unset = '.strip .ins > .slot.unset > span';
+        const unset = '.strip .ins[data-rack=routing] > .slot.unset > span';
         if (next.startsWith('zh')) await zhSize(`${next} ${size.width}x${size.height} (no input)`, unset);
         await contrast(`${next} ${size.width}x${size.height} (no input)`, unset);
       }

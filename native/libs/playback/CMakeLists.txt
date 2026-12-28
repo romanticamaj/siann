@@ -1,5 +1,6 @@
 add_library(siann_playback
   src/audition.cpp
+  src/bounce.cpp
   src/playback_engine.cpp
   src/plugin_instances.cpp
   src/punch.cpp
@@ -27,6 +28,8 @@ if(SIANN_BUILD_TESTS)
     tests/punch_test.cpp
     tests/write_pass_test.cpp
     tests/write_pass_ends_test.cpp
+    tests/bounce_test.cpp
+    tests/sidechain_playback_test.cpp
   )
   # siann_host_clap and its test plugin are defined later (libs/host_clap); the
   # instance table tests host siann_test_plugin as a CLAP.

@@ -7,8 +7,6 @@
 // mockup.html's source, so the unit build (dist/) and the e2e run read the
 // same table.
 
-import { zhHant } from '../../../src/renderer/i18n/zh-Hant';
-
 export interface SessionText {
   readonly titles: { readonly stale: string; readonly rejected: string; readonly applied: string; readonly plan: string };
   readonly intent: string;
@@ -34,9 +32,9 @@ export function mockupZhTable(mockupHtml: string): Record<string, string> {
 }
 
 // What the mockup draws for the session's agent text in `locale` (a key of
-// the manifest's locales: en, zh-TW). The note is the zh row with the app's
-// own words around it (history.rejected) taken off, so the app's row reads
-// the mockup's.
+// the manifest's locales: en, zh-TW). The note is what the zh row quotes
+// (between 「 and 」): since m5c-ui-plans the app's history row has the
+// words of plans-a around it (history.rejected), not the old mockup's.
 export function sessionText(locale: string, mockupHtml: string): SessionText {
   if (!locale.startsWith('zh')) return EN_TEXT;
   const zh = mockupZhTable(mockupHtml);
@@ -46,11 +44,12 @@ export function sessionText(locale: string, mockupHtml: string): SessionText {
     return value;
   };
   const row = L(EN_REJECTED_ROW);
-  const [before, after] = zhHant['history.rejected'].split('{note}') as [string, string];
-  if (!row.startsWith(before) || !row.endsWith(after)) throw new Error(`the mockup's rejected row "${row}" is not the app's "${zhHant['history.rejected']}"`);
+  const open = row.indexOf('「');
+  const close = row.lastIndexOf('」');
+  if (open < 0 || close < open) throw new Error(`the mockup's rejected row "${row}" quotes no note`);
   return {
     titles: { stale: L(EN_TEXT.titles.stale), rejected: L(EN_TEXT.titles.rejected), applied: L(EN_TEXT.titles.applied), plan: L(EN_TEXT.titles.plan) },
     intent: L(EN_TEXT.intent),
-    note: row.slice(before.length, row.length - after.length),
+    note: row.slice(open + 1, close),
   };
 }

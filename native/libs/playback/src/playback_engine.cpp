@@ -308,6 +308,7 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
     // m6a-lanes: the same curves as the offline graph (engine::flattenAutomation).
     const std::map<std::string, engine::TargetCurves> automation = engine::flattenAutomation(document);
     std::map<std::string, engine::TrackTaps> taps;
+    std::map<std::string, graph::NodeId> slotNodes;  // every slot's node, for the key edges (m6c-sidechain)
     for (const engine::FlatTrack& flat : flatTracks) {
         const model::Track& track = *flat.track;
         // An instrument track streams nothing: its first slot plays its MIDI clips
@@ -391,6 +392,7 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
                     }
                     const graph::NodeId insert = builder.add(std::move(node), track.id + ".insert." + slot->id);
                     compiled.slots.emplace(pluginSlotKey(slot->id), insert);
+                    slotNodes.emplace(slot->id, insert);
                     builder.connect(previous, insert);
                     previous = insert;
                 }
@@ -407,8 +409,9 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
     // Buses (each with a meter after its fader), sends and every track's output,
     // as in the offline graph (m5b-engine-buses-sends).
     engine::MixHooks hooks;
-    hooks.insert = [&compiled](const model::PluginSlot& slot, graph::NodeId node) {
+    hooks.insert = [&compiled, &slotNodes](const model::PluginSlot& slot, graph::NodeId node) {
         compiled.slots.emplace(pluginSlotKey(slot.id), node);
+        slotNodes.emplace(slot.id, node);
     };
     hooks.afterFader = [&compiled, &builder](const model::Bus& bus, graph::NodeId fader) {
         const graph::NodeId meter = builder.add(std::make_unique<graph::MeterNode>(2), "bus." + bus.id + ".meter");
@@ -426,10 +429,10 @@ CompiledPlayback compileWith(const model::Document& document, const std::filesys
     // The master's inserts and its fader after the sum of the tracks
     // (m5b-engine-master, m6c-engine-master-channel): a stereo fader at pan
     // centre, which multiplies by exactly 1.0f at 0 dB unmuted.
-    const graph::NodeId masterGain = engine::wireMaster(
-        builder, document, master, plugins, automation, [&compiled](const model::PluginSlot& slot, graph::NodeId node) {
-            compiled.slots.emplace(pluginSlotKey(slot.id), node);
-        });
+    const graph::NodeId masterGain = engine::wireMaster(builder, document, master, plugins, automation, hooks.insert);
+    // Each keyed slot's key edge from its source's post-fader tap (m6c-sidechain),
+    // as in the offline graph.
+    engine::wireSidechains(builder, document, slotNodes, taps, wiring);
     compiled.slots.emplace(masterSlotKey(), masterGain);
     // The master meter is the output, so it sees the final mix after the gain.
     const graph::NodeId masterMeter = builder.add(std::make_unique<graph::MeterNode>(2), "master.meter");
@@ -695,6 +698,10 @@ PlaybackEngine::PlaybackEngine(session::Session& session, PlaybackOptions option
       transport_(driver_, butler_, options_.transport) {}
 
 PlaybackEngine::~PlaybackEngine() {
+    if (bounce_) {
+        driver_.endOffline();  // the render has returned: the owner ends its job first
+        bounce_.reset();
+    }
     stop();
 }
 
@@ -744,6 +751,9 @@ void PlaybackEngine::setClick(bool enabled, std::int32_t gainMilliDb) {
 }
 
 void PlaybackEngine::compile(const model::Document& document) {
+    // Until this compile is through, the document has no graph: a failure (a
+    // media file that is gone) leaves the older graph live and says so here.
+    graphStale_ = true;
     detail::PreparedPlayback prepared;
     // m6a-write-passes: an open Trim entry keeps hearing its reference; the
     // entries that are gone end with this graph.
@@ -768,6 +778,7 @@ void PlaybackEngine::compile(const model::Document& document) {
     }
     prepared.since = std::chrono::steady_clock::now();
     prepared_ = std::move(prepared);
+    graphStale_ = false;
 }
 
 bool PlaybackEngine::preparedReady() const {
@@ -849,7 +860,9 @@ void PlaybackEngine::update(const model::Document& document) {
     // A compile that waits or is pending is older than this document: recompile.
     hearTimeline(document, &*latest_);
     disarmRemoved(document);
-    const bool compiling = prepared_ || pendingDoc_;
+    // After a failed compile the live graph is not latest_'s: a difference from
+    // latest_ says nothing about the graph, so this document is compiled.
+    const bool compiling = prepared_ || pendingDoc_ || graphStale_;
     if (!compiling && onlyFaderChanges(*latest_, document)) {
         setParameters(dispatcher_, *latest_, document,
                       [this](const realtime::ParamKey& key, double value) { setStaticValue(key, value); });
@@ -875,6 +888,8 @@ void PlaybackEngine::start(host::AudioDevice& device, const host::AudioDeviceCon
     if (options_.playOnStart) {
         driver_.play();
     }
+    device_ = &device;
+    deviceConfig_ = sessionConfig;
     driver_.start(device, sessionConfig);
     plugins_.setBlocksComing(true);
 }
@@ -1092,6 +1107,12 @@ const command::Revision* PlaybackEngine::endGesture(const std::string& target, s
 
 void PlaybackEngine::tick() {
     plugins_.tick();  // pluginEventAny, on this thread
+    if (bounce_) {
+        // m6c-bounce: the offline-render thread drives the live graph and the
+        // butler; edits wait (update() keeps the newest document) until endBounce().
+        dispatcher_.tick();
+        return;
+    }
     transport_.tick();
     dispatcher_.tick();
     driver_.poll();

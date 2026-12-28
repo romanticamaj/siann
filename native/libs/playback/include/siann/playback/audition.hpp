@@ -19,8 +19,15 @@
 // plan leaves validated (onPlansChanged()). Gestures commit onto main; they
 // start from and, on a cancel or a refused commit, return to the preview's
 // values (PlaybackEngine::setGestureHearsPreview).
+//
+// A fourth side (take audition; decided 2026-12-27): one take of one track in
+// place of the chosen one, main's head with that take's clips unmuted and the
+// overlapping clips of the track's other lanes muted (command::takeDocument).
+// It has no branch, no revision and no plan. It does not follow main: any main
+// commit ends it and main is heard. Gestures commit onto main.
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -62,6 +69,14 @@ struct AuditionPreview {
     friend bool operator==(const AuditionPreview&, const AuditionPreview&) = default;
 };
 
+// A take heard (take audition, decided 2026-12-27): the track and the lane.
+struct AuditionTake {
+    std::string trackId;
+    std::uint8_t lane = 0;
+
+    friend bool operator==(const AuditionTake&, const AuditionTake&) = default;
+};
+
 class Auditioner {
 public:
     enum class Side { main };
@@ -77,7 +92,7 @@ public:
     void audition(const command::BranchId& branchId);
     // Hears main's head again. Never refused.
     void hear(Side side);
-    // The proposal heard, or nothing when main or a preview is heard.
+    // The proposal heard, or nothing when main, a preview or a take is heard.
     const std::optional<command::BranchId>& heard() const noexcept { return heard_; }
 
     // Hears the ticked steps of a validated plan on main's head (every step
@@ -90,6 +105,15 @@ public:
     const std::optional<AuditionPreview>& previewed() const noexcept { return preview_; }
     // A plan's state changed: a preview whose plan is no longer validated ends.
     void onPlansChanged();
+
+    // Hears the take on `lane` of `trackId` in place of the track's chosen one
+    // (command::takeDocument of main's head), replacing the side heard. Nothing
+    // is committed. Throws CommandError not_found (no such track, no take clip
+    // on the lane) or AuditionError audition_budget_exceeded; a refusal changes
+    // nothing. It ends, main heard, on hear(main) and on any main commit.
+    void take(const std::string& trackId, std::uint8_t lane);
+    // The take heard, or nothing.
+    const std::optional<AuditionTake>& taken() const noexcept { return take_; }
 
     // A commit landed on main or on a branch: the engine follows it only when
     // that side is heard.
@@ -119,6 +143,7 @@ private:
     session::Session& session_;
     std::optional<command::BranchId> heard_;
     std::optional<AuditionPreview> preview_;
+    std::optional<AuditionTake> take_;
 };
 
 }  // namespace siann::playback

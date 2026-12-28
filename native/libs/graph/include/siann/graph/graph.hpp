@@ -64,6 +64,10 @@ struct ProcessContext {
     // audio of timeline position blockStart + i - arrivalLatency, where a node
     // evaluates its automation.
     std::int64_t arrivalLatency = 0;
+    // m6c-bounce: the graph renders offline (GraphDriver::renderOfflineBlock). A
+    // MonitorInputNode then outputs its clips from the first frame and never the
+    // input, as an offline render that ignores `monitor`.
+    bool offline = false;
 };
 
 class Node {
@@ -161,6 +165,9 @@ struct EdgeRamp {
 class GraphBuilder {
 public:
     NodeId add(std::unique_ptr<Node> node, std::string name);
+    // The node added as `id`, before compile (nullptr for an unknown id): what a
+    // later wiring pass asks of it, such as its input ports (m6c-sidechain).
+    const Node* node(NodeId id) const noexcept { return id < nodes_.size() ? nodes_[id].get() : nullptr; }
     // Sums the source's output, times gain, into the destination's input port.
     void connect(NodeId from, NodeId to, int port = 0, float gain = 1.0f);
     // The same, as the low-latency monitoring edge of a strip (spec, "Latency
@@ -232,6 +239,12 @@ public:
 
     // The output node's buffer after process().
     const AudioBufferView& output() const noexcept;
+
+    // A node's output buffer after process() (m6c-bounce: a stem's tap), at the
+    // graph's largest block; the first frames of the last process() are this
+    // block's. outputLatency(node) frames behind the timeline. An unknown slot
+    // gives an empty view (channelCount 0), never another node's buffer.
+    const AudioBufferView& nodeOutput(NodeId node) const noexcept;
     int outputChannels() const noexcept;
     int maxBlockFrames() const noexcept;
 

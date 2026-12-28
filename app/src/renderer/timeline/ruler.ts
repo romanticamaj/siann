@@ -3,8 +3,10 @@
 // RULER_MIN_LABEL_PX apart (bar numbers RULER_BAR_LABEL_PX): several bars per
 // label far out, every bar, every beat, then eighths, sixteenths and
 // thirty-seconds. A bar's label is its
-// number, a beat's bar.beat, a finer step's bar.beat.tick; the same text in
-// every locale. Framework-free.
+// number, a beat's bar.beat, a sixteenth's bar.beat.sixteenth (1 to 4, never
+// raw ticks: m5c-ui-toolbar-ruler, spec 3.2 "Ruler"); a thirty-second between
+// two sixteenths has a tick and no label. The same text in every locale.
+// Framework-free.
 
 import type { TempoPoint } from '../model/document';
 import type { Viewport } from './geometry';
@@ -50,7 +52,8 @@ function labelOf(ticks: number): { kind: MarkKind; label: string } {
   const beat = Math.floor(inBar / TICKS_PER_QUARTER) + 1;
   const tick = inBar % TICKS_PER_QUARTER;
   if (tick === 0) return { kind: 'beat', label: `${bar}.${beat}` };
-  return { kind: 'sub', label: `${bar}.${beat}.${String(tick).padStart(3, '0')}` };
+  const sixteenth = TICKS_PER_QUARTER / 4;
+  return { kind: 'sub', label: tick % sixteenth === 0 ? `${bar}.${beat}.${tick / sixteenth + 1}` : '' };
 }
 
 // The fastest tempo in the map spaces ticks the closest: px per tick there.

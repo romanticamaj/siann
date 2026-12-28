@@ -126,18 +126,30 @@ test('a hover asks to reveal its step\'s ghosts without opening a zone', async (
   assert.deepEqual(reveals, [{ step: 4, mixer: false, plans: false }]);
 });
 
-test('no ghosts for an applied, a rejected or a stale plan', async () => {
+test('no ghosts for a stale plan; an applied or a rejected plan is never on the card (m5c-ui-plans)', async () => {
   const { store } = await make();
-  for (const hash of [APPLIED, REJECTED, STALE]) {
+  store.select(STALE);
+  await settle();
+  assert.equal(store.plan()?.hash, STALE);
+  assert.equal(store.reviewable(), false);
+  assert.deepEqual(store.ghosts(), []);
+  // A plan that no longer waits is a history row: the card stays on a waiting plan.
+  for (const hash of [APPLIED, REJECTED]) {
     store.select(hash);
     await settle();
-    assert.equal(store.plan()?.hash, hash);
-    assert.equal(store.reviewable(), false, hash);
-    assert.deepEqual(store.ghosts(), [], hash);
+    assert.notEqual(store.plan()?.hash, hash);
   }
   store.select(PENDING);
   await settle();
   assert.ok(store.ghosts().length > 0);
+});
+
+test('selecting the plan the card shows keeps its ticks: an action on the card (B) pins it with the steps it plays (m5c-ui-plans)', async () => {
+  const { store } = await make();
+  store.select(PENDING);
+  store.setTicked(new Set([0, 2]));
+  store.select(PENDING);
+  assert.deepEqual([...store.getSnapshot().ticked!], [0, 2]);
 });
 
 test('another plan on the card, or a reconnect, clears the ticks, the hover and the pin; a reconnect the selection too', async () => {
@@ -145,7 +157,7 @@ test('another plan on the card, or a reconnect, clears the ticks, the hover and 
   store.select(PENDING);
   store.setTicked(new Set([0]));
   store.locate(1);
-  store.select(APPLIED);
+  store.select(STALE);
   assert.equal(store.getSnapshot().ticked, null);
   assert.equal(store.getSnapshot().pinnedStep, null);
   store.select(PENDING);
@@ -165,4 +177,40 @@ test('a new head revision asks plan.preview again, and the ghosts follow the sna
   await settle();
   assert.deepEqual(sent.map((s) => s.method), ['plan.preview', 'plan.preview']);
   assert.notEqual(store.ghosts(), before);
+});
+
+// m5c-ui-plans (UI redesign 11.1): a preview is heard in place without a
+// branch snapshot: the ghosts of the steps it plays, solid; Alt+Down / Alt+Up
+// move from step to step and locate each.
+test('a heard preview draws the ghosts of the steps it plays, solid, without a branch snapshot (m5c-ui-plans)', async () => {
+  const { store, plans } = await make();
+  store.setTicked(new Set([0, 3]));
+  await settle();
+  plans.setHeard('preview', { plan: PENDING, steps: [0, 3] });
+  const ghosts = store.ghosts();
+  assert.ok(ghosts.length > 0);
+  for (const ghost of ghosts) {
+    assert.ok(ghost.step === 0 || ghost.step === 1 || ghost.step === 4, `step ${ghost.step} is not played`);
+    assert.equal((ghost as { mode?: string }).mode, 'solid');
+  }
+  // Back to the original: the review's own ghosts again, not solid.
+  plans.setHeard('main');
+  assert.ok(store.ghosts().some((ghost) => (ghost as { mode?: string }).mode !== 'solid'));
+});
+
+test('step(1) and step(-1) move from step to step of the card and locate each, within its steps (m5c-ui-plans)', async () => {
+  const { store } = await make();
+  const count = store.plan()!.steps.length;
+  assert.equal(store.step(1), true);
+  assert.equal(store.getSnapshot().pinnedStep, 0);
+  store.step(1);
+  assert.equal(store.getSnapshot().pinnedStep, 1);
+  store.step(-1);
+  store.step(-1);
+  assert.equal(store.getSnapshot().pinnedStep, 0, 'not before the first');
+  for (let i = 0; i < count + 2; i += 1) store.step(1);
+  assert.equal(store.getSnapshot().pinnedStep, count - 1, 'not past the last');
+  store.reset();
+  assert.equal(store.step(-1), true);
+  assert.equal(store.getSnapshot().pinnedStep, count - 1, 'from nothing, Alt+Up starts at the last');
 });

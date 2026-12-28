@@ -382,6 +382,71 @@ void EngineHost::report(protocol::DeviceProblem problem) {
     problem_ = std::move(problem);
 }
 
+namespace {
+
+// The engine's bounce run as the protocol's render; the engine's codes pass through.
+class EngineBounce final : public protocol::BounceRender {
+public:
+    explicit EngineBounce(std::unique_ptr<playback::BounceRun> run) : run_(std::move(run)) {}
+    std::vector<media::AudioBuffer> render(const std::atomic<bool>& cancel,
+                                           const std::function<void(std::int64_t, std::int64_t)>& progress) override {
+        try {
+            return run_->render(&cancel, progress);
+        } catch (const playback::BounceError& e) {
+            throw protocol::BouncePortError(e.code(), e.what());
+        }
+    }
+
+private:
+    std::unique_ptr<playback::BounceRun> run_;
+};
+
+// A bounce whose head has no graph (spec, "Graph ownership", Bounce, item 5): the
+// engine has given the device back, and the job fails with the compile's code.
+class FailedBounce final : public protocol::BounceRender {
+public:
+    FailedBounce(std::string code, std::string message) : code_(std::move(code)), message_(std::move(message)) {}
+    std::vector<media::AudioBuffer> render(const std::atomic<bool>&,
+                                           const std::function<void(std::int64_t, std::int64_t)>&) override {
+        throw protocol::BouncePortError(code_, message_);
+    }
+
+private:
+    std::string code_;
+    std::string message_;
+};
+
+}  // namespace
+
+std::unique_ptr<protocol::BounceRender> EngineHost::beginBounce(const protocol::BounceSpec& spec) {
+    if (!loaded_ || !engine_) {
+        throw protocol::BouncePortError("bounce_unavailable", "the session's graph could not be built");
+    }
+    if (recording_ || !committing_.empty()) {
+        throw protocol::BouncePortError("recording", "a recording runs or its takes are being committed");
+    }
+    if (auditioner_ && (auditioner_->heard() || auditioner_->previewed())) {
+        throw protocol::BouncePortError("audition_active", "a proposal or a plan preview is heard, not main");
+    }
+    try {
+        return std::make_unique<EngineBounce>(engine_->beginBounce(spec.start, spec.frames, spec.targets));
+    } catch (const playback::BounceError& e) {
+        throw protocol::BouncePortError(e.code(), e.what());
+    } catch (const engine::EngineError& e) {
+        say("cannot compile the session for a bounce (" + e.code() + "): " + e.what());
+        return std::make_unique<FailedBounce>(e.code(), e.what());
+    } catch (const media::MediaError& e) {
+        say("cannot compile the session for a bounce (" + e.code() + "): " + e.what());
+        return std::make_unique<FailedBounce>(e.code(), e.what());
+    }
+}
+
+void EngineHost::endBounce() {
+    if (engine_) {
+        engine_->endBounce();
+    }
+}
+
 protocol::AuditionPort* EngineHost::auditionPort() noexcept {
     return &audition_;
 }
@@ -429,7 +494,8 @@ void EngineHost::tick() {
         // A document whose media cannot be read: the graph that plays stays live.
         say("cannot compile the session (" + problem->code + "): " + problem->message);
     }
-    if (running_ && engine_->driver().state() != realtime::DriverState::realtime) {
+    const bool bouncing = engine_->bouncing();  // m6c-bounce: the device is stopped on purpose
+    if (running_ && !bouncing && engine_->driver().state() != realtime::DriverState::realtime) {
         if (recording_) {
             finishRecording(realtime::EndedBy::device);  // what was captured is kept
         }
@@ -443,14 +509,16 @@ void EngineHost::tick() {
     }
     commitFinished(false);
     followHead();
-    if (panelRequested_) {
+    // A panel asked for before a bounce waits for its end: a restart from the panel
+    // would run while the offline-render thread drives the graph's instances.
+    if (!bouncing && panelRequested_) {
         showControlPanel();
     }
-    if (reconfigured_->exchange(false, std::memory_order_acq_rel) && running_) {
+    if (!bouncing && reconfigured_->exchange(false, std::memory_order_acq_rel) && running_) {
         say("the audio device restarted itself; reopening it");
         restartDevice();
     }
-    if (reopenAt_ && now() >= *reopenAt_) {
+    if (!bouncing && reopenAt_ && now() >= *reopenAt_) {
         reopenDevice();
     }
     applyInputMetering();
@@ -477,6 +545,9 @@ void EngineHost::finishPasses() {
 }
 
 void EngineHost::shutdown() {
+    if (engine_ && engine_->bouncing()) {
+        engine_->endBounce();  // the server has stopped: the render has returned
+    }
     deviceListWatch_.reset();
     abandonRecording();  // its takes stay pending for record.recover_take
     abandonCommit();     // and so do those on their way to a commit
@@ -791,6 +862,7 @@ std::vector<protocol::PluginStatus> EngineHost::plugins() const {
         status.trackId = one.trackId;
         status.busId = one.busId;
         status.master = one.master;
+        status.sidechain = one.sidechain;
         status.format = one.format;
         status.uid = one.uid;
         status.running = one.running;

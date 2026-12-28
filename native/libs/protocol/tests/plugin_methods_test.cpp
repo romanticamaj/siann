@@ -922,3 +922,77 @@ TEST_CASE("engine.status names a master slot by master: true", "[protocol][plugi
     CHECK(plugins[0].find("trackId") == nullptr);
     CHECK(plugins[0].find("busId") == nullptr);
 }
+
+// ---- m6c-sidechain: a slot's key source -------------------------------------------
+
+TEST_CASE("engine.capabilities lists plugin.set_sidechain and features.sidechain", "[protocol][plugin][sidechain]") {
+    Fixture f;
+    const Value capabilities = f.ok(f.authed(), "engine.capabilities");
+    CHECK(at(at(capabilities, "features"), "sidechain").asBool());
+    bool listed = false;
+    for (const Value& name : at(capabilities, "commands").asArray()) {
+        listed = listed || name.asString() == "plugin.set_sidechain";
+    }
+    CHECK(listed);
+}
+
+TEST_CASE("plugin.set_sidechain through command.execute is one revision; fetch carries the slot's sidechain",
+          "[protocol][plugin][sidechain]") {
+    Fixture f;
+    const ConnectionId c = f.authed();
+    f.commit(c, Array{trackAdd("trk_a"), trackAdd("trk_b"),
+                      Value(Object{{"op", Value("plugin.insert")},
+                                   {"trackId", Value("trk_a")},
+                                   {"index", Value(0)},
+                                   {"slotId", Value("slt_k")},
+                                   {"descriptor", Value(Object{{"format", Value("clap")}, {"uid", Value("u")}})},
+                                   {"stateBlob", Value(nullptr)}})});
+    const auto before = f.head().envelope.documentHash;
+    const Value key = Value(Object{{"op", Value("plugin.set_sidechain")},
+                                   {"slotId", Value("slt_k")},
+                                   {"source", Value(Object{{"trackId", Value("trk_b")}})}});
+    const Value result = f.commit(c, Array{key});
+    REQUIRE(at(at(result, "revision"), "diff").asArray().size() == 1);
+    CHECK(at(at(result, "revision"), "diff").asArray()[0].asString() == "plugin_slot:slt_k");
+    const Value fetched = f.ok(c, "session.fetch", Value(Object{{"refs", Value(Array{Value("plugin_slot:slt_k")})}}));
+    const Value& slot = at(at(fetched, "entities").asArray()[0], "entity");
+    CHECK(at(at(slot, "sidechain"), "trackId").asString() == "trk_b");
+
+    // A key from the slot's own track is a loop; null clears it and the hash returns.
+    const auto execute = [&](Value command) {
+        return f.call(c, "command.execute", Value(Object{{"commands", Value(Array{std::move(command)})}}));
+    };
+    CHECK(errorCode(execute(Value(Object{{"op", Value("plugin.set_sidechain")},
+                                         {"slotId", Value("slt_k")},
+                                         {"source", Value(Object{{"trackId", Value("trk_a")}})}}))) == "routing_cycle");
+    f.commit(c, Array{Value(Object{{"op", Value("plugin.set_sidechain")},
+                                   {"slotId", Value("slt_k")},
+                                   {"source", Value(nullptr)}})});
+    CHECK(f.head().envelope.documentHash == before);
+}
+
+TEST_CASE("engine.status carries a slot's sidechain when it has one", "[protocol][plugin][sidechain]") {
+    FakePluginPort port;
+    StatusPort transport;
+    ServerOptions options = withPort(port);
+    options.transportPort = &transport;
+    Fixture f(options);
+    const ConnectionId c = f.authed();
+    PluginStatus keyed;
+    keyed.slotId = "slt_k";
+    keyed.trackId = "trk_a";
+    keyed.format = "clap";
+    keyed.uid = "u";
+    keyed.running = true;
+    keyed.sidechain = model::SidechainSource{"", "bus_s"};
+    PluginStatus plain = keyed;
+    plain.slotId = "slt_p";
+    plain.sidechain.reset();
+    port.reported = {keyed, plain};
+    const Value status = f.ok(c, "engine.status");
+    const auto& plugins = at(status, "plugins").asArray();
+    REQUIRE(plugins.size() == 2);
+    CHECK(at(at(plugins[0], "sidechain"), "busId").asString() == "bus_s");
+    CHECK(at(plugins[0], "sidechain").find("trackId") == nullptr);
+    CHECK(plugins[1].find("sidechain") == nullptr);
+}

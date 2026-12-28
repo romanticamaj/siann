@@ -60,9 +60,10 @@
 // is marked data-drop-target="guarded", a drop there sends nothing (neither
 // media.import nor clip.place) and a toast gives the guard's reason.
 
-import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type DragEvent } from 'react';
 
 import { localeStore, translator, useLocale, type MessageKey } from '../i18n/t';
+import { currentPlatform } from '../keys/chord-label';
 import type { CommandId, CommandRegistry } from '../keys/commands';
 import type { CapabilitySelector } from '../model/capabilities';
 import { automationGates } from '../model/automation';
@@ -72,9 +73,11 @@ import type { Snapshot } from '../model/read-model';
 import type { Viewport } from './geometry';
 import type { RealtimeClient } from '../model/realtime-client';
 import type { ReviewStore } from '../model/review-store';
-import type { SessionClient } from '../model/session-client';
+import { ProtocolError, type SessionClient } from '../model/session-client';
 import { GUARD_REASON, isStructural, structuralBlocked } from '../model/edit-guard';
-import { useHeard } from '../plans/heard-context';
+import { useHeard, useHeardTake } from '../plans/heard-context';
+import { errorText } from '../i18n/errors';
+import { stopRequest } from './take-audition';
 import { useStepNames } from '../plans/hooks';
 import { planNameParts } from '../plans/plan-name';
 import { useCapabilities } from '../shell/Capable';
@@ -111,27 +114,19 @@ import { TrackMenu } from './TrackMenu';
 import { TakeMenu } from './TakeMenu';
 import { chooseClipsCommand, loopTakesMessage, takeLaneGates, takeMenuItems, TakeLaneLatch } from './take-lanes';
 import { canDuplicate, trackMenuItems, type TrackMenuId } from './track-menu';
-import { MAX_FRAMES_PER_PIXEL } from './zoom';
-import { markersEnabled } from './markers';
+import { locatorsOf, markersEnabled, newMarkerId } from './markers';
+import { markerMenuHeader, markerMenuItems } from './marker-menu';
+import { MarkerMenu } from './MarkerMenus';
+import { RulerMenu } from './RulerMenu';
+import { rulerMenuAction, rulerMenuHeader, rulerMenuItems, type RulerMenuId } from './ruler-menu';
+import { ZoomerView } from './Zoomer';
+import type { MarkerEntity } from '../model/document';
 
 const EMPTY_HEIGHTS: Readonly<Record<string, number>> = Object.freeze({});
 const NO_IDS: readonly string[] = Object.freeze([]);
 
-// The zoom slider's scale: log2 of the frames per pixel.
-const ZOOM_MAX = Math.log2(MAX_FRAMES_PER_PIXEL);
-
-// The zoom slider's value for a zoom: 0 all the way out, ZOOM_MAX at one frame per pixel.
-export function zoomValue(framesPerPixel: number): number {
-  return ZOOM_MAX - Math.log2(Math.min(MAX_FRAMES_PER_PIXEL, Math.max(1, framesPerPixel)));
-}
-
-// Where the zoom's visible handle (the mockup's u::after) sits: the slider's
-// value as a fraction, 0 to 1, set on u as --zoom-at. shell.css places the
-// handle where the range input's (transparent) thumb is, so what is shown is
-// what a drag moves.
-export function zoomAt(framesPerPixel: number): number {
-  return zoomValue(framesPerPixel) / ZOOM_MAX;
-}
+// The zoom slider's scale (m5c-ui-toolbar-ruler: the slider is the zoom control's, Zoomer.tsx).
+export { zoomAt, zoomValue } from './Zoomer';
 
 export type EditCommand = Extract<
   CommandId,
@@ -431,6 +426,9 @@ export function Timeline({
   toastsRef.current = toasts;
   // The event display's context menu (where it opened).
   const [displayMenu, setDisplayMenu] = useState<{ x: number; y: number } | null>(null);
+  // The ruler's and a marker's menus (m5c-ui-toolbar-ruler), at client coordinates.
+  const [rulerMenu, setRulerMenu] = useState<{ x: number; y: number; frame: bigint } | null>(null);
+  const [markerMenu, setMarkerMenu] = useState<{ x: number; y: number; markerId: string } | null>(null);
   // The add track panel, a header's menu and the name being edited
   // (m5c-ui-add-track); the tracks just added flash, the pending ones are
   // selected once the model has them.
@@ -450,6 +448,16 @@ export function Timeline({
   const heard = useHeard();
   const heardRef = useRef(heard);
   heardRef.current = heard;
+  // The take heard without being chosen (take audition; UI redesign 3.5 (f)):
+  // Escape stops it, and a refused audition.take is a toast.
+  const heardTake = useHeardTake();
+  const heardTakeRef = useRef(heardTake);
+  heardTakeRef.current = heardTake;
+  const listenRefused = useCallback((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    const text = (locale: Parameters<typeof translator>[0]) => (error instanceof ProtocolError ? errorText(error.code, message, locale) : message);
+    toastsRef.current?.push(text(localeStore().getSnapshot()), text);
+  }, []);
   // Whether `op` may be sent now: listed by the engine, and not held by the edit guard.
   const allowed = useCallback((op: string) => canRef.current.command(op) && !(isStructural(op) && structuralBlocked(heardRef.current)), []);
   const locateRef = useRef(onLocate);
@@ -683,6 +691,8 @@ export function Timeline({
     const goTo = [3, 4, 5, 6, 7, 8, 9] as const;
     const offs = [
       commands.register('window', 'marker.insert', () => (structuralBlocked(heardRef.current) ? false : timeline.insertMarker())),
+      // Add Cycle Marker (m5c-ui-toolbar-ruler): over the locators; nothing without them.
+      commands.register('window', 'marker.addCycle', () => (structuralBlocked(heardRef.current) ? false : timeline.addCycleFromLocators())),
       ...goTo.map((n) => commands.register('window', `marker.goTo${n}`, () => timeline.goToMarker(n))),
       commands.register('window', 'marker.next', () => timeline.nextMarker()),
       commands.register('window', 'marker.previous', () => timeline.previousMarker()),
@@ -833,8 +843,14 @@ export function Timeline({
     if (!timeline) return undefined;
     const gated = editGates(canRef.current);
     const offs = [
-      // Escape ends placing mode and drops the range (m6a-ui-tools).
-      commands.register('project', 'edit.cancel', () => void timeline.cancel()),
+      // Escape stops a take heard without being chosen (3.5 (f)); otherwise it
+      // ends placing mode and drops the range (m6a-ui-tools).
+      commands.register('project', 'edit.cancel', () => {
+        const stop = stopRequest(heardTakeRef.current);
+        if (!stop) return void timeline.cancel();
+        void client.request(stop.method, stop.params).catch(() => undefined);
+        return true;
+      }),
       commands.register('project', 'view.zoomIn', () => timeline.zoomIn()),
       commands.register('project', 'view.zoomOut', () => timeline.zoomOut()),
       commands.register('project', 'view.tracksTaller', () => timeline.tracksTaller()),
@@ -1031,6 +1047,24 @@ export function Timeline({
   const view = timeline?.getView();
   const order = snapshot?.trackOrder ?? [];
   const menuTrack = menu ? (snapshot?.entities[`track:${menu.trackId}`] as TrackEntity | undefined) : undefined;
+  const menuMarker = markerMenu && markerGate ? (snapshot?.entities[`marker:${markerMenu.markerId}`] as MarkerEntity | undefined) : undefined;
+  // The ruler's menu's model at a frame (ruler-menu.ts).
+  const rulerInput = (frame: bigint) => ({
+    frame,
+    locators: timeline?.locatorRange() ?? null,
+    tempo: snapshot?.root?.tempo ?? [],
+    sampleRate: snapshot?.root?.sampleRate ?? 48000,
+    gates: { markers: markerGate, locators: bandGate, locate: can.has('transport.locate') },
+    guard: guarded ? t(GUARD_REASON) : null,
+  });
+  const chooseRuler = (id: RulerMenuId, frame: bigint) => {
+    const current = client.model.getSnapshot();
+    if (!timeline || !current) return;
+    const action = rulerMenuAction(id, rulerInput(frame), current, newMarkerId());
+    if (action?.kind === 'locate') timeline.locateTo(action.frame);
+    else if (action?.kind === 'locators') timeline.setLocatorRange(action.range);
+    else if (action?.kind === 'execute' && allowed('marker.add')) void timeline.sendCommand(action.command);
+  };
 
   return (
     <section className="timeline">
@@ -1056,6 +1090,7 @@ export function Timeline({
         onTool={(tool) => timeline?.setTool(tool)}
         onSnapToggle={() => layout.dispatch({ type: 'snapToggle' })}
         onGrid={(grid) => layout.dispatch({ type: 'setGrid', grid })}
+        onTriplet={() => layout.dispatch({ type: 'snapTriplet' })}
         onSnapType={(snapType) => layout.dispatch({ type: 'setSnapType', snapType })}
         onAutoScroll={() => layout.dispatch({ type: 'autoScroll' })}
         pill={pill}
@@ -1063,6 +1098,7 @@ export function Timeline({
       <InfoLine
         client={client}
         clipId={state.selectedClipId}
+        tool={state.tool}
         selection={state.selectedClipIds}
         onEdit={
           timeline && (can.command('clip.move') || can.command('clip.trim') || can.command('clip.set_gain') || can.command('clip.set_fade'))
@@ -1093,6 +1129,7 @@ export function Timeline({
           onRenaming={setRenaming}
           onMenu={openMenu}
           fresh={fresh}
+          onListenRefused={listenRefused}
         />
         <TrackListDivider layout={layout} />
         {/* The mockup's event display (mockup.html line 287): .lanes with the
@@ -1106,6 +1143,12 @@ export function Timeline({
           ref={displayRef}
           onContextMenu={(event) => {
             event.preventDefault();
+            // m5c-ui-toolbar-ruler: the ruler's menu, a marker's menu, nothing
+            // on the rest of the marker row, else (the lanes) the event display's.
+            const on = timeline?.contextAt(event.clientX, event.clientY) ?? null;
+            if (on?.kind === 'none') return;
+            if (on?.kind === 'ruler') return setRulerMenu({ x: event.clientX, y: event.clientY, frame: on.frame });
+            if (on?.kind === 'marker') return setMarkerMenu({ x: event.clientX, y: event.clientY, markerId: on.markerId });
             if (mediaTab && onOpenMedia) setDisplayMenu({ x: event.clientX, y: event.clientY });
           }}
           onDragOver={dropTarget ? onDragOver : undefined}
@@ -1137,23 +1180,60 @@ export function Timeline({
             : null}
           <div className="hscroll" data-part="scroll-zoom">
             <i ref={thumbRef} />
-            <u style={{ '--zoom-at': String(zoomAt(framesPerPixel)) } as CSSProperties}>
-              {timeline ? (
-                <input
-                  type="range"
-                  data-testid="zoom-slider"
-                  aria-label={t('timeline.zoom')}
-                  min={0}
-                  max={ZOOM_MAX}
-                  step={0.25}
-                  value={zoomValue(framesPerPixel)}
-                  onChange={(e) => timeline.setFramesPerPixel(Math.round(Math.pow(2, ZOOM_MAX - Number(e.target.value))))}
-                />
-              ) : null}
-            </u>
           </div>
+          {/* The zoom control (m5c-ui-toolbar-ruler; toolbar-a's .zoomer). */}
+          <ZoomerView
+            t={t}
+            framesPerPixel={framesPerPixel}
+            hasSelection={state.selectedClipIds.length > 0}
+            onCommand={(id) => {
+              if (!timeline) return;
+              if (id === 'view.zoomIn') timeline.zoomIn();
+              else if (id === 'view.zoomOut') timeline.zoomOut();
+              else if (id === 'view.zoomFull') timeline.zoomFull();
+              else if (id === 'view.zoomSelection') timeline.zoomToSelection();
+              else if (id === 'view.tracksShorter') timeline.tracksShorter();
+              else timeline.tracksTaller();
+            }}
+            onZoom={(fpp) => timeline?.setFramesPerPixel(fpp)}
+          />
         </div>
       </div>
+      {rulerMenu && snapshot ? (
+        <RulerMenu
+          key={`${rulerMenu.x},${rulerMenu.y}`}
+          header={rulerMenuHeader(rulerInput(rulerMenu.frame), t)}
+          items={rulerMenuItems(rulerInput(rulerMenu.frame), t, currentPlatform())}
+          at={rulerMenu}
+          onChoose={(id) => {
+            const frame = rulerMenu.frame;
+            setRulerMenu(null);
+            chooseRuler(id, frame);
+          }}
+          onClose={() => setRulerMenu(null)}
+        />
+      ) : null}
+      {markerMenu && menuMarker ? (
+        <MarkerMenu
+          key={markerMenu.markerId}
+          header={markerMenuHeader(menuMarker, t)}
+          items={markerMenuItems(menuMarker, { guard: guarded ? t(GUARD_REASON) : null, gates: { locate: can.has('transport.locate'), locators: bandGate } }, t, currentPlatform())}
+          at={markerMenu}
+          onChoose={(id) => {
+            const markerId = markerMenu.markerId;
+            setMarkerMenu(null);
+            if (!timeline) return;
+            if (id === 'rename') timeline.renameMarker(markerId);
+            else if (id === 'locate') timeline.locateTo(BigInt(menuMarker.position));
+            else if (id === 'locators') {
+              const range = locatorsOf(menuMarker);
+              if (range) timeline.setLocatorRange(range);
+            } else if (id === 'zoom') timeline.zoomToMarker(markerId);
+            else timeline.removeMarker(markerId);
+          }}
+          onClose={() => setMarkerMenu(null)}
+        />
+      ) : null}
       {displayMenu && mediaTab && onOpenMedia ? (
         <EventDisplayMenu
           x={displayMenu.x}

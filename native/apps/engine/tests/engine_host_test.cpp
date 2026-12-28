@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -29,6 +30,7 @@
 #include "siann/host/fake_audio_device.hpp"
 #include "siann/host/fake_callback_clock.hpp"
 #include "siann/host/manual_audio_device.hpp"
+#include "siann/protocol/bounce_port.hpp"
 #include "siann/protocol/realtime_channel.hpp"
 #include "siann/protocol/transport_port.hpp"
 #include "siann/rt/realtime_thread.hpp"
@@ -1716,6 +1718,155 @@ TEST_CASE("the audio callback runs on while the control panel holds the control 
     CHECK(rig.panels == 1);
     CHECK(advanced);
     CHECK(rig.host->status().device.has_value());
+}
+
+// ---- render.bounce on the host (m6c-bounce; spec, "Graph ownership", Bounce) ---------
+
+namespace {
+
+std::string bounceCode(const std::function<void()>& call) {
+    try {
+        call();
+    } catch (const protocol::BouncePortError& error) {
+        return error.code();
+    }
+    return "none";
+}
+
+protocol::BounceSpec mixOf(std::int64_t frames) {
+    protocol::BounceSpec spec;
+    spec.frames = frames;
+    spec.targets = {"mix"};
+    return spec;
+}
+
+// What the jobs worker does with the host's render: it runs it once.
+void renderAll(protocol::BounceRender& render) {
+    const std::atomic<bool> cancel{false};
+    (void)render.render(cancel, {});
+}
+
+}  // namespace
+
+TEST_CASE("render.bounce is audition_active on the host while a proposal or a plan preview is heard, before "
+          "anything stops",
+          "[engine][host][bounce]") {
+    Rig rig;
+    session::Session& session = rig.fixture.session;
+    protocol::AuditionPort* const port = rig.host->auditionPort();
+    REQUIRE(port != nullptr);
+    const auto untouched = [&] {
+        CHECK_FALSE(rig.engine().bouncing());
+        CHECK(rig.engine().driver().state() == realtime::DriverState::realtime);
+    };
+    SECTION("a proposal branch") {
+        const command::BranchId branch = session.branch(session.history().head().envelope.id);
+        session.commitOn(branch, {live_rig::cmd(live_rig::addTrack("trk_c"))}, "test", "t");
+        port->audition(branch);
+        rig.pump(2);
+        CHECK(bounceCode([&] { (void)rig.host->beginBounce(mixOf(4'096)); }) == "audition_active");
+        untouched();
+        port->hearMain();
+    }
+    SECTION("a plan preview") {
+        const std::string hash =
+            *session.submitPlan({live_rig::cmd(live_rig::addTrack("trk_c"))}, {}, session.history().head().envelope.id)
+                 .hashText;
+        port->preview(hash, std::nullopt);
+        rig.pump(2);
+        CHECK(bounceCode([&] { (void)rig.host->beginBounce(mixOf(4'096)); }) == "audition_active");
+        untouched();
+        port->hearMain();
+    }
+    rig.pump(2);
+    auto render = rig.host->beginBounce(mixOf(4'096));  // main is heard again
+    REQUIRE(render != nullptr);
+    renderAll(*render);
+    rig.host->endBounce();
+    CHECK(rig.engine().driver().state() == realtime::DriverState::realtime);
+}
+
+TEST_CASE("while a bounce runs the host's tick reports no device loss and reopens nothing", "[engine][host][bounce]") {
+    SECTION("a running device stopped for the bounce is not lost") {
+        Rig rig;
+        rig.pump(2);
+        auto render = rig.host->beginBounce(mixOf(4'096));
+        for (int i = 0; i < 4; ++i) {
+            rig.host->tick();
+        }
+        CHECK(rig.engine().bouncing());
+        CHECK_FALSE(rig.host->status().deviceError.has_value());
+        CHECK(rig.host->status().device.has_value());
+        CHECK(rig.diagnostics.empty());
+        renderAll(*render);
+        rig.host->endBounce();
+        rig.pump(2);  // a stopped manual device throws on a pump
+        CHECK_FALSE(rig.host->status().deviceError.has_value());
+        CHECK(rig.engine().driver().state() == realtime::DriverState::realtime);
+    }
+    SECTION("a device waiting for its reopen is reopened after the bounce, not during it") {
+        Rig rig(1);  // the first open is refused: the reopen waits for the backoff
+        REQUIRE(rig.host->status().deviceError.has_value());
+        CHECK(rig.held->opens == 1);
+        const protocol::DeviceProblem refused = *rig.host->status().deviceError;
+        const std::size_t said = rig.diagnostics.size();
+        auto render = rig.host->beginBounce(mixOf(4'096));
+        rig.advance(1s);  // the reopen falls due: no attempt while the driver is offline
+        CHECK(rig.held->opens == 1);
+        REQUIRE(rig.host->status().deviceError.has_value());
+        CHECK(rig.host->status().deviceError->code == refused.code);
+        CHECK(rig.host->status().deviceError->message == refused.message);
+        CHECK(rig.diagnostics.size() == said);
+        renderAll(*render);
+        rig.host->endBounce();
+        CHECK(rig.held->opens == 1);
+        rig.advance(1s);
+        CHECK(rig.held->opens == 2);
+        CHECK(rig.host->status().device.has_value());
+    }
+}
+
+TEST_CASE("a driver that restarts itself during a bounce is reopened at its new size after it", "[engine][host][bounce]") {
+    PanelRig rig;
+    checkRunning(*rig.host, "test/out", 48'000, kBlock);
+    auto render = rig.host->beginBounce(mixOf(4'096));
+    rig.device->setDriverBufferFrames(512);
+    rig.device->simulateReconfigure();
+    rig.host->tick();
+    CHECK(rig.host->playback().bouncing());
+    CHECK(rig.host->playback().driver().state() == realtime::DriverState::offline);
+    CHECK_FALSE(rig.host->takeDevicesChanged());
+    renderAll(*render);
+    rig.host->endBounce();
+    rig.host->tick();
+    checkRunning(*rig.host, "test/out", 48'000, 512);
+    CHECK(rig.host->takeDevicesChanged());
+    CHECK(rig.host->playback().driver().state() == realtime::DriverState::realtime);
+}
+
+TEST_CASE("a control panel asked for before a bounce is shown after it, and the host agrees with the driver",
+          "[engine][host][bounce][panel]") {
+    PanelRig rig;
+    rig.panel = [](host::FakeAudioDevice& shown) {
+        shown.setDriverBufferFrames(512);
+        return true;  // the driver asks for a restart
+    };
+    rig.host->openControlPanel();  // answered; the panel is shown from a later tick
+    auto render = rig.host->beginBounce(mixOf(4'096));
+    for (int i = 0; i < 3; ++i) {
+        rig.host->tick();
+    }
+    CHECK(rig.panels == 0);  // not while the offline-render thread drives the graph
+    CHECK(rig.host->playback().driver().state() == realtime::DriverState::offline);
+    renderAll(*render);
+    rig.host->endBounce();
+    rig.host->tick();
+    CHECK(rig.panels == 1);
+    checkRunning(*rig.host, "test/out", 48'000, 512);
+    CHECK(rig.host->playback().driver().state() == realtime::DriverState::realtime);
+    rig.host->tick();
+    CHECK(rig.panels == 1);
+    checkRunning(*rig.host, "test/out", 48'000, 512);
 }
 
 // ---- session.open's rebind and the media retry (Protocol v0 item 22) -----------------
