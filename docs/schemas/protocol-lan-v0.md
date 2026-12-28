@@ -87,7 +87,7 @@ Codes are compared in constant time. A failed attempt is logged to stderr with t
 
 Served on both listeners' command sockets once `m7-lan-mode` lands, each with the full set of rule 8.2 of the test matrix. None is an MCP tool: who may control the engine from the network is the user's decision, so each is in `kNotMcp` and an MCP credential, `propose` or `trusted`, gets `scope_denied`.
 
-| Name | Params | Result | Errors | Who |
+| Method | Params | Result | Errors | Who |
 |---|---|---|---|---|
 | `lan.pairing_start` | `{scope, name?}`: `read_only`, `operate` or `approve` | `{code, expiresInMs}`, to the caller only: a repeat of its `requestId` by another credential is a new request (Scopes) | `invalid_params`, `lan_client_limit`, `not_supported` without `--lan` | the UI token; a LAN client with `approve` |
 | `lan.pairing_cancel` | `{}` | `{}`: the outstanding code, if any, is void | `not_supported` | as above |
@@ -110,7 +110,7 @@ A LAN client has exactly one of three scopes, each containing the one before: `r
 |---|---|
 | read_only | Queries, replication, events, meters and peaks: `session.inspect`, `session.sync`, `session.fetch`, `engine.about`, `engine.capabilities`, `engine.status`, `engine.devices`, `engine.midi_inputs`, `engine.input_meters`, `command.list`, `plan.status`, `plan.list`, `plan.preview`, `job.status`, `plugin.registry`, `automation.arm_state`, `agent.requests`; the event stream; `/v1/realtime`; `GET /v0/peaks`; `GET /v0/health`. |
 | operate | Transport: `transport.play`, `transport.stop`, `transport.locate`, `transport.set_cycle`, `transport.set_click`, `transport.set_punch`, `transport.set_preroll`, `transport.set_count_in`. Audition: `audition.hear`, `audition.take`. Gestures: `gesture.begin`, `gesture.update`, `gesture.hold`, `gesture.end`, `gesture.cancel`. Plans as their author: `plan.submit`, `plan.reject`, `plan.propose`, `proposal.discard`. Display: `meter.reset_loudness`. |
-| approve | Everything that decides for the session: `plan.approve`, `plan.apply`, `plan.rollback`, `proposal.merge`, `audition.preview`, `command.execute`, `session.undo`, `session.redo`, `session.save`, `render.start`, `render.bounce`, `record.arm`, `transport.record`, `record.recover_take`, `plugin.instantiate`, `plugin.set_parameter`, `plugin.approve`, `engine.select_device`, `engine.select_midi_inputs`, `engine.set_main_output`, `engine.test_tone`, `automation.arm`, `agent.request`, `agent.cancel_request`; and the four client methods above. |
+| approve | Everything that decides for the session: `plan.approve`, `plan.apply`, `plan.rollback`, `proposal.merge`, `audition.preview`, `command.execute`, `session.undo`, `session.redo`, `session.save`, `render.start`, `render.bounce`, `record.arm`, `transport.record`, `record.recover_take`, `plugin.instantiate`, `plugin.set_parameter`, `plugin.approve`, `engine.select_device`, `engine.select_midi_inputs`, `engine.set_main_output`, `engine.test_tone`, `automation.arm`, `agent.request`, `agent.cancel_request`; and the four client methods above, `lan.pairing_start`, `lan.pairing_cancel`, `lan.clients`, `lan.revoke` (`lan.revoke` of the caller's own `clientId` at any scope). |
 | none (host-path) | Denied to every LAN credential: `session.open`, `session.create`, `media.import`, `plugin.open_editor`, `plugin.close_editor`, `engine.open_control_panel`. |
 | none (MCP only) | Denied to every LAN credential, as to the UI token: `agent.next_request`, `agent.answer_request`. |
 
