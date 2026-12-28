@@ -8,7 +8,8 @@
 // certificate lives in a temporary --lan-state. The paths: the pairing screen,
 // a refused code, pairing with the bootstrap code, the connected shell, a
 // reload with the stored token, a revoke from the loopback UI credential
-// taking the page back to the pairing screen, pairing again with a new code;
+// taking the page back to the pairing screen, pairing again with a new code,
+// a read_only device refused transport.play;
 // and the pairing screen's controls fit in en, zh-Hant and zh-Hans. Runs in
 // the Playwright project "chromium". Waits are condition waits, never sleeps.
 
@@ -171,6 +172,32 @@ test('pairing, the connected shell, a reload, a revoke and pairing again', async
   expect(again.map(({ name, scope }) => ({ name, scope }))).toEqual([{ name: 'Tablet 2', scope: 'operate' }]);
   expect(errors).toEqual([]);
   await context.close();
+
+  // A read_only device connects and reads, and is refused transport.play.
+  const viewer = await open();
+  const readOnly = await loopback('lan.pairing_start', { scope: 'read_only', name: 'Viewer' });
+  await viewer.page.getByTestId('pairing-code').fill(String(readOnly.code));
+  await viewer.page.getByTestId('pairing-ok').click();
+  await expect(viewer.page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const refused = await viewer.page.evaluate(
+    () =>
+      new Promise<unknown>((resolve) => {
+        const socket = new WebSocket(`wss://${location.host}/`);
+        socket.onopen = () => socket.send(JSON.stringify({ type: 'auth', token: localStorage.getItem('siann.lan.token') }));
+        socket.onmessage = (event) => {
+          const message = JSON.parse(String(event.data)) as { type?: string; sessionId?: string; requestId?: string; error?: { code?: string } };
+          if (message.type === 'auth') {
+            socket.send(JSON.stringify({ requestId: 'lan-e2e-play', sessionId: message.sessionId, method: 'transport.play', params: {} }));
+          } else if (message.requestId === 'lan-e2e-play') {
+            socket.close();
+            resolve(message.error?.code ?? 'ok');
+          }
+        };
+      }),
+  );
+  expect(refused).toBe('scope_denied');
+  expect(viewer.errors).toEqual([]);
+  await viewer.context.close();
 });
 
 test('the pairing screen fits in en, zh-Hant and zh-Hans', async () => {
