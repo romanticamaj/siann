@@ -217,6 +217,20 @@ export class MeterStore {
     }
   }
 
+  // Clears every meter's hold line, peak value and clip (the Meter tab's
+  // reset, and reset when playback starts).
+  resetAll(): void {
+    for (let i = 0; i < this.peak.length; i += 1) this.#ballistics.reset(i);
+    for (let i = 0; i < this.#channelPeak.length; i += 1) this.#channels.reset(i);
+  }
+
+  // How long every hold line stays (m5c-ui-media-meter: 1.5 s, or Infinity
+  // until reset); the MixConsole and the Meter tab share it.
+  setHold(seconds: number): void {
+    this.#ballistics.holdSeconds = seconds;
+    this.#channels.holdSeconds = seconds;
+  }
+
   // The newest frame says the transport plays.
   playing(): boolean {
     return this.#playing;

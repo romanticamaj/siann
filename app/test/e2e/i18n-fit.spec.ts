@@ -23,7 +23,7 @@ import { contrastOf } from './support/contrast';
 import { engineClient } from './support/engine-client';
 import { FAKE_INPUT } from './support/launch';
 import { PAD_SWELL_MEDIA, planSteps, prepareBundle } from './support/fidelity-session';
-import { Agent, agentFor, launchApp, seedBundle, selectPlan } from './support/seed';
+import { Agent, agentFor, launchApp, seedBundle, seedUnusedMedia, selectPlan } from './support/seed';
 
 const SIZES = [
   { width: 1440, height: 900 },
@@ -1601,7 +1601,9 @@ test('the DSP load, the Meter tab, the loudness row and the Meter panel fit in e
   page = await app.firstWindow();
   await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
   const separator = page.getByTestId('separator-right');
-  const PARTS = ['[data-part="tab-meter"]', '[data-part="tab-plans"]', '[data-part-of="loudness"]', '.meter-panel .z-head', '.meter-panel .readout', '[data-testid="meter-reset-loudness"]'];
+  // m5c-ui-media-meter: the panel's head, the loudness column's labels, the option and the reset.
+  // The head's hint (span.st) is not among them: it shortens with an ellipsis, its whole text in its title (checked below).
+  const PARTS = ['[data-part="tab-meter"]', '[data-part="tab-plans"]', '[data-part-of="loudness"]', '.meter-panel .agent b', '.meter-panel .mv .k', '.meter-panel .chkrow', '[data-testid="meter-reset-loudness"]', '[data-testid="meter-panel-peak"]'];
   const failures: string[] = [];
   // Each locale at 1440x900, then each at 1024x700 (m5b-ui-keymap, acceptance 7).
   for (const [size, locale] of SIZES.flatMap((s) => LOCALES.map((l) => [s, l] as const))) {
@@ -1646,6 +1648,8 @@ test('the DSP load, the Meter tab, the loudness row and the Meter panel fit in e
         return out;
       }, SELECTORS);
       for (const entry of report) failures.push(`${locale} ${size.width}x${size.height} ${edge === 'Home' ? 'minimum' : 'default'}: ${entry}`);
+      const hint = await page.locator('.meter-panel .agent .st').evaluate((el) => ({ title: el.title, text: el.textContent, line: getComputedStyle(el).textOverflow === 'ellipsis' && getComputedStyle(el).whiteSpace === 'nowrap', inside: el.getBoundingClientRect().right <= el.parentElement!.getBoundingClientRect().right + 0.5 }));
+      if (hint.title !== hint.text || !hint.line || !hint.inside) failures.push(`${locale} ${size.width}x${size.height}: the head's hint ${JSON.stringify(hint)}`);
     }
   }
   expect(failures).toEqual([]);
@@ -2749,6 +2753,91 @@ test('Studio Setup\'s ports, the input picker, the In slot and the In row with n
         await contrast(`${next} ${size.width}x${size.height} (no input)`, unset);
       }
       for (const entry of next === 'pseudo' ? await overflowing(SET_TO) : [...(await overflowing(SET_TO)), ...(await wrapped(SET_TO))]) failures.push(`${next} ${size.width}x${size.height} (the track's setting): ${entry}`);
+    }
+  }
+  expect(failures).toEqual([]);
+});
+
+// m5c-ui-media-meter (UI redesign 11.1): the Media tab's tool row, head,
+// rows and footer, the import options dialog, the meter options menu and the
+// DSP panel, in every locale at either window size, at the right zone's
+// default and minimum width; Chinese small text at 11 px or more. A used and
+// an unused file are listed, so a row's "Unused" (a state, never the part
+// that is cut, 11.2) is measured, and the search field shows its whole
+// placeholder.
+test('the Media tab, the import options, the meter options and the DSP panel fit in every locale at either window size (m5c-ui-media-meter)', async () => {
+  test.setTimeout(240_000);
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-fit-media-meter-'));
+  const sessionDir = seedBundle(scratch, TRACKS, [{ id: 'clp_kick', trackId: 'trk_kick', at: 0 }]);
+  seedUnusedMedia(scratch, sessionDir, 'med_pad', 'pad_swell.wav');
+  app = await launchApp({ sessionDir, userData: path.join(scratch, 'user-data'), languages: ['en-US'], hook: true });
+  page = await app.firstWindow();
+  await expect(page.getByTestId('status')).toHaveAttribute('data-status', 'connected');
+  const separator = page.getByTestId('separator-right');
+  // The controls fit in every locale; the header cells and the channel badge (not controls: a header
+  // cell shortens with an ellipsis) fit in the three catalogs, the pseudo-locale aside.
+  const MEDIA = '.media-tab .mtool .btn, .media-tab .mtool .seg button, .media-tab .mfoot .btn';
+  const MEDIA_TEXT = '.media-tab .mhead > span, .media-tab .mrow .chn, .media-tab .mrow .unused';
+  // The search field's placeholder is its label: shown whole, never "Sear".
+  const placeholderCut = () =>
+    page.evaluate(() => {
+      const out: string[] = [];
+      const context = document.createElement('canvas').getContext('2d')!;
+      for (const input of document.querySelectorAll<HTMLInputElement>('.media-tab .mtool input')) {
+        if (input.getClientRects().length === 0) continue;
+        const style = getComputedStyle(input);
+        // The longhands: the shorthand reads empty when a longhand has no shorthand value (canvas then measures 10px sans-serif).
+        context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const needed = Math.ceil(context.measureText(input.placeholder).width);
+        const room = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        if (needed > room) out.push(`input "${input.placeholder}" ${needed} > ${room}`);
+      }
+      return out;
+    });
+  const DIALOG = '.dlg h3, .dlg .btn, .dlg .radio label, .dlg .chkrow';
+  // The Project menu's Import Audio Files... asks the shell's open dialog first: answered with two names
+  // (the options dialog is closed with Escape, so nothing is read).
+  await app.evaluate(({ dialog }, chosen) => {
+    (dialog as unknown as Record<string, unknown>).showOpenDialog = async () => ({ canceled: false, filePaths: chosen });
+  }, [path.join(scratch, 'Kick Long Name.wav'), path.join(scratch, 'Snare.wav')]);
+  const failures: string[] = [];
+  for (const [size, locale] of SIZES.flatMap((s) => LOCALES.map((l) => [s, l] as const))) {
+    if (locale === LOCALES[0]) await layOut(size, ['right']);
+    await page.evaluate((next) => window.__siannLocale!.setLocale(next as never), locale);
+    await expect(page.locator('html')).toHaveAttribute('data-locale', locale);
+    const at = (state: string) => `${locale} ${size.width}x${size.height} (${state})`;
+    await page.getByTestId('tab-right-media').click();
+    await page.getByTestId('media-row-med_seed').click();
+    await expect(page.getByTestId('media-row-med_pad').locator('.unused')).toBeVisible();
+    for (const edge of ['Enter', 'Home']) {
+      await separator.focus();
+      await page.keyboard.press(edge);
+      for (const entry of await overflowing(locale === 'pseudo' ? MEDIA : `${MEDIA}, ${MEDIA_TEXT}`)) failures.push(`${at(`media ${edge}`)}: ${entry}`);
+      if (locale !== 'pseudo') for (const entry of await placeholderCut()) failures.push(`${at(`media ${edge}`)}: ${entry}`);
+      for (const entry of await wrapped('.media-tab .mfoot .btn, .media-tab .mhead > span, .media-tab .mtool .btn')) failures.push(`${at(`media ${edge}`)}: ${entry}`);
+    }
+    if (locale.startsWith('zh')) {
+      const small = await page.locator('.media-tab .mrow .chn').first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+      if (small < 11) failures.push(`${at('media')}: the channel badge is ${small} px`);
+    }
+    await expect(async () => {
+      await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('media.import')?.click());
+      await expect(page.getByTestId('import-dialog')).toBeVisible({ timeout: 1_000 });
+    }).toPass();
+    for (const entry of await overflowing(DIALOG)) failures.push(`${at('import options')}: ${entry}`);
+    for (const entry of await wrapped('.dlg .btn, .dlg h3')) failures.push(`${at('import options')}: ${entry}`);
+    await page.keyboard.press('Escape');
+    await page.getByTestId('tab-right-meter').click();
+    await page.getByTestId('meter-options').click();
+    for (const entry of await overflowing('[data-testid="meter-options-menu"] .mi, [data-testid="meter-options-menu"] .mh')) failures.push(`${at('meter options')}: ${entry}`);
+    await page.keyboard.press('Escape');
+    // The DSP load is not shown under 1300 px, nor in the pseudo-locale's tight top bar at 1440 px.
+    if (size.width > 1300 && locale !== 'pseudo') {
+      await page.locator('[data-part="dsp-load"]').click();
+      await expect(page.getByTestId('dsp-panel')).toBeVisible();
+      for (const entry of await overflowing('.menu.dsp .r > span, .menu.dsp .mh, .menu.dsp .btn')) failures.push(`${at('DSP panel')}: ${entry}`);
+      for (const entry of await wrapped('.menu.dsp .r > span, .menu.dsp .mh, .menu.dsp .btn')) failures.push(`${at('DSP panel')}: ${entry}`);
+      await page.keyboard.press('Escape');
     }
   }
   expect(failures).toEqual([]);

@@ -127,3 +127,24 @@ test('remap carries each meter to its new index and starts new ones from silence
   assert.equal(meter.max[0], 0);
   assert.equal(meter.level[0], FLOOR_DB);
 });
+
+// m5c-ui-media-meter (UI redesign 11.1, "The Meter tab" (d)): the peak hold
+// is 1.5 s or "until reset", for every meter (the MixConsole shares the store).
+test('until reset the hold line stays until a reset; the timed hold stays 1.5 s', () => {
+  const meter = new PeakHold(1);
+  meter.holdSeconds = Infinity;
+  meter.step(0, 0.5, 1 / 60);
+  run(meter, 0, 30);
+  near(meter.hold[0]!, db(0.5), 'still held after 30 s');
+  assert.equal(meter.decayed(0), true, 'a held line needs no more frames: the last one drew it');
+  meter.reset(0);
+  meter.step(0, 0, 1 / 60);
+  assert.equal(meter.hold[0], FLOOR_DB, 'gone after the reset');
+  const timed = new PeakHold(1);
+  assert.equal(timed.holdSeconds, HOLD_SECONDS);
+  timed.step(0, 0.5, 1 / 60);
+  run(timed, 0, 1.4);
+  near(timed.hold[0]!, db(0.5), 'held at 1.4 s');
+  run(timed, 0, 0.5);
+  assert.ok(timed.hold[0]! < db(0.5) - 1, 'falling after 1.5 s');
+});

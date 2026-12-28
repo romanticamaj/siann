@@ -101,6 +101,9 @@ export interface MixerMetersOptions {
   // The armed tracks' ids (m5b-ui-recording): their strips read their input
   // meter, input:<trackId>, while the legend has it.
   readonly armed?: () => readonly string[];
+  // The bar's gradient spans each channel's own height, not --meter-scale-h
+  // (the Meter tab's big meter, which takes the tab's height; m5c-ui-media-meter).
+  readonly fullHeight?: boolean;
 }
 
 export interface MeterTestHooks {
@@ -163,6 +166,7 @@ export class MixerMeters {
   readonly #pixelRatio: () => number;
   readonly #size: () => { width: number; height: number };
   readonly #armed: () => readonly string[];
+  readonly #fullHeight: boolean;
   #canvas: CanvasLike | null;
   readonly #entries = new Set<Entry>();
   readonly #peaks = new Set<Peak>();
@@ -183,6 +187,7 @@ export class MixerMeters {
     this.#pixelRatio = options.pixelRatio ?? (() => window.devicePixelRatio || 1);
     this.#size = options.size ?? (() => ({ width: 0, height: 0 }));
     this.#armed = options.armed ?? (() => []);
+    this.#fullHeight = options.fullHeight === true;
   }
 
   get running(): boolean {
@@ -277,7 +282,7 @@ export class MixerMeters {
       if (context && entry.rect) {
         const { x, y, height } = entry.rect;
         const bottom = y + height;
-        const gradient = context.createLinearGradient(x, bottom, x, bottom - SCALE_PX);
+        const gradient = context.createLinearGradient(x, bottom, x, bottom - (this.#fullHeight ? height : SCALE_PX));
         for (const [offset, colour] of STOPS) gradient.addColorStop(offset, colour);
         entry.gradient = gradient;
       }
@@ -301,6 +306,14 @@ export class MixerMeters {
   reset(ref: string): void {
     this.#store.reset(ref);
     for (const peak of this.#peaks) if (peak.ref === ref) peak.shown = '';
+    this.wake();
+  }
+
+  // Clears every meter's hold lines, peak values and clips (the Meter tab's
+  // reset, reset when playback starts).
+  resetAll(): void {
+    this.#store.resetAll();
+    for (const peak of this.#peaks) peak.shown = '';
     this.wake();
   }
 

@@ -58,7 +58,8 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
   file: ['project.new', 'project.open', 'project.openRecent.1', 'project.openRecent.2', 'project.save', 'project.rename', 'project.showInFolder', 'project.exportAudio', 'project.close'],
   edit: ['edit.undo', 'edit.redo', 'edit.cut', 'edit.copy', 'edit.paste', 'edit.pasteAtOrigin', 'edit.delete', 'edit.duplicate', 'edit.repeat', 'edit.splitAtCursor', 'edit.glue', 'edit.splitRange', 'edit.crop', 'edit.deleteTime', 'edit.cutTime', 'edit.insertSilence', 'edit.muteClips', 'edit.unmuteClips', 'edit.toggleMuteClips', 'edit.selectAll', 'edit.selectNone'],
   // m5c-ui-toolbar-ruler: Add Cycle Marker after Add Marker (UI redesign 3.6).
-  project: ['track.add', 'track.removeSelected', 'mixer.bus.add', 'mixer.bus.remove', 'marker.insert', 'marker.addCycle', 'media.open'],
+  // m5c-ui-media-meter: Import Audio Files... after Open Media (UI redesign 11.1, "Import options").
+  project: ['track.add', 'track.removeSelected', 'mixer.bus.add', 'mixer.bus.remove', 'marker.insert', 'marker.addCycle', 'media.open', 'media.import'],
   transport: [
     'transport.toggle',
     'transport.start',
@@ -210,6 +211,7 @@ test('an engine that cannot run a command has no item for it (UI redesign 3.0)',
   assert.deepEqual(ids(noBuses, 'project').filter((id) => id.startsWith('mixer.')), []);
   const noMedia = can({ ...FULL, methods: (FULL.methods ?? []).filter((m) => m !== 'media.import') });
   assert.ok(!ids(noMedia, 'project').includes('media.open'));
+  assert.ok(!ids(noMedia, 'project').includes('media.import'));
   // Without the transport methods, none of the transport's items.
   const noTransport = can({ ...FULL, methods: (FULL.methods ?? []).filter((m) => m !== 'transport.locate') });
   assert.deepEqual(ids(noTransport, 'transport'), []);
@@ -285,7 +287,7 @@ test('Remove Bus is disabled while no bus is selected', () => {
 // the structural items are disabled, the reason in their label (a native
 // menu item has no tooltip on Windows or Linux); the rest stay.
 test('while a proposal is heard the structural items are disabled with the reason in every locale', () => {
-  const structural = ['project.rename', 'edit.cut', 'edit.paste', 'edit.pasteAtOrigin', 'edit.delete', 'edit.duplicate', 'edit.repeat', 'edit.splitAtCursor', 'edit.glue', 'edit.splitRange', 'edit.crop', 'edit.deleteTime', 'edit.cutTime', 'edit.insertSilence', 'edit.muteClips', 'edit.unmuteClips', 'edit.toggleMuteClips', 'track.add', 'track.removeSelected', 'mixer.bus.add', 'mixer.bus.remove', 'marker.insert', 'marker.addCycle', 'transport.record'];
+  const structural = ['project.rename', 'edit.cut', 'edit.paste', 'edit.pasteAtOrigin', 'edit.delete', 'edit.duplicate', 'edit.repeat', 'edit.splitAtCursor', 'edit.glue', 'edit.splitRange', 'edit.crop', 'edit.deleteTime', 'edit.cutTime', 'edit.insertSilence', 'edit.muteClips', 'edit.unmuteClips', 'edit.toggleMuteClips', 'track.add', 'track.removeSelected', 'mixer.bus.add', 'mixer.bus.remove', 'marker.insert', 'marker.addCycle', 'media.import', 'transport.record'];
   for (const locale of ['en', 'zh-Hant', 'zh-Hans'] as const) {
     const t = translator(locale);
     const reason = t('guard.structural');

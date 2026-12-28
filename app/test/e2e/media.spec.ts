@@ -10,6 +10,11 @@
 // type (support/toolbar.ts). Requests are read from window.__siannClient,
 // the import's jobs from window.__siannMedia, the document from a second
 // protocol client. Waits are condition polls, never sleeps.
+//
+// m5c-ui-media-meter (UI redesign 11.1): the placements of one import are one
+// command.execute, so one undo removes them; the Media tab's rows, footer and
+// keys; the import options dialog, its kept choice and a drop on the tab; the
+// failure sentences.
 
 import { expect, test, type CDPSession, type ElectronApplication, type Page } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
@@ -171,10 +176,10 @@ test('two files dropped on a track import and land on consecutive tracks at the 
   // 1.3 beats in on Beta: the Beat grid snaps it to the second beat (frame 24000).
   await dropFiles([kick, snare], await lanePoint('trk_b', 1.3 * BEAT));
   await expect(page.getByTestId('clip-count')).toHaveText('2');
-  // Two media.add (the jobs) and two command.execute (the placements).
-  await expect(page.getByTestId('revision')).toHaveText(`r${before + 4}`);
+  // Two media.add (the jobs) and one command.execute (the placements of the drop).
+  await expect(page.getByTestId('revision')).toHaveText(`r${before + 3}`);
   expect(await sent('media.import')).toBe(2);
-  expect(await sent('command.execute')).toBe(2);
+  expect(await sent('command.execute')).toBe(1);
   // A placeholder per file, with its name, while it imported.
   expect((await placeholdersSeen()).map((p) => p.name)).toEqual(['kick.wav', 'snare.wav']);
   await expect(page.getByTestId(/^media-placeholder-/)).toHaveCount(0);
@@ -205,9 +210,11 @@ test('two files dropped on a track import and land on consecutive tracks at the 
   expect(third.mediaId).toBe(placed[0]!.mediaId);
   expect(third.title).toBe('kick');
 
-  // Undo: N undos remove the N clips of a drop; the media stay until further undos.
+  // Undo: one undo per drop removes its clips; the media stay until further undos.
   await page.getByTestId('zone-project').click({ position: { x: 5, y: 5 } });
-  for (let n = 0; n < 3; n += 1) await page.keyboard.press('ControlOrMeta+KeyZ');
+  await page.keyboard.press('ControlOrMeta+KeyZ');
+  await expect(page.getByTestId('clip-count')).toHaveText('2');
+  await page.keyboard.press('ControlOrMeta+KeyZ');
   await expect(page.getByTestId('clip-count')).toHaveText('0');
   await expect(page.locator('[data-testid^="media-row-"]')).toHaveCount(2);
 });
@@ -236,6 +243,12 @@ test('Import in the Media tab opens the shell\'s dialog and lists the files; a 4
   await openMedia(page);
   const before = await revision();
   await page.getByTestId('media-import').click();
+  // The import options: the media list only is the default.
+  const dialog = page.getByTestId('import-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByTestId('import-mode-list')).toBeChecked();
+  await dialog.getByTestId('import-confirm').click();
+  await expect(dialog).toHaveCount(0);
   await expect(page.locator('[data-testid^="media-row-"]')).toHaveCount(2);
   await expect(page.getByTestId('revision')).toHaveText(`r${before + 2}`);
   expect(await sent('command.execute')).toBe(0);
@@ -244,8 +257,10 @@ test('Import in the Media tab opens the shell\'s dialog and lists the files; a 4
   const converted = (await jobResults()).find((r) => r.name === 'b44.wav')!;
   expect(converted).toMatchObject({ converted: true, sampleRate: RATE });
   const row = page.getByTestId(`media-row-${String(converted.mediaId)}`);
-  await expect(row).toContainText('48 kHz');
+  // No rate column (UI redesign 11.1); the length and the channel badge.
+  await expect(row).not.toContainText('kHz');
   await expect(row).toContainText('b44.wav');
+  await expect(row.locator('.chn')).toHaveAttribute('title', 'Mono');
 
   // Drag a row to the event display: one clip.place, one revision.
   const placed = await revision();
@@ -264,16 +279,19 @@ test('Import in the Media tab opens the shell\'s dialog and lists the files; a 4
   await page.mouse.click(box.x + clip.x + clip.width / 2, box.y + clip.y + clip.height / 2);
   await expect(page.getByTestId('info-name')).toHaveText('Bell');
 
-  // Remove is disabled for used media and removes an unused one.
-  await expect(page.getByTestId(`media-remove-${String(converted.mediaId)}`)).toBeDisabled();
+  // Remove is disabled for used media, its reason written beside it, and removes an unused one.
+  await row.click();
+  await expect(page.getByTestId('media-remove')).toBeDisabled();
+  await expect(page.getByTestId('media-who')).toContainText('cannot be removed');
   const unused = (await mediaRows()).find((id) => id !== converted.mediaId)!;
   const removing = await revision();
-  await page.getByTestId(`media-remove-${unused}`).click();
+  await page.getByTestId(`media-row-${unused}`).click();
+  await page.getByTestId('media-remove').click();
   await expect(page.locator('[data-testid^="media-row-"]')).toHaveCount(1);
   await expect(page.getByTestId('revision')).toHaveText(`r${removing + 1}`);
 });
 
-test('a file of another type is refused with a toast before any request; a truncated WAV fails with decode_failed', async () => {
+test('a file of another type is refused with a sentence naming the formats before any request; a truncated WAV is explained', async () => {
   const bundle = prepare();
   const notes = path.join(scratch, 'notes.txt');
   fs.writeFileSync(notes, 'not audio');
@@ -283,13 +301,15 @@ test('a file of another type is refused with a toast before any request; a trunc
   const before = await revision();
   await dropFiles([notes], await lanePoint('trk_a', 0));
   await expect(page.getByTestId('toast-message').last()).toContainText('notes.txt');
+  await expect(page.getByTestId('toast-message').last()).toContainText('WAV');
   expect(await sent('media.import')).toBe(0);
   expect(await sent('job.status')).toBe(0);
   expect(await revision()).toBe(before);
 
   await dropFiles([broken], await lanePoint('trk_a', 0));
-  await expect(page.getByTestId('toast-message').last()).toContainText('decode_failed');
+  // One sentence for the code, never the code alone (report section 6).
   await expect(page.getByTestId('toast-message').last()).toContainText('broken.wav');
+  await expect(page.getByTestId('toast-message').last()).not.toContainText('decode_failed');
   await expect(page.getByTestId(/^media-placeholder-/)).toHaveCount(0);
   expect(await revision()).toBe(before);
   expect(await sent('command.execute')).toBe(0);
@@ -344,6 +364,7 @@ test('while a proposal is heard the drop, Import, the row drag, rename and Remov
   }, [pad]);
   await openMedia(page);
   await page.getByTestId('media-import').click();
+  await page.getByTestId('import-confirm').click();
   await expect(page.locator('[data-testid^="media-row-"]')).toHaveCount(2);
   const used = (await clips())[0]!.mediaId;
   const unused = (await mediaRows()).find((id) => id !== used)!;
@@ -365,11 +386,12 @@ test('while a proposal is heard the drop, Import, the row drag, rename and Remov
   await openMedia(page);
   await expect(page.getByTestId('media-import')).toBeDisabled();
   await expect(page.getByTestId('media-import')).toHaveAttribute('title', reason);
-  for (const id of [used, unused]) {
-    await expect(page.getByTestId(`media-remove-${id}`)).toBeDisabled();
-    await expect(page.getByTestId(`media-remove-${id}`)).toHaveAttribute('title', reason);
-    await expect(page.getByTestId(`media-row-${id}`)).not.toHaveAttribute('draggable', 'true');
+  await page.getByTestId(`media-row-${unused}`).click();
+  for (const button of ['media-remove', 'media-insert', 'media-rename']) {
+    await expect(page.getByTestId(button)).toBeDisabled();
+    await expect(page.getByTestId(button)).toHaveAttribute('title', reason);
   }
+  for (const id of [used, unused]) await expect(page.getByTestId(`media-row-${id}`)).not.toHaveAttribute('draggable', 'true');
   await page.getByTestId(`media-name-${unused}`).dblclick();
   await expect(page.getByTestId('media-rename-input')).toHaveCount(0);
   await expect(page.getByTestId('media-search')).toBeEnabled();
@@ -399,7 +421,8 @@ test('while a proposal is heard the drop, Import, the row drag, rename and Remov
   await expect(page.getByTestId('shell')).not.toHaveAttribute('data-hearing', 'proposal');
   await openMedia(page);
   await expect(page.getByTestId('media-import')).toBeEnabled();
-  await expect(page.getByTestId(`media-remove-${unused}`)).toBeEnabled();
+  await page.getByTestId(`media-row-${unused}`).click();
+  await expect(page.getByTestId('media-remove')).toBeEnabled();
   await expect(page.getByTestId(`media-row-${unused}`)).toHaveAttribute('draggable', 'true');
   await expect(page.getByTestId('event-display')).toHaveAttribute('data-drop-target', 'media');
   watcher.close();
@@ -477,3 +500,150 @@ for (const languages of [['en-US'], ['zh-TW']] as const) {
     expect(await revision()).toBe(before);
   });
 }
+
+// m5c-ui-media-meter (UI redesign 11.1, "Import options", "The Media tab"):
+// files dropped on the Media tab ask where they go; "on the selected track"
+// places them one after another from the transport's position in one
+// command.execute, so one undo removes every clip and the media stay; a
+// remembered choice skips the dialog, the Project menu's Import Audio Files...
+// always shows it.
+test('a drop of three files on the Media tab onto the selected track: one command.execute, one undo; a kept choice skips the dialog', async () => {
+  const bundle = prepare();
+  const files = [demo('one.wav', 110, 1), demo('two.wav', 220, 0.5), demo('three.wav', 330, 1)];
+  await launch(bundle);
+  await page.getByTestId('track-header-trk_b').click();
+  await openMedia(page);
+  const tab = (await page.getByTestId('media-tab').boundingBox())!;
+  const before = await revision();
+  await dropFiles(files, { x: tab.x + tab.width / 2, y: tab.y + tab.height / 2 });
+  const dialog = page.getByTestId('import-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('h3')).toHaveText('Import 3 audio files');
+  await expect(dialog.getByTestId('import-mode-track')).toBeEnabled();
+  await dialog.getByTestId('import-mode-track').check();
+  await dialog.getByTestId('import-remember').check();
+  await dialog.getByTestId('import-mode-track').press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId('clip-count')).toHaveText('3');
+  // Three media.add and one command.execute.
+  await expect(page.getByTestId('revision')).toHaveText(`r${before + 4}`);
+  expect(await sent('command.execute')).toBe(1);
+  await expect.poll(async () => (await clips()).length).toBe(3);
+  const placed = (await clips()).sort((a, b) => Number(a.position) - Number(b.position));
+  expect(placed.map((c) => [c.trackId, c.title])).toEqual([
+    ['trk_b', 'one'],
+    ['trk_b', 'two'],
+    ['trk_b', 'three'],
+  ]);
+  expect(placed.map((c) => Number(c.position))).toEqual([0, RATE, RATE + RATE / 2]);
+  // One undo removes the three clips; the media stay.
+  await page.getByTestId('zone-project').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('ControlOrMeta+KeyZ');
+  await expect(page.getByTestId('clip-count')).toHaveText('0');
+  await openMedia(page);
+  await expect(page.locator('[data-testid^="media-row-"]')).toHaveCount(3);
+  expect(JSON.parse((await page.evaluate(() => localStorage.getItem('siann.import.v1')))!)).toEqual({ mode: 'track', remember: true });
+  // Remembered: the next drop on the tab asks nothing.
+  await dropFiles([demo('four.wav', 440)], { x: tab.x + tab.width / 2, y: tab.y + tab.height / 2 });
+  await expect(page.getByTestId('clip-count')).toHaveText('1');
+  await expect(page.getByTestId('import-dialog')).toHaveCount(0);
+  // The Project menu's Import Audio Files... always asks, the kept option selected.
+  await app!.evaluate(({ dialog: d }, chosen) => {
+    (d as unknown as Record<string, unknown>).showOpenDialog = async () => ({ canceled: false, filePaths: chosen });
+  }, [files[0]!]);
+  // The application menu's item, clicked in the main process.
+  await expect.poll(() => app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('media.import')?.enabled ?? null)).toBe(true);
+  await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('media.import')!.click());
+  await expect(page.getByTestId('import-dialog')).toBeVisible();
+  await expect(page.getByTestId('import-mode-track')).toBeChecked();
+  await expect(page.getByTestId('import-remember')).toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('import-dialog')).toHaveCount(0);
+});
+
+test('the Media tab: waveforms, the All / Unused filter, the footer\'s Insert at cursor (Enter) and Rename (F2)', async () => {
+  const bundle = prepare();
+  const kick = demo('kick.wav', 110);
+  const pad = demo('pad.wav', 330);
+  await launch(bundle);
+  await dropFiles([kick], await lanePoint('trk_a', 0));
+  await expect.poll(async () => (await clips()).length).toBe(1);
+  await app!.evaluate(({ dialog }, chosen) => {
+    (dialog as unknown as Record<string, unknown>).showOpenDialog = async () => ({ canceled: false, filePaths: chosen });
+  }, [pad]);
+  await openMedia(page);
+  await page.getByTestId('media-import').click();
+  await page.getByTestId('import-confirm').click();
+  await expect(page.locator('[data-testid^="media-row-"]')).toHaveCount(2);
+  // Every row draws its waveform once the peaks arrive.
+  await expect.poll(() => page.locator('.mrow canvas.wf').evaluateAll((all) => all.filter((c) => (c as HTMLCanvasElement).width > 0).length)).toBe(2);
+  await expect(page.getByTestId('media-filter-all')).toHaveText('All 2');
+  await page.getByTestId('media-filter-unused').click();
+  await expect(page.locator('[data-testid^="media-row-"]')).toHaveCount(1);
+  const unused = (await mediaRows())[0]!;
+  await expect(page.getByTestId(`media-row-${unused}`)).toContainText('Unused');
+  await page.getByTestId('media-filter-all').click();
+  // Insert at cursor with Enter: one command.execute, on the selected track at the position.
+  await page.getByTestId('track-header-trk_c').click();
+  await openMedia(page);
+  const executes = await sent('command.execute');
+  await page.getByTestId(`media-row-${unused}`).click();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('clip-count')).toHaveText('2');
+  expect(await sent('command.execute')).toBe(executes + 1);
+  await expect.poll(async () => (await clips()).some((c) => c.trackId === 'trk_c' && c.mediaId === unused)).toBe(true);
+  // F2 renames the selected media in the tab; the project's F2 stays the track's.
+  await page.getByTestId(`media-row-${unused}`).click();
+  await page.keyboard.press('F2');
+  const field = page.getByTestId('media-rename-input');
+  await expect(field).toBeFocused();
+  await field.fill('Pad');
+  await field.press('Enter');
+  await expect(page.getByTestId(`media-name-${unused}`)).toHaveText('Pad');
+});
+
+// The rows are a listbox with one tabbable row (11.2, what works today keeps
+// working): the keyboard alone selects a row, Inserts it at the cursor with
+// Enter and reaches Remove, as the per-row Remove button allowed before.
+test('the keyboard alone selects a row (Space, the arrows), inserts it with Enter and removes an unused file', async () => {
+  const bundle = prepare();
+  cli('import', bundle, demo('kick.wav', 110), '--media-id', 'med_kick');
+  cli('import', bundle, demo('pad.wav', 330), '--media-id', 'med_pad');
+  await launch(bundle);
+  await page.getByTestId('track-header-trk_b').click();
+  await openMedia(page);
+  await expect(page.locator('[data-testid^="media-row-"]')).toHaveCount(2);
+  const [first, second] = await mediaRows();
+  const row = (id: string) => page.getByTestId(`media-row-${id}`);
+  // Nothing selected: the first row is the one tab stop.
+  await expect(row(first!)).toHaveAttribute('tabindex', '0');
+  await expect(row(second!)).toHaveAttribute('tabindex', '-1');
+  await row(first!).focus();
+  await page.keyboard.press('Space');
+  await expect(row(first!)).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('media-remove')).toBeEnabled();
+  // Space selected the row; it did not start playback.
+  expect(await sent('transport.play')).toBe(0);
+  await page.keyboard.press('ArrowDown');
+  await expect(row(second!)).toHaveAttribute('aria-selected', 'true');
+  await expect(row(second!)).toBeFocused();
+  await expect(row(second!)).toHaveAttribute('tabindex', '0');
+  // Enter on the selected row: Insert at cursor, one command.execute, on the selected track.
+  const executes = await sent('command.execute');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('clip-count')).toHaveText('1');
+  expect(await sent('command.execute')).toBe(executes + 1);
+  await expect.poll(async () => (await clips()).map((c) => [c.trackId, c.mediaId])).toEqual([['trk_b', second]]);
+  // Up selects the unused file again; Tab reaches the footer's Remove past Insert and Rename.
+  await row(second!).focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(row(first!)).toHaveAttribute('aria-selected', 'true');
+  await expect(row(first!)).toBeFocused();
+  for (const id of ['media-insert', 'media-rename', 'media-remove']) {
+    await page.keyboard.press('Tab');
+    await expect(page.getByTestId(id)).toBeFocused();
+  }
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-testid^="media-row-"]')).toHaveCount(1);
+  await expect(row(second!)).toBeVisible();
+});

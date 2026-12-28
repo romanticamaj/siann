@@ -1,21 +1,27 @@
-// The Meter tab (m5b-ui-meter; UI redesign UR-14, 2.1, 3.0, 5.3): the right
-// zone's third tab, ported from the mockup's tab row (mockup.html line 303:
-// span.tab[tab-meter] with the bars icon and the catalog label). The mockup
-// draws the label only; the panel is built from the shared rules (.z-head,
-// .meter, .ch, .readout, .btn) and laid out by shell.css with existing tokens:
+// The Meter tab (m5b-ui-meter, m5c-ui-media-meter; UI redesign UR-14, 2.1,
+// 3.0, 5.3, 11.1 "The Meter tab"; the mix-ai mockup's meter section): the
+// right zone's third tab, its panel ported from the mockup's markup:
 //
 //   div.meter-panel
-//     div.z-head                   the master's name
-//     div.meter-panel-body
-//       div.meter > div.ch x2      the master's two channel wells (the canvas paints them)
-//       div.meter-panel-values     .readout rows: the peak value (button.pk, a
-//                                  click resets the peak and the clip), then
-//                                  momentary, short-term and integrated, each
-//                                  label, value (written by the meter surface)
-//                                  and unit; the reset of the integrated value
-//                                  (button.btn, only with meter.reset_loudness)
+//     div.agent                    b the master's name, span.st "post-fader ·
+//                                  click not included", the options gear
+//     div.mp
+//       div
+//         div.bigmeter             .scale (the strips' signed labels at the
+//                                  taper's positions), div.ch x2 (the canvas
+//                                  paints them over the tab's height)
+//         button.btn.small         the peak value (Peak, span.num); a click resets it
+//       div.mv
+//         div                      Short-term (3 s), .big value + LUFS, .lbar
+//                                  (the bar and the target's line), .lticks
+//         div.pair                 Momentary and Integrated (.mid)
+//         div                      Target: select.field, .delta
+//         label.chkrow             reset when playback starts (with meter.reset_loudness)
+//         button.btn.small         Reset meters: integrated loudness and peaks (with meter.reset_loudness)
 //     canvas.meter-panel-canvas
 //
+// Every value (peak, loudness, the bar, the target's line, the line under
+// the target) is written from the animation frame, never through React.
 // Without features.loudness the tab is absent and its box an empty
 // span.tab-meter-empty (UI redesign 3.0), and a stored Meter tab shows Plans.
 
@@ -40,6 +46,7 @@ import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
 import { LAYOUT_KEY } from '../../src/renderer/shell/layout';
 import { createLayoutStore } from '../../src/renderer/shell/layout-store';
 import { MeterPanel } from '../../src/renderer/shell/MeterPanel';
+import { MeterSettingsStore } from '../../src/renderer/model/meter-settings';
 import { Shell } from '../../src/renderer/shell/Shell';
 import { ToastStore } from '../../src/renderer/shell/toast-store';
 import { FakeSocket, until } from './support/fakes';
@@ -77,11 +84,11 @@ function fakeRealtime(): RealtimeClient {
   } as unknown as RealtimeClient;
 }
 
-function panel(caps: Capabilities = FULL): string {
+function panel(caps: Capabilities = FULL, settings = new MeterSettingsStore(null)): string {
   const realtime = fakeRealtime();
   return renderToStaticMarkup(
     <CapabilitiesContext.Provider value={caps}>
-      <MeterPanel client={offlineClient()} realtime={realtime} store={new MeterStore(realtime)} />
+      <MeterPanel client={offlineClient()} realtime={realtime} store={new MeterStore(realtime)} settings={settings} />
     </CapabilitiesContext.Provider>,
   );
 }
@@ -179,51 +186,109 @@ test('without features.loudness the Meter tab is absent and its box is an empty 
   assert.equal(box.children.length, 0);
 });
 
-test('the Meter panel: a zone head, the master\'s two channel wells, the peak value, three loudness readouts and the reset', () => {
-  const root = find(parse(panel()), (n) => n.classes.includes('meter-panel'))!;
-  assert.ok(root, 'div.meter-panel');
-  assert.equal(root.attrs['data-testid'], 'meter-panel');
-  assert.deepEqual(root.children.map(sig), ['div.z-head', 'div.meter-panel-body', 'canvas.meter-panel-canvas']);
-  assert.equal(textOf(root.children[0]!), 'Master');
-  const [body] = [root.children[1]!];
-  assert.deepEqual(body.children.map(sig), ['div.meter', 'div.meter-panel-values']);
-  const meter = body.children[0]!;
-  assert.equal(meter.attrs['data-testid'], 'meter-panel-master');
-  assert.deepEqual(meter.children.map(sig), ['div.ch', 'div.ch']);
-  const values = body.children[1]!;
-  assert.deepEqual(values.children.map(sig), ['div.readout', 'div.readout', 'div.readout', 'div.readout', 'button.btn']);
-  // The peak value reuses the strip's PeakValue: button.pk, its text written by the surface.
-  const [peak, momentary, shortTerm, integrated] = values.children;
-  assert.deepEqual(peak!.children.map(sig), ['span', 'button.pk']);
-  assert.equal(textOf(peak!.children[0]!), 'Peak');
-  const pk = peak!.children[1]!;
-  assert.equal(pk.attrs['data-testid'], 'meter-panel-peak');
-  assert.equal(pk.attrs['aria-label'], 'Master peak; click to reset');
-  assert.equal(textOf(pk), '');
-  for (const [row, label, id] of [
-    [momentary!, 'Momentary', 'loudness-momentary'],
-    [shortTerm!, 'Short-term', 'loudness-short-term'],
-    [integrated!, 'Integrated', 'loudness-integrated'],
-  ] as const) {
-    assert.deepEqual(row.children.map(sig), ['span', 'span', 'span'], label);
-    assert.equal(textOf(row.children[0]!), label);
-    assert.equal(row.children[1]!.attrs['data-testid'], id);
-    assert.equal(textOf(row.children[1]!), '', `${label}: written by the surface, not React`);
-    assert.equal(textOf(row.children[2]!), 'LUFS');
-  }
-  const reset = values.children[4]!;
-  assert.equal(reset.tag, 'button');
-  assert.equal(reset.attrs.type, 'button');
-  assert.equal(reset.attrs['data-testid'], 'meter-reset-loudness');
-  assert.equal(textOf(reset), 'Reset');
+// The mix-ai mockup's meter section (the reference of 11.2).
+const MIX_AI = path.resolve(__dirname, '..', '..', '..', '..', 'docs', 'superpowers', 'specs', '2026-12-20-siann-ux-review', 'mix-ai', 'mockup.html');
+function mockupMeter(): Node {
+  const source = fs.readFileSync(MIX_AI, 'utf8').replace(/\r\n/g, '\n');
+  const at = source.indexOf('<section data-module="meter">');
+  return parse(source.slice(at, source.indexOf('</section>', at)));
+}
+const root = (markup: string) => find(parse(markup), (n) => n.classes.includes('meter-panel'))!;
+const byTestId = (node: Node, id: string) => find(node, (n) => n.attrs['data-testid'] === id);
+
+test('the Meter panel is the mockup\'s: .agent, then .mp with the big meter and the peak beside .mv', () => {
+  const mock = mockupMeter();
+  const mp = find(mock, (n) => n.classes.includes('mp'))!;
+  const panelRoot = root(panel());
+  assert.equal(panelRoot.attrs['data-testid'], 'meter-panel');
+  assert.deepEqual(panelRoot.children.map(sig), ['div.agent', 'div.mp', 'canvas.meter-panel-canvas']);
+  const agent = panelRoot.children[0]!;
+  assert.deepEqual(agent.children.map(sig).slice(0, 2), find(mock, (n) => n.classes.includes('agent'))!.children.map(sig));
+  assert.equal(textOf(agent.children[0]!), 'Master');
+  assert.equal(textOf(agent.children[1]!), 'post-fader · click not included');
+  const gear = agent.children[2]!;
+  assert.equal(sig(gear), 'button.iconbtn');
+  assert.equal(gear.attrs['data-testid'], 'meter-options');
+  assert.equal(gear.attrs['aria-haspopup'], 'menu');
+  assert.equal(gear.attrs['aria-label'], 'Meter options');
+  const ours = panelRoot.children[1]!;
+  assert.deepEqual(ours.children.map(sig), mp.children.map(sig));
+  const [left, mv] = ours.children as [Node, Node];
+  assert.deepEqual(left.children.map(sig), mp.children[0]!.children.map(sig));
+  const big = left.children[0]!;
+  assert.equal(big.attrs['data-testid'], 'meter-panel-master');
+  assert.deepEqual(big.children.map(sig), ['div.scale', 'div.ch', 'div.ch']);
+  assert.deepEqual(big.children[0]!.children.map(textOf), ['+6', '0', '-6', '-12', '-24', '-40', '-60']);
+  const peak = left.children[1]!;
+  assert.equal(peak.attrs['data-testid'], 'meter-panel-peak');
+  assert.equal(peak.attrs['aria-label'], 'Master peak; click to reset');
+  assert.deepEqual(peak.children.map(sig), ['span', 'span.num']);
+  assert.equal(textOf(peak.children[0]!), 'Peak');
+  assert.equal(textOf(peak.children[1]!), '', 'written by the surface');
+  assert.deepEqual(mv.children.map(sig), mp.children[1]!.children.map(sig));
   // Every colour of the panel is a token.
-  for (const el of findAll(root, (n) => 'style' in n.attrs)) assert.doesNotMatch(el.attrs.style!, /#|rgb|\d+px/, el.attrs.style);
+  for (const el of findAll(panelRoot, (n) => 'style' in n.attrs)) assert.doesNotMatch(el.attrs.style!, /#|rgb|\d+px/, el.attrs.style);
 });
 
-test('the reset exists only when the engine lists meter.reset_loudness', () => {
-  const root = find(parse(panel(WITHOUT_RESET)), (n) => n.classes.includes('meter-panel'))!;
-  const values = find(root, (n) => n.classes.includes('meter-panel-values'))!;
-  assert.deepEqual(values.children.map(sig), ['div.readout', 'div.readout', 'div.readout', 'div.readout']);
+test('the loudness column: short-term large with its bar and ticks, momentary and integrated, the target, the option and the reset', () => {
+  const mv = find(root(panel()), (n) => n.classes.includes('mv'))!;
+  const [short, pair, target, option, reset] = mv.children as [Node, Node, Node, Node, Node];
+  assert.deepEqual(short.children.map(sig), ['div.k', 'div.big', 'div.lbar', 'div.lticks']);
+  assert.equal(textOf(short.children[0]!), 'Short-term (3 s)');
+  const value = byTestId(short, 'loudness-short-term')!;
+  assert.equal(textOf(value), '', 'written by the surface, not React');
+  assert.equal(textOf(find(short.children[1]!, (n) => n.tag === 'small')!), 'LUFS');
+  assert.deepEqual(short.children[2]!.children.map((n) => [n.tag, n.attrs['data-testid']]), [['i', 'meter-short-bar'], ['u', 'meter-target-line']]);
+  assert.deepEqual(short.children[3]!.children.map(textOf), ['-30', '-24', '-18', '-12', '-6', '0']);
+  assert.deepEqual(pair.children.map((d) => [textOf(d.children[0]!), d.children[1]!.attrs['data-testid'], textOf(d.children[1]!)]), [
+    ['Momentary (0.4 s)', 'loudness-momentary', ''],
+    ['Integrated (song)', 'loudness-integrated', ''],
+  ]);
+  assert.deepEqual(target.children.map(sig), ['div.k', 'select.field', 'div.delta']);
+  assert.equal(textOf(target.children[0]!), 'Target');
+  const select = target.children[1]!;
+  assert.equal(select.attrs['data-testid'], 'meter-target');
+  assert.equal(select.attrs['aria-label'], 'Loudness target');
+  assert.deepEqual(select.children.map((o) => [o.attrs.value, textOf(o)]), [
+    ['-14', '-14 LUFS (streaming)'],
+    ['-16', '-16 LUFS (podcasts)'],
+    ['-23', '-23 LUFS (broadcast, EBU R128)'],
+  ]);
+  assert.ok('selected' in select.children[0]!.attrs, '-14 by default');
+  assert.equal(target.children[2]!.attrs['data-testid'], 'meter-delta');
+  assert.equal(textOf(target.children[2]!), '', 'written by the surface');
+  const box = find(option, (n) => n.tag === 'input')!;
+  assert.equal(box.attrs.type, 'checkbox');
+  assert.equal(box.attrs['data-testid'], 'meter-reset-on-play');
+  assert.ok('checked' in box.attrs, 'on by default');
+  assert.equal(textOf(option), 'Reset on play');
+  assert.equal(reset.attrs['data-testid'], 'meter-reset-loudness');
+  assert.equal(reset.attrs.type, 'button');
+  assert.equal(textOf(reset), 'Reset meters');
+});
+
+test('the kept settings show: a kept target is selected and a kept "off" unticks the option', () => {
+  const settings = new MeterSettingsStore(null);
+  settings.set({ target: -23, resetOnPlay: false });
+  const mv = find(root(panel(FULL, settings)), (n) => n.classes.includes('mv'))!;
+  const select = byTestId(mv, 'meter-target')!;
+  assert.ok('selected' in select.children[2]!.attrs);
+  assert.ok(!('checked' in byTestId(mv, 'meter-reset-on-play')!.attrs));
+});
+
+test('the option and the reset exist only when the engine lists meter.reset_loudness', () => {
+  const mv = find(root(panel(WITHOUT_RESET)), (n) => n.classes.includes('mv'))!;
+  assert.deepEqual(mv.children.map(sig), ['div', 'div.pair', 'div']);
+  assert.equal(byTestId(mv, 'meter-reset-on-play'), undefined);
+  assert.equal(byTestId(mv, 'meter-reset-loudness'), undefined);
+});
+
+test('the panel uses the tab\'s height: the big meter is no fixed height', () => {
+  const css = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'renderer', 'shell.css'), 'utf8');
+  const rule = /\.meter-panel \.bigmeter\s*\{([^}]*)\}/.exec(css);
+  assert.ok(rule, '.meter-panel .bigmeter');
+  assert.doesNotMatch(rule![1]!, /(^|;)\s*height\s*:/, 'no fixed height');
+  assert.match(css, /\.meter-panel \.mp\s*\{[^}]*flex:\s*1/);
 });
 
 test('resetLoudness sends meter.reset_loudness {} once', async () => {
@@ -255,10 +320,13 @@ test('resetLoudness sends meter.reset_loudness {} once', async () => {
 });
 
 test('no loudness value passes through React state: the panel and the loudness row read no store while rendering', () => {
-  for (const file of [path.join(SRC, 'shell', 'MeterPanel.tsx'), path.join(SRC, 'shell', 'dsp-load.ts')]) {
+  for (const file of [path.join(SRC, 'shell', 'dsp-load.ts'), path.join(SRC, 'shell', 'DspPanel.tsx'), path.join(SRC, 'model', 'loudness-target.ts')]) {
     const source = fs.readFileSync(file, 'utf8');
     assert.doesNotMatch(source, /useState\(|useSyncExternalStore\(|useReducer\(/, path.basename(file));
   }
+  // The panel keeps its settings and the menu's open state in React; no value of a meter does.
+  const meterPanel = fs.readFileSync(path.join(SRC, 'shell', 'MeterPanel.tsx'), 'utf8');
+  assert.doesNotMatch(meterPanel, /useSyncExternalStore\(\s*realtime|loudness\.read\(|store\.read\(/);
   const strip = fs.readFileSync(path.join(SRC, 'mixer', 'Strip.tsx'), 'utf8');
   const loudness = strip.slice(strip.indexOf('function LoudnessValue'), strip.indexOf('}', strip.indexOf('return <span', strip.indexOf('function LoudnessValue'))));
   assert.ok(loudness.length > 0, 'Strip.tsx has LoudnessValue');

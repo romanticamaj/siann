@@ -9,6 +9,11 @@
 // when its lane is new or its track went away, and clip.place at the
 // position with the media's frames as its length, at the snapshot's
 // revision. Framework-free.
+//
+// The files of one import (m5c-ui-media-meter; UI redesign 11.1, "One undo
+// for an import") are placed together: batchPlacementCommand makes one
+// command list for all of them, so one command.execute and one revision, and
+// one undo removes every clip and track the import placed.
 
 import type { Snapshot } from '../model/read-model';
 import { newClipId, type TimelineCommand } from './commands';
@@ -82,4 +87,60 @@ export function placementCommand(snapshot: Snapshot, lane: DropLane, media: Plac
     length: media.frames,
   });
   return { expectedRevision: snapshot.revision, commands };
+}
+
+// One file of an import: its lane, the new lane it shares with other files
+// (`group`; files of one new lane share its track), the media and where it starts.
+export interface BatchItem {
+  readonly lane: DropLane;
+  readonly group?: number;
+  readonly media: PlacedMedia;
+  readonly position: bigint;
+}
+
+// One command list for the files of an import, in their order: a track.add
+// per new lane (named after its first file's media) or per track that went
+// away (its files then share the new track), and a clip.place per file.
+// Null when there is nothing to place.
+export function batchPlacementCommand(snapshot: Snapshot, items: readonly BatchItem[], ids: PlacementIds = {}): TimelineCommand | null {
+  if (items.length === 0) return null;
+  const commands: Array<Record<string, unknown>> = [];
+  const tracks = new Map<string, string>();
+  items.forEach((item, index) => {
+    const existing = item.lane.trackId;
+    let trackId: string;
+    if (existing !== null && snapshot.entities[`track:${existing}`]) {
+      trackId = existing;
+    } else {
+      const key = existing !== null ? `gone:${existing}` : `new:${item.group ?? `i${index}`}`;
+      const made = tracks.get(key);
+      if (made === undefined) {
+        trackId = (ids.trackId ?? newTrackId)();
+        tracks.set(key, trackId);
+        commands.push({ op: 'track.add', trackId, name: item.media.name && item.media.name !== '' ? item.media.name : item.media.mediaId, channels: NEW_TRACK_CHANNELS });
+      } else {
+        trackId = made;
+      }
+    }
+    commands.push({
+      op: 'clip.place',
+      clipId: (ids.clipId ?? newClipId)(),
+      trackId,
+      mediaId: item.media.mediaId,
+      position: { domain: 'audio', value: (item.position < 0n ? 0n : item.position).toString() },
+      sourceStart: '0',
+      length: item.media.frames,
+    });
+  });
+  return { expectedRevision: snapshot.revision, commands };
+}
+
+// One after another from `start`: each file starts where the previous one ends.
+export function sequentialPositions(start: bigint, lengths: readonly string[]): bigint[] {
+  let at = start < 0n ? 0n : start;
+  return lengths.map((length) => {
+    const here = at;
+    at += BigInt(length);
+    return here;
+  });
 }

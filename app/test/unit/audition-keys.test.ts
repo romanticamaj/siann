@@ -34,7 +34,7 @@ test('the command ids and the preset rows', () => {
   // No other row takes these chords; Enter and NumpadEnter keep theirs.
   assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'Shift+A').map((b) => b.commandId), ['audition.flip']);
   assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'Mod+Enter').map((b) => b.commandId), ['plans.primary']);
-  assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'Enter').map((b) => b.commandId), ['focus.enterZone']);
+  assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'Enter' && b.scope !== 'right').map((b) => b.commandId), ['focus.enterZone']);
   assert.deepEqual(CUBASE_PRESET.filter((b) => b.chord === 'NumpadEnter').map((b) => b.commandId), ['transport.start']);
   // Cubase's Select None is Ctrl+Shift+A (research 7.2): not taken by the
   // audition; it is edit.selectNone's (m5b-ui-edit-more).

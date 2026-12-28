@@ -138,6 +138,11 @@ export const CUBASE_PRESET: readonly Binding[] = [
   // Ctrl+P (Cmd+P), Cubase's Open Pool, opens the right zone on it. P, Alt+P,
   // Shift+P and Mod+Alt+P keep theirs.
   { chord: 'Mod+P', commandId: 'media.open', scope: 'window' },
+  // The Media tab's footer (m5c-ui-media-meter; spec 11.1): Enter inserts the
+  // selected media at the cursor and F2 renames it, in the right zone; the
+  // window's Enter (focus.enterZone) and the project zone's F2 keep theirs.
+  { chord: 'Enter', commandId: 'media.insert', scope: 'right' },
+  { chord: 'F2', commandId: 'media.rename', scope: 'right' },
   // Projects (m5b-ui-project; spec 3.6; research/cubase.md 7): Cubase's New
   // Project, Open and Save. The File menu shows them as its accelerators and
   // registers none. Studio Setup and Open Recent have no key.

@@ -566,6 +566,10 @@ export class Walkthrough {
     await page.keyboard.press(`${MOD}+KeyP`);
     await expect(page.getByTestId('media-tab')).toBeVisible();
     await page.getByTestId('media-import').click();
+    // The import options (m5c-ui-media-meter): the media list only, Enter imports.
+    await expect(page.getByTestId('import-mode-list')).toBeChecked();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('import-dialog')).toHaveCount(0);
     await expect(page.locator('[data-testid^="media-row-"]')).toHaveCount(3, { timeout: 30_000 });
     const used = new Set((await this.doc()).clips.map((c) => c.mediaId));
     const rows = await page.locator('[data-testid^="media-row-"]').evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')!.slice('media-row-'.length)));

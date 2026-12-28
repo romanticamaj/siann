@@ -97,6 +97,12 @@ export const COMMAND_IDS = [
   // The Media tab (m5b-ui-media; UR-5, spec 10.8, 1), which replaced the
   // Pool: Cubase's Open Pool key opens it.
   'media.open',
+  // The Media tab's Insert at cursor and Rename (Enter and F2 in the right
+  // zone, while a row is selected) and Import Audio Files... (no key, from
+  // the Project menu) (m5c-ui-media-meter; spec 11.1).
+  'media.insert',
+  'media.rename',
+  'media.import',
   // Projects and audio setup (m5b-ui-project; spec 3.6, UR-4): New Project,
   // Open and Save on Cubase's keys; Studio Setup and the ten Open Recent
   // entries without a key, from the application menu. New, Open and the
