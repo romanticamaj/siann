@@ -50,7 +50,9 @@ if(SIANN_BUILD_TESTS)
   if(SIANN_WITH_HEADLESS)
     # The LV2 test plugin from its bundle, and the headless devices (m7-headless-host).
     target_sources(siann_engine_host_tests PRIVATE tests/engine_headless_device_test.cpp)
-    target_include_directories(siann_engine_host_tests PRIVATE src)
+    # jack_server.hpp: the dummy jackd the JACK case runs against.
+    target_include_directories(siann_engine_host_tests PRIVATE src
+      "${PROJECT_SOURCE_DIR}/libs/host_headless/tests")
     add_dependencies(siann_engine_host_tests siann_test_plugin_LV2)
     target_compile_definitions(siann_engine_host_tests PRIVATE
       SIANN_TEST_PLUGIN_LV2="$<TARGET_PROPERTY:siann_test_plugin_LV2,SIANN_PLUGIN_FILE>")

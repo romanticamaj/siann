@@ -1,127 +1,44 @@
 // JackAudioDevice (m7-headless-host) against a real JACK server: a jackd child with
-// the dummy backend and a server name of its own, so a JACK the machine already
-// runs is never touched. Without jackd on PATH the server tests skip with the reason
-// in the test matrix (section 3); the no-server and no-library answers never skip.
+// the dummy backend and a server name of its own (jack_server.hpp), so a JACK the
+// machine already runs is never touched. HeadlessAudioDevice, the headless engine's
+// device, reaches it through "JACK/<server>" and lists the default server. Without
+// jackd on PATH the server tests skip with the reason in the test matrix (section 3);
+// the no-server and no-library answers never skip.
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
-#include <chrono>
-#include <csignal>
 #include <cstdint>
-#include <cstdlib>
-#include <fcntl.h>
-#include <functional>
-#include <spawn.h>
+#include <memory>
 #include <string>
-#include <sys/wait.h>
-#include <thread>
 #include <unistd.h>
 #include <vector>
 
+#include "jack_server.hpp"
+#include "scripted_pcm.hpp"
+#include "siann/host/headless_audio_device.hpp"
 #include "siann/host/jack_audio_device.hpp"
 #include "siann/rt/realtime_thread.hpp"
 
-extern char** environ;
-
+using siann::headless_test::DefaultJackServer;
+using siann::headless_test::JackServer;
+using siann::headless_test::kJackPeriod;
+using siann::headless_test::kNoJackdReason;
+using siann::headless_test::onPath;
+using siann::headless_test::waitFor;
 using siann::host::AudioBufferView;
 using siann::host::AudioDeviceConfig;
 using siann::host::DeviceError;
+using siann::host::HeadlessAudioDevice;
 using siann::host::JackAudioDevice;
 
 namespace {
 
-constexpr int kPeriod = 256;
-
-bool onPath(const std::string& program) {
-    const char* path = std::getenv("PATH");
-    std::string rest = path != nullptr ? path : "";
-    while (!rest.empty()) {
-        const auto colon = rest.find(':');
-        const std::string dir = rest.substr(0, colon);
-        if (!dir.empty() && ::access((dir + "/" + program).c_str(), X_OK) == 0) {
-            return true;
-        }
-        rest = colon == std::string::npos ? "" : rest.substr(colon + 1);
-    }
-    return false;
-}
-
-void waitFor(const std::function<bool()>& condition, std::chrono::seconds limit = std::chrono::seconds(20)) {
-    const auto deadline = std::chrono::steady_clock::now() + limit;
-    while (!condition() && std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::yield();
-    }
-}
+constexpr int kPeriod = kJackPeriod;
 
 AudioDeviceConfig config(const std::string& id, int inputs, int outputs) {
-    AudioDeviceConfig c;
-    c.deviceId = id;
-    c.sampleRate = 48'000;
-    c.bufferFrames = kPeriod;
-    c.inputChannels = inputs;
-    c.outputChannels = outputs;
-    return c;
+    return siann::headless_test::jackConfig(id, inputs, outputs);
 }
-
-// jackd -n <name> -d dummy, for the length of a scope.
-class JackServer {
-public:
-    JackServer() : name_("siann-test-" + std::to_string(::getpid())) {
-        std::vector<std::string> args{"jackd", "--no-realtime", "-n", name_, "-d", "dummy",
-                                      "-r", "48000", "-p", std::to_string(kPeriod), "-C", "2", "-P", "2"};
-        std::vector<char*> argv;
-        for (auto& a : args) {
-            argv.push_back(a.data());
-        }
-        argv.push_back(nullptr);
-        posix_spawn_file_actions_t actions;
-        posix_spawn_file_actions_init(&actions);
-        posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
-        posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
-        if (posix_spawnp(&pid_, "jackd", &actions, nullptr, argv.data(), environ) != 0) {
-            pid_ = -1;
-        }
-        posix_spawn_file_actions_destroy(&actions);
-    }
-    ~JackServer() {
-        if (pid_ > 0) {
-            ::kill(pid_, SIGTERM);
-            int status = 0;
-            ::waitpid(pid_, &status, 0);
-        }
-    }
-    JackServer(const JackServer&) = delete;
-    JackServer& operator=(const JackServer&) = delete;
-
-    const std::string& name() const { return name_; }
-    // Polls until a client gets in: the server says nothing else when it is ready.
-    bool ready() {
-        bool up = false;
-        waitFor([&] {
-            JackAudioDevice probe({"libjack.so.0", false, false, "siann-probe"});
-            try {
-                probe.open(config("JACK/" + name_, 0, 1));
-                up = true;
-            } catch (const DeviceError&) {
-            }
-            return up;
-        });
-        return up;
-    }
-    void kill() {
-        if (pid_ > 0) {
-            ::kill(pid_, SIGKILL);
-            int status = 0;
-            ::waitpid(pid_, &status, 0);
-            pid_ = -1;
-        }
-    }
-
-private:
-    std::string name_;
-    pid_t pid_ = -1;
-};
 
 }  // namespace
 
@@ -149,7 +66,7 @@ TEST_CASE("No JACK library, or no server of that name, is no_device", "[jack]") 
 
 TEST_CASE("On a dummy JACK server the device keeps the stop contract, and what it plays comes back", "[jack]") {
     if (!onPath("jackd")) {
-        SKIP("jackd is not installed (test matrix, section 3: JACK server tests)");
+        SKIP(kNoJackdReason);
     }
     JackServer server;
     REQUIRE(server.ready());
@@ -204,7 +121,7 @@ TEST_CASE("On a dummy JACK server the device keeps the stop contract, and what i
 
 TEST_CASE("A JACK server that goes away stops the device and reports it lost", "[jack]") {
     if (!onPath("jackd")) {
-        SKIP("jackd is not installed (test matrix, section 3: JACK server tests)");
+        SKIP(kNoJackdReason);
     }
     JackServer server;
     REQUIRE(server.ready());
@@ -228,4 +145,63 @@ TEST_CASE("A JACK server that goes away stops the device and reports it lost", "
     CHECK_FALSE(handlerRealtime.load());
     device.stop();  // safe after the device stopped itself
     device.close();
+}
+
+TEST_CASE("HeadlessAudioDevice opens JACK/<server> on JACK and lists JACK/default when the default server answers",
+          "[jack][headless]") {
+    if (!onPath("jackd")) {
+        SKIP(kNoJackdReason);
+    }
+    JackServer server("headless");
+    REQUIRE(server.ready());
+    // An ALSA open of the same id would succeed here with what the script grants
+    // (44.1 kHz, 128 frames), so only JACK's answer passes.
+    auto script = std::make_shared<siann::headless_test::PcmScript>();
+    script->playback = siann::headless_test::granted(44'100, 2, 128, siann::host::PcmFormat::s16);
+    script->capture = script->playback;
+    auto io = std::make_shared<siann::headless_test::ScriptedPcmIo>(script);
+
+    HeadlessAudioDevice device(io);
+    const auto status = device.open(config("JACK/" + server.name(), 0, 2));
+    CHECK(status.sampleRate == 48'000);
+    CHECK(status.bufferFrames == kPeriod);
+    CHECK(status.outputChannels == 2);
+    CHECK(script->requests.empty());
+    REQUIRE(device.details().has_value());
+    CHECK(device.details()->sampleRates == std::vector<std::int64_t>{48'000});
+    std::atomic<std::uint64_t> calls{0};
+    std::atomic<bool> realtime{false};
+    device.start([&](const AudioBufferView&, const AudioBufferView& out) {
+        realtime.store(siann::rt::isRealtimeThread());
+        out.clear();
+        calls.fetch_add(1);
+    });
+    waitFor([&] { return calls.load() > 10; });
+    device.stop();
+    device.close();
+    CHECK(calls.load() > 10);
+    CHECK(realtime.load());
+
+    const auto jackEntries = [&] {
+        std::vector<siann::host::HeadlessDeviceEntry> jack;
+        for (const auto& entry : HeadlessAudioDevice::list(*io)) {
+            if (entry.type == "JACK") {
+                jack.push_back(entry);
+            }
+        }
+        return jack;
+    };
+    {
+        // The default server is the one JACK_DEFAULT_SERVER names: no server of
+        // that name, no JACK entry.
+        DefaultJackServer none("siann-no-such-server-" + std::to_string(::getpid()));
+        CHECK(jackEntries().empty());
+    }
+    DefaultJackServer ours(server.name());
+    const auto jack = jackEntries();
+    REQUIRE(jack.size() == 1);
+    CHECK(jack[0].name == "default");
+    CHECK(jack[0].output);
+    CHECK(jack[0].input);
+    CHECK_FALSE(jack[0].isDefault);
 }
