@@ -128,6 +128,47 @@ jobs:
         shell: bash
         run: ccache -s 2>/dev/null || sccache --show-stats 2>/dev/null || true
 
+  # The Linux arm64 headless build and test (m7-arm64-ci; spec, "Build, test and
+  # CI"). GitHub's hosted arm64 runner, free for a public repository, builds the
+  # core-only tree natively (no QEMU, no cross toolchain) and runs the whole
+  # suite at full speed. No JUCE and no desktop packages: the engine it builds
+  # must link nothing graphical.
+  native-arm64:
+    name: Native core (ubuntu arm64)
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    timeout-minutes: 90
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Runner is arm64
+        run: |
+          uname -m
+          test "$(uname -m)" = aarch64
+      - uses: ./.github/actions/compiler-cache
+        with:
+          name: native-arm64
+      - name: Configure
+        run: cmake -S native -B native/build/arm64 -DCMAKE_BUILD_TYPE=Debug -DSIANN_WERROR=ON
+      - name: Build
+        run: cmake --build native/build/arm64 --config Debug
+      - name: Test
+        run: ctest --test-dir native/build/arm64 -C Debug --output-on-failure --timeout 300 --no-tests=error
+      - name: Headless engine
+        run: |
+          engine=native/build/arm64/apps/engine/siann-engine
+          file "$engine"
+          file "$engine" | grep -q aarch64
+          ldd "$engine"
+          if ldd "$engine" | grep -Ei 'libX11|libxcb|libjuce'; then
+            echo "siann-engine links a graphical library" >&2
+            exit 1
+          fi
+      - name: Compiler cache statistics
+        if: always()
+        shell: bash
+        run: ccache -s 2>/dev/null || sccache --show-stats 2>/dev/null || true
+
   # Clang RealtimeSanitizer over the whole native suite (realtime, playback,
   # host_fake, cli and the sanitizer canaries). Every audio callback runs in
   # siann::rt::ScopedRealtimeThread, which is the sanitizer's realtime context
@@ -715,7 +756,7 @@ jobs:
   ci-ok:
     name: CI ok
     if: always()
-    needs: [changes, node, native, rtsan, bridge-engine, desktop, app, package]
+    needs: [changes, node, native, native-arm64, rtsan, bridge-engine, desktop, app, package]
     timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
