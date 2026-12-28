@@ -944,6 +944,31 @@ test('the main output pair, the test tone and the input meters are documented an
   }
 });
 
+// m6c-sidechain: a plugin slot's key source. The engine reports features.sidechain
+// and lists plugin.set_sidechain; every client fixture that lists the plugin slot
+// commands does so too, and the docs name the feature, the command, the slot's
+// field and its engine.status row.
+test('features.sidechain and plugin.set_sidechain are documented and in the fixtures', () => {
+  const full = JSON.parse(read(FULL));
+  assert.equal(full.features.sidechain, true, 'features.sidechain');
+  assert.ok(full.commands.includes('plugin.set_sidechain'), 'plugin.set_sidechain in capabilities-full.json');
+  for (const file of [FULL, ...SUBSETS]) {
+    const fixture = JSON.parse(read(file));
+    const slots = fixture.commands.includes('plugin.set_bypass');
+    assert.equal(fixture.features.sidechain === true, slots, `features.sidechain in ${file}`);
+    assert.equal(fixture.commands.includes('plugin.set_sidechain'), slots, `plugin.set_sidechain in ${file}`);
+  }
+  assert.match(read(SERVER_CPP), /\{"sidechain", Value\(true\)\}/);
+  assert.match(read('docs/schemas/protocol-core-v0.md'), /`sidechain`/);
+  const engine = read('docs/schemas/protocol-engine-v0.md');
+  assert.match(engine, /plugin\.set_sidechain \{slotId, source\}/);
+  assert.match(engine, /features\.sidechain/);
+  assert.match(engine, /routing_cycle/);
+  const plugins = read('docs/schemas/protocol-plugins-v0.md');
+  assert.match(plugins, /"sidechain": \{"trackId"/);
+  assert.match(read(MCP_DOC), /plugin\.set_sidechain/);
+});
+
 // m6c-engine-master-channel: the master's mute and inserts. The engine reports
 // features.masterMute and features.masterInserts and lists master.set_mute; the
 // client fixtures that hold them do so, and the docs name both features, the

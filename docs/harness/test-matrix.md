@@ -1663,8 +1663,49 @@ fixtures", app unit `capabilities`.
 
 | Feature | N | R | D | B | Platforms | Gaps |
 |---|---|---|---|---|---|---|
-| m6c-groups-vca (`Vca`, `Group`, `vca.*`, `group.*`, derived gain, format v7) | Y (`vca_group_test`, `group_vca_commands_test`, `vca_group_session_test`, `group_vca_methods_test`, graph `vca_fader_test`, `[vca]` in `offline_test` and `playback_test`; `commands_test`, `buses_methods_test`, `mcp_adapter_test` cascades) | Y (`vca_fader_test` with `siann_rt_alloc_guard`; `playback_test` `[vca]`: no recompile on a VCA's gain, mute or name) | Y (`read-model`, `edit-guard`, `capabilities`) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`) | 3 | - (no new method, so no MCP tool (rule 2): the commands go through `execute` and plans; 3: no UI and no part of the mockup; tour states changed: none) |
+| m6c-groups-vca (`Vca`, `Group`, `vca.*`, `group.*`, derived gain, format v7) | Y (`vca_group_test`, `group_vca_commands_test`, `vca_group_session_test`, `group_vca_methods_test`, graph `vca_fader_test`, `[vca]` in `offline_test` and `playback_test`; `commands_test`, `buses_methods_test`, `mcp_adapter_test` cascades) | Y (`vca_fader_test` with `siann_rt_alloc_guard`; `playback_test` `[vca]`: no recompile on a VCA's gain, mute or name) | - (nothing of it is JUCE-specific; the suite runs in the desktop build as well) | Y (`plan-hash`, `read-model-fixtures`, `fixture-parity`; layer U, the app's unit tests: `read-model`, `edit-guard`, `capabilities`) | 3 | - (no new method, so no MCP tool (rule 2): the commands go through `execute` and plans; 3: no UI and no part of the mockup; tour states changed: none) |
 | m6c-engine-master-channel (`Master.mute`, `Master.inserts`, `PluginSlot.master`, `master.set_mute`, `features.masterMute`, `features.masterInserts`) | Y (`[master]` in model `master_channel_test`, command `master_channel_commands_test`, session `master_session_test`, engine `plugin_graph_test`, playback `click_test`, `live_recompile_test` and `plugin_instances_test`, protocol `master_methods_test`, `plugin_methods_test` and `mcp_adapter_test`; the catalogs in `commands_test` (`[command]`, the list of names) and `cli_test` (the count)) | Y (`live_recompile_test` with `siann_rt_alloc_guard`: the mute is a parameter set, no recompile) | - (the fake plugin host stands for a real one; the null test runs against the same plugin on a bus) | Y (`fixture-parity` with `session-document-v6-master-channel.json` from `scripts/generate-model-fixtures.js`, `protocol-parity` with the capabilities fixtures) | 3 | - (no new method, so no MCP tool (rule 2): the command and `plugin.insert {master: true}` go through `execute` and plans; no UI, the strip's parts are `m6c-ui-master-channel`'s; tour states changed: none) |
+| m6c-sidechain (`PluginSlot.sidechain`, `plugin.set_sidechain`, the feeds relation and `routing_cycle`, `PluginInstance::processWithKey` and `sidechainChannels`, `features.sidechain`) | Y (model `sidechain_test`, command `sidechain_commands_test`, host_clap `clap_plugin_host_test` `[sidechain]`, graph `plugin_node_test` `[sidechain]` and `graph_test` `[sidechain]` (a monitored strip's keyed insert), engine `plugin_graph_test` `[sidechain]`, playback `sidechain_playback_test`, protocol `plugin_methods_test` `[sidechain]` and `mcp_adapter_test` `[sidechain]`, engine launch `engine_launch_test` `[sidechain]`) | Y (the same suite under RTSan; what runs on a realtime-marked thread there: `plugin_node_test` `[sidechain][rt]` and `clap_plugin_host_test` `[sidechain]`, both also counted by `siann_rt_alloc_guard`, and the graph driver's callback in `sidechain_playback_test`) | Y (`juce_plugin_host_test` `[sidechain]` on the three OSes, VST3: the key by port, a mono bus's mean, the bus enabled only while the slot is keyed, a plugin that refuses the bus, the bus changed during playback; `juce_plugin_host_mac_test` "plugin host: the key reaches an AU's sidechain bus by port" on macOS) | Y (`fixture-parity` with `session-document-v7-sidechain.json` from `scripts/generate-model-fixtures.js`, `protocol-parity`; layer U, the app's unit tests: `read-model`, the v7 sidechain fixture syncs and the slot types its source, and the capabilities fixtures carry `features.sidechain`) | 3 (AU on macOS only, 3.1) | - (no new method, so no MCP tool (rule 2): the command goes through `execute` and plans; 3: no UI and no part of the mockup; tour states changed: none) |
+
+Per acceptance item (`m6c-sidechain`): 1 (the null test) `plugin_graph_test`
+"PDC null test: a sidechain from the document lines up with the main input" and
+its variants (the latent insert on the key's track, a bus source, the keyed slot
+on a bus and on the master, an instance without the sidechain capability, an
+instance that has the capability and reports no sidechain channels: "A slot whose
+instance reports no sidechain channels gets no key port, edge or latency"), and
+what the key carries: "Soloing the keyed channel silences its key unless the
+source is soloed too" and "The key follows the source's gain, pan and VCA";
+`sidechain_playback_test` `[pdc]` (the same variants through the graph driver,
+each with an unkeyed 64-frame instance of the test plugin on the main path (with
+a track or a bus as the key's source, and in front of a keyed track, bus or master
+slot) or on the key's track, so the key and the main input arrive at different
+latencies), and
+`plugin.set_sidechain` during playback and the source's mute. Monitoring:
+`graph_test` "A monitored strip's keyed insert: the key edge keeps its
+compensation and the main edge's wait counts" and `sidechain_playback_test` "A
+monitored track's keyed insert adds the main edge's wait to the monitoring path".
+2 (the command)
+`sidechain_commands_test` (one revision on the slot, undo and redo, a plan step,
+`not_found` and `invalid_params`, `routing_cycle` from the four commands with the
+hash unchanged, `track.remove` and `bus.remove` cascades restored by one undo,
+`command.list`); `sidechain_test` (the field, its hash, the feeds relation and
+`validate()`, an empty id). 3 (the port) `clap_plugin_host_test` `[sidechain]` and
+`juce_plugin_host_test` `[sidechain]` (key equal to main is silence after the
+latency, no key keeps the main signal, a mono main view does not shift the key,
+a mono port takes the mean of the key's left and right, no allocation; for a
+VST3 also: the bus is enabled only while the slot is keyed, so a plugin that
+listens to an active bus still hears its main input unkeyed, a plugin that
+refuses the bus reports no capability and gets no key, and the bus changes
+during playback without allocating on the audio thread);
+`sidechain_playback_test` "The table enables an instance's sidechain bus while its
+slot is keyed, and only then" and "A keyed slot whose instance refuses its
+sidechain bus gets no key port" (the instance table and a render's instance set,
+with a test double of a bus on demand); `plugin_node_test` `[sidechain]`.
+4 `plugin_methods_test`
+`[sidechain]` (`engine.capabilities`, the `plugins[]` row, execute),
+`mcp_adapter_test` `[sidechain]`, `engine_launch_test` `[sidechain]` (a keyed CLAP
+slot through `render.start` nulls), `sidechain_test` (a document without the field
+hashes as before), `fixture-parity`, `protocol-parity`, app `read-model`.
 
 Per acceptance item (`m6c-groups-vca`): "VCA effects on derived gain are not
 touched entities" `group_vca_commands_test` (a VCA command declares the VCA
@@ -1769,8 +1810,11 @@ onto session.create, media.import, plans, session.save and render.start.
 - **macOS only**: AU hosting (`juce_plugin_host_mac_test.mm`, pluginval on the
   `.component`; since m6a-precision also an AU's lane values through
   `AudioUnitSetParameter`, "a parameter event reaches an AU at its block's
-  first sample", and since m6b-midi-graph an AU instrument, "an AU instrument gets each
-  note-on at its offset"), "the engine activates itself while an editor is open", AU sysex.
+  first sample", since m6b-midi-graph an AU instrument, "an AU instrument gets each
+  note-on at its offset", and since m6c-sidechain an AU's sidechain bus, "plugin
+  host: the key reaches an AU's sidechain bus by port": Audio Units exist on
+  macOS only, and the VST3 cases of the same check run on the three OSes),
+  "the engine activates itself while an editor is open", AU sysex.
   `i18n.spec.ts`'s `navigator.languages` test is **skipped** on macOS.
 - **Windows and macOS only**: the system's notification that the device list
   changed (`engine.devices_changed`, m5c-engine-device-info). JUCE's ALSA backend

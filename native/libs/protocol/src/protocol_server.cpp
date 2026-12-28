@@ -814,6 +814,12 @@ Value pluginStatusJson(const PluginStatus& plugin) {
     } else {
         out.emplace_back("trackId", Value(plugin.trackId));
     }
+    // m6c-sidechain: the slot's key source, {trackId} or {busId}, only when set.
+    if (plugin.sidechain) {
+        out.emplace_back("sidechain", plugin.sidechain->trackId.empty()
+                                          ? Value(Object{{"busId", Value(plugin.sidechain->busId)}})
+                                          : Value(Object{{"trackId", Value(plugin.sidechain->trackId)}}));
+    }
     if (plugin.error) {
         out.emplace_back("error", errorValue(plugin.error->first, plugin.error->second));
     }
@@ -2286,6 +2292,8 @@ struct ProtocolServer::Impl {
                                       // m6c-engine-master-channel: master.set_mute, plugin slots on the master.
                                       {"masterMute", Value(true)},
                                       {"masterInserts", Value(true)},
+                                      // m6c-sidechain: plugin.set_sidechain, a slot's key source.
+                                      {"sidechain", Value(true)},
                                       {"buses", Value(true)},
                                       {"sends", Value(true)},
                                       {"clipFades", Value(true)},

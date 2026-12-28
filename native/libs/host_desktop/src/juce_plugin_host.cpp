@@ -74,16 +74,18 @@ public:
                        int maxBlockFrames)
         : plugin_(std::move(plugin)), uid_(std::move(uid)), sampleRate_(static_cast<double>(sampleRate)),
           maxBlockFrames_(maxBlockFrames) {
+        // m6c-sidechain: whether the sidechain bus can be used, asked before
+        // prepareToPlay; the bus is left as the plugin had it (setSidechainEnabled
+        // enables it for a keyed slot).
+        sidechainUsable_ = probeSidechain();
         plugin_->prepareToPlay(sampleRate_, maxBlockFrames_);
-        inputChannels_ = plugin_->getTotalNumInputChannels();
-        outputChannels_ = plugin_->getTotalNumOutputChannels();
-        channels_ = std::max(inputChannels_, outputChannels_);
+        readLayout();
         if (channels_ > maxPluginChannels) {
             plugin_->releaseResources();
             throw PluginError("plugin_load_failed", "the plugin has more channels than the host processes");
         }
-        pointers_.assign(static_cast<std::size_t>(channels_), nullptr);
-        scratch_.assign(static_cast<std::size_t>(channels_) * static_cast<std::size_t>(maxBlockFrames_), 0.0f);
+        heldInputs_ = mainInputs_;
+        heldOutputs_ = outputChannels_;
         // Steinberg's limit, so a plugin within it never grows the buffer.
         midi_.ensureSize(static_cast<std::size_t>(kMaxBlockOutputEvents * midiEventBytes));
         spareMidi_.ensureSize(static_cast<std::size_t>(kMaxBlockOutputEvents * midiEventBytes));
@@ -94,7 +96,7 @@ public:
         prepareParameterEvents();
         capabilities_.midiInput = plugin_->acceptsMidi();
         capabilities_.midiOutput = plugin_->producesMidi();
-        capabilities_.sidechain = plugin_->getBusCount(true) > 1;
+        capabilities_.sidechain = sidechainUsable_;
         capabilities_.variableLatency = true;  // both formats can change it, and it is reported when they do
         capabilities_.editor = plugin_->hasEditor();
         readLatency();
@@ -116,21 +118,63 @@ public:
     int tailFrames() const override { return tailFrames_.load(std::memory_order_relaxed); }
 
     void process(const AudioBufferView& input, const AudioBufferView& output, EventList events) noexcept override {
+        processWithKey(input, AudioBufferView{}, output, events);
+    }
+
+    int sidechainChannels() const noexcept override { return reportedKeyInputs_.load(std::memory_order_relaxed); }
+
+    void processWithKey(const AudioBufferView& input, const AudioBufferView& key, const AudioBufferView& output,
+                        EventList events) noexcept override {
         takeParameterEvents(events);
         const int frames = output.frames;
         if (frames <= 0 || frames > maxBlockFrames_) {
             output.clear();
             return;
         }
+        const auto bytes = static_cast<std::size_t>(frames) * sizeof(float);
+        // The main thread's half of this is in ProcessingPause (setState,
+        // setSidechainEnabled). Held out, the block passes its input through and
+        // keeps its parameter values for the next one; it reads none of what a
+        // pause may be changing (the channel layout, pointers_, scratch_), only
+        // the main bus's and the output's channel counts as they were at load.
+        processing_.store(true);
+        if (paused_.load() != 0) {
+            for (int c = 0; c < output.channelCount; ++c) {
+                const float* source =
+                    c < heldInputs_ && c < heldOutputs_ && c < input.channelCount ? input.channels[c] : nullptr;
+                if (source == nullptr) {
+                    std::memset(output.channels[c], 0, bytes);
+                } else if (source != output.channels[c]) {
+                    std::memcpy(output.channels[c], source, bytes);
+                }
+            }
+            oweNoteOffs(owedNoteOffs_, events);
+            processing_.store(false);
+            return;
+        }
         // JUCE processes in place: the plugin's channels are the output view's,
         // and scratch for those the view does not have.
-        const auto bytes = static_cast<std::size_t>(frames) * sizeof(float);
         for (int c = 0; c < channels_; ++c) {
             float* channel = c < output.channelCount
                                  ? output.channels[c]
                                  : scratch_.data() + static_cast<std::size_t>(c) * static_cast<std::size_t>(maxBlockFrames_);
             pointers_[static_cast<std::size_t>(c)] = channel;
-            const float* source = c < inputChannels_ && c < input.channelCount ? input.channels[c] : nullptr;
+            // By bus (m6c-sidechain): the main view fills the main bus channel for
+            // channel, the key the sidechain bus after it (a mono bus takes the
+            // mean of left and right); every other input channel gets silence.
+            const float* source = nullptr;
+            if (c < mainInputs_) {
+                source = c < input.channelCount ? input.channels[c] : nullptr;
+            } else if (c < mainInputs_ + keyInputs_ && key.channelCount > 0) {
+                const int k = c - mainInputs_;
+                if (keyInputs_ == 1 && key.channelCount > 1) {
+                    for (int i = 0; i < frames; ++i) {
+                        channel[i] = (key.channels[0][i] + key.channels[1][i]) * 0.5f;
+                    }
+                    continue;
+                }
+                source = k < key.channelCount ? key.channels[k] : nullptr;
+            }
             if (source == nullptr) {
                 std::memset(channel, 0, bytes);
             } else if (source != channel) {
@@ -138,45 +182,38 @@ public:
             }
         }
         juce::AudioBuffer<float> buffer(pointers_.data(), channels_, frames);
-        // setState's half of this is in ProcessingPause. Skipped, the block passes
-        // its input through and keeps its parameter values for the next one.
-        processing_.store(true);
-        if (paused_.load() == 0) {
-            applyParameterEvents();
-            fillMidi(events, frames);
-            // SIANN takes no lock here; JUCE's wrapper does inside processBlock
-            // (processMutex, the MIDI lists' lock, a parameter's listenerLock around
-            // the sink): the audited exception under "Realtime rules and
-            // enforcement" (ADR-0018).
-            plugin_->processBlock(buffer, midi_);
-            // The plugin's MIDI output, counted and dropped. JUCE's
-            // VST3 wrapper passes at most kMaxBlockOutputEvents on, so a block that
-            // reached it is where events were lost.
-            if (midi_.getNumEvents() >= kMaxBlockOutputEvents) {
-                midiOutputOverflows_.fetch_add(1, std::memory_order_relaxed);
+        applyParameterEvents();
+        fillMidi(events, frames);
+        // SIANN takes no lock here; JUCE's wrapper does inside processBlock
+        // (processMutex, the MIDI lists' lock, a parameter's listenerLock around
+        // the sink): the audited exception under "Realtime rules and
+        // enforcement" (ADR-0018).
+        plugin_->processBlock(buffer, midi_);
+        // The plugin's MIDI output, counted and dropped. JUCE's
+        // VST3 wrapper passes at most kMaxBlockOutputEvents on, so a block that
+        // reached it is where events were lost.
+        if (midi_.getNumEvents() >= kMaxBlockOutputEvents) {
+            midiOutputOverflows_.fetch_add(1, std::memory_order_relaxed);
+        }
+        // The sysex in it, one by one (ADR-0018, Amendment 3): JUCE's wrappers
+        // allocated for each. The walk reads the buffer in place.
+        std::uint64_t sysex = 0;
+        for (const auto metadata : midi_) {
+            if (metadata.numBytes > 0 && metadata.data[0] == 0xF0) {
+                ++sysex;
             }
-            // The sysex in it, one by one (ADR-0018, Amendment 3): JUCE's wrappers
-            // allocated for each. The walk reads the buffer in place.
-            std::uint64_t sysex = 0;
-            for (const auto metadata : midi_) {
-                if (metadata.numBytes > 0 && metadata.data[0] == 0xF0) {
-                    ++sysex;
-                }
-            }
-            if (sysex > 0) {
-                midiOutputSysex_.fetch_add(sysex, std::memory_order_relaxed);
-            }
-            // JUCE's AU wrapper swaps midi_ with a buffer of its own that has no room
-            // yet, so after the first block a second one with room takes its place.
-            if (!spareMidiUsed_) {
-                spareMidiUsed_ = true;
-                midi_.swapWith(spareMidi_);
-            }
-        } else {
-            oweNoteOffs(owedNoteOffs_, events);
+        }
+        if (sysex > 0) {
+            midiOutputSysex_.fetch_add(sysex, std::memory_order_relaxed);
+        }
+        // JUCE's AU wrapper swaps midi_ with a buffer of its own that has no room
+        // yet, so after the first block a second one with room takes its place.
+        if (!spareMidiUsed_) {
+            spareMidiUsed_ = true;
+            midi_.swapWith(spareMidi_);
         }
         processing_.store(false);
-        for (int c = outputChannels_; c < output.channelCount; ++c) {
+        for (int c = heldOutputs_; c < output.channelCount; ++c) {
             std::memset(output.channels[c], 0, bytes);
         }
     }
@@ -311,6 +348,69 @@ private:
     private:
         JucePluginInstance& instance_;
     };
+
+    // Main thread, before prepareToPlay: true when the plugin's second input bus
+    // is enabled with channels, or lets the host enable it with channels and
+    // within the channel limit. A bus the plugin had disabled is disabled again,
+    // so the plugin is prepared with the layout it has always had; a plugin that
+    // refuses the bus keeps it off. sidechainDefault_ is the bus's state after
+    // this, the one an unkeyed slot runs with.
+    bool probeSidechain() {
+        auto* bus = plugin_->getBusCount(true) > 1 ? plugin_->getBus(true, 1) : nullptr;
+        if (bus == nullptr) {
+            return false;
+        }
+        const auto usable = [this, bus] {
+            return bus->isEnabled() && bus->getNumberOfChannels() > 0 &&
+                   std::max(plugin_->getTotalNumInputChannels(), plugin_->getTotalNumOutputChannels()) <=
+                       maxPluginChannels;
+        };
+        bool result = false;
+        if (bus->isEnabled()) {
+            result = usable();
+        } else {
+            bus->enable(true);
+            result = usable();
+            bus->enable(false);
+        }
+        sidechainDefault_ = bus->isEnabled();
+        return result;
+    }
+
+    // Main thread, with the plugin prepared and no block inside it (load, or
+    // under a ProcessingPause): the channel counts process() maps by, and room
+    // for them.
+    void readLayout() {
+        inputChannels_ = plugin_->getTotalNumInputChannels();
+        mainInputs_ = plugin_->getBusCount(true) > 0 ? plugin_->getChannelCountOfBus(true, 0) : 0;
+        keyInputs_ = plugin_->getBusCount(true) > 1 ? plugin_->getChannelCountOfBus(true, 1) : 0;
+        outputChannels_ = plugin_->getTotalNumOutputChannels();
+        channels_ = std::max(inputChannels_, outputChannels_);
+        pointers_.assign(static_cast<std::size_t>(channels_), nullptr);
+        scratch_.assign(static_cast<std::size_t>(channels_) * static_cast<std::size_t>(maxBlockFrames_), 0.0f);
+        reportedKeyInputs_.store(keyInputs_, std::memory_order_relaxed);
+    }
+
+    // m6c-sidechain: the sidechain bus on for a keyed slot, and as the plugin had
+    // it at load for an unkeyed one. A bus the probe found unusable is never
+    // touched. The plugin is released, changed and prepared again with no block
+    // inside it.
+    void setSidechainEnabled(bool enabled) override {
+        auto* bus = sidechainUsable_ ? plugin_->getBus(true, 1) : nullptr;
+        const bool wanted = enabled || sidechainDefault_;
+        if (bus == nullptr || bus->isEnabled() == wanted) {
+            return;
+        }
+        {
+            const ProcessingPause pause(*this);
+            plugin_->releaseResources();
+            bus->enable(wanted);
+            plugin_->prepareToPlay(sampleRate_, maxBlockFrames_);
+            readLayout();
+        }
+        readLatency();
+        readTail();
+    }
 
     // Main thread: the formats allow this call nowhere else (VST3 getTailSamples).
     void readTail() {
@@ -478,6 +578,15 @@ private:
     double sampleRate_;
     int maxBlockFrames_;
     int inputChannels_ = 0;
+    int mainInputs_ = 0;  // the main input bus's channels
+    int keyInputs_ = 0;   // the sidechain bus's (the second input bus), 0 without one or while it is disabled
+    std::atomic<int> reportedKeyInputs_{0};  // keyInputs_ for any thread (sidechainChannels)
+    bool sidechainUsable_ = false;           // probeSidechain's answer: the capability
+    bool sidechainDefault_ = false;          // the sidechain bus as the plugin had it at load
+    // The main bus's and the output's channels at load, never written again: what
+    // a block held out of the plugin passes through.
+    int heldInputs_ = 0;
+    int heldOutputs_ = 0;
     int outputChannels_ = 0;
     int channels_ = 0;
     PluginCapabilities capabilities_;
