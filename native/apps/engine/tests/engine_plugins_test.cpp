@@ -60,6 +60,9 @@ std::vector<std::string> testPluginDirs() {
 #if defined(SIANN_ENGINE_WITH_JUCE) && defined(SIANN_TEST_PLUGIN_VST3)
     dirs.push_back(std::filesystem::path(SIANN_TEST_PLUGIN_VST3).parent_path().string());
 #endif
+#if defined(SIANN_ENGINE_WITH_HEADLESS)
+    dirs.push_back(std::filesystem::path(SIANN_TEST_PLUGIN_LV2).parent_path().string());
+#endif
     return dirs;
 }
 
@@ -69,6 +72,9 @@ std::vector<std::pair<std::string, std::string>> testPlugins() {
                                                              {"clap", SIANN_HOSTILE_PLUGIN_CLAP}};
 #if defined(SIANN_ENGINE_WITH_JUCE) && defined(SIANN_TEST_PLUGIN_VST3)
     plugins.emplace_back("vst3", SIANN_TEST_PLUGIN_VST3);
+#endif
+#if defined(SIANN_ENGINE_WITH_HEADLESS)
+    plugins.emplace_back("lv2", SIANN_TEST_PLUGIN_LV2);
 #endif
     return plugins;
 }
@@ -311,8 +317,22 @@ TEST_CASE("an instrument plugin plays the MIDI clips of its track", "[engine][pl
     CHECK(at(rig.ok("engine.status"), "midiEventsDropped").asString() == "52");
 }
 
-#if !defined(SIANN_ENGINE_WITH_JUCE)
-TEST_CASE("a core build has no VST3 or AU host", "[engine][plugin]") {
+#if !defined(SIANN_ENGINE_WITH_JUCE) && !defined(SIANN_ENGINE_WITH_HEADLESS)
+TEST_CASE("a core build has no VST3, AU or LV2 host", "[engine][plugin]") {
+    ManualRig rig;
+    for (const char* format : {"vst3", "au", "lv2"}) {
+        const Value failed = rig.ok("plugin.instantiate", instantiateParams("trk_a", format, "/x/plugin"));
+        CHECK(at(failed, "state").asString() == "failed");
+        CHECK(at(at(failed, "error"), "code").asString() == "no_plugin_host");
+    }
+    const Value capabilities = rig.ok("engine.capabilities");
+    CHECK(protocol::testing::canonical(at(at(at(capabilities, "features"), "plugins"), "formats")) == R"(["clap"])");
+}
+#endif
+
+#if defined(SIANN_ENGINE_WITH_HEADLESS)
+// m7-headless-host: the headless target hosts CLAP and LV2, and no VST3 or AU.
+TEST_CASE("a headless build hosts CLAP and LV2, and has no VST3 or AU host", "[engine][plugin][lv2]") {
     ManualRig rig;
     for (const char* format : {"vst3", "au"}) {
         const Value failed = rig.ok("plugin.instantiate", instantiateParams("trk_a", format, "/x/plugin"));
@@ -320,7 +340,33 @@ TEST_CASE("a core build has no VST3 or AU host", "[engine][plugin]") {
         CHECK(at(at(failed, "error"), "code").asString() == "no_plugin_host");
     }
     const Value capabilities = rig.ok("engine.capabilities");
-    CHECK(protocol::testing::canonical(at(at(at(capabilities, "features"), "plugins"), "formats")) == R"(["clap"])");
+    const Value& features = at(capabilities, "features");
+    CHECK(protocol::testing::canonical(at(at(features, "plugins"), "formats")) == R"(["clap","lv2"])");
+    CHECK(protocol::testing::canonical(at(at(features, "automation"), "precision")) ==
+          R"({"builtin":"sample","clap":"sample","lv2":"block"})");
+}
+
+TEST_CASE("plugin.instantiate loads the LV2 test plugin the registry scanned", "[engine][plugin][lv2]") {
+    ManualRig rig;
+    const Value listed = rig.ok("plugin.registry");
+    const Value* entry = registryEntry(listed, SIANN_TEST_PLUGIN_LV2);
+    REQUIRE(entry != nullptr);
+    CHECK(at(*entry, "format").asString() == "lv2");
+    rig.host->play();
+    const Value loaded = rig.ok("plugin.instantiate", instantiateParams("trk_a", "lv2", SIANN_TEST_PLUGIN_LV2));
+    REQUIRE(at(loaded, "state").asString() == "done");
+    const Value& result = at(loaded, "result");
+    CHECK(at(at(result, "descriptor"), "uid").asString() == "urn:siann:test-plugin");
+    CHECK(at(result, "latencyFrames").asNumber() == 64);
+    CHECK_FALSE(at(at(result, "capabilities"), "editor").asBool());
+    CHECK_FALSE(at(at(result, "capabilities"), "sampleAccurateParameters").asBool());
+    const std::string slotId = at(result, "slotId").asString();
+    rig.pump(8);
+    const Value status = rig.ok("engine.status");
+    const Value* running = rig.plugin(status, slotId);
+    REQUIRE(running != nullptr);
+    CHECK(at(*running, "state").asString() == "running");
+    CHECK(at(*running, "callbacks").asString() != "0");
 }
 #endif
 

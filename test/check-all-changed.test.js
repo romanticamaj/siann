@@ -9,7 +9,8 @@ const os = require('node:os');
 const path = require('node:path');
 
 const {
-  ALL_STEPS, BRIDGE_NATIVE, bridgeStep, cacheRoot, dependencySource, DESKTOP_PATHS, engineTestFiles, nativeEnv,
+  ALL_STEPS, BRIDGE_NATIVE, bridgeStep, cacheRoot, dependencySource, DESKTOP_PATHS, engineTestFiles, HEADLESS_NATIVE,
+  HEADLESS_ONLY_PATHS, headlessStep, headlessWslScript, listSources, nativeEnv,
   PACKAGE_NATIVE, PACKAGE_NATIVE_PATHS, packageStep, parseArgs, selectSteps, stepsForPath, stepsForPaths,
 } = require('../scripts/check-all');
 
@@ -17,7 +18,7 @@ const none = { desktop: false, gcc: false, app: false, json: false, only: null,
   changed: false, all: false, base: null, plan: false, jobs: null };
 
 test('every step, in run order', () => {
-  assert.deepEqual(ALL_STEPS, ['node', 'native', 'bridge', 'desktop', 'app', 'package', 'gcc']);
+  assert.deepEqual(ALL_STEPS, ['node', 'native', 'bridge', 'desktop', 'headless', 'app', 'package', 'gcc']);
 });
 
 // m5b-package-windows: what goes into the Windows installer runs the package step.
@@ -113,7 +114,7 @@ test('the bridge, its CLI and the tests run the Node tests and the engine-gated 
   }
   assert.deepEqual(stepsForPaths(['native/libs/protocol/src/protocol_server.cpp']), ['node', 'native', 'bridge', 'gcc']);
   assert.deepEqual(stepsForPaths(['native/apps/engine/src/main.cpp']),
-    ['node', 'native', 'bridge', 'desktop', 'package', 'gcc']);
+    ['node', 'native', 'bridge', 'desktop', 'headless', 'package', 'gcc']);
   for (const file of ['native/libs/graph/src/graph.cpp', 'docs/schemas/command-journal-v1.md', 'app/src/main/main.ts']) {
     assert.ok(!stepsForPath(file).includes('bridge'), file);
   }
@@ -173,8 +174,8 @@ for (const file of CORE_DESKTOP) {
     assert.ok(stepsForPath(file).includes('desktop'), file);
     assert.ok(!stepsForPath(file).includes('package'), file);
     assert.ok(!stepsForPath(file).includes('bridge'), file);
-    assert.deepEqual(stepsForPaths([file]), ['node', 'native', 'desktop', 'gcc']);
-    assert.deepEqual(stepsForPath(file.replace(/\//g, '\\')), ['node', 'native', 'desktop', 'gcc']);
+    assert.deepEqual(stepsForPaths([file]), ['node', 'native', 'desktop', 'headless', 'gcc']);
+    assert.deepEqual(stepsForPath(file.replace(/\//g, '\\')), ['node', 'native', 'desktop', 'headless', 'gcc']);
   });
 }
 
@@ -182,6 +183,76 @@ test('the package step keeps the native paths it had: host libraries, the engine
   assert.equal(PACKAGE_NATIVE_PATHS.length, 6);
   for (const re of PACKAGE_NATIVE_PATHS) assert.ok(DESKTOP_PATHS.includes(re), `${re} is a desktop path too`);
   assert.equal(DESKTOP_PATHS.length, PACKAGE_NATIVE_PATHS.length + 3);
+});
+
+// m7-headless-host: the headless preset builds the host libraries, siann-engine and
+// the core the engine runs on with the headless host target; its own library is
+// built by no other preset and goes into no installer.
+test('the headless host library runs the headless step alone', () => {
+  for (const file of ['native/libs/host_headless/src/lv2_plugin_host.cpp', 'native/libs/host_headless/CMakeLists.txt',
+    'native/libs/host_headless/test_plugin/siann_test_plugin_lv2.cpp', 'native/libs/host_headless/tests/x.cmake']) {
+    assert.deepEqual(stepsForPaths([file]), ['node', 'headless'], file);
+    assert.deepEqual(stepsForPath(file.replace(/\//g, '\\')), ['node', 'headless'], file);
+    assert.ok(HEADLESS_ONLY_PATHS.some((re) => re.test(file)), file);
+  }
+});
+
+test('what the headless preset also builds runs the headless step, as the desktop step', () => {
+  for (const file of ['native/libs/host_api/include/siann/host/interfaces.hpp', 'native/libs/host_common/src/x.cpp',
+    'native/libs/host_clap/src/clap_plugin_host.cpp', 'native/apps/engine/src/device_headless.cpp',
+    'native/cmake/SiannLv2.cmake', 'native/CMakePresets.json', 'native/CMakeLists.txt',
+    'native/libs/playback/src/x.cpp', 'native/libs/graph/src/graph.cpp', 'native/libs/realtime/src/x.cpp']) {
+    assert.ok(stepsForPath(file).includes('headless'), file);
+    assert.ok(stepsForPath(file).includes('desktop'), file);
+  }
+  for (const file of ['native/libs/protocol/src/protocol_server.cpp', 'native/libs/model/src/document.cpp',
+    'docs/harness/test-matrix.md', 'app/src/main/main.ts', 'test/ci-workflow.test.js']) {
+    assert.ok(!stepsForPath(file).includes('headless'), file);
+  }
+});
+
+test('the headless step runs the headless preset on Linux, in WSL on Windows, and skips on macOS', async () => {
+  assert.deepEqual(HEADLESS_NATIVE.map(([tool, args]) => [tool, ...args].join(' ')),
+    ['cmake --preset headless', 'cmake --build --preset headless', 'ctest --preset headless']);
+  const ran = [];
+  const linux = await headlessStep({ platform: 'linux', native: (tool, args) => { ran.push([tool, ...args].join(' ')); return { ok: true, output: '' }; },
+    run: () => { throw new Error('ran outside the native helper'); } });
+  assert.equal(linux.ok, true);
+  assert.deepEqual(ran, ['cmake --preset headless', 'cmake --build --preset headless', 'ctest --preset headless']);
+  const failed = await headlessStep({ platform: 'linux', native: (tool) => ({ ok: tool !== 'ctest', output: 'x' }) });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.failedAt, 'ctest --preset headless');
+
+  const mac = await headlessStep({ platform: 'darwin', native: () => { throw new Error('ran'); }, run: () => { throw new Error('ran'); } });
+  assert.equal(mac.ok, true);
+  assert.match(mac.note, /skipped: .*Linux only/);
+
+  const noWsl = await headlessStep({ platform: 'win32', run: () => ({ ok: false, output: 'no wsl' }) });
+  assert.equal(noWsl.ok, true);
+  assert.match(noWsl.note, /skipped: .*WSL.*libasound2-dev/);
+
+  const wsl = [];
+  const inWsl = await headlessStep({ platform: 'win32', run: (command, args) => { wsl.push([command, ...args]); return { ok: true, output: '' }; } });
+  assert.equal(inWsl.ok, true);
+  assert.equal(wsl.length, 2);
+  assert.deepEqual(wsl[1].slice(0, 3), ['wsl.exe', '-e', 'bash']);
+  const script = headlessWslScript("/mnt/d/it's here/native", 'abc');
+  assert.match(script, /^set -e\n/);
+  assert.match(script, /cd '\/mnt\/d\/it'\\''s here\/native'/);
+  assert.match(script, /cmake --preset headless -B "\$build"/);
+  assert.match(script, /cmake --build "\$build"/);
+  assert.match(script, /ctest --test-dir "\$build" --output-on-failure --timeout 300/);
+  assert.match(script, /build="\$cache\/build\/headless-abc"/);
+});
+
+test('the g++ syntax check leaves out the sources only the headless step has headers for', () => {
+  const sources = listSources().map((f) => f.replace(/\\/g, '/'));
+  assert.ok(sources.some((f) => f.endsWith('native/apps/engine/src/engine_host.cpp')));
+  for (const f of sources) {
+    assert.ok(!f.includes('/host_headless/'), f);
+    assert.ok(!f.endsWith('/device_headless.cpp'), f);
+    assert.ok(!f.endsWith('/engine_headless_device_test.cpp'), f);
+  }
 });
 
 test('protocol and session still leave the desktop preset out', () => {
@@ -196,7 +267,7 @@ test('JUCE, plugin hosting, siann-engine and the build files add the desktop pre
     'native/libs/host_common/include/x.h', 'native/libs/host_api/include/siann/host/plugin.h',
     'native/cmake/SiannJuce.cmake', 'native/cmake/SiannThirdParty.cmake',
     'native/CMakePresets.json', 'native/CMakeLists.txt', 'native/libs/graph/CMakeLists.txt']) {
-    assert.deepEqual(stepsForPaths([file]), ['node', 'native', 'desktop', 'package', 'gcc'], file);
+    assert.deepEqual(stepsForPaths([file]), ['node', 'native', 'desktop', 'headless', 'package', 'gcc'], file);
   }
 });
 
@@ -219,7 +290,8 @@ test('paths add up, Windows separators included, and no change still runs node',
   assert.deepEqual(stepsForPaths([]), ['node']);
   assert.deepEqual(stepsForPaths(['docs/x.md', 'app/src/a.ts', 'native\\libs\\model\\src\\g.cpp']),
     ['node', 'native', 'app', 'gcc']);
-  assert.deepEqual(stepsForPath('native\\libs\\host_desktop\\src\\x.cpp'), ['node', 'native', 'desktop', 'package', 'gcc']);
+  assert.deepEqual(stepsForPath('native\\libs\\host_desktop\\src\\x.cpp'),
+    ['node', 'native', 'desktop', 'headless', 'package', 'gcc']);
   assert.deepEqual(stepsForPath('app\\src\\main\\main.ts'), ['node', 'app', 'package']);
 });
 
@@ -294,17 +366,19 @@ test('the compiler cache: sccache, then ccache, an opt-out, and /Z7 for MSVC', (
 
 test('a native test that hangs fails: every local ctest preset has the time limit CI uses', () => {
   const presets = JSON.parse(read('CMakePresets.json')).testPresets.filter((p) => p.name !== 'rtsan');
-  assert.deepEqual(presets.map((p) => p.name), ['dev', 'release', 'desktop', 'desktop-release']);
+  assert.deepEqual(presets.map((p) => p.name), ['dev', 'release', 'desktop', 'desktop-release', 'headless']);
   for (const preset of presets) assert.equal(preset.execution && preset.execution.timeout, 300, preset.name);
 });
 
 test('every third-party dependency goes through the shared source cache', () => {
-  const files = ['CMakeLists.txt', 'cmake/SiannThirdParty.cmake', 'cmake/SiannJuce.cmake'];
+  const files = ['CMakeLists.txt', 'cmake/SiannThirdParty.cmake', 'cmake/SiannJuce.cmake', 'cmake/SiannLv2.cmake'];
   for (const rel of files) {
     assert.doesNotMatch(read(rel), /FetchContent_Declare\(/, `${rel} declares through siann_declare_dependency`);
   }
   const all = files.map(read).join('\n');
-  for (const name of ['Catch2', 'dr_libs', 'r8brain', 'ixwebsocket', 'clap', 'juce']) {
+  // m7-headless-host: lilv and what it needs, for the headless host's LV2.
+  for (const name of ['Catch2', 'dr_libs', 'r8brain', 'ixwebsocket', 'clap', 'juce', 'zix', 'serd', 'sord', 'sratom',
+    'lilv', 'lv2']) {
     assert.match(all, new RegExp(`siann_declare_dependency\\(\\s*${name}\\b`), name);
   }
   const cache = read('cmake/SiannDependencyCache.cmake');

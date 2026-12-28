@@ -281,15 +281,32 @@ test('the changes job picks jobs with check-all --changed and a plain git diff',
   assert.match(text, /node scripts\/check-all\.js --changed --base HEAD\^1 --plan --json/);
   // Everything outside a pull request.
   assert.match(text, /github\.event_name \}\}" = pull_request/);
-  assert.match(text, /"steps":\["node","native","bridge","desktop","app","package","gcc"\]/);
-  for (const output of ['native', 'bridge', 'desktop', 'app', 'package']) {
+  assert.match(text, /"steps":\["node","native","bridge","desktop","headless","app","package","gcc"\]/);
+  for (const output of ['native', 'bridge', 'desktop', 'app', 'package', 'headless']) {
     assert.ok(text.includes(`\n      ${output}: \${{ steps.pick.outputs.${output} }}`), output);
   }
 });
 
+// m7-headless-host: the headless host target on ubuntu, with no X11 package and the
+// preset's cache variable; the changes job sets its output from the headless step.
+test('the headless job builds and tests the headless host on ubuntu with no X11 installed', () => {
+  const { text } = job('headless');
+  assert.match(text, /runs-on: ubuntu-24\.04/);
+  assert.match(text, /name: Headless host \(ubuntu-24\.04\)/);
+  assert.match(text, /apt-get install -y libasound2-dev jackd2 ninja-build/);
+  assert.doesNotMatch(text, /libx11|libxext|libxi-dev|libxrandr|libxinerama|libxcursor|xvfb|libgtk|wayland|libfreetype/i);
+  const configure = configureLine(text);
+  assert.match(configure, /-DSIANN_WITH_HEADLESS=ON/);
+  assert.match(configure, /-DSIANN_WERROR=ON/);
+  assert.doesNotMatch(configure, /SIANN_WITH_JUCE/);
+  assert.match(text, /ctest --test-dir native\/build\/headless --output-on-failure --timeout 300/);
+  assert.doesNotMatch(text, /xvfb-run|DISPLAY/);
+  assert.match(job('changes').text, /headless: steps\.has\("headless"\)/);
+});
+
 test('the build jobs run only when their paths change; Node always runs', () => {
   const gate = { native: 'native', rtsan: 'native', 'bridge-engine': 'bridge', desktop: 'desktop', app: 'app',
-    package: 'package' };
+    package: 'package', headless: 'headless' };
   for (const [id, output] of Object.entries(gate)) {
     const { text } = job(id);
     assert.match(text, /\n {4}needs: changes\n/, `${id} needs changes`);
@@ -329,7 +346,7 @@ test('the Node job enforces 70 % branch coverage of bin/** on ubuntu only', () =
 });
 
 test('the native, RTSan, desktop and app jobs build through the compiler cache', () => {
-  for (const id of ['native', 'rtsan', 'desktop', 'app']) {
+  for (const id of ['native', 'rtsan', 'desktop', 'app', 'headless']) {
     const { text } = job(id);
     const cache = text.indexOf('uses: ./.github/actions/compiler-cache');
     assert.ok(cache >= 0, `${id} uses the compiler cache`);
@@ -577,7 +594,7 @@ test('no nightly job blocks a pull request: ci.yml has none of them and ci-ok ne
   for (const id of NIGHTLY_JOBS) assert.ok(!ids.includes(id), `ci.yml has no ${id} job`);
   const needs = /(?:^|\n) {4}needs: \[([^\]]*)\]/.exec(job('ci-ok').text);
   assert.deepEqual(needs[1].split(',').map((s) => s.trim()),
-    ['changes', 'node', 'native', 'rtsan', 'bridge-engine', 'desktop', 'app', 'package']);
+    ['changes', 'node', 'native', 'rtsan', 'bridge-engine', 'desktop', 'headless', 'app', 'package']);
 });
 
 test('nightly tour: ux-tour.spec.ts in en, zh-Hant and zh-Hans on windows and ubuntu against the core-only engine', () => {
