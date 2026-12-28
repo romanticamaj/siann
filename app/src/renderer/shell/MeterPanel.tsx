@@ -15,10 +15,10 @@
 //       div.mv
 //         div                    Short-term (3 s), .big value + LUFS, .lbar
 //                                (the bar and the target's line), .lticks
-//         div.pair               Momentary (0.4 s) and Integrated (whole song)
+//         div.pair               Momentary (0.4 s) and Integrated (song)
 //         div                    Target: select.field (-14, -16, -23), .delta
-//         label.chkrow           Reset when playback starts (with meter.reset_loudness)
-//         button.btn.small       Reset integrated loudness and peaks (with meter.reset_loudness)
+//         label.chkrow           Reset on play (with meter.reset_loudness)
+//         button.btn.small       Reset meters: integrated loudness and peaks (with meter.reset_loudness)
 //     canvas.meter-panel-canvas  the panel's meter surface
 //
 // The surface is a MixerMeters of its own (meter-board.ts) over the MeterStore
@@ -244,7 +244,9 @@ export function MeterPanel({ client, realtime, store, settings }: MeterPanelProp
         <div className="meter-panel" data-testid="meter-panel" ref={container}>
           <div className="agent">
             <b>{t('meter.master')}</b>
-            <span className="st">{t('meter.head')}</span>
+            <span className="st" title={t('meter.head')}>
+              {t('meter.head')}
+            </span>
             <button
               type="button"
               className="iconbtn"

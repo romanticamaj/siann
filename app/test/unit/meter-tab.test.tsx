@@ -17,7 +17,7 @@
 //         div.pair                 Momentary and Integrated (.mid)
 //         div                      Target: select.field, .delta
 //         label.chkrow             reset when playback starts (with meter.reset_loudness)
-//         button.btn.small         Reset integrated loudness and peaks (with meter.reset_loudness)
+//         button.btn.small         Reset meters: integrated loudness and peaks (with meter.reset_loudness)
 //     canvas.meter-panel-canvas
 //
 // Every value (peak, loudness, the bar, the target's line, the line under
@@ -242,7 +242,7 @@ test('the loudness column: short-term large with its bar and ticks, momentary an
   assert.deepEqual(short.children[3]!.children.map(textOf), ['-30', '-24', '-18', '-12', '-6', '0']);
   assert.deepEqual(pair.children.map((d) => [textOf(d.children[0]!), d.children[1]!.attrs['data-testid'], textOf(d.children[1]!)]), [
     ['Momentary (0.4 s)', 'loudness-momentary', ''],
-    ['Integrated (whole song)', 'loudness-integrated', ''],
+    ['Integrated (song)', 'loudness-integrated', ''],
   ]);
   assert.deepEqual(target.children.map(sig), ['div.k', 'select.field', 'div.delta']);
   assert.equal(textOf(target.children[0]!), 'Target');
@@ -261,10 +261,10 @@ test('the loudness column: short-term large with its bar and ticks, momentary an
   assert.equal(box.attrs.type, 'checkbox');
   assert.equal(box.attrs['data-testid'], 'meter-reset-on-play');
   assert.ok('checked' in box.attrs, 'on by default');
-  assert.equal(textOf(option), 'Reset when playback starts');
+  assert.equal(textOf(option), 'Reset on play');
   assert.equal(reset.attrs['data-testid'], 'meter-reset-loudness');
   assert.equal(reset.attrs.type, 'button');
-  assert.equal(textOf(reset), 'Reset integrated loudness and peaks');
+  assert.equal(textOf(reset), 'Reset meters');
 });
 
 test('the kept settings show: a kept target is selected and a kept "off" unticks the option', () => {

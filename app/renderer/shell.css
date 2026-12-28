@@ -525,6 +525,8 @@ code, dd { font-family: var(--font-mono); }
 .media-tab .mhead { flex: none; height: calc(var(--space) * 5.5); color: var(--tx-hint); font-size: var(--fs-10h); border-top: var(--hairline) solid var(--line); border-bottom: var(--hairline) solid var(--line); background: var(--bg-2); white-space: nowrap; }
 :lang(zh) .media-tab .mhead { font-size: var(--fs-small); }
 .media-tab .mhead .r { text-align: right; }
+/* A header cell is not a control: a label longer than its column shortens with an ellipsis. */
+.media-tab .mhead > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .media-tab .mlist { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; }
 .media-tab .mrow { flex: none; height: calc(var(--space) * 8); border-bottom: var(--hairline) solid var(--line); cursor: default; }
 .media-tab .mrow:nth-child(even) { background: var(--bg-alt); }
@@ -535,7 +537,7 @@ code, dd { font-family: var(--font-mono); }
 .media-tab .mrow .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx-1); }
 .media-tab .mrow .r { text-align: right; color: var(--tx-2); }
 .media-tab .mrow .unused { color: var(--warn-2); white-space: nowrap; }
-.media-tab .mrow .chn { width: calc(var(--space) * 4.5); height: calc(var(--space) * 3.5); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-s); font-size: var(--fs-9); display: grid; place-items: center; color: var(--tx-2); }
+.media-tab .mrow .chn { width: calc(var(--space) * 4.5); height: calc(var(--space) * 3.5); overflow: hidden; border: var(--hairline) solid var(--line-2); border-radius: var(--radius-s); font-size: var(--fs-9); display: grid; place-items: center; color: var(--tx-2); }
 :lang(zh) .media-tab .mrow .chn { width: calc(var(--space) * 5); height: calc(var(--space) * 4); font-size: var(--fs-small); }
 .media-tab .mrow .nm input { width: 100%; height: calc(var(--space) * 6); padding: 0 var(--space-half); border-radius: var(--radius-s); border: var(--hairline) solid var(--line-2); background: var(--bg-slot); color: var(--tx-1); }
 .media-tab .mprog { grid-column: 2 / -1; display: flex; align-items: center; gap: var(--space-2); min-width: 0; color: var(--tx-2); }
@@ -961,7 +963,8 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
    the target, the option and the reset. */
 .meter-panel { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .meter-panel .agent { flex: none; height: calc(var(--space) * 8); padding: 0 var(--space-2) 0 var(--space-3); }
-.meter-panel .agent .st { margin-left: auto; color: var(--tx-hint); font-size: var(--fs-small); overflow: hidden; text-overflow: ellipsis; }
+/* A hint: in a narrow zone it shortens with an ellipsis, its whole text in its title. */
+.meter-panel .agent .st { margin-left: auto; min-width: 0; color: var(--tx-hint); font-size: var(--fs-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .meter-panel .agent .iconbtn { flex: none; }
 .meter-panel .agent .iconbtn[aria-expanded="true"] { background: var(--bg-4); color: var(--tx-1); border-color: var(--line-2); }
 .meter-panel .mp { flex: 1; min-height: 0; display: grid; grid-template-columns: calc(var(--space) * 21.5) minmax(0, 1fr); gap: calc(var(--space) * 4.5); padding: var(--space-3h) var(--space-3h) var(--space-4); }
@@ -971,14 +974,16 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .meter-panel .bigmeter .scale > span { right: var(--space); }
 .meter-panel .bigmeter .scale > span::after { content: ""; position: absolute; right: calc(var(--space) * -1); top: 50%; width: var(--space-half); height: var(--hairline); background: var(--tx-3); }
 .meter-panel .bigmeter .ch { background: var(--bg-slot); border-radius: var(--radius-2); position: relative; overflow: hidden; border: var(--hairline) solid var(--divider); }
-.meter-panel .mp > div:first-child > .btn { flex: none; margin-top: var(--space-2h); width: calc(var(--space) * 19); justify-content: space-between; color: var(--tx-1); }
+.meter-panel .mp > div:first-child > .btn { flex: none; margin-top: var(--space-2h); min-width: calc(var(--space) * 19); align-self: flex-start; gap: var(--space-2); justify-content: space-between; color: var(--tx-1); }
 .meter-panel .mp > div:first-child > .btn > span:first-child { color: var(--tx-hint); }
 .meter-panel .mp > div:first-child > .btn > .num.clip { color: var(--err); }
 .meter-panel .mv { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
-.meter-panel .mv .k { color: var(--tx-hint); font-size: var(--fs-small); }
+.meter-panel .mv .k { color: var(--tx-hint); font-size: var(--fs-small); white-space: nowrap; }
 .meter-panel .mv .big { font: var(--fw-ui) calc(var(--space) * 7.5) / 1.1 var(--font-num); color: var(--tx-0); white-space: nowrap; }
 .meter-panel .mv .big small { font-size: var(--fs-body); color: var(--tx-hint); margin-left: var(--space); }
-.meter-panel .mv .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2h); }
+/* Side by side as the mockup draws them while both labels fit, else one under the other. */
+.meter-panel .mv .pair { display: flex; flex-wrap: wrap; gap: var(--space-2h); }
+.meter-panel .mv .pair > div { flex: 1 0 auto; }
 .meter-panel .mv .mid { font: var(--fw-ui) var(--space-4) var(--font-num); color: var(--tx-1); }
 .meter-panel .lbar { height: var(--space-2h); border-radius: var(--radius-2); background: var(--bg-slot); border: var(--hairline) solid var(--divider); position: relative; margin-top: var(--space-1h); }
 .meter-panel .lbar i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--play); border-radius: var(--radius-1); }
@@ -987,7 +992,7 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .meter-panel .mv select { width: 100%; margin-top: var(--space); height: calc(var(--space) * 6); padding: 0 var(--space-1h); color: var(--tx-1); font-size: var(--fs-body); }
 .meter-panel .delta { margin-top: var(--space-1h); font-size: var(--fs-body); color: var(--tx-2); }
 .meter-panel .delta.over { color: var(--warn-2); }
-.chkrow { display: flex; align-items: center; gap: var(--space-7q); font-size: var(--fs-body); color: var(--tx-2); }
+.chkrow { display: flex; align-items: center; gap: var(--space-7q); font-size: var(--fs-body); color: var(--tx-2); white-space: nowrap; }
 .meter-panel .mv > .btn { align-self: flex-start; }
 .meter-panel-canvas { position: absolute; inset: 0; pointer-events: none; }
 /* The agent row, the plan's title and its intent (m5b-ui-plan-metadata; UI
@@ -2025,6 +2030,8 @@ button.dsp:focus-visible { outline: var(--space-half) solid var(--focus-ring); o
 .dlg > .bd > p.hint { margin: 0 0 var(--space-3); overflow-wrap: anywhere; }
 .dlg > .bd > .radio { margin-bottom: var(--space-3); }
 .dlg .radio label input:disabled { opacity: var(--offline-opacity); }
+/* A long translation of a mode wraps inside the dialog (the shared .radio keeps a label on one line). */
+.dlg[data-testid="import-dialog"] .radio label { white-space: normal; }
 .dlg .chkrow { margin-top: var(--space-3); }
 /* The Meter tab's options menu (the gear): the shared .menu and .mi. */
 .meter-options { min-width: calc(var(--space) * 45); }

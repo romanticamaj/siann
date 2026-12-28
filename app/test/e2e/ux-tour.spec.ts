@@ -3069,7 +3069,7 @@ test('Media and meter tour (m5c-ui-media-meter)', async () => {
     await engine.call('transport.play');
     await expect(page.getByTestId('loudness-short-term')).toHaveText(/^[-+]?\d+\.\d$/, { timeout: 10_000 });
     await expect(page.getByTestId('meter-delta')).not.toBeEmpty({ timeout: 10_000 });
-    await shoot(page, 'Meter tab: the big meter and the loudness target', 'The Meter tab while the session plays: the master\'s two channels over the tab\'s height with the scale, the peak value; short-term loudness large with its bar and the target\'s line, momentary and integrated, the target (-14 LUFS by default) and the line comparing the integrated value, "Reset when playback starts" and the reset. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/meter.png.', { number: next(), ...feature });
+    await shoot(page, 'Meter tab: the big meter and the loudness target', 'The Meter tab while the session plays: the master\'s two channels over the tab\'s height with the scale, the peak value; short-term loudness large with its bar and the target\'s line, momentary and integrated, the target (-14 LUFS by default) and the line comparing the integrated value, "Reset on play" and Reset meters. Reference: 2026-12-20-siann-ux-review/mix-ai/shots/meter.png.', { number: next(), ...feature });
     await page.getByTestId('meter-options').click();
     await expect(page.getByTestId('meter-options-menu')).toBeVisible();
     await shoot(page, 'Meter tab: the options menu', 'The gear at the head\'s right opens the meter options: the peak line\'s hold (1.5 s or until reset), reset loudness when playback starts, and the loudness target. Reference: dialogs.png (電平表選項).', { number: next(), ...feature });
