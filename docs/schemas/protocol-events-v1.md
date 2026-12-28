@@ -314,9 +314,10 @@ publishes none. A client that sees an unknown `plan` reads it with `plan.status`
 
 Published when the side heard after a request differs from the side heard before
 it (`audition.hear`, `proposal.merge` or `proposal.discard` of the heard branch,
-the MCP `audition` tool, `audition.preview` and the MCP `audition_plan` tool, a
-request that ends a plan preview, `session.open`, `session.create`), whoever sent
-the request:
+the MCP `audition` tool, `audition.preview` and the MCP `audition_plan` tool,
+`audition.take` and the MCP `audition_take` tool, a request that ends a plan
+preview or a take audition, `session.open`, `session.create`), whoever sent the
+request:
 
 ```json
 {"type": "audition.changed", "heard": "p1"}
@@ -333,6 +334,19 @@ the ticked steps; a preview of other steps or of another plan is a change:
 ```json
 {"type": "audition.changed", "heard": "preview", "plan": "sha256:...", "steps": [0, 2]}
 ```
+
+While a take is heard (take audition, `audition.take` in
+[Protocol core v0](protocol-core-v0.md)) `heard` is `"take"` with the track and
+the lane; another take is a change, the take already heard is none:
+
+```json
+{"type": "audition.changed", "heard": "take", "trackId": "trk_vocal", "lane": 1}
+```
+
+It ends on any commit on main: the request that commits publishes
+`{"heard": "main"}` after its `session.changed`. A take audition that ends
+outside a request (its connection or MCP session ended, or the engine host
+committed a recording or an import) publishes it in that pump, as a preview does.
 
 A preview that ends outside a request, because the UI connection or the MCP
 session that started it ended, or because a commit the engine host made (a

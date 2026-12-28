@@ -2415,7 +2415,7 @@ async function takesInside(pseudo: boolean): Promise<string[]> {
     for (const row of document.querySelectorAll('.tk-head, .tk-foot')) {
       within(row, list, 'the track list');
       const box = row.getBoundingClientRect();
-      for (const el of row.querySelectorAll('.b > span, .b small, .use, .pickbtn')) {
+      for (const el of row.querySelectorAll('.b > span, .b small, .msr, .use, .pickbtn')) {
         within(el, box, 'its row');
         within(el, list, 'the track list');
       }
@@ -2473,6 +2473,14 @@ test('the take lanes\' controls fit in every locale at either window size', asyn
       // Use or the header's button.
       const SHORTENS = '.tk-head .b > span, .tk-foot .pickbtn';
       const whole = locale === 'pseudo' ? '.th .r2 .pickbtn, .tk-head .b small, .tk-head .use' : TAKES;
+      // The listen button (take audition; 3.5 (f)) keeps its whole box (--ms-w by --ms-h) beside Use in every locale.
+      await expect(page.locator('.tk-head .msr')).toHaveCount(3);
+      const squeezed = await page.evaluate(() => {
+        const size = (el: Element) => el.getBoundingClientRect();
+        const reference = size(document.querySelector('.th .r1 .msr')!);
+        return [...document.querySelectorAll('.tk-head .msr')].map(size).filter((r) => Math.abs(r.width - reference.width) > 0.5 || Math.abs(r.height - reference.height) > 0.5).map((r) => `the listen button is ${r.width.toFixed(1)} x ${r.height.toFixed(1)} px, a header's M is ${reference.width.toFixed(1)} x ${reference.height.toFixed(1)} px`);
+      });
+      for (const entry of squeezed) failures.push(`${locale} ${size.width}x${size.height} (take lanes): ${entry}`);
       for (const entry of await overflowing(whole)) failures.push(`${locale} ${size.width}x${size.height} (take lanes): ${entry}`);
       const untitled = await page.evaluate((selector) => [...document.querySelectorAll<HTMLElement>(selector)].filter((el) => el.title !== (el.textContent ?? '').trim()).map((el) => `"${el.textContent}" titled "${el.title}"`), SHORTENS);
       for (const entry of untitled) failures.push(`${locale} ${size.width}x${size.height} (take lanes): ${entry}`);

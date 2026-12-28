@@ -73,9 +73,11 @@ import type { Snapshot } from '../model/read-model';
 import type { Viewport } from './geometry';
 import type { RealtimeClient } from '../model/realtime-client';
 import type { ReviewStore } from '../model/review-store';
-import type { SessionClient } from '../model/session-client';
+import { ProtocolError, type SessionClient } from '../model/session-client';
 import { GUARD_REASON, isStructural, structuralBlocked } from '../model/edit-guard';
-import { useHeard } from '../plans/heard-context';
+import { useHeard, useHeardTake } from '../plans/heard-context';
+import { errorText } from '../i18n/errors';
+import { stopRequest } from './take-audition';
 import { useStepNames } from '../plans/hooks';
 import { planNameParts } from '../plans/plan-name';
 import { useCapabilities } from '../shell/Capable';
@@ -446,6 +448,16 @@ export function Timeline({
   const heard = useHeard();
   const heardRef = useRef(heard);
   heardRef.current = heard;
+  // The take heard without being chosen (take audition; UI redesign 3.5 (f)):
+  // Escape stops it, and a refused audition.take is a toast.
+  const heardTake = useHeardTake();
+  const heardTakeRef = useRef(heardTake);
+  heardTakeRef.current = heardTake;
+  const listenRefused = useCallback((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    const text = (locale: Parameters<typeof translator>[0]) => (error instanceof ProtocolError ? errorText(error.code, message, locale) : message);
+    toastsRef.current?.push(text(localeStore().getSnapshot()), text);
+  }, []);
   // Whether `op` may be sent now: listed by the engine, and not held by the edit guard.
   const allowed = useCallback((op: string) => canRef.current.command(op) && !(isStructural(op) && structuralBlocked(heardRef.current)), []);
   const locateRef = useRef(onLocate);
@@ -831,8 +843,14 @@ export function Timeline({
     if (!timeline) return undefined;
     const gated = editGates(canRef.current);
     const offs = [
-      // Escape ends placing mode and drops the range (m6a-ui-tools).
-      commands.register('project', 'edit.cancel', () => void timeline.cancel()),
+      // Escape stops a take heard without being chosen (3.5 (f)); otherwise it
+      // ends placing mode and drops the range (m6a-ui-tools).
+      commands.register('project', 'edit.cancel', () => {
+        const stop = stopRequest(heardTakeRef.current);
+        if (!stop) return void timeline.cancel();
+        void client.request(stop.method, stop.params).catch(() => undefined);
+        return true;
+      }),
       commands.register('project', 'view.zoomIn', () => timeline.zoomIn()),
       commands.register('project', 'view.zoomOut', () => timeline.zoomOut()),
       commands.register('project', 'view.tracksTaller', () => timeline.tracksTaller()),
@@ -1111,6 +1129,7 @@ export function Timeline({
           onRenaming={setRenaming}
           onMenu={openMenu}
           fresh={fresh}
+          onListenRefused={listenRefused}
         />
         <TrackListDivider layout={layout} />
         {/* The mockup's event display (mockup.html line 287): .lanes with the

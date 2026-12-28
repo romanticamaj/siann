@@ -378,10 +378,10 @@ None of these blocks M5b; each has no owner yet unless it names one.
 
 No owner yet for any of these.
 
-1. The take lanes' listen button (the arrange mockup's `takes-a` draws a speaker on
-   each lane header): the engine cannot play one take without changing the document,
-   so the button is absent (UI redesign 3.5). It needs an engine way to audition a
-   lane, as plans are auditioned.
+1. Done (take audition, 2026-12-27): the take lanes' listen button (the arrange
+   mockup's `takes-a` draws a speaker on each lane header) plays its take through
+   `audition.take`, which changes no document, revision or plan (UI redesign 3.5 (f);
+   architecture spec, Protocol v0 item 47).
 2. MIDI take lanes: a loop recording on an instrument track gives MIDI clips with a
    lane, and the app draws no MIDI clip yet, so they get no take lane, no choice and
    no Keep or Takes to tracks.

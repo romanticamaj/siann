@@ -40,7 +40,8 @@ import type { Snapshot } from '../../src/renderer/model/read-model';
 import type { SessionClient } from '../../src/renderer/model/session-client';
 import { CapabilitiesContext } from '../../src/renderer/shell/Capable';
 import { RecordContext } from '../../src/renderer/shell/record-context';
-import { HeardContext } from '../../src/renderer/plans/heard-context';
+import { HeardContext, HeardTakeContext } from '../../src/renderer/plans/heard-context';
+import type { HeardTake } from '../../src/renderer/model/plan-store';
 import { AutomationContext } from '../../src/renderer/shell/automation-context';
 import type { ArmedTarget } from '../../src/renderer/model/automation';
 import { automationHost, withoutAutomation } from './support/automation-host';
@@ -653,8 +654,10 @@ test('an instrument track has the header of any track', () => {
 // takes() writes, for the track with lanes, `.th .r2 > .cfg + button.pickbtn
 // [aria-expanded]` (the grid icon, "N 次", the chevron) and, open, one
 // `.tk-head[.on]` per lane (`i.col + span.n + div.b > span + small +
-// button.use[.on]`) and the `.tk-foot` with two `button.pickbtn`. The listen
-// button (`button.msr.s[data-aud]`) is left out (3.5). The rows sit after every
+// button.msr.s[data-aud] + button.use[.on]`) and the `.tk-foot` with two
+// `button.pickbtn`. The listen button (`button.msr.s[data-aud]`, the speaker)
+// is where takes-a draws it and plays the take without choosing it (3.5 (f)):
+// lit while the engine says that take is heard. The rows sit after every
 // .th in the app, as the automation lanes' heads do, inside one .take-lanes
 // per track placed under its header.
 
@@ -665,7 +668,7 @@ const TAKES_A = (() => {
     pickbtn: /<button class="pickbtn" data-a="tog" aria-expanded="\$\{open\}"[^>]*>\$\{ic\('grid','i s'\)\}\$\{N\} 次<svg class="i s"/.test(fn),
     head: /<div class="tk-head \$\{used\?'on':''\}"[^>]*><i class="col"><\/i><span class="n">\$\{i\+1\}<\/span><div class="b"><span>第 \$\{i\+1\} 次<\/span><small>/.test(fn),
     use: /<button class="use \$\{w===i\?'on':''\}"[^>]*>\$\{w===i\?'已選用'/.test(fn),
-    listen: /<button class="msr s \$\{aud===i\?'on':''\}" data-aud=/.test(fn),
+    listen: /<small>[^<]*<\/small><button class="msr s \$\{aud===i\?'on':''\}" data-aud="\$\{i\}"[^>]*>\$\{ic\('spk','i s'\)\}<\/button><button class="use /.test(fn),
     foot: fn.includes('<div class="tk-foot"><button class="pickbtn">只保留選用的</button><button class="pickbtn">拆成音軌</button></div>'),
   };
 })();
@@ -685,7 +688,7 @@ function takesSnapshot(): Snapshot {
   );
 }
 
-function renderTakes(options: { open?: boolean; caps?: Capabilities | null; locale?: Locale; heard?: string | null } = {}): Element {
+function renderTakes(options: { open?: boolean; caps?: Capabilities | null; locale?: Locale; heard?: string | null; heardTake?: HeardTake | null } = {}): Element {
   const snap = takesSnapshot();
   const layout = createLayoutStore({ storage: null });
   if (options.open !== false) layout.dispatch({ type: 'takeLanes', sessionId: 'ses_1', trackId: 'trk_v', open: true });
@@ -693,11 +696,13 @@ function renderTakes(options: { open?: boolean; caps?: Capabilities | null; loca
   const node: ReactNode = (
     <CapabilitiesContext.Provider value={caps}>
       <HeardContext.Provider value={options.heard ?? null}>
-        <RecordContext.Provider value={recordHost(snap, caps)}>
-          <AutomationContext.Provider value={automationHost(snap, caps)}>
-            <TrackList client={fakeClient(snap)} realtime={null} timeline={null} layout={layout} sessionId="ses_1" selectedTrackId="trk_v" onSelectTrack={() => undefined} />
-          </AutomationContext.Provider>
-        </RecordContext.Provider>
+        <HeardTakeContext.Provider value={options.heardTake ?? null}>
+          <RecordContext.Provider value={recordHost(snap, caps)}>
+            <AutomationContext.Provider value={automationHost(snap, caps)}>
+              <TrackList client={fakeClient(snap)} realtime={null} timeline={null} layout={layout} sessionId="ses_1" selectedTrackId="trk_v" onSelectTrack={() => undefined} />
+            </AutomationContext.Provider>
+          </RecordContext.Provider>
+        </HeardTakeContext.Provider>
       </HeardContext.Provider>
     </CapabilitiesContext.Provider>
   );
@@ -728,7 +733,7 @@ test('the header of a track with lanes carries takes-a\'s button after its mono 
   assert.equal(findAll(find(open, byAttr('data-testid', 'track-header-trk_a')), byClass('pickbtn')).length, 0, 'no lanes, no button');
 });
 
-test('the take lanes follow takes-a\'s markup: one .tk-head per lane in use and the .tk-foot, after every .th, without the listen button', () => {
+test('the take lanes follow takes-a\'s markup: one .tk-head per lane in use, with the listen button before Use, and the .tk-foot, after every .th', () => {
   const root = renderTakes();
   const column = elements(find(root, byClass('track-list-column')));
   assert.deepEqual(column.map((el) => classes(el)[0]), ['th', 'th', 'take-lanes']);
@@ -741,10 +746,9 @@ test('the take lanes follow takes-a\'s markup: one .tk-head per lane in use and 
     assert.deepEqual(elements(head).map((el) => `${el.tag}.${classes(el).join('.')}`), ['i.col', 'span.n', 'div.b']);
     assert.equal(text(elements(head)[1]!), String(i + 1));
     const b = elements(elements(head)[2]!);
-    assert.deepEqual(b.map((el) => `${el.tag}${classes(el).length ? '.' : ''}${classes(el).join('.')}`), ['span', 'small', i === 2 ? 'button.use.on' : 'button.use']);
+    assert.deepEqual(b.map((el) => `${el.tag}${classes(el).length ? '.' : ''}${classes(el).join('.')}`), ['span', 'small', 'button.msr.s', i === 2 ? 'button.use.on' : 'button.use']);
     assert.equal(text(b[0]!), `Take ${i + 1}`);
-    assert.equal(text(b[2]!), i === 2 ? 'Used' : 'Use');
-    assert.equal(findAll(head, byClass('msr')).length, 0, 'no listen button');
+    assert.equal(text(b[3]!), i === 2 ? 'Used' : 'Use');
   }
   // The length in the info line's length format: the passes are 2 bars long.
   assert.deepEqual(rows.slice(0, 3).map((head) => text(find(head, (el) => el.tag === 'small'))), ['1.0.0.0', '1.0.0.0', '1.0.0.0']);
@@ -756,6 +760,79 @@ test('the take lanes follow takes-a\'s markup: one .tk-head per lane in use and 
   assert.deepEqual(rows.slice(0, 3).map((head) => elements(elements(head)[2]!)[0]!.attrs.title), ['Take 1', 'Take 2', 'Take 3']);
   // The header leaves the rows' height free below it.
   assert.equal(styleOf(takeHeader(root), 'margin-bottom'), `${3 * 40 + 26}px`);
+});
+
+const listenButtons = (root: Element) => findAll(root, (el) => /^take-listen-/.test(el.attrs['data-testid'] ?? ''));
+
+test('a take lane\'s listen button is takes-a\'s speaker, a toggle named for its take, lit only while the engine says that take is heard', () => {
+  const root = renderTakes();
+  const heads = findAll(root, byClass('tk-head'));
+  assert.equal(heads.length, 3);
+  for (const [i, head] of heads.entries()) {
+    const buttons = findAll(head, byClass('msr'));
+    assert.equal(buttons.length, 1);
+    const listen = buttons[0]!;
+    assert.equal(listen.tag, 'button');
+    assert.equal(listen.attrs.type, 'button');
+    assert.deepEqual(classes(listen), ['msr', 's'], 'not lit: nothing is listened to');
+    assert.equal(listen.attrs['data-testid'], `take-listen-trk_v-${i}`);
+    assert.equal(listen.attrs['aria-label'], `Listen to take ${i + 1}`);
+    // A toggle a screen reader hears change, reachable and enabled.
+    assert.equal(listen.attrs['aria-pressed'], 'false');
+    assert.equal(listen.attrs['aria-disabled'], undefined);
+    assert.equal(listen.attrs.disabled, undefined);
+    assert.equal(listen.attrs.tabindex, undefined, 'in the tab order, as any button');
+    assert.equal(listen.attrs.title, `Listen to take ${i + 1}\nHear this take without choosing it`);
+    // takes-a's ic('spk','i s'): the small icon, hidden from assistive technology.
+    const icons = findAll(listen, (el) => el.tag === 'svg');
+    assert.equal(icons.length, 1);
+    assert.deepEqual(classes(icons[0]!), ['i', 's']);
+    assert.equal(icons[0]!.attrs['aria-hidden'], 'true');
+    assert.equal(text(listen), '');
+  }
+
+  // The take the engine says is heard: lit and pressed, the others not. Use and
+  // the head's `on` stay the chosen take's (lane 2): listening chooses nothing.
+  const heard = renderTakes({ heardTake: { trackId: 'trk_v', lane: 0 } });
+  const lit = listenButtons(heard);
+  assert.deepEqual(lit.map((el) => classes(el).join('.')), ['msr.s.on', 'msr.s', 'msr.s']);
+  assert.deepEqual(lit.map((el) => el.attrs['aria-pressed']), ['true', 'false', 'false']);
+  assert.equal(lit[0]!.attrs['aria-label'], 'Listen to take 1', 'the name does not change with the state');
+  assert.equal(lit[0]!.attrs.title, 'Listen to take 1\nHeard without being chosen: press again or Esc to stop', 'the key is written by formatChord');
+  assert.deepEqual(findAll(heard, byClass('tk-head')).map((el) => classes(el).join('.')), ['tk-head', 'tk-head', 'tk-head.on']);
+  assert.deepEqual(findAll(heard, byClass('use')).map((el) => text(el)), ['Use', 'Use', 'Used']);
+  // A take of another track heard lights nothing here.
+  assert.deepEqual(listenButtons(renderTakes({ heardTake: { trackId: 'trk_a', lane: 0 } })).map((el) => classes(el).join('.')), ['msr.s', 'msr.s', 'msr.s']);
+});
+
+test('the listen button is disabled with the edit guard\'s reason while a proposal is heard, and absent without audition.take', () => {
+  const guarded = listenButtons(renderTakes({ heard: 'prop_1' }));
+  assert.equal(guarded.length, 3);
+  for (const listen of guarded) {
+    assert.equal(listen.attrs['aria-disabled'], 'true');
+    assert.equal(listen.attrs.disabled, undefined, 'still reachable');
+    assert.equal(listen.attrs.title, en['guard.structural']);
+  }
+  // An engine without the method, without audition.hear or without the feature: no button, Use at the row's end.
+  const without = (method: string): Capabilities => ({ ...FULL, methods: (FULL.methods ?? []).filter((m) => m !== method) });
+  for (const caps of [without('audition.take'), without('audition.hear'), { ...FULL, features: { ...FULL.features, auditionTake: false } }]) {
+    const root = renderTakes({ caps });
+    assert.equal(listenButtons(root).length, 0);
+    assert.deepEqual(elements(find(find(root, byClass('tk-head')), byClass('b'))).map((el) => el.tag), ['span', 'small', 'button']);
+    assert.equal(findAll(root, byClass('tk-head')).length, 3, 'the lanes are there');
+  }
+  // Closed, no listen button.
+  assert.equal(listenButtons(renderTakes({ open: false })).length, 0);
+});
+
+test('the listen button\'s words in Chinese', () => {
+  const hant = listenButtons(renderTakes({ locale: 'zh-Hant', heardTake: { trackId: 'trk_v', lane: 1 } }));
+  assert.deepEqual(hant.map((el) => el.attrs['aria-label']), ['試聽第 1 次', '試聽第 2 次', '試聽第 3 次']);
+  assert.equal(hant[0]!.attrs.title, `試聽第 1 次\n${zhHant['takes.listenHint']}`);
+  assert.equal(hant[1]!.attrs.title, '試聽第 2 次\n正在試聽、尚未選用：再按一次或按 Esc 停止');
+  const hans = listenButtons(renderTakes({ locale: 'zh-Hans' }));
+  assert.equal(hans[0]!.attrs['aria-label'], '试听第 1 次');
+  assert.equal(hans[0]!.attrs.title, `试听第 1 次\n${zhHans['takes.listenHint']}`);
 });
 
 test('closed, no row is in the DOM and the header keeps its own height', () => {

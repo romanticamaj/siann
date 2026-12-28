@@ -157,8 +157,10 @@ test('(a) a first launch: the name field has the focus; a name and Enter create 
 });
 
 // The review of wave 5 (2026-12-28): "Will create" broke its path inside a
-// folder's name. It breaks after a separator: every line but the last ends
-// with \\ or /.
+// folder's name. It breaks after a separator, or at a space between the words
+// of a name ("Untitled Project 1", where the browser may break as in any
+// text), never inside a word: every line but the last ends with \\, / or
+// white space.
 test('(h) the "Will create" path wraps after a separator, never inside a name', async () => {
   await launch();
   await startView();
@@ -181,7 +183,7 @@ test('(h) the "Will create" path wraps after a separator, never inside a name', 
   });
   expect(lines.join('')).toBe(await where.textContent());
   expect(lines.length, 'the path is long enough to wrap in the form').toBeGreaterThan(1);
-  for (const line of lines.slice(0, -1)) expect(line, lines.join(' | ')).toMatch(/[\\/]$/);
+  for (const line of lines.slice(0, -1)) expect(line, `a line break inside a word: ${lines.join(' | ')}`).toMatch(/[\\/\s]$/);
 });
 
 test('(b) an existing name: Create disabled, nothing sent, the bundle untouched; Use "name 2" creates the sibling', async () => {

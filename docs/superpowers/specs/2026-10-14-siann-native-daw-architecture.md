@@ -4402,6 +4402,7 @@ McpAdapter       MCP (JSON-RPC) tools mapped onto the command registry and the
                  list_commands, describe_capabilities, inspect_session,
                  submit_plan, plan_status, approve_plan, reject_plan,
                  apply_plan, rollback_plan, propose_plan, audition,
+                 audition_plan, audition_take,
                  merge_proposal, discard_proposal, execute, job_status, render,
                  open_session, save_session, the transport, device, recording
                  and project tools, list_plans, preview_plan, undo, redo
@@ -4413,7 +4414,8 @@ Audition through the protocol needs the playback engine, which siann-protocol do
 not link (protocol links session, realtime and engine; playback sits above the
 engine). The server reaches it through an `AuditionPort` interface in
 `ServerOptions` (`audition(branch)`, hear main, `heard()`, `merge`, `discard`,
-`preview(plan, steps)` and `previewed()` (m5c-engine-audition-ticked), plus the
+`preview(plan, steps)` and `previewed()` (m5c-engine-audition-ticked),
+`take(trackId, lane)` and `taken()` (take audition, item 47), plus the
 commit and plan-store notifications the auditioner follows), implemented by the engine
 host over `playback::Auditioner`. `proposal.merge` and `proposal.discard` go
 through the port when one is present, so the sound follows (the m3-audition
@@ -4487,6 +4489,7 @@ as approval is. Everything else is `propose`: `list_commands`,
 `describe_capabilities`, `inspect_session`, `submit_plan`, `plan_status`,
 `list_plans`, `preview_plan` (both read only, m5b-protocol-parity),
 `reject_plan`, `propose_plan` (a branch; main is unchanged), `audition`,
+`audition_take` (`audition.take`, item 47: what is heard, nothing else),
 `discard_proposal`, `render`, `job_status`, `save_session`. In M3 the scope is set
 by the launcher (`ServerOptions::mcpScope`; the `siann-engine` executable
 (native/apps/engine, m0-electron-shell) takes `--mcp-trusted`); the
@@ -5916,6 +5919,27 @@ maintainer may change without a protocol change):
       2026-12-22: without it no test against the real engine executable could show
       a non-default pair working, only its fallback.
 
+Protocol v0, take audition (decided by Fable, delegated by the maintainer,
+2026-12-27; the design is in "Proposal audition (A/B)", the decision of that day):
+
+47. `audition.take {trackId, lane}` -> `{heard: "take", trackId, lane}` hears the
+    take on lane `lane` (an integer from 0 to 255; take N is lane N - 1) of track
+    `trackId` in place of the chosen one, replacing the side heard. There is no
+    method to stop it: `audition.hear {side: "main"}` ends it, as it ends a
+    preview. Errors: `audition_unavailable` (no audition port), `invalid_params`,
+    `not_found` (no such track, or no take clip on that lane),
+    `audition_budget_exceeded`. `session.inspect.heard` is `"take"` while a take is
+    heard, with `take: {trackId, lane}` beside it, and the event
+    `audition.changed` is `{heard: "take", trackId, lane}` then; another take is
+    a change, the take already heard is none. A take audition that ends outside
+    a request (its connection or MCP session ended, or a commit of the engine
+    host moved main's head) publishes `audition.changed {heard: "main"}` in that
+    pump; one that a request's commit ends publishes it after that request, as
+    every change of the side heard. `engine.capabilities` adds
+    `features.auditionTake` (true with an audition port) and lists the method. The
+    MCP tool is `audition_take`, `propose` (Scopes v0). The method changes no
+    plan and no revision: no `plan.changed`, no `session.changed`.
+
 ## Plugin editor windows
 
 1. Every plugin gets a generic parameter UI in the web frontend; agents use the same
@@ -6015,6 +6039,62 @@ steps before approval (UI redesign spec, 11.3).
   is, and `scope_denied` under `propose`. `audition.hear` stays `propose`, so an
   agent can end a preview but not start one. Nothing reaches the document
   without approval: review before apply is unchanged.
+
+Decided by Fable, delegated by the maintainer, 2026-12-27 (take audition):
+hearing one take of a track without choosing it (UI redesign spec, 3.5; the
+arrange mockup's `takes-a` draws a listen button on every take lane, as Cubase's
+lanes have).
+
+- A fourth side can be heard: one take of one track. A take is a lane of a
+  track (`Clip.lane`, "siann-model", M6b take lanes), and the take heard is
+  chosen by muting (`clip.set_mute`), so the only way to hear another take was to
+  commit a revision, or to submit a plan and preview it, which leaves the plan in
+  the store and in the Plans tab. A take audition leaves nothing: no revision, no
+  plan, no journal line, no revision id used, no change of the document, of the
+  plan store or of its generation, no `session.changed`, no `plan.changed`.
+- The document heard is main's head with the take chosen, by the rule of
+  choosing a whole take (UI redesign 3.5, (b)). The clips are the track's audio
+  clips whose position is in the audio domain (the app draws no other take). A
+  take clip of the lane is one that overlaps in time (start < other end and other
+  start < end) a clip of the track on another lane. Every take clip of the lane
+  is heard unmuted, and every unmuted clip of the track on another lane that
+  overlaps one of them is heard muted; the lane's clips that are not take clips,
+  and every other track, are heard as they are. The document is
+  `prepareTransaction` of those `clip.set_mute` steps on the head, so it is the
+  document choosing the take would commit, and it is valid by construction. A
+  take that is already the chosen one gives the head's own document: it is
+  heard all the same (the side heard is the take), and the sound does not change.
+- It is heard like a branch and a preview: the document goes to the playback
+  engine (`PlaybackEngine::update`), so the switch is the ordinary structural
+  transition (duck-and-swap on the audio thread, the graph compiled and its
+  streams prefilled off it, the old graph retired through the butler), under
+  the same budget (`audition_budget_exceeded`, nothing changed). Nothing new
+  runs on the audio thread, and nothing allocates or locks there. Transport and
+  playhead are shared and are not touched: hearing a take neither starts nor
+  stops playback, as hearing a branch does not.
+- One side is heard at a time. Hearing a take replaces a branch, a preview or
+  another take heard; hearing a branch or a preview replaces the take.
+- It ends, and main is heard, on `audition.hear {side: "main"}`; on any commit
+  on main (an edit, choosing a take, a gesture's commit, an undo or redo, a
+  merged proposal, a recording's or an import's commit by the engine host): the
+  take heard was derived from a head that is no longer main's, and an edit is the
+  person saying they are done listening. A commit on a proposal branch does not
+  end it. It also ends when the connection that started it closes (the UI socket,
+  or the MCP session by DELETE or idling), on `session.open` and
+  `session.create`, and with the process. Unlike a preview it does not follow
+  main's commits: the rule "it stops when the user edits" is simpler to predict
+  than a take that follows some edits and ends on others.
+- Gestures that end while a take is heard commit onto main, which ends the
+  audition. A take changes no parameter a gesture moves (only clip mutes
+  differ), so a gesture starts from and returns to main's values.
+- Refusals, each changing nothing, the side heard included: `invalid_params`
+  (`trackId` missing or not a string, `lane` missing or not an integer from 0 to
+  255, another param), `not_found` (no track `trackId`, or the track has no take
+  clip on that lane), `audition_budget_exceeded`, `audition_unavailable`.
+- Who may start it: any client. The UI token may; the MCP tool `audition_take`
+  is `propose`, as `audition` is: it changes only what the person hears and
+  leaves no trace, and an agent that compares takes before it proposes a comp is
+  a use we want. It mutates nothing, so it does not need `trusted`.
 
 ## Session bundle
 
