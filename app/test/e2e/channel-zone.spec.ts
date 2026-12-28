@@ -374,9 +374,26 @@ test('channel-a: head, Routing, Inserts, Sends, spacer, pan, buttons, fader, rea
   const cz = page.getByTestId('channel-mixer-strip-trk_bass');
   expect(await cz.evaluate((el) => Array.from(el.children).map((c) => c.className))).toEqual(['zh', 'cz-secs', 'cz-gap', 'panrow', 'btns', 'fad', 'readout', 'nametag']);
   await expect(cz.locator('.zh')).toContainText('Bass');
-  // A pre-fader send's value is whole in the 148 px zone.
+  // A pre-fader send's value is whole in the 148 px zone (11.1 (b), channel-a's "前 −12.0 dB"): the mark, a space, the unit.
   const value = page.getByTestId('channel-send-value-snd_1');
-  await expect(value).toHaveText(/^pre-12\.0$/);
+  await expect(value).toHaveText(/^pre -12\.0 dB$/);
+  // Routing is channel-a's: a .kv row each, the label column (In, Out), then the slot with its name and chevron.
+  const kv = cz.locator('.cz-secs > .sec-b').first().locator('> .kv');
+  await expect(kv).toHaveCount(2);
+  expect(await kv.evaluateAll((rows) => rows.map((r) => Array.from(r.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim()))).toEqual(['In', 'Out']);
+  for (const [row, id] of [[kv.nth(0), 'channel-strip-input-trk_bass'], [kv.nth(1), 'channel-output-trk_bass']] as const) {
+    const route = page.getByTestId(id);
+    expect(await route.evaluate((el) => el.className)).toMatch(/\bslot\b.*\broute\b|\broute\b.*\bslot\b/);
+    const r = (await row.boundingBox())!;
+    const b = (await route.boundingBox())!;
+    // The label column is 30 px and a 4 px gap (channel-a's .kv), the slot fills the rest.
+    expect(b.x - r.x).toBeGreaterThanOrEqual(33.5);
+    expect(b.x - r.x).toBeLessThanOrEqual(34.5);
+    expect(Math.abs(b.x + b.width - (r.x + r.width))).toBeLessThanOrEqual(0.5);
+    // The chevron: a ::after triangle at the slot's right.
+    expect(await route.evaluate((el) => getComputedStyle(el, '::after').borderTopStyle)).toBe('solid');
+    await expect(route.locator('em')).toHaveCount(0);
+  }
   expect(await value.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   // M S R W and record, no e.
   await expect(cz.locator('.btns .msr.e')).toHaveCount(0);
@@ -409,6 +426,10 @@ test('a short window: the sections scroll as one with no scrollbar, the fixed ro
   const scroll = await secs.evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight, bar: (el as HTMLElement).offsetWidth - el.clientWidth }));
   expect(scroll.scroll).toBeGreaterThan(scroll.client);
   expect(scroll.bar).toBe(0);
+  // 11.1 (c): the fader gives way first, down to --fader-h (140 px); only then do the sections scroll.
+  const fad600 = (await cz.locator('.fad').boundingBox())!;
+  expect(fad600.height).toBeGreaterThanOrEqual(139.5);
+  expect(fad600.height).toBeLessThanOrEqual(140.5);
   // The fixed rows never leave the zone.
   const zone = (await channel().boundingBox())!;
   const tag = await box('channel-strip-name-trk_bass');
@@ -430,6 +451,32 @@ test('a short window: the sections scroll as one with no scrollbar, the fixed ro
   await expect(channel()).toBeVisible();
   await page.keyboard.press(`${MOD}+Alt+KeyC`);
   await expect(channel()).toBeHidden();
+});
+
+test('the fader gives way before the sections scroll: between 240 and 140 px, and at 140 px whenever they scroll (11.1 (c))', async () => {
+  await launch(seedBundle(scratch, TRACKS));
+  engine = await engineClient(page, { events: false });
+  await addSends('trk_bass', 1);
+  await page.getByTestId('track-header-trk_bass').click({ position: { x: 4, y: 4 } });
+  await page.getByTestId('zone-button-channel').click();
+  const cz = page.getByTestId('channel-mixer-strip-trk_bass');
+  const secs = cz.locator('.cz-secs');
+  const seen: number[] = [];
+  for (const height of [900, 800, 720, 660, 600]) {
+    await resize({ width: 1440, height });
+    await expect(cz).toBeVisible();
+    const fad = (await cz.locator('.fad').boundingBox())!;
+    const s = await secs.evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight }));
+    expect(fad.height, `${height}: at most 240 px`).toBeLessThanOrEqual(240.5);
+    expect(fad.height, `${height}: at least 140 px`).toBeGreaterThanOrEqual(139.5);
+    // The sections are cut only once the fader is at its minimum.
+    if (s.scroll > s.client + 1) expect(fad.height, `${height}: the sections scroll, so the fader is at 140 px`).toBeLessThanOrEqual(140.5);
+    seen.push(Math.round(fad.height));
+  }
+  // A tall window leaves the fader at 240 px; a short one has taken its room first.
+  expect(seen[0]).toBe(240);
+  expect(seen.at(-1)!).toBeLessThan(240);
+  await resize({ width: 1440, height: 900 });
 });
 
 test('"+ Send" opens the add-send menu; a bus chosen is one revision and its slot shows', async () => {

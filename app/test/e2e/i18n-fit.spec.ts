@@ -3116,7 +3116,7 @@ test('the Inspector\'s heads, summaries and empty state and the Channel zone fit
       }
       // Chinese text of the module is at least 11 px.
       if (locale.startsWith('zh')) {
-        const small = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-zone=left] .sec-h, [data-zone=left] .sec-sum, [data-zone=left] .hint, .channel-zone .zh, .channel-zone .sec-h, .channel-zone .slot.empty')]
+        const small = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-zone=left] .sec-h, [data-zone=left] .sec-sum, [data-zone=left] .hint, .channel-zone .zh, .channel-zone .sec-h, .channel-zone .slot.empty, .channel-zone .kv, .channel-zone .kv > .slot.route')]
           .filter((el) => el.getClientRects().length > 0 && parseFloat(getComputedStyle(el).fontSize) < 11)
           .map((el) => `${el.className} ${getComputedStyle(el).fontSize}`));
         for (const entry of small) failures.push(`${locale} ${size.width}x${size.height}: under 11 px: ${entry}`);
@@ -3131,6 +3131,18 @@ test('the Inspector\'s heads, summaries and empty state and the Channel zone fit
         });
       });
       if (!inside) failures.push(`${locale} ${size.width}x${size.height}: a part leaves the Channel zone`);
+      // Routing's labels (In, Out) are whole inside channel-a's 30 px label column, on one line.
+      const labels = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.channel-zone .kv')].map((row) => {
+        const label = [...row.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim());
+        const slot = row.querySelector<HTMLElement>(':scope > .slot.route');
+        if (!label || !slot) return `${row.textContent}: no label or no slot`;
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        const r = range.getBoundingClientRect();
+        if (range.getClientRects().length > 1) return `${label.textContent}: wrapped`;
+        return r.right > slot.getBoundingClientRect().left + 0.5 ? `${label.textContent}: runs into the slot` : null;
+      }).filter((entry): entry is string => entry !== null));
+      for (const entry of labels) failures.push(`${locale} ${size.width}x${size.height}: Routing label ${entry}`);
     }
   }
   expect(failures).toEqual([]);

@@ -167,8 +167,46 @@ test('Routing, Inserts and Sends: the titles and counts of channel-a, every slot
     // Sends: both sends, the pre-fader one with its mark, then "+ Send".
     const sslots = elements(sb!);
     assert.deepEqual(sslots.map((el) => el.attrs['data-testid']), ['channel-send-snd_1', 'channel-send-snd_2', 'channel-send-add-trk_a-2']);
-    assert.equal(text(find(sslots[1]!, byClass('v'))), `${words.pre}-12.0`, `${locale}: the pre-fader send's value, whole`);
+    // 11.1 (b): "Pre -12.0 dB", as channel-a draws "前 −12.0 dB": the mark, a space, the value with its unit.
+    assert.equal(text(find(sslots[1]!, byClass('v'))), `${words.pre} -12.0 dB`, `${locale}: the pre-fader send's value, whole`);
+    assert.equal(text(find(sslots[0]!, byClass('v'))), '-6.0 dB', `${locale}: the post-fader send's value, whole`);
     assert.equal(text(sslots[2]!), words.send);
+  }
+});
+
+test('Routing is channel-a\'s: a .kv row each, the label In or Out, then button.slot.route with the name', () => {
+  // channel-a: <div class="kv">輸入<button class="slot route"><span class="n">…</span></button></div>, then 輸出.
+  const mb = findAll(CHANNEL_A, byClass('sec-b'))[0]!;
+  const mockRows = elements(mb);
+  assert.deepEqual(mockRows.map(sig), ['div.kv', 'div.kv']);
+  const shape = (row: Element) => [sig(row), row.children.filter((c) => typeof c === 'string').join('').trim(), elements(row).map(sig), elements(elements(row)[0]!).map(sig)];
+  assert.deepEqual(mockRows.map(shape), [
+    ['div.kv', '輸入', ['button.route.slot'], ['span.n']],
+    ['div.kv', '輸出', ['button.route.slot'], ['span.n']],
+  ]);
+  for (const [locale, labels] of [
+    ['en', ['In', 'Out']],
+    ['zh-Hant', ['輸入', '輸出']],
+  ] as const) {
+    const secs = find(cz(render([vox()], { ...fullSession, locale })), byClass('cz-secs'));
+    const rb = elements(secs)[1]!;
+    const rows = elements(rb);
+    // The fixture's session has no input device open: the input's slot is also .unset (dashed).
+    assert.deepEqual(rows.map(shape).map(([s, label, kids]) => [s, label, (kids as string[]).map((k) => k.replace('.unset', ''))]), [
+      ['div.kv', labels[0], ['button.route.slot']],
+      ['div.kv', labels[1], ['button.route.slot']],
+    ], locale);
+    if (locale === 'zh-Hant') assert.deepEqual(rows.map((row) => row.children.filter((c) => typeof c === 'string').join('').trim()), mockRows.map((row) => row.children.filter((c) => typeof c === 'string').join('').trim()), 'channel-a\'s labels');
+    const [inSlot, outSlot] = rows.map((row) => elements(row)[0]!);
+    assert.equal(inSlot!.attrs['data-testid'], 'channel-strip-input-trk_a');
+    assert.equal(outSlot!.attrs['data-testid'], 'channel-output-trk_a');
+    assert.equal(outSlot!.attrs['aria-haspopup'], 'menu');
+    // The name in .n, no "In" / "Out" mark inside the slot (the label column says it).
+    for (const s of [inSlot!, outSlot!]) {
+      assert.deepEqual(elements(s).map(sig), ['span.n'], `${locale}: the slot holds the name alone`);
+      assert.equal(findAll(s, (el) => el.tag === 'em').length, 0);
+    }
+    assert.equal(text(elements(outSlot!)[0]!), locale === 'en' ? 'Master' : '主輸出');
   }
 });
 
