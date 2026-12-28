@@ -416,11 +416,16 @@ async function gcc(options) {
   includes.push(`-I${toPosix(path.join(NATIVE, 'libs', 'playback', 'tests', 'support'))}`);
   // The siann-engine launch tests reuse the protocol tests' loopback clients.
   includes.push(`-I${toPosix(path.join(NATIVE, 'libs', 'protocol', 'tests'))}`);
+  // The LAN tests drive the protocol library's internals (lan_internal.hpp, m7-lan-mode).
+  includes.push(`-I${toPosix(path.join(NATIVE, 'libs', 'protocol', 'src'))}`);
   const dep = (name) => dependencySource(devBuild, name);
   for (const dir of [dep('dr_libs'), dep('r8brain'), dep('ixwebsocket'), path.join(dep('clap'), 'include'),
     path.join(dep('Catch2'), 'src'), path.join(deps, 'catch2-build', 'generated-includes'),
     // IXWebSocket v13's configure-time codec header (native/cmake/SiannThirdParty.cmake).
-    path.join(devBuild, 'siann-ixwebsocket-config')]) {
+    path.join(devBuild, 'siann-ixwebsocket-config'),
+    // Mbed TLS 4 and TF-PSA-Crypto (ADR-0020) and SIANN's crypto config (native/cmake/mbedtls).
+    path.join(dep('mbedtls'), 'include'), path.join(dep('mbedtls'), 'tf-psa-crypto', 'include'),
+    path.join(dep('mbedtls'), 'tf-psa-crypto', 'drivers', 'builtin', 'include'), path.join(NATIVE, 'cmake', 'mbedtls')]) {
     includes.push('-isystem', toPosix(dir));
   }
   const flags = ['-std=c++20', '-Wall', '-Wextra', '-Wpedantic', '-Wshadow', '-Werror', '-fsyntax-only',
