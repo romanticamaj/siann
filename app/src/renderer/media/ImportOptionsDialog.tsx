@@ -56,7 +56,7 @@ export function ImportOptionsDialogView({ view, formats, sessionRate, t, onMode,
     >
       <h3 id="import-title">{t('import.title', { count: view.paths.length })}</h3>
       <div className="bd">
-        <p className="hint" data-testid="import-names" dir="auto">
+        <p data-testid="import-names" dir="auto">
           {view.names.join(t('import.separator'))}
         </p>
         <div className="radio" role="radiogroup" aria-labelledby="import-title">

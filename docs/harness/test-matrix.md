@@ -1078,7 +1078,7 @@ the markup and the combobox), e2e `inserts.spec` (a) (the position), (b), block 
 `insert-slot-port` (the Chinese minimum), Node `ui-tokens` (no literal, no new token),
 e2e `i18n-fit`, `ux-tour` (the appended states, 107 to 112), the side-by-side screenshots by eye.
 
-Per acceptance item (`m5c-ui-clips-automation`): 1 `clip-menu`, `event-display`,
+Per acceptance item (`m5c-ui-clips-automation`): 1 `clip-menu`, `tooltip-place` (the drag tooltip inside the event display), `event-display`,
 `info-line-port`, `fade-commands`, `clip-title`, `drag-words`, `timeline-layers`
 (`contextAt`), `media-tab` (the reveal), e2e `clips-menu.spec`, `show-in-media.spec`, `arrange.spec`; 2 `automation-rows`,
 `automation-lanes`, `lane-edit`, `geometry`, `layout`, `track-list-port`,

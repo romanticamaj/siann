@@ -30,7 +30,7 @@
 // ends with a chevron-only button that opens Linear and Equal power, one
 // command list over the selected clips with that fade (onFadeCurve).
 
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 
 import { useT, type MessageKey, type T } from '../i18n/t';
 import { CANCEL_CHORD, COMMIT_CHORD, SET_EACH_CHORD, currentPlatform, formatChord } from '../keys/chord-label';
@@ -80,6 +80,37 @@ export interface InfoLineProps {
 }
 
 const SIDES: Readonly<Partial<Record<ValueField, FadeSide>>> = { fadeIn: 'fadeIn', fadeOut: 'fadeOut' };
+
+// The tip is whole or not there (UI redesign 11.1, "The info line"): the
+// fields never give way to it, so a tip without room for its whole text is
+// left out (data-left-out; shell.css hides it in place) instead of being cut
+// to an ellipsis that says nothing. Its box stays, so it is measured again
+// whenever the line's fields, the zone's width or the language change.
+export function tipLeftOut(tip: { readonly scrollWidth: number; readonly clientWidth: number }): boolean {
+  return tip.scrollWidth > tip.clientWidth;
+}
+
+function Tip({ text }: { text: string }) {
+  const ref = useRef<HTMLSpanElement | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const measure = () => {
+      if (tipLeftOut(el)) el.setAttribute('data-left-out', '');
+      else el.removeAttribute('data-left-out');
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text]);
+  return (
+    <span ref={ref} className="tip">
+      {text}
+    </span>
+  );
+}
 
 export function InfoLine({ client, clipId, onEdit, tool, onFadeCurve }: InfoLineProps) {
   const t = useT();
@@ -164,7 +195,7 @@ export function InfoLine({ client, clipId, onEdit, tool, onFadeCurve }: InfoLine
               after={fades ? curveButton(field) : null}
             />
           ))}
-          {onEdit !== undefined ? <span className="tip">{t('info.tip')}</span> : null}
+          {onEdit !== undefined ? <Tip text={t('info.tip')} /> : null}
           {curveMenu && onFadeCurve ? (
             <FadeCurveMenu
               key={curveMenu.side}

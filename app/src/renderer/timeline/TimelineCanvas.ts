@@ -350,6 +350,7 @@ import { TOOL_ORDER, type Tool } from './tools';
 import { frameMarks } from '../perf/frame-marks';
 import { LayeredSurface } from './LayeredSurface';
 import { chooseClipCommand, chooseLaneCommand, stepTake as takeStep, takeLaneRows, takeTitle, type TakeLaneRow } from './take-lanes';
+import { tooltipAt } from './tooltip-place';
 
 // m6b-ui-take-lanes (the arrange mockup's .tlane .clip.dim): a muted clip in a
 // take lane row is drawn at 34 %; the heard one carries the lit outline.
@@ -4577,8 +4578,12 @@ export class TimelineCanvas {
       tooltip.appendChild(small);
     }
     const pointer = this.#lastPointer ?? from;
-    tooltip.style.transform = `translate(${Math.round(pointer.x + 12)}px, ${Math.round(pointer.y + 12)}px)`;
+    // Shown first, so that it has a size: it stays inside its container
+    // (tooltip-place.ts), at the pointer's left or above it at an edge.
     tooltip.hidden = false;
+    const host = tooltip.offsetParent;
+    const at = tooltipAt(pointer, { width: tooltip.offsetWidth, height: tooltip.offsetHeight }, host ? { width: host.clientWidth, height: host.clientHeight } : { width: Infinity, height: Infinity });
+    tooltip.style.transform = `translate(${at.x}px, ${at.y}px)`;
   }
 
   #hideTooltip(): void {

@@ -1486,7 +1486,7 @@ export const en = {
   'clipMenu.reason.device': 'No audio device is running',
   'clipMenu.reason.clipboard': 'Nothing copied',
   'clip.muted': '{title} · Muted',
-  'info.tip': 'Underlined values can be typed',
+  'info.tip': 'Edit underlined',
   'info.rightClick': 'Right-click: menu',
   'info.fadeInCurve': 'Fade-in curve: {curve}',
   'info.fadeOutCurve': 'Fade-out curve: {curve}',

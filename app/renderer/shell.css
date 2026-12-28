@@ -469,6 +469,8 @@ code, dd { font-family: var(--font-mono); }
 [data-part="info-line"] b.ed { cursor: text; border-bottom: var(--hairline) dotted var(--tx-4); border-radius: var(--radius-s); padding: 0 var(--space-half); }
 [data-part="info-line"] b.ed:hover { background: var(--bg-3); color: var(--tx-0); }
 [data-part="info-line"] > .tip { margin-left: auto; padding-left: var(--space-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--tx-hint); }
+/* A tip without room for its whole text is left out, not cut (InfoLine.tsx, Tip). */
+[data-part="info-line"] > .tip[data-left-out] { visibility: hidden; }
 .info-hint .rc { color: var(--tx-hint); }
 [data-part="info-line"] .curve { align-self: center; display: grid; place-items: center; width: var(--icon-s); height: var(--icon-s); padding: 0; border: 0; border-radius: var(--radius-s); background: transparent; color: var(--tx-3); }
 [data-part="info-line"] .curve:hover, [data-part="info-line"] .curve[aria-expanded="true"] { background: var(--bg-3); color: var(--tx-1); }
@@ -2085,7 +2087,8 @@ button.dsp:focus-visible { outline: var(--space-half) solid var(--focus-ring); o
    "Remember my choice" (.chkrow). Every rule is under the dialog's own root,
    .import-options, so the shared dialog look (ui/layout.css) and the
    export dialog's radios are as they were. */
-.import-options > .bd > p.hint { margin: 0 0 var(--space-3); overflow-wrap: anywhere; }
+.import-options > .bd > p { margin: 0 0 var(--space-3); overflow-wrap: anywhere; }
+.import-options > .bd > p:not(.hint) { color: var(--tx-1); }
 .import-options > .bd > .radio { margin-bottom: var(--space-3); }
 .import-options .radio label input:disabled { opacity: var(--offline-opacity); }
 /* A long translation of a mode wraps inside the dialog (the shared .radio keeps a label on one line). */
