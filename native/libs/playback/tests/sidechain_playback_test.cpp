@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <initializer_list>
 
 #include "support/live_rig.hpp"
 #include "siann/hash/jcs.hpp"
@@ -13,7 +14,10 @@
 // wires a slot's sidechain like the offline graph, from the source's post-fader
 // tap into the slot's key port. siann_test_plugin's "sidechain" layout outputs
 // main minus key, 64 frames late: tracks A and B carry the same clip, A's slot is
-// keyed by B, B outputs to a muted bus, so the output nulls.
+// keyed by B, B outputs to a muted bus, so the output nulls. The PDC cases put an
+// unkeyed instance of the same layout (64 frames late, nothing subtracted) on the
+// main or the key's path, so the two arrive at different latencies and only the
+// compiler's alignment of the key edge makes them null.
 
 using namespace live_rig;
 
@@ -47,22 +51,35 @@ const host::PluginRegistry& approvedTestPlugin() {
     return registry;
 }
 
-std::string insertSlot(const std::string& slotId, const std::string& trackId) {
-    return R"({"op":"plugin.insert","trackId":")" + trackId + R"(","index":0,"slotId":")" + slotId +
+// `target` is the insert's owner as command fields: R"("trackId":"trk_a")",
+// R"("busId":"bus_k")" or R"("master":true)".
+std::string insertAt(const std::string& slotId, const std::string& target, int index) {
+    return R"({"op":"plugin.insert",)" + target + R"(,"index":)" + std::to_string(index) + R"(,"slotId":")" + slotId +
            R"(","descriptor":{"format":"clap","uid":"org.siann.test-plugin","path":)" +
            jcs::canonicalize(json::Value(std::string(SIANN_TEST_PLUGIN_CLAP))) + R"(},"stateBlob":null})";
 }
 
-// A and B with the same clip; B into a muted bus; a sidechain-layout slot on A.
-struct KeyFixture : Fixture {
-    KeyFixture() {
+std::string insertSlot(const std::string& slotId, const std::string& trackId, int index = 0) {
+    return insertAt(slotId, R"("trackId":")" + trackId + "\"", index);
+}
+
+// A and B with the same clip; B into a muted bus; no slot yet.
+struct SourceFixture : Fixture {
+    SourceFixture() {
         exec(R"({"op":"clip.remove","clipId":"clp_b"})");
         exec(place("clp_b2", "trk_b", "med_st", 0, 0, 50'000));
         exec(R"({"op":"bus.add","busId":"bus_m","name":"Muted"})");
         exec(R"({"op":"bus.set_mute","busId":"bus_m","mute":true})");
         exec(R"({"op":"track.set_output","trackId":"trk_b","output":{"busId":"bus_m"}})");
-        exec(insertSlot("slt_key", "trk_a"));
     }
+    void key(const std::string& slotId, const std::string& source) {
+        exec(R"({"op":"plugin.set_sidechain","slotId":")" + slotId + R"(","source":)" + source + "}");
+    }
+};
+
+// The same with a sidechain-layout slot on A.
+struct KeyFixture : SourceFixture {
+    KeyFixture() { exec(insertSlot("slt_key", "trk_a")); }
 };
 
 PlaybackOptions pluginOptions(host::ClapPluginHost& host) {
@@ -96,6 +113,18 @@ bool silent(const Live& live, int from, int to) {
 void edit(KeyFixture& f, Live& live, const std::string& json) {
     f.exec(json);
     live.engine.update(f.doc());
+}
+
+// Plays the document with the test plugin on `slots` and reports whether the
+// output stays all-zero for 40 blocks, start-up included.
+bool nulls(SourceFixture& f, std::initializer_list<const char*> slots) {
+    host::ClapPluginHost host;
+    Live live(f.session, pluginOptions(host));
+    for (const char* slot : slots) {
+        REQUIRE(live.engine.plugins().instance(slot) != nullptr);
+    }
+    pump(live, host, 40);
+    return silent(live, 0, 40);
 }
 
 }  // namespace
@@ -147,4 +176,58 @@ TEST_CASE("Muting the sidechain's source track silences the key", "[playback][pl
     pump(live, host, 10);
     // The key is post-fader: muted, A minus nothing is heard.
     CHECK_FALSE(silent(live, 14, 20));
+}
+
+// The PDC null tests through the graph driver (spec, "Latency model"): the latent
+// insert's 64 frames make the main input and the key arrive apart.
+
+TEST_CASE("A realtime sidechain nulls with a latent insert before the keyed slot", "[playback][plugin][sidechain][pdc]") {
+    const ScopedLayout layout("sidechain");
+    SourceFixture f;
+    f.exec(insertSlot("slt_lat", "trk_a", 0));
+    f.exec(insertSlot("slt_key", "trk_a", 1));
+    CHECK_FALSE(nulls(f, {"slt_lat", "slt_key"}));  // unkeyed: A is heard, through both
+    f.key("slt_key", R"({"trackId":"trk_b"})");
+    CHECK(nulls(f, {"slt_lat", "slt_key"}));
+}
+
+TEST_CASE("A realtime sidechain nulls with the latent insert on the key's track", "[playback][plugin][sidechain][pdc]") {
+    const ScopedLayout layout("sidechain");
+    SourceFixture f;
+    f.exec(insertSlot("slt_lat", "trk_b", 0));
+    f.exec(insertSlot("slt_key", "trk_a", 0));
+    f.key("slt_key", R"({"trackId":"trk_b"})");
+    CHECK(nulls(f, {"slt_lat", "slt_key"}));
+}
+
+TEST_CASE("A realtime sidechain nulls with a bus as its source", "[playback][plugin][sidechain][pdc]") {
+    const ScopedLayout layout("sidechain");
+    SourceFixture f;
+    f.exec(R"({"op":"bus.add","busId":"bus_s","name":"Source"})");
+    f.exec(R"({"op":"bus.set_output","busId":"bus_s","output":{"busId":"bus_m"}})");
+    f.exec(R"({"op":"track.set_output","trackId":"trk_b","output":{"busId":"bus_s"}})");
+    f.exec(insertSlot("slt_lat", "trk_a", 0));
+    f.exec(insertSlot("slt_key", "trk_a", 1));
+    f.key("slt_key", R"({"busId":"bus_s"})");
+    CHECK(nulls(f, {"slt_lat", "slt_key"}));
+}
+
+TEST_CASE("A realtime sidechain nulls on a keyed bus slot and on a keyed master slot", "[playback][plugin][sidechain][pdc]") {
+    const ScopedLayout layout("sidechain");
+    SECTION("on a bus") {
+        SourceFixture f;
+        f.exec(R"({"op":"bus.add","busId":"bus_k","name":"Keyed"})");
+        f.exec(R"({"op":"track.set_output","trackId":"trk_a","output":{"busId":"bus_k"}})");
+        f.exec(insertSlot("slt_lat", "trk_a", 0));
+        f.exec(insertAt("slt_key", R"("busId":"bus_k")", 0));
+        f.key("slt_key", R"({"trackId":"trk_b"})");
+        CHECK(nulls(f, {"slt_lat", "slt_key"}));
+    }
+    SECTION("on the master") {
+        SourceFixture f;
+        f.exec(insertSlot("slt_lat", "trk_a", 0));
+        f.exec(insertAt("slt_key", R"("master":true)", 0));
+        f.key("slt_key", R"({"trackId":"trk_b"})");
+        CHECK(nulls(f, {"slt_lat", "slt_key"}));
+    }
 }
