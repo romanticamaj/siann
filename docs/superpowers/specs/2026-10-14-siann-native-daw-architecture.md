@@ -4886,7 +4886,9 @@ is ADR-0020.
    The screen is built from the shared dialog rules (UI redesign 11.2) and adds no
    token and no CSS rule. The auth reply tells a LAN client its scope, and the
    client hides what the scope denies as it does for a reduced capabilities
-   fixture; the server's check is what holds. A panel that lists, pairs and revokes
+   fixture (it reads the `lan` member of `engine.capabilities`, which repeats the
+   auth reply's, and drops the methods its copy of the scope table does not
+   grant); the server's check is what holds. A panel that lists, pairs and revokes
    devices is not part of `m7-lan-mode`: it needs a mockup first.
 8. Tests. A test that needs TLS lets the engine or the test generate its
    certificate in a temporary directory at run time; no certificate and no key is
