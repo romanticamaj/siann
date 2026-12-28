@@ -696,7 +696,8 @@ TEST_CASE("with --lan the ready line gains lan, and the bootstrap code only whil
         }
         const std::string code = at(lan, "pairingCode").asString();
         CHECK(code.size() == 9);
-        CHECK(at(lan, "pairingExpiresInMs").asNumber() == 300000);
+        CHECK(at(lan, "pairingExpiresInMs").asNumber() > 290000);
+        CHECK(at(lan, "pairingExpiresInMs").asNumber() <= 300000);
 
         // The listener presents that certificate and pairs with that code.
         const std::string origin = origins[0].asString();

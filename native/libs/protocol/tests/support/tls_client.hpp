@@ -21,6 +21,7 @@
 #include <mbedtls/x509_crt.h>
 
 #include "siann/hash/sha256.hpp"
+#include "tls.hpp"  // siann-protocol's Mbed TLS setup (libs/protocol/src)
 
 namespace siann::protocol::testing {
 
@@ -43,6 +44,8 @@ public:
     // Connects and completes the handshake; false when either fails.
     // `serverName` is the SNI and nothing else (no verification).
     bool connect(std::uint16_t port, const std::string& serverName = "localhost", std::uint32_t timeoutMs = 10'000) {
+        // The threading primitives and PSA, as the server side sets them up.
+        detail::initTls();
         if (mbedtls_net_connect(&net_, "127.0.0.1", std::to_string(port).c_str(), MBEDTLS_NET_PROTO_TCP) != 0) {
             return false;
         }
