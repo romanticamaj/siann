@@ -400,9 +400,12 @@ test('the arm64 job is headless: core-only, no JUCE, no X11', () => {
   assert.match(configure, /cmake -S native -B native\/build\/arm64\b.*-DSIANN_WERROR=ON/);
   assert.match(text, /cmake --build native\/build\/arm64\b/);
   assert.doesNotMatch(text, /SIANN_WITH_JUCE|xvfb|openbox/i);
-  // No desktop packages: the job installs nothing (ccache comes from the
-  // compiler-cache action). The ldd check below names libX11 only to refuse it.
-  assert.doesNotMatch(text, /apt(-get)? install|libx11-dev|libasound2-dev|libgtk/i);
+  // No desktop packages: the X11, GL, font and toolkit packages the desktop job
+  // installs for JUCE. Headless packages stay allowed: m7-headless-host adds
+  // ALSA (libasound2-dev) and LV2 (lilv) to this job when its targets land.
+  // The ldd check below names libX11 only to refuse it.
+  assert.doesNotMatch(text,
+    /libx11-dev|libxext-dev|libxi-dev|libxrandr-dev|libxinerama-dev|libxcursor-dev|libfreetype-dev|libfontconfig1-dev|libgl1-mesa-dev|libgtk|libwebkit/i);
 });
 
 test('the arm64 job runs the whole ctest suite', () => {
@@ -424,6 +427,40 @@ test('the arm64 job proves it ran on arm64 and linked nothing graphical', () => 
   // The runner check comes before the build, the binary check after the tests.
   assert.ok(text.indexOf('uname -m') < text.search(/cmake\s+-S\s+native/));
   assert.ok(text.search(/\bldd\b/) > text.search(/\bctest\b/));
+});
+
+// A workflow change is checked only by running the workflow: no local step runs
+// a job's YAML, so check-all keeps `.github/` at node, and CI takes every job
+// for a pull request that changes ci.yml or the actions it uses. A pull request
+// that adds or edits a job (native-arm64 among them) runs that job before main.
+test('a pull request that changes ci.yml or .github/actions takes every job', () => {
+  const { text } = job('changes');
+  const run = text.slice(text.indexOf('run: |'));
+  assert.match(run, /git diff --quiet HEAD\^1 HEAD -- \.github\/workflows\/ci\.yml \.github\/actions/,
+    'the pick step diffs the workflow and its actions against the base');
+  const all = '{"steps":["node","native","bridge","desktop","app","package","gcc"],"changed":null}';
+  const branches = run.split(all).length - 1;
+  assert.ok(branches >= 1, 'the pick step writes the every-job plan');
+  // The every-job plan applies outside a pull request and to a workflow change;
+  // otherwise check-all's table decides.
+  const condition = /if \[ "\$\{\{ github\.event_name \}\}" = pull_request \] && git diff --quiet HEAD\^1 HEAD -- \.github\/workflows\/ci\.yml \.github\/actions; then\n\s+node scripts\/check-all\.js --changed --base HEAD\^1 --plan --json/;
+  assert.match(run, condition);
+});
+
+test('the arm64 job is tracked until the headless host builds in it', () => {
+  const matrix = fs.readFileSync(path.join(__dirname, '..', 'docs', 'harness', 'test-matrix.md'), 'utf8').replace(/\r\n/g, '\n');
+  const row = matrix.split('\n').find((line) => line.startsWith('| m7-arm64-ci'));
+  assert.ok(row, 'section 2 has the feature row');
+  const gaps = row.split(' | ').pop();
+  assert.match(gaps, /m7-headless-host/, 'the row names the headless host it does not build yet');
+  const section6 = matrix.slice(matrix.indexOf('\n## 6. Gaps ranked by risk'), matrix.indexOf('\n## 7.'));
+  const gap = section6.split('\n').find((line) => /^\| \d+ \|/.test(line) && line.includes('native-arm64'));
+  assert.ok(gap, 'section 6 has a gap row for the arm64 job');
+  assert.match(gap, /m7-headless-host/);
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '.claude', 'milestones', 'M7.json'), 'utf8'));
+  const host = manifest.features.find((f) => f.id === 'm7-headless-host');
+  assert.ok(host.acceptance.some((item) => /native-arm64/.test(item)),
+    "m7-headless-host's acceptance puts its targets, packages and tests in the native-arm64 job");
 });
 
 test('the spec and the test matrix describe the arm64 job', () => {
