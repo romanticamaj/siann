@@ -206,7 +206,8 @@ struct PassEnded {
 inline constexpr std::size_t kMaxArmedTargets = 64;
 
 // A refused or failed bounce (m6c-bounce): code() is the protocol error code
-// (invalid_params, not_found, bounce_active, cancelled, bounce_unavailable).
+// (invalid_params, not_found, bounce_active, gesture_open, cancelled,
+// bounce_unavailable).
 class BounceError : public std::runtime_error {
 public:
     BounceError(std::string code, const std::string& message) : std::runtime_error(message), code_(std::move(code)) {}
@@ -496,7 +497,8 @@ public:
     // m6c-bounce (see the file comment). `targets`: 1 to 256 unique "mix",
     // "track:<id>" or "bus:<id>" of the heard document; frames defaults to
     // documentEnd() - start. Throws BounceError (invalid_params, not_found,
-    // bounce_active) before anything stops. endBounce() without a bounce does
+    // bounce_active; gesture_open while a moved gesture or a write entry holds a
+    // parameter) before anything stops. endBounce() without a bounce does
     // nothing.
     std::unique_ptr<BounceRun> beginBounce(std::int64_t start, std::optional<std::int64_t> frames,
                                            const std::vector<std::string>& targets);

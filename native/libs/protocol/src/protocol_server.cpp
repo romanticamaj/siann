@@ -419,8 +419,9 @@ const std::vector<std::string_view> kMethods = {
 // m6c-bounce: the methods that would take the transport, the device or the heard
 // graph from a running bounce answer bounce_active (spec, "Graph ownership", Bounce).
 bool waitsForBounce(std::string_view method) noexcept {
-    for (const std::string_view blocked : {"render.bounce", "transport.play", "transport.locate", "transport.record",
-                                           "audition.hear", "audition.preview", "engine.select_device"}) {
+    for (const std::string_view blocked :
+         {"render.bounce", "transport.play", "transport.locate", "transport.record", "audition.hear",
+          "audition.preview", "engine.select_device", "engine.open_control_panel"}) {
         if (method == blocked) {
             return true;
         }

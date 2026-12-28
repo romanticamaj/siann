@@ -227,8 +227,9 @@ public:
     // bounce of the live graph. Refused with recording while a recording runs or
     // its takes commit, audition_active while a proposal or a plan preview is
     // heard, bounce_unavailable without a graph; then the engine's own refusals.
-    // While it runs tick() neither reports the stopped device as lost nor reopens
-    // it; endBounce() restarts a device that ran.
+    // While it runs tick() neither reports the stopped device as lost, reopens or
+    // restarts it, nor shows a control panel asked for before it (those wait for
+    // its end); endBounce() restarts a device that ran.
     std::unique_ptr<protocol::BounceRender> beginBounce(const protocol::BounceSpec& spec) override;
     void endBounce() override;
 

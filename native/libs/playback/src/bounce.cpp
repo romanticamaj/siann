@@ -148,6 +148,14 @@ std::unique_ptr<BounceRun> PlaybackEngine::beginBounce(std::int64_t start, std::
     if (bounce_) {
         throw BounceError("bounce_active", "a bounce is running");
     }
+    // The bounce renders the document and its automation, never a value only the
+    // dispatcher's overlay holds (spec, "Graph ownership", Bounce, item 4).
+    if (!gestureValues_.empty()) {
+        throw BounceError("gesture_open", "a gesture holds a value the document does not have; end or cancel it");
+    }
+    if (!bindings_.empty() || !waiting_.empty()) {
+        throw BounceError("gesture_open", "an armed lane's write entry holds its parameter; disarm the lane");
+    }
     checkTargets(*latest_, targets);
     if (start < 0) {
         throw BounceError("invalid_params", "start must not be negative");

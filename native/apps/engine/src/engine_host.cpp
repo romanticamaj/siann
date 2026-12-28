@@ -488,7 +488,9 @@ void EngineHost::tick() {
     }
     commitFinished(false);
     followHead();
-    if (panelRequested_) {
+    // A panel asked for before a bounce waits for its end: a restart from the panel
+    // would run while the offline-render thread drives the graph's instances.
+    if (!bouncing && panelRequested_) {
         showControlPanel();
     }
     if (!bouncing && reconfigured_->exchange(false, std::memory_order_acq_rel) && running_) {
