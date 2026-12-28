@@ -19,11 +19,12 @@ struct AutomationPrecision {
     std::string_view precision;  // "sample" or "block"
 };
 
-inline constexpr std::array<AutomationPrecision, 4> kAutomationPrecision{{
+inline constexpr std::array<AutomationPrecision, 5> kAutomationPrecision{{
     {"builtin", "sample"},
     {"clap", "sample"},
     {"vst3", "block"},
     {"au", "block"},
+    {"lv2", "block"},
 }};
 
 }  // namespace siann::host

@@ -29,10 +29,14 @@
 #include "siann/host/juce_editor_window.hpp"
 #include "siann/host/juce_plugin_host.hpp"
 #endif
+#if defined(SIANN_ENGINE_WITH_HEADLESS)
+#include "siann/host/lv2_plugin_host.hpp"
+#endif
 
 namespace siann::engine_app {
 
-// The engine's plugin hosts: CLAP in every build, JUCE's formats with JUCE. With
+// The engine's plugin hosts: CLAP in every build, JUCE's formats with JUCE, LV2 in the
+// headless build (m7-headless-host). With
 // JUCE, CLAP editors embed into the desktop target's windows (m5-clap-editor-window);
 // the factory is declared first so it outlives the CLAP host and its instances.
 struct PluginHostSet {
@@ -41,7 +45,10 @@ struct PluginHostSet {
     host::ClapPluginHost clap{&editorWindows};
     host::JucePluginHost juce;
 #else
-    host::ClapPluginHost clap{nullptr};  // the headless target: no window to embed into
+    host::ClapPluginHost clap{nullptr};  // no window to embed into
+#endif
+#if defined(SIANN_ENGINE_WITH_HEADLESS)
+    host::Lv2PluginHost lv2;  // m7-headless-host: LV2 through lilv, no editors
 #endif
 
     playback::PluginHosts byFormat() {
@@ -51,6 +58,9 @@ struct PluginHostSet {
 #if defined(__APPLE__)
         hosts.emplace("au", &juce);
 #endif
+#endif
+#if defined(SIANN_ENGINE_WITH_HEADLESS)
+        hosts.emplace("lv2", &lv2);
 #endif
         return hosts;
     }
