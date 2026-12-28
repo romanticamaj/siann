@@ -174,3 +174,12 @@ export function stateMenuItems(kind: SlotWordsKind, can: CapabilitySelector, sta
   if (can.command('plugin.remove')) items.push({ id: 'removeSlot', label: 'inserts.menu.removeSlot', disabled: state.guarded });
   return items;
 }
+
+// Allow… and the allowed line of a slot not allowed yet (D10), from the
+// registered install that matches it, read when its menu opens: Allow… while
+// the install is not approved, the line once it is. Every slot of that
+// install agrees (the strip's, the Channel zone's, after a remount or a
+// reload), not only the one where Allow… was answered.
+export function allowState(install: { readonly approved: boolean } | null): { readonly allowable: boolean; readonly allowed: boolean } {
+  return { allowable: install !== null && !install.approved, allowed: install !== null && install.approved };
+}

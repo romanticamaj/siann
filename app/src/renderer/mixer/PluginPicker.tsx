@@ -2,7 +2,7 @@
 // redesign 3.4, 11.1 "Inserts and the plugin picker" D1 to D8), ported from
 // the mix-ai mockup's inserts-a (#pk) and inserts-states on the shared .menu:
 //
-// - Frame (D1): div.menu.plugin-picker, no <dialog>, drawn in <body>
+// - Frame (D1): div.menu.picker (the mockup's #pk), no <dialog>, drawn in <body>
 //   (shell/Overlay) at the slot that opened it (its right edge and top, kept
 //   inside the window by timeline/popup.ts), closed by a press outside, Esc or
 //   Tab, the focus going back to the slot (or, when that slot is gone after
@@ -17,8 +17,8 @@
 // - Rows (D3, D5): Recently used then All plugins (heads as the mockup's
 //   .mh), or the matches of a search; an allowed install shows its format
 //   (.fmt), one not yet allowed "First use: needs your permission" (.need)
-//   and, chosen, asks in the shared ConfirmDialog naming the file (Allow and
-//   insert, an ordinary primary button). Without plugin.approve such a row is
+//   and, chosen, asks in the shared .dlg.ask dialog naming the file
+//   (AllowDialog.tsx: Allow and insert, the dialogs' primary). Without plugin.approve such a row is
 //   aria-disabled with the reason; while a proposal is heard every row is
 //   held by the edit guard with its reason (4.5 C5).
 // - States (D8): reading and checking (role=status, the spinner), none
@@ -37,9 +37,9 @@ import { currentPlatform, formatChord, type Platform } from '../keys/chord-label
 import type { RegistryEntry } from '../model/plugin-actions';
 import { useEditGuard } from '../plans/heard-context';
 import { CapabilitiesContext, useCapabilities } from '../shell/Capable';
-import { ConfirmDialog } from '../shell/ConfirmDialog';
 import { Overlay } from '../shell/Overlay';
 import { usePopup } from '../timeline/popup';
+import { AllowDialog } from './AllowDialog';
 import { buttonsListed } from './inserts';
 import { fileName, type PickerController, type PickerFailure, type PickerState } from './picker';
 
@@ -121,7 +121,7 @@ export function PickerPanel({ picker, trackName, busName, platform = currentPlat
   const confirm = state.confirm;
   return (
     <div
-      className="menu plugin-picker"
+      className="menu picker"
       data-testid="plugin-picker"
       data-popup=""
       data-phase={state.phase}
@@ -213,14 +213,10 @@ export function PickerPanel({ picker, trackName, busName, platform = currentPlat
         </span>
       </div>
       {confirm ? (
-        <ConfirmDialog
-          open
-          message={t('picker.allowQuestion', { name: confirm.name })}
-          note={t('picker.allowBody')}
-          detail={confirm.path}
+        <AllowDialog
+          name={confirm.name}
+          path={confirm.path}
           confirmLabel={t('picker.allowInsert')}
-          cancelLabel={t('confirm.cancel')}
-          tone="primary"
           onConfirm={() => {
             if (!buttons.approve) return picker.cancel();
             frame.onChoosing?.();

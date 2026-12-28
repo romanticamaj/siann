@@ -563,13 +563,6 @@ button.media-remove { min-height: 0; padding: 0 var(--space-1h); font-size: var(
 .confirm-dialog-message { margin: 0 0 calc(var(--space) * 4); }
 .confirm-dialog-buttons { display: flex; gap: calc(var(--space) * 2); justify-content: flex-end; }
 .confirm-dialog .danger { background: var(--err); border-color: var(--err); color: var(--bg-0); }
-/* The plugin picker's question (m5c-ui-inserts D5): the bold question, the
-   sentence and the file's whole path; its action an ordinary primary button
-   on the lit tokens (as Start's), never the agent violet (11.2). */
-.confirm-dialog .primary { background: linear-gradient(var(--lit-0), var(--lit-1)); border-color: var(--lit-line); color: var(--bg-well); font-weight: 600; box-shadow: none; }
-.confirm-dialog-message > b { display: block; color: var(--tx-0); }
-.confirm-dialog-note { display: block; margin-top: var(--space); color: var(--tx-2); }
-.confirm-dialog-detail { display: block; margin-top: var(--space); font-family: var(--font-num); font-size: var(--fs-small); color: var(--tx-1); overflow-wrap: anywhere; }
 /* Ctrl+K's count (m5b-ui-edit-more): the confirmation's chrome with a
    labelled number field; the mockup has no such dialog. */
 .repeat-dialog-field { display: flex; align-items: center; gap: calc(var(--space) * 2); margin: 0 0 calc(var(--space) * 4); white-space: nowrap; }
@@ -1138,7 +1131,9 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .plans .empty h3 { margin: 0 0 var(--space-1h); color: var(--tx-0); font-size: var(--fs-plan); }
 .plans .empty ol { margin: var(--space-2h) 0; padding-left: var(--space-4); }
 .plans .empty li { margin: var(--space-1h) 0; }
-.plans .empty .code { display: block; margin: var(--space-1h) 0; padding: var(--space-1h) var(--space-2); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-4); background: var(--bg-slot); color: var(--tx-1); font: 500 var(--fs-small) var(--font-num); word-break: break-all; }
+/* The mockup's .code: the plans' empty state, and the file's whole path in
+   the plugin question (m5c-ui-inserts D5, the shared .dlg.ask). */
+.plans .empty .code, .dlg .code { display: block; margin: var(--space-1h) 0; padding: var(--space-1h) var(--space-2); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-4); background: var(--bg-slot); color: var(--tx-1); font: 500 var(--fs-small) var(--font-num); word-break: break-all; }
 .plans .empty .copied { margin-left: var(--space-2); color: var(--tx-hint); font-size: var(--fs-small); }
 .plans .empty .warn { display: block; color: var(--warn-2); font-size: var(--fs-small); }
 /* The composer's context tag, inside the box above its input row (plans-a's
@@ -1624,6 +1619,8 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 .slot.insert-slot.missing { border-color: var(--warn); }
 .slot.insert-slot.missing > svg.i.s { flex: none; width: var(--space-2h); height: var(--space-2h); color: var(--warn-2); }
 .slot.insert-slot > .v { flex: none; font-size: var(--fs-micro); color: var(--warn-2); }
+/* Chinese text is at least 11 px (D12): the slot's word and the Inspector's. */
+:lang(zh) .slot.insert-slot > .v, :lang(zh) .islot-state { font-size: var(--fs-small); }
 .slot.insert-slot.loading > .v { color: var(--tx-2); }
 /* A proposed insert: the slot dashed and hatched in the agent violet, its
    step number first; a removal dims (.ghost-removed); a pending bypass rings
@@ -1719,29 +1716,30 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
    is the menu's row: its name, then its format (.fmt) or the first-use line
    (.need); the active one on --bg-5 (.cur). The states stand in the list's
    place, the spinner in --tx-2 (not violet: 11.2). */
-.plugin-picker { position: fixed; z-index: 30; width: min(calc(var(--space) * 95), calc(100vw - 2 * var(--space-2))); padding: 0; outline: none; }
-.plugin-picker > .ph { padding: var(--space-2) var(--space-2h) 0; font-size: var(--fs-body); color: var(--tx-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plugin-picker > .ph b { color: var(--tx-0); font-weight: 600; }
-.plugin-picker > input { display: block; width: calc(100% - 2 * var(--space-2h)); margin: var(--space-2) var(--space-2h); height: var(--control-h); border-radius: var(--radius-m); border: var(--hairline) solid var(--line-2); background: var(--bg-slot); color: var(--tx-0); padding: 0 var(--space-2); font: inherit; }
-.plugin-picker > .list { max-height: calc(var(--space) * 59.5); overflow: auto; padding: 0 var(--space) var(--space); }
-.plugin-picker > .list > button { display: flex; width: 100%; align-items: center; gap: var(--space-2); height: var(--field-h); min-height: 0; border: 0; background: none; border-radius: var(--radius-4); padding: 0 var(--space-2); text-align: left; color: var(--tx-1); font: inherit; white-space: nowrap; cursor: pointer; }
-.plugin-picker > .list > button.cur, .plugin-picker > .list > button:hover { background: var(--bg-5); }
-.plugin-picker > .list > button[aria-disabled="true"] { color: var(--tx-hint); cursor: not-allowed; }
-.plugin-picker > .list > button > .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.plugin-picker .fmt { flex: none; margin-left: auto; font: var(--fw-ui) var(--fs-micro) var(--font-num); color: var(--tx-hint); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-s); padding: 0 var(--space); }
-.plugin-picker .need { flex: none; margin-left: auto; color: var(--warn-2); font-size: var(--fs-10h); }
-:lang(zh) .plugin-picker .need { font-size: var(--fs-small); }
-.plugin-picker > .pf { display: flex; flex-wrap: wrap; gap: var(--space-3); padding: var(--space-2) var(--space-2h); border-top: var(--hairline) solid var(--line-2); color: var(--tx-hint); font-size: var(--fs-10h); }
-:lang(zh) .plugin-picker > .pf { font-size: var(--fs-small); }
-.plugin-picker > .pf kbd { border: 0; padding: 0; background: none; color: var(--tx-2); font: var(--fw-ui) var(--fs-10h) var(--font-num); }
-.plugin-picker .pk-state { display: flex; flex-wrap: wrap; gap: var(--space-2h); align-items: center; padding: var(--space-3) var(--space-2); color: var(--tx-2); font-size: var(--fs-body); }
-.plugin-picker .pk-state b { color: var(--tx-0); }
-.plugin-picker .pk-state.failed { display: block; padding: var(--space-2h) var(--space-2); }
-.plugin-picker .pk-state.failed b { color: var(--err-2); }
-.plugin-picker .pk-state small { color: var(--tx-hint); }
-.plugin-picker .pk-state.failed > small { display: block; margin-top: var(--space-2); font-family: var(--font-num); }
-.plugin-picker .pk-btns { display: flex; gap: var(--space-2); margin-top: var(--space-2h); }
-.plugin-picker .pk-btns .btn { width: auto; height: calc(2 * var(--space-3)); padding: 0 var(--space-9q); font-size: var(--fs-small); }
+.picker { position: fixed; z-index: 30; width: min(calc(var(--space) * 95), calc(100vw - 2 * var(--space-2))); padding: 0; outline: none; }
+.picker > .ph { padding: var(--space-2) var(--space-2h) 0; font-size: var(--fs-body); color: var(--tx-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker > .ph b { color: var(--tx-0); font-weight: 600; }
+.picker > input { display: block; width: calc(100% - 2 * var(--space-2h)); margin: var(--space-2) var(--space-2h); height: var(--control-h); border-radius: var(--radius-m); border: var(--hairline) solid var(--line-2); background: var(--bg-slot); color: var(--tx-0); padding: 0 var(--space-2); font: inherit; }
+.picker > .list { max-height: calc(var(--space) * 59.5); overflow: auto; padding: 0 var(--space) var(--space); }
+.picker > .list > button { display: flex; width: 100%; align-items: center; gap: var(--space-2); height: var(--field-h); min-height: 0; border: 0; background: none; border-radius: var(--radius-4); padding: 0 var(--space-2); text-align: left; color: var(--tx-1); font: inherit; white-space: nowrap; cursor: pointer; }
+.picker > .list > button.cur, .picker > .list > button:hover { background: var(--bg-5); }
+.picker > .list > button[aria-disabled="true"] { color: var(--tx-hint); cursor: not-allowed; }
+.picker > .list > button > .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.picker .fmt { flex: none; margin-left: auto; font: var(--fw-ui) var(--fs-micro) var(--font-num); color: var(--tx-hint); border: var(--hairline) solid var(--line-2); border-radius: var(--radius-s); padding: 0 var(--space); }
+.picker .need { flex: none; margin-left: auto; color: var(--warn-2); font-size: var(--fs-10h); }
+:lang(zh) .picker .need { font-size: var(--fs-small); }
+.picker > .pf { display: flex; flex-wrap: wrap; gap: var(--space-3); padding: var(--space-2) var(--space-2h); border-top: var(--hairline) solid var(--line-2); color: var(--tx-hint); font-size: var(--fs-10h); }
+:lang(zh) .picker > .pf { font-size: var(--fs-small); }
+.picker > .pf kbd { border: 0; padding: 0; background: none; color: var(--tx-2); font: var(--fw-ui) var(--fs-10h) var(--font-num); }
+.picker .pk-state { display: flex; flex-wrap: wrap; gap: var(--space-2h); align-items: center; padding: var(--space-3) var(--space-2); color: var(--tx-2); font-size: var(--fs-body); }
+.picker .pk-state b { color: var(--tx-0); }
+.picker .pk-state.failed { display: block; padding: var(--space-2h) var(--space-2); }
+.picker .pk-state.failed b { color: var(--err-2); }
+.picker .pk-state small { color: var(--tx-hint); font-size: var(--fs-micro); }
+:lang(zh) .picker .pk-state small { font-size: var(--fs-small); }
+.picker .pk-state.failed > small { display: block; margin-top: var(--space-2); font-family: var(--font-num); }
+.picker .pk-btns { display: flex; gap: var(--space-2); margin-top: var(--space-2h); }
+.picker .pk-btns .btn { width: auto; height: calc(2 * var(--space-3)); padding: 0 var(--space-9q); font-size: var(--fs-small); }
 .spin { flex: none; width: var(--space-3); height: var(--space-3); border-radius: var(--radius-round); border: var(--space-half) solid var(--tx-2); border-top-color: transparent; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }

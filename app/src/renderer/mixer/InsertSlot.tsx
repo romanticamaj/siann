@@ -19,12 +19,14 @@
 //
 // A slot whose plugin did not load explains itself (D9): engine.status
 // plugins[] in words (inserts.ts slotWords), the warn icon, the name and the
-// word (.v: Missing, Not allowed, Failed) on the --warn frame, the sentence in
+// word (.v: Missing, Locked, Failed) on the --warn frame, the sentence in
 // its tooltip and its description; any activation opens states 5 and 6
 // (InsertStateMenu: Use another plugin…, Allow… for a slot not allowed yet,
-// Remove this slot). Allow… asks first, naming the file, and runs
-// plugin.approve; the slot loads after a relaunch (D10). A slot still loading
-// shows "Loading…"; a running slot whose saved state was not found says so in
+// Remove this slot). Allow… asks first, naming the file (AllowDialog.tsx),
+// and runs plugin.approve; the slot loads after a relaunch (D10), which the
+// menu of every slot of that install then says, read from the registry's
+// approved flag when it opens (inserts.ts allowState). A slot still loading
+// shows "Loading"; a running slot whose saved state was not found says so in
 // its tooltip.
 //
 // The Inspector's .islot keeps its bypass, e and Remove buttons (until
@@ -52,10 +54,10 @@ import { ghostAttrs, type GhostView } from '../plans/ghost-context';
 import { slotGhosts, type Ghost, type SlotGhosts } from '../plans/ghosts';
 import { useEditGuard } from '../plans/heard-context';
 import { useCapabilities } from '../shell/Capable';
-import { ConfirmDialog } from '../shell/ConfirmDialog';
 import { Icon } from '../shell/icons';
 import type { PopupPosition } from '../timeline/popup';
-import { buttonsListed, insertMenuItems, RACK_POSITIONS, slotState, slotWords, stateMenuItems, type InsertMenuId, type SlotButtons, type SlotWords, type StateMenuId } from './inserts';
+import { AllowDialog } from './AllowDialog';
+import { allowState, buttonsListed, insertMenuItems, RACK_POSITIONS, slotState, slotWords, stateMenuItems, type InsertMenuId, type SlotButtons, type SlotWords, type StateMenuId } from './inserts';
 import { useEditorVersion, useEngineStatus, useInsertsHost, type InsertsHost } from './inserts-context';
 import { InsertMenu, InsertStateMenu } from './InsertMenu';
 import { below } from './SendMenu';
@@ -156,7 +158,6 @@ function StripSlot({ slotId, slot, index, owner, ownerName, ghosts, view, host, 
   const [menuAt, setMenuAt] = useState<PopupPosition | null>(null);
   const [install, setInstall] = useState<RegistryEntry | null>(null);
   const [asking, setAsking] = useState(false);
-  const [allowed, setAllowed] = useState(false);
   const aboutId = useId();
   const name = slot?.name ?? slotId;
   const bypass = slot?.bypass === true;
@@ -169,11 +170,12 @@ function StripSlot({ slotId, slot, index, owner, ownerName, ghosts, view, host, 
   const title = useSlotTitle(name, words);
   const stripClasses = ['slot', 'insert-slot', bypass ? 'off' : '', failed ? 'missing' : '', words?.kind === 'loading' ? 'loading' : '', removal ? 'ghost-removed' : ''].filter(Boolean).join(' ');
   const menuId = `insert-menu-${prefix}${slotId}`;
+  const allow = allowState(install);
   const openMenu = () => {
     if (!box.current) return;
     setMenuAt(below(box.current));
-    // Allow… needs the registered install the slot names.
-    if (words?.kind === 'notAllowed' && can.has('plugin.approve') && host && slot) {
+    // Allow… and the allowed line need the registered install the slot names.
+    if (words?.kind === 'notAllowed' && can.has('plugin.registry') && host && slot) {
       void host.actions.registry().then(
         (installs) => setInstall(installs.find((e) => e.format === slot.format && (samePath(e.path, slot.path) || (e.uid !== null && e.uid === slot.uid))) ?? null),
         () => setInstall(null),
@@ -298,29 +300,24 @@ function StripSlot({ slotId, slot, index, owner, ownerName, ghosts, view, host, 
           owner={ownerName}
           n={index + 1}
           words={words}
-          items={stateMenuItems(words.kind, can, { guarded: guard !== null, allowable: install !== null && !install.approved && !allowed })}
-          allowed={allowed}
+          items={stateMenuItems(words.kind, can, { guarded: guard !== null, allowable: allow.allowable })}
+          allowed={allow.allowed}
           guard={guard}
           onClose={() => setMenuAt(null)}
           onChoose={chooseState}
         />
       ) : null}
       {asking && install ? (
-        <ConfirmDialog
-          open
-          message={t('picker.allowQuestion', { name: install.name })}
-          note={t('picker.allowBody')}
-          detail={install.path}
+        <AllowDialog
+          name={install.name}
+          path={install.path}
           confirmLabel={t('inserts.allowButton')}
-          cancelLabel={t('confirm.cancel')}
-          tone="primary"
           onConfirm={() => {
             setAsking(false);
             if (!can.has('plugin.approve') || !host) return;
             void host.actions.approve(install).then(
               (entry) => {
                 setInstall(entry);
-                setAllowed(true);
                 if (box.current) setMenuAt(below(box.current));
               },
               (error: unknown) => host.actions.notify(error),

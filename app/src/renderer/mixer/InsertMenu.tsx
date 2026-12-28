@@ -11,8 +11,9 @@
 //   activation of a slot whose plugin did not load: .mh "{plugin} · {owner}
 //   slot {n}", the bold line and the sentence (.about), a line, then Use
 //   another plugin…, Allow… (a slot not allowed yet), Remove this slot
-//   (stateMenuItems). After Allow… the line "Allowed. It loads after SIANN
-//   restarts." (the engine loads an already missing slot only at a relaunch).
+//   (stateMenuItems). Once the install is allowed, from this slot or another,
+//   the line "Allowed. It loads after SIANN restarts." in place of the
+//   sentence (the engine loads an already missing slot only at a relaunch).
 //
 // Each is position: fixed at the slot (its left edge, below it), kept inside
 // the window and closed on a press outside (timeline/popup.ts), drawn in
@@ -105,7 +106,7 @@ export interface InsertStateMenuViewProps extends Frame {
   readonly n: number;
   readonly words: SlotWords;
   readonly items: readonly StateMenuItem[];
-  // Allow… was answered: the slot loads after a relaunch.
+  // The install is allowed (allowState): the slot loads after a relaunch.
   readonly allowed: boolean;
   readonly guard: string | null;
   readonly onChoose: (id: StateMenuId) => void;
@@ -119,11 +120,14 @@ export function InsertStateMenuView({ t, plugin, owner, n, words, items, allowed
       <div className="mh" {...ISOLATE}>
         {t('inserts.state.title', { plugin, owner, n })}
       </div>
-      <div className="about" id={aboutId}>
-        {words.line ? <b>{t(words.line)}</b> : null}
-        {words.line && words.body ? <br /> : null}
-        {words.body ? t(words.body) : null}
-      </div>
+      {/* Allowed: the not-allowed sentence is no longer true; the line says what comes next. */}
+      {allowed ? null : (
+        <div className="about" id={aboutId}>
+          {words.line ? <b>{t(words.line)}</b> : null}
+          {words.line && words.body ? <br /> : null}
+          {words.body ? t(words.body) : null}
+        </div>
+      )}
       {allowed ? (
         <p className="done" role="status" data-testid="insert-state-allowed">
           {t('inserts.allowed')}
