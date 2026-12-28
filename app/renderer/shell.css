@@ -2062,8 +2062,10 @@ header.topbar { grid-template-columns: auto auto minmax(auto, 1fr); }
    ui/top-bar.css) whose bar takes --warn above 80 % average load and --err
    once the dropouts rose since the panel was last open; the panel is the
    mix-ai mockup's .dsp.menu over the shared .menu, placed under the button. */
-button.dsp { min-height: 0; border: 0; background: none; padding: 0 var(--space-half); border-radius: var(--radius-4); font: inherit; font-size: var(--fs-small); color: var(--tx-3); }
-button.dsp:hover, button.dsp[aria-expanded="true"] { background: var(--bg-4); color: var(--tx-1); }
+/* The button holds the span's room and no more (the top bar's budget at 1361 px
+   has none over): no padding, and its hover box is drawn around it, not laid out. */
+button.dsp { min-height: 0; border: 0; background: none; padding: 0; border-radius: var(--radius-4); font: inherit; font-size: var(--fs-small); color: var(--tx-3); }
+button.dsp:hover, button.dsp[aria-expanded="true"] { background: var(--bg-4); box-shadow: 0 0 0 var(--space-half) var(--bg-4); color: var(--tx-1); }
 button.dsp:focus-visible { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
 .dsp[data-state="warn"] .bar i { background: var(--warn); }
 .dsp[data-state="err"] .bar i { background: var(--err); }
