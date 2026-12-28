@@ -8,6 +8,13 @@
 // an event of another session (its session.opened lost in a gap) is adopted
 // before the sync; a session_mismatch that no queued event explains
 // re-authenticates, since the auth reply is what names the current session.
+// The engine answers requests before it sends the events of the same pump, so
+// that mismatch can come before the session.opened it follows from, and the
+// re-authentication closes the socket the event is on: an auth reply after a
+// mismatch that names another session than the one held is the epoch instead.
+// A session.create or session.open unanswered at that mismatch may be what
+// switched the session: it is asked again on the new connection from the
+// engine's idempotency cache, in a way that cannot run it (#askAgain).
 // Structural changes are never optimistic: execute() resolves with the
 // engine's answer and leaves the model to session.changed.
 //
@@ -73,9 +80,12 @@ export interface ClientState {
   readonly capabilities: Capabilities | null;
   // The session epoch (m5b-ui-project): counts the sessions the engine opened
   // while this client listened, from session.opened (New, Open) or an event
-  // that names another session (its session.opened lost in a gap). A
-  // reconnect, even to a restarted engine with a new session id, is not one:
-  // what the window keeps per session (selection, view) resets on an epoch.
+  // that names another session (its session.opened lost in a gap), or from
+  // the auth reply of the re-authentication a session_mismatch forced, when it
+  // names another session than the one held (its session.opened was on the
+  // socket that re-authentication closed). Any other reconnect, even to a
+  // restarted engine with a new session id, is not one: what the window keeps
+  // per session (selection, view) resets on an epoch.
   readonly epoch: number;
   // The pending takes (m5b-ui-recording; protocol-events-v1.md): from the
   // auth reply, replaced by each sync's; absent before the first answer that
@@ -164,6 +174,14 @@ export const SYNC_RETRY_MAX_MS = 8000;
 export const REFUSED_KEPT = 256;
 // The requests sent() keeps.
 export const SENT_KEPT = 1024;
+// A well-formed revision id that no session has as its head (ids start at r1).
+// The engine answers a duplicate requestId from its idempotency cache before it
+// compares expectedRevision, and answers revision_mismatch without running the
+// method when they differ (Protocol v0 items 2 and 5): a duplicate sent with
+// this revision reads the cached answer and never runs.
+export const NO_HEAD_REVISION = 'r0';
+// The methods that make the engine serve another session.
+const SERVES_ANOTHER: ReadonlySet<string> = new Set(['session.create', 'session.open']);
 
 // A request that went out on a socket: its method and params.
 export interface SentRequest {
@@ -182,6 +200,15 @@ interface Pending {
   readonly sent: SentRequest;
   // The session the request named.
   sessionId: string | null;
+  // Asked again after a re-authentication (#askAgain): only the cached answer
+  // for the session now served settles it ok.
+  again?: boolean;
+}
+
+// A request whose answer was on the socket a re-authentication closed.
+interface Lost {
+  readonly requestId: string;
+  readonly pending: Pending;
 }
 
 export interface EventMessage {
@@ -200,6 +227,8 @@ interface Connection {
   readonly endpoint: EngineEndpoint;
   readonly pending: Map<string, Pending>;
   readonly queue: Work[];
+  // The requests carried over from the connection before, until the auth reply.
+  readonly lost: Lost[];
   sessionId: string | null;
   authenticated: boolean;
   draining: boolean;
@@ -218,6 +247,11 @@ function randomPrefix(): string {
 
 function isEvent(message: Record<string, unknown>): message is EventMessage {
   return message.schema === 'siann.event.v1' && typeof message.seq === 'string' && typeof message.type === 'string';
+}
+
+// Whether `result` (session.create's or session.open's) names `sessionId`.
+function servedBy(result: unknown, sessionId: string | null): boolean {
+  return result !== null && typeof result === 'object' && (result as { sessionId?: unknown }).sessionId === sessionId;
 }
 
 function seqOf(text: string): bigint | null {
@@ -252,6 +286,9 @@ export class SessionClient {
   readonly #answered: Array<AnsweredRequest> = [];
   // The session the model's snapshot belongs to.
   #modelSessionId: string | null = null;
+  // The session a request named when session_mismatch forced the
+  // re-authentication, until an auth reply answers which one is served now.
+  #staleSessionId: string | null = null;
 
   constructor(options: SessionClientOptions) {
     this.#options = options;
@@ -305,6 +342,11 @@ export class SessionClient {
   // current() and onChange, read in index.tsx). The same endpoint again leaves a live socket alone unless
   // forced; null disconnects.
   connect(next: EngineEndpoint | null, force = false): void {
+    this.#connect(next, force, []);
+  }
+
+  // `lost`: the requests the new connection asks again once authenticated.
+  #connect(next: EngineEndpoint | null, force: boolean, lost: Lost[]): void {
     const current = this.#connection;
     if (!force && current && !current.closed && next && next.port === current.endpoint.port && next.token === current.endpoint.token) {
       return;
@@ -327,6 +369,7 @@ export class SessionClient {
       endpoint: next,
       pending: new Map(),
       queue: [],
+      lost,
       sessionId: null,
       authenticated: false,
       draining: false,
@@ -477,10 +520,15 @@ export class SessionClient {
       const answer = message.ok === true ? null : String((message.error as { code?: unknown } | undefined)?.code ?? 'internal_error');
       if (this.#answered.length >= SENT_KEPT) this.#answered.shift();
       this.#answered.push(Object.freeze({ ...pending.sent, code: answer }));
-      if (message.ok === true) {
+      const error = (message.error ?? {}) as { code?: string; message?: string; step?: number; data?: unknown };
+      if (pending.again && (message.ok === true ? !servedBy(message.result, connection.sessionId) : error.code === 'revision_mismatch')) {
+        // The cache does not hold this request's answer for the session served
+        // (the engine never ran it, or serves another session since): what the
+        // closed socket made of it.
+        pending.reject(new ProtocolError('disconnected', 'the connection closed'));
+      } else if (message.ok === true) {
         pending.resolve(message.result);
       } else {
-        const error = (message.error ?? {}) as { code?: string; message?: string; step?: number; data?: unknown };
         pending.reject(new ProtocolError(error.code ?? 'internal_error', error.message ?? '', error.step, error.data));
         if (error.code === 'session_mismatch') this.#sessionStale(connection, pending.sessionId);
       }
@@ -494,18 +542,28 @@ export class SessionClient {
 
   #authenticated(connection: Connection, reply: Record<string, unknown>): void {
     if (reply.ok !== true || typeof reply.sessionId !== 'string') {
+      this.#rejectLost(connection);
       this.#update({ status: 'disconnected' });
       return;
     }
     connection.authenticated = true;
     connection.sessionId = reply.sessionId;
+    this.#askAgain(connection);
     // Another session (an engine restart starts its seq again): the old seq
     // means nothing here and must not filter this engine's events, so until a
     // sync of this session lands the model is behind and every event syncs.
     if (this.#modelSessionId !== reply.sessionId) this.#behind();
+    // The engine opened another session while this client listened, and its
+    // session.opened was lost with the socket the mismatch closed: one epoch,
+    // in the same step as the id, so nothing kept for the old session is ever
+    // seen under the new one.
+    const stale = this.#staleSessionId;
+    this.#staleSessionId = null;
+    const opened = stale !== null && stale !== reply.sessionId;
     this.#update({
       status: 'connected',
       sessionId: reply.sessionId,
+      epoch: this.#state.epoch + (opened ? 1 : 0),
       revision: typeof reply.revision === 'string' ? reply.revision : null,
       about: aboutWith((reply.about as AboutInfo | undefined) ?? null, this.#options.environment),
       legend: isMeterLegend(reply.meters) ? reply.meters : null,
@@ -660,13 +718,56 @@ export class SessionClient {
   // session. If the client has adopted it since, or a queued event names it
   // (that event adopts it in order), nothing more is needed; otherwise only a
   // new auth reply names the current session, so re-authenticate (the sync of
-  // the new connection replaces the model). Never resend the stale id.
+  // the new connection replaces the model), and that reply naming another
+  // session than `sentId` is the epoch its lost session.opened would have
+  // been. Never resend the stale id.
+  // A session.create or session.open still unanswered at that moment may be
+  // the request that switched the session (the engine's transport thread
+  // refuses the stale id as soon as the new one is set, before the command
+  // thread delivers the answer), so it is carried to the new connection
+  // (#askAgain) instead of failing as disconnected over a project the engine
+  // serves. Every other pending request named the old session and fails.
   #sessionStale(connection: Connection, sentId: string | null): void {
     if (connection.closed || this.#connection !== connection || connection.sessionId !== sentId) return;
     const explained = connection.queue.some(
       (work) => work.kind === 'event' && typeof work.event.sessionId === 'string' && work.event.sessionId !== sentId,
     );
-    if (!explained) this.connect(connection.endpoint, true);
+    if (explained) return;
+    this.#staleSessionId = sentId;
+    const lost: Lost[] = [];
+    for (const [requestId, pending] of connection.pending) {
+      if (SERVES_ANOTHER.has(pending.sent.method)) lost.push({ requestId, pending });
+    }
+    for (const { requestId } of lost) connection.pending.delete(requestId);
+    this.#connect(connection.endpoint, true, lost);
+  }
+
+  // Asks for the answers of the requests carried over a re-authentication:
+  // the same requestId, the session the auth reply named, and a revision no
+  // head has. The engine's idempotency cache is the served session's and is
+  // read before the revision, so the answer is the original one when the
+  // request is what opened the session served now, and revision_mismatch with
+  // nothing run otherwise: a request is never run a second time, nor against
+  // a session the user did not see.
+  #askAgain(connection: Connection): void {
+    for (const { requestId, pending } of connection.lost.splice(0)) {
+      connection.pending.set(requestId, { ...pending, sessionId: connection.sessionId, again: true });
+      if (this.#sent.length >= SENT_KEPT) this.#sent.shift();
+      this.#sent.push(pending.sent);
+      connection.socket.send(
+        JSON.stringify({
+          requestId,
+          sessionId: connection.sessionId,
+          method: pending.sent.method,
+          params: pending.sent.params,
+          expectedRevision: NO_HEAD_REVISION,
+        }),
+      );
+    }
+  }
+
+  #rejectLost(connection: Connection): void {
+    for (const { pending } of connection.lost.splice(0)) pending.reject(new ProtocolError('disconnected', 'the connection closed'));
   }
 
   #behind(): void {
@@ -712,6 +813,7 @@ export class SessionClient {
       connection.syncRetry();
       connection.syncRetry = null;
     }
+    this.#rejectLost(connection);
     const pending = [...connection.pending.values()];
     connection.pending.clear();
     for (const p of pending) p.reject(new ProtocolError('disconnected', 'the connection closed'));

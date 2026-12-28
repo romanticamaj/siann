@@ -885,3 +885,188 @@ test('(22) session.opened after a sync that already answered with the opened ses
   assert.ok(socket.requests('session.sync').at(-1)!.sessionId === NEW, 'the sync names the opened session');
   assert.equal(r.client.getState().error, null);
 });
+
+// The engine answers a request while its pump runs and sends the pump's
+// events at its end (protocol_server.cpp, pump: deliver, then events.flush),
+// so a request that still names the old session is answered session_mismatch
+// before session.opened reaches the client. The re-authentication closes the
+// socket that event arrives on: the auth reply naming another session than
+// the one the client held is then the epoch.
+test('(23) a session_mismatch answered before session.opened still makes the epoch: the re-authentication names another session', async () => {
+  const r = rig();
+  const first = await synced(r);
+  const before = r.client.getState();
+  const NEW = 'ses_0000000000000bee';
+  r.script.sessionId = NEW;
+  r.script.sync = chunksOf(seq.base.document, 'r3', '8', seq.base.documentHash);
+  await assert.rejects(r.client.request('engine.status', {}), (e: unknown) => e instanceof ProtocolError && e.code === 'session_mismatch');
+  await until(() => r.sockets.length === 2, 'the re-authentication');
+  // The event of the open, on the socket the client has left: never read.
+  first.deliver({ schema: 'siann.event.v1', seq: '8', sessionId: NEW, revision: 'r3', type: 'session.opened', documentHash: seq.base.documentHash });
+  r.last().onopen?.();
+  await until(() => r.client.getState().syncCount === before.syncCount + 1, 'the sync of the opened session');
+  assert.equal(r.client.getState().sessionId, NEW);
+  assert.equal(r.client.getState().epoch, before.epoch + 1, 'the session the engine switched to is one epoch');
+  assert.ok(
+    r.states.every((s) => s.sessionId !== NEW || s.epoch === before.epoch + 1),
+    'the client never names the opened session under the old epoch',
+  );
+  // The same session again in a later auth reply (a plain reconnect) is no epoch.
+  r.last().serverClose();
+  r.scheduler.fire(250);
+  await until(() => r.sockets.length === 3, 'the reconnect');
+  r.last().onopen?.();
+  await until(() => r.client.getState().status === 'connected', 'connected again');
+  await settle();
+  assert.equal(r.client.getState().epoch, before.epoch + 1);
+});
+
+// The engine's side of session.create and session.open for the races below:
+// the idempotency cache keyed by requestId and checked before the revision
+// (Protocol v0 items 2 and 5), then expectedRevision against the head, then
+// the run, counted. The cache is the served session's.
+function projectEngine(r: ReturnType<typeof rig>) {
+  const engine = { cache: new Map<string, Message>(), head: 'r1', runs: 0 };
+  r.script.other = (message) => {
+    if (message.method === 'engine.status') return { ok: true, result: { device: null } };
+    if (message.method !== 'session.create' && message.method !== 'session.open') return null;
+    const cached = engine.cache.get(message.requestId!);
+    if (cached) return cached;
+    if (message.expectedRevision !== undefined && message.expectedRevision !== engine.head) {
+      return { ok: false, error: { code: 'revision_mismatch', message: `expected revision ${String(message.expectedRevision)} but the head is ${engine.head}` } };
+    }
+    engine.runs += 1;
+    return { ok: false, error: { code: 'already_exists', message: 'something already exists at this path' } };
+  };
+  return engine;
+}
+
+const mismatch = (e: unknown) => e instanceof ProtocolError && e.code === 'session_mismatch';
+
+// The transport thread refuses a stale sessionId as soon as serveNew set the
+// new one, while the command thread has not yet delivered session.create's
+// own answer (protocol_server.cpp, onMessage and serveNew): the mismatch of a
+// poll can come first, and the re-authentication closes the socket the
+// create's answer is on. The engine did create the project and serves it.
+for (const method of ['session.create', 'session.open'] as const) {
+  test(`(24) a ${method} whose answer is lost to the re-authentication resolves with the engine's cached answer for the session it serves`, async () => {
+    const r = rig();
+    const first = await synced(r);
+    const before = r.client.getState();
+    const engine = projectEngine(r);
+    const NEW = 'ses_0000000000000bee';
+    const params = method === 'session.create' ? { path: 'C:/projects/New.siann', name: 'New' } : { path: 'C:/projects/New.siann' };
+    const answer = { sessionId: NEW, revision: 'r1', documentHash: seq.base.documentHash };
+    // The request reaches the engine, which runs it; its answer is never read.
+    first.handler = null;
+    const pending = r.client.request(method, params);
+    let settled = false;
+    pending.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    const sent = first.sent[first.sent.length - 1]!;
+    assert.equal(sent.method, method);
+    engine.cache.set(sent.requestId!, { ok: true, result: answer });
+    r.script.sessionId = NEW;
+    r.script.sync = chunksOf(seq.base.document, 'r1', '8', seq.base.documentHash);
+    // A poll that still names the old session is refused before that answer.
+    serve(first, r.script);
+    await assert.rejects(r.client.request('engine.status', {}), mismatch);
+    await until(() => r.sockets.length === 2, 'the re-authentication');
+    await settle();
+    assert.equal(settled, false, 'the request waits for the new connection instead of failing as disconnected');
+    r.last().onopen?.();
+    assert.deepEqual(await pending, answer);
+    const again = r.last().requests(method);
+    assert.equal(again.length, 1, 'asked once on the new connection');
+    assert.equal(again[0]!.requestId, sent.requestId, 'the same requestId: the idempotency cache answers it');
+    assert.equal(again[0]!.sessionId, NEW, 'naming the session the auth reply named');
+    assert.equal(again[0]!.expectedRevision, 'r0', 'with a revision no head has, so a miss runs nothing');
+    assert.deepEqual(again[0]!.params, params);
+    assert.equal(engine.runs, 0, 'nothing ran a second time');
+    await until(() => r.client.getState().syncCount === before.syncCount + 1, 'the sync of the created session');
+    assert.equal(r.client.getState().sessionId, NEW);
+    assert.equal(r.client.getState().epoch, before.epoch + 1);
+  });
+}
+
+test('(25) a lost session.create rejects as disconnected, and runs nothing, when the engine does not serve what it asked for', async () => {
+  const lose = async (r: ReturnType<typeof rig>) => {
+    const first = await synced(r);
+    const engine = projectEngine(r);
+    first.handler = null;
+    const pending = r.client.request('session.create', { path: 'C:/projects/New.siann', name: 'New' });
+    const outcome: Promise<{ result?: unknown; error?: unknown }> = pending.then(
+      (result) => ({ result }),
+      (error: unknown) => ({ error }),
+    );
+    const sent = first.sent[first.sent.length - 1]!;
+    r.script.sessionId = 'ses_0000000000000bee';
+    r.script.sync = chunksOf(seq.base.document, 'r1', '8', seq.base.documentHash);
+    serve(first, r.script);
+    await assert.rejects(r.client.request('engine.status', {}), mismatch);
+    await until(() => r.sockets.length === 2, 'the re-authentication');
+    return { engine, sent, outcome };
+  };
+  const disconnected = (o: { result?: unknown; error?: unknown }) => o.error instanceof ProtocolError && o.error.code === 'disconnected';
+
+  // (a) Another client's session.open switched the session: the create was
+  // refused itself (session_mismatch, never cached), so the cache misses and
+  // the revision that no head has stops it before it runs.
+  {
+    const r = rig();
+    const { engine, sent, outcome } = await lose(r);
+    r.last().onopen?.();
+    assert.ok(disconnected(await outcome), 'a miss is the disconnected it was before');
+    assert.equal(engine.runs, 0, 'the create did not run against a session the user never saw');
+    assert.equal(r.last().requests('session.create')[0]!.requestId, sent.requestId);
+    // The next request of the window is unaffected.
+    assert.deepEqual(await r.client.request('engine.status', {}), { device: null });
+  }
+  // (b) An answer for another session than the one served is never taken.
+  {
+    const r = rig();
+    const { engine, sent, outcome } = await lose(r);
+    engine.cache.set(sent.requestId!, { ok: true, result: { sessionId: 'ses_000000000000c0de', revision: 'r1', documentHash: seq.base.documentHash } });
+    r.last().onopen?.();
+    assert.ok(disconnected(await outcome));
+  }
+  // (c) The engine's own refusal of the create, cached, is the answer.
+  {
+    const r = rig();
+    const { engine, sent, outcome } = await lose(r);
+    engine.cache.set(sent.requestId!, { ok: false, error: { code: 'already_exists', message: 'something already exists at this path' } });
+    r.last().onopen?.();
+    const o = await outcome;
+    assert.ok(o.error instanceof ProtocolError && o.error.code === 'already_exists');
+  }
+  // (d) The new connection closes before it authenticates: disconnected, once.
+  {
+    const r = rig();
+    const { outcome } = await lose(r);
+    r.last().serverClose();
+    assert.ok(disconnected(await outcome));
+  }
+  // (e) Any other request of the old session is not carried over.
+  {
+    const r = rig();
+    const first = await synced(r);
+    projectEngine(r);
+    first.handler = null;
+    const save = r.client.request('session.save', {}).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    r.script.sessionId = 'ses_0000000000000bee';
+    r.script.sync = chunksOf(seq.base.document, 'r1', '8', seq.base.documentHash);
+    serve(first, r.script);
+    await assert.rejects(r.client.request('engine.status', {}), mismatch);
+    const error = await save;
+    assert.ok(error instanceof ProtocolError && error.code === 'disconnected');
+    r.last().onopen?.();
+    await until(() => r.client.getState().status === 'connected', 'connected');
+    await settle();
+    assert.equal(r.last().requests('session.save').length, 0, 'a request that named the old session is never sent to the new one');
+  }
+});
