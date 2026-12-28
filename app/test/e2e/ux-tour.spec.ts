@@ -3077,7 +3077,7 @@ test('Inserts tour (m5c-ui-inserts)', async () => {
     await expect(page.getByTestId('mixer-strip-trk_voxlead').locator('.ins[data-rack="inserts"] .slot:not(.empty)')).toHaveCount(1);
     // The picker with Recently used and All plugins.
     await page.getByTestId('mixer-strip-trk_bass').locator('.ins[data-rack="inserts"] .slot.empty').first().click();
-    await expect(picker.locator('.list > .mh').first()).toHaveText('Recently used');
+    await expect(picker.locator('.list > .mh').first()).toHaveText(translator(LOCALE as Locale)('picker.recent'));
     await shoot(page, 'Plugin picker: at the slot, Recently used and All plugins', 'A click on an empty slot of Bass opens the picker at that slot: "Insert on Bass · slot 1", the search field with the focus, Recently used (the five last inserted on this computer that are still installed) then All plugins by name, each with its format or "First use: needs your permission", and the key hints. Up and Down move the active row, typing filters, Enter inserts and opens the editor, Esc closes. No categories or vendors. Reference: mix-ai/shots/inserts-a.png.', { number: next(), ...feature });
     await page.keyboard.press('Escape');
     await expect(picker).toBeHidden();
