@@ -4950,7 +4950,12 @@ contradicts none of them):
    command thread checks `sessionId` again before the cache, for a request queued
    before a `session.open` in the same pump: it is `session_mismatch`, not cached,
    and never answered from the cache. The MCP `scope_denied` is checked there too
-   and is not cached either.
+   and is not cached either. (m7-lan-mode) The cache is keyed by the pair
+   (credential, `requestId`), where the credential is the UI token, the MCP token
+   or one LAN `clientId`: a request with the same `requestId` from another
+   credential is a new request and is never answered from another credential's
+   entry, so a cached result meant for its caller only (`lan.pairing_start`'s code)
+   reaches no one else.
 6. Plain HTTP requests need `Authorization: Bearer <token>` (401 otherwise). The
    routes so far are `GET /v0/health` returning `200 {"ok":true}` and, with
    m5-timeline, `GET /v0/peaks/<sha256 hex>` (item 23); everything else is 404.
