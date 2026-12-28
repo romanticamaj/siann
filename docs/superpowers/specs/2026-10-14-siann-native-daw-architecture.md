@@ -268,8 +268,8 @@ years. Milestones are designed so that something useful exists at every stage.
   [--record-ring-frames N] [--test-writer-stall-millis M] [--test-hold-commit <file>]
   [--test-midi-script <file>] [--test-device-list <file>]`
   and announces itself with the launcher handshake (siann-protocol, Protocol v0
-  item 17). `--lan` and its flags open the LAN listener (m7-lan-mode, specified and
-  not built yet: siann-protocol, M7 amendments (m7-lan-mode)); `--host` names the
+  item 17). `--lan` and its flags open the LAN listener (m7-lan-mode:
+  siann-protocol, M7 amendments (m7-lan-mode)); `--host` names the
   loopback listener. `--plugin-dir` (repeatable) adds a directory to the platform's
   standard plugin directories the registry is filled from; one on a UNC path or
   inside the session bundle is a usage error. `--plugin-registry` names the JSON
@@ -4781,8 +4781,15 @@ paragraph and `docs/schemas/protocol-mcp-v0.md`, Transport, change together.
 
 M7 amendments (m7-lan-mode). Decided by Fable, delegated by the maintainer,
 2026-12-29, when the plan phase of `m7-lan-mode` stopped on them; that line covers
-every item below, and the maintainer may overrule any of them before the feature
-lands. They say what "LAN mode" in the Security rules means in v1. The wire details
+every item below, and the maintainer may overrule any of them. `m7-lan-mode` built
+them as written: the LAN listener, its certificate, pairing, client tokens and
+scopes in siann-protocol (`lan_*.cpp`, `tls.cpp`), the flags and the ready line's
+`lan` in siann-engine, the served bundle `app/dist/lan` and the renderer's plain-tab
+fallback with its pairing screen in `app/`. One check is defensive only: no MCP tool
+reaches a `lan.*` method (they are in `kNotMcp`), so an MCP credential's
+`scope_denied` for them is held by a protocol test of the scope check and by the
+parity tests, not by a call through `/v0/mcp`. They say what "LAN mode" in the
+Security rules means in v1. The wire details
 (flags, routes, bodies, codes, the scope of every method) are in
 `docs/schemas/protocol-lan-v0.md`, which this list does not repeat; the TLS library
 is ADR-0020.

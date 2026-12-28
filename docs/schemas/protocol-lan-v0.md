@@ -2,7 +2,7 @@
 
 LAN mode of the native protocol server: the second, TLS listener that other devices on the network reach, pairing, the per-client scopes and the served UI bundle (architecture spec, "siann-protocol", M7 amendments (m7-lan-mode); ADR-0020; `m7-lan-mode`).
 
-Status: specified, not implemented. Decided by Fable, delegated by the maintainer, 2026-12-29. `m7-lan-mode` builds it; until it lands, no engine serves anything on this page, and the table under "Client methods" is headed "Name" because the parity test (`test/protocol-parity.test.js`) holds a "Method" column against the methods the engine serves. The feature renames that column when the methods exist.
+Decided by Fable, delegated by the maintainer, 2026-12-29; built by `m7-lan-mode`. The parity tests (`test/protocol-parity.test.js`, `protocol_parity_test`) hold the "Method" column under "Client methods" and the scope table under "Scopes" against the methods and the scope table the engine serves.
 
 Nothing here changes the loopback listener: `127.0.0.1`, plain `ws://` and `http://`, the UI token and the MCP token of Scopes v0, the routes and the ready line of Protocol v0 items 6, 15 and 17.
 
