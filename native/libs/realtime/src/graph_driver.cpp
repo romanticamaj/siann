@@ -265,6 +265,10 @@ void GraphDriver::start(host::AudioDevice& device, const host::AudioDeviceConfig
     midiInputs_.start(latency_.sessionRate, latency_.deviceRate, src_ != nullptr ? src_->block + 2 : 0);
     timing_.reset();
     load_.reset();
+    fadeOut_ = false;  // a fade-out ends with the device that rendered it
+    fadeOutRemaining_ = 0;
+    fadeOutRequest_.store(false, std::memory_order_relaxed);
+    fadedOut_.store(false, std::memory_order_relaxed);
     deviceLost_.store(false, std::memory_order_release);
     device.setOnStopped([this](bool) { deviceLost_.store(true, std::memory_order_release); });
     device_ = &device;
@@ -420,6 +424,7 @@ const host::AudioBufferView& GraphDriver::renderOfflineBlock(std::int64_t start,
     }
     graph::ProcessContext context{start, std::min(frames, current_->maxBlockFrames())};
     context.rolling = true;
+    context.offline = true;  // a monitored track renders its clips
     current_->process(context);
     return current_->output();
 }
@@ -894,6 +899,10 @@ void GraphDriver::process(const host::AudioBufferView& input, const host::AudioB
     meterDeviceInput(input);
     // The graph renders the master pair into the main output pair (m5c-engine-io).
     const host::AudioBufferView output = mainPair(deviceOutput);
+    if (!fadeOut_ && fadeOutRequest_.load(std::memory_order_acquire)) {
+        fadeOut_ = true;  // m6c-bounce: this block fades the output out
+        fadeOutRemaining_ = options_.fadeFrames;
+    }
     adoptCaptureLoop();
     drainCycle();
     drainClickTempo();
@@ -1038,6 +1047,12 @@ void GraphDriver::process(const host::AudioBufferView& input, const host::AudioB
         } else {
             riseRemaining_ = options_.fadeFrames;
         }
+    }
+    if (fadeOut_ && fadeOutRemaining_ == 0 && !fadedOut_.load(std::memory_order_relaxed)) {
+        // Faded out: the transport stops where the fade ended, the output stays
+        // silent until the device stops.
+        playing_.store(false);
+        fadedOut_.store(true, std::memory_order_release);
     }
 }
 
@@ -1686,6 +1701,12 @@ void GraphDriver::renderSpan(const host::AudioBufferView& output, int offset, in
         } else if (riseRemaining_ > 0) {
             gain = 1.0f - static_cast<float>(riseRemaining_) / fade;
             --riseRemaining_;
+        }
+        if (fadeOut_) {
+            gain *= fadeOutRemaining_ > 0 ? static_cast<float>(fadeOutRemaining_) / fade : 0.0f;
+            if (fadeOutRemaining_ > 0) {
+                --fadeOutRemaining_;
+            }
         }
         for (int c = 0; c < output.channelCount; ++c) {
             float v = 0.0f;

@@ -16,6 +16,9 @@ namespace siann::playback {
 
 namespace {
 
+// How long beginBounce() waits for the fade-out: the graph driver's watchdog bound.
+constexpr std::chrono::milliseconds kFadeOutWait{500};
+
 // "mix", or the meter key of "track:<id>" / "bus:<id>"; empty for a malformed target.
 std::string meterKeyOf(const std::string& target) {
     if (target == "mix") {
@@ -156,6 +159,20 @@ std::unique_ptr<BounceRun> PlaybackEngine::beginBounce(std::int64_t start, std::
 
     detail::BounceState state;
     state.deviceRan = driver_.state() == realtime::DriverState::realtime;
+    if (state.deviceRan && transport_.playing()) {
+        // A running transport is ducked, then stopped: the callback renders the
+        // fade-out before the device stops. A device that stopped calling back
+        // ends the wait at the watchdog's bound, and the stop cuts.
+        driver_.requestFadeOut();
+        const auto deadline = std::chrono::steady_clock::now() + kFadeOutWait;
+        while (!driver_.fadedOut() && std::chrono::steady_clock::now() < deadline) {
+            if (options_.awaitDevice) {
+                options_.awaitDevice();
+            } else {
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
+            }
+        }
+    }
     state.playhead = transport_.position();
     transport_.stop();
     driver_.stop();  // the callback has exited: the live graph is this thread's

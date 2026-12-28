@@ -600,6 +600,14 @@ public:
         playing_.store(false);
     }
     bool playing() const noexcept { return playing_.load(); }
+    // m6c-bounce, control side, while realtime: the next callback fades the output
+    // to silence over the fade length (the transport still rolling), then stops
+    // the transport where the fade ended and keeps the output silent until the
+    // device stops; fadedOut() turns true at the end of that callback. start()
+    // clears both (spec, "Graph ownership", Bounce, item 1: a running transport
+    // is ducked and stopped).
+    void requestFadeOut() noexcept { fadeOutRequest_.store(true, std::memory_order_release); }
+    bool fadedOut() const noexcept { return fadedOut_.load(std::memory_order_acquire); }
     // Any thread: a count-in holds the transport for a start that no pause covers.
     bool countingIn() const noexcept {
         return countingIn_.load(std::memory_order_acquire) &&
@@ -943,6 +951,10 @@ private:
     std::span<const std::uint8_t> pathEdges_;
     bool startRise_ = false;
     int duckRemaining_ = 0;
+    bool fadeOut_ = false;  // requestFadeOut() taken: the output fades, then stays silent
+    int fadeOutRemaining_ = 0;
+    std::atomic<bool> fadeOutRequest_{false};
+    std::atomic<bool> fadedOut_{false};
     int riseRemaining_ = 0;
     std::atomic<std::int64_t> playhead_{0};
     // Sequentially consistent: pause() and a starting locate must agree on

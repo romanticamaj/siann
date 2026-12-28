@@ -493,6 +493,23 @@ TEST_CASE("A track monitoring its input, or armed on auto while stopped, bounces
     CHECK_FALSE(silent(out[2]));
 }
 
+TEST_CASE("A track monitoring its input behind another track's latent insert bounces its compensated clips",
+          "[bounce][monitor][plugin][pdc]") {
+    Fixture f;
+    host::ClapPluginHost host;
+    f.exec(trackSlot("slt_t", "trk_b"));
+    f.exec(R"({"op":"track.set_monitor","trackId":"trk_a","monitor":"input"})");
+    const RenderInstanceSet set(f.doc(), PluginHosts{{"clap", &host}}, &approvedTestPlugin(), f.bundle(), kBlock);
+    Live live(f.session, pluginOptions(host));
+    REQUIRE(live.engine.driver().liveGraph() != nullptr);
+    REQUIRE(live.engine.driver().liveGraph()->totalLatency() == 64);
+    live.pump(6);  // trk_a's compensation line stored none of its monitored input
+    host.runMainThreadCallbacks();
+    const std::int64_t end = engine::documentEnd(f.doc());
+    const Outputs out = bounce(live, {"mix"});
+    CHECK(out[0].samples == reference(f.doc(), f.bundle(), 0, end, &set).samples);
+}
+
 TEST_CASE("A second bounce while one runs is bounce_active", "[bounce]") {
     Fixture f;
     Live live(f.session);

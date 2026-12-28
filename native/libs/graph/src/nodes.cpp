@@ -590,7 +590,14 @@ void MonitorInputNode::prepare(int maxBlockFrames) {
 void MonitorInputNode::process(const ProcessContext& context, std::span<const AudioBufferView> inputs,
                                const AudioBufferView& output) noexcept {
     const int frames = std::min(context.frames, static_cast<int>(blend_.size()));
-    const auto [wanted, windowStart, windowEnd] = monitorWindow(mode_, gate_, context, frames);
+    // Offline (a bounce) the node renders the clips from the first frame, as
+    // compileDocument does without it: rendering ignores `monitor` (m6c-bounce).
+    const auto [wanted, windowStart, windowEnd] =
+        context.offline ? MonitorWindow{false, 0, frames} : monitorWindow(mode_, gate_, context, frames);
+    if (context.offline) {
+        position_ = 0;
+        primed_ = true;
+    }
     const int target = wanted ? fadeFrames_ : 0;
     if (!primed_) {
         // The first block starts where it is: the graph's own rise covers it.
