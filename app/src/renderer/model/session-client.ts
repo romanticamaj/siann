@@ -22,13 +22,15 @@
 // keeps the last answer across reconnects. Under SIANN_SHELL_TEST=1 alone a
 // test may hand it the answer to use instead (`capabilities`, from
 // SIANN_TEST_CAPABILITIES; m5-ui-loop-click), to run the app against an
-// engine that lacks methods.
+// engine that lacks methods. On a LAN connection the answer's lan.scope
+// hides what that scope denies (lan-scopes.ts; m7-lan-mode).
 //
 // Framework-free: the socket factory, the endpoint source (the shell's
 // preload bridge, read in index.tsx) and the reconnect scheduler are injected.
 
 import type { FetchedEntity, SessionChanged, SyncChunk } from './document';
 import { isCapabilities, type Capabilities } from './capabilities';
+import { scopedCapabilities } from './lan-scopes';
 import { isMeterLegend, type MeterLegend } from './meter-frames';
 import { parsePendingTakes, type PendingTake } from './pending-takes';
 import { ReadModel, ReadModelError } from './read-model';
@@ -591,8 +593,9 @@ export class SessionClient {
     // What this engine can do, once per connection; a failure keeps the last answer.
     this.#send(connection, 'engine.capabilities', {}).then(
       (result) => {
+        // A LAN connection's scope hides what it denies (lan-scopes.ts).
         const answer = this.#options.capabilities ?? result;
-        if (this.#connection === connection && !connection.closed && isCapabilities(answer)) this.#update({ capabilities: answer });
+        if (this.#connection === connection && !connection.closed && isCapabilities(answer)) this.#update({ capabilities: scopedCapabilities(answer) });
       },
       () => undefined,
     );
