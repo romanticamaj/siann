@@ -751,11 +751,12 @@ test('a selected clip has the 1.5 px outline of draw(), a drag shows a tooltip, 
   const tip = page.getByTestId('drag-tooltip');
   await expect(tip).toBeVisible();
   const fpp = (await view()).framesPerPixel;
-  // 60 px at the zoom from frame 0: the new position and the delta in bars.beats.ticks.
+  // 60 px at the zoom from frame 0: the new position in bars.beats.ticks and,
+  // in place of the delta, the move in words (m5c-ui-clips-automation).
   const ticks = Math.round((60 * fpp) / 12.5);
   const bbt = `1.${Math.floor(ticks / 1920) + 1}.${String(ticks % 1920).padStart(3, '0')}`;
   await expect(tip).toContainText(bbt);
-  await expect(tip).toContainText('+');
+  await expect(tip.locator('small')).toContainText('later');
   await page.mouse.up();
   await expect(tip).toBeHidden();
   await expect(page.getByTestId('revision')).toHaveText(`r${before + 1}`);

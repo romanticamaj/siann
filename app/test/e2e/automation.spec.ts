@@ -589,3 +589,57 @@ test('(11) the value at the cursor follows the playhead with zero React commits;
     return (await laneFrames()) - a;
   }).toBe(0);
 });
+
+// Fix round 1 of m5c-ui-clips-automation (UI redesign 11.1, "Which rows a
+// track shows"). The two menus of the lane headers are drawn where they open
+// and on top: every item's centre is inside the window and hits the item
+// itself (inside the track list they were clipped by its overflow and placed
+// by its transform, and a click only reached them because Playwright scrolls
+// first, so the check reads the page, it does not click). Add with nothing
+// left is aria-disabled with its reason and opens nothing.
+test('(12) the parameter menu and the add menu are seen where they open; Add with nothing left is aria-disabled "Every parameter is shown"', async () => {
+  await start();
+  await openLanes();
+  const seen = async (testid: string, from: string) => {
+    const menu = page.getByTestId(testid);
+    await expect(menu).toBeVisible();
+    const found = await page.evaluate(
+      ({ id, opener }) => {
+        const root = document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+        const button = document.querySelector<HTMLElement>(`[data-testid="${opener}"]`)!.getBoundingClientRect();
+        const out: string[] = [];
+        const box = root.getBoundingClientRect();
+        // Under its button, or above it when the window has no room below.
+        if (Math.abs(box.left - button.left) > 1 || (Math.abs(box.top - button.bottom) > 1 && Math.abs(box.bottom - button.top) > 1)) out.push(`the menu at ${box.left},${box.top}, not at its button at ${button.left},${button.bottom}`);
+        for (const item of root.querySelectorAll<HTMLElement>('.mi')) {
+          const r = item.getBoundingClientRect();
+          const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
+          if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) out.push(`"${item.textContent}" outside the window`);
+          else if (!item.contains(document.elementFromPoint(x, y))) out.push(`"${item.textContent}" is under ${document.elementFromPoint(x, y)?.className ?? 'nothing'}`);
+        }
+        if (root.querySelectorAll('.mi').length === 0) out.push('no item');
+        return out;
+      },
+      { id: testid, opener: from },
+    );
+    expect(found, testid).toEqual([]);
+  };
+  // Volume and Pan shown, no send: nothing to add.
+  const add = page.getByTestId(`lane-add-${TRK}`);
+  await expect(add).toHaveAttribute('aria-disabled', 'true');
+  await expect(add).toHaveAttribute('title', en['automationRows.allShown']);
+  await add.click({ force: true });
+  await expect(page.getByTestId('lane-add-menu')).toHaveCount(0);
+  // The parameter menu at its button.
+  await page.getByTestId(`lane-param-${REF}/gain`).click();
+  await seen('lane-param-menu', `lane-param-${REF}/gain`);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('lane-param-menu')).toHaveCount(0);
+  // Pan closed: Add offers it, at the add row.
+  await page.getByTestId(`lane-close-${REF}/pan`).click();
+  await expect(add).not.toHaveAttribute('aria-disabled', 'true');
+  await add.click();
+  await seen('lane-add-menu', `lane-add-${TRK}`);
+  await page.getByTestId('lane-add-menu').getByRole('menuitem', { name: 'Pan' }).click();
+  await expect(page.getByTestId(`lane-head-${REF}/pan`)).toBeVisible();
+});

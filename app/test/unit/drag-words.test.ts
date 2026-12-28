@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 
 import { translator } from '../../src/renderer/i18n/t';
 import type { TempoPoint } from '../../src/renderer/model/document';
-import { dragWords } from '../../src/renderer/timeline/drag-words';
+import { dragTip, dragWords } from '../../src/renderer/timeline/drag-words';
 
 const RATE = 48_000;
 const FLAT: readonly TempoPoint[] = [{ ticks: '0', milliBpm: 120_000 }];
@@ -58,4 +58,15 @@ test('in Traditional and Simplified Chinese', () => {
   assert.equal(words(0, BEAT, hans), '往后 1 拍');
   assert.equal(words(BAR * 3, BAR - BEAT, hans), '往前 2 小节 1 拍');
   assert.equal(words(0, BEAT + 100, hans), '往后约 1 拍');
+});
+
+// Fix round 1 of m5c-ui-clips-automation: the tooltip's first line is the
+// position alone (3.1's format); the words take the place of the tick delta,
+// which no line carries any longer.
+test('the drag tooltip of a clip: the position on its first line, the move in words, no tick delta', () => {
+  const tip = dragTip(BigInt(0), BigInt(BEAT), FLAT, RATE, en);
+  assert.deepEqual(tip, { line: '1.2.000', words: '1 beat later' });
+  assert.doesNotMatch(tip.line, /[+-]\d/, 'no delta on the first line');
+  assert.deepEqual(dragTip(BigInt(BAR), BigInt(BAR), FLAT, RATE, hant), { line: '2.1.000', words: null });
+  assert.deepEqual(dragTip(BigInt(BAR), BigInt(BAR - BEAT), FLAT, RATE, hant), { line: '1.4.000', words: '往前 1 拍' });
 });

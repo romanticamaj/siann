@@ -126,7 +126,8 @@ test('the event display is the mockup\'s: .lanes holding canvas#tl first, .hscro
   assert.deepEqual(mockup, ['canvas#tl', 'div.hscroll[scroll-zoom]']);
   const app = children(lanes);
   // m5c-ui-toolbar-ruler: the zoom control (.zoomer, toolbar-a) is the third extra.
-  const extras = ['canvas.timeline-layer.timeline-overlay', 'div.drag-tooltip', 'div.zoomer'];
+  // The drag tooltip is the shared two-line .tooltip (11.1), placed by its own .drag-tooltip.
+  const extras = ['canvas.timeline-layer.timeline-overlay', 'div.tooltip.drag-tooltip', 'div.zoomer'];
   assert.deepEqual(app.filter((tag) => !extras.includes(tag)), mockup, 'the mockup\'s children in its order');
   assert.deepEqual(app.filter((tag) => extras.includes(tag)), extras, 'the two extras');
   assert.equal(app[0], 'canvas#tl', 'the content canvas first');

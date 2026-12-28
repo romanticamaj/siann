@@ -27,6 +27,7 @@ import * as path from 'node:path';
 
 import { en } from '../../src/renderer/i18n/en';
 import { engineClient, type EngineClient } from './support/engine-client';
+import { eventDisplaySettled } from './support/fidelity-session';
 import { launchApp, seedBundle } from './support/seed';
 
 const RATE = 48_000;
@@ -74,6 +75,8 @@ test.beforeEach(async () => {
   await expect.poll(async () => (await hook<unknown[]>('clips')).length).toBe(3);
   await page.locator('.zoomer [data-command="view.zoomFull"]').click();
   await expect.poll(async () => (await hook<{ framesPerPixel: number }>('view')).framesPerPixel).not.toBe(100);
+  // The zoom and the clips' rects as drawn: a click reads where the clips are.
+  await eventDisplaySettled(page);
 });
 
 test.afterEach(async () => {
@@ -97,7 +100,11 @@ async function rect(clipId: string): Promise<ClipRect> {
   return (await hook<ClipRect[]>('clips')).find((c) => c.clipId === clipId)!;
 }
 
+// The clip's centre as last drawn, once the canvas has stopped drawing: the
+// hooks report what the last frame drew, so a rect read before a pending
+// frame (a zoom, a snapshot) would send the click to where the clip was.
 async function centre(clipId: string): Promise<[number, number]> {
+  await eventDisplaySettled(page);
   const box = (await page.getByTestId('timeline-canvas').boundingBox())!;
   const r = await rect(clipId);
   return [box.x + r.x + r.width / 2, box.y + r.y + r.height / 2];
@@ -238,7 +245,9 @@ test('(4) the menu of empty space: Paste after a copy at the snapped frame, Move
     await page.mouse.click(...empty, { button: 'right' });
     await menu.getByTestId('event-display-menu-marker').click();
   }, async () => {
-    expect(await hook<unknown[]>('markers')).toHaveLength(1);
+    // The engine's document, not the canvas's hook, which reports the markers as last drawn.
+    expect(((await engine!.call('session.sync')) as { chunk: { markers?: unknown[] } }).chunk.markers ?? []).toHaveLength(1);
+    await expect.poll(async () => (await hook<unknown[]>('markers')).length).toBe(1);
   });
 });
 
@@ -289,6 +298,29 @@ test('(6) a clip dragged: the tooltip\'s second line says the move in words', as
   const tip = page.getByTestId('drag-tooltip');
   await expect(tip).toBeVisible();
   await expect(tip.locator('small')).toHaveText(/beat.* later/);
+  // The shared two-line .tooltip (11.1): the position alone on the first
+  // line, the words in place of the tick delta, the shared look.
+  await expect(tip).toHaveClass(/(^|\s)tooltip(\s|$)/);
+  const first = await tip.evaluate((el) => (el.firstChild?.nodeType === Node.TEXT_NODE ? el.firstChild.textContent ?? '' : ''));
+  expect(first.trim()).toMatch(/^\d+\.\d+\.\d{3}$/);
+  const look = await tip.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const probe = document.createElement('div');
+    probe.style.background = 'var(--bg-0)';
+    probe.style.borderColor = 'var(--line-2)';
+    document.body.appendChild(probe);
+    const want = getComputedStyle(probe);
+    const out = { background: style.backgroundColor === want.backgroundColor, border: style.borderTopWidth !== '0px' && style.borderTopColor === want.borderTopColor, shadow: style.boxShadow !== 'none' };
+    probe.remove();
+    return out;
+  });
+  expect(look).toEqual({ background: true, border: true, shadow: true });
+  // In Chinese the second line is at least 11 px (11.2).
+  await page.evaluate(() => (window as unknown as { __siannLocale: { setLocale(l: string): void } }).__siannLocale.setLocale('zh-Hant'));
+  await expect(page.locator('html')).toHaveAttribute('data-locale', 'zh-Hant');
+  await page.mouse.move(x + (2 * BEAT) / v.framesPerPixel, y, { steps: 4 });
+  await expect(tip.locator('small')).toHaveText(/^往後/);
+  expect(await tip.locator('small').evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(11);
   await page.keyboard.press('Escape');
   await page.mouse.up();
 });

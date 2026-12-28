@@ -2846,6 +2846,16 @@ test('the event display\'s menus, the info line with its tip, the lane headers, 
         for (const entry of await wrapped(LANES)) failures.push(`${what} ${edge} (lane head): ${entry}`);
         if (edge === 'default') for (const entry of await overflowing('.lane-add, .lane-head .msr, .lane-head .x')) failures.push(`${what} (lane head): ${entry}`);
       }
+      // 11.1, "Styles": Chinese text in .l2, .lane-add and the info line's .tip
+      // is at least 11 px; the close button keeps 4.5 to 1 (--tx-hint, not --tx-3).
+      if (locale.startsWith('zh')) {
+        const small = await page.locator('.lane-head .l2, .lane-head .l2 > span, .lane-add, .lane-add > span, [data-testid=info-line] .tip').evaluateAll((els) =>
+          els.filter((el) => el.getClientRects().length > 0).map((el) => ({ what: `${el.className} "${(el.textContent ?? '').trim().slice(0, 16)}"`, px: parseFloat(getComputedStyle(el).fontSize) })),
+        );
+        for (const entry of small) if (entry.px < 11) failures.push(`${what} (lane head): ${entry.what} at ${entry.px}px under 11px`);
+      }
+      const close = await contrastOf(page.locator('.lane-head .x').first());
+      if (close < 4.5) failures.push(`${what} (lane head): the close button's contrast ${close.toFixed(2)} under 4.5`);
       await page.getByTestId('separator-tracklist').focus();
       await page.keyboard.press('Enter');
     }

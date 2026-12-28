@@ -3050,6 +3050,14 @@ test('Event display menus and automation lanes tour (m5c-ui-clips-automation)', 
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('clip-menu')).toHaveCount(0);
     await shoot(page, 'Info line: a selected clip', 'The selected clip\'s info line: its colour and title, then Start, End, Length, Offset, Volume, Fade In and Fade Out; the six values that can be typed are underlined, and "Underlined values can be typed" stands at the right. Reference: event-display-a.png.', { number: next(), ...feature });
+    // The fade curve's menu: the clip gets a fade in, whose curve button opens it.
+    await engine.call('command.execute', { commands: [{ op: 'clip.set_fade', clipId: first.clipId, fadeIn: { length: '4800', curve: 'linear' } }] });
+    await page.getByTestId('info-curve-fadeIn').click();
+    await expect(page.getByTestId('fade-curve-menu')).toBeVisible();
+    await shoot(page, 'Info line: the fade curve menu', 'Beside a fade\'s value the curve button opens its menu: Linear and Equal power, the clip\'s curve checked; a choice is one command over every selected clip with that fade (a double-click on the fade still switches it). Reference: event-display-a.png.', { number: next(), ...feature });
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('fade-curve-menu')).toHaveCount(0);
+    await engine.call('session.undo');
     await page.mouse.click(canvas.x + canvas.width - 20, canvas.y + canvas.height - 40, { button: 'right' });
     await expect(page.getByTestId('event-display-menu')).toBeVisible();
     await shoot(page, 'Event display: the menu of empty space', 'A right-click on empty space: Paste and Paste at Origin (disabled, "Nothing copied"), Move cursor here, Add marker here, Import audio here…, Select All, Zoom Full, Media, and under "Tools" the tools with their keys, the active one checked. Reference: event-display-a.png.', { number: next(), ...feature });
@@ -3070,10 +3078,14 @@ test('Event display menus and automation lanes tour (m5c-ui-clips-automation)', 
     await expect(page.getByTestId('lane-param-menu')).toBeVisible();
     await shoot(page, 'Automation: the parameter menu', 'The parameter\'s button opens the parameters of the channel (Volume, Pan, a send\'s level) and of each insert, the shown one checked. Reference: automation-a.png.', { number: next(), ...feature });
     await page.keyboard.press('Escape');
+    // Volume and Pan shown, no send: nothing to add until Pan's row is closed.
+    await expect(page.getByTestId('lane-add-trk_kick')).toHaveAttribute('aria-disabled', 'true');
+    await page.getByTestId('lane-close-track:trk_kick/pan').click();
     await page.getByTestId('lane-add-trk_kick').click();
     await expect(page.getByTestId('lane-add-menu')).toBeVisible();
-    await shoot(page, 'Automation: the add menu', '"+ Add automation lane" lists the parameters not shown. Reference: automation-a.png.', { number: next(), ...feature });
-    await page.keyboard.press('Escape');
+    await shoot(page, 'Automation: the add menu', 'Pan\'s row closed (its lane stays), "+ Add automation lane" lists the parameters not shown; with every one shown it is disabled, "Every parameter is shown". Reference: automation-a.png.', { number: next(), ...feature });
+    await page.getByTestId('lane-add-menu-track:trk_kick/pan').click();
+    await expect(page.locator('.lane-head')).toHaveCount(2);
     await page.getByTestId('track-write-trk_kick').click({ button: 'right' });
     await expect(page.getByTestId('write-menu')).toBeVisible();
     await shoot(page, 'Automation: W\'s menu', 'A right-click (or a long press) on W opens "Write mode": Touch, Latch and Write, each with its sentence, then Trim. Reference: automation-a.png.', { number: next(), ...feature });

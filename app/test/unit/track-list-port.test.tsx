@@ -947,7 +947,8 @@ test('while armed a lane header says the mode\'s write; the add row is button.la
   const add = tid(armed, 'lane-add-trk_a');
   const mockAdd = find(automationHeadersMarkup(), byClass('lane-add'));
   assert.equal(sig(add), sig(mockAdd));
-  assert.equal(add.attrs['aria-haspopup'], 'menu');
+  // Volume and Pan shown and no send: nothing to add (the fix round's test below).
+  assert.equal(add.attrs['aria-disabled'], 'true');
   // The mockup's words are a text node; the app wraps them in a span so that they shorten in a long locale.
   assert.deepEqual(elements(add).map((el) => el.tag), [...elements(mockAdd).map((el) => el.tag), 'span']);
   assert.equal(text(add), 'Add automation lane');
@@ -973,4 +974,34 @@ test('the stored rows decide which lane heads show, in their order', () => {
   );
   const root = parse(renderToStaticMarkup(node));
   assert.deepEqual(findAll(root, byClass('lane-head')).map((el) => el.attrs['data-testid']), ['lane-head-track:trk_a/pan']);
+});
+
+// Fix round 1 of m5c-ui-clips-automation (UI redesign 11.1, "Which rows a
+// track shows"): Add lists what the track does not show, and with nothing
+// left it is aria-disabled "Every parameter is shown" (its reason as its
+// tooltip, as a disabled button of the event display's), opening no menu.
+test('the add row is aria-disabled "Every parameter is shown" with nothing left to add, and enabled once a row is closed', () => {
+  // A track without sends shows Volume and Pan: nothing is left.
+  const full = tid(render([track('trk_a')], { open: ['trk_a'] }), 'lane-add-trk_a');
+  assert.equal(full.attrs['aria-disabled'], 'true');
+  assert.equal(full.attrs.title, en['automationRows.allShown']);
+  assert.equal(en['automationRows.allShown'], 'Every parameter is shown');
+  assert.ok(!('aria-haspopup' in full.attrs), 'it opens no menu');
+  // Pan closed: Add offers it.
+  const snap = withLanes(snapshotWith([track('trk_a')]), []);
+  const layout = createLayoutStore({ storage: null });
+  layout.dispatch({ type: 'automationLanes', sessionId: 'ses_1', trackId: 'trk_a' });
+  layout.dispatch({ type: 'automationRows', sessionId: 'ses_1', trackId: 'trk_a', keys: ['track:trk_a/gain'] });
+  const node = (
+    <CapabilitiesContext.Provider value={FULL}>
+      <RecordContext.Provider value={recordHost(snap, FULL)}>
+        <AutomationContext.Provider value={automationHost(snap, FULL)}>
+          <TrackList client={fakeClient(snap)} realtime={null} timeline={null} layout={layout} sessionId="ses_1" selectedTrackId={null} onSelectTrack={() => undefined} />
+        </AutomationContext.Provider>
+      </RecordContext.Provider>
+    </CapabilitiesContext.Provider>
+  );
+  const open = tid(parse(renderToStaticMarkup(node)), 'lane-add-trk_a');
+  assert.ok(!('aria-disabled' in open.attrs));
+  assert.equal(open.attrs['aria-haspopup'], 'menu');
 });
