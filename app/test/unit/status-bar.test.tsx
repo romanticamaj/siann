@@ -322,3 +322,35 @@ test('dropouts, lost, cannot open and none have the mockup\'s markup, and no eng
     assert.ok(!html.includes('data-part="status-xruns"'), html);
   }
 });
+
+// Take audition (UI redesign 3.5 (f)): while a take is heard the hearing segment
+// names it in place of "main", in the catalog's words for a take.
+test('while a take is heard the hearing segment reads "take N" in every locale', () => {
+  const plans = new PlanStore();
+  plans.setHeard('take', { trackId: 'trk_v', lane: 1 });
+  const caps: Capabilities = { methods: ['engine.status', 'audition.hear', 'audition.take'], features: { auditionTake: true } };
+  const words = { en: ['Hearing', 'take 2'], 'zh-Hant': ['監聽', '第 2 次'], 'zh-Hans': ['监听', '第 2 次'] } as const;
+  for (const [locale, [hearing, take]] of Object.entries(words) as Array<[keyof typeof words, readonly [string, string]]>) {
+    installLocaleStore(fixedLocale(locale));
+    try {
+      const bar = renderToStaticMarkup(
+        <CapabilitiesContext.Provider value={caps}>
+          <StatusBar client={disconnectedClient()} plans={plans} engineStatus={statusSource(STATUS)} />
+        </CapabilitiesContext.Provider>,
+      );
+      assert.ok(bar.includes(`</svg>${hearing} <b data-testid="status-heard" data-heard="take">${take}</b></span>`), `${locale}: ${bar.slice(bar.indexOf('status-hearing') - 40, bar.indexOf('status-hearing') + 400)}`);
+      assert.match(bar, /<span class="hear" data-part="status-hearing" title="[^"]+">/, locale);
+    } finally {
+      installLocaleStore(fixedLocale('en'));
+    }
+  }
+  // Main again: the words of before.
+  plans.setHeard('main');
+  const bar = renderToStaticMarkup(
+    <CapabilitiesContext.Provider value={caps}>
+      <StatusBar client={disconnectedClient()} plans={plans} engineStatus={statusSource(STATUS)} />
+    </CapabilitiesContext.Provider>,
+  );
+  assert.ok(bar.includes('<span class="hear" data-part="status-hearing"><svg'), 'no title while main is heard');
+  assert.ok(bar.includes('<b data-testid="status-heard" data-heard="main">original</b>'));
+});
