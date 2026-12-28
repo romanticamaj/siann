@@ -786,6 +786,21 @@ records who that is:
      automation: end or cancel the gesture, disarm the lane), `bounce_unavailable` on
      a server without a live engine (no bounce port), which reports
      `features.bounce: false`.
+  5. A head whose graph cannot be built (decided by Fable, delegated by the
+     maintainer, 2026-12-28). The bounce renders the graph of `sourceRevision` or
+     nothing: once the device has stopped, the command thread compiles the head
+     when its commit still waits for its compile, and also when an earlier compile
+     of it failed (the host's tick reported it and the older graph plays on; the
+     file may be back since). When that compile fails, with an `EngineError` code
+     such as `media_missing`, the command thread gives back what it took as item 3
+     does (the device runs again if it ran, the playhead is where it was, the
+     transport stays stopped; the older graph stays the live one, as after a
+     failed compile of the host's tick), `render.bounce` still answers its queued
+     job and the job ends `failed` with that code: nothing is rendered and nothing
+     commits. It is a job failure and not one of item 4's refusals, because only
+     the compile, which runs after the stop, tells whether the head has a graph.
+     A later commit is compiled whatever it changed (a fader edit after a failed
+     compile is not only a parameter of the older graph).
 
 ### Publishing and retiring graphs
 
@@ -3712,7 +3727,9 @@ Bounce and stems):
   existing?}]}` in `targets` order (`revision` is the head after the job,
   `sourceRevision` the head whose graph was rendered).
 - A failure commits nothing and removes every file the job created; a file the
-  bundle held before is never removed. Codes: `bounce_unavailable`, `recording`,
+  bundle held before is never removed. A head whose graph cannot be built fails
+  the job with its `EngineError` code before a block is rendered ("Graph
+  ownership", Bounce, item 5). Codes: `bounce_unavailable`, `recording`,
   `audition_active`, `gesture_open`, `not_found`, `invalid_params`, `bounce_active`, the
   `EngineError` codes (`media_missing`, ...), `io_error`, `cancelled`
   (`session.open`, `session.create`, the server's stop, which wait for the render
