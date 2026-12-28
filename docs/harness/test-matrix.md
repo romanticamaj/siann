@@ -1791,7 +1791,7 @@ the evidence is that job's run on the feature's pull request.
 
 No code, so no tests. What matters now is whether each acceptance item says how
 it will be tested. Share of acceptance items that name a test (unit, e2e,
-ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features (`m6b-clip-lane`, 5/5, `m6b-rf64`, `m6b-overflow-continue`, `m6b-commit-off-thread`, `m6b-midi-model`, `m6b-loop-takes`, `m6b-hour-run`, `m6b-midi-graph` and `m6b-ui-loop-record` are in the table above) whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3. Weakest in M5b:
+ctest, ...): M5b 67/133 (the nine UI features that own mockup parts each gained an item for those parts, layer F: since 2026-11-17 "ported from the mockup's markup, side-by-side screenshot attached", with the fidelity run as a report; the four test-gap features appended later are not in this count; `m5b-engine-record`, `m5b-engine-master` and `m5b-engine-clip-fades` (1/4 before its plan, 4/4 since) moved to the table above), M6a 1/3 before `m6a-precision`'s plan, 4/6 since (its one item became four, each naming its layer, 4/4, in the table above; `m6a-engine-clip-mute`, appended on 2026-11-18, 4/4 since its plan, is in the table above too), M6b 0/3 before its plan of 2026-12-20 and, since it, 13 features (`m6b-clip-lane`, 5/5, `m6b-rf64`, `m6b-overflow-continue`, `m6b-commit-off-thread`, `m6b-midi-model`, `m6b-loop-takes`, `m6b-hour-run`, `m6b-midi-graph` and `m6b-ui-loop-record` are in the table above) whose items each name a layer, save those that only record a decision, a gate or a doc update, M6c 2/3, M7 1/3 before the plan of `m7-lan-mode` on 2026-12-29 and, since it, that feature's 13 items each name a layer (the table "`m7-lan-mode`, planned" below). Weakest in M5b:
 none is at 0/4 any more (`m5b-engine-buses-sends`, `m5b-engine-punch-count-in` and `m5b-ui-edit-more`, 10/10 since its plan, and `m5b-engine-markers`, 4/4, moved to the table above).
 
 Added on 2026-11-15, with the maintainer's decision that no part of the mockup
@@ -1817,6 +1817,31 @@ walkthrough's tour states start at 46. M6b's one-hour 16-track criterion cannot 
 hosted runners: its owner is the maintainer (rule 6; the row in 3.2), and
 `m6b-hour-run` runs the same script there for 20 seconds and 10 minutes. M7's arm64
 board run still needs a named owner.
+
+`m7-lan-mode`, planned (M7, not started). Its acceptance was one sentence naming no
+layer; it is 13 items since 2026-12-29 (decided by Fable, delegated by the
+maintainer: ADR-0020, the architecture spec's M7 amendments (m7-lan-mode) and
+`docs/schemas/protocol-lan-v0.md`). None of these tests exists yet: the feature
+writes them first, and replaces this table with its row in "M7 Embedded (landed
+features)" and a "Per acceptance item" paragraph when it lands. A test that needs
+TLS generates its certificate in a temporary directory at run time; none is
+committed and nothing is added to a trust store, on a runner or anywhere else.
+
+| Item | Layers | Platforms | Tests its acceptance names |
+|---|---|---|---|
+| 1 pins (IXWebSocket v13.0.0, Mbed TLS 4.1.2, ADR-0020) | N, H, D | ubuntu, windows, macos, ubuntu arm64 | the existing `siann_protocol_tests` unchanged on the new pin; 8 TLS connections at once on one listener |
+| 2 opt-in and launch errors | N | the four | `engine_launch_test`: `host_not_loopback`, the usage errors, the ready line with and without `--lan` |
+| 3 certificate and TLS listener | N | the four; the key file's mode on POSIX only (3.1) | certificate fields, reuse and replacement on the injected clock; https and wss with a fingerprint the test computes; plain http refused; a silent peer delays nobody |
+| 4 two listeners, two sets of credentials | N | the four | the UI and MCP tokens refused on the LAN listener, `/v0/mcp` 404 there, a LAN token refused on loopback, the loopback tests unchanged |
+| 5 pairing | N | the four | fake transport and injected clock: single use, expiry, the attempt limit, the rate limit, one answer for every failure, the bootstrap code, the client limit |
+| 6 client tokens | N | the four | hashes only in the state directory, the three authenticated paths, revocation, expiry after 90 days, `--lan-forget-clients`, a restart |
+| 7 scopes | N, B | the four; B on ubuntu, windows, macos | table-driven over `kMethods`; `protocol_parity_test`; `protocol-parity` (the code's table against `protocol-lan-v0.md`) |
+| 8 the four `lan.*` methods (rule 8.2) | N, B | as 7 | protocol tests per method; `protocol_parity_test` and `protocol-parity` for capabilities, `kNotMcp`, the doc and the fixture |
+| 9 served UI | N, Z | the four; libFuzzer on ubuntu | content types, headers, traversal, Host and Origin; the path parser and the pairing body in `fuzz_smoke_test` and the nightly fuzz job |
+| 10 the renderer in a plain tab | U, B | ubuntu, windows, macos | the endpoint and token fallback of `index.tsx`, the pairing screen, the LAN `index.html`; `ui-tokens`; the i18n fit check |
+| 11 a browser on a real engine | E | ubuntu, windows, macos | a Playwright Chromium project with `ignoreHTTPSErrors`: pair with the bootstrap code; a `read_only` context is refused `transport.play` |
+| 12 no key material, licence notices | B | ubuntu, windows, macos | no PEM private key or certificate block in a tracked file; Mbed TLS and TF-PSA-Crypto in the collected notices |
+| 13 docs; the certificate in a real browser | M | the maintainer's board | manual (3.2): the human gate `board` at M7's exit |
 
 ### Node bridge (`bin/siann.js`)
 
@@ -1925,6 +1950,11 @@ unit only, no e2e reproduces them.
   suite on `ubuntu-24.04-arm` and then, in a second tree, the headless host's
   (layer H; m7-headless-host); arm64 is the embedded target (spec, "Embedded
   Linux"), and the same suites run on x64 in the `native` and `headless` jobs.
+- **POSIX only** (`m7-lan-mode`, planned): the LAN key file's mode 0600 and the
+  launch error `lan_state_insecure` for a key or state directory that group or
+  others can read. Windows has no mode bits: there the directory's own access
+  control applies and the engine sets none in v0, which the Windows run states
+  with a reason where it skips; everything else of the feature runs on every OS.
 - **Never**: macOS universal binary,
   TSAN builds (spec "Realtime safety" layer; not yet built).
 
@@ -1961,6 +1991,7 @@ unit only, no e2e reproduces them.
 | a real MIDI keyboard plays an instrument plugin through an instrument track with `monitor` input (m6b-midi-input; `auto` needs an armed track, which m6b-midi-record brings) | real hardware and a human gate (`midi-hardware`) | **owner: the maintainer**, once on Windows after m6b-midi-input lands; the result is recorded |
 | `[.][hostile-crash-child]` | hidden helper | run by its parent test; fine |
 | the macOS microphone question at the first record enable, a refusal with Open System Settings, and the usage text in the app's Info.plist (m5c-ui-status-first-run) | a Mac and a human at the system's dialog (`macos-microphone`) | the siann-macos session or the maintainer, on a Mac before M5c's exit |
+| a browser on another device accepts the engine's self-signed certificate once, after comparing the fingerprint, then pairs and controls the engine; Safari is one of the browsers tried (`m7-lan-mode`, item 13; planned) | a real browser's certificate exception on a real network: no runner may add a certificate to a trust store, and the e2e uses the test runner's `ignoreHTTPSErrors` instead | **owner: the maintainer**, at M7's exit on the board (human gate `board`) |
 | M2 device bench, M0 macOS bundle signing, M4 JUCE `processBlock` audit, DAWproject into Cubase (L4) | human gates | maintainer, per milestone exit / release |
 
 ### 3.3 Path gating in pull requests

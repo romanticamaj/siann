@@ -261,13 +261,16 @@ years. Milestones are designed so that something useful exists at every stage.
   `MainThreadLoop` on the main thread, where the core-only build sleeps between
   ticks. It is started as
   `siann-engine --session <bundle> [--host 127.0.0.1] [--port 0] [--mcp-trusted]
+  [--lan --lan-state <dir> [--lan-host <addr>] [--lan-port 0] [--ui-dir <dir>] [--lan-forget-clients]]
   [--owner-window <handle>] [--device <id>]
   [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>] [--midi-device <fake|system>]
   [--fake-callback-nanos N] [--fake-open-failures N] [--fake-outputs N] [--plugin-dir <dir>]... [--plugin-registry <file>] [--test-wedge]
   [--record-ring-frames N] [--test-writer-stall-millis M] [--test-hold-commit <file>]
   [--test-midi-script <file>] [--test-device-list <file>]`
   and announces itself with the launcher handshake (siann-protocol, Protocol v0
-  item 17). `--plugin-dir` (repeatable) adds a directory to the platform's
+  item 17). `--lan` and its flags open the LAN listener (m7-lan-mode, specified and
+  not built yet: siann-protocol, M7 amendments (m7-lan-mode)); `--host` names the
+  loopback listener. `--plugin-dir` (repeatable) adds a directory to the platform's
   standard plugin directories the registry is filled from; one on a UNC path or
   inside the session bundle is a usage error. `--plugin-registry` names the JSON
   file that keeps the approvals (Protocol v0 item 21); the shell passes
@@ -509,7 +512,10 @@ years. Milestones are designed so that something useful exists at every stage.
   device permission handlers deny everything for every origin. The renderer needs no
   microphone, camera, notifications or devices: audio I/O is the engine's.
   The renderer's CSP `connect-src` is `ws://` and `http://` to `127.0.0.1` only
-  (the engine's socket and its peaks route, Protocol v0 item 23).
+  (the engine's socket and its peaks route, Protocol v0 item 23). That is the
+  Electron copy. The copy the engine serves to a browser in LAN mode gets its
+  policy from the engine as a header, with `connect-src` narrowed to the engine's
+  own https origin (siann-protocol, M7 amendments (m7-lan-mode), 6).
   The microphone (m5c-ui-status-first-run): the shell, not the renderer, reads
   and asks macOS through `systemPreferences` (`window.siann.audio.microphone()`
   answers `granted`, `denied`, `restricted`, `not-determined`, or `granted` off
@@ -4696,7 +4702,8 @@ Security rules:
   required regardless.
 - LAN mode is an explicit opt-in: token plus Origin allow list plus TLS (self-signed
   certificate with pairing in v1) and a permission scope per client (read-only,
-  operate, approve).
+  operate, approve). What each of these is in v1 is in the M7 amendments
+  (m7-lan-mode) below.
 - MCP clients default to the "propose" scope: they can submit plans but not approve
   them unless the user grants that scope.
 
@@ -4764,11 +4771,124 @@ The launcher hands the UI token to the UI and only the MCP token to agents, so a
 `propose` agent has no way to send `plan.approve` over the WebSocket. The command
 thread checks every MCP request's method against the scope its credential carries
 (a method no tool maps is denied), not the adapter. The UI is the user acting and
-is not scoped in v0; LAN mode's per-client scopes (above) replace this split.
+is not scoped in v0; LAN mode's per-client scopes extend scoping to LAN clients and
+leave this split as it is (M7 amendments (m7-lan-mode), 5, which withdraws the
+earlier wording "replace this split").
 Maintainer decision recorded here: a separate MCP credential was chosen over
 scoping the one shared token, because a shared token gives the WebSocket path the
 same reach as the agent. If you would rather scope the WebSocket instead, this
 paragraph and `docs/schemas/protocol-mcp-v0.md`, Transport, change together.
+
+M7 amendments (m7-lan-mode). Decided by Fable, delegated by the maintainer,
+2026-12-29, when the plan phase of `m7-lan-mode` stopped on them; that line covers
+every item below, and the maintainer may overrule any of them before the feature
+lands. They say what "LAN mode" in the Security rules means in v1. The wire details
+(flags, routes, bodies, codes, the scope of every method) are in
+`docs/schemas/protocol-lan-v0.md`, which this list does not repeat; the TLS library
+is ADR-0020.
+
+1. Opt-in. LAN mode exists only with `siann-engine --lan`, which also needs
+   `--lan-state <dir>` (the certificate, its key and the paired clients; never
+   inside the session bundle). Without `--lan` there is no second listener, no
+   certificate, no LAN route, and the ready line is byte for byte item 17's.
+   `--host` names the loopback listener and takes a loopback address only: any other
+   value is the launch error `host_not_loopback`, with or without `--lan`, so no
+   flag binds the plain listener to the network. Every build links the TLS library
+   (ADR-0020), so there is no "build without TLS" error. The Electron shell does not
+   pass `--lan` in M7; a switch in the app is a later feature.
+2. Two listeners, two sets of credentials. The loopback listener is unchanged:
+   `127.0.0.1`, plain `ws://` and `http://`, the UI token, the MCP token with its
+   `propose` and `trusted` scopes, `/v0/mcp`, the allow list `siann://app`. `--lan`
+   adds a second listener on `--lan-host` (default `0.0.0.0`) that speaks TLS only.
+   It accepts LAN client tokens only: the UI token and the MCP token are refused
+   there as an unknown token is, `/v0/mcp` does not exist there, and the loopback
+   listener accepts no LAN client token. A secret that leaves the machine in a ready
+   line or a log therefore opens nothing from the network.
+3. Certificate: the first of the two alternatives. The engine generates one
+   self-signed certificate (ECDSA P-256; the host name, `<host name>.local` and the
+   bound interfaces' addresses as subject alternative names; 397 days) at the first
+   `--lan` launch and keeps it in `--lan-state`, the key readable by its owner only.
+   It serves the UI bundle and the WebSocket from one https origin, so the browser's
+   one exception covers `wss://` too, and prints the certificate's SHA-256
+   fingerprint in the ready line for the user to compare. Pairing does not install a
+   local CA, and nothing in the product, the tests or CI adds anything to a trust
+   store; a local CA is a later feature with its own decision. What v1 does not
+   defend: a user who accepts a certificate without comparing the fingerprint can
+   pair through a machine in the middle. The pairing code does not close that, and a
+   browser gives a page no way to see the certificate it was served over.
+4. Pairing. A browser becomes a client by posting a pairing code to `POST /v0/pair`
+   and receives a token and a scope. A code is 40 random bits shown as `XXXX-XXXX`,
+   single-use, valid for 300 seconds on the server's injected clock, void after 5
+   failed attempts whoever made them, and pairing requests are limited to 10 a
+   minute over all peers (`rate_limited`); every failure is the one answer
+   `pairing_failed`. One code is outstanding at a time. The engine prints a bootstrap
+   code for the scope `approve` in the ready line only while no paired client holds
+   `approve`; every other code is made by a credential that holds `approve` (the UI
+   token, or a LAN client with that scope) through `lan.pairing_start`, which fixes
+   the new client's scope. A client token is 32 random bytes; the server stores its
+   SHA-256 only, outside the session bundle, compares in constant time, expires a
+   token unused for 90 days, and lists and revokes clients (`lan.clients`,
+   `lan.revoke`). At most 16 clients are paired. The browser keeps its token in
+   `localStorage` and sends it in the auth frame; there is no cookie, so no other
+   origin has a credential to ride on. Codes and tokens come from the TLS library's
+   random generator, not from item 7's.
+5. Scopes. A LAN client has one of `read_only`, `operate` and `approve`, each
+   containing the one before, fixed at pairing. The Security rules' "permission scope
+   per client" is this, and the sentence of Scopes v0 that LAN mode's scopes
+   "replace this split" is withdrawn: they extend scoping to LAN clients, and the UI
+   token (unscoped, the user at the machine) and the MCP token (`propose`,
+   `trusted`) behave as before. The command thread checks every request of a LAN
+   credential against a table with a row for every served method, beside the MCP
+   check; a denied request is `scope_denied`, executes nothing and is not cached.
+   - `read_only`: queries, replication, the event stream, meters and peaks.
+   - `operate`: transport, audition, gestures, and the plan author's verbs (submit,
+     propose, reject and discard its own, by the `not_plan_actor` rule keyed on the
+     client). A gesture's one undoable revision is the only way `operate` changes
+     main's document. Like an MCP `propose` credential it cannot start a recording
+     or end one (item 28).
+   - `approve`: what decides for the session (approve, apply, roll back, merge,
+     `command.execute`, undo and redo, save, render and bounce, recording, devices,
+     plugin approval) and the `lan.*` methods.
+   - No LAN credential, `approve` included, reaches the methods that take a path on
+     the engine's machine or open a window on its desktop (`session.open`,
+     `session.create`, `media.import`, the plugin editor and control panel methods):
+     a browser has no file dialog and no window there. A board serves the bundle it
+     was launched with; opening and importing from a browser wait for a feature that
+     confines them to a directory.
+   - No client can raise its own scope: no method sets a scope, a code's scope is
+     chosen by its maker, and only `approve` makes codes. Changing a client's scope
+     is revoking it and pairing again. A method with no row is denied below
+     `approve`, and `protocol_parity_test` fails until every method has a row.
+   - The `lan.*` methods are never MCP tools (`kNotMcp`): an agent does not decide
+     who controls the engine from the network.
+6. Served UI. With `--ui-dir <dir>` the LAN listener serves the built LAN bundle at
+   `/` without a credential (it has to load before pairing): `GET` and `HEAD` only,
+   a fixed table of content types, no listing, and no path that leaves the directory
+   through `..`, an encoding or a link. A request whose `Host` is not one of the
+   certificate's names with the listener's port is 421 (DNS rebinding), and an
+   `Origin` that is not one of those https origins is 403; there is no flag for
+   extra origins in v0. The engine sends the content security policy as a header:
+   the renderer's policy with `connect-src 'self'` and the engine's own `wss://`
+   origin, plus `frame-ancestors 'none'`. The LAN bundle's `index.html` carries no
+   policy of its own, because the Electron copy's names `127.0.0.1` ("Process
+   model", Permissions) and would forbid the same-origin socket.
+7. The renderer without `window.siann`. `index.tsx` stays the only file that touches
+   the bridge. In a plain https tab it takes the page's own origin as the endpoint
+   and the stored client token as the credential, and shows a pairing screen (the
+   code and a device name) when it has none or the engine answers `invalid_token`.
+   The screen is built from the shared dialog rules (UI redesign 11.2) and adds no
+   token and no CSS rule. The auth reply tells a LAN client its scope, and the
+   client hides what the scope denies as it does for a reduced capabilities
+   fixture; the server's check is what holds. A panel that lists, pairs and revokes
+   devices is not part of `m7-lan-mode`: it needs a mockup first.
+8. Tests. A test that needs TLS lets the engine or the test generate its
+   certificate in a temporary directory at run time; no certificate and no key is
+   committed, and a Node test fails on private key material in a tracked file.
+   Browser tests accept the certificate through the test runner's own switch
+   (`ignoreHTTPSErrors`), never through a trust store. Expiry, the attempt limit and
+   the rate limit run on the injected clock with no sleep. Accepting the
+   certificate in a real browser on another device is checked by hand on the
+   maintainer's board (the `board` gate).
 
 Protocol v0 (decided 2026-11-04 with m3-protocol-server; refines the rules above,
 contradicts none of them):
@@ -5046,7 +5166,9 @@ Protocol v0, agent methods (decided with m3-mcp; the MCP mapping is in
 Protocol v0, launcher (decided with m0-electron-shell):
 
 17. Launcher handshake. `siann-engine --session <bundle> [--host 127.0.0.1]
-    [--port 0] [--mcp-trusted] [--owner-window <handle>]
+    [--port 0] [--mcp-trusted]
+    [--lan --lan-state <dir> [--lan-host <addr>] [--lan-port 0] [--ui-dir <dir>] [--lan-forget-clients]]
+    [--owner-window <handle>]
     [--device <id>] [--device-backoff <initialMs>:<maxMs>:<resetAfterMs>]
     [--midi-device <fake|system>] [--fake-callback-nanos N] [--fake-open-failures N]
     [--fake-outputs N]
@@ -6717,7 +6839,8 @@ before adoption, including transitive dependencies.
 | Realtime logging | rtlog-cpp or in-house ring | MIT |
 | Logging (non-realtime) | spdlog | MIT |
 | Plan and document hash | picosha2 + in-house JCS + in-house RFC 6962 Merkle | MIT |
-| HTTP / WebSocket | IXWebSocket, pinned, behind a thin adapter (first adopted in M3 by m3-protocol-server, v11.4.6 without zlib or TLS; replaced only on a measured gap) | BSD-3 |
+| HTTP / WebSocket | IXWebSocket, pinned, behind a thin adapter (first adopted in M3 by m3-protocol-server, v11.4.6 without zlib or TLS; `m7-lan-mode` moves the pin to v13.0.0, still without zlib, with TLS through Mbed TLS for the LAN listener only, ADR-0020; replaced only on a measured gap) | BSD-3 |
+| TLS (LAN mode) | Mbed TLS 4.1 LTS, release 4.1.2 with the TF-PSA-Crypto 1.1.2 it ships, the release archive pinned by SHA-256 by `m7-lan-mode` and built from source as static libraries in every build, thread-safe (ADR-0020); also the self-signed certificate and the random bytes of pairing codes and LAN client tokens | Apache-2.0 OR GPL-2.0-or-later; taken under GPL-2.0-or-later (ADR-0020) |
 | JSON | nlohmann/json (non-hashed I/O) when the in-house strict parser stops sufficing; not adopted yet. JCS serializer in-house | MIT |
 | MCP | in-house thin JSON-RPC | — |
 | DAWproject | pugixml + miniz | MIT |
@@ -6963,7 +7086,8 @@ Test layers:
 - Engine built with `siann-host-headless`: no JUCE, no X11, no Electron.
 - Audio via ALSA or JACK; MIDI via ALSA sequencer.
 - Plugins: CLAP and LV2 (headless). No native editors.
-- Controlled from a browser on another device (LAN mode rules apply).
+- Controlled from a browser on another device (LAN mode rules apply: siann-protocol,
+  M7 amendments (m7-lan-mode)).
 
 ## What we do not copy from SoundCraft
 
