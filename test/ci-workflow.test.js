@@ -399,7 +399,10 @@ test('the arm64 job is headless: core-only, no JUCE, no X11', () => {
   assert.ok(configure, 'the job configures native/');
   assert.match(configure, /cmake -S native -B native\/build\/arm64\b.*-DSIANN_WERROR=ON/);
   assert.match(text, /cmake --build native\/build\/arm64\b/);
-  assert.doesNotMatch(text, /SIANN_WITH_JUCE|xvfb|openbox|libx11|libgtk/i);
+  assert.doesNotMatch(text, /SIANN_WITH_JUCE|xvfb|openbox/i);
+  // No desktop packages: the job installs nothing (ccache comes from the
+  // compiler-cache action). The ldd check below names libX11 only to refuse it.
+  assert.doesNotMatch(text, /apt(-get)? install|libx11-dev|libasound2-dev|libgtk/i);
 });
 
 test('the arm64 job runs the whole ctest suite', () => {
