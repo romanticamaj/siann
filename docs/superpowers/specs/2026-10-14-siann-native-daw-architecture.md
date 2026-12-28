@@ -6644,19 +6644,24 @@ Not used: Taskflow (allocates at runtime).
   The Linux arm64 job ("Native core (ubuntu arm64)", job `native-arm64`,
   m7-arm64-ci) runs on GitHub's hosted arm64 runner `ubuntu-24.04-arm`, free for
   a public repository, with no emulation and no cross toolchain: it configures
-  the core-only tree (no JUCE, no X11, no desktop packages) with
-  `-DSIANN_WERROR=ON`, builds it, runs the whole ctest suite with
-  `--no-tests=error`, checks that the runner is `aarch64` and that the built
-  `siann-engine` is an aarch64 binary linking no X11, xcb or JUCE library, and is
-  selected by the same `native` path output as the x64 native job; a pull
-  request that changes `ci.yml` or `.github/actions/` takes every job, so the
-  job runs on its own pull request. Until m7-headless-host lands, the job builds
+  the core-only tree with `-DSIANN_WERROR=ON`, builds it, runs the whole ctest
+  suite with `--no-tests=error`, and is selected by the same `native` path
+  output as the x64 native job; a pull request that changes `ci.yml` or
+  `.github/actions/` takes every job, so the job runs on its own pull request.
+  What makes the build headless is its configuration: the job configures
+  without `SIANN_WITH_JUCE` and installs no X11 or other desktop package, and
+  `test/ci-workflow.test.js` ("the arm64 job is headless: core-only, no JUCE,
+  no X11") fails on a workflow that does either. JUCE links statically, so no
+  check of the binary's shared libraries could show it. The job also checks
+  that the runner is `aarch64` and that the built `siann-engine` is an aarch64
+  binary, and, as a secondary check, that `ldd` lists no libX11 or libxcb for
+  it. Until m7-headless-host lands, the job builds
   the core only, not the embedded target ("Embedded Linux"):
   m7-headless-host adds `siann-host-headless`'s targets and tests to it, with
   the headless packages they need (ALSA, lilv) and no desktop package (its
   second acceptance item; test matrix, section 6), and from the moment
-  `siann-host-headless` is in the tree the job must build it, whichever
-  branch brings it. `CI ok` fails a job its paths selected that did not pass,
+  `siann-host-headless` is in the tree the job must configure it (its CMake
+  option), build it and run its tests, whichever branch brings it. `CI ok` fails a job its paths selected that did not pass,
   a skip included, so a green `CI ok` on the job's own pull request is a run of it.
   Plus a Linux x64 RealtimeSanitizer job ("Native core RTSan (ubuntu, Clang 20)"):
   Clang 20 from apt.llvm.org, the core built with `-DSIANN_RTSAN=ON`

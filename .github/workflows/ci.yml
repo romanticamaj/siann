@@ -134,8 +134,8 @@ jobs:
   # The Linux arm64 headless build and test (m7-arm64-ci; spec, "Build, test and
   # CI"). GitHub's hosted arm64 runner, free for a public repository, builds the
   # core-only tree natively (no QEMU, no cross toolchain) and runs the whole
-  # suite at full speed. No JUCE and no desktop packages: the engine it builds
-  # must link nothing graphical.
+  # suite at full speed. Headless by configuration: no SIANN_WITH_JUCE and no
+  # desktop packages, which test/ci-workflow.test.js asserts.
   native-arm64:
     name: Native core (ubuntu arm64)
     needs: changes
@@ -157,6 +157,9 @@ jobs:
         run: cmake --build native/build/arm64 --config Debug
       - name: Test
         run: ctest --test-dir native/build/arm64 -C Debug --output-on-failure --timeout 300 --no-tests=error
+      # A secondary check. What makes the build headless is the Configure step
+      # (no SIANN_WITH_JUCE): JUCE links statically, so ldd never lists it. ldd
+      # shows the shared X11 and xcb libraries a graphical dependency brings.
       - name: Headless engine
         run: |
           engine=native/build/arm64/apps/engine/siann-engine

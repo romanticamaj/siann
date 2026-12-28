@@ -6,6 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const WORKFLOW = path.join(__dirname, '..', '.github', 'workflows', 'ci.yml');
@@ -415,12 +416,17 @@ test('the arm64 job is headless: core-only, no JUCE, no X11', () => {
   assert.ok(configure, 'the job configures native/');
   assert.match(configure, /cmake -S native -B native\/build\/arm64\b.*-DSIANN_WERROR=ON/);
   assert.match(text, /cmake --build native\/build\/arm64\b/);
-  assert.doesNotMatch(text, /SIANN_WITH_JUCE|xvfb|openbox/i);
+  // This is the headless guarantee: JUCE links statically, so nothing run on
+  // the binary (ldd) could show it. No command of the job names the JUCE
+  // option or a display server; comments may.
+  const commands = text.split('\n').filter((line) => !/^\s*#/.test(line)).join('\n');
+  assert.doesNotMatch(configure, /SIANN_WITH_JUCE/, 'the job configures without SIANN_WITH_JUCE');
+  assert.doesNotMatch(commands, /SIANN_WITH_JUCE|xvfb|openbox/i);
   // No desktop packages: the X11, GL, font and toolkit packages the desktop job
   // installs for JUCE. Headless packages stay allowed: m7-headless-host adds
   // ALSA (libasound2-dev) and LV2 (lilv) to this job when its targets land.
   // The ldd check below names libX11 only to refuse it.
-  assert.doesNotMatch(text,
+  assert.doesNotMatch(commands,
     /libx11-dev|libxext-dev|libxi-dev|libxrandr-dev|libxinerama-dev|libxcursor-dev|libfreetype-dev|libfontconfig1-dev|libgl1-mesa-dev|libgtk|libwebkit/i);
 });
 
@@ -439,7 +445,9 @@ test('the arm64 job proves it ran on arm64 and linked nothing graphical', () => 
   assert.ok(text.includes('native/build/arm64/apps/engine/siann-engine'), 'the checks read the built engine');
   assert.match(text, /\bfile [^\n]*siann-engine[^\n]*\n[^\n]*aarch64|\bfile [^\n]*aarch64/);
   assert.match(text, /\bldd\b/);
-  for (const lib of ['libX11', 'libxcb', 'libjuce']) assert.ok(text.includes(lib), `ldd is checked for ${lib}`);
+  // A secondary check: ldd sees shared libraries only, and JUCE is static. The
+  // configure line of the test above is what keeps JUCE out.
+  for (const lib of ['libX11', 'libxcb']) assert.ok(text.includes(lib), `ldd is checked for ${lib}`);
   // The runner check comes before the build, the binary check after the tests.
   assert.ok(text.indexOf('uname -m') < text.search(/cmake\s+-S\s+native/));
   assert.ok(text.search(/\bldd\b/) > text.search(/\bctest\b/));
@@ -467,12 +475,52 @@ test('a pull request that changes ci.yml or .github/actions takes every job', ()
 // that, the gap is tracked (the matrix's row and section 6, and
 // m7-headless-host's acceptance); from the moment the headless host is in the
 // tree, whichever branch brings it, the job must install its packages (ALSA,
-// lilv), and the gap row may go, as rule 5 of the matrix asks. A feature that
-// lands the host without the arm64 job fails here, whatever acceptance it read.
+// lilv), configure a tree with the host's CMake option, build that tree and run
+// its tests, and the gap row may go, as rule 5 of the matrix asks. A feature
+// that lands the host without the arm64 job fails here, whatever acceptance it
+// read. Installing the packages is not building the host: the option, the
+// build and ctest are each asserted.
+function arm64HeadlessBuildProblems(arm64Job) {
+  const problems = [];
+  for (const pkg of ['libasound2-dev', 'liblilv-dev']) {
+    if (!new RegExp(`\\b${pkg}\\b`).test(arm64Job)) problems.push(`native-arm64 installs ${pkg}`);
+  }
+  // Commands only: a comment that names the option configures nothing.
+  const lines = arm64Job.split('\n').filter((line) => !/^\s*#/.test(line));
+  // The build tree the host is configured in: `cmake -S native -B <dir>` with
+  // -DSIANN_WITH_HEADLESS=ON, or the `headless` preset (native/build/headless).
+  let dir = null;
+  for (const line of lines) {
+    const configure = /\bcmake\b[^\n]*\s-B\s+(\S+)/.exec(line);
+    if (configure && /-DSIANN_WITH_HEADLESS=ON\b/.test(line)) dir = configure[1];
+    else if (/\bcmake\b[^\n]*--preset[= ]headless\b/.test(line) && !/--build\b/.test(line)) dir = 'native/build/headless';
+  }
+  if (!dir) {
+    problems.push('native-arm64 configures a build tree with -DSIANN_WITH_HEADLESS=ON (or the headless preset)');
+    return problems;
+  }
+  const names = (line, flag) => line.includes(`${flag} ${dir} `) || line.endsWith(`${flag} ${dir}`);
+  const preset = dir === 'native/build/headless' ? /--preset[= ]headless\b/ : null;
+  const build = lines.find((line) => /\bcmake\b[^\n]*--build\b/.test(line) && (names(line, '--build') || (preset && preset.test(line))));
+  if (!build) problems.push(`native-arm64 builds ${dir}, the tree with the headless host`);
+  else if (/\s--target\s/.test(build)) problems.push(`native-arm64 builds every target of ${dir}, not a --target selection`);
+  const ctest = lines.find((line) => /\bctest\b/.test(line) && (names(line, '--test-dir') || (preset && preset.test(line))));
+  if (!ctest) problems.push(`native-arm64 runs ctest in ${dir}, the tree with the headless host's tests`);
+  else {
+    if (!ctest.includes('--no-tests=error')) problems.push(`ctest in ${dir} fails when it finds no tests (--no-tests=error)`);
+    if (/\s(?:-R|-E|-L|-LE|--tests-regex|--exclude-regex|--label-regex|--label-exclude)\s/.test(ctest)) {
+      problems.push(`ctest in ${dir} runs the whole suite, the headless host's tests included, not a filter`);
+    }
+  }
+  return problems;
+}
+
 function arm64HeadlessProblems({ matrix, manifest, arm64Job, headlessInTree }) {
-  const buildsHeadless = /\blibasound2-dev\b/.test(arm64Job) && /\bliblilv-dev\b/.test(arm64Job);
-  if (headlessInTree || buildsHeadless) {
-    return buildsHeadless ? [] : ['siann-host-headless is in the tree, so native-arm64 installs libasound2-dev and liblilv-dev and builds it'];
+  const mentionsHeadless = /\blibasound2-dev\b|\bliblilv-dev\b|SIANN_WITH_HEADLESS|--preset[= ]headless\b/
+    .test(arm64Job.split('\n').filter((line) => !/^\s*#/.test(line)).join('\n'));
+  if (headlessInTree || mentionsHeadless) {
+    const problems = arm64HeadlessBuildProblems(arm64Job);
+    return problems.length && headlessInTree ? ['siann-host-headless is in the tree, so native-arm64 builds and tests it', ...problems] : problems;
   }
   const problems = [];
   const row = matrix.split('\n').find((line) => line.startsWith('| m7-arm64-ci'));
@@ -487,14 +535,20 @@ function arm64HeadlessProblems({ matrix, manifest, arm64Job, headlessInTree }) {
   return problems;
 }
 
-function headlessHostInTree() {
-  const native = path.join(__dirname, '..', 'native');
+// A build tree is not the source tree: `build`, `build-arm64`, `build_x` and
+// `out` under native/ hold generated CMake files and fetched third-party
+// sources, at any depth, and none of them says the host is in the tree.
+function isBuildDirectory(name) {
+  return name.startsWith('build') || name === 'out';
+}
+
+function headlessHostInTree(native = path.join(__dirname, '..', 'native')) {
   if (fs.existsSync(path.join(native, 'libs', 'host_headless'))) return true;
   const cmakeFiles = [];
   const walk = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (entry.isDirectory()) {
-        if (entry.name !== 'build' && !entry.name.startsWith('.')) walk(path.join(dir, entry.name));
+        if (!isBuildDirectory(entry.name) && !entry.name.startsWith('.')) walk(path.join(dir, entry.name));
       } else if (entry.name === 'CMakeLists.txt' || entry.name.endsWith('.cmake')) cmakeFiles.push(path.join(dir, entry.name));
     }
   };
@@ -508,26 +562,92 @@ test('the arm64 job is tracked until the headless host builds in it', () => {
   assert.deepEqual(arm64HeadlessProblems({ matrix, manifest, arm64Job: job('native-arm64').text, headlessInTree: headlessHostInTree() }), []);
 });
 
+test('the headless host is looked for in the source tree, not in a build directory', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'siann-arm64-tree-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const write = (rel, text) => {
+    const file = path.join(root, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  };
+  const mention = 'add_library(siann_host_headless STATIC)\n';
+  write('CMakeLists.txt', 'project(siann)\n');
+  write('libs/model/CMakeLists.txt', 'add_library(siann_model STATIC)\n');
+  // Generated or fetched files of a build tree, whatever the tree is called.
+  for (const dir of ['build', 'build-arm64', 'build_headless', 'builds', 'out', 'libs/model/build-x', 'libs/out']) {
+    write(`${dir}/CMakeLists.txt`, mention);
+    write(`${dir}/deep/er/Targets.cmake`, mention);
+  }
+  write('.cache/CMakeLists.txt', mention);
+  assert.equal(headlessHostInTree(root), false, 'a mention under build*, out or a dot directory does not count');
+  // A source directory whose name only resembles one is still read.
+  write('libs/output/CMakeLists.txt', mention);
+  assert.equal(headlessHostInTree(root), true, 'libs/output is source: "out" is skipped by its whole name');
+  fs.rmSync(path.join(root, 'libs', 'output'), { recursive: true });
+  assert.equal(headlessHostInTree(root), false);
+  write('cmake/SiannHeadless.cmake', 'set(SIANN_HEADLESS_TARGET siann-host-headless)\n');
+  assert.equal(headlessHostInTree(root), true, 'a .cmake module in the source tree counts');
+  fs.rmSync(path.join(root, 'cmake'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'libs', 'host_headless'));
+  assert.equal(headlessHostInTree(root), true, 'and so does the library directory');
+});
+
 test('the arm64 tracking check: the headless host landing closes the gap, and must build on arm64', () => {
   const matrix = fs.readFileSync(path.join(__dirname, '..', 'docs', 'harness', 'test-matrix.md'), 'utf8').replace(/\r\n/g, '\n');
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '.claude', 'milestones', 'M7.json'), 'utf8'));
   const coreJob = job('native-arm64').text;
-  const headlessJob = coreJob.replace('      - name: Configure\n',
-    '      - name: Headless packages\n        run: sudo apt-get install -y libasound2-dev liblilv-dev\n      - name: Configure\n');
+  const packages = '      - name: Headless packages\n        run: sudo apt-get install -y libasound2-dev liblilv-dev\n';
+  const steps = ({ configure = 'cmake -S native -B native/build/arm64-headless -DCMAKE_BUILD_TYPE=Debug -DSIANN_WERROR=ON -DSIANN_WITH_HEADLESS=ON',
+    build = 'cmake --build native/build/arm64-headless --config Debug',
+    ctest = 'ctest --test-dir native/build/arm64-headless -C Debug --output-on-failure --timeout 300 --no-tests=error' } = {}) => [
+    ['Configure the headless host', configure], ['Build the headless host', build], ['Test the headless host', ctest],
+  ].filter(([, run]) => run).map(([name, run]) => `      - name: ${name}\n        run: ${run}\n`).join('');
+  const withSteps = (added) => coreJob.replace('      - name: Headless engine\n', `${added}      - name: Headless engine\n`);
+  assert.notEqual(withSteps(packages), coreJob, 'the job has the step the fixtures are inserted before');
+  const headlessJob = withSteps(packages + steps());
   // m7-headless-host closes gap 18 (rule 5) and its row no longer names itself:
   const closed = matrix.split('\n').filter((line) => !(/^\| \d+ \|/.test(line) && line.includes('native-arm64')))
     .map((line) => (line.startsWith('| m7-arm64-ci') ? `${line.slice(0, line.lastIndexOf(' | '))} | None |` : line)).join('\n');
   const oldManifest = { features: manifest.features.map((f) => (f.id === 'm7-headless-host' ? { ...f, acceptance: f.acceptance.slice(0, 1) } : f)) };
+  const problems = (arm64Job, rest = {}) => arm64HeadlessProblems({ matrix: closed, manifest: oldManifest, arm64Job, headlessInTree: true, ...rest });
   assert.deepEqual(arm64HeadlessProblems({ matrix: closed, manifest, arm64Job: headlessJob, headlessInTree: true }), [],
     'the host built on arm64 with the gap closed passes');
-  assert.deepEqual(arm64HeadlessProblems({ matrix: closed, manifest: oldManifest, arm64Job: headlessJob, headlessInTree: true }), [],
+  assert.deepEqual(problems(headlessJob), [],
     'and passes even if the feature worked against the acceptance without the arm64 item');
-  assert.equal(arm64HeadlessProblems({ matrix: closed, manifest: oldManifest, arm64Job: coreJob, headlessInTree: true }).length, 1,
+  assert.deepEqual(problems(withSteps(packages + steps({
+    configure: 'cmake --preset headless', build: 'cmake --build --preset headless', ctest: 'ctest --preset headless --no-tests=error',
+  }))), [], 'the headless preset is the option under another name');
+  assert.ok(problems(coreJob).length >= 2,
     'the host in the tree with a core-only arm64 job fails, whatever acceptance the feature read');
-  assert.equal(arm64HeadlessProblems({ matrix, manifest, arm64Job: coreJob, headlessInTree: true }).length, 1,
+  assert.ok(arm64HeadlessProblems({ matrix, manifest, arm64Job: coreJob, headlessInTree: true }).length >= 2,
     'an open gap does not excuse the job once the host is in the tree');
   assert.ok(arm64HeadlessProblems({ matrix: closed, manifest: oldManifest, arm64Job: coreJob, headlessInTree: false }).length >= 2,
     'before the host exists, the gap must stay tracked');
+
+  // Installing ALSA and lilv is not building the host: each of the option, the
+  // build and the test run is required, in the tree the option configured.
+  const fails = (arm64Job, pattern, message) => {
+    const found = problems(arm64Job);
+    assert.ok(found.some((p) => pattern.test(p)), `${message} (got: ${JSON.stringify(found)})`);
+  };
+  fails(withSteps(packages), /configures a build tree with -DSIANN_WITH_HEADLESS=ON/, 'the packages alone do not build the host');
+  fails(withSteps(packages + '      # cmake -S native -B native/build/arm64-headless -DSIANN_WITH_HEADLESS=ON\n'),
+    /configures a build tree with -DSIANN_WITH_HEADLESS=ON/, 'a comment configures nothing');
+  fails(withSteps(steps()), /installs libasound2-dev/, 'the build needs its packages');
+  fails(withSteps(steps()), /installs liblilv-dev/, 'both of them');
+  fails(withSteps(packages + steps({ build: null })), /builds native\/build\/arm64-headless/, 'the configured tree is built');
+  fails(withSteps(packages + steps({ build: 'cmake --build native/build/arm64-headless --target siann-engine' })),
+    /every target/, 'all of it, the host and its tests');
+  fails(withSteps(packages + steps({ ctest: null })), /runs ctest in native\/build\/arm64-headless/,
+    'ctest in the core-only tree does not cover the host');
+  fails(withSteps(packages + steps({ ctest: 'ctest --test-dir native/build/arm64-headless --output-on-failure' })),
+    /--no-tests=error/, 'a tree without tests fails');
+  fails(withSteps(packages + steps({ ctest: 'ctest --test-dir native/build/arm64-headless --no-tests=error -E headless' })),
+    /not a filter/, 'no filter takes the host out');
+  fails(withSteps(packages + steps({ ctest: 'ctest --test-dir native/build/arm64-headless --no-tests=error -R model' })),
+    /not a filter/, 'or keeps only something else');
+  assert.ok(arm64HeadlessProblems({ matrix, manifest, arm64Job: withSteps(packages), headlessInTree: false }).length >= 1,
+    'a job that starts on the host before it is in the tree is held to the same build');
 });
 
 // The YAML tests above cannot show that the job builds and passes on aarch64:
@@ -552,6 +672,14 @@ test('the spec and the test matrix describe the arm64 job', () => {
   const section = spec.slice(start, spec.indexOf('\n## ', start + 1));
   assert.match(section, /ubuntu-24\.04-arm/);
   assert.match(section, /native-arm64/);
+  // The guarantee the spec names is the one a test holds: the configuration.
+  // ldd is secondary, and cannot speak for a statically linked JUCE.
+  const arm64 = section.slice(section.indexOf('The Linux arm64 job'), section.indexOf('Plus a Linux x64 RealtimeSanitizer job'));
+  assert.match(arm64, /configures\s+without `SIANN_WITH_JUCE`/);
+  assert.match(arm64, /JUCE links statically/);
+  assert.match(arm64, /secondary check, that `ldd`/);
+  assert.doesNotMatch(arm64, /linking no[^.]*JUCE library/, 'ldd is not offered as proof that JUCE is absent');
+  assert.ok(arm64.includes('test/ci-workflow.test.js') && arm64.includes('the arm64 job is headless'), 'the spec names the test');
   const matrix = fs.readFileSync(path.join(__dirname, '..', 'docs', 'harness', 'test-matrix.md'), 'utf8').replace(/\r\n/g, '\n');
   const never = matrix.split('\n- ').find((bullet) => bullet.startsWith('**Never**'))?.split('\n\n')[0];
   assert.ok(never, 'section 3 has a "Never" bullet');
@@ -560,6 +688,42 @@ test('the spec and the test matrix describe the arm64 job', () => {
   assert.ok(layerN, 'section 1 has the layer N row');
   assert.match(layerN, /native-arm64/);
   assert.match(matrix, /\n\| m7-arm64-ci\b/, 'section 2 has the feature row');
+  const row = matrix.split('\n').find((line) => line.startsWith('| m7-arm64-ci'));
+  assert.match(row, /configures without `SIANN_WITH_JUCE`/);
+  assert.doesNotMatch(row, /no libX11, libxcb or JUCE library/);
+});
+
+test('the runbook lists the arm64 job and the every-job rule for a workflow change', () => {
+  const runbook = fs.readFileSync(path.join(__dirname, '..', 'docs', 'harness', 'runbook.md'), 'utf8').replace(/\r\n/g, '\n');
+  const start = runbook.indexOf('\n### CI\n');
+  assert.ok(start >= 0, 'the runbook has a CI section');
+  const paragraph = runbook.slice(start).split('\n\n')[1];
+  assert.match(paragraph, /`native\/` changes run the native, native-arm64 [^;]*and RTSan jobs/);
+  assert.match(paragraph, /The native, native-arm64, RTSan, desktop and app jobs keep a compiler cache/);
+  assert.match(paragraph, /a pull request that touches `\.github\/workflows\/ci\.yml` or `\.github\/actions\/`: it takes every job/);
+  // The manifest's title says what the job is: a native build, not a cross build.
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '.claude', 'milestones', 'M7.json'), 'utf8'));
+  assert.equal(manifest.features.find((f) => f.id === 'm7-arm64-ci').title, 'arm64 native build in CI');
+});
+
+// The B column of the feature's row lists tests by name: each quoted name is a
+// test of this file, so a renamed or removed test shows here, and a description
+// cannot stand in for a name.
+test('the m7-arm64-ci row of the test matrix names tests that exist', () => {
+  const matrix = fs.readFileSync(path.join(__dirname, '..', 'docs', 'harness', 'test-matrix.md'), 'utf8').replace(/\r\n/g, '\n');
+  const row = matrix.split('\n').find((line) => line.startsWith('| m7-arm64-ci'));
+  const b = row.split(' | ')[2];
+  assert.match(b, /^Y \(`test\/ci-workflow\.test\.js`: /);
+  const named = [...b.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(named.length >= 10, `the B column quotes its tests (${named.length})`);
+  const source = fs.readFileSync(__filename, 'utf8');
+  const titles = new Set([...source.matchAll(/^test\('((?:[^'\\]|\\.)*)'/gm)].map((m) => m[1].replace(/\\(.)/g, '$1')));
+  for (const name of named) assert.ok(titles.has(name), `"${name}" is a test of test/ci-workflow.test.js`);
+  // Every part of the column is a quoted name, with at most a parenthesised
+  // note after it: nothing unquoted stands between the names.
+  const rest = b.replace(/^Y \(`test\/ci-workflow\.test\.js`: /, '').replace(/\)$/, '')
+    .replace(/"[^"]+"(?: \([^()]*\))?/g, '').replace(/,| and /g, '').trim();
+  assert.equal(rest, '', 'the B column holds test names only');
 });
 
 // ---- The Windows installer (m5b-package-windows, acceptances 3 and 7) ----
