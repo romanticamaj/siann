@@ -1,6 +1,7 @@
 // The send slots (m5b-ui-sends-buses, m5c-ui-sends; UI redesign 3.4, 4.2,
 // 11.1; 10.11, 25): a track strip's Sends rack (strip()'s .ins with the Sends
-// switch lit) and the Inspector's sec('Sends', body, count).
+// switch lit), the Channel zone's Sends (m5c-ui-channel-inspector, channel-a:
+// every send, then "+ Send") and the Inspector's sec('Sends', body, count).
 //
 // A strip's send slot is the UX review's sends-a slot (mix-ai/mockup.html):
 // .slot.send-slot holding the level's fill (span.fill, its width inline at
@@ -14,14 +15,16 @@
 // one. A right-click, Shift+F10 or the menu key opens the send's menu
 // (SendMenu.tsx: on, post, pre, 0 dB, type, remove); Delete on a focused
 // slot removes the send. The strip's slot has no PRE/POST or Remove button.
-// The Inspector's slot (.islot) keeps its on, PRE/POST and Remove buttons
-// (until m5c-ui-channel-inspector) and gains the value and the menu.
+// The Inspector's slot (.islot) is the same slot (m5c-ui-channel-inspector
+// (h)): the on dot (.pw), the name (the level control) and the value; PRE/POST
+// and Remove are in its menu and on Delete.
 //
 // The rack follows the insert rack's two-slot rule (mixer/inserts.ts): with
 // fewer than two sends the remaining positions are empty + slots, with two
-// or more every send then one empty slot; the Inspector lists every send,
-// then one .islot.empty "+ Add send". An empty slot opens the send menu at
-// the slot: the buses in busOrder, then "Add bus and send" (one
+// or more every send then one empty slot; the Channel zone lists every send,
+// then "+ Send"; the Inspector lists every send, or its hint line, and its
+// head's "+" adds. An empty slot or the "+" opens the send menu at itself:
+// the buses in busOrder, then "Add bus and send" (one
 // command.execute of bus.add and send.add, after which the new bus's name
 // is being edited); a bus chosen sends one send.add post-fader at 0 dB. The
 // slot is aria-disabled only while the edit guard holds, or on an engine
@@ -43,10 +46,12 @@ import { ghostAttrs, type GhostView } from '../plans/ghost-context';
 import { sendGhosts, type Ghost, type SendGhosts } from '../plans/ghosts';
 import { useEditGuard } from '../plans/heard-context';
 import { useCapabilities } from '../shell/Capable';
+import { summaryOf } from '../shell/inspector-sections';
+import { Section } from '../shell/Section';
 import { Icon } from '../shell/icons';
 import type { TimelineCommand } from '../timeline/commands';
 import type { PopupPosition } from '../timeline/popup';
-import { addBusAndSendCommand, addSendCommand, nextBusName, removeSendCommand, sendEnabledCommand, sendPreCommand } from './bus-commands';
+import { addBusAndSendCommand, addSendCommand, nextBusName, removeSendCommand, sendEnabledCommand } from './bus-commands';
 import { busReveal } from './bus-reveal';
 import { RACK_POSITIONS } from './inserts';
 import { busesListed } from './routing';
@@ -123,7 +128,7 @@ interface SlotProps {
   readonly prefix?: string;
 }
 
-function FilledSlot({ variant, client, gestures, sendId, entity, busName, trackName, ghosts, view, prefix: before = '' }: SlotProps) {
+function FilledSlot({ variant, client, gestures, sendId, entity, busName, trackName, ghosts, view, prefix: before = '', whole = false }: SlotProps & { whole?: boolean }) {
   const t = useT();
   const guard = useEditGuard();
   const slot = useRef<HTMLDivElement | null>(null);
@@ -180,7 +185,7 @@ function FilledSlot({ variant, client, gestures, sendId, entity, busName, trackN
   const on = (
     <button
       type="button"
-      className={[strip ? 'pw' : 'islot-btn', enabled ? 'on' : ''].filter(Boolean).join(' ')}
+      className={enabled ? 'pw on' : 'pw'}
       data-testid={`${prefix}send-on-${sendId}`}
       aria-pressed={enabled}
       aria-label={t('send.on', { bus: busName })}
@@ -191,7 +196,6 @@ function FilledSlot({ variant, client, gestures, sendId, entity, busName, trackN
         if (now) send(client, sendEnabledCommand(now, sendId, !enabled));
       }}
     >
-      {strip ? null : <Icon name="power" small />}
     </button>
   );
   const typed = (
@@ -225,7 +229,7 @@ function FilledSlot({ variant, client, gestures, sendId, entity, busName, trackN
       </span>
       <span className="v" data-testid={`${prefix}send-value-${sendId}`} onDoubleClick={() => setEditing(true)}>
         {pre ? <span className="pre">{t('send.preMark')}</span> : null}
-        {sendValueText(level)}
+        {sendValueText(level, whole)}
       </span>
     </>
   );
@@ -249,36 +253,6 @@ function FilledSlot({ variant, client, gestures, sendId, entity, busName, trackN
       {on}
       {editing ? typed : shown}
       <span ref={tooltip} className="value-tooltip" data-testid={`${prefix}send-level-tooltip-${sendId}`} role="status" hidden />
-      {strip ? null : (
-        <>
-          <button
-            type="button"
-            className={`islot-btn pre${pre ? ' on' : ''}`}
-            data-testid={`${prefix}send-pre-${sendId}`}
-            aria-pressed={pre}
-            aria-label={t('send.preLabel', { bus: busName })}
-            title={guard ?? t('send.preLabel', { bus: busName })}
-            disabled={guard !== null}
-            onClick={() => {
-              const now = snapshot();
-              if (now) send(client, sendPreCommand(now, sendId, !pre));
-            }}
-          >
-            {mode}
-          </button>
-          <button
-            type="button"
-            className="islot-btn"
-            data-testid={`${prefix}send-remove-${sendId}`}
-            aria-label={t('send.remove', { bus: busName })}
-            title={guard ?? t('send.remove', { bus: busName })}
-            disabled={guard !== null}
-            onClick={remove}
-          >
-            <Icon name="x" small />
-          </button>
-        </>
-      )}
       {menuAt !== null ? (
         <SendOptionsMenu
           id={menuId}
@@ -307,22 +281,19 @@ function GhostSlot({ variant, ghost, view, prefix = '' }: { variant: Variant; gh
   );
 }
 
-// An empty slot: the send menu at the slot, or aria-disabled with the reason
-// (the edit guard; no bus and no bus.add).
-function EmptySlot({ variant, client, track, id, children, prefix = '' }: { variant: Variant; client: SessionClient; track: Pick<TrackEntity, 'id' | 'name'>; id: string; children: ReactNode; prefix?: string }) {
+// What adds a send from a track: the send menu at a control, or the reason it
+// is aria-disabled (the edit guard; no bus and no bus.add).
+function useAddSend(client: SessionClient, track: Pick<TrackEntity, 'id' | 'name'>, menuId: string) {
   const t = useT();
   const can = useCapabilities();
   const guard = useEditGuard();
   const buses = useBuses(client);
-  const box = useRef<HTMLDivElement | null>(null);
   const [at, setAt] = useState<PopupPosition | null>(null);
   const canAdd = busesListed(can) && can.command('bus.add');
   const reason = guard ?? (buses.length === 0 && !canAdd ? t('sends.noBus') : null);
-  const testId = `${prefix}${TEST_PREFIX[variant]}send-add-${id}`;
-  const menuId = `send-menu-${testId}`;
-  const press = () => {
+  const press = (el: HTMLElement | null) => {
     if (reason !== null) return;
-    setAt((open) => (open !== null || !box.current ? null : below(box.current)));
+    setAt((open) => (open !== null || !el ? null : below(el)));
   };
   const choose = (item: AddSendItem) => {
     setAt(null);
@@ -340,37 +311,77 @@ function EmptySlot({ variant, client, track, id, children, prefix = '' }: { vari
       () => undefined,
     );
   };
+  const menu =
+    at !== null ? (
+      <AddSendMenu
+        id={menuId}
+        at={at}
+        track={track.name}
+        items={(() => {
+          const now = client.model.getSnapshot();
+          return now ? addSendItems(now, can) : [];
+        })()}
+        guard={guard}
+        onClose={() => setAt(null)}
+        onChoose={choose}
+      />
+    ) : null;
+  return { reason, open: at !== null, press, menu };
+}
+
+// An empty slot: the send menu at the slot, or aria-disabled with the reason.
+function EmptySlot({ client, track, id, children, prefix = '' }: { client: SessionClient; track: Pick<TrackEntity, 'id' | 'name'>; id: string; children: ReactNode; prefix?: string }) {
+  const t = useT();
+  const box = useRef<HTMLDivElement | null>(null);
+  const testId = `${prefix}send-add-${id}`;
+  const menuId = `send-menu-${testId}`;
+  const add = useAddSend(client, track, menuId);
+  const press = () => add.press(box.current);
   return (
     <div
       ref={box}
-      className={`${SLOT_CLASS[variant]} empty`}
+      className="slot empty"
       role="button"
       tabIndex={0}
       aria-label={t('sends.addFrom', { track: track.name })}
       aria-haspopup="menu"
-      aria-expanded={at !== null}
+      aria-expanded={add.open}
       aria-controls={menuId}
-      {...(reason !== null ? { 'aria-disabled': true, title: reason } : {})}
+      {...(add.reason !== null ? { 'aria-disabled': true, title: add.reason } : {})}
       data-testid={testId}
       onClick={press}
       onKeyDown={activate(press)}
     >
       {children}
-      {at !== null ? (
-        <AddSendMenu
-          id={menuId}
-          at={at}
-          track={track.name}
-          items={(() => {
-            const now = client.model.getSnapshot();
-            return now ? addSendItems(now, can) : [];
-          })()}
-          guard={guard}
-          onClose={() => setAt(null)}
-          onChoose={choose}
-        />
-      ) : null}
+      {add.menu}
     </div>
+  );
+}
+
+// The Inspector's "+" beside the Sends head: the same menu, at the button.
+function SendPlus({ client, track }: { client: SessionClient; track: Pick<TrackEntity, 'id' | 'name'> }) {
+  const t = useT();
+  const menuId = 'send-menu-inspector-sends-add';
+  const add = useAddSend(client, track, menuId);
+  const label = t('sends.addFrom', { track: track.name });
+  return (
+    <>
+      <button
+        type="button"
+        className="plus"
+        data-testid="inspector-sends-add"
+        aria-label={label}
+        title={add.reason ?? label}
+        aria-haspopup="menu"
+        aria-expanded={add.open}
+        aria-controls={menuId}
+        {...(add.reason !== null ? { 'aria-disabled': 'true' as const } : {})}
+        onClick={(event) => add.press(event.currentTarget)}
+      >
+        <Icon name="plus" small />
+      </button>
+      {add.menu}
+    </>
   );
 }
 
@@ -383,7 +394,7 @@ type Row =
 function rows(ids: readonly string[], entities: readonly (SendEntity | undefined)[], ghosts: SendGhosts, positions: number): Row[] {
   const out: Row[] = ids.map((sendId, i) => ({ kind: 'send', sendId, entity: entities[i] }));
   for (const ghost of ghosts.add) out.push({ kind: 'ghost', ghost });
-  const empties = out.length >= positions ? 1 : positions - out.length;
+  const empties = positions === 0 ? 0 : out.length >= positions ? 1 : positions - out.length;
   for (let i = 0; i < empties; i += 1) out.push({ kind: 'empty' });
   return out;
 }
@@ -404,20 +415,23 @@ function useBusName(client: SessionClient) {
   return (busId: string | undefined) => buses.find((b) => b.id === busId)?.name ?? '';
 }
 
-function Slots({ variant, client, gestures = NO_GESTURES, track, view, positions, plus, prefix = '' }: RackProps & { variant: Variant; positions: number; plus: string }) {
+// The slots of a rack, a strip's or the Channel zone's (channel-a: every send,
+// then one "+ Send"), or the Inspector's (every send, no empty slot), without
+// the box around them.
+export function SendSlots({ variant = 'strip', client, gestures = NO_GESTURES, track, view, positions = RACK_POSITIONS, plus = '+', prefix = '', whole = false }: RackProps & { variant?: Variant; positions?: number; plus?: string; whole?: boolean }) {
   const ids = track.sends ?? [];
   const entities = useSends(client, ids);
   const busName = useBusName(client);
   const ghosts = sendGhosts(view.ghosts, track.id);
   return (
     <>
-      {rows(ids, entities, ghosts, positions).map((row, i) =>
+      {rows(ids, entities, ghosts, variant === 'inspector' ? 0 : positions).map((row, i) =>
         row.kind === 'send' ? (
-          <FilledSlot key={row.sendId} variant={variant} client={client} gestures={gestures} sendId={row.sendId} entity={row.entity} busName={busName(row.entity?.busId)} trackName={track.name} ghosts={ghosts} view={view} prefix={prefix} />
+          <FilledSlot key={row.sendId} variant={variant} client={client} gestures={gestures} sendId={row.sendId} entity={row.entity} busName={busName(row.entity?.busId)} trackName={track.name} ghosts={ghosts} view={view} prefix={prefix} whole={whole} />
         ) : row.kind === 'ghost' ? (
           <GhostSlot key={`g${row.ghost.step}`} variant={variant} ghost={row.ghost} view={view} prefix={prefix} />
         ) : (
-          <EmptySlot key={`e${i}`} variant={variant} client={client} track={track} id={variant === 'strip' ? `${track.id}-${i}` : track.id} prefix={prefix}>
+          <EmptySlot key={`e${i}`} client={client} track={track} id={`${track.id}-${i}`} prefix={prefix}>
             {plus}
           </EmptySlot>
         ),
@@ -431,24 +445,20 @@ export function SendRack(props: RackProps) {
   const t = useT();
   return (
     <div className="ins" data-rack="sends" role="group" aria-label={t('sends.rack', { track: props.track.name })}>
-      <Slots {...props} variant="strip" positions={RACK_POSITIONS} plus="+" />
+      <SendSlots {...props} />
     </div>
   );
 }
 
-// The Inspector's sec('Sends', body, count): every send, then one empty slot.
-export function InspectorSends(props: RackProps) {
+// The Inspector's sec('Sends', body, count): the count or "None" and the + at
+// the head, every send, or the hint line while there is none.
+export function InspectorSends(props: RackProps & { readonly open?: boolean; readonly onToggle?: (only: boolean) => void }) {
   const t = useT();
+  const count = props.track.sends?.length ?? 0;
+  const proposed = sendGhosts(props.view.ghosts, props.track.id).add.length;
   return (
-    <div className="sec" data-part="inspector-sends">
-      <div className="sec-h">
-        <Icon name="chev" small />
-        {t('inspector.sends')}
-        <span>{String(props.track.sends?.length ?? 0)}</span>
-      </div>
-      <div className="sec-b">
-        <Slots {...props} variant="inspector" positions={1} plus={`+ ${t('sends.add')}`} />
-      </div>
-    </div>
+    <Section part="inspector-sends" testId="inspector-sends-toggle" title={t('inspector.sends')} summary={summaryOf({ section: 'sends', count }, t)} open={props.open ?? count + proposed > 0} onToggle={props.onToggle ?? (() => undefined)} plus={<SendPlus client={props.client} track={props.track} />}>
+      {count + proposed === 0 ? <div className="hint">{t('inspector.sends.hint')}</div> : <SendSlots {...props} variant="inspector" />}
+    </Section>
   );
 }

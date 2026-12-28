@@ -49,7 +49,7 @@ import { EditorTab } from './editor/EditorTab';
 import type { EditorTestHooks } from './editor/SampleEditorCanvas';
 import { editChannel } from './mixer/channel-edit';
 import { ChannelZone } from './mixer/ChannelZone';
-import { effectiveLayout } from './shell/layout';
+import { effectiveLayout, type InspectorSection } from './shell/layout';
 
 import { localeStore, translator } from './i18n/t';
 import { runMenuCommand } from './shell/app-menu';
@@ -487,10 +487,16 @@ export function App({
   // The Notepad (m5b-ui-notepad): its drafts live as long as the window, its
   // commits go through the edit guard, and whether it is open is kept in
   // siann.layout.v1.
-  const notepadOpen = useSyncExternalStore(layout.subscribe, () => layout.getSnapshot().layout.inspector.notepad);
-  const toggleNotepad = useCallback(() => layout.dispatch({ type: 'section', section: 'notepad' }), [layout]);
-  const automationOpen = useSyncExternalStore(layout.subscribe, () => layout.getSnapshot().layout.inspector.automation);
-  const toggleAutomation = useCallback(() => layout.dispatch({ type: 'section', section: 'automation' }), [layout]);
+  // The Inspector's sections (m5c-ui-channel-inspector): what a user opened or
+  // closed. A head's click stores the other state than the one shown (the
+  // automatic rule's included); Ctrl-click (Cmd-click) opens it alone.
+  const inspectorSections = useSyncExternalStore(layout.subscribe, () => layout.getSnapshot().layout.inspector);
+  const onSection = useCallback(
+    (section: InspectorSection, only: boolean, open: boolean) =>
+      layout.dispatch(only ? { type: 'sectionOnly', section } : { type: 'section', section, open }),
+    [layout],
+  );
+  const addTrack = useCallback(() => void commands.run('project', 'track.add'), [commands]);
   const notepad = useMemo(
     () =>
       createNotepadStore({
@@ -654,8 +660,8 @@ export function App({
           transport={transport}
           loopClick={loopClick}
           history={history}
-          left={<Inspector client={client} gestures={gestures} trackId={tracks.primary} plans={plans} notepad={notepad} notepadOpen={notepadOpen} onNotepadToggle={toggleNotepad} automationOpen={automationOpen} onAutomationToggle={toggleAutomation} channelVisible={channelVisible} onEditChannel={onEditChannel} />}
-          channel={<ChannelZone client={client} gestures={gestures} realtime={realtime} store={meterStore} trackId={tracks.primary} racks={racks} onEditChannel={onEditChannel} onMeterHooks={onChannelMeterHooks} />}
+          left={<Inspector client={client} gestures={gestures} trackId={tracks.primary} plans={plans} notepad={notepad} sections={inspectorSections} onSection={onSection} onAddTrack={addTrack} channelVisible={channelVisible} onEditChannel={onEditChannel} />}
+          channel={<ChannelZone client={client} gestures={gestures} realtime={realtime} store={meterStore} trackId={tracks.primary} onMeterHooks={onChannelMeterHooks} />}
           lowerEditor={<EditorTab key={epoch} client={client} peaks={peaks} clipId={clipId} layout={layout} commands={commands} platform={platform} realtime={realtime} onHooks={onEditorHooks} />}
           selectedClip={selectedClip}
           project={

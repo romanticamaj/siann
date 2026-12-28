@@ -142,23 +142,51 @@ export function RoutingRack({ client, owner, name, prefix = '', input = null }: 
   const t = useT();
   const output = useOutput(client, owner);
   const holds = useInputSlotListed() && owner.kind === 'bus';
-  const refusal =
-    output.refusal !== null ? (
-      <div className="rack-refusal" role="alert" data-testid={`${prefix}output-refusal-${owner.id}`} title={output.refusal}>
-        {output.refusal}
-      </div>
-    ) : null;
+  const refusal = output.refusal !== null ? <Refusal prefix={prefix} owner={owner} text={output.refusal} /> : null;
   return (
     <div className="ins" data-rack="routing" role="group" aria-label={t('routing.rack', { owner: name })}>
       {holds ? (refusal ?? <InputSlotHold />) : input}
-      <div className="slot" title={output.guard ?? output.current}>
-        <em>{t('io.slotOut')}</em>
-        <span className="slot-name">{output.current}</span>
-        <MenuButton className="slot-open" testId={`${prefix}output-${owner.id}`} owner={owner} ownerName={name} output={output} disabled={output.guard !== null} />
-      </div>
+      <OutSlot output={output} owner={owner} name={name} prefix={prefix} />
       {holds ? null : refusal}
     </div>
   );
+}
+
+function Refusal({ prefix, owner, text }: { prefix: string; owner: OutputOwner; text: string }) {
+  return (
+    <div className="rack-refusal" role="alert" data-testid={`${prefix}output-refusal-${owner.id}`} title={text}>
+      {text}
+    </div>
+  );
+}
+
+function OutSlot({ output, owner, name, prefix }: { output: SelectorState; owner: OutputOwner; name: string; prefix: string }) {
+  const t = useT();
+  return (
+    <div className="slot" title={output.guard ?? output.current}>
+      <em>{t('io.slotOut')}</em>
+      <span className="slot-name">{output.current}</span>
+      <MenuButton className="slot-open" testId={`${prefix}output-${owner.id}`} owner={owner} ownerName={name} output={output} disabled={output.guard !== null} />
+    </div>
+  );
+}
+
+// The Channel zone's output slot (m5c-ui-channel-inspector, channel-a's
+// Routing): the strip's Out slot and its refusal line, without the rack's box.
+export function OutputSlot({ client, owner, name, prefix = '' }: { client: SessionClient; owner: OutputOwner; name: string; prefix?: string }) {
+  const output = useOutput(client, owner);
+  return (
+    <>
+      <OutSlot output={output} owner={owner} name={name} prefix={prefix} />
+      {output.refusal !== null ? <Refusal prefix={prefix} owner={owner} text={output.refusal} /> : null}
+    </>
+  );
+}
+
+// The name of what a track or bus outputs to: the master's or a bus's (the
+// Inspector's Routing summary, m5c-ui-channel-inspector).
+export function useOutputName(client: SessionClient, owner: OutputOwner): string {
+  return useOutput(client, owner).current;
 }
 
 // The Inspector's Out row: sec('Routing')'s second .irow, for the selected track.

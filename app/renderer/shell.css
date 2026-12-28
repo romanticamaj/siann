@@ -749,36 +749,56 @@ button.lane-add[aria-disabled="true"], button.lane-add[aria-disabled="true"]:hov
 .divider-tracklist[data-active="true"] { background: var(--tx-3); }
 
 /* ---- the left zone: the Inspector (spec 3.4). ui/left-zone.css draws the
-   mockup's .z-head, .i-track, .i-row, .hs and .z-foot, and project-zone.css
+   mockup's .z-head, .i-track, .i-row, .hs and .sec, and project-zone.css
    M and S (.msr) (m5-ui-port-inspector); these are the app's own pieces
    around them. The zone body holds the rows edge to edge, as aside.leftzone
-   does in the mockup, and the foot keeps to the bottom (its margin-top:auto). */
+   does in the mockup. */
 .zone-left > .zone-body { padding: 0; display: flex; flex-direction: column; }
 /* A short zone scrolls its rows instead of squashing them. */
 .zone-left > .zone-body > * { flex-shrink: 0; }
-/* The sections of sec() until their features land (spec 3.0), by name: an
-   open one is its hold, a shut one its head and hairline. */
-.inspector-hold { display: block; flex: none; }
-/* Routing landed (m5b-ui-sends-buses); on an engine that can show neither its
-   In row nor its Out row its box is the section the shared rules draw: its
-   head and hairline, the body's padding, two rows and the gap between them
-   (91 px in the mockup; UI redesign 3.0, 10.11, 25). */
-.inspector-hold.routing { height: calc(var(--section-head-h) + var(--hairline) + var(--space-7q) + var(--space-9q) + 2 * var(--control-h) + var(--space)); }
-/* Inserts landed (m5b-ui-inserts-master); on an engine without plugins its
-   box is the section the shared rules draw: its head and hairline, the
-   body's padding, three slots and the two gaps between them (117 px in the
-   mockup; UI redesign 3.0). */
-.inspector-hold.inserts { height: calc(var(--section-head-h) + var(--hairline) + var(--space-7q) + var(--space-9q) + 3 * var(--control-h) + 2 * var(--space)); }
-.inspector-hold.sends, .inspector-hold.automation, .inspector-hold.notepad { height: calc(var(--section-head-h) + var(--hairline)); }
+/* inspector-a's sections (m5c-ui-channel-inspector; UI redesign 11.1 (e)-(g);
+   the UX review's arrange report, section 6; Section.tsx). The head is one
+   button: the shared .sec-h draws it, and these undo the button's own look
+   (border, radius, its control height and fill) and give it the mockup's
+   hover. The summary at its right (.sec-sum) is --tx-2 and shortens with an
+   ellipsis, its whole text in the tooltip; a figure or any whole summary
+   (data-whole: a count, "None", "1 pending") never shortens (11.2). The "+"
+   of Inserts and Sends is a button beside the head, laid over its right end,
+   so a press on it never toggles the section; the head keeps the room for
+   it. A section with nothing in it says so in the hint line. */
+.leftzone .sec { position: relative; }
+.leftzone button.sec-h { width: 100%; min-height: 0; border: 0; border-radius: 0; font-family: inherit; text-align: left; cursor: pointer; user-select: none; }
+.leftzone button.sec-h:hover:not(:disabled) { background: var(--bg-3); }
+.leftzone .sec-h > svg.i.s { flex: none; }
+.leftzone .sec-h > .sec-sum { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx-2); }
+.leftzone .sec-h > .sec-sum[data-whole] { flex: none; }
+.leftzone .sec:has(> .plus) > .sec-h { padding-right: calc(var(--space-2) + var(--step-check) + var(--space)); }
+.leftzone .sec > .plus { position: absolute; top: calc((var(--section-head-h) - var(--step-check) - var(--space)) / 2); right: var(--space-1h); width: calc(var(--step-check) + var(--space)); height: calc(var(--step-check) + var(--space)); min-height: 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-s); background: none; color: var(--tx-2); cursor: pointer; }
+.leftzone .sec > .plus:hover:not([aria-disabled="true"]) { background: var(--bg-5); color: var(--tx-0); }
+.leftzone .sec > .plus[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
+.leftzone .sec-b > .hint { color: var(--tx-hint); font-size: var(--fs-small); }
+/* inspector-a's empty state (#inspEmpty): with no track selected, the title,
+   the sentence, the project's facts in a two-column list (the figures in the
+   mono face), Add Track across the zone with its key, and the first keys
+   under a line. */
+.leftzone .i-empty { padding: calc(var(--space) * 4.5) var(--space-3); color: var(--tx-2); font-size: var(--fs-body); line-height: 1.7; }
+.leftzone .i-empty > h3 { margin: 0 0 var(--space-1h); font-size: var(--fs-body); color: var(--tx-1); }
+.leftzone .i-empty > dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3q) var(--space-2h); margin: var(--space-2h) 0 var(--space-3h); font-size: var(--fs-small); }
+.leftzone .i-empty dt { color: var(--tx-hint); }
+.leftzone .i-empty dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx-1); text-align: right; font-family: var(--font-ui); }
+.leftzone .i-empty dd.mono { font-family: var(--font-num); }
+.leftzone .i-empty > .btn { width: 100%; justify-content: center; gap: var(--space-1h); }
+.leftzone .i-empty > .btn > kbd { margin-left: var(--space); font: var(--fw-ui) var(--fs-micro) var(--font-num); color: var(--tx-3); }
+.leftzone .i-empty > ul { list-style: none; margin: var(--space-3) 0 0; padding: var(--space-2h) 0 0; border-top: var(--hairline) solid var(--line); font-size: var(--fs-small); color: var(--tx-2); }
+.leftzone .i-empty li { display: flex; justify-content: space-between; gap: var(--space-2); margin: 0 0 var(--space-5q); }
+.leftzone .i-empty li > kbd { flex: none; font: var(--fw-ui) var(--fs-small) var(--font-num); color: var(--tx-hint); }
 /* The Notepad landed (m5b-ui-notepad; UI redesign 3.4): on an engine without
    the command track.set_notes its box above is the closed section, its head
    and hairline. ui/left-zone.css draws the mockup's .sec, .sec-h and .sec-b;
-   these are the app's rules for what the mockup does not draw: the head as a
-   toggle (the focus ring is the global :focus-visible rule), the open
+   these are the app's rules for what the mockup does not draw: the open
    section's text area in the composer's look on existing tokens, six control
    heights tall and scrolling inside, read-only under the edit guard, and the
    refusal line and the "changed elsewhere" line in the small size. */
-[data-part="inspector-notepad"] > .sec-h, [data-part="inspector-automation"] > .sec-h { cursor: pointer; user-select: none; }
 .notepad-text {
   display: block;
   box-sizing: border-box;
@@ -834,8 +854,6 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
    draws e lit, so its look is this app-only rule on existing tokens, decided
    by Fable, delegated by the maintainer, 2026-11-18. */
 .msr.e.on { background: var(--bg-5); color: var(--tx-1); border-color: var(--tx-3); }
-/* An unlisted slider keeps its column. */
-.i-row > .hs-box { display: block; height: var(--slider-h); }
 /* The slider takes a drag, the value a double-click; the states the mockup does not show. */
 .i-row > .hs { cursor: ew-resize; touch-action: none; user-select: none; }
 .i-row > b { cursor: text; white-space: nowrap; }
@@ -861,11 +879,48 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
 .editor > .editor-content { pointer-events: none; }
 .editor > .editor-overlay { touch-action: none; }
 .editor-empty { margin: 0; padding: var(--space-2); color: var(--tx-3); }
-/* The Channel zone's strip (m5b-ui-editor-channel): the MixConsole's strip,
-   as wide as the zone, its meter canvas over it as the MixConsole's is. */
+/* The Channel zone (m5c-ui-channel-inspector; UI redesign 11.1 (a)-(d); the
+   mix-ai mockup's channel-a): one column of --channel-zone-w, its meter
+   canvas over it as the MixConsole's is. Top to bottom: the head (.zh), the
+   sections (.cz-secs: Routing, Inserts and Sends, each channel-a's .sec-h
+   and .sec-b, every slot then the empty one), the spacer (.cz-gap), then the
+   strip's fixed rows: pan, the buttons, the fader, the readout and the name
+   tag. The fader is at most ten cap heights (240 px) and at least --fader-h
+   (140 px): a tall window gives the spare room to the spacer, a short one
+   scrolls the sections as one part with no scrollbar drawn (the wheel and a
+   focused slot scroll it). The slots are the strip's (.slot), 4 px taller
+   and in the small size, so a Chinese name is 11 px (11.2). */
 .zone-channel > .zone-body { padding: 0; overflow: hidden; }
 .channel-zone { position: relative; display: flex; height: 100%; min-height: 0; background: var(--bg-0); }
-.channel-zone > .strip { flex: 1 1 auto; width: auto; min-width: 0; border-right: 0; }
+.channel-zone > .cz { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg-2); }
+.channel-zone .zh { flex: none; height: var(--zone-head); display: flex; align-items: center; gap: var(--space-3q) var(--space-1h); padding: 0 var(--space-2); border-bottom: var(--hairline) solid var(--divider); color: var(--tx-1); font-weight: var(--fw-strong); white-space: nowrap; }
+.channel-zone .zh > .tdot { flex: none; width: var(--space-9q); height: var(--space-9q); border-radius: var(--radius-s); }
+.channel-zone .zh > .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.channel-zone .zh > .ch { flex: none; margin-left: auto; color: var(--tx-hint); font-weight: var(--fw-ui); font-size: var(--fs-small); }
+.channel-zone .cz-secs { flex: 0 100 auto; min-height: 0; overflow: hidden auto; scrollbar-width: none; }
+.channel-zone .cz-secs::-webkit-scrollbar { display: none; }
+.channel-zone .cz-secs > .sec-h { height: calc(var(--section-head-h) - var(--space)); justify-content: space-between; padding: 0 var(--space-2); background: var(--bg-1); color: var(--tx-hint); border-top: var(--hairline) solid var(--line); border-bottom: var(--hairline) solid var(--line); }
+.channel-zone .cz-secs > .sec-h > span { margin-left: 0; color: inherit; }
+.channel-zone .cz-secs > .sec-h > .count { font-family: var(--font-num); }
+.channel-zone .cz-secs > .sec-b { padding: var(--space) var(--space-1h); gap: var(--space-3q); }
+.channel-zone .cz-secs > .sec-b > .slot { flex: none; height: calc(var(--insert-slot-h) + var(--space)); font-size: var(--fs-small); }
+.channel-zone .cz-secs > .sec-b > .slot.insert-slot, .channel-zone .cz-secs > .sec-b > .slot.send-slot, .channel-zone .cz-secs > .sec-b > .slot:has(> .slot-open) { position: relative; }
+.channel-zone .cz-secs > .sec-b > .slot:has(> .slot-open) { cursor: pointer; }
+.channel-zone .cz-secs > .sec-b > .slot:has(> .slot-open:focus-visible) { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
+.channel-zone .cz-secs > .sec-b > .slot.insert-slot::before, .channel-zone .cz-secs > .sec-b > .slot.send-slot::before, .channel-zone .cz-secs > .sec-b > .slot.unset::before, .channel-zone .cz-secs > .sec-b > .slot:has(> em)::before { display: none; }
+.channel-zone .cz-secs > .sec-b > .slot.empty { color: var(--tx-hint); }
+.channel-zone .cz-secs > .sec-b > .slot.empty[role="button"]:hover, .channel-zone .cz-secs > .sec-b > .slot.empty[role="button"]:focus-visible { color: var(--tx-1); border-color: var(--line-2); background: var(--bg-3); }
+.channel-zone .cz-secs > .sec-b > button.slot { min-height: 0; font: inherit; font-size: var(--fs-small); text-align: left; cursor: pointer; }
+.channel-zone .cz-secs > .sec-b > button.slot:disabled, .channel-zone .cz-secs > .sec-b > button.slot[aria-disabled="true"] { cursor: default; }
+.channel-zone .cz-secs > .sec-b > .slot > em { font-style: normal; color: var(--tx-2); flex: none; }
+.channel-zone .cz-secs > .sec-b > .slot > em + span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.channel-zone .cz-secs > .sec-b > .slot.unset { border-style: dashed; background: transparent; color: var(--tx-hint); }
+.channel-zone .cz-gap { flex: 1 1 0; min-height: 0; border-top: var(--hairline) solid var(--line); }
+.channel-zone .cz > .panrow { flex: none; height: var(--strip-pan-h); }
+.channel-zone .cz > .btns { flex: none; height: var(--strip-row-h); }
+.channel-zone .cz > .fad { flex: 0 1 auto; height: calc(var(--fader-cap-h) * 10); min-height: var(--fader-h); }
+.channel-zone .cz > .readout { flex: none; height: var(--strip-readout-h); }
+.channel-zone .cz > .nametag { flex: none; height: var(--strip-row-h); }
 .channel-meters { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; }
 .zone-lower .mixer { position: relative; height: 100%; }
 .mixer-meters { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; }
@@ -926,7 +981,7 @@ button.pick[aria-disabled="true"] { color: var(--tx-4); cursor: default; }
    or M and S when the engine does not list their commands; in the Inspector
    also record, monitor, read and write; in a track header record, read and
    write (m5-ui-port-track-list). */
-.btns > .msr-box, .i-btns > .msr-box, .th .r1 > .msr-box { flex: none; width: var(--ms-w); height: var(--ms-h); }
+.btns > .msr-box, .th .r1 > .msr-box { flex: none; width: var(--ms-w); height: var(--ms-h); }
 /* The fader and the knob take a drag; the states the mockup does not show. */
 .strip .ftrack { cursor: ns-resize; touch-action: none; user-select: none; }
 .strip .knob { cursor: ew-resize; touch-action: none; user-select: none; }
@@ -1659,17 +1714,19 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 .ins > .slot { flex: none; }
 .slot-name, .islot-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slot.empty[role="button"], .islot.empty[role="button"] { cursor: pointer; }
-/* The Inspector's slot keeps its buttons until m5c-ui-channel-inspector. */
-.islot-btn { flex: none; display: grid; place-items: center; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; color: var(--tx-4); font: inherit; cursor: pointer; }
-.islot-btn[aria-pressed], .islot-btn:hover { background: none; border: 0; }
-.islot-btn.edit { font-style: italic; font-family: Georgia, serif; font-weight: var(--fw-bold); }
-.islot-btn > svg.i.s { width: var(--space-3); height: var(--space-3); }
-.islot > em > .islot-btn { color: inherit; font: inherit; }
-.islot-btn:hover { color: var(--tx-1); }
-.islot-btn.on { color: var(--tx-0); }
-.islot-btn.edit.on { color: var(--play); }
-.islot.bypassed { color: var(--tx-4); }
-.islot.bypassed::before { background: var(--tx-4); }
+/* The Inspector's slot (m5c-ui-channel-inspector (h)): the strip slot's dot
+   (.pw, the bypass or on button, for the shared ::before), the name, and the
+   mockup's <em> holding e (the plugin's editor: italic serif, as the strip's
+   e; lit --play while open), over the invisible opener as the dot is. */
+.islot.insert-slot, .islot.send-slot { position: relative; }
+.islot.insert-slot::before, .islot.send-slot::before { display: none; }
+.islot > .slot-open { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.islot:has(> .slot-open:focus-visible) { outline: var(--space-half) solid var(--focus-ring); outline-offset: var(--hairline); }
+.islot > em { position: relative; z-index: 2; }
+.islot > em > button { min-height: 0; padding: 0 var(--space-3q); border: 0; border-radius: var(--radius-s); background: none; color: inherit; font: inherit; cursor: pointer; }
+.islot > em > button:hover:not(:disabled) { background: none; color: var(--tx-1); }
+.islot > em > button.on { color: var(--play); }
+.islot > em > button:disabled { color: var(--tx-4); cursor: default; }
 .islot.missing::before { background: var(--warn); }
 .islot-state { flex: none; color: var(--warn-2); font-size: var(--fs-micro); }
 /* A strip's insert slot (m5c-ui-inserts D6, D9; the mix-ai mockup's
@@ -1684,9 +1741,9 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 /* The opener lies over the name and the word; the dot over the opener. */
 .insert-slot > .slot-open { z-index: 1; }
 .insert-slot > .pw { position: relative; z-index: 2; }
-.slot.insert-slot > .pw { flex: none; width: var(--insert-slot-dot); height: var(--insert-slot-dot); min-height: 0; padding: 0; border: 0; border-radius: var(--radius-round); background: var(--ok); cursor: pointer; }
-.slot.insert-slot.off > .pw { background: var(--tx-4); }
-.slot.insert-slot > .pw:disabled { cursor: default; }
+.slot.insert-slot > .pw, .islot.insert-slot > .pw { flex: none; width: var(--insert-slot-dot); height: var(--insert-slot-dot); min-height: 0; padding: 0; border: 0; border-radius: var(--radius-round); background: var(--ok); cursor: pointer; }
+.slot.insert-slot.off > .pw, .islot.insert-slot.off > .pw { background: var(--tx-4); }
+.slot.insert-slot > .pw:disabled, .islot.insert-slot > .pw:disabled { cursor: default; }
 .slot.insert-slot.off { color: var(--tx-hint); }
 .slot.insert-slot > .n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .slot.insert-slot[data-editor="open"] { color: var(--tx-0); }
@@ -1702,7 +1759,7 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 .slot.ghost, .islot.ghost { background: repeating-linear-gradient(135deg, var(--ai-a100) 0 var(--space-1h), var(--ai-a030) var(--space-1h) var(--space-3)); border: var(--hairline) dashed var(--ai-line); color: var(--ai-2); cursor: pointer; }
 .slot.ghost::before, .islot.ghost::before { display: none; }
 .slot.ghost > .stepn, .islot.ghost > .stepn { flex: none; }
-.insert-slot > .pw.ghost, .islot-btn.ghost { outline: var(--hairline-1h) dashed var(--ai); outline-offset: calc(var(--hairline) * -1); }
+.insert-slot > .pw.ghost, .send-slot > .pw.ghost { outline: var(--hairline-1h) dashed var(--ai); outline-offset: calc(var(--hairline) * -1); }
 /* The output selector of a strip's Routing rack (m5b-ui-sends-buses,
    m5c-ui-sends): the mockup's .slot with the bus's name, a button over it,
    invisible, that opens the output menu; the refusal line of a refused
@@ -1721,8 +1778,8 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
    and its value stays at --tx-2 as sends-a draws it. A strip's slot draws
    the on dot (.pw, a button, for the slot's ::before), the bus's name (.n),
    the level control, and the value (.v), always shown, with the pre mark
-   before it; the Inspector's slot keeps its buttons, the fill on the name
-   (--send-fill, set inline). */
+   before it; the Inspector's slot is the same dot, name and value, the fill
+   on the name (--send-fill, set inline). */
 .send-level { cursor: ew-resize; touch-action: none; user-select: none; }
 .ins > .slot.send-slot { position: relative; }
 .send-slot > .fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--bg-5); pointer-events: none; }
@@ -1731,11 +1788,10 @@ button.ghost[data-ghost-mode="solid"] { outline-style: solid; }
 .slot.off, .islot.off { color: var(--tx-4); }
 .slot.off::before, .islot.off::before { background: var(--tx-4); }
 .slot.send-slot.off, .islot.send-slot.off { color: var(--tx-hint); }
-.islot-btn.pre { font-size: var(--fs-micro); }
 .ins > .slot.send-slot::before { display: none; }
-.slot.send-slot > .pw { flex: none; width: var(--insert-slot-dot); height: var(--insert-slot-dot); min-height: 0; padding: 0; border: 0; border-radius: var(--radius-round); background: var(--tx-4); cursor: pointer; }
-.slot.send-slot > .pw.on { background: var(--ok); }
-.slot.send-slot > .pw:disabled { cursor: default; }
+.slot.send-slot > .pw, .islot.send-slot > .pw { flex: none; width: var(--insert-slot-dot); height: var(--insert-slot-dot); min-height: 0; padding: 0; border: 0; border-radius: var(--radius-round); background: var(--tx-4); cursor: pointer; }
+.slot.send-slot > .pw.on, .islot.send-slot > .pw.on { background: var(--ok); }
+.slot.send-slot > .pw:disabled, .islot.send-slot > .pw:disabled { cursor: default; }
 .slot.send-slot > .n { flex: 1 0 auto; min-width: 0; max-width: calc(100% - var(--insert-slot-dot) - 2 * var(--space)); overflow: hidden; text-overflow: ellipsis; }
 .send-slot > .v { flex: none; font: var(--fw-ui) var(--fs-micro) var(--font-num); color: var(--tx-2); cursor: text; }
 .send-slot > .v > .pre { font-family: var(--font-ui); }

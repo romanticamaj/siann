@@ -21,9 +21,10 @@
 // The project zone is not a Zone: it has no size, no collapse and no action.
 //
 // The Channel zone (m5b-ui-editor-channel; UI redesign 2.1, 2.3, 2.4) is a
-// zone of its own at the window's left edge, left of the Inspector: 96 px by
-// default, 80 to 160, collapsed by default, shown and hidden independently of
-// the left zone. It shares the left zone's grid column (ui/layout.css does not
+// zone of its own at the window's left edge, left of the Inspector: 148 px by
+// default, 148 to 240 (m5c-ui-channel-inspector, the mix-ai review's
+// channel-a; a size stored under 148 loads as the default), collapsed by
+// default, shown and hidden independently of the left zone. It shares the left zone's grid column (ui/layout.css does not
 // change), gives way after the left zone when the window shrinks and starts
 // collapsed with it under 1100 px. It has one tab, Channel.
 //
@@ -117,8 +118,10 @@ export interface Layout {
   // one at a time, or none (the empty box).
   readonly racks: RackSwitches;
   // The Inspector's sections that open and close (m5b-ui-notepad, UI redesign
-  // 3.4; m6a-ui-automation, 3.5): whether the Notepad and the Automation
-  // section are open; shut by default, as the mockup draws them.
+  // 3.4; m6a-ui-automation, 3.5; m5c-ui-channel-inspector, 11.1): what a user
+  // opened or closed, per section, kept for every track. A section with
+  // nothing stored follows its automatic rule (shell/inspector-sections.ts):
+  // Inserts and Sends open when they hold something, the others shut.
   readonly inspector: InspectorSections;
   // What the add track panel was last used for (m5c-ui-add-track, 11.1).
   readonly addTrack: RememberedAddTrack;
@@ -141,12 +144,17 @@ export interface RememberedAddTrack {
 const DEFAULT_ADD_TRACK: RememberedAddTrack = Object.freeze({ kind: 'audio', channels: 1, output: null, noInput: false });
 
 export interface InspectorSections {
-  readonly notepad: boolean;
-  readonly automation: boolean;
+  readonly routing?: boolean;
+  readonly inserts?: boolean;
+  readonly sends?: boolean;
+  readonly agentChanges?: boolean;
+  readonly automation?: boolean;
+  readonly notepad?: boolean;
 }
 export type InspectorSection = keyof InspectorSections;
-const SECTIONS: readonly InspectorSection[] = ['notepad', 'automation'];
-const DEFAULT_SECTIONS: InspectorSections = Object.freeze({ notepad: false, automation: false });
+// In inspector-a's order.
+export const INSPECTOR_SECTIONS: readonly InspectorSection[] = Object.freeze(['routing', 'inserts', 'sends', 'agentChanges', 'automation', 'notepad'] as const);
+const DEFAULT_SECTIONS: InspectorSections = Object.freeze({});
 
 export type Rack = 'routing' | 'inserts' | 'sends';
 // The lit rack switches (m5c-ui-mixconsole; UI redesign 3.4): at most two, in
@@ -200,8 +208,12 @@ export type ViewAction =
   // A rack switch pressed: lit beside the one lit before (a third drops the
   // earliest), or off when it was lit; or set with `visible`.
   | { readonly type: 'rack'; readonly rack: Rack; readonly visible?: boolean }
-  // An Inspector section's head (m5b-ui-notepad): flipped, or set with `open`.
+  // An Inspector section's head (m5b-ui-notepad): set with `open`, or the
+  // stored value flipped (nothing stored reads as shut).
   | { readonly type: 'section'; readonly section: InspectorSection; readonly open?: boolean }
+  // Ctrl/Cmd-click on a head (m5c-ui-channel-inspector): that section open,
+  // every other one shut, all six recorded.
+  | { readonly type: 'sectionOnly'; readonly section: InspectorSection }
   // The add track panel added with this choice (m5c-ui-add-track).
   | { readonly type: 'rememberAddTrack'; readonly choice: RememberedAddTrack }
   // "Don't remind again" on the monitoring notice (m5c-ui-record-path).
@@ -249,7 +261,7 @@ export interface EffectiveLayout {
 }
 
 export const LAYOUT_KEY = 'siann.layout.v1';
-export const DEFAULT_SIZES: Readonly<Record<Zone, number>> = Object.freeze({ channel: 96, left: 216, lower: 280, right: 348 });
+export const DEFAULT_SIZES: Readonly<Record<Zone, number>> = Object.freeze({ channel: 148, left: 216, lower: 280, right: 348 });
 export const ARROW_STEP = 8;
 export const ARROW_STEP_LARGE = 32;
 export const TOP_BAR = 48;
@@ -269,7 +281,7 @@ export const TRACK_HEIGHT_MIN = 24;
 export const TRACK_HEIGHT_MAX = 240;
 
 const STATIC_LIMITS: Readonly<Record<Zone, { readonly min: number; readonly max: number }>> = {
-  channel: { min: 80, max: 160 },
+  channel: { min: 148, max: 240 },
   left: { min: 180, max: 420 },
   lower: { min: 160, max: Number.POSITIVE_INFINITY },
   right: { min: 300, max: 560 },
@@ -440,7 +452,7 @@ function reduceTrackList(state: ShellState, action: TrackListAction): ShellState
 }
 
 function isViewAction(action: ShellAction): action is ViewAction {
-  return action.type === 'autoScroll' || action.type === 'exchangeFormats' || action.type === 'rack' || action.type === 'section' || action.type === 'rememberAddTrack' || action.type === 'monitorNotice';
+  return action.type === 'autoScroll' || action.type === 'exchangeFormats' || action.type === 'rack' || action.type === 'section' || action.type === 'sectionOnly' || action.type === 'rememberAddTrack' || action.type === 'monitorNotice';
 }
 
 function reduceView(state: ShellState, action: ViewAction): ShellState {
@@ -461,9 +473,17 @@ function reduceView(state: ShellState, action: ViewAction): ShellState {
       return withLayout(state, { racks: { shown: next } });
     }
     case 'section': {
-      if (!SECTIONS.includes(action.section)) return state;
-      const open = action.open ?? !state.layout.inspector[action.section];
-      return open === state.layout.inspector[action.section] ? state : withLayout(state, { inspector: { ...state.layout.inspector, [action.section]: open } });
+      if (!INSPECTOR_SECTIONS.includes(action.section)) return state;
+      const stored = state.layout.inspector[action.section];
+      const open = action.open ?? !(stored ?? false);
+      return open === stored ? state : withLayout(state, { inspector: { ...state.layout.inspector, [action.section]: open } });
+    }
+    case 'sectionOnly': {
+      if (!INSPECTOR_SECTIONS.includes(action.section)) return state;
+      const next: Record<string, boolean> = {};
+      for (const section of INSPECTOR_SECTIONS) next[section] = section === action.section;
+      const same = INSPECTOR_SECTIONS.every((section) => state.layout.inspector[section] === next[section]);
+      return same ? state : withLayout(state, { inspector: next as InspectorSections });
     }
     case 'rememberAddTrack': {
       const { kind, channels, output, noInput } = action.choice;
@@ -613,12 +633,14 @@ function parseRacks(value: unknown): RackSwitches {
   return DEFAULT_RACKS;
 }
 
-// The Inspector's sections: each falls back to its default (shut) on its own.
+// The Inspector's sections: a stored boolean is kept, anything else is left
+// out (the section follows its automatic rule).
 function parseSections(value: unknown): InspectorSections {
   const sections = record(value);
   if (!sections) return DEFAULT_SECTIONS;
-  const open = (name: InspectorSection) => (typeof sections[name] === 'boolean' ? sections[name] : DEFAULT_SECTIONS[name]);
-  return { notepad: open('notepad'), automation: open('automation') };
+  const kept: Record<string, boolean> = {};
+  for (const name of INSPECTOR_SECTIONS) if (typeof sections[name] === 'boolean') kept[name] = sections[name] as boolean;
+  return kept;
 }
 
 // The add panel's last choice, then the snap state: each field falls back to its default on its own.

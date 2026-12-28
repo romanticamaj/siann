@@ -1,8 +1,10 @@
 // The Inspector's Automation section (m6a-ui-automation; UI redesign 3.5),
 // ported from the mockup's sec('Automation','',L('Read')): div.sec, .shut while
-// closed, its head div.sec-h with the chevron, the title and Read or Off at
-// its right (the selected track's R). The head toggles as the Notepad's does
-// (the Shell keeps the state in siann.layout.v1). The mockup draws no open
+// closed, its head one button (shell/Section.tsx) with the chevron, the title
+// and inspector-a's summary at its right: Read or Off (the selected track's R)
+// and, with write passes, the write mode ("Read · Touch"; m5c-ui-channel-
+// inspector). The head toggles as the Notepad's does (the Shell keeps the
+// state in siann.layout.v1). The mockup draws no open
 // state: the body is the shared .sec-b, .irow and .pick with app-only
 // shell.css rules on existing tokens, and holds the write mode (Write, Touch,
 // Latch; a native select over the .pick, as the In row's) and Trim (a
@@ -12,12 +14,13 @@
 // its head only.
 
 import { useT } from '../i18n/t';
-import { composingKey } from '../keys/dispatcher';
 import type { MessageKey } from '../i18n/en';
 import { WRITE_MODES, type WriteMode } from '../model/automation';
 import type { AutomationController } from '../model/automation-control';
 import { useAutomationValue } from './automation-context';
 import { Icon } from './icons';
+import { summaryOf } from './inspector-sections';
+import { Section } from './Section';
 
 const MODE_LABELS: Readonly<Record<WriteMode, MessageKey>> = {
   write: 'automation.mode.write',
@@ -30,7 +33,8 @@ export interface AutomationSectionProps {
   // The selected track, as its entity ref.
   readonly channel: string;
   readonly open: boolean;
-  readonly onToggle: () => void;
+  // only: Ctrl-click (Cmd-click on macOS) on the head.
+  readonly onToggle: (only: boolean) => void;
   // The engine serves the write passes.
   readonly writable: boolean;
 }
@@ -79,27 +83,12 @@ function Body({ host, channel }: Pick<AutomationSectionProps, 'host' | 'channel'
 export function AutomationSection({ host, channel, open, onToggle, writable }: AutomationSectionProps) {
   const t = useT();
   const reading = useAutomationValue(host, (c) => c.readState(channel) === 'on');
+  const mode = useAutomationValue(host, (c) => c.shown(channel).mode);
+  // inspector-a's summary: the read state, then the write mode where the engine has write passes.
+  const summary = summaryOf({ section: 'automation', read: reading, mode: writable ? mode : null }, t);
   return (
-    <div className={open ? 'sec' : 'sec shut'} data-part="inspector-automation">
-      <div
-        className="sec-h"
-        role="button"
-        tabIndex={0}
-        aria-expanded={open}
-        data-testid="inspector-automation-toggle"
-        onClick={onToggle}
-        onKeyDown={(event) => {
-          if (event.key !== 'Enter' && event.key !== ' ') return;
-          if (composingKey(event.nativeEvent)) return;
-          event.preventDefault();
-          onToggle();
-        }}
-      >
-        <Icon name="chev" small />
-        {t('inspector.automation')}
-        <span>{t(reading ? 'automation.read' : 'automation.off')}</span>
-      </div>
-      {open && writable ? <Body host={host} channel={channel} /> : null}
-    </div>
+    <Section part="inspector-automation" testId="inspector-automation-toggle" title={t('inspector.automation')} summary={summary} open={open} onToggle={onToggle}>
+      {writable ? <Body host={host} channel={channel} /> : null}
+    </Section>
   );
 }
