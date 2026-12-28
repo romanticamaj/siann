@@ -331,3 +331,37 @@ TEST_CASE("The MIDI steps hash as the fixture says and prepare against a documen
     CHECK(doc.track("trk_4")->kind == siann::model::TrackKind::instrument);
     CHECK(doc.track("trk_4")->midiInput == siann::model::TrackMidiInput{0, 10});
 }
+
+// m6c-groups-vca: vca and group are entity types of the sets and the group and
+// VCA commands are steps. The fixture's plan hashes as Node says, and its steps
+// prepare against a document with the two tracks the group holds.
+TEST_CASE("The group and VCA steps hash as the fixture says and prepare against a document",
+          "[plan][fixtures][vca]") {
+    using siann::model::EntityRef;
+    using siann::model::EntityType;
+    const Value* c = &validCase("group_vca_steps");  // a pointer: GCC's -Wdangling-reference
+    const Plan plan = Plan::fromJson(*c->find("plan"));
+    REQUIRE(plan.steps.size() == 4);
+    CHECK(formatHash(planHash(plan)) == c->find("planHash")->asString());
+    REQUIRE(plan.readSet.size() == 3);
+    CHECK(plan.readSet[0].ref == EntityRef{EntityType::group, "grp_0"});
+    CHECK(plan.readSet[2].ref == EntityRef{EntityType::vca, "vca_0"});
+    REQUIRE(plan.writeSet.size() == 4);
+    CHECK(plan.writeSet[0].ref == EntityRef{EntityType::group, "grp_1"});
+    CHECK(plan.writeSet[3].ref == EntityRef{EntityType::vca, "vca_1"});
+    siann::model::Document doc = siann::model::Document::create("Song", 48'000);
+    for (const char* id : {"trk_1", "trk_2"}) {
+        doc = siann::command::prepare(doc, siann::command::Command::fromJson(siann::json::parse(
+                                               std::string(R"({"op":"track.add","name":"T","channels":2,"trackId":")") +
+                                               id + "\"}")))
+                  .result;
+    }
+    for (const auto& step : plan.steps) {
+        doc = siann::command::prepare(doc, step).result;
+    }
+    REQUIRE(doc.vca("vca_1") != nullptr);
+    CHECK(doc.vca("vca_1")->gain == siann::model::Gain{-6'000});
+    CHECK(doc.group("grp_1")->members == std::vector<std::string>{"track:trk_1", "track:trk_2"});
+    CHECK(doc.track("trk_1")->mute);
+    CHECK(doc.track("trk_2")->mute);
+}

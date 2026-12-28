@@ -14,6 +14,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "siann/graph/graph.hpp"
@@ -160,6 +161,18 @@ graph::FaderLanes faderLanes(const std::map<std::string, TargetCurves>& automati
 bool playInstrument(const model::Document& document, const model::Track& track, const model::PluginSlot& slot,
                     graph::MidiSourceNode& source, graph::Node& node);
 
+// The VCA a channel follows (m6c-groups-vca; spec, "Channels and I/O", M6c
+// derived gain): the gain and the mute of the VCA of the group that holds `ref`
+// ("track:<id>" or "bus:<id>"), or 0 dB and not muted without one. A fader
+// takes them as TrackFaderNode::kVcaGainMilliDb and kVcaMute; a member track's
+// sends are muted by either mute (SendNode::kSourceMute).
+struct VcaState {
+    std::int32_t gainMilliDb = 0;
+    bool mute = false;
+};
+
+VcaState vcaState(const model::Document& document, std::string_view ref);
+
 // The two taps of a track the mix wiring needs (graph nodes of the caller's builder).
 struct TrackTaps {
     graph::NodeId preFader = 0;   // the last insert, or the player without inserts (the track's channels)
@@ -192,6 +205,17 @@ struct MixWiring {
 MixWiring wireMix(graph::GraphBuilder& builder, const model::Document& document, graph::NodeId master,
                   const std::vector<FlatTrack>& flat, const std::map<std::string, TrackTaps>& tracks,
                   const PluginNodeSource* plugins, const MixHooks& hooks = {});
+
+// The master strip (m6c-engine-master-channel; spec, "Master path"), shared by the
+// offline and the realtime graph: from `sum`, the master BusNode, the master's
+// inserts (stereo, with a source, in master.inserts order; a slot without a node
+// passes through; `insert` is told each node) and its fader "master.gain" (a
+// stereo TrackFaderNode at pan centre: the gain, then the mute, with the
+// "master:master" lanes), which is returned. Exactly 1.0f at 0 dB unmuted, so a
+// document without the entity renders as before.
+graph::NodeId wireMaster(graph::GraphBuilder& builder, const model::Document& document, graph::NodeId sum,
+                         const PluginNodeSource* plugins, const std::map<std::string, TargetCurves>& automation,
+                         const std::function<void(const model::PluginSlot&, graph::NodeId)>& insert = {});
 
 // Per track: clip player (an instrument track: MidiSourceNode), the track's inserts in
 // order (with a source), fader, into its output (the master bus or a bus, see wireMix).

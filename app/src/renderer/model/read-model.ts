@@ -30,6 +30,7 @@ import {
   type BusEntity,
   type Entity,
   type FetchedEntity,
+  type GroupEntity,
   type LocatorsEntity,
   type AutomationLaneEntity,
   type MarkerEntity,
@@ -42,6 +43,7 @@ import {
   type SessionChanged,
   type SyncChunk,
   type TrackEntity,
+  type VcaEntity,
 } from './document';
 import { documentHash, entityHash, entityRef } from './hash';
 
@@ -83,6 +85,9 @@ export interface Snapshot {
   readonly automationLanes: readonly AutomationLaneEntity[];
   // MIDI clips in id order (m6b-midi-model); nothing draws them yet.
   readonly midiClips: readonly MidiClipEntity[];
+  // VCAs and groups in id order (m6c-groups-vca); nothing draws them yet.
+  readonly vcas: readonly VcaEntity[];
+  readonly groups: readonly GroupEntity[];
   // The user-visible track order (root.trackOrder).
   readonly trackOrder: readonly string[];
 }
@@ -179,6 +184,8 @@ function buildSnapshot(
     marker: [],
     automation_lane: [],
     midi_clip: [],
+    vca: [],
+    group: [],
   };
   let root: RootEntity | null = null;
   let locators: LocatorsEntity | null = null;
@@ -210,6 +217,8 @@ function buildSnapshot(
     markers: Object.freeze(tables.marker as MarkerEntity[]),
     automationLanes: Object.freeze(tables.automation_lane as AutomationLaneEntity[]),
     midiClips: Object.freeze(tables.midi_clip as MidiClipEntity[]),
+    vcas: Object.freeze(tables.vca as VcaEntity[]),
+    groups: Object.freeze(tables.group as GroupEntity[]),
     trackOrder: root ? root.trackOrder : Object.freeze([]),
   });
 }

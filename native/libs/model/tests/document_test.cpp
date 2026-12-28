@@ -74,16 +74,16 @@ std::vector<std::string> codes(const Document& doc) {
     return out;
 }
 
-// An earlier fixture as the engine writes it: format v6 (m6b-midi-model),
+// An earlier fixture as the engine writes it: format v7 (m6c-groups-vca),
 // otherwise the same JCS text, since every later field is omitted when empty.
 std::string writtenAsCurrent(const Value& document) {
     std::string text = siann::jcs::canonicalize(document);
     const std::string earlier[] = {"siann.session_document.v1", "siann.session_document.v2",
                                    "siann.session_document.v3", "siann.session_document.v4",
-                                   "siann.session_document.v5"};
+                                   "siann.session_document.v5", "siann.session_document.v7"};
     for (const std::string& from : earlier) {
         if (const auto pos = text.find(from); pos != std::string::npos) {
-            text.replace(pos, from.size(), "siann.session_document.v6");
+            text.replace(pos, from.size(), "siann.session_document.v7");
             break;
         }
     }
@@ -176,13 +176,13 @@ TEST_CASE("A v1 document reads through the migration with no locators and its v1
     CHECK_FALSE(doc.findEntityHash(EntityRef{EntityType::locators, "locators"}).has_value());
     CHECK(formatHash(doc.documentHash()) == v1.find("documentHash")->asString());
 
-    // Written as v6 (m6b-midi-model), with locators omitted while absent; otherwise the same JSON.
+    // Written as v7 (m6c-groups-vca), with locators omitted while absent; otherwise the same JSON.
     const Value written = doc.toJson();
-    CHECK(written.find("schemaVersion")->asString() == "siann.session_document.v6");
+    CHECK(written.find("schemaVersion")->asString() == "siann.session_document.v7");
     CHECK(written.find("locators") == nullptr);
     std::string expected = siann::jcs::canonicalize(*v1.find("document"));
     const std::string from = "siann.session_document.v1";
-    expected.replace(expected.find(from), from.size(), "siann.session_document.v6");
+    expected.replace(expected.find(from), from.size(), "siann.session_document.v7");
     CHECK(siann::jcs::canonicalize(written) == expected);
     CHECK(Document::fromJson(written).documentHash() == doc.documentHash());
 
@@ -1019,7 +1019,7 @@ TEST_CASE("Empty bus and send fields are omitted, so a v2 document keeps every h
     }
     CHECK(formatHash(doc.documentHash()) == v2.find("documentHash")->asString());
     const Value written = doc.toJson();
-    CHECK(written.find("schemaVersion")->asString() == "siann.session_document.v6");
+    CHECK(written.find("schemaVersion")->asString() == "siann.session_document.v7");
     CHECK(written.find("buses") == nullptr);
     CHECK(written.find("sends") == nullptr);
     CHECK(written.find("root")->find("busOrder") == nullptr);
@@ -1034,7 +1034,7 @@ TEST_CASE("Empty bus and send fields are omitted, so a v2 document keeps every h
     // Otherwise the same JSON as the v2 input.
     std::string expected = siann::jcs::canonicalize(*v2.find("document"));
     const std::string from = "siann.session_document.v2";
-    expected.replace(expected.find(from), from.size(), "siann.session_document.v6");
+    expected.replace(expected.find(from), from.size(), "siann.session_document.v7");
     CHECK(siann::jcs::canonicalize(written) == expected);
     CHECK(Document::fromJson(written).documentHash() == doc.documentHash());
     // v1 reads too, with its hash.
@@ -1302,11 +1302,11 @@ TEST_CASE("The fades fixture round-trips with the Node bridge's hashes", "[model
         CHECK(formatHash(doc.entityHash(EntityRef{leafType(type), id})) == leaf.find("entityHash")->asString());
     }
     CHECK(formatHash(doc.documentHash()) == fixture.find("documentHash")->asString());
-    // Written as v6 (m6b-midi-model writes every document in format v6);
+    // Written as v7 (m6c-groups-vca writes every document in format v7);
     // otherwise the same JSON, fades included.
     std::string expected = siann::jcs::canonicalize(original);
     const std::string from = "siann.session_document.v2";
-    expected.replace(expected.find(from), from.size(), "siann.session_document.v6");
+    expected.replace(expected.find(from), from.size(), "siann.session_document.v7");
     CHECK(siann::jcs::canonicalize(doc.toJson()) == expected);
     CHECK(Document::fromJson(doc.toJson()).documentHash() == doc.documentHash());
 
@@ -1641,9 +1641,9 @@ TEST_CASE("A v1 to v5 document may carry a muted clip; mute adds no format", "[m
         REQUIRE(doc.clip("clp_old") != nullptr);
         CHECK(doc.clip("clp_old")->muted);
         // schemaVersion is not hashed; the document is written in the current
-        // format, v6 since m6b-midi-model.
+        // format, v7 since m6c-groups-vca.
         CHECK(formatHash(doc.documentHash()) == kMutedDocumentHash);
-        CHECK(doc.toJson().find("schemaVersion")->asString() == "siann.session_document.v6");
+        CHECK(doc.toJson().find("schemaVersion")->asString() == "siann.session_document.v7");
     }
 }
 
@@ -1730,6 +1730,6 @@ TEST_CASE("A v1 to v5 document may carry a lane; take lanes add no format", "[mo
         REQUIRE(doc.clip("clp_old") != nullptr);
         CHECK(doc.clip("clp_old")->lane == 2);
         CHECK(formatHash(doc.documentHash()) == kLaneDocumentHash);
-        CHECK(doc.toJson().find("schemaVersion")->asString() == "siann.session_document.v6");
+        CHECK(doc.toJson().find("schemaVersion")->asString() == "siann.session_document.v7");
     }
 }

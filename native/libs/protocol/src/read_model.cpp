@@ -21,7 +21,7 @@ std::optional<model::EntityType> typeFromName(std::string_view name) {
                             model::EntityType::clip, model::EntityType::plugin_slot, model::EntityType::locators,
                             model::EntityType::master, model::EntityType::bus, model::EntityType::send,
                             model::EntityType::marker, model::EntityType::automation_lane,
-                            model::EntityType::midi_clip}) {
+                            model::EntityType::midi_clip, model::EntityType::vca, model::EntityType::group}) {
         if (model::entityTypeName(type) == name) {
             return type;
         }
@@ -107,6 +107,13 @@ std::vector<model::EntityRef> syncOrder(const model::Document& document) {
     for (const model::MidiClip* clip : document.allMidiClips()) {
         out.push_back({model::EntityType::midi_clip, clip->id});
     }
+    // VCAs, then groups, each in id order, after the MIDI clips (m6c-groups-vca).
+    for (const model::Vca* vca : document.allVcas()) {
+        out.push_back({model::EntityType::vca, vca->id});
+    }
+    for (const model::Group* group : document.allGroups()) {
+        out.push_back({model::EntityType::group, group->id});
+    }
     return out;
 }
 
@@ -172,6 +179,16 @@ std::optional<json::Value> entityJson(const model::Document& document, const mod
                 return model::toJson(*clip);
             }
             return std::nullopt;
+        case model::EntityType::vca:
+            if (const auto* vca = document.vca(ref.id)) {
+                return model::toJson(*vca);
+            }
+            return std::nullopt;
+        case model::EntityType::group:
+            if (const auto* group = document.group(ref.id)) {
+                return model::toJson(*group);
+            }
+            return std::nullopt;
     }
     return std::nullopt;
 }
@@ -222,6 +239,8 @@ json::Value ReadModel::sync(ConnectionId connection, const json::Value& params, 
     Array markers;
     Array lanes;
     Array midiClips;
+    Array vcas;
+    Array groups;
     for (std::size_t i = offset; i < end; ++i) {
         const auto& ref = pin.order[i];
         Value entity = *entityJson(pin.document, ref);
@@ -238,6 +257,8 @@ json::Value ReadModel::sync(ConnectionId connection, const json::Value& params, 
             case model::EntityType::marker: markers.push_back(std::move(entity)); break;
             case model::EntityType::automation_lane: lanes.push_back(std::move(entity)); break;
             case model::EntityType::midi_clip: midiClips.push_back(std::move(entity)); break;
+            case model::EntityType::vca: vcas.push_back(std::move(entity)); break;
+            case model::EntityType::group: groups.push_back(std::move(entity)); break;
         }
     }
     Object chunk;
@@ -277,6 +298,13 @@ json::Value ReadModel::sync(ConnectionId connection, const json::Value& params, 
     // The MIDI clips likewise, after the lanes (m6b-midi-model).
     if (!midiClips.empty()) {
         chunk.emplace_back("midiClips", Value(std::move(midiClips)));
+    }
+    // VCAs, then groups, likewise, after the MIDI clips (m6c-groups-vca).
+    if (!vcas.empty()) {
+        chunk.emplace_back("vcas", Value(std::move(vcas)));
+    }
+    if (!groups.empty()) {
+        chunk.emplace_back("groups", Value(std::move(groups)));
     }
     const Value next = end < pin.order.size() ? Value(pin.syncId + ":" + std::to_string(end)) : Value(nullptr);
     return Value(Object{{"revision", Value(pin.envelope.id)},
