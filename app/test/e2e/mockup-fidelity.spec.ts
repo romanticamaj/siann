@@ -78,6 +78,8 @@ import { exeFromEnv } from './support/seed';
 
 const APP_DIR = path.resolve(__dirname, '..', '..');
 const REPO = path.resolve(APP_DIR, '..');
+// The UX review's mockups and their shots, the reference of the modules UI redesign 11.2 lists.
+const UX_REVIEW = path.join(REPO, 'docs', 'superpowers', 'specs', '2026-12-20-siann-ux-review');
 const MAIN = path.join(APP_DIR, 'dist', 'src', 'main', 'main.js');
 const MANIFEST: Manifest = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'test', 'fidelity', 'manifest.json'), 'utf8'));
 const VIEW = { width: MANIFEST.viewport.width, height: MANIFEST.viewport.height };
@@ -672,7 +674,13 @@ async function sendsBusesStates(page: Page, dir: string, locale: string, notes: 
     await page.getByTestId(`track-header-${vox}`).click({ position: { x: 30, y: 30 } });
     await expect(page.locator('[data-part="inspector-sends"]').getByTestId('islot-send-snd_fid_verb')).toBeVisible();
     await shootRegion('left-zone', 'left-zone.sends.app.png');
-    notes.push(`The Inspector's Sends section open with Vox Lead's two sends (Verb post-fader, Delay pre-fader) and the + of its head, under the shut Routing section's "Input → Output" summary, is ${locale}/left-zone.sends.app.png, the app's alone. The mockup draws the Sends section shut (sec('Sends','','0')); the app opens it by itself when it holds a send (m5c-ui-channel-inspector, UI redesign 11.1), so left-zone.app.png, with no send, has it shut as the mockup does. Compare it with ${locale}/left-zone.mockup.png.`);
+    // inspector-a's selected track (m5c-ui-channel-inspector, acceptance 3, 11.2): each
+    // section one line with its summary, Routing, Automation and Notepad shut, Sends
+    // opened by itself as it holds a send; beside inspector-a (left), this module's reference.
+    await expect(page.locator('[data-part="inspector-routing"]')).toHaveClass(/\bshut\b/);
+    await expect(page.locator('[data-part="inspector-sends"]')).not.toHaveClass(/\bshut\b/);
+    fs.writeFileSync(path.join(dir, 'left-zone.sends.side-by-side.png'), encodePng(sideBySide(decodePng(fs.readFileSync(path.join(UX_REVIEW, 'arrange', 'shots', 'inspector-a.png'))), decodePng(fs.readFileSync(path.join(dir, 'left-zone.sends.app.png'))))));
+    notes.push(`The Inspector's Sends section open with Vox Lead's two sends (Verb post-fader, Delay pre-fader) and the + of its head, under the shut Routing section's "Input → Output" summary, is ${locale}/left-zone.sends.app.png; ${locale}/left-zone.sends.side-by-side.png sets it beside docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/shots/inspector-a.png (left), the reference that replaces the old mockup for this module (11.2). The old mockup draws the Sends section shut (sec('Sends','','0')); the app opens it by itself when it holds a send (m5c-ui-channel-inspector, UI redesign 11.1), so left-zone.app.png, with no send, has it shut as the mockup does. Compare it with ${locale}/left-zone.mockup.png.`);
 
     // The Sends rack: the strips' send slots (m5c-ui-sends: the on dot, the name and the value, always shown).
     await racks.getByTestId('rack-sends').click();
@@ -1083,9 +1091,12 @@ for (const [locale, setting] of Object.entries(MANIFEST.locales)) {
       for (let i = 0; i < drawn.data.length; i += 4) colours.add((drawn.data[i]! << 16) | (drawn.data[i + 1]! << 8) | drawn.data[i + 2]!);
       fs.writeFileSync(path.join(dir, 'channel.app.png'), channelShot);
       const zoneBox = (await channel.boundingBox())!;
-      fs.writeFileSync(path.join(dir, 'channel-zone.app.png'), encodePng(crop(decodePng(channelShot), { x: zoneBox.x, y: zoneBox.y, w: zoneBox.width, h: zoneBox.height })));
+      const zoneImage = crop(decodePng(channelShot), { x: zoneBox.x, y: zoneBox.y, w: zoneBox.width, h: zoneBox.height });
+      fs.writeFileSync(path.join(dir, 'channel-zone.app.png'), encodePng(zoneImage));
+      // Acceptance 3 and 11.2: the zone beside channel-a (left), the review's Chinese-only reference.
+      fs.writeFileSync(path.join(dir, 'channel-zone.side-by-side.png'), encodePng(sideBySide(decodePng(fs.readFileSync(path.join(UX_REVIEW, 'mix-ai', 'shots', 'channel-a.png'))), zoneImage)));
       expect(colours.size, 'the event display in channel.app.png has more than its background').toBeGreaterThan(16);
-      notes.push(`The Channel zone open on the selected track, with its e lit on the MixConsole's strip and in the Inspector, is ${locale}/channel.app.png (the whole window); the zone alone, channel-a's column, is ${locale}/channel-zone.app.png, to compare by eye with docs/superpowers/specs/2026-12-20-siann-ux-review/mix-ai/shots/channel-a.png (the UI redesign mockup draws the zone button only).`);
+      notes.push(`The Channel zone open on the selected track, with its e lit on the MixConsole's strip and in the Inspector, is ${locale}/channel.app.png (the whole window); the zone alone, channel-a's column, is ${locale}/channel-zone.app.png; ${locale}/channel-zone.side-by-side.png sets it beside docs/superpowers/specs/2026-12-20-siann-ux-review/mix-ai/shots/channel-a.png (left; its new design is the right-hand column; the UI redesign mockup draws the zone button only).`);
       await page.getByTestId('zone-button-channel').click();
       await expect(channel).toBeHidden();
       // The columns have animated back: the event display is where it was measured.
@@ -1161,13 +1172,16 @@ for (const [locale, setting] of Object.entries(MANIFEST.locales)) {
     // and the Inspector shows its head and foot only. The mockup always shows
     // a selected track: the app's alone.
     const leftZone = mockupParts.parts.find((part) => part.id === 'left-zone');
+    const inspectorA = () => decodePng(fs.readFileSync(path.join(UX_REVIEW, 'arrange', 'shots', 'inspector-a.png')));
     if (leftZone) {
       await page.getByTestId(`track-header-${TRACK_IDS[4]!}`).click({ modifiers: ['ControlOrMeta'], position: { x: 4, y: 4 } });
       await expect(page.locator('[data-part="inspector-track"]')).toHaveCount(0);
       await page.mouse.move(VIEW.width - 2, 1);
       await painted(page);
-      fs.writeFileSync(path.join(dir, 'left-zone.empty.app.png'), encodePng(crop(decodePng(await page.screenshot()), leftZone)));
-      notes.push(`The left zone with no track selected, inspector-a's empty state (m5c-ui-channel-inspector), is ${locale}/left-zone.empty.app.png, to compare by eye with the arrange mockup's docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/shots/inspector-a.png: the UI redesign mockup always shows a selected track.`);
+      const empty = crop(decodePng(await page.screenshot()), leftZone);
+      fs.writeFileSync(path.join(dir, 'left-zone.empty.app.png'), encodePng(empty));
+      fs.writeFileSync(path.join(dir, 'left-zone.empty.side-by-side.png'), encodePng(sideBySide(inspectorA(), empty)));
+      notes.push(`The left zone with no track selected, inspector-a's empty state (m5c-ui-channel-inspector), is ${locale}/left-zone.empty.app.png; ${locale}/left-zone.empty.side-by-side.png sets it beside the arrange mockup's docs/superpowers/specs/2026-12-20-siann-ux-review/arrange/shots/inspector-a.png (left): the UI redesign mockup always shows a selected track.`);
     }
 
     // m5b-ui-sends-buses' states the mockup does not draw, the app's alone:
