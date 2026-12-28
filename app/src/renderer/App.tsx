@@ -374,7 +374,7 @@ export function App({
     setTracks(NO_TRACKS);
     buses.set(null);
     setRemoving(null);
-    insertsRef.current?.picker.cancelApprove();
+    insertsRef.current?.picker.cancel();
   }, [reconnects, epoch, buses]);
   // Projects: the key commands and menu items, and the start view.
   useEffect(() => project.bind(commands, () => capabilitySelector(client.getState().capabilities)), [project, commands, client]);
