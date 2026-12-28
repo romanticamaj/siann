@@ -380,6 +380,22 @@ test('a CI ok job passes only when every job passed or was skipped for its paths
   assert.match(text, /exit 1/);
 });
 
+// A skip passes CI ok only when the changes job did not select the job: a job
+// its paths selected must end with success. Otherwise a new job (native-arm64)
+// could be skipped on its own pull request and CI ok would still be green.
+test('CI ok fails a job its paths selected that did not pass, a skip included', () => {
+  const { text } = job('ci-ok');
+  const needs = /(?:^|\n) {4}needs: \[([^\]]*)\]/.exec(text)[1].split(',').map((s) => s.trim());
+  for (const id of needs.filter((n) => n !== 'changes')) {
+    const gate = /\n {4}if: needs\.changes\.outputs\.([a-z]+) == 'true'\n/.exec(job(id).text);
+    const selected = gate ? `\${{ needs.changes.outputs.${gate[1]} }}` : 'true';
+    assert.ok(text.includes(`${id}:\${{ needs.${id}.result }}:${selected}`),
+      `ci-ok pairs ${id}'s result with its selection (${selected})`);
+  }
+  assert.match(text, /if \[ "\$selected" = true \] && \[ "\$result" != success \]; then\n[^\n]*\n\s+exit 1/,
+    'a selected job that did not succeed fails CI ok');
+});
+
 // ---- The Linux arm64 job (m7-arm64-ci; spec, "Build, test and CI") ----
 // GitHub's hosted arm64 runner builds and tests the core natively: no QEMU, no
 // cross toolchain, the whole suite at full speed.
@@ -447,20 +463,86 @@ test('a pull request that changes ci.yml or .github/actions takes every job', ()
   assert.match(run, condition);
 });
 
-test('the arm64 job is tracked until the headless host builds in it', () => {
-  const matrix = fs.readFileSync(path.join(__dirname, '..', 'docs', 'harness', 'test-matrix.md'), 'utf8').replace(/\r\n/g, '\n');
+// The arm64 job builds the core only until siann-host-headless exists. Before
+// that, the gap is tracked (the matrix's row and section 6, and
+// m7-headless-host's acceptance); from the moment the headless host is in the
+// tree, whichever branch brings it, the job must install its packages (ALSA,
+// lilv), and the gap row may go, as rule 5 of the matrix asks. A feature that
+// lands the host without the arm64 job fails here, whatever acceptance it read.
+function arm64HeadlessProblems({ matrix, manifest, arm64Job, headlessInTree }) {
+  const buildsHeadless = /\blibasound2-dev\b/.test(arm64Job) && /\bliblilv-dev\b/.test(arm64Job);
+  if (headlessInTree || buildsHeadless) {
+    return buildsHeadless ? [] : ['siann-host-headless is in the tree, so native-arm64 installs libasound2-dev and liblilv-dev and builds it'];
+  }
+  const problems = [];
   const row = matrix.split('\n').find((line) => line.startsWith('| m7-arm64-ci'));
-  assert.ok(row, 'section 2 has the feature row');
-  const gaps = row.split(' | ').pop();
-  assert.match(gaps, /m7-headless-host/, 'the row names the headless host it does not build yet');
+  if (!row || !/m7-headless-host/.test(row.split(' | ').pop())) problems.push('the m7-arm64-ci row names the headless host it does not build yet');
   const section6 = matrix.slice(matrix.indexOf('\n## 6. Gaps ranked by risk'), matrix.indexOf('\n## 7.'));
   const gap = section6.split('\n').find((line) => /^\| \d+ \|/.test(line) && line.includes('native-arm64'));
-  assert.ok(gap, 'section 6 has a gap row for the arm64 job');
-  assert.match(gap, /m7-headless-host/);
-  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '.claude', 'milestones', 'M7.json'), 'utf8'));
+  if (!gap || !/m7-headless-host/.test(gap)) problems.push('section 6 has a gap row for the arm64 job, owned by m7-headless-host');
   const host = manifest.features.find((f) => f.id === 'm7-headless-host');
-  assert.ok(host.acceptance.some((item) => /native-arm64/.test(item)),
-    "m7-headless-host's acceptance puts its targets, packages and tests in the native-arm64 job");
+  if (!host || !host.acceptance.some((item) => /native-arm64/.test(item))) {
+    problems.push("m7-headless-host's acceptance puts its targets, packages and tests in the native-arm64 job");
+  }
+  return problems;
+}
+
+function headlessHostInTree() {
+  const native = path.join(__dirname, '..', 'native');
+  if (fs.existsSync(path.join(native, 'libs', 'host_headless'))) return true;
+  const cmakeFiles = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (entry.name !== 'build' && !entry.name.startsWith('.')) walk(path.join(dir, entry.name));
+      } else if (entry.name === 'CMakeLists.txt' || entry.name.endsWith('.cmake')) cmakeFiles.push(path.join(dir, entry.name));
+    }
+  };
+  walk(native);
+  return cmakeFiles.some((file) => /siann[_-]host[_-]headless/.test(fs.readFileSync(file, 'utf8')));
+}
+
+test('the arm64 job is tracked until the headless host builds in it', () => {
+  const matrix = fs.readFileSync(path.join(__dirname, '..', 'docs', 'harness', 'test-matrix.md'), 'utf8').replace(/\r\n/g, '\n');
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '.claude', 'milestones', 'M7.json'), 'utf8'));
+  assert.deepEqual(arm64HeadlessProblems({ matrix, manifest, arm64Job: job('native-arm64').text, headlessInTree: headlessHostInTree() }), []);
+});
+
+test('the arm64 tracking check: the headless host landing closes the gap, and must build on arm64', () => {
+  const matrix = fs.readFileSync(path.join(__dirname, '..', 'docs', 'harness', 'test-matrix.md'), 'utf8').replace(/\r\n/g, '\n');
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '.claude', 'milestones', 'M7.json'), 'utf8'));
+  const coreJob = job('native-arm64').text;
+  const headlessJob = coreJob.replace('      - name: Configure\n',
+    '      - name: Headless packages\n        run: sudo apt-get install -y libasound2-dev liblilv-dev\n      - name: Configure\n');
+  // m7-headless-host closes gap 18 (rule 5) and its row no longer names itself:
+  const closed = matrix.split('\n').filter((line) => !(/^\| \d+ \|/.test(line) && line.includes('native-arm64')))
+    .map((line) => (line.startsWith('| m7-arm64-ci') ? `${line.slice(0, line.lastIndexOf(' | '))} | None |` : line)).join('\n');
+  const oldManifest = { features: manifest.features.map((f) => (f.id === 'm7-headless-host' ? { ...f, acceptance: f.acceptance.slice(0, 1) } : f)) };
+  assert.deepEqual(arm64HeadlessProblems({ matrix: closed, manifest, arm64Job: headlessJob, headlessInTree: true }), [],
+    'the host built on arm64 with the gap closed passes');
+  assert.deepEqual(arm64HeadlessProblems({ matrix: closed, manifest: oldManifest, arm64Job: headlessJob, headlessInTree: true }), [],
+    'and passes even if the feature worked against the acceptance without the arm64 item');
+  assert.equal(arm64HeadlessProblems({ matrix: closed, manifest: oldManifest, arm64Job: coreJob, headlessInTree: true }).length, 1,
+    'the host in the tree with a core-only arm64 job fails, whatever acceptance the feature read');
+  assert.equal(arm64HeadlessProblems({ matrix, manifest, arm64Job: coreJob, headlessInTree: true }).length, 1,
+    'an open gap does not excuse the job once the host is in the tree');
+  assert.ok(arm64HeadlessProblems({ matrix: closed, manifest: oldManifest, arm64Job: coreJob, headlessInTree: false }).length >= 2,
+    'before the host exists, the gap must stay tracked');
+});
+
+// The YAML tests above cannot show that the job builds and passes on aarch64:
+// only its run can. The land agent confirms the run of every job a pull request
+// adds or changes and links it, and the matrix row points at that run.
+test('the land step confirms that a job the pull request adds or changes ran and passed', () => {
+  const rules = fs.readFileSync(path.join(__dirname, '..', 'docs', 'harness', 'agent-rules.md'), 'utf8').replace(/\r\n/g, '\n');
+  const landing = rules.slice(rules.indexOf('\n## Landing'), rules.indexOf('\n## ', rules.indexOf('\n## Landing') + 1));
+  assert.match(landing, /adds or changes a CI job/);
+  assert.match(landing, /ran and passed \(not skipped\)/);
+  assert.match(landing, /links? (?:that|the) job's run/);
+  const matrix = fs.readFileSync(path.join(__dirname, '..', 'docs', 'harness', 'test-matrix.md'), 'utf8').replace(/\r\n/g, '\n');
+  const row = matrix.split('\n').find((line) => line.startsWith('| m7-arm64-ci'));
+  assert.match(row, /not skipped/);
+  assert.match(row, /-funsigned-char/, 'the row records the local check of the aarch64 char signedness');
 });
 
 test('the spec and the test matrix describe the arm64 job', () => {
